@@ -1,0 +1,487 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
+import { analysisApi } from '../../api/analysis';
+import type { ForecastResponse, ForecastKLineBar } from '../../types/analysis';
+import { KLineChart } from './KLineChart';
+import { Button } from './Button';
+import { InlineAlert } from './InlineAlert';
+import { useRealtimeQuote } from '../../hooks/useRealtimeQuote';
+
+/** 后端快照数据（snake_case 原始格式，用于极速首屏渲染） */
+interface ForecastSnapshotData {
+  success?: boolean;
+  stock_code?: string;
+  model_type?: string;
+  historical_data?: ForecastKLineBar[];
+  predicted_data?: ForecastKLineBar[];
+  summary?: {
+    last_close?: number;
+    pred_final_close?: number;
+    pred_change_pct?: number;
+    pred_max_close?: number;
+    pred_min_close?: number;
+    up_days?: number;
+    down_days?: number;
+    up_ratio?: number;
+  };
+  error?: string;
+}
+
+interface PredictionPanelProps {
+  stockCode: string;
+  initialData?: ForecastSnapshotData;
+  /**
+   * 当 Kronos 预测完成或实时行情更新时，通知父组件最新价格与涨跌幅。
+   * 父组件可用此价格覆盖分析快照中的历史价格，实现两处价格显示同步。
+   */
+  onPriceUpdate?: (price: number, changePct?: number) => void;
+}
+
+
+interface PredictionParams {
+  lookback:        number;
+  predLen:         number;
+  modelType:       string;
+  temperature:     number;
+  topP:            number;
+  sampleCount:     number;
+  applyPriceLimit: boolean;
+}
+
+const DEFAULT_PARAMS: PredictionParams = {
+  lookback:        400,
+  predLen:         120,
+  modelType:       'kronos-mini',
+  temperature:     1.0,
+  topP:            0.9,
+  sampleCount:     1,
+  applyPriceLimit: true,
+};
+
+const MODEL_OPTIONS = [
+  { value: 'kronos-mini',  label: 'Kronos-mini（4.1M 极速）' },
+  { value: 'kronos-small', label: 'Kronos-small（24.7M 均衡）' },
+  { value: 'kronos-base',  label: 'Kronos-base（102M 精准）' },
+];
+
+/** 摘要指标卡片 */
+const MetricCard: React.FC<{
+  label: string;
+  value: string;
+  className?: string;
+}> = ({ label, value, className = '' }) => (
+  <div
+    className={`rounded-xl border p-3.5 text-center flex flex-col justify-center transition-all duration-200 hover:shadow-sm ${className}`}
+  >
+    <div className="text-[11px] text-muted-text mb-1.5 font-medium tracking-wide">{label}</div>
+    <div className="text-lg font-bold font-mono animate-count-up">{value}</div>
+  </div>
+);
+
+export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, initialData, onPriceUpdate }) => {
+  const [loading,      setLoading]      = useState(false);
+  const [error,        setError]        = useState<string | null>(null);
+  const [data,         setData]         = useState<ForecastResponse | null>(null);
+  const [params,       setParams]       = useState<PredictionParams>(DEFAULT_PARAMS);
+  const [showAdv,      setShowAdv]      = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isMobile,     setIsMobile]     = useState(window.innerWidth < 768);
+  const [chartHeight,  setChartHeight]  = useState(window.innerWidth < 768 ? 450 : 600);
+
+  // 实时行情 Hook：点击股票时立即触发刷新，将"当前收盘"替换为最新实时价格
+  const { quote: realtimeQuote } = useRealtimeQuote(stockCode, { enabled: true });
+
+  // 当实时行情到达时，立即同步价格给父组件（不等待 Kronos 预测完成）
+  useEffect(() => {
+    if (realtimeQuote?.price && realtimeQuote.price > 0) {
+      onPriceUpdate?.(realtimeQuote.price, realtimeQuote.changePct ?? undefined);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [realtimeQuote?.price, realtimeQuote?.changePct]);
+
+  // 全屏及响应式高度动态计算
+  useEffect(() => {
+    const handleResize = () => {
+      const mobile = window.innerWidth < 768;
+      setIsMobile(mobile);
+      if (isFullscreen) {
+        setChartHeight(window.innerHeight - 56);
+      } else {
+        setChartHeight(mobile ? 450 : 600);
+      }
+    };
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    
+    if (isFullscreen) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+    
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      document.body.style.overflow = '';
+    };
+  }, [isFullscreen]);
+
+  const fetchPrediction = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await analysisApi.forecast({
+        stockCode,
+        lookback:        params.lookback,
+        predLen:         params.predLen,
+        modelType:       params.modelType,
+        temperature:     params.temperature,
+        topP:            params.topP,
+        sampleCount:     params.sampleCount,
+        applyPriceLimit: params.applyPriceLimit,
+      });
+      if (result.success) {
+        setData(result);
+        // Kronos 后端在预测时会注入最新实时行情，summary.lastClose 是最新的收盘价
+        // 通知父组件更新价格显示，使两处价格保持一致
+        if (result.summary?.lastClose && result.summary.lastClose > 0) {
+          // 优先用实时行情的涨跌幅（更准确），fallback 用预测摘要计算出的涨跌幅
+          const latestChangePct = realtimeQuote?.changePct ?? undefined;
+          onPriceUpdate?.(result.summary.lastClose, latestChangePct);
+        }
+      } else {
+        setError(result.error || '获取预测失败，请检查股票代码或稍后重试');
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : '网络错误，无法连接预测服务');
+    } finally {
+      setLoading(false);
+    }
+  }, [stockCode, params, realtimeQuote?.changePct, onPriceUpdate]);
+
+  useEffect(() => {
+    // 优先使用本地快照数据，极速呈现
+    if (initialData?.success) {
+      const mapped: ForecastResponse = {
+        success:        initialData.success,
+        stockCode:      initialData.stock_code,
+        modelType:      initialData.model_type,
+        historicalData: initialData.historical_data,
+        predictedData:  initialData.predicted_data,
+        summary: initialData.summary ? {
+          lastClose:      initialData.summary.last_close      ?? 0,
+          predFinalClose: initialData.summary.pred_final_close ?? 0,
+          predChangePct:  initialData.summary.pred_change_pct  ?? 0,
+          predMaxClose:   initialData.summary.pred_max_close   ?? 0,
+          predMinClose:   initialData.summary.pred_min_close   ?? 0,
+          upDays:         initialData.summary.up_days          ?? 0,
+          downDays:       initialData.summary.down_days        ?? 0,
+          upRatio:        initialData.summary.up_ratio         ?? 0,
+        } : undefined,
+      };
+      setData(mapped);
+      setError(null);
+    }
+    // 自动在后台触发刷新
+    if (stockCode) {
+      void fetchPrediction();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stockCode]);
+
+  const summary     = data?.summary;
+  // 优先使用实时行情价格，其次使用预测快照中的历史收盘价
+  const currentPrice = realtimeQuote?.price ?? summary?.lastClose;
+  const currentChangePct = realtimeQuote?.changePct;
+  const isUp        = (summary?.predChangePct ?? 0) >= 0;
+  const changeClass = isUp ? 'prediction-value-up' : 'prediction-value-down';
+  const changeSign  = isUp ? '+' : '';
+
+  const renderChartArea = () => (
+    <div className={`relative flex-1 w-full h-full`}>
+      {loading && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-card/70 backdrop-blur-[2px]">
+          <div className="flex items-center gap-2.5 rounded-full border border-border bg-card px-4 py-2 text-sm text-muted-text shadow-sm">
+            <RefreshCw className="h-4 w-4 animate-spin text-primary" />
+            正在推理预测…
+          </div>
+        </div>
+      )}
+      {!isFullscreen && (
+        <button
+          onClick={() => setIsFullscreen(true)}
+          className="absolute top-2 left-4 z-10 flex items-center gap-1 px-2 py-1 text-xs rounded-lg border border-border/60 bg-card/80 text-muted-text hover:text-foreground backdrop-blur-sm transition-colors"
+          aria-label="全屏显示"
+        >
+          <Maximize2 className="w-3.5 h-3.5" />
+          全屏
+        </button>
+      )}
+      <KLineChart
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        historicalData={(data?.historicalData ?? []).map((d) => ({ ...d, time: d.date })) as any}
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        predictedData={(data?.predictedData ?? []).map((d) => ({ ...d, time: d.date })) as any}
+        height={chartHeight}
+        cnColorMode={true}
+        showMA={true}
+        showVolume={true}
+        showMACD={true}
+        showRSI={!isMobile}
+        showCrosshairSync={true}
+      />
+    </div>
+  );
+
+  const renderFullscreenPortal = () => {
+    if (!isFullscreen) return null;
+    return createPortal(
+      <div className="fixed inset-0 z-[100] bg-card flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-card/90 backdrop-blur-sm">
+          <div className="font-semibold text-foreground tracking-wide">
+            Kronos K线预测
+            <span className="ml-2 font-mono text-sm text-muted-text">{stockCode}</span>
+            {isMobile && <span className="ml-3 text-xs text-muted-text font-normal">建议横屏查看</span>}
+          </div>
+          <button
+            onClick={() => setIsFullscreen(false)}
+            className="p-1.5 rounded-lg bg-background border border-border/60 text-muted-text hover:text-foreground transition-colors"
+            aria-label="关闭全屏"
+          >
+            <Minimize2 className="w-4 h-4" />
+          </button>
+        </div>
+        {renderChartArea()}
+      </div>,
+      document.body
+    );
+  };
+
+  return (
+    <div className="mt-6 rounded-xl border border-border bg-card overflow-hidden animate-slide-in-up">
+
+      {/* ── 标题栏 ──────────────────────────────────────── */}
+      <div className="flex items-center justify-between px-5 py-3 border-b border-border bg-card/50">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold text-foreground tracking-wide">Kronos K线预测</span>
+          <span className="text-[10px] font-medium text-muted-text px-1.5 py-0.5 rounded border border-border/60 bg-background/50">
+            Beta
+          </span>
+          {data && (
+            <span className="text-[10px] text-muted-text font-mono">
+              {data.modelType ?? params.modelType}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            className="flex items-center gap-1 text-xs text-muted-text hover:text-foreground transition-colors"
+            onClick={() => setShowAdv((v) => !v)}
+            aria-expanded={showAdv}
+            aria-label={showAdv ? '收起参数' : '展开高级参数'}
+          >
+            {showAdv ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            {showAdv ? '收起参数' : '高级参数'}
+          </button>
+          <Button
+            onClick={fetchPrediction}
+            disabled={loading}
+            variant="primary"
+            size="sm"
+          >
+            {loading ? (
+              <>
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                预测中…
+              </>
+            ) : (
+              <>
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                预测未来走势
+              </>
+            )}
+          </Button>
+        </div>
+      </div>
+
+      {/* ── 参数区（可折叠，带动画） ─────────────────── */}
+      <div
+        style={{
+          maxHeight:  showAdv ? '400px' : '0',
+          overflow:   'hidden',
+          transition: 'max-height 0.32s cubic-bezier(0.4, 0, 0.2, 1)',
+        }}
+      >
+        {/* 基础参数行 */}
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 px-5 py-3.5 border-b border-border text-sm bg-background/40">
+          <label className="flex items-center gap-2 text-muted-text">
+            模型：
+            <select
+              className="bg-card border border-border/70 focus:border-primary/50 focus:ring-1 focus:ring-primary/30 rounded-lg px-2.5 py-1.5 text-foreground text-sm outline-none transition-all shadow-sm cursor-pointer"
+              value={params.modelType}
+              onChange={(e) => setParams((p) => ({ ...p, modelType: e.target.value }))}
+            >
+              {MODEL_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex items-center gap-2 text-muted-text">
+            历史K线：
+            <input
+              type="number" min={20} max={2048} step={50}
+              className="w-20 bg-card border border-border/70 focus:border-primary/50 focus:ring-1 focus:ring-primary/30 rounded-lg px-2.5 py-1.5 text-foreground text-sm outline-none transition-all"
+              value={params.lookback}
+              onChange={(e) => setParams((p) => ({ ...p, lookback: Number(e.target.value) }))}
+            />
+          </label>
+
+          <label className="flex items-center gap-2 text-muted-text">
+            预测天数：
+            <input
+              type="number" min={5} max={500} step={10}
+              className="w-20 bg-card border border-border/70 focus:border-primary/50 focus:ring-1 focus:ring-primary/30 rounded-lg px-2.5 py-1.5 text-foreground text-sm outline-none transition-all"
+              value={params.predLen}
+              onChange={(e) => setParams((p) => ({ ...p, predLen: Number(e.target.value) }))}
+            />
+          </label>
+
+          <label className="flex items-center gap-2 text-muted-text cursor-pointer hover:text-foreground transition-colors">
+            <input
+              type="checkbox"
+              className="w-4 h-4 rounded border-border/60 bg-card text-primary focus:ring-primary/50 focus:ring-offset-0 cursor-pointer accent-primary"
+              checked={params.applyPriceLimit}
+              onChange={(e) => setParams((p) => ({ ...p, applyPriceLimit: e.target.checked }))}
+            />
+            A股涨跌停限制
+          </label>
+        </div>
+
+        {/* 高级参数行 */}
+        <div className="flex flex-wrap gap-4 px-5 py-3 border-b border-border text-sm bg-background/20">
+          <label className="flex items-center gap-1.5 text-muted-text">
+            Temperature：
+            <input
+              type="number" min={0.1} max={2.0} step={0.1}
+              className="w-16 bg-card border border-border/70 rounded-lg px-2 py-1 text-foreground text-sm outline-none focus:border-primary/50 transition-all"
+              value={params.temperature}
+              onChange={(e) => setParams((p) => ({ ...p, temperature: Number(e.target.value) }))}
+            />
+          </label>
+
+          <label className="flex items-center gap-1.5 text-muted-text">
+            Top-P：
+            <input
+              type="number" min={0.1} max={1.0} step={0.05}
+              className="w-16 bg-card border border-border/70 rounded-lg px-2 py-1 text-foreground text-sm outline-none focus:border-primary/50 transition-all"
+              value={params.topP}
+              onChange={(e) => setParams((p) => ({ ...p, topP: Number(e.target.value) }))}
+            />
+          </label>
+
+          <label className="flex items-center gap-1.5 text-muted-text">
+            采样次数：
+            <input
+              type="number" min={1} max={10} step={1}
+              className="w-14 bg-card border border-border/70 rounded-lg px-2 py-1 text-foreground text-sm outline-none focus:border-primary/50 transition-all"
+              value={params.sampleCount}
+              onChange={(e) => setParams((p) => ({ ...p, sampleCount: Number(e.target.value) }))}
+            />
+            <span className="text-xs text-muted-text">次均值（越多越稳定）</span>
+          </label>
+        </div>
+      </div>
+
+      {/* ── 错误提示 ──────────────────────────────────── */}
+      {error && (
+        <div className="px-5 py-3">
+          <InlineAlert variant="danger" message={error} />
+        </div>
+      )}
+
+      {/* ── 摘要卡片（涨跌渐变背景） ──────────────────── */}
+      {summary && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-5 py-4 border-b border-border bg-background/20">
+          <div
+            className="rounded-xl border p-3.5 text-center flex flex-col justify-center transition-all duration-200 hover:shadow-sm border-border/50 bg-card/50"
+          >
+            <div className="text-[11px] text-muted-text mb-1.5 font-medium tracking-wide">当前收盘</div>
+            <div
+              className="text-lg font-bold font-mono animate-count-up"
+              style={currentChangePct !== undefined && currentChangePct !== null
+                ? { color: currentChangePct > 0 ? 'var(--home-price-up)' : currentChangePct < 0 ? 'var(--home-price-down)' : undefined }
+                : undefined
+              }
+            >
+              {currentPrice?.toFixed(2) ?? '--'}
+              {currentChangePct !== undefined && currentChangePct !== null && (
+                <span className="ml-1 text-xs font-medium">
+                  ({currentChangePct >= 0 ? '+' : ''}{currentChangePct.toFixed(2)}%)
+                </span>
+              )}
+            </div>
+          </div>
+          <MetricCard
+            label="预测终值"
+            value={summary.predFinalClose?.toFixed(2) ?? '--'}
+            className={changeClass}
+          />
+          <MetricCard
+            label="区间涨跌幅"
+            value={`${changeSign}${summary.predChangePct?.toFixed(2) ?? '--'}%`}
+            className={changeClass}
+          />
+          <MetricCard
+            label="多空比"
+            value={`${summary.upDays ?? '--'}阳 / ${summary.downDays ?? '--'}阴`}
+            className="border-border/50 bg-card/50"
+          />
+        </div>
+      )}
+
+      {/* ── K 线图区域 ─────────────────────────────────── */}
+      {data?.historicalData && data.historicalData.length > 0 && (
+        <>
+          {isFullscreen ? renderFullscreenPortal() : (
+            <div className="relative px-4 pt-4 pb-2">
+              {renderChartArea()}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ── 空状态 / 首次加载 ─────────────────────────── */}
+      {!data && !error && (
+        <div className="flex flex-col items-center justify-center py-14 px-6 text-muted-text">
+          {loading ? (
+            <>
+              <RefreshCw className="h-8 w-8 animate-spin text-primary mb-3" />
+              <div className="text-sm font-medium text-foreground">Kronos 推理中，请稍候…</div>
+              <div className="mt-1 text-xs text-muted-text">首次加载模型约需 10–30 秒</div>
+            </>
+          ) : (
+            <>
+              <div className="w-14 h-14 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center mb-3">
+                <svg className="w-7 h-7 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
+                </svg>
+              </div>
+              <div className="text-sm text-center text-foreground font-medium">选择模型参数后点击预测</div>
+              <div className="text-xs text-muted-text text-center mt-1">
+                使用 <span className="font-medium text-primary">Kronos</span> 时序大模型生成未来 K 线预测
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ── 免责声明 ──────────────────────────────────── */}
+      <div className="px-5 py-2.5 border-t border-border bg-background/20">
+        <p className="text-[11px] text-muted-text leading-relaxed">
+          ⚠️ 以上预测结果由 Kronos AI 概率模型生成，仅供技术研究与参考，不构成任何投资建议。市场存在不确定性，请谨慎决策。
+        </p>
+      </div>
+    </div>
+  );
+};

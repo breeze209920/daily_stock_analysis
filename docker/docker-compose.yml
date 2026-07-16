@@ -1,0 +1,55 @@
+name: daily-stock-analysis
+services:
+  analyzer:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: stock-analyzer
+    mem_limit: 768M        # stock-analyzer 峰值约 460MB，给 300MB 余量
+    memswap_limit: 1536M   # swap 缓冲防 OOM
+    env_file:
+      - ../.env
+    environment: &common_env
+      - TZ=Asia/Shanghai
+      - WEBUI_HOST=0.0.0.0
+      - MALLOC_ARENA_MAX=2
+      - OMP_NUM_THREADS=1
+      - MKL_NUM_THREADS=1
+    logging: &common_logging
+      driver: json-file
+      options:
+        max-file: '3'
+        max-size: 10m
+    restart: unless-stopped
+    volumes: &common_volumes
+      - ../data:/app/data
+      - ../logs:/app/logs
+      - ../reports:/app/reports
+      - ../strategies:/app/strategies:ro
+      - ../longbridge_tokens:/home/dsa/.longbridge
+      - ../static:/app/static:ro
+      - ../src:/app/src:ro
+
+  server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command:
+      - python
+      - main.py
+      - --serve-only
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    container_name: stock-server
+    mem_limit: 2048M       # 提升到 2GB：LiteLLM+pandas+多线程峰值约 1.1-1.4GB
+    memswap_limit: 4096M   # 允许 2GB swap 缓冲，防止 OOM Kill → 502
+    env_file:
+      - ../.env
+    environment: *common_env
+    logging: *common_logging
+    ports:
+      - 8000:8000
+    restart: unless-stopped
+    volumes: *common_volumes
