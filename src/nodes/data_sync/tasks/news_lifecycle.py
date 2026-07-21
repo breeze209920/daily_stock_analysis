@@ -15,7 +15,7 @@ from typing import Dict, Any, Optional
 
 from src.agent_core.base import BaseTask
 from src.agent_core.settings import settings
-from src.agent_src.collector.lifecycle import NewsLifecycleManager
+from src.nodes.data_sync.collector.lifecycle import NewsLifecycleManager
 
 
 class NewsLifecycleTask(BaseTask):

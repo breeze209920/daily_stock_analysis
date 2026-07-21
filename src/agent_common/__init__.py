@@ -6,7 +6,7 @@ Stock Agent Common Library
 from src.agent_common.logger import get_logger, setup_loki_handler
 from src.agent_common.utils.crypto import hash_password, verify_password
 from src.agent_common.utils.converters import convert_numpy_types, safe_float, safe_int
-from common import enums
+from src.agent_common import enums
 
 __all__ = [
     # 日志

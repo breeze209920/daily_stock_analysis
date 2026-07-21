@@ -25,14 +25,14 @@ apiClient.interceptors.response.use(
         return apiClient.request(config);
       } : undefined;
       
-      if (!(error.config as any)?.silent) {
+      if (!(error.config as Record<string, unknown>)?.silent) {
         store.showAlert('network_error', retryCallback);
       }
       attachParsedApiError(error);
       return Promise.reject(error);
     }
 
-    const isSilent = (error.config as any)?.silent;
+    const isSilent = (error.config as Record<string, unknown>)?.silent;
 
     if (error.response?.status === 401 && !isSilent) {
       const store = useGlobalAlertStore.getState();

@@ -43,7 +43,7 @@ class RedisSettings(BaseSettings):
         extra="ignore",
     )
     
-    host: str = "localhost"
+    host: str = "sex-mall-redis"
     port: int = 6379
     password: Optional[SecretStr] = None
     db: int = 0
@@ -73,7 +73,7 @@ class MongoSettings(BaseSettings):
         extra="ignore",
     )
     
-    host: str = "localhost"
+    host: str = "dsa-mongo"
     port: int = 27017
     username: Optional[str] = None
     password: Optional[SecretStr] = None

@@ -283,9 +283,9 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         timeVisible:           !hasVolume && !showMACD && !showRSI,
         secondsVisible:        false,
         fixRightEdge:          true,
-        rightOffset:           5,
+        rightOffset:           0,
         shiftVisibleRangeOnNewBar: true,
-        rightBarStaysOnScroll: false,
+        rightBarStaysOnScroll: true,
       },
       handleScroll: { vertTouchDrag: false },
       crosshair: {
@@ -382,9 +382,9 @@ export const KLineChart: React.FC<KLineChartProps> = ({
           timeVisible:    !showMACD && !showRSI,
           secondsVisible: false,
           fixRightEdge:   true,
-          rightOffset:    5,
+          rightOffset:    0,
           shiftVisibleRangeOnNewBar: true,
-          rightBarStaysOnScroll: false,
+          rightBarStaysOnScroll: true,
         },
         crosshair: { mode: 1 },
         handleScroll: { vertTouchDrag: false },
@@ -430,9 +430,9 @@ export const KLineChart: React.FC<KLineChartProps> = ({
           timeVisible: !showRSI, 
           secondsVisible: false,
           fixRightEdge: true,
-          rightOffset: 5,
+          rightOffset: 0,
           shiftVisibleRangeOnNewBar: true,
-          rightBarStaysOnScroll: false 
+          rightBarStaysOnScroll: true 
         },
         crosshair: { mode: 1 },
         handleScroll: { vertTouchDrag: false },
@@ -466,9 +466,9 @@ export const KLineChart: React.FC<KLineChartProps> = ({
           timeVisible: true, 
           secondsVisible: false,
           fixRightEdge: true,
-          rightOffset: 5,
+          rightOffset: 0,
           shiftVisibleRangeOnNewBar: true,
-          rightBarStaysOnScroll: false
+          rightBarStaysOnScroll: true
         },
         crosshair: { mode: 1 },
         handleScroll: { vertTouchDrag: false },
@@ -486,24 +486,42 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       rsiChart.timeScale().fitContent();
     }
 
-      if (showCrosshairSync) {
-        const allCharts = [chart, volumeChart, macdChart, rsiChart].filter(Boolean) as IChartApi[];
-        allCharts.forEach((c) => {
-          c.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-            if (range) {
+      const allCharts = [chart, volumeChart, macdChart, rsiChart].filter(Boolean) as IChartApi[];
+      const totalDataPoints = historicalData.length + predictedData.length;
+      const maxLogicalIndex = Math.max(0, totalDataPoints - 1);
+
+      allCharts.forEach((c) => {
+        c.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+          if (range) {
+            let clampedRange = range;
+            // 严格限制横向放大/拖拽的边界，始终将最新数据点作为右侧显示边界，防止未来日期空白区域被显示
+            if (range.to > maxLogicalIndex) {
+              clampedRange = {
+                from: (maxLogicalIndex - (range.to - range.from)) as any,
+                to: maxLogicalIndex as any,
+              };
+              try {
+                // 如果是当前正在操作的图表，直接修正它的边界
+                c.timeScale().setVisibleLogicalRange(clampedRange);
+              } catch {
+                // ignore
+              }
+            }
+
+            if (showCrosshairSync) {
               allCharts.forEach((other) => {
                 if (other !== c) {
                   try {
-                    other.timeScale().setVisibleLogicalRange(range);
+                    other.timeScale().setVisibleLogicalRange(clampedRange);
                   } catch {
                     // ignore sync errors
                   }
                 }
               });
             }
-          });
+          }
         });
-      }
+      });
 
 
     // ── ResizeObserver 精确响应 ───────────────────────────────────────

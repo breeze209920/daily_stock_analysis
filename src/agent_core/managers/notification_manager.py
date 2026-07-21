@@ -11,9 +11,9 @@ import asyncio
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 
-from src.agent_src.agent_core.base import BaseManager
-from src.agent_src.agent_core.settings import settings
-from src.agent_src.agent_core.protocols import StrategyAlert
+from src.agent_core.base import BaseManager
+from src.agent_core.settings import settings
+from src.agent_core.protocols import StrategyAlert
 
 from src.notification import get_notification_service
 

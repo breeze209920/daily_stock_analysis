@@ -11,8 +11,8 @@ import asyncio
 from typing import Optional, List, Dict, Any, AsyncGenerator
 import logging
 
-from src.agent_src.agent_core.base import BaseManager
-from src.agent_src.agent_core.settings import settings
+from src.agent_core.base import BaseManager
+from src.agent_core.settings import settings
 
 from src.llm.backend_registry import resolve_generation_backend_id
 from src.llm.litellm_backend import LiteLLMGenerationBackend
@@ -25,8 +25,8 @@ class LLMManager(BaseManager):
         self._semaphore: Optional[asyncio.Semaphore] = None
         self._total_prompt_tokens = 0
         self._total_completion_tokens = 0
-        # 使用 DSA LiteLLM 后端作为底层实现
-        self._backend = LiteLLMGenerationBackend()
+        import litellm
+        self._backend = LiteLLMGenerationBackend(completion_callable=litellm.completion)
 
     async def initialize(self) -> None:
         if self._initialized:

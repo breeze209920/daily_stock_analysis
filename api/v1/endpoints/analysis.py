@@ -1457,6 +1457,13 @@ async def forecast_klines(
     - 返回预测摘要统计（summary）
     """
     import functools
+    # 拦截大盘复盘伪代码，避免无效请求触发数据源熔断
+    if (request.stock_code or "").upper() == "MARKET":
+        return ForecastResponse(
+            success=False,
+            stock_code=request.stock_code,
+            error="大盘复盘不支持 K 线预测，请切换到个股后使用此功能。",
+        )
     # Kronos 推理（含首次模型加载）耗时较长：
     # · 首次加载 model 约 30-60s
     # · CPU 推理 120 根 K 线约 60-180s
@@ -1503,7 +1510,48 @@ async def forecast_klines(
         # 将嵌套 summary dict 转为 Pydantic 模型
         summary_raw = result.pop("summary", None)
         summary = ForecastSummary(**summary_raw) if summary_raw else None
-        return ForecastResponse(**result, summary=summary)
+        
+        ai_judgment = None
+        if result.get("success") and summary_raw:
+            try:
+                from src.config import get_config
+                from src.llm.backend_factory import create_generation_backend
+                
+                llm = create_generation_backend(get_config())
+                prompt = (
+                    f"你是一个资深的量化交易分析师。\n"
+                    f"请基于以下时序预测大模型（Kronos）对股票 {request.stock_code} 的预测结果，给出2-3句话的“综合趋势判定”。\n\n"
+                    f"预测数据：\n"
+                    f"- 预测起点收盘价: {summary_raw.get('last_close')}\n"
+                    f"- 预测期末收盘价: {summary_raw.get('pred_final_close')}\n"
+                    f"- 预测涨跌幅: {summary_raw.get('pred_change_pct')}%\n"
+                    f"- 预测期间最高价: {summary_raw.get('pred_max_close')}\n"
+                    f"- 预测期间最低价: {summary_raw.get('pred_min_close')}\n"
+                    f"- 上涨交易天数: {summary_raw.get('up_days')} 天\n"
+                    f"- 下跌交易天数: {summary_raw.get('down_days')} 天\n"
+                    f"- 胜率(阳线占比): {summary_raw.get('up_ratio')}%\n\n"
+                    f"要求：\n"
+                    f"1. 语言简练，直接给出方向性判断（如短期看涨、偏空震荡、先抑后扬等）。\n"
+                    f"2. 指出潜在的空间（基于最高/最低价）和确定性（基于胜率）。\n"
+                    f"3. 语气客观客观，不加任何免责声明。"
+                )
+                
+                # 直接调用生成逻辑
+                gen_result = llm.generate(
+                    prompt=prompt,
+                    system_prompt="你是一个资深的股票分析师，输出必须简明扼要。",
+                    generation_config={
+                        "temperature": 0.5,
+                        "max_tokens": 150,
+                        "model_type": "standard"
+                    }
+                )
+                ai_judgment = gen_result.text
+                logger.info(f"[forecast] AI 综合趋势判定生成成功: {ai_judgment[:20]}...")
+            except Exception as e:
+                logger.error(f"[forecast] AI 判定生成失败: {e}")
+
+        return ForecastResponse(**result, summary=summary, ai_judgment=ai_judgment)
 
     except ImportError:
         return ForecastResponse(

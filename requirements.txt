@@ -80,3 +80,4 @@ arize-phoenix>=0.1.0
 # RPC
 grpcio>=1.60.0
 grpcio-tools>=1.60.0
+email-validator>=2.0.0

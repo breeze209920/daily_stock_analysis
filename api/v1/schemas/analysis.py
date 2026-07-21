@@ -254,6 +254,7 @@ class ForecastResponse(BaseModel):
     historical_data: Optional[List[Dict[str, Any]]] = None
     predicted_data: Optional[List[Dict[str, Any]]] = None
     summary: Optional[ForecastSummary] = None
+    ai_judgment: Optional[str] = Field(None, description="AI 综合趋势判定（基于预测数据生成）")
     error: Optional[str] = None
 
 

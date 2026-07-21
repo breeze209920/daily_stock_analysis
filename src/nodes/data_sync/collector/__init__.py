@@ -19,7 +19,7 @@ Example:
     result = await multi_source_collector.collect()
     
     # 手动聚类
-    from src.agent_src.collector import EventClusterEngine
+    from src.nodes.data_sync.collector import EventClusterEngine
     engine = EventClusterEngine()
     result = await engine.process_pending_news()
 """

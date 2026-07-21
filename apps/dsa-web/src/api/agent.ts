@@ -16,6 +16,12 @@ export interface ChatStreamRequest extends ChatRequest {
   context?: unknown;
 }
 
+export interface WorkflowStreamRequest {
+  workflow_name: string;
+  parameters?: Record<string, unknown>;
+  session_id?: string;
+}
+
 export interface ChatResponse {
   success: boolean;
   content: string;
@@ -89,6 +95,59 @@ export const agentApi = {
   ): Promise<Response> {
     const base = API_BASE_URL || '';
     const url = `${base}/api/v1/agent/chat/stream`;
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        credentials: 'include',
+        signal: options?.signal,
+      });
+
+      if (response.ok) {
+        return response;
+      }
+
+      const contentType = response.headers.get('content-type') || '';
+      let responseData: unknown = null;
+      if (contentType.includes('application/json')) {
+        responseData = await response.json().catch(() => null);
+      } else {
+        responseData = await response.text().catch(() => null);
+      }
+
+      const parsed = parseApiError({
+        response: {
+          status: response.status,
+          statusText: response.statusText,
+          data: responseData,
+        },
+      });
+      throw createApiError(parsed, {
+        response: {
+          status: response.status,
+          statusText: response.statusText,
+          data: responseData,
+        },
+      });
+    } catch (error: unknown) {
+      if (isApiRequestError(error)) {
+        throw error;
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error;
+      }
+
+      const parsed = parseApiError(error);
+      throw createApiError(parsed, { cause: error });
+    }
+  },
+  async startWorkflowStream(
+    payload: WorkflowStreamRequest,
+    options?: ChatStreamOptions,
+  ): Promise<Response> {
+    const base = API_BASE_URL || '';
+    const url = `${base}/api/v1/agent/workflows/stream`;
     try {
       const response = await fetch(url, {
         method: 'POST',

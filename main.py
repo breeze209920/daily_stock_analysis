@@ -28,6 +28,13 @@ import multiprocessing
 import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+import sys
+import subprocess
+try:
+    import apscheduler
+except ImportError:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "apscheduler", "--user"])
+    import apscheduler
 
 from dotenv import dotenv_values
 from src.config import setup_env
@@ -1044,7 +1051,6 @@ def start_api_server(host: str, port: int, config: Config) -> None:
         "host": host,
         "port": port,
         "log_level": level_name,
-        "log_config": None,
         # 保持连接超时：比多数反向代理 read_timeout(60s) 宽裕，
         # 防止 SSE 长连接被代理层意外切断触发 502。
         "timeout_keep_alive": 75,
@@ -1092,7 +1098,7 @@ def start_api_server(host: str, port: int, config: Config) -> None:
     thread = threading.Thread(target=run_server, daemon=True)
     thread.start()
 
-    timeout_seconds = 3.0
+    timeout_seconds = 60.0
     wait_deadline = time.time() + timeout_seconds
     while time.time() < wait_deadline:
         if startup_error:
@@ -1364,7 +1370,7 @@ def main() -> int:
             start_api_server(host=args.host, port=args.port, config=config)
             bot_clients_started = True
         except Exception as e:
-            logger.error(f"启动 FastAPI 服务失败: {e}")
+            logger.exception(f"启动 FastAPI 服务失败: {e}")
             if args.serve_only:
                 return 1
             start_serve = False

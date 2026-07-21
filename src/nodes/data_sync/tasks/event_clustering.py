@@ -13,7 +13,7 @@ from typing import Dict, Any, Optional
 
 from src.agent_core.base import BaseTask
 from src.agent_core.settings import settings
-from src.agent_src.collector.event_cluster import EventClusterEngine
+from src.nodes.data_sync.collector.event_cluster import EventClusterEngine
 
 
 class EventClusteringTask(BaseTask):

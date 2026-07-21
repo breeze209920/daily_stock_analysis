@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - [新功能] 全面集成 StockAgent 项目核心功能（AI 智能分析、多因子选股、向量化回测、多源新闻聚合等），将后台推理、监听、回测节点无缝挂载托管至主项目 FastAPI 的生命周期 (`app_lifespan`)。
 - [改进] 重写前端实时行情接口 (`/api/v1/stocks/realtime`)，彻底抛弃本地数据库过时数据，直连底层多数据源路由 (`DataFetcherManager`)，消除刷新迟滞，实现与 Kronos 预测同源同频的毫秒级价格更新。
 - [改进] 原 StockAgent API 路由完全合并入 `apps/dsa-vue` 和主后端，废弃独立运行方式，统一底层配置池、通知推送及大模型调用鉴权，显著降低系统部署与维护心智负担。
+- [新功能] 暴露“深度工作流”前台 UI 页面，默认支持大盘复盘。
+- [改进] 默认切换底层引擎为 Multi-Agent 架构。
+- [改进] 合并 Kronos 训练微调脚本，补齐时间序列重训能力。
+- [chore] 瘦身安全移除旧版 StockAgent 失效的 RAG 和 Processor 死代码，消除双框架冗余。
+- [修复] `docker-compose.yml` 运行时 pip install 列表补充 `email-validator`，修复服务器旧镜像缺失该包导致 FastAPI 启动失败、站点持续返回 502 Bad Gateway 的问题。
 
 <!-- 新条目格式：- [类型] 描述（类型取值：新功能/改进/修复/文档/测试/chore）-->
 <!-- 每条独立一行追加到本段末尾，无需分类标题，合并时冲突最小 -->

@@ -63,6 +63,7 @@ export interface ForecastResponse {
   historicalData?: ForecastKLineBar[];
   predictedData?: ForecastKLineBar[];
   summary?: ForecastSummary;
+  aiJudgment?: string;
   error?: string;
 }
 

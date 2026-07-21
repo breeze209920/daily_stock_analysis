@@ -120,7 +120,7 @@ class ForecastService:
         """延迟加载 Kronos 模型；同类型已加载则直接返回 True。"""
         with self._lock:
             if self._loaded_model_type == model_type and self._predictor is not None:
-            return True
+                return True
 
         if model_type not in MODEL_REGISTRY:
             logger.error("[Kronos] 未知模型类型: %s，可选: %s", model_type, list(MODEL_REGISTRY))

@@ -93,7 +93,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
       />
 
       {/* 走势预测面板（放在狙击点位上方） */}
-      {meta.stockCode && meta.stockCode !== 'MARKET' && meta.reportType !== 'market_review' && (
+      {meta.stockCode && meta.stockCode !== 'MARKET' && (meta.reportType as string) !== 'market_review' && (
         <div className="space-y-3">
           <PredictionPanel 
             stockCode={meta.stockCode} 

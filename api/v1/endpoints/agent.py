@@ -469,3 +469,73 @@ async def agent_chat_stream(request: ChatRequest):
             "Connection": "keep-alive",
         },
     )
+
+class WorkflowRequest(BaseModel):
+    workflow_name: str
+    parameters: Dict[str, Any] = Field(default_factory=dict)
+    session_id: Optional[str] = None
+
+@router.post("/workflows/stream")
+async def agent_workflow_stream(request: WorkflowRequest):
+    """
+    Execute a predefined Agent workflow (e.g. review_workflow) and stream results.
+    """
+    config = get_config()
+    if not config.is_agent_available():
+        raise HTTPException(status_code=400, detail="Agent mode is not enabled")
+        
+    session_id = request.session_id or str(uuid.uuid4())
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+    
+    async def event_generator():
+        try:
+            from src.agent_src.llm.service import llm_service
+            if not getattr(llm_service, '_initialized', False):
+                await llm_service.initialize()
+                
+            workflow_name = request.workflow_name
+            parameters = request.parameters
+            
+            await queue.put({
+                "type": "stage_start",
+                "stage": workflow_name,
+                "message": f"Starting workflow {workflow_name}...",
+            })
+            
+            if workflow_name == "market_review":
+                from src.agent_src.workflows.review_workflow import ReviewWorkflow
+                workflow = ReviewWorkflow(llm_service)
+                trade_date = parameters.get("trade_date")
+                result = await workflow.run(trade_date=trade_date)
+                
+                content = result.get("report", "")
+                success = "errors" not in result or not result["errors"]
+                
+                await queue.put({
+                    "type": "done",
+                    "success": success,
+                    "content": content,
+                    "error": str(result.get("errors", [])) if not success else None,
+                    "session_id": session_id,
+                })
+            else:
+                raise ValueError(f"Unknown workflow: {workflow_name}")
+                
+        except Exception as exc:
+            logger.error(f"Workflow stream error: {exc}")
+            await queue.put({"type": "error", "message": str(exc)})
+            
+        while not queue.empty():
+            event = await queue.get()
+            yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )

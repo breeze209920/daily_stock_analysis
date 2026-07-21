@@ -170,7 +170,7 @@ class MetricsCollector:
     - 告警阈值检查
     
     Example:
-        from src.agent_src.collector.metrics import metrics_collector
+        from src.nodes.data_sync.collector.metrics import metrics_collector
         
         # 记录采集
         metrics_collector.record_fetch(source="gov", priority=5, success=True, duration_ms=100)

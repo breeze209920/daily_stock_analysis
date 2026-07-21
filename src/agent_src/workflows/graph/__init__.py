@@ -7,13 +7,14 @@ LangGraph 工作流核心
 - 状态定义类
 """
 
-from .state import ReviewState, BaseWorkflowState
+from .state import ReviewState, BaseWorkflowState, StockAnalysisState
 from .builder import GraphBuilder
 from .nodes import create_agent_node, create_async_node
 
 __all__ = [
     "ReviewState",
     "BaseWorkflowState",
+    "StockAnalysisState",
     "GraphBuilder",
     "create_agent_node",
     "create_async_node",

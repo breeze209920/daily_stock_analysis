@@ -4,9 +4,9 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
+    command: >
+      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple pydantic-settings redis motor pymongo pymilvus passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator && python main.py"
     container_name: stock-analyzer
-    mem_limit: 768M        # stock-analyzer 峰值约 460MB，给 300MB 余量
-    memswap_limit: 1536M   # swap 缓冲防 OOM
     env_file:
       - ../.env
     environment: &common_env
@@ -29,22 +29,19 @@ services:
       - ../longbridge_tokens:/home/dsa/.longbridge
       - ../static:/app/static:ro
       - ../src:/app/src:ro
-
+      - ../api:/app/api:ro
+      - ../bot:/app/bot:ro
+      - ../agent_config:/app/agent_config:ro
+      - ../requirements.txt:/app/requirements.txt:ro
+      - ../requirements-ml.txt:/app/requirements-ml.txt:ro
+      - ../main.py:/app/main.py:ro
   server:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    command:
-      - python
-      - main.py
-      - --serve-only
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8000"
+    command: >
+      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple pydantic-settings redis motor pymongo pymilvus passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator && python main.py --serve-only --host 0.0.0.0 --port 8000"
     container_name: stock-server
-    mem_limit: 2048M       # 提升到 2GB：LiteLLM+pandas+多线程峰值约 1.1-1.4GB
-    memswap_limit: 4096M   # 允许 2GB swap 缓冲，防止 OOM Kill → 502
     env_file:
       - ../.env
     environment: *common_env
