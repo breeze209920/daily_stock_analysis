@@ -1,11 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react';
+import { UiLanguageToggle } from '../i18n/UiLanguageToggle';
+import { ThemeToggle } from '../theme/ThemeToggle';
+
 
 interface MarketWeatherRadarProps {
   score?: number;       // 0 to 100
   trend?: 'up' | 'down' | 'flat';
   historyScores?: number[];  // 最近 N 次复盘情绪分数（用于迷你折线）
+  children?: React.ReactNode;
 }
 
 /** 根据分数返回情绪类别 */
@@ -155,6 +159,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   score,
   trend,
   historyScores = [],
+  children,
 }) => {
   const sentiment = getSentiment(score);
   const theme = SENTIMENT_THEME[sentiment];
@@ -318,9 +323,15 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
 
         {/* 标题 + 描述 */}
         <div className="flex-1 min-w-0">
-          <h2 className="text-[10px] sm:text-xs font-semibold tracking-widest uppercase text-muted-text mb-0.5 sm:mb-1">
-            {'大盘天气预报'}
-          </h2>
+          <div className="flex items-center gap-2 mb-0.5 sm:mb-1">
+            <h2 className="text-[10px] sm:text-xs font-semibold tracking-widest uppercase text-muted-text m-0">
+              大盘天气预报
+            </h2>
+            <div className="flex items-center gap-1 opacity-70 hover:opacity-100 transition-opacity transform scale-75 origin-left">
+              <UiLanguageToggle />
+              <ThemeToggle variant="icon" />
+            </div>
+          </div>
           <p className="text-xs sm:text-sm font-semibold text-foreground leading-snug">
             {getSentimentText(score)}
           </p>
@@ -362,6 +373,11 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
             </div>
           ))}
         </div>
+        {children && (
+          <div className="ml-2 pl-2 border-l border-border/30 flex items-center justify-center">
+            {children}
+          </div>
+        )}
       </div>
     </motion.div>
   );
