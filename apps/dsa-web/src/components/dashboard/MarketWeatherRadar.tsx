@@ -228,7 +228,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
       initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: 'easeOut' }}
-      className="relative flex flex-row items-center justify-between gap-2 sm:gap-5 p-3 sm:p-5 mb-4 overflow-hidden border shadow-xl backdrop-blur-xl bg-card/70 border-border/30 rounded-2xl sm:rounded-3xl transition-all duration-300 hover:shadow-2xl hover:border-border/50"
+      className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-5 p-3 sm:p-5 mb-4 overflow-hidden border shadow-xl backdrop-blur-xl bg-card/70 border-border/30 rounded-2xl sm:rounded-3xl transition-all duration-300 hover:shadow-2xl hover:border-border/50"
       style={{ background: theme.bg !== 'transparent' ? `color-mix(in srgb, ${theme.bg} 80%, transparent)` : undefined }}
     >
       {/* 极光背景光晕 */}
@@ -238,16 +238,17 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         aria-hidden="true"
       />
 
-      {/* ── 左侧区块：仪表盘 + 标题描述 ── */}
+      {/* ── 上行 / 桌面左侧：仪表盘 + 文字 + 信号灯 ── */}
       <div className="flex items-center gap-2 sm:gap-4 flex-1 min-w-0">
-        <div className="relative w-14 h-14 sm:w-28 sm:h-28 flex-shrink-0">
+
+        {/* 仪表盘 SVG */}
+        <div className="relative w-[52px] h-[52px] sm:w-28 sm:h-28 flex-shrink-0">
           <svg
             viewBox="0 0 112 112"
             className="w-full h-full"
             style={{ overflow: 'visible' }}
             aria-label={`市场情绪仪表盘，当前分数 ${animatedScore ?? '--'}`}
           >
-            {/* 发光滤镜 */}
             <defs>
               <filter id="arcGlow">
                 <feGaussianBlur stdDeviation="2.5" result="blur" />
@@ -257,17 +258,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
                 </feMerge>
               </filter>
             </defs>
-
-            {/* 底弧（轨道） */}
-            <path
-              d={trackPath}
-              fill="none"
-              stroke="rgba(128,128,128,0.15)"
-              strokeWidth="6"
-              strokeLinecap="round"
-            />
-
-            {/* 进度弧（带动画） */}
+            <path d={trackPath} fill="none" stroke="rgba(128,128,128,0.15)" strokeWidth="6" strokeLinecap="round" />
             {progressPath && (
               <path
                 d={progressPath}
@@ -283,83 +274,45 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
                 }}
               />
             )}
-
-            {/* 中心分数 */}
-            <text
-              x="56" y="52"
-              textAnchor="middle"
-              dominantBaseline="middle"
-              fontSize="22"
-              fontWeight="800"
-              fontFamily="monospace"
-              fill={theme.arc}
-            >
+            <text x="56" y="52" textAnchor="middle" dominantBaseline="middle" fontSize="22" fontWeight="800" fontFamily="monospace" fill={theme.arc}>
               {animatedScore ?? '--'}
             </text>
-
-            {/* 分数副标签 */}
-            <text
-              x="56" y="68"
-              textAnchor="middle"
-              fontSize="10"
-              fill="currentColor"
-              style={{ fill: 'rgba(128,128,128,0.7)' }}
-            >
+            <text x="56" y="68" textAnchor="middle" fontSize="10" fill="currentColor" style={{ fill: 'rgba(128,128,128,0.7)' }}>
               / 100
             </text>
-
-            {/* 情绪标签 */}
-            <text
-              x="56" y="82"
-              textAnchor="middle"
-              fontSize="9"
-              fontWeight="600"
-              style={{ fill: theme.arc, letterSpacing: '0.05em' }}
-            >
+            <text x="56" y="82" textAnchor="middle" fontSize="9" fontWeight="600" style={{ fill: theme.arc, letterSpacing: '0.05em' }}>
               {theme.label}
             </text>
           </svg>
         </div>
 
-        {/* 标题 + 描述 */}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-0.5 sm:mb-1">
-            <h2 className="text-[10px] sm:text-xs font-semibold tracking-widest uppercase text-muted-text m-0">
-              大盘天气预报
+        {/* 标题 + 描述（中间区域） */}
+        <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+          {/* 标题行：标题 + 语言/主题切换 */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <h2 className="text-[10px] sm:text-xs font-semibold tracking-widest uppercase text-muted-text m-0 whitespace-nowrap">
+              大盘天气
             </h2>
-            <div className="flex items-center gap-1 opacity-70 hover:opacity-100 transition-opacity transform scale-75 origin-left">
+            <div className="flex items-center gap-0.5 opacity-60 hover:opacity-100 transition-opacity scale-75 origin-left">
               <UiLanguageToggle />
               <ThemeToggle variant="icon" />
             </div>
           </div>
-          <p className="text-xs sm:text-sm font-semibold text-foreground leading-snug">
+
+          {/* 趋势行（移动端简化，紧凑显示） */}
+          <div className="flex items-center gap-1">
+            <span className={`${trendColor} flex items-center`}>{trend !== undefined && trendIcon}</span>
+            <span className="text-[10px] sm:text-xs font-medium truncate" style={{ color: theme.arc }}>{trendText}</span>
+          </div>
+
+          {/* 描述（移动端用更短的行，最多两行） */}
+          <p className="text-[11px] sm:text-sm font-semibold text-foreground leading-snug line-clamp-2">
             {getSentimentText(score)}
           </p>
         </div>
-      </div>
 
-      {/* ── 右侧区块：趋势走势 + 信号灯 ── */}
-      <div className="flex flex-row items-center justify-end gap-3 sm:gap-6 pt-0 border-0 flex-shrink-0">
-        
-        {/* 趋势 + 迷你折线 */}
-        <div className="flex flex-col gap-1 sm:gap-2">
-          <div className="flex items-center gap-1 text-[10px] sm:text-xs font-medium" style={{ color: theme.arc }}>
-            {trend !== undefined && (
-              <span className={trendColor}>{trendIcon}</span>
-            )}
-            <span>{trendText}</span>
-          </div>
-
-          {historyScores.length >= 2 && (
-            <div className="flex flex-col gap-0.5 hidden sm:flex">
-              <span className="text-[9px] text-muted-text uppercase tracking-wide hidden sm:inline-block">近期走势</span>
-              <MiniSparkline scores={historyScores} color={theme.arc} />
-            </div>
-          )}
-        </div>
-
-        {/* 信号灯 */}
-        <div className="flex flex-col gap-1 sm:gap-2 items-end">
+        {/* 信号灯（始终显示，移动端更紧凑） */}
+        <div className="flex flex-col gap-1 sm:gap-2 items-end flex-shrink-0">
           {signals.map((sig) => (
             <div key={sig.key} className="flex items-center gap-1.5">
               <span
@@ -373,13 +326,24 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
             </div>
           ))}
         </div>
-        {children && (
-          <div className="ml-2 pl-2 border-l border-border/30 flex items-center justify-center">
-            {children}
+
+        {/* 迷你折线（仅桌面显示） */}
+        {historyScores.length >= 2 && (
+          <div className="hidden sm:flex flex-col gap-0.5">
+            <span className="text-[9px] text-muted-text uppercase tracking-wide">近期走势</span>
+            <MiniSparkline scores={historyScores} color={theme.arc} />
           </div>
         )}
       </div>
+
+      {/* ── 下行（移动端）/ 桌面右侧：children 系统控制区 ── */}
+      {children && (
+        <div className="w-full sm:w-auto border-t sm:border-t-0 sm:border-l border-border/20 pt-2 sm:pt-0 sm:pl-3 sm:ml-1 flex items-center justify-center sm:justify-end">
+          {children}
+        </div>
+      )}
     </motion.div>
   );
 };
-// CACHE_BUST=1784168128
+// CACHE_BUST=1784621000
+

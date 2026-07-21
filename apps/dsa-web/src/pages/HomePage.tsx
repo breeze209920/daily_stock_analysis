@@ -793,14 +793,16 @@ const HomePage: React.FC = () => {
             trend={marketTrend}
             historyScores={marketHistoryScores}
           >
-            <div className="flex flex-col gap-3 min-w-[240px] pl-2">
+            <div className="flex flex-col gap-2 w-full sm:min-w-[240px] sm:pl-2">
+              {/* 系统控制中心标题行 */}
               <div className="flex items-center justify-between text-xs font-medium text-muted-text">
-                <span>系统控制中心</span>
-                <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-600 border border-green-500/20">
+                <span className="hidden sm:inline">系统控制中心</span>
+                <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-600 border border-green-500/20 text-xs">
                   <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
                   正常
                 </span>
               </div>
+              {/* 操作按钮：移动端一行两列，更紧凑 */}
               <div className="flex gap-2">
                 <button
                   onClick={() => navigate('/workflows')}
@@ -822,12 +824,14 @@ const HomePage: React.FC = () => {
                   任务面板
                 </button>
               </div>
+              {/* 板块热力图：仅桌面显示，移动端省空间 */}
               {marketSectors && (marketSectors.top?.length || marketSectors.bottom?.length) ? (
-                <div className="mt-1 transform scale-90 origin-top">
+                <div className="hidden sm:block mt-1 transform scale-90 origin-top">
                   <SectorHeatmap sectors={marketSectors} />
                 </div>
               ) : null}
             </div>
+
           </MarketWeatherRadar>
         </div>
 
