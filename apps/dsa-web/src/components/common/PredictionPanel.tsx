@@ -25,6 +25,7 @@ interface ForecastSnapshotData {
     down_days?: number;
     up_ratio?: number;
   };
+  ai_judgment?: string;
   error?: string;
 }
 
@@ -36,6 +37,7 @@ interface PredictionPanelProps {
    * 父组件可用此价格覆盖分析快照中的历史价格，实现两处价格显示同步。
    */
   onPriceUpdate?: (price: number, changePct?: number) => void;
+  initialAiJudgment?: string;
 }
 
 
@@ -79,10 +81,11 @@ const MetricCard: React.FC<{
   </div>
 );
 
-export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, initialData, onPriceUpdate }) => {
+export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, initialData, onPriceUpdate, initialAiJudgment }) => {
   const [loading,      setLoading]      = useState(false);
   const [error,        setError]        = useState<string | null>(null);
   const [data,         setData]         = useState<ForecastResponse | null>(null);
+  const [aiJudgment,   setAiJudgment]   = useState<string | null>(initialAiJudgment || null);
   const [params,       setParams]       = useState<PredictionParams>(DEFAULT_PARAMS);
   const [showAdv,      setShowAdv]      = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -142,6 +145,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
       });
       if (result.success) {
         setData(result);
+        if (result.aiJudgment) {
+          setAiJudgment(result.aiJudgment);
+        }
         // Kronos 后端在预测时会注入最新实时行情，summary.lastClose 是最新的收盘价
         // 通知父组件更新价格显示，使两处价格保持一致
         if (result.summary?.lastClose && result.summary.lastClose > 0) {
@@ -178,9 +184,17 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
           downDays:       initialData.summary.down_days        ?? 0,
           upRatio:        initialData.summary.up_ratio         ?? 0,
         } : undefined,
+        aiJudgment:     initialData.ai_judgment,
       };
       setData(mapped);
+      if (initialData.ai_judgment) {
+        setAiJudgment(initialData.ai_judgment);
+      } else if (initialAiJudgment) {
+        setAiJudgment(initialAiJudgment);
+      }
       setError(null);
+    } else if (initialAiJudgment) {
+      setAiJudgment(initialAiJudgment);
     }
     // 自动在后台触发刷新
     if (stockCode) {
@@ -261,43 +275,44 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
     <div className="mt-6 rounded-xl border border-border bg-card overflow-hidden animate-slide-in-up">
 
       {/* ── 标题栏 ──────────────────────────────────────── */}
-      <div className="flex items-center justify-between px-5 py-3 border-b border-border bg-card/50">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold text-foreground tracking-wide">Kronos K线预测</span>
-          <span className="text-[10px] font-medium text-muted-text px-1.5 py-0.5 rounded border border-border/60 bg-background/50">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2.5 sm:py-3 border-b border-border bg-card/50">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0 min-w-0">
+          <span className="text-[13px] sm:text-sm font-semibold text-foreground tracking-wide whitespace-nowrap">Kronos K线预测</span>
+          <span className="text-[9px] sm:text-[10px] font-medium text-muted-text px-1.5 py-0.5 rounded border border-border/60 bg-background/50 flex-shrink-0">
             Beta
           </span>
           {data && (
-            <span className="text-[10px] text-muted-text font-mono">
+            <span className="text-[9px] sm:text-[10px] text-muted-text font-mono truncate max-w-[60px] sm:max-w-none hidden xs:inline-block">
               {data.modelType ?? params.modelType}
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
           <button
-            className="flex items-center gap-1 text-xs text-muted-text hover:text-foreground transition-colors"
+            className="flex items-center gap-0.5 text-[11px] sm:text-xs text-muted-text hover:text-foreground transition-colors whitespace-nowrap"
             onClick={() => setShowAdv((v) => !v)}
             aria-expanded={showAdv}
             aria-label={showAdv ? '收起参数' : '展开高级参数'}
           >
             {showAdv ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            {showAdv ? '收起参数' : '高级参数'}
+            {showAdv ? '收起' : '高级'}
           </button>
           <Button
             onClick={fetchPrediction}
             disabled={loading}
             variant="primary"
             size="sm"
+            className="whitespace-nowrap px-2 sm:px-3 text-[11px] sm:text-xs h-7 sm:h-8"
           >
             {loading ? (
               <>
-                <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" />
                 预测中…
               </>
             ) : (
               <>
-                <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                预测未来走势
+                <RefreshCw className="mr-1 h-3.5 w-3.5" />
+                预测走势
               </>
             )}
           </Button>
@@ -473,6 +488,28 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {/* ── AI 综合趋势判定 ────────────────────────────── */}
+      {aiJudgment && (
+        <div className="px-5 pb-5">
+          <div className="rounded-xl bg-dsa-accent/5 border border-dsa-accent/20 p-4 relative overflow-hidden group">
+            <div className="absolute top-0 left-0 w-1 h-full bg-dsa-accent/60"></div>
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 text-dsa-accent shrink-0">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                </svg>
+              </div>
+              <div>
+                <h4 className="text-xs font-semibold text-dsa-accent uppercase tracking-wider mb-1.5 opacity-80">AI 综合趋势判定</h4>
+                <p className="text-sm text-dsa-text-primary leading-relaxed whitespace-pre-wrap">
+                  {aiJudgment}
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

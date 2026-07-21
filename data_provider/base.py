@@ -1277,6 +1277,11 @@ class DataFetcherManager:
         # Normalize code (strip SH/SZ prefix etc.)
         stock_code = normalize_stock_code(stock_code)
 
+        if stock_code.upper() == "MARKET":
+            logger.warning(f"[DataFetcherManager] 拒绝为虚拟代码 {stock_code} 获取日线数据")
+            # 虚拟市场复盘代码不应该请求真实行情接口，直接返回空结果以避免引发真实数据源断路器熔断
+            return pd.DataFrame(), "Dummy"
+
         fetchers = self._get_fetchers_snapshot()
         errors = []
         request_start = time.time()

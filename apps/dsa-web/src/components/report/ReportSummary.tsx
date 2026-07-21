@@ -93,33 +93,14 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
       />
 
       {/* 走势预测面板（放在狙击点位上方） */}
-      {meta.stockCode && (
+      {meta.stockCode && meta.stockCode !== 'MARKET' && meta.reportType !== 'market_review' && (
         <div className="space-y-3">
           <PredictionPanel 
             stockCode={meta.stockCode} 
             initialData={kronosPrediction}
             onPriceUpdate={handlePriceUpdate}
+            initialAiJudgment={aiForecast && aiForecast !== '数据缺失，无法判断' ? aiForecast : undefined}
           />
-          {aiForecast && (
-            <div className="px-1">
-              <div className="rounded-xl bg-dsa-accent/5 border border-dsa-accent/20 p-4 relative overflow-hidden group">
-                <div className="absolute top-0 left-0 w-1 h-full bg-dsa-accent/60"></div>
-                <div className="flex items-start gap-3">
-                  <div className="mt-0.5 text-dsa-accent shrink-0">
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                    </svg>
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-semibold text-dsa-accent uppercase tracking-wider mb-1.5 opacity-80">AI 综合趋势判定</h4>
-                    <p className="text-sm text-dsa-text-primary leading-relaxed">
-                      {aiForecast}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
