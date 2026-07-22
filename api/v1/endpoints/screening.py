@@ -1,7 +1,10 @@
 from fastapi import APIRouter, HTTPException, Depends
+from fastapi.responses import StreamingResponse
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 from datetime import datetime
+import asyncio
+import json
 from bson import ObjectId
 
 from api.v1.schemas.screening import (
@@ -195,6 +198,42 @@ async def get_screening_task_status(task_id: str):
         raise HTTPException(status_code=404, detail="Task not found")
         
     return task
+
+@router.get("/tasks/{task_id}/stream")
+async def stream_screening_task_status(task_id: str):
+    """通过 SSE 实时流式推送任务状态"""
+    mongo = get_mongo_manager()
+    db = mongo.db
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not connected")
+
+    async def event_generator():
+        last_status = None
+        while True:
+            # 获取任务最新状态
+            task = await db.screening_tasks.find_one({"_id": task_id})
+            if not task:
+                yield f"event: error\ndata: {json.dumps({'error': 'Task not found'})}\n\n"
+                break
+            
+            # 将 MongoDB document 序列化（ObjectId/datetime 需处理）
+            task["_id"] = str(task["_id"])
+            if "created_at" in task and isinstance(task["created_at"], datetime):
+                task["created_at"] = task["created_at"].isoformat()
+            if "updated_at" in task and isinstance(task["updated_at"], datetime):
+                task["updated_at"] = task["updated_at"].isoformat()
+                
+            current_status = task.get("status")
+            
+            # 简化版：每次都推送全量状态（因为有打字机中间输出，状态变化频繁）
+            yield f"data: {json.dumps(task, ensure_ascii=False)}\n\n"
+            
+            if current_status in ["completed", "failed", "stopped"]:
+                break
+                
+            await asyncio.sleep(1)
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 class TaskControlRequest(BaseModel):
     action: str = Field(..., description="Action to perform: pause, resume, skip, stop")

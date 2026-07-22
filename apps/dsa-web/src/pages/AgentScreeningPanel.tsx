@@ -39,8 +39,6 @@ export const AgentScreeningPanel: React.FC = () => {
   const [selectedModel, setSelectedModel] = useState('kronos-mini');
   const [showModelPicker, setShowModelPicker] = useState(false);
   const pollTimerRef = useRef<number | null>(null);
-  const pollRetryCountRef = useRef(0);
-  const MAX_POLL_RETRIES = 8;
 
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -115,49 +113,53 @@ export const AgentScreeningPanel: React.FC = () => {
 
   useEffect(() => { fetchPrompts(); }, [fetchPrompts]);
 
-  const pollTaskStatus = useCallback(async (taskId: string) => {
-    try {
-      const status = await screeningApi.getTaskStatus(taskId);
-      pollRetryCountRef.current = 0;
-      setTaskStatus(status);
-      if (status.status === 'completed' || status.status === 'failed') {
-        setPolling(false);
-        setActiveTaskId(null);
-      } else {
-        pollTimerRef.current = window.setTimeout(() => pollTaskStatus(taskId), 2000);
+  const startSseStream = useCallback((taskId: string) => {
+    const eventSource = new EventSource(`/api/v1/screening/tasks/${taskId}/stream`);
+    
+    eventSource.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        setTaskStatus(data);
+        if (data.status === 'completed' || data.status === 'failed' || data.status === 'stopped') {
+          eventSource.close();
+          setPolling(false);
+          setActiveTaskId(null);
+        }
+      } catch (err) {
+        console.error('Failed to parse SSE data', err);
       }
-    } catch (err) {
-      const httpStatus = (err as Error & { httpStatus?: number }).httpStatus;
-      if (httpStatus === 404) {
-        setError('任务记录已丢失（服务重启），请重新发起筛选');
-        setPolling(false);
-        setActiveTaskId(null);
-        return;
-      }
-      pollRetryCountRef.current += 1;
-      if (pollRetryCountRef.current >= MAX_POLL_RETRIES) {
-        setError('状态查询超时，请刷新页面');
-        setPolling(false);
-        setActiveTaskId(null);
-        return;
-      }
-      pollTimerRef.current = window.setTimeout(() => pollTaskStatus(taskId), 5000);
-    }
+    };
+
+    eventSource.onerror = () => {
+      console.error('SSE connection error');
+      eventSource.close();
+      setError('任务流式连接已断开，请刷新页面重试');
+      setPolling(false);
+      setActiveTaskId(null);
+    };
+
+    // 保存引用以便在组件卸载时清理
+    // @ts-ignore
+    pollTimerRef.current = eventSource;
   }, []);
 
   useEffect(() => {
     if (activeTaskId && !polling) {
       setPolling(true);
-      pollTaskStatus(activeTaskId);
+      startSseStream(activeTaskId);
     }
-    return () => { if (pollTimerRef.current) clearTimeout(pollTimerRef.current); };
-  }, [activeTaskId, polling, pollTaskStatus]);
+    return () => {
+      if (pollTimerRef.current && typeof pollTimerRef.current !== 'number') {
+        // @ts-ignore
+        pollTimerRef.current.close();
+      }
+    };
+  }, [activeTaskId, polling, startSseStream]);
 
   const handleStartScreening = async () => {
     try {
       setError('');
       setTaskStatus(null);
-      pollRetryCountRef.current = 0;
       const activeIds = prompts.filter(p => p.is_active).map(p => p._id);
       if (activeIds.length === 0) { setError('请至少启用一条提示词再开始筛选'); return; }
       const { task_id } = await screeningApi.execute(activeIds, selectedModel);
@@ -193,7 +195,7 @@ export const AgentScreeningPanel: React.FC = () => {
 
   const handleControlTask = async (action: 'pause' | 'resume' | 'skip' | 'stop') => {
     if (!activeTaskId) return;
-    try { await screeningApi.controlTask(activeTaskId, action); pollTaskStatus(activeTaskId); }
+    try { await screeningApi.controlTask(activeTaskId, action); }
     catch (err) { setError(err instanceof Error ? err.message : `操作失败: ${action}`); }
   };
 
