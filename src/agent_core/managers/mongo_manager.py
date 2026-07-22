@@ -650,3 +650,6 @@ class MongoManager(BaseManager):
 
 # ==================== 全局单例 ====================
 mongo_manager = MongoManager()
+
+def get_mongo_manager() -> MongoManager:
+    return mongo_manager

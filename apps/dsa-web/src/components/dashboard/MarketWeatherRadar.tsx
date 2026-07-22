@@ -3,7 +3,9 @@ import { motion } from 'motion/react';
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import { UiLanguageToggle } from '../i18n/UiLanguageToggle';
 import { ThemeToggle } from '../theme/ThemeToggle';
-
+import { analysisApi } from '../../api/analysis';
+import { weatherApi, type MarketWeather } from '../../api/weather';
+import type { ForecastResponse } from '../../types/analysis';
 
 interface MarketWeatherRadarProps {
   score?: number;       // 0 to 100
@@ -161,6 +163,37 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   historyScores = [],
   children,
 }) => {
+  const [prediction, setPrediction] = useState<ForecastResponse | null>(null);
+  const [predLoading, setPredLoading] = useState(false);
+  const [weather, setWeather] = useState<MarketWeather | null>(null);
+
+  useEffect(() => {
+    // 自动请求大盘天气
+    weatherApi.getCurrentWeather().then(res => setWeather(res)).catch(console.error);
+
+    // 自动请求大盘未来3天预测
+    const fetchPred = async () => {
+      setPredLoading(true);
+      try {
+        const res = await analysisApi.forecast({
+          stockCode: 'sh000001',
+          predLen: 3,
+          lookback: 60,
+          modelType: 'kronos-mini',
+          sampleCount: 1,
+        });
+        if (res.success) {
+          setPrediction(res);
+        }
+      } catch (err) {
+        console.error('Failed to fetch market forecast', err);
+      } finally {
+        setPredLoading(false);
+      }
+    };
+    fetchPred();
+  }, []);
+
   const sentiment = getSentiment(score);
   const theme = SENTIMENT_THEME[sentiment];
   const animatedScore = useCountUp(score);
@@ -228,7 +261,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
       initial={{ opacity: 0, y: -6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: 'easeOut' }}
-      className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-5 p-3 sm:p-5 mb-4 overflow-hidden border shadow-xl backdrop-blur-xl bg-card/70 border-border/30 rounded-2xl sm:rounded-3xl transition-all duration-300 hover:shadow-2xl hover:border-border/50"
+      className="relative flex flex-col p-3 sm:p-5 mb-4 overflow-hidden border shadow-xl backdrop-blur-xl bg-card/70 border-border/30 rounded-2xl sm:rounded-3xl transition-all duration-300 hover:shadow-2xl hover:border-border/50"
       style={{ background: theme.bg !== 'transparent' ? `color-mix(in srgb, ${theme.bg} 80%, transparent)` : undefined }}
     >
       {/* 极光背景光晕 */}
@@ -238,8 +271,10 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         aria-hidden="true"
       />
 
-      {/* ── 上行 / 桌面左侧：仪表盘 + 文字 + 信号灯 ── */}
-      <div className="flex items-center gap-2 sm:gap-4 flex-1 min-w-0">
+      {/* 顶部主内容区（桌面分左右，移动端上下） */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-5">
+        {/* ── 左侧：仪表盘 + 文字 + 信号灯 ── */}
+        <div className="flex items-center gap-2 sm:gap-4 flex-1 min-w-0">
 
         {/* 仪表盘 SVG */}
         <div className="relative w-[52px] h-[52px] sm:w-28 sm:h-28 flex-shrink-0">
@@ -292,6 +327,11 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
           <div className="flex items-center gap-1.5 flex-wrap">
             <h2 className="text-[10px] sm:text-xs font-semibold tracking-widest uppercase text-muted-text m-0 whitespace-nowrap">
               大盘天气
+              {weather && (
+                <span className="ml-2 px-1.5 py-0.5 rounded bg-surface/50 font-bold text-foreground">
+                  {weather.status === 'sunny' ? '☀️ 晴天' : weather.status === 'cloudy' ? '⛅ 多云' : weather.status === 'rain' ? '🌧️ 雨天' : '⛈️ 暴风雨'}
+                </span>
+              )}
             </h2>
             <div className="flex items-center gap-0.5 opacity-60 hover:opacity-100 transition-opacity scale-75 origin-left">
               <UiLanguageToggle />
@@ -307,7 +347,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
 
           {/* 描述（移动端用更短的行，最多两行） */}
           <p className="text-[11px] sm:text-sm font-semibold text-foreground leading-snug line-clamp-2">
-            {getSentimentText(score)}
+            {weather ? weather.description : getSentimentText(score)}
           </p>
         </div>
 
@@ -336,10 +376,42 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         )}
       </div>
 
-      {/* ── 下行（移动端）/ 桌面右侧：children 系统控制区 ── */}
+      {/* ── 桌面右侧：children 系统控制区 ── */}
       {children && (
         <div className="w-full sm:w-auto border-t sm:border-t-0 sm:border-l border-border/20 pt-2 sm:pt-0 sm:pl-3 sm:ml-1 flex items-center justify-center sm:justify-end">
           {children}
+        </div>
+      )}
+      </div> {/* 闭合顶部主内容区 flex 容器 */}
+
+      {/* ── AI K线预测提示区域 ── */}
+      {(prediction || predLoading) && (
+        <div className="w-full mt-4 pt-3 border-t border-border/20">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs">
+            <span className="font-semibold text-muted-text flex items-center gap-1.5">
+              <svg className="w-3.5 h-3.5 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+              AI 大盘 3天走势预测
+            </span>
+            {predLoading ? (
+              <span className="text-muted-text animate-pulse">预测中...</span>
+            ) : prediction?.summary ? (
+              <div className="flex items-center gap-3">
+                <span className={
+                  (prediction.summary.predChangePct ?? 0) > 0 ? 'text-red-500' :
+                  (prediction.summary.predChangePct ?? 0) < 0 ? 'text-green-500' : 'text-muted-text'
+                }>
+                  预期变动: {prediction.summary.predChangePct > 0 ? '+' : ''}{prediction.summary.predChangePct?.toFixed(2)}%
+                </span>
+                <span className="font-mono font-medium text-foreground">
+                  目标: {prediction.summary.predFinalClose?.toFixed(2)}
+                </span>
+              </div>
+            ) : (
+              <span className="text-muted-text">暂无预测</span>
+            )}
+          </div>
         </div>
       )}
     </motion.div>

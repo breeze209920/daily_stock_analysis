@@ -27,10 +27,15 @@ dingtalk-stream>=0.24.3
 
 # Data processing
 pandas>=2.1.0
+polars>=1.4.1
+vectorbt>=0.25.3
+celery>=5.3.6
+redis>=5.0.1
 numpy>=1.26.0
 pypinyin>=0.50.0
 openpyxl>=3.1.0
 json-repair>=0.55.1
+clickhouse-connect>=0.8.2
 
 # AI analysis
 litellm>=1.80.10,!=1.82.7,!=1.82.8,<2.0.0
@@ -75,9 +80,10 @@ pymilvus[lite]>=2.3.0
 
 # Observability
 python-logging-loki>=0.3.1
-arize-phoenix>=0.1.0
+
 
 # RPC
 grpcio>=1.60.0
 grpcio-tools>=1.60.0
 email-validator>=2.0.0
+git+https://github.com/ZhuLinsen/alphasift.git@9f522747caafd3c0b1ddb7e14d5cf44c8580b6cf#egg=alphasift

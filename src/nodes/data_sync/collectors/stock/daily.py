@@ -15,6 +15,8 @@ from typing import Dict, Any, List
 from src.agent_core.base import BaseCollector
 from src.agent_core.settings import settings
 from src.agent_core.managers import data_source_manager, mongo_manager
+from src.clickhouse_client import clickhouse_manager
+import polars as pl
 
 
 class StockDailyCollector(BaseCollector):
@@ -109,13 +111,44 @@ class StockDailyCollector(BaseCollector):
                 end_date=end_date,
             )
             if records:
-                count = await self._write_buffer(
-                    buffer=records,
-                    collection="stock_daily",
-                    key_fields=["ts_code", "trade_date"],
-                )
-                total_count += count
-                return count
+                # Convert list of dicts to Polars DataFrame
+                df = pl.DataFrame(records)
+                
+                # Standardize column names and types for ClickHouse
+                if not df.is_empty():
+                    # Rename trade_date to date, ts_code to code if needed
+                    # Depending on data_source_manager output format
+                    if "ts_code" in df.columns:
+                        df = df.rename({"ts_code": "code"})
+                    if "trade_date" in df.columns:
+                        df = df.rename({"trade_date": "date"})
+                        # Convert date string to proper Date type
+                        df = df.with_columns(
+                            pl.col("date").str.strptime(pl.Date, "%Y%m%d", strict=False)
+                        )
+                    
+                    # Fill missing columns with nulls/default if necessary
+                    required_cols = ["code", "date", "open", "high", "low", "close", "vol", "amount", "pct_chg"]
+                    for col in required_cols:
+                        if col not in df.columns:
+                            df = df.with_columns(pl.lit(None).alias(col))
+                            
+                    # Map vol to volume if needed
+                    if "vol" in df.columns and "volume" not in df.columns:
+                        df = df.rename({"vol": "volume"})
+                        
+                    # Add data_source
+                    df = df.with_columns(pl.lit("tushare").alias("data_source"))
+                    
+                    # Select only needed columns matching the schema
+                    final_cols = ["code", "date", "open", "high", "low", "close", "volume", "amount", "pct_chg", "data_source"]
+                    df = df.select([col for col in final_cols if col in df.columns])
+                    
+                    # Write to ClickHouse
+                    clickhouse_manager.insert_df("stock_daily", df)
+                    count = df.height
+                    total_count += count
+                    return count
             return 0
         
         # 使用基类并行采集方法，每批次采集后立即写入

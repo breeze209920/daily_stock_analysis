@@ -39,6 +39,7 @@ import {
 } from '../api/alphasift';
 import { formatParsedApiError, getParsedApiError, toApiErrorMessage, type ParsedApiError } from '../api/error';
 import { AppPage, Button, InlineAlert } from '../components/common';
+import { AgentScreeningPanel } from './AgentScreeningPanel';
 
 const MARKETS = [{ id: 'cn', label: 'A 股' }];
 const SCREEN_TASK_STORAGE_KEY = 'dsa.alphasift.activeScreenTask.v1';
@@ -446,6 +447,7 @@ const MiniSparkline: React.FC<{ score?: number | null; selected?: boolean }> = (
 const StockScreeningPage: React.FC = () => {
   const navigate = useNavigate();
   const [restoredTask] = useState<PersistedScreenTask | null>(() => readPersistedScreenTask());
+  const [activeTab, setActiveTab] = useState<'alphasift' | 'agent'>('agent');
   const [enabled, setEnabled] = useState(false);
   const [available, setAvailable] = useState(false);
   const [market, setMarket] = useState(restoredTask?.market || 'cn');
@@ -843,16 +845,37 @@ const StockScreeningPage: React.FC = () => {
             <PlusCircle className="h-4 w-4" />
           </span>
           <div>
-            <h1 className="text-2xl font-bold tracking-normal text-foreground">AlphaSift 选股</h1>
-            <p className="mt-1 text-sm text-secondary-text">开启后通过内置 AlphaSift 适配层生成候选股票，并补充 DSA 数据与新闻</p>
+            <h1 className="text-2xl font-bold tracking-normal text-foreground">AI 智能选股中心</h1>
+            <p className="mt-1 text-sm text-secondary-text">提供 Agent 提示词流严选与 AlphaSift 量化因子双模式</p>
           </div>
         </div>
-
-        <div className="inline-flex w-fit items-center gap-2 rounded-2xl border border-border/70 bg-card/80 px-4 py-2 text-sm shadow-soft-card">
-          <span className={`h-2.5 w-2.5 rounded-full ${isScreeningEnabled ? 'bg-success' : 'bg-warning'}`} />
-          <span className="font-medium text-secondary-text">{statusText}</span>
+        
+        <div className="flex bg-surface/30 p-1 rounded-xl border border-border/50">
+          <button
+            onClick={() => setActiveTab('agent')}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeTab === 'agent' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-secondary-text hover:text-foreground'}`}
+          >
+            Agent 提示词流选股
+          </button>
+          <button
+            onClick={() => setActiveTab('alphasift')}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeTab === 'alphasift' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-secondary-text hover:text-foreground'}`}
+          >
+            AlphaSift 因子筛选
+          </button>
         </div>
       </div>
+
+      {activeTab === 'agent' ? (
+        <AgentScreeningPanel />
+      ) : (
+        <>
+          <div className="flex justify-end">
+            <div className="inline-flex w-fit items-center gap-2 rounded-2xl border border-border/70 bg-card/80 px-4 py-2 text-sm shadow-soft-card">
+              <span className={`h-2.5 w-2.5 rounded-full ${isScreeningEnabled ? 'bg-success' : 'bg-warning'}`} />
+              <span className="font-medium text-secondary-text">{statusText}</span>
+            </div>
+          </div>
 
       {!enabled ? (
         <InlineAlert
@@ -1460,6 +1483,8 @@ const StockScreeningPage: React.FC = () => {
           </div>
         )}
       </section>
+        </>
+      )}
     </AppPage>
   );
 };

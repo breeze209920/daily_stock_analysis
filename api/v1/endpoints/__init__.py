@@ -23,6 +23,9 @@ from api.v1.endpoints import (
     decision_signals,
     alphasift,
     news,
+    screening,
+    weather,
+    tracked_prediction,
 )
 __all__ = [
     "health",
@@ -39,4 +42,7 @@ __all__ = [
     "decision_signals",
     "alphasift",
     "news",
+    "screening",
+    "weather",
+    "tracked_prediction",
 ]

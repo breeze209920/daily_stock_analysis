@@ -313,7 +313,65 @@ class LLMService:
         
         raise last_error
     
+    # ==================== 工具调用（供 Agent 使用）====================
+
+    async def chat_with_tools(
+        self,
+        messages: List[Dict],
+        tools: List[Dict] = None,
+        temperature: float = 0.3,
+        max_tokens: int = 4096,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        """
+        支持工具调用的 Chat 接口（供 BaseAgent 使用）
+
+        Args:
+            messages:    对话消息列表
+            tools:       OpenAI 格式的工具声明列表
+            temperature: 温度
+            max_tokens:  最大 token
+
+        Returns:
+            {
+                "content":    str | None,
+                "tool_calls": [{"id", "name", "arguments"}],
+                "usage":      {"total_tokens": int}
+            }
+        """
+        self._ensure_initialized()
+
+        try:
+            # 尝试通过底层 manager 调用 tool_call 接口
+            raw = await self._call_with_retry(
+                self._llm.chat_with_tools,
+                messages=messages,
+                tools=tools or [],
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs,
+            )
+
+            # 如果底层返回的是字符串（不支持 tool_call），包装成标准格式
+            if isinstance(raw, str):
+                return {"content": raw, "tool_calls": [], "usage": {}}
+
+            # 如果是字典，直接透传（底层已支持 tool_call 格式）
+            if isinstance(raw, dict):
+                return {
+                    "content":    raw.get("content") or raw.get("text") or "",
+                    "tool_calls": raw.get("tool_calls", []),
+                    "usage":      raw.get("usage", {}),
+                }
+
+            return {"content": str(raw), "tool_calls": [], "usage": {}}
+
+        except Exception as e:
+            logger.error(f"[chat_with_tools] 调用失败: {e}")
+            raise
+
     # ==================== 便捷方法 ====================
+
     
     async def extract_json(
         self,

@@ -12,3 +12,4 @@ export type {
   UseTaskStreamResult,
 } from './useTaskStream';
 
+export { useMarketColor } from './useMarketColor';

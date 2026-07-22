@@ -1,0 +1,275 @@
+import React, { useState, useEffect } from 'react';
+import { Play, Activity, TrendingUp, AlertTriangle, CheckCircle, RefreshCw } from 'lucide-react';
+import { Card } from '../common';
+import { backtestApi } from '../../api/backtest';
+import type { AsyncBacktestSubmitRequest, AsyncBacktestStatusResponse } from '../../types/backtest';
+import { EquityCurveChart } from './EquityCurveChart';
+
+type StrategyType = 'macd' | 'boll' | 'kdj';
+
+export const QuantBacktestPanel: React.FC = () => {
+  const [strategy, setStrategy] = useState<StrategyType>('macd');
+  const [code, setCode] = useState('sh000001');
+  const [startDate, setStartDate] = useState('2023-01-01');
+  const [endDate, setEndDate] = useState('2024-01-01');
+  
+  // MACD Params
+  const [fastPeriod, setFastPeriod] = useState(12);
+  const [slowPeriod, setSlowPeriod] = useState(26);
+  const [signalPeriod, setSignalPeriod] = useState(9);
+  
+  // Task State
+  const [taskId, setTaskId] = useState<string | null>(null);
+  const [status, setStatus] = useState<AsyncBacktestStatusResponse['status'] | 'idle'>('idle');
+  const [result, setResult] = useState<AsyncBacktestStatusResponse['result'] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Polling logic
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval>;
+    
+    if (taskId && (status === 'pending' || status === 'started')) {
+      interval = setInterval(async () => {
+        try {
+          const res = await backtestApi.getBacktestTaskStatus(taskId);
+          setStatus(res.status);
+          if (res.status === 'success') {
+            setResult(res.result);
+            clearInterval(interval);
+          } else if (res.status === 'failure') {
+            setError(res.error || '回测任务执行失败');
+            clearInterval(interval);
+          }
+        } catch (err: any) {
+          setError(err.message || '轮询任务状态失败');
+          setStatus('failure');
+          clearInterval(interval);
+        }
+      }, 1500); // 轮询间隔 1.5 秒
+    }
+    
+    return () => clearInterval(interval);
+  }, [taskId, status]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setResult(null);
+    setStatus('pending');
+    
+    let params: Record<string, any> = {};
+    if (strategy === 'macd') {
+      params = { fast_period: fastPeriod, slow_period: slowPeriod, signal_period: signalPeriod };
+    }
+    
+    const request: AsyncBacktestSubmitRequest = {
+      strategyName: strategy,
+      code,
+      startDate,
+      endDate,
+      params,
+    };
+    
+    try {
+      const res = await backtestApi.submitAsyncBacktest(request);
+      setTaskId(res.taskId);
+    } catch (err: any) {
+      setError(err.message || '提交回测任务失败');
+      setStatus('idle');
+    }
+  };
+
+  const isRunning = status === 'pending' || status === 'started';
+
+  return (
+    <div className="flex flex-col md:flex-row gap-6 p-6 h-full min-h-[800px]">
+      {/* 侧边栏：参数配置 */}
+      <Card className="w-full md:w-80 flex-shrink-0 p-5 flex flex-col gap-6 bg-card/50 backdrop-blur border-border/50">
+        <div>
+          <h2 className="text-lg font-bold text-foreground mb-1 flex items-center gap-2">
+            <Activity className="w-5 h-5 text-primary" />
+            量化因子引擎
+          </h2>
+          <p className="text-xs text-muted-text">配置您的策略参数并提交异步回测</p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-5 flex-1">
+          <div className="space-y-4">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-muted-foreground">测试标的 (股票代码)</label>
+              <input
+                type="text"
+                value={code}
+                onChange={e => setCode(e.target.value)}
+                className="input-surface input-focus-glow h-10 w-full rounded-lg border bg-transparent px-3 text-sm"
+                required
+              />
+            </div>
+            
+            <div className="flex gap-3">
+              <div className="flex flex-col gap-1.5 flex-1">
+                <label className="text-xs font-semibold text-muted-foreground">开始日期</label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={e => setStartDate(e.target.value)}
+                  className="input-surface input-focus-glow h-10 w-full rounded-lg border bg-transparent px-3 text-sm"
+                  required
+                />
+              </div>
+              <div className="flex flex-col gap-1.5 flex-1">
+                <label className="text-xs font-semibold text-muted-foreground">结束日期</label>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={e => setEndDate(e.target.value)}
+                  className="input-surface input-focus-glow h-10 w-full rounded-lg border bg-transparent px-3 text-sm"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5 mt-4">
+              <label className="text-xs font-semibold text-muted-foreground">选择策略因子</label>
+              <select
+                value={strategy}
+                onChange={e => setStrategy(e.target.value as StrategyType)}
+                className="input-surface input-focus-glow h-10 w-full rounded-lg border bg-transparent px-3 text-sm outline-none"
+              >
+                <option value="macd">MACD 均线交叉策略</option>
+                <option value="boll">BOLL 布林带回归策略</option>
+                <option value="kdj">KDJ 超买超卖反转策略</option>
+              </select>
+            </div>
+
+            {/* 动态超参表单 (以 MACD 为例) */}
+            {strategy === 'macd' && (
+              <div className="p-4 bg-muted/30 rounded-lg border border-border/40 space-y-3 mt-2">
+                <h3 className="text-xs font-bold text-muted-text uppercase tracking-wider mb-2">MACD Parameters</h3>
+                <div className="flex items-center justify-between gap-4">
+                  <label className="text-xs text-foreground font-medium">Fast Period</label>
+                  <input type="number" value={fastPeriod} onChange={e => setFastPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <label className="text-xs text-foreground font-medium">Slow Period</label>
+                  <input type="number" value={slowPeriod} onChange={e => setSlowPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <label className="text-xs text-foreground font-medium">Signal Period</label>
+                  <input type="number" value={signalPeriod} onChange={e => setSignalPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
+                </div>
+              </div>
+            )}
+            
+            {/* BOLL 和 KDJ 简略处理，真实场景下同理添加 */}
+            {(strategy === 'boll' || strategy === 'kdj') && (
+              <div className="p-4 bg-muted/30 rounded-lg border border-border/40 mt-2">
+                <p className="text-xs text-muted-text text-center py-2">使用默认系统超参数</p>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-auto pt-6">
+            <button
+              type="submit"
+              disabled={isRunning}
+              className="w-full h-12 flex items-center justify-center gap-2 bg-primary text-primary-foreground font-semibold rounded-xl shadow-lg hover:shadow-primary/25 hover:bg-primary/90 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isRunning ? (
+                <>
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  引擎推演中...
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 fill-current" />
+                  启动向量化回测
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </Card>
+
+      {/* 主数据面板 */}
+      <div className="flex-1 flex flex-col gap-6">
+        
+        {/* 状态栏 */}
+        {status !== 'idle' && (
+          <div className={`px-4 py-3 rounded-lg border flex items-center gap-3 \${
+            status === 'success' ? 'bg-green-500/10 border-green-500/20 text-green-600 dark:text-green-400' :
+            status === 'failure' ? 'bg-red-500/10 border-red-500/20 text-red-600 dark:text-red-400' :
+            'bg-blue-500/10 border-blue-500/20 text-blue-600 dark:text-blue-400'
+          }`}>
+            {status === 'success' ? <CheckCircle className="w-5 h-5" /> : 
+             status === 'failure' ? <AlertTriangle className="w-5 h-5" /> : 
+             <RefreshCw className="w-5 h-5 animate-spin" />}
+            <div className="flex flex-col">
+              <span className="font-semibold text-sm">
+                {status === 'success' ? '回测完成' : status === 'failure' ? '回测失败' : '分布式节点处理中...'}
+              </span>
+              {(status === 'pending' || status === 'started') && (
+                <span className="text-xs opacity-80">Task ID: {taskId}</span>
+              )}
+              {error && <span className="text-xs opacity-80">{error}</span>}
+            </div>
+          </div>
+        )}
+
+        {/* 结果大屏 */}
+        {result && (
+          <div className="flex flex-col gap-6 animate-fade-in">
+            {/* 指标卡片 */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <Card className="p-4 flex flex-col gap-1 border-border/50">
+                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">总收益率</span>
+                <span className={`text-2xl font-bold \${result.metrics.total_return_pct >= 0 ? 'text-red-500' : 'text-green-500'}`}>
+                  {result.metrics.total_return_pct >= 0 ? '+' : ''}{result.metrics.total_return_pct.toFixed(2)}%
+                </span>
+              </Card>
+              <Card className="p-4 flex flex-col gap-1 border-border/50">
+                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">最大回撤</span>
+                <span className="text-2xl font-bold text-green-500">
+                  {result.metrics.max_drawdown_pct.toFixed(2)}%
+                </span>
+              </Card>
+              <Card className="p-4 flex flex-col gap-1 border-border/50">
+                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">胜率 (Win Rate)</span>
+                <span className="text-2xl font-bold text-foreground">
+                  {result.metrics.win_rate_pct.toFixed(2)}%
+                </span>
+              </Card>
+              <Card className="p-4 flex flex-col gap-1 border-border/50">
+                <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">夏普比率 (Sharpe)</span>
+                <span className="text-2xl font-bold text-foreground">
+                  {result.metrics.sharpe_ratio.toFixed(2)}
+                </span>
+              </Card>
+            </div>
+
+            {/* 资金曲线 */}
+            <Card className="p-5 flex flex-col gap-4 border-border/50 flex-1 min-h-[400px]">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-5 h-5 text-primary" />
+                <h3 className="font-bold text-foreground">策略资金曲线 (Equity Curve)</h3>
+              </div>
+              <div className="flex-1 w-full bg-background rounded-lg border border-border/40 p-2">
+                <EquityCurveChart data={result.equity_curve} height={380} />
+              </div>
+            </Card>
+          </div>
+        )}
+        
+        {/* 空状态占位 */}
+        {!result && status !== 'pending' && status !== 'started' && (
+          <div className="flex-1 flex items-center justify-center border-2 border-dashed border-border/50 rounded-xl bg-card/20">
+            <div className="flex flex-col items-center text-muted-text/60 gap-3">
+              <Activity className="w-12 h-12" />
+              <p className="text-sm font-medium tracking-wide">调整左侧参数并点击启动以查看资金曲线</p>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

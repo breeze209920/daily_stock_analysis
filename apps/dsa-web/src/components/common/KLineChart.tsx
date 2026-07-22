@@ -8,16 +8,18 @@ import {
 } from 'lightweight-charts';
 import type {
   IChartApi,
-  CandlestickData,
   HistogramData,
-  LineData,
 } from 'lightweight-charts';
 import { useTheme } from 'next-themes';
 
-export interface KLineData extends CandlestickData {
-  time: string;
-  volume?: number;
-}
+import {
+  calcMA,
+  calcMACD,
+  calcRSI,
+  calcKDJ,
+  calcBOLL,
+  type KLineData,
+} from '../../utils/quantCalculations';
 
 interface KLineChartProps {
   historicalData: KLineData[];
@@ -33,6 +35,10 @@ interface KLineChartProps {
   showMACD?: boolean;
   /** 是否显示 RSI 副图 默认 false */
   showRSI?: boolean;
+  /** 是否显示 KDJ 副图 默认 false */
+  showKDJ?: boolean;
+  /** 是否显示 BOLL 通道 默认 false */
+  showBOLL?: boolean;
   /** 是否同步双图十字线 默认 true */
   showCrosshairSync?: boolean;
 }
@@ -83,114 +89,7 @@ const MA_CONFIG = [
   { period: 60, color: '#EC4899', label: 'MA60' },
 ];
 
-/** 计算指定周期的移动平均线数据 */
 
-function calcEMA(data: KLineData[], period: number): number[] {
-  const k = 2 / (period + 1);
-  const ema: number[] = new Array(data.length).fill(NaN);
-  let sum = 0;
-  let count = 0;
-  for (let i = 0; i < data.length; i++) {
-    const val = Number((data[i] as CandlestickData).close ?? 0);
-    if (i < period) {
-      sum += val;
-      count++;
-      if (i === period - 1) {
-        ema[i] = sum / count;
-      }
-    } else {
-      ema[i] = val * k + ema[i - 1] * (1 - k);
-    }
-  }
-  return ema;
-}
-
-function calcMACD(data: KLineData[]) {
-  const ema12 = calcEMA(data, 12);
-  const ema26 = calcEMA(data, 26);
-  const dif: number[] = new Array(data.length).fill(NaN);
-  for (let i = 25; i < data.length; i++) {
-    dif[i] = ema12[i] - ema26[i];
-  }
-  
-  const dea: number[] = new Array(data.length).fill(NaN);
-  let sumDif = 0;
-  const deaStartIdx = 25 + 8;
-  for (let i = 25; i <= deaStartIdx && i < data.length; i++) {
-    sumDif += dif[i];
-    if (i === deaStartIdx) {
-      dea[i] = sumDif / 9;
-    }
-  }
-  
-  const k9 = 2 / 10;
-  for (let i = deaStartIdx + 1; i < data.length; i++) {
-    dea[i] = dif[i] * k9 + dea[i - 1] * (1 - k9);
-  }
-  
-  const resultDif: LineData[] = [];
-  const resultDea: LineData[] = [];
-  const resultMacd: HistogramData[] = [];
-  for (let i = deaStartIdx; i < data.length; i++) {
-    const time = data[i].time as string;
-    resultDif.push({ time, value: parseFloat(dif[i].toFixed(4)) });
-    resultDea.push({ time, value: parseFloat(dea[i].toFixed(4)) });
-    const macdVal = (dif[i] - dea[i]) * 2;
-    resultMacd.push({ 
-      time, 
-      value: parseFloat(macdVal.toFixed(4)), 
-      color: macdVal >= 0 ? '#E5393599' : '#00897B99' 
-    });
-  }
-  return { dif: resultDif, dea: resultDea, macd: resultMacd };
-}
-
-function calcRSI(data: KLineData[], period: number): LineData[] {
-  const result: LineData[] = [];
-  if (data.length <= period) return result;
-
-  let avgUp = 0;
-  let avgDown = 0;
-
-  for (let i = 1; i <= period; i++) {
-    const change = Number((data[i] as CandlestickData).close ?? 0) - Number((data[i - 1] as CandlestickData).close ?? 0);
-    if (change > 0) avgUp += change;
-    else avgDown -= change;
-  }
-  avgUp /= period;
-  avgDown /= period;
-
-  const firstRs = avgDown === 0 ? 100 : avgUp / avgDown;
-  const firstRsi = avgDown === 0 ? 100 : 100 - (100 / (1 + firstRs));
-  result.push({ time: data[period].time, value: parseFloat(firstRsi.toFixed(2)) });
-
-  for (let i = period + 1; i < data.length; i++) {
-    const change = Number((data[i] as CandlestickData).close ?? 0) - Number((data[i - 1] as CandlestickData).close ?? 0);
-    let up = 0;
-    let down = 0;
-    if (change > 0) up = change;
-    else down = -change;
-
-    avgUp = (avgUp * (period - 1) + up) / period;
-    avgDown = (avgDown * (period - 1) + down) / period;
-
-    const rs = avgDown === 0 ? 100 : avgUp / avgDown;
-    const rsi = avgDown === 0 ? 100 : 100 - (100 / (1 + rs));
-    result.push({ time: data[i].time, value: parseFloat(rsi.toFixed(2)) });
-  }
-  return result;
-}
-
-function calcMA(data: KLineData[], period: number): LineData[] {
-  const result: LineData[] = [];
-  for (let i = period - 1; i < data.length; i++) {
-    const slice = data.slice(i - period + 1, i + 1);
-    const avg = slice.reduce((sum, d) => sum + Number((d as CandlestickData).close ?? 0), 0) / period;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    result.push({ time: data[i].time as any, value: parseFloat(avg.toFixed(4)) });
-  }
-  return result;
-}
 
 /** 成交量逐 K 线颜色（联动阳线/阴线） */
 function buildVolumeData(
@@ -223,13 +122,18 @@ export const KLineChart: React.FC<KLineChartProps> = ({
   showVolume       = true,
   showMACD         = true,
   showRSI          = true,
+  showKDJ          = false,
+  showBOLL         = false,
   showCrosshairSync = true,
 }) => {
   const mainRef   = useRef<HTMLDivElement>(null);
   const volumeRef = useRef<HTMLDivElement>(null);
   const macdRef   = useRef<HTMLDivElement>(null);
   const rsiRef    = useRef<HTMLDivElement>(null);
+  const kdjRef    = useRef<HTMLDivElement>(null);
   const [isReady, setIsReady] = useState(false);
+  const [predOverlay, setPredOverlay] = useState({ left: 0, width: 0, visible: false });
+
   const { resolvedTheme } = useTheme();
 
   const isDark     = resolvedTheme !== 'light';
@@ -241,19 +145,21 @@ export const KLineChart: React.FC<KLineChartProps> = ({
     predictedData.some((d)  => d.volume != null && d.volume > 0)
   );
 
-  const panesCount = (hasVolume ? 1 : 0) + (showMACD ? 1 : 0) + (showRSI ? 1 : 0);
+  const panesCount = (hasVolume ? 1 : 0) + (showMACD ? 1 : 0) + (showRSI ? 1 : 0) + (showKDJ ? 1 : 0);
   // 高度充足时，副图占比调小至 15%，大幅放大 K 线主图
   const PANE_RATIO = height >= 500 ? 0.15 : 0.20;
-  const mainRatio = Math.max(0.4, 1 - panesCount * PANE_RATIO);
+  const mainRatio = Math.max(0.35, 1 - panesCount * PANE_RATIO);
   const mainHeight   = Math.round(height * mainRatio);
   const paneHeight   = Math.round((height - mainHeight) / Math.max(1, panesCount));
   
   const volumeHeight = hasVolume ? paneHeight : 0;
   const macdHeight   = showMACD ? paneHeight : 0;
   const rsiHeight    = showRSI ? paneHeight : 0;
+  const kdjHeight    = showKDJ ? paneHeight : 0;
 
-  // 预测K线边框：半透明叠加
-  const predBorder = isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.12)';
+  // 同花顺风格：半透明毛玻璃实心K线
+  const predUpFill = 'rgba(239,83,80,0.5)';
+  const predDownFill = 'rgba(38,166,154,0.5)';
 
   useEffect(() => {
     if (!mainRef.current) return;
@@ -277,6 +183,10 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       rightPriceScale: {
         borderColor:  chartTheme.border,
         scaleMargins: { top: 0.08, bottom: 0.08 },
+      },
+      leftPriceScale: {
+        visible: false,
+        autoScale: false,
       },
       timeScale: {
         borderColor:           chartTheme.border,
@@ -314,37 +224,117 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       histSeries.setData(historicalData as any);
     }
 
-    // 预测 K 线（浅色半透明，自然区分，不用亮紫 AI 色）
+    // 预测 K 线（同花顺高级半透明风格）
     if (predictedData.length > 0) {
       const predSeries = chart.addSeries(CandlestickSeries, {
-        upColor:       colors.predUp,
-        downColor:     colors.predDown,
-        borderVisible: true,
-        borderColor:   predBorder,
+        upColor:       predUpFill,
+        downColor:     predDownFill,
+        borderVisible: false,
         wickUpColor:   colors.predUp,
         wickDownColor: colors.predDown,
       });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       predSeries.setData(predictedData as any);
-
-      // 显示最近 80 根历史 + 全部预测，密度更合适
-      if (predictedData[0]?.time) {
-        chart.timeScale().setVisibleRange({
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          from: historicalData[Math.max(0, historicalData.length - 80)]?.time as any,
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          to:   predictedData[predictedData.length - 1]?.time as any,
+      
+      // 同花顺风格：预测区域背景高亮色块
+      if (historicalData.length > 0) {
+        const lastHist = historicalData[historicalData.length - 1];
+        const predChange = predictedData[predictedData.length - 1].close - lastHist.close;
+        const isUp = predChange >= 0;
+        const bgColor = isUp 
+          ? (isDark ? 'rgba(239, 83, 80, 0.08)' : 'rgba(239, 83, 80, 0.06)')
+          : (isDark ? 'rgba(38, 166, 154, 0.08)' : 'rgba(38, 166, 154, 0.06)');
+          
+        const bgSeries = chart.addSeries(HistogramSeries, {
+          priceScaleId: 'left',
+          color: bgColor,
+          priceLineVisible: false,
+          lastValueVisible: false,
         });
+        chart.priceScale('left').applyOptions({
+          scaleMargins: { top: 0, bottom: 0 },
+        });
+        
+        // 我们从历史最后一根（或预测第一根）填到最后一根预测
+        const bgData = [
+          { time: lastHist.time, value: 100 },
+          ...predictedData.map(d => ({ time: d.time, value: 100 }))
+        ];
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        bgSeries.setData(bgData as any);
+      }
+      
+      // 同花顺风格：量化平行基准线 (从最后一根实际K线的收盘价向右平铺)
+      if (historicalData.length > 0) {
+        const lastHist = historicalData[historicalData.length - 1];
+        const basePrice = lastHist.close;
+        const baselineData = [
+          { time: lastHist.time, value: basePrice },
+          ...predictedData.map(d => ({ time: d.time, value: basePrice }))
+        ];
+        const baselineSeries = chart.addSeries(LineSeries, {
+          color: isDark ? 'rgba(255, 255, 255, 0.4)' : 'rgba(0, 0, 0, 0.4)',
+          lineWidth: 1,
+          lineStyle: 2, // 2 = Dashed
+          crosshairMarkerVisible: false,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        baselineSeries.setData(baselineData as any);
+      }
+
+      // 初始化时：将“当天最后的数据日期（历史最后一日）”作为视觉锚点锁定在图表可视区
+      if (historicalData.length > 0) {
+        const setInitialZoom = () => {
+          const histCount = historicalData.length;
+          chart.timeScale().setVisibleLogicalRange({
+            from: Math.max(0, histCount - 45), // 往左看 45 根，实现“放大这个程度”
+            to: histCount + Math.min(predictedData.length, 5) // 往右看 5 根，保持右侧留白并露出预测开头
+          });
+        };
+        // 立即执行一次
+        setInitialZoom();
+        // 延迟执行一次，防止父容器宽度未完全就绪导致 range 被重置
+        setTimeout(setInitialZoom, 50);
       }
     } else {
       chart.timeScale().fitContent();
     }
+    
+    // 跟踪坐标点以渲染虚化背景 Overlay
+    if (predictedData.length > 0 && historicalData.length > 0) {
+      const updateOverlay = () => {
+        const lastHistTime = historicalData[historicalData.length - 1].time as any;
+        const lastPredTime = predictedData[predictedData.length - 1].time as any;
+        
+        const x1 = chart.timeScale().timeToCoordinate(lastHistTime);
+        const x2 = chart.timeScale().timeToCoordinate(lastPredTime);
+        
+        if (x1 !== null && x2 !== null) {
+          setPredOverlay({
+            left: x1,
+            width: Math.max(0, x2 - x1 + 10), // 加一点 padding 包住最后一根 K 线
+            visible: true,
+          });
+        } else {
+          setPredOverlay(prev => ({ ...prev, visible: false }));
+        }
+      };
+      
+      chart.timeScale().subscribeVisibleLogicalRangeChange(updateOverlay);
+      chart.timeScale().subscribeSizeChange(updateOverlay);
+      // 图表内部动画或初始渲染需要一点延迟获取准确坐标
+      setTimeout(updateOverlay, 50);
+      setTimeout(updateOverlay, 200);
+    }
 
-    // ── MA 均线叠加 ──────────────────────────────────────────────────
-    if (showMA && historicalData.length > 0) {
+    // ── MA / BOLL 均线叠加 (贯穿历史与未来) ──────────────────────────────────
+    const fullData = [...historicalData, ...predictedData];
+    if (showMA && fullData.length > 0 && !showBOLL) {
       MA_CONFIG.forEach(({ period, color }) => {
-        if (historicalData.length < period) return;
-        const maData = calcMA(historicalData, period);
+        if (fullData.length < period) return;
+        const maData = calcMA(fullData, period);
         if (maData.length === 0) return;
         const maSeries = chart.addSeries(LineSeries, {
           color,
@@ -355,6 +345,11 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         });
         maSeries.setData(maData);
       });
+    } else if (showBOLL && fullData.length > 0) {
+      const bollData = calcBOLL(fullData, 20);
+      chart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false }).setData(bollData.mid);
+      chart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false }).setData(bollData.up);
+      chart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false }).setData(bollData.down);
     }
 
     // ── 成交量副图 ───────────────────────────────────────────────────
@@ -413,7 +408,17 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         }
       }
 
-      volumeChart.timeScale().fitContent();
+      // sync volume to same initial range as main chart
+      const hcV = historicalData.length;
+      const pcV = predictedData.length;
+      const volFrom = Math.max(0, hcV - 30);
+      const volTo   = hcV + pcV + 1;
+      const applyVolZoom = () => {
+        try { volumeChart?.timeScale().setVisibleLogicalRange({ from: volFrom, to: volTo }); }
+        catch { /* ignore */ }
+      };
+      applyVolZoom();
+      setTimeout(applyVolZoom, 60);
     }
 
     // ── MACD 副图 ───────────────────────────────────────────────────
@@ -449,7 +454,13 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       const histSeries = macdChart.addSeries(HistogramSeries, { color: '#26A69A' });
       histSeries.setData(macdData.macd as HistogramData[]);
       
-      macdChart.timeScale().fitContent();
+      const hcM = historicalData.length;
+      const applyMacdZoom = () => {
+        try { macdChart?.timeScale().setVisibleLogicalRange({ from: Math.max(0, hcM - 30), to: hcM + 1 }); }
+        catch { /* ignore */ }
+      };
+      applyMacdZoom();
+      setTimeout(applyMacdZoom, 60);
     }
 
     // ── RSI 副图 ───────────────────────────────────────────────────
@@ -483,45 +494,85 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       rsiChart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false }).setData(rsi12Data);
       rsiChart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false }).setData(rsi24Data);
       
-      rsiChart.timeScale().fitContent();
+      const hcR = historicalData.length;
+      const applyRsiZoom = () => {
+        try { rsiChart?.timeScale().setVisibleLogicalRange({ from: Math.max(0, hcR - 30), to: hcR + 1 }); }
+        catch { /* ignore */ }
+      };
+      applyRsiZoom();
+      setTimeout(applyRsiZoom, 60);
     }
 
-      const allCharts = [chart, volumeChart, macdChart, rsiChart].filter(Boolean) as IChartApi[];
-      const totalDataPoints = historicalData.length + predictedData.length;
-      const maxLogicalIndex = Math.max(0, totalDataPoints - 1);
-
-      allCharts.forEach((c) => {
-        c.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-          if (range) {
-            let clampedRange = range;
-            // 严格限制横向放大/拖拽的边界，始终将最新数据点作为右侧显示边界，防止未来日期空白区域被显示
-            if (range.to > maxLogicalIndex) {
-              clampedRange = {
-                from: (maxLogicalIndex - (range.to - range.from)) as any,
-                to: maxLogicalIndex as any,
-              };
-              try {
-                // 如果是当前正在操作的图表，直接修正它的边界
-                c.timeScale().setVisibleLogicalRange(clampedRange);
-              } catch {
-                // ignore
-              }
-            }
-
-            if (showCrosshairSync) {
-              allCharts.forEach((other) => {
-                if (other !== c) {
-                  try {
-                    other.timeScale().setVisibleLogicalRange(clampedRange);
-                  } catch {
-                    // ignore sync errors
-                  }
-                }
-              });
-            }
-          }
-        });
+    // ── KDJ 副图 ───────────────────────────────────────────────────
+    let kdjChart: IChartApi | null = null;
+    if (showKDJ && kdjRef.current && historicalData.length > 0) {
+      kdjChart = createChart(kdjRef.current, {
+        width: kdjRef.current.clientWidth,
+        height: kdjHeight,
+        layout: { background: { type: ColorType.Solid, color: chartTheme.bg }, textColor: chartTheme.text, fontSize: 11 },
+        grid: { vertLines: { color: chartTheme.grid }, horzLines: { color: chartTheme.grid } },
+        rightPriceScale: { borderColor: chartTheme.border },
+        timeScale: { 
+          borderColor: chartTheme.border, 
+          timeVisible: true, 
+          secondsVisible: false,
+          fixRightEdge: true,
+          rightOffset: 0,
+          shiftVisibleRangeOnNewBar: true,
+          rightBarStaysOnScroll: true
+        },
+        crosshair: { mode: 1 },
+        handleScroll: { vertTouchDrag: false },
+        handleScale: false,
       });
+      
+      const kdjData = calcKDJ(historicalData);
+      
+      kdjChart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false }).setData(kdjData.k);
+      kdjChart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false }).setData(kdjData.d);
+      kdjChart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false }).setData(kdjData.j);
+      
+      const hcK = historicalData.length;
+      const applyKdjZoom = () => {
+        try { kdjChart?.timeScale().setVisibleLogicalRange({ from: Math.max(0, hcK - 30), to: hcK + 1 }); }
+        catch { /* ignore */ }
+      };
+      applyKdjZoom();
+      setTimeout(applyKdjZoom, 60);
+    }
+
+    // sync + hard right-boundary clamp
+    const allCharts = [chart, volumeChart, macdChart, rsiChart, kdjChart].filter(Boolean) as IChartApi[];
+    const hardRight  = historicalData.length + predictedData.length - 1 + 1; // +1 breathing room
+    let isSyncing = false;
+
+    allCharts.forEach((c) => {
+      c.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (!range || isSyncing) return;
+        isSyncing = true;
+
+        const span   = range.to - range.from;
+        let newTo    = Math.min(range.to, hardRight);
+        let newFrom  = newTo - span;
+        if (newFrom < -1) { newFrom = -1; newTo = newFrom + span; }
+
+        const clamped = { from: newFrom as any, to: newTo as any };
+        const needsFix = Math.abs(range.to - newTo) > 0.5 || Math.abs(range.from - newFrom) > 0.5;
+        if (needsFix) {
+          try { c.timeScale().setVisibleLogicalRange(clamped); } catch { /* ignore */ }
+        }
+
+        if (showCrosshairSync) {
+          allCharts.forEach((other) => {
+            if (other !== c) {
+              try { other.timeScale().setVisibleLogicalRange(clamped); } catch { /* ignore */ }
+            }
+          });
+        }
+
+        requestAnimationFrame(() => { isSyncing = false; });
+      });
+    });
 
 
     // ── ResizeObserver 精确响应 ───────────────────────────────────────
@@ -543,6 +594,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
               volumeChart?.applyOptions({ width: w });
               macdChart?.applyOptions({ width: w });
               rsiChart?.applyOptions({ width: w });
+              kdjChart?.applyOptions({ width: w });
             } catch {
               // ignore applyOptions errors if chart removed
             }
@@ -562,9 +614,10 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       volumeChart?.remove();
       macdChart?.remove();
       rsiChart?.remove();
+      kdjChart?.remove();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [historicalData, predictedData, height, cnColorMode, showMA, showVolume, showMACD, showRSI, showCrosshairSync, isDark]);
+  }, [historicalData, predictedData, height, cnColorMode, showMA, showVolume, showMACD, showRSI, showKDJ, showBOLL, showCrosshairSync, isDark]);
 
   return (
     <div style={{ width: '100%', position: 'relative' }}>
@@ -582,7 +635,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         <div
           style={{
             position:   'absolute',
-            top:        8,
+            top:        predictedData.length > 0 ? 56 : 8,
             left:       8,
             zIndex:     10,
             display:    'flex',
@@ -618,8 +671,74 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         </div>
       )}
 
+      {/* 同花顺风格：顶部预测标识与标尺 */}
+      {predictedData.length > 0 && historicalData.length > 0 && (() => {
+        const lastHist = historicalData[historicalData.length - 1];
+        const lastPred = predictedData[predictedData.length - 1];
+        const diff = lastPred.close - lastHist.close;
+        const pct = (diff / lastHist.close) * 100;
+        const isUp = diff >= 0;
+        const colorClass = isUp ? 'text-red-500' : 'text-green-500';
+        
+        return (
+          <div className="absolute top-2 left-0 w-full px-4 flex flex-col gap-2 pointer-events-none z-10">
+            {/* 标题 */}
+            <div className="flex items-baseline gap-2">
+              <span className="text-base sm:text-lg font-semibold text-foreground">
+                未来{predictedData.length}日走势预测
+              </span>
+              <span className={`text-sm sm:text-base font-bold ${colorClass}`}>
+                {isUp ? '+' : ''}{pct.toFixed(2)}%
+              </span>
+            </div>
+            
+            {/* 标尺线 */}
+            <div className="flex items-center text-[10px] sm:text-xs text-muted-text/80 mt-1 opacity-70">
+              <div className="w-1/2 flex items-center">
+                <div className="w-2 border-l border-muted-text/50 h-2"></div>
+                <div className="flex-1 border-t border-muted-text/50"></div>
+                <span className="px-2 whitespace-nowrap">对比周期{Math.min(20, historicalData.length)}日</span>
+                <div className="flex-1 border-t border-muted-text/50"></div>
+              </div>
+              <div className="w-1/2 flex items-center" style={{ color: isUp ? '#ef5350' : '#26a69a' }}>
+                <div className="w-2 border-l border-current/50 h-2"></div>
+                <div className="flex-1 border-t border-current/50"></div>
+                <span className="px-2 whitespace-nowrap">{predictedData.length}日</span>
+                <div className="flex-1 border-t border-current/50"></div>
+                <div className="w-2 border-r border-current/50 h-2"></div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* 主图容器 */}
-      <div ref={mainRef} style={{ width: '100%', height: mainHeight }} />
+      <div className="relative">
+        <div ref={mainRef} style={{ width: '100%', height: mainHeight }} />
+        
+        {/* 同花顺风格：预测区域背景色块 — 仅背景半透明，不虚化K线内容 */}
+        {predOverlay.visible && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: predOverlay.left,
+              width: predOverlay.width,
+              height: '100%',
+              // 同花顺：预测区域用纯色半透明背景，绝不使用 blur 虚化K线数据
+              backgroundColor: isDark
+                ? 'rgba(60, 30, 20, 0.28)'
+                : 'rgba(200, 160, 140, 0.15)',
+              pointerEvents: 'none',
+              zIndex: 5,
+              borderLeft: isDark
+                ? '1px dashed rgba(255,200,180,0.35)'
+                : '1px dashed rgba(180,100,80,0.35)',
+              transition: 'background-color 0.3s ease',
+            }}
+          />        
+        )}
+      </div>
 
       {/* 成交量副图容器 */}
       <div
@@ -650,6 +769,17 @@ export const KLineChart: React.FC<KLineChartProps> = ({
           width:     '100%',
           height:    showRSI ? rsiHeight : 0,
           marginTop: showRSI ? 1 : 0,
+          overflow:  'hidden',
+        }}
+      />
+      
+      {/* KDJ副图容器 */}
+      <div
+        ref={kdjRef}
+        style={{
+          width:     '100%',
+          height:    showKDJ ? kdjHeight : 0,
+          marginTop: showKDJ ? 1 : 0,
           overflow:  'hidden',
         }}
       />

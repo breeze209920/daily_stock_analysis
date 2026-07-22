@@ -14,6 +14,7 @@ import { getReportText, normalizeReportLanguage } from '../../utils/reportLangua
 import { Card } from '../common';
 import { Tooltip } from '../common/Tooltip';
 import { ReportMarkdownBody } from './ReportMarkdownBody';
+import { useMarketColor } from '../../hooks';
 
 interface MarketReviewReportViewProps {
   report?: AnalysisReport;
@@ -401,6 +402,7 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
     [marketReviewPayload],
   );
   const showStructuredMarketTitles = Boolean(marketReviewPayload?.markets);
+  const { getMarketColor } = useMarketColor();
   const canOpenRunFlow = recordId !== undefined && onOpenRunFlow;
 
   useEffect(() => {
@@ -583,21 +585,22 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
                   <div className="grid grid-cols-2 gap-2 text-sm md:grid-cols-4">
                     <div className="rounded-lg border border-subtle p-3">
                       <p className="label-uppercase">{marketReviewText.advancers}</p>
-                      <p className="mt-1 font-semibold text-foreground">
+                      <p className={`mt-1 ${getMarketColor(1, { defaultColor: 'text-foreground' })}`}>
                         {formatMarketCount(marketData.breadth.upCount)}
                       </p>
                     </div>
                     <div className="rounded-lg border border-subtle p-3">
                       <p className="label-uppercase">{marketReviewText.decliners}</p>
-                      <p className="mt-1 font-semibold text-foreground">
+                      <p className={`mt-1 ${getMarketColor(-1, { defaultColor: 'text-foreground' })}`}>
                         {formatMarketCount(marketData.breadth.downCount)}
                       </p>
                     </div>
                     <div className="rounded-lg border border-subtle p-3">
                       <p className="label-uppercase">{marketReviewText.limitUpDown}</p>
-                      <p className="mt-1 font-semibold text-foreground">
-                        {formatMarketCount(marketData.breadth.limitUpCount)} /{' '}
-                        {formatMarketCount(marketData.breadth.limitDownCount)}
+                      <p className="mt-1 font-bold text-foreground">
+                        <span className={getMarketColor(1)}>{formatMarketCount(marketData.breadth.limitUpCount)}</span>
+                        <span className="text-muted-text mx-1">/</span>
+                        <span className={getMarketColor(-1)}>{formatMarketCount(marketData.breadth.limitDownCount)}</span>
                       </p>
                     </div>
                     <div className="rounded-lg border border-subtle p-3">
@@ -622,14 +625,18 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-subtle">
-                        {marketData.indices.map((index) => (
-                          <tr key={index.code || index.name}>
-                            <td className="px-2 py-2 font-medium text-foreground">{index.name}</td>
-                            <td className="px-2 py-2 text-secondary-text">{formatMarketNumber(index.current)}</td>
-                            <td className="px-2 py-2 text-secondary-text">{formatMarketPercent(index.changePct)}</td>
-                            <td className="px-2 py-2 text-secondary-text">{formatMarketHighLow(index.high, index.low)}</td>
-                          </tr>
-                        ))}
+                        {marketData.indices.map((index) => {
+                          const val = coerceFiniteNumber(index.changePct);
+                          const colorClass = getMarketColor(val);
+                          return (
+                            <tr key={index.code || index.name}>
+                              <td className="px-2 py-2 font-medium text-foreground">{index.name}</td>
+                              <td className="px-2 py-2 text-secondary-text">{formatMarketNumber(index.current)}</td>
+                              <td className={`px-2 py-2 ${colorClass}`}>{formatMarketPercent(index.changePct)}</td>
+                              <td className="px-2 py-2 text-secondary-text">{formatMarketHighLow(index.high, index.low)}</td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -665,14 +672,18 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
                           </span>
                         </div>
                         <div className="space-y-1.5">
-                          {rows.slice(0, 5).map((item, index) => (
-                            <div key={`${item.name}-${index}`} className="flex items-center justify-between gap-3 text-sm">
-                              <span className="min-w-0 truncate text-foreground">{item.name}</span>
-                              <span className="shrink-0 font-mono text-secondary-text">
-                                {formatRankingChange(item.changePct)}
-                              </span>
-                            </div>
-                          ))}
+                          {rows.slice(0, 5).map((item, index) => {
+                            const val = coerceFiniteNumber(item.changePct);
+                            const colorClass = getMarketColor(val);
+                            return (
+                              <div key={`${item.name}-${index}`} className="flex items-center justify-between gap-3 text-sm">
+                                <span className="min-w-0 truncate text-foreground">{item.name}</span>
+                                <span className={`shrink-0 font-mono ${colorClass}`}>
+                                  {formatRankingChange(item.changePct)}
+                                </span>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     );

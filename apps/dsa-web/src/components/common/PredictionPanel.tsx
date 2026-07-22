@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
 import { analysisApi } from '../../api/analysis';
 import type { ForecastResponse, ForecastKLineBar } from '../../types/analysis';
+import { calcMACD, calcRSI, calcKDJ, calcBOLL, type KLineData } from '../../utils/quantCalculations';
 import { KLineChart } from './KLineChart';
 import { Button } from './Button';
 import { InlineAlert } from './InlineAlert';
@@ -52,8 +53,8 @@ interface PredictionParams {
 }
 
 const DEFAULT_PARAMS: PredictionParams = {
-  lookback:        400,
-  predLen:         120,
+  lookback:        60,
+  predLen:         5,
   modelType:       'kronos-mini',
   temperature:     1.0,
   topP:            0.9,
@@ -81,6 +82,62 @@ const MetricCard: React.FC<{
   </div>
 );
 
+const QuantSignalMatrix: React.FC<{ data: KLineData[] }> = ({ data }) => {
+  if (!data || data.length === 0) return null;
+
+  const macdData = calcMACD(data);
+  const rsiData = calcRSI(data, 14);
+  const kdjData = calcKDJ(data, 9);
+  const bollData = calcBOLL(data, 20);
+
+  const lastMacd = macdData.macd.length > 0 ? (macdData.macd[macdData.macd.length - 1].value as number) : 0;
+  const lastRsi = rsiData.length > 0 ? (rsiData[rsiData.length - 1].value as number) : 50;
+  const lastK = kdjData.k.length > 0 ? (kdjData.k[kdjData.k.length - 1].value as number) : 50;
+  const lastJ = kdjData.j.length > 0 ? (kdjData.j[kdjData.j.length - 1].value as number) : 50;
+  const lastClose = Number(data[data.length - 1].close ?? 0);
+  const lastBollMid = bollData.mid.length > 0 ? (bollData.mid[bollData.mid.length - 1].value as number) : lastClose;
+  const lastBollUp = bollData.up.length > 0 ? (bollData.up[bollData.up.length - 1].value as number) : lastClose;
+  const lastBollDown = bollData.down.length > 0 ? (bollData.down[bollData.down.length - 1].value as number) : lastClose;
+
+  const macdSignal = lastMacd > 0 ? '看多' : '看空';
+  const macdColor = lastMacd > 0 ? 'text-red-500 bg-red-500/10 border-red-500/20' : 'text-green-500 bg-green-500/10 border-green-500/20';
+
+  const rsiSignal = lastRsi > 70 ? '超买' : lastRsi < 30 ? '超卖' : '震荡';
+  const rsiColor = lastRsi > 70 ? 'text-yellow-500 bg-yellow-500/10 border-yellow-500/20' : lastRsi < 30 ? 'text-red-500 bg-red-500/10 border-red-500/20' : 'text-gray-400 bg-gray-500/10 border-gray-500/20';
+
+  const kdjSignal = lastJ > lastK ? '看多' : '看空';
+  const kdjColor = lastJ > lastK ? 'text-red-500 bg-red-500/10 border-red-500/20' : 'text-green-500 bg-green-500/10 border-green-500/20';
+
+  let bollSignal = lastClose > lastBollMid ? '偏多' : '偏空';
+  let bollColor = lastClose > lastBollMid ? 'text-red-500 bg-red-500/10 border-red-500/20' : 'text-green-500 bg-green-500/10 border-green-500/20';
+  if (lastClose > lastBollUp) {
+    bollSignal = '触及上轨';
+    bollColor = 'text-yellow-500 bg-yellow-500/10 border-yellow-500/20';
+  } else if (lastClose < lastBollDown) {
+    bollSignal = '触及下轨';
+    bollColor = 'text-blue-400 bg-blue-500/10 border-blue-500/20';
+  }
+
+  const renderSignal = (name: string, val: string, signal: string, colorCls: string) => (
+    <div className="flex flex-col items-center justify-center py-2 px-3 rounded-lg border bg-card/30 transition-all hover:bg-card/60">
+      <span className="text-[10px] text-muted-text font-medium mb-1 uppercase tracking-wider">{name}</span>
+      <span className="text-sm font-bold font-mono text-foreground mb-1.5">{val}</span>
+      <span className={`text-[10px] px-2 py-0.5 rounded-full border ${colorCls}`}>
+        {signal}
+      </span>
+    </div>
+  );
+
+  return (
+    <div className="grid grid-cols-4 gap-2 px-5 py-3 border-b border-border bg-background/5">
+      {renderSignal('MACD', lastMacd.toFixed(2), macdSignal, macdColor)}
+      {renderSignal('RSI(14)', lastRsi.toFixed(1), rsiSignal, rsiColor)}
+      {renderSignal('KDJ', `${lastK.toFixed(1)}/${lastJ.toFixed(1)}`, kdjSignal, kdjColor)}
+      {renderSignal('BOLL', lastClose.toFixed(2), bollSignal, bollColor)}
+    </div>
+  );
+};
+
 export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, initialData, onPriceUpdate, initialAiJudgment }) => {
   const [loading,      setLoading]      = useState(false);
   const [error,        setError]        = useState<string | null>(null);
@@ -91,6 +148,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMobile,     setIsMobile]     = useState(window.innerWidth < 768);
   const [chartHeight,  setChartHeight]  = useState(window.innerWidth < 768 ? 450 : 600);
+  
+  // 量化指标开关
+  const [showMACD, setShowMACD] = useState(true);
+  const [showRSI, setShowRSI] = useState(!isMobile);
+  const [showKDJ, setShowKDJ] = useState(false);
+  const [showBOLL, setShowBOLL] = useState(false);
 
   // 实时行情 Hook：点击股票时立即触发刷新，将"当前收盘"替换为最新实时价格
   const { quote: realtimeQuote } = useRealtimeQuote(stockCode, { enabled: true });
@@ -221,16 +284,6 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
           </div>
         </div>
       )}
-      {!isFullscreen && (
-        <button
-          onClick={() => setIsFullscreen(true)}
-          className="absolute top-2 left-4 z-10 flex items-center gap-1 px-2 py-1 text-xs rounded-lg border border-border/60 bg-card/80 text-muted-text hover:text-foreground backdrop-blur-sm transition-colors"
-          aria-label="全屏显示"
-        >
-          <Maximize2 className="w-3.5 h-3.5" />
-          全屏
-        </button>
-      )}
       <KLineChart
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         historicalData={(data?.historicalData ?? []).map((d) => ({ ...d, time: d.date })) as any}
@@ -238,14 +291,17 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
         predictedData={(data?.predictedData ?? []).map((d) => ({ ...d, time: d.date })) as any}
         height={chartHeight}
         cnColorMode={true}
-        showMA={true}
+        showMA={!showBOLL}
         showVolume={true}
-        showMACD={true}
-        showRSI={!isMobile}
+        showMACD={showMACD}
+        showRSI={showRSI}
+        showKDJ={showKDJ}
+        showBOLL={showBOLL}
         showCrosshairSync={true}
       />
     </div>
   );
+
 
   const renderFullscreenPortal = () => {
     if (!isFullscreen) return null;
@@ -277,9 +333,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
       {/* ── 标题栏 ──────────────────────────────────────── */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2.5 sm:py-3 border-b border-border bg-card/50">
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0 min-w-0">
-          <span className="text-[13px] sm:text-sm font-semibold text-foreground tracking-wide whitespace-nowrap">Kronos K线预测</span>
-          <span className="text-[9px] sm:text-[10px] font-medium text-muted-text px-1.5 py-0.5 rounded border border-border/60 bg-background/50 flex-shrink-0">
-            Beta
+          <span className="text-[13px] sm:text-sm font-semibold text-foreground tracking-wide whitespace-nowrap">
+            Kronos K线未来 {params.predLen} 天预测
           </span>
           {data && (
             <span className="text-[9px] sm:text-[10px] text-muted-text font-mono truncate max-w-[60px] sm:max-w-none hidden xs:inline-block">
@@ -287,7 +342,23 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+          <div className="flex items-center gap-1 mr-1">
+            {[3, 5, 7].map((d) => (
+              <Button
+                key={d}
+                onClick={() => {
+                  setParams((p) => ({ ...p, predLen: d }));
+                  setTimeout(() => fetchPrediction(), 50);
+                }}
+                disabled={loading}
+                variant={params.predLen === d ? 'primary' : 'secondary'}
+                size="sm"
+                className="px-2 text-[10px] sm:text-xs h-6 sm:h-7 min-w-[32px]"
+              >
+                {d}日
+              </Button>
+            ))}
+          </div>
           <button
             className="flex items-center gap-0.5 text-[11px] sm:text-xs text-muted-text hover:text-foreground transition-colors whitespace-nowrap"
             onClick={() => setShowAdv((v) => !v)}
@@ -296,6 +367,14 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
           >
             {showAdv ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             {showAdv ? '收起' : '高级'}
+          </button>
+          <button
+            onClick={() => setIsFullscreen(!isFullscreen)}
+            className="flex items-center gap-1 px-2 py-1 text-[11px] sm:text-xs rounded-lg border border-border/60 bg-card/80 text-muted-text hover:text-foreground transition-colors shadow-sm"
+            aria-label={isFullscreen ? '退出全屏' : '全屏显示'}
+          >
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {isFullscreen ? '退出' : '全屏'}
           </button>
           <Button
             onClick={fetchPrediction}
@@ -317,7 +396,6 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
             )}
           </Button>
         </div>
-      </div>
 
       {/* ── 参数区（可折叠，带动画） ─────────────────── */}
       <div
@@ -355,7 +433,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
           <label className="flex items-center gap-2 text-muted-text">
             预测天数：
             <input
-              type="number" min={5} max={500} step={10}
+              type="number" min={1} max={500} step={1}
               className="w-20 bg-card border border-border/70 focus:border-primary/50 focus:ring-1 focus:ring-primary/30 rounded-lg px-2.5 py-1.5 text-foreground text-sm outline-none transition-all"
               value={params.predLen}
               onChange={(e) => setParams((p) => ({ ...p, predLen: Number(e.target.value) }))}
@@ -406,6 +484,46 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
             <span className="text-xs text-muted-text">次均值（越多越稳定）</span>
           </label>
         </div>
+        
+        {/* 量化指标控制行 */}
+        <div className="flex flex-wrap gap-4 px-5 py-3 border-b border-border text-sm bg-background/10">
+          <label className="flex items-center gap-2 text-muted-text cursor-pointer hover:text-foreground transition-colors">
+            <input
+              type="checkbox"
+              className="w-4 h-4 rounded border-border/60 bg-card text-primary focus:ring-primary/50 focus:ring-offset-0 cursor-pointer accent-primary"
+              checked={showMACD}
+              onChange={(e) => setShowMACD(e.target.checked)}
+            />
+            MACD
+          </label>
+          <label className="flex items-center gap-2 text-muted-text cursor-pointer hover:text-foreground transition-colors">
+            <input
+              type="checkbox"
+              className="w-4 h-4 rounded border-border/60 bg-card text-primary focus:ring-primary/50 focus:ring-offset-0 cursor-pointer accent-primary"
+              checked={showRSI}
+              onChange={(e) => setShowRSI(e.target.checked)}
+            />
+            RSI
+          </label>
+          <label className="flex items-center gap-2 text-muted-text cursor-pointer hover:text-foreground transition-colors">
+            <input
+              type="checkbox"
+              className="w-4 h-4 rounded border-border/60 bg-card text-primary focus:ring-primary/50 focus:ring-offset-0 cursor-pointer accent-primary"
+              checked={showKDJ}
+              onChange={(e) => setShowKDJ(e.target.checked)}
+            />
+            KDJ
+          </label>
+          <label className="flex items-center gap-2 text-muted-text cursor-pointer hover:text-foreground transition-colors">
+            <input
+              type="checkbox"
+              className="w-4 h-4 rounded border-border/60 bg-card text-primary focus:ring-primary/50 focus:ring-offset-0 cursor-pointer accent-primary"
+              checked={showBOLL}
+              onChange={(e) => setShowBOLL(e.target.checked)}
+            />
+            BOLL通道
+          </label>
+        </div>
       </div>
 
       {/* ── 错误提示 ──────────────────────────────────── */}
@@ -453,6 +571,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
             className="border-border/50 bg-card/50"
           />
         </div>
+      )}
+      
+      {/* ── 量化信号矩阵 ────────────────────────────── */}
+      {data?.historicalData && data.historicalData.length > 0 && (
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        <QuantSignalMatrix data={data.historicalData.map(d => ({ ...d, time: d.date })) as any} />
       )}
 
       {/* ── K 线图区域 ─────────────────────────────────── */}

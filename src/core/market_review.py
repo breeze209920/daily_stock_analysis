@@ -299,6 +299,57 @@ def run_market_review(
             }
         
         if review_report:
+            # === [NEW] 触发智能量化选股 (Agent) ===
+            try:
+                from src.services.screening_service import ScreeningService
+                logger.info("[MarketReview] Triggering automated ScreeningService")
+                screening_svc = ScreeningService()
+                dummy_task_id = "auto_market_review_" + uuid.uuid4().hex
+                
+                # 如果运行在异步上下文中，_run_screening_pipeline_sync 可能会抛错，保险起见通过新建线程或者直接跑
+                import threading
+                
+                class ScreeningThread(threading.Thread):
+                    def __init__(self):
+                        super().__init__()
+                        self.result = {}
+                        self.error = None
+                    def run(self):
+                        try:
+                            self.result = screening_svc._run_screening_pipeline_sync(
+                                task_id=dummy_task_id,
+                                prompt_ids=None,
+                                model_type="kronos-mini"
+                            )
+                        except Exception as e:
+                            self.error = e
+
+                st = ScreeningThread()
+                st.start()
+                st.join()
+                
+                if st.error:
+                    raise st.error
+                    
+                screening_result = st.result
+                if screening_result.get("status") == "completed":
+                    final_stocks = screening_result.get("final_stocks", [])
+                    if final_stocks and isinstance(final_stocks, list):
+                        ai_picks_md = "\n\n## 🤖 AI 智能量化选股推荐 (Agent)\n\n"
+                        ai_picks_md += "| 股票代码 | 名称 | 综合得分 | 推荐理由 |\n|:---|:---|:---|:---|\n"
+                        for stock in final_stocks:
+                            code = str(stock.get("code", "-"))
+                            name = str(stock.get("name", "-"))
+                            score = str(stock.get("score", "-"))
+                            reason = str(stock.get("reason", "-")).replace("\n", " ").replace("|", "｜")
+                            ai_picks_md += f"| {code} | {name} | {score} | {reason} |\n"
+                        
+                        review_report += ai_picks_md
+                        logger.info(f"[MarketReview] Successfully appended {len(final_stocks)} AI picks to report.")
+            except Exception as e:
+                logger.error(f"[MarketReview] Auto screening failed during market review: {e}")
+            # === [END NEW] ===
+
             market_review_payload = _build_combined_market_review_payload(
                 review_report=review_report,
                 payloads=market_review_payloads,

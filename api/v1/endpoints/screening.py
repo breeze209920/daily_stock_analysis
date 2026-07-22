@@ -1,0 +1,227 @@
+from fastapi import APIRouter, HTTPException, Depends
+from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field
+from datetime import datetime
+from bson import ObjectId
+
+from api.v1.schemas.screening import (
+    ScreeningPromptCreate,
+    ScreeningPromptUpdate,
+    ScreeningPromptResponse,
+    ScreeningExecutionRequest
+)
+from src.agent_core.managers.mongo_manager import get_mongo_manager
+
+router = APIRouter()
+
+PRESET_PROMPTS = [
+    {
+        "name": "进阶量化初筛",
+        "category": "quantitative",
+        "content": "叠加估值、价值、质量、成长四维因子筛选A股，剔除暴雷股，完整输出筛选出的潜力个股清单+筛选打分依据",
+        "is_active": True,
+        "is_system": True,
+        "sort_order": 1
+    },
+    {
+        "name": "杜邦深度基本面核验",
+        "category": "financial",
+        "content": "对筛选出全部个股拆解杜邦财务复盘3年盈利、现金流、负债数据，逐条输出每只股票财务健康评级与优劣拐点",
+        "is_active": True,
+        "is_system": True,
+        "sort_order": 2
+    },
+    {
+        "name": "全周期资金筹码研判",
+        "category": "funds",
+        "content": "结合大盘板块行情，分析个股30日主力、北向资金流向，解析量比、换手、筹码结构，输出每只标的资金面健康评分",
+        "is_active": True,
+        "is_system": True,
+        "sort_order": 3
+    },
+    {
+        "name": "行业壁垒政策成长预判",
+        "category": "sentiment",
+        "content": "逐一分析个股行业护城河、市场份额、配套扶持政策，输出各股1-2年成长空间量化预估与利好催化点",
+        "is_active": True,
+        "is_system": True,
+        "sort_order": 4
+    },
+    {
+        "name": "多维风险排雷+最终选股推荐",
+        "category": "technical",
+        "content": "排查财务、减持、政策、流动性等全部风险并分级标注，综合前五轮所有数据打分排序，输出最终优选股票名单、买入逻辑与简要操作参考",
+        "is_active": True,
+        "is_system": True,
+        "sort_order": 5
+    }
+]
+
+async def ensure_presets():
+    """系统启动时确保预设提示词存在"""
+    mongo = get_mongo_manager()
+    if not mongo.is_initialized:
+        return
+    db = mongo.db
+    if db is None:
+        return
+        
+    collection = db.screening_prompts
+    now = datetime.utcnow()
+    for p in PRESET_PROMPTS:
+        # 检查是否已经存在同名系统提示词
+        existing = await collection.find_one({"name": p["name"], "is_system": True})
+        if not existing:
+            new_p = dict(p)
+            new_p["created_at"] = now
+            new_p["updated_at"] = now
+            await collection.insert_one(new_p)
+        else:
+            # Optionally update the content if we want to force the system prompts to be up-to-date
+            # But the user might have modified them. Let's just update the content if they haven't disabled it
+            pass
+
+@router.get("/prompts", response_model=List[ScreeningPromptResponse])
+async def list_prompts():
+    """获取所有提示词列表"""
+    await ensure_presets()
+    mongo = get_mongo_manager()
+    db = mongo.db
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not connected")
+        
+    prompts = []
+    cursor = db.screening_prompts.find().sort("sort_order", 1)
+    async for doc in cursor:
+        doc["_id"] = str(doc["_id"])
+        prompts.append(doc)
+    return prompts
+
+@router.post("/prompts", response_model=ScreeningPromptResponse)
+async def create_prompt(prompt: ScreeningPromptCreate):
+    """创建自定义提示词"""
+    mongo = get_mongo_manager()
+    db = mongo.db
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not connected")
+        
+    doc = prompt.model_dump()
+    doc["is_system"] = False
+    doc["created_at"] = datetime.utcnow()
+    doc["updated_at"] = datetime.utcnow()
+    
+    result = await db.screening_prompts.insert_one(doc)
+    doc["_id"] = str(result.inserted_id)
+    return doc
+
+@router.put("/prompts/{prompt_id}", response_model=ScreeningPromptResponse)
+async def update_prompt(prompt_id: str, prompt: ScreeningPromptUpdate):
+    """更新提示词"""
+    mongo = get_mongo_manager()
+    db = mongo.db
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not connected")
+        
+    if not ObjectId.is_valid(prompt_id):
+        raise HTTPException(status_code=400, detail="Invalid prompt ID")
+        
+    existing = await db.screening_prompts.find_one({"_id": ObjectId(prompt_id)})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Prompt not found")
+        
+    if existing.get("is_system") and (prompt.content is not None or prompt.name is not None):
+        # 系统提示词可以禁用和排序，但不建议修改内容（或者允许修改，根据需求定）
+        # 这里为了灵活，允许用户修改预设的内容，但依然保留 system 标记
+        pass
+        
+    update_data = {k: v for k, v in prompt.model_dump(exclude_unset=True).items() if v is not None}
+    update_data["updated_at"] = datetime.utcnow()
+    
+    await db.screening_prompts.update_one(
+        {"_id": ObjectId(prompt_id)},
+        {"$set": update_data}
+    )
+    
+    updated = await db.screening_prompts.find_one({"_id": ObjectId(prompt_id)})
+    updated["_id"] = str(updated["_id"])
+    return updated
+
+@router.delete("/prompts/{prompt_id}")
+async def delete_prompt(prompt_id: str):
+    """删除自定义提示词"""
+    mongo = get_mongo_manager()
+    db = mongo.db
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not connected")
+        
+    if not ObjectId.is_valid(prompt_id):
+        raise HTTPException(status_code=400, detail="Invalid prompt ID")
+        
+    existing = await db.screening_prompts.find_one({"_id": ObjectId(prompt_id)})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Prompt not found")
+        
+    if existing.get("is_system"):
+        raise HTTPException(status_code=403, detail="Cannot delete system preset prompts. You can disable them instead.")
+        
+    await db.screening_prompts.delete_one({"_id": ObjectId(prompt_id)})
+    return {"status": "success", "message": "Deleted successfully"}
+
+@router.post("/execute")
+async def execute_screening(request: ScreeningExecutionRequest):
+    """提交筛选流水线任务"""
+    from src.services.screening_service import ScreeningService
+    service = ScreeningService()
+    try:
+        # 使用 async 版本：先写 pending 记录再提交后台线程，消除轮询 404 竞态
+        task_id = await service.submit_screening_task_async(
+            prompt_ids=request.prompt_ids,
+            model_type=request.model_type
+        )
+        return {"status": "accepted", "task_id": task_id, "message": "筛选任务已提交，请通过 task_id 查询进度"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/tasks/{task_id}")
+async def get_screening_task_status(task_id: str):
+    """查询筛选任务的执行详情"""
+    mongo = get_mongo_manager()
+    db = mongo.db
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not connected")
+        
+    task = await db.screening_tasks.find_one({"_id": task_id})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+        
+    return task
+
+class TaskControlRequest(BaseModel):
+    action: str = Field(..., description="Action to perform: pause, resume, skip, stop")
+
+@router.post("/tasks/{task_id}/control")
+async def control_screening_task(task_id: str, req: TaskControlRequest):
+    mongo = get_mongo_manager()
+    db = mongo.db
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not connected")
+    
+    task = await db.screening_tasks.find_one({"_id": task_id})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    
+    if req.action not in ["pause", "resume", "skip", "stop"]:
+        raise HTTPException(status_code=400, detail="Invalid action")
+        
+    update_data = {}
+    if req.action == "pause":
+        update_data = {"status": "paused"}
+    elif req.action == "resume":
+        update_data = {"status": "processing"}
+    elif req.action == "skip":
+        update_data = {"control_flag": "skip"}
+    elif req.action == "stop":
+        update_data = {"control_flag": "stop"}
+        
+    await db.screening_tasks.update_one({"_id": task_id}, {"$set": update_data})
+    return {"status": "success", "action": req.action}

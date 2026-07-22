@@ -5,7 +5,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     command: >
-      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple pydantic-settings redis motor pymongo pymilvus passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator && python main.py"
+      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt pydantic-settings redis motor pymongo pymilvus[milvus_lite] passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator polars && python main.py"
     container_name: stock-analyzer
     env_file:
       - ../.env
@@ -40,7 +40,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     command: >
-      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple pydantic-settings redis motor pymongo pymilvus passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator && python main.py --serve-only --host 0.0.0.0 --port 8000"
+      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt pydantic-settings redis motor pymongo pymilvus[milvus_lite] passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator polars && python main.py --serve-only --host 0.0.0.0 --port 8000"
     container_name: stock-server
     env_file:
       - ../.env
@@ -50,3 +50,40 @@ services:
       - 8000:8000
     restart: unless-stopped
     volumes: *common_volumes
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    container_name: clickhouse-server
+    environment:
+      - CLICKHOUSE_DB=quant_db
+      - CLICKHOUSE_USER=default
+      - CLICKHOUSE_PASSWORD=
+    ports:
+      - 8123:8123
+      - 9000:9000
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    restart: unless-stopped
+
+  redis:
+    image: redis:alpine
+    container_name: stock-redis
+    restart: unless-stopped
+
+  celery-worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command: >
+      sh -c "pip install -r requirements.txt && celery -A src.core.celery_app worker --loglevel=info"
+    container_name: stock-celery-worker
+    env_file:
+      - ../.env
+    environment: *common_env
+    volumes: *common_volumes
+    depends_on:
+      - redis
+      - clickhouse
+
+volumes:
+  clickhouse-data:

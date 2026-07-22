@@ -225,7 +225,7 @@ class ForecastRequest(BaseModel):
     """K线预测请求参数"""
     stock_code: str = Field(..., description="股票代码", json_schema_extra={"example": "600519"})
     lookback: int = Field(400, ge=20, le=2048, description="历史K线输入长度（上下文），建议 200-400", json_schema_extra={"example": 400})
-    pred_len: int = Field(120, ge=5, le=500, description="预测输出K线根数", json_schema_extra={"example": 120})
+    pred_len: int = Field(5, ge=3, le=500, description="预测输出K线根数", json_schema_extra={"example": 5})
     model_type: str = Field("kronos-mini", description="Kronos模型类型: kronos-mini / kronos-small / kronos-base", json_schema_extra={"example": "kronos-mini"})
     temperature: float = Field(1.0, ge=0.1, le=2.0, description="采样温度（越低越保守，越高越发散）", json_schema_extra={"example": 1.0})
     top_p: float = Field(0.9, ge=0.1, le=1.0, description="核采样概率阈值", json_schema_extra={"example": 0.9})

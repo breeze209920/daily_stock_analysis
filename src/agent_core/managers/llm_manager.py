@@ -51,17 +51,6 @@ class LLMManager(BaseManager):
     ) -> str:
         self._ensure_initialized()
         
-        # 将 messages 转换为 prompt
-        # 简单处理：如果是 list，提取最后一个 user 的 content
-        # 或者直接合并
-        prompt = ""
-        system_prompt = ""
-        for m in messages:
-            if m.get("role") == "system":
-                system_prompt += m.get("content", "") + "\n"
-            else:
-                prompt += f"{m.get('role', 'user')}: {m.get('content', '')}\n"
-
         target_model = model or self._config.model_name
         generation_config = {
             "model": target_model,
@@ -71,26 +60,80 @@ class LLMManager(BaseManager):
         }
 
         async with self._semaphore:
-            # DSA backend 是同步的
-            def sync_generate() -> GenerationResult:
-                return self._backend.generate(
-                    prompt=prompt.strip(),
-                    system_prompt=system_prompt.strip() if system_prompt else None,
-                    generation_config=generation_config
-                )
-            
             try:
-                result = await asyncio.to_thread(sync_generate)
+                import litellm
+                response = await litellm.acompletion(
+                    messages=messages,
+                    **generation_config
+                )
                 
                 # 统计
-                if result.usage:
-                    self._total_prompt_tokens += result.usage.get("prompt_tokens", 0)
-                    self._total_completion_tokens += result.usage.get("completion_tokens", 0)
+                if hasattr(response, "usage") and response.usage:
+                    self._total_prompt_tokens += getattr(response.usage, "prompt_tokens", 0)
+                    self._total_completion_tokens += getattr(response.usage, "completion_tokens", 0)
 
-                return result.text
+                return response.choices[0].message.content or ""
             except Exception as e:
                 self.logger.error(f"DSA LLM Generation failed: {e}")
                 return ""
+
+    async def chat_with_tools(
+        self,
+        messages: List[Dict[str, str]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        model: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        """
+        原生支持 tool calling 的聊天接口。
+        保留原始 messages 结构，并返回完整的 OpenAI 风格响应字典。
+        """
+        self._ensure_initialized()
+        import litellm
+        
+        target_model = model or self._config.model_name
+        
+        async with self._semaphore:
+            try:
+                response = await asyncio.to_thread(
+                    litellm.completion,
+                    model=target_model,
+                    messages=messages,
+                    tools=tools,
+                    temperature=temperature or self._config.temperature,
+                    max_tokens=max_tokens or self._config.max_tokens,
+                    **kwargs
+                )
+                
+                # 更新 token 统计
+                if hasattr(response, "usage") and response.usage:
+                    self._total_prompt_tokens += getattr(response.usage, "prompt_tokens", 0)
+                    self._total_completion_tokens += getattr(response.usage, "completion_tokens", 0)
+                
+                # 转换响应格式为标准字典
+                message = response.choices[0].message
+                
+                tool_calls = []
+                if hasattr(message, "tool_calls") and message.tool_calls:
+                    for tc in message.tool_calls:
+                        tool_calls.append({
+                            "id": tc.id,
+                            "type": "function",
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments if isinstance(tc.function.arguments, dict) else __import__('json').loads(tc.function.arguments)
+                        })
+                        
+                return {
+                    "content": message.content or "",
+                    "tool_calls": tool_calls,
+                    "usage": dict(response.usage) if hasattr(response, "usage") else {}
+                }
+                
+            except Exception as e:
+                self.logger.error(f"DSA LLM Tool Generation failed: {e}")
+                return {"content": "", "tool_calls": [], "usage": {}}
 
     async def chat_stream(self, *args, **kwargs):
         raise NotImplementedError("chat_stream not supported in bridged mode")

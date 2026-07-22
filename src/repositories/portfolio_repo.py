@@ -24,8 +24,9 @@ from src.storage import (
     PortfolioPosition,
     PortfolioPositionLot,
     PortfolioTrade,
-    StockDaily,
+    PortfolioTrade,
 )
+from src.clickhouse_client import clickhouse_manager
 
 logger = logging.getLogger(__name__)
 
@@ -712,21 +713,19 @@ class PortfolioRepository:
         return close[0] if close is not None else None
 
     def get_latest_close_with_date(self, symbol: str, as_of: date) -> Optional[Tuple[float, date]]:
-        with self.db.get_session() as session:
-            row = session.execute(
-                select(StockDaily)
-                .where(
-                    and_(
-                        StockDaily.code == symbol,
-                        StockDaily.date <= as_of,
-                    )
-                )
-                .order_by(desc(StockDaily.date))
-                .limit(1)
-            ).scalar_one_or_none()
-            if row is None or row.close is None:
+        try:
+            query = f"""
+                SELECT close, date FROM stock_daily
+                WHERE code = '{symbol}' AND date <= '{as_of}'
+                ORDER BY date DESC LIMIT 1
+            """
+            df = clickhouse_manager.query_df(query)
+            if df.is_empty():
                 return None
-            return float(row.close), row.date
+            return float(df["close"][0]), df["date"][0].date() if hasattr(df["date"][0], "date") else df["date"][0]
+        except Exception as e:
+            logger.error(f"Error fetching latest close from ClickHouse for {symbol}: {e}")
+            return None
 
     def save_fx_rate(
         self,

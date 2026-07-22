@@ -1123,6 +1123,55 @@ class DecisionSignalFeedbackRecord(Base):
     updated_at = Column(DateTime, default=utc_naive_now, onupdate=utc_naive_now, index=True)
 
 
+class TrackedPrediction(Base):
+    """
+    AI 预测留存与追踪记录模型
+    
+    用于保存用户在智能选股中「打勾收藏」的预测记录，
+    以便后续验证准确率（Hit Rate）。
+    """
+    __tablename__ = 'tracked_predictions'
+    
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(10), nullable=False, index=True)
+    name = Column(String(50))
+    
+    # 预测时的状态
+    prediction_date = Column(DateTime, nullable=False, default=utc_naive_now)
+    prediction_price = Column(Float, nullable=False)
+    prediction_score = Column(Float)
+    short_term_prediction = Column(String(255))
+    mid_term_prediction = Column(String(255))
+    reason = Column(Text)
+    
+    # 验证状态
+    is_verified = Column(Boolean, default=False)
+    verification_date = Column(DateTime, nullable=True)
+    verification_price = Column(Float, nullable=True)
+    hit_status = Column(String(20), nullable=True) # 'hit', 'miss', 'pending'
+    
+    created_at = Column(DateTime, default=utc_naive_now, index=True)
+    updated_at = Column(DateTime, default=utc_naive_now, onupdate=utc_naive_now, index=True)
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "code": self.code,
+            "name": self.name,
+            "prediction_date": self.prediction_date.isoformat() if self.prediction_date else None,
+            "prediction_price": self.prediction_price,
+            "prediction_score": self.prediction_score,
+            "short_term_prediction": self.short_term_prediction,
+            "mid_term_prediction": self.mid_term_prediction,
+            "reason": self.reason,
+            "is_verified": self.is_verified,
+            "verification_date": self.verification_date.isoformat() if self.verification_date else None,
+            "verification_price": self.verification_price,
+            "hit_status": self.hit_status,
+            "created_at": self.created_at.isoformat() if self.created_at else None
+        }
+
+
 class _DatabaseManagerMeta(type):
     """Serialize DatabaseManager construction across __new__ and __init__."""
 
@@ -2443,7 +2492,68 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 .limit(1)
             ).scalars().first()
             return result
+            
+    def add_tracked_prediction(
+        self,
+        code: str,
+        name: str,
+        prediction_price: float,
+        prediction_score: float,
+        short_term_prediction: str,
+        mid_term_prediction: str,
+        reason: str
+    ) -> TrackedPrediction:
+        """
+        添加预测追踪记录
+        """
+        with self.get_session() as session:
+            # 判断是否已经存在当天的追踪记录
+            today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+            existing = session.query(TrackedPrediction).filter(
+                TrackedPrediction.code == code,
+                TrackedPrediction.prediction_date >= today_start
+            ).first()
+            
+            if existing:
+                return existing
+                
+            record = TrackedPrediction(
+                code=code,
+                name=name,
+                prediction_price=prediction_price,
+                prediction_score=prediction_score,
+                short_term_prediction=short_term_prediction,
+                mid_term_prediction=mid_term_prediction,
+                reason=reason
+            )
+            session.add(record)
+            session.commit()
+            session.refresh(record)
+            return record
+
+    def get_tracked_predictions(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """
+        获取预测追踪记录列表
+        """
+        with self.get_session() as session:
+            records = session.query(TrackedPrediction).order_by(
+                desc(TrackedPrediction.prediction_date)
+            ).limit(limit).all()
+            return [r.to_dict() for r in records]
     
+    def update_tracked_prediction_verification(self, prediction_id: int, hit_status: str, verification_price: float) -> Optional[TrackedPrediction]:
+        with self.get_session() as session:
+            record = session.query(TrackedPrediction).filter(TrackedPrediction.id == prediction_id).first()
+            if not record:
+                return None
+            record.is_verified = True
+            record.verification_date = datetime.now()
+            record.verification_price = verification_price
+            record.hit_status = hit_status
+            session.commit()
+            session.refresh(record)
+            return record
+
     def get_data_range(
         self, 
         code: str, 

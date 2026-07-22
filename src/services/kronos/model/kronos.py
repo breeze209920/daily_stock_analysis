@@ -524,6 +524,9 @@ class KronosPredictor:
             raise ValueError(f"Price columns {self.price_cols} not found in DataFrame.")
 
         df = df.copy()
+        # Handle NaN values: Forward fill then backward fill
+        df = df.ffill().bfill()
+        
         if self.vol_col not in df.columns:
             df[self.vol_col] = 0.0  # Fill missing volume with zeros
             df[self.amt_vol] = 0.0  # Fill missing amount with zeros
@@ -601,6 +604,9 @@ class KronosPredictor:
                 raise ValueError(f"DataFrame at index {i} is missing price columns {self.price_cols}.")
 
             df = df.copy()
+            # Handle NaN values: Forward fill then backward fill
+            df = df.ffill().bfill()
+            
             if self.vol_col not in df.columns:
                 df[self.vol_col] = 0.0
                 df[self.amt_vol] = 0.0

@@ -43,4 +43,4 @@ def upload_in_chunks(filepath, remote_path):
     print("Done!")
 
 if __name__ == "__main__":
-    upload_in_chunks("/Users/apple/代码仓库/daily_stock_analysis-main/update_files.tar.gz", "/root/daily_stock_analysis/update_files.tar.gz")
+    upload_in_chunks("/Users/apple/代码仓库/daily_stock_analysis_clean/update_files.tar.gz", "/root/daily_stock_analysis/update_files.tar.gz")

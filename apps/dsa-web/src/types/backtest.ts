@@ -110,3 +110,33 @@ export interface PerformanceMetrics {
   adviceBreakdown: Record<string, unknown>;
   diagnostics: Record<string, unknown>;
 }
+
+// ============ Async Backtest (VectorBT + Celery) ============
+
+export interface AsyncBacktestSubmitRequest {
+  strategyName: string;
+  code: string;
+  startDate: string;
+  endDate: string;
+  params?: Record<string, any>;
+}
+
+export interface AsyncBacktestSubmitResponse {
+  taskId: string;
+  status: string;
+}
+
+export interface AsyncBacktestStatusResponse {
+  status: 'pending' | 'started' | 'success' | 'failure';
+  result?: {
+    metrics: {
+      total_return_pct: number;
+      max_drawdown_pct: number;
+      win_rate_pct: number;
+      sharpe_ratio: number;
+      trades_count: number;
+    };
+    equity_curve: Array<{ date: string; value: number }>;
+  };
+  error?: string;
+}

@@ -29,6 +29,9 @@ from api.v1.endpoints import (
     stocks,
     system_config,
     usage,
+    screening,
+    weather,
+    tracked_prediction,
 )
 
 # 创建 v1 版本主路由。
@@ -42,6 +45,13 @@ router.include_router(
 )
 
 router.include_router(
+    weather.router, prefix="/weather", tags=["weather"]
+)
+router.include_router(
+    tracked_prediction.router, prefix="/predictions/track", tags=["prediction"]
+)
+
+router.include_router(
     agent.router,
     prefix="/agent",
     tags=["Agent"]
@@ -51,6 +61,12 @@ router.include_router(
     analysis.router,
     prefix="/analysis",
     tags=["Analysis"]
+)
+
+router.include_router(
+    screening.router,
+    prefix="/screening",
+    tags=["Screening"]
 )
 
 router.include_router(
@@ -133,4 +149,10 @@ router.include_router(
 router.include_router(
     health.router,
     tags=["Health"]
+)
+
+router.include_router(
+    backtest.router,
+    prefix="/backtest",
+    tags=["Backtest"]
 )
