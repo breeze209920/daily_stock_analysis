@@ -26,6 +26,7 @@ import {
   Utensils,
   Wrench,
 } from 'lucide-react';
+import { TrackedPredictionsPanel } from '../components/dashboard/TrackedPredictionsPanel';
 import { useNavigate } from 'react-router-dom';
 import {
   alphasiftApi,
@@ -138,7 +139,11 @@ const formatPercent = (value: unknown) => {
   if (value == null || value === '' || Number.isNaN(Number(value))) {
     return '-';
   }
-  return `${(Number(value) * 100).toFixed(0)}%`;
+  const num = Number(value);
+  if (num > 1 || num < -1) {
+    return `${num.toFixed(0)}%`;
+  }
+  return `${(num * 100).toFixed(0)}%`;
 };
 
 const getCandidateReason = (item: AlphaSiftCandidate) => {
@@ -1485,6 +1490,10 @@ const StockScreeningPage: React.FC = () => {
       </section>
         </>
       )}
+      
+      <div className="mt-8">
+        <TrackedPredictionsPanel />
+      </div>
     </AppPage>
   );
 };

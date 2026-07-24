@@ -110,7 +110,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
           <BarChart3 className={cn(isRail ? 'h-[19px] w-[19px]' : 'h-5 w-5')} />
         </div>
         {!collapsed ? (
-          <p className={cn('min-w-0 truncate font-semibold text-foreground', isRail ? 'text-[0.95rem] leading-none' : 'text-sm')}>DSA</p>
+          <p className={cn('min-w-0 font-bold text-foreground break-words whitespace-normal tracking-tight', isRail ? 'text-[13px] leading-tight' : 'text-sm leading-snug')}>
+            JiaYi Daily<br/><span className="text-[11px] text-muted-foreground font-medium uppercase tracking-wider">Stock</span>
+          </p>
         ) : null}
       </div>
 

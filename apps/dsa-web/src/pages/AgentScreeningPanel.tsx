@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { ScreeningPrompt, ScreeningTaskStatus } from '../api/screening';
 import { screeningApi } from '../api/screening';
-import { weatherApi, type MarketWeather } from '../api/weather';
+import { weatherApi } from '../api/weather';
 import { trackedPredictionsApi } from '../api/trackedPredictions';
 import {
   Play, PlusCircle, CheckCircle2, AlertCircle, RefreshCw, X,
@@ -11,6 +11,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { useMarketColor } from '../hooks';
 import { StockKLineDrawer } from '../components/charts/StockKLineDrawer';
+import useSWR, { mutate } from 'swr';
 
 const MODEL_OPTIONS = [
   { value: 'kronos-mini', label: 'Kronos Mini（快速）' },
@@ -29,46 +30,89 @@ const STATUS_MAP: Record<string, { label: string; color: string }> = {
 };
 
 export const AgentScreeningPanel: React.FC = () => {
-  const [prompts, setPrompts] = useState<ScreeningPrompt[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [taskStatus, setTaskStatus] = useState<ScreeningTaskStatus | null>(null);
   const [polling, setPolling] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedModel, setSelectedModel] = useState('kronos-mini');
   const [showModelPicker, setShowModelPicker] = useState(false);
+  const [actionError, setActionError] = useState<string>('');
   const pollTimerRef = useRef<number | null>(null);
 
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingPrompt, setEditingPrompt] = useState<Partial<ScreeningPrompt> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [weather, setWeather] = useState<MarketWeather | null>(null);
   const { getMarketColor, getMarketSign } = useMarketColor();
   
   // K-Line Drawer state
   const [selectedKLineStock, setSelectedKLineStock] = useState<{code: string; name: string} | null>(null);
 
-  const [trackedStocks, setTrackedStocks] = useState<Record<string, any>>({});
+  // 留存最后一次的筛选结果
+  const [lastFinalStocks, setLastFinalStocks] = useState<any[] | null>(() => {
+    try {
+      const saved = localStorage.getItem('last_screening_results');
+      return saved ? JSON.parse(saved) : null;
+    } catch (e) {
+      return null;
+    }
+  });
 
   useEffect(() => {
-    // Load tracked predictions from backend on mount
-    trackedPredictionsApi.getTrackedPredictions().then(res => {
-      const tracked: Record<string, any> = {};
-      res.forEach((item: any) => {
-        tracked[item.code] = item;
-      });
-      setTrackedStocks(tracked);
-    }).catch(console.error);
-  }, []);
+    if (taskStatus?.status === 'completed' && taskStatus.final_stocks) {
+      setLastFinalStocks(taskStatus.final_stocks);
+      try {
+        localStorage.setItem('last_screening_results', JSON.stringify(taskStatus.final_stocks));
+      } catch (e) {
+        console.error('Failed to save screening results', e);
+      }
+    }
+  }, [taskStatus]);
+
+  // SWR hooks for data fetching
+  const { data: prompts = [], error: promptsError, isLoading: promptsLoading } = useSWR(
+    '/api/v1/agent/screening/prompts',
+    screeningApi.getPrompts,
+    { revalidateOnFocus: false, dedupingInterval: 60000 }
+  );
+
+  const { data: weather } = useSWR(
+    '/api/v1/weather/current',
+    weatherApi.getCurrentWeather,
+    { revalidateOnFocus: false, dedupingInterval: 60000 }
+  );
+
+  const loading = promptsLoading;
+  const displayError = actionError || promptsError ? (promptsError instanceof Error ? promptsError.message : '加载提示词失败') : '';
+
+  const { data: rawTracked = [], mutate: mutateTracked } = useSWR(
+    '/api/v1/predictions/track',
+    () => trackedPredictionsApi.getTrackedPredictions(),
+    { revalidateOnFocus: false, dedupingInterval: 30000 }
+  );
+
+  const trackedStocks = React.useMemo(() => {
+    const map: Record<string, any> = {};
+    rawTracked.forEach((item: any) => {
+      map[item.code] = item;
+    });
+    return map;
+  }, [rawTracked]);
+
+  const setTrackedStocks = (updater: any) => {
+    // A shim for toggleTrackStock to update the local SWR cache optimistically
+    if (typeof updater === 'function') {
+      const nextMap = updater(trackedStocks);
+      mutateTracked(Object.values(nextMap), false);
+    }
+  };
 
   const toggleTrackStock = async (stock: any) => {
     try {
       if (trackedStocks[stock.code]) {
         // Optimistic UI for un-tracking is currently not supported by backend deletion,
         // but we can remove it locally for now.
-        setTrackedStocks(prev => {
+        setTrackedStocks((prev: any) => {
           const next = { ...prev };
           delete next[stock.code];
           return next;
@@ -85,7 +129,7 @@ export const AgentScreeningPanel: React.FC = () => {
           reason: stock.reason || ''
         };
         const record = await trackedPredictionsApi.addTrackedPrediction(payload);
-        setTrackedStocks(prev => ({
+        setTrackedStocks((prev: any) => ({
           ...prev,
           [stock.code]: record
         }));
@@ -95,23 +139,49 @@ export const AgentScreeningPanel: React.FC = () => {
     }
   };
 
-  useEffect(() => {
-    weatherApi.getCurrentWeather().then(res => setWeather(res)).catch(console.error);
-  }, []);
+  const [isTrackingAll, setIsTrackingAll] = useState(false);
 
-  const fetchPrompts = useCallback(async () => {
+  const handleTrackAll = async () => {
+    const finalStocks = taskStatus?.final_stocks || lastFinalStocks || [];
+    if (!finalStocks.length) return;
+    
+    const untrackedStocks = finalStocks.filter((s: any) => !trackedStocks[s.code]);
+    if (!untrackedStocks.length) return;
+
     try {
-      setLoading(true);
-      const data = await screeningApi.getPrompts();
-      setPrompts(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '加载提示词失败');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      setIsTrackingAll(true);
+      const newRecords: Record<string, any> = {};
+      
+      // We can do this concurrently
+      await Promise.all(untrackedStocks.map(async (stock: any) => {
+        const payload = {
+          code: stock.code,
+          name: stock.name || '',
+          predictionPrice: stock.price || 0,
+          predictionScore: stock.score || 0,
+          shortTermPrediction: stock.shortTermPrediction || stock.short_term || '',
+          midTermPrediction: stock.midTermPrediction || stock.mid_term || '',
+          reason: stock.reason || stock.advice || ''
+        };
+        const record = await trackedPredictionsApi.addTrackedPrediction(payload);
+        newRecords[stock.code] = record;
+      }));
 
-  useEffect(() => { fetchPrompts(); }, [fetchPrompts]);
+      setTrackedStocks((prev: any) => ({
+        ...prev,
+        ...newRecords
+      }));
+    } catch (err) {
+      console.error('Failed to track all stocks', err);
+      setActionError(err instanceof Error ? err.message : '一键留存失败');
+    } finally {
+      setIsTrackingAll(false);
+    }
+  };
+
+  const fetchPrompts = () => {
+    mutate('/api/v1/agent/screening/prompts');
+  };
 
   const startSseStream = useCallback((taskId: string) => {
     const eventSource = new EventSource(`/api/v1/screening/tasks/${taskId}/stream`);
@@ -133,7 +203,7 @@ export const AgentScreeningPanel: React.FC = () => {
     eventSource.onerror = () => {
       console.error('SSE connection error');
       eventSource.close();
-      setError('任务流式连接已断开，请刷新页面重试');
+      setActionError('任务流式连接已断开，请刷新页面重试');
       setPolling(false);
       setActiveTaskId(null);
     };
@@ -158,19 +228,19 @@ export const AgentScreeningPanel: React.FC = () => {
 
   const handleStartScreening = async () => {
     try {
-      setError('');
+      setActionError('');
       setTaskStatus(null);
       const activeIds = prompts.filter(p => p.is_active).map(p => p._id);
-      if (activeIds.length === 0) { setError('请至少启用一条提示词再开始筛选'); return; }
+      if (activeIds.length === 0) { setActionError('请至少启用一条提示词再开始筛选'); return; }
       const { task_id } = await screeningApi.execute(activeIds, selectedModel);
       setActiveTaskId(task_id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '启动筛选失败，请检查网络');
+      setActionError(err instanceof Error ? err.message : '启动筛选失败，请检查网络');
     }
   };
 
   const handleSavePrompt = async () => {
-    if (!editingPrompt?.name || !editingPrompt?.content) { setError('名称和内容不能为空'); return; }
+    if (!editingPrompt?.name || !editingPrompt?.content) { setActionError('名称和内容不能为空'); return; }
     try {
       if (editingPrompt._id) {
         await screeningApi.updatePrompt(editingPrompt._id, editingPrompt);
@@ -179,24 +249,24 @@ export const AgentScreeningPanel: React.FC = () => {
       }
       setIsModalOpen(false);
       fetchPrompts();
-    } catch (err) { setError(err instanceof Error ? err.message : '保存失败'); }
+    } catch (err) { setActionError(err instanceof Error ? err.message : '保存失败'); }
   };
 
   const handleDeletePrompt = async (id: string) => {
     if (!confirm('确定删除此自定义提示词？')) return;
     try { await screeningApi.deletePrompt(id); fetchPrompts(); }
-    catch (err) { setError(err instanceof Error ? err.message : '删除失败'); }
+    catch (err) { setActionError(err instanceof Error ? err.message : '删除失败'); }
   };
 
   const handleToggleActive = async (prompt: ScreeningPrompt) => {
     try { await screeningApi.updatePrompt(prompt._id, { is_active: !prompt.is_active }); fetchPrompts(); }
-    catch (err) { setError(err instanceof Error ? err.message : '切换失败'); }
+    catch (err) { setActionError(err instanceof Error ? err.message : '切换失败'); }
   };
 
   const handleControlTask = async (action: 'pause' | 'resume' | 'skip' | 'stop') => {
     if (!activeTaskId) return;
     try { await screeningApi.controlTask(activeTaskId, action); }
-    catch (err) { setError(err instanceof Error ? err.message : `操作失败: ${action}`); }
+    catch (err) { setActionError(err instanceof Error ? err.message : `操作失败: ${action}`); }
   };
 
   const handleExportPrompts = () => {
@@ -233,7 +303,7 @@ export const AgentScreeningPanel: React.FC = () => {
           }
           fetchPrompts();
         }
-      } catch { setError('文件格式不正确，请导入合法 JSON'); }
+      } catch { setActionError('文件格式不正确，请导入合法 JSON'); }
     };
     reader.readAsText(file);
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -287,7 +357,23 @@ export const AgentScreeningPanel: React.FC = () => {
         {/* Prompt List */}
         <div className="flex-1 overflow-y-auto p-3 space-y-2">
           {loading ? (
-            <div className="flex justify-center py-10"><RefreshCw className="h-5 w-5 animate-spin text-muted-text" /></div>
+            <div className="space-y-2">
+              {[1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="p-3 rounded-xl border border-border/20 bg-surface/10 animate-pulse">
+                  <div className="flex justify-between items-start gap-2">
+                    <div className="flex items-center gap-2 w-full">
+                      <div className="w-5 h-5 rounded-full bg-border/40 flex-shrink-0" />
+                      <div className="h-4 bg-border/40 rounded w-1/3" />
+                    </div>
+                    <div className="flex gap-1.5 items-center">
+                      <div className="w-8 h-4 rounded-full bg-border/40" />
+                      <div className="w-3 h-3 rounded-full bg-border/40" />
+                      <div className="w-3 h-3 rounded-full bg-border/40" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : filteredPrompts.length === 0 ? (
             <div className="text-center py-10 text-muted-text text-sm">暂无提示词</div>
           ) : filteredPrompts.map((prompt, idx) => (
@@ -414,11 +500,11 @@ export const AgentScreeningPanel: React.FC = () => {
           </div>
 
           {/* 错误提示 */}
-          {error && (
+          {displayError && (
             <div className="mb-4 flex items-start gap-2 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs">
               <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-              <div className="flex-1">{error}</div>
-              <button onClick={() => setError('')} className="flex-shrink-0"><X className="h-3.5 w-3.5" /></button>
+              <div className="flex-1">{displayError}</div>
+              <button onClick={() => setActionError('')} className="flex-shrink-0"><X className="h-3.5 w-3.5" /></button>
             </div>
           )}
 
@@ -491,7 +577,7 @@ export const AgentScreeningPanel: React.FC = () => {
 
                 {/* 完成后重置 */}
                 {(taskStatus.status === 'completed' || taskStatus.status === 'failed') && (
-                  <button onClick={() => { setTaskStatus(null); setError(''); }}
+                  <button onClick={() => { setTaskStatus(null); setActionError(''); }}
                     className="mt-3 text-xs text-muted-text hover:text-secondary-text flex items-center gap-1 transition-colors">
                     <RefreshCw className="h-3 w-3" /> 清除状态，重新筛选
                   </button>
@@ -513,7 +599,7 @@ export const AgentScreeningPanel: React.FC = () => {
 
         {/* 最终结果面板 */}
         <AnimatePresence>
-          {taskStatus?.status === 'completed' && taskStatus.final_stocks && taskStatus.final_stocks.length > 0 && (
+          {((taskStatus?.status === 'completed' && (taskStatus?.final_stocks?.length ?? 0) > 0) || (!taskStatus && lastFinalStocks && lastFinalStocks.length > 0)) && (
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
               className="border border-emerald-500/30 bg-card rounded-2xl p-5 shadow-lg relative overflow-hidden">
               <div className="absolute inset-0 bg-gradient-to-br from-emerald-500/5 via-transparent to-transparent pointer-events-none" />
@@ -521,12 +607,19 @@ export const AgentScreeningPanel: React.FC = () => {
               <div className="flex items-center justify-between mb-4 relative z-10">
                 <h3 className="text-base font-bold text-emerald-400 flex items-center gap-2">
                   <CheckCircle2 className="h-5 w-5" />
-                  精选股票池 <span className="text-sm font-normal text-muted-text">({taskStatus.final_stocks.length} 只)</span>
+                  精选股票池 <span className="text-sm font-normal text-muted-text">({(taskStatus?.final_stocks || lastFinalStocks)?.length} 只)</span>
                 </h3>
-                <button onClick={handleExportResults}
-                  className="h-8 px-3 rounded-lg border border-emerald-500/40 text-emerald-400 text-xs flex items-center gap-1.5 hover:bg-emerald-500/10 transition-colors">
-                  <FileJson className="h-3.5 w-3.5" /> 导出 CSV
-                </button>
+                <div className="flex items-center gap-2">
+                  <button onClick={handleTrackAll} disabled={isTrackingAll}
+                    className="h-8 px-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-500 text-xs flex items-center gap-1.5 hover:bg-amber-500/20 transition-colors disabled:opacity-50">
+                    {isTrackingAll ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <BookmarkCheck className="h-3.5 w-3.5" />} 
+                    一键加入个股栏
+                  </button>
+                  <button onClick={handleExportResults}
+                    className="h-8 px-3 rounded-lg border border-emerald-500/40 text-emerald-400 text-xs flex items-center gap-1.5 hover:bg-emerald-500/10 transition-colors">
+                    <FileJson className="h-3.5 w-3.5" /> 导出 CSV
+                  </button>
+                </div>
               </div>
 
               {weather && (
@@ -556,14 +649,14 @@ export const AgentScreeningPanel: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/40">
-                    {taskStatus.final_stocks.map((stock, i) => {
+                    {(taskStatus?.final_stocks || lastFinalStocks || []).map((stock: any, i: number) => {
                       const scoreColor = stock.score >= 80 ? 'text-emerald-400' : stock.score >= 60 ? 'text-yellow-400' : 'text-muted-text';
                       const changeColor = getMarketColor(stock.change_pct);
                       const changeSign = getMarketSign(stock.change_pct);
                       const stars = stock.stars || Math.max(1, Math.min(5, Math.round(stock.score / 20)));
                       
                       return (
-                        <tr key={i} className="hover:bg-surface/50 transition-colors group cursor-pointer" onClick={() => setSelectedKLineStock({ code: stock.code, name: stock.name || '' })}>
+                        <tr key={stock.code || i} className="hover:bg-surface/50 transition-colors group cursor-pointer" onClick={() => setSelectedKLineStock({ code: stock.code, name: stock.name || '' })}>
                           <td className="px-4 py-4 align-top">
                             <div className="font-bold text-foreground text-base group-hover:text-primary transition-colors">{stock.name || '—'}</div>
                             <div className="text-xs font-mono text-muted-text mt-0.5">{stock.code}</div>
