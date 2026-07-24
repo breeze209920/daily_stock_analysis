@@ -503,24 +503,56 @@ async def agent_workflow_stream(request: WorkflowRequest):
                 "message": f"Starting workflow {workflow_name}...",
             })
             
-            if workflow_name == "market_review":
-                from src.agent_src.workflows.review_workflow import ReviewWorkflow
-                workflow = ReviewWorkflow(llm_service)
-                trade_date = parameters.get("trade_date")
-                result = await workflow.run(trade_date=trade_date)
+            import importlib
+            import inspect
+            from src.agent_src.workflows.base import BaseWorkflow
+            
+            # 动态尝试加载 Workflow 类
+            # 规则：workflow_name 需与类名的蛇形命名或内部 name 匹配，或者我们可以在这里维护一个映射字典
+            WORKFLOW_MAP = {
+                "market_review": ("src.agent_src.workflows.review_workflow", "ReviewWorkflow"),
+                "stock_deep_dive": ("src.agent_src.workflows.stock_deep_dive", "StockDeepDiveWorkflow"),
+            }
+            
+            if workflow_name not in WORKFLOW_MAP:
+                raise ValueError(f"Unknown workflow: {workflow_name}")
                 
+            module_path, class_name = WORKFLOW_MAP[workflow_name]
+            module = importlib.import_module(module_path)
+            WorkflowClass = getattr(module, class_name)
+            
+            # 初始化 Workflow
+            workflow = WorkflowClass(llm_service)
+            
+            # 统一执行接口适配
+            if hasattr(workflow, "run"):
+                # LangGraph 风格 (ReviewWorkflow)
+                result = await workflow.run(**parameters)
                 content = result.get("report", "")
                 success = "errors" not in result or not result["errors"]
-                
-                await queue.put({
-                    "type": "done",
-                    "success": success,
-                    "content": content,
-                    "error": str(result.get("errors", [])) if not success else None,
-                    "session_id": session_id,
-                })
+                error = str(result.get("errors", [])) if not success else None
+            elif hasattr(workflow, "execute"):
+                # BaseWorkflow 风格 (StockDeepDiveWorkflow)
+                result = await workflow.execute(parameters)
+                success = result.success
+                # 提取报告或分析内容
+                if result.data and "report" in result.data and result.data["report"]:
+                    content = result.data["report"]
+                elif result.data and "analysis" in result.data and result.data["analysis"]:
+                    content = result.data["analysis"]
+                else:
+                    content = ""
+                error = result.error
             else:
-                raise ValueError(f"Unknown workflow: {workflow_name}")
+                raise ValueError(f"Workflow {workflow_name} has no valid execution method")
+                
+            await queue.put({
+                "type": "done",
+                "success": success,
+                "content": content,
+                "error": error,
+                "session_id": session_id,
+            })
                 
         except Exception as exc:
             logger.error(f"Workflow stream error: {exc}")

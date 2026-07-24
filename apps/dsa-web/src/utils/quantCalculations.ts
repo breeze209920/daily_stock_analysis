@@ -82,7 +82,7 @@ export function calcRSI(data: KLineData[], period: number): LineData[] {
 
   const firstRs = avgDown === 0 ? 100 : avgUp / avgDown;
   const firstRsi = avgDown === 0 ? 100 : 100 - (100 / (1 + firstRs));
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   result.push({ time: data[period].time as any, value: parseFloat(firstRsi.toFixed(2)) });
 
   for (let i = period + 1; i < data.length; i++) {
@@ -97,7 +97,7 @@ export function calcRSI(data: KLineData[], period: number): LineData[] {
 
     const rs = avgDown === 0 ? 100 : avgUp / avgDown;
     const rsi = avgDown === 0 ? 100 : 100 - (100 / (1 + rs));
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+     
     result.push({ time: data[i].time as any, value: parseFloat(rsi.toFixed(2)) });
   }
   return result;
@@ -108,7 +108,7 @@ export function calcMA(data: KLineData[], period: number): LineData[] {
   for (let i = period - 1; i < data.length; i++) {
     const slice = data.slice(i - period + 1, i + 1);
     const avg = slice.reduce((sum, d) => sum + Number((d as CandlestickData).close ?? 0), 0) / period;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+     
     result.push({ time: data[i].time as any, value: parseFloat(avg.toFixed(4)) });
   }
   return result;
@@ -125,7 +125,7 @@ export function calcKDJ(data: KLineData[], period: number = 9): { k: LineData[],
   let prevD = 50;
 
   for (let i = 0; i < data.length; i++) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+     
     const time = data[i].time as any;
     if (i < period - 1) {
       continue;
@@ -164,7 +164,7 @@ export function calcBOLL(data: KLineData[], period: number = 20): { mid: LineDat
   const resultDown: LineData[] = [];
   
   for (let i = period - 1; i < data.length; i++) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+     
     const time = data[i].time as any;
     const slice = data.slice(i - period + 1, i + 1);
     const closes = slice.map(d => Number((d as CandlestickData).close ?? 0));

@@ -14,8 +14,8 @@ from datetime import date, datetime
 from typing import Optional, List, Dict, Any
 from dataclasses import dataclass
 
-import polars as pl
 from src.clickhouse_client import clickhouse_manager
+
 
 logger = logging.getLogger(__name__)
 
@@ -108,17 +108,28 @@ class StockRepository:
     
     def save_dataframe(self, df, code: str, data_source: str = "Unknown") -> int:
         try:
-            if isinstance(df, pd.DataFrame):
-                df = pl.from_pandas(df)
-            
+            # 懒加载 polars，仅在实际调用时导入
+            try:
+                import polars as pl
+            except ImportError as e:
+                logger.error("polars 未安装，无法保存日线数据: %s", e)
+                return 0
+
+            try:
+                import pandas as pd
+                if isinstance(df, pd.DataFrame):
+                    df = pl.from_pandas(df)
+            except ImportError:
+                pass  # pandas 可选，如果未安装则跳过转换
+
             if df.is_empty():
                 return 0
-                
+
             if "code" not in df.columns:
                 df = df.with_columns(pl.lit(code).alias("code"))
             if "data_source" not in df.columns:
                 df = df.with_columns(pl.lit(data_source).alias("data_source"))
-                
+
             self.ch_manager.insert_df("stock_daily", df)
             return df.height
         except Exception as e:

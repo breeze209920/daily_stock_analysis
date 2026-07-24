@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { Home, MessageSquareQuote, BriefcaseBusiness, Bell, Menu } from 'lucide-react';
+import { Home, MessageSquareQuote, BriefcaseBusiness, Search, Menu } from 'lucide-react';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { useAgentChatStore } from '../../stores/agentChatStore';
 import { cn } from '../../utils/cn';
@@ -17,8 +17,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
   const navItems = [
     { key: 'home', labelKey: 'layout.nav.home', to: '/', icon: Home, exact: true },
     { key: 'chat', labelKey: 'layout.nav.chat', to: '/chat', icon: MessageSquareQuote, badge: 'completion' },
+    { key: 'screening', labelKey: 'layout.nav.screening', to: '/screening', icon: Search },
     { key: 'portfolio', labelKey: 'layout.nav.portfolio', to: '/portfolio', icon: BriefcaseBusiness },
-    { key: 'alerts', labelKey: 'layout.nav.alerts', to: '/alerts', icon: Bell },
   ];
 
   return (
@@ -46,7 +46,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
                   />
                 ) : null}
               </div>
-              {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+              { }
               <span className="text-[10px] font-medium leading-none">{t(labelKey as any)}</span>
             </>
           )}

@@ -120,7 +120,7 @@ export const klineApi = {
     const { periods = ['day', 'week'], withAnnotations = true } = params;
 
     const response = await apiClient.get<Record<string, unknown>>(
-      `/api/v1/analysis/kline/${encodeURIComponent(stockCode)}`,
+      `/api/v1/kline/${encodeURIComponent(stockCode)}`,
       {
         params: {
           periods: periods.join(','),

@@ -293,7 +293,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               padding="sm"
               hoverable
               className={`home-panel-card home-insight-card group hover:shadow-[0_0_20px_rgba(var(--success-rgb),0.2)] transition-shadow duration-300 ${getActionCardClass(
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                 
                 (summary as any)?.action,
                 summary.operationAdvice,
               )}`}

@@ -51,13 +51,67 @@ class LLMManager(BaseManager):
     ) -> str:
         self._ensure_initialized()
         
-        target_model = model or self._config.model_name
+        target_model = model
+        if not target_model or str(target_model).strip().lower() in ("default", "auto", ""):
+            target_model = None
+        
+        if not target_model:
+            try:
+                from src.config import get_config
+                from src.agent.litellm_route_resolution import resolve_agent_litellm_route
+                
+                c = get_config()
+                route_res = resolve_agent_litellm_route(c)
+                if route_res.available and route_res.primary_model:
+                    target_model = route_res.primary_model
+                    self.logger.info(f"[LLMManager] 动态路由解析到主模型: {target_model}")
+                else:
+                    # 尝试直接读取 config 的 litellm_model 字段（来自用户在WebUI保存的设置）
+                    litellm_model = getattr(c, "litellm_model", None)
+                    if litellm_model and str(litellm_model).strip():
+                        target_model = str(litellm_model).strip()
+                        self.logger.info(f"[LLMManager] 从系统配置读取主模型: {target_model}")
+                    else:
+                        target_model = self._config.model_name
+                        self.logger.warning(f"[LLMManager] 动态路由不可用，回退到静态配置: {target_model}")
+            except Exception as e:
+                self.logger.warning(f"[LLMManager] 动态路由解析异常 ({e})，回退到静态配置: {self._config.model_name}")
+                target_model = self._config.model_name
+
+        
+        # litellm requires dashscope/ prefix for qwen models
+        if target_model and target_model.startswith("qwen-") and not target_model.startswith("dashscope/"):
+            target_model = f"dashscope/{target_model}"
+            
+        # litellm requires deepseek/ prefix for deepseek models if using deepseek provider
+        if target_model and target_model.startswith("deepseek-") and not target_model.startswith("deepseek/"):
+            target_model = f"deepseek/{target_model}"
+            
         generation_config = {
             "model": target_model,
             "temperature": temperature or self._config.temperature,
             "max_tokens": max_tokens or self._config.max_tokens,
             **kwargs
         }
+
+        # 尝试从配置中提取 api_key 和 api_base，避免全局环境变量污染带来的并发覆盖问题
+        if "api_key" not in generation_config:
+            try:
+                from src.config import get_config
+                c = get_config()
+                llm_model_list = getattr(c, "llm_model_list", []) or []
+                for model_info in llm_model_list:
+                    params = model_info.get("litellm_params", {})
+                    cfg_model = params.get("model") or ""
+                    # 匹配完整模型名或去掉 provider 前缀后的模型名
+                    if target_model and (cfg_model == target_model or target_model.endswith(f"/{cfg_model}") or cfg_model.endswith(f"/{target_model.split('/')[-1]}")):
+                        if params.get("api_key"):
+                            generation_config["api_key"] = params.get("api_key").strip()
+                        if params.get("api_base"):
+                            generation_config["api_base"] = params.get("api_base").strip()
+                        break
+            except Exception as e:
+                self.logger.debug(f"[LLMManager] 提取 API 凭证失败: {e}")
 
         async with self._semaphore:
             try:
@@ -75,7 +129,7 @@ class LLMManager(BaseManager):
                 return response.choices[0].message.content or ""
             except Exception as e:
                 self.logger.error(f"DSA LLM Generation failed: {e}")
-                return ""
+                raise
 
     async def chat_with_tools(
         self,
@@ -93,7 +147,24 @@ class LLMManager(BaseManager):
         self._ensure_initialized()
         import litellm
         
-        target_model = model or self._config.model_name
+        target_model = model
+        if not target_model:
+            try:
+                from src.config import get_config
+                from src.agent.litellm_route_resolution import resolve_agent_litellm_route
+                
+                c = get_config()
+                route_res = resolve_agent_litellm_route(c)
+                if route_res.available and route_res.primary_model:
+                    target_model = route_res.primary_model
+                else:
+                    target_model = self._config.model_name
+            except ImportError:
+                target_model = self._config.model_name
+        
+        # litellm requires dashscope/ prefix for qwen models
+        if target_model and target_model.startswith("qwen-") and not target_model.startswith("dashscope/"):
+            target_model = f"dashscope/{target_model}"
         
         async with self._semaphore:
             try:
@@ -133,7 +204,7 @@ class LLMManager(BaseManager):
                 
             except Exception as e:
                 self.logger.error(f"DSA LLM Tool Generation failed: {e}")
-                return {"content": "", "tool_calls": [], "usage": {}}
+                raise
 
     async def chat_stream(self, *args, **kwargs):
         raise NotImplementedError("chat_stream not supported in bridged mode")

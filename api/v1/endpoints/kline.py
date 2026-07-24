@@ -21,6 +21,17 @@ import math
 from datetime import datetime, timedelta
 from threading import RLock
 from typing import Any, Dict, List, Optional, Tuple
+import concurrent.futures
+try:
+    import zoneinfo
+    _SHANGHAI_TZ = zoneinfo.ZoneInfo("Asia/Shanghai")
+except ImportError:
+    # Python < 3.9 备用方案使用 pytz
+    try:
+        import pytz as _pytz
+        _SHANGHAI_TZ = _pytz.timezone("Asia/Shanghai")  # type: ignore[assignment]
+    except ImportError:
+        _SHANGHAI_TZ = None  # type: ignore[assignment]
 
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query, Body, Path
@@ -103,12 +114,18 @@ def _cache_get(key: str) -> Optional[Any]:
 def _cache_set(key: str, data: Any) -> None:
     import time
     with _kline_cache_lock:
-        # 防止缓存无限增长，超过 500 条时清除最旧的一半
+        now = time.time()
+        # 1. 先清理过期缓存
+        expired_keys = [k for k, (ts, _) in _kline_cache.items() if now - ts > _get_cache_ttl_for_key(k)]
+        for k in expired_keys:
+            del _kline_cache[k]
+
+        # 2. 如果依然超过 500 条，清除最旧的一半以控制大小
         if len(_kline_cache) >= 500:
             sorted_keys = sorted(_kline_cache.keys(), key=lambda k: _kline_cache[k][0])
             for k in sorted_keys[:250]:
                 del _kline_cache[k]
-        _kline_cache[key] = (time.time(), data)
+        _kline_cache[key] = (now, data)
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -301,16 +318,23 @@ def _df_to_bars(df: pd.DataFrame, report_map: Optional[Dict[str, Dict]] = None) 
     return bars
 
 
+_LOOKBACK_MULTIPLIER = 1.6
+
 def _fetch_daily_bars(stock_code: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
     """通过 DataFetcherManager 获取日线数据，返回 (DataFrame, source_name)"""
     try:
         from data_provider.base import DataFetcherManager
         manager = DataFetcherManager()
         end_date = datetime.now().strftime("%Y-%m-%d")
-        start_dt = datetime.now() - timedelta(days=int(days * 1.6))
+        start_dt = datetime.now() - timedelta(days=int(days * _LOOKBACK_MULTIPLIER))
         start_date = start_dt.strftime("%Y-%m-%d")
-        df = manager.get_daily_data(stock_code, start_date=start_date, end_date=end_date)
-        source = getattr(manager, "_last_successful_fetcher", "unknown") or "unknown"
+        result = manager.get_daily_data(stock_code, start_date=start_date, end_date=end_date)
+        if isinstance(result, tuple):
+            df, src = result
+            source = src if src else getattr(manager, "_last_successful_fetcher", "unknown") or "unknown"
+        else:
+            df = result
+            source = getattr(manager, "_last_successful_fetcher", "unknown") or "unknown"
         return df, source
     except Exception as exc:
         logger.warning("[KLine] 获取日线失败 %s: %s", stock_code, exc)
@@ -609,8 +633,6 @@ def get_realtime_quotes_batch(
     )
 
 
-import concurrent.futures
-
 def _run_with_timeout(func, timeout: float):
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(func)
@@ -662,7 +684,7 @@ def _fetch_realtime_quote(code: str) -> RealtimeQuote:
 
 
 def _get_market_phase(code: str) -> Tuple[str, bool]:
-    """简化版市场阶段判断"""
+    """简化版市场阶段判断，强制使用上海时区避免服务器时区差异导致误判。"""
     try:
         from src.market_phase_summary import extract_market_phase_summary
         summary = extract_market_phase_summary(code)
@@ -673,7 +695,13 @@ def _get_market_phase(code: str) -> Tuple[str, bool]:
     except Exception:
         pass
 
-    now = datetime.now()
+    # 使用上海时区 (Asia/Shanghai) 不依赖服务器本地时区
+    if _SHANGHAI_TZ is not None:
+        now = datetime.now(_SHANGHAI_TZ)
+    else:
+        # 备用：无法导入时区库时使用本地时间并记录警告
+        logger.warning("[KLine] 无法加载时区库(zoneinfo/pytz)，市场阶段判断将使用本地时间，请安装 zoneinfo 或 pytz")
+        now = datetime.now()
     hour_min = now.hour * 60 + now.minute
     weekday = now.weekday()
 

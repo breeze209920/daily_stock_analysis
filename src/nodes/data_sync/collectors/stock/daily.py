@@ -16,7 +16,7 @@ from src.agent_core.base import BaseCollector
 from src.agent_core.settings import settings
 from src.agent_core.managers import data_source_manager, mongo_manager
 from src.clickhouse_client import clickhouse_manager
-import polars as pl
+# polars 懒加载——仅在实际执行数据操作时导入，避免启动时因缺失阻断服务
 
 
 class StockDailyCollector(BaseCollector):
@@ -111,6 +111,7 @@ class StockDailyCollector(BaseCollector):
                 end_date=end_date,
             )
             if records:
+                import polars as pl
                 # Convert list of dicts to Polars DataFrame
                 df = pl.DataFrame(records)
                 

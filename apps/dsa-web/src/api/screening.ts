@@ -11,6 +11,7 @@ export interface ScreeningPrompt {
 export interface ScreeningTaskStatus {
   _id: string;
   status: 'pending' | 'processing' | 'paused' | 'stopped' | 'completed' | 'failed';
+  message?: string;
   prompt_count: number;
   model_type: string;
   steps: {
@@ -71,11 +72,20 @@ export const screeningApi = {
     if (!response.ok) throw new Error('Failed to delete prompt');
   },
 
-  execute: async (promptIds?: string[], modelType = 'kronos-mini'): Promise<{ task_id: string }> => {
+  reorderPrompts: async (promptIds: string[]): Promise<void> => {
+    const response = await fetch('/api/v1/screening/prompts/reorder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt_ids: promptIds }),
+    });
+    if (!response.ok) throw new Error('Failed to reorder prompts');
+  },
+
+  execute: async (promptIds?: string[], modelType?: string | null, weather?: Record<string, unknown>): Promise<{ task_id: string }> => {
     const response = await fetch('/api/v1/screening/execute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt_ids: promptIds, model_type: modelType }),
+      body: JSON.stringify({ prompt_ids: promptIds, model_type: modelType, weather }),
     });
     if (!response.ok) throw new Error('Failed to start screening execution');
     return response.json();

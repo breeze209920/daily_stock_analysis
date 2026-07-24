@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 from src.agent_src.config import config_manager
+from src.nodes.data_sync.collector.types import NewsItem
 
 
 @dataclass

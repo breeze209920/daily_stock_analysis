@@ -53,6 +53,8 @@ export interface ForecastKLineBar {
   low:    number;
   close:  number;
   volume: number;
+  upperBound?: number;
+  lowerBound?: number;
 }
 
 export interface ForecastResponse {

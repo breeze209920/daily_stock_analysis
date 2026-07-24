@@ -6,13 +6,19 @@
 - _run_screening_pipeline_sync：在 TaskQueue 线程池中运行，创建独立事件循环
 - _run_screening_pipeline_async：在后台线程的独立事件循环中运行，使用独立 Motor client
   避免与 FastAPI 主事件循环中的 Motor client 发生 "Future attached to different loop" 问题
+
+关键：后台线程与 FastAPI 主 event loop 隔离，litellm 依赖全局 os.environ 获取 API Key。
+为保证 Key 可用，pipeline 启动时调用 _inject_llm_env_keys() 将系统配置的 Key 注入
+当前线程环境变量，执行完毕后通过 _restore_env_keys() 还原，与 AlphaSiftService 保持一致。
 """
 import asyncio
 import json
 import logging
+import os
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Iterator
 
 from src.agent_core.managers.mongo_manager import get_mongo_manager
 from src.agent_core.managers.llm_manager import llm_manager
@@ -63,13 +69,17 @@ class ScreeningService:
     async def submit_screening_task_async(
         self,
         prompt_ids: Optional[List[str]] = None,
-        model_type: str = "kronos-mini",
+        model_type: Optional[str] = None,
+        weather: Optional[Dict[str, str]] = None,
     ) -> str:
         """
         在 FastAPI event loop 中提交任务：
         1. 先写入 pending 记录（消除轮询 404 竞态）
         2. 再提交后台线程（有自己的 event loop 和 Motor client）
         """
+        # 清洗："default" 或空字符串 → None（让 llm_manager 动态解析系统配置的主模型）
+        if not model_type or model_type.strip().lower() in ("default", "auto", ""):
+            model_type = None
         task_id = uuid.uuid4().hex
 
         # Step1：在当前 FastAPI loop 里立即写入 pending 记录
@@ -90,7 +100,7 @@ class ScreeningService:
 
         # Step2：提交到线程池，线程里有自己的 event loop
         self.task_queue.submit_background_task(
-            lambda: self._run_screening_pipeline_sync(task_id, prompt_ids, model_type),
+            lambda: self._run_screening_pipeline_sync(task_id, prompt_ids, model_type, weather),
             stock_code="SCREENING",
             stock_name="大盘量化多维筛选",
             message="筛选任务初始化中...",
@@ -106,7 +116,8 @@ class ScreeningService:
         self,
         task_id: str,
         prompt_ids: Optional[List[str]],
-        model_type: str,
+        model_type: Optional[str],
+        weather: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """
         TaskQueue 线程池入口：创建独立事件循环，避免与 FastAPI 主 loop 冲突。
@@ -116,7 +127,7 @@ class ScreeningService:
         asyncio.set_event_loop(loop)
         try:
             return loop.run_until_complete(
-                self._run_screening_pipeline_async(task_id, prompt_ids, model_type, loop)
+                self._run_screening_pipeline_async(task_id, prompt_ids, model_type, loop, weather)
             )
         except Exception as e:
             logger.error(f"[Screening] Pipeline sync wrapper error: {e}")
@@ -127,6 +138,122 @@ class ScreeningService:
             loop.close()
 
     # ──────────────────────────────────────────────
+    # LLM Key 注入辅助（供后台线程使用）
+    # ──────────────────────────────────────────────
+
+    @staticmethod
+    def _inject_llm_env_keys() -> Dict[str, Optional[str]]:
+        """
+        从系统配置读取所有有效 API Key，注入 os.environ，返回注入前的原始值（用于恢复）。
+        参照 AlphaSiftService._alphasift_runtime_env 的做法。
+        """
+        original: Dict[str, Optional[str]] = {}
+        try:
+            from src.config import get_config
+            c = get_config()
+
+            # 构建 key_map：环境变量名 → config 属性名/获取方式
+            candidate_keys: Dict[str, Optional[str]] = {}
+
+            # Gemini
+            for attr in ("gemini_api_keys", "gemini_api_key"):
+                val = getattr(c, attr, None)
+                if val and str(val).strip():
+                    first = str(val).split(",")[0].strip()
+                    candidate_keys.setdefault("GEMINI_API_KEY", first)
+                    break
+
+            # Anthropic
+            for attr in ("anthropic_api_keys", "anthropic_api_key"):
+                val = getattr(c, attr, None)
+                if val and str(val).strip():
+                    first = str(val).split(",")[0].strip()
+                    candidate_keys.setdefault("ANTHROPIC_API_KEY", first)
+                    break
+
+            # DeepSeek
+            for attr in ("deepseek_api_keys", "deepseek_api_key"):
+                val = getattr(c, attr, None)
+                if val and str(val).strip():
+                    first = str(val).split(",")[0].strip()
+                    candidate_keys.setdefault("DEEPSEEK_API_KEY", first)
+                    break
+
+            # OpenAI / AIHubMix
+            for attr in ("openai_api_keys", "aihubmix_key", "openai_api_key",
+                         "llm_openai_api_keys", "llm_openai_api_key"):
+                val = getattr(c, attr, None)
+                if val and str(val).strip():
+                    first = str(val).split(",")[0].strip()
+                    candidate_keys.setdefault("OPENAI_API_KEY", first)
+                    break
+
+            # OpenAI Base URL（AIHubMix 等中转服务）
+            for attr in ("openai_base_url", "llm_openai_api_base", "aihubmix_base_url"):
+                val = getattr(c, attr, None)
+                if val and str(val).strip():
+                    candidate_keys.setdefault("OPENAI_BASE_URL", str(val).strip())
+                    candidate_keys.setdefault("OPENAI_API_BASE", str(val).strip())
+                    break
+
+            # DashScope (Qwen)
+            for attr in ("dashscope_api_key", "qwen_api_key"):
+                val = getattr(c, attr, None)
+                if val and str(val).strip():
+                    candidate_keys.setdefault("DASHSCOPE_API_KEY", str(val).strip())
+                    break
+
+            # 从多渠道配置 (llm_model_list) 提取
+            llm_model_list = getattr(c, "llm_model_list", []) or []
+            for model_info in llm_model_list:
+                params = model_info.get("litellm_params", {})
+                model_name = params.get("model") or ""
+                provider = model_name.split("/")[0] if "/" in model_name else "openai"
+                
+                api_key = (params.get("api_key") or "").strip()
+                api_base = (params.get("api_base") or "").strip()
+                
+                if api_key:
+                    if provider == "openai":
+                        candidate_keys.setdefault("OPENAI_API_KEY", api_key)
+                    elif provider == "gemini":
+                        candidate_keys.setdefault("GEMINI_API_KEY", api_key)
+                    elif provider == "anthropic":
+                        candidate_keys.setdefault("ANTHROPIC_API_KEY", api_key)
+                    elif provider == "deepseek":
+                        candidate_keys.setdefault("DEEPSEEK_API_KEY", api_key)
+                    elif provider == "dashscope":
+                        candidate_keys.setdefault("DASHSCOPE_API_KEY", api_key)
+                        
+                if api_base and provider == "openai":
+                    candidate_keys.setdefault("OPENAI_BASE_URL", api_base)
+                    candidate_keys.setdefault("OPENAI_API_BASE", api_base)
+
+            # 注入并记录原始值
+            for env_key, env_val in candidate_keys.items():
+                if env_val:
+                    original[env_key] = os.environ.get(env_key)
+                    os.environ[env_key] = env_val
+
+            injected = [k for k in candidate_keys if candidate_keys[k]]
+            if injected:
+                logger.info(f"[Screening] Injected LLM env keys: {injected}")
+            else:
+                logger.warning("[Screening] No LLM API keys found in system config — LLM calls may fail")
+        except Exception as e:
+            logger.warning(f"[Screening] Failed to inject LLM env keys: {e}")
+        return original
+
+    @staticmethod
+    def _restore_env_keys(original: Dict[str, Optional[str]]) -> None:
+        """恢复 os.environ 到注入前的状态"""
+        for key, val in original.items():
+            if val is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = val
+
+    # ──────────────────────────────────────────────
     # 核心 pipeline（运行于后台线程的独立 loop）
     # ──────────────────────────────────────────────
 
@@ -134,13 +261,15 @@ class ScreeningService:
         self,
         task_id: str,
         prompt_ids: Optional[List[str]],
-        model_type: str,
-        loop: asyncio.AbstractEventLoop,
+        model_type: Optional[str] = None,
+        loop: asyncio.AbstractEventLoop = None,
+        weather: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """
         完整筛选流水线。
         关键：使用独立的 AsyncIOMotorClient，绑定到当前后台线程的新 loop，
         不复用 FastAPI 主 loop 绑定的 mongo_manager.db。
+        同时在 LLM 调用前注入系统配置的 API Key 到 os.environ。
         """
         from motor.motor_asyncio import AsyncIOMotorClient
         from bson import ObjectId
@@ -148,9 +277,14 @@ class ScreeningService:
         mongo_url = settings.mongo.url
         db_name = settings.mongo.database
 
-        # 创建独立 Motor 客户端（绑定到当前新 loop）
-        client = AsyncIOMotorClient(mongo_url, io_loop=loop)
+        # 创建独立 Motor 客户端
+        # 注意：Motor 4.x 已废弃 io_loop 参数，asyncio.set_event_loop(loop) 已在调用方设置，
+        # Motor 会自动绑定到当前线程的事件循环。
+        client = AsyncIOMotorClient(mongo_url)
         db = client[db_name]
+
+        # ── 注入 LLM API Key（核心修复：确保 litellm 能读取到凭证）──
+        _env_backup = {}
 
         try:
             # 更新任务状态为 processing
@@ -174,6 +308,101 @@ class ScreeningService:
             )
 
             conversation_history = ""
+            # === [NEW] 注入真实量化数据底座 ===
+            self.task_queue.update_task_progress(task_id, 8, "正在采集合并 AlphaSift 量化全景数据池...")
+            await db.screening_tasks.update_one(
+                {"_id": task_id},
+                {"$set": {"message": "正在采集合并 AlphaSift 量化全景数据池...", "updated_at": datetime.utcnow()}}
+            )
+            base_data_str = "【实时 AlphaSift 量化股票池（包含双低/动量因子高分标的）】\n"
+            # data_context 用于前端展示采集过程详情
+            data_context: Dict[str, Any] = {
+                "stock_count": 0,
+                "hotspot_count": 0,
+                "hotspots": [],
+                "top_stocks": [],
+                "source": "alphasift",
+                "status": "collecting",
+                "error": None,
+            }
+            try:
+                from src.services.alphasift_service import AlphaSiftService
+                from src.config import Config
+
+                temp_config = Config()
+                temp_config.alphasift_enabled = True
+                sift_svc = AlphaSiftService(temp_config)
+
+                # 获取优选池
+                strategy = getattr(temp_config, "alphasift_default_strategy", "dual_low")
+                market = getattr(temp_config, "alphasift_default_market", "cn")
+                max_results = getattr(temp_config, "alphasift_default_max_results", 50)
+                screen_res = await asyncio.to_thread(
+                    sift_svc.screen,
+                    strategy=strategy,
+                    market=market,
+                    max_results=max_results
+                )
+                items = screen_res.get("items", [])
+                if items:
+                    for idx, item in enumerate(items[:30]):
+                        code = item.get("code", "")
+                        name = item.get("name", "")
+                        score = item.get("score", 0)
+                        base_data_str += f"{idx+1}. {code} {name} (量化评分: {score:.1f})\n"
+                        if idx < 10:  # 前端只展示前 10 条
+                            data_context["top_stocks"].append(
+                                {"code": code, "name": name, "score": round(score, 1)}
+                            )
+                    data_context["stock_count"] = len(items)
+                else:
+                    base_data_str += "（当前未获取到有效的高分股票，请自行判断）\n"
+
+                # 获取近期热点
+                base_data_str += "\n【当前市场核心概念与热点题材】\n"
+                hotspots_res = await asyncio.to_thread(sift_svc.hotspots, top=5)
+                hotspots = hotspots_res.get("hotspots", [])
+                if hotspots:
+                    for h in hotspots:
+                        topic = h.get("topic", "")
+                        summary = h.get("summary_detail", {}).get("summary", "")
+                        if not summary:
+                            summary = "近期资金活跃"
+                        base_data_str += f"- 热点：{topic}。简述：{summary}\n"
+                        data_context["hotspots"].append({"topic": topic, "summary": summary})
+                    data_context["hotspot_count"] = len(hotspots)
+                else:
+                    base_data_str += "（当前暂无突出的热点数据）\n"
+
+                conversation_history = (
+                    f"【系统前置注入的实时客观数据底座】\n"
+                    f"请务必基于以下真实市场数据进行分析和筛选，严禁凭空捏造股票：\n"
+                    f"{base_data_str}\n\n"
+                )
+                data_context["status"] = "success"
+
+                success_msg = f"✅ 已采集 {data_context['stock_count']} 只量化标的、{data_context['hotspot_count']} 个热点题材"
+                self.task_queue.update_task_progress(task_id, 8, success_msg)
+                await db.screening_tasks.update_one(
+                    {"_id": task_id},
+                    {"$set": {"message": success_msg, "data_context": data_context, "updated_at": datetime.utcnow()}}
+                )
+            except Exception as e:
+                err_msg = str(e)
+                logger.warning(f"[Screening] Failed to fetch base AlphaSift data: {err_msg}")
+                data_context["status"] = "error"
+                data_context["error"] = err_msg
+                self.task_queue.update_task_progress(task_id, 8, f"⚠️ 采集量化数据失败，已降级执行")
+                await db.screening_tasks.update_one(
+                    {"_id": task_id},
+                    {"$set": {
+                        "message": f"⚠️ 采集数据异常，已降级执行",
+                        "data_context": data_context,
+                        "updated_at": datetime.utcnow(),
+                    }}
+                )
+                conversation_history = f"（获取量化初始池失败，原因是: {err_msg}。请完全依赖当前市场情况分析）\n"
+
             all_results = []
 
             # ── Step 1: 串行执行各提示词 ──
@@ -201,6 +430,22 @@ class ScreeningService:
                 progress = 10 + int(70 * (i / len(prompts)))
                 step_name = f"第 {i+1}/{len(prompts)} 步：{prompt['name']}"
                 self.task_queue.update_task_progress(task_id, progress, f"正在执行 {step_name}")
+
+                # 先写入 running 占位记录，前端据此展示「正在分析」动画
+                step_running: Dict[str, Any] = {
+                    "prompt_id": prompt["_id"],
+                    "prompt_name": prompt["name"],
+                    "status": "running",
+                    "started_at": datetime.utcnow().isoformat(),
+                    "duration_seconds": 0,
+                    "response": None,
+                    "error": None,
+                }
+                await db.screening_tasks.update_one(
+                    {"_id": task_id},
+                    {"$push": {"steps": step_running},
+                     "$set": {"message": f"正在执行 {step_name}", "updated_at": datetime.utcnow()}}
+                )
 
                 # 构建带上下文的提示
                 system_msg = (
@@ -232,32 +477,50 @@ class ScreeningService:
                 except Exception as e:
                     error_msg = str(e)
                     logger.error(f"[Screening] Step {i+1} LLM call failed: {e}")
-                    # 如果 LLM 未配置，提前结束
-                    if "no available" in str(e).lower() or "no model" in str(e).lower() or "not configured" in str(e).lower():
-                        raise ValueError(f"AI 模型未配置：{e}\n请在设置中配置 LLM API Key（如 DeepSeek、Gemini 等）后再使用选股功能")
+                    # missing credentials/forbidden → 给出中文友好提示
+                    err_lower = str(e).lower()
+                    if any(kw in err_lower for kw in (
+                        "missing credentials", "no available", "no model",
+                        "not configured", "api key", "apikey", "forbidden", "403"
+                    )):
+                        raise ValueError(
+                            f"LLM_KEY_MISSING: AI 模型凭证缺失或无权限，请在【设置 → 模型配置】中配置有效的 API Key "
+                            f"（支持 DeepSeek / Gemini / Qwen / OpenAI 等）后重试。\n原始错误：{e}"
+                        )
 
                 duration = (datetime.utcnow() - start_time).total_seconds()
                 step_record = {
                     "prompt_id": prompt["_id"],
                     "prompt_name": prompt["name"],
+                    "status": "error" if error_msg else "done",
+                    "started_at": step_running["started_at"],
                     "duration_seconds": duration,
                     "response": response_text,
                     "error": error_msg,
                 }
-                all_results.append(step_record)
+                # 更新最后一条 step（将 running 占位替换为最终结果）
                 await db.screening_tasks.update_one(
-                    {"_id": task_id}, {"$push": {"steps": step_record}}
+                    {"_id": task_id},
+                    {"$set": {f"steps.{i}": step_record}}
                 )
+                all_results.append(step_record)
 
-                if response_text:
-                    conversation_history += f"=== 第 {i+1} 步：{prompt['name']} ===\n{response_text}\n\n"
+                # 将当前步骤的结果追加到上下文中，形成漏斗递进。
+                # 注意：只追加一次，避免成功路径下重复写入导致 LLM 上下文冗余。
+                step_label = f"=== 第 {i+1} 步：{prompt['name']} ==="
+                if response_text and not error_msg:
+                    conversation_history += f"\n{step_label}\n{response_text}\n\n"
                 else:
-                    conversation_history += f"=== 第 {i+1} 步：{prompt['name']} ===\n（本轮未输出有效标的）\n\n"
+                    conversation_history += f"\n{step_label}\n（本轮未输出有效标的，请继续参考上一轮筛选结果）\n\n"
 
             # ── Step 2: 聚合打分 ──
             self.task_queue.update_task_progress(task_id, 85, "正在进行多维交叉验证与量化打分...")
+            await db.screening_tasks.update_one(
+                {"_id": task_id},
+                {"$set": {"message": "正在进行多维交叉验证与量化打分...", "updated_at": datetime.utcnow()}}
+            )
 
-            final_stocks = await self._aggregate_results(all_results, model_type)
+            final_stocks = await self._aggregate_results(all_results, model_type, weather)
 
             self.task_queue.update_task_progress(task_id, 100, f"筛选完成，精选出 {len(final_stocks)} 只标的")
 
@@ -281,6 +544,8 @@ class ScreeningService:
                 logger.error(f"[Screening] Failed to update task status in DB: {db_err}")
             raise
         finally:
+            # 恢复环境变量，避免污染其他任务
+            self._restore_env_keys(_env_backup)
             client.close()
 
     # ──────────────────────────────────────────────
@@ -323,7 +588,7 @@ class ScreeningService:
             return "paused"
         return task.get("control_flag")
 
-    async def _aggregate_results(self, all_results: List[Dict], model_type: str) -> List[Dict]:
+    async def _aggregate_results(self, all_results: List[Dict], model_type: str, weather: Optional[Dict[str, str]] = None) -> List[Dict]:
         """聚合多维筛选结果，输出最终股票列表"""
         if not any(r.get("response") for r in all_results):
             return []
@@ -343,6 +608,19 @@ class ScreeningService:
             "  advice（一句话投资建议）\n"
             "注意：只返回 JSON，不要有任何 Markdown 标记或说明文字。"
         )
+        
+        if weather:
+            weather_desc = weather.get("description", "")
+            weather_status = weather.get("status", "")
+            status_zh = {"sunny": "晴天", "cloudy": "多云", "rain": "雨天", "storm": "暴风雨"}.get(weather_status, "未知")
+            agg_system += (
+                f"\n\n【重要气象防御系数】：当前大盘处于「{status_zh}」状态，具体描述为：{weather_desc}。\n"
+                "请将此宏观市场环境作为最高优先级的风控依据：\n"
+                "- 若为恶劣天气（雨天/暴风雨），请极大提高抗风险指标权重，严控激进型标的评分，并在 advice 中强调防御属性。\n"
+                "- 若为良好天气（晴天/多云），可适当放宽进攻型、成长型标的的容忍度，调高其最终 score。\n"
+                "请确保最终的打分和 advice 切实反映出大盘天气的融合判断。"
+            )
+
         agg_user_parts = ["以下是各维度筛选输出（请综合分析并生成详尽的量化报告数据）：\n"]
         for res in all_results:
             if res.get("response"):
@@ -386,8 +664,11 @@ class ScreeningService:
                     
                     if _fetch_realtime_quote and code:
                         try:
-                            # 尝试获取实时行情
-                            quote = _fetch_realtime_quote(code)
+                            # 在线程池中执行同步行情获取，避免阻塞 async 事件循环
+                            loop = asyncio.get_event_loop()
+                            quote = await loop.run_in_executor(
+                                None, _fetch_realtime_quote, code
+                            )
                             if quote:
                                 price = quote.price
                                 change_pct = quote.change_percent

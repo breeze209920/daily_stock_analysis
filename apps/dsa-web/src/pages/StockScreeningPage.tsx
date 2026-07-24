@@ -26,7 +26,6 @@ import {
   Utensils,
   Wrench,
 } from 'lucide-react';
-import { TrackedPredictionsPanel } from '../components/dashboard/TrackedPredictionsPanel';
 import { useNavigate } from 'react-router-dom';
 import {
   alphasiftApi,
@@ -871,10 +870,11 @@ const StockScreeningPage: React.FC = () => {
         </div>
       </div>
 
-      {activeTab === 'agent' ? (
+      <div className={activeTab === 'agent' ? 'block' : 'hidden'}>
         <AgentScreeningPanel />
-      ) : (
-        <>
+      </div>
+
+      <div className={activeTab === 'alphasift' ? 'block' : 'hidden'}>
           <div className="flex justify-end">
             <div className="inline-flex w-fit items-center gap-2 rounded-2xl border border-border/70 bg-card/80 px-4 py-2 text-sm shadow-soft-card">
               <span className={`h-2.5 w-2.5 rounded-full ${isScreeningEnabled ? 'bg-success' : 'bg-warning'}`} />
@@ -1488,11 +1488,6 @@ const StockScreeningPage: React.FC = () => {
           </div>
         )}
       </section>
-        </>
-      )}
-      
-      <div className="mt-8">
-        <TrackedPredictionsPanel />
       </div>
     </AppPage>
   );

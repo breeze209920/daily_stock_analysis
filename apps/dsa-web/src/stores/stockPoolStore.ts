@@ -38,17 +38,24 @@ type CompletedTaskSelectionIntent = {
   selectedReportId: number | undefined;
 };
 
-let reportRequestSeq = 0;
-let analyzeRequestSeq = 0;
-let historyRequestSeq = 0;
-let marketReviewHistoryRequestSeq = 0;
-let stockHistoryRequestSeq = 0;
-let activeTaskRequestSeq = 0;
-let activeTaskLocalRevision = 0;
-let manualSelectionRequestSeq = 0;
-let manualSelectionRequestId = 0;
-const dismissedTaskIds = new Set<string>();
-const pendingCompletedTaskSelectionKeys = new Map<string, CompletedTaskSelectionIntent>();
+// Persist seqs in globalThis to survive HMR
+const g = globalThis as any;
+g.__dsa = g.__dsa || {};
+
+let reportRequestSeq = g.__dsa.reportRequestSeq || 0;
+let analyzeRequestSeq = g.__dsa.analyzeRequestSeq || 0;
+let historyRequestSeq = g.__dsa.historyRequestSeq || 0;
+let marketReviewHistoryRequestSeq = g.__dsa.marketReviewHistoryRequestSeq || 0;
+let stockHistoryRequestSeq = g.__dsa.stockHistoryRequestSeq || 0;
+let activeTaskRequestSeq = g.__dsa.activeTaskRequestSeq || 0;
+let activeTaskLocalRevision = g.__dsa.activeTaskLocalRevision || 0;
+let manualSelectionRequestSeq = g.__dsa.manualSelectionRequestSeq || 0;
+let manualSelectionRequestId = g.__dsa.manualSelectionRequestId || 0;
+const dismissedTaskIds = g.__dsa.dismissedTaskIds || new Set<string>();
+const pendingCompletedTaskSelectionKeys = g.__dsa.pendingCompletedTaskSelectionKeys || new Map<string, CompletedTaskSelectionIntent>();
+
+// Sync back to global object when modified
+// const updateGlobal = (key: string, val: any) => { g.__dsa[key] = val; return val; };
 
 export interface StockPoolState {
   query: string;

@@ -1,8 +1,16 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from typing import Dict, Any, Optional
-from src.core.backtest.tasks import run_backtest_task
-from celery.result import AsyncResult
+
+# 懒加载 Celery 相关模块，避免未安装 celery 时阻断服务启动
+def _get_run_backtest_task():
+    from src.core.backtest.tasks import run_backtest_task
+    return run_backtest_task
+
+def _get_async_result():
+    from celery.result import AsyncResult
+    return AsyncResult
+
 
 router = APIRouter()
 
@@ -18,6 +26,7 @@ async def submit_backtest(req: BacktestSubmitRequest):
     """
     异步提交回测任务到 Celery 队列
     """
+    run_backtest_task = _get_run_backtest_task()
     task = run_backtest_task.delay(
         req.strategy_name,
         req.code,
@@ -32,8 +41,9 @@ async def get_backtest_status(task_id: str):
     """
     查询回测任务状态与结果
     """
+    AsyncResult = _get_async_result()
     task_result = AsyncResult(task_id)
-    
+
     if task_result.state == 'PENDING':
         return {"status": "pending"}
     elif task_result.state == 'STARTED':

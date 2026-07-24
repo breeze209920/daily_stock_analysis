@@ -11,6 +11,7 @@ Kronos K 线预测服务
 """
 
 import logging
+import threading
 from typing import Dict, Any, List, Optional
 
 import pandas as pd
@@ -105,52 +106,60 @@ def _make_trading_timestamps(last_date: pd.Timestamp, pred_len: int) -> pd.Datet
 # ForecastService
 # ─────────────────────────────────────────────────────────────────────────────
 class ForecastService:
+    """
+    Kronos K 线预测服务（单例）。
+    使用 threading.Lock 保护大模型推理，防止并发导致 PyTorch 缓存错乱或崩溃。
+    """
 
     def __init__(self) -> None:
         self._tokenizer = None
         self._model = None
-        self._predictor = None
+        self._predictor: Optional[Any] = None
         self._loaded_model_type: Optional[str] = None
-        import threading
         self._lock = threading.Lock()
 
     # ── 内部：模型加载 ────────────────────────────────────────────────────────
 
     def _lazy_load(self, model_type: str) -> bool:
-        """延迟加载 Kronos 模型；同类型已加载则直接返回 True。"""
-        with self._lock:
-            if self._loaded_model_type == model_type and self._predictor is not None:
-                return True
+        """延迟加载 Kronos 模型；同类型已加载则直接返回 True。
 
+        整个检查+加载流程在同一把锁内完成，消除并发请求时
+        "检查后释放锁再加载"的竞态窗口，防止模型被重复实例化。
+        """
         if model_type not in MODEL_REGISTRY:
             logger.error("[Kronos] 未知模型类型: %s，可选: %s", model_type, list(MODEL_REGISTRY))
             return False
 
-        tokenizer_id, model_id, max_context = MODEL_REGISTRY[model_type]
-        logger.info("[Kronos] 加载模型 %s | tokenizer=%s model=%s", model_type, tokenizer_id, model_id)
+        with self._lock:
+            # 在锁内二次检查，防止等锁期间已被其他线程加载完毕
+            if self._loaded_model_type == model_type and self._predictor is not None:
+                return True
 
-        try:
-            from .model.kronos import Kronos, KronosTokenizer, KronosPredictor  # noqa: PLC0415
+            tokenizer_id, model_id, max_context = MODEL_REGISTRY[model_type]
+            logger.info("[Kronos] 加载模型 %s | tokenizer=%s model=%s", model_type, tokenizer_id, model_id)
 
-            tokenizer = KronosTokenizer.from_pretrained(tokenizer_id)
-            model     = Kronos.from_pretrained(model_id)
-            # KronosPredictor 内部会自动检测 CUDA / MPS / CPU
-            predictor = KronosPredictor(model, tokenizer, max_context=max_context)
+            try:
+                from .model.kronos import Kronos, KronosTokenizer, KronosPredictor  # noqa: PLC0415
 
-            self._tokenizer = tokenizer
-            self._model     = model
-            self._predictor = predictor
-            self._loaded_model_type = model_type
+                tokenizer = KronosTokenizer.from_pretrained(tokenizer_id)
+                model     = Kronos.from_pretrained(model_id)
+                # KronosPredictor 内部会自动检测 CUDA / MPS / CPU
+                predictor = KronosPredictor(model, tokenizer, max_context=max_context)
 
-            logger.info("[Kronos] 模型 %s 加载完毕（device=%s）", model_type, predictor.device)
-            return True
+                self._tokenizer = tokenizer
+                self._model     = model
+                self._predictor = predictor
+                self._loaded_model_type = model_type
 
-        except ImportError as exc:
-            logger.error("[Kronos] 缺少 ML 依赖，请安装 requirements-ml.txt: %s", exc)
-            return False
-        except Exception as exc:
-            logger.error("[Kronos] 模型加载失败: %s", exc, exc_info=True)
-            return False
+                logger.info("[Kronos] 模型 %s 加载完毕（device=%s）", model_type, predictor.device)
+                return True
+
+            except ImportError as exc:
+                logger.error("[Kronos] 缺少 ML 依赖，请安装 requirements-ml.txt: %s", exc)
+                return False
+            except Exception as exc:
+                logger.error("[Kronos] 模型加载失败: %s", exc, exc_info=True)
+                return False
 
     # ── 公开：模型状态 ────────────────────────────────────────────────────────
 
@@ -245,6 +254,14 @@ class ForecastService:
 
             df = df.dropna(subset=["open", "high", "low", "close"])
 
+            # ---- 增强数据底座：标准化预处理管线 (Data Preprocessing Pipeline) ----
+            try:
+                from src.services.data_preprocessing import StandardDataCleaner
+                df = StandardDataCleaner.process(df, max_allowed_missing_days=3)
+            except Exception as e:
+                logger.error(f"[DataCleaner] 数据清洗失败: {e}")
+                # 就算清洗失败，不阻断预测流程，继续使用原 DataFrame
+
             df = df.tail(lookback).reset_index(drop=True)
 
             if len(df) < 20:
@@ -267,7 +284,7 @@ class ForecastService:
                 feat_cols.append("amount")
             x_df = df[feat_cols].copy()
 
-            # 6. 模型推理 ────────────────────────────────────────────────────
+            # 6. 执行预测 (加锁，防止并发导致 PyTorch 缓存崩溃) ───────────────────
             logger.info(
                 "[Kronos] 开始推理 %s | lookback=%d pred_len=%d T=%.2f top_p=%.2f sample_count=%d",
                 stock_code, len(df), pred_len, temperature, top_p, sample_count,
@@ -303,18 +320,39 @@ class ForecastService:
                 for _, row in df.iterrows()
             ]
 
-            # 9. 格式化预测数据 ──────────────────────────────────────────────
+            import numpy as np
+
+            # 计算历史波动率 (基于对数收益率的日标准差)
+            if len(df) > 1:
+                log_returns = np.log(df["close"] / df["close"].shift(1)).dropna()
+                daily_volatility = log_returns.std()
+            else:
+                daily_volatility = 0.02  # 默认 2% 波动率
+
+            # 9. 格式化预测数据并生成理论置信区间 (Confidence Intervals) ──────────────────
             predicted_data: List[Dict[str, Any]] = []
-            for ts, row in pred_df.iterrows():
+            for idx, (ts, row) in enumerate(pred_df.iterrows()):
                 date_str = ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)
+                
+                close_price = round(float(row.get("close", 0) or 0), 4)
+                
+                # 理论置信区间扩展: volatility * sqrt(days) * 1.5 (约86%置信度)
+                # 使用 max(idx, 1) 避免第一天边界为 0，或者就用 idx+1
+                days_ahead = idx + 1
+                margin = close_price * daily_volatility * np.sqrt(days_ahead) * 1.5
+                upper_bound = round(close_price + margin, 4)
+                lower_bound = round(max(close_price - margin, 0.01), 4) # 避免负数
+
                 predicted_data.append(
                     {
                         "date":   date_str,
                         "open":   round(float(row.get("open",   0) or 0), 4),
                         "high":   round(float(row.get("high",   0) or 0), 4),
                         "low":    round(float(row.get("low",    0) or 0), 4),
-                        "close":  round(float(row.get("close",  0) or 0), 4),
+                        "close":  close_price,
                         "volume": round(float(row.get("volume", 0) or 0), 2),
+                        "upper_bound": upper_bound,
+                        "lower_bound": lower_bound,
                     }
                 )
 

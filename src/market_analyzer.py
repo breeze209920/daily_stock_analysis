@@ -457,18 +457,24 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             fut_sectors = executor.submit(_fetch_sectors)
             tasks = {fut_indices: "indices", fut_stats: "stats", fut_sectors: "sectors"}
 
-            for fut in _cf.as_completed(tasks, timeout=30):
-                label = tasks[fut]
-                try:
-                    if label == "indices":
-                        overview.indices = fut.result() or []
-                    else:
-                        fut.result()  # _fetch_stats / _fetch_sectors 直接写 overview
-                except Exception as exc:
-                    logger.warning(
-                        "[大盘] %s action=get_market_overview subtask=%s error=%s",
-                        self._log_context(), label, exc,
-                    )
+            try:
+                for fut in _cf.as_completed(tasks, timeout=30):
+                    label = tasks[fut]
+                    try:
+                        if label == "indices":
+                            overview.indices = fut.result() or []
+                        else:
+                            fut.result()  # _fetch_stats / _fetch_sectors 直接写 overview
+                    except Exception as exc:
+                        logger.warning(
+                            "[大盘] %s action=get_market_overview subtask=%s error=%s",
+                            self._log_context(), label, exc,
+                        )
+            except _cf.TimeoutError:
+                logger.warning(
+                    "[大盘] %s action=get_market_overview error=Timeout waiting for some subtasks",
+                    self._log_context()
+                )
 
         return overview
 

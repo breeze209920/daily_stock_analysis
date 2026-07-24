@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, List, Optional
 from datetime import datetime
 
 from ..types import SensoryMemoryItem, WorkingMemoryItem, MemoryMetadata, MemoryType
-
+from .stream import SensoryStream
 
 class AttentionGate:
     """

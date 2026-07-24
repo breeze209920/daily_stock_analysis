@@ -226,11 +226,12 @@ class BacktestService:
             except Exception as exc:
                 errors += 1
                 logger.error(f"回测失败: {analysis.code}#{analysis.id}: {exc}")
+                resolved_date = analysis_date if 'analysis_date' in locals() else self._resolve_analysis_date(analysis)
                 results_to_save.append(
                     BacktestResult(
                         analysis_history_id=analysis.id,
                         code=analysis.code,
-                        analysis_date=self._resolve_analysis_date(analysis),
+                        analysis_date=resolved_date,
                         eval_window_days=int(eval_window_days),
                         engine_version=str(engine_version),
                         eval_status="error",

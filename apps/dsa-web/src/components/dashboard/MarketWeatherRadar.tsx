@@ -164,16 +164,14 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   children,
 }) => {
   const [prediction, setPrediction] = useState<ForecastResponse | null>(null);
-  const [predLoading, setPredLoading] = useState(false);
   const [weather, setWeather] = useState<MarketWeather | null>(null);
 
   useEffect(() => {
     // 自动请求大盘天气
     weatherApi.getCurrentWeather().then(res => setWeather(res)).catch(console.error);
 
-    // 自动请求大盘未来3天预测
+    // 自动请求大盘未来3天预测，稍微延迟执行，让出初始页面加载网络资源，实现真正的“后台静默执行”
     const fetchPred = async () => {
-      setPredLoading(true);
       try {
         const res = await analysisApi.forecast({
           stockCode: 'sh000001',
@@ -187,11 +185,11 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         }
       } catch (err) {
         console.error('Failed to fetch market forecast', err);
-      } finally {
-        setPredLoading(false);
       }
     };
-    fetchPred();
+    
+    const timerId = setTimeout(fetchPred, 2000);
+    return () => clearTimeout(timerId);
   }, []);
 
   const sentiment = getSentiment(score);
@@ -384,8 +382,49 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
       )}
       </div> {/* 闭合顶部主内容区 flex 容器 */}
 
+      {/* ── 精选股票池区域 ── */}
+      {weather?.selected_stocks && weather.selected_stocks.length > 0 && (
+        <div className="w-full mt-4 pt-4 border-t border-border/20">
+          <div className="flex items-center justify-between mb-3">
+            <span className="text-[11px] sm:text-xs font-semibold text-muted-text flex items-center gap-1.5">
+              <svg className="w-3.5 h-3.5 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143z" />
+              </svg>
+              精选股票池实时监控 (TOP3 + 收藏)
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 sm:gap-3">
+            {weather.selected_stocks.map((stock: any) => {
+              const isUp = stock.change_amount > 0;
+              const isDown = stock.change_amount < 0;
+              // A 股习惯红涨绿跌
+              const colorClass = isUp ? 'text-red-500' : isDown ? 'text-green-500' : 'text-muted-text';
+              const bgClass = isUp ? 'bg-red-500/10 border-red-500/20' : isDown ? 'bg-green-500/10 border-green-500/20' : 'bg-surface/50 border-border/50';
+              
+              return (
+                <div key={stock.code} className={`flex flex-col p-2.5 rounded-lg border ${bgClass} transition-colors hover:brightness-110`}>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <span className="text-[11px] sm:text-xs font-bold text-foreground truncate" title={stock.name}>{stock.name}</span>
+                    <span className="text-[9px] px-1 rounded-sm bg-background/50 text-muted-text">{stock.type === 'top' ? 'TOP' : '自选'}</span>
+                  </div>
+                  <div className="flex items-end justify-between">
+                    <span className={`text-[13px] sm:text-sm font-mono font-bold ${colorClass}`}>
+                      {stock.price.toFixed(2)}
+                    </span>
+                    <div className={`flex flex-col items-end text-[9px] sm:text-[10px] font-mono ${colorClass}`}>
+                      <span>{isUp ? '+' : ''}{stock.change_pct.toFixed(2)}%</span>
+                      <span className="opacity-80">{isUp ? '+' : ''}{stock.change_amount.toFixed(2)}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* ── AI K线预测提示区域 ── */}
-      {(prediction || predLoading) && (
+      {prediction?.summary && (
         <div className="w-full mt-4 pt-3 border-t border-border/20">
           <div className="flex items-center justify-between text-[11px] sm:text-xs">
             <span className="font-semibold text-muted-text flex items-center gap-1.5">
@@ -394,23 +433,17 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
               </svg>
               AI 大盘 3天走势预测
             </span>
-            {predLoading ? (
-              <span className="text-muted-text animate-pulse">预测中...</span>
-            ) : prediction?.summary ? (
-              <div className="flex items-center gap-3">
-                <span className={
-                  (prediction.summary.predChangePct ?? 0) > 0 ? 'text-red-500' :
-                  (prediction.summary.predChangePct ?? 0) < 0 ? 'text-green-500' : 'text-muted-text'
-                }>
-                  预期变动: {prediction.summary.predChangePct > 0 ? '+' : ''}{prediction.summary.predChangePct?.toFixed(2)}%
-                </span>
-                <span className="font-mono font-medium text-foreground">
-                  目标: {prediction.summary.predFinalClose?.toFixed(2)}
-                </span>
-              </div>
-            ) : (
-              <span className="text-muted-text">暂无预测</span>
-            )}
+            <div className="flex items-center gap-3">
+              <span className={
+                (prediction.summary.predChangePct ?? 0) > 0 ? 'text-red-500' :
+                (prediction.summary.predChangePct ?? 0) < 0 ? 'text-green-500' : 'text-muted-text'
+              }>
+                预期变动: {prediction.summary.predChangePct > 0 ? '+' : ''}{prediction.summary.predChangePct?.toFixed(2)}%
+              </span>
+              <span className="font-mono font-medium text-foreground">
+                目标: {prediction.summary.predFinalClose?.toFixed(2)}
+              </span>
+            </div>
           </div>
         </div>
       )}

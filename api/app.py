@@ -29,6 +29,7 @@ from typing import List, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -422,9 +423,26 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    add_auth_middleware(app)
-    
     # ============================================================
+    # GZip Compression (Skip for SSE streams)
+    # ============================================================
+    class SSECompatibleGZipMiddleware:
+        def __init__(self, app, minimum_size: int = 500):
+            self.app = app
+            self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] == "http":
+                # Check if it's a known streaming endpoint
+                path = scope.get("path", "")
+                if "/stream" in path or "/tasks/" in path:
+                    await self.app(scope, receive, send)
+                    return
+            await self.gzip(scope, receive, send)
+
+    app.add_middleware(SSECompatibleGZipMiddleware, minimum_size=500)
+
+    add_auth_middleware(app)
     # 注册路由
     # ============================================================
     

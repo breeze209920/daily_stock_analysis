@@ -445,11 +445,12 @@ class AnalysisTaskQueue:
                 created_task_ids.append(task_id)
                 logger.info(f"[TaskQueue] 任务已提交: {stock_code} -> {task_id}")
 
-            # Keep task_created ordered before worker-emitted task_started/task_completed.
-            # Broadcasting here also preserves batch rollback semantics because we only
-            # reach this point after every submit in the batch has succeeded.
-            for task_info in accepted:
-                self._broadcast_event("task_created", task_info.to_dict())
+        # Keep task_created ordered before worker-emitted task_started/task_completed.
+        # Broadcasting here also preserves batch rollback semantics because we only
+        # reach this point after every submit in the batch has succeeded.
+        # Note: Broadcast is called outside _data_lock to prevent lock nesting with _subscribers_lock.
+        for task_info in accepted:
+            self._broadcast_event("task_created", task_info.to_dict())
 
         return accepted, duplicates
 
@@ -492,7 +493,8 @@ class AnalysisTaskQueue:
                 raise
 
             self._futures[task_id] = future
-            self._broadcast_event("task_created", task_info.to_dict())
+
+        self._broadcast_event("task_created", task_info.to_dict())
 
         return task_info.copy()
 
@@ -740,8 +742,12 @@ class AnalysisTaskQueue:
                         dedupe_key = _dedupe_stock_code_key(task.stock_code)
                         if dedupe_key in self._analyzing_stocks:
                             del self._analyzing_stocks[dedupe_key]
+                        task_snapshot = task.copy()
+                    else:
+                        task_snapshot = None
                 
-                self._broadcast_event("task_completed", task.to_dict())
+                if task_snapshot is not None:
+                    self._broadcast_event("task_completed", task_snapshot.to_dict())
                 logger.info(f"[TaskQueue] 任务完成: {task_id} ({stock_code})")
                 
                 # 清理过期任务
@@ -753,8 +759,10 @@ class AnalysisTaskQueue:
                 raise Exception(service.last_error or "分析返回空结果")
                 
         except Exception as e:
-            if "diag_token" in locals():
+            # diag_token 在 try 块头部已初始化为 None，直接判断是否需要重置
+            if diag_token is not None:
                 reset_run_diagnostic_context(diag_token)
+                diag_token = None
             error_msg = str(e)
             logger.error(f"[TaskQueue] 任务失败: {task_id} ({stock_code}), 错误: {error_msg}")
             
@@ -770,17 +778,24 @@ class AnalysisTaskQueue:
                     dedupe_key = _dedupe_stock_code_key(task.stock_code)
                     if dedupe_key in self._analyzing_stocks:
                         del self._analyzing_stocks[dedupe_key]
+                    # 在锁内获取快照，然后在锁外广播
+                    task_snapshot = task.copy()
+                else:
+                    task_snapshot = None
             
-            self._broadcast_event("task_failed", task.to_dict())
+            if task_snapshot is not None:
+                self._broadcast_event("task_failed", task_snapshot.to_dict())
             
             # 清理过期任务
             self._cleanup_old_tasks()
             
             return None
 
+    import os
+
     # 后台任务最长执行超时（秒），可通过 BACKGROUND_TASK_TIMEOUT_SECONDS 环境变量覆盖
     BACKGROUND_TASK_TIMEOUT_SECONDS: int = int(
-        __import__("os").getenv("BACKGROUND_TASK_TIMEOUT_SECONDS", "600")
+        os.getenv("BACKGROUND_TASK_TIMEOUT_SECONDS", "600")
     )
 
     def _execute_background_task(
@@ -826,7 +841,9 @@ class AnalysisTaskQueue:
             task.started_at = datetime.now()
             task.message = "任务执行中"
             task.progress = 10
-            self._broadcast_event("task_started", task.to_dict())
+            task_snapshot = task.copy()
+
+        self._broadcast_event("task_started", task_snapshot.to_dict())
 
         timer = _threading.Timer(timeout_secs, _on_timeout)
         timer.daemon = True
@@ -866,8 +883,12 @@ class AnalysisTaskQueue:
                     task.completed_at = datetime.now()
                     task.result = result
                     task.message = "任务执行完成"
+                    task_snapshot = task.copy()
+                else:
+                    task_snapshot = None
 
-            self._broadcast_event("task_completed", task.to_dict())
+            if task_snapshot is not None:
+                self._broadcast_event("task_completed", task_snapshot.to_dict())
             logger.info(f"[TaskQueue] 自定义任务完成: {task_id}")
 
             self._cleanup_old_tasks()
@@ -886,9 +907,12 @@ class AnalysisTaskQueue:
                     task.completed_at = datetime.now()
                     task.error = error_msg[:200]
                     task.message = f"任务失败: {error_msg[:80]}"
+                    task_snapshot = task.copy()
+                else:
+                    task_snapshot = None
 
-            if task:
-                self._broadcast_event("task_failed", task.to_dict())
+            if task_snapshot is not None:
+                self._broadcast_event("task_failed", task_snapshot.to_dict())
 
             self._cleanup_old_tasks()
             return None

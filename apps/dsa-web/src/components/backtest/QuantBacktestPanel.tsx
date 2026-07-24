@@ -40,8 +40,8 @@ export const QuantBacktestPanel: React.FC = () => {
             setError(res.error || '回测任务执行失败');
             clearInterval(interval);
           }
-        } catch (err: any) {
-          setError(err.message || '轮询任务状态失败');
+        } catch (err: unknown) {
+          setError(err instanceof Error ? err.message : '轮询任务状态失败');
           setStatus('failure');
           clearInterval(interval);
         }
@@ -57,7 +57,7 @@ export const QuantBacktestPanel: React.FC = () => {
     setResult(null);
     setStatus('pending');
     
-    let params: Record<string, any> = {};
+    let params: Record<string, unknown> = {};
     if (strategy === 'macd') {
       params = { fast_period: fastPeriod, slow_period: slowPeriod, signal_period: signalPeriod };
     }
@@ -73,8 +73,8 @@ export const QuantBacktestPanel: React.FC = () => {
     try {
       const res = await backtestApi.submitAsyncBacktest(request);
       setTaskId(res.taskId);
-    } catch (err: any) {
-      setError(err.message || '提交回测任务失败');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : '提交回测任务失败');
       setStatus('idle');
     }
   };

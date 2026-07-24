@@ -156,6 +156,24 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['vite.svg', 'stocks.index.json'],
+      workbox: {
+        navigateFallbackDenylist: [/^\/api/],
+        // 显式告诉 workbox 不要拦截 /api 请求，避免影响 SSE 流式输出
+        runtimeCaching: [
+          {
+            urlPattern: /^\/api\//,
+            handler: 'NetworkOnly',
+            options: {
+              backgroundSync: {
+                name: 'api-queue',
+                options: {
+                  maxRetentionTime: 24 * 60 // 24 hours
+                }
+              }
+            }
+          }
+        ]
+      },
       manifest: {
         name: 'Daily Stock Analysis',
         short_name: 'DSA',

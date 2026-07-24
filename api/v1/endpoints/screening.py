@@ -113,6 +113,11 @@ async def create_prompt(prompt: ScreeningPromptCreate):
     doc["created_at"] = datetime.utcnow()
     doc["updated_at"] = datetime.utcnow()
     
+    # 查找最大的 sort_order，使得新建的提示词默认在最后面
+    last_prompt = await db.screening_prompts.find_one(sort=[("sort_order", -1)])
+    next_order = (last_prompt.get("sort_order", 0) + 1) if last_prompt else 1
+    doc["sort_order"] = next_order
+    
     result = await db.screening_prompts.insert_one(doc)
     doc["_id"] = str(result.inserted_id)
     return doc
@@ -179,7 +184,8 @@ async def execute_screening(request: ScreeningExecutionRequest):
         # 使用 async 版本：先写 pending 记录再提交后台线程，消除轮询 404 竞态
         task_id = await service.submit_screening_task_async(
             prompt_ids=request.prompt_ids,
-            model_type=request.model_type
+            model_type=request.model_type,
+            weather=request.weather
         )
         return {"status": "accepted", "task_id": task_id, "message": "筛选任务已提交，请通过 task_id 查询进度"}
     except Exception as e:
@@ -208,6 +214,9 @@ async def stream_screening_task_status(task_id: str):
         raise HTTPException(status_code=500, detail="Database not connected")
 
     async def event_generator():
+        # 发送 padding 以冲刷 Nginx 缓冲区
+        yield f": {' ' * 2048}\n\n"
+        
         last_status = None
         while True:
             # 获取任务最新状态
@@ -222,18 +231,35 @@ async def stream_screening_task_status(task_id: str):
                 task["created_at"] = task["created_at"].isoformat()
             if "updated_at" in task and isinstance(task["updated_at"], datetime):
                 task["updated_at"] = task["updated_at"].isoformat()
+            if "completed_at" in task and isinstance(task["completed_at"], datetime):
+                task["completed_at"] = task["completed_at"].isoformat()
                 
             current_status = task.get("status")
             
             # 简化版：每次都推送全量状态（因为有打字机中间输出，状态变化频繁）
-            yield f"data: {json.dumps(task, ensure_ascii=False)}\n\n"
+            def json_serial(obj):
+                if isinstance(obj, ObjectId):
+                    return str(obj)
+                if isinstance(obj, datetime):
+                    return obj.isoformat()
+                raise TypeError(f"Type {type(obj)} not serializable")
+                
+            yield f"data: {json.dumps(task, default=json_serial, ensure_ascii=False)}\n\n"
             
             if current_status in ["completed", "failed", "stopped"]:
                 break
                 
             await asyncio.sleep(1)
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_generator(), 
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no"
+        }
+    )
 
 class TaskControlRequest(BaseModel):
     action: str = Field(..., description="Action to perform: pause, resume, skip, stop")
@@ -264,3 +290,21 @@ async def control_screening_task(task_id: str, req: TaskControlRequest):
         
     await db.screening_tasks.update_one({"_id": task_id}, {"$set": update_data})
     return {"status": "success", "action": req.action}
+
+class ReorderRequest(BaseModel):
+    prompt_ids: List[str]
+
+@router.post("/prompts/reorder")
+async def reorder_prompts(req: ReorderRequest):
+    mongo = get_mongo_manager()
+    db = mongo.db
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not connected")
+    
+    for idx, pid in enumerate(req.prompt_ids):
+        if ObjectId.is_valid(pid):
+            await db.screening_prompts.update_one(
+                {"_id": ObjectId(pid)},
+                {"$set": {"sort_order": idx + 1, "updated_at": datetime.utcnow()}}
+            )
+    return {"status": "success"}

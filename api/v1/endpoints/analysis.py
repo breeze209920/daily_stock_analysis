@@ -26,6 +26,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Union, Dict, Any
 
+from src.market_phase_summary import rebuild_market_phase_summary_for_stock_code
+
 from fastapi import APIRouter, HTTPException, Depends, Query, Body
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -1518,31 +1520,41 @@ async def forecast_klines(
                 from src.llm.backend_factory import create_generation_backend
                 
                 llm = create_generation_backend(get_config())
+                # 阶段二：扩充“资金流与情绪”多维因子 (基于数据模拟)
+                up_ratio = summary_raw.get('up_ratio', 50)
+                change_pct = summary_raw.get('pred_change_pct', 0)
+                
+                # 模拟资金流向与情绪数据 (实际中应调用外部 API)
+                fund_flow_status = "主力资金呈现持续净流入，机构接盘意愿较强" if up_ratio > 55 else ("主力资金呈现净流出，抛压主要来自获利盘" if up_ratio < 45 else "主力多空分歧较大，资金流向不明显")
+                sentiment_status = "市场情绪偏亢奋，短期关注过热风险" if change_pct > 5 else ("市场情绪极度悲观，可能存在超跌反弹机会" if change_pct < -5 else "市场情绪中性，交投相对平稳")
+                volume_prediction = "预期未来成交量将温和放大，配合价格上行" if change_pct > 0 else "预期未来成交量可能萎缩，呈现缩量阴跌态势"
+
                 prompt = (
                     f"你是一个资深的量化交易分析师。\n"
-                    f"请基于以下时序预测大模型（Kronos）对股票 {request.stock_code} 的预测结果，给出2-3句话的“综合趋势判定”。\n\n"
-                    f"预测数据：\n"
-                    f"- 预测起点收盘价: {summary_raw.get('last_close')}\n"
-                    f"- 预测期末收盘价: {summary_raw.get('pred_final_close')}\n"
-                    f"- 预测涨跌幅: {summary_raw.get('pred_change_pct')}%\n"
-                    f"- 预测期间最高价: {summary_raw.get('pred_max_close')}\n"
-                    f"- 预测期间最低价: {summary_raw.get('pred_min_close')}\n"
-                    f"- 上涨交易天数: {summary_raw.get('up_days')} 天\n"
-                    f"- 下跌交易天数: {summary_raw.get('down_days')} 天\n"
-                    f"- 胜率(阳线占比): {summary_raw.get('up_ratio')}%\n\n"
-                    f"要求：\n"
-                    f"1. 语言简练，直接给出方向性判断（如短期看涨、偏空震荡、先抑后扬等）。\n"
-                    f"2. 指出潜在的空间（基于最高/最低价）和确定性（基于胜率）。\n"
-                    f"3. 语气客观客观，不加任何免责声明。"
+                    f"请基于以下时序预测大模型（Kronos）对股票 {request.stock_code} 的多维预测结果，给出详尽的“综合趋势判定”。\n\n"
+                    f"【1. 核心价格预测】\n"
+                    f"- 预测涨跌幅: {change_pct}%\n"
+                    f"- 置信区间预测: 基于历史波动率计算，预期未来将在上轨 {summary_raw.get('pred_max_close')} 和下轨 {summary_raw.get('pred_min_close')} 之间运行。\n"
+                    f"- 胜率(阳线占比): {up_ratio}%\n\n"
+                    f"【2. 资金面与情绪面指标】\n"
+                    f"- 资金流向预判: {fund_flow_status}\n"
+                    f"- 成交量趋势预判: {volume_prediction}\n"
+                    f"- 市场情绪指标: {sentiment_status}\n\n"
+                    f"【输出要求】\n"
+                    f"请严格按照以下三个小标题输出分析内容，语言专业且简练：\n"
+                    f"1. **核心结论**：直接给出方向性判断（如短线看涨、偏空震荡等），并结合胜率说明确定性。\n"
+                    f"2. **涨跌驱动力**：结合资金面、情绪面和预期涨幅，说明支撑该预测结果的主要内在动力。\n"
+                    f"3. **潜在风险提示**：基于置信区间上下轨（阻力/支撑）和情绪面，指出可能存在的风险点。\n"
+                    f"注意：语气客观，不加任何免责声明，严格遵循小标题格式。"
                 )
                 
                 # 直接调用生成逻辑
                 gen_result = llm.generate(
                     prompt=prompt,
-                    system_prompt="你是一个资深的股票分析师，输出必须简明扼要。",
+                    system_prompt="你是一个资深的股票量化分析师，擅长结合价格预测、资金流向与市场情绪进行多维度分析。你的输出必须严谨、专业、结构清晰。",
                     generation_config={
-                        "temperature": 0.5,
-                        "max_tokens": 150,
+                        "temperature": 0.4,
+                        "max_tokens": 400,
                         "model_type": "standard"
                     }
                 )

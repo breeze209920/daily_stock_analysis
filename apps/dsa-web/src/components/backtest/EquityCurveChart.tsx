@@ -72,7 +72,7 @@ export const EquityCurveChart: React.FC<EquityCurveChartProps> = ({ data, height
         time: d.date,
         value: d.value
       }));
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+       
       areaSeries.setData(chartData as any);
       chart.timeScale().fitContent();
     }

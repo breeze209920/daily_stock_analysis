@@ -28,5 +28,9 @@ export const trackedPredictionsApi = {
   getTrackedPredictions: async (limit: number = 50) => {
     const response = await apiClient.get('/api/v1/predictions/track/', { params: { limit } });
     return response.data;
+  },
+  verifyAll: async () => {
+    const response = await apiClient.post('/api/v1/predictions/track/verify');
+    return response.data;
   }
 };

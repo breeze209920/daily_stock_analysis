@@ -16,7 +16,7 @@ from datetime import datetime
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from src.agent_core.database import get_database
+from src.agent_core.managers.mongo_manager import get_mongo_manager
 
 
 logger = logging.getLogger(__name__)
@@ -60,7 +60,7 @@ class RulesKnowledgeBase:
     async def _get_db(self) -> AsyncIOMotorDatabase:
         """获取数据库连接"""
         if self.db is None:
-            self.db = await get_database()
+            self.db = get_mongo_manager().db()
         return self.db
     
     async def add_rule(

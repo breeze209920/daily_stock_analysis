@@ -1,12 +1,14 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import type { ScreeningPrompt, ScreeningTaskStatus } from '../api/screening';
 import { screeningApi } from '../api/screening';
+import { systemConfigApi } from '../api/systemConfig';
+import { TrackedPredictionsPanel } from '../components/dashboard/TrackedPredictionsPanel';
 import { weatherApi } from '../api/weather';
 import { trackedPredictionsApi } from '../api/trackedPredictions';
 import {
   Play, PlusCircle, CheckCircle2, AlertCircle, RefreshCw, X,
   Trash2, Edit, Pause, FastForward, Square, Download, Upload,
-  Copy, ChevronDown, Sparkles, Clock, TrendingUp, FileJson, Bookmark, BookmarkCheck
+  Copy, ChevronDown, Sparkles, Clock, TrendingUp, FileJson, Bookmark, BookmarkCheck, ArrowUp, ArrowDown
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useMarketColor } from '../hooks';
@@ -14,6 +16,7 @@ import { StockKLineDrawer } from '../components/charts/StockKLineDrawer';
 import useSWR, { mutate } from 'swr';
 
 const MODEL_OPTIONS = [
+  { value: 'auto', label: '系统默认（自动分配）' },
   { value: 'kronos-mini', label: 'Kronos Mini（快速）' },
   { value: 'kronos', label: 'Kronos（标准）' },
   { value: 'gemini-2.5-flash', label: 'Gemini Flash（均衡）' },
@@ -34,10 +37,9 @@ export const AgentScreeningPanel: React.FC = () => {
   const [taskStatus, setTaskStatus] = useState<ScreeningTaskStatus | null>(null);
   const [polling, setPolling] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedModel, setSelectedModel] = useState('kronos-mini');
+  const [selectedModel, setSelectedModel] = useState('auto');
   const [showModelPicker, setShowModelPicker] = useState(false);
   const [actionError, setActionError] = useState<string>('');
-  const pollTimerRef = useRef<number | null>(null);
 
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -117,6 +119,7 @@ export const AgentScreeningPanel: React.FC = () => {
           delete next[stock.code];
           return next;
         });
+        try { await systemConfigApi.removeFromWatchlist(stock.code); } catch(e) {}
       } else {
         // Track the stock using backend API
         const payload = {
@@ -129,10 +132,12 @@ export const AgentScreeningPanel: React.FC = () => {
           reason: stock.reason || ''
         };
         const record = await trackedPredictionsApi.addTrackedPrediction(payload);
+        try { await systemConfigApi.addToWatchlist(stock.code); } catch(e) {}
         setTrackedStocks((prev: any) => ({
           ...prev,
           [stock.code]: record
         }));
+        try { await systemConfigApi.addToWatchlist(stock.code); } catch(e) {}
       }
     } catch (err) {
       console.error('Failed to toggle tracked stock', err);
@@ -164,6 +169,7 @@ export const AgentScreeningPanel: React.FC = () => {
           reason: stock.reason || stock.advice || ''
         };
         const record = await trackedPredictionsApi.addTrackedPrediction(payload);
+        try { await systemConfigApi.addToWatchlist(stock.code); } catch(e) {}
         newRecords[stock.code] = record;
       }));
 
@@ -183,8 +189,11 @@ export const AgentScreeningPanel: React.FC = () => {
     mutate('/api/v1/agent/screening/prompts');
   };
 
-  const startSseStream = useCallback((taskId: string) => {
-    const eventSource = new EventSource(`/api/v1/screening/tasks/${taskId}/stream`);
+  useEffect(() => {
+    if (!activeTaskId) return;
+
+    setPolling(true);
+    const eventSource = new EventSource(`/api/v1/screening/tasks/${activeTaskId}/stream`);
     
     eventSource.onmessage = (event) => {
       try {
@@ -208,23 +217,10 @@ export const AgentScreeningPanel: React.FC = () => {
       setActiveTaskId(null);
     };
 
-    // 保存引用以便在组件卸载时清理
-    // @ts-ignore
-    pollTimerRef.current = eventSource;
-  }, []);
-
-  useEffect(() => {
-    if (activeTaskId && !polling) {
-      setPolling(true);
-      startSseStream(activeTaskId);
-    }
     return () => {
-      if (pollTimerRef.current && typeof pollTimerRef.current !== 'number') {
-        // @ts-ignore
-        pollTimerRef.current.close();
-      }
+      eventSource.close();
     };
-  }, [activeTaskId, polling, startSseStream]);
+  }, [activeTaskId]);
 
   const handleStartScreening = async () => {
     try {
@@ -262,6 +258,32 @@ export const AgentScreeningPanel: React.FC = () => {
     try { await screeningApi.updatePrompt(prompt._id, { is_active: !prompt.is_active }); fetchPrompts(); }
     catch (err) { setActionError(err instanceof Error ? err.message : '切换失败'); }
   };
+
+  const handleMovePrompt = async (idx: number, direction: -1 | 1) => {
+    const current = filteredPrompts[idx];
+    const target = filteredPrompts[idx + direction];
+    if (!current || !target) return;
+    
+    const newOrder = [...prompts];
+    const currentGlobalIdx = prompts.findIndex(p => p._id === current._id);
+    const targetGlobalIdx = prompts.findIndex(p => p._id === target._id);
+    
+    if (currentGlobalIdx === -1 || targetGlobalIdx === -1) return;
+    
+    // Swap in the global array to maintain correct relative orders for all
+    const temp = newOrder[currentGlobalIdx];
+    newOrder[currentGlobalIdx] = newOrder[targetGlobalIdx];
+    newOrder[targetGlobalIdx] = temp;
+    
+    try {
+      const promptIds = newOrder.map(p => p._id);
+      await screeningApi.reorderPrompts(promptIds);
+      fetchPrompts();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '调整顺序失败');
+    }
+  };
+
 
   const handleControlTask = async (action: 'pause' | 'resume' | 'skip' | 'stop') => {
     if (!activeTaskId) return;
@@ -322,9 +344,9 @@ export const AgentScreeningPanel: React.FC = () => {
     : 0;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 h-full min-h-[600px]">
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 h-auto lg:h-full min-h-[600px]">
       {/* ── 左侧：提示词面板 ── */}
-      <div className="lg:col-span-1 border border-border/50 bg-card rounded-2xl flex flex-col overflow-hidden shadow-sm">
+      <div className="lg:col-span-1 border border-border/50 bg-card rounded-2xl flex flex-col overflow-hidden shadow-sm h-[400px] lg:h-auto">
         {/* Header */}
         <div className="p-4 border-b border-border/50 bg-surface/30">
           <div className="flex justify-between items-center mb-3">
@@ -387,6 +409,18 @@ export const AgentScreeningPanel: React.FC = () => {
                   <h4 className="font-medium text-xs text-foreground truncate">{prompt.name}</h4>
                 </div>
                 <div className="flex-shrink-0 flex gap-1.5 items-center">
+                  {idx > 0 && (
+                    <button onClick={() => handleMovePrompt(idx, -1)} disabled={polling} title="上移"
+                      className="text-muted-text hover:text-primary transition-colors disabled:opacity-40">
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {idx < filteredPrompts.length - 1 && (
+                    <button onClick={() => handleMovePrompt(idx, 1)} disabled={polling} title="下移"
+                      className="text-muted-text hover:text-primary transition-colors disabled:opacity-40">
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     onClick={() => handleToggleActive(prompt)} disabled={polling}
                     className={`w-8 h-4 rounded-full transition-colors relative ${prompt.is_active ? 'bg-primary' : 'bg-border'} disabled:opacity-40`}>
@@ -429,6 +463,9 @@ export const AgentScreeningPanel: React.FC = () => {
 
       {/* ── 右侧：执行区域 ── */}
       <div className="lg:col-span-2 flex flex-col gap-4">
+        {/* Tracked Predictions Panel - God's Eye */}
+        <TrackedPredictionsPanel />
+
         {/* 控制台 */}
         <div className="border border-border/50 bg-card rounded-2xl p-5 shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
@@ -515,23 +552,30 @@ export const AgentScreeningPanel: React.FC = () => {
                 className="bg-surface/40 rounded-xl p-4 border border-border/30">
 
                 {/* 状态行 */}
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    {taskStatus.status === 'processing' && <RefreshCw className="h-4 w-4 animate-spin text-primary" />}
-                    {taskStatus.status === 'pending'    && <Clock className="h-4 w-4 animate-pulse text-yellow-400" />}
-                    {taskStatus.status === 'completed'  && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
-                    {taskStatus.status === 'failed'     && <AlertCircle className="h-4 w-4 text-red-400" />}
-                    {taskStatus.status === 'paused'     && <Pause className="h-4 w-4 text-yellow-400" />}
-                    <span className={`text-sm font-semibold ${STATUS_MAP[taskStatus.status]?.color ?? 'text-foreground'}`}>
-                      {STATUS_MAP[taskStatus.status]?.label ?? taskStatus.status}
-                    </span>
-                    {taskStatus.status === 'processing' && (
-                      <span className="text-xs text-muted-text">
-                        {taskStatus.steps.length} / {taskStatus.prompt_count ?? '?'} 步
+                <div className="flex flex-col mb-3 gap-1">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      {taskStatus.status === 'processing' && <RefreshCw className="h-4 w-4 animate-spin text-primary" />}
+                      {taskStatus.status === 'pending'    && <Clock className="h-4 w-4 animate-pulse text-yellow-400" />}
+                      {taskStatus.status === 'completed'  && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
+                      {taskStatus.status === 'failed'     && <AlertCircle className="h-4 w-4 text-red-400" />}
+                      {taskStatus.status === 'paused'     && <Pause className="h-4 w-4 text-yellow-400" />}
+                      <span className={`text-sm font-semibold ${STATUS_MAP[taskStatus.status]?.color ?? 'text-foreground'}`}>
+                        {STATUS_MAP[taskStatus.status]?.label ?? taskStatus.status}
                       </span>
-                    )}
+                      {taskStatus.status === 'processing' && (
+                        <span className="text-xs text-muted-text">
+                          {taskStatus.steps.length} / {taskStatus.prompt_count ?? '?'} 步
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs font-mono text-muted-text">{progressPct}%</span>
                   </div>
-                  <span className="text-xs font-mono text-muted-text">{progressPct}%</span>
+                  {taskStatus.message && (
+                    <div className="text-xs text-secondary-text animate-pulse">
+                      {taskStatus.message}
+                    </div>
+                  )}
                 </div>
 
                 {/* 进度条 */}
@@ -623,7 +667,7 @@ export const AgentScreeningPanel: React.FC = () => {
               </div>
 
               {weather && (
-                <div className={`mb-4 px-4 py-3 rounded-xl border flex items-start gap-3 ${weather.status === 'sunny' || weather.status === 'cloudy' ? 'bg-amber-500/10 border-amber-500/20' : 'bg-blue-500/10 border-blue-500/20'}`}>
+                <div className={`mb-4 px-4 py-3 rounded-xl border items-start gap-3 hidden md:flex ${weather.status === 'sunny' || weather.status === 'cloudy' ? 'bg-amber-500/10 border-amber-500/20' : 'bg-blue-500/10 border-blue-500/20'}`}>
                   <div className="text-xl leading-none">
                     {weather.status === 'sunny' ? '☀️' : weather.status === 'cloudy' ? '⛅' : weather.status === 'rain' ? '🌧️' : '⛈️'}
                   </div>
@@ -636,90 +680,103 @@ export const AgentScreeningPanel: React.FC = () => {
                 </div>
               )}
 
-              <div className="overflow-x-auto relative z-10 bg-surface/40 rounded-xl border border-border/50">
-                <table className="w-full text-left text-sm whitespace-nowrap">
-                  <thead className="bg-surface/60 border-b border-border/50 text-secondary-text">
-                    <tr>
-                      <th className="px-4 py-3 font-medium">代码/名称</th>
-                      <th className="px-4 py-3 font-medium">综合星级</th>
-                      <th className="px-4 py-3 font-medium text-right">当前股价</th>
-                      <th className="px-4 py-3 font-medium text-right">涨跌幅</th>
-                      <th className="px-4 py-3 font-medium">量化预测与建议</th>
-                      <th className="px-4 py-3 font-medium text-center">留存跟踪</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/40">
-                    {(taskStatus?.final_stocks || lastFinalStocks || []).map((stock: any, i: number) => {
-                      const scoreColor = stock.score >= 80 ? 'text-emerald-400' : stock.score >= 60 ? 'text-yellow-400' : 'text-muted-text';
-                      const changeColor = getMarketColor(stock.change_pct);
-                      const changeSign = getMarketSign(stock.change_pct);
-                      const stars = stock.stars || Math.max(1, Math.min(5, Math.round(stock.score / 20)));
-                      
-                      return (
-                        <tr key={stock.code || i} className="hover:bg-surface/50 transition-colors group cursor-pointer" onClick={() => setSelectedKLineStock({ code: stock.code, name: stock.name || '' })}>
-                          <td className="px-4 py-4 align-top">
-                            <div className="font-bold text-foreground text-base group-hover:text-primary transition-colors">{stock.name || '—'}</div>
-                            <div className="text-xs font-mono text-muted-text mt-0.5">{stock.code}</div>
-                            <div className={`mt-1.5 text-xs font-semibold ${scoreColor}`}>{stock.score} 分</div>
-                          </td>
-                          <td className="px-4 py-4 align-top">
-                            <div className="flex gap-0.5 text-yellow-400 mt-1">
-                              {Array.from({ length: 5 }).map((_, idx) => (
-                                <svg key={idx} className={`w-4 h-4 ${idx < stars ? 'fill-current' : 'text-border/50 fill-current'}`} viewBox="0 0 20 20">
-                                  <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                                </svg>
-                              ))}
+              <div className="flex flex-col gap-3 relative z-10">
+                {(taskStatus?.final_stocks || lastFinalStocks || []).map((stock: any, i: number) => {
+                  const scoreColor = stock.score >= 80 ? 'text-emerald-400' : stock.score >= 60 ? 'text-yellow-400' : 'text-muted-text';
+                  const changeColor = getMarketColor(stock.change_pct);
+                  const changeSign = getMarketSign(stock.change_pct);
+                  const stars = stock.stars || Math.max(1, Math.min(5, Math.round(stock.score / 20)));
+                  
+                  return (
+                    <div 
+                      key={stock.code || i} 
+                      className="bg-surface/40 rounded-xl border border-border/50 p-4 hover:bg-surface/80 transition-colors group cursor-pointer relative"
+                      onClick={() => setSelectedKLineStock({ code: stock.code, name: stock.name || '' })}
+                    >
+                      <div className="flex flex-col md:flex-row gap-4 md:gap-6 pr-0 md:pr-4">
+                        
+                        {/* 左侧：股票基本信息 */}
+                        <div className="flex justify-between md:flex-col md:w-36 shrink-0">
+                          <div>
+                            <div className="font-bold text-foreground text-lg group-hover:text-primary transition-colors flex items-center gap-2">
+                              {stock.name || '—'}
+                              <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  onClick={() => toggleTrackStock(stock)}
+                                  className={`p-1 rounded-md transition-colors flex items-center justify-center ${trackedStocks[stock.code] ? 'bg-amber-500/10 text-amber-400' : 'bg-surface/80 text-muted-text hover:bg-surface hover:text-secondary-text border border-border/50'}`}
+                                  title={trackedStocks[stock.code] ? '已留存' : '留存跟踪'}
+                                >
+                                  {trackedStocks[stock.code] ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />}
+                                </button>
+                                <button
+                                  onClick={async () => {
+                                    try {
+                                      const { analysisApi } = await import('../api/analysis');
+                                      await analysisApi.analyzeAsync({ stockCode: stock.code, analysisPhase: 'auto' });
+                                      alert(`${stock.name || stock.code} 已提交深度分析，稍后请在个股栏查看回测`);
+                                    } catch(err) {
+                                      alert(`加入个股栏失败: ${err instanceof Error ? err.message : String(err)}`);
+                                    }
+                                  }}
+                                  className="p-1 rounded-md transition-colors flex items-center justify-center bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20"
+                                  title="加入个股栏进行深度分析与回测"
+                                >
+                                  <Sparkles className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </div>
-                          </td>
-                          <td className="px-4 py-4 align-top text-right">
-                            <div className="font-mono text-base font-medium text-foreground mt-0.5">
+                            <div className="text-xs font-mono text-muted-text mt-0.5">{stock.code}</div>
+                          </div>
+                          <div className="text-right md:text-left mt-0 md:mt-3">
+                            <div className="font-mono text-lg font-medium text-foreground leading-none">
                               {stock.price ? stock.price.toFixed(2) : '—'}
                             </div>
-                          </td>
-                          <td className="px-4 py-4 align-top text-right">
                             <div className={`font-mono text-sm font-semibold mt-1 ${changeColor}`}>
                               {stock.change_pct ? `${changeSign}${stock.change_pct.toFixed(2)}%` : '—'}
                             </div>
-                          </td>
-                          <td className="px-4 py-3 align-top min-w-[400px] whitespace-normal">
-                            <div className="grid grid-cols-2 gap-3 mb-2">
-                              <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                                <span className="text-[10px] text-muted-text block mb-1">短期预测 (1-3月)</span>
-                                <span className="text-xs text-foreground leading-relaxed">{stock.short_term || '暂无数据'}</span>
-                              </div>
-                              <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                                <span className="text-[10px] text-muted-text block mb-1">中期预测 (3-6月)</span>
-                                <span className="text-xs text-foreground leading-relaxed">{stock.mid_term || '暂无数据'}</span>
-                              </div>
+                          </div>
+                        </div>
+
+                        {/* 中左侧：评分和星级 */}
+                        <div className="flex items-center md:items-start justify-between md:flex-col md:w-24 shrink-0 border-t border-border/30 pt-3 md:pt-0 md:border-0">
+                          <div className={`text-sm font-bold ${scoreColor}`}>综合评分 {stock.score}</div>
+                          <div className="flex gap-0.5 text-yellow-400 mt-0 md:mt-1.5">
+                            {Array.from({ length: 5 }).map((_, idx) => (
+                              <svg key={idx} className={`w-3.5 h-3.5 ${idx < stars ? 'fill-current' : 'text-border/50 fill-current'}`} viewBox="0 0 20 20">
+                                <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
+                              </svg>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* 右侧：预测与建议 */}
+                        <div className="flex-1 flex flex-col gap-2 border-t border-border/30 pt-3 md:pt-0 md:border-0">
+                          <div className="grid grid-cols-2 gap-3">
+                            <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
+                              <span className="text-[10px] text-muted-text block mb-1">短期预测 (1-3月)</span>
+                              <span className="text-xs text-foreground leading-relaxed">{stock.short_term || '暂无数据'}</span>
                             </div>
-                            <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30 mb-2">
-                              <span className="text-[10px] text-muted-text block mb-1">核心风险</span>
-                              <span className="text-xs text-red-400/90 leading-relaxed">{stock.risk || '暂无数据'}</span>
+                            <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
+                              <span className="text-[10px] text-muted-text block mb-1">中期预测 (3-6月)</span>
+                              <span className="text-xs text-foreground leading-relaxed">{stock.mid_term || '暂无数据'}</span>
                             </div>
-                            <div className="flex gap-2 items-start mt-2">
-                              <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] bg-primary/10 text-primary border border-primary/20">建议</span>
-                              <span className="text-xs text-secondary-text leading-relaxed">{stock.advice || stock.reason}</span>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 align-middle text-center border-l border-border/20" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              onClick={() => toggleTrackStock(stock)}
-                              className={`p-2 rounded-full transition-colors ${trackedStocks[stock.code] ? 'bg-amber-500/10 text-amber-400' : 'text-muted-text hover:bg-surface/80 hover:text-secondary-text'}`}
-                              title={trackedStocks[stock.code] ? '已收藏跟踪' : '加入留存跟踪'}
-                            >
-                              {trackedStocks[stock.code] ? (
-                                <BookmarkCheck className="h-5 w-5" />
-                              ) : (
-                                <Bookmark className="h-5 w-5" />
-                              )}
-                            </button>
-                            {trackedStocks[stock.code] && <div className="text-[10px] text-amber-500/70 mt-1">已留存</div>}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                          </div>
+                          
+                          <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
+                            <span className="text-[10px] text-muted-text block mb-1">核心风险</span>
+                            <span className="text-xs text-red-400/90 leading-relaxed">{stock.risk || '暂无数据'}</span>
+                          </div>
+                          
+                          <div className="flex gap-2 items-start mt-1 bg-primary/5 rounded-lg p-2.5 border border-primary/10">
+                            <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] bg-primary/20 text-primary border border-primary/30 font-medium">投资建议</span>
+                            <span className="text-xs text-secondary-text leading-relaxed">{stock.advice || stock.reason}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                    </div>
+                  );
+                })}
               </div>
             </motion.div>
           )}

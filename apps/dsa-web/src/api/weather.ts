@@ -8,6 +8,14 @@ export interface MarketWeather {
     up_down_ratio: number;
     net_inflow: string;
   };
+  selected_stocks: Array<{
+    code: string;
+    name: string;
+    price: number;
+    change_pct: number;
+    change_amount: number;
+    type: 'top' | 'favorite';
+  }>;
 }
 
 export const weatherApi = {

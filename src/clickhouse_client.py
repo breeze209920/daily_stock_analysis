@@ -1,11 +1,36 @@
 import os
 import logging
-from typing import Optional
-import polars as pl
-import clickhouse_connect
-from clickhouse_connect.driver.client import Client
+from typing import Optional, Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import polars as pl
+    import clickhouse_connect
+    from clickhouse_connect.driver.client import Client
 
 logger = logging.getLogger(__name__)
+
+# 懒加载标志 —— polars/clickhouse_connect 均为可选依赖
+# 若未安装，ClickHouseManager 会在首次调用时报错，但不阻断模块级导入
+def _import_polars():
+    """按需导入 polars，未安装时返回 None。"""
+    try:
+        import polars as _pl
+        return _pl
+    except ImportError:
+        return None
+
+def _import_clickhouse_connect():
+    """按需导入 clickhouse_connect，未安装时抛出清晰错误。"""
+    try:
+        import clickhouse_connect as _cc
+        return _cc
+    except ImportError as exc:
+        raise ImportError(
+            "clickhouse-connect 未安装，ClickHouse 功能不可用。"
+            "请执行 pip install clickhouse-connect 后重试。"
+        ) from exc
+
+
 
 class ClickHouseManager:
     """
@@ -14,7 +39,7 @@ class ClickHouseManager:
     """
     
     _instance = None
-    _client: Optional[Client] = None
+    _client: Optional[Any] = None  # type: ignore[assignment]  # 避免 TYPE_CHECKING 导致运行时 NameError
 
     def __new__(cls):
         if cls._instance is None:
@@ -83,30 +108,48 @@ class ClickHouseManager:
         logger.info("ClickHouse tables initialized successfully.")
 
     @property
-    def client(self) -> Client:
+    def client(self) -> Any:
         if self._client is None:
             self._init_connection()
         return self._client
         
-    def insert_df(self, table_name: str, df: pl.DataFrame):
+    def insert_df(self, table_name: str, df) -> None:
         """
         将 Polars DataFrame 直接插入到 ClickHouse 中
         clickhouse-connect 支持原生 Pandas/Arrow，这里我们使用 Arrow 格式零拷贝写入
         """
         if df.is_empty():
             return
-            
+
         # clickhouse-connect supports arrow out of the box
         arrow_table = df.to_arrow()
         self.client.insert_arrow(table_name, arrow_table)
         logger.info(f"Inserted {df.height} rows into {table_name}")
 
-    def query_df(self, query: str) -> pl.DataFrame:
+    def query_df(self, query: str):
         """
         执行查询并返回 Polars DataFrame
         """
+        pl = _import_polars()
+        if pl is None:
+            raise ImportError("polars 未安装，无法执行 ClickHouse 查询。")
         result = self.client.query_arrow(query)
         return pl.from_arrow(result)
 
-# 单例实例
-clickhouse_manager = ClickHouseManager()
+# 懒加载单例 —— 仅在 ClickHouse 配置存在时创建
+_clickhouse_manager_instance: Optional["ClickHouseManager"] = None
+
+def _get_clickhouse_manager() -> "ClickHouseManager":
+    """获取 ClickHouseManager 单例（懒加载）。"""
+    global _clickhouse_manager_instance
+    if _clickhouse_manager_instance is None:
+        _clickhouse_manager_instance = ClickHouseManager()
+    return _clickhouse_manager_instance
+
+# 向后兼容别名 —— 惰性代理，访问时才初始化
+class _ClickHouseManagerProxy:
+    """模块级 clickhouse_manager 的惰性代理，避免导入时立即连接。"""
+    def __getattr__(self, name):
+        return getattr(_get_clickhouse_manager(), name)
+
+clickhouse_manager = _ClickHouseManagerProxy()

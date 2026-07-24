@@ -10,7 +10,7 @@ from datetime import datetime
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from src.agent_core.database import get_database
+from src.agent_core.managers.mongo_manager import get_mongo_manager
 from src.agent_core.managers import notification_manager
 from src.agent_src.config import config_manager
 from src.agent_src.workflows.graph.state import ReviewState
@@ -49,7 +49,7 @@ class ReviewReportPusher:
     async def _get_db(self) -> AsyncIOMotorDatabase:
         """获取数据库连接"""
         if self.db is None:
-            self.db = await get_database()
+            self.db = get_mongo_manager().db()
         return self.db
     
     async def push_review_report(

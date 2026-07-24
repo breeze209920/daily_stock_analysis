@@ -51,14 +51,20 @@ class MongoManager(BaseManager):
         )
         self._db = self._client[self._config.database]
         
-        # 测试连接
-        await self._client.admin.command("ping")
-        
-        # 创建索引
-        await self._ensure_indexes()
-        
-        self._initialized = True
-        self.logger.info(f"MongoDB connected, database: {self._config.database} ✓")
+        try:
+            # 测试连接
+            await self._client.admin.command("ping")
+            
+            # 创建索引
+            await self._ensure_indexes()
+            
+            self._initialized = True
+            self.logger.info("MongoDB connected ✓")
+        except Exception as e:
+            self.logger.warning(f"Failed to connect to MongoDB (it may not be required for basic API): {e}")
+            self._client = None
+            self._db = None
+            self._initialized = True
     
     async def shutdown(self) -> None:
         """关闭连接"""

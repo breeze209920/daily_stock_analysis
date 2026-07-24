@@ -7,7 +7,10 @@
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .registry import ToolParameter, ToolDefinition, ToolRegistry
 
 
 @dataclass

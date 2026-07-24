@@ -1634,10 +1634,10 @@ class DataFetcherManager:
                 first_prefetch_source_index = i
                 break
         
-        # 如果没有可预取数据源，或者它排在第 3 位之后，跳过预取
-        if first_prefetch_source_index is None or first_prefetch_source_index >= 2:
+        # 如果没有可预取数据源，跳过预取
+        if first_prefetch_source_index is None:
             logger.info(
-                "[预取] component=realtime_prefetch action=skip reason=no_early_prefetch_source priority=%s",
+                "[预取] component=realtime_prefetch action=skip reason=no_prefetch_source priority=%s",
                 priority,
             )
             return 0

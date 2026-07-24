@@ -142,10 +142,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         borderColor: gridColor, 
         timeVisible: true, 
         secondsVisible: false,
-        rightOffset: 5,
+        rightOffset: 0,
         fixRightEdge: true,
         shiftVisibleRangeOnNewBar: true,
-        rightBarStaysOnScroll: false,
+        rightBarStaysOnScroll: true,
       },
       width: containerRef.current.clientWidth,
       height,
@@ -221,10 +221,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         borderColor: gridColor, 
         timeVisible: true, 
         secondsVisible: false,
-        rightOffset: 5,
+        rightOffset: 0,
         fixRightEdge: true,
         shiftVisibleRangeOnNewBar: true,
-        rightBarStaysOnScroll: false,
+        rightBarStaysOnScroll: true,
       },
       crosshair: { mode: CrosshairMode.Normal },
       width: macdRef.current.clientWidth,
@@ -402,13 +402,49 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         seriesMapRef.current.set(pd.period, ls);
       });
 
-    // 默认缩放至最近 60 根 K 线，而不是 fitContent
+    // 默认缩放至最近 60 根 K 线
     const totalLen = candles.length;
     const visibleBars = 60;
-    chart.timeScale().setVisibleLogicalRange({
-      from: Math.max(0, totalLen - visibleBars) as unknown as number,
-      to: totalLen + 2 as unknown as number,
-    } as LogicalRange);
+    const hardRight = totalLen;
+    const applyInitialZoom = () => {
+      try {
+        chart.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, totalLen - visibleBars) as unknown as number,
+          to: totalLen as unknown as number,
+        } as LogicalRange);
+      } catch { /* ignore */ }
+    };
+    applyInitialZoom();
+    setTimeout(applyInitialZoom, 60);
+
+    let isSyncing = false;
+    const allCharts = [chart, macdChartRef.current].filter(Boolean) as import('lightweight-charts').IChartApi[];
+    allCharts.forEach((c) => {
+      c.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (!range || isSyncing) return;
+        isSyncing = true;
+
+        const span = range.to - range.from;
+        let newTo = Math.min(range.to, hardRight);
+        let newFrom = newTo - span;
+        if (newFrom < -1) { newFrom = -1; newTo = newFrom + span; }
+
+        const clamped = { from: newFrom as any, to: newTo as any };
+        const needsFix = Math.abs(range.to - newTo) > 0.5 || Math.abs(range.from - newFrom) > 0.5;
+        if (needsFix) {
+          try { c.timeScale().setVisibleLogicalRange(clamped); } catch { /* ignore */ }
+        }
+        
+        // Sync with other chart
+        allCharts.forEach((other) => {
+          if (other !== c) {
+            try { other.timeScale().setVisibleLogicalRange(clamped); } catch { /* ignore */ }
+          }
+        });
+
+        requestAnimationFrame(() => { isSyncing = false; });
+      });
+    });
 
     // 强制更新遮罩位置
     setTimeout(updatePredictionOverlay, 50);
@@ -431,9 +467,18 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       macdSeriesRef.current.macd.setData(macdData);
       macdSeriesRef.current.signal?.setData(signalData);
       macdSeriesRef.current.hist?.setData(histData as Parameters<typeof macdSeriesRef.current.hist.setData>[0]);
-      macdChartRef.current.timeScale().fitContent();
+      const applyMacdZoom = () => {
+        try {
+          macdChartRef.current?.timeScale().setVisibleLogicalRange({
+            from: Math.max(0, totalLen - visibleBars) as unknown as number,
+            to: totalLen as unknown as number,
+          } as import('lightweight-charts').LogicalRange);
+        } catch { /* ignore */ }
+      };
+      applyMacdZoom();
+      setTimeout(applyMacdZoom, 60);
     }
-  }, [periods, selectedPeriod, showMACD]);
+  }, [periods, selectedPeriod, showMACD, updatePredictionOverlay]);
 
   // 同步外部 activePeriod
   useEffect(() => {

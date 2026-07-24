@@ -81,7 +81,7 @@ export const StockBar: React.FC<StockBarProps> = ({
   }, [onDeleteStock, selectedCodes]);
 
   return (
-    <aside className={`glass-card overflow-hidden flex flex-col ${className}`}>
+    <aside className={`glass-card overflow-hidden flex flex-col transform-gpu ${className}`}>
       <ScrollArea
         viewportClassName="p-4"
         testId="home-stock-bar-scroll"

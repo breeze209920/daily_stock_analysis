@@ -48,7 +48,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
     modelUsed && !['unknown', 'error', 'none', 'null', 'n/a'].includes(modelUsed.toLowerCase()),
   );
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+   
   const rawResult = details?.rawResult as any;
   const kronosPrediction = (rawResult?.dashboard?.data_perspective?.kronos_prediction ?? rawResult?.dashboard?.dataPerspective?.kronosPrediction) as Record<string, unknown> | undefined;
   const aiForecast = rawResult?.dashboard?.data_perspective?.ai_forecast || rawResult?.dashboard?.dataPerspective?.aiForecast;

@@ -53,7 +53,7 @@ export const Card: React.FC<CardProps> = ({
       <Component 
         className={cn(variantStyles.gradient, className)} 
         style={style}
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+         
         {...(motionProps as any)}
       >
         <div className={cn('gradient-border-card-inner', paddingStyles[padding])}>
@@ -73,7 +73,7 @@ export const Card: React.FC<CardProps> = ({
     <Component
       style={style}
       className={cn('rounded-2xl', variantStyles[variant], hoverStyles, paddingStyles[padding], className)}
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+       
       {...(motionProps as any)}
     >
       {(title || subtitle) && (

@@ -28,6 +28,28 @@ class StockDeepDiveWorkflow(BaseWorkflow):
     name = "stock_deep_dive"
     description = "个股深度分析，包含技术面、基本面、资讯面分析，并生成完整报告"
     
+    def __init__(self, llm_service, config: Dict[str, Any] = None):
+        """
+        初始化工作流
+        
+        Args:
+            llm_service: LLM 服务实例
+            config: 工作流配置
+        """
+        # 不再依赖外部传入的 agents 字典，而是内部自行组装（对齐 ReviewWorkflow）
+        from src.agent_src.agents.stock_analyzer_agent import StockAnalyzerAgent
+        from src.agent_src.agents.report_writer_agent import ReportWriterAgent
+        from src.agent_src.tools.registry import tool_registry
+        
+        agents = {
+            "stock_analyzer": StockAnalyzerAgent(llm_service, tool_registry),
+            "report_writer": ReportWriterAgent(llm_service, tool_registry)
+        }
+        super().__init__(agents)
+        
+        self.llm = llm_service
+        self.config = config or {}
+    
     async def execute(self, input_data: Dict[str, Any]) -> WorkflowResult:
         """
         执行深度分析

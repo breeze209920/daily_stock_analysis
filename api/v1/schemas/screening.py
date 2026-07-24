@@ -30,4 +30,5 @@ class ScreeningPromptResponse(ScreeningPromptBase):
 
 class ScreeningExecutionRequest(BaseModel):
     prompt_ids: Optional[List[str]] = Field(None, description="要执行的提示词ID列表，为空则执行所有激活的")
-    model_type: str = Field("kronos-mini", description="模型类型")
+    model_type: Optional[str] = Field(None, description="模型类型，为空则读取系统配置的主模型")
+    weather: Optional[Dict[str, Any]] = Field(None, description="大盘天气状态")

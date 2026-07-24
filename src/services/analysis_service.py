@@ -148,7 +148,8 @@ class AnalysisService:
             logger.error(f"分析股票 {stock_code} 失败: {e}", exc_info=True)
             return None
         finally:
-            reset_run_diagnostic_context(locals().get("diag_token"))
+            if diag_token is not None:
+                reset_run_diagnostic_context(diag_token)
     
     def _build_analysis_response(
         self, 

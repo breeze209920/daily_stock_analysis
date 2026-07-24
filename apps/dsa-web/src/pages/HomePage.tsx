@@ -769,6 +769,53 @@ const HomePage: React.FC = () => {
     ],
   );
 
+  const marketWeatherRadarWidget = (
+    <MarketWeatherRadar
+      score={marketScore}
+      trend={marketTrend}
+      historyScores={marketHistoryScores}
+    >
+      <div className="flex flex-col gap-2 w-full sm:min-w-[240px] sm:pl-2">
+        {/* 系统控制中心标题行 */}
+        <div className="flex items-center justify-between text-xs font-medium text-muted-text">
+          <span className="hidden sm:inline">系统控制中心</span>
+          <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-600 border border-green-500/20 text-xs">
+            <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
+            正常
+          </span>
+        </div>
+        {/* 操作按钮：移动端一行两列，更紧凑 */}
+        <div className="flex gap-2">
+          <button
+            onClick={() => navigate('/workflows')}
+            className="flex-1 py-1.5 px-2 rounded bg-elevated border border-border/50 text-foreground hover:bg-hover hover:border-border transition-all text-center flex items-center justify-center gap-1.5 text-xs font-medium group"
+          >
+            <svg className="w-3.5 h-3.5 text-primary group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+            运行配置
+          </button>
+          <button
+            onClick={() => {
+              const dashboard = document.querySelector('.task-panel-container');
+              if (dashboard) {
+                dashboard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
+            }}
+            className="flex-1 py-1.5 px-2 rounded bg-elevated border border-border/50 text-foreground hover:bg-hover hover:border-border transition-all text-center flex items-center justify-center gap-1.5 text-xs font-medium group"
+          >
+            <svg className="w-3.5 h-3.5 text-purple-500 group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
+            任务面板
+          </button>
+        </div>
+        {/* 板块热力图：仅桌面显示，移动端省空间 */}
+        {marketSectors && (marketSectors.top?.length || marketSectors.bottom?.length) ? (
+          <div className="hidden sm:block mt-1 transform scale-90 origin-top">
+            <SectorHeatmap sectors={marketSectors} />
+          </div>
+        ) : null}
+      </div>
+    </MarketWeatherRadar>
+  );
+
   return (
     <div
       data-testid="home-dashboard"
@@ -786,56 +833,12 @@ const HomePage: React.FC = () => {
           }} 
         />
 
-        {/* Market Weather Radar Widget */}
-        <div className={`transition-all duration-300 ease-in-out origin-top overflow-hidden lg:!max-h-[600px] lg:!opacity-100 ${isWeatherHidden ? 'max-h-0 opacity-0' : 'max-h-[380px] opacity-100'}`}>
-          <MarketWeatherRadar
-            score={marketScore}
-            trend={marketTrend}
-            historyScores={marketHistoryScores}
-          >
-            <div className="flex flex-col gap-2 w-full sm:min-w-[240px] sm:pl-2">
-              {/* 系统控制中心标题行 */}
-              <div className="flex items-center justify-between text-xs font-medium text-muted-text">
-                <span className="hidden sm:inline">系统控制中心</span>
-                <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-600 border border-green-500/20 text-xs">
-                  <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
-                  正常
-                </span>
-              </div>
-              {/* 操作按钮：移动端一行两列，更紧凑 */}
-              <div className="flex gap-2">
-                <button
-                  onClick={() => navigate('/workflows')}
-                  className="flex-1 py-1.5 px-2 rounded bg-elevated border border-border/50 text-foreground hover:bg-hover hover:border-border transition-all text-center flex items-center justify-center gap-1.5 text-xs font-medium group"
-                >
-                  <svg className="w-3.5 h-3.5 text-primary group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                  运行配置
-                </button>
-                <button
-                  onClick={() => {
-                    const dashboard = document.querySelector('.task-panel-container');
-                    if (dashboard) {
-                      dashboard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }
-                  }}
-                  className="flex-1 py-1.5 px-2 rounded bg-elevated border border-border/50 text-foreground hover:bg-hover hover:border-border transition-all text-center flex items-center justify-center gap-1.5 text-xs font-medium group"
-                >
-                  <svg className="w-3.5 h-3.5 text-purple-500 group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
-                  任务面板
-                </button>
-              </div>
-              {/* 板块热力图：仅桌面显示，移动端省空间 */}
-              {marketSectors && (marketSectors.top?.length || marketSectors.bottom?.length) ? (
-                <div className="hidden sm:block mt-1 transform scale-90 origin-top">
-                  <SectorHeatmap sectors={marketSectors} />
-                </div>
-              ) : null}
-            </div>
-
-          </MarketWeatherRadar>
+        {/* Market Weather Radar Widget (Desktop Only, sits above header) */}
+        <div className={`hidden md:block transition-all duration-300 ease-in-out origin-top overflow-hidden flex-shrink-0 ${isWeatherHidden ? 'max-h-0 opacity-0' : 'max-h-[600px] opacity-100'}`}>
+          {marketWeatherRadarWidget}
         </div>
 
-        <header className="relative z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible px-2 py-2 md:px-4 md:py-4">
+        <header className="sticky top-0 z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible px-2 py-2 md:px-4 md:py-4 bg-background/95 backdrop-blur-sm transform-gpu">
           <div className="flex min-w-0 flex-1 flex-col gap-2.5 md:flex-row md:items-center">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <button
@@ -1035,7 +1038,7 @@ const HomePage: React.FC = () => {
             transition={{ duration: 0.5, delay: 0.1 }}
             ref={dashboardScrollRef}
             data-testid="home-dashboard-scroll"
-            className="flex-1 min-w-0 min-h-0 overflow-x-auto overflow-y-auto px-3 pb-4 md:px-6 touch-pan-y"
+            className="flex-1 min-w-0 min-h-0 overflow-x-hidden overflow-y-auto px-3 pb-4 md:px-6 touch-pan-y"
             onScroll={(e) => {
               const currentScrollY = e.currentTarget.scrollTop;
               if (currentScrollY > 50 && currentScrollY > lastScrollY.current) {
@@ -1046,6 +1049,10 @@ const HomePage: React.FC = () => {
               lastScrollY.current = currentScrollY;
             }}
           >
+            {/* Market Weather Radar Widget (Mobile Only, scrolls with content) */}
+            <div className={`md:hidden transition-all duration-300 ease-in-out origin-top flex-shrink-0 overflow-hidden ${isWeatherHidden ? 'max-h-0 opacity-0 mb-0' : 'max-h-[800px] opacity-100 mb-4'}`}>
+              {marketWeatherRadarWidget}
+            </div>
             {marketReviewNotice ? (
               <div className="mb-3">
                 <InlineAlert
