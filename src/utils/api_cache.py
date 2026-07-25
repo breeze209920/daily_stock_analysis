@@ -19,7 +19,11 @@ def api_cache(expire: int = 60):
                     await redis_manager.initialize()
                 except Exception as e:
                     logger.warning(f"Redis not initialized and failed to init: {e}")
-                    return await func(*args, **kwargs)
+                    import inspect
+                    if inspect.iscoroutinefunction(func):
+                        return await func(*args, **kwargs)
+                    else:
+                        return func(*args, **kwargs)
 
             # Generate cache key based on function name and args
             key_parts = [func.__name__]
@@ -39,8 +43,11 @@ def api_cache(expire: int = 60):
                 logger.warning(f"Cache read failed for {cache_key}: {e}")
 
             # Execute function
-            result = await func(*args, **kwargs)
-
+            import inspect
+            if inspect.iscoroutinefunction(func):
+                result = await func(*args, **kwargs)
+            else:
+                result = func(*args, **kwargs)
             try:
                 if hasattr(redis_manager, "redis") and redis_manager.redis:
                     await redis_manager.redis.setex(cache_key, expire, json.dumps(result))
