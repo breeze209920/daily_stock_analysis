@@ -19,9 +19,9 @@ router = APIRouter()
 
 PRESET_PROMPTS = [
     {
-        "name": "进阶量化初筛",
+        "name": "进阶四维量化初筛",
         "category": "quantitative",
-        "content": "叠加估值、价值、质量、成长四维因子筛选A股，剔除暴雷股，完整输出筛选出的潜力个股清单+筛选打分依据",
+        "content": "核心定位：全A股批量海选，通过多因子量化模型过滤垃圾股、暴雷股，锁定基础优质标的池，为后续深度复盘缩减样本范围，保障选股效率。\n筛选维度与执行规则\n1. 估值因子：筛选市盈率、市净率、市销率处于行业合理分位，剔除高估泡沫股、持续低估僵尸股，匹配行业估值中枢标准；\n2. 价值因子：考核股息率、净资产收益率基础值、股东回报能力，筛选具备长期投资价值、基本面扎实的标的；\n3. 质量因子：筛查财报合规性、商誉规模、质押比例、审计意见，强制剔除ST/*ST、业绩预亏、财务造假、大额减持暴雷标的；\n4. 成长因子：参考营收、净利润、扣非净利润季度同比/环比增速，筛选业绩稳步修复、成长性稳定的个股；\n5. 基础剔除规则：剔除流动性极差、日均成交额过低、停牌风险较高的标的。\n输出结果：初筛潜力个股清单、单股四维因子打分明细、标的入选/剔除核心依据。",
         "is_active": True,
         "is_system": True,
         "sort_order": 1
@@ -29,7 +29,7 @@ PRESET_PROMPTS = [
     {
         "name": "杜邦深度基本面核验",
         "category": "financial",
-        "content": "对筛选出全部个股拆解杜邦财务复盘3年盈利、现金流、负债数据，逐条输出每只股票财务健康评级与优劣拐点",
+        "content": "核心定位：针对初筛标的池，通过杜邦分析体系拆解核心财务逻辑，穿透盈利、资产、现金流本质，区分优质成长股与短期题材股，完成第一轮精筛。\n复盘维度与执行规则\n1. 三年盈利拆解：连续复盘3年净利率、毛利率、净资产收益率（ROE）变化趋势，判断盈利稳定性、盈利能力拐点，规避业绩大起大落标的；\n2. 现金流核验：对比净利润与经营现金流净额匹配度，筛选盈利有真实现金流支撑的标的，排除账面盈利、现金流枯竭的虚增业绩股；\n3. 负债安全排查：分析资产负债率、有息负债占比、短期偿债压力，筛选负债结构合理、无债务暴雷风险的企业；\n4. 财务评级判定：结合数据波动、拐点变化，对每只标的划分「优秀、良好、一般、风险」四级财务评级，标注核心优势与潜在短板。\n输出结果：单股3年杜邦财务复盘报告、财务健康评级、业绩优劣拐点、财务不合格标的剔除清单。",
         "is_active": True,
         "is_system": True,
         "sort_order": 2
@@ -37,7 +37,7 @@ PRESET_PROMPTS = [
     {
         "name": "全周期资金筹码研判",
         "category": "funds",
-        "content": "结合大盘板块行情，分析个股30日主力、北向资金流向，解析量比、换手、筹码结构，输出每只标的资金面健康评分",
+        "content": "核心定位：立足技术面与资金面，验证基本面优质标的的短期上涨动能，解决“基本面好但不涨”的核心问题，贴合短期波段选股需求。\n研判维度与执行规则\n1. 资金流向分析：统计30日主力资金、北向资金、散户资金净流入/流出趋势，锁定主力持续加仓、资金抱团标的，规避资金持续出逃个股；\n2. 盘口动能指标：结合实时量比、区间换手率、振幅变化，判断个股活跃度与资金参与度，筛选量能稳步放大、趋势走强标的；\n3. 筹码结构解析：分析筹码集中度、套牢盘比例、获利盘分布，优选低位筹码集中、无大量套牢盘、拉升阻力小的标的；\n4. 行情联动校验：结合大盘趋势、所属板块轮动节奏，筛选贴合当下市场热点、板块共振性强的个股，规避逆趋势弱势标的。\n输出结果：单股资金面健康评分、筹码结构分析报告、资金动能强弱判定、短期上涨动力评级。",
         "is_active": True,
         "is_system": True,
         "sort_order": 3
@@ -45,18 +45,26 @@ PRESET_PROMPTS = [
     {
         "name": "行业壁垒政策成长预判",
         "category": "sentiment",
-        "content": "逐一分析个股行业护城河、市场份额、配套扶持政策，输出各股1-2年成长空间量化预估与利好催化点",
+        "content": "核心定位：从个股基本面延伸至赛道层面，判断标的中长期成长天花板，挖掘政策、行业红利催化机会，实现“个股+赛道”双重优选。\n预判维度与执行规则\n1. 行业壁垒分析：核查企业技术壁垒、品牌优势、市场占有率、行业竞争格局，筛选具备核心护城河、抗风险能力强的龙头及潜力细分标的；\n2.政策红利解读：梳理所属行业扶持政策、监管规则、行业利好/利空消息，判断赛道政策景气度；\n3. 成长空间量化：结合行业增速、企业扩张节奏、业绩预期，量化预估未来1-2年业绩成长空间与估值提升空间；\n4. 催化点挖掘：梳理个股潜在利好催化（订单落地、技术突破、政策落地、业绩预增等），标注短期、中长期催化时间窗口。\n输出结果：单股行业竞争力分析、1-2年量化成长空间、核心利好催化点、赛道景气度评级。",
         "is_active": True,
         "is_system": True,
         "sort_order": 4
     },
     {
-        "name": "多维风险排雷+最终选股推荐",
+        "name": "多维风险排雷+综合打分排序",
         "category": "technical",
-        "content": "排查财务、减持、政策、流动性等全部风险并分级标注，综合前五轮所有数据打分排序，输出最终优选股票名单、买入逻辑与简要操作参考",
+        "content": "核心定位：全维度风险兜底，整合前四轮所有基本面、资金面、赛道面数据，建立统一打分模型，完成优质标的排序，剔除高风险个股。\n风控与打分规则\n1. 全维度风险排查：覆盖财务风险、股东减持/解禁风险、政策监管风险、流动性风险、舆情风险、商誉风险等，对风险进行「低、中、高」三级标注；\n2. 综合量化打分：加权整合量化因子得分、财务健康得分、资金动能得分、赛道成长得分、风险扣分项，生成个股综合总分；\n3. 标的分层筛选：根据总分将标的分为「优选、备选、观察、剔除」四个层级，优先保留高分低风险标的。\n输出结果：全标的风险分级清单、综合打分排名、核心优选备选标的名单、个股核心买入逻辑与风险提示。",
         "is_active": True,
         "is_system": True,
         "sort_order": 5
+    },
+    {
+        "name": "短期行情优选",
+        "category": "strategy",
+        "content": "核心定位：体系最终落地环节，聚焦短期3-5天上涨行情，摒弃纯中长期价值滞后性，以「强者恒强、趋势为王」为核心，从优选标的池中锁定短期高胜率交易标的。\n终选核心规则（优化升级）\n1. 趋势优先原则：筛选短期均线多头排列、股价沿趋势上行、阶段性跑赢大盘及所属板块的强势标的，剔除震荡走弱、趋势破位个股；\n2. 动能延续校验：结合近期量能、资金流向、筹码稳定性，确认短期上涨动能充足，无高位放量出货、筹码松动信号；\n3. 上下文全局联动：严格承接前五轮数据，优先选择「基本面健康+资金抱团+赛道景气+无重大风险+短期趋势走强」的共振标的，杜绝纯题材、无逻辑炒作个股；\n4. 短期胜率筛选：结合市场轮动节奏、板块热度、个股利好催化窗口，筛选未来3-5天上涨概率、盈亏比最优的核心标的。\n输出结果：短期3-5天优选上涨个股最终名单、短期上涨核心逻辑、入场参考区间、止损风控参考、持仓周期建议。",
+        "is_active": True,
+        "is_system": True,
+        "sort_order": 6
     }
 ]
 
@@ -73,16 +81,23 @@ async def ensure_presets():
     now = datetime.utcnow()
     for p in PRESET_PROMPTS:
         # 检查是否已经存在同名系统提示词
-        existing = await collection.find_one({"name": p["name"], "is_system": True})
+        existing = await collection.find_one({"sort_order": p["sort_order"], "is_system": True})
         if not existing:
             new_p = dict(p)
             new_p["created_at"] = now
             new_p["updated_at"] = now
             await collection.insert_one(new_p)
         else:
-            # Optionally update the content if we want to force the system prompts to be up-to-date
-            # But the user might have modified them. Let's just update the content if they haven't disabled it
-            pass
+            # 强制更新名称和内容，以便应用最新的个性化默认词
+            await collection.update_one(
+                {"_id": existing["_id"]},
+                {"$set": {
+                    "name": p["name"],
+                    "content": p["content"],
+                    "category": p["category"],
+                    "updated_at": now
+                }}
+            )
 
 @router.get("/prompts", response_model=List[ScreeningPromptResponse])
 async def list_prompts():
@@ -190,6 +205,22 @@ async def execute_screening(request: ScreeningExecutionRequest):
         return {"status": "accepted", "task_id": task_id, "message": "筛选任务已提交，请通过 task_id 查询进度"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/tasks/latest")
+async def get_latest_screening_task():
+    """查询最新的一条筛选任务（无论状态）"""
+    mongo = get_mongo_manager()
+    db = mongo.db
+    if db is None:
+        raise HTTPException(status_code=500, detail="Database not connected")
+        
+    task = await db.screening_tasks.find_one({}, sort=[("created_at", -1)])
+    if not task:
+        raise HTTPException(status_code=404, detail="No tasks found")
+    
+    # serialize _id
+    task["_id"] = str(task["_id"])
+    return task
 
 @router.get("/tasks/{task_id}")
 async def get_screening_task_status(task_id: str):

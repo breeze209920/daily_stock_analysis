@@ -10,7 +10,7 @@ router = APIRouter()
 stock_service = StockService()
 
 _weather_cache = {"timestamp": 0, "data": None}
-CACHE_TTL = 30  # seconds
+CACHE_TTL = 10  # seconds
 
 @router.get("/current")
 async def get_current_weather(

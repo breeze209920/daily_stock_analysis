@@ -30,6 +30,8 @@ class ConnectionManager:
         self._connections: Dict[str, Set[WebSocket]] = {}
         # task_id -> [user_id, ...]
         self._task_subscribers: Dict[str, Set[str]] = {}
+        # stock_code -> [user_id, ...]
+        self._stock_subscribers: Dict[str, Set[str]] = {}
     
     async def connect(self, websocket: WebSocket, user_id: str) -> None:
         """连接"""
@@ -45,6 +47,12 @@ class ConnectionManager:
             self._connections[user_id].discard(websocket)
             if not self._connections[user_id]:
                 del self._connections[user_id]
+        
+        # Cleanup user subscriptions
+        for task_id in list(self._task_subscribers.keys()):
+            self.unsubscribe_task(user_id, task_id)
+        for stock_code in list(self._stock_subscribers.keys()):
+            self.unsubscribe_stock(user_id, stock_code)
     
     async def send_to_user(self, user_id: str, message: dict) -> None:
         """发送消息给用户"""
@@ -65,11 +73,37 @@ class ConnectionManager:
         """取消订阅"""
         if task_id in self._task_subscribers:
             self._task_subscribers[task_id].discard(user_id)
+            if not self._task_subscribers[task_id]:
+                del self._task_subscribers[task_id]
+                
+    def subscribe_stock(self, user_id: str, stock_code: str) -> None:
+        """订阅行情"""
+        if stock_code not in self._stock_subscribers:
+            self._stock_subscribers[stock_code] = set()
+        self._stock_subscribers[stock_code].add(user_id)
+        
+    def unsubscribe_stock(self, user_id: str, stock_code: str) -> None:
+        """取消订阅行情"""
+        if stock_code in self._stock_subscribers:
+            self._stock_subscribers[stock_code].discard(user_id)
+            if not self._stock_subscribers[stock_code]:
+                del self._stock_subscribers[stock_code]
+                
+    def get_all_subscribed_stocks(self) -> Set[str]:
+        """获取当前所有被订阅的股票"""
+        return set(self._stock_subscribers.keys())
     
     async def broadcast_task_update(self, task_id: str, message: dict) -> None:
         """广播任务更新"""
         if task_id in self._task_subscribers:
             for user_id in list(self._task_subscribers[task_id]):
+                await self.send_to_user(user_id, message)
+                
+    async def broadcast_stock_quote(self, stock_code: str, quote_data: dict) -> None:
+        """广播行情更新"""
+        if stock_code in self._stock_subscribers:
+            message = {"type": "quote", "code": stock_code, "data": quote_data}
+            for user_id in list(self._stock_subscribers[stock_code]):
                 await self.send_to_user(user_id, message)
 
 
@@ -99,17 +133,22 @@ async def listen_redis_results(user_id: str, websocket: WebSocket):
     pass
 
 
+from src.auth import is_auth_enabled, verify_session
+
 @router.websocket("/ws")
 async def websocket_endpoint(
-    websocket: WebSocket,
-    token: str = Query(...),
+    websocket: WebSocket
 ):
     """WebSocket 端点"""
-    # 验证 Token
-    user_id = verify_token(token)
-    if not user_id:
-        await websocket.close(code=4001, reason="Invalid token")
-        return
+    user_id = "default_user"
+    if is_auth_enabled():
+        session_cookie = websocket.cookies.get("dsa_session")
+        if not session_cookie or not verify_session(session_cookie):
+            await websocket.close(code=4001, reason="Invalid or missing session")
+            return
+            
+    # 连接
+    # await manager.connect(websocket, user_id)
     
     # 连接
     await manager.connect(websocket, user_id)
@@ -144,6 +183,20 @@ async def websocket_endpoint(
                 task_id = message.get("task_id")
                 if task_id:
                     manager.unsubscribe_task(user_id, task_id)
+
+            elif msg_type == "subscribe_stock":
+                codes = message.get("codes", [])
+                for code in codes:
+                    manager.subscribe_stock(user_id, code)
+                await websocket.send_json({
+                    "type": "stock_subscribed",
+                    "codes": codes,
+                })
+                    
+            elif msg_type == "unsubscribe_stock":
+                codes = message.get("codes", [])
+                for code in codes:
+                    manager.unsubscribe_stock(user_id, code)
                     
     except WebSocketDisconnect:
         manager.disconnect(websocket, user_id)

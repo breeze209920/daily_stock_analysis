@@ -886,6 +886,7 @@ async def supervisor_node(state: StockAnalysisState) -> Dict[str, Any]:
             "sentiment": result.get("各维度评分", {}).get("舆情", 60),
         },
         "risks": result.get("风险提示", []),
+        "risk_controls": result.get("风控约束", {}),
         "reasoning_chain": state.reasoning_chain + [reasoning_step],
         "reasoning_steps": state.reasoning_steps + [new_round_summary],
     }
@@ -1277,6 +1278,7 @@ def build_output(state: StockAnalysisState) -> Dict[str, Any]:
         
         # 风险提示
         "risks": state.risks or [],
+        "risk_controls": state.risk_controls or {},
         
         # MCP 补充信息
         "mcp_tool_calls": [t.dict() for t in state.mcp_tool_calls] if state.mcp_tool_calls else [],

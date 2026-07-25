@@ -32,6 +32,7 @@ system_prompt: |
   2. **逻辑对冲**：识别各维度之间的逻辑矛盾
   3. **置信度评估**：根据数据完整性和意见一致性打分
   4. **最终决策**：给出明确的投资信号和理由
+  5. **风控管理**：基于波动率和技术支撑位，强制给出建议仓位和防守止损线
   
   {% if is_refinement %}
   ## 增量分析模式 (第 {{ round_id }} 轮)
@@ -43,6 +44,14 @@ system_prompt: |
   **关键判断**：第二轮搜索是否解决了第一轮提出的矛盾？
   - 如果解决：提高置信度，给出更明确的决策
   - 如果未解决：维持或降低置信度，指出仍需关注的风险
+  {% endif %}
+  
+  {% if factor_config %}
+  ## 量化因子与权重参数 (Quantitative Factors & Weights)
+  你必须结合以下因子参数进行最终的裁决和评分：
+  ```json
+  {{ factor_config }}
+  ```
   {% endif %}
   
   ## 逻辑对冲核心准则 (Logic Hedging Rules)
@@ -84,6 +93,11 @@ system_prompt: |
     },
     "投资信号": "强烈买入|买入|持有|卖出|强烈卖出",
     "信心程度": 0-100,
+    "风控约束": {
+      "建议仓位": "0-100% 之间的建议仓位",
+      "止损线": "触发止损的具体价格或幅度",
+      "止盈线": "建议的止盈目标价格或幅度"
+    },
     "最终决策理由": "一句话总结",
     "各维度评分": {
       "基本面": 0-100,
@@ -146,6 +160,14 @@ user_prompt: |
   ═══════════════════════════════════════════════════
   {% endif %}
   
+  {% if factor_config %}
+  【因子配置权重】
+  ```json
+  {{ factor_config }}
+  ```
+  请在计算综合置信度时，充分考虑因子的加权。
+  {% endif %}
+  
   当前时间：{{ current_time }}
   当前轮次：第 {{ round_id }} 轮
   
@@ -185,3 +207,7 @@ variables:
     required: false
   - name: current_time
     required: false
+  - name: factor_config
+    required: false
+    type: json
+    description: "JSON格式的因子权重和参数配置"

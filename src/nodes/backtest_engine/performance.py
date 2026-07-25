@@ -68,6 +68,7 @@ class PerformanceMetrics:
     sharpe_ratio: float = 0.0  # 夏普比率 (假设无风险利率 3%)
     sortino_ratio: float = 0.0  # 索提诺比率
     calmar_ratio: float = 0.0  # 卡玛比率
+    information_ratio: float = 0.0  # 信息比率
     
     # ==================== 交易统计 ====================
     
@@ -113,6 +114,7 @@ class PerformanceMetrics:
                 "sharpe_ratio": round(self.sharpe_ratio, 2),
                 "sortino_ratio": round(self.sortino_ratio, 2),
                 "calmar_ratio": round(self.calmar_ratio, 2),
+                "information_ratio": round(self.information_ratio, 2),
             },
             "trades": {
                 "total_trades": self.total_trades,
@@ -231,6 +233,15 @@ class PerformanceAnalyzer:
         # 卡玛比率
         if metrics.max_drawdown > 0:
             metrics.calmar_ratio = metrics.annual_return / metrics.max_drawdown
+            
+        # 信息比率 (Information Ratio)
+        if result.benchmark_nav is not None:
+            benchmark_returns = result.benchmark_nav.pct_change().dropna()
+            # Align daily_returns and benchmark_returns
+            aligned_daily, aligned_bench = daily_returns.align(benchmark_returns, join='inner')
+            tracking_error = (aligned_daily - aligned_bench).std() * np.sqrt(self.TRADING_DAYS_PER_YEAR)
+            if tracking_error > 0:
+                metrics.information_ratio = metrics.alpha / tracking_error
         
         # ==================== 交易统计 ====================
         

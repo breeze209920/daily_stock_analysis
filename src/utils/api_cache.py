@@ -1,0 +1,52 @@
+import json
+import logging
+from functools import wraps
+from typing import Callable, Any
+from src.agent_core.managers import redis_manager
+
+logger = logging.getLogger(__name__)
+
+def api_cache(expire: int = 60):
+    """
+    Decorator to cache FastAPI endpoint responses in Redis.
+    Uses function name and arguments as cache key.
+    """
+    def decorator(func: Callable) -> Callable:
+        @wraps(func)
+        async def wrapper(*args, **kwargs) -> Any:
+            if not getattr(redis_manager, "is_initialized", False):
+                try:
+                    await redis_manager.initialize()
+                except Exception as e:
+                    logger.warning(f"Redis not initialized and failed to init: {e}")
+                    return await func(*args, **kwargs)
+
+            # Generate cache key based on function name and args
+            key_parts = [func.__name__]
+            if args:
+                key_parts.extend([str(a) for a in args])
+            if kwargs:
+                key_parts.extend([f"{k}={v}" for k, v in sorted(kwargs.items())])
+            
+            cache_key = f"api_cache:{':'.join(key_parts)}"
+            
+            try:
+                if hasattr(redis_manager, "redis") and redis_manager.redis:
+                    cached = await redis_manager.redis.get(cache_key)
+                    if cached:
+                        return json.loads(cached)
+            except Exception as e:
+                logger.warning(f"Cache read failed for {cache_key}: {e}")
+
+            # Execute function
+            result = await func(*args, **kwargs)
+
+            try:
+                if hasattr(redis_manager, "redis") and redis_manager.redis:
+                    await redis_manager.redis.setex(cache_key, expire, json.dumps(result))
+            except Exception as e:
+                logger.warning(f"Cache write failed for {cache_key}: {e}")
+
+            return result
+        return wrapper
+    return decorator

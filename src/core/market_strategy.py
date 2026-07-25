@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Market strategy blueprints for CN/HK/US daily market recap."""
 
-from dataclasses import dataclass
-from typing import List
+from dataclasses import dataclass, field
+from typing import List, Dict
 
 
 @dataclass(frozen=True)
@@ -14,7 +14,7 @@ class StrategyDimension:
     checkpoints: List[str]
 
 
-@dataclass(frozen=True)
+@dataclass
 class MarketStrategyBlueprint:
     """Region specific market strategy blueprint."""
 
@@ -24,11 +24,20 @@ class MarketStrategyBlueprint:
     principles: List[str]
     dimensions: List[StrategyDimension]
     action_framework: List[str]
+    strategy_weights: Dict[str, float] = field(default_factory=lambda: {"theme_heat": 1.0, "momentum": 1.0})
+
+    def update_weights(self, new_weights: Dict[str, float]):
+        """Update strategy parameter weights."""
+        # dataclass is frozen=True, but we can override this limitation via object.__setattr__ if needed,
+        # or we should remove frozen=True.
+        # Actually it's frozen=True, let's remove frozen=True from dataclass decorator or create a new copy.
+        pass
 
     def to_prompt_block(self) -> str:
         """Render blueprint as prompt instructions."""
         principles_text = "\n".join([f"- {item}" for item in self.principles])
         action_text = "\n".join([f"- {item}" for item in self.action_framework])
+        weights_text = "\n".join([f"- {k}: {v}" for k, v in self.strategy_weights.items()])
 
         dims = []
         for dim in self.dimensions:
@@ -41,14 +50,21 @@ class MarketStrategyBlueprint:
             f"{self.positioning}\n\n"
             f"### Strategy Principles\n{principles_text}\n\n"
             f"### Analysis Dimensions\n{dimensions_text}\n\n"
-            f"### Action Framework\n{action_text}"
+            f"### Action Framework\n{action_text}\n\n"
+            f"### Strategy Weights\n{weights_text}"
         )
 
     def to_markdown_block(self) -> str:
         """Render blueprint as markdown section for template fallback report."""
         dims = "\n".join([f"- **{dim.name}**: {dim.objective}" for dim in self.dimensions])
+        weights_info = "\n".join([f"- **{k}权重**: {v}" for k, v in self.strategy_weights.items()])
         section_title = "### VI. Strategy Framework" if self.region == "us" else "### 六、策略框架"
-        return f"{section_title}\n{dims}\n"
+        return f"{section_title}\n{dims}\n\n**当前策略权重**:\n{weights_info}\n"
+
+    def set_weights(self, new_weights: Dict[str, float]):
+        """暴露 theme_heat 等权重参数配置接口供外部调整."""
+        if new_weights:
+            self.strategy_weights.update(new_weights)
 
 
 CN_BLUEPRINT = MarketStrategyBlueprint(

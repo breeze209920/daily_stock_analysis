@@ -1015,14 +1015,17 @@ class HotNewsCollector(BaseCollector):
         Returns:
             保存的数量
         """
-        from datetime import datetime
+        from datetime import datetime, timezone
         
+        current_time = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+
         # 构建文档
         documents = []
         for item in items:
             doc = {
                 "source": source_id,
                 "source_name": source_name,
+                "source_identifier": f"{source_id}_{item.get('rank', 0)}",
                 "color": color,
                 "column": column,
                 "title": item.get("title", ""),
@@ -1030,7 +1033,9 @@ class HotNewsCollector(BaseCollector):
                 "hot": item.get("hot", 0),
                 "rank": item.get("rank", 0),
                 "extra": item.get("extra", {}),
-                "updated_at": datetime.utcnow().isoformat(),
+                "updated_at": current_time,
+                "update_state": "frequent",
+                "timestamp_ms": int(datetime.now(timezone.utc).timestamp() * 1000)
             }
             documents.append(doc)
         

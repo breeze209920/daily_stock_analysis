@@ -51,6 +51,20 @@ async def get_tracked_predictions(limit: int = 50) -> List[Dict[str, Any]]:
         logger.exception("Failed to get tracked predictions")
         raise HTTPException(status_code=500, detail=str(e))
 
+@router.delete("/{prediction_id}")
+async def delete_tracked_prediction(prediction_id: int) -> Dict[str, Any]:
+    try:
+        db = get_db()
+        success = db.delete_tracked_prediction(prediction_id)
+        if not success:
+            raise HTTPException(status_code=404, detail="Prediction not found")
+        return {"status": "success"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Failed to delete tracked prediction")
+        raise HTTPException(status_code=500, detail=str(e))
+
 @router.post("/verify")
 async def verify_tracked_predictions() -> Dict[str, Any]:
     from src.agent_core.managers.tushare_manager import tushare_manager

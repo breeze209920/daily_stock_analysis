@@ -101,6 +101,17 @@ export const screeningApi = {
     return response.json();
   },
 
+  getLatestTask: async (): Promise<ScreeningTaskStatus> => {
+    const response = await fetch('/api/v1/screening/tasks/latest');
+    if (!response.ok) {
+      if (response.status === 404) {
+        throw new Error('No tasks found');
+      }
+      throw new Error('Failed to get latest task status');
+    }
+    return response.json();
+  },
+
   controlTask: async (taskId: string, action: 'pause' | 'resume' | 'skip' | 'stop'): Promise<void> => {
     const response = await fetch(`/api/v1/screening/tasks/${taskId}/control`, {
       method: 'POST',

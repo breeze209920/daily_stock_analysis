@@ -158,12 +158,12 @@ export interface ReportSummary {
   sentimentLabel?: SentimentLabel;
 }
 
-/** Strategy section */
 export interface ReportStrategy {
   idealBuy?: string;
   secondaryBuy?: string;
   stopLoss?: string;
   takeProfit?: string;
+  riskControls?: Record<string, string>;
 }
 
 export interface RelatedBoard {

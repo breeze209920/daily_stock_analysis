@@ -27,8 +27,22 @@ from pydantic import BaseModel, Field
 
 from src.auth import COOKIE_NAME, is_auth_enabled, refresh_auth_state, verify_session
 from src.config import Config, DEFAULT_ALPHASIFT_INSTALL_SPEC, get_configured_llm_models
+from functools import wraps
 
 logger = logging.getLogger(__name__)
+
+def experimental(risk_level: str = "medium"):
+    """Decorator to mark endpoints as experimental with a specific risk level."""
+    def decorator(func):
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            result = func(*args, **kwargs)
+            if isinstance(result, dict):
+                result["_experimental"] = True
+                result["_risk_level"] = risk_level
+            return result
+        return wrapper
+    return decorator
 
 ALPHASIFT_DSA_ADAPTER_MODULE = "alphasift.dsa_adapter"
 ALPHASIFT_EXPECTED_MISSING_MODULES = frozenset({"alphasift", ALPHASIFT_DSA_ADAPTER_MODULE})
@@ -856,6 +870,7 @@ class AlphaSiftService:
         _ensure_alphasift_enabled(self.config)
         return _install_alphasift(self.config)
 
+    @experimental(risk_level="high")
     def hotspots(
         self,
         *,

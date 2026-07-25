@@ -29,6 +29,10 @@ export const trackedPredictionsApi = {
     const response = await apiClient.get('/api/v1/predictions/track/', { params: { limit } });
     return response.data;
   },
+  deleteTrackedPrediction: async (id: number) => {
+    const response = await apiClient.delete(`/api/v1/predictions/track/${id}`);
+    return response.data;
+  },
   verifyAll: async () => {
     const response = await apiClient.post('/api/v1/predictions/track/verify');
     return response.data;

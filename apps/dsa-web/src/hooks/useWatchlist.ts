@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { systemConfigApi } from '../api/systemConfig';
+import { useStockPoolStore } from '../stores';
 import { findMatchingStockCode, includesStockCode } from '../utils/stockCode';
 
 export interface UseWatchlistReturn {
@@ -76,6 +77,7 @@ export function useWatchlist(): UseWatchlistReturn {
       const result = await systemConfigApi.addToWatchlist(stockCode);
       if (mountedRef.current) {
         setCodes(result);
+        useStockPoolStore.getState().refreshStockBar();
         showMessage(`已加入自选 ${stockCode}`);
       }
     } catch {
@@ -92,6 +94,7 @@ export function useWatchlist(): UseWatchlistReturn {
       const result = await systemConfigApi.removeFromWatchlist(stockCode);
       if (mountedRef.current) {
         setCodes(result);
+        useStockPoolStore.getState().refreshStockBar();
         showMessage(`已从自选移除 ${stockCode}`);
       }
     } catch {

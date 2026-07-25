@@ -308,6 +308,7 @@ class StockAnalysisState(BaseModel):
     summary: str = Field(default="", description="综合摘要")
     scores: Dict[str, int] = Field(default_factory=dict, description="各维度评分")
     risks: List[str] = Field(default_factory=list, description="风险提示")
+    risk_controls: Dict[str, str] = Field(default_factory=dict, description="风控约束(仓位,止损,止盈)")
     
     # ====== 控制流 ======
     retry_count: int = Field(default=0, description="重试次数")
@@ -482,3 +483,67 @@ class ToolResponse(BaseModel):
 TaskMessage = AgentTask
 ResultMessage = AgentResponse
 TaskProgressMessage = TaskProgress
+
+# ==================== 实盘交易/订单执行协议 ====================
+
+class OrderStatus(str):
+    PENDING = "pending"
+    SUBMITTED = "submitted"
+    PARTIAL_FILLED = "partial_filled"
+    FILLED = "filled"
+    CANCELED = "canceled"
+    REJECTED = "rejected"
+
+class OrderRequest(BaseModel):
+    """标准下单请求"""
+    order_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
+    ts_code: str
+    direction: str = Field(description="'buy' or 'sell'")
+    price: float = Field(default=0.0, description="0.0 indicates market order")
+    volume: int
+    order_type: str = Field(default="limit", description="'limit', 'market', or 'condition'")
+    trigger_price: Optional[float] = Field(default=None, description="条件单的触发价格")
+    trailing_stop_pct: Optional[float] = Field(default=None, description="移动止损比例 (如0.05表示最高点回撤5%触发)")
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+class OrderResponse(BaseModel):
+    """订单响应"""
+    order_id: str
+    status: str
+    filled_volume: int = 0
+    filled_price: float = 0.0
+    message: str = ""
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+class BrokerAdapterProtocol:
+    """
+    券商适配器接口协议
+    需要对接真实券商时，实现此协议。
+    """
+    def submit_order(self, order: OrderRequest) -> OrderResponse:
+        raise NotImplementedError
+        
+    def cancel_order(self, order_id: str) -> bool:
+        raise NotImplementedError
+        
+    def query_position(self, ts_code: str) -> Dict[str, Any]:
+        raise NotImplementedError
+        
+    def query_balance(self) -> Dict[str, Any]:
+        raise NotImplementedError
+
+class OrderExecutionEngine:
+    """
+    简单的订单路由分发和状态机管理骨架。
+    实际使用中可能包含订单切分（TWAP/VWAP）。
+    """
+    def __init__(self, broker: BrokerAdapterProtocol):
+        self.broker = broker
+        self.active_orders: Dict[str, OrderRequest] = {}
+        
+    def execute_order(self, order: OrderRequest) -> OrderResponse:
+        """执行订单并更新状态"""
+        self.active_orders[order.order_id] = order
+        response = self.broker.submit_order(order)
+        return response
+

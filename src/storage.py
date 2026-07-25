@@ -2531,6 +2531,18 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             session.refresh(record)
             return record
 
+    def delete_tracked_prediction(self, prediction_id: int) -> bool:
+        """
+        删除指定的预测追踪记录
+        """
+        with self.get_session() as session:
+            record = session.query(TrackedPrediction).filter(TrackedPrediction.id == prediction_id).first()
+            if record:
+                session.delete(record)
+                session.commit()
+                return True
+            return False
+
     def get_tracked_predictions(self, limit: int = 50) -> List[Dict[str, Any]]:
         """
         获取预测追踪记录列表

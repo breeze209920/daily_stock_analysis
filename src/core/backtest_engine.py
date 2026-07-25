@@ -25,7 +25,15 @@ class DailyBarLike(Protocol):
     high: Optional[float]
     low: Optional[float]
     close: Optional[float]
+    volume: Optional[float]
+    amount: Optional[float]
 
+class QuantEvaluator(Protocol):
+    """Base protocol for quantitative evaluation and factor parsing."""
+    def parse_factor_expression(self, expression: str) -> Any:
+        ...
+    def evaluate(self, factor_data: Dict[str, Any]) -> float:
+        ...
 
 class BacktestResultLike(Protocol):
     """Protocol for objects that behave like a stored BacktestResult."""
@@ -44,10 +52,25 @@ class BacktestResultLike(Protocol):
 
 
 @dataclass(frozen=True)
+class TransactionCostModel:
+    commission_rate: float = 0.0003  # 0.03% per trade
+    stamp_duty: float = 0.001        # 0.1% on sell
+    min_commission: float = 5.0      # minimum 5 RMB
+    capital_assumed: float = 100000.0 # assumed capital per trade to calculate min commission impact
+
+@dataclass(frozen=True)
+class SlippageModel:
+    slippage_pct: float = 0.001      # 0.1% default slippage
+
+@dataclass(frozen=True)
 class EvaluationConfig:
     eval_window_days: int
     neutral_band_pct: float = 2.0
     engine_version: str = "v1"
+    transaction_cost: TransactionCostModel = TransactionCostModel()
+    slippage: SlippageModel = SlippageModel()
+    trailing_stop_pct: Optional[float] = None  # NEW: 追踪止损，例如 0.08 表示最高点回撤 8% 止损
+    atr_stop_multiplier: Optional[float] = None # NEW: 留作 ATR 止损扩展
 
 
 class BacktestEngine:
@@ -234,6 +257,8 @@ class BacktestEngine:
             take_profit=take_profit,
             window_bars=window_bars,
             end_close=end_close,
+            trailing_stop_pct=config.trailing_stop_pct,
+            start_price=start_price
         )
 
         # T+1 入场逻辑与涨停板过滤
@@ -249,12 +274,24 @@ class BacktestEngine:
         simulated_return_pct: Optional[float]
         if position != "long":
             simulated_return_pct = 0.0
-        elif simulated_exit_price is None:
+        elif simulated_exit_price is None or simulated_entry_price is None:
             simulated_return_pct = None
         else:
-            # 扣除交易摩擦成本：假设买入佣金万三，卖出佣金万三+印花税千一 = 双边 0.16%
-            gross_return = (simulated_exit_price - simulated_entry_price) / simulated_entry_price
-            simulated_return_pct = (gross_return - 0.0016) * 100
+            # Apply dynamic slippage
+            entry_price_with_slippage = simulated_entry_price * (1 + config.slippage.slippage_pct)
+            exit_price_with_slippage = simulated_exit_price * (1 - config.slippage.slippage_pct)
+            
+            # Apply tiered commission and stamp duty
+            capital = config.transaction_cost.capital_assumed
+            buy_shares = capital / entry_price_with_slippage
+            
+            buy_commission = max(config.transaction_cost.min_commission, capital * config.transaction_cost.commission_rate)
+            gross_exit_capital = buy_shares * exit_price_with_slippage
+            sell_commission = max(config.transaction_cost.min_commission, gross_exit_capital * config.transaction_cost.commission_rate)
+            sell_stamp_duty = gross_exit_capital * config.transaction_cost.stamp_duty
+            
+            net_exit_capital = gross_exit_capital - sell_commission - sell_stamp_duty - buy_commission
+            simulated_return_pct = ((net_exit_capital - capital) / capital) * 100
 
         return {
             "analysis_date": analysis_date,
@@ -705,6 +742,8 @@ class BacktestEngine:
         take_profit: Optional[float],
         window_bars: List[DailyBarLike],
         end_close: Optional[float],
+        trailing_stop_pct: Optional[float] = None,
+        start_price: Optional[float] = None
     ) -> tuple[
         Optional[bool],
         Optional[bool],
@@ -737,18 +776,30 @@ class BacktestEngine:
                 "window_end",
             )
 
-        hit_sl: Optional[bool] = None if stop_loss is None else False
+        hit_sl: Optional[bool] = None if (stop_loss is None and trailing_stop_pct is None) else False
         hit_tp: Optional[bool] = None if take_profit is None else False
         first_hit = "neither"
         first_hit_date: Optional[date] = None
         first_hit_days: Optional[int] = None
         exit_price: Optional[float] = end_close
         exit_reason = "window_end"
+        
+        highest_seen = start_price if start_price is not None else 0.0
 
         for idx, bar in enumerate(window_bars, start=1):
             low = bar.low
             high = bar.high
-            stop_hit = stop_loss is not None and low is not None and low <= stop_loss
+            
+            if high is not None and high > highest_seen:
+                highest_seen = high
+                
+            current_stop_loss = stop_loss
+            if trailing_stop_pct is not None and highest_seen > 0:
+                ts_level = highest_seen * (1.0 - trailing_stop_pct)
+                if current_stop_loss is None or ts_level > current_stop_loss:
+                    current_stop_loss = ts_level
+                    
+            stop_hit = current_stop_loss is not None and low is not None and low <= current_stop_loss
             tp_hit = take_profit is not None and high is not None and high >= take_profit
 
             if stop_hit:
@@ -764,14 +815,14 @@ class BacktestEngine:
 
             if stop_hit and tp_hit:
                 first_hit = "ambiguous"
-                exit_price = stop_loss
+                exit_price = current_stop_loss
                 exit_reason = "ambiguous_stop_loss"
                 break
 
             if stop_hit:
                 first_hit = "stop_loss"
-                exit_price = stop_loss
-                exit_reason = "stop_loss"
+                exit_price = current_stop_loss
+                exit_reason = "trailing_stop_loss" if trailing_stop_pct is not None and current_stop_loss != stop_loss else "stop_loss"
                 break
 
             first_hit = "take_profit"
@@ -829,4 +880,110 @@ class BacktestEngine:
         return {
             "eval_status": status_counts,
             "first_hit": first_hit_counts,
+        }
+
+@dataclass
+class Position:
+    symbol: str
+    entry_price: float
+    volume: float
+    entry_date: date
+    stop_loss: Optional[float] = None
+    take_profit: Optional[float] = None
+
+
+class PortfolioBacktestEngine:
+    """Event-driven portfolio backtest engine supporting capital sizing and risk limits."""
+    
+    def __init__(self, initial_capital: float = 100000.0, commission_rate: float = 0.0016):
+        self.initial_capital = initial_capital
+        self.cash = initial_capital
+        self.positions: Dict[str, Position] = {}
+        self.commission_rate = commission_rate
+        self.trade_history: List[Dict[str, Any]] = []
+        self.max_drawdown = 0.0
+        self.peak_equity = initial_capital
+
+    def update_equity(self, current_date: date, current_prices: Dict[str, float]) -> float:
+        """Calculate total equity and update max drawdown."""
+        equity = self.cash
+        for sym, pos in self.positions.items():
+            price = current_prices.get(sym, pos.entry_price)
+            equity += pos.volume * price
+            
+        if equity > self.peak_equity:
+            self.peak_equity = equity
+        else:
+            drawdown = (self.peak_equity - equity) / self.peak_equity
+            if drawdown > self.max_drawdown:
+                self.max_drawdown = drawdown
+                
+        return equity
+
+    def process_bar(self, sym: str, bar: DailyBarLike) -> None:
+        """Process OHLC bar to trigger stop-loss or take-profit."""
+        if sym not in self.positions:
+            return
+            
+        pos = self.positions[sym]
+        
+        if pos.stop_loss and bar.low is not None and bar.low <= pos.stop_loss:
+            exit_price = min(pos.stop_loss, bar.open) if bar.open else pos.stop_loss
+            self._close_position(sym, exit_price, bar.date, reason="StopLoss")
+            return
+            
+        if pos.take_profit and bar.high is not None and bar.high >= pos.take_profit:
+            exit_price = max(pos.take_profit, bar.open) if bar.open else pos.take_profit
+            self._close_position(sym, exit_price, bar.date, reason="TakeProfit")
+            return
+
+    def execute_signal(self, sym: str, signal: str, price: float, dt: date, 
+                      target_weight: float = 0.0,
+                      stop_loss: Optional[float] = None, 
+                      take_profit: Optional[float] = None) -> None:
+        """Execute trading signal based on target portfolio weight (0-1)."""
+        if signal in ("buy", "long", "strong_buy"):
+            if sym not in self.positions:
+                equity = self.update_equity(dt, {sym: price})
+                target_capital = equity * target_weight
+                alloc_capital = min(target_capital, self.cash)
+                if alloc_capital > price * 100:
+                    volume = (alloc_capital // (price * 100)) * 100
+                    cost = volume * price * (1 + self.commission_rate)
+                    if self.cash >= cost:
+                        self.cash -= cost
+                        self.positions[sym] = Position(
+                            symbol=sym, entry_price=price, volume=volume, entry_date=dt,
+                            stop_loss=stop_loss, take_profit=take_profit
+                        )
+                        self.trade_history.append({
+                            "date": dt, "symbol": sym, "action": "BUY", 
+                            "price": price, "volume": volume, "cost": cost
+                        })
+        elif signal in ("sell", "cash", "strong_sell"):
+            if sym in self.positions:
+                self._close_position(sym, price, dt, reason="SignalExit")
+
+    def _close_position(self, sym: str, exit_price: float, dt: date, reason: str):
+        pos = self.positions.pop(sym)
+        revenue = pos.volume * exit_price * (1 - self.commission_rate)
+        self.cash += revenue
+        pnl = revenue - (pos.volume * pos.entry_price * (1 + self.commission_rate))
+        self.trade_history.append({
+            "date": dt, "symbol": sym, "action": "SELL", "reason": reason,
+            "price": exit_price, "volume": pos.volume, "pnl": pnl,
+            "return_pct": pnl / (pos.volume * pos.entry_price) * 100
+        })
+
+    def get_summary(self) -> Dict[str, Any]:
+        equity = self.cash
+        for pos in self.positions.values():
+            equity += pos.volume * pos.entry_price
+        
+        return {
+            "initial_capital": self.initial_capital,
+            "final_equity": equity,
+            "total_return_pct": (equity - self.initial_capital) / self.initial_capital * 100,
+            "max_drawdown_pct": self.max_drawdown * 100,
+            "trades_count": len(self.trade_history) // 2
         }

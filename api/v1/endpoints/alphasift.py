@@ -15,6 +15,7 @@ from src.config import Config
 from src.services.alphasift_service import AlphaSiftService
 from src.services.task_queue import TaskStatus as QueueTaskStatus
 from src.services.task_queue import get_task_queue
+from src.utils.api_cache import api_cache
 
 router = APIRouter()
 
@@ -70,6 +71,7 @@ def _screening_task_not_found(task_id: str) -> HTTPException:
 
 
 @router.get("/status")
+@api_cache(expire=30)
 def alphasift_status(config: Config = Depends(get_config_dep)) -> Dict[str, Any]:
     return _service(config).status()
 
@@ -83,6 +85,7 @@ def alphasift_strategies(
 
 
 @router.get("/hotspots")
+@api_cache(expire=60)
 def alphasift_hotspots(
     provider: str = Query("", max_length=32),
     top: int = Query(12, ge=1, le=50),

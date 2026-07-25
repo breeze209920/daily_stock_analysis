@@ -1,39 +1,21 @@
 /**
- * useRealtimeQuote Hook
+ * useRealtimeQuote Hook (WebSocket 升级版)
  *
- * 专为盘中实时行情轮询设计：
- * - 智能轮询：盘中 15s 刷新，非交易时间自动停止
- * - 支持单只与批量股票订阅
- * - 切换股票时立即触发一次请求（< 1s 展示数据）
- * - 页面失焦自动暂停，恢复焦点立即刷新（节省资源）
- * - 请求去重：同一时刻同一代码不会并发请求
+ * - 首次加载通过 HTTP 快照拉取
+ * - 后续通过 WebSocket 集中分发
+ * - 按需订阅，自动解绑
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RealtimeQuote } from '../api/kline';
 import { klineApi } from '../api/kline';
-
-// 盘中轮询间隔（毫秒）
-const POLL_INTERVAL_MS = 15_000;
-// 非盘中不启动轮询，只做初次快照
-const isMarketOpen = (): boolean => {
-  const now = new Date();
-  const day = now.getDay(); // 0=日, 6=六
-  if (day === 0 || day === 6) return false;
-  const h = now.getHours();
-  const m = now.getMinutes();
-  const hm = h * 60 + m;
-  // A 股 9:30-11:30 / 13:00-15:00
-  return (hm >= 9 * 60 + 30 && hm < 11 * 60 + 30) || (hm >= 13 * 60 && hm < 15 * 60);
-};
+import { wsClient } from '../utils/wsClient';
 
 // ─── 单只行情 Hook ──────────────────────────────────────────────────────────
 
 interface UseRealtimeQuoteOptions {
-  /** 是否启用轮询，默认 true */
+  /** 是否启用，默认 true */
   enabled?: boolean;
-  /** 轮询间隔毫秒，默认 15000 */
-  intervalMs?: number;
 }
 
 interface UseRealtimeQuoteResult {
@@ -48,13 +30,12 @@ export function useRealtimeQuote(
   stockCode: string | null | undefined,
   options: UseRealtimeQuoteOptions = {},
 ): UseRealtimeQuoteResult {
-  const { enabled = true, intervalMs = POLL_INTERVAL_MS } = options;
+  const { enabled = true } = options;
 
   const [quote, setQuote] = useState<RealtimeQuote | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -75,20 +56,6 @@ export function useRealtimeQuote(
     }
   }, []);
 
-  const startPolling = useCallback(
-    (code: string) => {
-      if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-      if (!isMarketOpen()) return; // 非交易时间不轮询
-      timerRef.current = setInterval(() => {
-        void doFetch(code);
-      }, intervalMs);
-    },
-    [doFetch, intervalMs],
-  );
-
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -99,69 +66,41 @@ export function useRealtimeQuote(
   useEffect(() => {
     if (!stockCode || !enabled) {
       setQuote(null);
-      setError(null);
-      if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
       return;
     }
 
-    // 切换股票时，清空上一次的行情，强制重置请求锁
-    setQuote(null);
     inFlightRef.current = false;
-
-    // 立即请求一次（切换股票时 < 1s 内展示数据）
     setIsLoading(true);
     void doFetch(stockCode);
 
-    // 盘中启动轮询
-    startPolling(stockCode);
+    // 订阅 WS
+    wsClient.send({ type: 'subscribe_stock', codes: [stockCode] });
+
+    const unsubscribe = wsClient.subscribe((msg) => {
+      if (msg.type === 'quote' && msg.code === stockCode) {
+        setQuote(msg.data);
+      }
+    });
 
     return () => {
-      if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
+      wsClient.send({ type: 'unsubscribe_stock', codes: [stockCode] });
+      unsubscribe();
     };
-  }, [stockCode, enabled, doFetch, startPolling]);
-
-
-  // 页面可见性变化：失焦暂停，恢复时立即刷新
-  useEffect(() => {
-    if (!stockCode || !enabled) return;
-
-    const handleVisibility = () => {
-      if (document.hidden) {
-        if (timerRef.current !== null) {
-          clearInterval(timerRef.current);
-          timerRef.current = null;
-        }
-      } else {
-        void doFetch(stockCode);
-        startPolling(stockCode);
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [stockCode, enabled, doFetch, startPolling]);
+  }, [stockCode, enabled, doFetch]);
 
   const refresh = useCallback(() => {
-    if (!stockCode) return;
-    setIsLoading(true);
-    void doFetch(stockCode);
+    if (stockCode) {
+      setIsLoading(true);
+      void doFetch(stockCode);
+    }
   }, [stockCode, doFetch]);
 
   return { quote, isLoading, error, refresh };
 }
 
-
 // ─── 批量行情 Hook ──────────────────────────────────────────────────────────
 
-interface UseRealtimeQuotesBatchResult {
+interface UseMultiRealtimeQuotesResult {
   quotes: Map<string, RealtimeQuote>;
   isLoading: boolean;
   error: string | null;
@@ -171,14 +110,13 @@ interface UseRealtimeQuotesBatchResult {
 export function useRealtimeQuotesBatch(
   stockCodes: string[],
   options: UseRealtimeQuoteOptions = {},
-): UseRealtimeQuotesBatchResult {
-  const { enabled = true, intervalMs = POLL_INTERVAL_MS } = options;
+): UseMultiRealtimeQuotesResult {
+  const { enabled = true } = options;
 
   const [quotes, setQuotes] = useState<Map<string, RealtimeQuote>>(new Map());
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
   // 稳定的 codes key，避免数组引用变化触发 effect
@@ -191,60 +129,60 @@ export function useRealtimeQuotesBatch(
     };
   }, []);
 
-  const doFetch = useCallback(
-    async (codes: string[]) => {
-      if (inFlightRef.current || codes.length === 0 || !mountedRef.current) return;
-      inFlightRef.current = true;
-      try {
-        const resp = await klineApi.getRealtimeQuotesBatch(codes);
-        if (!mountedRef.current) return;
-        const newMap = new Map<string, RealtimeQuote>();
+  const doFetch = useCallback(async (codes: string[]) => {
+    if (inFlightRef.current || codes.length === 0 || !mountedRef.current) return;
+    inFlightRef.current = true;
+    try {
+      const resp = await klineApi.getRealtimeQuotesBatch(codes);
+      if (!mountedRef.current) return;
+      
+      setQuotes((prev) => {
+        const newMap = new Map(prev);
         for (const q of resp.items) {
           newMap.set(q.stockCode, q);
         }
-        setQuotes(newMap);
-        setError(null);
-      } catch (err) {
-        if (!mountedRef.current) return;
-        setError(err instanceof Error ? err.message : '批量行情获取失败');
-      } finally {
-        inFlightRef.current = false;
-        if (mountedRef.current) setIsLoading(false);
-      }
-    },
-    [],
-  );
+        return newMap;
+      });
+      setError(null);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setError(err instanceof Error ? err.message : '批量行情获取失败');
+    } finally {
+      inFlightRef.current = false;
+      if (mountedRef.current) setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     const codes = codesKey ? codesKey.split(',').filter(Boolean) : [];
-
-    if (timerRef.current !== null) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
 
     if (!enabled || codes.length === 0) {
       setQuotes(new Map());
       return;
     }
 
-    // 切换股票列表时，强制重置请求锁，确保新列表第一次请求不被阻塞
     inFlightRef.current = false;
-
     setIsLoading(true);
     void doFetch(codes);
 
-    if (isMarketOpen()) {
-      timerRef.current = setInterval(() => void doFetch(codes), intervalMs);
-    }
+    // 订阅 WS
+    wsClient.send({ type: 'subscribe_stock', codes });
+
+    const unsubscribe = wsClient.subscribe((msg) => {
+      if (msg.type === 'quote' && codes.includes(msg.code)) {
+        setQuotes((prev) => {
+          const newMap = new Map(prev);
+          newMap.set(msg.code, msg.data);
+          return newMap;
+        });
+      }
+    });
 
     return () => {
-      if (timerRef.current !== null) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
+      wsClient.send({ type: 'unsubscribe_stock', codes });
+      unsubscribe();
     };
-  }, [codesKey, enabled, doFetch, intervalMs]);
+  }, [codesKey, enabled, doFetch]);
 
   const refresh = useCallback(() => {
     const codes = codesKey ? codesKey.split(',').filter(Boolean) : [];

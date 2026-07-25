@@ -104,6 +104,7 @@ interface ReportOverviewProps {
 export const ReportOverview: React.FC<ReportOverviewProps> = ({
   meta,
   summary,
+  details,
   watchlist,
   overridePrice,
   overrideChangePct,
@@ -347,6 +348,36 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 </div>
               </div>
             </Card>
+            
+            {/* 风控约束 */}
+            {Boolean(details?.rawResult?.risk_controls || details?.rawResult?.riskControls) && Object.keys(details!.rawResult!.risk_controls || details!.rawResult!.riskControls || {}).length > 0 && (
+              <Card
+                variant="glass"
+                padding="sm"
+                hoverable
+                className="home-panel-card home-insight-card md:col-span-2 group hover:shadow-[0_0_20px_rgba(var(--danger-rgb),0.2)] transition-shadow duration-300"
+                style={{ ['--home-insight-tone' as string]: 'var(--home-strategy-stop)' }}
+              >
+                <div className="flex items-start gap-3">
+                  <div className="home-insight-icon w-8 h-8 rounded-lg bg-danger/10 flex items-center justify-center flex-shrink-0">
+                    <svg className="w-4 h-4 text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                    </svg>
+                  </div>
+                  <div className="space-y-1.5 flex-1">
+                    <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">风控约束</h4>
+                    <div className="home-insight-body text-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-2">
+                      {Object.entries((details!.rawResult!.risk_controls || details!.rawResult!.riskControls) as Record<string, string>).map(([key, value]) => (
+                        <div key={key} className="flex items-center gap-2">
+                          <span className="text-muted-text text-xs uppercase">{key}:</span>
+                          <span className="font-mono text-foreground font-medium">{value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            )}
           </div>
         </div>
 

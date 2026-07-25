@@ -5,7 +5,7 @@ import { useGlobalAlertStore } from '../stores/globalAlertStore';
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 45000, // 弱网/高延迟环境下 30s 偏短，提升至 45s；Kronos 预测接口有独立 260s 超时
+  timeout: 90000, // 弱网/高延迟环境下 30s 偏短，提升至 90s；考虑到后端 API 有多数据源 fallback 耗时较长
   withCredentials: true,
   headers: {
     'Content-Type': 'application/json',

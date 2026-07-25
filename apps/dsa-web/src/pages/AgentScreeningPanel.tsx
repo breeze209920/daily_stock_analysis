@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import type { ScreeningPrompt, ScreeningTaskStatus } from '../api/screening';
 import { screeningApi } from '../api/screening';
 import { systemConfigApi } from '../api/systemConfig';
+import { useStockPoolStore } from '../stores';
 import { TrackedPredictionsPanel } from '../components/dashboard/TrackedPredictionsPanel';
 import { weatherApi } from '../api/weather';
 import { trackedPredictionsApi } from '../api/trackedPredictions';
@@ -59,6 +60,22 @@ export const AgentScreeningPanel: React.FC = () => {
       return null;
     }
   });
+
+  useEffect(() => {
+    // 页面加载时获取最新的筛选任务状态，实现控制台持久化
+    screeningApi.getLatestTask().then(task => {
+      if (task.status === 'pending' || task.status === 'processing') {
+        setActiveTaskId(task._id);
+      } else if (task.status === 'completed' || task.status === 'failed') {
+        setTaskStatus(task as any);
+        if (task.final_stocks) {
+          setLastFinalStocks(task.final_stocks as any);
+        }
+      }
+    }).catch(err => {
+      console.log('No recent task found or failed to fetch', err);
+    });
+  }, []);
 
   useEffect(() => {
     if (taskStatus?.status === 'completed' && taskStatus.final_stocks) {
@@ -132,12 +149,18 @@ export const AgentScreeningPanel: React.FC = () => {
           reason: stock.reason || ''
         };
         const record = await trackedPredictionsApi.addTrackedPrediction(payload);
-        try { await systemConfigApi.addToWatchlist(stock.code); } catch(e) {}
+        try { 
+          await systemConfigApi.addToWatchlist(stock.code); 
+          useStockPoolStore.getState().refreshStockBar();
+        } catch(e) {}
         setTrackedStocks((prev: any) => ({
           ...prev,
           [stock.code]: record
         }));
-        try { await systemConfigApi.addToWatchlist(stock.code); } catch(e) {}
+        try { 
+          await systemConfigApi.addToWatchlist(stock.code); 
+          useStockPoolStore.getState().refreshStockBar();
+        } catch(e) {}
       }
     } catch (err) {
       console.error('Failed to toggle tracked stock', err);
@@ -169,7 +192,10 @@ export const AgentScreeningPanel: React.FC = () => {
           reason: stock.reason || stock.advice || ''
         };
         const record = await trackedPredictionsApi.addTrackedPrediction(payload);
-        try { await systemConfigApi.addToWatchlist(stock.code); } catch(e) {}
+        try { 
+          await systemConfigApi.addToWatchlist(stock.code); 
+          useStockPoolStore.getState().refreshStockBar();
+        } catch(e) {}
         newRecords[stock.code] = record;
       }));
 
