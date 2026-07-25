@@ -37,7 +37,7 @@ import {
   type LogicalRange,
 } from 'lightweight-charts';
 import type { KLinePeriodData, KLinePeriod } from '../../api/kline';
-import { Maximize, Minimize, Wand2, EyeOff } from 'lucide-react';
+import { Maximize, Minimize } from 'lucide-react';
 
 // ─── 周期样式配置 ────────────────────────────────────────────────────────────
 
@@ -106,9 +106,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   }>({});
 
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [isPredictionVisible, setIsPredictionVisible] = useState(false);
-  const [predictionX, setPredictionX] = useState<number | null>(null);
-  const predictionStartDateRef = useRef<string | null>(null);
 
   const activePeriod = activePeriodProp ?? (periods[0]?.period as KLinePeriod) ?? 'day';
   const [selectedPeriod, setSelectedPeriod] = useState<KLinePeriod>(activePeriod);
@@ -123,12 +120,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   const bgColor = 'transparent';
   const textColor = dark ? '#d1d5db' : '#374151';
   const gridColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
-
-  const updatePredictionOverlay = useCallback(() => {
-    if (!chartRef.current || !predictionStartDateRef.current) return;
-    const x = chartRef.current.timeScale().timeToCoordinate(predictionStartDateRef.current as Time);
-    setPredictionX(x);
-  }, []);
 
   // ─── 主图初始化 ──────────────────────────────────────────────────────────
   useLayoutEffect(() => {
@@ -192,8 +183,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     });
     observer.observe(containerRef.current);
 
-    chart.timeScale().subscribeVisibleTimeRangeChange(updatePredictionOverlay);
-    chart.timeScale().subscribeSizeChange(updatePredictionOverlay);
+    observer.observe(containerRef.current);
 
     // 捕获 ref 当前值，避免 cleanup 时 ref 已变更
     const seriesMap = seriesMapRef.current;
@@ -310,35 +300,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         close: b.close!,
       }));
 
-    // Generate fake prediction data (5 days) for demonstration
-    const PREDICTION_DAYS = 5;
-    if (candles.length > 0) {
-      const lastCandle = candles[candles.length - 1];
-      const lastDate = new Date(lastCandle.time as string);
-      let currentPrice = lastCandle.close;
-      
-      for (let i = 1; i <= PREDICTION_DAYS; i++) {
-        lastDate.setDate(lastDate.getDate() + 1);
-        if (lastDate.getDay() === 0 || lastDate.getDay() === 6) {
-           i--;
-           continue;
-        }
-        if (i === 1) {
-          predictionStartDateRef.current = lastDate.toISOString().split('T')[0];
-        }
-        const open = currentPrice;
-        const change = currentPrice * (Math.random() * 0.04 - 0.015);
-        const close = currentPrice + change;
-        const high = Math.max(open, close) + currentPrice * Math.random() * 0.02;
-        const low = Math.min(open, close) - currentPrice * Math.random() * 0.02;
-        
-        candles.push({
-          time: lastDate.toISOString().split('T')[0] as Time,
-          open, high, low, close,
-        });
-        currentPrice = close;
-      }
-    }
+
 
     mainSeries.setData(candles);
 
@@ -446,8 +408,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       });
     });
 
-    // 强制更新遮罩位置
-    setTimeout(updatePredictionOverlay, 50);
+
 
     // MACD 子图数据
     if (showMACD && macdChartRef.current && macdSeriesRef.current.macd) {
@@ -478,7 +439,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       applyMacdZoom();
       setTimeout(applyMacdZoom, 60);
     }
-  }, [periods, selectedPeriod, showMACD, updatePredictionOverlay]);
+  }, [periods, selectedPeriod, showMACD]);
 
   // 同步外部 activePeriod
   useEffect(() => {
@@ -573,19 +534,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         <div className="flex flex-wrap items-center gap-2 ml-auto">
           <button
             type="button"
-            onClick={() => setIsPredictionVisible(!isPredictionVisible)}
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
-              isPredictionVisible
-                ? 'bg-purple-500/15 text-purple-500 ring-1 ring-purple-500/40'
-                : 'bg-secondary text-secondary-text hover:bg-hover hover:text-foreground'
-            }`}
-          >
-            <Wand2 className="h-3.5 w-3.5" />
-            预测 5 天
-          </button>
-
-          <button
-            type="button"
             onClick={toggleFullscreen}
             className="flex items-center gap-1.5 rounded-lg bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-text transition-all hover:bg-hover hover:text-foreground"
           >
@@ -599,18 +547,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       <div className={`relative overflow-hidden rounded-xl border border-border/50 ${isFullscreen ? 'flex-1' : ''}`}>
         <div ref={containerRef} style={{ height: isFullscreen ? '100%' : height }} />
 
-        {/* 预测虚化遮罩 */}
-        {predictionX !== null && predictionX > 0 && !isPredictionVisible && (
-          <div 
-            className="absolute top-0 bottom-0 right-0 z-10 backdrop-blur-[6px] bg-background/40 transition-all flex items-center justify-center border-l border-border/50"
-            style={{ left: predictionX }}
-          >
-            <div className="flex flex-col items-center justify-center opacity-70">
-              <EyeOff className="mb-2 h-6 w-6 text-foreground/50" />
-              <span className="text-xs font-semibold text-foreground/60">预测区域已隐藏</span>
-            </div>
-          </div>
-        )}
+
 
         {/* Tooltip */}
         {tooltip && (
