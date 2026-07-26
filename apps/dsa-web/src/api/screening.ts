@@ -1,3 +1,5 @@
+import apiClient from './index';
+
 export interface ScreeningPrompt {
   _id: string;
   name: string;
@@ -40,84 +42,60 @@ export interface ScreeningTaskStatus {
 
 export const screeningApi = {
   getPrompts: async (): Promise<ScreeningPrompt[]> => {
-    const response = await fetch('/api/v1/screening/prompts');
-    if (!response.ok) throw new Error('Failed to fetch prompts');
-    return response.json();
+    const response = await apiClient.get<ScreeningPrompt[]>('/screening/prompts');
+    return response.data;
   },
 
   createPrompt: async (data: Partial<ScreeningPrompt>): Promise<ScreeningPrompt> => {
-    const response = await fetch('/api/v1/screening/prompts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    });
-    if (!response.ok) throw new Error('Failed to create prompt');
-    return response.json();
+    const response = await apiClient.post<ScreeningPrompt>('/screening/prompts', data);
+    return response.data;
   },
 
   updatePrompt: async (id: string, data: Partial<ScreeningPrompt>): Promise<ScreeningPrompt> => {
-    const response = await fetch(`/api/v1/screening/prompts/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
-    });
-    if (!response.ok) throw new Error('Failed to update prompt');
-    return response.json();
+    const response = await apiClient.put<ScreeningPrompt>(`/screening/prompts/${id}`, data);
+    return response.data;
   },
 
   deletePrompt: async (id: string): Promise<void> => {
-    const response = await fetch(`/api/v1/screening/prompts/${id}`, {
-      method: 'DELETE',
-    });
-    if (!response.ok) throw new Error('Failed to delete prompt');
+    await apiClient.delete(`/screening/prompts/${id}`);
   },
 
   reorderPrompts: async (promptIds: string[]): Promise<void> => {
-    const response = await fetch('/api/v1/screening/prompts/reorder', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt_ids: promptIds }),
-    });
-    if (!response.ok) throw new Error('Failed to reorder prompts');
+    await apiClient.post('/screening/prompts/reorder', { prompt_ids: promptIds });
   },
 
   execute: async (promptIds?: string[], modelType?: string | null, weather?: Record<string, unknown>): Promise<{ task_id: string }> => {
-    const response = await fetch('/api/v1/screening/execute', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt_ids: promptIds, model_type: modelType, weather }),
-    });
-    if (!response.ok) throw new Error('Failed to start screening execution');
-    return response.json();
+    const response = await apiClient.post<{ task_id: string }>('/screening/execute', { prompt_ids: promptIds, model_type: modelType, weather });
+    return response.data;
   },
 
   getTaskStatus: async (taskId: string): Promise<ScreeningTaskStatus> => {
-    const response = await fetch(`/api/v1/screening/tasks/${taskId}`);
-    if (!response.ok) {
-      const err = new Error('Failed to get task status') as Error & { httpStatus?: number };
-      err.httpStatus = response.status;
-      throw err;
+    try {
+      const response = await apiClient.get<ScreeningTaskStatus>(`/screening/tasks/${taskId}`);
+      return response.data;
+    } catch (error: any) {
+      if (error.response?.status) {
+        const err = new Error('Failed to get task status') as Error & { httpStatus?: number };
+        err.httpStatus = error.response.status;
+        throw err;
+      }
+      throw error;
     }
-    return response.json();
   },
 
   getLatestTask: async (): Promise<ScreeningTaskStatus> => {
-    const response = await fetch('/api/v1/screening/tasks/latest');
-    if (!response.ok) {
-      if (response.status === 404) {
+    try {
+      const response = await apiClient.get<ScreeningTaskStatus>('/screening/tasks/latest');
+      return response.data;
+    } catch (error: any) {
+      if (error.response?.status === 404) {
         throw new Error('No tasks found');
       }
       throw new Error('Failed to get latest task status');
     }
-    return response.json();
   },
 
   controlTask: async (taskId: string, action: 'pause' | 'resume' | 'skip' | 'stop'): Promise<void> => {
-    const response = await fetch(`/api/v1/screening/tasks/${taskId}/control`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action }),
-    });
-    if (!response.ok) throw new Error(`Failed to ${action} task`);
+    await apiClient.post(`/screening/tasks/${taskId}/control`, { action });
   },
 };
