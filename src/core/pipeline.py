@@ -365,6 +365,7 @@ class StockAnalysisPipeline:
         query_id: str,
         current_time: Optional[datetime] = None,
         chip_data: Optional[Any] = None,
+        force_refresh: bool = False,
     ) -> Optional[AnalysisResult]:
         """
         分析单只股票（增强版：含量比、换手率、筹码分析、多维度情报）
@@ -423,7 +424,9 @@ class StockAnalysisPipeline:
             realtime_quote = None
             try:
                 if self.config.enable_realtime_quote:
-                    realtime_quote = self.fetcher_manager.get_realtime_quote(code, log_final_failure=False)
+                    realtime_quote = self.fetcher_manager.get_realtime_quote(
+                        code, log_final_failure=False, force_refresh=force_refresh
+                    )
                     if realtime_quote:
                         # 使用实时行情返回的真实股票名称
                         if realtime_quote.name:
@@ -2887,7 +2890,7 @@ class StockAnalysisPipeline:
                 logger.info(f"[{code}] 跳过 AI 分析（dry-run 模式）")
                 return None
             
-            analyze_kwargs = {"query_id": effective_query_id, "chip_data": chip_data}
+            analyze_kwargs = {"query_id": effective_query_id, "chip_data": chip_data, "force_refresh": force_refresh}
             if current_time is not None:
                 analyze_kwargs["current_time"] = current_time
             result = self.analyze_stock(code, report_type, **analyze_kwargs)

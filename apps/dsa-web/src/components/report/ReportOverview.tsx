@@ -232,7 +232,12 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
 
             {/* 关键结论 */}
             <div className="home-divider border-t pt-5">
-              <span className="label-uppercase">{text.keyInsights}</span>
+              <div className="flex items-center gap-2">
+                <span className="label-uppercase">{text.keyInsights}</span>
+                <span className="text-[10px] text-muted-text font-normal bg-background/50 px-1.5 py-0.5 rounded border border-border/50">
+                  {formatDateTime(meta.createdAt)} 快照
+                </span>
+              </div>
               <p className="mt-2 max-w-[62ch] whitespace-pre-wrap text-left text-[15px] leading-7 text-foreground">
                 {summary.analysisSummary || text.noAnalysisSummary}
               </p>

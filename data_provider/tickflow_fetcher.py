@@ -774,7 +774,7 @@ class TickFlowFetcher(BaseFetcher):
                 return None
             return dict(quote)
 
-    def get_realtime_quote(self, stock_code: str) -> Optional[UnifiedRealtimeQuote]:
+    def get_realtime_quote(self, stock_code: str, force_refresh: bool = False, **kwargs) -> Optional[UnifiedRealtimeQuote]:
         symbol = self._to_tickflow_symbol(stock_code)
         if not symbol:
             return None

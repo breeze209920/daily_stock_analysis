@@ -671,7 +671,7 @@ class ScreeningService:
                             )
                             if quote:
                                 price = quote.price
-                                change_pct = quote.change_percent
+                                change_pct = quote.change_pct
                         except Exception as e:
                             logger.warning(f"Failed to fetch quote for {code}: {e}")
 

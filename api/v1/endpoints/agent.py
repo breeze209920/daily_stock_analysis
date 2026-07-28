@@ -488,7 +488,7 @@ async def agent_workflow_stream(request: WorkflowRequest):
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
     
-    async def event_generator():
+    async def worker_task():
         try:
             from src.agent_src.llm.service import llm_service
             if not getattr(llm_service, '_initialized', False):
@@ -504,11 +504,8 @@ async def agent_workflow_stream(request: WorkflowRequest):
             })
             
             import importlib
-            import inspect
             from src.agent_src.workflows.base import BaseWorkflow
             
-            # 动态尝试加载 Workflow 类
-            # 规则：workflow_name 需与类名的蛇形命名或内部 name 匹配，或者我们可以在这里维护一个映射字典
             WORKFLOW_MAP = {
                 "market_review": ("src.agent_src.workflows.review_workflow", "ReviewWorkflow"),
                 "stock_deep_dive": ("src.agent_src.workflows.stock_deep_dive", "StockDeepDiveWorkflow"),
@@ -521,21 +518,16 @@ async def agent_workflow_stream(request: WorkflowRequest):
             module = importlib.import_module(module_path)
             WorkflowClass = getattr(module, class_name)
             
-            # 初始化 Workflow
             workflow = WorkflowClass(llm_service)
             
-            # 统一执行接口适配
             if hasattr(workflow, "run"):
-                # LangGraph 风格 (ReviewWorkflow)
                 result = await workflow.run(**parameters)
                 content = result.get("report", "")
                 success = "errors" not in result or not result["errors"]
                 error = str(result.get("errors", [])) if not success else None
             elif hasattr(workflow, "execute"):
-                # BaseWorkflow 风格 (StockDeepDiveWorkflow)
                 result = await workflow.execute(parameters)
                 success = result.success
-                # 提取报告或分析内容
                 if result.data and "report" in result.data and result.data["report"]:
                     content = result.data["report"]
                 elif result.data and "analysis" in result.data and result.data["analysis"]:
@@ -557,10 +549,33 @@ async def agent_workflow_stream(request: WorkflowRequest):
         except Exception as exc:
             logger.error(f"Workflow stream error: {exc}")
             await queue.put({"type": "error", "message": str(exc)})
-            
-        while not queue.empty():
-            event = await queue.get()
-            yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+
+    fut = loop.create_task(worker_task())
+
+    async def event_generator():
+        try:
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    if fut.done():
+                        if fut.exception():
+                            yield f"data: {json.dumps({'type': 'error', 'message': str(fut.exception())}, ensure_ascii=False)}\n\n"
+                        break
+                    yield ": heartbeat\n\n"
+                    continue
+                
+                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+                
+                if event.get("type") in ("done", "error"):
+                    break
+        finally:
+            try:
+                await asyncio.wait_for(fut, timeout=5.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                pass
+            except Exception as exc:
+                logger.warning("workflow stream task cleanup error: %s", exc)
 
     return StreamingResponse(
         event_generator(),

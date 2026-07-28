@@ -440,6 +440,28 @@ class AkshareFetcher(BaseFetcher):
         self.random_sleep(self.sleep_min, self.sleep_max)
         self._last_request_time = time.time()
     
+    def _standardize_df(self, df: pd.DataFrame, rename_map: Optional[Dict[str, str]] = None, calculate_pct: bool = False, calculate_amount: bool = False) -> pd.DataFrame:
+        """Helper to format DataFrame columns consistently to reduce code duplication."""
+        if df is None or df.empty:
+            return pd.DataFrame()
+        if rename_map:
+            if 'date' in df.columns and 'date' not in rename_map:
+                rename_map['date'] = '日期'
+            df = df.rename(columns=rename_map)
+        
+        if calculate_pct:
+            if 'pct_chg' in df.columns:
+                df = df.rename(columns={'pct_chg': '涨跌幅'})
+            elif '收盘' in df.columns:
+                df['涨跌幅'] = df['收盘'].pct_change() * 100
+                df['涨跌幅'] = df['涨跌幅'].fillna(0)
+        
+        if calculate_amount:
+            if '成交量' in df.columns and '收盘' in df.columns and '成交额' not in df.columns:
+                df['成交额'] = df['成交量'] * df['收盘']
+                
+        return df
+
     @retry(
         stop=stop_after_attempt(3),  # 最多重试3次
         wait=wait_exponential(multiplier=1, min=2, max=30),  # 指数退避：2, 4, 8... 最大30秒
@@ -577,27 +599,11 @@ class AkshareFetcher(BaseFetcher):
             )
 
             # 标准化新浪数据列名
-            # 新浪返回：date, open, high, low, close, volume, amount, outstanding_share, turnover
-            if df is not None and not df.empty:
-                # 确保日期列存在
-                if 'date' in df.columns:
-                    df = df.rename(columns={'date': '日期'})
-
-                # 映射其他列以匹配 _normalize_data 的期望
-                # _normalize_data 期望：日期, 开盘, 收盘, 最高, 最低, 成交量, 成交额
-                rename_map = {
-                    'open': '开盘', 'high': '最高', 'low': '最低',
-                    'close': '收盘', 'volume': '成交量', 'amount': '成交额'
-                }
-                df = df.rename(columns=rename_map)
-
-                # 计算涨跌幅（新浪接口可能不返回）
-                if '收盘' in df.columns:
-                    df['涨跌幅'] = df['收盘'].pct_change() * 100
-                    df['涨跌幅'] = df['涨跌幅'].fillna(0)
-
-                return df
-            return pd.DataFrame()
+            rename_map = {
+                'date': '日期', 'open': '开盘', 'high': '最高', 'low': '最低',
+                'close': '收盘', 'volume': '成交量', 'amount': '成交额'
+            }
+            return self._standardize_df(df, rename_map, calculate_pct=True)
 
         except Exception as e:
             raise e
@@ -626,24 +632,12 @@ class AkshareFetcher(BaseFetcher):
             )
 
             # 标准化腾讯数据列名
-            # 腾讯返回：date, open, close, high, low, volume, amount
-            if df is not None and not df.empty:
-                rename_map = {
-                    'date': '日期', 'open': '开盘', 'high': '最高',
-                    'low': '最低', 'close': '收盘', 'volume': '成交量',
-                    'amount': '成交额'
-                }
-                df = df.rename(columns=rename_map)
-
-                # 腾讯数据通常包含 '涨跌幅'，如果没有则计算
-                if 'pct_chg' in df.columns:
-                    df = df.rename(columns={'pct_chg': '涨跌幅'})
-                elif '收盘' in df.columns:
-                    df['涨跌幅'] = df['收盘'].pct_change() * 100
-                    df['涨跌幅'] = df['涨跌幅'].fillna(0)
-
-                return df
-            return pd.DataFrame()
+            rename_map = {
+                'date': '日期', 'open': '开盘', 'high': '最高',
+                'low': '最低', 'close': '收盘', 'volume': '成交量',
+                'amount': '成交额'
+            }
+            return self._standardize_df(df, rename_map, calculate_pct=True)
 
         except Exception as e:
             raise e
@@ -766,30 +760,11 @@ class AkshareFetcher(BaseFetcher):
                 else:
                     logger.warning(f"[API返回] 过滤后数据为空，日期范围 {start_date} ~ {end_date} 无数据")
                 
-                # 转换列名为中文格式以匹配 _normalize_data
-                # stock_us_daily 返回: date, open, high, low, close, volume
                 rename_map = {
-                    'date': '日期',
-                    'open': '开盘',
-                    'high': '最高',
-                    'low': '最低',
-                    'close': '收盘',
-                    'volume': '成交量',
+                    'date': '日期', 'open': '开盘', 'high': '最高',
+                    'low': '最低', 'close': '收盘', 'volume': '成交量',
                 }
-                df = df.rename(columns=rename_map)
-                
-                # 计算涨跌幅（美股接口不直接返回）
-                if '收盘' in df.columns:
-                    df['涨跌幅'] = df['收盘'].pct_change() * 100
-                    df['涨跌幅'] = df['涨跌幅'].fillna(0)
-                
-                # 估算成交额（美股接口不返回）
-                if '成交量' in df.columns and '收盘' in df.columns:
-                    df['成交额'] = df['成交量'] * df['收盘']
-                else:
-                    df['成交额'] = 0
-                
-                return df
+                return self._standardize_df(df, rename_map, calculate_pct=True, calculate_amount=True)
             else:
                 logger.warning(f"[API返回] ak.stock_us_daily 返回空数据, 耗时 {api_elapsed:.2f}s")
                 return pd.DataFrame()
@@ -905,7 +880,7 @@ class AkshareFetcher(BaseFetcher):
         
         return df
     
-    def get_realtime_quote(self, stock_code: str, source: str = "em") -> Optional[UnifiedRealtimeQuote]:
+    def get_realtime_quote(self, stock_code: str, source: str = "em", force_refresh: bool = False, **kwargs) -> Optional[UnifiedRealtimeQuote]:
         """
         获取实时行情数据（支持多数据源）
 
@@ -935,7 +910,7 @@ class AkshareFetcher(BaseFetcher):
             if not circuit_breaker.is_available(source_key):
                 logger.info(f"[熔断] 数据源 {source_key} 处于熔断状态，跳过")
                 return None
-            return self._get_etf_realtime_quote(stock_code)
+            return self._get_etf_realtime_quote(stock_code, force_refresh=force_refresh)
         else:
             source_key = f"akshare_{source}"
             if not circuit_breaker.is_available(source_key):
@@ -947,9 +922,9 @@ class AkshareFetcher(BaseFetcher):
             elif source == "tencent":
                 return self._get_stock_realtime_quote_tencent(stock_code)
             else:
-                return self._get_stock_realtime_quote_em(stock_code)
+                return self._get_stock_realtime_quote_em(stock_code, force_refresh=force_refresh)
     
-    def _get_stock_realtime_quote_em(self, stock_code: str) -> Optional[UnifiedRealtimeQuote]:
+    def _get_stock_realtime_quote_em(self, stock_code: str, force_refresh: bool = False) -> Optional[UnifiedRealtimeQuote]:
         """
         获取普通 A 股实时行情数据（东方财富数据源）
         
@@ -964,7 +939,7 @@ class AkshareFetcher(BaseFetcher):
         try:
             # 检查缓存
             current_time = time.time()
-            if (_realtime_cache['data'] is not None and 
+            if (not force_refresh and _realtime_cache['data'] is not None and 
                 current_time - _realtime_cache['timestamp'] < _realtime_cache['ttl']):
                 df = _realtime_cache['data']
                 cache_age = int(current_time - _realtime_cache['timestamp'])
@@ -1354,7 +1329,7 @@ class AkshareFetcher(BaseFetcher):
             circuit_breaker.record_failure(source_key, failure_message)
             return None
     
-    def _get_etf_realtime_quote(self, stock_code: str) -> Optional[UnifiedRealtimeQuote]:
+    def _get_etf_realtime_quote(self, stock_code: str, force_refresh: bool = False) -> Optional[UnifiedRealtimeQuote]:
         """
         获取 ETF 基金实时行情数据
         

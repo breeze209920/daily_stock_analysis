@@ -1,7 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Drawer, Loading } from '../common';
 import { MultiPeriodKLineChart } from './MultiPeriodKLineChart';
-import { klineApi, type KLinePeriodData } from '../../api/kline';
+import { klineApi, type KLinePeriodData, type KLinePeriod } from '../../api/kline';
+
+const ALL_PERIODS: KLinePeriod[] = ['1min', 'day', 'week', 'month'];
+const PERIOD_LABEL: Record<string, string> = {
+  '1min': '分时', day: '日K', week: '周K', month: '月K',
+};
 
 interface StockKLineDrawerProps {
   isOpen: boolean;
@@ -19,41 +24,52 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [periods, setPeriods] = useState<KLinePeriodData[]>([]);
+  const [activePeriod, setActivePeriod] = useState<KLinePeriod>('1min');
+  const loadedPeriodsRef = useRef<Set<KLinePeriod>>(new Set());
 
+  // 首次打开加载分时 + 日K
   useEffect(() => {
     if (!isOpen || !stockCode) {
+      loadedPeriodsRef.current = new Set();
       return;
     }
-
     let isMounted = true;
     const fetchData = async () => {
       setLoading(true);
       setError(null);
       try {
         const res = await klineApi.getMultiPeriodKLine(stockCode, {
-          periods: ['day', 'week'],
+          periods: ['1min', 'day'],
           withAnnotations: true,
         });
         if (isMounted) {
           setPeriods(res.periods || []);
+          loadedPeriodsRef.current = new Set(['1min', 'day']);
         }
       } catch (err) {
-        if (isMounted) {
-          setError(err instanceof Error ? err.message : '获取 K 线数据失败');
-        }
+        if (isMounted) setError(err instanceof Error ? err.message : '获取 K 线数据失败');
       } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
+        if (isMounted) setLoading(false);
       }
     };
-
     fetchData();
-
-    return () => {
-      isMounted = false;
-    };
+    return () => { isMounted = false; };
   }, [isOpen, stockCode]);
+
+  // 切换周期时按需加载
+  const handlePeriodChange = async (p: KLinePeriod) => {
+    setActivePeriod(p);
+    if (!stockCode || loadedPeriodsRef.current.has(p)) return;
+    setLoading(true);
+    try {
+      const loaded = Array.from(loadedPeriodsRef.current) as KLinePeriod[];
+      const toFetch = [...loaded, p] as KLinePeriod[];
+      const res = await klineApi.getMultiPeriodKLine(stockCode, { periods: toFetch, withAnnotations: true });
+      loadedPeriodsRef.current.add(p);
+      setPeriods(res.periods || []);
+    } catch {/**/}
+    finally { setLoading(false); }
+  };
 
   return (
     <Drawer
@@ -62,30 +78,47 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
       title={stockName ? `${stockName} (${stockCode}) 走势分析` : '走势分析'}
       width="max-w-4xl"
     >
-      <div className="p-4 h-[600px] flex flex-col">
-        {loading ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3">
-            <Loading />
-            <span className="text-sm text-secondary-text">正在加载多周期 K 线数据...</span>
-          </div>
-        ) : error ? (
-          <div className="flex-1 flex items-center justify-center text-red-500">
-            {error}
-          </div>
-        ) : periods.length > 0 ? (
-          <div className="flex-1 min-h-0 border border-border/50 rounded-xl overflow-hidden bg-background">
+      <div className="p-4 flex flex-col gap-3">
+        {/* 周期切换标签 */}
+        <div className="flex items-center gap-1">
+          {ALL_PERIODS.map((p) => (
+            <button
+              key={p} type="button"
+              onClick={() => handlePeriodChange(p)}
+              className={`rounded-lg px-3 py-1 text-xs font-medium transition-all ${
+                activePeriod === p
+                  ? 'bg-primary/15 text-primary ring-1 ring-primary/40'
+                  : 'text-secondary-text hover:bg-hover hover:text-foreground'
+              }`}
+            >
+              {PERIOD_LABEL[p] ?? p}
+            </button>
+          ))}
+          {loading && (
+            <span className="ml-2 text-xs text-secondary-text animate-pulse">加载中...</span>
+          )}
+        </div>
+
+        <div style={{ height: 600 }} className="relative">
+          {loading && periods.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3">
+              <Loading />
+              <span className="text-sm text-secondary-text">正在加载 K 线数据...</span>
+            </div>
+          ) : error ? (
+            <div className="flex h-full items-center justify-center text-red-500">{error}</div>
+          ) : periods.length > 0 ? (
             <MultiPeriodKLineChart
               stockCode={stockCode!}
               stockName={stockName || undefined}
               periods={periods}
+              activePeriod={activePeriod}
               height={560}
             />
-          </div>
-        ) : (
-          <div className="flex-1 flex items-center justify-center text-muted-text">
-            暂无 K 线数据
-          </div>
-        )}
+          ) : (
+            <div className="flex h-full items-center justify-center text-muted-text">暂无 K 线数据</div>
+          )}
+        </div>
       </div>
     </Drawer>
   );

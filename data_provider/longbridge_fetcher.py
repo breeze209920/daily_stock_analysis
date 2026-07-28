@@ -727,7 +727,7 @@ class LongbridgeFetcher(BaseFetcher):
     # get_realtime_quote
     # ------------------------------------------------------------------
 
-    def get_realtime_quote(self, stock_code: str) -> Optional[UnifiedRealtimeQuote]:
+    def get_realtime_quote(self, stock_code: str, force_refresh: bool = False, **kwargs) -> Optional[UnifiedRealtimeQuote]:
         """Fetch realtime quote from Longbridge, computing derived fields."""
         if not self.is_available_for_request("realtime_quote"):
             return None

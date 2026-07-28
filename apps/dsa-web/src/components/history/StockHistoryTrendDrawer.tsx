@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useMemo, useState, lazy, Suspense } from 'react';
+import { useEffect, useMemo, useState, lazy, Suspense, useRef } from 'react';
 import type { AnalysisReport, HistoryItem, StockHistoryFilters, StockHistoryRange } from '../../types/analysis';
 import { getSentimentColor } from '../../types/analysis';
 import {
@@ -205,26 +205,37 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
   // ── K 线数据状态 ──────────────────────────────────────────────────────
   const stockCode = report.meta.stockCode;
   const [klinePeriods, setKlinePeriods] = useState<KLinePeriodData[]>([]);
-  const [klineActivePeriod, setKlineActivePeriod] = useState<KLinePeriod>('day');
+  const [klineActivePeriod, setKlineActivePeriod] = useState<KLinePeriod>('1min');
   const [klineLoading, setKlineLoading] = useState(false);
   const [klineError, setKlineError] = useState<string | null>(null);
+  const klineLoadedRef = useRef<Set<KLinePeriod>>(new Set());
 
-  // 挂载后加载 K 线（日线 + 周线）
+  // 挂载后默认加载分时 + 日线
   useEffect(() => {
     if (!stockCode) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- loading state must be set synchronously before async fetch to prevent flash of stale content
     setKlineLoading(true);
     setKlineError(null);
     klineApi
-      .getMultiPeriodKLine(stockCode, { periods: ['day', 'week'], withAnnotations: true })
+      .getMultiPeriodKLine(stockCode, { periods: ['1min', 'day'], withAnnotations: true })
       .then((resp) => {
         setKlinePeriods(resp.periods);
+        klineLoadedRef.current = new Set(['1min', 'day']);
       })
-      .catch((err) => {
-        setKlineError(err instanceof Error ? err.message : 'K 线数据获取失败');
-      })
+      .catch((err) => setKlineError(err instanceof Error ? err.message : 'K 线数据获取失败'))
       .finally(() => setKlineLoading(false));
   }, [stockCode]);
+
+  const handleKlinePeriodChange = (p: KLinePeriod) => {
+    setKlineActivePeriod(p);
+    if (!stockCode || klineLoadedRef.current.has(p)) return;
+    setKlineLoading(true);
+    const loaded = Array.from(klineLoadedRef.current) as KLinePeriod[];
+    klineApi
+      .getMultiPeriodKLine(stockCode, { periods: [...loaded, p], withAnnotations: true })
+      .then((resp) => { setKlinePeriods(resp.periods); klineLoadedRef.current.add(p); })
+      .catch((err: unknown) => { setKlineError(err instanceof Error ? err.message : 'K 线数据加载失败'); })
+      .finally(() => setKlineLoading(false));
+  };
 
 
   return (
@@ -300,31 +311,36 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
           <Card variant="bordered" padding="md" className="home-panel-card">
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-base font-semibold text-foreground">K 线走势</h3>
-              <div className="flex gap-1 text-xs">
-                {(['day', 'week', 'month'] as KLinePeriod[]).map((p) => (
+              <div className="flex flex-wrap gap-1 text-xs">
+                {([
+                  { p: '1min' as KLinePeriod, label: '分时' },
+                  { p: '5min' as KLinePeriod, label: '5分' },
+                  { p: '15min' as KLinePeriod, label: '15分' },
+                  { p: 'day' as KLinePeriod, label: '日K' },
+                  { p: 'week' as KLinePeriod, label: '周K' },
+                  { p: 'month' as KLinePeriod, label: '月K' },
+                ]).map(({ p, label }) => (
                   <button
-                    key={p}
-                    type="button"
-                    onClick={() => {
-                      setKlineActivePeriod(p);
-                      if (!klinePeriods.find((pd) => pd.period === p)) {
-                        setKlineLoading(true);
-                        klineApi
-                          .getMultiPeriodKLine(stockCode, { periods: ['day', 'week', 'month'], withAnnotations: true })
-                          .then((resp) => setKlinePeriods(resp.periods))
-                          .catch((err: unknown) => { setKlineError(err instanceof Error ? err.message : 'K 线数据加载失败'); })
-                          .finally(() => setKlineLoading(false));
-                      }
-                    }}
+                    key={p} type="button"
+                    onClick={() => handleKlinePeriodChange(p)}
                     className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
                       klineActivePeriod === p
                         ? 'bg-primary/15 text-primary ring-1 ring-primary/40'
                         : 'text-secondary-text hover:bg-hover hover:text-foreground'
                     }`}
                   >
-                    {p === 'day' ? '日' : p === 'week' ? '周' : '月'}
+                    {label}
                   </button>
                 ))}
+                {klineLoading && (
+                  <span className="flex items-center gap-1 text-secondary-text animate-pulse ml-1">
+                    <svg className="h-3 w-3 animate-spin" fill="none" viewBox="0 0 24 24">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                    </svg>
+                    加载中
+                  </span>
+                )}
               </div>
             </div>
             {klineLoading ? (

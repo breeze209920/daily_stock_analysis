@@ -48,7 +48,7 @@ export interface TechnicalScore {
   rsiStatus?: 'overbought' | 'oversold' | 'bullish' | 'bearish' | 'neutral';
 }
 
-export type KLinePeriod = 'day' | 'week' | 'month' | '60min' | '30min' | '15min' | '5min';
+export type KLinePeriod = 'day' | 'week' | 'month' | '60min' | '30min' | '15min' | '5min' | '1min';
 
 export interface KLinePeriodData {
   period: KLinePeriod;

@@ -67,6 +67,7 @@ _PERIOD_LABELS: Dict[str, str] = {
     "30min": "30分钟",
     "15min": "15分钟",
     "5min":  "5分钟",
+    "1min":  "分时",
 }
 
 _PERIOD_DAYS: Dict[str, int] = {
@@ -77,9 +78,10 @@ _PERIOD_DAYS: Dict[str, int] = {
     "30min": 30,
     "15min": 20,
     "5min":  10,
+    "1min":  2,
 }
 
-_MINUTE_PERIODS = {"60min", "30min", "15min", "5min"}
+_MINUTE_PERIODS = {"60min", "30min", "15min", "5min", "1min"}
 
 
 def _get_cache_ttl(period: str) -> float:
@@ -278,18 +280,30 @@ def _safe_int(val: Any) -> Optional[int]:
     return int(round(v)) if v is not None else None
 
 
-def _df_to_bars(df: pd.DataFrame, report_map: Optional[Dict[str, Dict]] = None) -> List[KLineBar]:
-    """将 DataFrame 转换为 KLineBar 列表，同时注入历史 AI 分析分值"""
+def _df_to_bars(
+    df: pd.DataFrame,
+    report_map: Optional[Dict[str, Dict]] = None,
+    is_minute: bool = False,
+) -> List[KLineBar]:
+    """将 DataFrame 转换为 KLineBar 列表，同时注入历史 AI 分析分值。
+
+    is_minute=True 时保留 'YYYY-MM-DD HH:MM' 格式，保证同一天多根分钟K线
+    拥有不同的时间戳，轻量图表库才能正确渲染。
+    """
     bars = []
     for _, row in df.iterrows():
         date_val = row.get("date")
         if date_val is None:
             continue
-        # 统一日期格式为字符串
+        # 统一日期格式为字符串，分钟线保留时分
         if hasattr(date_val, "strftime"):
-            date_str = date_val.strftime("%Y-%m-%d")
+            if is_minute:
+                date_str = date_val.strftime("%Y-%m-%d %H:%M")
+            else:
+                date_str = date_val.strftime("%Y-%m-%d")
         else:
-            date_str = str(date_val)[:10]
+            s = str(date_val)
+            date_str = s[:16] if is_minute else s[:10]
 
         # 历史分析注入
         report_info = report_map.get(date_str, {}) if report_map else {}
@@ -346,7 +360,7 @@ def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optiona
     try:
         import akshare as ak
         # akshare period 映射
-        period_map = {"60min": "60", "30min": "30", "15min": "15", "5min": "5"}
+        period_map = {"60min": "60", "30min": "30", "15min": "15", "5min": "5", "1min": "1"}
         ak_period = period_map.get(period, "60")
         # 仅支持 A 股分钟线
         df = ak.stock_zh_a_hist_min_em(
@@ -511,7 +525,8 @@ def get_multi_period_kline(
             latest_price = _safe_float(last_row.get("close"))
             latest_change_pct = _safe_float(last_row.get("pct_chg"))
 
-        bars = _df_to_bars(df, report_map if with_annotations else None)
+        is_minute = period in _MINUTE_PERIODS
+        bars = _df_to_bars(df, report_map if with_annotations else None, is_minute=is_minute)
         tech_score = _compute_technical_score(df)
 
         period_results.append(KLinePeriodData(

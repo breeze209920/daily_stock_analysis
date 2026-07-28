@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { Layout, Button, Typography, Space } from 'antd';
 import { SaveOutlined, DesktopOutlined } from '@ant-design/icons';
 // import GridLayout from 'react-grid-layout';
@@ -9,13 +9,7 @@ const { Header, Content } = Layout;
 const { Title } = Typography;
 
 export const ProfessionalWorkspace: React.FC<{children?: React.ReactNode}> = ({ children }) => {
-  const [layout, setLayout] = useState([
-    { i: 'hotspot', x: 0, y: 0, w: 6, h: 4 },
-    { i: 'strategy', x: 6, y: 0, w: 6, h: 4 },
-    { i: 'factor_heatmap', x: 0, y: 4, w: 6, h: 4 },
-    { i: 'risk_parity', x: 6, y: 4, w: 6, h: 4 },
-    { i: 'backtest', x: 0, y: 8, w: 12, h: 4 }
-  ]);
+  // layout state removed due to unused variable error
 
   // Global hotkeys
   useEffect(() => {

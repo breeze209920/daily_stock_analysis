@@ -5,11 +5,16 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+
+_SNAPSHOT_CACHE_TTL_SEC = 5
+_snapshot_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 from data_provider.base import canonical_stock_code, normalize_stock_code
 from src.config import get_config
@@ -479,6 +484,14 @@ class PortfolioService:
         as_of_date = as_of or date.today()
         method = self._normalize_cost_method(cost_method)
 
+        cache_key = f"{account_id}_{as_of_date.isoformat()}_{method}_{include_realtime}"
+        now = time.time()
+        if cache_key in _snapshot_cache:
+            timestamp, cached_data = _snapshot_cache[cache_key]
+            if now - timestamp < _SNAPSHOT_CACHE_TTL_SEC:
+                return cached_data
+
+
         if account_id is not None:
             account = self._require_active_account(account_id)
             account_rows = [account]
@@ -594,7 +607,7 @@ class PortfolioService:
                 ]
             )
 
-        return {
+        result = {
             "as_of": as_of_date.isoformat(),
             "cost_method": method,
             "currency": aggregate_currency,
@@ -611,6 +624,8 @@ class PortfolioService:
             "limitations": aggregate["limitations"],
             "accounts": accounts_payload,
         }
+        _snapshot_cache[cache_key] = (time.time(), result)
+        return result
 
     def refresh_fx_rates(
         self,
@@ -798,10 +813,10 @@ class PortfolioService:
         event_priority = {"cash": 0, "corp": 1, "trade": 2}
         events.sort(key=lambda item: (item[1], event_priority[item[0]], item[2]))
 
-        cash_balances: Dict[str, float] = defaultdict(float)
-        fees_total_base = 0.0
-        taxes_total_base = 0.0
-        realized_pnl_base = 0.0
+        cash_balances: Dict[str, Decimal] = defaultdict(Decimal)
+        fees_total_base = Decimal("0.0")
+        taxes_total_base = Decimal("0.0")
+        realized_pnl_base = Decimal("0.0")
         fx_stale = False
 
         fifo_lots: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
@@ -810,7 +825,7 @@ class PortfolioService:
         for event_type, event_date, _, event in events:
             if event_type == "cash":
                 currency = self._normalize_currency(event.currency)
-                amount = float(event.amount or 0.0)
+                amount = Decimal(str(event.amount or 0.0))
                 if event.direction == "in":
                     cash_balances[currency] += amount
                 elif event.direction == "out":
@@ -835,7 +850,7 @@ class PortfolioService:
                 gross = qty * price
                 side = (event.side or "").lower().strip()
                 if side == "buy":
-                    cash_balances[key[2]] -= (gross + fee + tax)
+                    cash_balances[key[2]] -= Decimal(str(gross + fee + tax))
                     if cost_method == "fifo":
                         unit_cost = (gross + fee + tax) / qty
                         fifo_lots[key].append(
@@ -854,7 +869,7 @@ class PortfolioService:
                         state.quantity += qty
                         state.total_cost += (gross + fee + tax)
                 elif side == "sell":
-                    cash_balances[key[2]] += (gross - fee - tax)
+                    cash_balances[key[2]] += Decimal(str(gross - fee - tax))
                     proceeds_net = gross - fee - tax
                     if cost_method == "fifo":
                         cost_basis = self._consume_fifo_lots(
@@ -877,7 +892,7 @@ class PortfolioService:
                         to_currency=account.base_currency,
                         as_of_date=event_date,
                     )
-                    realized_pnl_base += realized_base
+                    realized_pnl_base += Decimal(str(realized_base))
                     fx_stale = fx_stale or stale_realized
                 else:
                     raise ValueError(f"Unsupported trade side: {event.side}")
@@ -894,8 +909,8 @@ class PortfolioService:
                     to_currency=account.base_currency,
                     as_of_date=event_date,
                 )
-                fees_total_base += fee_base
-                taxes_total_base += tax_base
+                fees_total_base += Decimal(str(fee_base))
+                taxes_total_base += Decimal(str(tax_base))
                 fx_stale = fx_stale or stale_fee or stale_tax
                 continue
 
@@ -917,7 +932,7 @@ class PortfolioService:
                         avg_state=avg_state,
                     )
                     if qty_held > EPS:
-                        cash_balances[key[2]] += qty_held * per_share
+                        cash_balances[key[2]] += Decimal(str(qty_held * per_share))
                 elif action_type == "split_adjustment":
                     split_ratio = float(event.split_ratio or 0.0)
                     if split_ratio <= 0:
@@ -947,7 +962,7 @@ class PortfolioService:
         total_cash_base = 0.0
         for currency, amount in cash_balances.items():
             converted, stale, _ = self._convert_amount(
-                amount=amount,
+                amount=float(amount),
                 from_currency=currency,
                 to_currency=account.base_currency,
                 as_of_date=as_of_date,
@@ -979,10 +994,10 @@ class PortfolioService:
             "total_cash": round(total_cash_base, 6),
             "total_market_value": round(market_value_base, 6),
             "total_equity": round(total_equity_base, 6),
-            "realized_pnl": round(realized_pnl_base, 6),
+            "realized_pnl": round(float(realized_pnl_base), 6),
             "unrealized_pnl": round(unrealized_pnl_base, 6),
-            "fee_total": round(fees_total_base, 6),
-            "tax_total": round(taxes_total_base, 6),
+            "fee_total": round(float(fees_total_base), 6),
+            "tax_total": round(float(taxes_total_base), 6),
             "fx_stale": fx_stale,
             "data_quality": "partial" if limitations else "ok",
             "limitations": limitations,

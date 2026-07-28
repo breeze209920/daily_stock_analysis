@@ -19,6 +19,20 @@ from src.storage import DatabaseManager
 from src.config import get_config, Config
 from src.services.system_config_service import SystemConfigService
 from src.services.runtime_scheduler import RuntimeSchedulerService
+from fastapi import HTTPException
+from src.auth import COOKIE_NAME, is_auth_enabled, verify_session
+
+
+def require_admin(request: Request) -> None:
+    """Check if admin authentication is valid."""
+    if not is_auth_enabled():
+        return
+    cookie_val = request.cookies.get(COOKIE_NAME)
+    if not cookie_val or not verify_session(cookie_val):
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "unauthorized", "message": "Valid admin session required"},
+        )
 
 
 def get_db() -> Generator[Session, None, None]:

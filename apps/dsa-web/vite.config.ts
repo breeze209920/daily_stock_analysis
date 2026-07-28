@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
@@ -93,7 +93,11 @@ const getVendorChunkName = (id: string): string | undefined => {
 }
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '')
+  // VITE_API_TARGET 优先；否则默认连远程服务器（本地无后端时）
+  const apiTarget = env.VITE_API_TARGET || 'http://47.236.85.107:8000'
+  return {
   define: {
     __APP_PACKAGE_VERSION__: JSON.stringify(packageJson.version ?? '0.0.0'),
     __APP_BUILD_TIME__: JSON.stringify(buildTime),
@@ -138,11 +142,7 @@ export default defineConfig({
             res.end(JSON.stringify({ tasks: [] }));
             return;
           }
-          if (req.url?.startsWith('/api/')) {
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ data: [], items: [], skills: [], tasks: [], error: null }));
-            return;
-          }
+          // 其他 /api/ 请求：不拦截，透传给代理服务器
           next();
         });
       }
@@ -201,8 +201,12 @@ export default defineConfig({
     port: 5173,       // 默认端口
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8000',
+        target: apiTarget,
         changeOrigin: true,
+        configure: (proxy) => {
+          proxy.on('error', (err) => console.warn('[proxy error]', err.message));
+          proxy.on('proxyReq', (_, req) => console.log('[proxy →]', req.url));
+        },
       },
     },
   },
@@ -216,4 +220,5 @@ export default defineConfig({
       },
     },
   },
+  }
 })

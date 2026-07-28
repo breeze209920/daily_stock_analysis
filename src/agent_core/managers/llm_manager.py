@@ -165,6 +165,29 @@ class LLMManager(BaseManager):
         # litellm requires dashscope/ prefix for qwen models
         if target_model and target_model.startswith("qwen-") and not target_model.startswith("dashscope/"):
             target_model = f"dashscope/{target_model}"
+            
+        # litellm requires deepseek/ prefix for deepseek models if using deepseek provider
+        if target_model and target_model.startswith("deepseek-") and not target_model.startswith("deepseek/"):
+            target_model = f"deepseek/{target_model}"
+
+        # 尝试从配置中提取 api_key 和 api_base
+        if "api_key" not in kwargs:
+            try:
+                from src.config import get_config
+                c = get_config()
+                llm_model_list = getattr(c, "llm_model_list", []) or []
+                for model_info in llm_model_list:
+                    params = model_info.get("litellm_params", {})
+                    cfg_model = params.get("model") or ""
+                    # 匹配完整模型名或去掉 provider 前缀后的模型名
+                    if target_model and (cfg_model == target_model or target_model.endswith(f"/{cfg_model}") or cfg_model.endswith(f"/{target_model.split('/')[-1]}")):
+                        if params.get("api_key"):
+                            kwargs["api_key"] = params.get("api_key").strip()
+                        if params.get("api_base"):
+                            kwargs["api_base"] = params.get("api_base").strip()
+                        break
+            except Exception as e:
+                self.logger.debug(f"[LLMManager] 提取 API 凭证失败: {e}")
         
         async with self._semaphore:
             try:

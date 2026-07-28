@@ -412,8 +412,15 @@ class HistoryService:
                     code_clean = canonical_stock_code(record.code)
                     # 东方财富接口：A股不能带后缀，港美股带后缀也可识别
                     code_clean = re.sub(r'\.(SH|SZ|BJ|SS)$', '', code_clean, flags=re.IGNORECASE)
-                    df = ak.stock_news_em(symbol=code_clean)
-                    if not df.empty:
+                    
+                    df = None
+                    try:
+                        df = ak.stock_news_em(symbol=code_clean)
+                    except Exception as inner_e:
+                        logger.warning(f"stock_news_em failed for {code_clean}, trying general news: {inner_e}")
+                        pass
+                        
+                    if df is not None and not df.empty:
                         for _, row in df.head(limit).iterrows():
                             snippet = str(row.get("新闻内容", "")).strip()
                             if len(snippet) > 200:
@@ -423,6 +430,17 @@ class HistoryService:
                                 "snippet": snippet,
                                 "url": str(row.get("新闻链接", "")),
                             })
+                    else:
+                        # Fallback to general market news (for MARKET, index, ETF)
+                        df_cx = ak.stock_news_main_cx()
+                        if not df_cx.empty:
+                            for _, row in df_cx.head(limit).iterrows():
+                                summary = str(row.get("summary", "")).strip()
+                                items.append({
+                                    "title": f"【{row.get('tag', '大盘资讯')}】 {summary[:30]}...",
+                                    "snippet": summary,
+                                    "url": str(row.get("url", "")),
+                                })
                 except Exception as e:
                     logger.warning(f"Dynamic news fetch fallback failed for {record.code}: {e}")
                     

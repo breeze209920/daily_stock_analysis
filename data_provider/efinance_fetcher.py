@@ -620,7 +620,7 @@ class EfinanceFetcher(BaseFetcher):
         
         return df
     
-    def get_realtime_quote(self, stock_code: str) -> Optional[UnifiedRealtimeQuote]:
+    def get_realtime_quote(self, stock_code: str, force_refresh: bool = False, **kwargs) -> Optional[UnifiedRealtimeQuote]:
         """
         获取实时行情数据
         
@@ -635,7 +635,7 @@ class EfinanceFetcher(BaseFetcher):
         """
         # ETF 需要单独请求 ETF 实时行情接口
         if _is_etf_code(stock_code):
-            return self._get_etf_realtime_quote(stock_code)
+            return self._get_etf_realtime_quote(stock_code, force_refresh=force_refresh)
 
         import efinance as ef
         circuit_breaker = get_realtime_circuit_breaker()
@@ -649,7 +649,7 @@ class EfinanceFetcher(BaseFetcher):
         try:
             # 检查缓存
             current_time = time.time()
-            if (_realtime_cache['data'] is not None and 
+            if (not force_refresh and _realtime_cache['data'] is not None and 
                 current_time - _realtime_cache['timestamp'] < _realtime_cache['ttl']):
                 df = _realtime_cache['data']
                 cache_age = int(current_time - _realtime_cache['timestamp'])
@@ -739,7 +739,7 @@ class EfinanceFetcher(BaseFetcher):
             circuit_breaker.record_failure(source_key, str(e))
             return None
 
-    def _get_etf_realtime_quote(self, stock_code: str) -> Optional[UnifiedRealtimeQuote]:
+    def _get_etf_realtime_quote(self, stock_code: str, force_refresh: bool = False) -> Optional[UnifiedRealtimeQuote]:
         """
         获取 ETF 实时行情
 
@@ -756,7 +756,7 @@ class EfinanceFetcher(BaseFetcher):
         try:
             current_time = time.time()
             if (
-                _etf_realtime_cache['data'] is not None and
+                not force_refresh and _etf_realtime_cache['data'] is not None and
                 current_time - _etf_realtime_cache['timestamp'] < _etf_realtime_cache['ttl']
             ):
                 df = _etf_realtime_cache['data']

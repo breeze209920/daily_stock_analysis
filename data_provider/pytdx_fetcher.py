@@ -452,7 +452,7 @@ class PytdxFetcher(BaseFetcher):
         
         return None
     
-    def get_realtime_quote(self, stock_code: str) -> Optional[dict]:
+    def get_realtime_quote(self, stock_code: str, force_refresh: bool = False, **kwargs) -> Optional[dict]:
         """
         获取实时行情
         

@@ -716,11 +716,10 @@ async def task_stream():
         try:
             while True:
                 try:
-                    # 等待事件，超时发送心跳（15s）。
-                    # 缩短到 15s 以应对 PyTorch 推理占用 GIL 时 asyncio
-                    # 循环短暂饿死的情形：确保代理层或浏览器在检测到无字节
-                    # 传输之前就能收到心跳，避免触发 ERR_INCOMPLETE_CHUNKED_ENCODING。
-                    event = await asyncio.wait_for(event_queue.get(), timeout=15)
+                    # 等待事件，超时发送心跳（5s）。
+                    # 缩短到 5s 以应对各种代理（Nginx/SLB）默认闲置连接超时（往往是15s或更短）的情形
+                    # 确保代理层或浏览器在检测到无字节传输之前就能收到心跳，避免触发 ERR_INCOMPLETE_CHUNKED_ENCODING。
+                    event = await asyncio.wait_for(event_queue.get(), timeout=5)
                     yield _format_sse_event(event["type"], event["data"])
                 except asyncio.TimeoutError:
                     # 心跳

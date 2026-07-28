@@ -21,6 +21,8 @@ import {
   calcBOLL,
   type KLineData,
 } from '../../utils/quantCalculations';
+import { calcMA5Strategy, type BarSignal } from '../../utils/ma5Strategy';
+import { createSeriesMarkers } from 'lightweight-charts';
 
 interface KLineChartProps {
   historicalData: KLineData[];
@@ -88,12 +90,26 @@ const LIGHT_CHART = {
   crosshair: '#9CA3AF',
 };
 
-/** MA 均线配置 */
+/** MA 均线配置 (仅保留5日生命线，按用户要求) */
 const MA_CONFIG = [
-  { period: 5,  color: '#F5A623', label: 'MA5'  }, // 黄色
-  { period: 10, color: '#00B8D9', label: 'MA10' }, // 蓝色
-  { period: 20, color: '#8A2BE2', label: 'MA20' }, // 紫色
+  { period: 5,  color: '#F5A623', label: 'MA5 (生命线)'  }, // 黄色
 ];
+
+const SIGNAL_SHAPES: Record<string, 'circle' | 'arrowUp' | 'arrowDown'> = {
+  big_yang: 'circle',
+  buy_point: 'arrowUp',
+  half_sell: 'arrowDown',
+  break_ma5: 'circle',
+  clear_all: 'arrowDown',
+};
+
+const SIGNAL_COLORS: Record<string, string> = {
+  big_yang: '#ef4444',     // 红色实心
+  buy_point: '#22c55e',    // 绿色箭头
+  half_sell: '#f59e0b',    // 橙色箭头
+  break_ma5: '#f97316',    // 橘红警示
+  clear_all: '#3b82f6',    // 蓝色离场
+};
 
 
 
@@ -144,6 +160,22 @@ export const KLineChart: React.FC<KLineChartProps> = ({
   const [predOverlay, setPredOverlay] = useState({ left: 0, width: 0, visible: false });
   const [hoveredMAValues, setHoveredMAValues] = useState<Record<number, number | null>>({});
   const [showMAInfo, setShowMAInfo] = useState(false);
+  const [hoveredBar, setHoveredBar] = useState<{
+    time: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume?: number;
+    changePct?: number;
+    isUp: boolean;
+  } | null>(null);
+
+  const formatVolume = (v: number) => {
+    if (v > 100000000) return (v / 100000000).toFixed(2) + '亿';
+    if (v > 10000) return (v / 10000).toFixed(2) + '万';
+    return v.toString();
+  };
 
   const { resolvedTheme } = useTheme();
 
@@ -237,8 +269,32 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       wickDownColor: colors.down,
     });
     if (historicalData.length > 0) {
-       
       histSeries.setData(historicalData as any);
+      
+      // 五大规则信号标记
+      const strategy = calcMA5Strategy(historicalData as any);
+      if (strategy && strategy.signals.length > 0) {
+        const signalsByDate = new Map<string, BarSignal[]>();
+        strategy.signals.forEach((s) => {
+          if (!signalsByDate.has(s.date)) signalsByDate.set(s.date, []);
+          signalsByDate.get(s.date)!.push(s);
+        });
+
+        const markers = Array.from(signalsByDate.entries()).flatMap(([date, sigs]) =>
+          sigs.map((s, idx) => ({
+            time: date as any,
+            position: (s.type === 'buy_point' || s.type === 'big_yang') ? 'belowBar' as const : 'aboveBar' as const,
+            shape: SIGNAL_SHAPES[s.type] ?? ('circle' as const),
+            color: SIGNAL_COLORS[s.type] ?? '#888',
+            text: idx === 0 ? ({
+              big_yang: '阳', buy_point: '买', half_sell: '减', break_ma5: '警', clear_all: '清',
+            }[s.type] ?? '') : '',
+            size: s.type === 'buy_point' || s.type === 'clear_all' ? 2 : 1.5,
+          }))
+        ).sort((a, b) => String(a.time) < String(b.time) ? -1 : 1);
+
+        try { createSeriesMarkers(histSeries, markers); } catch { /**/ }
+      }
     }
 
     // 预测 K 线（同花顺高级半透明风格）
@@ -389,7 +445,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         if (maData.length === 0) return;
         const maSeries = chart.addSeries(LineSeries, {
           color,
-          lineWidth:              1,
+          lineWidth:              period === 5 ? 2 : 1, // MA5加粗
           priceLineVisible:       false,
           lastValueVisible:       false,
           crosshairMarkerVisible: false,
@@ -656,12 +712,15 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       resizeObserver.observe(mainRef.current);
     }
 
-    // ── 十字光标跟随提取 MA 数据 ──────────────────────────────────────
+    // ── 十字光标跟随提取 MA 和 K 线数据 ──────────────────────────────────────
     const crosshairHandler = (param: any) => {
       if (isDisposed || !param || param.point === undefined || !param.time || param.point.x < 0 || param.point.y < 0) {
         setHoveredMAValues({});
+        setHoveredBar(null);
         return;
       }
+      
+      // 提取 MA
       const values: Record<number, number | null> = {};
       Object.entries(maSeriesMap).forEach(([periodStr, series]) => {
         const period = Number(periodStr);
@@ -669,6 +728,32 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         values[period] = data?.value ?? null;
       });
       setHoveredMAValues(values);
+
+      // 提取 K 线 OHLC 和 Volume
+      const timeStr = typeof param.time === 'object' ? `${param.time.year}-${String(param.time.month).padStart(2, '0')}-${String(param.time.day).padStart(2, '0')}` : String(param.time);
+      const allData = [...historicalData, ...predictedData];
+      const barIdx = allData.findIndex(d => String(d.time) === timeStr);
+      
+      if (barIdx >= 0) {
+        const bar = allData[barIdx];
+        const prevBar = barIdx > 0 ? allData[barIdx - 1] : null;
+        const refPrice = prevBar ? Number(prevBar.close) : Number(bar.open);
+        const closePrice = Number(bar.close);
+        const changePct = refPrice > 0 ? ((closePrice - refPrice) / refPrice) * 100 : 0;
+        
+        setHoveredBar({
+          time: (bar as any).date || bar.time,
+          open: Number(bar.open),
+          high: Number(bar.high),
+          low: Number(bar.low),
+          close: closePrice,
+          volume: bar.volume,
+          changePct,
+          isUp: closePrice >= refPrice
+        });
+      } else {
+        setHoveredBar(null);
+      }
     };
     chart.subscribeCrosshairMove(crosshairHandler);
 
@@ -701,20 +786,56 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         />
       )}
 
-      {/* MA 均线图例 */}
-      {showMA && historicalData.length > 0 && (
-        <div
-          style={{
-            position:   'absolute',
-            top:        predictedData.length > 0 ? 56 : 8,
-            left:       8,
-            zIndex:     20,
-            display:    'flex',
-            alignItems: 'center',
-            gap:        '0.5rem',
-            pointerEvents: 'none',
-          }}
-        >
+      {/* 顶部信息栏：OHLC 和 MA 均线图例 */}
+      <div
+        style={{
+          position:   'absolute',
+          top:        8,
+          left:       8,
+          zIndex:     20,
+          display:    'flex',
+          flexDirection: 'column',
+          gap:        '4px',
+          pointerEvents: 'none',
+        }}
+      >
+        {/* OHLC 悬浮信息 */}
+        {hoveredBar && (
+          <div className="flex items-center gap-2.5 text-[11px] font-mono tracking-tight bg-card/60 px-2 py-0.5 rounded shadow-sm backdrop-blur-md border border-border/50">
+            <span className="font-semibold text-foreground">{hoveredBar.time}</span>
+            <span>
+              <span className="text-secondary-text mr-0.5">开</span>
+              <span className={hoveredBar.open >= (hoveredBar.close - (hoveredBar.close * (hoveredBar.changePct || 0) / 100)) ? 'text-red-500' : 'text-green-500'}>{hoveredBar.open.toFixed(2)}</span>
+            </span>
+            <span>
+              <span className="text-secondary-text mr-0.5">高</span>
+              <span className={hoveredBar.high >= (hoveredBar.close - (hoveredBar.close * (hoveredBar.changePct || 0) / 100)) ? 'text-red-500' : 'text-green-500'}>{hoveredBar.high.toFixed(2)}</span>
+            </span>
+            <span>
+              <span className="text-secondary-text mr-0.5">低</span>
+              <span className={hoveredBar.low >= (hoveredBar.close - (hoveredBar.close * (hoveredBar.changePct || 0) / 100)) ? 'text-red-500' : 'text-green-500'}>{hoveredBar.low.toFixed(2)}</span>
+            </span>
+            <span>
+              <span className="text-secondary-text mr-0.5">收</span>
+              <span className={hoveredBar.isUp ? 'text-red-500' : 'text-green-500 font-bold'}>{hoveredBar.close.toFixed(2)}</span>
+            </span>
+            {hoveredBar.changePct !== undefined && (
+              <span className={hoveredBar.isUp ? 'text-red-500' : 'text-green-500'}>
+                {hoveredBar.isUp ? '+' : ''}{hoveredBar.changePct.toFixed(2)}%
+              </span>
+            )}
+            {hoveredBar.volume !== undefined && hoveredBar.volume > 0 && (
+              <span>
+                <span className="text-secondary-text mr-0.5">量</span>
+                <span className="text-foreground">{formatVolume(hoveredBar.volume)}</span>
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* MA 均线 */}
+        {showMA && historicalData.length > 0 && (
+          <div className="flex items-center gap-2">
           {MA_CONFIG.filter(({ period }) => historicalData.length >= period).map(({ period, color, label }) => (
             <span
               key={period}
@@ -781,8 +902,9 @@ export const KLineChart: React.FC<KLineChartProps> = ({
               </div>
             )}
           </div>
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
       {/* 同花顺风格：顶部预测标识与标尺 */}
       {predictedData.length > 0 && historicalData.length > 0 && (() => {

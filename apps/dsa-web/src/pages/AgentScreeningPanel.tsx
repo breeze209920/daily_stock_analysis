@@ -171,9 +171,10 @@ export const AgentScreeningPanel: React.FC = () => {
 
   const handleTrackAll = async () => {
     const finalStocks = taskStatus?.final_stocks || lastFinalStocks || [];
-    if (!finalStocks.length) return;
+    const safeFinalStocks = Array.isArray(finalStocks) ? finalStocks : [];
+    if (!safeFinalStocks.length) return;
     
-    const untrackedStocks = finalStocks.filter((s: any) => !trackedStocks[s.code]);
+    const untrackedStocks = safeFinalStocks.filter((s: any) => !trackedStocks[s.code]);
     if (!untrackedStocks.length) return;
 
     try {
@@ -252,7 +253,8 @@ export const AgentScreeningPanel: React.FC = () => {
     try {
       setActionError('');
       setTaskStatus(null);
-      const activeIds = prompts.filter(p => p.is_active).map(p => p._id);
+      const safePrompts = Array.isArray(prompts) ? prompts : [];
+      const activeIds = safePrompts.filter(p => p.is_active).map(p => p._id);
       if (activeIds.length === 0) { setActionError('请至少启用一条提示词再开始筛选'); return; }
       const { task_id } = await screeningApi.execute(activeIds, selectedModel);
       setActiveTaskId(task_id);
@@ -290,9 +292,10 @@ export const AgentScreeningPanel: React.FC = () => {
     const target = filteredPrompts[idx + direction];
     if (!current || !target) return;
     
-    const newOrder = [...prompts];
-    const currentGlobalIdx = prompts.findIndex(p => p._id === current._id);
-    const targetGlobalIdx = prompts.findIndex(p => p._id === target._id);
+    const safePrompts = Array.isArray(prompts) ? prompts : [];
+    const newOrder = [...safePrompts];
+    const currentGlobalIdx = safePrompts.findIndex(p => p._id === current._id);
+    const targetGlobalIdx = safePrompts.findIndex(p => p._id === target._id);
     
     if (currentGlobalIdx === -1 || targetGlobalIdx === -1) return;
     
@@ -357,8 +360,9 @@ export const AgentScreeningPanel: React.FC = () => {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const activeCount = prompts.filter(p => p.is_active).length;
-  const filteredPrompts = prompts.filter(p => p.name.includes(searchQuery) || p.content.includes(searchQuery));
+  const safePrompts = Array.isArray(prompts) ? prompts : [];
+  const activeCount = safePrompts.filter(p => p.is_active).length;
+  const filteredPrompts = safePrompts.filter(p => p.name.includes(searchQuery) || p.content.includes(searchQuery));
 
   // Progress calculation
   const progressPct = taskStatus

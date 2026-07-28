@@ -1,74 +1,35 @@
-/**
- * MultiPeriodKLineChart
- *
- * 个股多周期同屏 K 线图表组件
- * - 支持 N 个周期叠加（日/周/月/分钟线）
- * - 每个周期使用不同线型 + 不同颜色区分
- * - 历史 AI 分析分值节点标注，点击跳转报告
- * - MACD 子图面板
- * - 技术评分徽章展示
- *
- * 依赖：lightweight-charts v5（addSeries API）
- */
-
 import type React from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import {
-  createChart,
-  ColorType,
-  CrosshairMode,
-  LineStyle,
-  CandlestickSeries,
-  LineSeries,
-  HistogramSeries,
-  createSeriesMarkers,
-  type IChartApi,
-  type ISeriesApi,
-  type SeriesType,
-  type Time,
-  type MouseEventParams,
-  type LogicalRange,
+  createChart, ColorType, CrosshairMode, LineStyle,
+  CandlestickSeries, LineSeries, AreaSeries, HistogramSeries, createSeriesMarkers,
+  type IChartApi, type ISeriesApi, type SeriesType, type Time, type MouseEventParams,
 } from 'lightweight-charts';
 import type { KLinePeriodData, KLinePeriod } from '../../api/kline';
-import { Maximize, Minimize } from 'lucide-react';
+import { calcMA5Strategy, type BarSignal } from '../../utils/ma5Strategy';
+import { useRealtimeQuote } from '../../hooks';
+import { Maximize, Minimize, Eye, EyeOff, AlertTriangle, CheckCircle, XCircle, Bell, BellOff } from 'lucide-react';
 
-// ─── 周期样式配置 ────────────────────────────────────────────────────────────
-
-interface PeriodStyle {
-  label: string;
-  upColor: string;
-  downColor: string;
-  maColor: string;
-  lineStyle: LineStyle;
-  lineWidth: 1 | 2 | 3;
-}
-
-const PERIOD_STYLES: Record<KLinePeriod, PeriodStyle> = {
-  day:    { label: '日线',  upColor: '#26a69a', downColor: '#ef5350', maColor: '#2196F3', lineStyle: LineStyle.Solid,       lineWidth: 2 },
-  week:   { label: '周线',  upColor: '#00bcd4', downColor: '#ff7043', maColor: '#9c27b0', lineStyle: LineStyle.Dashed,      lineWidth: 2 },
-  month:  { label: '月线',  upColor: '#4caf50', downColor: '#e91e63', maColor: '#ff9800', lineStyle: LineStyle.Dotted,      lineWidth: 3 },
-  '60min':{ label: '60分',  upColor: '#26a69a', downColor: '#ef5350', maColor: '#607d8b', lineStyle: LineStyle.LargeDashed,  lineWidth: 1 },
-  '30min':{ label: '30分',  upColor: '#00bcd4', downColor: '#ff7043', maColor: '#795548', lineStyle: LineStyle.SparseDotted, lineWidth: 1 },
-  '15min':{ label: '15分',  upColor: '#4caf50', downColor: '#e91e63', maColor: '#009688', lineStyle: LineStyle.Dotted,      lineWidth: 1 },
-  '5min': { label: '5分',   upColor: '#8bc34a', downColor: '#ff5722', maColor: '#3f51b5', lineStyle: LineStyle.Dashed,      lineWidth: 1 },
+const PERIOD_LABELS: Record<string, string> = {
+  day: '日线', week: '周线', month: '月线',
+  '60min': '60分', '30min': '30分', '15min': '15分', '5min': '5分', '1min': '分时'
 };
 
-function getSentimentColor(score: number): string {
-  if (score >= 75) return '#22c55e';
-  if (score >= 55) return '#84cc16';
-  if (score >= 45) return '#eab308';
-  if (score >= 25) return '#f97316';
-  return '#ef4444';
+function toChartTime(dateStr: string, isMinute: boolean): Time {
+  if (isMinute) {
+    const parts = dateStr.split(' ');
+    const datePart = parts[0];
+    const timePart = parts[1] || '00:00';
+    return (new Date(`${datePart}T${timePart}:00Z`).getTime() / 1000) as Time;
+  }
+  return dateStr.split(' ')[0] as Time;
 }
 
-// ─── Props ───────────────────────────────────────────────────────────────────
+function fmtVol(v: number): string {
+  if (v >= 1e8) return (v / 1e8).toFixed(2) + '亿';
+  if (v >= 1e4) return (v / 1e4).toFixed(2) + '万';
+  return String(v);
+}
 
 export interface MultiPeriodKLineChartProps {
   stockCode: string;
@@ -82,38 +43,57 @@ export interface MultiPeriodKLineChartProps {
   className?: string;
 }
 
-// ─── 组件 ────────────────────────────────────────────────────────────────────
+const SIGNAL_COLORS: Record<string, string> = {
+  big_yang: '#ff4d4f',
+  buy_point: '#52c41a',
+  half_sell: '#faad14',
+  break_ma5: '#ff7a00',
+  clear_all: '#cf1322',
+};
+
+const SIGNAL_SHAPES: Record<string, 'arrowUp' | 'arrowDown' | 'circle'> = {
+  big_yang: 'circle',
+  buy_point: 'arrowUp',
+  half_sell: 'arrowDown',
+  break_ma5: 'arrowDown',
+  clear_all: 'arrowDown',
+};
 
 export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
-  periods,
-  activePeriod: activePeriodProp,
-  showMACD = true,
-  height = 420,
-  onAnnotationClick,
-  isDark,
-  className = '',
+  stockCode, stockName, periods, activePeriod: activePeriodProp, height = 420,
+  onAnnotationClick, isDark, className = '',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const macdRef = useRef<HTMLDivElement>(null);
+  const volContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const macdChartRef = useRef<IChartApi | null>(null);
-  const seriesMapRef = useRef<Map<string, ISeriesApi<SeriesType>>>(new Map());
-  const maSeriesRef = useRef<ISeriesApi<SeriesType>[]>([]);
-  const macdSeriesRef = useRef<{
-    macd?: ISeriesApi<'Line'>;
-    signal?: ISeriesApi<'Line'>;
-    hist?: ISeriesApi<'Histogram'>;
-  }>({});
+  const volChartRef = useRef<IChartApi | null>(null);
+  const candleRef = useRef<ISeriesApi<SeriesType> | null>(null);
+  const vwapRef = useRef<ISeriesApi<SeriesType> | null>(null);
+  const ma5Ref = useRef<ISeriesApi<SeriesType> | null>(null);
+  const ma10Ref = useRef<ISeriesApi<SeriesType> | null>(null);
+  const ma20Ref = useRef<ISeriesApi<SeriesType> | null>(null);
+  const volSeriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
-
+  const [showMA10, setShowMA10] = useState(false);
+  const [showMA20, setShowMA20] = useState(false);
+  const [showVolume, setShowVolume] = useState(true);
+  const [alertPrice, setAlertPrice] = useState('');
+  const [showAlertInput, setShowAlertInput] = useState(false);
+  const [alertLines, setAlertLines] = useState<Array<{ price: number; id: string }>>([]);
   const activePeriod = activePeriodProp ?? (periods[0]?.period as KLinePeriod) ?? 'day';
   const [selectedPeriod, setSelectedPeriod] = useState<KLinePeriod>(activePeriod);
   const [tooltip, setTooltip] = useState<{
     date: string;
-    info: string;
-    score?: number;
-    reportId?: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    changePct: number;
+    isUp: boolean;
+    volume?: number;
+    volumeRatio?: number;
+    amount?: number;
   } | null>(null);
 
   const dark = isDark ?? document.documentElement.classList.contains('dark');
@@ -121,473 +101,532 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   const textColor = dark ? '#d1d5db' : '#374151';
   const gridColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
 
-  // ─── 主图初始化 ──────────────────────────────────────────────────────────
+  const activePData = useMemo(() => periods.find((p) => p.period === selectedPeriod), [periods, selectedPeriod]);
+  const strategy = useMemo(() => activePData ? calcMA5Strategy(activePData.bars) : null, [activePData]);
+
+  const activePDataRef = useRef(activePData);
+  const selectedPeriodRef = useRef(selectedPeriod);
+  useEffect(() => {
+    activePDataRef.current = activePData;
+    selectedPeriodRef.current = selectedPeriod;
+  }, [activePData, selectedPeriod]);
+
+  // 引入实时行情
+  const { quote } = useRealtimeQuote(stockCode, { enabled: true });
+
+  // 初始化图表
   useLayoutEffect(() => {
     if (!containerRef.current) return;
     const chart = createChart(containerRef.current, {
       layout: { background: { type: ColorType.Solid, color: bgColor }, textColor, fontSize: 11 },
-      grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
-      crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: gridColor, scaleMargins: { top: 0.08, bottom: 0.08 } },
-      timeScale: { 
-        borderColor: gridColor, 
-        timeVisible: true, 
-        secondsVisible: false,
-        rightOffset: 0,
-        fixRightEdge: true,
-        shiftVisibleRangeOnNewBar: true,
-        rightBarStaysOnScroll: true,
+      grid: { vertLines: { color: gridColor, style: LineStyle.SparseDotted }, horzLines: { color: gridColor, style: LineStyle.SparseDotted } },
+      crosshair: { 
+        mode: CrosshairMode.Normal,
+        vertLine: { width: 1, color: dark ? '#555' : '#aaa', style: LineStyle.Dashed, labelBackgroundColor: dark ? '#333' : '#666' },
+        horzLine: { width: 1, color: dark ? '#555' : '#aaa', style: LineStyle.Dashed, labelBackgroundColor: dark ? '#333' : '#666' }
       },
-      width: containerRef.current.clientWidth,
-      height,
+      rightPriceScale: { borderColor: gridColor, scaleMargins: { top: 0.1, bottom: 0.1 } },
+      timeScale: { borderColor: gridColor, timeVisible: true, secondsVisible: false, rightOffset: 0, fixRightEdge: true },
+      width: containerRef.current.clientWidth, height,
     });
     chartRef.current = chart;
 
     chart.subscribeCrosshairMove((param: MouseEventParams) => {
-      if (!param.point || !param.time) { setTooltip(null); return; }
-      const mainSeries = seriesMapRef.current.get(selectedPeriod);
-      if (!mainSeries) return;
-      const priceData = param.seriesData.get(mainSeries);
-      if (!priceData) { setTooltip(null); return; }
-      const dateStr = typeof param.time === 'string' ? param.time : String(param.time);
-      const activePData = periods.find((p) => p.period === selectedPeriod);
-      const annotatedBar = activePData?.bars.find((b) => b.date === dateStr);
-      const score = annotatedBar?.sentimentScore;
-      const reportId = annotatedBar?.reportId;
-
-      let info = dateStr;
-      if ('open' in priceData) {
-        const b = priceData as { open: number; high: number; low: number; close: number };
-        info = `O:${b.open}  H:${b.high}  L:${b.low}  C:${b.close}`;
-      } else if ('value' in priceData) {
-        info = `${(priceData as { value: number }).value}`;
+      if (!param.point || !param.time || !candleRef.current) { setTooltip(null); return; }
+      const pData = activePDataRef.current;
+      
+      let dateStr = '';
+      if (typeof param.time === 'number') {
+         const d = new Date(param.time * 1000);
+         const yr = d.getUTCFullYear();
+         const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+         const da = String(d.getUTCDate()).padStart(2, '0');
+         const hr = String(d.getUTCHours()).padStart(2, '0');
+         const mi = String(d.getUTCMinutes()).padStart(2, '0');
+         dateStr = `${yr}-${mo}-${da} ${hr}:${mi}`;
+      } else if (typeof param.time === 'object') {
+         dateStr = `${param.time.year}-${String(param.time.month).padStart(2, '0')}-${String(param.time.day).padStart(2, '0')}`;
+      } else {
+         dateStr = String(param.time);
       }
-      setTooltip({ date: dateStr, info, score, reportId });
+      
+      const rawBar = pData?.bars.find((b) => b.date === dateStr || b.date.startsWith(dateStr));
+      if (rawBar && rawBar.open != null && rawBar.close != null) {
+        const changePct = ((rawBar.close - rawBar.open) / rawBar.open) * 100;
+        setTooltip({
+          date: rawBar.date,
+          open: rawBar.open,
+          high: rawBar.high || rawBar.close,
+          low: rawBar.low || rawBar.close,
+          close: rawBar.close,
+          changePct,
+          isUp: rawBar.close >= rawBar.open,
+          volume: rawBar.volume,
+          volumeRatio: rawBar.volumeRatio,
+          amount: rawBar.amount,
+        });
+      } else {
+        setTooltip(null);
+      }
     });
+    // 同步成交量图十字线
+    if (volChartRef.current) {
+      chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (range) try { volChartRef.current?.timeScale().setVisibleLogicalRange(range); } catch {/**/}
+      });
+    }
 
-    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
-    let currentWidth = 0;
     const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const w = Math.floor(entry.contentRect.width);
-      if (w > 0 && Math.abs(w - currentWidth) > 1) {
-        currentWidth = w;
-        if (resizeTimer !== null) clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => {
-          try {
-            chart.applyOptions({ width: w });
-          } catch { /* ignore: chart may already be removed when resize fires */ }
-        }, 100);
-      }
+      const w = Math.floor(entries[0]?.contentRect.width ?? 0);
+      if (w > 0) { try { chart.applyOptions({ width: w }); } catch { /**/ } }
     });
     observer.observe(containerRef.current);
 
-    observer.observe(containerRef.current);
-
-    // 捕获 ref 当前值，避免 cleanup 时 ref 已变更
-    const seriesMap = seriesMapRef.current;
-    const maSeriesArr = maSeriesRef;
-
-    return () => {
-      if (resizeTimer !== null) clearTimeout(resizeTimer);
-      observer.disconnect();
-      chart.remove();
-      chartRef.current = null;
-      seriesMap.clear();
-      maSeriesArr.current = [];
-    };
+    return () => { observer.disconnect(); chart.remove(); chartRef.current = null; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dark]);
 
-  // ─── MACD 子图初始化 ─────────────────────────────────────────────────────
-  useLayoutEffect(() => {
-    if (!showMACD || !macdRef.current) return;
-    const chart = createChart(macdRef.current, {
-      layout: { background: { type: ColorType.Solid, color: bgColor }, textColor, fontSize: 10 },
-      grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
-      rightPriceScale: { borderColor: gridColor, scaleMargins: { top: 0.1, bottom: 0.1 } },
-      timeScale: { 
-        borderColor: gridColor, 
-        timeVisible: true, 
-        secondsVisible: false,
-        rightOffset: 0,
-        fixRightEdge: true,
-        shiftVisibleRangeOnNewBar: true,
-        rightBarStaysOnScroll: true,
-      },
-      crosshair: { mode: CrosshairMode.Normal },
-      width: macdRef.current.clientWidth,
-      height: 120,
-    });
-    macdChartRef.current = chart;
-
-    // lightweight-charts v5: 使用 addSeries(SeriesConstructor, options)
-    macdSeriesRef.current.macd = chart.addSeries(LineSeries, {
-      color: '#2196F3', lineWidth: 1, title: 'DIF',
-    });
-    macdSeriesRef.current.signal = chart.addSeries(LineSeries, {
-      color: '#FF9800', lineWidth: 1, title: 'DEA',
-    });
-    macdSeriesRef.current.hist = chart.addSeries(HistogramSeries, {
-      color: '#26a69a',
-      priceFormat: { type: 'price', precision: 4, minMove: 0.0001 },
-      title: 'MACD',
-    });
-
-    let macdResizeTimer: ReturnType<typeof setTimeout> | null = null;
-    let macdCurrentWidth = 0;
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const w = Math.floor(entry.contentRect.width);
-      if (w > 0 && Math.abs(w - macdCurrentWidth) > 1) {
-        macdCurrentWidth = w;
-        if (macdResizeTimer !== null) clearTimeout(macdResizeTimer);
-        macdResizeTimer = setTimeout(() => {
-          try {
-            chart.applyOptions({ width: w });
-          } catch { /* ignore: chart may already be removed when resize fires */ }
-        }, 100);
-      }
-    });
-    observer.observe(macdRef.current);
-
-    return () => {
-      if (macdResizeTimer !== null) clearTimeout(macdResizeTimer);
-      observer.disconnect();
-      chart.remove();
-      macdChartRef.current = null;
-      macdSeriesRef.current = {};
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showMACD, dark]);
-
-  // ─── 数据渲染 ────────────────────────────────────────────────────────────
+  // 渲染数据
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || periods.length === 0) return;
+    if (!chart || !activePData || activePData.bars.length === 0) return;
 
-    const activePData = periods.find((p) => p.period === selectedPeriod);
-    if (!activePData || activePData.bars.length === 0) return;
-
-    const style = PERIOD_STYLES[selectedPeriod] ?? PERIOD_STYLES.day;
-
-    // 清除旧 series
-    seriesMapRef.current.forEach((s) => { try { chart.removeSeries(s); } catch { /* ignore */ } });
-    seriesMapRef.current.clear();
-    maSeriesRef.current.forEach((s) => { try { chart.removeSeries(s); } catch { /* ignore */ } });
-    maSeriesRef.current = [];
-
-    // 主 K 线 series（v5 API）
-    const mainSeries = chart.addSeries(CandlestickSeries, {
-      upColor: style.upColor,
-      downColor: style.downColor,
-      borderUpColor: style.upColor,
-      borderDownColor: style.downColor,
-      wickUpColor: style.upColor,
-      wickDownColor: style.downColor,
+    // 清除旧系列
+    [candleRef, vwapRef, ma5Ref, ma10Ref, ma20Ref].forEach((r) => {
+      if (r.current) { try { chart.removeSeries(r.current); } catch { /**/ } r.current = null; }
     });
-    seriesMapRef.current.set(selectedPeriod, mainSeries);
 
-    const candles = activePData.bars
-      .filter((b) => b.open != null && b.high != null && b.low != null && b.close != null)
-      .map((b) => ({
-        time: b.date as Time,
-        open: b.open!,
-        high: b.high!,
-        low: b.low!,
-        close: b.close!,
-      }));
-
-
-
-    mainSeries.setData(candles);
-
-    // MA 线
-    const maColors = ['#2196F3', '#FF9800', '#9C27B0'];
-    (['ma5', 'ma10', 'ma20'] as const).forEach((key, idx) => {
-      const maData = activePData.bars
-        .filter((b) => b[key] != null)
-        .map((b) => ({ time: b.date as Time, value: b[key]! }));
-      if (maData.length === 0) return;
-      const s = chart.addSeries(LineSeries, {
-        color: maColors[idx],
+    const validBars = activePData.bars.filter((b) => b.open != null && b.close != null);
+    
+    // 如果是分时线 (1min)，则渲染为主线图 + 均价线
+    if (selectedPeriod === '1min') {
+      const areaSeries = chart.addSeries(AreaSeries, {
+        lineColor: '#2196f3',
+        topColor: 'rgba(33, 150, 243, 0.4)',
+        bottomColor: 'rgba(33, 150, 243, 0.0)',
+        lineWidth: 2,
+        priceLineVisible: true,
+      });
+      candleRef.current = areaSeries;
+      const areaData = validBars.map((b) => ({ time: toChartTime(b.date, true), value: b.close! }));
+      areaSeries.setData(areaData);
+      
+      // 均价线计算 (VWAP: sum(close*volume)/sum(volume))
+      const vwapSeries = chart.addSeries(LineSeries, {
+        color: '#FFD700',
         lineWidth: 1,
         lineStyle: LineStyle.Solid,
         priceLineVisible: false,
-        lastValueVisible: false,
-        title: key.toUpperCase(),
+        lastValueVisible: true,
+        title: '均价',
       });
-      s.setData(maData);
-      maSeriesRef.current.push(s);
-    });
+      vwapRef.current = vwapSeries;
+      let cumVol = 0;
+      let cumAmount = 0;
+      const vwapData = validBars.map((b) => {
+        const vol = b.volume || 0;
+        cumVol += vol;
+        cumAmount += (b.close || 0) * vol;
+        return {
+          time: toChartTime(b.date, true),
+          value: cumVol > 0 ? cumAmount / cumVol : b.close!
+        };
+      });
+      vwapSeries.setData(vwapData);
+      
+      // 昨收基准线 (用第一个K线的开盘价作为近似昨收)
+      if (validBars.length > 0) {
+        const basePrice = validBars[0].open!;
+        areaSeries.createPriceLine({
+          price: basePrice,
+          color: dark ? 'rgba(255, 255, 255, 0.4)' : 'rgba(0, 0, 0, 0.4)',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+        });
+      }
+    } else {
+      // 蜡烛图
+      const candle = chart.addSeries(CandlestickSeries, {
+        upColor: '#ef5350', downColor: '#26a69a',
+        borderUpColor: '#ef5350', borderDownColor: '#26a69a',
+        wickUpColor: '#ef5350', wickDownColor: '#26a69a',
+      });
+      candleRef.current = candle;
+      const isMinute = selectedPeriod !== 'day' && selectedPeriod !== 'week' && selectedPeriod !== 'month';
+      const candles = validBars.map((b) => ({ time: toChartTime(b.date, isMinute), open: b.open!, high: b.high!, low: b.low!, close: b.close! }));
+      candle.setData(candles);
 
-    // 分值气泡 markers
-    const markers = activePData.bars
-      .filter((b) => b.sentimentScore != null && b.reportId != null)
-      .map((b) => ({
-        time: b.date as Time,
-        position: 'aboveBar' as const,
-        shape: 'circle' as const,
-        color: getSentimentColor(b.sentimentScore!),
-        text: String(b.sentimentScore),
-        size: 1.5,
-      }));
-    if (markers.length > 0) {
-      try {
-        // lightweight-charts v5: createSeriesMarkers
-        createSeriesMarkers(mainSeries, markers);
-      } catch {
-        // 如果不支持，静默失败
+      // 贴价预警线
+      for (const al of alertLines) {
+        try {
+          candle.createPriceLine({
+            price: al.price,
+            color: '#faad14',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `预警 ${al.price}`,
+          });
+        } catch {/**/}
       }
     }
 
-    // 叠加其他周期折线
-    periods
-      .filter((p) => p.period !== selectedPeriod && p.bars.length > 0)
-      .forEach((pd) => {
-        const ps = PERIOD_STYLES[pd.period as KLinePeriod] ?? PERIOD_STYLES.day;
-        const lineData = pd.bars
-          .filter((b) => b.close != null)
-          .map((b) => ({ time: b.date as Time, value: b.close! }));
-        if (lineData.length === 0) return;
-        const ls = chart.addSeries(LineSeries, {
-          color: ps.maColor,
-          lineWidth: ps.lineWidth,
-          lineStyle: ps.lineStyle,
-          priceLineVisible: false,
-          lastValueVisible: true,
-          title: ps.label,
-        });
-        ls.setData(lineData);
-        seriesMapRef.current.set(pd.period, ls);
+    // MA均线：仅在非分时线下显示
+    if (selectedPeriod !== '1min') {
+      // MA5（主力均线，始终显示，橙色加粗）
+      const ma5Series = chart.addSeries(LineSeries, {
+        color: '#f97316', lineWidth: 2, lineStyle: LineStyle.Solid,
+        priceLineVisible: false, lastValueVisible: true, title: 'MA5',
       });
+      ma5Ref.current = ma5Series;
+      const ma5Data = activePData.bars.filter((b) => b.ma5 != null).map((b) => ({ time: toChartTime(b.date, false), value: b.ma5! }));
+      ma5Series.setData(ma5Data);
 
-    // 默认缩放至最近 60 根 K 线
-    const totalLen = candles.length;
-    const visibleBars = 60;
-    const hardRight = totalLen;
-    const applyInitialZoom = () => {
-      try {
-        chart.timeScale().setVisibleLogicalRange({
-          from: Math.max(0, totalLen - visibleBars) as unknown as number,
-          to: totalLen as unknown as number,
-        } as LogicalRange);
-      } catch { /* ignore */ }
-    };
-    applyInitialZoom();
-    setTimeout(applyInitialZoom, 60);
-
-    let isSyncing = false;
-    const allCharts = [chart, macdChartRef.current].filter(Boolean) as import('lightweight-charts').IChartApi[];
-    allCharts.forEach((c) => {
-      c.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-        if (!range || isSyncing) return;
-        isSyncing = true;
-
-        const span = range.to - range.from;
-        let newTo = Math.min(range.to, hardRight);
-        let newFrom = newTo - span;
-        if (newFrom < -1) { newFrom = -1; newTo = newFrom + span; }
-
-        const clamped = { from: newFrom as any, to: newTo as any };
-        const needsFix = Math.abs(range.to - newTo) > 0.5 || Math.abs(range.from - newFrom) > 0.5;
-        if (needsFix) {
-          try { c.timeScale().setVisibleLogicalRange(clamped); } catch { /* ignore */ }
-        }
-        
-        // Sync with other chart
-        allCharts.forEach((other) => {
-          if (other !== c) {
-            try { other.timeScale().setVisibleLogicalRange(clamped); } catch { /* ignore */ }
-          }
-        });
-
-        requestAnimationFrame(() => { isSyncing = false; });
+      // MA10（可选）
+      const ma10Series = chart.addSeries(LineSeries, {
+        color: '#8b5cf6', lineWidth: 1, lineStyle: LineStyle.Dashed,
+        priceLineVisible: false, lastValueVisible: false, title: 'MA10', visible: showMA10,
       });
-    });
+      ma10Ref.current = ma10Series;
+      const ma10Data = activePData.bars.filter((b) => b.ma10 != null).map((b) => ({ time: toChartTime(b.date, false), value: b.ma10! }));
+      ma10Series.setData(ma10Data);
 
-
-
-    // MACD 子图数据
-    if (showMACD && macdChartRef.current && macdSeriesRef.current.macd) {
-      const macdData = activePData.bars
-        .filter((b) => b.macd != null)
-        .map((b) => ({ time: b.date as Time, value: b.macd! }));
-      const signalData = activePData.bars
-        .filter((b) => b.macdSignal != null)
-        .map((b) => ({ time: b.date as Time, value: b.macdSignal! }));
-      const histData = activePData.bars
-        .filter((b) => b.macdHist != null)
-        .map((b) => ({
-          time: b.date as Time,
-          value: b.macdHist!,
-          color: (b.macdHist ?? 0) >= 0 ? '#26a69a' : '#ef5350',
-        }));
-      macdSeriesRef.current.macd.setData(macdData);
-      macdSeriesRef.current.signal?.setData(signalData);
-      macdSeriesRef.current.hist?.setData(histData as Parameters<typeof macdSeriesRef.current.hist.setData>[0]);
-      const applyMacdZoom = () => {
-        try {
-          macdChartRef.current?.timeScale().setVisibleLogicalRange({
-            from: Math.max(0, totalLen - visibleBars) as unknown as number,
-            to: totalLen as unknown as number,
-          } as import('lightweight-charts').LogicalRange);
-        } catch { /* ignore */ }
-      };
-      applyMacdZoom();
-      setTimeout(applyMacdZoom, 60);
+      // MA20（可选）
+      const ma20Series = chart.addSeries(LineSeries, {
+        color: '#06b6d4', lineWidth: 1, lineStyle: LineStyle.Dotted,
+        priceLineVisible: false, lastValueVisible: false, title: 'MA20', visible: showMA20,
+      });
+      ma20Ref.current = ma20Series;
+      const ma20Data = activePData.bars.filter((b) => b.ma20 != null).map((b) => ({ time: toChartTime(b.date, false), value: b.ma20! }));
+      ma20Series.setData(ma20Data);
     }
-  }, [periods, selectedPeriod, showMACD]);
+
+    // 五大规则信号标记
+    if (strategy && strategy.signals.length > 0) {
+      const signalsByDate = new Map<string, BarSignal[]>();
+      strategy.signals.forEach((s) => {
+        if (!signalsByDate.has(s.date)) signalsByDate.set(s.date, []);
+        signalsByDate.get(s.date)!.push(s);
+      });
+
+      const isMinute = selectedPeriod !== 'day' && selectedPeriod !== 'week' && selectedPeriod !== 'month';
+      const markers = Array.from(signalsByDate.entries()).flatMap(([date, sigs]) =>
+        sigs.map((s, idx) => ({
+          time: toChartTime(date, isMinute),
+          position: (s.type === 'buy_point' || s.type === 'big_yang') ? 'belowBar' as const : 'aboveBar' as const,
+          shape: SIGNAL_SHAPES[s.type] ?? ('circle' as const),
+          color: SIGNAL_COLORS[s.type] ?? '#888',
+          text: idx === 0 ? ({
+            big_yang: '阳', buy_point: '买', half_sell: '减', break_ma5: '警', clear_all: '清',
+          }[s.type] ?? '') : '',
+          size: s.type === 'buy_point' || s.type === 'clear_all' ? 2 : 1.5,
+        }))
+      ).sort((a, b) => String(a.time) < String(b.time) ? -1 : 1);
+
+      if (candleRef.current) {
+        try { createSeriesMarkers(candleRef.current, markers); } catch { /**/ }
+      }
+    }
+
+    // 显示最近60根，分时图默认显示一天(240根)
+    const total = validBars.length;
+    const from = Math.max(0, total - (selectedPeriod === '1min' ? 240 : 60));
+    setTimeout(() => {
+      try { chart.timeScale().setVisibleLogicalRange({ from: from as any, to: total as any }); } catch { /**/ }
+    }, 60);
+  }, [activePData, strategy, showMA10, showMA20, selectedPeriod, dark, alertLines, stockCode, stockName]);
+
+  // 实时更新最后一个K线
+  useEffect(() => {
+    if (!quote || !activePData || activePData.bars.length === 0) return;
+    const lastBar = activePData.bars[activePData.bars.length - 1];
+    
+    // 如果日期匹配（如果是日K，日期匹配；如果是分钟，我们简单将当前价格合并到最后一个bar。严格来说分钟需匹配时间，这里先做粗略覆盖，保证视觉上跳动）
+    if (selectedPeriod === 'day' && quote.updatedAt && !lastBar.date.startsWith(quote.updatedAt.split('T')[0])) return;
+
+    const newClose = quote.price ?? lastBar.close ?? 0;
+    const newHigh = Math.max(lastBar.high || newClose, newClose);
+    const newLow = Math.min(lastBar.low || newClose, newClose);
+
+    try {
+      const isMinute = selectedPeriod !== 'day' && selectedPeriod !== 'week' && selectedPeriod !== 'month';
+      if (selectedPeriod === '1min' && candleRef.current) {
+        candleRef.current.update({ time: toChartTime(lastBar.date, true), value: newClose });
+      } else if (candleRef.current) {
+        candleRef.current.update({ time: toChartTime(lastBar.date, isMinute), open: lastBar.open!, high: newHigh, low: newLow, close: newClose });
+      }
+      
+      // 更新成交量
+      if (volSeriesRef.current && quote.volume != null) {
+        const isUp = newClose >= lastBar.open!;
+        volSeriesRef.current.update({
+          time: toChartTime(lastBar.date, isMinute),
+          value: Math.max(lastBar.volume || 0, quote.volume),
+          color: isUp ? 'rgba(239,83,80,0.7)' : 'rgba(38,166,154,0.7)',
+        });
+      }
+    } catch {/**/}
+  }, [quote, activePData, selectedPeriod]);
+
+  // 成交量副图渲染
+  useEffect(() => {
+    if (!volContainerRef.current || !showVolume) return;
+    
+    const existingChart = volChartRef.current;
+    if (existingChart) { try { existingChart.remove(); } catch {/**/} volChartRef.current = null; }
+    if (volSeriesRef.current) volSeriesRef.current = null;
+    if (!activePData || activePData.bars.length === 0) return;
+
+    const textColor = dark ? '#d1d5db' : '#374151';
+    const gridColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+    const vc = createChart(volContainerRef.current, {
+      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor, fontSize: 10 },
+      grid: { vertLines: { color: 'transparent' }, horzLines: { color: gridColor } },
+      crosshair: { mode: CrosshairMode.Normal },
+      rightPriceScale: { borderColor: gridColor, scaleMargins: { top: 0.1, bottom: 0 } },
+      timeScale: { borderColor: gridColor, timeVisible: true, secondsVisible: false, rightOffset: 0, fixRightEdge: true },
+      handleScale: false,
+      width: volContainerRef.current.clientWidth,
+      height: 80,
+    });
+    volChartRef.current = vc;
+
+    const volBars = activePData.bars.filter((b) => b.volume != null && b.open != null && b.close != null);
+    const volSeries = vc.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, color: '#26a69a' });
+    volSeriesRef.current = volSeries;
+    const isMinute = selectedPeriod !== 'day' && selectedPeriod !== 'week' && selectedPeriod !== 'month';
+    volSeries.setData(volBars.map((b) => ({
+      time: toChartTime(b.date, isMinute),
+      value: b.volume!,
+      color: (b.close! >= b.open!) ? 'rgba(239,83,80,0.7)' : 'rgba(38,166,154,0.7)',
+    })));
+
+    // 同步主图时间轴
+    if (chartRef.current) {
+      const range = chartRef.current.timeScale().getVisibleLogicalRange();
+      if (range) try { vc.timeScale().setVisibleLogicalRange(range); } catch {/**/}
+      chartRef.current.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+        if (r) try { vc.timeScale().setVisibleLogicalRange(r); } catch {/**/}
+      });
+    }
+
+    const obs = new ResizeObserver((entries) => {
+      const w = Math.floor(entries[0]?.contentRect.width ?? 0);
+      if (w > 0) try { vc.applyOptions({ width: w }); } catch {/**/}
+    });
+    obs.observe(volContainerRef.current);
+    return () => { obs.disconnect(); try { vc.remove(); } catch {/**/} volChartRef.current = null; };
+  }, [activePData, showVolume, selectedPeriod, dark]);
 
   // 同步外部 activePeriod
   useEffect(() => {
-    if (activePeriodProp && activePeriodProp !== selectedPeriod) {
-      setSelectedPeriod(activePeriodProp);
-    }
+    if (activePeriodProp && activePeriodProp !== selectedPeriod) setSelectedPeriod(activePeriodProp);
   }, [activePeriodProp, selectedPeriod]);
 
-  const activeTechScore = useMemo(
-    () => periods.find((p) => p.period === selectedPeriod)?.technicalScore,
-    [periods, selectedPeriod],
-  );
-
   const handleTooltipClick = useCallback(() => {
-    if (tooltip?.reportId && onAnnotationClick) {
-      onAnnotationClick(tooltip.reportId);
+    if (tooltip && onAnnotationClick) {
+      const bar = activePData?.bars.find((b) => b.date === tooltip.date);
+      if (bar?.reportId) onAnnotationClick(bar.reportId);
     }
-  }, [tooltip, onAnnotationClick]);
+  }, [tooltip, onAnnotationClick, activePData]);
 
-  const toggleFullscreen = () => {
-    setIsFullscreen(!isFullscreen);
-  };
+  // 入场状态样式
+  const statusStyle = strategy ? {
+    allowed: { bg: 'bg-green-500/15 border-green-500/40', text: 'text-green-400', icon: <CheckCircle className="h-4 w-4" />, label: '✅ 可以入场' },
+    caution: { bg: 'bg-yellow-500/15 border-yellow-500/40', text: 'text-yellow-400', icon: <AlertTriangle className="h-4 w-4" />, label: '⚠️ 谨慎观望' },
+    forbidden: { bg: 'bg-red-500/15 border-red-500/40', text: 'text-red-400', icon: <XCircle className="h-4 w-4" />, label: '🚫 禁止入场' },
+  }[strategy.entryStatus] : null;
 
   return (
-    <div className={`flex flex-col gap-1 ${isFullscreen ? 'fixed inset-0 z-50 bg-background p-4 h-screen w-screen' : className}`}>
+    <div className={`flex flex-col gap-2 ${isFullscreen ? 'fixed inset-0 z-50 bg-background p-4' : className}`}>
+      {/* 入场信号横幅 */}
+      {strategy && statusStyle && (
+        <div className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 ${statusStyle.bg}`}>
+          <span className={statusStyle.text}>{statusStyle.icon}</span>
+          <span className={`font-bold text-sm ${statusStyle.text}`}>{statusStyle.label}</span>
+          <span className={`text-xs ${statusStyle.text} opacity-80 ml-1`}>{strategy.entryReason}</span>
+          <div className="ml-auto flex items-center gap-3 text-xs text-secondary-text">
+            {strategy.ma5BiasPct != null && (
+              <span>偏MA5: <span className={strategy.ma5BiasPct >= 0 ? 'text-red-400' : 'text-green-400'}>{strategy.ma5BiasPct >= 0 ? '+' : ''}{strategy.ma5BiasPct.toFixed(1)}%</span></span>
+            )}
+            {strategy.consecutiveBelowMA5 > 0 && (
+              <span className="text-orange-400">连续破MA5: {strategy.consecutiveBelowMA5}天</span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 工具栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+      <div className="flex items-center justify-between gap-2 px-1 overflow-x-auto whitespace-nowrap scrollbar-hide sm:flex-wrap">
         {/* 周期切换 */}
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0 py-1">
           {periods.map((p) => {
-            const ps = PERIOD_STYLES[p.period as KLinePeriod] ?? PERIOD_STYLES.day;
             const isActive = p.period === selectedPeriod;
             return (
               <button
-                key={p.period}
-                type="button"
+                key={p.period} type="button"
                 onClick={() => setSelectedPeriod(p.period as KLinePeriod)}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
-                  isActive
-                    ? 'bg-primary/15 text-primary ring-1 ring-primary/40'
-                    : 'text-secondary-text hover:bg-hover hover:text-foreground'
+                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
+                  isActive ? 'bg-primary/15 text-primary ring-1 ring-primary/40' : 'text-secondary-text hover:bg-hover hover:text-foreground'
                 }`}
               >
-                <span
-                  className="inline-block h-0.5 w-4 rounded-full"
-                  style={{ backgroundColor: ps.upColor, opacity: isActive ? 1 : 0.5 }}
-                />
-                {p.periodLabel || ps.label}
-                {p.error && <span className="ml-1 text-red-400">!</span>}
+                {p.periodLabel || PERIOD_LABELS[p.period] || p.period}
               </button>
             );
           })}
         </div>
 
-        {/* 技术评分徽章 */}
-        {activeTechScore && (
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            {activeTechScore.compositeScore != null && (
-              <span
-                className="rounded-full px-2 py-0.5 font-semibold ring-1"
-                style={{
-                  backgroundColor: `${getSentimentColor(activeTechScore.compositeScore)}22`,
-                  color: getSentimentColor(activeTechScore.compositeScore),
-                }}
-              >
-                综合 {activeTechScore.compositeScore}
-              </span>
-            )}
-            {activeTechScore.maAlignment && (
-              <span className={`rounded-full px-2 py-0.5 ring-1 ${
-                activeTechScore.maAlignment === 'bullish'
-                  ? 'bg-green-500/10 text-green-400 ring-green-500/30'
-                  : activeTechScore.maAlignment === 'bearish'
-                  ? 'bg-red-500/10 text-red-400 ring-red-500/30'
-                  : 'bg-yellow-500/10 text-yellow-400 ring-yellow-500/30'
-              }`}>
-                {activeTechScore.maAlignment === 'bullish' ? '多头排列' : activeTechScore.maAlignment === 'bearish' ? '空头排列' : '均线交叉'}
-              </span>
-            )}
-            {activeTechScore.macdStatus && activeTechScore.macdStatus !== 'neutral' && (
-              <span className="rounded-full bg-blue-500/10 px-2 py-0.5 text-blue-400 ring-1 ring-blue-500/30">
-                {activeTechScore.macdStatus === 'golden_cross' ? 'MACD 金叉'
-                  : activeTechScore.macdStatus === 'death_cross' ? 'MACD 死叉'
-                  : activeTechScore.macdStatus === 'bullish_diverge' ? 'MACD 多头'
-                  : 'MACD 空头'}
-              </span>
-            )}
-          </div>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0 py-1">
+          {/* MA开关（仅非分时） */}
+          {selectedPeriod !== '1min' && (
+            <>
+              <span className="text-xs text-secondary-text">均线:</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-2 py-0.5 text-xs font-bold text-orange-400 ring-1 ring-orange-500/30">MA5</span>
+              <button type="button" onClick={() => setShowMA10(!showMA10)}
+                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${
+                  showMA10 ? 'bg-purple-500/10 text-purple-400 ring-purple-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
+                }`}>
+                {showMA10 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} MA10
+              </button>
+              <button type="button" onClick={() => setShowMA20(!showMA20)}
+                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${
+                  showMA20 ? 'bg-cyan-500/10 text-cyan-400 ring-cyan-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
+                }`}>
+                {showMA20 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} MA20
+              </button>
+            </>
+          )}
 
-        {/* 右侧操作按钮 */}
-        <div className="flex flex-wrap items-center gap-2 ml-auto">
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            className="flex items-center gap-1.5 rounded-lg bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-text transition-all hover:bg-hover hover:text-foreground"
-          >
-            {isFullscreen ? <Minimize className="h-3.5 w-3.5" /> : <Maximize className="h-3.5 w-3.5" />}
-            {isFullscreen ? '退出全屏' : '全屏'}
+          {/* 成交量开关 */}
+          <button type="button" onClick={() => setShowVolume(!showVolume)}
+            className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${
+              showVolume ? 'bg-blue-500/10 text-blue-400 ring-blue-500/30' : 'text-secondary-text ring-border/40'
+            }`}>
+            {showVolume ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+            成交量
           </button>
-        </div>
-      </div>
 
-      {/* 主图容器 */}
-      <div className={`relative overflow-hidden rounded-xl border border-border/50 ${isFullscreen ? 'flex-1' : ''}`}>
-        <div ref={containerRef} style={{ height: isFullscreen ? '100%' : height }} />
-
-
-
-        {/* Tooltip */}
-        {tooltip && (
-          <div
-            className={`absolute left-2 top-2 z-10 rounded-lg border border-border/60 bg-card/90 px-3 py-2 text-xs backdrop-blur-sm ${
-              tooltip.reportId && onAnnotationClick ? 'cursor-pointer' : ''
-            }`}
-            onClick={handleTooltipClick}
-          >
-            <div className="font-mono text-secondary-text">{tooltip.date}</div>
-            <div className="mt-0.5 font-mono text-foreground">{tooltip.info}</div>
-            {tooltip.score != null && (
-              <div
-                className="mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5"
-                style={{
-                  backgroundColor: `${getSentimentColor(tooltip.score)}22`,
-                  color: getSentimentColor(tooltip.score),
-                }}
-              >
-                <span className="font-semibold">AI 分值 {tooltip.score}</span>
-                {tooltip.reportId && onAnnotationClick && (
-                  <span className="opacity-70">↗ 查看报告</span>
+          {/* 预警设置 */}
+          <div className="relative">
+            <button type="button" onClick={() => setShowAlertInput(!showAlertInput)}
+              className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${
+                alertLines.length > 0 ? 'bg-yellow-500/10 text-yellow-400 ring-yellow-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
+              }`}>
+              {alertLines.length > 0 ? <Bell className="h-3 w-3" /> : <BellOff className="h-3 w-3" />}
+              预警{alertLines.length > 0 ? `(${alertLines.length})` : ''}
+            </button>
+            {showAlertInput && (
+              <div className="absolute right-0 top-7 z-20 rounded-xl border border-border bg-card shadow-xl p-3 w-52">
+                <div className="text-xs font-semibold mb-2">设置价格预警</div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="number" step="0.01" placeholder="目标价格"
+                    value={alertPrice}
+                    onChange={(e) => setAlertPrice(e.target.value)}
+                    className="flex-1 rounded-lg border border-border bg-background px-2 py-1 text-xs"
+                  />
+                  <button type="button"
+                    onClick={() => {
+                      const p = parseFloat(alertPrice);
+                      if (!isNaN(p) && p > 0) {
+                        setAlertLines((prev) => [...prev, { price: p, id: Date.now().toString() }]);
+                        setAlertPrice('');
+                        setShowAlertInput(false);
+                      }
+                    }}
+                    className="rounded-lg bg-primary/15 px-2 py-1 text-xs text-primary hover:bg-primary/25">
+                    添加
+                  </button>
+                </div>
+                {alertLines.length > 0 && (
+                  <div className="mt-2 space-y-1">
+                    {alertLines.map((al) => (
+                      <div key={al.id} className="flex items-center justify-between text-xs">
+                        <span className="text-yellow-400">¥{al.price.toFixed(2)}</span>
+                        <button type="button" onClick={() => setAlertLines((prev) => prev.filter((a) => a.id !== al.id))}
+                          className="text-secondary-text hover:text-red-400">✕</button>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             )}
           </div>
+
+          {/* 全屏 */}
+          <button type="button" onClick={() => setIsFullscreen(!isFullscreen)}
+            className="flex items-center gap-1 rounded-lg bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-text transition-all hover:bg-hover hover:text-foreground">
+            {isFullscreen ? <Minimize className="h-3.5 w-3.5" /> : <Maximize className="h-3.5 w-3.5" />}
+            {isFullscreen ? '退出' : '全屏'}
+          </button>
+        </div>
+      </div>
+
+      {/* 图例说明 */}
+      <div className="flex flex-wrap items-center gap-3 px-1 text-xs text-secondary-text">
+        {[
+          { color: '#ff4d4f', shape: '●', label: '大阳线(主力信号)' },
+          { color: '#52c41a', shape: '▲', label: '买点(回踩MA5)' },
+          { color: '#faad14', shape: '▼', label: '减仓一半' },
+          { color: '#ff7a00', shape: '▼', label: '跌破警告' },
+          { color: '#cf1322', shape: '▼', label: '清仓信号' },
+        ].map((item) => (
+          <span key={item.label} className="flex items-center gap-1">
+            <span style={{ color: item.color }}>{item.shape}</span>
+            {item.label}
+          </span>
+        ))}
+      </div>
+
+      {/* 主图区域 */}
+      <div className={`relative overflow-hidden rounded-xl border border-border/50 ${isFullscreen ? 'flex-1' : ''}`}>
+        <div ref={containerRef} style={{ height: isFullscreen ? '100%' : height }} />
+        {tooltip && (
+          <div
+            className="absolute left-2 top-2 z-10 rounded shadow-sm border border-border/50 bg-card/80 px-2 py-1 text-[11px] font-mono tracking-tight backdrop-blur-md cursor-pointer flex flex-wrap items-center gap-x-2.5 gap-y-0.5 max-w-[90%]"
+            onClick={handleTooltipClick}
+            title="点击查看详情"
+          >
+            <span className="font-semibold text-foreground">{tooltip.date}</span>
+            <span><span className="text-secondary-text mr-0.5">开</span><span className={tooltip.isUp ? 'text-red-500' : 'text-green-500'}>{tooltip.open.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-0.5">高</span><span className={tooltip.isUp ? 'text-red-500' : 'text-green-500'}>{tooltip.high.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-0.5">低</span><span className={tooltip.isUp ? 'text-red-500' : 'text-green-500'}>{tooltip.low.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-0.5">收</span><span className={`font-bold ${tooltip.isUp ? 'text-red-500' : 'text-green-500'}`}>{tooltip.close.toFixed(2)}</span></span>
+            <span className={tooltip.isUp ? 'text-red-500' : 'text-green-500'}>{tooltip.isUp ? '+' : ''}{tooltip.changePct.toFixed(2)}%</span>
+            {tooltip.volume != null && tooltip.volume > 0 && (
+              <span><span className="text-secondary-text mr-0.5">量</span><span className="text-foreground">{fmtVol(tooltip.volume)}</span></span>
+            )}
+            {tooltip.volumeRatio != null && (
+              <span><span className="text-secondary-text mr-0.5">量比</span><span className={tooltip.volumeRatio > 2 ? 'text-yellow-400 font-bold' : 'text-foreground'}>{tooltip.volumeRatio.toFixed(2)}x</span></span>
+            )}
+          </div>
         )}
       </div>
 
-      {/* MACD 子图 */}
-      {showMACD && (
-        <div className="overflow-hidden rounded-xl border border-border/50">
-          <div className="flex items-center gap-3 px-3 py-1 text-xs text-secondary-text">
-            <span className="flex items-center gap-1"><span className="inline-block h-0.5 w-4 rounded-full bg-blue-400" /> DIF</span>
-            <span className="flex items-center gap-1"><span className="inline-block h-0.5 w-4 rounded-full bg-orange-400" /> DEA</span>
-            <span className="flex items-center gap-1"><span className="inline-block h-2 w-3 rounded-sm bg-teal-400 opacity-70" /> HIST</span>
-          </div>
-          <div ref={macdRef} />
+      {/* 成交量副图 */}
+      {showVolume && (
+        <div className="rounded-xl border border-border/40 overflow-hidden">
+          <div ref={volContainerRef} style={{ height: 80 }} />
         </div>
       )}
+
+      {/* 五大规则说明 */}
+      <div className="grid grid-cols-1 gap-1.5 rounded-xl border border-border/50 bg-card/40 p-3">
+        <div className="text-xs font-bold text-foreground mb-1">📋 五大操盘规则</div>
+        {[
+          { color: '#ff4d4f', rule: '①大阳线', desc: '涨幅≥5%为主力进场信号，无大阳线的股票一律不碰' },
+          { color: '#52c41a', rule: '②回踩买点', desc: '大阳线后回踩MA5不破，直接买入（阳线定主力，回踩定买点）' },
+          { color: '#faad14', rule: '③远离减仓', desc: '股价大幅偏离MA5，先卖出一半锁定利润，等回踩再买回' },
+          { color: '#ff7a00', rule: '④跌破减仓', desc: '收盘跌破MA5立即减仓一半，每天14:50检查' },
+          { color: '#cf1322', rule: '⑤连破清仓', desc: '连续3日跌破MA5全部清仓，强势股不会在MA5下停留超3天' },
+        ].map((item) => (
+          <div key={item.rule} className="flex items-start gap-2 text-xs">
+            <span className="font-bold shrink-0 mt-0.5" style={{ color: item.color }}>{item.rule}</span>
+            <span className="text-secondary-text">{item.desc}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 };

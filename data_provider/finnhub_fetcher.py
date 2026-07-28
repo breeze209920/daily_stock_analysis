@@ -96,7 +96,7 @@ class FinnhubFetcher(BaseFetcher):
         df = df[[col for col in keep if col in df.columns]]
         return df
 
-    def get_realtime_quote(self, stock_code: str) -> Optional[UnifiedRealtimeQuote]:
+    def get_realtime_quote(self, stock_code: str, force_refresh: bool = False, **kwargs) -> Optional[UnifiedRealtimeQuote]:
         if not self._api_key or not self._is_us_stock(stock_code):
             return None
 

@@ -42,36 +42,36 @@ export interface ScreeningTaskStatus {
 
 export const screeningApi = {
   getPrompts: async (): Promise<ScreeningPrompt[]> => {
-    const response = await apiClient.get<ScreeningPrompt[]>('/screening/prompts');
+    const response = await apiClient.get<ScreeningPrompt[]>('/api/v1/screening/prompts');
     return response.data;
   },
 
   createPrompt: async (data: Partial<ScreeningPrompt>): Promise<ScreeningPrompt> => {
-    const response = await apiClient.post<ScreeningPrompt>('/screening/prompts', data);
+    const response = await apiClient.post<ScreeningPrompt>('/api/v1/screening/prompts', data);
     return response.data;
   },
 
   updatePrompt: async (id: string, data: Partial<ScreeningPrompt>): Promise<ScreeningPrompt> => {
-    const response = await apiClient.put<ScreeningPrompt>(`/screening/prompts/${id}`, data);
+    const response = await apiClient.put<ScreeningPrompt>(`/api/v1/screening/prompts/${id}`, data);
     return response.data;
   },
 
   deletePrompt: async (id: string): Promise<void> => {
-    await apiClient.delete(`/screening/prompts/${id}`);
+    await apiClient.delete(`/api/v1/screening/prompts/${id}`);
   },
 
   reorderPrompts: async (promptIds: string[]): Promise<void> => {
-    await apiClient.post('/screening/prompts/reorder', { prompt_ids: promptIds });
+    await apiClient.post('/api/v1/screening/prompts/reorder', { prompt_ids: promptIds });
   },
 
   execute: async (promptIds?: string[], modelType?: string | null, weather?: Record<string, unknown>): Promise<{ task_id: string }> => {
-    const response = await apiClient.post<{ task_id: string }>('/screening/execute', { prompt_ids: promptIds, model_type: modelType, weather });
+    const response = await apiClient.post<{ task_id: string }>('/api/v1/screening/execute', { prompt_ids: promptIds, model_type: modelType, weather });
     return response.data;
   },
 
   getTaskStatus: async (taskId: string): Promise<ScreeningTaskStatus> => {
     try {
-      const response = await apiClient.get<ScreeningTaskStatus>(`/screening/tasks/${taskId}`);
+      const response = await apiClient.get<ScreeningTaskStatus>(`/api/v1/screening/tasks/${taskId}`);
       return response.data;
     } catch (error: any) {
       if (error.response?.status) {
@@ -85,7 +85,7 @@ export const screeningApi = {
 
   getLatestTask: async (): Promise<ScreeningTaskStatus> => {
     try {
-      const response = await apiClient.get<ScreeningTaskStatus>('/screening/tasks/latest');
+      const response = await apiClient.get<ScreeningTaskStatus>('/api/v1/screening/tasks/latest');
       return response.data;
     } catch (error: any) {
       if (error.response?.status === 404) {
@@ -96,6 +96,6 @@ export const screeningApi = {
   },
 
   controlTask: async (taskId: string, action: 'pause' | 'resume' | 'skip' | 'stop'): Promise<void> => {
-    await apiClient.post(`/screening/tasks/${taskId}/control`, { action });
+    await apiClient.post(`/api/v1/screening/tasks/${taskId}/control`, { action });
   },
 };
