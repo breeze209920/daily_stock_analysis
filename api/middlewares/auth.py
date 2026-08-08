@@ -5,11 +5,12 @@ Auth middleware: protect /api/v1/* when admin auth is enabled.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Callable
 
 from fastapi import Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from src.auth import COOKIE_NAME, is_auth_enabled, verify_session
@@ -40,6 +41,34 @@ def _path_exempt(path: str) -> bool:
     return normalized.startswith(EXEMPT_PATH_PREFIXES)
 
 
+def _is_sse_request(request: Request) -> bool:
+    """Whether the client expects an SSE stream (EventSource)."""
+    accept = (request.headers.get("accept") or "").lower()
+    return "text/event-stream" in accept
+
+
+def _auth_failure_response(request: Request, error: str, message: str):
+    """Build auth failure response.
+
+    EventSource 要求响应 Content-Type 为 text/event-stream，否则浏览器会以
+    "MIME type mismatch" 中止连接并触发无限重连。对 SSE 请求返回流式
+    auth_required 事件，让前端能识别「未登录/会话过期」并停止重连、引导登录。
+    """
+    if _is_sse_request(request):
+        payload = json.dumps({"error": error, "message": message}, ensure_ascii=False)
+        body = f"event: auth_required\ndata: {payload}\n\n"
+        return StreamingResponse(
+            iter([body]),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+    return JSONResponse(status_code=401, content={"error": error, "message": message})
+
+
 class AuthMiddleware(BaseHTTPMiddleware):
     """Require valid session for /api/v1/* when auth is enabled."""
 
@@ -60,22 +89,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         cookie_val = request.cookies.get(COOKIE_NAME)
         if not cookie_val:
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "error": "no_token",
-                    "message": "未检测到登录信息",
-                },
-            )
+            return _auth_failure_response(request, "no_token", "未检测到登录信息")
 
         if not verify_session(cookie_val):
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "error": "token_expired",
-                    "message": "登录信息已过期",
-                },
-            )
+            return _auth_failure_response(request, "token_expired", "登录信息已过期")
 
         return await call_next(request)
 

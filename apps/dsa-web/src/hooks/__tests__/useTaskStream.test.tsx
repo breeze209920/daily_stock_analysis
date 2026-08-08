@@ -1,6 +1,6 @@
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTaskStream } from '../useTaskStream';
+import { resetTaskStreamAuth, useTaskStream } from '../useTaskStream';
 
 const { getTaskStreamUrl } = vi.hoisted(() => ({
   getTaskStreamUrl: vi.fn(() => 'http://localhost/api/v1/analysis/tasks/stream'),
@@ -26,6 +26,17 @@ describe('useTaskStream', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     eventSourceInstances = [];
+    // SSE onerror 后会用轻量 fetch 探测端点状态：默认模拟「网络可及（200）」，
+    // 使重连逻辑可确定性地按退避策略执行。
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve({
+          status: 200,
+          body: { cancel: vi.fn(() => Promise.resolve()) },
+        }),
+      ),
+    );
     eventSourceInstance = createEventSourceInstance();
 
     function createEventSourceInstance(): MockEventSourceInstance {
@@ -71,6 +82,9 @@ describe('useTaskStream', () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    // 复位模块级单例状态（认证拒绝标志/重连次数），避免影响后续用例
+    resetTaskStreamAuth();
   });
 
   it('closes the SSE connection when the hook unmounts', async () => {
@@ -224,6 +238,70 @@ describe('useTaskStream', () => {
 
     await vi.advanceTimersByTimeAsync(3000);
 
+    expect(eventSourceInstances).toHaveLength(2);
+    expect(getTaskStreamUrl).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops reconnecting and notifies onAuthRequired when the server emits auth_required', async () => {
+    const onAuthRequired = vi.fn();
+    const onError = vi.fn();
+
+    renderHook(() => useTaskStream({ enabled: true, onAuthRequired, onError }));
+    await waitFor(() => expect(eventSourceInstance.listeners.auth_required).toBeDefined());
+
+    eventSourceInstance.listeners.auth_required?.(
+      new MessageEvent('auth_required', { data: '{}' }),
+    );
+
+    expect(onAuthRequired).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+    expect(eventSourceInstance.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats a 401 probe as auth rejection and does not reconnect', async () => {
+    vi.useFakeTimers();
+    const onAuthRequired = vi.fn();
+    const fetchMock = vi.fn(() =>
+      Promise.resolve({
+        status: 401,
+        body: { cancel: vi.fn(() => Promise.resolve()) },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderHook(() => useTaskStream({ enabled: true, onAuthRequired }));
+
+    await vi.runOnlyPendingTimersAsync();
+    expect(eventSourceInstances).toHaveLength(1);
+
+    eventSourceInstance.onerror?.(new Event('error'));
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(onAuthRequired).toHaveBeenCalledTimes(1);
+    // 认证被拒后不再发起新的连接
+    expect(eventSourceInstances).toHaveLength(1);
+    expect(getTaskStreamUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it('resetTaskStreamAuth resumes the stream after an auth rejection', async () => {
+    vi.useFakeTimers();
+    const onAuthRequired = vi.fn();
+
+    renderHook(() => useTaskStream({ enabled: true, onAuthRequired }));
+    await vi.runOnlyPendingTimersAsync();
+    expect(eventSourceInstances).toHaveLength(1);
+
+    // 服务端流式返回 auth_required → 停止重连
+    eventSourceInstance.listeners.auth_required?.(
+      new MessageEvent('auth_required', { data: '{}' }),
+    );
+    expect(eventSourceInstance.close).toHaveBeenCalledTimes(1);
+
+    // 登录成功后解除拒绝状态并恢复连接
+    resetTaskStreamAuth();
+
+    await vi.runOnlyPendingTimersAsync();
     expect(eventSourceInstances).toHaveLength(2);
     expect(getTaskStreamUrl).toHaveBeenCalledTimes(2);
   });

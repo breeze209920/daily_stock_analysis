@@ -230,6 +230,39 @@ class AuthApiTestCase(unittest.TestCase):
 
         self.assertEqual(response.status_code, 401)
 
+    def test_protected_sse_returns_auth_required_event_stream(self) -> None:
+        """EventSource 请求未登录时应返回 text/event-stream 的 auth_required 事件，
+        而不是 JSON 401（否则浏览器以 MIME 不符中止连接并无限重连）。"""
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/analysis/tasks/stream",
+            "headers": [(b"accept", b"text/event-stream")],
+            "query_string": b"",
+            "scheme": "http",
+            "client": ("127.0.0.1", 1234),
+            "server": ("testserver", 80),
+            "root_path": "",
+        }
+        request = Request(scope)
+        middleware = AuthMiddleware(app=MagicMock())
+
+        with patch("api.middlewares.auth.is_auth_enabled", return_value=True):
+            response = asyncio.run(middleware.dispatch(request, AsyncMock(return_value=Response(status_code=200))))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.media_type, "text/event-stream")
+
+        async def _collect() -> bytes:
+            chunks = []
+            async for chunk in response.body_iterator:
+                chunks.append(chunk)
+            return "".join(chunks).encode("utf-8")
+
+        body = asyncio.run(_collect())
+        self.assertIn(b"event: auth_required", body)
+        self.assertIn(b"no_token", body)
+
     def test_logout_requires_session_when_auth_enabled(self) -> None:
         scope = {
             "type": "http",

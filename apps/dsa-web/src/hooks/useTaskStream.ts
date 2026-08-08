@@ -46,6 +46,8 @@ export interface UseTaskStreamOptions {
   onConnected?: () => void;
   /** Connection error callback */
   onError?: (error: Event) => void;
+  /** 认证被拒回调（未登录/会话过期），触发后停止自动重连并引导登录 */
+  onAuthRequired?: () => void;
   /** Whether to reconnect automatically */
   autoReconnect?: boolean;
   /** Reconnect delay in milliseconds */
@@ -76,6 +78,7 @@ type TaskStreamCallbacks = Pick<
   | 'onTaskFlowEvent'
   | 'onConnected'
   | 'onError'
+  | 'onAuthRequired'
 >;
 
 type ParsedTaskStreamPayload = {
@@ -93,8 +96,18 @@ type TaskStreamSubscriber = {
 let sharedEventSource: EventSource | null = null;
 let sharedReconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 let sharedConnected = false;
+let sharedAuthRejected = false;
+let sharedReconnectAttempts = 0;
 let nextSubscriberId = 1;
 const subscribers = new Map<number, TaskStreamSubscriber>();
+
+// 网络故障退避策略（与 wsClient 对齐）：
+// 快速重连耗尽后降频为低频探测，避免弱网/服务端重启期间持续刷连接。
+const MAX_RECONNECT_ATTEMPTS = 5;
+const MAX_RECONNECT_DELAY_MS = 30_000;
+const SLOW_PROBE_DELAY_MS = 60_000;
+// 探测超时：5s 内无响应视为网络故障，按退避策略重连。
+const PROBE_TIMEOUT_MS = 5_000;
 
 // Convert snake_case payloads into camelCase TaskInfo objects.
 const toTaskInfo = (data: Record<string, unknown>): TaskInfo => {
@@ -163,7 +176,7 @@ const closeSharedConnection = () => {
 };
 
 const scheduleSharedReconnect = () => {
-  if (sharedReconnectTimeout || subscribers.size === 0) {
+  if (sharedReconnectTimeout || subscribers.size === 0 || sharedAuthRejected) {
     return;
   }
   const reconnectDelays = Array.from(subscribers.values())
@@ -172,15 +185,73 @@ const scheduleSharedReconnect = () => {
   if (reconnectDelays.length === 0) {
     return;
   }
-  const reconnectDelay = Math.min(...reconnectDelays);
+  const preferredDelay = Math.min(...reconnectDelays);
+  if (sharedReconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+    // 快速重连耗尽：降频为低频探测，服务端恢复后仍能自动连上
+    sharedReconnectTimeout = setTimeout(() => {
+      sharedReconnectTimeout = null;
+      connectSharedStream();
+    }, SLOW_PROBE_DELAY_MS);
+    return;
+  }
+  const delay = Math.min(
+    preferredDelay * 2 ** sharedReconnectAttempts,
+    MAX_RECONNECT_DELAY_MS,
+  );
+  sharedReconnectAttempts += 1;
   sharedReconnectTimeout = setTimeout(() => {
     sharedReconnectTimeout = null;
     connectSharedStream();
-  }, reconnectDelay);
+  }, delay);
 };
 
+/**
+ * 探测 SSE 端点是否可及及是否因未登录被拒。
+ * EventSource 的 onerror 不携带 HTTP 状态码，需要一次轻量 fetch 判断：
+ * 401/403 → 会话问题（停止重连）；其余网络错误 → 按退避策略重连。
+ */
+const probeStreamStatus = async (url: string): Promise<number | null> => {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      credentials: 'include',
+      headers: { Accept: 'text/event-stream' },
+      signal: controller.signal,
+    });
+    window.clearTimeout(timeoutId);
+    // 立即取消响应体，避免长期占用连接（成功后 body 是常驻 SSE 流）
+    try {
+      await res.body?.cancel();
+    } catch {
+      // 忽略取消异常
+    }
+    return res.status;
+  } catch {
+    // 网络不可达/超时/被中止：无法判断，视为网络故障
+    return null;
+  }
+};
+
+const notifyAuthRequired = () => {
+  clearSharedReconnect();
+  sharedAuthRejected = true;
+  notifyConnectionState(false);
+  forEachSubscriber((callbacks) => callbacks.onAuthRequired?.());
+};
+
+/** 登录成功后调用：解除认证拒绝状态并立即恢复 SSE 连接 */
+export function resetTaskStreamAuth(): void {
+  sharedAuthRejected = false;
+  sharedReconnectAttempts = 0;
+  clearSharedReconnect();
+  if (subscribers.size > 0) {
+    connectSharedStream();
+  }
+}
+
 function connectSharedStream() {
-  if (sharedEventSource || subscribers.size === 0) {
+  if (sharedEventSource || subscribers.size === 0 || sharedAuthRejected) {
     return;
   }
 
@@ -194,8 +265,19 @@ function connectSharedStream() {
   sharedEventSource = eventSource;
 
   eventSource.addEventListener('connected', () => {
+    sharedReconnectAttempts = 0;
     notifyConnectionState(true);
     forEachSubscriber((callbacks) => callbacks.onConnected?.());
+  });
+
+  // 服务端以 text/event-stream 返回 auth_required（未登录/会话过期）：
+  // 停止自动重连并通知订阅方引导登录，避免 EventSource MIME 中止后的重连循环。
+  eventSource.addEventListener('auth_required', () => {
+    if (sharedEventSource === eventSource) {
+      eventSource.close();
+      sharedEventSource = null;
+    }
+    notifyAuthRequired();
   });
 
   eventSource.addEventListener('task_created', (e) => {
@@ -249,7 +331,15 @@ function connectSharedStream() {
       eventSource.close();
       sharedEventSource = null;
     }
-    scheduleSharedReconnect();
+    // 区分「未登录被拒」与「网络故障」：被拒时停止重连并引导登录；
+    // 网络故障按指数退避重连，避免弱网下高频请求拖垮页面。
+    void probeStreamStatus(url).then((status) => {
+      if (status === 401 || status === 403) {
+        notifyAuthRequired();
+        return;
+      }
+      scheduleSharedReconnect();
+    });
   };
 }
 
@@ -271,6 +361,7 @@ export function useTaskStream(options: UseTaskStreamOptions = {}): UseTaskStream
     onTaskFlowEvent,
     onConnected,
     onError,
+    onAuthRequired,
     autoReconnect = true,
     reconnectDelay = 3000,
     enabled = true,
@@ -290,6 +381,7 @@ export function useTaskStream(options: UseTaskStreamOptions = {}): UseTaskStream
     onTaskFlowEvent,
     onConnected,
     onError,
+    onAuthRequired,
   });
 
   // Keep the latest callbacks available to the active SSE handlers.
@@ -303,6 +395,7 @@ export function useTaskStream(options: UseTaskStreamOptions = {}): UseTaskStream
       onTaskFlowEvent,
       onConnected,
       onError,
+      onAuthRequired,
     };
   });
 
