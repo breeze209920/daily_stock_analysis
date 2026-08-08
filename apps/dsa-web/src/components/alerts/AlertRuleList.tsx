@@ -194,7 +194,7 @@ export const AlertRuleList: React.FC<AlertRuleListProps> = ({
                   <td className="px-3 py-3 text-secondary-text">
                     <div className="flex items-center gap-2">
                       <span className="font-mono">{formatTarget(rule, language)}</span>
-                      {rule.targetScope === 'single_symbol' ? <KLineViewButton code={rule.target} /> : null}
+                      {rule.targetScope === 'single_symbol' ? <KLineViewButton code={rule.target} showName /> : null}
                     </div>
                     <div className="mt-1 text-xs">{ALERT_SCOPE_LABELS[language][rule.targetScope] ?? rule.targetScope}</div>
                   </td>

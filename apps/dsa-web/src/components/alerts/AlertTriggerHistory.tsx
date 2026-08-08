@@ -86,7 +86,7 @@ export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({ trigge
                   <td className="px-3 py-3">
                     <div className="flex items-center gap-2">
                       <span className="font-mono text-secondary-text">{trigger.target}</span>
-                      <KLineViewButton code={trigger.target} />
+                      <KLineViewButton code={trigger.target} showName />
                     </div>
                   </td>
                   <td className="px-3 py-3 text-secondary-text">{formatNullable(trigger.observedValue)}</td>

@@ -35,6 +35,8 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
   const [activePeriod, setActivePeriod] = useState<KLinePeriod>('1min');
   const loadedPeriodsRef = useRef<Set<KLinePeriod>>(new Set());
   const [showForecast, setShowForecast] = useState(false);
+  // 响应回填的股票名称（调用方未传名称时，K 线接口返回 stockName 用于标题展示）
+  const [resolvedName, setResolvedName] = useState<string | null>(null);
 
   const [costPrice, setCostPrice] = useState<number | null>(null);
   const isT0Enabled = useT0Store((s) => (stockCode ? s.isT0(stockCode) : false));
@@ -73,6 +75,9 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
           setPeriods(res.periods || []);
           setChip(res.chip ?? undefined);
           setLatestAction(res.latestAction ?? undefined);
+          if (!stockName && res.stockName) {
+            setResolvedName(res.stockName);
+          }
           loadedPeriodsRef.current = new Set(['1min', 'day']);
         }
       } catch (err) {
@@ -104,7 +109,7 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
     <Drawer
       isOpen={isOpen}
       onClose={onClose}
-      title={stockName ? `${stockName} (${stockCode}) 走势分析` : '走势分析'}
+      title={stockName || resolvedName ? `${stockName || resolvedName} (${stockCode}) 走势分析` : '走势分析'}
       width="max-w-4xl"
     >
       <div className="p-4 flex flex-col gap-3">
