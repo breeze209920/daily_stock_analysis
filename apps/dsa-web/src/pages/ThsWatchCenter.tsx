@@ -6,6 +6,7 @@ import type { BrokerEntrust, BrokerPosition, BrokerRiskStatus, BrokerTrade } fro
 import { klineApi } from '../api/kline';
 import type { RealtimeQuote } from '../api/kline';
 import { KLineViewButton } from '../components/charts/KLineViewButton';
+import { IntradayMiniChart } from '../components/charts/IntradayMiniChart';
 import { calcT0WatchlistSignal } from '../utils/t0WatchlistSignal';
 import { calcT0Review } from '../utils/t0Review';
 import type { T0CardSignal } from '../utils/t0WatchlistSignal';
@@ -674,6 +675,10 @@ export const ThsWatchCenter: React.FC = () => {
                         </div>
                       </div>
                       <p className="mt-2 text-xs text-gray-600 dark:text-gray-400 leading-relaxed">{signal.reason}</p>
+                      {/* 内嵌迷你分时图：与主 K 线同一条数据链路，60s 缓存刷新 */}
+                      <div className="mt-2 rounded-lg border border-gray-100 dark:border-gray-700/60 p-1.5">
+                        <IntradayMiniChart stockCode={autoKey} height={64} />
+                      </div>
                       <div className="mt-2 space-y-1 text-xs">
                         {signal.entryHint && <div className="text-emerald-600 dark:text-emerald-400">低吸: {signal.entryHint}</div>}
                         {signal.exitHint && <div className="text-red-500 dark:text-red-400">高抛: {signal.exitHint}</div>}

@@ -1,6 +1,6 @@
 import type React from 'react';
-import { Activity } from 'lucide-react';
-import { Badge, Card, EmptyState, Loading } from '../common';
+import { Activity, BellRing } from 'lucide-react';
+import { Badge, Button, Card, EmptyState, Loading } from '../common';
 import { KLineViewButton } from '../charts/KLineViewButton';
 import type { AlertTriggerItem } from '../../types/alerts';
 import { formatDateTime } from '../../utils/format';
@@ -46,9 +46,15 @@ function renderPhaseQuality(trigger: AlertTriggerItem): React.ReactNode {
 interface AlertTriggerHistoryProps {
   triggers: AlertTriggerItem[];
   isLoading?: boolean;
+  /** 查看某条触发记录对应的通知尝试明细 */
+  onViewNotifications?: (trigger: AlertTriggerItem) => void;
 }
 
-export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({ triggers, isLoading = false }) => {
+export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({
+  triggers,
+  isLoading = false,
+  onViewNotifications,
+}) => {
   return (
     <Card title="触发历史" subtitle="评估记录" variant="bordered" padding="md">
       {isLoading ? <Loading label="正在加载触发历史" /> : null}
@@ -72,6 +78,7 @@ export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({ trigge
                 <th className="px-3 py-2 font-medium">数据源</th>
                 <th className="px-3 py-2 font-medium">数据时间</th>
                 <th className="px-3 py-2 font-medium">原因</th>
+                <th className="px-3 py-2 font-medium">通知</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/40">
@@ -97,6 +104,14 @@ export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({ trigge
                   </td>
                   <td className="px-3 py-3 text-secondary-text">
                     {trigger.reason || trigger.diagnostics || '--'}
+                  </td>
+                  <td className="px-3 py-3">
+                    {onViewNotifications ? (
+                      <Button size="xsm" variant="outline" onClick={() => onViewNotifications(trigger)}>
+                        <BellRing className="mr-1 h-3 w-3" />
+                        通知
+                      </Button>
+                    ) : null}
                   </td>
                 </tr>
               ))}

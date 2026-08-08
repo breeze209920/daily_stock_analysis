@@ -12,7 +12,7 @@ import {
   type AlertTypeFilter,
 } from '../components/alerts/AlertRuleList';
 import { AlertTriggerHistory } from '../components/alerts/AlertTriggerHistory';
-import { ApiErrorAlert, AppPage, Card, EmptyState, InlineAlert, Loading, PageHeader } from '../components/common';
+import { ApiErrorAlert, AppPage, Card, Drawer, EmptyState, InlineAlert, Loading, PageHeader } from '../components/common';
 import type {
   AlertNotificationItem,
   AlertRuleCreateRequest,
@@ -88,6 +88,11 @@ function formatNotificationChannel(channel: string): string {
   return notificationChannelLabel[channel] ?? channel;
 }
 
+function formatNullable(value?: string | number | null): string {
+  if (value === null || value === undefined || value === '') return '--';
+  return String(value);
+}
+
 function formatNotificationStatus(notification: AlertNotificationItem): string {
   if (notification.success) return '成功';
   if (notification.errorCode === 'cooldown_active') return '冷却抑制';
@@ -95,6 +100,43 @@ function formatNotificationStatus(notification: AlertNotificationItem): string {
   if (notification.errorCode === 'noise_suppressed') return '降噪抑制';
   if (notification.errorCode === 'no_channel') return '无渠道';
   return '失败';
+}
+
+interface NotificationRowsProps {
+  items: AlertNotificationItem[];
+  dense?: boolean;
+}
+
+/** 通知尝试记录表格行（主卡片与触发历史抽屉共用，保证展示口径一致） */
+function NotificationRows({ items, dense = false }: NotificationRowsProps) {
+  return (
+    <div className={dense ? 'overflow-x-auto' : 'overflow-x-auto'}>
+      <table className={`w-full min-w-[680px] text-left text-sm ${dense ? 'text-xs' : ''}`}>
+        <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
+          <tr>
+            <th className="px-3 py-2 font-medium">渠道</th>
+            <th className="px-3 py-2 font-medium">状态</th>
+            <th className="px-3 py-2 font-medium">错误码</th>
+            <th className="px-3 py-2 font-medium">耗时</th>
+            <th className="px-3 py-2 font-medium">时间</th>
+            <th className="px-3 py-2 font-medium">诊断</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border/40">
+          {items.map((notification) => (
+            <tr key={notification.id}>
+              <td className="px-3 py-3">{formatNotificationChannel(notification.channel)}</td>
+              <td className="px-3 py-3">{formatNotificationStatus(notification)}</td>
+              <td className="px-3 py-3">{notification.errorCode ?? '--'}</td>
+              <td className="px-3 py-3">{notification.latencyMs == null ? '--' : `${notification.latencyMs}ms`}</td>
+              <td className="px-3 py-3">{formatDateTime(notification.createdAt)}</td>
+              <td className="px-3 py-3">{notification.diagnostics ?? '--'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 const AlertsPage: React.FC = () => {
@@ -118,6 +160,14 @@ const AlertsPage: React.FC = () => {
   const [notifications, setNotifications] = useState<AlertNotificationItem[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationsError, setNotificationsError] = useState<ParsedApiError | null>(null);
+
+  // 触发历史 → 通知明细抽屉
+  const [notificationDrawer, setNotificationDrawer] = useState<{
+    trigger: AlertTriggerItem;
+    items: AlertNotificationItem[];
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
 
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState<ParsedApiError | null>(null);
@@ -174,6 +224,22 @@ const AlertsPage: React.FC = () => {
       setTriggersError(getParsedApiError(error));
     } finally {
       setTriggersLoading(false);
+    }
+  }, []);
+
+  const handleViewTriggerNotifications = useCallback(async (trigger: AlertTriggerItem) => {
+    setNotificationDrawer({ trigger, items: [], loading: true, error: null });
+    try {
+      const response = await alertsApi.listNotifications({ triggerId: trigger.id, pageSize: 20 });
+      setNotificationDrawer((prev) =>
+        prev && prev.trigger.id === trigger.id ? { ...prev, items: response.items, loading: false } : prev
+      );
+    } catch (error) {
+      setNotificationDrawer((prev) =>
+        prev && prev.trigger.id === trigger.id
+          ? { ...prev, loading: false, error: getParsedApiError(error).message }
+          : prev
+      );
     }
   }, []);
 
@@ -318,7 +384,11 @@ const AlertsPage: React.FC = () => {
       </div>
 
       {triggersError ? <ApiErrorAlert error={triggersError} onDismiss={() => setTriggersError(null)} /> : null}
-      <AlertTriggerHistory triggers={triggers} isLoading={triggersLoading} />
+      <AlertTriggerHistory
+        triggers={triggers}
+        isLoading={triggersLoading}
+        onViewNotifications={handleViewTriggerNotifications}
+      />
 
       {notificationsError ? <ApiErrorAlert error={notificationsError} onDismiss={() => setNotificationsError(null)} /> : null}
       <Card title="通知尝试记录" subtitle="通知结果" variant="bordered" padding="md">
@@ -331,34 +401,44 @@ const AlertsPage: React.FC = () => {
           />
         ) : null}
         {!notificationsLoading && notifications.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left text-sm">
-              <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
-                <tr>
-                  <th className="px-3 py-2 font-medium">渠道</th>
-                  <th className="px-3 py-2 font-medium">状态</th>
-                  <th className="px-3 py-2 font-medium">错误码</th>
-                  <th className="px-3 py-2 font-medium">耗时</th>
-                  <th className="px-3 py-2 font-medium">时间</th>
-                  <th className="px-3 py-2 font-medium">诊断</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/40">
-                {notifications.map((notification) => (
-                  <tr key={notification.id}>
-                    <td className="px-3 py-3">{formatNotificationChannel(notification.channel)}</td>
-                    <td className="px-3 py-3">{formatNotificationStatus(notification)}</td>
-                    <td className="px-3 py-3">{notification.errorCode ?? '--'}</td>
-                    <td className="px-3 py-3">{notification.latencyMs == null ? '--' : `${notification.latencyMs}ms`}</td>
-                    <td className="px-3 py-3">{formatDateTime(notification.createdAt)}</td>
-                    <td className="px-3 py-3">{notification.diagnostics ?? '--'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <NotificationRows items={notifications} />
         ) : null}
       </Card>
+
+      {/* 触发历史 → 通知明细抽屉 */}
+      <Drawer
+        isOpen={!!notificationDrawer}
+        onClose={() => setNotificationDrawer(null)}
+        title={
+          notificationDrawer
+            ? `通知明细 · ${notificationDrawer.trigger.target}（触发 #${notificationDrawer.trigger.id}）`
+            : '通知明细'
+        }
+      >
+        {notificationDrawer ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-border/50 bg-surface/40 p-3 text-xs text-secondary-text">
+              触发时间 {formatDateTime(notificationDrawer.trigger.triggeredAt)} · 状态{' '}
+              {notificationDrawer.trigger.status} · 观察值{' '}
+              {formatNullable(notificationDrawer.trigger.observedValue)}
+              {notificationDrawer.trigger.reason ? ` · ${notificationDrawer.trigger.reason}` : ''}
+            </div>
+            {notificationDrawer.loading ? (
+              <Loading label="正在加载通知明细" />
+            ) : notificationDrawer.error ? (
+              <div className="text-sm text-red-500">{notificationDrawer.error}</div>
+            ) : notificationDrawer.items.length === 0 ? (
+              <EmptyState
+                icon={<BellRing className="h-6 w-6" />}
+                title="暂无通知尝试"
+                description="该次触发没有产生通知尝试记录（可能被冷却/降噪抑制或未配置渠道）。"
+              />
+            ) : (
+              <NotificationRows items={notificationDrawer.items} dense />
+            )}
+          </div>
+        ) : null}
+      </Drawer>
     </AppPage>
   );
 };
