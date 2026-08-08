@@ -5,6 +5,7 @@ import { brokerThsApi } from '../api/brokerThs';
 import type { BrokerEntrust, BrokerPosition, BrokerRiskStatus, BrokerTrade } from '../api/brokerThs';
 import { klineApi } from '../api/kline';
 import type { RealtimeQuote } from '../api/kline';
+import { KLineViewButton } from '../components/charts/KLineViewButton';
 import { calcT0WatchlistSignal } from '../utils/t0WatchlistSignal';
 import { calcT0Review } from '../utils/t0Review';
 import type { T0CardSignal } from '../utils/t0WatchlistSignal';
@@ -653,6 +654,11 @@ export const ThsWatchCenter: React.FC = () => {
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-bold text-gray-900 dark:text-white">{pos.name}</span>
                             <span className="text-xs text-gray-500">{pos.symbol.toUpperCase()}</span>
+                            <KLineViewButton
+                              code={pos.symbol.slice(-6)}
+                              name={pos.name}
+                              className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-gray-700 transition-colors"
+                            />
                           </div>
                           <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                             现价 <span className="font-semibold text-gray-900 dark:text-white">{quote.price ? quote.price.toFixed(2) : '-'}</span>
@@ -1133,13 +1139,20 @@ export const ThsWatchCenter: React.FC = () => {
                               </td>
                               <td className="px-4 py-3 whitespace-nowrap text-right text-sm text-gray-900 dark:text-white">{stock.winRate.toFixed(1)}%</td>
                               <td className="px-4 py-3 whitespace-nowrap text-center text-sm font-medium">
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedReview((prev) => ({ ...prev, [stock.symbol]: !prev[stock.symbol] }))}
-                                  className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-                                >
-                                  {expanded ? '收起' : '查看'}
-                                </button>
+                                <div className="flex items-center justify-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedReview((prev) => ({ ...prev, [stock.symbol]: !prev[stock.symbol] }))}
+                                    className="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+                                  >
+                                    {expanded ? '收起' : '查看'}
+                                  </button>
+                                  <KLineViewButton
+                                    code={stock.symbol.slice(-6)}
+                                    name={stock.name}
+                                    className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-gray-700 transition-colors"
+                                  />
+                                </div>
                               </td>
                             </tr>
                             {expanded && stock.roundTrips.length > 0 && (

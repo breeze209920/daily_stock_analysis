@@ -2,6 +2,7 @@ import type React from 'react';
 import { useState } from 'react';
 import { Bell, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Pagination, Select } from '../common';
+import { KLineViewButton } from '../charts/KLineViewButton';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { formatUiText, type UiLanguage } from '../../i18n/uiText';
 import {
@@ -191,7 +192,10 @@ export const AlertRuleList: React.FC<AlertRuleListProps> = ({
                     <div className="mt-1 text-xs text-muted-text">{formatUiText(text.source, { source: rule.source })}</div>
                   </td>
                   <td className="px-3 py-3 text-secondary-text">
-                    <div className="font-mono">{formatTarget(rule, language)}</div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono">{formatTarget(rule, language)}</span>
+                      {rule.targetScope === 'single_symbol' ? <KLineViewButton code={rule.target} /> : null}
+                    </div>
                     <div className="mt-1 text-xs">{ALERT_SCOPE_LABELS[language][rule.targetScope] ?? rule.targetScope}</div>
                   </td>
                   <td className="px-3 py-3">

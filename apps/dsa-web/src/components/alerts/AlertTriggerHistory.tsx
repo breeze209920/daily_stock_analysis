@@ -1,6 +1,7 @@
 import type React from 'react';
 import { Activity } from 'lucide-react';
 import { Badge, Card, EmptyState, Loading } from '../common';
+import { KLineViewButton } from '../charts/KLineViewButton';
 import type { AlertTriggerItem } from '../../types/alerts';
 import { formatDateTime } from '../../utils/format';
 import { getMarketPhaseSummaryLabel } from '../../utils/marketPhase';
@@ -82,7 +83,12 @@ export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({ trigge
                     </Badge>
                   </td>
                   <td className="px-3 py-3">{renderPhaseQuality(trigger)}</td>
-                  <td className="px-3 py-3 font-mono text-secondary-text">{trigger.target}</td>
+                  <td className="px-3 py-3">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-secondary-text">{trigger.target}</span>
+                      <KLineViewButton code={trigger.target} />
+                    </div>
+                  </td>
                   <td className="px-3 py-3 text-secondary-text">{formatNullable(trigger.observedValue)}</td>
                   <td className="px-3 py-3 text-secondary-text">{formatNullable(trigger.threshold)}</td>
                   <td className="px-3 py-3 text-secondary-text">{formatNullable(trigger.dataSource)}</td>
