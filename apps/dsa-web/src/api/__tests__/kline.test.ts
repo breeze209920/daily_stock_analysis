@@ -1,0 +1,144 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { klineApi } from '../kline';
+
+const { get, post } = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+}));
+
+vi.mock('../index', () => ({
+  default: { get, post },
+}));
+
+describe('klineApi', () => {
+  beforeEach(() => {
+    get.mockReset();
+    post.mockReset();
+  });
+
+  it('fetches multi-period kline with defaults and camelCases nested bars', async () => {
+    get.mockResolvedValueOnce({
+      data: {
+        stock_code: '600519',
+        stock_name: '贵州茅台',
+        periods: [
+          {
+            period: 'day',
+            period_label: '日K',
+            bars: [{ date: '2026-08-04', pct_chg: 1.23, ma5: 1800, macd_hist: 0.12 }],
+          },
+        ],
+        latest_price: 1810,
+        latest_change_pct: 1.23,
+        generated_at: '2026-08-04T09:00:00',
+      },
+    });
+
+    const result = await klineApi.getMultiPeriodKLine('600519');
+
+    expect(get).toHaveBeenCalledWith('/api/v1/kline/600519', {
+      params: { periods: 'day,week', with_annotations: true },
+      timeout: 20_000,
+      silent: true,
+    });
+    expect(result.stockCode).toBe('600519');
+    expect(result.stockName).toBe('贵州茅台');
+    expect(result.periods[0].periodLabel).toBe('日K');
+    expect(result.periods[0].bars[0].pctChg).toBe(1.23);
+    expect(result.periods[0].bars[0].macdHist).toBe(0.12);
+    expect(result.latestPrice).toBe(1810);
+    expect(result.generatedAt).toBe('2026-08-04T09:00:00');
+  });
+
+  it('passes custom periods and withAnnotations=false', async () => {
+    get.mockResolvedValueOnce({ data: { stock_code: '000001', periods: [], generated_at: 'x' } });
+
+    await klineApi.getMultiPeriodKLine('000001', { periods: ['5min', '15min'], withAnnotations: false });
+
+    expect(get).toHaveBeenCalledWith('/api/v1/kline/000001', {
+      params: { periods: '5min,15min', with_annotations: false },
+      timeout: 20_000,
+      silent: true,
+    });
+  });
+
+  it('encodes stock code in kline url', async () => {
+    get.mockResolvedValueOnce({ data: { stock_code: 'SH600519', periods: [], generated_at: 'x' } });
+
+    await klineApi.getMultiPeriodKLine('SH600519');
+
+    expect(get).toHaveBeenCalledWith('/api/v1/kline/SH600519', expect.objectContaining({}));
+  });
+
+  it('fetches a single realtime quote with silent timeout', async () => {
+    get.mockResolvedValueOnce({
+      data: {
+        stock_code: '000001',
+        stock_name: '平安银行',
+        change_pct: 2.1,
+        is_trading: true,
+        market_phase: 'intraday',
+        updated_at: '2026-08-04T10:00:00',
+      },
+    });
+
+    const result = await klineApi.getRealtimeQuote('000001');
+
+    expect(get).toHaveBeenCalledWith('/api/v1/realtime/quote/000001', {
+      timeout: 15_000,
+      silent: true,
+    });
+    expect(result.stockCode).toBe('000001');
+    expect(result.changePct).toBe(2.1);
+    expect(result.isTrading).toBe(true);
+    expect(result.marketPhase).toBe('intraday');
+  });
+
+  it('fetches realtime quotes in chunks of 20 and merges items', async () => {
+    post
+      .mockResolvedValueOnce({
+        data: {
+          items: [
+            { stock_code: '600001', change_pct: 1.0 },
+            { stock_code: '600002', change_pct: 2.0 },
+          ],
+          total: 2,
+          fetched_at: '2026-08-04T10:00:00Z',
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          items: [{ stock_code: '600003', change_pct: 3.0 }],
+          total: 1,
+          fetched_at: '2026-08-04T10:00:01Z',
+        },
+      });
+
+    const codes = Array.from({ length: 25 }, (_, i) => `600${String(i + 1).padStart(3, '0')}`);
+    const result = await klineApi.getRealtimeQuotesBatch(codes);
+
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenNthCalledWith(1, '/api/v1/realtime/quotes', codes.slice(0, 20), {
+      timeout: 30_000,
+      silent: true,
+    });
+    expect(post).toHaveBeenNthCalledWith(2, '/api/v1/realtime/quotes', codes.slice(20), {
+      timeout: 30_000,
+      silent: true,
+    });
+    expect(result.total).toBe(3);
+    expect(result.items[0].stockCode).toBe('600001');
+    expect(result.items[1].changePct).toBe(2.0);
+    expect(result.items[2].stockCode).toBe('600003');
+    expect(result.fetchedAt).toBe('2026-08-04T10:00:01Z');
+  });
+
+  it('handles empty code list without calling the api', async () => {
+    const result = await klineApi.getRealtimeQuotesBatch([]);
+
+    expect(post).not.toHaveBeenCalled();
+    expect(result.total).toBe(0);
+    expect(result.items).toEqual([]);
+    expect(result.fetchedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+});

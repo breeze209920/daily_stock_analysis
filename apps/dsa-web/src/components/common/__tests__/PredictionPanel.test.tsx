@@ -1,0 +1,555 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ForecastKLineBar, ForecastResponse } from '../../../types/analysis';
+import { useGlobalAlertStore } from '../../../stores/globalAlertStore';
+import { PredictionPanel } from '../PredictionPanel';
+
+const { forecastMock, getMultiPeriodKLineMock, toggleT0Mock, sendNotificationMock } = vi.hoisted(() => ({
+  forecastMock: vi.fn(),
+  getMultiPeriodKLineMock: vi.fn(),
+  toggleT0Mock: vi.fn(),
+  sendNotificationMock: vi.fn(),
+}));
+
+let realtimeQuoteValue: any = null;
+let isT0Value: boolean = false;
+let noviceValue: boolean = false;
+let notificationsValue: boolean = false;
+
+vi.mock('../../../api/analysis', () => ({
+  analysisApi: { forecast: forecastMock },
+}));
+
+vi.mock('../../../api/kline', () => ({
+  klineApi: { getMultiPeriodKLine: getMultiPeriodKLineMock },
+}));
+
+vi.mock('../../../hooks/useRealtimeQuote', () => ({
+  useRealtimeQuote: () => ({
+    quote: realtimeQuoteValue,
+    isLoading: false,
+    error: null,
+    refresh: vi.fn(),
+  }),
+}));
+
+vi.mock('../../../stores/t0Store', () => ({
+  useT0Store: () => ({ isT0: () => isT0Value, toggleT0: toggleT0Mock }),
+}));
+
+vi.mock('../../../stores/uiStore', () => ({
+  useUIStore: () => ({ isNoviceMode: noviceValue, notificationsEnabled: notificationsValue }),
+}));
+
+vi.mock('../../../utils/notificationUtils', () => ({
+  sendNotification: sendNotificationMock,
+}));
+
+vi.mock('../KLineChart', () => ({
+  KLineChart: ({
+    historicalData,
+    predictedData,
+    showMA,
+    showPrediction,
+    showFunnel,
+    showMACD,
+    showRSI,
+    showKDJ,
+    showBOLL,
+    showTaoT,
+    height,
+  }: any) => (
+    <div
+      data-testid="kline-chart"
+      data-hist={historicalData?.length ?? 0}
+      data-pred={predictedData?.length ?? 0}
+      data-ma={String(showMA)}
+      data-prediction={String(showPrediction)}
+      data-funnel={String(showFunnel)}
+      data-macd={String(showMACD)}
+      data-rsi={String(showRSI)}
+      data-kdj={String(showKDJ)}
+      data-boll={String(showBOLL)}
+      data-taot={String(showTaoT)}
+      data-height={height}
+    >
+      KLineChart mock
+    </div>
+  ),
+}));
+
+const HISTORICAL: ForecastKLineBar[] = Array.from({ length: 40 }, (_, i) => {
+  const close = 100 + i * 0.5 + Math.sin(i / 3) * 2;
+  return {
+    date: `2026-05-${String((i % 28) + 1).padStart(2, '0')}`,
+    open: close - 0.5,
+    high: close + 1.5,
+    low: close - 1.5,
+    close,
+    volume: 100000 + i * 1000,
+    // 注入 ma5 供 MA5 策略计算
+    ma5: close - 1,
+  } as ForecastKLineBar & { ma5: number };
+});
+
+const PREDICTED: ForecastKLineBar[] = Array.from({ length: 5 }, (_, i) => ({
+  date: `2026-06-0${i + 1}`,
+  open: 120 + i,
+  high: 122 + i,
+  low: 119 + i,
+  close: 121 + i,
+  volume: 80000,
+  upperBound: 125 + i,
+  lowerBound: 117 + i,
+}));
+
+function makeResponse(over: Partial<ForecastResponse> = {}): ForecastResponse {
+  return {
+    success: true,
+    stockCode: '600519',
+    stockName: '贵州茅台',
+    modelType: 'kronos-mini',
+    nextTradingDate: '2026-08-10',
+    historicalData: HISTORICAL,
+    predictedData: PREDICTED,
+    summary: {
+      lastClose: 1824.5,
+      predFinalClose: 1880,
+      predChangePct: 3.04,
+      predMaxClose: 1900,
+      predMinClose: 1800,
+      upDays: 4,
+      downDays: 1,
+      upRatio: 80,
+      confidence: 72,
+      dispersionPct: 2.1,
+      nextDayGapPct: 0.8,
+      maxIntradayAmplitudePct: 3.2,
+    },
+    aiJudgment: '主力资金持续净流入，短期趋势向好，建议逢低买入。',
+    quality: {
+      consensusScore: 88,
+      consensusDetail: '多模型共识偏多',
+      marketRegime: '震荡上行',
+      regimeRiskLevel: 'low',
+      dataAnomalies: [],
+      dataQualityScore: 95,
+      reliableHorizon: 3,
+      adjustedConfidence: 70,
+    },
+    scenario: {
+      advice: { bias: '偏多', action: '逢低建仓', score: 82, reason: '回踩MA5企稳，量价配合良好' },
+      scenarios: [
+        { tag: 'base', label: '基准情景', prob: 60, target: 1860, desc: '震荡上行' },
+        { tag: 'bull', label: '乐观情景', prob: 25, target: 1900, desc: '放量突破' },
+        { tag: 'note', label: '风险提示', prob: null, target: null, desc: '注意大盘系统性风险' },
+      ],
+      keyLevels: { support: [1800, 1780], resistance: [1880, 1900], predHigh: 1900, predLow: 1800, vwapEst: 1830 },
+      reliability: { reliableHorizon: 3, consensusScore: 88, marketRegime: '震荡上行', dataSource: 'kronos-v2' },
+    },
+    evaluation: {
+      success: true,
+      stockCode: '600519',
+      predLen: 5,
+      evaluatedSteps: 12,
+      metrics: {
+        directionAccuracy: 78.5,
+        nextDayHitRate: 65,
+        overallMape: 1.2,
+        overallBiasPct: 0.3,
+        profitFactor: 1.6,
+      },
+    },
+    ...over,
+  };
+}
+
+function renderPanel(props: Partial<React.ComponentProps<typeof PredictionPanel>> = {}) {
+  return render(<PredictionPanel stockCode="600519" {...props} />);
+}
+
+describe('PredictionPanel', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    realtimeQuoteValue = null;
+    isT0Value = false;
+    noviceValue = false;
+    notificationsValue = false;
+    useGlobalAlertStore.setState({ alertType: null, retryCallback: undefined });
+    forecastMock.mockResolvedValue(makeResponse());
+    getMultiPeriodKLineMock.mockResolvedValue({ periods: [{ period: '1min', bars: HISTORICAL.slice(0, 10) }] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  });
+
+  it('renders snapshot data immediately without waiting for the network', async () => {
+    renderPanel({
+      initialData: {
+        success: true,
+        stock_code: '600519',
+        model_type: 'kronos-mini',
+        historical_data: HISTORICAL,
+        predicted_data: PREDICTED,
+        summary: {
+          last_close: 1824.5,
+          pred_final_close: 1880,
+          pred_change_pct: 3.04,
+          pred_max_close: 1900,
+          pred_min_close: 1800,
+          up_days: 4,
+          down_days: 1,
+          up_ratio: 80,
+          confidence: 72,
+          dispersion_pct: 2.1,
+        },
+        ai_judgment: '主力资金持续净流入，建议逢低买入。',
+      },
+    });
+
+    expect(screen.getByText('Kronos K线未来 5 个交易日预测')).toBeInTheDocument();
+    expect(screen.getByText('当前收盘')).toBeInTheDocument();
+    expect(screen.getByText('1824.50')).toBeInTheDocument();
+    expect(screen.getByText('预测终值')).toBeInTheDocument();
+    expect(screen.getByText('区间涨跌幅')).toBeInTheDocument();
+    expect(screen.getByText('+3.04%')).toBeInTheDocument();
+    expect(screen.getByText('置信度')).toBeInTheDocument();
+    expect(screen.getByText('72%')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/下一交易日（8月10日 周一）建议：逢低买入/)).toBeInTheDocument());
+    // 量化信号矩阵
+    expect(screen.getAllByText('MACD').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('RSI(14)')).toBeInTheDocument();
+    expect(screen.getAllByText('KDJ').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('BOLL')).toBeInTheDocument();
+    // AI 判定
+    expect(screen.getByText(/主力资金持续净流入/)).toBeInTheDocument();
+    // 自动后台刷新仍会发起
+    await waitFor(() => expect(forecastMock).toHaveBeenCalled());
+  });
+
+  it('renders engine tier badge when backend marks degradation', async () => {
+    forecastMock.mockResolvedValue(makeResponse({
+      engineTier: 'engine',
+      degradedReason: 'Kronos 模型依赖缺失（未安装 requirements-ml）。',
+      modelType: 'engine-v3',
+    }));
+    renderPanel();
+    await waitFor(() => expect(forecastMock).toHaveBeenCalled());
+    expect(await screen.findByText('本系统引擎')).toBeInTheDocument();
+    expect(screen.getByText('engine-v3')).toBeInTheDocument();
+  });
+
+  it('renders AI tier badge for kronos predictions', async () => {
+    forecastMock.mockResolvedValue(makeResponse({ engineTier: 'kronos' }));
+    renderPanel();
+    await waitFor(() => expect(forecastMock).toHaveBeenCalled());
+    expect(await screen.findByText('AI 预测')).toBeInTheDocument();
+  });
+
+  it('renders engine signal badge for kronos+engine combined judgment', async () => {
+    forecastMock.mockResolvedValue(makeResponse({
+      engineTier: 'kronos',
+      engineSignal: {
+        score: 76.5,
+        actionCn: '买入',
+        bias: '看多',
+        climaxFlags: 1,
+        climaxDetail: 'MACD加速',
+        weeklyTrend: 'up',
+      },
+    }));
+    renderPanel();
+    await waitFor(() => expect(forecastMock).toHaveBeenCalled());
+    expect(await screen.findByText('AI 预测')).toBeInTheDocument();
+    // 组合研判徽标：引擎评分 + 动作 + 高潮旗标
+    expect(screen.getByText('引擎 76.5 买入 · 高潮 1/4')).toBeInTheDocument();
+    expect(screen.getByLabelText(/情绪高潮旗标 1\/4（MACD加速）.*周线 up/)).toBeInTheDocument();
+  });
+
+  it('fetches the prediction on mount and reports the last close upward', async () => {
+    const onPriceUpdate = vi.fn();
+    renderPanel({ onPriceUpdate });
+
+    await waitFor(() => expect(forecastMock).toHaveBeenCalledWith(expect.objectContaining({ stockCode: '600519', predLen: 5 }), expect.anything()));
+    expect(await screen.findByText('+3.04%')).toBeInTheDocument();
+    expect(onPriceUpdate).toHaveBeenCalledWith(1824.5, undefined);
+  });
+
+  it('shows the empty-state hint while the first prediction is pending', () => {
+    forecastMock.mockImplementation(() => new Promise<never>(() => {}));
+    renderPanel();
+    expect(screen.getByText(/Kronos 推理中/)).toBeInTheDocument();
+  });
+
+  it('surfaces the backend error and raises the global network alert on failure', async () => {
+    forecastMock.mockResolvedValue({ success: false, error: '服务暂时不可用' });
+    renderPanel();
+    expect(await screen.findByText('服务暂时不可用')).toBeInTheDocument();
+    expect(useGlobalAlertStore.getState().alertType).toBe('network_error');
+  });
+
+  it('retries background refreshes and clears the retry banner once a retry succeeds', async () => {
+    vi.useFakeTimers();
+    try {
+      forecastMock
+        .mockResolvedValueOnce(makeResponse())
+        .mockRejectedValueOnce(new Error('socket hang up'))
+        .mockResolvedValueOnce(makeResponse());
+      renderPanel();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60000); // 首个 60s 周期触发后台刷新 -> 失败
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000); // 重试 #1 -> 成功
+      });
+      expect(screen.queryByText(/正在尝试重新连接/)).not.toBeInTheDocument();
+      expect(forecastMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up background retries after 3 attempts with in-panel error only (no global alert)', async () => {
+    vi.useFakeTimers();
+    try {
+      forecastMock
+        .mockResolvedValueOnce(makeResponse())
+        .mockRejectedValue(new Error('connection lost'));
+      renderPanel();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60000);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(screen.getByText('connection lost')).toBeInTheDocument();
+      // 后台刷新失败仅面板内提示，不弹全局网络异常弹窗（避免「一直跳出」打扰）
+      expect(useGlobalAlertStore.getState().alertType).toBeNull();
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it('switches intraday periods and renders intraday bars in the chart', async () => {
+    renderPanel();
+    expect(await screen.findByTestId('kline-chart')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '分时' }));
+    await waitFor(() =>
+      expect(getMultiPeriodKLineMock).toHaveBeenCalledWith('600519', { periods: ['1min'], withAnnotations: false }),
+    );
+    await waitFor(() => {
+      const chart = screen.getByTestId('kline-chart');
+      expect(chart).toHaveAttribute('data-hist', '10');
+      expect(chart).toHaveAttribute('data-pred', '0');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '5分' }));
+    await waitFor(() =>
+      expect(getMultiPeriodKLineMock).toHaveBeenCalledWith('600519', { periods: ['5min'], withAnnotations: false }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '日K' }));
+  });
+
+  it('toggles chart layers from the toolbar', async () => {
+    renderPanel();
+    expect(await screen.findByTestId('kline-chart')).toBeInTheDocument();
+    expect(screen.getByTestId('kline-chart')).toHaveAttribute('data-ma', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: '均线' }));
+    expect(screen.getByTestId('kline-chart')).toHaveAttribute('data-ma', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: '预测 K线' }));
+    expect(screen.getByTestId('kline-chart')).toHaveAttribute('data-prediction', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: '置信漏斗' }));
+    expect(screen.getByTestId('kline-chart')).toHaveAttribute('data-funnel', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: 'MACD' }));
+    expect(screen.getByTestId('kline-chart')).toHaveAttribute('data-macd', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'RSI' }));
+    expect(screen.getByTestId('kline-chart')).toHaveAttribute('data-rsi', 'true');
+  });
+
+  it('opens the T+0 analysis panel and closes it again', async () => {
+    renderPanel();
+    expect(await screen.findByTestId('kline-chart')).toBeInTheDocument();
+    expect(screen.queryByText('做T系统分析')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /做T/ }));
+    expect(await screen.findByText('做T系统分析')).toBeInTheDocument();
+    expect(screen.getByText('操盘系统五大规则 (趋势与底仓)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('kline-chart'));
+    fireEvent.click(screen.getByRole('button', { name: /做T/ }));
+    expect(screen.queryByText('做T系统分析')).not.toBeInTheDocument();
+  });
+
+  it('toggles T+0 tracking membership from the header', () => {
+    renderPanel();
+    expect(screen.getByRole('button', { name: '+加T' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '+加T' }));
+    expect(toggleT0Mock).toHaveBeenCalledWith('600519');
+
+    isT0Value = true;
+    renderPanel();
+    expect(screen.getByRole('button', { name: '已加T' })).toBeInTheDocument();
+  });
+
+  it('re-runs the forecast when the user picks a different prediction horizon', async () => {
+    renderPanel();
+    await waitFor(() => expect(forecastMock).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: '7日' }));
+    await waitFor(() =>
+      expect(forecastMock).toHaveBeenCalledWith(expect.objectContaining({ predLen: 7 }), expect.anything()),
+    );
+    expect(screen.getByText('Kronos K线未来 7 个交易日预测')).toBeInTheDocument();
+  });
+
+  it('expands advanced parameters and submits them with the next forecast', async () => {
+    renderPanel();
+    await waitFor(() => expect(forecastMock).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: '展开高级参数' }));
+
+    // 基础参数
+    fireEvent.change(screen.getByLabelText(/模型：/), { target: { value: 'kronos-base' } });
+    fireEvent.change(screen.getByLabelText(/历史K线：/), { target: { value: '120' } });
+    fireEvent.change(screen.getAllByLabelText(/预测天数：/)[0], { target: { value: '10' } });
+    fireEvent.click(screen.getByLabelText('A股涨跌停限制'));
+
+    // 高级参数行
+    fireEvent.change(screen.getByLabelText(/Temperature：/), { target: { value: '0.8' } });
+    fireEvent.change(screen.getByLabelText(/Top-P：/), { target: { value: '0.85' } });
+    fireEvent.change(screen.getByLabelText(/采样次数：/), { target: { value: '5' } });
+
+    // 量化指标复选框
+    fireEvent.click(screen.getByLabelText('KDJ'));
+    fireEvent.click(screen.getByLabelText('BOLL通道'));
+
+    fireEvent.click(screen.getByRole('button', { name: '预测走势' }));
+    await waitFor(() =>
+      expect(forecastMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          lookback: 120,
+          predLen: 10,
+          modelType: 'kronos-base',
+          temperature: 0.8,
+          topP: 0.85,
+          sampleCount: 5,
+          applyPriceLimit: false,
+        }),
+        expect.anything(),
+      ),
+    );
+
+    // 高级参数区 10/15/20 日快捷按钮
+    fireEvent.click(screen.getAllByRole('button', { name: '15日' })[0]);
+    await waitFor(() =>
+      expect(forecastMock).toHaveBeenLastCalledWith(expect.objectContaining({ predLen: 15 }), expect.anything()),
+    );
+  });
+
+  it('renders the quality, scenario and evaluation sections from the response', async () => {
+    renderPanel();
+    expect(await screen.findByText('预测剧本与关键价位')).toBeInTheDocument();
+    expect(screen.getByText(/偏多 · 逢低建仓/)).toBeInTheDocument();
+    expect(screen.getByText('基准情景')).toBeInTheDocument();
+    expect(screen.getByText('乐观情景')).toBeInTheDocument();
+    expect(screen.getByText('注意大盘系统性风险')).toBeInTheDocument();
+    expect(screen.getByText(/1800.00 ~ 1900.00/)).toBeInTheDocument();
+    expect(screen.getByText('模型在该股历史自评估')).toBeInTheDocument();
+    expect(screen.getByText('78.5%')).toBeInTheDocument();
+  });
+
+  it('flags high dispersion with a caution hint', async () => {
+    forecastMock.mockResolvedValue(
+      makeResponse({ summary: { ...makeResponse().summary!, dispersionPct: 5.2 } }),
+    );
+    renderPanel();
+    expect(await screen.findByText(/样本离散度 5.2%/)).toBeInTheDocument();
+  });
+
+  it('switches the decision signal to sell when the odds are poor', async () => {
+    forecastMock.mockResolvedValue(
+      makeResponse({ summary: { ...makeResponse().summary!, upRatio: 35, predChangePct: -3.1 } }),
+    );
+    renderPanel();
+    expect(await screen.findByText(/下一交易日.*逢高抛出/)).toBeInTheDocument();
+  });
+
+  it('keeps the neutral decision signal without a summary', async () => {
+    forecastMock.mockResolvedValue(makeResponse({ summary: undefined }));
+    renderPanel();
+    expect(await screen.findByTestId('kline-chart')).toBeInTheDocument();
+    expect(screen.queryByText(/下一交易日/)).not.toBeInTheDocument();
+  });
+
+  it('pushes the realtime quote price up to the parent immediately', async () => {
+    const onPriceUpdate = vi.fn();
+    realtimeQuoteValue = { stockCode: '600519', price: 1830, changePct: 1.8 };
+    renderPanel({ onPriceUpdate });
+    expect(onPriceUpdate).toHaveBeenCalledWith(1830, 1.8);
+  });
+
+  it('uses the realtime quote to refresh the last bar and the live price label', async () => {
+    realtimeQuoteValue = {
+      stockCode: '600519',
+      price: 1830,
+      changePct: 1.8,
+      prevClose: 1797.64,
+      updatedAt: '2026-05-28T14:00:00Z',
+    };
+    renderPanel();
+    expect(await screen.findByText('1830.00')).toBeInTheDocument();
+    expect(screen.getByText('(+1.80%)')).toBeInTheDocument();
+  });
+
+  it('opens and closes the fullscreen portal', async () => {
+    renderPanel();
+    expect(await screen.findByTestId('kline-chart')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '全屏显示' }));
+    expect(await screen.findByRole('button', { name: '关闭全屏' })).toBeInTheDocument();
+    expect(screen.getAllByTestId('kline-chart')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '退出全屏' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '退出全屏' }));
+    await waitFor(() => expect(screen.getAllByTestId('kline-chart')).toHaveLength(1));
+  });
+
+  it('honors novice mode with simplified rendering', async () => {
+    noviceValue = true;
+    renderPanel();
+    expect(await screen.findByText('AI 大白话解读')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '高级' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'MACD' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'RSI' })).not.toBeInTheDocument();
+    // 新手模式强制显示均线、禁用漏斗
+    const chart = screen.getByTestId('kline-chart');
+    expect(chart).toHaveAttribute('data-ma', 'true');
+    expect(chart).toHaveAttribute('data-funnel', 'false');
+    expect(chart).toHaveAttribute('data-macd', 'false');
+  });
+
+  it('fires a notification for a buy signal while the page is hidden', async () => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    notificationsValue = true;
+    renderPanel({ initialAiJudgment: '主力资金流入，出现买入信号，建议关注。' });
+    await waitFor(() => expect(sendNotificationMock).toHaveBeenCalled());
+    expect(sendNotificationMock).toHaveBeenCalledWith('600519 最新信号', expect.stringContaining('买入'));
+  });
+});

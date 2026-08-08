@@ -13,12 +13,12 @@ interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
 }
 
 const variantStyles: Record<BadgeVariant, string> = {
-  default: 'border-border/55 bg-elevated/75 text-secondary-text',
-  success: 'border-success/20 bg-success/10 text-success',
-  warning: 'border-warning/20 bg-warning/10 text-warning',
-  danger: 'border-danger/20 bg-danger/10 text-danger',
-  info: 'border-cyan/30 bg-cyan/12 text-cyan',
-  history: 'border-purple/20 bg-purple/10 text-purple',
+  default: 'border-border/60 bg-black/5 dark:bg-white/10 text-foreground/80 dark:text-secondary-text',
+  success: 'border-success/30 bg-success/15 dark:bg-success/10 text-success-700 dark:text-success',
+  warning: 'border-warning/30 bg-warning/20 dark:bg-warning/10 text-amber-700 dark:text-warning',
+  danger: 'border-danger/30 bg-danger/15 dark:bg-danger/10 text-danger-700 dark:text-danger',
+  info: 'border-cyan/30 bg-cyan/15 dark:bg-cyan/10 text-cyan-700 dark:text-cyan',
+  history: 'border-purple/30 bg-purple/15 dark:bg-purple/10 text-purple-700 dark:text-purple',
 };
 
 const glowStyles: Record<BadgeVariant, string> = {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, BarChart3, Bell, BriefcaseBusiness, Gauge, Home, LogOut, MessageSquareQuote, Search, Settings2 } from 'lucide-react';
+import { Activity, BarChart3, Bell, BookOpen, BriefcaseBusiness, Gauge, Home, Lock, LogOut, MessageSquareQuote, MonitorSmartphone, Search, Settings2 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { ALPHASIFT_CONFIG_CHANGED_EVENT, SYSTEM_CONFIG_CHANGED_EVENT, alphasiftApi } from '../../api/alphasift';
 import { useAuth } from '../../contexts/AuthContext';
@@ -27,12 +27,24 @@ type NavItem = {
   badge?: 'completion';
 };
 
+const TOOLTIP_CLASS =
+  'absolute left-[calc(100%+14px)] px-2.5 py-1.5 rounded-lg bg-popover text-popover-foreground text-xs font-semibold shadow-md whitespace-nowrap opacity-0 pointer-events-none group-hover:opacity-100 group-hover:translate-x-0 -translate-x-2 transition-all duration-200 z-50 border border-border';
+
+const CollapsedTooltip: React.FC<{ label: string }> = ({ label }) => (
+  <div className={TOOLTIP_CLASS} role="tooltip">
+    {label}
+  </div>
+);
+
 const NAV_ITEMS: NavItem[] = [
   { key: 'home', labelKey: 'layout.nav.home', to: '/', icon: Home, exact: true },
   { key: 'chat', labelKey: 'layout.nav.chat', to: '/chat', icon: MessageSquareQuote, badge: 'completion' },
   { key: 'screening', labelKey: 'layout.nav.screening', to: '/screening', icon: Search },
+  { key: 'playbook', labelKey: 'layout.nav.playbook', to: '/playbook', icon: BookOpen },
   { key: 'workflows', labelKey: 'layout.nav.workflows', to: '/workflows', icon: Activity },
   { key: 'portfolio', labelKey: 'layout.nav.portfolio', to: '/portfolio', icon: BriefcaseBusiness },
+  { key: 'broker-ths', labelKey: 'layout.nav.brokerThs', to: '/broker/ths', icon: MonitorSmartphone },
+  { key: 'locked-stocks', labelKey: 'layout.nav.lockedStocks', to: '/locked-stocks', icon: Lock },
   { key: 'decision-signals', labelKey: 'layout.nav.decisionSignals', to: '/decision-signals', icon: Activity },
   { key: 'backtest', labelKey: 'layout.nav.backtest', to: '/backtest', icon: BarChart3 },
   { key: 'alerts', labelKey: 'layout.nav.alerts', to: '/alerts', icon: Bell },
@@ -40,7 +52,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'settings', labelKey: 'layout.nav.settings', to: '/settings', icon: Settings2 },
 ];
 
-export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNavigate, variant = 'default' }) => {
+export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavigate, variant = 'default' }) => {
   const { authEnabled, logout } = useAuth();
   const { t } = useUiLanguage();
   const completionBadge = useAgentChatStore((state) => state.completionBadge);
@@ -77,7 +89,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
   const navItems = showAlphaSiftNav ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.key !== 'screening');
   const isRail = variant === 'rail';
   const itemBaseClass = cn(
-    'group relative flex h-[var(--nav-item-height)] w-full items-center overflow-hidden rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
+    'group relative flex h-[var(--nav-item-height)] w-full items-center rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
     isRail
       ? 'justify-center gap-2.5 px-2'
       : collapsed
@@ -89,14 +101,18 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
     'hover:bg-[var(--nav-hover-bg)] hover:text-foreground'
   );
   const itemActiveClass = 'border-[var(--nav-active-border)] bg-[var(--nav-active-bg)] font-medium text-[hsl(var(--primary))]';
-  const itemIconClass = cn(isRail ? 'h-[18px] w-[18px]' : 'h-5 w-5', 'shrink-0');
-  const itemLabelClass = cn('truncate', isRail ? 'text-center' : '');
+  const itemIconClass = cn(isRail ? 'h-[18px] w-[18px]' : 'h-5 w-5', 'shrink-0 transition-transform duration-300');
+  const itemLabelClass = cn(
+    'truncate transition-[opacity,max-width] duration-300 ease-in-out',
+    isRail ? 'text-center' : '',
+    collapsed ? 'max-w-0 opacity-0' : 'max-w-[140px] opacity-100'
+  );
 
   return (
     <div className="flex h-full flex-col">
       <div
         className={cn(
-          'flex items-center',
+          'group relative flex items-center',
           isRail ? 'mb-5 justify-center gap-2 pt-1' : 'mb-4 gap-2 px-1',
           collapsed || isRail ? 'justify-center' : ''
         )}
@@ -110,10 +126,18 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
           <BarChart3 className={cn(isRail ? 'h-[19px] w-[19px]' : 'h-5 w-5')} />
         </div>
         {!collapsed ? (
-          <p className={cn('min-w-0 font-bold text-foreground break-words whitespace-normal tracking-tight', isRail ? 'text-[13px] leading-tight' : 'text-sm leading-snug')}>
+          <p
+            className={cn(
+              'min-w-0 font-bold text-foreground break-words whitespace-normal tracking-tight transition-[opacity,max-width] duration-300 ease-in-out',
+              isRail ? 'text-[13px] leading-tight' : 'text-sm leading-snug',
+              collapsed ? 'max-w-0 opacity-0' : 'max-w-[120px] opacity-100'
+            )}
+          >
             JiaYi Daily<br/><span className="text-[11px] text-muted-foreground font-medium uppercase tracking-wider">Stock</span>
           </p>
-        ) : null}
+        ) : (
+          <CollapsedTooltip label="JiaYi Daily Stock" />
+        )}
       </div>
 
       <nav className={cn('flex flex-col gap-1.5', isRail ? '' : 'flex-1')} aria-label={t('layout.mainNav')}>
@@ -136,7 +160,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
             {({ isActive }) => (
               <>
                 <Icon className={cn(itemIconClass, isActive ? 'text-[var(--nav-icon-active)]' : 'text-current')} />
-                {!collapsed ? <span className={itemLabelClass}>{label}</span> : null}
+                {!collapsed ? (
+                  <span className={itemLabelClass}>{label}</span>
+                ) : (
+                  <CollapsedTooltip label={label} />
+                )}
                 {badge === 'completion' && completionBadge ? (
                   <StatusDot
                     tone="info"
@@ -151,7 +179,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
               </>
             )}
           </NavLink>
-        );
+          );
         })}
 
         <ThemeToggle
@@ -184,7 +212,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
           )}
         >
           <LogOut className={itemIconClass} />
-          {!collapsed ? <span className={itemLabelClass}>{t('layout.logout')}</span> : null}
+          {!collapsed ? (
+            <span className={itemLabelClass}>{t('layout.logout')}</span>
+          ) : (
+            <CollapsedTooltip label={t('layout.logout')} />
+          )}
         </button>
       ) : null}
 

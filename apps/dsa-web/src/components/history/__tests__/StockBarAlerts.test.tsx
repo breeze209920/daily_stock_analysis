@@ -1,0 +1,240 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { notification } from 'antd';
+import { StockBar } from '../StockBar';
+import type { StockBarItem as StockBarItemType } from '../../../types/analysis';
+
+const { quotesRef, getLockedStocksMock, getStockPriceAlertsMock, removePriceAlertMock, sendNotificationMock } = vi.hoisted(() => ({
+  quotesRef: { value: new Map<string, any>() },
+  getLockedStocksMock: vi.fn(),
+  getStockPriceAlertsMock: vi.fn<() => any[]>(() => []),
+  removePriceAlertMock: vi.fn(),
+  sendNotificationMock: vi.fn(),
+}));
+
+vi.mock('../../../api/valueAssessment', () => ({
+  valueAssessmentApi: {
+    getValueAssessments: vi.fn().mockResolvedValue({ items: [], last_updated_at: null }),
+    refreshValueAssessments: vi.fn(),
+    getValueAssessmentHistory: vi.fn(),
+  },
+}));
+
+vi.mock('../../../hooks', async () => {
+  const actual = await vi.importActual<typeof import('../../../hooks')>('../../../hooks');
+  return {
+    ...actual,
+    useRealtimeQuotesBatch: () => ({ quotes: quotesRef.value, isLoading: false }),
+  };
+});
+
+vi.mock('../../../api/lockedStocks', () => ({
+  lockedStocksApi: { getLockedStocks: getLockedStocksMock },
+}));
+
+vi.mock('../../../stores/t0Store', () => ({
+  useT0Store: { getState: () => ({ ensureT0: vi.fn() }) },
+}));
+
+vi.mock('../../../hooks/usePriceAlert', () => ({
+  getStockPriceAlerts: getStockPriceAlertsMock,
+  removePriceAlert: removePriceAlertMock,
+}));
+
+vi.mock('../../../utils/notificationUtils', () => ({
+  sendNotification: sendNotificationMock,
+}));
+
+vi.mock('framer-motion', async () => {
+  const React = await import('react');
+  const cache = new Map<string, any>();
+  const make = (tag: string) => (props: any) => React.createElement(tag, props);
+  return {
+    motion: new Proxy({}, {
+      get: (_t, tag: string) => {
+        if (!cache.has(tag)) cache.set(tag, make(tag));
+        return cache.get(tag);
+      },
+    }),
+    LayoutGroup: ({ children }: any) => React.createElement(React.Fragment, null, children),
+    AnimatePresence: ({ children }: any) => React.createElement(React.Fragment, null, children),
+  };
+});
+
+vi.mock('../../common', () => ({
+  ScrollArea: ({ children }: any) => <div>{children}</div>,
+}));
+
+vi.mock('../../dashboard', () => ({
+  DashboardStateBlock: (props: any) => <div>{props.title}</div>,
+}));
+
+vi.mock('../StockBarItem', () => ({
+  StockBarItemComponent: (props: any) => <div>item:{props.item.stockName}</div>,
+}));
+
+vi.mock('../../screening/FastLockModal', () => ({ FastLockModal: () => null }));
+vi.mock('../../lockedStocks/TransactionLedgerModal', () => ({ TransactionLedgerModal: () => null }));
+
+const LOCKED = {
+  id: 1, code: '600519', name: '贵州茅台', locked_at: '', lock_price: 105, buy_price: 100,
+  volume: 100, status: 'active', priority: 'N1', total_realized_pnl: 0, total_fee: 0,
+  created_at: '', updated_at: '',
+};
+
+function baseItem(code: string, name: string, extra: Record<string, unknown> = {}): StockBarItemType {
+  return {
+    id: 1,
+    stockCode: code,
+    stockName: name,
+    sentimentScore: 60,
+    operationAdvice: '观望',
+    analysisCount: 1,
+    lastAnalysisTime: new Date().toISOString(),
+    ...extra,
+  } as StockBarItemType;
+}
+
+const renderBar = (items: StockBarItemType[]) =>
+  render(<StockBar items={items} isLoading={false} onItemClick={vi.fn()} />);
+
+describe('StockBar 实时风控预警', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    quotesRef.value = new Map();
+    getLockedStocksMock.mockResolvedValue({ success: true, data: [LOCKED] });
+    vi.spyOn(notification, 'info').mockImplementation(() => {});
+    vi.spyOn(notification, 'warning').mockImplementation(() => {});
+    vi.spyOn(notification, 'error').mockImplementation(() => {});
+    vi.spyOn(notification, 'success').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('持仓浮盈 +15% 触发强力止盈提醒与预警日志', async () => {
+    quotesRef.value = new Map([['600519', { price: 115, changePct: 2, volumeRatio: 1.2 }]]);
+    renderBar([baseItem('600519', '贵州茅台')]);
+
+    await waitFor(() => {
+      expect(notification.info).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('强力止盈'),
+      }));
+    });
+    expect(await screen.findByText('🛡️ 今日风控预警日志 (1)')).toBeInTheDocument();
+  });
+
+  it('浮盈 +8%~15% 触发第一止盈线', async () => {
+    quotesRef.value = new Map([['600519', { price: 109, changePct: 1, volumeRatio: 1 }]]);
+    renderBar([baseItem('600519', '贵州茅台')]);
+    await waitFor(() => {
+      expect(notification.info).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('触及止盈线'),
+      }));
+    });
+  });
+
+  it('浮亏 ≤-8% 触发铁律止损', async () => {
+    quotesRef.value = new Map([['600519', { price: 88, changePct: -3, volumeRatio: 1 }]]);
+    renderBar([baseItem('600519', '贵州茅台')]);
+    await waitFor(() => {
+      expect(notification.error).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('铁律止损'),
+      }));
+    });
+  });
+
+  it('浮亏 -5%~-8% 触发止损预警', async () => {
+    quotesRef.value = new Map([['600519', { price: 93, changePct: -3, volumeRatio: 1 }]]);
+    renderBar([baseItem('600519', '贵州茅台')]);
+    await waitFor(() => {
+      expect(notification.error).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('触及止损预警'),
+      }));
+    });
+  });
+
+  it('持仓放量急拉触发做T窗口提醒', async () => {
+    quotesRef.value = new Map([['600519', { price: 103, changePct: 4, volumeRatio: 4 }]]);
+    renderBar([baseItem('600519', '贵州茅台')]);
+    await waitFor(() => {
+      expect(notification.warning).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('放量急拉'),
+      }));
+    });
+  });
+
+  it('持仓放量急杀触发风险预警', async () => {
+    quotesRef.value = new Map([['600519', { price: 97, changePct: -4, volumeRatio: 4 }]]);
+    renderBar([baseItem('600519', '贵州茅台')]);
+    await waitFor(() => {
+      expect(notification.warning).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('放量急杀'),
+      }));
+    });
+  });
+
+  it('日内大跌 ≤-6% 触发闪崩警报', async () => {
+    quotesRef.value = new Map([['600519', { price: 93, changePct: -7, volumeRatio: 1.2 }]]);
+    renderBar([baseItem('600519', '贵州茅台')]);
+    await waitFor(() => {
+      expect(notification.warning).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('盘中闪崩'),
+      }));
+    });
+  });
+
+  it('大盘指数跌超 2% 触发系统性暴跌警报', async () => {
+    quotesRef.value = new Map([['MARKET', { price: 3000, changePct: -3, volumeRatio: 1 }]]);
+    renderBar([baseItem('MARKET', '大盘复盘')]);
+    await waitFor(() => {
+      expect(notification.warning).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('大盘系统性暴跌警报'),
+      }));
+    });
+  });
+
+  it('AI 评分 prime_entry 触发最佳入场提醒', async () => {
+    quotesRef.value = new Map([['600519', { price: 11, changePct: 10, volumeRatio: 1.5, high: 11.2, low: 9.8, open: 10 }]]);
+    renderBar([baseItem('600519', '贵州茅台', { action: 'buy' })]);
+    await waitFor(() => {
+      expect(notification.success).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('最佳击球点'),
+      }));
+    });
+  });
+
+  it('目标价上穿触发提醒并自动移除', async () => {
+    getStockPriceAlertsMock.mockReturnValue([
+      { id: 'a1', stockCode: '600519', targetPrice: 105, direction: 'above', createdAt: 1 },
+    ]);
+    quotesRef.value = new Map([['600519', { price: 100, changePct: 1 }]]);
+    const { rerender } = renderBar([baseItem('600519', '贵州茅台')]);
+    await waitFor(() => expect(screen.getAllByText('贵州茅台 (600519)').length).toBeGreaterThan(0));
+
+    quotesRef.value = new Map([['600519', { price: 106, changePct: 2 }]]);
+    rerender(<StockBar items={[baseItem('600519', '贵州茅台')]} isLoading={false} onItemClick={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(removePriceAlertMock).toHaveBeenCalledWith('a1');
+    });
+    expect(sendNotificationMock).toHaveBeenCalled();
+    expect(notification.info).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('目标价提醒'),
+    }));
+  });
+
+  it('预警日志可清空', async () => {
+    quotesRef.value = new Map([['600519', { price: 115, changePct: 2, volumeRatio: 1.2 }]]);
+    renderBar([baseItem('600519', '贵州茅台')]);
+    await waitFor(() => {
+      expect(screen.getAllByText((_, el) => el?.textContent?.includes('今日风控预警日志 (1)') ?? false).length).toBeGreaterThan(0);
+    });
+    const clearBtn = screen.getByRole('button', { name: /清空/ });
+    fireEvent.click(clearBtn);
+    await waitFor(() => {
+      expect(screen.queryByText(/今日风控预警日志/)).not.toBeInTheDocument();
+    });
+  });
+});

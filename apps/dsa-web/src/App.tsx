@@ -1,7 +1,7 @@
 import type React from 'react';
 import { lazy, useEffect } from 'react';
 import { BrowserRouter as Router, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { ApiErrorAlert, Shell, GlobalAlertModal } from './components/common';
+import { ApiErrorAlert, Shell, GlobalAlertModal, GlobalTaskWatcher } from './components/common';
 import {
   PageLoadingFallback,
   RouteOutletBoundary,
@@ -24,7 +24,9 @@ const AlertsPage = lazy(() => import('./pages/AlertsPage'));
 const TokenUsagePage = lazy(() => import('./pages/TokenUsagePage'));
 const StockScreeningPage = lazy(() => import('./pages/StockScreeningPage'));
 const AgentWorkflowsPage = lazy(() => import('./pages/AgentWorkflowsPage').then(m => ({ default: m.AgentWorkflowsPage })));
-
+const TradingPlaybookPage = lazy(() => import('./pages/TradingPlaybookPage'));
+const LockedStocksPage = lazy(() => import('./pages/LockedStocksPage'));
+const ThsWatchCenter = lazy(() => import('./pages/ThsWatchCenter').then(module => ({ default: module.ThsWatchCenter })));
 const AppContent: React.FC = () => {
   const location = useLocation();
   const { authEnabled, loggedIn, isLoading, loadError, refreshStatus } = useAuth();
@@ -89,6 +91,9 @@ const AppContent: React.FC = () => {
         <Route path="/backtest" element={<BacktestPage />} />
         <Route path="/alerts" element={<AlertsPage />} />
         <Route path="/usage" element={<TokenUsagePage />} />
+        <Route path="/playbook" element={<TradingPlaybookPage />} />
+        <Route path="/locked-stocks" element={<LockedStocksPage />} />
+        <Route path="/broker/ths" element={<ThsWatchCenter />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
@@ -102,6 +107,7 @@ const App: React.FC = () => {
       <Router>
         <AuthProvider>
           <GlobalAlertModal />
+          <GlobalTaskWatcher />
           <AppContent />
         </AuthProvider>
       </Router>
