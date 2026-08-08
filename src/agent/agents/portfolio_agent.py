@@ -90,15 +90,15 @@ class PortfolioAgent(BaseAgent):
         """Compute Value, Momentum, Quality factors for a stock."""
         try:
             from src.agent.tools.data_tools import _handle_get_stock_info
-            
+
             info = _handle_get_stock_info(code)
             if not info or "error" in info:
                 return None
-            
+
             value_score = 0.5
             quality_score = 0.5
             momentum_score = 0.5
-            
+
             # Value factors (PE, PB)
             pe = info.get("pe_ratio")
             if pe is not None:
@@ -106,14 +106,14 @@ class PortfolioAgent(BaseAgent):
                     value_score += 0.3
                 elif pe > 40:
                     value_score -= 0.3
-            
+
             # Quality factors (Earnings, ROE approximation if available)
             fc = info.get("fundamental_context", {})
             earnings = fc.get("earnings", {}).get("data", {})
             if earnings:
                 if earnings.get("net_profit_growth_pct", 0) > 10:
                     quality_score += 0.2
-            
+
             # Bound scores
             return {
                 "value_score": min(max(value_score, 0), 1),
@@ -143,7 +143,7 @@ class PortfolioAgent(BaseAgent):
                         f"Quality: {factor_info.get('quality_score', 0):.2f})"
                     )
                 # ---------------------
-                
+
                 if isinstance(opinion, AgentOpinion):
                     parts.append(
                         f"- **{code}**: signal={opinion.signal}, "

@@ -36,12 +36,12 @@ class DiscordPlatform(BotPlatform):
         self._interactions_public_key = (
             getattr(config, "discord_interactions_public_key", None) or ""
         ).strip()
-    
+
     @property
     def platform_name(self) -> str:
         """平台标识名称"""
         return "discord"
-    
+
     def verify_request(self, headers: Dict[str, str], body: bytes) -> bool:
         """验证 Discord Webhook 请求签名
         
@@ -134,7 +134,7 @@ class DiscordPlatform(BotPlatform):
             return message, WebhookResponse.success({"type": 5})
 
         return message, None
-    
+
     def parse_message(self, data: Dict[str, Any]) -> Optional[BotMessage]:
         """解析 Discord 消息为统一格式
         
@@ -187,7 +187,7 @@ class DiscordPlatform(BotPlatform):
                 "_interaction_name": interaction_data.get("name", ""),
             },
         )
-    
+
     def format_response(self, response: Any, message: BotMessage) -> WebhookResponse:
         """将统一响应转换为 Discord 格式
         
@@ -222,7 +222,7 @@ class DiscordPlatform(BotPlatform):
             discord_response = message_data
 
         return WebhookResponse.success(discord_response)
-    
+
     # Discord message content hard limit
     DISCORD_MAX_CONTENT_LENGTH = 2000
 
@@ -315,13 +315,13 @@ class DiscordPlatform(BotPlatform):
             return WebhookResponse.success({
                 "type": 1
             })
-        
+
         # Discord 命令交互验证
         if "challenge" in data:
             return WebhookResponse.success({
                 "challenge": data["challenge"]
             })
-        
+
         return None
 
     def _build_command_content(self, interaction_data: Dict[str, Any]) -> str:

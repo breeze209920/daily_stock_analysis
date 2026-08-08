@@ -22,7 +22,83 @@ import {
   type KLineData,
 } from '../../utils/quantCalculations';
 import { calcMA5Strategy, type BarSignal } from '../../utils/ma5Strategy';
+import { calcTaoTSignals } from '../../utils/taoTSignals';
+import { barDisplayKey } from '../../utils/klineNormalize';
 import { createSeriesMarkers } from 'lightweight-charts';
+
+/** 由预测数据构建置信漏斗数据（86% 主带 / 95% 宽带 / 可靠期限分界） */
+function buildFunnelData(predictedData: any[]) {
+  const upper: any[] = [];
+  const lower: any[] = [];
+  const upper95: any[] = [];
+  const lower95: any[] = [];
+  let reliableCount = predictedData.length;
+  for (let i = 0; i < predictedData.length; i++) {
+    const d = predictedData[i];
+    if (d.upperBound !== undefined) upper.push({ time: d.time, value: d.upperBound });
+    if (d.lowerBound !== undefined) lower.push({ time: d.time, value: d.lowerBound });
+    if (d.upperBound95 !== undefined) upper95.push({ time: d.time, value: d.upperBound95 });
+    if (d.lowerBound95 !== undefined) lower95.push({ time: d.time, value: d.lowerBound95 });
+    if (d.reliableHorizon === false && reliableCount === predictedData.length) {
+      reliableCount = i;
+    }
+  }
+  return { upper, lower, upper95, lower95, reliableCount };
+}
+
+/** 预测拐点 markers（局部顶/底） */
+function buildPredMarkers(predictedData: any[], colors: { up: string; down: string }) {
+  return predictedData
+    .filter((d: any) => d.turnPoint === 'peak' || d.turnPoint === 'trough')
+    .map((d: any) => ({
+      time: d.time,
+      position: d.turnPoint === 'peak' ? ('aboveBar' as const) : ('belowBar' as const),
+      shape: d.turnPoint === 'peak' ? ('arrowDown' as const) : ('arrowUp' as const),
+      color: d.turnPoint === 'peak' ? colors.down : colors.up,
+      text: d.turnPoint === 'peak' ? '预测顶' : '预测底',
+      size: 1,
+    }));
+}
+
+/**
+ * 标记时间映射：将信号日期（bar.date 原始形态）映射到图表最终时间坐标。
+ * 图表坐标以 bar.time 为准（PredictionPanel 已通过 normalizeKLineBars 归一化）：
+ * 分钟线 time 为 Unix 秒时间戳，日线为 YYYY-MM-DD。
+ * 兼容未归一化的原始数据（仅 date 字段）时回退到原样 date。
+ * 历史缺陷：此前以 'day' 周期二次归一化，分钟线会被截断成日期导致标记错位/叠日。
+ */
+function buildMarkerTimeMap(data: any[]): Map<string, any> {
+  return new Map(data.map((d) => [barDisplayKey(d), d.time ?? d.date]));
+}
+
+/**
+ * 五大规则信号 markers（MA5 大阳线/买点/减仓/破位/清仓）。
+ * 两个 effect（初始化建图 + 数据更新）共用同一构建路径，避免时间映射口径再次漂移。
+ */
+function buildMa5Markers(data: any[]): any[] {
+  const strategy = calcMA5Strategy(data);
+  if (!strategy || strategy.signals.length === 0) return [];
+  const timeMap = buildMarkerTimeMap(data);
+  const signalsByDate = new Map<string, BarSignal[]>();
+  strategy.signals.forEach((s) => {
+    if (!signalsByDate.has(s.date)) signalsByDate.set(s.date, []);
+    signalsByDate.get(s.date)!.push(s);
+  });
+  return Array.from(signalsByDate.entries())
+    .flatMap(([date, sigs]) =>
+      sigs.map((s, idx) => ({
+        time: (timeMap.get(date) ?? date) as any,
+        position: (s.type === 'buy_point' || s.type === 'big_yang') ? 'belowBar' as const : 'aboveBar' as const,
+        shape: SIGNAL_SHAPES[s.type] ?? ('circle' as const),
+        color: SIGNAL_COLORS[s.type] ?? '#888',
+        text: idx === 0 ? ({
+          big_yang: '阳', buy_point: '买', half_sell: '减', break_ma5: '警', clear_all: '清',
+        }[s.type] ?? '') : '',
+        size: s.type === 'buy_point' || s.type === 'clear_all' ? 2 : 1.5,
+      })),
+    )
+    .sort((a, b) => (String(a.time) < String(b.time) ? -1 : 1));
+}
 
 interface KLineChartProps {
   historicalData: KLineData[];
@@ -48,6 +124,8 @@ interface KLineChartProps {
   showFunnel?: boolean;
   /** 是否显示预测 K 线 默认 true */
   showPrediction?: boolean;
+  /** 是否显示 做T 信号 默认 false */
+  showTaoT?: boolean;
   /** 预测天数（用于显示正确的标题，不依赖实际K线根数） */
   predLen?: number;
 }
@@ -149,6 +227,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
   showCrosshairSync= true,
   showFunnel       = true,
   showPrediction   = true,
+  showTaoT         = false,
   predLen          = 0,
 }: KLineChartProps) => {
   const mainRef   = useRef<HTMLDivElement>(null);
@@ -183,9 +262,26 @@ export const KLineChart: React.FC<KLineChartProps> = ({
   const colors     = cnColorMode ? CN_COLORS : INTL_COLORS;
   const chartTheme = isDark ? DARK_CHART : LIGHT_CHART;
 
-  const hasVolume = showVolume && (
-    historicalData.some((d) => d.volume != null && d.volume > 0) ||
-    predictedData.some((d)  => d.volume != null && d.volume > 0)
+  const { textUpColor, textDownColor } = React.useMemo(() => {
+    if (cnColorMode) {
+      return {
+        textUpColor: '#E53935',
+        textDownColor: '#00897B',
+      };
+    } else {
+      return {
+        textUpColor: '#26A69A',
+        textDownColor: '#EF5350',
+      };
+    }
+  }, [cnColorMode]);
+
+  const hasVolume = React.useMemo(
+    () => showVolume && (
+      historicalData.some((d) => d.volume != null && d.volume > 0) ||
+      predictedData.some((d) => d.volume != null && d.volume > 0)
+    ),
+    [showVolume, historicalData, predictedData],
   );
 
   const panesCount = (hasVolume ? 1 : 0) + (showMACD ? 1 : 0) + (showRSI ? 1 : 0) + (showKDJ ? 1 : 0);
@@ -204,6 +300,33 @@ export const KLineChart: React.FC<KLineChartProps> = ({
   const predUpFill = 'rgba(239,83,80,0.5)';
   const predDownFill = 'rgba(38,166,154,0.5)';
 
+  // Refs: 缓存 Lightweight Charts 所有 Series 引用，防止高频 Tick 刷新导致销毁 Chart 闪烁
+  const histSeriesRef = useRef<any>(null);
+  const predSeriesRef = useRef<any>(null);
+  const upperSeriesRef = useRef<any>(null);
+  const lowerSeriesRef = useRef<any>(null);
+  const upper95SeriesRef = useRef<any>(null);
+  const lower95SeriesRef = useRef<any>(null);
+  const bgSeriesRef = useRef<any>(null);
+  const bgUncertainSeriesRef = useRef<any>(null);
+  const baselineSeriesRef = useRef<any>(null);
+  const maSeriesMapRef = useRef<Record<number, any>>({});
+  const bollMidSeriesRef = useRef<any>(null);
+  const bollUpSeriesRef = useRef<any>(null);
+  const bollDownSeriesRef = useRef<any>(null);
+  const volSeriesRef = useRef<any>(null);
+  const predVolSeriesRef = useRef<any>(null);
+  const macdDifSeriesRef = useRef<any>(null);
+  const macdDeaSeriesRef = useRef<any>(null);
+  const macdHistSeriesRef = useRef<any>(null);
+  const rsi6SeriesRef = useRef<any>(null);
+  const rsi12SeriesRef = useRef<any>(null);
+  const rsi24SeriesRef = useRef<any>(null);
+  const kdjKSeriesRef = useRef<any>(null);
+  const kdjDSeriesRef = useRef<any>(null);
+  const kdjJSeriesRef = useRef<any>(null);
+
+  // 1. 大 useEffect: 仅在组件挂载、高度、主题及各种展示开关改变时重建 Chart，不再监听 K 线数据本身的跳动
   useEffect(() => {
     let isDisposed = false;
     const timeouts: ReturnType<typeof setTimeout>[] = [];
@@ -268,79 +391,97 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       wickUpColor:   colors.up,
       wickDownColor: colors.down,
     });
+    histSeriesRef.current = histSeries;
+
     if (historicalData.length > 0) {
       histSeries.setData(historicalData as any);
       
       // 五大规则信号标记
-      const strategy = calcMA5Strategy(historicalData as any);
-      if (strategy && strategy.signals.length > 0) {
-        const signalsByDate = new Map<string, BarSignal[]>();
-        strategy.signals.forEach((s) => {
-          if (!signalsByDate.has(s.date)) signalsByDate.set(s.date, []);
-          signalsByDate.get(s.date)!.push(s);
-        });
-
-        const markers = Array.from(signalsByDate.entries()).flatMap(([date, sigs]) =>
-          sigs.map((s, idx) => ({
-            time: date as any,
-            position: (s.type === 'buy_point' || s.type === 'big_yang') ? 'belowBar' as const : 'aboveBar' as const,
-            shape: SIGNAL_SHAPES[s.type] ?? ('circle' as const),
-            color: SIGNAL_COLORS[s.type] ?? '#888',
-            text: idx === 0 ? ({
-              big_yang: '阳', buy_point: '买', half_sell: '减', break_ma5: '警', clear_all: '清',
-            }[s.type] ?? '') : '',
-            size: s.type === 'buy_point' || s.type === 'clear_all' ? 2 : 1.5,
-          }))
-        ).sort((a, b) => String(a.time) < String(b.time) ? -1 : 1);
-
+      const markers = buildMa5Markers(historicalData);
+      if (markers.length > 0) {
         try { createSeriesMarkers(histSeries, markers); } catch { /**/ }
       }
     }
 
     // 预测 K 线（同花顺高级半透明风格）
+    let predSeries: any = null;
     if (predictedData.length > 0 && showPrediction !== false) {
-      const predSeries = chart.addSeries(CandlestickSeries, {
+      predSeries = chart.addSeries(CandlestickSeries, {
         upColor:       predUpFill,
         downColor:     predDownFill,
         borderVisible: false,
         wickUpColor:   colors.predUp,
         wickDownColor: colors.predDown,
       });
-       
+      predSeriesRef.current = predSeries;
       predSeries.setData(predictedData as any);
       
       // 绘制预测置信区间漏斗 (Confidence Interval Funnel)
       if (showFunnel !== false) {
-        const upperData = predictedData
-          .filter(d => (d as any).upperBound !== undefined)
-          .map(d => ({ time: d.time as any, value: (d as any).upperBound! }));
-        
-        const lowerData = predictedData
-          .filter(d => (d as any).lowerBound !== undefined)
-          .map(d => ({ time: d.time as any, value: (d as any).lowerBound! }));
+        const { upper, lower, upper95, lower95 } = buildFunnelData(predictedData);
 
-        if (upperData.length > 0) {
+        // 95% 宽带（最外层，更淡虚线）
+        if (upper95.length > 0) {
+          const upper95Series = chart.addSeries(LineSeries, {
+            color: isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(0, 0, 0, 0.18)',
+            lineWidth: 1,
+            lineStyle: 2,
+            crosshairMarkerVisible: false,
+            priceLineVisible: false,
+            lastValueVisible: false,
+          });
+          upper95SeriesRef.current = upper95Series;
+          upper95Series.setData(upper95);
+        }
+        if (lower95.length > 0) {
+          const lower95Series = chart.addSeries(LineSeries, {
+            color: isDark ? 'rgba(255, 255, 255, 0.18)' : 'rgba(0, 0, 0, 0.18)',
+            lineWidth: 1,
+            lineStyle: 2,
+            crosshairMarkerVisible: false,
+            priceLineVisible: false,
+            lastValueVisible: false,
+          });
+          lower95SeriesRef.current = lower95Series;
+          lower95Series.setData(lower95);
+        }
+
+        if (upper.length > 0) {
           const upperSeries = chart.addSeries(LineSeries, {
             color: isDark ? 'rgba(255, 255, 255, 0.4)' : 'rgba(0, 0, 0, 0.4)',
             lineWidth: 1,
             lineStyle: 2, // Dashed
             crosshairMarkerVisible: false,
+            priceLineVisible: false,
+            lastValueVisible: false,
           });
-          upperSeries.setData(upperData);
+          upperSeriesRef.current = upperSeries;
+          upperSeries.setData(upper);
         }
 
-        if (lowerData.length > 0) {
+        if (lower.length > 0) {
           const lowerSeries = chart.addSeries(LineSeries, {
             color: isDark ? 'rgba(255, 255, 255, 0.4)' : 'rgba(0, 0, 0, 0.4)',
             lineWidth: 1,
             lineStyle: 2, // Dashed
             crosshairMarkerVisible: false,
+            priceLineVisible: false,
+            lastValueVisible: false,
           });
-          lowerSeries.setData(lowerData);
+          lowerSeriesRef.current = lowerSeries;
+          lowerSeries.setData(lower);
+        }
+      }
+
+      // 预测拐点标注（局部顶/底）
+      if (predSeries && colors.up && colors.down) {
+        const predMarkers = buildPredMarkers(predictedData, colors);
+        if (predMarkers.length > 0) {
+          try { createSeriesMarkers(predSeries, predMarkers); } catch { /**/ }
         }
       }
       
-      // 同花顺风格：预测区域背景高亮色块
+      // 同花顺风格：预测区域背景高亮色块（可靠期限前/后两段，越界更淡）
       if (historicalData.length > 0) {
         const lastHist = historicalData[historicalData.length - 1];
         const predChange = predictedData[predictedData.length - 1].close - lastHist.close;
@@ -355,20 +496,37 @@ export const KLineChart: React.FC<KLineChartProps> = ({
           priceLineVisible: false,
           lastValueVisible: false,
         });
+        bgSeriesRef.current = bgSeries;
         chart.priceScale('left').applyOptions({
           scaleMargins: { top: 0, bottom: 0 },
         });
         
-        // 我们从历史最后一根（或预测第一根）填到最后一根预测
+        const { reliableCount } = buildFunnelData(predictedData);
+        const reliableBars = predictedData.slice(0, reliableCount);
+        const uncertainBars = predictedData.slice(reliableCount);
         const bgData = [
           { time: lastHist.time, value: 100 },
-          ...predictedData.map(d => ({ time: d.time, value: 100 }))
+          ...reliableBars.map(d => ({ time: d.time, value: 100 }))
         ];
-         
         bgSeries.setData(bgData as any);
+
+        if (uncertainBars.length > 0) {
+          const bgUncertain = chart.addSeries(HistogramSeries, {
+            priceScaleId: 'left',
+            color: isDark ? 'rgba(128, 128, 128, 0.04)' : 'rgba(128, 128, 128, 0.03)',
+            priceLineVisible: false,
+            lastValueVisible: false,
+          });
+          bgUncertainSeriesRef.current = bgUncertain;
+          const bgUncertainData = [
+            { time: reliableBars[reliableBars.length - 1]?.time ?? lastHist.time, value: 100 },
+            ...uncertainBars.map(d => ({ time: d.time, value: 100 })),
+          ];
+          bgUncertain.setData(bgUncertainData as any);
+        }
       }
       
-      // 同花顺风格：量化平行基准线 (从最后一根实际K线的收盘价向右平铺)
+      // 同花顺风格：量化平行基准线
       if (historicalData.length > 0) {
         const lastHist = historicalData[historicalData.length - 1];
         const basePrice = lastHist.close;
@@ -384,22 +542,19 @@ export const KLineChart: React.FC<KLineChartProps> = ({
           priceLineVisible: false,
           lastValueVisible: false,
         });
-         
+        baselineSeriesRef.current = baselineSeries;
         baselineSeries.setData(baselineData as any);
       }
 
-      // 初始化时：将“当天最后的数据日期（历史最后一日）”作为视觉锚点锁定在图表可视区
       if (historicalData.length > 0) {
         const setInitialZoom = () => {
           const histCount = historicalData.length;
           chart.timeScale().setVisibleLogicalRange({
-            from: Math.max(0, histCount - 45), // 往左看 45 根，实现“放大这个程度”
-            to: histCount + Math.min(predictedData.length, 5) // 往右看 5 根，保持右侧留白并露出预测开头
+            from: Math.max(0, histCount - 45),
+            to: histCount + Math.min(predictedData.length, 5)
           });
         };
-        // 立即执行一次
         setInitialZoom();
-        // 延迟执行一次，防止父容器宽度未完全就绪导致 range 被重置
         pushTimeout(setInitialZoom, 50);
       }
     } else {
@@ -419,7 +574,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         if (x1 !== null && x2 !== null) {
           setPredOverlay({
             left: x1,
-            width: Math.max(0, x2 - x1 + 10), // 加一点 padding 包住最后一根 K 线
+            width: Math.max(0, x2 - x1 + 10),
             visible: true,
           });
         } else {
@@ -429,7 +584,6 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       
       chart.timeScale().subscribeVisibleLogicalRangeChange(updateOverlay);
       chart.timeScale().subscribeSizeChange(updateOverlay);
-      // 图表内部动画或初始渲染需要一点延迟获取准确坐标
       pushTimeout(updateOverlay, 50);
       pushTimeout(updateOverlay, 200);
     }
@@ -453,11 +607,20 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         maSeries.setData(maData);
         maSeriesMap[period] = maSeries;
       });
+      maSeriesMapRef.current = maSeriesMap;
     } else if (showBOLL && fullData.length > 0) {
       const bollData = calcBOLL(fullData, 20);
-      chart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false }).setData(bollData.mid);
-      chart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false }).setData(bollData.up);
-      chart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false }).setData(bollData.down);
+      const bollMid = chart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false });
+      bollMid.setData(bollData.mid);
+      bollMidSeriesRef.current = bollMid;
+
+      const bollUp = chart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false });
+      bollUp.setData(bollData.up);
+      bollUpSeriesRef.current = bollUp;
+
+      const bollDown = chart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false });
+      bollDown.setData(bollData.down);
+      bollDownSeriesRef.current = bollDown;
     }
 
     // ── 成交量副图 ───────────────────────────────────────────────────
@@ -499,8 +662,8 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         priceFormat: { type: 'volume' },
         color:       colors.up + '99',
       });
+      volSeriesRef.current = histVol;
       const histVolData = buildVolumeData(historicalData, colors.up, colors.down);
-       
       if (histVolData.length) histVol.setData(histVolData as any);
 
       // 预测成交量
@@ -511,12 +674,11 @@ export const KLineChart: React.FC<KLineChartProps> = ({
             color:       colors.predVolume,
             priceFormat: { type: 'volume' },
           });
-           
+          predVolSeriesRef.current = predVol;
           predVol.setData(predVolData as any);
         }
       }
 
-      // sync volume to same initial range as main chart
       const hcV = historicalData.length;
       const pcV = predictedData.length;
       const volFrom = Math.max(0, hcV - 30);
@@ -555,12 +717,15 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       
       const difSeries = macdChart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false });
       difSeries.setData(macdData.dif);
+      macdDifSeriesRef.current = difSeries;
       
       const deaSeries = macdChart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false });
       deaSeries.setData(macdData.dea);
+      macdDeaSeriesRef.current = deaSeries;
       
-      const histSeries = macdChart.addSeries(HistogramSeries, { color: '#26A69A' });
-      histSeries.setData(macdData.macd as HistogramData[]);
+      const histSeriesForMacd = macdChart.addSeries(HistogramSeries, { color: '#26A69A' });
+      histSeriesForMacd.setData(macdData.macd as HistogramData[]);
+      macdHistSeriesRef.current = histSeriesForMacd;
       
       const hcM = historicalData.length;
       const applyMacdZoom = () => {
@@ -598,9 +763,17 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       const rsi12Data = calcRSI(historicalData, 12);
       const rsi24Data = calcRSI(historicalData, 24);
       
-      rsiChart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false }).setData(rsi6Data);
-      rsiChart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false }).setData(rsi12Data);
-      rsiChart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false }).setData(rsi24Data);
+      const rsi6Series = rsiChart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false });
+      rsi6Series.setData(rsi6Data);
+      rsi6SeriesRef.current = rsi6Series;
+
+      const rsi12Series = rsiChart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false });
+      rsi12Series.setData(rsi12Data);
+      rsi12SeriesRef.current = rsi12Series;
+
+      const rsi24Series = rsiChart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false });
+      rsi24Series.setData(rsi24Data);
+      rsi24SeriesRef.current = rsi24Series;
       
       const hcR = historicalData.length;
       const applyRsiZoom = () => {
@@ -636,9 +809,17 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       
       const kdjData = calcKDJ(historicalData);
       
-      kdjChart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false }).setData(kdjData.k);
-      kdjChart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false }).setData(kdjData.d);
-      kdjChart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false }).setData(kdjData.j);
+      const kSeries = kdjChart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false });
+      kSeries.setData(kdjData.k);
+      kdjKSeriesRef.current = kSeries;
+
+      const dSeries = kdjChart.addSeries(LineSeries, { color: '#06B6D4', lineWidth: 1, crosshairMarkerVisible: false });
+      dSeries.setData(kdjData.d);
+      kdjDSeriesRef.current = dSeries;
+
+      const jSeries = kdjChart.addSeries(LineSeries, { color: '#8B5CF6', lineWidth: 1, crosshairMarkerVisible: false });
+      jSeries.setData(kdjData.j);
+      kdjJSeriesRef.current = jSeries;
       
       const hcK = historicalData.length;
       const applyKdjZoom = () => {
@@ -742,7 +923,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         const changePct = refPrice > 0 ? ((closePrice - refPrice) / refPrice) * 100 : 0;
         
         setHoveredBar({
-          time: (bar as any).date || bar.time,
+          time: barDisplayKey(bar as any),
           open: Number(bar.open),
           high: Number(bar.high),
           low: Number(bar.low),
@@ -771,9 +952,198 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       try { macdChart?.remove(); } catch { /* ignore */ }
       try { rsiChart?.remove(); } catch { /* ignore */ }
       try { kdjChart?.remove(); } catch { /* ignore */ }
+
+      // 卸载时彻底重置 Refs，防止内存泄露
+      histSeriesRef.current = null;
+      predSeriesRef.current = null;
+      upperSeriesRef.current = null;
+      lowerSeriesRef.current = null;
+      bgSeriesRef.current = null;
+      baselineSeriesRef.current = null;
+      maSeriesMapRef.current = {};
+      bollMidSeriesRef.current = null;
+      bollUpSeriesRef.current = null;
+      bollDownSeriesRef.current = null;
+      volSeriesRef.current = null;
+      predVolSeriesRef.current = null;
+      macdDifSeriesRef.current = null;
+      macdDeaSeriesRef.current = null;
+      macdHistSeriesRef.current = null;
+      rsi6SeriesRef.current = null;
+      rsi12SeriesRef.current = null;
+      rsi24SeriesRef.current = null;
+      kdjKSeriesRef.current = null;
+      kdjDSeriesRef.current = null;
+      kdjJSeriesRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [historicalData, predictedData, height, cnColorMode, showMA, showVolume, showMACD, showRSI, showKDJ, showBOLL, showCrosshairSync, showFunnel, showPrediction, isDark]);
+  }, [height, cnColorMode, showMA, showVolume, showMACD, showRSI, showKDJ, showBOLL, showCrosshairSync, showFunnel, showPrediction, showTaoT, isDark]);
+
+  // 2. 独立数据更新副作用：仅响应报价和预测的注入，不重建 Canvas，确保缩放、十字光标的完美高可用
+  useEffect(() => {
+    if (!isReady || !histSeriesRef.current) return;
+
+    try {
+      // (1) 历史 K 线与动能信号重新注入
+      if (historicalData.length > 0) {
+        histSeriesRef.current.setData(historicalData as any);
+        const allMarkers: any[] = [];
+
+        allMarkers.push(...buildMa5Markers(historicalData));
+
+        if (showTaoT) {
+          const taoTSigs = calcTaoTSignals(historicalData as any);
+          const TAOT_ENTRY_COLOR = '#10d9a0';
+          const TAOT_EXIT_COLOR = '#ff6b6b';
+          const timeMap = buildMarkerTimeMap(historicalData);
+          
+          taoTSigs.forEach((sig) => {
+            allMarkers.push({
+              time: (timeMap.get(sig.date) ?? sig.date) as any,
+              position: sig.type === 'taot_entry' ? 'belowBar' : 'aboveBar',
+              shape: sig.type === 'taot_entry' ? 'arrowUp' : 'arrowDown',
+              color: sig.type === 'taot_entry' ? TAOT_ENTRY_COLOR : TAOT_EXIT_COLOR,
+              text: sig.label,
+              size: sig.rule === 'open_up' || sig.rule === 'open_down' ? 2.2 : 1.8,
+            });
+          });
+        }
+
+        if (allMarkers.length > 0) {
+          // lightweight-charts 要求 markers 按时间升序，且同一时间不能有多个 marker
+          const uniqueMarkers = new Map<string, any>();
+          allMarkers.forEach(m => {
+            const t = String(m.time);
+            if (uniqueMarkers.has(t)) {
+              const existing = uniqueMarkers.get(t);
+              // 如果已有标记，合并文本
+              if (m.text && existing.text && !existing.text.includes(m.text)) {
+                existing.text = existing.text + '/' + m.text;
+              } else if (m.text) {
+                existing.text = m.text;
+              }
+              // 优先使用 做T 信号的形状和颜色（做T使用的是 arrowUp/arrowDown）
+              if (m.shape === 'arrowUp' || m.shape === 'arrowDown') {
+                existing.shape = m.shape;
+                existing.color = m.color;
+                existing.position = m.position;
+                existing.size = Math.max(existing.size || 1, m.size || 1);
+              }
+            } else {
+              uniqueMarkers.set(t, { ...m });
+            }
+          });
+          
+          const finalMarkers = Array.from(uniqueMarkers.values());
+          finalMarkers.sort((a, b) => String(a.time) < String(b.time) ? -1 : 1);
+          
+          try { createSeriesMarkers(histSeriesRef.current, finalMarkers); } catch (e) { console.warn('createSeriesMarkers error:', e); }
+        } else {
+          try { createSeriesMarkers(histSeriesRef.current, []); } catch { /**/ }
+        }
+      }
+
+      // (2) 预测 K 线与漏斗平铺
+      if (predictedData.length > 0 && showPrediction !== false && predSeriesRef.current) {
+        predSeriesRef.current.setData(predictedData as any);
+
+        if (showFunnel !== false) {
+          const { upper, lower, upper95, lower95 } = buildFunnelData(predictedData);
+          upper95SeriesRef.current?.setData(upper95);
+          lower95SeriesRef.current?.setData(lower95);
+          upperSeriesRef.current?.setData(upper);
+          lowerSeriesRef.current?.setData(lower);
+        }
+
+        // 预测拐点标注
+        if (colors.up && colors.down) {
+          const predMarkers = buildPredMarkers(predictedData, colors);
+          try { createSeriesMarkers(predSeriesRef.current, predMarkers); } catch { /**/ }
+        }
+
+        if (historicalData.length > 0 && bgSeriesRef.current) {
+          const lastHist = historicalData[historicalData.length - 1];
+          const { reliableCount } = buildFunnelData(predictedData);
+          const reliableBars = predictedData.slice(0, reliableCount);
+          const uncertainBars = predictedData.slice(reliableCount);
+          const bgData = [
+            { time: lastHist.time, value: 100 },
+            ...reliableBars.map(d => ({ time: d.time, value: 100 }))
+          ];
+          bgSeriesRef.current.setData(bgData as any);
+          if (bgUncertainSeriesRef.current) {
+            bgUncertainSeriesRef.current.setData([
+              { time: reliableBars[reliableBars.length - 1]?.time ?? lastHist.time, value: 100 },
+              ...uncertainBars.map(d => ({ time: d.time, value: 100 })),
+            ] as any);
+          }
+        }
+
+        if (historicalData.length > 0 && baselineSeriesRef.current) {
+          const lastHist = historicalData[historicalData.length - 1];
+          const basePrice = lastHist.close;
+          const baselineData = [
+            { time: lastHist.time, value: basePrice },
+            ...predictedData.map(d => ({ time: d.time, value: basePrice }))
+          ];
+          baselineSeriesRef.current.setData(baselineData as any);
+        }
+      }
+
+      // (3) 主图叠加指标实时重新弯折 (MA / BOLL)
+      const fullData = [...historicalData, ...predictedData];
+      if (fullData.length > 0) {
+        if (showMA && !showBOLL) {
+          Object.entries(maSeriesMapRef.current).forEach(([periodStr, series]) => {
+            const period = Number(periodStr);
+            if (fullData.length >= period) {
+              const maData = calcMA(fullData, period);
+              series.setData(maData);
+            }
+          });
+        } else if (showBOLL) {
+          const bollData = calcBOLL(fullData, 20);
+          bollMidSeriesRef.current?.setData(bollData.mid);
+          bollUpSeriesRef.current?.setData(bollData.up);
+          bollDownSeriesRef.current?.setData(bollData.down);
+        }
+      }
+
+      // (4) 历史与预测成交量
+      if (hasVolume && volSeriesRef.current) {
+        volSeriesRef.current.setData(buildVolumeData(historicalData, colors.up, colors.down));
+      }
+      if (predictedData.length && predVolSeriesRef.current) {
+        predVolSeriesRef.current.setData(buildVolumeData(predictedData, colors.predUp, colors.predDown));
+      }
+
+      // (5) 副图 MACD
+      if (showMACD && macdDifSeriesRef.current && historicalData.length > 0) {
+        const macdData = calcMACD(historicalData);
+        macdDifSeriesRef.current.setData(macdData.dif);
+        macdDeaSeriesRef.current.setData(macdData.dea);
+        macdHistSeriesRef.current.setData(macdData.macd as HistogramData[]);
+      }
+
+      // (6) 副图 RSI
+      if (showRSI && rsi6SeriesRef.current && historicalData.length > 0) {
+        rsi6SeriesRef.current.setData(calcRSI(historicalData, 6));
+        rsi12SeriesRef.current?.setData(calcRSI(historicalData, 12));
+        rsi24SeriesRef.current?.setData(calcRSI(historicalData, 24));
+      }
+
+      // (7) 副图 KDJ
+      if (showKDJ && kdjKSeriesRef.current && historicalData.length > 0) {
+        const kdjData = calcKDJ(historicalData);
+        kdjKSeriesRef.current.setData(kdjData.k);
+        kdjDSeriesRef.current?.setData(kdjData.d);
+        kdjJSeriesRef.current?.setData(kdjData.j);
+      }
+
+    } catch (err) {
+      console.warn('Realtime update to series failed silently', err);
+    }
+  }, [historicalData, predictedData, isReady, showMA, showBOLL, showMACD, showRSI, showKDJ, showPrediction, showFunnel, showTaoT, hasVolume, colors.up, colors.down, colors.predUp, colors.predDown, colors.predVolume]);
 
   return (
     <div style={{ width: '100%', position: 'relative' }}>
@@ -805,22 +1175,22 @@ export const KLineChart: React.FC<KLineChartProps> = ({
             <span className="font-semibold text-foreground">{hoveredBar.time}</span>
             <span>
               <span className="text-secondary-text mr-0.5">开</span>
-              <span className={hoveredBar.open >= (hoveredBar.close - (hoveredBar.close * (hoveredBar.changePct || 0) / 100)) ? 'text-red-500' : 'text-green-500'}>{hoveredBar.open.toFixed(2)}</span>
+              <span style={{ color: hoveredBar.isUp ? textUpColor : textDownColor }}>{hoveredBar.open.toFixed(2)}</span>
             </span>
             <span>
               <span className="text-secondary-text mr-0.5">高</span>
-              <span className={hoveredBar.high >= (hoveredBar.close - (hoveredBar.close * (hoveredBar.changePct || 0) / 100)) ? 'text-red-500' : 'text-green-500'}>{hoveredBar.high.toFixed(2)}</span>
+              <span style={{ color: hoveredBar.isUp ? textUpColor : textDownColor }}>{hoveredBar.high.toFixed(2)}</span>
             </span>
             <span>
               <span className="text-secondary-text mr-0.5">低</span>
-              <span className={hoveredBar.low >= (hoveredBar.close - (hoveredBar.close * (hoveredBar.changePct || 0) / 100)) ? 'text-red-500' : 'text-green-500'}>{hoveredBar.low.toFixed(2)}</span>
+              <span style={{ color: hoveredBar.isUp ? textUpColor : textDownColor }}>{hoveredBar.low.toFixed(2)}</span>
             </span>
             <span>
               <span className="text-secondary-text mr-0.5">收</span>
-              <span className={hoveredBar.isUp ? 'text-red-500' : 'text-green-500 font-bold'}>{hoveredBar.close.toFixed(2)}</span>
+              <span className="font-bold" style={{ color: hoveredBar.isUp ? textUpColor : textDownColor }}>{hoveredBar.close.toFixed(2)}</span>
             </span>
             {hoveredBar.changePct !== undefined && (
-              <span className={hoveredBar.isUp ? 'text-red-500' : 'text-green-500'}>
+              <span style={{ color: hoveredBar.isUp ? textUpColor : textDownColor }}>
                 {hoveredBar.isUp ? '+' : ''}{hoveredBar.changePct.toFixed(2)}%
               </span>
             )}
@@ -894,8 +1264,8 @@ export const KLineChart: React.FC<KLineChartProps> = ({
                   <div className="mt-3 pt-3 border-t border-border/50">
                     <div className="font-semibold text-foreground mb-1">AI 综合趋势判定：</div>
                     <ul className="space-y-1 list-disc list-inside">
-                      <li><span className="text-red-500 font-medium">看涨 (多头排列)</span>：MA5 &gt; MA10 &gt; MA20，上行阻力小。</li>
-                      <li><span className="text-green-500 font-medium">看跌 (空头排列)</span>：MA20 &gt; MA10 &gt; MA5，市场抛压重。</li>
+                      <li><span className="font-medium" style={{ color: textUpColor }}>看涨 (多头排列)</span>：MA5 &gt; MA10 &gt; MA20，上行阻力小。</li>
+                      <li><span className="font-medium" style={{ color: textDownColor }}>看跌 (空头排列)</span>：MA20 &gt; MA10 &gt; MA5，市场抛压重。</li>
                     </ul>
                   </div>
                 </div>
@@ -911,22 +1281,12 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         const lastHist = historicalData[historicalData.length - 1];
         const lastPred = predictedData[predictedData.length - 1];
         const diff = lastPred.close - lastHist.close;
-        const pct = (diff / lastHist.close) * 100;
         const isUp = diff >= 0;
-        const colorClass = isUp ? 'text-red-500' : 'text-green-500';
         
         return (
           <div className="absolute top-2 left-0 w-full px-4 flex flex-col gap-2 pointer-events-none z-10">
-            {/* 标题 */}
-            <div className="flex items-baseline gap-2">
-              <span className="text-base sm:text-lg font-semibold text-foreground">
-                未来{predLen ?? predictedData.length}日走势预测
-              </span>
-              <span className={`text-sm sm:text-base font-bold ${colorClass}`}>
-                {isUp ? '+' : ''}{pct.toFixed(2)}%
-              </span>
-            </div>
-            
+            {/* 标题已移除，避免与外部浮云徽章重叠 */}
+
             {/* 标尺线 */}
             <div className="flex items-center text-[10px] sm:text-xs text-muted-text/80 mt-1 opacity-70">
               <div className="w-1/2 flex items-center">
@@ -935,7 +1295,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
                 <span className="px-2 whitespace-nowrap">对比周期{Math.min(20, historicalData.length)}日</span>
                 <div className="flex-1 border-t border-muted-text/50"></div>
               </div>
-              <div className="w-1/2 flex items-center" style={{ color: isUp ? '#ef5350' : '#26a69a' }}>
+              <div className="w-1/2 flex items-center" style={{ color: isUp ? textUpColor : textDownColor }}>
                 <div className="w-2 border-l border-current/50 h-2"></div>
                 <div className="flex-1 border-t border-current/50"></div>
                 <span className="px-2 whitespace-nowrap">{predLen ?? predictedData.length}日</span>

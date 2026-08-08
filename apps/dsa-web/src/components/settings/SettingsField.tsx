@@ -132,12 +132,16 @@ function renderFieldControl(
       const values = parseMultiValues(value);
 
       return (
+        <form className="contents" onSubmit={(event) => event.preventDefault()}>
+        {/* Hidden username field for accessibility / password managers */}
+        <input type="text" name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
         <div className="space-y-2">
           {values.map((entry, index) => (
             <div className="flex items-center gap-2" key={`${item.key}-${index}`}>
               <div className="flex-1">
                 <Input
                   type="password"
+                  autoComplete="new-password"
                   allowTogglePassword
                   iconType={iconType}
                   id={index === 0 ? controlId : `${controlId}-${index}`}
@@ -181,21 +185,27 @@ function renderFieldControl(
             </Button>
           </div>
         </div>
+        </form>
       );
     }
 
     return (
-      <Input
-        type="password"
-        allowTogglePassword
-        iconType={iconType}
-        id={controlId}
-        readOnly={!isPasswordEditable}
-        onFocus={onPasswordFocus}
-        value={value}
-        disabled={disabled || !schema?.isEditable}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      <form className="contents" onSubmit={(event) => event.preventDefault()}>
+        {/* Hidden username field for accessibility / password managers */}
+        <input type="text" name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
+        <Input
+          type="password"
+          autoComplete="new-password"
+          allowTogglePassword
+          iconType={iconType}
+          id={controlId}
+          readOnly={!isPasswordEditable}
+          onFocus={onPasswordFocus}
+          value={value}
+          disabled={disabled || !schema?.isEditable}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </form>
     );
   }
 

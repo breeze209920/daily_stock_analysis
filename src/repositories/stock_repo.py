@@ -14,7 +14,10 @@ from datetime import date, datetime
 from typing import Optional, List, Dict, Any
 from dataclasses import dataclass
 
+from sqlalchemy import and_, select
+
 from src.clickhouse_client import clickhouse_manager
+from src.storage import DatabaseManager, StockDaily as StockDailyModel
 
 
 logger = logging.getLogger(__name__)
@@ -35,7 +38,7 @@ class StockDaily:
     ma20: Optional[float] = None
     volume_ratio: Optional[float] = None
     data_source: Optional[str] = None
-    
+
     @classmethod
     def from_dict(cls, d: dict):
         # convert date if it's a string/datetime
@@ -44,7 +47,7 @@ class StockDaily:
             dt = datetime.strptime(dt, "%Y-%m-%d").date()
         elif isinstance(dt, datetime):
             dt = dt.date()
-            
+
         return cls(
             code=d.get('code', ''),
             date=dt,
@@ -69,13 +72,14 @@ class StockRepository:
     
     封装 StockDaily 表的数据库操作
     """
-    
+
     def __init__(self, db_manager: Optional[Any] = None):
         """
         初始化数据访问层
         """
+        self.db = db_manager or DatabaseManager.get_instance()
         self.ch_manager = clickhouse_manager
-    
+
     def get_latest(self, code: str, days: int = 2) -> List[StockDaily]:
         try:
             query = f"""
@@ -90,7 +94,7 @@ class StockRepository:
         except Exception as e:
             logger.error(f"获取最新数据失败: {e}")
             return []
-    
+
     def get_range(self, code: str, start_date: date, end_date: date) -> List[StockDaily]:
         try:
             query = f"""
@@ -105,7 +109,7 @@ class StockRepository:
         except Exception as e:
             logger.error(f"获取日期范围数据失败: {e}")
             return []
-    
+
     def save_dataframe(self, df, code: str, data_source: str = "Unknown") -> int:
         try:
             # 懒加载 polars，仅在实际调用时导入
@@ -135,7 +139,7 @@ class StockRepository:
         except Exception as e:
             logger.error(f"保存日线数据失败: {e}")
             return 0
-    
+
     def has_today_data(self, code: str, target_date: Optional[date] = None) -> bool:
         try:
             dt = target_date or date.today()
@@ -145,9 +149,9 @@ class StockRepository:
         except Exception as e:
             logger.error(f"检查数据存在失败: {e}")
             return False
-    
+
     def get_analysis_context(self, code: str, target_date: Optional[date] = None) -> Optional[Dict[str, Any]]:
-        # This originally joined multiple tables in SQLite. 
+        # This originally joined multiple tables in SQLite.
         # For ClickHouse migration, we just return basic context or None for now.
         return None
 
@@ -164,6 +168,22 @@ class StockRepository:
             return StockDaily.from_dict(df.to_dicts()[0])
         except Exception as e:
             logger.error(f"Error get_start_daily: {e}")
+            return self._get_start_daily_from_sqlite(code=code, analysis_date=analysis_date)
+
+    def _get_start_daily_from_sqlite(self, *, code: str, analysis_date: date) -> Optional[StockDaily]:
+        try:
+            with self.db.get_session() as session:
+                row = session.execute(
+                    select(StockDailyModel)
+                    .where(and_(StockDailyModel.code == code, StockDailyModel.date <= analysis_date))
+                    .order_by(StockDailyModel.date.desc())
+                    .limit(1)
+                ).scalar_one_or_none()
+            if row is None:
+                return None
+            return StockDaily.from_dict(row.to_dict())
+        except Exception as e:
+            logger.error(f"Error fetching start daily from SQLite for {code}: {e}")
             return None
 
     def get_daily_on_date(self, *, code: str, target_date: date) -> Optional[StockDaily]:
@@ -179,6 +199,21 @@ class StockRepository:
             return StockDaily.from_dict(df.to_dicts()[0])
         except Exception as e:
             logger.error(f"Error get_daily_on_date: {e}")
+            return self._get_daily_on_date_from_sqlite(code=code, target_date=target_date)
+
+    def _get_daily_on_date_from_sqlite(self, *, code: str, target_date: date) -> Optional[StockDaily]:
+        try:
+            with self.db.get_session() as session:
+                row = session.execute(
+                    select(StockDailyModel).where(
+                        and_(StockDailyModel.code == code, StockDailyModel.date == target_date)
+                    ).limit(1)
+                ).scalar_one_or_none()
+            if row is None:
+                return None
+            return StockDaily.from_dict(row.to_dict())
+        except Exception as e:
+            logger.error(f"Error fetching daily on date from SQLite for {code}: {e}")
             return None
 
     def get_forward_bars(self, *, code: str, analysis_date: date, eval_window_days: int) -> List[StockDaily]:
@@ -194,4 +229,22 @@ class StockRepository:
             return [StockDaily.from_dict(d) for d in df.to_dicts()]
         except Exception as e:
             logger.error(f"Error get_forward_bars: {e}")
+            return self._get_forward_bars_from_sqlite(
+                code=code, analysis_date=analysis_date, eval_window_days=eval_window_days
+            )
+
+    def _get_forward_bars_from_sqlite(
+        self, *, code: str, analysis_date: date, eval_window_days: int
+    ) -> List[StockDaily]:
+        try:
+            with self.db.get_session() as session:
+                rows = session.execute(
+                    select(StockDailyModel)
+                    .where(and_(StockDailyModel.code == code, StockDailyModel.date > analysis_date))
+                    .order_by(StockDailyModel.date.asc())
+                    .limit(eval_window_days)
+                ).scalars().all()
+            return [StockDaily.from_dict(row.to_dict()) for row in rows]
+        except Exception as e:
+            logger.error(f"Error fetching forward bars from SQLite for {code}: {e}")
             return []

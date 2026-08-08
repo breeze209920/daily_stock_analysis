@@ -69,26 +69,38 @@ class AuthSettingsRequest(BaseModel):
     current_password: str = Field(default="", alias="currentPassword")
 
 
-def _cookie_params(request: Request) -> dict:
-    """Build cookie params including Secure based on request."""
-    secure = False
-    if os.getenv("TRUST_X_FORWARDED_FOR", "false").lower() == "true":
-        proto = request.headers.get("X-Forwarded-Proto", "").lower()
-        secure = proto == "https"
-    else:
-        # Check URL scheme when not behind proxy
-        secure = request.url.scheme == "https"
+def _request_is_secure(request: Request | None) -> bool:
+    """Determine whether the client connection is HTTPS.
 
+    优先信任反向代理的 X-Forwarded-Proto，其次看请求自身 scheme。
+    避免在 HTTP 部署下签发 Secure cookie（浏览器会拒绝保存，导致登录与
+    WebSocket 会话永久失效）。
+    """
+    if request is None:
+        return False
+    forwarded = (request.headers.get("x-forwarded-proto") or "").lower()
+    if forwarded:
+        return forwarded.split(",")[0].strip() == "https"
+    return (request.url.scheme or "").lower() == "https"
+
+
+def _cookie_params(request: Request | None = None) -> dict:
+    """Build cookie params for the admin session cookie.
+
+    HTTPS（或经代理转发为 https）下使用 SameSite=None + Secure=True；
+    HTTP 下使用 SameSite=Lax + Secure=False，保证登录态在 HTTP 部署中可用。
+    """
     try:
         max_age_hours = int(os.getenv("ADMIN_SESSION_MAX_AGE_HOURS", str(SESSION_MAX_AGE_HOURS_DEFAULT)))
     except ValueError:
         max_age_hours = SESSION_MAX_AGE_HOURS_DEFAULT
     max_age = max_age_hours * 3600
 
+    secure = _request_is_secure(request)
     return {
         "httponly": True,
-        "samesite": "none",
-        "secure": True, # For SameSite=None to work, Secure must be True
+        "samesite": "none" if secure else "lax",
+        "secure": secure,
         "path": "/",
         "max_age": max_age,
     }
@@ -140,7 +152,7 @@ def _password_set_for_response(auth_enabled: bool) -> bool:
     return is_password_set() if auth_enabled else False
 
 
-def _set_session_cookie(response: Response, session_value: str, request: Request) -> None:
+def _set_session_cookie(response: Response, session_value: str, request: Request | None = None) -> None:
     """Attach the admin session cookie to a response."""
     params = _cookie_params(request)
     response.set_cookie(
@@ -258,7 +270,7 @@ async def auth_update_settings(request: Request, body: AuthSettingsRequest):
             cookie_val = request.cookies.get(COOKIE_NAME)
             # if target_enabled is True here, they are requesting to enable or keep auth enabled
             is_valid_session = cookie_val and verify_session(cookie_val)
-            
+
             if not is_valid_session:
                 if not current_password:
                     return JSONResponse(

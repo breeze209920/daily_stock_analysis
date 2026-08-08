@@ -3,7 +3,6 @@
 
 from fastapi import APIRouter
 from src.services.hot_news_collector import fetch_all_news
-import asyncio
 from typing import Dict, List, Any
 import logging
 
@@ -18,12 +17,12 @@ _last_fetch_time = 0
 async def get_aggregated_news() -> Dict[str, List[Dict[str, Any]]]:
     global _news_cache, _last_fetch_time
     import time
-    
+
     # 5 minutes cache
     now = time.time()
     if now - _last_fetch_time < 300 and _news_cache:
         return _news_cache
-        
+
     try:
         news = await fetch_all_news()
         _news_cache = news

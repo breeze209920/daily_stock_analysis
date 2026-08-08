@@ -27,12 +27,62 @@ export type StockQuote = {
   update_time?: string;
 };
 
+export type EngineSignalItem = {
+  stock_code: string;
+  available: boolean;
+  score?: number | null;
+  confidence?: number | null;
+  bias?: string | null;
+  action?: string | null;
+  action_label?: string | null;
+  reason?: string | null;
+  stop_loss?: number | null;
+  target_price?: number | null;
+  rr_ratio?: number | null;
+  support_levels?: number[];
+  resistance_levels?: number[];
+  weekly_trend?: string | null;
+  /** 中期（5 日口径）引擎评分：同一引擎叠加 5d 校准步进重算，无落地时与 score 一致 */
+  medium_score?: number | null;
+  medium_bias?: string | null;
+  /** 中期生效的权重校准步进（5d 口径，candle_bias/weekly/macd2d） */
+  medium_adjustments?: Record<string, number>;
+  error?: string | null;
+  updated_at?: string | null;
+};
+
+export type EngineSignalsResponse = {
+  items: EngineSignalItem[];
+  cached?: boolean;
+  generated_at?: string;
+};
+
 export const stocksApi = {
   async getQuote(stockCode: string, options?: { signal?: AbortSignal }): Promise<StockQuote> {
     const response = await apiClient.get(`/api/v1/stocks/${stockCode}/quote`, {
       signal: options?.signal,
     });
     return response.data as StockQuote;
+  },
+
+  async getEngineSignals(codes: string[]): Promise<EngineSignalsResponse> {
+    // 去重 + 分块（后端单次最多 50 只），供个股栏/选股结果批量调用
+    const unique = [...new Set(codes.map((c) => c.trim()).filter(Boolean))];
+    if (unique.length === 0) return { items: [], cached: false };
+    const chunkSize = 50;
+    const allItems: EngineSignalItem[] = [];
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const response = await apiClient.get('/api/v1/stocks/engine-signals', {
+        params: { codes: chunk.join(',') },
+        timeout: 60_000,
+        // 盯盘/做T卡片后台轮询：冷缓存首次计算较慢，失败由卡片局部降级展示，不弹全局网络弹窗
+        silent: true,
+      });
+      const data = response.data as EngineSignalsResponse;
+      if (Array.isArray(data.items)) allItems.push(...data.items);
+    }
+    return { items: allItems, cached: allItems.length === 0 ? false : undefined };
   },
 
   async extractFromImage(file: File): Promise<ExtractFromImageResponse> {

@@ -33,23 +33,23 @@ EVENT_CATEGORY_MAP = {
     "policy_interpret": ReportCategory.MACRO,
     "policy_notice": ReportCategory.MACRO,
     "policy_standard": ReportCategory.MACRO,
-    
+
     # 国际类 -> 国际事件
     "international": ReportCategory.INTERNATIONAL,
     "intl_economy": ReportCategory.INTERNATIONAL,
     "intl_commodity": ReportCategory.INTERNATIONAL,
-    
+
     # 行业类 -> 行业动态
     "industry": ReportCategory.INDUSTRY,
     "industry_news": ReportCategory.INDUSTRY,
     "industry_analysis": ReportCategory.INDUSTRY,
     "tech": ReportCategory.INDUSTRY,
-    
+
     # 公司类 -> 个股异动
     "company": ReportCategory.STOCK,
     "company_announce": ReportCategory.STOCK,
     "company_news": ReportCategory.STOCK,
-    
+
     # 市场/财经类 -> 热点事件
     "market": ReportCategory.HOT,
     "finance_flash": ReportCategory.HOT,
@@ -95,7 +95,7 @@ class EventImportance(str, Enum):
 # 重要性标签映射
 IMPORTANCE_LABELS = {
     EventImportance.HIGH: "重磅",
-    EventImportance.MEDIUM_HIGH: "重要", 
+    EventImportance.MEDIUM_HIGH: "重要",
     EventImportance.MEDIUM: "关注",
     EventImportance.LOW: "一般",
     "high": "重磅",
@@ -131,17 +131,17 @@ class ReportItem(BaseModel):
     news_count: int = Field(default=1, description="相关新闻数量")
     ts_codes: List[str] = Field(default_factory=list, description="关联股票")
     event_time: Optional[datetime] = Field(default=None, description="事件时间")
-    
+
     # LLM 增强字段 - 核心信息
     impact: Optional[str] = Field(default="", description="核心影响说明")
     sectors: List[str] = Field(default_factory=list, description="关联板块")
     sentiment: Optional[str] = Field(default="neutral", description="情绪: positive/negative/neutral")
     policy_level: Optional[str] = Field(default="", description="政策级别: 中央/部委/地方")
     impact_scope: Optional[str] = Field(default="", description="影响范围: 全市场/板块/个股")
-    
+
     # 原始事件数据 (用于 LLM 分析)
     raw_event: Dict[str, Any] = Field(default_factory=dict)
-    
+
     @property
     def sentiment_label(self) -> str:
         """获取情绪中文标签"""
@@ -155,7 +155,7 @@ class ReportSection(BaseModel):
     items: List[ReportItem] = Field(default_factory=list, description="事件列表")
     summary: str = Field(default="", description="LLM 生成的段落摘要")
     item_count: int = Field(default=0, description="条目数量")
-    
+
     def __init__(self, **data):
         super().__init__(**data)
         if not self.item_count:
@@ -169,14 +169,14 @@ class ReportStats(BaseModel):
     high_importance_count: int = Field(default=0, description="重要事件数量")
     time_range_start: Optional[datetime] = Field(default=None)
     time_range_end: Optional[datetime] = Field(default=None)
-    
+
     # 各分类数量
     macro_count: int = 0
     international_count: int = 0
     industry_count: int = 0
     stock_count: int = 0
     hot_count: int = 0
-    
+
     # 核心板块统计
     top_sectors: List[str] = Field(default_factory=list, description="今日核心板块")
 
@@ -187,31 +187,31 @@ class Report(BaseModel):
     id: str = Field(description="报告ID (如 morning_20260306)")
     type: ReportType = Field(description="报告类型")
     date: str = Field(description="日期 (YYYY-MM-DD)")
-    
+
     # 内容
     title: str = Field(description="报告标题")
     overview: str = Field(default="", description="总体概述 (LLM 生成)")
     sections: List[ReportSection] = Field(default_factory=list)
-    
+
     # 格式化内容
     content_markdown: str = Field(default="", description="完整 Markdown")
     content_wechat: str = Field(default="", description="企业微信适配格式")
-    
+
     # 统计
     stats: ReportStats = Field(default_factory=ReportStats)
-    
+
     # 元数据
     created_at: datetime = Field(default_factory=datetime.utcnow)
     pushed: Dict[str, bool] = Field(
         default_factory=lambda: {"wechat": False, "websocket": False}
     )
-    
+
     def to_mongo_doc(self) -> Dict[str, Any]:
         """转换为 MongoDB 文档"""
         doc = self.model_dump()
         doc["_id"] = self.id
         return doc
-    
+
     @classmethod
     def from_mongo_doc(cls, doc: Dict[str, Any]) -> "Report":
         """从 MongoDB 文档创建"""
@@ -226,7 +226,7 @@ class ReportGenerateResult(BaseModel):
     report: Optional[Report] = None
     errors: List[str] = Field(default_factory=list)
     elapsed_ms: float = 0
-    
+
     # 推送结果
     pushed_wechat: bool = False
     pushed_websocket: bool = False

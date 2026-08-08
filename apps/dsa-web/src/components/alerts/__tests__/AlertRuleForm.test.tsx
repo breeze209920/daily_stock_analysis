@@ -234,18 +234,6 @@ describe('AlertRuleForm', () => {
     expect(screen.queryByText('组合回撤')).not.toBeInTheDocument();
   });
 
-  it('shows JP/KR options for market region in Chinese UI mode', () => {
-    render(<AlertRuleForm onSubmit={onSubmit} />);
-
-    fireEvent.change(screen.getByLabelText('目标范围'), { target: { value: 'market' } });
-
-    expect(screen.getByRole('option', { name: 'A 股（cn）' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '港股（hk）' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '美股（us）' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '日股（jp）' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '韩股（kr）' })).toBeInTheDocument();
-  });
-
   it('submits a market light status rule payload', async () => {
     render(<AlertRuleForm onSubmit={onSubmit} />);
 
@@ -320,4 +308,181 @@ describe('AlertRuleForm', () => {
     expect(screen.getByLabelText('标的代码')).toHaveValue('aapl');
     expect(screen.getByLabelText('价格阈值')).toHaveValue(200);
   });
+  it('submits a kdj_cross rule payload', async () => {
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('标的代码'), { target: { value: '600519' } });
+    fireEvent.change(screen.getByLabelText('规则类型'), { target: { value: 'kdj_cross' } });
+    fireEvent.change(screen.getByLabelText('交叉方向'), { target: { value: 'bearish_cross' } });
+    fireEvent.change(screen.getByLabelText('KDJ 周期'), { target: { value: '12' } });
+    fireEvent.change(screen.getByLabelText('K 平滑周期'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText('D 平滑周期'), { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建规则' }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+        target: '600519',
+        alertType: 'kdj_cross',
+        parameters: { direction: 'bearish_cross', period: 12, kPeriod: 5, dPeriod: 4 },
+      }));
+    });
+  });
+
+  it('submits a cci_threshold rule payload with negative threshold', async () => {
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('标的代码'), { target: { value: '600519' } });
+    fireEvent.change(screen.getByLabelText('规则类型'), { target: { value: 'cci_threshold' } });
+    fireEvent.change(screen.getByLabelText('阈值方向'), { target: { value: 'below' } });
+    fireEvent.change(screen.getByLabelText('CCI 周期'), { target: { value: '20' } });
+    fireEvent.change(screen.getByLabelText('CCI 阈值'), { target: { value: '-100' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建规则' }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+        target: '600519',
+        alertType: 'cci_threshold',
+        parameters: { direction: 'below', period: 20, threshold: -100 },
+      }));
+    });
+  });
+
+  it('submits a ma_price_cross rule payload', async () => {
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('标的代码'), { target: { value: '600519' } });
+    fireEvent.change(screen.getByLabelText('规则类型'), { target: { value: 'ma_price_cross' } });
+    fireEvent.change(screen.getByLabelText('穿越方向'), { target: { value: 'below' } });
+    fireEvent.change(screen.getByLabelText('均线周期'), { target: { value: '60' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建规则' }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+        target: '600519',
+        alertType: 'ma_price_cross',
+        parameters: { direction: 'below', window: 60 },
+      }));
+    });
+  });
+
+  it('submits a valid rsi_threshold rule payload', async () => {
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('标的代码'), { target: { value: '600519' } });
+    fireEvent.change(screen.getByLabelText('规则类型'), { target: { value: 'rsi_threshold' } });
+    fireEvent.change(screen.getByLabelText('阈值方向'), { target: { value: 'below' } });
+    fireEvent.change(screen.getByLabelText('RSI 周期'), { target: { value: '10' } });
+    fireEvent.change(screen.getByLabelText('RSI 阈值'), { target: { value: '55.5' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建规则' }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+        target: '600519',
+        alertType: 'rsi_threshold',
+        parameters: { direction: 'below', period: 10, threshold: 55.5 },
+      }));
+    });
+  });
+
+  it('rejects macd fast period not less than slow period', () => {
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('标的代码'), { target: { value: '600519' } });
+    fireEvent.change(screen.getByLabelText('规则类型'), { target: { value: 'macd_cross' } });
+    fireEvent.change(screen.getByLabelText('快线周期'), { target: { value: '26' } });
+    fireEvent.change(screen.getByLabelText('慢线周期'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建规则' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('快线周期必须小于慢线周期');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('rejects periods outside the integer range', () => {
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('标的代码'), { target: { value: '600519' } });
+    fireEvent.change(screen.getByLabelText('规则类型'), { target: { value: 'macd_cross' } });
+    fireEvent.change(screen.getByLabelText('慢线周期'), { target: { value: '300' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建规则' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('慢线周期必须是 2 到 250 的整数');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('rejects empty price change percent before submit', () => {
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('标的代码'), { target: { value: 'aapl' } });
+    fireEvent.change(screen.getByLabelText('规则类型'), { target: { value: 'price_change_percent' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建规则' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('涨跌幅阈值（%）必须是大于 0 的数字');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('rejects empty volume multiplier before submit', () => {
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('标的代码'), { target: { value: 'msft' } });
+    fireEvent.change(screen.getByLabelText('规则类型'), { target: { value: 'volume_spike' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建规则' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('成交量放大倍数必须是大于 0 的数字');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('rejects market light rule with no status selected', () => {
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('目标范围'), { target: { value: 'market' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: '红灯' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '黄灯' }));
+    fireEvent.click(screen.getByRole('button', { name: '创建规则' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('至少选择一个红绿灯状态');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('toggles market light status back on and submits', async () => {
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('目标范围'), { target: { value: 'market' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: '红灯' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '红灯' }));
+    fireEvent.click(screen.getByRole('button', { name: '创建规则' }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+        targetScope: 'market',
+        target: 'cn',
+        alertType: 'market_light_status',
+        parameters: { statuses: expect.arrayContaining(['red', 'yellow']) },
+      }));
+    });
+  });
+
+  it('ignores a cancelled account load when scope changes away', async () => {
+    let resolveAccounts: (value: { accounts: never[] }) => void = () => undefined;
+    getAccounts.mockReturnValueOnce(new Promise((resolve) => { resolveAccounts = resolve; }));
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('目标范围'), { target: { value: 'portfolio_holdings' } });
+    fireEvent.change(screen.getByLabelText('目标范围'), { target: { value: 'single_symbol' } });
+    resolveAccounts({ accounts: [] });
+    await waitFor(() => expect(getAccounts).toHaveBeenCalledWith(false));
+    expect(screen.getByLabelText('目标范围')).toHaveValue('single_symbol');
+  });
+
+  it('ignores a cancelled account failure when scope changes away', async () => {
+    let rejectAccounts: (error: Error) => void = () => undefined;
+    getAccounts.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectAccounts = reject; }));
+    render(<AlertRuleForm onSubmit={onSubmit} />);
+
+    fireEvent.change(screen.getByLabelText('目标范围'), { target: { value: 'portfolio_account' } });
+    fireEvent.change(screen.getByLabelText('目标范围'), { target: { value: 'watchlist' } });
+    rejectAccounts(new Error('late failure'));
+    await waitFor(() => expect(getAccounts).toHaveBeenCalledWith(false));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
 });

@@ -5,17 +5,17 @@ LangGraph 节点工厂
 """
 
 import logging
-from typing import Callable, Dict, Any, Optional, List
+from typing import Callable, Optional, List
 from functools import wraps
 
-from src.agent_src.agents.base import BaseAgent, AgentResult
+from src.agent_src.agents.base import BaseAgent
 
 
 logger = logging.getLogger(__name__)
 
 
 def create_agent_node(
-    agent: BaseAgent, 
+    agent: BaseAgent,
     result_key: str,
     task_template: Optional[str] = None,
     context_keys: Optional[List[str]] = None,
@@ -43,23 +43,23 @@ def create_agent_node(
     default_template = f"请执行 {agent.name} 任务"
     template = task_template or default_template
     ctx_keys = context_keys or []
-    
+
     async def node(state: dict) -> dict:
         """Agent 节点执行函数"""
         node_logger = logging.getLogger(f"node.{agent.name}")
-        
+
         # 构建任务描述
         try:
             task = template.format(**state)
         except KeyError:
             task = template
-        
+
         # 构建上下文
         context = {}
         for key in ctx_keys:
             if key in state and state[key] is not None:
                 context[key] = state[key]
-        
+
         # 添加前置分析结果到上下文
         for key in ["market_result", "sector_result", "limit_result"]:
             if key in state and state[key] is not None and key not in context:
@@ -67,12 +67,12 @@ def create_agent_node(
                 result = state[key]
                 if isinstance(result, dict) and "content" in result:
                     context[f"{key.replace('_result', '')}_summary"] = result["content"][:500]
-        
+
         node_logger.info(f"Running agent node: {agent.name}")
-        
+
         try:
             result = await agent.run(task, context)
-            
+
             if result.success:
                 node_logger.info(f"Agent {agent.name} completed successfully")
                 return {
@@ -84,17 +84,17 @@ def create_agent_node(
                     result_key: None,
                     "errors": [f"{agent.name}: {result.error}"],
                 }
-                
+
         except Exception as e:
             node_logger.error(f"Agent {agent.name} exception: {e}")
             return {
                 result_key: None,
                 "errors": [f"{agent.name}: {str(e)}"],
             }
-    
+
     # 设置函数名（用于调试）
     node.__name__ = f"{agent.name}_node"
-    
+
     return node
 
 
@@ -123,25 +123,25 @@ def create_async_node(
     @wraps(func)
     async def node(state: dict) -> dict:
         node_logger = logging.getLogger(f"node.{func.__name__}")
-        
+
         try:
             result = await func(state)
-            
+
             return {
                 result_key: result,
             }
-            
+
         except Exception as e:
             node_logger.error(f"Node {func.__name__} failed: {e}")
-            
+
             if error_handler:
                 return error_handler(e, state)
-            
+
             return {
                 result_key: None,
                 "errors": [f"{func.__name__}: {str(e)}"],
             }
-    
+
     return node
 
 
@@ -174,7 +174,7 @@ def create_condition_node(
     def condition(state: dict) -> str:
         result = check_func(state)
         return true_key if result else false_key
-    
+
     return condition
 
 
@@ -196,34 +196,34 @@ def create_supervisor_node(
     """
     async def supervisor(state: dict) -> dict:
         node_logger = logging.getLogger("node.supervisor")
-        
+
         conflicts = []
         confidence = 60  # 默认置信度
-        
+
         # 检测冲突
         if conflict_detector:
             try:
                 conflicts = conflict_detector(state)
             except Exception as e:
                 node_logger.error(f"Conflict detection failed: {e}")
-        
+
         # 计算置信度
         if confidence_calculator:
             try:
                 confidence = confidence_calculator(state)
             except Exception as e:
                 node_logger.error(f"Confidence calculation failed: {e}")
-        
+
         # 如果有冲突，降低置信度
         if conflicts:
             confidence = max(0, confidence - len(conflicts) * 10)
-        
+
         node_logger.info(f"Supervisor: confidence={confidence}, conflicts={len(conflicts)}")
-        
+
         return {
             "confidence": confidence,
             "conflicts": conflicts,
             "round_count": state.get("round_count", 0) + 1,
         }
-    
+
     return supervisor

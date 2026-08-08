@@ -44,49 +44,49 @@ class DataSourceManager(BaseManager):
     - 当主数据源不可用时自动降级
     - 对 Node 层提供统一的数据获取接口
     """
-    
+
     def __init__(self):
         super().__init__()
         self._adapters: List[AsyncDataSourceAdapter] = []
         self._adapter_map: Dict[str, AsyncDataSourceAdapter] = {}
-    
+
     async def initialize(self) -> None:
         """初始化所有数据源适配器"""
         if self._initialized:
             return
-        
+
         self.logger.info("Initializing DataSourceManager...")
-        
+
         # 检查 Tushare 是否配置
         tushare_configured = False
         try:
             tushare_configured = settings.tushare.is_configured
         except Exception:
             pass
-        
+
         # 按优先级添加适配器
         adapter_classes: List[Tuple[Type[AsyncDataSourceAdapter], dict]] = []
-        
+
         if tushare_configured:
             token = settings.tushare.token.get_secret_value()
             adapter_classes.append((TushareAdapter, {"token": token}))
             self.logger.info("Tushare token configured, adding TushareAdapter")
         else:
             self.logger.warning("Tushare token not configured, using free data sources only")
-        
+
         # 优先使用桥接的 DSA 稳定数据源
         adapter_classes.append((DSAFetcherAdapter, {}))
-        
+
         # 免费数据源始终添加作为 fallback
         adapter_classes.append((AKShareAdapter, {}))
         adapter_classes.append((BaoStockAdapter, {}))
-        
+
         # 初始化所有适配器
         for adapter_cls, kwargs in adapter_classes:
             try:
                 adapter = adapter_cls(**kwargs)
                 await adapter.initialize()
-                
+
                 if await adapter.is_available():
                     self._adapters.append(adapter)
                     self._adapter_map[adapter.name] = adapter
@@ -96,13 +96,13 @@ class DataSourceManager(BaseManager):
                     await adapter.shutdown()
             except Exception as e:
                 self.logger.error(f"Failed to initialize {adapter_cls.__name__}: {e}")
-        
+
         # 按优先级排序 (高优先级在前)
         self._adapters.sort(key=lambda x: x.priority, reverse=True)
-        
+
         self._initialized = True
         self.logger.info(f"DataSourceManager initialized with {len(self._adapters)} adapters: {[a.name for a in self._adapters]}")
-    
+
     async def shutdown(self) -> None:
         """关闭所有适配器"""
         for adapter in self._adapters:
@@ -110,33 +110,33 @@ class DataSourceManager(BaseManager):
                 await adapter.shutdown()
             except Exception as e:
                 self.logger.error(f"Error shutting down {adapter.name}: {e}")
-        
+
         self._adapters.clear()
         self._adapter_map.clear()
         self._initialized = False
         self.logger.info("DataSourceManager shutdown")
-    
+
     async def health_check(self) -> bool:
         """健康检查"""
         if not self._initialized or not self._adapters:
             return False
-        
+
         # 至少有一个适配器可用
         for adapter in self._adapters:
             if await adapter.is_available():
                 return True
         return False
-    
+
     def get_available_adapters(self) -> List[str]:
         """获取可用的适配器名称列表"""
         return [a.name for a in self._adapters]
-    
+
     def get_adapter(self, name: str) -> Optional[AsyncDataSourceAdapter]:
         """根据名称获取特定适配器"""
         return self._adapter_map.get(name)
-    
+
     # ==================== 通用数据获取方法 ====================
-    
+
     async def _get_with_fallback(
         self,
         method_name: str,
@@ -155,23 +155,23 @@ class DataSourceManager(BaseManager):
             (data, source_name) - 数据和数据源名称
         """
         adapters = list(self._adapters)
-        
+
         # 如果指定了优先数据源，调整顺序
         if preferred_source and preferred_source in self._adapter_map:
             preferred = self._adapter_map[preferred_source]
             adapters = [preferred] + [a for a in adapters if a.name != preferred_source]
-        
+
         for adapter in adapters:
             if not await adapter.is_available():
                 continue
-            
+
             method = getattr(adapter, method_name, None)
             if method is None:
                 continue
-            
+
             try:
                 result = await method(**kwargs)
-                
+
                 # 检查结果是否有效
                 if result is not None:
                     if isinstance(result, (list, dict)):
@@ -182,11 +182,11 @@ class DataSourceManager(BaseManager):
             except Exception as e:
                 self.logger.warning(f"{adapter.name}.{method_name} failed: {e}")
                 continue
-        
+
         return None, None
-    
+
     # ==================== 股票基础信息 ====================
-    
+
     async def get_stock_basic(
         self,
         ts_code: Optional[str] = None,
@@ -200,9 +200,9 @@ class DataSourceManager(BaseManager):
             ts_code=ts_code,
             list_status=list_status,
         )
-    
+
     # ==================== 日线数据 ====================
-    
+
     async def get_daily(
         self,
         ts_code: Optional[str] = None,
@@ -222,7 +222,7 @@ class DataSourceManager(BaseManager):
             end_date=end_date,
             adj=adj,
         )
-    
+
     async def get_daily_basic(
         self,
         ts_code: Optional[str] = None,
@@ -240,9 +240,9 @@ class DataSourceManager(BaseManager):
             start_date=start_date,
             end_date=end_date,
         )
-    
+
     # ==================== 实时行情 ====================
-    
+
     async def get_realtime_quotes(
         self,
         ts_codes: Optional[List[str]] = None,
@@ -258,7 +258,7 @@ class DataSourceManager(BaseManager):
             batch_size=batch_size,
             timeout=timeout,
         )
-    
+
     async def get_realtime_index_quotes(
         self,
         preferred_source: Optional[str] = None,
@@ -268,9 +268,9 @@ class DataSourceManager(BaseManager):
             "get_realtime_index_quotes",
             preferred_source=preferred_source,
         )
-    
+
     # ==================== 财务数据 ====================
-    
+
     async def get_financial_indicator(
         self,
         ts_code: str,
@@ -286,7 +286,7 @@ class DataSourceManager(BaseManager):
             period=period,
             limit=limit,
         )
-    
+
     async def get_financial_data(
         self,
         ts_code: str,
@@ -300,7 +300,7 @@ class DataSourceManager(BaseManager):
             ts_code=ts_code,
             limit=limit,
         )
-    
+
     async def get_income_statement(
         self,
         ts_code: str,
@@ -316,7 +316,7 @@ class DataSourceManager(BaseManager):
             period=period,
             limit=limit,
         )
-    
+
     async def get_balance_sheet(
         self,
         ts_code: str,
@@ -332,7 +332,7 @@ class DataSourceManager(BaseManager):
             period=period,
             limit=limit,
         )
-    
+
     async def get_cashflow_statement(
         self,
         ts_code: str,
@@ -348,9 +348,9 @@ class DataSourceManager(BaseManager):
             period=period,
             limit=limit,
         )
-    
+
     # ==================== 资金流向 ====================
-    
+
     async def get_moneyflow_industry(
         self,
         trade_date: Optional[str] = None,
@@ -366,7 +366,7 @@ class DataSourceManager(BaseManager):
             start_date=start_date,
             end_date=end_date,
         )
-    
+
     async def get_moneyflow_concept(
         self,
         trade_date: Optional[str] = None,
@@ -382,7 +382,7 @@ class DataSourceManager(BaseManager):
             start_date=start_date,
             end_date=end_date,
         )
-    
+
     async def get_moneyflow_hsgt(
         self,
         trade_date: Optional[str] = None,
@@ -398,9 +398,9 @@ class DataSourceManager(BaseManager):
             start_date=start_date,
             end_date=end_date,
         )
-    
+
     # ==================== 涨跌停 ====================
-    
+
     async def get_limit_list(
         self,
         trade_date: Optional[str] = None,
@@ -420,7 +420,7 @@ class DataSourceManager(BaseManager):
             ts_code=ts_code,
             limit_type=limit_type,
         )
-    
+
     async def get_stk_limit(
         self,
         trade_date: Optional[str] = None,
@@ -432,9 +432,9 @@ class DataSourceManager(BaseManager):
             preferred_source=preferred_source,
             trade_date=trade_date,
         )
-    
+
     # ==================== 指数 ====================
-    
+
     async def get_index_basic(
         self,
         market: str = "SSE",
@@ -448,7 +448,7 @@ class DataSourceManager(BaseManager):
             market=market,
             ts_code=ts_code,
         )
-    
+
     async def get_index_daily(
         self,
         ts_code: str,
@@ -464,9 +464,9 @@ class DataSourceManager(BaseManager):
             start_date=start_date,
             end_date=end_date,
         )
-    
+
     # ==================== 交易日历 ====================
-    
+
     async def get_trade_calendar(
         self,
         start_date: str,
@@ -480,7 +480,7 @@ class DataSourceManager(BaseManager):
             start_date=start_date,
             end_date=end_date,
         )
-    
+
     async def get_latest_trade_date(
         self,
         preferred_source: Optional[str] = None,
@@ -490,16 +490,16 @@ class DataSourceManager(BaseManager):
             "get_latest_trade_date",
             preferred_source=preferred_source,
         )
-    
+
     async def is_trading_time(self) -> bool:
         """检查当前是否为交易时间"""
         for adapter in self._adapters:
             if await adapter.is_available():
                 return await adapter.is_trading_time()
         return False
-    
+
     # ==================== 新闻 ====================
-    
+
     async def get_news(
         self,
         ts_code: Optional[str] = None,
@@ -517,7 +517,7 @@ class DataSourceManager(BaseManager):
             end_date=end_date,
             limit=limit,
         )
-    
+
     async def get_stock_news(
         self,
         symbol: str,
@@ -531,9 +531,9 @@ class DataSourceManager(BaseManager):
             symbol=symbol,
             limit=limit,
         )
-    
+
     # ==================== K线 ====================
-    
+
     async def get_kline(
         self,
         code: str,
@@ -551,9 +551,9 @@ class DataSourceManager(BaseManager):
             limit=limit,
             adj=adj,
         )
-    
+
     # ==================== 同花顺板块数据（复盘用） ====================
-    
+
     async def get_ths_index(
         self,
         ts_code: Optional[str] = None,
@@ -569,7 +569,7 @@ class DataSourceManager(BaseManager):
             exchange=exchange,
             type=type,
         )
-    
+
     async def get_ths_member(
         self,
         ts_code: str,
@@ -581,7 +581,7 @@ class DataSourceManager(BaseManager):
             preferred_source=preferred_source,
             ts_code=ts_code,
         )
-    
+
     async def get_ths_daily(
         self,
         ts_code: Optional[str] = None,
@@ -599,9 +599,9 @@ class DataSourceManager(BaseManager):
             start_date=start_date,
             end_date=end_date,
         )
-    
+
     # ==================== 连板数据（复盘用） ====================
-    
+
     async def get_limit_step(
         self,
         trade_date: str,
@@ -613,7 +613,7 @@ class DataSourceManager(BaseManager):
             preferred_source=preferred_source,
             trade_date=trade_date,
         )
-    
+
     async def get_limit_cpt_list(
         self,
         trade_date: str,
@@ -625,9 +625,9 @@ class DataSourceManager(BaseManager):
             preferred_source=preferred_source,
             trade_date=trade_date,
         )
-    
+
     # ==================== 龙虎榜数据（复盘用） ====================
-    
+
     async def get_top_inst(
         self,
         trade_date: str,
@@ -641,7 +641,7 @@ class DataSourceManager(BaseManager):
             trade_date=trade_date,
             ts_code=ts_code,
         )
-    
+
     async def get_hm_list(
         self,
         preferred_source: Optional[str] = None,
@@ -651,9 +651,9 @@ class DataSourceManager(BaseManager):
             "get_hm_list",
             preferred_source=preferred_source,
         )
-    
+
     # ==================== 热股数据（复盘用） ====================
-    
+
     async def get_ths_hot(
         self,
         trade_date: Optional[str] = None,

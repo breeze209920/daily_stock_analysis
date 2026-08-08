@@ -16,6 +16,7 @@ Milvus 管理器 (V2.0 - RAG 增强版)
 from typing import Optional, List, Dict, Any
 from pathlib import Path
 from datetime import datetime
+import os
 import platform
 import hashlib
 import uuid
@@ -26,7 +27,7 @@ from ..settings import settings
 
 class MilvusManager(BaseManager):
     """Milvus 向量数据库管理器"""
-    
+
     def __init__(self):
         super().__init__()
         self._client = None
@@ -34,7 +35,7 @@ class MilvusManager(BaseManager):
         self._is_lite_mode = False
         self._is_disabled = False  # Windows 无远程服务时禁用
         self._lite_db_path: Optional[Path] = None
-    
+
     async def initialize(self) -> None:
         """
         初始化 Milvus 连接
@@ -45,40 +46,57 @@ class MilvusManager(BaseManager):
         """
         if self._initialized:
             return
-        
+
+        # 未显式配置 Milvus（无 MILVUS_HOST/MILVUS_PORT/MILVUS_URI，且 host/port 为默认值）
+        # 时直接禁用，避免每次启动都空等连接/降级尝试，缩短服务就绪时间。
+        _configured = bool(
+            os.getenv("MILVUS_HOST")
+            or os.getenv("MILVUS_PORT")
+            or os.getenv("MILVUS_URI")
+            or self._config.host != "localhost"
+            or self._config.port != 19530
+        )
+        if not _configured:
+            self._is_disabled = True
+            self._initialized = True
+            self.logger.info(
+                "Milvus 未配置（未设置 MILVUS_HOST/MILVUS_URI），向量检索功能禁用，跳过连接尝试"
+            )
+            return
+
         from pymilvus import MilvusClient
-        
+
         # 判断是否为本地路径模式
         uri = self._build_uri()
-        
+
         if self._is_local_path(uri):
             # 本地文件模式 -> 直接使用 Milvus Lite
             await self._init_lite_mode(MilvusClient, uri)
         else:
             # 远程模式 -> 尝试连接，失败则降级
             await self._init_remote_or_fallback(MilvusClient, uri)
-        
+
         # 确保 Collection 存在（禁用模式跳过）
         if not self._is_disabled:
             await self._ensure_collections()
-        
+
         self._initialized = True
-        
+
         if self._is_disabled:
             self.logger.info("Milvus initialized ✓ (mode=Disabled)")
         else:
             mode_str = "Lite" if self._is_lite_mode else "Remote"
             self.logger.info(f"Milvus connected ✓ (mode={mode_str})")
-    
+
     def _build_uri(self) -> str:
         """构建连接 URI"""
         # 优先检查是否有 MILVUS_URI 环境变量或配置
         if hasattr(self._config, 'uri') and self._config.uri:
             return self._config.uri
-        
+
         # 否则使用 host:port 构建
         return f"http://{self._config.host}:{self._config.port}"
-    
+
     def _is_local_path(self, uri: str) -> bool:
         """判断是否为本地文件路径"""
         # 本地路径特征: 以 ./ 或 / 开头，或以 .db 结尾
@@ -90,24 +108,24 @@ class MilvusManager(BaseManager):
         if len(uri) > 2 and uri[1] == ":" and uri[2] in ["/", "\\"]:
             return True
         return False
-    
+
     async def _init_lite_mode(self, MilvusClient, uri: str) -> None:
         """初始化 Milvus Lite 模式"""
         self._is_lite_mode = True
-        
+
         # 确保目录存在
         self._lite_db_path = Path(uri)
         self._lite_db_path.parent.mkdir(parents=True, exist_ok=True)
-        
+
         self.logger.info(f"Initializing Milvus Lite: {self._lite_db_path}")
-        
+
         self._client = MilvusClient(uri=str(self._lite_db_path))
         self.logger.info(f"Milvus Lite initialized at {self._lite_db_path}")
-    
+
     async def _init_remote_or_fallback(self, MilvusClient, uri: str) -> None:
         """尝试远程连接，失败则降级为 Lite 模式（非 Windows）或禁用"""
         self.logger.info(f"Connecting to Milvus: {uri}")
-        
+
         try:
             self._client = MilvusClient(uri=uri)
             # 测试连接
@@ -116,10 +134,10 @@ class MilvusManager(BaseManager):
             self.logger.info(f"Milvus remote connected: {uri}")
         except Exception as e:
             self.logger.warning(f"Failed to connect to remote Milvus: {e}")
-            
+
             # 检查操作系统
             is_windows = platform.system() == "Windows"
-            
+
             if is_windows:
                 # Windows 不支持 Milvus Lite，禁用向量功能
                 self._is_disabled = True
@@ -134,7 +152,7 @@ class MilvusManager(BaseManager):
                 self.logger.info("Falling back to Milvus Lite mode...")
                 lite_path = "./data/milvus_lite.db"
                 await self._init_lite_mode(MilvusClient, lite_path)
-    
+
     async def shutdown(self) -> None:
         """关闭连接"""
         if self._client:
@@ -143,37 +161,37 @@ class MilvusManager(BaseManager):
             except Exception as e:
                 self.logger.warning(f"Error closing Milvus client: {e}")
             self._client = None
-        
+
         self._initialized = False
         mode_str = "Lite" if self._is_lite_mode else "Remote"
         self.logger.info(f"Milvus disconnected (mode={mode_str})")
-    
+
     async def health_check(self) -> bool:
         """健康检查"""
         if not self._initialized:
             return False
-        
+
         # 禁用模式也算健康（只是功能不可用）
         if self._is_disabled:
             return True
-        
+
         if self._client is None:
             return False
-        
+
         try:
             self._client.list_collections()
             return True
         except Exception:
             return False
-    
+
     def is_lite_mode(self) -> bool:
         """是否为 Lite 模式"""
         return self._is_lite_mode
-    
+
     def is_disabled(self) -> bool:
         """是否为禁用模式（Windows 无远程服务）"""
         return self._is_disabled
-    
+
     async def _ensure_collections(self) -> None:
         """确保 Collection 存在"""
         # 研报 Collection
@@ -184,7 +202,7 @@ class MilvusManager(BaseManager):
                 metric_type="COSINE",
             )
             self.logger.info(f"Created collection: {self._config.research_reports_collection}")
-        
+
         # 市场片段 Collection
         if not self._client.has_collection(self._config.market_snippets_collection):
             self._client.create_collection(
@@ -193,9 +211,9 @@ class MilvusManager(BaseManager):
                 metric_type="COSINE",
             )
             self.logger.info(f"Created collection: {self._config.market_snippets_collection}")
-    
+
     # ==================== 向量操作 ====================
-    
+
     async def insert(
         self,
         collection: str,
@@ -214,12 +232,12 @@ class MilvusManager(BaseManager):
             插入的 ID 列表
         """
         self._ensure_initialized()
-        
+
         # 禁用模式返回空
         if self._is_disabled:
             self.logger.debug("Milvus disabled, skipping insert")
             return []
-        
+
         data = []
         for i, (vector, meta) in enumerate(zip(vectors, metadata)):
             # 生成唯一 ID（int64 类型，如果没有提供）
@@ -233,14 +251,14 @@ class MilvusManager(BaseManager):
                 **meta,
             }
             data.append(item)
-        
+
         result = self._client.insert(
             collection_name=collection,
             data=data,
         )
-        
+
         return [str(id) for id in result["ids"]]
-    
+
     async def search(
         self,
         collection: str,
@@ -263,12 +281,12 @@ class MilvusManager(BaseManager):
             检索结果列表
         """
         self._ensure_initialized()
-        
+
         # 禁用模式返回空
         if self._is_disabled:
             self.logger.debug("Milvus disabled, returning empty search results")
             return []
-        
+
         results = self._client.search(
             collection_name=collection,
             data=[query_vector],
@@ -276,10 +294,10 @@ class MilvusManager(BaseManager):
             filter=filter_expr,
             output_fields=output_fields or ["*"],
         )
-        
+
         if not results or not results[0]:
             return []
-        
+
         return [
             {
                 "id": str(hit["id"]),
@@ -288,7 +306,7 @@ class MilvusManager(BaseManager):
             }
             for hit in results[0]
         ]
-    
+
     async def delete(
         self,
         collection: str,
@@ -301,20 +319,20 @@ class MilvusManager(BaseManager):
             删除数量
         """
         self._ensure_initialized()
-        
+
         # 禁用模式返回 0
         if self._is_disabled:
             return 0
-        
+
         result = self._client.delete(
             collection_name=collection,
             ids=ids,
         )
-        
+
         return len(ids)
-    
+
     # ==================== RAG 专用方法 ====================
-    
+
     async def search_reports(
         self,
         query_vector: List[float],
@@ -330,7 +348,7 @@ class MilvusManager(BaseManager):
             ts_code: 股票代码过滤
         """
         filter_expr = f'ts_code == "{ts_code}"' if ts_code else None
-        
+
         return await self.search(
             collection=self._config.research_reports_collection,
             query_vector=query_vector,
@@ -338,7 +356,7 @@ class MilvusManager(BaseManager):
             filter_expr=filter_expr,
             output_fields=["ts_code", "title", "content", "publish_date"],
         )
-    
+
     async def search_market_snippets(
         self,
         query_vector: List[float],
@@ -351,7 +369,7 @@ class MilvusManager(BaseManager):
             top_k=top_k,
             output_fields=["content", "analysis_date", "market_sentiment"],
         )
-    
+
     async def add_report(
         self,
         vector: List[float],
@@ -372,7 +390,7 @@ class MilvusManager(BaseManager):
             }],
         )
         return ids[0]
-    
+
     async def add_market_snippet(
         self,
         vector: List[float],
@@ -391,9 +409,9 @@ class MilvusManager(BaseManager):
             }],
         )
         return ids[0]
-    
+
     # ==================== V2.0 增强方法 ====================
-    
+
     async def insert_report(
         self,
         ts_code: str,
@@ -420,22 +438,22 @@ class MilvusManager(BaseManager):
         if self._is_disabled:
             self.logger.debug("Milvus disabled, skipping insert_report")
             return None
-        
+
         # 延迟导入避免循环依赖
         from .llm_manager import llm_manager
-        
+
         # 构建用于向量化的文本
         embed_text = f"{title}\n{content}"
-        
+
         try:
             # 生成向量
             embeddings = await llm_manager.embedding([embed_text])
             vector = embeddings[0]
-            
+
             # 生成唯一 key
             content_hash = hashlib.md5(content.encode()).hexdigest()[:8]
             doc_key = f"report_{ts_code}_{trade_date}_{chunk_index}_{content_hash}"
-            
+
             # 插入向量
             ids = await self.insert(
                 collection=self._config.research_reports_collection,
@@ -451,13 +469,13 @@ class MilvusManager(BaseManager):
                     "created_at": datetime.now().isoformat(),
                 }],
             )
-            
+
             return ids[0] if ids else None
-            
+
         except Exception as e:
             self.logger.error(f"Failed to insert report: {e}")
             return None
-    
+
     async def insert_news(
         self,
         ts_code: str,
@@ -484,22 +502,22 @@ class MilvusManager(BaseManager):
         if self._is_disabled:
             self.logger.debug("Milvus disabled, skipping insert_news")
             return None
-        
+
         # 延迟导入避免循环依赖
         from .llm_manager import llm_manager
-        
+
         # 构建用于向量化的文本
         embed_text = f"{title}\n{content[:500]}"  # 新闻使用标题+部分内容
-        
+
         try:
             # 生成向量
             embeddings = await llm_manager.embedding([embed_text])
             vector = embeddings[0]
-            
+
             # 生成唯一 key
             content_hash = hashlib.md5(f"{title}{content}".encode()).hexdigest()[:8]
             doc_key = f"news_{ts_code}_{trade_date}_{content_hash}"
-            
+
             # 插入向量
             ids = await self.insert(
                 collection=self._config.market_snippets_collection,  # 新闻存入 snippets
@@ -515,13 +533,13 @@ class MilvusManager(BaseManager):
                     "created_at": datetime.now().isoformat(),
                 }],
             )
-            
+
             return ids[0] if ids else None
-            
+
         except Exception as e:
             self.logger.error(f"Failed to insert news: {e}")
             return None
-    
+
     async def insert_news_batch(
         self,
         news_list: List[Dict[str, Any]],
@@ -540,21 +558,21 @@ class MilvusManager(BaseManager):
         if self._is_disabled:
             self.logger.debug("Milvus disabled, skipping insert_news_batch")
             return {"success": 0, "failed": 0, "skipped": len(news_list)}
-        
+
         success = 0
         failed = 0
-        
+
         # 分批处理
         for i in range(0, len(news_list), batch_size):
             batch = news_list[i:i + batch_size]
-            
+
             for news in batch:
                 ts_code = news.get("ts_code", "")
                 title = news.get("title", "")
                 content = news.get("content", "")
                 dt = news.get("datetime")
                 source = news.get("source", "akshare")
-                
+
                 # 提取交易日期
                 if isinstance(dt, datetime):
                     trade_date = dt.strftime("%Y%m%d")
@@ -562,7 +580,7 @@ class MilvusManager(BaseManager):
                 else:
                     trade_date = datetime.now().strftime("%Y%m%d")
                     news_datetime = str(dt) if dt else ""
-                
+
                 result = await self.insert_news(
                     ts_code=ts_code,
                     title=title,
@@ -571,15 +589,15 @@ class MilvusManager(BaseManager):
                     news_datetime=news_datetime,
                     source=source,
                 )
-                
+
                 if result:
                     success += 1
                 else:
                     failed += 1
-        
+
         self.logger.info(f"Batch insert news: success={success}, failed={failed}")
         return {"success": success, "failed": failed}
-    
+
     async def search_reports_filtered(
         self,
         query_vector: List[float],
@@ -605,20 +623,20 @@ class MilvusManager(BaseManager):
         """
         # 构建过滤表达式
         filters = []
-        
+
         if ts_code:
             filters.append(f'ts_code == "{ts_code}"')
         elif ts_codes:
             codes_str = ", ".join([f'"{c}"' for c in ts_codes])
             filters.append(f'ts_code in [{codes_str}]')
-        
+
         if start_date:
             filters.append(f'publish_date >= "{start_date}"')
         if end_date:
             filters.append(f'publish_date <= "{end_date}"')
-        
+
         filter_expr = " and ".join(filters) if filters else None
-        
+
         return await self.search(
             collection=self._config.research_reports_collection,
             query_vector=query_vector,
@@ -626,7 +644,7 @@ class MilvusManager(BaseManager):
             filter_expr=filter_expr,
             output_fields=["ts_code", "title", "content", "publish_date", "source"],
         )
-    
+
     async def search_news_filtered(
         self,
         query_vector: List[float],
@@ -649,18 +667,18 @@ class MilvusManager(BaseManager):
             检索结果列表
         """
         filters = []
-        
+
         if ts_code:
             filters.append(f'ts_code == "{ts_code}"')
         elif ts_codes:
             codes_str = ", ".join([f'"{c}"' for c in ts_codes])
             filters.append(f'ts_code in [{codes_str}]')
-        
+
         if start_date:
             filters.append(f'analysis_date >= "{start_date}"')
-        
+
         filter_expr = " and ".join(filters) if filters else None
-        
+
         return await self.search(
             collection=self._config.market_snippets_collection,
             query_vector=query_vector,

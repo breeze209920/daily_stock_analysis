@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { createParsedApiError, getParsedApiError, type ParsedApiError } from '../api/error';
 import { authApi } from '../api/auth';
 import { useStockPoolStore } from '../stores';
+import { wsClient } from '../utils/wsClient';
 
 type AuthContextValue = {
   authEnabled: boolean;
@@ -85,6 +86,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         await authApi.login(password, passwordConfirm);
         await fetchStatus();
+        // 登录成功后解除 WS 认证拒绝状态并恢复实时推送连接
+        wsClient.resetAuthRejected();
         return { success: true };
       } catch (err: unknown) {
         return { success: false, error: extractLoginError(err) };

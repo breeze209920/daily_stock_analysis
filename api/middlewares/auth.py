@@ -27,11 +27,17 @@ EXEMPT_PATHS = frozenset({
     "/openapi.json",
 })
 
+# 这些路径在路由层声明了 AdminSessionCookie 依赖（见 api/v1/endpoints/decision_signals.py），
+# 由路由层统一校验并返回 {"error": "unauthorized"}，避免与全局中间件的错误体不一致。
+EXEMPT_PATH_PREFIXES = ("/api/v1/decision-signals",)
+
 
 def _path_exempt(path: str) -> bool:
     """Check if path is exempt from auth."""
     normalized = path.rstrip("/") or "/"
-    return normalized in EXEMPT_PATHS
+    if normalized in EXEMPT_PATHS:
+        return True
+    return normalized.startswith(EXEMPT_PATH_PREFIXES)
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
@@ -61,7 +67,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     "message": "未检测到登录信息",
                 },
             )
-            
+
         if not verify_session(cookie_val):
             return JSONResponse(
                 status_code=401,

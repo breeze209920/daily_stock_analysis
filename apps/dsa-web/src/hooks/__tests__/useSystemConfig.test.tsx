@@ -349,4 +349,153 @@ describe('useSystemConfig', () => {
     expect(result.current.hasDirty).toBe(false);
     expect(result.current.dirtyCount).toBe(0);
   });
+  it('save without dirty changes shows a no-op toast', async () => {
+    const { result } = renderHook(() => useSystemConfig());
+    await act(async () => {
+      await result.current.load();
+    });
+    const res = await act(async () => {
+      return result.current.save();
+    });
+    expect(res).toMatchObject({ success: true, message: '当前没有可保存的修改' });
+    expect(result.current.toast).toMatchObject({ type: 'success', message: '当前没有可保存的修改。' });
+    expect(validate).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('save surfaces validation failures with issues', async () => {
+    validate.mockReset();
+    validate.mockResolvedValue({ valid: false, issues: [{ key: 'STOCK_LIST', code: 'x', message: '格式错误', severity: 'error' }] });
+    const { result } = renderHook(() => useSystemConfig());
+    await act(async () => {
+      await result.current.load();
+    });
+    act(() => {
+      result.current.setDraftValue('STOCK_LIST', 'SH600519');
+    });
+    const res = await act(async () => {
+      return result.current.save();
+    });
+    expect(res.success).toBe(false);
+    expect(res.issues).toHaveLength(1);
+    expect(result.current.retryAction).toBe('save');
+    expect(result.current.issueByKey.STOCK_LIST).toHaveLength(1);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('save catches SystemConfigValidationError thrown by update', async () => {
+    const { SystemConfigValidationError } = await import('../../api/systemConfig');
+    validate.mockReset();
+    update.mockReset();
+    validate.mockResolvedValue({ valid: true, issues: [] });
+    update.mockRejectedValue(new SystemConfigValidationError('校验失败', [], undefined));
+    const { result } = renderHook(() => useSystemConfig());
+    await act(async () => {
+      await result.current.load();
+    });
+    act(() => {
+      result.current.setDraftValue('STOCK_LIST', 'SH600000,SH600519');
+    });
+    const res = await act(async () => {
+      return result.current.save();
+    });
+    expect(res.success).toBe(false);
+    expect(result.current.saveError).toMatchObject({ title: 'validation error' });
+    expect(result.current.retryAction).toBe('save');
+  });
+
+  it('save catches SystemConfigConflictError and rebuilds a conflict message', async () => {
+    const { SystemConfigConflictError } = await import('../../api/systemConfig');
+    const conflict = new SystemConfigConflictError('版本冲突');
+    (conflict as any).parsedError = {
+      title: '配置版本冲突',
+      message: '版本冲突',
+      rawMessage: 'raw',
+      status: 409,
+      category: 'http_error',
+    };
+    validate.mockReset();
+    update.mockReset();
+    validate.mockResolvedValue({ valid: true, issues: [] });
+    update.mockRejectedValue(conflict);
+    const { result } = renderHook(() => useSystemConfig());
+    await act(async () => {
+      await result.current.load();
+    });
+    act(() => {
+      result.current.setDraftValue('STOCK_LIST', 'SH600000,SH600519');
+    });
+    const res = await act(async () => {
+      return result.current.save();
+    });
+    expect(res.success).toBe(false);
+    expect(result.current.saveError).toMatchObject({ title: '配置版本冲突' });
+  });
+
+  it('save catches generic errors and exposes toast error state', async () => {
+    validate.mockReset();
+    update.mockReset();
+    validate.mockResolvedValue({ valid: true, issues: [] });
+    update.mockRejectedValue(new Error('network down'));
+    const { result } = renderHook(() => useSystemConfig());
+    await act(async () => {
+      await result.current.load();
+    });
+    act(() => {
+      result.current.setDraftValue('STOCK_LIST', 'SH600000,SH600519');
+    });
+    const res = await act(async () => {
+      return result.current.save();
+    });
+    expect(res.success).toBe(false);
+    expect(result.current.saveError).not.toBeNull();
+    expect(result.current.toast?.type).toBe('error');
+  });
+
+  it('retry re-runs load after a load failure', async () => {
+    getConfig.mockReset();
+    getConfig.mockRejectedValueOnce(new Error('first failure')).mockResolvedValueOnce(sampleConfig);
+    const { result } = renderHook(() => useSystemConfig());
+    await act(async () => {
+      await result.current.load();
+    });
+    expect(result.current.loadError).not.toBeNull();
+    expect(result.current.retryAction).toBe('load');
+    await act(async () => {
+      await result.current.retry();
+    });
+    expect(result.current.loadError).toBeNull();
+    expect(result.current.serverItems).toHaveLength(1);
+  });
+
+  it('clearToast clears the toast state', async () => {
+    const { result } = renderHook(() => useSystemConfig());
+    await act(async () => {
+      await result.current.load();
+    });
+    await act(async () => {
+      await result.current.save();
+    });
+    expect(result.current.toast).not.toBeNull();
+    act(() => {
+      result.current.clearToast();
+    });
+    expect(result.current.toast).toBeNull();
+  });
+
+  it('applyPartialUpdate merges draft values in bulk', async () => {
+    const { result } = renderHook(() => useSystemConfig());
+    await act(async () => {
+      await result.current.load();
+    });
+    act(() => {
+      result.current.applyPartialUpdate([
+        { key: 'STOCK_LIST', value: 'SH600000,SH600519' },
+        { key: 'UNKNOWN_KEY', value: 'v' },
+      ]);
+    });
+    expect(result.current.dirtyCount).toBe(1);
+    expect(result.current.hasDirty).toBe(true);
+  });
+
 });

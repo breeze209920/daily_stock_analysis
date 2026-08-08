@@ -32,7 +32,7 @@ class NewsFilterConfig:
     从 config/news_filter.yaml 读取配置，提供类型安全的访问。
     支持热重载和默认值回退。
     """
-    
+
     # 默认配置（当 YAML 未配置时使用）
     _DEFAULT_NOISE_KEYWORDS: Set[str] = {
         "县委", "乡镇", "街道办", "社区", "居委会", "村委",
@@ -48,20 +48,20 @@ class NewsFilterConfig:
         "会计师变更", "独立董事",
         "车祸", "火灾", "失踪", "寻人", "婚礼", "葬礼",
     }
-    
+
     _DEFAULT_NOISE_SOURCE_PATTERNS: List[str] = [
         r"地方.*日报",
         r".*晚报",
         r".*都市报",
         r".*晨报",
     ]
-    
+
     _DEFAULT_DUPLICATE_PATTERNS: List[str] = [
         r"^(续|追踪|跟进|更新)[:：]",
         r"(第\d+次|再次|继续)",
         r"(最新|持续|进一步)报道",
     ]
-    
+
     @property
     def noise_keywords(self) -> Set[str]:
         """获取无价值关键词集合"""
@@ -69,39 +69,39 @@ class NewsFilterConfig:
         if keywords:
             return set(keywords)
         return self._DEFAULT_NOISE_KEYWORDS
-    
+
     @property
     def noise_source_patterns(self) -> List[str]:
         """获取无价值来源正则模式"""
         patterns = config_manager.get("news_filter.noise_source_patterns", [])
         return patterns if patterns else self._DEFAULT_NOISE_SOURCE_PATTERNS
-    
+
     @property
     def duplicate_patterns(self) -> List[str]:
         """获取重复/跟进新闻正则模式"""
         patterns = config_manager.get("news_filter.duplicate_patterns", [])
         return patterns if patterns else self._DEFAULT_DUPLICATE_PATTERNS
-    
+
     @property
     def source_level_keywords(self) -> Dict[str, List[str]]:
         """获取来源级别关键词"""
         return config_manager.get("news_filter.source_level_keywords", {})
-    
+
     @property
     def impact_scope_keywords(self) -> Dict[str, List[str]]:
         """获取影响范围关键词"""
         return config_manager.get("news_filter.impact_scope_keywords", {})
-    
+
     @property
     def fund_sensitivity_keywords(self) -> Dict[str, List[str]]:
         """获取资金敏感关键词"""
         return config_manager.get("news_filter.fund_sensitivity_keywords", {})
-    
+
     @property
     def cluster_pools(self) -> Dict[str, Dict[str, Any]]:
         """获取聚类池配置"""
         return config_manager.get("news_filter.cluster_pools", {})
-    
+
     @property
     def output_config(self) -> Dict[str, Any]:
         """
@@ -116,7 +116,7 @@ class NewsFilterConfig:
             "min_events": 4,
             "importance_threshold": 6,
         })
-    
+
     @property
     def importance_tags(self) -> Dict[str, str]:
         """获取重要性标签映射"""
@@ -145,23 +145,23 @@ def is_noise_news(event: Dict[str, Any]) -> Tuple[bool, str]:
     summary = event.get("summary", "").lower()
     content = title + " " + summary
     sources = event.get("sources", [])
-    
+
     # 检查无价值关键词（从配置读取）
     for keyword in filter_config.noise_keywords:
         if keyword in content:
             return True, f"含无价值关键词: {keyword}"
-    
+
     # 检查来源（从配置读取）
     for source in sources:
         for pattern in filter_config.noise_source_patterns:
             if re.search(pattern, source):
                 return True, f"来源为地方媒体: {source}"
-    
+
     # 检查重复/跟进（从配置读取）
     for pattern in filter_config.duplicate_patterns:
         if re.search(pattern, title):
             return True, f"重复/跟进新闻"
-    
+
     return False, ""
 
 
@@ -211,12 +211,12 @@ def _get_source_level_keywords() -> Dict[SourceLevel, List[str]]:
     """从配置获取来源级别关键词映射"""
     config_keywords = filter_config.source_level_keywords
     result = {}
-    
+
     for key, enum_val in _SOURCE_LEVEL_MAP.items():
         keywords = config_keywords.get(key, [])
         if keywords:
             result[enum_val] = keywords
-    
+
     # 如果配置为空，使用默认值
     if not result:
         result = {
@@ -244,12 +244,12 @@ def _get_impact_scope_keywords() -> Dict[ImpactScope, List[str]]:
     """从配置获取影响范围关键词映射"""
     config_keywords = filter_config.impact_scope_keywords
     result = {}
-    
+
     for key, enum_val in _IMPACT_SCOPE_MAP.items():
         keywords = config_keywords.get(key, [])
         if keywords:
             result[enum_val] = keywords
-    
+
     if not result:
         result = {
             ImpactScope.MARKET_WIDE: [
@@ -269,12 +269,12 @@ def _get_fund_sensitivity_keywords() -> Dict[FundSensitivity, List[str]]:
     """从配置获取资金敏感关键词映射"""
     config_keywords = filter_config.fund_sensitivity_keywords
     result = {}
-    
+
     for key, enum_val in _FUND_SENSITIVITY_MAP.items():
         keywords = config_keywords.get(key, [])
         if keywords:
             result[enum_val] = keywords
-    
+
     if not result:
         result = {
             FundSensitivity.DIRECT: [
@@ -303,11 +303,11 @@ class ImportanceScore:
     source_level: int = 1
     impact_scope: int = 1
     fund_sensitivity: int = 1
-    
+
     @property
     def total(self) -> int:
         return self.source_level + self.impact_scope + self.fund_sensitivity
-    
+
     @property
     def importance_tag(self) -> str:
         """
@@ -328,7 +328,7 @@ class ImportanceScore:
             return tags.get("notable", "关注")
         else:
             return "一般"
-    
+
     @property
     def importance_level(self) -> str:
         """返回对应的 EventImportance 枚举值（用于 ReportItem）"""
@@ -340,7 +340,7 @@ class ImportanceScore:
             return "medium"
         else:
             return "low"
-    
+
     def is_keep(self) -> bool:
         """是否保留（从配置读取阈值）"""
         threshold = filter_config.output_config.get("importance_threshold", 6)
@@ -362,9 +362,9 @@ def score_importance(event: Dict[str, Any]) -> ImportanceScore:
     title = event.get("title", "")
     summary = event.get("summary", "")
     content = title + " " + summary
-    
+
     score = ImportanceScore()
-    
+
     # 1. 来源级别打分（从配置读取）
     source_level_keywords = _get_source_level_keywords()
     for level, keywords in source_level_keywords.items():
@@ -372,7 +372,7 @@ def score_importance(event: Dict[str, Any]) -> ImportanceScore:
             if kw in content:
                 score.source_level = max(score.source_level, level.value)
                 break
-    
+
     # 2. 影响范围打分（从配置读取）
     impact_scope_keywords = _get_impact_scope_keywords()
     for scope, keywords in impact_scope_keywords.items():
@@ -380,7 +380,7 @@ def score_importance(event: Dict[str, Any]) -> ImportanceScore:
             if kw in content:
                 score.impact_scope = max(score.impact_scope, scope.value)
                 break
-    
+
     # 3. 资金敏感度打分（从配置读取）
     fund_sensitivity_keywords = _get_fund_sensitivity_keywords()
     for sensitivity, keywords in fund_sensitivity_keywords.items():
@@ -388,12 +388,12 @@ def score_importance(event: Dict[str, Any]) -> ImportanceScore:
             if kw in content:
                 score.fund_sensitivity = max(score.fund_sensitivity, sensitivity.value)
                 break
-    
+
     # 新闻数量加成
     news_count = event.get("news_count", 1)
     if news_count >= 5:
         score.impact_scope = max(score.impact_scope, 3)
-    
+
     return score
 
 
@@ -482,13 +482,13 @@ def get_cluster_key(event: Dict[str, Any]) -> Optional[str]:
     title = event.get("title", "")
     summary = event.get("summary", "")
     content = title + " " + summary
-    
+
     cluster_pools = _get_cluster_pools()
     for cluster_name, cluster_info in cluster_pools.items():
         for keyword in cluster_info.get("keywords", []):
             if keyword in content:
                 return cluster_name
-    
+
     return None
 
 
@@ -528,7 +528,7 @@ class NewsFilter:
         filtered = filter.filter_events(events)
         # filtered 包含6-8条核心事件
     """
-    
+
     def __init__(
         self,
         max_output: Optional[int] = None,
@@ -539,7 +539,7 @@ class NewsFilter:
         self.max_output = max_output or output_config.get("max_events", 8)
         self.min_score = min_score or output_config.get("importance_threshold", 7)
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-    
+
     def filter_events(
         self,
         events: List[Dict[str, Any]],
@@ -556,25 +556,25 @@ class NewsFilter:
             筛选后的事件列表 (6-8条)
         """
         self.logger.info(f"[{trace_id}] 开始筛选 {len(events)} 条事件")
-        
+
         # 第1步：降噪
         step1_events = self._step1_denoise(events, trace_id)
         self.logger.info(f"[{trace_id}] 第1步降噪: {len(events)} → {len(step1_events)}")
-        
+
         # 第2步：打分
         step2_events = self._step2_score(step1_events, trace_id)
         self.logger.info(f"[{trace_id}] 第2步打分: {len(step1_events)} → {len(step2_events)}")
-        
+
         # 第3步：聚类
         step3_events = self._step3_cluster(step2_events, trace_id)
         self.logger.info(f"[{trace_id}] 第3步聚类: {len(step2_events)} → {len(step3_events)}")
-        
+
         # 第4步：截断
         step4_events = self._step4_truncate(step3_events, trace_id)
         self.logger.info(f"[{trace_id}] 第4步截断: {len(step3_events)} → {len(step4_events)}")
-        
+
         return step4_events
-    
+
     def _step1_denoise(
         self,
         events: List[Dict[str, Any]],
@@ -582,16 +582,16 @@ class NewsFilter:
     ) -> List[Dict[str, Any]]:
         """第1步：极速降噪"""
         result = []
-        
+
         for event in events:
             is_noise, reason = is_noise_news(event)
             if is_noise:
                 self.logger.debug(f"[{trace_id}] 过滤噪音: {event.get('title', '')[:30]} - {reason}")
                 continue
             result.append(event)
-        
+
         return result
-    
+
     def _step2_score(
         self,
         events: List[Dict[str, Any]],
@@ -599,21 +599,21 @@ class NewsFilter:
     ) -> List[FilteredEvent]:
         """第2步：重要性打分"""
         result = []
-        
+
         for event in events:
             score = score_importance(event)
-            
+
             # 评分≥9分才保留
             if not score.is_keep():
                 self.logger.debug(
                     f"[{trace_id}] 低分过滤({score.total}): {event.get('title', '')[:30]}"
                 )
                 continue
-            
+
             # 获取聚类键和板块
             cluster_key = get_cluster_key(event)
             sectors = get_cluster_sectors(cluster_key) if cluster_key else []
-            
+
             filtered = FilteredEvent(
                 event_id=event.get("id", ""),
                 title=event.get("title", ""),
@@ -626,12 +626,12 @@ class NewsFilter:
                 raw_event=event,
             )
             result.append(filtered)
-        
+
         # 按分数排序
         result.sort(key=lambda x: x.score.total, reverse=True)
-        
+
         return result
-    
+
     def _step3_cluster(
         self,
         events: List[FilteredEvent],
@@ -641,7 +641,7 @@ class NewsFilter:
         # 按聚类键分组
         clusters: Dict[str, List[FilteredEvent]] = {}
         no_cluster: List[FilteredEvent] = []
-        
+
         for event in events:
             if event.cluster_key:
                 if event.cluster_key not in clusters:
@@ -649,37 +649,37 @@ class NewsFilter:
                 clusters[event.cluster_key].append(event)
             else:
                 no_cluster.append(event)
-        
+
         result = []
-        
+
         # 每个聚类只保留分数最高的那条，其他作为补充
         for cluster_key, cluster_events in clusters.items():
             if not cluster_events:
                 continue
-            
+
             # 按分数排序，取最高分
             cluster_events.sort(key=lambda x: x.score.total, reverse=True)
             main_event = cluster_events[0]
-            
+
             # 合并其他事件作为补充
             if len(cluster_events) > 1:
                 main_event.merged_events = [e.raw_event for e in cluster_events[1:]]
                 # 累加新闻数
                 main_event.news_count += sum(e.news_count for e in cluster_events[1:])
-            
+
             result.append(main_event)
             self.logger.debug(
                 f"[{trace_id}] 聚类[{cluster_key}]: {len(cluster_events)} → 1 (主: {main_event.title[:30]})"
             )
-        
+
         # 加上无聚类的事件
         result.extend(no_cluster)
-        
+
         # 按分数重新排序
         result.sort(key=lambda x: x.score.total, reverse=True)
-        
+
         return result
-    
+
     def _step4_truncate(
         self,
         events: List[FilteredEvent],
@@ -687,7 +687,7 @@ class NewsFilter:
     ) -> List[FilteredEvent]:
         """第4步：截断到最大数量"""
         return events[:self.max_output]
-    
+
     def format_output(
         self,
         events: List[FilteredEvent],
@@ -701,25 +701,25 @@ class NewsFilter:
         板块：对应板块
         """
         lines = []
-        
+
         for event in events:
             # 重要性标签
             tag = event.importance_tag
-            
+
             # 事件标题
             title = event.title
-            
+
             # 影响（从摘要中提取或使用默认）
             impact = event.summary[:50] if event.summary else "待分析"
-            
+
             # 板块
             sectors = "、".join(event.sectors[:4]) if event.sectors else "综合"
-            
+
             lines.append(f"【{tag}】{title}")
             lines.append(f"影响：{impact}")
             lines.append(f"板块：{sectors}")
             lines.append("")
-        
+
         return "\n".join(lines)
 
 

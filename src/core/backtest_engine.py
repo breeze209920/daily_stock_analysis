@@ -267,7 +267,7 @@ class BacktestEngine:
             first_bar = window_bars[0]
             # 优先使用 T+1 的开盘价，如果没有则降级使用 start_price (T日收盘价)
             simulated_entry_price = first_bar.open if getattr(first_bar, "open", None) is not None else start_price
-            
+
             # 涨停板限制：如果 T+1 开盘价接近涨停 (>= 昨收 * 1.098)，假设一字涨停无法买入
             if simulated_entry_price and start_price and simulated_entry_price >= start_price * 1.098:
                 simulated_entry_price = None
@@ -280,16 +280,16 @@ class BacktestEngine:
             # Apply dynamic slippage
             entry_price_with_slippage = simulated_entry_price * (1 + config.slippage.slippage_pct)
             exit_price_with_slippage = simulated_exit_price * (1 - config.slippage.slippage_pct)
-            
+
             # Apply tiered commission and stamp duty
             capital = config.transaction_cost.capital_assumed
             buy_shares = capital / entry_price_with_slippage
-            
+
             buy_commission = max(config.transaction_cost.min_commission, capital * config.transaction_cost.commission_rate)
             gross_exit_capital = buy_shares * exit_price_with_slippage
             sell_commission = max(config.transaction_cost.min_commission, gross_exit_capital * config.transaction_cost.commission_rate)
             sell_stamp_duty = gross_exit_capital * config.transaction_cost.stamp_duty
-            
+
             net_exit_capital = gross_exit_capital - sell_commission - sell_stamp_duty - buy_commission
             simulated_return_pct = ((net_exit_capital - capital) / capital) * 100
 
@@ -783,22 +783,22 @@ class BacktestEngine:
         first_hit_days: Optional[int] = None
         exit_price: Optional[float] = end_close
         exit_reason = "window_end"
-        
+
         highest_seen = start_price if start_price is not None else 0.0
 
         for idx, bar in enumerate(window_bars, start=1):
             low = bar.low
             high = bar.high
-            
+
             if high is not None and high > highest_seen:
                 highest_seen = high
-                
+
             current_stop_loss = stop_loss
             if trailing_stop_pct is not None and highest_seen > 0:
                 ts_level = highest_seen * (1.0 - trailing_stop_pct)
                 if current_stop_loss is None or ts_level > current_stop_loss:
                     current_stop_loss = ts_level
-                    
+
             stop_hit = current_stop_loss is not None and low is not None and low <= current_stop_loss
             tp_hit = take_profit is not None and high is not None and high >= take_profit
 
@@ -894,7 +894,7 @@ class Position:
 
 class PortfolioBacktestEngine:
     """Event-driven portfolio backtest engine supporting capital sizing and risk limits."""
-    
+
     def __init__(self, initial_capital: float = 100000.0, commission_rate: float = 0.0016):
         self.initial_capital = initial_capital
         self.cash = initial_capital
@@ -910,36 +910,36 @@ class PortfolioBacktestEngine:
         for sym, pos in self.positions.items():
             price = current_prices.get(sym, pos.entry_price)
             equity += pos.volume * price
-            
+
         if equity > self.peak_equity:
             self.peak_equity = equity
         else:
             drawdown = (self.peak_equity - equity) / self.peak_equity
             if drawdown > self.max_drawdown:
                 self.max_drawdown = drawdown
-                
+
         return equity
 
     def process_bar(self, sym: str, bar: DailyBarLike) -> None:
         """Process OHLC bar to trigger stop-loss or take-profit."""
         if sym not in self.positions:
             return
-            
+
         pos = self.positions[sym]
-        
+
         if pos.stop_loss and bar.low is not None and bar.low <= pos.stop_loss:
             exit_price = min(pos.stop_loss, bar.open) if bar.open else pos.stop_loss
             self._close_position(sym, exit_price, bar.date, reason="StopLoss")
             return
-            
+
         if pos.take_profit and bar.high is not None and bar.high >= pos.take_profit:
             exit_price = max(pos.take_profit, bar.open) if bar.open else pos.take_profit
             self._close_position(sym, exit_price, bar.date, reason="TakeProfit")
             return
 
-    def execute_signal(self, sym: str, signal: str, price: float, dt: date, 
+    def execute_signal(self, sym: str, signal: str, price: float, dt: date,
                       target_weight: float = 0.0,
-                      stop_loss: Optional[float] = None, 
+                      stop_loss: Optional[float] = None,
                       take_profit: Optional[float] = None) -> None:
         """Execute trading signal based on target portfolio weight (0-1)."""
         if signal in ("buy", "long", "strong_buy"):
@@ -957,7 +957,7 @@ class PortfolioBacktestEngine:
                             stop_loss=stop_loss, take_profit=take_profit
                         )
                         self.trade_history.append({
-                            "date": dt, "symbol": sym, "action": "BUY", 
+                            "date": dt, "symbol": sym, "action": "BUY",
                             "price": price, "volume": volume, "cost": cost
                         })
         elif signal in ("sell", "cash", "strong_sell"):
@@ -979,7 +979,7 @@ class PortfolioBacktestEngine:
         equity = self.cash
         for pos in self.positions.values():
             equity += pos.volume * pos.entry_price
-        
+
         return {
             "initial_capital": self.initial_capital,
             "final_equity": equity,

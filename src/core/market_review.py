@@ -46,6 +46,12 @@ _MARKET_REVIEW_MARKETS = (
 _MARKET_REVIEW_REGION_ORDER = tuple(market for market, _, _ in _MARKET_REVIEW_MARKETS)
 _VALID_MARKET_REVIEW_REGIONS = frozenset(_MARKET_REVIEW_REGION_ORDER)
 
+# 大盘复盘后自动触发智能量化选股（Agent）的同步等待上限：
+# - 由 MARKET_REVIEW_AUTO_SCREENING_ENABLED 控制开关（默认开启）；
+# - 只同步等待该时长，超时即降级：不阻塞复盘报告生成，后台守护线程继续完成；
+# - 避免大盘复盘（定时任务 / API / CLI / bot 触发）被 LLM 选股链路拖死（504 / 超时）。
+_SCREENING_JOIN_TIMEOUT_SECONDS = 60.0
+
 
 @dataclass
 class MarketReviewRunResult:
@@ -297,21 +303,25 @@ def run_market_review(
                     report=review_report,
                 )
             }
-        
-        if review_report:
+
+        if review_report and getattr(
+            runtime_config, "market_review_auto_screening_enabled", True
+        ):
             # === [NEW] 触发智能量化选股 (Agent) ===
             try:
                 from src.services.screening_service import ScreeningService
                 logger.info("[MarketReview] Triggering automated ScreeningService")
                 screening_svc = ScreeningService()
                 dummy_task_id = "auto_market_review_" + uuid.uuid4().hex
-                
-                # 如果运行在异步上下文中，_run_screening_pipeline_sync 可能会抛错，保险起见通过新建线程或者直接跑
+
+                # 选股链路含 LLM/行情调用，可能耗时数分钟：
+                # 在后台守护线程中执行，仅同步等待上限内完成才把 AI 选股结果拼入复盘；
+                # 超时则跳过拼接并继续生成报告，避免大盘复盘被选股链路拖死（504 / 超时）。
                 import threading
-                
+
                 class ScreeningThread(threading.Thread):
                     def __init__(self):
-                        super().__init__()
+                        super().__init__(daemon=True)
                         self.result = {}
                         self.error = None
                     def run(self):
@@ -321,16 +331,23 @@ def run_market_review(
                                 prompt_ids=None,
                                 model_type="kronos-mini"
                             )
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001
                             self.error = e
 
                 st = ScreeningThread()
                 st.start()
-                st.join()
-                
-                if st.error:
+                st.join(timeout=_SCREENING_JOIN_TIMEOUT_SECONDS)
+
+                if st.is_alive():
+                    logger.warning(
+                        "[MarketReview] Auto screening exceeded %.0fs, report continues without AI picks",
+                        _SCREENING_JOIN_TIMEOUT_SECONDS,
+                    )
+                    st.result = {}
+                    st.error = None
+                elif st.error:
                     raise st.error
-                    
+
                 screening_result = st.result
                 if screening_result.get("status") == "completed":
                     final_stocks = screening_result.get("final_stocks", [])
@@ -343,13 +360,14 @@ def run_market_review(
                             score = str(stock.get("score", "-"))
                             reason = str(stock.get("reason", "-")).replace("\n", " ").replace("|", "｜")
                             ai_picks_md += f"| {code} | {name} | {score} | {reason} |\n"
-                        
+
                         review_report += ai_picks_md
                         logger.info(f"[MarketReview] Successfully appended {len(final_stocks)} AI picks to report.")
             except Exception as e:
                 logger.error(f"[MarketReview] Auto screening failed during market review: {e}")
             # === [END NEW] ===
 
+        if review_report:
             market_review_payload = _build_combined_market_review_payload(
                 review_report=review_report,
                 payloads=market_review_payloads,
@@ -392,7 +410,7 @@ def run_market_review(
                     market_light_snapshots=market_light_snapshots,
                     market_review_payload=market_review_payload,
                 )
-            
+
             # 推送通知（合并模式下跳过，由 main 层统一发送）
             if merge_notification and send_notification:
                 logger.info(
@@ -469,7 +487,7 @@ def run_market_review(
                     success=False,
                     attempts=0,
                 )
-            
+
             if return_structured:
                 return MarketReviewRunResult(
                     report=review_report,
@@ -478,7 +496,7 @@ def run_market_review(
             if merge_notification:
                 return merge_markdown_report
             return review_report
-        
+
     except GenerationError:
         logger.exception(
             "[MarketReview] component=market_review action=failed "
@@ -497,7 +515,7 @@ def run_market_review(
             persist_region,
         )
         raise
-    
+
     return None
 
 

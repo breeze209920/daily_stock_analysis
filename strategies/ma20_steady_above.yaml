@@ -15,7 +15,7 @@ required_tools:
   - get_realtime_quote
   - search_stock_news
 aliases: [MA20多头, 20日均线, 稳健多头, ma20, 均线上方]
-default_active: true
+default_active: false
 default_router: true
 default_priority: 8
 market_regimes: [trending_up]

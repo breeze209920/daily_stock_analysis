@@ -180,10 +180,25 @@ class PortfolioService:
         row = self.repo.update_account(account_id, fields)
         if row is None:
             return None
+        if "is_active" in fields:
+            self._invalidate_snapshot_cache()
         return self._account_to_dict(row)
 
     def deactivate_account(self, account_id: int) -> bool:
-        return self.repo.deactivate_account(account_id)
+        ok = self.repo.deactivate_account(account_id)
+        if ok:
+            self._invalidate_snapshot_cache()
+        return ok
+
+    @staticmethod
+    def _invalidate_snapshot_cache() -> None:
+        """Drop in-memory snapshot cache entries.
+
+        The cache is a short-TTL optimization; account lifecycle changes
+        (deactivation/reactivation) must never serve stale aggregate or
+        per-account snapshots.
+        """
+        _snapshot_cache.clear()
 
     # ------------------------------------------------------------------
     # Event writes
@@ -254,6 +269,7 @@ class PortfolioService:
                     note=(note or "").strip() or None,
                     dedup_hash=dedup_hash_norm,
                 )
+                self._invalidate_snapshot_cache()
                 return {"id": int(row.id)}
         except (DuplicateTradeUidError, DuplicateTradeDedupHashError) as exc:
             raise PortfolioConflictError(str(exc)) from exc
@@ -285,6 +301,7 @@ class PortfolioService:
                 currency=currency_norm,
                 note=(note or "").strip() or None,
             )
+            self._invalidate_snapshot_cache()
             return {"id": int(row.id)}
 
     def record_corporate_action(
@@ -329,19 +346,29 @@ class PortfolioService:
                 split_ratio=split_ratio,
                 note=(note or "").strip() or None,
             )
+            self._invalidate_snapshot_cache()
             return {"id": int(row.id)}
 
     def delete_trade_event(self, trade_id: int) -> bool:
         with self.repo.portfolio_write_session() as session:
-            return self.repo.delete_trade_in_session(session=session, trade_id=trade_id)
+            ok = self.repo.delete_trade_in_session(session=session, trade_id=trade_id)
+            if ok:
+                self._invalidate_snapshot_cache()
+            return ok
 
     def delete_cash_ledger_event(self, entry_id: int) -> bool:
         with self.repo.portfolio_write_session() as session:
-            return self.repo.delete_cash_ledger_in_session(session=session, entry_id=entry_id)
+            ok = self.repo.delete_cash_ledger_in_session(session=session, entry_id=entry_id)
+            if ok:
+                self._invalidate_snapshot_cache()
+            return ok
 
     def delete_corporate_action_event(self, action_id: int) -> bool:
         with self.repo.portfolio_write_session() as session:
-            return self.repo.delete_corporate_action_in_session(session=session, action_id=action_id)
+            ok = self.repo.delete_corporate_action_in_session(session=session, action_id=action_id)
+            if ok:
+                self._invalidate_snapshot_cache()
+            return ok
 
     def list_trade_events(
         self,
@@ -484,7 +511,7 @@ class PortfolioService:
         as_of_date = as_of or date.today()
         method = self._normalize_cost_method(cost_method)
 
-        cache_key = f"{account_id}_{as_of_date.isoformat()}_{method}_{include_realtime}"
+        cache_key = f"{id(self.repo.db)}_{account_id}_{as_of_date.isoformat()}_{method}_{include_realtime}"
         now = time.time()
         if cache_key in _snapshot_cache:
             timestamp, cached_data = _snapshot_cache[cache_key]

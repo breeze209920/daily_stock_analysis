@@ -13,6 +13,7 @@ export interface PortfolioAccountItem {
   market: 'cn' | 'hk' | 'us' | 'jp' | 'kr' | 'tw';
   baseCurrency: string;
   isActive: boolean;
+  isVirtual?: boolean;
   createdAt?: string | null;
   updatedAt?: string | null;
 }
@@ -337,3 +338,78 @@ export interface PortfolioFxRefreshResponse {
   staleCount: number;
   errorCount: number;
 }
+
+// ---------------------------------------------------------------------------
+// 持仓操盘建议（矛盾信号 + 全仓亏损场景）
+// ---------------------------------------------------------------------------
+
+export type AdvisoryUrgencyLevel = 'critical' | 'high' | 'medium' | 'low';
+export type AdvisoryAction = 'reduce' | 'sell' | 'hold' | 'add' | 'monitor';
+export type AdvisoryPriority = 'immediate' | 'conditional' | 'optional';
+
+export interface AdvisoryPhase {
+  phase: number;
+  priority: AdvisoryPriority;
+  action: AdvisoryAction;
+  ratio: number;
+  quantityHint?: number | null;
+  targetPrice?: number | null;
+  condition: string;
+  description: string;
+}
+
+export interface PositionAdvisoryPositionInfo {
+  quantity: number;
+  avgCost: number;
+  currentPrice: number;
+  unrealizedPnl: number;
+  unrealizedPnlPct: number;
+  marketValue: number;
+  isFullPosition: boolean;
+}
+
+export interface PositionAdvisorySignalConflict {
+  hasCrisis: boolean;
+  buySignalAction?: string | null;
+  buySignalActionLabel?: string | null;
+  buySignalSummary?: string | null;
+  buySignalCreatedAt?: string | null;
+  alertSeverity: string;
+  alertTriggerAt?: string | null;
+  alertMessage?: string | null;
+  conflictReason: string;
+  conflictScore: number;
+  timeframeGap: string;
+  urgencyLevel: AdvisoryUrgencyLevel;
+  urgencyLabel: string;
+}
+
+export interface PositionAdvisoryPlan {
+  urgencyLevel: AdvisoryUrgencyLevel;
+  urgencyLabel: string;
+  headline: string;
+  phases: AdvisoryPhase[];
+  stopLoss?: number | null;
+  stopGain?: number | null;
+  t0Feasible: boolean;
+  trackingFrequency: string;
+  riskWarnings: string[];
+}
+
+export interface PositionAdvisoryChartData {
+  supportLevels: number[];
+  resistanceLevels: number[];
+  avgCostLine?: number | null;
+  stopLossLine?: number | null;
+}
+
+export interface PositionAdvisoryResponse {
+  symbol: string;
+  stockName: string;
+  generatedAt: string;
+  position: PositionAdvisoryPositionInfo;
+  signalConflict: PositionAdvisorySignalConflict;
+  advisory: PositionAdvisoryPlan;
+  chartData: PositionAdvisoryChartData;
+}
+

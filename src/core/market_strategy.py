@@ -31,7 +31,6 @@ class MarketStrategyBlueprint:
         # dataclass is frozen=True, but we can override this limitation via object.__setattr__ if needed,
         # or we should remove frozen=True.
         # Actually it's frozen=True, let's remove frozen=True from dataclass decorator or create a new copy.
-        pass
 
     def to_prompt_block(self) -> str:
         """Render blueprint as prompt instructions."""

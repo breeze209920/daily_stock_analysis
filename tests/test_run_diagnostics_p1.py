@@ -94,7 +94,7 @@ class _EfinanceRealtimeFetcher(BaseFetcher):
     def _normalize_data(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
         raise NotImplementedError
 
-    def get_realtime_quote(self, stock_code):
+    def get_realtime_quote(self, stock_code, force_refresh=False):
         return _Quote()
 
 
@@ -156,7 +156,14 @@ class RunDiagnosticsP1TestCase(unittest.TestCase):
             trigger_source="api",
         )
         try:
-            df, source = manager.get_daily_data("600519")
+            with patch(
+                "src.config.get_config",
+                return_value=SimpleNamespace(
+                    enable_realtime_quote=False,
+                    realtime_source_priority="",
+                ),
+            ):
+                df, source = manager.get_daily_data("600519")
             snapshot = current_diagnostic_snapshot()
         finally:
             reset_run_diagnostic_context(token)

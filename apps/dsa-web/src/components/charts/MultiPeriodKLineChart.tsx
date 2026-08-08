@@ -4,25 +4,40 @@ import {
   createChart, ColorType, CrosshairMode, LineStyle,
   CandlestickSeries, LineSeries, AreaSeries, HistogramSeries, createSeriesMarkers,
   type IChartApi, type ISeriesApi, type SeriesType, type Time, type MouseEventParams,
+  type SeriesMarker,
 } from 'lightweight-charts';
-import type { KLinePeriodData, KLinePeriod } from '../../api/kline';
+import type { KLinePeriodData, KLinePeriod, ChipDistributionInfo } from '../../api/kline';
 import { calcMA5Strategy, type BarSignal } from '../../utils/ma5Strategy';
+import { calcTaoTSignals } from '../../utils/taoTSignals';
+import { calcCES } from '../../utils/compositeSignal';
+import { calcT0Signals, type T0StrategyResult } from '../../utils/t0Strategy';
+import { useT0Store } from '../../stores/t0Store';
 import { useRealtimeQuote } from '../../hooks';
-import { Maximize, Minimize, Eye, EyeOff, AlertTriangle, CheckCircle, XCircle, Bell, BellOff } from 'lucide-react';
+import { isMinutePeriod, normalizeKLineTime } from '../../utils/klineNormalize';
+import { Maximize, Minimize, Eye, EyeOff, Bell, BellOff, AlertTriangle, TrendingUp, X, ChevronDown, ChevronUp } from 'lucide-react';
+
+function getCSSColor(varName: string, defaultColor: string): string {
+  if (typeof window === 'undefined') return defaultColor;
+  try {
+    const val = window.getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+    return val || defaultColor;
+  } catch {
+    return defaultColor;
+  }
+}
 
 const PERIOD_LABELS: Record<string, string> = {
   day: '日线', week: '周线', month: '月线',
   '60min': '60分', '30min': '30分', '15min': '15分', '5min': '5分', '1min': '分时'
 };
 
+/**
+ * K 线时间适配：统一走 klineNormalize 归一化管道（与 PredictionPanel 图表同口径）。
+ * - 分钟线 → +08:00 下的 Unix 秒时间戳（历史缺陷：此处按 UTC 解析导致时间轴偏移 8 小时）
+ * - 日/周/月线 → YYYY-MM-DD
+ */
 function toChartTime(dateStr: string, isMinute: boolean): Time {
-  if (isMinute) {
-    const parts = dateStr.split(' ');
-    const datePart = parts[0];
-    const timePart = parts[1] || '00:00';
-    return (new Date(`${datePart}T${timePart}:00Z`).getTime() / 1000) as Time;
-  }
-  return dateStr.split(' ')[0] as Time;
+  return normalizeKLineTime(dateStr, isMinute ? '5min' : 'day') as Time;
 }
 
 function fmtVol(v: number): string {
@@ -41,6 +56,17 @@ export interface MultiPeriodKLineChartProps {
   onAnnotationClick?: (reportId: number) => void;
   isDark?: boolean;
   className?: string;
+  /** 筹码分布数据，如果提供则在 K 线图右侧叠加筹码价格线 */
+  chip?: ChipDistributionInfo;
+  /** AI 最新操作建议（buy/sell/hold 等），用于统一信号显示 */
+  latestAction?: string;
+  /** 预测改变的警告 **/
+  predictionAlert?: {
+    message: string;
+    level: 'info' | 'warning' | 'critical';
+  };
+  /** 持仓买入价（成本线），所有周期显示 */
+  costPrice?: number | null;
 }
 
 const SIGNAL_COLORS: Record<string, string> = {
@@ -61,7 +87,7 @@ const SIGNAL_SHAPES: Record<string, 'arrowUp' | 'arrowDown' | 'circle'> = {
 
 export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   stockCode, stockName, periods, activePeriod: activePeriodProp, height = 420,
-  onAnnotationClick, isDark, className = '',
+  onAnnotationClick, isDark, className = '', chip, latestAction, predictionAlert, costPrice
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const volContainerRef = useRef<HTMLDivElement>(null);
@@ -81,6 +107,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   const [alertPrice, setAlertPrice] = useState('');
   const [showAlertInput, setShowAlertInput] = useState(false);
   const [alertLines, setAlertLines] = useState<Array<{ price: number; id: string }>>([]);
+  const [showTaoT, setShowTaoT] = useState(false);
   const activePeriod = activePeriodProp ?? (periods[0]?.period as KLinePeriod) ?? 'day';
   const [selectedPeriod, setSelectedPeriod] = useState<KLinePeriod>(activePeriod);
   const [tooltip, setTooltip] = useState<{
@@ -96,10 +123,23 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     amount?: number;
   } | null>(null);
 
+  const isT0Enabled = useT0Store(s => s.isT0(stockCode));
+  const [t0Result, setT0Result] = useState<T0StrategyResult | null>(null);
+
+
   const dark = isDark ?? document.documentElement.classList.contains('dark');
   const bgColor = 'transparent';
   const textColor = dark ? '#d1d5db' : '#374151';
   const gridColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+
+  const { upColor, downColor } = useMemo(() => {
+    const isUSOrHK = /^[A-Z]+$/.test(stockCode) || stockCode.toLowerCase().endsWith('.hk') || stockCode.toLowerCase().startsWith('hk');
+    const defaultUp = isUSOrHK ? '#26a69a' : '#ef5350';
+    const defaultDown = isUSOrHK ? '#ef5350' : '#26a69a';
+    const up = getCSSColor('--home-price-up', defaultUp);
+    const down = getCSSColor('--home-price-down', defaultDown);
+    return { upColor: up, downColor: down };
+  }, [stockCode, dark]);
 
   const activePData = useMemo(() => periods.find((p) => p.period === selectedPeriod), [periods, selectedPeriod]);
   const strategy = useMemo(() => activePData ? calcMA5Strategy(activePData.bars) : null, [activePData]);
@@ -127,6 +167,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       },
       rightPriceScale: { borderColor: gridColor, scaleMargins: { top: 0.1, bottom: 0.1 } },
       timeScale: { borderColor: gridColor, timeVisible: true, secondsVisible: false, rightOffset: 0, fixRightEdge: true },
+      handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: { time: true, price: true } },
       width: containerRef.current.clientWidth, height,
     });
     chartRef.current = chart;
@@ -176,13 +218,29 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       });
     }
 
-    const observer = new ResizeObserver((entries) => {
-      const w = Math.floor(entries[0]?.contentRect.width ?? 0);
-      if (w > 0) { try { chart.applyOptions({ width: w }); } catch { /**/ } }
+    let timeoutId: ReturnType<typeof setTimeout>;
+    const observer = new ResizeObserver((entries: any) => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        if (!chartRef.current) return;
+        const w = Math.floor(entries[0]?.contentRect.width ?? 0);
+        if (w > 0) { try { chart.applyOptions({ width: w }); } catch { /**/ } }
+      }, 150);
     });
     observer.observe(containerRef.current);
 
-    return () => { observer.disconnect(); chart.remove(); chartRef.current = null; };
+    return () => { 
+      observer.disconnect(); 
+      if (chartRef.current) {
+        try { chartRef.current.remove(); } catch { /**/ }
+        chartRef.current = null;
+      }
+      candleRef.current = null;
+      vwapRef.current = null;
+      ma5Ref.current = null;
+      ma10Ref.current = null;
+      ma20Ref.current = null;
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dark]);
 
@@ -237,6 +295,14 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       // 昨收基准线 (用第一个K线的开盘价作为近似昨收)
       if (validBars.length > 0) {
         const basePrice = validBars[0].open!;
+        
+        if (isT0Enabled) {
+          const res = calcT0Signals(validBars, basePrice, 0.005);
+          setT0Result(res);
+        } else {
+          setT0Result(null);
+        }
+
         areaSeries.createPriceLine({
           price: basePrice,
           color: dark ? 'rgba(255, 255, 255, 0.4)' : 'rgba(0, 0, 0, 0.4)',
@@ -245,12 +311,26 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           axisLabelVisible: false,
         });
       }
+
+      // 买入成本线（持仓盯盘，所有周期显示）
+      if (costPrice && costPrice > 0) {
+        try {
+          areaSeries.createPriceLine({
+            price: costPrice,
+            color: '#F59E0B',
+            lineWidth: 2,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `买入 ${costPrice.toFixed(2)}`,
+          });
+        } catch {/**/}
+      }
     } else {
       // 蜡烛图
       const candle = chart.addSeries(CandlestickSeries, {
-        upColor: '#ef5350', downColor: '#26a69a',
-        borderUpColor: '#ef5350', borderDownColor: '#26a69a',
-        wickUpColor: '#ef5350', wickDownColor: '#26a69a',
+        upColor: upColor, downColor: downColor,
+        borderUpColor: upColor, borderDownColor: downColor,
+        wickUpColor: upColor, wickDownColor: downColor,
       });
       candleRef.current = candle;
       const isMinute = selectedPeriod !== 'day' && selectedPeriod !== 'week' && selectedPeriod !== 'month';
@@ -270,6 +350,20 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           });
         } catch {/**/}
       }
+
+      // 买入成本线（持仓盯盘，所有周期显示）
+      if (costPrice && costPrice > 0) {
+        try {
+          candle.createPriceLine({
+            price: costPrice,
+            color: '#F59E0B',
+            lineWidth: 2,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `买入 ${costPrice.toFixed(2)}`,
+          });
+        } catch {/**/}
+      }
     }
 
     // MA均线：仅在非分时线下显示
@@ -280,7 +374,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         priceLineVisible: false, lastValueVisible: true, title: 'MA5',
       });
       ma5Ref.current = ma5Series;
-      const ma5Data = activePData.bars.filter((b) => b.ma5 != null).map((b) => ({ time: toChartTime(b.date, false), value: b.ma5! }));
+      // MA 线与蜡烛共用同一时间坐标：分钟图必须使用秒时间戳，否则全部折叠到同一天
+      const maIsMinute = isMinutePeriod(selectedPeriod);
+      const ma5Data = activePData.bars.filter((b) => b.ma5 != null).map((b) => ({ time: toChartTime(b.date, maIsMinute), value: b.ma5! }));
       ma5Series.setData(ma5Data);
 
       // MA10（可选）
@@ -289,7 +385,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         priceLineVisible: false, lastValueVisible: false, title: 'MA10', visible: showMA10,
       });
       ma10Ref.current = ma10Series;
-      const ma10Data = activePData.bars.filter((b) => b.ma10 != null).map((b) => ({ time: toChartTime(b.date, false), value: b.ma10! }));
+      const ma10Data = activePData.bars.filter((b) => b.ma10 != null).map((b) => ({ time: toChartTime(b.date, maIsMinute), value: b.ma10! }));
       ma10Series.setData(ma10Data);
 
       // MA20（可选）
@@ -298,44 +394,162 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         priceLineVisible: false, lastValueVisible: false, title: 'MA20', visible: showMA20,
       });
       ma20Ref.current = ma20Series;
-      const ma20Data = activePData.bars.filter((b) => b.ma20 != null).map((b) => ({ time: toChartTime(b.date, false), value: b.ma20! }));
+      const ma20Data = activePData.bars.filter((b) => b.ma20 != null).map((b) => ({ time: toChartTime(b.date, maIsMinute), value: b.ma20! }));
       ma20Series.setData(ma20Data);
     }
 
-    // 五大规则信号标记
+    // ── 信号标记（五大规则 + 做T口诀，合并后一次渲染）──
+    const isMinute = selectedPeriod !== 'day' && selectedPeriod !== 'week' && selectedPeriod !== 'month';
+    const allMarkers: SeriesMarker<Time>[] = [];
+
+    // 五大规则信号
     if (strategy && strategy.signals.length > 0) {
       const signalsByDate = new Map<string, BarSignal[]>();
       strategy.signals.forEach((s) => {
         if (!signalsByDate.has(s.date)) signalsByDate.set(s.date, []);
         signalsByDate.get(s.date)!.push(s);
       });
+      Array.from(signalsByDate.entries()).forEach(([date, sigs]) => {
+        sigs.forEach((s, idx) => {
+          allMarkers.push({
+            time: toChartTime(date, isMinute),
+            position: (s.type === 'buy_point' || s.type === 'big_yang') ? 'belowBar' : 'aboveBar',
+            shape: SIGNAL_SHAPES[s.type] ?? 'circle',
+            color: SIGNAL_COLORS[s.type] ?? '#888',
+            text: idx === 0 ? ({
+              big_yang: '阳', buy_point: '买', half_sell: '减', break_ma5: '警', clear_all: '清',
+            }[s.type] ?? '') : '',
+            size: s.type === 'buy_point' || s.type === 'clear_all' ? 2 : 1.5,
+          });
+        });
+      });
+    }
 
-      const isMinute = selectedPeriod !== 'day' && selectedPeriod !== 'week' && selectedPeriod !== 'month';
-      const markers = Array.from(signalsByDate.entries()).flatMap(([date, sigs]) =>
-        sigs.map((s, idx) => ({
-          time: toChartTime(date, isMinute),
-          position: (s.type === 'buy_point' || s.type === 'big_yang') ? 'belowBar' as const : 'aboveBar' as const,
-          shape: SIGNAL_SHAPES[s.type] ?? ('circle' as const),
-          color: SIGNAL_COLORS[s.type] ?? '#888',
-          text: idx === 0 ? ({
-            big_yang: '阳', buy_point: '买', half_sell: '减', break_ma5: '警', clear_all: '清',
-          }[s.type] ?? '') : '',
-          size: s.type === 'buy_point' || s.type === 'clear_all' ? 2 : 1.5,
-        }))
-      ).sort((a, b) => String(a.time) < String(b.time) ? -1 : 1);
+    // 做T口诀信号（仅在 showTaoT 开启时显示）
+    if (showTaoT && activePData) {
+      const taoTSigs = calcTaoTSignals(activePData.bars);
+      // 做T入场：翠绿色向上箭头，位于 K 线下方
+      // 做T离场：橙红色向下箭头，位于 K 线上方
+      const TAOT_ENTRY_COLOR = '#10d9a0'; // 亮翠绿
+      const TAOT_EXIT_COLOR  = '#ff6b6b'; // 柔红
+      taoTSigs.forEach((sig) => {
+        allMarkers.push({
+          time: toChartTime(sig.date, isMinute),
+          position: sig.type === 'taot_entry' ? 'belowBar' : 'aboveBar',
+          shape: sig.type === 'taot_entry' ? 'arrowUp' : 'arrowDown',
+          color: sig.type === 'taot_entry' ? TAOT_ENTRY_COLOR : TAOT_EXIT_COLOR,
+          text: sig.label,
+          size: sig.rule === 'open_up' || sig.rule === 'open_down' ? 2.2 : 1.8,
+        });
+      });
+    }
 
-      if (candleRef.current) {
-        try { createSeriesMarkers(candleRef.current, markers); } catch { /**/ }
+    // ── T+0 智能决策标记（仅1分钟且开启T0）──
+    if (isT0Enabled && t0Result && isMinute) {
+      t0Result.signals.forEach((sig) => {
+        let color = '#888';
+        let shape: 'circle' | 'arrowUp' | 'arrowDown' = 'circle';
+        let text = '';
+        if (sig.type === 'SELL_T') { color = '#ef4444'; shape = 'arrowDown'; text = '高抛'; }
+        if (sig.type === 'BUY_T') { color = '#10b981'; shape = 'arrowUp'; text = '低吸'; }
+        if (sig.type === 'WATCH_SPIKE') { color = '#f59e0b'; shape = 'circle'; text = '急冲'; }
+        if (sig.type === 'BACK_VWAP') { color = '#3b82f6'; shape = 'circle'; text = '回落'; }
+        
+        if (text) {
+          allMarkers.push({
+            time: toChartTime(sig.date, true),
+            position: shape === 'arrowDown' ? 'aboveBar' : 'belowBar',
+            shape, color, text, size: 2
+          });
+        }
+      });
+    }
+
+    if (candleRef.current && allMarkers.length > 0) {
+      // lightweight-charts 要求 markers 按时间升序，且同一时间不能有多个 marker
+      const uniqueMarkers = new Map<string, any>();
+      allMarkers.forEach(m => {
+        const t = String(m.time);
+        if (uniqueMarkers.has(t)) {
+          const existing = uniqueMarkers.get(t);
+          if (m.text && existing.text && !existing.text.includes(m.text)) {
+            existing.text = existing.text + '/' + m.text;
+          } else if (m.text) {
+            existing.text = m.text;
+          }
+          if (m.shape === 'arrowUp' || m.shape === 'arrowDown') {
+            existing.shape = m.shape;
+            existing.color = m.color;
+            existing.position = m.position;
+            existing.size = Math.max(existing.size || 1, m.size || 1);
+          }
+        } else {
+          uniqueMarkers.set(t, { ...m });
+        }
+      });
+      
+      const finalMarkers = Array.from(uniqueMarkers.values());
+      finalMarkers.sort((a, b) => (String(a.time) < String(b.time) ? -1 : 1));
+      try { createSeriesMarkers(candleRef.current, finalMarkers); } catch (e) { console.warn('createSeriesMarkers error:', e); }
+    } else if (candleRef.current) {
+      try { createSeriesMarkers(candleRef.current, []); } catch { /**/ }
+    }
+
+    // ── 筹码价格线（仅在日线/周线/月线下显示） ──
+    const isNonMinutePeriod = selectedPeriod === 'day' || selectedPeriod === 'week' || selectedPeriod === 'month';
+    if (chip && candleRef.current && isNonMinutePeriod) {
+      const series = candleRef.current;
+      // 平均成本线（金色粗实线）
+      if (chip.avgCost && chip.avgCost > 0) {
+        try {
+          series.createPriceLine({
+            price: chip.avgCost,
+            color: '#F59E0B',
+            lineWidth: 2,
+            lineStyle: LineStyle.Solid,
+            axisLabelVisible: true,
+            title: `均成本 ${chip.avgCost.toFixed(2)}`,
+          });
+        } catch {/**/}
+      }
+      // 90% 筹码上限（红色虚线 = 压力区）
+      if (chip.cost90High && chip.cost90High > 0) {
+        try {
+          series.createPriceLine({
+            price: chip.cost90High,
+            color: '#EF4444',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `压力 ${chip.cost90High.toFixed(2)}`,
+          });
+        } catch {/**/}
+      }
+      // 90% 筹码下限（绿色虚线 = 支撑区）
+      if (chip.cost90Low && chip.cost90Low > 0) {
+        try {
+          series.createPriceLine({
+            price: chip.cost90Low,
+            color: '#10B981',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: `支撑 ${chip.cost90Low.toFixed(2)}`,
+          });
+        } catch {/**/}
       }
     }
 
     // 显示最近60根，分时图默认显示一天(240根)
     const total = validBars.length;
     const from = Math.max(0, total - (selectedPeriod === '1min' ? 240 : 60));
-    setTimeout(() => {
+    const timeoutId = setTimeout(() => {
+      if (!chartRef.current) return;
       try { chart.timeScale().setVisibleLogicalRange({ from: from as any, to: total as any }); } catch { /**/ }
     }, 60);
-  }, [activePData, strategy, showMA10, showMA20, selectedPeriod, dark, alertLines, stockCode, stockName]);
+
+    return () => clearTimeout(timeoutId);
+  }, [activePData, strategy, showMA10, showMA20, selectedPeriod, dark, alertLines, stockCode, stockName, chip, showTaoT, costPrice]);
 
   // 实时更新最后一个K线
   useEffect(() => {
@@ -363,7 +577,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         volSeriesRef.current.update({
           time: toChartTime(lastBar.date, isMinute),
           value: Math.max(lastBar.volume || 0, quote.volume),
-          color: isUp ? 'rgba(239,83,80,0.7)' : 'rgba(38,166,154,0.7)',
+          color: isUp ? `${upColor}b0` : `${downColor}b0`,
         });
       }
     } catch {/**/}
@@ -386,7 +600,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       crosshair: { mode: CrosshairMode.Normal },
       rightPriceScale: { borderColor: gridColor, scaleMargins: { top: 0.1, bottom: 0 } },
       timeScale: { borderColor: gridColor, timeVisible: true, secondsVisible: false, rightOffset: 0, fixRightEdge: true },
-      handleScale: false,
+      handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { mouseWheel: false, pinch: true, axisPressedMouseMove: { time: true, price: true } },
       width: volContainerRef.current.clientWidth,
       height: 80,
     });
@@ -399,7 +614,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     volSeries.setData(volBars.map((b) => ({
       time: toChartTime(b.date, isMinute),
       value: b.volume!,
-      color: (b.close! >= b.open!) ? 'rgba(239,83,80,0.7)' : 'rgba(38,166,154,0.7)',
+      color: (b.close! >= b.open!) ? `${upColor}b0` : `${downColor}b0`,
     })));
 
     // 同步主图时间轴
@@ -431,28 +646,96 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     }
   }, [tooltip, onAnnotationClick, activePData]);
 
-  // 入场状态样式
-  const statusStyle = strategy ? {
-    allowed: { bg: 'bg-green-500/15 border-green-500/40', text: 'text-green-400', icon: <CheckCircle className="h-4 w-4" />, label: '✅ 可以入场' },
-    caution: { bg: 'bg-yellow-500/15 border-yellow-500/40', text: 'text-yellow-400', icon: <AlertTriangle className="h-4 w-4" />, label: '⚠️ 谨慎观望' },
-    forbidden: { bg: 'bg-red-500/15 border-red-500/40', text: 'text-red-400', icon: <XCircle className="h-4 w-4" />, label: '🚫 禁止入场' },
-  }[strategy.entryStatus] : null;
+  // ── CES 综合入场评分 ──────────────────────────────────────────────
+  const ces = calcCES({
+    action: latestAction,
+    reportTime: undefined,
+    strategy,
+    currentPrice: quote?.price ?? activePData?.bars.at(-1)?.close,
+    changePct: quote?.changePct,
+    volumeRatio: quote?.volumeRatio,
+    chip,
+  });
+
+  const sigStatusIcon = (status: 'positive' | 'neutral' | 'negative') =>
+    status === 'positive' ? '✅' : status === 'negative' ? '🔴' : '⚪';
 
   return (
     <div className={`flex flex-col gap-2 ${isFullscreen ? 'fixed inset-0 z-50 bg-background p-4' : className}`}>
-      {/* 入场信号横幅 */}
-      {strategy && statusStyle && (
-        <div className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 ${statusStyle.bg}`}>
-          <span className={statusStyle.text}>{statusStyle.icon}</span>
-          <span className={`font-bold text-sm ${statusStyle.text}`}>{statusStyle.label}</span>
-          <span className={`text-xs ${statusStyle.text} opacity-80 ml-1`}>{strategy.entryReason}</span>
-          <div className="ml-auto flex items-center gap-3 text-xs text-secondary-text">
-            {strategy.ma5BiasPct != null && (
-              <span>偏MA5: <span className={strategy.ma5BiasPct >= 0 ? 'text-red-400' : 'text-green-400'}>{strategy.ma5BiasPct >= 0 ? '+' : ''}{strategy.ma5BiasPct.toFixed(1)}%</span></span>
+      {/* T+0 智能决策横幅 */}
+      {isT0Enabled && selectedPeriod === '1min' && t0Result && (
+        <div className={`relative overflow-hidden rounded-xl border px-4 py-2.5 flex items-center gap-3 transition-all duration-300 ${
+          t0Result.currentStatus === 'HOLD' ? 'bg-secondary/10 border-border/50 text-secondary-text' :
+          t0Result.currentStatus === 'WATCH_SPIKE' ? 'bg-orange-500/10 border-orange-500/30 text-orange-500 shadow-[0_0_15px_rgba(249,115,22,0.1)]' :
+          t0Result.currentStatus === 'SELL_T' ? 'bg-red-500/10 border-red-500/40 text-red-500 shadow-[0_0_15px_rgba(239,68,68,0.2)] animate-pulse' :
+          'bg-green-500/10 border-green-500/40 text-green-500 shadow-[0_0_15px_rgba(34,197,94,0.2)] animate-pulse'
+        }`}>
+          <div className="relative flex items-center justify-center shrink-0">
+            {t0Result.currentStatus !== 'HOLD' && (
+              <span className={`absolute w-3 h-3 rounded-full animate-ping opacity-75 ${
+                t0Result.currentStatus === 'WATCH_SPIKE' ? 'bg-orange-500' :
+                t0Result.currentStatus === 'SELL_T' ? 'bg-red-500' : 'bg-green-500'
+              }`}></span>
             )}
-            {strategy.consecutiveBelowMA5 > 0 && (
-              <span className="text-orange-400">连续破MA5: {strategy.consecutiveBelowMA5}天</span>
-            )}
+            <AlertTriangle className={`h-4 w-4 relative z-10 ${t0Result.currentStatus === 'HOLD' ? 'opacity-60' : ''}`} />
+          </div>
+          <div className="flex flex-col min-w-0 relative z-10">
+            <span className="text-[10px] uppercase tracking-wider opacity-60 font-bold mb-0.5">T+0 监控雷达</span>
+            <span className="text-sm font-bold tracking-wide truncate">{t0Result.currentDesc}</span>
+          </div>
+        </div>
+      )}
+
+      {/* 预测警报提示横幅 */}
+      {predictionAlert && (
+        <div className={`rounded-xl border px-3 py-2 flex items-center gap-2 ${
+          predictionAlert.level === 'critical' ? 'bg-red-500/10 border-red-500/30 text-red-500' :
+          predictionAlert.level === 'warning' ? 'bg-orange-500/10 border-orange-500/30 text-orange-500' :
+          'bg-blue-500/10 border-blue-500/30 text-blue-500'
+        }`}>
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span className="text-sm font-medium">{predictionAlert.message}</span>
+        </div>
+      )}
+
+      {/* CES 综合评分横幅 */}
+      {(strategy || latestAction) && (
+        <div
+          className="rounded-xl border px-3 py-2.5 flex flex-col gap-1.5"
+          style={{ borderColor: `${ces.color}40`, background: `${ces.color}0D` }}
+        >
+          {/* 第1行：主结论 + 分数 + 风险 + 置信度 */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-bold text-sm" style={{ color: ces.color }}>{ces.verdictLabel}</span>
+            <span
+              className="text-xs font-mono font-bold px-1.5 py-0.5 rounded-md"
+              style={{ color: ces.color, background: `${ces.color}20`, border: `1px solid ${ces.color}40` }}
+            >{ces.score}<span className="opacity-60">/100</span></span>
+            <span
+              className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
+              style={{
+                color: ces.riskLevel === 'low' ? '#10b981' : ces.riskLevel === 'high' ? '#ef4444' : '#f59e0b',
+                background: ces.riskLevel === 'low' ? '#10b98118' : ces.riskLevel === 'high' ? '#ef444418' : '#f59e0b18',
+                border: `1px solid ${ces.riskLevel === 'low' ? '#10b98140' : ces.riskLevel === 'high' ? '#ef444440' : '#f59e0b40'}`,
+              }}
+            >{ces.riskLabel}</span>
+            <span className="text-[10px] text-secondary-text opacity-70 ml-auto">{ces.confidenceLabel}</span>
+          </div>
+          {/* 第2行：入场时机建议 */}
+          <div className="text-xs opacity-80" style={{ color: ces.color }}>
+            📍 {ces.timingAdvice}
+          </div>
+          {/* 第3行：4维信号速览 */}
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+            {ces.signals.map((sig) => (
+              <span key={sig.label} className="text-[10px] text-secondary-text flex items-center gap-0.5">
+                <span>{sigStatusIcon(sig.status)}</span>
+                <span className="font-medium"
+                  style={{ color: sig.status === 'positive' ? '#10b981' : sig.status === 'negative' ? '#f87171' : undefined }}
+                >{sig.label}</span>
+                <span className="opacity-50 hidden sm:inline">({sig.score}/{sig.maxScore})</span>
+              </span>
+            ))}
           </div>
         </div>
       )}
@@ -481,19 +764,19 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           {/* MA开关（仅非分时） */}
           {selectedPeriod !== '1min' && (
             <>
-              <span className="text-xs text-secondary-text">均线:</span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-2 py-0.5 text-xs font-bold text-orange-400 ring-1 ring-orange-500/30">MA5</span>
+              <span className="hidden sm:inline text-xs text-secondary-text">均线:</span>
+              <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-2 py-0.5 text-xs font-bold text-orange-400 ring-1 ring-orange-500/30">MA5</span>
               <button type="button" onClick={() => setShowMA10(!showMA10)}
                 className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${
                   showMA10 ? 'bg-purple-500/10 text-purple-400 ring-purple-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
                 }`}>
-                {showMA10 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} MA10
+                {showMA10 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} <span className="hidden sm:inline">MA10</span>
               </button>
               <button type="button" onClick={() => setShowMA20(!showMA20)}
                 className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${
                   showMA20 ? 'bg-cyan-500/10 text-cyan-400 ring-cyan-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
                 }`}>
-                {showMA20 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} MA20
+                {showMA20 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} <span className="hidden sm:inline">MA20</span>
               </button>
             </>
           )}
@@ -514,7 +797,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                 alertLines.length > 0 ? 'bg-yellow-500/10 text-yellow-400 ring-yellow-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
               }`}>
               {alertLines.length > 0 ? <Bell className="h-3 w-3" /> : <BellOff className="h-3 w-3" />}
-              预警{alertLines.length > 0 ? `(${alertLines.length})` : ''}
+              <span className="hidden sm:inline">预警{alertLines.length > 0 ? `(${alertLines.length})` : ''}</span>
             </button>
             {showAlertInput && (
               <div className="absolute right-0 top-7 z-20 rounded-xl border border-border bg-card shadow-xl p-3 w-52">
@@ -554,6 +837,18 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             )}
           </div>
 
+          {/* 做T */}
+          <button type="button" onClick={() => setShowTaoT(!showTaoT)}
+            className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ring-1 transition-all ${
+              showTaoT
+                ? 'bg-emerald-500/15 text-emerald-400 ring-emerald-500/40'
+                : 'text-secondary-text ring-border/40 hover:ring-border hover:text-foreground'
+            }`}>
+            <TrendingUp className="h-3.5 w-3.5" />
+            做T
+            {showTaoT ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          </button>
+
           {/* 全屏 */}
           <button type="button" onClick={() => setIsFullscreen(!isFullscreen)}
             className="flex items-center gap-1 rounded-lg bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-text transition-all hover:bg-hover hover:text-foreground">
@@ -586,14 +881,14 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           <div
             className="absolute left-2 top-2 z-10 rounded shadow-sm border border-border/50 bg-card/80 px-2 py-1 text-[11px] font-mono tracking-tight backdrop-blur-md cursor-pointer flex flex-wrap items-center gap-x-2.5 gap-y-0.5 max-w-[90%]"
             onClick={handleTooltipClick}
-            title="点击查看详情"
+            aria-label="点击查看详情"
           >
             <span className="font-semibold text-foreground">{tooltip.date}</span>
-            <span><span className="text-secondary-text mr-0.5">开</span><span className={tooltip.isUp ? 'text-red-500' : 'text-green-500'}>{tooltip.open.toFixed(2)}</span></span>
-            <span><span className="text-secondary-text mr-0.5">高</span><span className={tooltip.isUp ? 'text-red-500' : 'text-green-500'}>{tooltip.high.toFixed(2)}</span></span>
-            <span><span className="text-secondary-text mr-0.5">低</span><span className={tooltip.isUp ? 'text-red-500' : 'text-green-500'}>{tooltip.low.toFixed(2)}</span></span>
-            <span><span className="text-secondary-text mr-0.5">收</span><span className={`font-bold ${tooltip.isUp ? 'text-red-500' : 'text-green-500'}`}>{tooltip.close.toFixed(2)}</span></span>
-            <span className={tooltip.isUp ? 'text-red-500' : 'text-green-500'}>{tooltip.isUp ? '+' : ''}{tooltip.changePct.toFixed(2)}%</span>
+            <span><span className="text-secondary-text mr-0.5">开</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.open.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-0.5">高</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.high.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-0.5">低</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.low.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-0.5">收</span><span className="font-bold" style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.close.toFixed(2)}</span></span>
+            <span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.isUp ? '+' : ''}{tooltip.changePct.toFixed(2)}%</span>
             {tooltip.volume != null && tooltip.volume > 0 && (
               <span><span className="text-secondary-text mr-0.5">量</span><span className="text-foreground">{fmtVol(tooltip.volume)}</span></span>
             )}
@@ -608,6 +903,159 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       {showVolume && (
         <div className="rounded-xl border border-border/40 overflow-hidden">
           <div ref={volContainerRef} style={{ height: 80 }} />
+        </div>
+      )}
+
+      {/* 做T系统分析面板 */}
+      {showTaoT && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 overflow-hidden">
+          {/* 标题栏 */}
+          <div className="flex items-center justify-between px-3 py-2 border-b border-emerald-500/20">
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5">
+                <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
+                <span className="text-xs font-bold text-emerald-400">做T系统分析</span>
+              </div>
+              <span className="flex items-center gap-1 text-[10px]">
+                <span className="font-black text-sm leading-none" style={{ color: '#10d9a0' }}>↑</span>
+                <span className="text-secondary-text">绿箭=入场</span>
+              </span>
+              <span className="flex items-center gap-1 text-[10px]">
+                <span className="font-black text-sm leading-none" style={{ color: '#ff6b6b' }}>↓</span>
+                <span className="text-secondary-text">红箭=离场</span>
+              </span>
+            </div>
+            <button type="button" onClick={() => setShowTaoT(false)}
+              className="text-secondary-text hover:text-foreground transition-colors shrink-0">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* 六句口诀卡片 */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3">
+            {/* ① 三线齐上 */}
+            <div className="flex items-start gap-2.5 rounded-lg p-2.5 hover:scale-[1.01] transition-all"
+              style={{ background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.25)' }}>
+              <span className="text-base leading-none mt-0.5 shrink-0">📈</span>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <span className="text-xs font-bold" style={{ color: '#22c55e' }}>三线齐上</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#16a34a', background: '#22c55e20', border: '1px solid #22c55e40' }}>强势</span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="flex items-center gap-0.5 text-[10px]">
+                    <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
+                    <span className="font-semibold" style={{ color: '#10d9a0' }}>建仓</span>
+                    <span className="text-secondary-text opacity-70">— 价格回踩中轨(MA20)</span>
+                  </span>
+                  <span className="flex items-center gap-0.5 text-[10px]">
+                    <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
+                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>减仓</span>
+                    <span className="text-secondary-text opacity-70">— 价格触及上轨(BB+2σ)</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* ② 三线走平 */}
+            <div className="flex items-start gap-2.5 rounded-lg p-2.5 hover:scale-[1.01] transition-all"
+              style={{ background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.25)' }}>
+              <span className="text-base leading-none mt-0.5 shrink-0">➡️</span>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <span className="text-xs font-bold" style={{ color: '#3b82f6' }}>三线走平</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#2563eb', background: '#3b82f620', border: '1px solid #3b82f640' }}>震荡</span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="flex items-center gap-0.5 text-[10px]">
+                    <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
+                    <span className="font-semibold" style={{ color: '#10d9a0' }}>低吸</span>
+                    <span className="text-secondary-text opacity-70">— 价格触及下轨(BB−2σ)</span>
+                  </span>
+                  <span className="flex items-center gap-0.5 text-[10px]">
+                    <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
+                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>高抛</span>
+                    <span className="text-secondary-text opacity-70">— 价格触及上轨(BB+2σ)</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* ③ 三线齐跌 */}
+            <div className="flex items-start gap-2.5 rounded-lg p-2.5 hover:scale-[1.01] transition-all"
+              style={{ background: 'rgba(248,113,113,0.08)', border: '1px solid rgba(248,113,113,0.25)' }}>
+              <span className="text-base leading-none mt-0.5 shrink-0">📉</span>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <span className="text-xs font-bold" style={{ color: '#f87171' }}>三线齐跌</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#dc2626', background: '#f8717120', border: '1px solid #f8717140' }}>弱势</span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="flex items-center gap-0.5 text-[10px]">
+                    <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
+                    <span className="font-semibold" style={{ color: '#10d9a0' }}>博弈</span>
+                    <span className="text-secondary-text opacity-70">— 超跌至下轨（风险高）</span>
+                  </span>
+                  <span className="flex items-center gap-0.5 text-[10px]">
+                    <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
+                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>止盈</span>
+                    <span className="text-secondary-text opacity-70">— 反弹触及中轨(MA20)</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* ④ 三线开口向上 */}
+            <div className="flex items-start gap-2.5 rounded-lg p-2.5 hover:scale-[1.01] transition-all"
+              style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)' }}>
+              <span className="text-base leading-none mt-0.5 shrink-0">🚀</span>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <span className="text-xs font-bold" style={{ color: '#f59e0b' }}>三线开口向上</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#d97706', background: '#f59e0b20', border: '1px solid #f59e0b40' }}>启动</span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="flex items-center gap-0.5 text-[10px]">
+                    <span className="font-black" style={{ color: '#10d9a0' }}>↑</span>
+                    <span className="font-semibold" style={{ color: '#10d9a0' }}>启动</span>
+                    <span className="text-secondary-text opacity-70">— 三线加速分叉，趋势确立</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* ⑤ 三线持续收口 */}
+            <div className="flex items-start gap-2.5 rounded-lg p-2.5 hover:scale-[1.01] transition-all"
+              style={{ background: 'rgba(167,139,250,0.08)', border: '1px solid rgba(167,139,250,0.25)' }}>
+              <span className="text-base leading-none mt-0.5 shrink-0">🔍</span>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <span className="text-xs font-bold" style={{ color: '#a78bfa' }}>三线持续收口</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#7c3aed', background: '#a78bfa20', border: '1px solid #a78bfa40' }}>观望</span>
+                </div>
+                <span className="text-[10px] text-secondary-text opacity-70">方向未明，不产生买卖信号，静观其变</span>
+              </div>
+            </div>
+
+            {/* ⑥ 三线开口向下 */}
+            <div className="flex items-start gap-2.5 rounded-lg p-2.5 hover:scale-[1.01] transition-all"
+              style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)' }}>
+              <span className="text-base leading-none mt-0.5 shrink-0">🚨</span>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <span className="text-xs font-bold" style={{ color: '#ef4444' }}>三线开口向下</span>
+                  <span className="text-[10px] px-1 py-0.5 rounded font-medium" style={{ color: '#b91c1c', background: '#ef444420', border: '1px solid #ef444440' }}>离场</span>
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <span className="flex items-center gap-0.5 text-[10px]">
+                    <span className="font-black" style={{ color: '#ff6b6b' }}>↓</span>
+                    <span className="font-semibold" style={{ color: '#ff6b6b' }}>离场</span>
+                    <span className="text-secondary-text opacity-70">— 三线加速向下分叉，果断清仓</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

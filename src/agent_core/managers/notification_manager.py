@@ -8,7 +8,7 @@
 """
 
 import asyncio
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, List
 from datetime import datetime
 
 from src.agent_core.base import BaseManager
@@ -23,42 +23,42 @@ class NotificationManager(BaseManager):
         self._config = settings.notification
         self._last_send_time: Dict[str, datetime] = {}
         self._lock = asyncio.Lock()
-        
+
         # 懒加载 DSA 的 NotificationService
         self._dsa_notifier = None
-    
+
     async def initialize(self) -> None:
         if self._initialized:
             return
-            
+
         if not self._config.enabled:
             self.logger.warning("Notification disabled")
             self._initialized = True
             return
-            
+
         self.logger.info("Initializing NotificationManager (DSA bridged)...")
         # Initialize the DSA notification service
         self._dsa_notifier = get_notification_service()
         self._initialized = True
         self.logger.info("NotificationManager initialized ✓")
-    
+
     async def shutdown(self) -> None:
         self._initialized = False
         self._dsa_notifier = None
         self.logger.info("NotificationManager shutdown")
-    
+
     async def health_check(self) -> bool:
         return self._initialized
-    
+
     async def send_alert(self, alert: StrategyAlert) -> bool:
         self.logger.info(
             f"[NOTIFY] send_alert called: ts_code={alert.ts_code}, "
             f"strategy={alert.strategy_name}, reason={alert.trigger_reason[:30]}..."
         )
-        
+
         if not self._config.enabled or not self._dsa_notifier:
             return False
-            
+
         # 频率控制
         async with self._lock:
             last_time = self._last_send_time.get(alert.strategy_id)
@@ -70,26 +70,26 @@ class NotificationManager(BaseManager):
                         f"elapsed={elapsed:.1f}s < min_interval={self._config.min_interval}s"
                     )
                     return False
-        
+
         text_content = self._build_alert_text(alert)
         success = await self.send_text(text_content)
-        
+
         if success:
             async with self._lock:
                 self._last_send_time[alert.strategy_id] = datetime.utcnow()
-        
+
         return success
-    
+
     async def send_markdown(
-        self, 
-        content: str, 
+        self,
+        content: str,
         mentioned_list: Optional[List[str]] = None,
         mentioned_mobile_list: Optional[List[str]] = None,
     ) -> bool:
         self._ensure_initialized()
         if not self._dsa_notifier:
             return False
-            
+
         # DSA notification service handles its own routing
         def sync_send():
             return self._dsa_notifier.send(
@@ -97,31 +97,31 @@ class NotificationManager(BaseManager):
                 route_type="alert",
                 severity="info"
             )
-            
+
         try:
             return await asyncio.to_thread(sync_send)
         except Exception as e:
             self.logger.error(f"Error sending markdown via DSA: {e}")
             return False
-    
+
     async def send_text(self, content: str, mentioned_list: Optional[List[str]] = None) -> bool:
         self._ensure_initialized()
         if not self._dsa_notifier:
             return False
-            
+
         def sync_send():
             return self._dsa_notifier.send(
                 content=content,
                 route_type="alert",
                 severity="info"
             )
-            
+
         try:
             return await asyncio.to_thread(sync_send)
         except Exception as e:
             self.logger.error(f"Error sending text via DSA: {e}")
             return False
-    
+
     def _build_alert_text(self, alert: StrategyAlert) -> str:
         limit_type = alert.extra_data.get("limit_type", "")
         if limit_type == "up":
@@ -133,11 +133,11 @@ class NotificationManager(BaseManager):
         else:
             icon = "🔔"
             title = alert.strategy_name
-        
+
         time_str = alert.triggered_at.strftime('%H:%M:%S')
         limit_price = alert.extra_data.get("up_limit") or alert.extra_data.get("down_limit", 0)
         limit_price_str = f"{limit_price:.2f}" if limit_price else "-"
-        
+
         content = (
             f"{icon} {title}\n"
             f"股票: {alert.stock_name} ({alert.ts_code})\n"

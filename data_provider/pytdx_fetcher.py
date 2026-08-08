@@ -86,7 +86,7 @@ def _parse_hosts_from_env() -> Optional[List[Tuple[str, int]]]:
 def _is_us_code(stock_code: str) -> bool:
     """
     判断代码是否为美股
-    
+
     美股代码规则：
     - 1-5个大写字母，如 'AAPL', 'TSLA'
     - 可能包含 '.'，如 'BRK.B'
@@ -98,25 +98,25 @@ def _is_us_code(stock_code: str) -> bool:
 class PytdxFetcher(BaseFetcher):
     """
     通达信数据源实现
-    
+
     优先级：2（与 Tushare 同级）
     数据来源：通达信行情服务器
-    
+
     关键策略：
     - 自动选择最优服务器
     - 连接失败自动切换服务器
     - 失败后指数退避重试
-    
+
     Pytdx 特点：
     - 免费、无需注册
     - 直连行情服务器
     - 支持实时行情和历史数据
     - 支持股票名称查询
     """
-    
+
     name = "PytdxFetcher"
     priority = int(os.getenv("PYTDX_PRIORITY", "2"))
-    
+
     # 默认通达信行情服务器列表
     DEFAULT_HOSTS = [
         ("119.147.212.81", 7709),  # 深圳
@@ -130,7 +130,7 @@ class PytdxFetcher(BaseFetcher):
     ]
     # Pytdx get_security_list returns at most 1000 items per page
     SECURITY_LIST_PAGE_SIZE = 1000
-    
+
     def __init__(self, hosts: Optional[List[Tuple[str, int]]] = None):
         """
         初始化 PytdxFetcher
@@ -167,11 +167,11 @@ class PytdxFetcher(BaseFetcher):
 
     def is_available_for_request(self, capability: str = "") -> bool:
         return not self._is_in_connection_cooldown()
-    
+
     def _get_pytdx(self):
         """
         延迟加载 pytdx 模块
-        
+
         只在首次使用时导入，避免未安装时报错
         """
         try:
@@ -180,17 +180,17 @@ class PytdxFetcher(BaseFetcher):
         except ImportError:
             logger.warning("pytdx 未安装，请运行: pip install pytdx")
             return None
-    
+
     @contextmanager
     def _pytdx_session(self) -> Generator:
         """
         Pytdx 连接上下文管理器
-        
+
         确保：
         1. 进入上下文时自动连接
         2. 退出上下文时自动断开
         3. 异常时也能正确断开
-        
+
         使用示例：
             with self._pytdx_session() as api:
                 # 在这里执行数据查询
@@ -203,16 +203,16 @@ class PytdxFetcher(BaseFetcher):
         TdxHq_API = self._get_pytdx()
         if TdxHq_API is None:
             raise DataFetchError("pytdx 库未安装")
-        
+
         api = TdxHq_API()
         connected = False
-        
+
         try:
             # 尝试连接服务器（自动选择最优）
             for i in range(len(self._hosts)):
                 host_idx = (self._current_host_idx + i) % len(self._hosts)
                 host, port = self._hosts[host_idx]
-                
+
                 try:
                     if api.connect(host, port, time_out=5):
                         connected = True
@@ -222,13 +222,13 @@ class PytdxFetcher(BaseFetcher):
                 except Exception as e:
                     logger.debug(f"Pytdx 连接 {host}:{port} 失败: {e}")
                     continue
-            
+
             if not connected:
                 self._mark_connection_cooldown("Pytdx 无法连接任何服务器")
                 raise DataFetchError("Pytdx 无法连接任何服务器")
-            
+
             yield api
-            
+
         finally:
             # 确保断开连接
             try:
@@ -236,18 +236,18 @@ class PytdxFetcher(BaseFetcher):
                 logger.debug("Pytdx 连接已断开")
             except Exception as e:
                 logger.warning(f"Pytdx 断开连接时出错: {e}")
-    
+
     def _get_market_code(self, stock_code: str) -> Tuple[int, str]:
         """
         根据股票代码判断市场
-        
+
         Pytdx 市场代码：
         - 0: 深圳
         - 1: 上海
-        
+
         Args:
             stock_code: 股票代码
-            
+
         Returns:
             (market, code) 元组
         """
@@ -271,7 +271,7 @@ class PytdxFetcher(BaseFetcher):
             return 1, code
         if upper.startswith('SZ') or upper.endswith('.SZ'):
             return 0, code
-        
+
         # 根据代码前缀判断市场
         # 上海：60xxxx, 68xxxx（科创板）
         # 深圳：00xxxx, 30xxxx（创业板）, 002xxx（中小板）
@@ -300,7 +300,7 @@ class PytdxFetcher(BaseFetcher):
                     break
 
                 start += self.SECURITY_LIST_PAGE_SIZE
-    
+
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=30),
@@ -310,9 +310,9 @@ class PytdxFetcher(BaseFetcher):
     def _fetch_raw_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
         """
         从通达信获取原始数据
-        
+
         使用 get_security_bars() 获取日线数据
-        
+
         流程：
         1. 检查是否为美股（不支持）
         2. 使用上下文管理器管理连接
@@ -332,18 +332,18 @@ class PytdxFetcher(BaseFetcher):
             raise DataFetchError(
                 f"PytdxFetcher 不支持北交所 {stock_code}，将自动切换其他数据源"
             )
-        
+
         market, code = self._get_market_code(stock_code)
-        
+
         # 计算需要获取的交易日数量（估算）
         from datetime import datetime as dt
         start_dt = dt.strptime(start_date, '%Y-%m-%d')
         end_dt = dt.strptime(end_date, '%Y-%m-%d')
         days = (end_dt - start_dt).days
         count = min(max(days * 5 // 7 + 10, 30), 800)  # 估算交易日，最大 800 条
-        
+
         logger.debug(f"调用 Pytdx get_security_bars(market={market}, code={code}, count={count})")
-        
+
         with self._pytdx_session() as api:
             try:
                 # 获取日 K 线数据
@@ -355,66 +355,66 @@ class PytdxFetcher(BaseFetcher):
                     start=0,  # 从最新开始
                     count=count
                 )
-                
+
                 if data is None or len(data) == 0:
                     raise DataFetchError(f"Pytdx 未查询到 {stock_code} 的数据")
-                
+
                 # 转换为 DataFrame
                 df = api.to_df(data)
-                
+
                 # 过滤日期范围
                 df['datetime'] = pd.to_datetime(df['datetime'])
                 df = df[(df['datetime'] >= start_date) & (df['datetime'] <= end_date)]
-                
+
                 return df
-                
+
             except Exception as e:
                 if isinstance(e, DataFetchError):
                     raise
                 raise DataFetchError(f"Pytdx 获取数据失败: {e}") from e
-    
+
     def _normalize_data(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
         """
         标准化 Pytdx 数据
-        
+
         Pytdx 返回的列名：
         datetime, open, high, low, close, vol, amount
-        
+
         需要映射到标准列名：
         date, open, high, low, close, volume, amount, pct_chg
         """
         df = df.copy()
-        
+
         # 列名映射
         column_mapping = {
             'datetime': 'date',
             'vol': 'volume',
         }
-        
+
         df = df.rename(columns=column_mapping)
-        
+
         # 计算涨跌幅（pytdx 不返回涨跌幅，需要自己计算）
         if 'pct_chg' not in df.columns and 'close' in df.columns:
             df['pct_chg'] = df['close'].pct_change() * 100
             df['pct_chg'] = df['pct_chg'].fillna(0).round(2)
-        
+
         # 添加股票代码列
         df['code'] = stock_code
-        
+
         # 只保留需要的列
         keep_cols = ['code'] + STANDARD_COLUMNS
         existing_cols = [col for col in keep_cols if col in df.columns]
         df = df[existing_cols]
-        
+
         return df
-    
+
     def get_stock_name(self, stock_code: str) -> Optional[str]:
         """
         获取股票名称
-        
+
         Args:
             stock_code: 股票代码
-            
+
         Returns:
             股票名称，失败返回 None
         """
@@ -425,40 +425,40 @@ class PytdxFetcher(BaseFetcher):
         # 先检查缓存
         if stock_code in self._stock_name_cache:
             return self._stock_name_cache[stock_code]
-        
+
         try:
             market, code = self._get_market_code(stock_code)
-            
+
             with self._pytdx_session() as api:
                 # 获取股票列表（缓存）
                 if self._stock_list_cache is None:
                     self._build_stock_list_cache(api)
-                
+
                 # 查找股票名称
                 name = self._stock_list_cache.get(code)
                 if name:
                     self._stock_name_cache[stock_code] = name
                     return name
-                
+
                 # 尝试使用 get_finance_info
                 finance_info = api.get_finance_info(market, code)
                 if finance_info and 'name' in finance_info:
                     name = finance_info['name']
                     self._stock_name_cache[stock_code] = name
                     return name
-                
+
         except Exception as e:
             logger.debug(f"Pytdx 获取股票名称失败 {stock_code}: {e}")
-        
+
         return None
-    
+
     def get_realtime_quote(self, stock_code: str, force_refresh: bool = False, **kwargs) -> Optional[dict]:
         """
         获取实时行情
-        
+
         Args:
             stock_code: 股票代码
-            
+
         Returns:
             实时行情数据字典，失败返回 None
         """
@@ -468,10 +468,10 @@ class PytdxFetcher(BaseFetcher):
             )
         try:
             market, code = self._get_market_code(stock_code)
-            
+
             with self._pytdx_session() as api:
                 data = api.get_security_quotes([(market, code)])
-                
+
                 if data and len(data) > 0:
                     quote = data[0]
                     return {
@@ -489,29 +489,29 @@ class PytdxFetcher(BaseFetcher):
                     }
         except Exception as e:
             logger.warning(f"Pytdx 获取实时行情失败 {stock_code}: {e}")
-        
+
         return None
 
 
 if __name__ == "__main__":
     # 测试代码
     logging.basicConfig(level=logging.DEBUG)
-    
+
     fetcher = PytdxFetcher()
-    
+
     try:
         # 测试历史数据
         df = fetcher.get_daily_data('600519')  # 茅台
         print(f"获取成功，共 {len(df)} 条数据")
         print(df.tail())
-        
+
         # 测试股票名称
         name = fetcher.get_stock_name('600519')
         print(f"股票名称: {name}")
-        
+
         # 测试实时行情
         quote = fetcher.get_realtime_quote('600519')
         print(f"实时行情: {quote}")
-        
+
     except Exception as e:
         print(f"获取失败: {e}")

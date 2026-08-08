@@ -19,23 +19,23 @@ class NoonReportGenerator(BaseGenerator):
     - 数据范围: 过去 6 小时的新闻事件 (覆盖上午时段)
     - 推送渠道: 企业微信 + 前端 WebSocket
     """
-    
+
     name = "noon_report"
     description = "生成午报"
     default_schedule = "50 13 * * 1-5"  # 周一至周五 13:50
     run_at_startup = False
-    
+
     def __init__(self):
         super().__init__()
         self._generator = ReportGenerator()
-    
+
     async def generate(self) -> Dict[str, Any]:
         """生成并推送午报"""
         today = datetime.now().strftime("%Y-%m-%d")
         trace_id = f"noon_{today.replace('-', '')}"
-        
+
         self.logger.info(f"[{trace_id}] Starting noon report generation")
-        
+
         result = await self._generator.generate_and_push(
             report_type=ReportType.NOON,
             date=today,
@@ -44,7 +44,7 @@ class NoonReportGenerator(BaseGenerator):
             push_websocket=True,
             trace_id=trace_id,
         )
-        
+
         if not result.success:
             self.logger.error(f"[{trace_id}] Noon report generation failed: {result.errors}")
             return {
@@ -52,9 +52,9 @@ class NoonReportGenerator(BaseGenerator):
                 "count": 0,
                 "errors": result.errors,
             }
-        
+
         report = result.report
-        
+
         return {
             "success": True,
             "count": report.stats.event_count if report else 0,

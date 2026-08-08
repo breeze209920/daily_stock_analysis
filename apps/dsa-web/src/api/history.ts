@@ -128,7 +128,7 @@ export const historyApi = {
     startDate?: string;
     endDate?: string;
     limit?: number;
-  } = {}): Promise<StockBarResponse> => {
+  } = {}, options?: { silent?: boolean }): Promise<StockBarResponse> => {
     const queryParams: Record<string, string | number> = {};
     if (params.startDate) queryParams.start_date = params.startDate;
     if (params.endDate) queryParams.end_date = params.endDate;
@@ -136,6 +136,7 @@ export const historyApi = {
 
     const response = await apiClient.get<Record<string, unknown>>('/api/v1/history/stocks', {
       params: queryParams,
+      ...(options?.silent ? { silent: true } : {}),
     });
 
     const data = toCamelCase<{ total: number; items: unknown[] }>(response.data);

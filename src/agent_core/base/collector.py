@@ -40,16 +40,16 @@ class BaseCollector(ScheduledJob):
                 await mongo_manager.bulk_upsert("stock_basic", data)
                 return {"count": len(data)}
     """
-    
+
     _log_prefix = "collector"
-    
+
     # 子类可覆盖的默认配置
     HISTORY_START_DATE: str = "20180101"
     HISTORY_SYNC_DAYS_THRESHOLD: int = 30
     INITIAL_SYNC_DAYS: int = 30
     WRITE_BATCH_SIZE: int = 1000
     MAX_RETRY_COUNT: int = 3
-    
+
     @abstractmethod
     async def collect(self) -> Dict[str, Any]:
         """
@@ -59,13 +59,13 @@ class BaseCollector(ScheduledJob):
             采集结果，至少包含 count 字段
         """
         raise NotImplementedError
-    
+
     async def _do_work(self) -> Dict[str, Any]:
         """内部调用 collect()"""
         return await self.collect()
-    
+
     # ==================== 通用方法 ====================
-    
+
     async def _get_trade_dates(self, start_date: str, end_date: str) -> List[str]:
         """
         获取日期范围内的交易日列表
@@ -78,7 +78,7 @@ class BaseCollector(ScheduledJob):
             交易日列表，按日期升序排列
         """
         from src.agent_core.managers import data_source_manager
-        
+
         try:
             trade_dates, _ = await data_source_manager.get_trade_calendar(
                 start_date=start_date,
@@ -96,7 +96,7 @@ class BaseCollector(ScheduledJob):
                     dates.append(current.strftime("%Y%m%d"))
                 current += timedelta(days=1)
             return dates
-    
+
     async def _determine_sync_range(
         self,
         latest_trade_date: str,
@@ -117,34 +117,34 @@ class BaseCollector(ScheduledJob):
             如果不需要同步返回 None
         """
         from src.agent_core.managers import mongo_manager
-        
+
         history_start = history_start_date or self.HISTORY_START_DATE
         threshold = history_threshold_days or self.HISTORY_SYNC_DAYS_THRESHOLD
-        
+
         last_sync_date = await mongo_manager.get_last_sync_date(self.name)
-        
+
         if last_sync_date is None:
             self.logger.info(f"First sync, starting from {history_start}")
             return (history_start, latest_trade_date, True)
-        
+
         if last_sync_date >= latest_trade_date:
             return None
-        
+
         last_sync_dt = datetime.strptime(last_sync_date, "%Y%m%d")
         latest_dt = datetime.strptime(latest_trade_date, "%Y%m%d")
         days_diff = (latest_dt - last_sync_dt).days
-        
+
         is_history_sync = days_diff > threshold
         next_day = (last_sync_dt + timedelta(days=1)).strftime("%Y%m%d")
-        
+
         sync_type = "历史" if is_history_sync else "增量"
         self.logger.info(
             f"{sync_type}同步: last_sync={last_sync_date}, "
             f"syncing {next_day} -> {latest_trade_date} ({days_diff} days)"
         )
-        
+
         return (next_day, latest_trade_date, is_history_sync)
-    
+
     async def _determine_sync_range_simple(
         self,
         latest_trade_date: str,
@@ -161,27 +161,27 @@ class BaseCollector(ScheduledJob):
             (start_date, end_date) 元组，不需要同步返回 None
         """
         from src.agent_core.managers import mongo_manager
-        
+
         initial_days = initial_sync_days or self.INITIAL_SYNC_DAYS
-        
+
         last_sync_date = await mongo_manager.get_last_sync_date(self.name)
-        
+
         if last_sync_date is None:
             start_dt = datetime.now() - timedelta(days=initial_days)
             start_date = start_dt.strftime("%Y%m%d")
             self.logger.info(f"First sync, starting from {start_date} (last {initial_days} days)")
             return (start_date, latest_trade_date)
-        
+
         if last_sync_date >= latest_trade_date:
             return None
-        
+
         last_sync_dt = datetime.strptime(last_sync_date, "%Y%m%d")
         next_day = (last_sync_dt + timedelta(days=1)).strftime("%Y%m%d")
-        
+
         self.logger.info(f"Incremental sync: {next_day} -> {latest_trade_date}")
-        
+
         return (next_day, latest_trade_date)
-    
+
     async def _write_buffer(
         self,
         buffer: List[Dict[str, Any]],
@@ -202,12 +202,12 @@ class BaseCollector(ScheduledJob):
             实际写入的记录数 (upserted + modified)
         """
         from src.agent_core.managers import mongo_manager
-        
+
         if not buffer:
             return 0
-        
+
         batch = batch_size or self.WRITE_BATCH_SIZE
-        
+
         t_start = time.time()
         result = await mongo_manager.bulk_upsert(
             collection=collection,
@@ -216,16 +216,16 @@ class BaseCollector(ScheduledJob):
             batch_size=batch,
         )
         t_end = time.time()
-        
+
         self.logger.info(
             f"Bulk write [{collection}]: {len(buffer)} records in {t_end-t_start:.2f}s, "
             f"upserted={result['upserted']}, modified={result['modified']}"
         )
-        
+
         return result["upserted"] + result["modified"]
-    
+
     # ==================== 并行采集与失败重试 ====================
-    
+
     async def _parallel_collect(
         self,
         items: List[T],
@@ -254,7 +254,7 @@ class BaseCollector(ScheduledJob):
             }
         """
         get_id = item_id_func or str
-        
+
         # 1. 先重试之前失败的项目
         if retry_failures:
             pending_failures = await self._get_pending_failures()
@@ -267,18 +267,18 @@ class BaseCollector(ScheduledJob):
                 # 从失败记录中恢复原始项目（如果是简单类型如日期字符串）
                 retry_items = [f["item_id"] for f in pending_failures]
                 items = retry_items + new_items
-        
+
         semaphore = asyncio.Semaphore(max_concurrent)
         results = []
         failed_items = []
         success_count = 0
         completed = 0
         total = len(items)
-        
+
         async def process_item(item: T) -> Dict[str, Any]:
             nonlocal success_count, completed
             item_id = get_id(item)
-            
+
             async with semaphore:
                 try:
                     result = await collect_func(item)
@@ -295,10 +295,10 @@ class BaseCollector(ScheduledJob):
                     completed += 1
                     if completed % max(1, total // 10) == 0 or completed == total:
                         self.logger.info(f"Progress: {completed}/{total}")
-        
+
         tasks = [process_item(item) for item in items]
         task_results = await asyncio.gather(*tasks, return_exceptions=True)
-        
+
         for r in task_results:
             if isinstance(r, Exception):
                 failed_items.append({"error": str(r)})
@@ -306,7 +306,7 @@ class BaseCollector(ScheduledJob):
                 results.append(r)
                 if not r.get("success"):
                     failed_items.append(r)
-        
+
         return {
             "total": total,
             "success": success_count,
@@ -314,7 +314,7 @@ class BaseCollector(ScheduledJob):
             "results": results,
             "failed_items": failed_items,
         }
-    
+
     async def _record_failure(
         self,
         item_id: str,
@@ -330,11 +330,11 @@ class BaseCollector(ScheduledJob):
             extra_data: 额外数据
         """
         from src.agent_core.managers import mongo_manager
-        
+
         try:
             db = mongo_manager.db
             collection = db["sync_failures"]
-            
+
             doc = {
                 "collector": self.name,
                 "item_id": item_id,
@@ -345,7 +345,7 @@ class BaseCollector(ScheduledJob):
             }
             if extra_data:
                 doc["extra"] = extra_data
-            
+
             # 更新或插入
             await collection.update_one(
                 {"collector": self.name, "item_id": item_id},
@@ -363,14 +363,14 @@ class BaseCollector(ScheduledJob):
                 },
                 upsert=True,
             )
-            
+
             # 确保索引
             await collection.create_index([("collector", 1), ("item_id", 1)], unique=True)
             await collection.create_index("created_at")
-            
+
         except Exception as e:
             self.logger.error(f"Failed to record failure for {item_id}: {e}")
-    
+
     async def _get_pending_failures(
         self,
         max_retry: Optional[int] = None,
@@ -385,24 +385,24 @@ class BaseCollector(ScheduledJob):
             失败记录列表
         """
         from src.agent_core.managers import mongo_manager
-        
+
         max_count = max_retry or self.MAX_RETRY_COUNT
-        
+
         try:
             db = mongo_manager.db
             collection = db["sync_failures"]
-            
+
             cursor = collection.find({
                 "collector": self.name,
                 "retry_count": {"$lt": max_count},
             }).sort("created_at", 1)
-            
+
             return await cursor.to_list(None)
-            
+
         except Exception as e:
             self.logger.error(f"Failed to get pending failures: {e}")
             return []
-    
+
     async def _clear_failure(self, item_id: str) -> None:
         """
         清除指定项目的失败记录
@@ -411,7 +411,7 @@ class BaseCollector(ScheduledJob):
             item_id: 项目唯一标识
         """
         from src.agent_core.managers import mongo_manager
-        
+
         try:
             db = mongo_manager.db
             await db["sync_failures"].delete_one({
@@ -420,7 +420,7 @@ class BaseCollector(ScheduledJob):
             })
         except Exception as e:
             self.logger.error(f"Failed to clear failure for {item_id}: {e}")
-    
+
     async def _clear_all_failures(self) -> int:
         """
         清除该采集器的所有失败记录
@@ -429,7 +429,7 @@ class BaseCollector(ScheduledJob):
             删除的记录数
         """
         from src.agent_core.managers import mongo_manager
-        
+
         try:
             db = mongo_manager.db
             result = await db["sync_failures"].delete_many({"collector": self.name})
@@ -437,7 +437,7 @@ class BaseCollector(ScheduledJob):
         except Exception as e:
             self.logger.error(f"Failed to clear all failures: {e}")
             return 0
-    
+
     async def _get_failure_stats(self) -> Dict[str, Any]:
         """
         获取该采集器的失败统计
@@ -450,17 +450,17 @@ class BaseCollector(ScheduledJob):
             }
         """
         from src.agent_core.managers import mongo_manager
-        
+
         try:
             db = mongo_manager.db
             collection = db["sync_failures"]
-            
+
             total = await collection.count_documents({"collector": self.name})
             pending = await collection.count_documents({
                 "collector": self.name,
                 "retry_count": {"$lt": self.MAX_RETRY_COUNT},
             })
-            
+
             return {
                 "total": total,
                 "pending": pending,

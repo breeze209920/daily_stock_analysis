@@ -5,7 +5,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile
     command: >
-      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt pydantic-settings redis motor pymongo pymilvus[milvus_lite] passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator polars && python main.py"
+      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt pydantic-settings redis motor pymongo pymilvus[milvus_lite] passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator polars && python main.py --schedule"
     container_name: stock-analyzer
     env_file:
       - ./.env
@@ -65,27 +65,13 @@ services:
       - clickhouse-data:/var/lib/clickhouse
       - ./memory_config.xml:/etc/clickhouse-server/config.d/memory.xml:ro
       - ./memory_users.xml:/etc/clickhouse-server/users.d/memory.xml:ro
+      - ./clickhouse_users.xml:/etc/clickhouse-server/users.d/default-user.xml:ro
     restart: unless-stopped
 
   redis:
     image: redis:alpine
     container_name: stock-redis
     restart: unless-stopped
-
-  celery-worker:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-    command: >
-      sh -c "pip install -r requirements.txt && celery -A src.core.celery_app worker --loglevel=info"
-    container_name: stock-celery-worker
-    env_file:
-      - ./.env
-    environment: *common_env
-    volumes: *common_volumes
-    depends_on:
-      - redis
-      - clickhouse
 
 volumes:
   clickhouse-data:

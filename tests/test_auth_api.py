@@ -61,6 +61,9 @@ class AuthApiTestCase(unittest.TestCase):
         Config.reset_instance()
         os.environ.pop("ENV_FILE", None)
         os.environ.pop("DATABASE_PATH", None)
+        # 防止临时 .env（ADMIN_AUTH_ENABLED=true）经 setup_env 写入 os.environ 后
+        # 泄漏到后续测试文件，导致全局中间件/路由认证意外拦截其它 API 测试
+        os.environ.pop("ADMIN_AUTH_ENABLED", None)
         self.temp_dir.cleanup()
 
     def _read_auth_enabled_from_env(self) -> bool:

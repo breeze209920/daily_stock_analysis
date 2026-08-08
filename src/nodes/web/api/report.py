@@ -7,8 +7,7 @@
 """
 
 from fastapi import APIRouter, HTTPException, Query
-from typing import Optional, List, Dict, Any
-from datetime import datetime
+from typing import Optional, Dict, Any
 
 from src.agent_core.managers import mongo_manager
 
@@ -35,17 +34,17 @@ async def list_reports(
         分页的报告列表
     """
     query: Dict[str, Any] = {}
-    
+
     if date:
         query["date"] = date
-    
+
     if report_type:
         if report_type not in ("morning", "noon"):
             raise HTTPException(status_code=400, detail="report_type must be 'morning' or 'noon'")
         query["type"] = report_type
-    
+
     total = await mongo_manager.count("reports", query)
-    
+
     skip = (page - 1) * page_size
     docs = await mongo_manager.find_many(
         "reports",
@@ -64,7 +63,7 @@ async def list_reports(
             "pushed": 1,
         },
     )
-    
+
     items = []
     for doc in docs:
         items.append({
@@ -77,7 +76,7 @@ async def list_reports(
             "created_at": doc.get("created_at"),
             "pushed": doc.get("pushed", {}),
         })
-    
+
     return {
         "items": items,
         "total": total,
@@ -108,9 +107,9 @@ async def get_report_dates(
         sort=[("date", -1)],
         projection={"date": 1, "_id": 0},
     )
-    
+
     unique_dates = list(dict.fromkeys(d.get("date") for d in docs if d.get("date")))
-    
+
     return {
         "dates": unique_dates[:limit],
     }
@@ -128,10 +127,10 @@ async def get_report_detail(report_id: str) -> Dict[str, Any]:
         完整的报告内容
     """
     doc = await mongo_manager.find_one("reports", {"_id": report_id})
-    
+
     if not doc:
         raise HTTPException(status_code=404, detail="Report not found")
-    
+
     sections = doc.get("sections", [])
     formatted_sections = []
     for section in sections:
@@ -158,7 +157,7 @@ async def get_report_detail(report_id: str) -> Dict[str, Any]:
                 for item in section.get("items", [])
             ],
         })
-    
+
     return {
         "id": doc.get("_id"),
         "type": doc.get("type"),

@@ -121,7 +121,8 @@ export function calcMA5Strategy(bars: KLineBar[]): MA5StrategyResult {
 
   // ── 当前状态评估 ──
   const recent = bars.slice(-LOOKBACK_DAYS);
-  const hasBigYang = recent.some((_, i) => isBigYang[bars.length - LOOKBACK_DAYS + i]);
+  // recent 长度 = min(n, LOOKBACK_DAYS)；不足 60 根时从 bars[0] 对齐，避免负索引导致恒为 false
+  const hasBigYang = recent.some((_, i) => isBigYang[bars.length - recent.length + i]);
   const lastBar = bars[n - 1];
   const currentAboveMA5 = lastBar.close != null && lastBar.ma5 != null && lastBar.close > lastBar.ma5;
   const ma5BiasPct =
@@ -146,10 +147,10 @@ export function calcMA5Strategy(bars: KLineBar[]): MA5StrategyResult {
 
   if (!hasBigYang) {
     entryStatus = 'forbidden';
-    entryReason = '近期无大阳线，主力未进场，禁止入场！';
+    entryReason = '近期无大阳线，主力未进场，建议短线回避';
   } else if (consecutiveBelowMA5 >= 3) {
     entryStatus = 'forbidden';
-    entryReason = `已连续${consecutiveBelowMA5}日跌破MA5，本轮上涨结束，禁止入场！`;
+    entryReason = `已连续${consecutiveBelowMA5}日跌破MA5，本轮上涨结束，建议短线回避`;
   } else if (!currentAboveMA5) {
     entryStatus = 'caution';
     entryReason = '当前跌破MA5，等待重新站回MA5上方再考虑入场';

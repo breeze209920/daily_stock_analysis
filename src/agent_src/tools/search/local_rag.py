@@ -5,8 +5,6 @@
 """
 
 import logging
-from typing import Optional, List
-from datetime import datetime, timedelta
 
 from src.agent_src.tools.registry import tool
 
@@ -38,22 +36,22 @@ async def search_local_news(
     try:
         from src.agent_core.managers import milvus_manager
         from src.agent_src.llm import llm_service
-        
+
         # 检查 Milvus 是否可用
         if not milvus_manager.is_initialized:
             await milvus_manager.initialize()
-        
+
         # 生成查询向量
         if not llm_service._initialized:
             await llm_service.initialize()
-        
+
         query_vector = await llm_service.embedding(query)
-        
+
         # 构建过滤条件
         filter_expr = None
         if ts_code:
             filter_expr = f'ts_code == "{ts_code}"'
-        
+
         # 搜索 Milvus
         collection_name = milvus_manager._config.market_snippets_collection
         results = await milvus_manager.search(
@@ -62,7 +60,7 @@ async def search_local_news(
             limit=limit,
             filter_expr=filter_expr,
         )
-        
+
         return {
             "query": query,
             "ts_code": ts_code,
@@ -109,21 +107,21 @@ async def search_similar_events(
     try:
         from src.agent_core.managers import milvus_manager
         from src.agent_src.llm import llm_service
-        
+
         if not milvus_manager.is_initialized:
             await milvus_manager.initialize()
-        
+
         if not llm_service._initialized:
             await llm_service.initialize()
-        
+
         # 生成查询向量
         query_vector = await llm_service.embedding(event_description)
-        
+
         # 构建过滤条件
         filter_expr = None
         if category:
             filter_expr = f'category == "{category}"'
-        
+
         # 搜索事件集合
         collection_name = milvus_manager._config.event_collection
         results = await milvus_manager.search(
@@ -132,7 +130,7 @@ async def search_similar_events(
             limit=limit,
             filter_expr=filter_expr,
         )
-        
+
         return {
             "query": event_description,
             "category": category,

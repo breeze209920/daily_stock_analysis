@@ -9,7 +9,7 @@ import logging
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class AgentResult:
     total_tokens: int = 0
     elapsed_ms: float = 0
     error: Optional[str] = None
-    
+
     def to_dict(self) -> dict:
         """转换为字典"""
         return {
@@ -92,11 +92,11 @@ class BaseAgent(ABC):
         agent = MyAgent(llm_service, tool_registry)
         result = await agent.run("分析股票 000001.SZ")
     """
-    
+
     name: str = "base_agent"
     description: str = "Base agent"
     prompt_template_name: Optional[str] = None  # 引用 config/prompts/*.yaml 中的模板
-    
+
     def __init__(
         self,
         llm_service,
@@ -107,7 +107,7 @@ class BaseAgent(ABC):
         self.tools = tool_registry
         self.config = config or AgentConfig()
         self.logger = logging.getLogger(f"agent.{self.name}")
-    
+
     @property
     def system_prompt(self) -> str:
         """
@@ -128,17 +128,16 @@ class BaseAgent(ABC):
                     f"Template '{self.prompt_template_name}' not found, using default"
                 )
         return self._default_system_prompt()
-    
+
     def _default_system_prompt(self) -> str:
         """默认系统提示词，子类可重写"""
         return "You are a helpful assistant."
-    
+
     @property
     @abstractmethod
     def available_tools(self) -> List[str]:
         """Agent 可用的工具名称列表"""
-        pass
-    
+
     async def run(
         self,
         task: str,
@@ -158,36 +157,36 @@ class BaseAgent(ABC):
         context = context or {}
         tool_calls_log = []
         total_tokens = 0
-        
+
         # 构建初始消息
         messages = [
             {"role": "system", "content": self.system_prompt},
             {"role": "user", "content": self._build_user_message(task, context)},
         ]
-        
+
         # 获取可用工具的 OpenAI 格式
         tool_decls = self.tools.to_openai_tools(self.available_tools)
-        
+
         self.logger.info(f"Starting agent run: {task[:50]}...")
-        
+
         # ReAct 循环
         for step in range(self.config.max_steps):
             self.logger.info(f"Step {step + 1}/{self.config.max_steps}")
-            
+
             try:
                 # 调用 LLM
                 response = await self._call_llm(messages, tool_decls)
                 total_tokens += response.get("usage", {}).get("total_tokens", 0)
-                
+
                 # 检查是否有工具调用
                 tool_calls = response.get("tool_calls", [])
-                
+
                 if tool_calls:
                     # 处理工具调用
                     for tc in tool_calls:
                         tool_call = await self._execute_tool(tc)
                         tool_calls_log.append(tool_call)
-                        
+
                         # 添加工具调用和结果到消息
                         messages.append({
                             "role": "assistant",
@@ -209,7 +208,7 @@ class BaseAgent(ABC):
                 else:
                     # LLM 返回最终回答
                     content = response.get("content", "")
-                    
+
                     return AgentResult(
                         success=True,
                         content=content,
@@ -219,7 +218,7 @@ class BaseAgent(ABC):
                         total_tokens=total_tokens,
                         elapsed_ms=(time.time() - start_time) * 1000,
                     )
-                    
+
             except Exception as e:
                 self.logger.error(f"Step {step + 1} failed: {e}")
                 return AgentResult(
@@ -230,7 +229,7 @@ class BaseAgent(ABC):
                     total_tokens=total_tokens,
                     elapsed_ms=(time.time() - start_time) * 1000,
                 )
-        
+
         # 超过最大步数
         return AgentResult(
             success=False,
@@ -241,7 +240,7 @@ class BaseAgent(ABC):
             total_tokens=total_tokens,
             elapsed_ms=(time.time() - start_time) * 1000,
         )
-    
+
     async def _call_llm(
         self,
         messages: List[Dict],
@@ -263,23 +262,23 @@ class BaseAgent(ABC):
             temperature=self.config.temperature,
             max_tokens=self.config.max_tokens,
         )
-        
+
         return response
-    
+
     async def _execute_tool(self, tool_call: Dict) -> ToolCall:
         """执行单个工具调用"""
         tc_id = tool_call.get("id", "")
         name = tool_call.get("name", "")
         arguments = tool_call.get("arguments", {})
-        
+
         self.logger.info(f"Calling tool: {name}")
-        
+
         start_time = time.time()
-        
+
         try:
             result = await self.tools.execute(name, **arguments)
             elapsed_ms = (time.time() - start_time) * 1000
-            
+
             return ToolCall(
                 id=tc_id,
                 name=name,
@@ -291,7 +290,7 @@ class BaseAgent(ABC):
         except Exception as e:
             elapsed_ms = (time.time() - start_time) * 1000
             self.logger.error(f"Tool {name} failed: {e}")
-            
+
             return ToolCall(
                 id=tc_id,
                 name=name,
@@ -301,30 +300,30 @@ class BaseAgent(ABC):
                 error=str(e),
                 elapsed_ms=elapsed_ms,
             )
-    
+
     def _build_user_message(self, task: str, context: Dict[str, Any]) -> str:
         """构建用户消息"""
         parts = [task]
-        
+
         if context:
             parts.append("\n\n## 上下文信息")
             for key, value in context.items():
                 if isinstance(value, (dict, list)):
                     value = json.dumps(value, ensure_ascii=False, indent=2)
                 parts.append(f"\n### {key}\n{value}")
-        
+
         return "\n".join(parts)
-    
+
     def _serialize_result(self, result: Any) -> str:
         """序列化工具结果为字符串"""
         if isinstance(result, str):
             return result
-        
+
         try:
             return json.dumps(result, ensure_ascii=False, default=str, indent=2)
         except Exception:
             return str(result)
-    
+
     def _parse_response(self, content: str) -> Optional[Dict[str, Any]]:
         """
         解析 LLM 响应中的结构化数据
@@ -338,11 +337,11 @@ class BaseAgent(ABC):
             json_match = re.search(r'```json\s*([\s\S]*?)\s*```', content)
             if json_match:
                 return json.loads(json_match.group(1))
-            
+
             # 尝试直接解析
             if content.strip().startswith("{"):
                 return json.loads(content)
         except Exception:
             pass
-        
+
         return None

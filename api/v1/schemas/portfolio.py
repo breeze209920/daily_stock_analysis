@@ -294,3 +294,74 @@ class PortfolioRiskResponse(BaseModel):
     drawdown: Dict[str, Any] = Field(default_factory=dict)
     stop_loss: Dict[str, Any] = Field(default_factory=dict)
     decision_signal_risk: PortfolioDecisionSignalRiskBlock = Field(default_factory=PortfolioDecisionSignalRiskBlock)
+
+
+# ---------------------------------------------------------------------------
+# 持仓操盘建议（矛盾信号 + 全仓亏损场景）
+# ---------------------------------------------------------------------------
+
+class AdvisoryPhase(BaseModel):
+    phase: int
+    priority: Literal["immediate", "conditional", "optional"]
+    action: Literal["reduce", "sell", "hold", "add", "monitor"]
+    ratio: float = Field(ge=0.0, le=1.0)
+    quantity_hint: Optional[float] = None
+    target_price: Optional[float] = None
+    condition: str
+    description: str
+
+
+class PositionAdvisoryPositionInfo(BaseModel):
+    quantity: float
+    avg_cost: float
+    current_price: float
+    unrealized_pnl: float
+    unrealized_pnl_pct: float
+    market_value: float
+    is_full_position: bool
+
+
+class PositionAdvisorySignalConflict(BaseModel):
+    has_crisis: bool
+    buy_signal_action: Optional[str] = None
+    buy_signal_action_label: Optional[str] = None
+    buy_signal_summary: Optional[str] = None
+    buy_signal_created_at: Optional[str] = None
+    alert_severity: str = "none"
+    alert_trigger_at: Optional[str] = None
+    alert_message: Optional[str] = None
+    conflict_reason: str = ""
+    conflict_score: int = 0
+    timeframe_gap: str = ""
+    urgency_level: str = "low"
+    urgency_label: str = ""
+
+
+class PositionAdvisoryPlan(BaseModel):
+    urgency_level: str
+    urgency_label: str
+    headline: str
+    phases: List[AdvisoryPhase] = Field(default_factory=list)
+    stop_loss: Optional[float] = None
+    stop_gain: Optional[float] = None
+    t0_feasible: bool = False
+    tracking_frequency: str = ""
+    risk_warnings: List[str] = Field(default_factory=list)
+
+
+class PositionAdvisoryChartData(BaseModel):
+    support_levels: List[float] = Field(default_factory=list)
+    resistance_levels: List[float] = Field(default_factory=list)
+    avg_cost_line: Optional[float] = None
+    stop_loss_line: Optional[float] = None
+
+
+class PositionAdvisoryResponse(BaseModel):
+    symbol: str
+    stock_name: str = ""
+    generated_at: str
+    position: PositionAdvisoryPositionInfo
+    signal_conflict: PositionAdvisorySignalConflict
+    advisory: PositionAdvisoryPlan
+    chart_data: PositionAdvisoryChartData
+

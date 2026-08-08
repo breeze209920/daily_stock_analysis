@@ -1788,6 +1788,61 @@ class AlertWorkerTestCase(unittest.TestCase):
         self.assertEqual(triggers[0]["target"], "account:all")
         self.assertIn("account_id", triggers[0]["diagnostics"])
 
+    def test_price_debounce_count_rules(self) -> None:
+        """测试连续突破 3 次防抖机制：前 2 次不触发，第 3 次触发，且中途有未突破时会归零。"""
+        self._create_rule(
+            name="Debounce rule",
+            target="600519",
+            alert_type="price_cross",
+            parameters={"direction": "above", "price": 1800.0},
+            cooldown_policy={"cooldown_seconds": 0},
+        )
+        notifier = self._notifier()
+
+        # 第一次：触发突破
+        async def _quote_triggered(_monitor, stock_code):
+            return SimpleNamespace(price=1810.0)
+
+        # 未突破
+        async def _quote_not_triggered(_monitor, stock_code):
+            return SimpleNamespace(price=1790.0)
+
+        worker = AlertWorker(
+            config_provider=lambda: self._config(),
+            service=self.service,
+            notifier=notifier,
+            price_debounce_count=3,
+        )
+
+        # 运行第 1 次，返回未触发（已确认 1/3 次）
+        with patch("src.agent.events.EventMonitor._get_realtime_quote", new=_quote_triggered):
+            stats_1 = worker.run_once()
+        self.assertEqual(stats_1["triggered"], 0)
+
+        # 运行第 2 次，返回未触发（已确认 2/3 次）
+        with patch("src.agent.events.EventMonitor._get_realtime_quote", new=_quote_triggered):
+            stats_2 = worker.run_once()
+        self.assertEqual(stats_2["triggered"], 0)
+
+        # 运行第 3 次，返回触发（已确认 3/3 次，真正触发）
+        with patch("src.agent.events.EventMonitor._get_realtime_quote", new=_quote_triggered):
+            stats_3 = worker.run_once()
+        self.assertEqual(stats_3["triggered"], 1)
+
+        # 重新测试归零逻辑
+        # 运行 1 次突破
+        with patch("src.agent.events.EventMonitor._get_realtime_quote", new=_quote_triggered):
+            worker.run_once()  # 1/3
+        # 运行 1 次失败（应归零）
+        with patch("src.agent.events.EventMonitor._get_realtime_quote", new=_quote_not_triggered):
+            worker.run_once()  # 失败，应该被重置为 0
+        # 再运行 2 次突破，依旧不会触发（需要重新计满 3 次）
+        with patch("src.agent.events.EventMonitor._get_realtime_quote", new=_quote_triggered):
+            stats_a = worker.run_once()  # 1/3
+            stats_b = worker.run_once()  # 2/3
+        self.assertEqual(stats_a["triggered"], 0)
+        self.assertEqual(stats_b["triggered"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

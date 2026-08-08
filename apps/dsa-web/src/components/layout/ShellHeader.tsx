@@ -5,6 +5,7 @@ import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import type { UiTextKey } from '../../i18n/uiText';
 import { UiLanguageToggle } from '../i18n/UiLanguageToggle';
 import { ThemeToggle } from '../theme/ThemeToggle';
+import { NotificationCenter } from './NotificationCenter';
 
 type ShellHeaderProps = {
   collapsed: boolean;
@@ -59,6 +60,7 @@ export const ShellHeader: React.FC<ShellHeaderProps> = ({
         </div>
 
         <div className="hidden sm:flex items-center gap-2">
+          <NotificationCenter />
           <UiLanguageToggle />
           <ThemeToggle />
         </div>

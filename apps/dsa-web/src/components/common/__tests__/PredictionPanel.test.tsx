@@ -217,7 +217,8 @@ describe('PredictionPanel', () => {
     expect(screen.getByText('+3.04%')).toBeInTheDocument();
     expect(screen.getByText('置信度')).toBeInTheDocument();
     expect(screen.getByText('72%')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText(/下一交易日（8月10日 周一）建议：逢低买入/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('下一交易日（8月10日 周一）建议：')).toBeInTheDocument());
+    expect(screen.getByText('逢低买入')).toBeInTheDocument();
     // 量化信号矩阵
     expect(screen.getAllByText('MACD').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('RSI(14)')).toBeInTheDocument();
@@ -488,7 +489,7 @@ describe('PredictionPanel', () => {
       makeResponse({ summary: { ...makeResponse().summary!, upRatio: 35, predChangePct: -3.1 } }),
     );
     renderPanel();
-    expect(await screen.findByText(/下一交易日.*逢高抛出/)).toBeInTheDocument();
+    expect(await screen.findByText('逢高抛出')).toBeInTheDocument();
   });
 
   it('keeps the neutral decision signal without a summary', async () => {

@@ -101,7 +101,10 @@ class AnalysisContextBuilder:
         kronos_block = _build_kronos_block(artifacts)
         if kronos_block is not None:
             blocks["kronos"] = kronos_block
-            
+        global_market_block = _build_global_market_block(artifacts)
+        if global_market_block is not None:
+            blocks["global_market"] = global_market_block
+
         data_quality = _build_data_quality(blocks, warnings=data_quality_warnings)
 
         return AnalysisContextPack(
@@ -816,3 +819,32 @@ def _source_from_chain(source_chain: Any) -> Optional[str]:
     if isinstance(first, dict):
         return _source_text(first.get("provider") or first.get("source"))
     return _source_text(first)
+
+
+def _build_global_market_block(artifacts: PipelineAnalysisArtifacts) -> Optional[AnalysisContextBlock]:
+    """Build global market context from daily market context."""
+    market_context = artifacts.enhanced_context.get("market_phase_context") or {}
+    pre_market = market_context.get("pre_market_analysis")
+    if not pre_market:
+        return None
+    
+    global_score = pre_market.get("global_score")
+    risk_posture = pre_market.get("risk_posture")
+    
+    if global_score is None:
+        return None
+        
+    return AnalysisContextBlock(
+        status=ContextFieldStatus.AVAILABLE,
+        items={
+            "global_score": AnalysisContextItem(
+                status=ContextFieldStatus.AVAILABLE,
+                value=global_score,
+            ),
+            "risk_posture": AnalysisContextItem(
+                status=ContextFieldStatus.AVAILABLE,
+                value=risk_posture,
+            )
+        },
+        source="pre_market_service",
+    )

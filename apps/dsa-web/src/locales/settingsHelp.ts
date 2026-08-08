@@ -30,6 +30,7 @@ const settingsHelpZhCN: SettingsHelpMap = {
     notes: [
       '保存后的 STOCK_LIST 会统一写成英文逗号分隔。',
       '修改后保存配置即可供后续任务读取。',
+      '自动关联预警功能说明：您的自选股将默认获得与真实持仓同等级别的监控服务。该服务包含以下核心监控机制：日常盘中实时信号监测、预设下跌止损线触发预警、系统风险定时巡检任务。系统将对您的自选股列表执行与真实持仓完全一致的后台监控流程，并在满足预警条件时通过预设渠道自动触发提醒通知。此监控机制将持续运行，确保您及时获取自选股的重要市场变动信息。',
     ],
   },
   'settings.ai_model.GENERATION_BACKEND': {
@@ -1206,7 +1207,11 @@ const settingsHelpEnUS: SettingsHelpMap = {
       'STOCK_GROUP_N should be a subset of STOCK_LIST and only affects grouped email routing.',
     ],
     impact: ['Affects analysis scope, notification content, and saved history reports.'],
-    notes: ['Saved STOCK_LIST values are written with English commas.', 'Save the setting before later tasks can read it.'],
+    notes: [
+      'Saved STOCK_LIST values are written with English commas.',
+      'Save the setting before later tasks can read it.',
+      'Automatic Alert Integration: Your watchlist receives the same level of monitoring as your actual portfolio. This includes real-time intraday signal detection, predefined stop-loss triggers, and scheduled system risk scanning. The system applies identical background monitoring workflows to both watchlist and portfolio positions, and automatically dispatches alerts through your configured channels when conditions are met. This ongoing mechanism ensures you stay informed of critical market changes for your watched stocks.',
+    ],
   },
   'settings.ai_model.GENERATION_BACKEND': {
     title: 'Analysis Generation Method',

@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from src.agent_core.managers import mongo_manager
 from src.agent_core.protocols import StrategyType
 from src.agent_core.rpc import rpc_manager
-from .auth import get_current_user, require_admin, CurrentUser
+from .auth import require_admin, CurrentUser
 
 
 logger = logging.getLogger("api.subscription")
@@ -91,7 +91,7 @@ async def _notify_listeners_refresh(strategy_type: Optional[str] = None) -> None
     """
     try:
         trace_id = uuid.uuid4().hex
-        
+
         # 广播给所有 Listener 节点
         results = await rpc_manager.broadcast_by_type(
             node_type="listener",
@@ -101,10 +101,10 @@ async def _notify_listeners_refresh(strategy_type: Optional[str] = None) -> None
             source_node="web",
             timeout=5.0,
         )
-        
+
         success_count = sum(1 for r in results if r.get("success"))
         total_count = len(results)
-        
+
         if total_count > 0:
             logger.info(
                 f"[{trace_id}] Notified {success_count}/{total_count} Listener nodes "
@@ -112,7 +112,7 @@ async def _notify_listeners_refresh(strategy_type: Optional[str] = None) -> None
             )
         else:
             logger.debug(f"[{trace_id}] No Listener nodes to notify")
-            
+
     except Exception as e:
         # 不阻塞主流程，仅记录日志
         logger.warning(f"Failed to notify Listener nodes: {e}")
@@ -173,13 +173,13 @@ async def _get_stock_names(ts_codes: List[str]) -> dict:
     """批量获取股票名称"""
     if not ts_codes:
         return {}
-    
+
     stocks = await mongo_manager.find_many(
         "stock_basic",
         {"ts_code": {"$in": ts_codes}},
         projection={"ts_code": 1, "name": 1},
     )
-    
+
     return {s["ts_code"]: s.get("name", s["ts_code"]) for s in stocks}
 
 
@@ -188,14 +188,14 @@ async def _to_response(record: dict) -> SubscriptionResponse:
     created_at = record.get("created_at")
     updated_at = record.get("updated_at")
     watch_list = record.get("watch_list", [])
-    
+
     # 获取股票名称
     stock_names = await _get_stock_names(watch_list)
     watch_list_info = [
         StockInfo(ts_code=code, name=stock_names.get(code, code))
         for code in watch_list
     ]
-    
+
     return SubscriptionResponse(
         subscription_id=record.get("subscription_id", ""),
         strategy_id=record.get("strategy_id", ""),
@@ -217,20 +217,20 @@ async def _ensure_strategy_exists(strategy_type: str) -> dict:
     每种策略类型只有一条记录
     """
     import uuid
-    
+
     # 查找现有策略
     record = await mongo_manager.find_one(
         "strategy_subscriptions",
         {"strategy_type": strategy_type},
     )
-    
+
     if record:
         return record
-    
+
     # 不存在则创建
     meta = STRATEGY_META.get(strategy_type, {})
     now = datetime.utcnow()
-    
+
     doc = {
         "subscription_id": uuid.uuid4().hex,
         "strategy_id": uuid.uuid4().hex,
@@ -242,7 +242,7 @@ async def _ensure_strategy_exists(strategy_type: str) -> dict:
         "created_at": now,
         "updated_at": now,
     }
-    
+
     await mongo_manager.insert_one("strategy_subscriptions", doc)
     return doc
 
@@ -280,18 +280,18 @@ async def get_subscriptions(
     每种策略类型只有一条记录
     """
     filter_query = {}
-    
+
     if is_active is not None:
         filter_query["is_active"] = is_active
     if strategy_type:
         filter_query["strategy_type"] = strategy_type
-    
+
     records = await mongo_manager.find_many(
         "strategy_subscriptions",
         filter_query,
         sort=[("strategy_type", 1)],
     )
-    
+
     # 使用 asyncio.gather 并行获取股票名称
     responses = await asyncio.gather(*[_to_response(r) for r in records])
     return list(responses)
@@ -306,10 +306,10 @@ async def get_subscription_by_type(strategy_type: str = Path(...)):
     """
     if strategy_type not in IMPLEMENTED_STRATEGY_VALUES:
         raise HTTPException(
-            status_code=400, 
+            status_code=400,
             detail=f"策略类型 '{strategy_type}' 不存在"
         )
-    
+
     record = await _ensure_strategy_exists(strategy_type)
     return await _to_response(record)
 
@@ -327,13 +327,13 @@ async def update_strategy_params(
     """
     if strategy_type not in IMPLEMENTED_STRATEGY_VALUES:
         raise HTTPException(
-            status_code=400, 
+            status_code=400,
             detail=f"策略类型 '{strategy_type}' 不存在"
         )
-    
+
     # 确保策略存在
     record = await _ensure_strategy_exists(strategy_type)
-    
+
     # 更新参数
     await mongo_manager.update_one(
         "strategy_subscriptions",
@@ -345,16 +345,16 @@ async def update_strategy_params(
             }
         },
     )
-    
+
     # 通知 Listener 节点刷新
     asyncio.create_task(_notify_listeners_refresh(strategy_type))
-    
+
     # 获取更新后的记录
     updated = await mongo_manager.find_one(
         "strategy_subscriptions",
         {"strategy_type": strategy_type},
     )
-    
+
     return await _to_response(updated)
 
 
@@ -370,13 +370,13 @@ async def toggle_subscription(
     """
     if strategy_type not in IMPLEMENTED_STRATEGY_VALUES:
         raise HTTPException(
-            status_code=400, 
+            status_code=400,
             detail=f"策略类型 '{strategy_type}' 不存在"
         )
-    
+
     record = await _ensure_strategy_exists(strategy_type)
     new_status = not record.get("is_active", True)
-    
+
     await mongo_manager.update_one(
         "strategy_subscriptions",
         {"strategy_type": strategy_type},
@@ -387,10 +387,10 @@ async def toggle_subscription(
             }
         },
     )
-    
+
     # 通知 Listener 节点刷新
     asyncio.create_task(_notify_listeners_refresh(strategy_type))
-    
+
     return {
         "strategy_type": strategy_type,
         "is_active": new_status,
@@ -415,16 +415,16 @@ async def add_stock_to_strategy(
     """
     if strategy_type not in IMPLEMENTED_STRATEGY_VALUES:
         raise HTTPException(
-            status_code=400, 
+            status_code=400,
             detail=f"策略类型 '{strategy_type}' 不存在"
         )
-    
+
     ts_code = data.ts_code.upper()
-    
+
     # 确保策略存在
     record = await _ensure_strategy_exists(strategy_type)
     watch_list: List[str] = record.get("watch_list", [])
-    
+
     # 检查是否已存在
     if ts_code in watch_list:
         return AddStockResponse(
@@ -432,19 +432,19 @@ async def add_stock_to_strategy(
             message=f"{ts_code} 已在监听列表中",
             watch_list=watch_list,
         )
-    
+
     # 验证股票是否存在
     stock = await mongo_manager.find_one(
         "stock_basic",
         {"ts_code": ts_code},
     )
-    
+
     if not stock:
         raise HTTPException(status_code=400, detail=f"股票 {ts_code} 不存在")
-    
+
     # 添加到 watch_list
     watch_list.append(ts_code)
-    
+
     await mongo_manager.update_one(
         "strategy_subscriptions",
         {"strategy_type": strategy_type},
@@ -455,10 +455,10 @@ async def add_stock_to_strategy(
             }
         },
     )
-    
+
     # 通知 Listener 节点刷新
     asyncio.create_task(_notify_listeners_refresh(strategy_type))
-    
+
     stock_name = stock.get("name", ts_code)
     return AddStockResponse(
         success=True,
@@ -475,16 +475,16 @@ async def remove_stock_from_strategy(
     """从策略移除个股（所有用户可用）"""
     if strategy_type not in IMPLEMENTED_STRATEGY_VALUES:
         raise HTTPException(
-            status_code=400, 
+            status_code=400,
             detail=f"策略类型 '{strategy_type}' 不存在"
         )
-    
+
     ts_code = ts_code.upper()
-    
+
     # 确保策略存在
     record = await _ensure_strategy_exists(strategy_type)
     watch_list: List[str] = record.get("watch_list", [])
-    
+
     # 检查是否存在
     if ts_code not in watch_list:
         return AddStockResponse(
@@ -492,10 +492,10 @@ async def remove_stock_from_strategy(
             message=f"{ts_code} 不在监听列表中",
             watch_list=watch_list,
         )
-    
+
     # 移除
     watch_list.remove(ts_code)
-    
+
     await mongo_manager.update_one(
         "strategy_subscriptions",
         {"strategy_type": strategy_type},
@@ -506,10 +506,10 @@ async def remove_stock_from_strategy(
             }
         },
     )
-    
+
     # 通知 Listener 节点刷新
     asyncio.create_task(_notify_listeners_refresh(strategy_type))
-    
+
     return AddStockResponse(
         success=True,
         message=f"已移除 {ts_code}",
@@ -530,22 +530,22 @@ async def init_all_strategies(
     为每种已实现的策略类型创建一条记录（如果不存在）
     需要登录且具有管理员权限
     """
-    
+
     created = []
     existing = []
-    
+
     for st in IMPLEMENTED_STRATEGIES:
         record = await mongo_manager.find_one(
             "strategy_subscriptions",
             {"strategy_type": st.value},
         )
-        
+
         if record:
             existing.append(st.value)
         else:
             await _ensure_strategy_exists(st.value)
             created.append(st.value)
-    
+
     return {
         "message": "初始化完成",
         "created": created,

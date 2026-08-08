@@ -224,7 +224,6 @@ def _handle_get_volume_analysis(stock_code: str, days: int = 30) -> dict:
 
     # Volume-price correlation (last N days)
     try:
-        import numpy as np
         vp_corr = float(pd.Series(volume.values, dtype=float).corr(pd.Series(close.values, dtype=float)))
         vp_corr = round(vp_corr, 3)
     except Exception:
@@ -537,7 +536,7 @@ def _handle_predict_with_kronos(stock_code: str, lookback: int = 400, pred_len: 
         )
         if not res.get("success"):
             return {"error": f"Kronos prediction failed: {res.get('error', 'Unknown error')}"}
-        
+
         # Extract meaningful summary
         summary = res.get("summary", {})
         return {

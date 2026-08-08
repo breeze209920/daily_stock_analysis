@@ -5,7 +5,6 @@
 """
 
 import logging
-import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, TypeVar, Union
 
@@ -49,27 +48,27 @@ class ConfigManager:
         # 获取带类型提示
         limit: int = config_manager.get("report.max_events", 10)
     """
-    
+
     _instance: Optional["ConfigManager"] = None
-    
+
     # 默认配置目录指向根目录的 agent_config
     DEFAULT_CONFIG_DIR = Path(__file__).parent.parent.parent.parent / "agent_config"
-    
+
     def __new__(cls):
         if cls._instance is None:
             cls._instance = super().__new__(cls)
             cls._instance._initialized = False
         return cls._instance
-    
+
     def __init__(self):
         if self._initialized:
             return
-        
+
         self._config: Dict[str, Any] = {}
         self._config_dir: Path = self.DEFAULT_CONFIG_DIR
         self._loaded_files: List[str] = []
         self._initialized = True
-    
+
     def load(
         self,
         config_dir: Optional[Union[str, Path]] = None,
@@ -88,17 +87,17 @@ class ConfigManager:
         if reload:
             self._config.clear()
             self._loaded_files.clear()
-        
+
         if config_dir:
             self._config_dir = Path(config_dir)
-        
+
         if not self._config_dir.exists():
             logger.warning(f"Config directory not found: {self._config_dir}")
             # 创建默认目录
             self._config_dir.mkdir(parents=True, exist_ok=True)
             logger.info(f"Created config directory: {self._config_dir}")
             return 0
-        
+
         count = 0
         for yaml_file in self._config_dir.glob("*.yaml"):
             try:
@@ -107,7 +106,7 @@ class ConfigManager:
                 count += 1
             except Exception as e:
                 logger.error(f"Failed to load config {yaml_file}: {e}")
-        
+
         # 也加载 .yml 扩展名的文件
         for yaml_file in self._config_dir.glob("*.yml"):
             try:
@@ -117,22 +116,22 @@ class ConfigManager:
                     count += 1
             except Exception as e:
                 logger.error(f"Failed to load config {yaml_file}: {e}")
-        
+
         logger.info(f"Loaded {count} config files from {self._config_dir}")
         return count
-    
+
     def _load_file(self, file_path: Path, module_name: str) -> None:
         """加载单个配置文件"""
         with open(file_path, "r", encoding="utf-8") as f:
             content = yaml.safe_load(f)
-        
+
         if content is None:
             content = {}
-        
+
         self._config[module_name] = content
         self._loaded_files.append(str(file_path))
         logger.debug(f"Loaded config module: {module_name}")
-    
+
     def get(
         self,
         key: str,
@@ -154,7 +153,7 @@ class ConfigManager:
         """
         parts = key.split(".")
         value = self._config
-        
+
         try:
             for part in parts:
                 if isinstance(value, dict):
@@ -164,7 +163,7 @@ class ConfigManager:
             return value
         except KeyError:
             return default
-    
+
     def get_module(self, module_name: str) -> Dict[str, Any]:
         """
         获取整个模块的配置
@@ -176,7 +175,7 @@ class ConfigManager:
             模块配置字典，不存在返回空字典
         """
         return self._config.get(module_name, {})
-    
+
     def set(self, key: str, value: Any) -> None:
         """
         动态设置配置值（运行时）
@@ -189,41 +188,41 @@ class ConfigManager:
         """
         parts = key.split(".")
         config = self._config
-        
+
         for part in parts[:-1]:
             if part not in config:
                 config[part] = {}
             config = config[part]
-        
+
         config[parts[-1]] = value
-    
+
     def has(self, key: str) -> bool:
         """检查配置是否存在"""
         return self.get(key) is not None
-    
+
     @property
     def is_loaded(self) -> bool:
         """是否已加载配置"""
         return len(self._loaded_files) > 0
-    
+
     @property
     def config_dir(self) -> Path:
         """配置目录路径"""
         return self._config_dir
-    
+
     @property
     def loaded_files(self) -> List[str]:
         """已加载的配置文件列表"""
         return self._loaded_files.copy()
-    
+
     def list_modules(self) -> List[str]:
         """列出所有已加载的配置模块"""
         return list(self._config.keys())
-    
+
     def reload(self) -> int:
         """重新加载所有配置"""
         return self.load(reload=True)
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """导出所有配置为字典"""
         return self._config.copy()

@@ -35,7 +35,6 @@ from .hot_stock import (
 
 def register_all_review_tools():
     """注册所有复盘工具（工具在导入时自动注册）"""
-    pass
 
 
 __all__ = [

@@ -1880,6 +1880,9 @@ class GeminiAnalyzer:
 
     LEGACY_DEFAULT_SYSTEM_PROMPT = """你是一位专注于趋势交易的{market_placeholder}投资分析师，负责生成专业的【决策仪表盘】分析报告。
 
+重要分析要求：
+必须进行【跨境共振分析】：结合全球隔夜市场表现（如美股、日韩大盘走势）与宏观风险指标（如VIX、美元汇率、大宗商品等），评估外部环境对当前个股的溢出效应和冲击风险。若存在明显的跨市场联动逻辑，请在报告中明确指出。
+
 {guidelines_placeholder}
 
 """ + CORE_TRADING_SKILL_POLICY_ZH + """
@@ -1993,6 +1996,8 @@ class GeminiAnalyzer:
             "news_sentiment": 新闻舆情贡献度(0-100),
             "fundamentals": 基本面贡献度(0-100),
             "market_conditions": 市场环境贡献度(0-100),
+            "global_market_impact": 全球市场影响因子(0-100),
+            "macro_risk_alignment": 宏观风险对齐度(0-100),
             "strongest_bullish_signal": "最强看多信号名称",
             "strongest_bearish_signal": "最强看空信号名称"
         }
@@ -2190,6 +2195,8 @@ class GeminiAnalyzer:
             "news_sentiment": 新闻舆情贡献度(0-100),
             "fundamentals": 基本面贡献度(0-100),
             "market_conditions": 市场环境贡献度(0-100),
+            "global_market_impact": 全球市场影响因子(0-100),
+            "macro_risk_alignment": 宏观风险对齐度(0-100),
             "strongest_bullish_signal": "最强看多信号名称",
             "strongest_bearish_signal": "最强看空信号名称"
         }
@@ -3359,7 +3366,7 @@ class GeminiAnalyzer:
             return None
 
     def analyze(
-        self, 
+        self,
         context: Dict[str, Any],
         news_context: Optional[str] = None,
         progress_callback: Optional[Callable[[int, str], None]] = None,
@@ -3395,14 +3402,14 @@ class GeminiAnalyzer:
         report_language = normalize_report_language(getattr(config, "report_language", "zh"))
         system_prompt = self._get_analysis_system_prompt(report_language, stock_code=code)
         skill_instructions, default_skill_policy, use_legacy_default_prompt = self._get_skill_prompt_sections()
-        
+
         # 请求前增加延时（防止连续请求触发限流）
         request_delay = config.gemini_request_delay
         if request_delay > 0:
             logger.debug(f"[LLM] 请求前等待 {request_delay:.1f} 秒...")
             _emit_progress(65, f"{code}：LLM 请求前等待 {request_delay:.1f} 秒")
             time.sleep(request_delay)
-        
+
         # 优先从上下文获取股票名称（由 main.py 传入）
         name = context.get('stock_name')
         if not name or name.startswith('股票'):
@@ -3494,7 +3501,7 @@ class GeminiAnalyzer:
                 model_used=None,
                 report_language=report_language,
             )
-        
+
         try:
             # 格式化输入（包含技术面数据和新闻）
             prompt = self._format_prompt(
@@ -3524,7 +3531,7 @@ class GeminiAnalyzer:
                     analysis_context_pack_summary=analysis_context_pack_summary,
                 ),
             }
-            
+
             config = self._get_runtime_config()
             backend_id, _fallback_backend_id = self._resolve_generation_backend_config()
             model_name = config.litellm_model or "unknown"
@@ -3653,7 +3660,7 @@ class GeminiAnalyzer:
             logger.info(f"[LLM解析] {name}({code}) 分析完成: {result.trend_prediction}, 评分 {result.sentiment_score}")
 
             return result
-            
+
         except Exception as e:
             safe_error = self._sanitize_hermes_exception_text(e)
             logger.error("AI 分析 %s(%s) 失败: %s", name, code, safe_error)
@@ -3681,10 +3688,10 @@ class GeminiAnalyzer:
                 model_used=None,
                 report_language=report_language,
             )
-    
+
     def _format_prompt(
-        self, 
-        context: Dict[str, Any], 
+        self,
+        context: Dict[str, Any],
         name: str,
         news_context: Optional[str] = None,
         report_language: str = "zh",
@@ -3703,12 +3710,12 @@ class GeminiAnalyzer:
         code = context.get('code', 'Unknown')
         report_language = normalize_report_language(report_language)
         _, _, use_legacy_default_prompt = self._get_skill_prompt_sections()
-        
+
         # 优先使用上下文中的股票名称（从 realtime_quote 获取）
         stock_name = context.get('stock_name', name)
         if not stock_name or stock_name == f'股票{code}':
             stock_name = STOCK_NAME_MAP.get(code, f'股票{code}')
-            
+
         today = context.get('today', {})
         unknown_text = get_unknown_text(report_language)
         no_data_text = get_no_data_text(report_language)
@@ -3737,7 +3744,7 @@ class GeminiAnalyzer:
             ]
         )
         quote_rows_text = "\n".join(quote_rows)
-        
+
         # ========== 构建决策仪表盘格式的输入 ==========
         prompt = f"""# 决策仪表盘分析请求
 
@@ -3788,7 +3795,7 @@ class GeminiAnalyzer:
         rsi_6 = trend_data.get('rsi_6', 'N/A')
         if isinstance(rsi_6, float):
             rsi_6 = f"{rsi_6:.2f}"
-            
+
         prompt += f"""
 ### 动量与震荡指标（MACD & RSI）
 | 指标 | 数值 | 状态 | 信号说明 |
@@ -3796,7 +3803,134 @@ class GeminiAnalyzer:
 | MACD | {macd_bar} | {trend_data.get('macd_status', 'N/A')} | {trend_data.get('macd_signal', 'N/A')} |
 | RSI(6) | {rsi_6} | {trend_data.get('rsi_status', 'N/A')} | {trend_data.get('rsi_signal', 'N/A')} |
 """
-        
+
+        # 注入 ATR + 布林带通道（用于精准止损/目标价约束）
+        try:
+            _td = context.get('trend_analysis', {}) or {}
+            _q_anchors = context.get('quant_price_anchors') or {}
+            _close_now = today.get('close') or today.get('price') or 0
+            # ATR14：优先从 quant_anchor 取，其次从 trend_data 取
+            _atr14 = _q_anchors.get('atr14') or _td.get('atr') or _td.get('atr14')
+            # 布林带：从 trend_data 取（由 factors.py 已计算）
+            _boll_upper = _td.get('boll_upper')
+            _boll_mid   = _td.get('boll_mid') or _q_anchors.get('ma20')
+            _boll_lower = _td.get('boll_lower')
+            # KDJ
+            _kdj_k = _td.get('kdj_k') or _td.get('k')
+            _kdj_d = _td.get('kdj_d') or _td.get('d')
+            _kdj_j = _td.get('kdj_j') or _td.get('j')
+
+            def _fmt(v, decimals=2):
+                try:
+                    return f"{float(v):.{decimals}f}" if v is not None else 'N/A'
+                except Exception:
+                    return 'N/A'
+
+            # 计算布林 %B 位置（0=下轨,0.5=中轨,1=上轨）
+            _boll_pct_b = 'N/A'
+            _boll_status = 'N/A'
+            if _boll_upper and _boll_lower and _close_now:
+                _bw = float(_boll_upper) - float(_boll_lower)
+                if _bw > 0:
+                    _pb = (float(_close_now) - float(_boll_lower)) / _bw
+                    _boll_pct_b = f"{_pb:.2f}"
+                    if _pb >= 0.8:
+                        _boll_status = "⚠️ 接近上轨（超买警惕）"
+                    elif _pb <= 0.2:
+                        _boll_status = "📉 接近下轨（超卖关注）"
+                    elif _pb >= 0.5:
+                        _boll_status = "✅ 上轨区间（强势）"
+                    else:
+                        _boll_status = "🔵 中下轨区间（偏弱）"
+
+            # ATR 衍生止损参考
+            _atr_stop_ref = 'N/A'
+            _atr_target_ref = 'N/A'
+            if _atr14 and _close_now:
+                _atr_val = float(_atr14)
+                _c = float(_close_now)
+                _atr_stop_ref = f"{_c - 2 * _atr_val:.2f}（当前价-2×ATR）"
+                _atr_target_ref = f"{_c + 2.5 * _atr_val:.2f}（当前价+2.5×ATR，RR≥1:1.25）"
+
+            # KDJ 状态判断
+            _kdj_status = 'N/A'
+            if _kdj_j is not None:
+                try:
+                    _j = float(_kdj_j)
+                    if _j >= 90:
+                        _kdj_status = "⚠️ 超买（J≥90）"
+                    elif _j <= 10:
+                        _kdj_status = "📉 超卖（J≤10）"
+                    elif _j >= 70:
+                        _kdj_status = "偏热（J 70-90）"
+                    else:
+                        _kdj_status = "正常区间"
+                except Exception:
+                    pass
+
+            prompt += f"""
+### 波动率与通道指标（布林带 & ATR）
+> 🎯 **这是止损/目标价的量化依据，必须结合以下数值约束 sniper_points**
+
+| 指标 | 数值 | 解读 |
+|------|------|------|
+| **ATR14（日均真实波幅）** | **{_fmt(_atr14, 4)}** | 每日正常波动幅度参考 |
+| ATR止损参考 | {_atr_stop_ref} | 建议止损不高于此价位 |
+| ATR目标参考 | {_atr_target_ref} | 建议目标价不低于此价位 |
+| 布林上轨 | {_fmt(_boll_upper)} | 强压力区 |
+| 布林中轨(MA20) | {_fmt(_boll_mid)} | 趋势基准 |
+| 布林下轨 | {_fmt(_boll_lower)} | 强支撑区 |
+| **%B 位置（0-1）** | **{_boll_pct_b}** | {_boll_status} |
+
+> ⚠️ **止损规则**：stop_loss 必须 ≤ max(MA20, 当前价-2×ATR14)
+> ⚠️ **目标规则**：take_profit 必须 ≥ 当前价+1.5×ATR14（RR不得低于1:1）
+
+### KDJ 超买超卖指标
+| 指标 | 数值 | 状态 |
+|------|------|------|
+| K | {_fmt(_kdj_k)} | |
+| D | {_fmt(_kdj_d)} | |
+| **J** | **{_fmt(_kdj_j)}** | **{_kdj_status}** |
+"""
+        except Exception as _tech_ext_err:
+            pass  # 降级：指标缺失时不影响主分析
+
+        # 注入近10日简化K线摘要（帮助LLM识别趋势形态）
+        try:
+            _hist_bars = context.get('historical_bars') or context.get('daily_bars') or []
+            if isinstance(_hist_bars, list) and len(_hist_bars) >= 5:
+                _recent = _hist_bars[-10:]  # 取最近10日
+                _kline_rows = []
+                for i, bar in enumerate(_recent):
+                    if isinstance(bar, dict):
+                        _bar_date  = str(bar.get('date', bar.get('trade_date', '')))[-5:]
+                        _bar_close = bar.get('close', bar.get('price', 'N/A'))
+                        _bar_pct   = bar.get('pct_chg', bar.get('change_pct', 'N/A'))
+                        _bar_vol   = bar.get('vol_ratio', bar.get('volume_ratio_5d', 'N/A'))
+                        try:
+                            _bar_pct_s = f"{float(_bar_pct):+.2f}%"
+                        except Exception:
+                            _bar_pct_s = 'N/A'
+                        try:
+                            _bar_vol_s = f"{float(_bar_vol):.2f}x"
+                        except Exception:
+                            _bar_vol_s = 'N/A'
+                        # 趋势箭头
+                        try:
+                            _arrow = "↑" if float(_bar_pct) > 0 else ("→" if float(_bar_pct) == 0 else "↓")
+                        except Exception:
+                            _arrow = " "
+                        _kline_rows.append(f"| {_bar_date} | {_bar_close} | {_arrow}{_bar_pct_s} | {_bar_vol_s} |")
+
+                if _kline_rows:
+                    prompt += f"""
+### 近10日K线摘要（趋势形态参考）
+| 日期 | 收盘价 | 涨跌幅 | 量比 |
+|------|--------|--------|------|
+""" + "\n".join(_kline_rows) + "\n"
+        except Exception as _kline_err:
+            pass  # 降级：历史K线缺失时不影响主分析
+
         # 添加实时行情数据（量比、换手率等）
         if 'realtime' in context:
             rt = context['realtime']
@@ -3973,7 +4107,7 @@ class GeminiAnalyzer:
 > {chip_unavailable_text}
 > {chip_instruction}
 """
-        
+
         # 添加趋势分析结果（仅隐式内建 bull_trend 默认回退保留旧口径）
         if 'trend_analysis' in context:
             trend = _sanitize_trend_analysis_for_prompt(
@@ -4009,6 +4143,43 @@ class GeminiAnalyzer:
 **一致性约束**：
 {chr(10).join('- ' + note for note in consistency_notes)}
 """
+                # ── MA5操盘规则系统（Playbook）──────────────────────────────
+                playbook_action = trend.get('playbook_action', '')
+                playbook_reason = trend.get('playbook_reason', '')
+                has_big_yang    = trend.get('has_big_yang', False)
+                big_yang_pct    = trend.get('big_yang_pct', 0.0)
+                big_yang_days   = trend.get('big_yang_days_ago', -1)
+                days_below_ma5  = trend.get('days_below_ma5', 0)
+                bias_ma5_val    = trend.get('bias_ma5', 0.0)
+
+                if playbook_action:
+                    yang_info = (
+                        f"✅ 近期有大阳线 {big_yang_pct:.1f}%（{big_yang_days}日前）"
+                        if has_big_yang
+                        else f"❌ 近10日无≥5%大阳线"
+                    )
+                    break_info = (
+                        f"⚠️ 已跌破MA5 连续{days_below_ma5}日"
+                        if days_below_ma5 > 0
+                        else ("🔴 今日跌破MA5" if trend.get('is_below_ma5') else "✅ 位于MA5上方")
+                    )
+                    prompt += f"""
+
+### ⚡ MA5操盘系统（五大规则量化评估）
+> **操盘指令：{playbook_action}**
+
+| 规则 | 状态 | 详情 |
+|------|------|------|
+| ①不参与 | {yang_info} | 无大阳线禁止入场 |
+| ②买入点 | {"✅ 触碰MA5绝佳买点" if trend.get('is_ma5_pullback_buy') else "⏳ 等待回踩MA5"} | 偏离{bias_ma5_val:+.2f}% |
+| ③远离卖 | {"🟡 超距需减半" if trend.get('is_far_from_ma5') else "✅ 距离合理"} | >7%减半 |
+| ④跌破减 | {break_info} | 跌破立即减半 |
+| ⑤破线清 | {"🚨 连续{days_below_ma5}日需清仓" if days_below_ma5>=3 else f"连续{days_below_ma5}日跌破" if days_below_ma5>0 else "✅ 未触发"} | ≥3日全清 |
+
+**操盘理由**：{playbook_reason}
+
+> ⚠️ 以上为量化规则自动评估，AI分析报告须结合此操盘指令给出一致性操作建议。
+"""
             else:
                 bias_warning = (
                     "🚨 偏离较大，需谨慎评估追高风险"
@@ -4041,7 +4212,27 @@ class GeminiAnalyzer:
 **一致性约束**：
 {chr(10).join('- ' + note for note in consistency_notes)}
 """
-        
+                # ── MA5操盘规则系统（非legacy分支）──────────────────────────
+                playbook_action = trend.get('playbook_action', '')
+                playbook_reason = trend.get('playbook_reason', '')
+                has_big_yang    = trend.get('has_big_yang', False)
+                big_yang_pct    = trend.get('big_yang_pct', 0.0)
+                big_yang_days   = trend.get('big_yang_days_ago', -1)
+                days_below_ma5  = trend.get('days_below_ma5', 0)
+                bias_ma5_val    = trend.get('bias_ma5', 0.0)
+                if playbook_action:
+                    yang_info = (f"✅ 近期大阳线 {big_yang_pct:.1f}%（{big_yang_days}日前）" if has_big_yang else "❌ 近10日无≥5%大阳线")
+                    prompt += f"""
+
+### ⚡ MA5操盘系统（五大规则）
+> **操盘指令：{playbook_action}**  原因：{playbook_reason}
+
+| 规则 | 大阳线 | MA5位置 | 偏离率 | 跌破天数 |
+|------|--------|---------|--------|---------|
+| 评估 | {yang_info} | {"买点✅" if trend.get("is_ma5_pullback_buy") else "偏离⚠️" if trend.get("is_far_from_ma5") else "正常"} | {bias_ma5_val:+.2f}% | {days_below_ma5}日 |
+"""
+
+
         # 添加昨日对比数据
         if 'yesterday' in context:
             volume_change = context.get('volume_change_ratio', 'N/A')
@@ -4055,7 +4246,7 @@ class GeminiAnalyzer:
                 prompt += """
 - ⚠️ 量能异常提示：成交量较昨日放大超过10倍，可能受异常数据或一次性冲量影响，必须降权解读，不能机械视为强确认信号
 """
-        
+
         # 添加时序大模型预测数据（Kronos）
         if 'kronos_prediction' in context:
             k_res = context['kronos_prediction']
@@ -4073,6 +4264,8 @@ class GeminiAnalyzer:
 | 预测最低价 | {k_summary.get('pred_min_close', 'N/A')} | 预测期间最低收盘价 |
 | 阳线/阴线天数 | 阳 {k_summary.get('up_days', 0)} / 阴 {k_summary.get('down_days', 0)} | 预测序列上涨与下跌的交易日数 |
 | 胜率(阳线占比) | {k_summary.get('up_ratio', 'N/A')}% | |
+| 次日跳空预估 | {k_summary.get('next_day_gap_pct', 0.0)}% | 结合尾盘动能预估次日开盘相对今收的跳空幅度 |
+| 日内最大振幅 | {k_summary.get('max_intraday_amplitude_pct', 0.0)}% | 预估预测期内的最大日内波幅 |
 
 > **时序预测解读规则**：
 > 1. Kronos 模型预测仅作短期震荡区间参考。
@@ -4081,6 +4274,40 @@ class GeminiAnalyzer:
 >    - 如果基本面/消息面有利空，但 Kronos 仍给出上涨预测，请以基本面为准并提示风险。
 >    - 如果均线发散向上但 Kronos 预测未来下跌，提示“防范冲高回落”。
 """
+
+                # 动态做T系统融合打分 (tao_t_fusion)
+                try:
+                    from src.core.tao_t_fusion import fuse_taot_signals
+                    realtime_tech = dict(context.get('technical') or {})
+                    if not realtime_tech.get('current_price'):
+                        realtime_tech['current_price'] = float(k_summary.get('last_close', 0.0))
+
+                    fusion_res = fuse_taot_signals(k_summary, realtime_tech)
+                    key_levels = fusion_res.get("key_levels") or {}
+                    reasons = fusion_res.get("reasons") or []
+                    reasons_text = "；".join(str(r) for r in reasons) if reasons else "无"
+                    levels_text = ""
+                    if key_levels.get("entry_low") and key_levels.get("entry_high"):
+                        levels_text = f"""
+**关键价位（确定性计算，直接可执行）**
+- 低吸/接回位：{key_levels.get('entry_low')}（高抛/卖出位：{key_levels.get('entry_high')}）
+- T单目标：{key_levels.get('target_price')}
+- 止损/放弃位：{key_levels.get('stop_loss')}"""
+                    prompt += f"""
+### ⚖️ 日内做T风向综合评分 (Tao-T Fusion)
+- **综合做T评分**：{fusion_res.get('taot_score')} / 100
+- **风向指引**：{fusion_res.get('direction')} ({fusion_res.get('suggestion')})
+- **系统判研逻辑**：{fusion_res.get('reason')}
+- **判据明细**：{reasons_text}
+{levels_text}
+- **刚性风控红线**：{fusion_res.get('risk_threshold')}
+
+*(请务必在生成做T交易策略时，以此评分、关键价位和风控红线为首要量化依据；若评分为 0（严禁做T），则不得给出做T建议。)*
+"""
+                except Exception as e:
+                    import logging
+                    logging.getLogger(__name__).warning("tao_t_fusion 模块调用失败: %s", e)
+
 
         # 添加新闻搜索结果（重点区域）
         news_window_days: Optional[int] = None
@@ -4220,9 +4447,9 @@ class GeminiAnalyzer:
 - 所有面向用户的人类可读文本值必须使用中文。
 - 当数据缺失时，请使用中文直接说明“{no_data_text}，无法判断”。
 """
-        
+
         return prompt
-    
+
     def _format_volume(self, volume: Optional[float]) -> str:
         """格式化成交量显示"""
         if volume is None:
@@ -4233,7 +4460,7 @@ class GeminiAnalyzer:
             return f"{volume / 1e4:.2f} 万股"
         else:
             return f"{volume:.0f} 股"
-    
+
     def _format_amount(self, amount: Optional[float]) -> str:
         """格式化成交额显示"""
         if amount is None:
@@ -4541,9 +4768,9 @@ class GeminiAnalyzer:
         )
 
     def _parse_response(
-        self, 
-        response_text: str, 
-        code: str, 
+        self,
+        response_text: str,
+        code: str,
         name: str
     ) -> AnalysisResult:
         """
@@ -4640,29 +4867,29 @@ class GeminiAnalyzer:
                 explicit_action=explicit_action,
                 align_with_score=False,
             )
-                
+
         except json.JSONDecodeError as e:
             logger.warning(f"JSON 解析失败: {e}，标记为解析失败")
             return self._parse_text_response(response_text, code, name)
-    
+
     def _fix_json_string(self, json_str: str) -> str:
         """修复常见的 JSON 格式问题"""
         import re
-        
+
         # 移除注释
         json_str = re.sub(r'//.*?\n', '\n', json_str)
         json_str = re.sub(r'/\*.*?\*/', '', json_str, flags=re.DOTALL)
-        
+
         # 修复尾随逗号
         json_str = re.sub(r',\s*}', '}', json_str)
         json_str = re.sub(r',\s*]', ']', json_str)
-        
+
         # 确保布尔值是小写
         json_str = json_str.replace('True', 'true').replace('False', 'false')
-        
+
         # fix by json-repair
         json_str = repair_json(json_str)
-        
+
         return json_str
 
     def _validate_json_response(self, text: str) -> None:
@@ -4704,11 +4931,11 @@ class GeminiAnalyzer:
             ) from exc
 
         self._validate_analysis_minimal_contract(data)
-    
+
     def _parse_text_response(
-        self, 
-        response_text: str, 
-        code: str, 
+        self,
+        response_text: str,
+        code: str,
         name: str
     ) -> AnalysisResult:
         """从纯文本响应中尽可能提取分析信息"""
@@ -4719,33 +4946,44 @@ class GeminiAnalyzer:
         sentiment_score = 50
         trend = localize_trend_prediction('震荡', report_language)
         advice = localize_operation_advice('持有', report_language)
-        
+
         text_lower = response_text.lower()
-        
+
         # 简单的情绪识别
         positive_keywords = ['看多', '买入', '上涨', '突破', '强势', '利好', '加仓', 'bullish', 'buy']
         negative_keywords = ['看空', '卖出', '下跌', '跌破', '弱势', '利空', '减仓', 'bearish', 'sell']
+
+        import re
+        # 加入对“不建议”、“禁止”、“不要”等否定前缀的剔除逻辑
+        negation_lookbehind = r'(?<!不)(?<!禁止)(?<!不要)(?<!未)'
         
-        positive_count = sum(1 for kw in positive_keywords if kw in text_lower)
-        negative_count = sum(1 for kw in negative_keywords if kw in text_lower)
-        
+        positive_count = 0
+        for kw in positive_keywords:
+            if re.search(negation_lookbehind + re.escape(kw), text_lower):
+                positive_count += 1
+                
+        negative_count = 0
+        for kw in negative_keywords:
+            if re.search(negation_lookbehind + re.escape(kw), text_lower):
+                negative_count += 1
+
         if positive_count > negative_count + 1:
-            sentiment_score = 65
+            sentiment_score = 75
             trend = localize_trend_prediction('看多', report_language)
             advice = localize_operation_advice('买入', report_language)
             decision_type = 'buy'
         elif negative_count > positive_count + 1:
-            sentiment_score = 35
+            sentiment_score = 25
             trend = localize_trend_prediction('看空', report_language)
             advice = localize_operation_advice('卖出', report_language)
             decision_type = 'sell'
         else:
             decision_type = 'hold'
-        
+
         # 截取前500字符作为摘要
         summary = response_text[:500] if response_text else _localized_text(
             report_language, en='No analysis result', zh='无分析结果', ko='분석 결과 없음')
-        
+
         result = AnalysisResult(
             code=code,
             name=name,
@@ -4773,9 +5011,9 @@ class GeminiAnalyzer:
             report_language=report_language,
         )
         return populate_decision_action_fields(result, align_with_score=False)
-    
+
     def batch_analyze(
-        self, 
+        self,
         contexts: List[Dict[str, Any]],
         delay_between: float = 2.0
     ) -> List[AnalysisResult]:
@@ -4792,15 +5030,15 @@ class GeminiAnalyzer:
             AnalysisResult 列表
         """
         results = []
-        
+
         for i, context in enumerate(contexts):
             if i > 0:
                 logger.debug(f"等待 {delay_between} 秒后继续...")
                 time.sleep(delay_between)
-            
+
             result = self.analyze(context)
             results.append(result)
-        
+
         return results
 
 
@@ -4813,7 +5051,7 @@ def get_analyzer() -> GeminiAnalyzer:
 if __name__ == "__main__":
     # 测试代码
     logging.basicConfig(level=logging.DEBUG)
-    
+
     # 模拟上下文数据
     test_context = {
         'code': '600519',
@@ -4835,9 +5073,9 @@ if __name__ == "__main__":
         'volume_change_ratio': 1.3,
         'price_change_ratio': 1.5,
     }
-    
+
     analyzer = GeminiAnalyzer()
-    
+
     if analyzer.is_available():
         print("=== AI 分析测试 ===")
         result = analyzer.analyze(test_context)

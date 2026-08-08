@@ -30,10 +30,10 @@ class ErrorHandlerMiddleware(BaseHTTPMiddleware):
     处理全局异常，这比使用 BaseHTTPMiddleware 具有更好的性能且不会破坏 FastAPI 内部逻辑。
     保留此类仅作历史兼容或备用。
     """
-    
+
     async def dispatch(
-        self, 
-        request: Request, 
+        self,
+        request: Request,
         call_next: Callable
     ) -> Response:
         """
@@ -49,7 +49,7 @@ class ErrorHandlerMiddleware(BaseHTTPMiddleware):
         try:
             response = await call_next(request)
             return response
-            
+
         except Exception as e:
             # 记录错误日志
             logger.error(
@@ -58,7 +58,7 @@ class ErrorHandlerMiddleware(BaseHTTPMiddleware):
                 f"请求方法: {request.method}\n"
                 f"堆栈: {traceback.format_exc()}"
             )
-            
+
             # 返回统一格式的错误响应
             return JSONResponse(
                 status_code=500,
@@ -81,24 +81,24 @@ def add_error_handlers(app) -> None:
     """
     from fastapi import HTTPException
     from fastapi.exceptions import RequestValidationError
-    
+
     @app.exception_handler(HTTPException)
     async def http_exception_handler(request: Request, exc: HTTPException):
         """处理 HTTP 异常"""
         status_code = exc.status_code
         detail_msg = ""
-        
+
         # 尝试提取具体错误信息以进行状态码修正
         if isinstance(exc.detail, dict) and "message" in exc.detail:
             detail_msg = str(exc.detail["message"]).lower()
         elif isinstance(exc.detail, str):
             detail_msg = exc.detail.lower()
-            
+
         # 额度与计费异常映射为 402
         if status_code in (400, 500):
             if any(token in detail_msg for token in ("quota", "insufficient balance", "billing", "balance")):
                 status_code = 402
-        
+
         # 上游代理与网关异常映射为 502
         if status_code in (400, 500, 424):
             if any(token in detail_msg for token in ("bad gateway", "proxy", "timeout", "econnrefused", "alphasift_screen_failed", "alphasift_unavailable")):
@@ -119,7 +119,7 @@ def add_error_handlers(app) -> None:
                 "detail": None
             }
         )
-    
+
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
         """处理请求验证异常"""
@@ -131,7 +131,7 @@ def add_error_handlers(app) -> None:
                 "detail": exc.errors()
             }
         )
-    
+
     @app.exception_handler(Exception)
     async def general_exception_handler(request: Request, exc: Exception):
         """处理通用异常"""
@@ -140,18 +140,18 @@ def add_error_handlers(app) -> None:
             f"请求路径: {request.url.path}\n"
             f"堆栈: {traceback.format_exc()}"
         )
-        
+
         status_code = 500
         detail_msg = str(exc).lower()
-        
+
         # 额度与计费异常映射为 402
         if any(token in detail_msg for token in ("quota", "insufficient balance", "billing", "balance")):
             status_code = 402
-            
+
         # 上游代理与网关异常映射为 502
         if any(token in detail_msg for token in ("bad gateway", "proxy", "timeout", "econnrefused")):
             status_code = 502
-            
+
         return JSONResponse(
             status_code=status_code,
             content={

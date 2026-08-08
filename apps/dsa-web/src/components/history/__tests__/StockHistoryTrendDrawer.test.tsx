@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UiLanguageProvider } from '../../../contexts/UiLanguageContext';
 import { UI_LANGUAGE_STORAGE_KEY } from '../../../utils/uiLanguage';
@@ -39,9 +39,51 @@ const items: HistoryItem[] = [
   },
 ];
 
+
+const { getMultiPeriodKLine } = vi.hoisted(() => ({
+  getMultiPeriodKLine: vi.fn(),
+}));
+const { getLockedStocks } = vi.hoisted(() => ({
+  getLockedStocks: vi.fn(),
+}));
+const { executeFastLock } = vi.hoisted(() => ({
+  executeFastLock: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock('../../../api/kline', () => ({
+  klineApi: { getMultiPeriodKLine },
+}));
+
+vi.mock('../../../api/lockedStocks', () => ({
+  lockedStocksApi: { getLockedStocks },
+}));
+
+vi.mock('../../../components/common/PredictionPanel', () => ({
+  PredictionPanel: () => <div>PredictionPanel stub</div>,
+}));
+
+vi.mock('../../charts/MultiPeriodKLineChart', () => ({
+  MultiPeriodKLineChart: ({ stockCode }: { stockCode: string }) => <div>chart-{stockCode}</div>,
+}));
+
+vi.mock('../../../utils/fastLock', () => ({
+  executeFastLock,
+}));
+
 describe('StockHistoryTrendDrawer', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    getMultiPeriodKLine.mockReset();
+    getMultiPeriodKLine.mockResolvedValue({
+      periods: [
+        { period: '1min', bars: [{ time: '09:30', open: 10, high: 11, low: 9.5, close: 10.5, volume: 100 }] },
+        { period: 'day', bars: [{ time: '2026-03-20', open: 10, high: 11, low: 9.5, close: 10.5, volume: 1000 }] },
+      ],
+      chip: undefined,
+      latestAction: undefined,
+    });
+    getLockedStocks.mockReset();
+    getLockedStocks.mockResolvedValue({ data: [{ code: '600519', buy_price: 9.9 }] });
   });
 
   it('uses structured action in summary and rows', () => {
@@ -179,4 +221,166 @@ describe('StockHistoryTrendDrawer', () => {
     expect(screen.getAllByText('Sell').length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText('买入')).not.toBeInTheDocument();
   });
+  it('renders loading, error, and empty states', async () => {
+    const onRetry = vi.fn();
+    const onRangeChange = vi.fn();
+    const { rerender } = render(
+      <StockHistoryTrendDrawer
+        report={report}
+        items={items}
+        total={1}
+        hasMore={false}
+        isLoading={false}
+        isLoadingMore={false}
+        error="boom"
+        filters={{ range: 'all', model: 'all', sort: 'desc' }}
+        onClose={vi.fn()}
+        onRangeChange={onRangeChange}
+        onLoadMore={vi.fn()}
+        onSelectRecord={vi.fn()}
+        onRetry={onRetry}
+      />,
+    );
+
+    expect(screen.getByText('历史趋势加载失败')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '重新加载' }));
+    expect(onRetry).toHaveBeenCalled();
+
+    rerender(
+      <StockHistoryTrendDrawer
+        report={report}
+        items={items}
+        total={1}
+        hasMore={false}
+        isLoading
+        isLoadingMore={false}
+        filters={{ range: 'all', model: 'all', sort: 'desc' }}
+        onClose={vi.fn()}
+        onRangeChange={onRangeChange}
+        onLoadMore={vi.fn()}
+        onSelectRecord={vi.fn()}
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.getByText('加载同股历史中...')).toBeInTheDocument();
+
+    rerender(
+      <StockHistoryTrendDrawer
+        report={report}
+        items={[]}
+        total={0}
+        hasMore={false}
+        isLoading={false}
+        isLoadingMore={false}
+        filters={{ range: 'all', model: 'all', sort: 'desc' }}
+        onClose={vi.fn()}
+        onRangeChange={onRangeChange}
+        onLoadMore={vi.fn()}
+        onSelectRecord={vi.fn()}
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.getByText('暂无更多同股历史分析')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '近30天' }));
+    expect(onRangeChange).toHaveBeenCalledWith('30d');
+    fireEvent.click(screen.getByRole('button', { name: '近90天' }));
+    expect(onRangeChange).toHaveBeenCalledWith('90d');
+  });
+
+  it('loads more records, selects a row, and opens the report', async () => {
+    const onLoadMore = vi.fn();
+    const onSelectRecord = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <StockHistoryTrendDrawer
+        report={report}
+        items={items}
+        total={3}
+        hasMore
+        isLoading={false}
+        isLoadingMore={false}
+        filters={{ range: 'all', model: 'all', sort: 'desc' }}
+        onClose={onClose}
+        onRangeChange={vi.fn()}
+        onLoadMore={onLoadMore}
+        onSelectRecord={onSelectRecord}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
+    expect(onLoadMore).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '查看报告' }));
+    expect(onSelectRecord).toHaveBeenCalledWith(1);
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('reloads kline data when switching periods', async () => {
+    render(
+      <StockHistoryTrendDrawer
+        report={report}
+        items={items}
+        total={1}
+        hasMore={false}
+        isLoading={false}
+        isLoadingMore={false}
+        filters={{ range: 'all', model: 'all', sort: 'desc' }}
+        onClose={vi.fn()}
+        onRangeChange={vi.fn()}
+        onLoadMore={vi.fn()}
+        onSelectRecord={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(getMultiPeriodKLine).toHaveBeenCalledWith('600519', {
+        periods: ['1min', 'day'],
+        withAnnotations: true,
+      });
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '5分' }));
+    await waitFor(() => {
+      expect(getMultiPeriodKLine).toHaveBeenCalledWith('600519', {
+        periods: ['1min', 'day', '5min'],
+        withAnnotations: true,
+      });
+    });
+    expect(screen.getByRole('button', { name: '5分' })).toHaveClass('bg-primary/15');
+  });
+
+  it('toggles T0 watch, forecast panel, and lock modal', async () => {
+    render(
+      <StockHistoryTrendDrawer
+        report={report}
+        items={items}
+        total={1}
+        hasMore={false}
+        isLoading={false}
+        isLoadingMore={false}
+        filters={{ range: 'all', model: 'all', sort: 'desc' }}
+        onClose={vi.fn()}
+        onRangeChange={vi.fn()}
+        onLoadMore={vi.fn()}
+        onSelectRecord={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '做T盯盘' }));
+    expect(screen.getByRole('button', { name: '已盯盘' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /未来预测/ }));
+    expect(screen.getByText('PredictionPanel stub')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /标记买入/ }));
+    expect(executeFastLock).toHaveBeenCalledWith({
+      stockCode: '600519',
+      stockName: '贵州茅台',
+      currentPrice: expect.any(Number),
+    });
+  });
+
 });

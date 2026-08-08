@@ -238,8 +238,9 @@ describe('GenerationBackendStatusPanel', () => {
     );
 
     expect(await screen.findByText('Generation backend status')).toBeInTheDocument();
-    expect(screen.getByText('Primary backend')).toBeInTheDocument();
-    expect(screen.getByText('Generation only')).toBeInTheDocument();
+    // 预览/状态请求带输入防抖，状态渲染完成后才出现标签
+    expect(await screen.findByText('Primary backend')).toBeInTheDocument();
+    expect(await screen.findByText('Generation only')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /JSON smoke test/ })).toBeInTheDocument();
   });
 });

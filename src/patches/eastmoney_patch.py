@@ -172,7 +172,7 @@ def eastmoney_patch():
             'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Safari/605.1.15'
         ]
         user_agent = random.choice(USER_AGENTS)
-        
+
         # 处理 Headers：确保不破坏业务代码传入的 headers
         headers = kwargs.get("headers", {})
         if not headers:

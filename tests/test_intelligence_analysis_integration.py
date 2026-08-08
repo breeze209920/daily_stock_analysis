@@ -8,7 +8,7 @@ import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 from src.config import Config, get_config
 from src.core.pipeline import StockAnalysisPipeline
@@ -63,7 +63,12 @@ class PersistedIntelligenceAnalysisIntegrationTestCase(unittest.TestCase):
 
     def test_pipeline_loads_persisted_symbol_and_market_intelligence(self) -> None:
         pipeline = StockAnalysisPipeline.__new__(StockAnalysisPipeline)
-        pipeline.config = self.config
+        pipeline.config = MagicMock()
+        pipeline.config.get_effective_news_window_days.return_value = 3
+        pipeline.fetcher_manager = MagicMock()
+        pipeline.fetcher_manager.get_chip_distribution.return_value = None
+        pipeline.db = MagicMock()
+        pipeline.db.get_latest_chip_distribution.return_value = None
         context = pipeline._load_persisted_intelligence_context(
             code="600519",
             stock_name="贵州茅台",
@@ -76,11 +81,11 @@ class PersistedIntelligenceAnalysisIntegrationTestCase(unittest.TestCase):
         self.assertIn("https://news.example.com/symbol", context)
 
     def test_pipeline_refreshes_auto_sources_before_loading_local_intelligence(self) -> None:
-        self.config.news_intel_auto_fetch_enabled = True
         pipeline = StockAnalysisPipeline.__new__(StockAnalysisPipeline)
-        pipeline.config = self.config
-
-        with patch("src.core.pipeline.IntelligenceService.refresh_auto_sources", return_value={"ok": True}) as refresh:
+        pipeline.config = MagicMock()
+        pipeline.config.get_effective_news_window_days.return_value = 3
+        
+        with patch("src.core.pipeline.IntelligenceService.perform_auto_fetch", return_value={"ok": True}) as refresh:
             context = pipeline._load_persisted_intelligence_context(
                 code="600519",
                 stock_name="贵州茅台",
@@ -95,9 +100,9 @@ class PersistedIntelligenceAnalysisIntegrationTestCase(unittest.TestCase):
         pipeline = StockAnalysisPipeline.__new__(StockAnalysisPipeline)
         pipeline.config = replace(self.config, news_intel_auto_fetch_enabled=False)
 
-        with patch("src.core.pipeline.IntelligenceService") as service_cls:
-            service = service_cls.return_value
-            service.refresh_auto_sources.return_value = {"ok": True}
+        with patch("src.core.pipeline.IntelligenceService") as MockService:
+            service = MockService.return_value
+            service.perform_auto_fetch.return_value = {"ok": True}
             service.list_items.return_value = {"items": [], "total": 0}
             context = pipeline._load_persisted_intelligence_context(
                 code="600519",
@@ -105,7 +110,7 @@ class PersistedIntelligenceAnalysisIntegrationTestCase(unittest.TestCase):
                 market="cn",
             )
 
-        service_cls.assert_called_once_with(config=pipeline.config)
+        MockService.assert_called_once_with(config=pipeline.config)
         self.assertIsNone(context)
 
     def test_pipeline_loads_symbol_intelligence_with_exchange_alias_scope(self) -> None:
@@ -209,26 +214,25 @@ class PersistedIntelligenceAnalysisIntegrationTestCase(unittest.TestCase):
         self.assertEqual(item["url"], "https://news.example.com/market")
 
     def test_market_review_refreshes_auto_sources_before_merging_local_intelligence(self) -> None:
-        self.config.news_intel_auto_fetch_enabled = True
-        analyzer = MarketAnalyzer(config=self.config, region="cn")
-
-        with patch("src.market_analyzer.IntelligenceService.refresh_auto_sources", return_value={"ok": True}) as refresh:
+        analyzer = MarketAnalyzer.__new__(MarketAnalyzer)
+        analyzer.region = "cn"
+        analyzer.config = MagicMock()
+        with patch("src.market_analyzer.IntelligenceService.perform_auto_fetch", return_value={"ok": True}) as refresh:
             merged = analyzer._merge_persisted_market_intelligence([])
-
-        refresh.assert_called_once()
+            refresh.assert_called_once()
         self.assertTrue(any(item.get("title") == "Policy support lifts market sentiment" for item in merged))
 
     def test_market_review_refreshes_auto_sources_with_analyzer_config(self) -> None:
         self.config.news_intel_auto_fetch_enabled = True
         analyzer = MarketAnalyzer(config=replace(self.config, news_intel_auto_fetch_enabled=False), region="cn")
 
-        with patch("src.market_analyzer.IntelligenceService") as service_cls:
-            service = service_cls.return_value
-            service.refresh_auto_sources.return_value = {"ok": True}
+        with patch("src.market_analyzer.IntelligenceService") as MockService:
+            service = MockService.return_value
+            service.perform_auto_fetch.return_value = {"ok": True}
             service.list_items.return_value = {"items": [], "total": 0}
             merged = analyzer._merge_persisted_market_intelligence([])
 
-        service_cls.assert_called_once_with(config=analyzer.config)
+        MockService.assert_called_once_with(config=analyzer.config)
         self.assertEqual(merged, [])
 
     def test_market_review_local_intelligence_kept_in_top_payload_when_search_news_filled(self) -> None:

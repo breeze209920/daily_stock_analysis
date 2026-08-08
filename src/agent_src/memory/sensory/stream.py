@@ -32,7 +32,7 @@ class SensoryStream:
         # 读取最新数据
         items = await stream.read(user_id, "quote", count=10)
     """
-    
+
     def __init__(
         self,
         stream_prefix: str = "sensory",
@@ -44,18 +44,18 @@ class SensoryStream:
         self.max_length = max_length
         self.logger = logging.getLogger("src.memory.sensory.SensoryStream")
         self._redis_manager = None
-    
+
     async def _get_redis(self):
         """延迟导入 redis_manager"""
         if self._redis_manager is None:
             from src.agent_core.managers import redis_manager
             self._redis_manager = redis_manager
         return self._redis_manager
-    
+
     def _build_stream_key(self, user_id: str, stream_type: str) -> str:
         """构建 Stream 键名"""
         return f"{self.stream_prefix}:{user_id}:{stream_type}"
-    
+
     async def push(
         self,
         user_id: str,
@@ -79,7 +79,7 @@ class SensoryStream:
         """
         redis = await self._get_redis()
         stream_key = self._build_stream_key(user_id, stream_type)
-        
+
         try:
             # 序列化数据
             entry = {
@@ -87,7 +87,7 @@ class SensoryStream:
                 "timestamp": datetime.utcnow().isoformat(),
                 "trace_id": trace_id or "",
             }
-            
+
             # 添加到 Stream (使用 XADD)
             client = redis._client
             stream_id = await client.xadd(
@@ -95,18 +95,18 @@ class SensoryStream:
                 entry,
                 maxlen=self.max_length,
             )
-            
+
             # 设置 TTL
             ttl = ttl_seconds or self.default_ttl_seconds
             await client.expire(stream_key, ttl)
-            
+
             self.logger.debug(f"[{trace_id}] Pushed to {stream_key}: {stream_id}")
             return stream_id
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Push failed: {e}")
             return None
-    
+
     async def read(
         self,
         user_id: str,
@@ -130,23 +130,23 @@ class SensoryStream:
         """
         redis = await self._get_redis()
         stream_key = self._build_stream_key(user_id, stream_type)
-        
+
         try:
             client = redis._client
             entries = await client.xrange(stream_key, min=last_id, count=count)
-            
+
             items = []
             for entry_id, fields in entries:
                 item = self._entry_to_item(entry_id, fields, user_id, stream_type)
                 if item:
                     items.append(item)
-            
+
             return items
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Read failed: {e}")
             return []
-    
+
     async def read_latest(
         self,
         user_id: str,
@@ -157,23 +157,23 @@ class SensoryStream:
         """读取最新的 N 条数据"""
         redis = await self._get_redis()
         stream_key = self._build_stream_key(user_id, stream_type)
-        
+
         try:
             client = redis._client
             entries = await client.xrevrange(stream_key, count=count)
-            
+
             items = []
             for entry_id, fields in reversed(entries):  # 恢复时间顺序
                 item = self._entry_to_item(entry_id, fields, user_id, stream_type)
                 if item:
                     items.append(item)
-            
+
             return items
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Read latest failed: {e}")
             return []
-    
+
     async def subscribe(
         self,
         user_id: str,
@@ -189,9 +189,9 @@ class SensoryStream:
         redis = await self._get_redis()
         stream_key = self._build_stream_key(user_id, stream_type)
         last_id = "$"  # 只读取新数据
-        
+
         client = redis._client
-        
+
         while True:
             try:
                 # 阻塞读取，超时 5 秒
@@ -200,7 +200,7 @@ class SensoryStream:
                     count=1,
                     block=5000,
                 )
-                
+
                 if result:
                     for stream_name, entries in result:
                         for entry_id, fields in entries:
@@ -208,11 +208,11 @@ class SensoryStream:
                             item = self._entry_to_item(entry_id, fields, user_id, stream_type)
                             if item:
                                 yield item
-                                
+
             except Exception as e:
                 self.logger.error(f"[{trace_id}] Subscribe error: {e}")
                 break
-    
+
     async def clear(
         self,
         user_id: str,
@@ -222,7 +222,7 @@ class SensoryStream:
         """清空指定流"""
         redis = await self._get_redis()
         stream_key = self._build_stream_key(user_id, stream_type)
-        
+
         try:
             client = redis._client
             await client.delete(stream_key)
@@ -231,7 +231,7 @@ class SensoryStream:
         except Exception as e:
             self.logger.error(f"[{trace_id}] Clear failed: {e}")
             return False
-    
+
     def _entry_to_item(
         self,
         entry_id: str,
@@ -244,9 +244,9 @@ class SensoryStream:
             # 解码字段
             data_str = fields.get(b"data", b"{}").decode()
             timestamp_str = fields.get(b"timestamp", b"").decode()
-            
+
             data = json.loads(data_str)
-            
+
             return SensoryMemoryItem(
                 id=entry_id.decode() if isinstance(entry_id, bytes) else entry_id,
                 content=json.dumps(data, ensure_ascii=False),

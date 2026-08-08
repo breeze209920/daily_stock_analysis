@@ -644,18 +644,22 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
               helpKey="settings.llm_channel.api_key"
               examples={['LLM_DEEPSEEK_API_KEY=sk-xxxx', 'LLM_OPENAI_API_KEYS=sk-key-1,sk-key-2']}
             />
-          <Input
-            id={apiKeyInputId}
-            type="password"
-            allowTogglePassword
-            iconType="key"
-            passwordVisible={visibleKey}
-            onPasswordVisibleChange={(nextVisible) => onToggleKeyVisibility(index, nextVisible)}
-            value={channel.apiKey}
-            disabled={busy}
-            onChange={(e) => onUpdate(index, 'apiKey', e.target.value)}
-            placeholder={channel.protocol === 'ollama' ? '本地 Ollama 可留空' : '支持多个 Key 逗号分隔'}
-          />
+          <form className="contents" onSubmit={(event) => event.preventDefault()}>
+            <input type="text" name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
+            <Input
+              id={apiKeyInputId}
+              type="password"
+              autoComplete="new-password"
+              allowTogglePassword
+              iconType="key"
+              passwordVisible={visibleKey}
+              onPasswordVisibleChange={(nextVisible) => onToggleKeyVisibility(index, nextVisible)}
+              value={channel.apiKey}
+              disabled={busy}
+              onChange={(e) => onUpdate(index, 'apiKey', e.target.value)}
+              placeholder={channel.protocol === 'ollama' ? '本地 Ollama 可留空' : '支持多个 Key 逗号分隔'}
+            />
+          </form>
           </div>
 
           <div className="space-y-3 rounded-xl border border-[var(--settings-border)] bg-[var(--settings-surface-hover)] p-3">

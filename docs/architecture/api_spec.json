@@ -3801,10 +3801,7 @@
             "enum": [
               "cn",
               "hk",
-              "us",
-              "jp",
-              "kr",
-              "tw"
+              "us"
             ],
             "title": "Market"
           },
@@ -5677,10 +5674,7 @@
                 "enum": [
                   "cn",
                   "hk",
-                  "us",
-                  "jp",
-                  "kr",
-                  "tw"
+                  "us"
                 ]
               },
               {
@@ -6817,6 +6811,15 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "dsa_session"
+      },
+      "OAuth2PasswordBearer": {
+        "type": "oauth2",
+        "flows": {
+          "password": {
+            "scopes": {},
+            "tokenUrl": "/api/v1/auth/login"
+          }
+        }
       }
     }
   }

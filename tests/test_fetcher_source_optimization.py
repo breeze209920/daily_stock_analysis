@@ -217,7 +217,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
         self.assertIsNotNone(quote)
         self.assertEqual(quote.code, "AAPL")
-        yfinance.get_realtime_quote.assert_called_once_with("AAPL")
+        yfinance.get_realtime_quote.assert_called_once_with("AAPL", force_refresh=False)
         longbridge.get_realtime_quote.assert_not_called()
 
     @patch("src.config.get_config")
@@ -247,8 +247,8 @@ class TestFetcherSourceOptimization(unittest.TestCase):
         self.assertIs(quote, yfinance_quote)
         self.assertEqual(quote.fallback_from, "longbridge")
         self.assertIsNotNone(quote.fetched_at)
-        longbridge.get_realtime_quote.assert_called_once_with("AAPL")
-        yfinance.get_realtime_quote.assert_called_once_with("AAPL")
+        longbridge.get_realtime_quote.assert_called_once_with("AAPL", force_refresh=False)
+        yfinance.get_realtime_quote.assert_called_once_with("AAPL", force_refresh=False)
 
     @patch("src.config.get_config")
     def test_us_daily_route_skips_temporarily_unavailable_longbridge(self, mock_get_config):

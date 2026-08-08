@@ -87,6 +87,7 @@ class AlertWorker:
         notifier: Optional[Any] = None,
         now_provider: Optional[Callable[[], float]] = None,
         fingerprint_ttl_seconds: int = ALERT_WORKER_FINGERPRINT_TTL_SECONDS,
+        price_debounce_count: Optional[int] = None,
     ) -> None:
         self.config_provider = config_provider or self._default_config_provider
         self.service = service or AlertService()
@@ -97,6 +98,8 @@ class AlertWorker:
         self._trigger_fingerprints: Dict[str, float] = {}
         self._trigger_fingerprint_ttls: Dict[str, int] = {}
         self._analysis_visibility_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+        self._trigger_candidates: Dict[str, List[float]] = {}
+        self._price_debounce_count_override = price_debounce_count
 
     @staticmethod
     def _default_config_provider():
@@ -140,6 +143,11 @@ class AlertWorker:
             logger.info("[AlertWorker] No active alert rules loaded")
             return stats
 
+        # 获取当前生效的防抖次数（默认 0，不防抖）
+        debounce_count = self._price_debounce_count_override
+        if debounce_count is None:
+            debounce_count = getattr(config, "alert_price_debounce_count", 0)
+
         monitor = EventMonitor()
         daily_cache: Dict[Any, Any] = {}
         self._analysis_visibility_cache = {}
@@ -161,6 +169,30 @@ class AlertWorker:
                 }
 
             record_status = result.get("record_status")
+
+            # 价格类警报防抖校验：必须连续确认突破方为有效，防止毛刺引起误触发
+            rule_type = getattr(runtime_rule.rule, "alert_type", None) or result.get("alert_type")
+            is_price_alert = isinstance(runtime_rule.rule, (PriceAlert, PriceChangeAlert)) or rule_type in {"price_cross", "price_change_percent"}
+
+            if is_price_alert and debounce_count > 1:
+                if record_status == "triggered":
+                    observed = result.get("observed_value") or 0.0
+                    candidates = self._trigger_candidates.setdefault(runtime_rule.key, [])
+                    candidates.append(observed)
+                    if len(candidates) < debounce_count:
+                        # 尚未连续确认足够次数，拦截并降级为未触发
+                        record_status = "not_triggered"
+                        result["record_status"] = "not_triggered"
+                        result["triggered"] = False
+                        result["reason"] = f"{result.get('reason') or result.get('message')} [防抖校验中: 已确认 {len(candidates)}/{debounce_count} 次]"
+                        result["message"] = result["reason"]
+                    else:
+                        # 确认成功，清空候选历史以放行触发
+                        self._trigger_candidates.pop(runtime_rule.key, None)
+                else:
+                    # 突破失败，立即归零防抖计数
+                    self._trigger_candidates.pop(runtime_rule.key, None)
+
             if record_status == "triggered":
                 self._attach_decision_signal_summary_safely(runtime_rule, result)
             if record_status in WRITABLE_TRIGGER_STATUSES:

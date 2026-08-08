@@ -211,7 +211,7 @@ class TokenBucket:
     """
     令牌桶算法实现，用于 API 频率控制
     """
-    
+
     def __init__(self, rate: float, capacity: int):
         """
         Args:
@@ -223,22 +223,22 @@ class TokenBucket:
         self.tokens = capacity
         self.last_time = time.monotonic()
         self._lock = asyncio.Lock()
-    
+
     async def acquire(self, tokens: int = 1) -> float:
         """获取令牌，返回需要等待的时间"""
         async with self._lock:
             now = time.monotonic()
             elapsed = now - self.last_time
-            
+
             self.tokens = min(self.capacity, self.tokens + elapsed * self.rate)
             self.last_time = now
-            
+
             if self.tokens >= tokens:
                 self.tokens -= tokens
                 return 0.0
-            
+
             return (tokens - self.tokens) / self.rate
-    
+
     async def wait_and_acquire(self, tokens: int = 1) -> None:
         """等待并获取令牌"""
         wait_time = await self.acquire(tokens)
@@ -254,67 +254,67 @@ class AsyncDataSourceAdapter(ABC):
     所有具体数据源适配器必须继承此类并实现相应方法。
     不支持的功能应返回 None 或空列表。
     """
-    
+
     def __init__(self):
         self._initialized = False
         self._priority: Optional[int] = None
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-    
+
     # ==================== 元信息 ====================
-    
+
     @property
     @abstractmethod
     def name(self) -> str:
         """数据源名称"""
         raise NotImplementedError
-    
+
     @property
     @abstractmethod
     def source_type(self) -> DataSourceType:
         """数据源类型"""
         raise NotImplementedError
-    
+
     @property
     @abstractmethod
     def capability(self) -> DataSourceCapability:
         """数据源能力"""
         raise NotImplementedError
-    
+
     @property
     def priority(self) -> int:
         """优先级 (数字越大优先级越高)"""
         if self._priority is not None:
             return self._priority
         return self._get_default_priority()
-    
+
     @abstractmethod
     def _get_default_priority(self) -> int:
         """默认优先级"""
         raise NotImplementedError
-    
+
     # ==================== 生命周期 ====================
-    
+
     @abstractmethod
     async def initialize(self) -> None:
         """初始化适配器"""
         raise NotImplementedError
-    
+
     @abstractmethod
     async def shutdown(self) -> None:
         """关闭适配器"""
         raise NotImplementedError
-    
+
     @abstractmethod
     async def is_available(self) -> bool:
         """检查适配器是否可用"""
         raise NotImplementedError
-    
+
     async def health_check(self) -> bool:
         """健康检查"""
         return await self.is_available()
-    
+
     # ==================== 股票基础信息 ====================
-    
+
     async def get_stock_basic(
         self,
         ts_code: Optional[str] = None,
@@ -322,9 +322,9 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取股票基础信息"""
         return []
-    
+
     # ==================== 日线数据 ====================
-    
+
     async def get_daily(
         self,
         ts_code: Optional[str] = None,
@@ -335,7 +335,7 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取日线行情数据"""
         return []
-    
+
     async def get_daily_basic(
         self,
         ts_code: Optional[str] = None,
@@ -345,9 +345,9 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取每日指标 (PE/PB/换手率/市值等)"""
         return []
-    
+
     # ==================== 实时行情 ====================
-    
+
     async def get_realtime_quotes(
         self,
         ts_codes: Optional[List[str]] = None,
@@ -359,13 +359,13 @@ class AsyncDataSourceAdapter(ABC):
             { "000001": {"close": 10.0, "pct_chg": 1.2, ...}, ... }
         """
         return {}
-    
+
     async def get_realtime_index_quotes(self) -> Dict[str, Dict[str, Any]]:
         """获取指数实时行情"""
         return {}
-    
+
     # ==================== 财务数据 ====================
-    
+
     async def get_financial_indicator(
         self,
         ts_code: str,
@@ -374,7 +374,7 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取财务指标"""
         return []
-    
+
     async def get_income_statement(
         self,
         ts_code: str,
@@ -383,7 +383,7 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取利润表"""
         return []
-    
+
     async def get_balance_sheet(
         self,
         ts_code: str,
@@ -392,7 +392,7 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取资产负债表"""
         return []
-    
+
     async def get_cashflow_statement(
         self,
         ts_code: str,
@@ -401,7 +401,7 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取现金流量表"""
         return []
-    
+
     async def get_financial_data(
         self,
         ts_code: str,
@@ -409,9 +409,9 @@ class AsyncDataSourceAdapter(ABC):
     ) -> Dict[str, Any]:
         """获取完整财务数据 (三大报表 + 指标)"""
         return {}
-    
+
     # ==================== 资金流向 ====================
-    
+
     async def get_moneyflow_industry(
         self,
         trade_date: Optional[str] = None,
@@ -420,7 +420,7 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取行业资金流向"""
         return []
-    
+
     async def get_moneyflow_concept(
         self,
         trade_date: Optional[str] = None,
@@ -429,7 +429,7 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取概念板块资金流向"""
         return []
-    
+
     async def get_moneyflow_hsgt(
         self,
         trade_date: Optional[str] = None,
@@ -438,9 +438,9 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取沪深港通资金流向"""
         return []
-    
+
     # ==================== 涨跌停 ====================
-    
+
     async def get_limit_list(
         self,
         trade_date: Optional[str] = None,
@@ -451,16 +451,16 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取涨跌停统计"""
         return []
-    
+
     async def get_stk_limit(
         self,
         trade_date: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """获取涨跌停价格"""
         return []
-    
+
     # ==================== 指数 ====================
-    
+
     async def get_index_basic(
         self,
         market: str = "SSE",
@@ -468,7 +468,7 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取指数基础信息"""
         return []
-    
+
     async def get_index_daily(
         self,
         ts_code: str,
@@ -477,9 +477,9 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取指数日线数据"""
         return []
-    
+
     # ==================== 交易日历 ====================
-    
+
     async def get_trade_calendar(
         self,
         start_date: str,
@@ -487,17 +487,17 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[str]:
         """获取交易日列表"""
         return []
-    
+
     async def get_latest_trade_date(self) -> Optional[str]:
         """获取最近交易日"""
         return None
-    
+
     async def is_trading_time(self) -> bool:
         """检查当前是否为交易时间"""
         from datetime import datetime
         now = datetime.now()
         current_time = now.hour * 100 + now.minute
-        
+
         # 上午 09:30 - 11:30
         if 930 <= current_time <= 1130:
             return True
@@ -505,9 +505,9 @@ class AsyncDataSourceAdapter(ABC):
         if 1300 <= current_time <= 1500:
             return True
         return False
-    
+
     # ==================== 新闻公告 ====================
-    
+
     async def get_news(
         self,
         ts_code: Optional[str] = None,
@@ -517,7 +517,7 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取新闻"""
         return []
-    
+
     async def get_stock_news(
         self,
         symbol: str,
@@ -525,9 +525,9 @@ class AsyncDataSourceAdapter(ABC):
     ) -> List[Dict[str, Any]]:
         """获取个股新闻"""
         return []
-    
+
     # ==================== K线数据 ====================
-    
+
     async def get_kline(
         self,
         code: str,
@@ -545,9 +545,9 @@ class AsyncDataSourceAdapter(ABC):
             adj: 复权类型 (None/qfq/hfq)
         """
         return []
-    
+
     # ==================== 辅助方法 ====================
-    
+
     def _safe_float(self, value) -> Optional[float]:
         """安全转换为浮点数"""
         try:
@@ -556,7 +556,7 @@ class AsyncDataSourceAdapter(ABC):
             return float(value)
         except (ValueError, TypeError):
             return None
-    
+
     def _safe_int(self, value, default: int = 0) -> int:
         """安全转换为整数，处理 NaN 和 None"""
         try:
@@ -565,25 +565,25 @@ class AsyncDataSourceAdapter(ABC):
             return int(float(value))  # 先转 float 再转 int，避免 "1.0" 这类字符串
         except (ValueError, TypeError):
             return default
-    
+
     def _normalize_ts_code(self, code: str) -> str:
         """
         标准化股票代码为 ts_code 格式 (如 000001.SZ)
         """
         code = str(code).strip().upper()
-        
+
         # 已经是标准格式
         if '.' in code:
             return code
-        
+
         # 去掉可能的前缀
         for prefix in ['SH', 'SZ', 'BJ']:
             if code.startswith(prefix):
                 code = code[2:]
                 break
-        
+
         code = code.zfill(6)
-        
+
         # 根据代码判断交易所
         if code.startswith(('60', '68', '90')):
             return f"{code}.SH"
@@ -593,7 +593,7 @@ class AsyncDataSourceAdapter(ABC):
             return f"{code}.BJ"
         else:
             return f"{code}.SZ"
-    
+
     def _extract_code(self, ts_code: str) -> str:
         """从 ts_code 提取纯数字代码"""
         return ts_code.split('.')[0] if '.' in ts_code else ts_code

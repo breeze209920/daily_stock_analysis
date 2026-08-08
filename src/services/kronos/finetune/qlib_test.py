@@ -8,15 +8,14 @@ import numpy as np
 import pandas as pd
 import torch
 from torch.utils.data import Dataset, DataLoader
-from tqdm import trange, tqdm
+from tqdm import tqdm
 from matplotlib import pyplot as plt
 
 import qlib
 from qlib.config import REG_CN
-from qlib.backtest import backtest, executor, CommonInfrastructure
+from qlib.backtest import backtest, executor
 from qlib.contrib.evaluate import risk_analysis
 from qlib.contrib.strategy import TopkDropoutStrategy
-from qlib.utils import flatten_dict
 from qlib.utils.time import Freq
 
 # Ensure project root is in the Python path

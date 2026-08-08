@@ -62,7 +62,7 @@ class BotMessage:
     mentions: List[str] = field(default_factory=list)
     timestamp: datetime = field(default_factory=datetime.now)
     raw_data: Dict[str, Any] = field(default_factory=dict)
-    
+
     def get_command_and_args(self, prefix: str = "/") -> tuple:
         """
         解析命令和参数
@@ -75,7 +75,7 @@ class BotMessage:
             如果不是命令，返回 (None, [])
         """
         text = self.content.strip()
-        
+
         # 检查是否以命令前缀开头
         if not text.startswith(prefix):
             # 尝试匹配中文命令（无前缀）
@@ -91,20 +91,20 @@ class BotMessage:
                     args = text[len(cn_cmd):].strip().split()
                     return en_cmd, args
             return None, []
-        
+
         # 去除前缀
         text = text[len(prefix):]
-        
+
         # 分割命令和参数
         parts = text.split()
         if not parts:
             return None, []
-        
+
         command = parts[0].lower()
         args = parts[1:] if len(parts) > 1 else []
-        
+
         return command, args
-    
+
     def is_command(self, prefix: str = "/") -> bool:
         """检查消息是否是命令"""
         cmd, _ = self.get_command_and_args(prefix)
@@ -130,17 +130,17 @@ class BotResponse:
     at_user: bool = True
     reply_to_message: bool = True
     extra: Dict[str, Any] = field(default_factory=dict)
-    
+
     @classmethod
     def text_response(cls, text: str, at_user: bool = True) -> 'BotResponse':
         """创建纯文本响应"""
         return cls(text=text, markdown=False, at_user=at_user)
-    
+
     @classmethod
     def markdown_response(cls, text: str, at_user: bool = True) -> 'BotResponse':
         """创建 Markdown 响应"""
         return cls(text=text, markdown=True, at_user=at_user)
-    
+
     @classmethod
     def error_response(cls, message: str) -> 'BotResponse':
         """创建错误响应"""
@@ -162,17 +162,17 @@ class WebhookResponse:
     status_code: int = 200
     body: Dict[str, Any] = field(default_factory=dict)
     headers: Dict[str, str] = field(default_factory=dict)
-    
+
     @classmethod
     def success(cls, body: Optional[Dict] = None) -> 'WebhookResponse':
         """创建成功响应"""
         return cls(status_code=200, body=body or {})
-    
+
     @classmethod
     def challenge(cls, challenge: str) -> 'WebhookResponse':
         """创建验证响应（用于平台 URL 验证）"""
         return cls(status_code=200, body={"challenge": challenge})
-    
+
     @classmethod
     def error(cls, message: str, status_code: int = 400) -> 'WebhookResponse':
         """创建错误响应"""

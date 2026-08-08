@@ -1,10 +1,54 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, LogIn, WifiOff, X, CreditCard, ServerCrash } from 'lucide-react';
 import { useGlobalAlertStore } from '../../stores/globalAlertStore';
 
+/** 网络异常弹窗自动重试：展示后延迟自动重连，最多尝试 2 次，避免用户反复手动点击 */
+const AUTO_RETRY_DELAY_MS = 4000;
+const MAX_AUTO_RETRY = 2;
+
 export const GlobalAlertModal: React.FC = () => {
-  const { alertType, retryCallback, hideAlert } = useGlobalAlertStore();
+  const { alertType, retryCallback, detail, hideAlert } = useGlobalAlertStore();
+  const [isOnline, setIsOnline] = useState(
+    () => typeof navigator === 'undefined' || navigator.onLine,
+  );
+  const autoRetryCountRef = useRef(0);
+  const prevTypeRef = useRef(alertType);
+
+  // 监听浏览器在线状态：离线提示「网络已断开」，恢复后自动重连
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // 网络异常弹窗自动重试：仅对「新一次网络故障」重置次数；
+  // 重试失败重新投递同一类型弹窗时不清零，避免无限自动重试。
+  useEffect(() => {
+    if (prevTypeRef.current !== alertType) {
+      prevTypeRef.current = alertType;
+      autoRetryCountRef.current = 0;
+    }
+  }, [alertType]);
+
+  useEffect(() => {
+    if (alertType !== 'network_error') return;
+    if (!isOnline || !retryCallback || autoRetryCountRef.current >= MAX_AUTO_RETRY) return;
+    autoRetryCountRef.current += 1;
+    const timer = window.setTimeout(() => {
+      Promise.resolve(retryCallback())
+        .then(() => hideAlert()) // 重试成功：网络已恢复，自动关闭弹窗，避免一直挂屏
+        .catch(() => {
+          /* 重试仍失败：保留弹窗等待用户操作 */
+        });
+    }, AUTO_RETRY_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [alertType, isOnline, retryCallback, hideAlert]);
 
   if (!alertType) return null;
 
@@ -39,13 +83,15 @@ export const GlobalAlertModal: React.FC = () => {
       onAction = handleGoToLogin;
       break;
     case 'network_error':
-      title = '网络连接异常';
-      message = '无法连接服务器，请检查您的网络设置后重试。';
+      title = isOnline ? '网络连接异常' : '网络已断开';
+      message = isOnline
+        ? (detail ?? '无法连接服务器，系统已自动重试。请检查网络设置后重试，或稍后再试。')
+        : '当前网络已断开，恢复网络后将自动重新连接。';
       icon = <WifiOff className="h-6 w-6 text-red-500" />;
       actionText = '重试连接';
       onAction = () => {
         hideAlert();
-        if (retryCallback) retryCallback();
+        if (retryCallback) void retryCallback();
       };
       break;
     case 'payment_required':
@@ -105,6 +151,16 @@ export const GlobalAlertModal: React.FC = () => {
           >
             {actionText}
           </button>
+
+          {(alertType === 'network_error' || alertType === 'gateway_error') && (
+            <button
+              type="button"
+              onClick={hideAlert}
+              className="mt-2 w-full rounded-lg px-4 py-2 text-xs text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
+            >
+              稍后再说
+            </button>
+          )}
         </div>
       </div>
     </div>

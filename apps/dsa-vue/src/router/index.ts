@@ -116,32 +116,6 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '自选股' },
       },
       
-      // 策略
-      {
-        path: 'strategies',
-        name: 'StrategyList',
-        component: () => import('@/views/strategy/StrategyListView.vue'),
-        meta: { title: '市场监听' },
-      },
-      {
-        path: 'strategies/new',
-        name: 'StrategyCreate',
-        component: () => import('@/views/strategy/StrategyEditView.vue'),
-        meta: { title: '创建策略' },
-      },
-      {
-        path: 'strategies/:id',
-        name: 'StrategyDetail',
-        component: () => import('@/views/strategy/StrategyDetailView.vue'),
-        meta: { title: '策略详情' },
-      },
-      {
-        path: 'strategies/:id/edit',
-        name: 'StrategyEdit',
-        component: () => import('@/views/strategy/StrategyEditView.vue'),
-        meta: { title: '编辑策略' },
-      },
-      
       // 设置
       {
         path: 'settings',

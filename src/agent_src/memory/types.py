@@ -5,7 +5,7 @@
 """
 
 from enum import Enum
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional
 from datetime import datetime
 from pydantic import BaseModel, Field
 import uuid
@@ -48,28 +48,28 @@ class MemoryMetadata(BaseModel):
     user_id: str = Field(description="用户ID")
     session_id: Optional[str] = Field(default=None, description="会话ID")
     visibility: MemoryVisibility = Field(default=MemoryVisibility.PRIVATE)
-    
+
     # 时间字段
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
     accessed_at: datetime = Field(default_factory=datetime.utcnow)
     expires_at: Optional[datetime] = Field(default=None, description="过期时间")
-    
+
     # 遗忘机制
     decay_strategy: DecayStrategy = Field(default=DecayStrategy.ACCESS_DECAY)
     access_count: int = Field(default=0, description="访问次数")
     importance_score: float = Field(default=0.5, ge=0, le=1, description="重要性分数")
-    
+
     # 业务字段
     ts_code: Optional[str] = Field(default=None, description="股票代码")
     ts_codes: List[str] = Field(default_factory=list, description="关联股票列表")
     source: Optional[str] = Field(default=None, description="数据来源")
     category: Optional[str] = Field(default=None, description="分类")
     tags: List[str] = Field(default_factory=list, description="标签")
-    
+
     # 扩展字段
     extra: Dict[str, Any] = Field(default_factory=dict)
-    
+
     class Config:
         extra = "allow"
 
@@ -112,39 +112,39 @@ class BaseMemoryItem(BaseModel):
     memory_type: MemoryType
     content: str = Field(description="文本内容")
     metadata: MemoryMetadata
-    
+
     # 向量表示 (长期记忆使用)
     vector: List[float] = Field(default_factory=list)
-    
+
     # 检索相关
     score: Optional[float] = Field(default=None, description="相似度/相关性分数")
-    
+
     class Config:
         extra = "allow"
-    
+
     def touch(self) -> None:
         """更新访问时间和计数"""
         self.metadata.accessed_at = datetime.utcnow()
         self.metadata.access_count += 1
-    
+
     def is_expired(self) -> bool:
         """检查是否过期"""
         if self.metadata.expires_at is None:
             return False
         return datetime.utcnow() > self.metadata.expires_at
-    
+
     def calculate_decay_score(self) -> float:
         """计算衰减后的重要性分数"""
         if self.metadata.decay_strategy == DecayStrategy.NEVER:
             return self.metadata.importance_score
-        
+
         # 时间衰减因子
         hours_since_access = (datetime.utcnow() - self.metadata.accessed_at).total_seconds() / 3600
         time_decay = 0.95 ** (hours_since_access / 24)  # 每天衰减 5%
-        
+
         # 访问频率因子
         access_factor = min(1.0, self.metadata.access_count / 10)
-        
+
         # 综合分数
         return self.metadata.importance_score * time_decay * (0.5 + 0.5 * access_factor)
 
@@ -168,7 +168,7 @@ class LongTermMemoryItem(BaseMemoryItem):
     """长期记忆项"""
     memory_type: MemoryType = MemoryType.LONG_TERM
     subtype: LongTermMemoryType = Field(description="长期记忆子类型")
-    
+
     # Neo4j 图相关
     node_id: Optional[str] = Field(default=None, description="Neo4j 节点ID")
     relationships: List[Dict[str, Any]] = Field(default_factory=list, description="关联关系")
@@ -189,7 +189,7 @@ class SearchResult(BaseModel):
     items: List[BaseMemoryItem] = Field(default_factory=list)
     total_count: int = 0
     query_time_ms: float = 0
-    
+
 
 class ConsolidationResult(BaseModel):
     """巩固结果 (工作记忆 → 长期记忆)"""

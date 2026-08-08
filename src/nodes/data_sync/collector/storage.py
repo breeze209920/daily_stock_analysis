@@ -28,7 +28,7 @@ class NewsStorage:
         # 批量存储
         result = await storage.save_batch(news_items)
     """
-    
+
     def __init__(
         self,
         mongo_collection: str = "news",
@@ -37,11 +37,11 @@ class NewsStorage:
         self.mongo_collection = mongo_collection
         self.milvus_collection = milvus_collection
         self.logger = logging.getLogger("src.collector.NewsStorage")
-        
+
         self._mongo_manager = None
         self._milvus_manager = None
         self._llm_manager = None
-    
+
     async def _get_mongo(self):
         if self._mongo_manager is None:
             from src.agent_core.managers import mongo_manager
@@ -49,7 +49,7 @@ class NewsStorage:
                 await mongo_manager.initialize()
             self._mongo_manager = mongo_manager
         return self._mongo_manager
-    
+
     async def _get_milvus(self):
         if self._milvus_manager is None:
             from src.agent_core.managers import milvus_manager
@@ -57,7 +57,7 @@ class NewsStorage:
                 await milvus_manager.initialize()
             self._milvus_manager = milvus_manager
         return self._milvus_manager
-    
+
     async def _get_llm(self):
         if self._llm_manager is None:
             from src.agent_core.managers import llm_manager
@@ -65,7 +65,7 @@ class NewsStorage:
                 await llm_manager.initialize()
             self._llm_manager = llm_manager
         return self._llm_manager
-    
+
     async def save(
         self,
         item: NewsItem,
@@ -85,7 +85,7 @@ class NewsStorage:
         """
         mongo = await self._get_mongo()
         milvus = await self._get_milvus()
-        
+
         try:
             # 生成向量
             if generate_vector and not item.vector:
@@ -94,7 +94,7 @@ class NewsStorage:
                 vectors = await llm.embedding([text])
                 if vectors:
                     item.vector = vectors[0]
-            
+
             # 存入 MongoDB
             mongo_doc = {
                 "_id": item.id,
@@ -128,7 +128,7 @@ class NewsStorage:
                 "mentioned_persons": item.mentioned_persons,
                 "mentioned_amounts": item.mentioned_amounts,
             }
-            
+
             try:
                 await mongo.insert_one(self.mongo_collection, mongo_doc)
             except Exception:
@@ -139,7 +139,7 @@ class NewsStorage:
                     {"$set": mongo_doc},
                     upsert=True,
                 )
-            
+
             # 存入 Milvus
             if item.vector:
                 milvus_data = {
@@ -154,19 +154,19 @@ class NewsStorage:
                     "created_at": item.collect_time.isoformat(),
                     "importance_score": 0.5,
                 }
-                
+
                 await milvus.insert(
                     collection=self.milvus_collection,
                     vectors=[item.vector],
                     metadata=[milvus_data],
                 )
-            
+
             return True
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Save news failed: {e}")
             return False
-    
+
     async def save_batch(
         self,
         items: List[NewsItem],
@@ -187,29 +187,29 @@ class NewsStorage:
             存储结果
         """
         result = CollectResult(total_fetched=len(items))
-        
+
         if not items:
             return result
-        
+
         mongo = await self._get_mongo()
         milvus = await self._get_milvus()
         llm = await self._get_llm()
-        
+
         try:
             # 批量生成向量
             if generate_vectors:
                 items_need_vector = [item for item in items if not item.vector]
-                
+
                 for i in range(0, len(items_need_vector), batch_size):
                     batch = items_need_vector[i:i + batch_size]
                     texts = [item.get_text_for_embedding() for item in batch]
-                    
+
                     vectors = await llm.embedding(texts)
-                    
+
                     if vectors:
                         for item, vector in zip(batch, vectors):
                             item.vector = vector
-            
+
             # 批量存入 MongoDB
             mongo_docs = []
             for item in items:
@@ -245,7 +245,7 @@ class NewsStorage:
                     "mentioned_persons": item.mentioned_persons,
                     "mentioned_amounts": item.mentioned_amounts,
                 })
-            
+
             # 使用 upsert 避免重复
             for doc in mongo_docs:
                 try:
@@ -260,10 +260,10 @@ class NewsStorage:
                 except Exception as e:
                     self.logger.warning(f"[{trace_id}] Insert doc failed: {e}")
                     result.failed_count += 1
-            
+
             # 批量存入 Milvus
             items_with_vector = [item for item in items if item.vector]
-            
+
             for item in items_with_vector:
                 try:
                     milvus_data = {
@@ -278,7 +278,7 @@ class NewsStorage:
                         "created_at": item.collect_time.isoformat(),
                         "importance_score": 0.5,
                     }
-                    
+
                     await milvus.insert(
                         collection=self.milvus_collection,
                         vectors=[item.vector],
@@ -286,19 +286,19 @@ class NewsStorage:
                     )
                 except Exception as e:
                     self.logger.warning(f"[{trace_id}] Insert vector failed: {e}")
-            
+
             self.logger.info(
                 f"[{trace_id}] Saved {result.new_count} news items, "
                 f"failed: {result.failed_count}"
             )
-            
+
             return result
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Save batch failed: {e}")
             result.errors.append(str(e))
             return result
-    
+
     async def exists(
         self,
         item_id: str,
@@ -306,13 +306,13 @@ class NewsStorage:
     ) -> bool:
         """检查新闻是否已存在"""
         mongo = await self._get_mongo()
-        
+
         try:
             doc = await mongo.find_one(self.mongo_collection, {"_id": item_id})
             return doc is not None
         except Exception:
             return False
-    
+
     async def get(
         self,
         item_id: str,
@@ -320,7 +320,7 @@ class NewsStorage:
     ) -> Optional[NewsItem]:
         """获取新闻"""
         mongo = await self._get_mongo()
-        
+
         try:
             doc = await mongo.find_one(self.mongo_collection, {"_id": item_id})
             if doc:
@@ -329,7 +329,7 @@ class NewsStorage:
         except Exception as e:
             self.logger.error(f"[{trace_id}] Get news failed: {e}")
             return None
-    
+
     async def get_recent(
         self,
         limit: int = 100,
@@ -339,27 +339,27 @@ class NewsStorage:
     ) -> List[NewsItem]:
         """获取最近的新闻"""
         mongo = await self._get_mongo()
-        
+
         try:
             query = {}
             if source:
                 query["source"] = source
             if category:
                 query["category"] = category
-            
+
             docs = await mongo.find_many(
                 self.mongo_collection,
                 query,
                 sort=[("collect_time", -1)],
                 limit=limit,
             )
-            
+
             return [self._doc_to_item(doc) for doc in docs]
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Get recent failed: {e}")
             return []
-    
+
     async def count(
         self,
         source: Optional[str] = None,
@@ -368,18 +368,18 @@ class NewsStorage:
     ) -> int:
         """统计新闻数量"""
         mongo = await self._get_mongo()
-        
+
         try:
             query = {}
             if source:
                 query["source"] = source
             if category:
                 query["category"] = category
-            
+
             return await mongo.count(self.mongo_collection, query)
         except Exception:
             return 0
-    
+
     def _doc_to_item(self, doc: Dict[str, Any]) -> NewsItem:
         """将 MongoDB 文档转换为 NewsItem"""
         from .types import (
@@ -389,7 +389,7 @@ class NewsStorage:
             ImpactScope,
             PolicyLevel,
         )
-        
+
         # 解析枚举字段
         sentiment = None
         if doc.get("sentiment"):
@@ -397,21 +397,21 @@ class NewsStorage:
                 sentiment = Sentiment(doc["sentiment"])
             except ValueError:
                 pass
-        
+
         impact_scope = None
         if doc.get("impact_scope"):
             try:
                 impact_scope = ImpactScope(doc["impact_scope"])
             except ValueError:
                 pass
-        
+
         policy_level = None
         if doc.get("policy_level"):
             try:
                 policy_level = PolicyLevel(doc["policy_level"])
             except ValueError:
                 pass
-        
+
         return NewsItem(
             id=doc["_id"],
             title=doc.get("title", ""),

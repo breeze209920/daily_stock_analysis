@@ -7,7 +7,6 @@
 
 import asyncio
 import inspect
-import json
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Union, get_type_hints
@@ -24,7 +23,7 @@ class ToolParameter:
     required: bool = True
     enum: Optional[List[str]] = None
     default: Any = None
-    
+
     def to_json_schema(self) -> dict:
         """转换为 JSON Schema 格式"""
         schema = {
@@ -47,17 +46,17 @@ class ToolDefinition:
     handler: Callable
     category: str = "data"  # data | search | analysis | action
     tags: List[str] = field(default_factory=list)
-    
+
     def to_openai_tool(self) -> dict:
         """转换为 OpenAI Function Calling 格式"""
         properties = {}
         required = []
-        
+
         for p in self.parameters:
             properties[p.name] = p.to_json_schema()
             if p.required:
                 required.append(p.name)
-        
+
         return {
             "type": "function",
             "function": {
@@ -70,17 +69,17 @@ class ToolDefinition:
                 },
             },
         }
-    
+
     def to_anthropic_tool(self) -> dict:
         """转换为 Anthropic Tool 格式"""
         properties = {}
         required = []
-        
+
         for p in self.parameters:
             properties[p.name] = p.to_json_schema()
             if p.required:
                 required.append(p.name)
-        
+
         return {
             "name": self.name,
             "description": self.description,
@@ -110,56 +109,56 @@ class ToolRegistry:
         # 执行工具
         result = await registry.execute("get_quote", stock_code="000001.SZ")
     """
-    
+
     _instance: Optional["ToolRegistry"] = None
-    
+
     def __new__(cls):
         if cls._instance is None:
             cls._instance = super().__new__(cls)
             cls._instance._tools: Dict[str, ToolDefinition] = {}
             cls._instance._initialized = False
         return cls._instance
-    
+
     def __init__(self):
         if not self._initialized:
             self._tools: Dict[str, ToolDefinition] = {}
             self._initialized = True
-    
+
     def register(self, tool: ToolDefinition) -> None:
         """注册工具"""
         self._tools[tool.name] = tool
         logger.debug(f"Registered tool: {tool.name} ({tool.category})")
-    
+
     def unregister(self, name: str) -> bool:
         """注销工具"""
         if name in self._tools:
             del self._tools[name]
             return True
         return False
-    
+
     def get(self, name: str) -> Optional[ToolDefinition]:
         """获取工具定义"""
         return self._tools.get(name)
-    
+
     def get_or_raise(self, name: str) -> ToolDefinition:
         """获取工具定义，不存在则抛出异常"""
         tool = self.get(name)
         if tool is None:
             raise KeyError(f"Tool not found: {name}")
         return tool
-    
+
     def list_all(self) -> List[str]:
         """列出所有工具名称"""
         return list(self._tools.keys())
-    
+
     def list_by_category(self, category: str) -> List[ToolDefinition]:
         """按分类列出工具"""
         return [t for t in self._tools.values() if t.category == category]
-    
+
     def list_by_tag(self, tag: str) -> List[ToolDefinition]:
         """按标签列出工具"""
         return [t for t in self._tools.values() if tag in t.tags]
-    
+
     def to_openai_tools(self, names: List[str] = None) -> List[dict]:
         """转换为 OpenAI Function Calling 格式"""
         if names is None:
@@ -167,7 +166,7 @@ class ToolRegistry:
         else:
             tools = [self._tools[n] for n in names if n in self._tools]
         return [t.to_openai_tool() for t in tools]
-    
+
     def to_anthropic_tools(self, names: List[str] = None) -> List[dict]:
         """转换为 Anthropic Tool 格式"""
         if names is None:
@@ -175,7 +174,7 @@ class ToolRegistry:
         else:
             tools = [self._tools[n] for n in names if n in self._tools]
         return [t.to_anthropic_tool() for t in tools]
-    
+
     async def execute(self, name: str, **kwargs) -> Any:
         """
         执行工具
@@ -190,23 +189,23 @@ class ToolRegistry:
         tool = self.get(name)
         if not tool:
             raise KeyError(f"Tool '{name}' not found")
-        
+
         logger.debug(f"Executing tool: {name} with args: {list(kwargs.keys())}")
-        
+
         # 检查是否为异步函数
         if asyncio.iscoroutinefunction(tool.handler):
             result = await tool.handler(**kwargs)
         else:
             result = tool.handler(**kwargs)
-        
+
         return result
-    
+
     def get_stats(self) -> Dict[str, Any]:
         """获取注册统计"""
         categories = {}
         for tool in self._tools.values():
             categories[tool.category] = categories.get(tool.category, 0) + 1
-        
+
         return {
             "total": len(self._tools),
             "categories": categories,
@@ -230,7 +229,7 @@ def _infer_type(annotation) -> str:
     """从 Python 类型注解推断 JSON Schema 类型"""
     if annotation is inspect.Parameter.empty:
         return "string"
-    
+
     # 处理 Optional 类型
     origin = getattr(annotation, "__origin__", None)
     if origin is Union:
@@ -239,7 +238,7 @@ def _infer_type(annotation) -> str:
         non_none = [a for a in args if a is not type(None)]
         if non_none:
             return _infer_type(non_none[0])
-    
+
     return _TYPE_MAP.get(annotation, "string")
 
 
@@ -269,20 +268,20 @@ def tool(
     def decorator(func: Callable) -> Callable:
         tool_name = name or func.__name__
         tool_desc = description or (func.__doc__ or "").split("\n")[0].strip()
-        
+
         # 解析函数签名
         sig = inspect.signature(func)
         hints = get_type_hints(func) if hasattr(func, "__annotations__") else {}
-        
+
         # 解析参数
         parameters = []
         for param_name, param in sig.parameters.items():
             if param_name in ("self", "cls"):
                 continue
-            
+
             # 推断类型
             param_type = _infer_type(hints.get(param_name, param.annotation))
-            
+
             # 从 docstring 获取描述
             param_desc = f"参数 {param_name}"
             if func.__doc__:
@@ -292,11 +291,11 @@ def tool(
                 match = re.search(pattern, func.__doc__)
                 if match:
                     param_desc = match.group(1).strip()
-            
+
             # 是否必需
             is_required = param.default is inspect.Parameter.empty
             default_value = None if is_required else param.default
-            
+
             parameters.append(ToolParameter(
                 name=param_name,
                 type=param_type,
@@ -304,7 +303,7 @@ def tool(
                 required=is_required,
                 default=default_value,
             ))
-        
+
         # 创建工具定义
         tool_def = ToolDefinition(
             name=tool_name,
@@ -314,15 +313,15 @@ def tool(
             category=category,
             tags=tags or [],
         )
-        
+
         # 注册到全局注册中心
         tool_registry.register(tool_def)
-        
+
         # 保存工具定义到函数属性
         func._tool_definition = tool_def
-        
+
         return func
-    
+
     return decorator
 
 

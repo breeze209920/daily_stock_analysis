@@ -39,7 +39,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
     - 需要付费 Token
     - 有 API 调用频率限制
     """
-    
+
     # 财务指标核心字段
     FINA_INDICATOR_FIELDS = ",".join([
         "ts_code", "ann_date", "end_date",
@@ -55,14 +55,14 @@ class TushareAdapter(AsyncDataSourceAdapter):
         "ebit", "ebitda", "op_income",
         "q_netprofit_yoy", "q_netprofit_qoq", "q_sales_yoy", "q_sales_qoq",
     ])
-    
+
     # 三大核心指数
     CORE_INDEX_CODES = [
         "000001.SH",  # 上证指数
         "399001.SZ",  # 深证成指
         "399006.SZ",  # 创业板指
     ]
-    
+
     def __init__(self, token: Optional[str] = None):
         """
         Args:
@@ -73,17 +73,17 @@ class TushareAdapter(AsyncDataSourceAdapter):
         self._ts = None      # tushare 模块
         self._pro = None     # tushare pro api
         self._bucket: Optional[TokenBucket] = None
-    
+
     # ==================== 元信息 ====================
-    
+
     @property
     def name(self) -> str:
         return "tushare"
-    
+
     @property
     def source_type(self) -> DataSourceType:
         return DataSourceType.TUSHARE
-    
+
     @property
     def capability(self) -> DataSourceCapability:
         return DataSourceCapability(
@@ -99,17 +99,17 @@ class TushareAdapter(AsyncDataSourceAdapter):
             news=True,
             kline=True,
         )
-    
+
     def _get_default_priority(self) -> int:
         return 100  # 最高优先级
-    
+
     # ==================== 生命周期 ====================
-    
+
     async def initialize(self) -> None:
         """初始化 Tushare 连接"""
         if self._initialized:
             return
-        
+
         # 获取 token
         token = self._token
         if not token:
@@ -119,13 +119,13 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     token = settings.tushare.token.get_secret_value()
             except Exception:
                 pass
-        
+
         if not token:
             self.logger.warning("Tushare token not configured")
             return
-        
+
         self.logger.info("Initializing Tushare adapter...")
-        
+
         try:
             import tushare as ts
             ts.set_token(token)
@@ -137,7 +137,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
             self.logger.info("Tushare adapter initialized ✓")
         except Exception as e:
             self.logger.error(f"Failed to initialize Tushare: {e}")
-    
+
     async def shutdown(self) -> None:
         """关闭适配器"""
         self._ts = None
@@ -145,23 +145,23 @@ class TushareAdapter(AsyncDataSourceAdapter):
         self._bucket = None
         self._initialized = False
         self.logger.info("Tushare adapter shutdown")
-    
+
     async def is_available(self) -> bool:
         """检查是否可用"""
         return self._initialized and self._pro is not None
-    
+
     async def _call_api(self, api_name: str, **kwargs) -> pd.DataFrame:
         """调用 Tushare API"""
         if not await self.is_available():
             raise RuntimeError("Tushare adapter not initialized")
-        
+
         loop = asyncio.get_event_loop()
         api_func = getattr(self._pro, api_name)
         result = await loop.run_in_executor(None, lambda: api_func(**kwargs))
         return result
-    
+
     # ==================== 股票基础信息 ====================
-    
+
     async def get_stock_basic(
         self,
         ts_code: Optional[str] = None,
@@ -175,16 +175,16 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {"list_status": list_status}
             if ts_code:
                 params["ts_code"] = ts_code
-            
+
             df = await self._call_api("stock_basic", **params)
             if df.empty:
                 return []
-            
+
             records: List[StockBasicRecord] = []
             for _, row in df.iterrows():
                 code = str(row.get("ts_code", ""))
@@ -198,14 +198,14 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     "list_date": str(row.get("list_date", "") or ""),
                     "list_status": str(row.get("list_status", "L")),
                 })
-            
+
             return records
         except Exception as e:
             self.logger.error(f"Failed to get stock_basic: {e}")
             return []
-    
+
     # ==================== 日线数据 ====================
-    
+
     async def get_daily(
         self,
         ts_code: Optional[str] = None,
@@ -222,7 +222,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {"adj": adj}
             if ts_code:
@@ -233,11 +233,11 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 params["start_date"] = start_date
             if end_date:
                 params["end_date"] = end_date
-            
+
             df = await self._call_api("daily", **params)
             if df.empty:
                 return []
-            
+
             records: List[DailyRecord] = []
             for _, row in df.iterrows():
                 records.append({
@@ -253,12 +253,12 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     "vol": self._safe_float(row.get("vol")),
                     "amount": self._safe_float(row.get("amount")),
                 })
-            
+
             return records
         except Exception as e:
             self.logger.error(f"Failed to get daily: {e}")
             return []
-    
+
     async def get_daily_basic(
         self,
         ts_code: Optional[str] = None,
@@ -276,7 +276,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {}
             if ts_code:
@@ -287,17 +287,17 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 params["start_date"] = start_date
             if end_date:
                 params["end_date"] = end_date
-            
+
             df = await self._call_api("daily_basic", **params)
             if df.empty:
                 return []
-            
+
             records: List[DailyBasicRecord] = []
             for _, row in df.iterrows():
                 # Tushare 市值单位是万元，转换为亿元
                 total_mv_wan = self._safe_float(row.get("total_mv"))
                 circ_mv_wan = self._safe_float(row.get("circ_mv"))
-                
+
                 records.append({
                     "ts_code": str(row.get("ts_code", "")),
                     "trade_date": str(row.get("trade_date", "")),
@@ -317,14 +317,14 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     "total_mv": total_mv_wan / 10000 if total_mv_wan else None,
                     "circ_mv": circ_mv_wan / 10000 if circ_mv_wan else None,
                 })
-            
+
             return records
         except Exception as e:
             self.logger.error(f"Failed to get daily_basic: {e}")
             return []
-    
+
     # ==================== 实时行情 ====================
-    
+
     async def get_realtime_quotes(
         self,
         ts_codes: Optional[List[str]] = None,
@@ -337,23 +337,22 @@ class TushareAdapter(AsyncDataSourceAdapter):
         Returns:
             Dict[code, RealtimeQuoteRecord]: 以6位代码为key的实时行情字典
         """
-        import tushare as ts
 
         if not await self.is_available() or self._ts is None:
             return {}
-        
+
         if not ts_codes:
             return {}
-        
+
         result: Dict[str, RealtimeQuoteRecord] = {}
-        
+
         for i in range(0, len(ts_codes), batch_size):
             batch_codes = ts_codes[i:i + batch_size]
-            
+
             try:
                 ts_code_str = ",".join(batch_codes)
                 loop = asyncio.get_event_loop()
-                
+
                 df = await asyncio.wait_for(
                     loop.run_in_executor(
                         None,
@@ -361,7 +360,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     ),
                     timeout=timeout
                 )
-                
+
                 if df is not None and not df.empty:
                     for _, row in df.iterrows():
                         ts_code = row.get("TS_CODE") or row.get("ts_code", "")
@@ -378,17 +377,17 @@ class TushareAdapter(AsyncDataSourceAdapter):
                                 "vol": self._safe_float(row.get("VOL") or row.get("vol")),
                                 "amount": self._safe_float(row.get("AMOUNT") or row.get("amount")),
                             }
-                
+
             except asyncio.TimeoutError:
                 self.logger.warning(f"Realtime quote batch timeout")
             except Exception as e:
                 self.logger.error(f"Failed to get realtime quote: {e}")
-            
+
             if i + batch_size < len(ts_codes):
                 await asyncio.sleep(0.1)
-        
+
         return result
-    
+
     async def get_realtime_index_quotes(self) -> Dict[str, RealtimeQuoteRecord]:
         """
         获取三大指数实时行情
@@ -398,9 +397,9 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available() or self._ts is None:
             return {}
-        
+
         result: Dict[str, RealtimeQuoteRecord] = {}
-        
+
         try:
             ts_code_str = ",".join(self.CORE_INDEX_CODES)
             loop = asyncio.get_event_loop()
@@ -408,7 +407,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 None,
                 lambda: self._ts.realtime_quote(ts_code=ts_code_str)
             )
-            
+
             if df is not None and not df.empty:
                 for _, row in df.iterrows():
                     ts_code = row.get("TS_CODE") or row.get("ts_code", "")
@@ -426,11 +425,11 @@ class TushareAdapter(AsyncDataSourceAdapter):
                         }
         except Exception as e:
             self.logger.error(f"Failed to get realtime index quote: {e}")
-        
+
         return result
-    
+
     # ==================== 财务数据 ====================
-    
+
     async def get_financial_indicator(
         self,
         ts_code: str,
@@ -440,7 +439,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """获取财务指标"""
         if not await self.is_available() or not ts_code:
             return []
-        
+
         try:
             params = {
                 "ts_code": ts_code,
@@ -448,20 +447,20 @@ class TushareAdapter(AsyncDataSourceAdapter):
             }
             if period:
                 params["period"] = period
-            
+
             df = await self._call_api("fina_indicator", **params)
             records = df.to_dict("records") if not df.empty else []
-            
+
             records.sort(key=lambda x: x.get("end_date", ""), reverse=True)
-            
+
             if limit and len(records) > limit:
                 records = records[:limit]
-            
+
             return records
         except Exception as e:
             self.logger.warning(f"Failed to get fina_indicator for {ts_code}: {e}")
             return []
-    
+
     async def get_income_statement(
         self,
         ts_code: str,
@@ -471,24 +470,24 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """获取利润表"""
         if not await self.is_available() or not ts_code:
             return []
-        
+
         try:
             params = {"ts_code": ts_code}
             if period:
                 params["period"] = period
-            
+
             df = await self._call_api("income", **params)
             records = df.to_dict("records") if not df.empty else []
             records.sort(key=lambda x: x.get("end_date", ""), reverse=True)
-            
+
             if limit and len(records) > limit:
                 records = records[:limit]
-            
+
             return records
         except Exception as e:
             self.logger.warning(f"Failed to get income for {ts_code}: {e}")
             return []
-    
+
     async def get_balance_sheet(
         self,
         ts_code: str,
@@ -498,24 +497,24 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """获取资产负债表"""
         if not await self.is_available() or not ts_code:
             return []
-        
+
         try:
             params = {"ts_code": ts_code}
             if period:
                 params["period"] = period
-            
+
             df = await self._call_api("balancesheet", **params)
             records = df.to_dict("records") if not df.empty else []
             records.sort(key=lambda x: x.get("end_date", ""), reverse=True)
-            
+
             if limit and len(records) > limit:
                 records = records[:limit]
-            
+
             return records
         except Exception as e:
             self.logger.warning(f"Failed to get balancesheet for {ts_code}: {e}")
             return []
-    
+
     async def get_cashflow_statement(
         self,
         ts_code: str,
@@ -525,24 +524,24 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """获取现金流量表"""
         if not await self.is_available() or not ts_code:
             return []
-        
+
         try:
             params = {"ts_code": ts_code}
             if period:
                 params["period"] = period
-            
+
             df = await self._call_api("cashflow", **params)
             records = df.to_dict("records") if not df.empty else []
             records.sort(key=lambda x: x.get("end_date", ""), reverse=True)
-            
+
             if limit and len(records) > limit:
                 records = records[:limit]
-            
+
             return records
         except Exception as e:
             self.logger.warning(f"Failed to get cashflow for {ts_code}: {e}")
             return []
-    
+
     async def get_financial_data(
         self,
         ts_code: str,
@@ -551,9 +550,9 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """获取完整财务数据"""
         if not await self.is_available():
             return {}
-        
+
         financial_data = {"ts_code": ts_code}
-        
+
         results = await asyncio.gather(
             self.get_income_statement(ts_code, limit=limit),
             self.get_balance_sheet(ts_code, limit=limit),
@@ -561,7 +560,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
             self.get_financial_indicator(ts_code, limit=limit),
             return_exceptions=True
         )
-        
+
         if isinstance(results[0], list):
             financial_data["income_statement"] = results[0]
         if isinstance(results[1], list):
@@ -570,11 +569,11 @@ class TushareAdapter(AsyncDataSourceAdapter):
             financial_data["cashflow_statement"] = results[2]
         if isinstance(results[3], list):
             financial_data["financial_indicators"] = results[3]
-        
+
         return financial_data
-    
+
     # ==================== 资金流向 ====================
-    
+
     async def get_moneyflow_industry(
         self,
         trade_date: Optional[str] = None,
@@ -591,7 +590,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {"content_type": "行业"}
             if trade_date:
@@ -600,11 +599,11 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 params["start_date"] = start_date
             if end_date:
                 params["end_date"] = end_date
-            
+
             df = await self._call_api("moneyflow_ind_dc", **params)
             if df.empty:
                 return []
-            
+
             records: List[MoneyflowRecord] = []
             for _, row in df.iterrows():
                 records.append({
@@ -620,12 +619,12 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     "buy_md_amount": self._safe_float(row.get("buy_md_amount")),
                     "buy_sm_amount": self._safe_float(row.get("buy_sm_amount")),
                 })
-            
+
             return records
         except Exception as e:
             self.logger.error(f"Failed to get moneyflow_ind_dc (industry): {e}")
             return []
-    
+
     async def get_moneyflow_concept(
         self,
         trade_date: Optional[str] = None,
@@ -642,7 +641,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {"content_type": "概念"}
             if trade_date:
@@ -651,11 +650,11 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 params["start_date"] = start_date
             if end_date:
                 params["end_date"] = end_date
-            
+
             df = await self._call_api("moneyflow_ind_dc", **params)
             if df.empty:
                 return []
-            
+
             records: List[MoneyflowRecord] = []
             for _, row in df.iterrows():
                 records.append({
@@ -671,12 +670,12 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     "buy_md_amount": self._safe_float(row.get("buy_md_amount")),
                     "buy_sm_amount": self._safe_float(row.get("buy_sm_amount")),
                 })
-            
+
             return records
         except Exception as e:
             self.logger.error(f"Failed to get moneyflow_ind_dc (concept): {e}")
             return []
-    
+
     async def get_moneyflow_hsgt(
         self,
         trade_date: Optional[str] = None,
@@ -686,7 +685,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """获取沪深港通资金流向"""
         if not await self.is_available():
             return []
-        
+
         try:
             params = {}
             if trade_date:
@@ -695,15 +694,15 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 params["start_date"] = start_date
             if end_date:
                 params["end_date"] = end_date
-            
+
             df = await self._call_api("moneyflow_hsgt", **params)
             return df.to_dict("records") if not df.empty else []
         except Exception as e:
             self.logger.error(f"Failed to get moneyflow_hsgt: {e}")
             return []
-    
+
     # ==================== 涨跌停 ====================
-    
+
     # limit_list_d 需要显式指定 fields 参数才能获取完整数据
     LIMIT_LIST_FIELDS = ",".join([
         "trade_date", "ts_code", "industry", "name",
@@ -712,7 +711,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         "fd_amount", "first_time", "last_time",
         "open_times", "up_stat", "limit_times", "limit"
     ])
-    
+
     async def get_limit_list(
         self,
         trade_date: Optional[str] = None,
@@ -729,7 +728,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {"fields": self.LIMIT_LIST_FIELDS}
             if trade_date:
@@ -742,11 +741,11 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 params["ts_code"] = ts_code
             if limit_type:
                 params["limit_type"] = limit_type
-            
+
             df = await self._call_api("limit_list_d", **params)
             if df.empty:
                 return []
-            
+
             records: List[LimitListRecord] = []
             for _, row in df.iterrows():
                 records.append({
@@ -769,12 +768,12 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     "limit_times": self._safe_int(row.get("limit_times")),
                     "limit": str(row.get("limit", "U")),
                 })
-            
+
             return records
         except Exception as e:
             self.logger.error(f"Failed to get limit_list_d: {e}")
             return []
-    
+
     async def get_stk_limit(
         self,
         trade_date: Optional[str] = None,
@@ -782,19 +781,19 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """获取涨跌停价格"""
         if not await self.is_available():
             return []
-        
+
         if not trade_date:
             trade_date = date.today().strftime("%Y%m%d")
-        
+
         try:
             df = await self._call_api("stk_limit", trade_date=trade_date)
             return df.to_dict("records") if not df.empty else []
         except Exception as e:
             self.logger.error(f"Failed to get stk_limit: {e}")
             return []
-    
+
     # ==================== 指数 ====================
-    
+
     async def get_index_basic(
         self,
         market: str = "SSE",
@@ -808,7 +807,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {
                 "market": market,
@@ -816,11 +815,11 @@ class TushareAdapter(AsyncDataSourceAdapter):
             }
             if ts_code:
                 params["ts_code"] = ts_code
-            
+
             df = await self._call_api("index_basic", **params)
             if df.empty:
                 return []
-            
+
             records: List[IndexBasicRecord] = []
             for _, row in df.iterrows():
                 records.append({
@@ -835,12 +834,12 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     "base_point": self._safe_float(row.get("base_point")),
                     "list_date": str(row.get("list_date", "") or ""),
                 })
-            
+
             return records
         except Exception as e:
             self.logger.error(f"Failed to get index_basic: {e}")
             return []
-    
+
     async def get_index_daily(
         self,
         ts_code: str,
@@ -855,18 +854,18 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {"ts_code": ts_code}
             if start_date:
                 params["start_date"] = start_date
             if end_date:
                 params["end_date"] = end_date
-            
+
             df = await self._call_api("index_daily", **params)
             if df.empty:
                 return []
-            
+
             records: List[IndexDailyRecord] = []
             for _, row in df.iterrows():
                 records.append({
@@ -882,14 +881,14 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     "vol": self._safe_float(row.get("vol")),
                     "amount": self._safe_float(row.get("amount")),
                 })
-            
+
             return records
         except Exception as e:
             self.logger.error(f"Failed to get index_daily: {e}")
             return []
-    
+
     # ==================== 交易日历 ====================
-    
+
     async def get_trade_calendar(
         self,
         start_date: str,
@@ -898,7 +897,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """获取交易日列表"""
         if not await self.is_available():
             return []
-        
+
         try:
             df = await self._call_api(
                 "trade_cal",
@@ -906,31 +905,31 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 end_date=end_date,
                 is_open="1",
             )
-            
+
             if df.empty:
                 return []
-            
+
             return df["cal_date"].tolist()
         except Exception as e:
             self.logger.error(f"Failed to get trade_cal: {e}")
             return []
-    
+
     async def get_latest_trade_date(self) -> Optional[str]:
         """获取最近交易日"""
         if not await self.is_available():
             return None
-        
+
         now = datetime.now()
         today = now.strftime("%Y%m%d")
-        
+
         # 18点之前用昨天
         if now.hour < 18:
             cutoff_date = (now - timedelta(days=1)).strftime("%Y%m%d")
         else:
             cutoff_date = today
-        
+
         start_date = (date.today() - timedelta(days=60)).strftime("%Y%m%d")
-        
+
         try:
             df = await self._call_api(
                 "trade_cal",
@@ -939,7 +938,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 end_date=cutoff_date,
                 is_open="1",
             )
-            
+
             if not df.empty:
                 dates = sorted(df["cal_date"].tolist())
                 valid_dates = [d for d in dates if d <= cutoff_date]
@@ -947,14 +946,14 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     return valid_dates[-1]
         except Exception as e:
             self.logger.error(f"Failed to get latest trade date: {e}")
-        
+
         return cutoff_date
-    
+
     async def is_trading_time(self) -> bool:
         """检查当前是否为交易时间"""
         now = datetime.now()
         today = now.strftime("%Y%m%d")
-        
+
         # 检查是否为交易日
         try:
             df = await self._call_api(
@@ -963,16 +962,16 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 start_date=today,
                 end_date=today,
             )
-            
+
             if df.empty or df.iloc[0]["is_open"] != 1:
                 return False
         except Exception:
             pass
-        
+
         return await super().is_trading_time()
-    
+
     # ==================== 新闻 ====================
-    
+
     async def get_news(
         self,
         ts_code: Optional[str] = None,
@@ -988,18 +987,18 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {}
             if start_date:
                 params["start_date"] = start_date
             if end_date:
                 params["end_date"] = end_date
-            
+
             df = await self._call_api("news", **params)
             if df.empty:
                 return []
-            
+
             records: List[NewsRecord] = []
             for _, row in df.iterrows():
                 records.append({
@@ -1011,17 +1010,17 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     "source": str(row.get("source", "") or "tushare"),
                     "type": "news",
                 })
-            
+
             if limit and len(records) > limit:
                 records = records[:limit]
-            
+
             return records
         except Exception as e:
             self.logger.warning(f"Failed to get news: {e}")
             return []
-    
+
     # ==================== K线 ====================
-    
+
     async def get_kline(
         self,
         code: str,
@@ -1037,16 +1036,16 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             from tushare.pro.data_pro import pro_bar
         except Exception:
             self.logger.error("Tushare pro_bar not available")
             return []
-        
+
         try:
             ts_code = self._normalize_ts_code(code)
-            
+
             freq_map = {
                 "day": "D",
                 "week": "W",
@@ -1058,7 +1057,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
             }
             freq = freq_map.get(period, "D")
             adj_arg = adj if adj in (None, "qfq", "hfq") else None
-            
+
             loop = asyncio.get_event_loop()
             df = await loop.run_in_executor(
                 None,
@@ -1070,14 +1069,14 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     limit=limit,
                 )
             )
-            
+
             if df is None or df.empty:
                 return []
-            
+
             items: List[KlineRecord] = []
             tcol = 'trade_time' if 'trade_time' in df.columns else 'trade_date'
             df = df.sort_values(tcol)
-            
+
             for _, row in df.iterrows():
                 items.append({
                     "time": str(row.get(tcol)),
@@ -1088,14 +1087,14 @@ class TushareAdapter(AsyncDataSourceAdapter):
                     "volume": self._safe_float(row.get('vol')),
                     "amount": self._safe_float(row.get('amount')),
                 })
-            
+
             return items
         except Exception as e:
             self.logger.error(f"Failed to get kline: {e}")
             return []
-    
+
     # ==================== 同花顺板块数据（复盘用） ====================
-    
+
     async def get_ths_index(
         self,
         ts_code: Optional[str] = None,
@@ -1121,7 +1120,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {}
             if ts_code:
@@ -1130,13 +1129,13 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 params["exchange"] = exchange
             if type:
                 params["type"] = type
-            
+
             df = await self._call_api("ths_index", **params)
             return df.to_dict("records") if not df.empty else []
         except Exception as e:
             self.logger.error(f"Failed to get ths_index: {e}")
             return []
-    
+
     async def get_ths_member(
         self,
         ts_code: str,
@@ -1159,14 +1158,14 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             df = await self._call_api("ths_member", ts_code=ts_code)
             return df.to_dict("records") if not df.empty else []
         except Exception as e:
             self.logger.error(f"Failed to get ths_member for {ts_code}: {e}")
             return []
-    
+
     async def get_ths_daily(
         self,
         ts_code: Optional[str] = None,
@@ -1202,7 +1201,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {}
             if ts_code:
@@ -1213,15 +1212,15 @@ class TushareAdapter(AsyncDataSourceAdapter):
                 params["start_date"] = start_date
             if end_date:
                 params["end_date"] = end_date
-            
+
             df = await self._call_api("ths_daily", **params)
             return df.to_dict("records") if not df.empty else []
         except Exception as e:
             self.logger.error(f"Failed to get ths_daily: {e}")
             return []
-    
+
     # ==================== 连板数据（复盘用） ====================
-    
+
     async def get_limit_step(
         self,
         trade_date: str,
@@ -1246,14 +1245,14 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             df = await self._call_api("limit_step", trade_date=trade_date)
             return df.to_dict("records") if not df.empty else []
         except Exception as e:
             self.logger.error(f"Failed to get limit_step: {e}")
             return []
-    
+
     async def get_limit_cpt_list(
         self,
         trade_date: str,
@@ -1276,16 +1275,16 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             df = await self._call_api("limit_cpt_list", trade_date=trade_date)
             return df.to_dict("records") if not df.empty else []
         except Exception as e:
             self.logger.error(f"Failed to get limit_cpt_list: {e}")
             return []
-    
+
     # ==================== 龙虎榜数据（复盘用） ====================
-    
+
     async def get_top_inst(
         self,
         trade_date: str,
@@ -1312,18 +1311,18 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {"trade_date": trade_date}
             if ts_code:
                 params["ts_code"] = ts_code
-            
+
             df = await self._call_api("top_inst", **params)
             return df.to_dict("records") if not df.empty else []
         except Exception as e:
             self.logger.error(f"Failed to get top_inst: {e}")
             return []
-    
+
     async def get_hm_list(self) -> List[Dict[str, Any]]:
         """
         获取游资营业部名录
@@ -1337,16 +1336,16 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             df = await self._call_api("hm_list")
             return df.to_dict("records") if not df.empty else []
         except Exception as e:
             self.logger.error(f"Failed to get hm_list: {e}")
             return []
-    
+
     # ==================== 热股数据（复盘用） ====================
-    
+
     async def get_ths_hot(
         self,
         trade_date: Optional[str] = None,
@@ -1371,14 +1370,14 @@ class TushareAdapter(AsyncDataSourceAdapter):
         """
         if not await self.is_available():
             return []
-        
+
         try:
             params = {}
             if trade_date:
                 params["trade_date"] = trade_date
             if ts_code:
                 params["ts_code"] = ts_code
-            
+
             df = await self._call_api("ths_hot", **params)
             return df.to_dict("records") if not df.empty else []
         except Exception as e:

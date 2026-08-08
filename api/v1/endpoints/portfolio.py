@@ -35,6 +35,7 @@ from api.v1.schemas.portfolio import (
     PortfolioSnapshotResponse,
     PortfolioTradeListResponse,
     PortfolioTradeCreateRequest,
+    PositionAdvisoryResponse,
 )
 from src.services.task_queue import get_task_queue
 from src.services.portfolio_import_service import PortfolioImportService
@@ -676,3 +677,53 @@ def get_risk_report(
         raise _bad_request(exc)
     except Exception as exc:
         raise _internal_error("Get risk report failed", exc)
+
+
+@router.get(
+    "/positions/{symbol}/advisory",
+    response_model=PositionAdvisoryResponse,
+    responses={400: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+    summary="获取持仓冲突信号操盘建议（全仓亏损+矛盾信号场景）",
+)
+def get_position_advisory(
+    symbol: str,
+    account_id: Optional[int] = Query(None, description="账户ID，不传则取全账户持仓"),
+    cost_method: str = Query("fifo", description="成本计算方法: fifo 或 avg"),
+) -> PositionAdvisoryResponse:
+    """
+    综合分析：持仓数据 + 决策信号 + 告警历史 + 实时行情，
+    针对「系统评值得入手但同时推送离场告警」等矛盾信号场景，
+    生成分阶段操盘建议。
+    """
+    from src.services.position_advisory_service import PositionAdvisoryService
+    svc = PositionAdvisoryService()
+    try:
+        data = svc.get_advisory(
+            symbol=symbol,
+            account_id=account_id,
+            cost_method=cost_method,
+        )
+        # 构建嵌套 response model
+        from api.v1.schemas.portfolio import (
+            AdvisoryPhase,
+            PositionAdvisoryChartData,
+            PositionAdvisoryPlan,
+            PositionAdvisoryPositionInfo,
+            PositionAdvisorySignalConflict,
+        )
+        return PositionAdvisoryResponse(
+            symbol=data["symbol"],
+            stock_name=data.get("stock_name", ""),
+            generated_at=data["generated_at"],
+            position=PositionAdvisoryPositionInfo(**data["position"]),
+            signal_conflict=PositionAdvisorySignalConflict(**data["signal_conflict"]),
+            advisory=PositionAdvisoryPlan(
+                **{k: v for k, v in data["advisory"].items() if k != "phases"},
+                phases=[AdvisoryPhase(**p) for p in data["advisory"].get("phases", [])],
+            ),
+            chart_data=PositionAdvisoryChartData(**data["chart_data"]),
+        )
+    except ValueError as exc:
+        raise _bad_request(exc)
+    except Exception as exc:
+        raise _internal_error("Get position advisory failed", exc)

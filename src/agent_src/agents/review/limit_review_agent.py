@@ -18,11 +18,11 @@ class LimitUpReviewAgent(BaseAgent):
     - 炸板率
     - 最高板及空间股
     """
-    
+
     name = "limit_review"
     description = "分析涨停数据和连板情况"
     prompt_template_name = "agent_limit_review"
-    
+
     @property
     def available_tools(self) -> List[str]:
         return [

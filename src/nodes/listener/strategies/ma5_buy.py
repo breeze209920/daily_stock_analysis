@@ -39,13 +39,13 @@ class StockState(IntEnum):
 
 class StockTracker:
     """单只股票的状态追踪"""
-    
+
     def __init__(self):
         self.state: StockState = StockState.NORMAL
         self.touch_time: Optional[datetime] = None  # 首次触及时间
         self.stable_count: int = 0  # 在5日线上方的连续次数
         self.alerted_today: bool = False  # 今日是否已触发
-    
+
     def reset(self):
         """重置状态"""
         self.state = StockState.NORMAL
@@ -62,23 +62,23 @@ class MA5BuyStrategy(BaseStrategy):
     - stable_periods: 企稳需要的连续周期数 (默认 2)
     - once_per_day: 每只股票每天只触发一次 (默认 True)
     """
-    
+
     def __init__(self):
         self.logger = logging.getLogger("strategy.ma5_buy")
-        
+
         # 股票数据缓存 {ts_code: {ma5, prev_close, open_price, ...}}
         self._stock_data: Dict[str, Dict[str, Any]] = {}
-        
+
         # 股票状态追踪 {ts_code: StockTracker}
         self._trackers: Dict[str, StockTracker] = {}
-        
+
         # 缓存日期
         self._cache_date: Optional[str] = None
-    
+
     @property
     def strategy_type(self) -> str:
         return StrategyType.MA5_BUY.value
-    
+
     async def evaluate(
         self,
         subscription: StrategySubscription,
@@ -87,19 +87,19 @@ class MA5BuyStrategy(BaseStrategy):
     ) -> List[StrategyAlert]:
         """评估5日线低吸条件"""
         alerts = []
-        
+
         # 获取参数
         touch_range = subscription.params.get("touch_range", 0.02)
         stable_periods = subscription.params.get("stable_periods", 2)
         once_per_day = subscription.params.get("once_per_day", True)
-        
+
         # 确保缓存数据是今天的
         await self._ensure_cache_updated()
-        
+
         # 全市场监听时自动过滤 ST 股票
         exclude_st = subscription.is_all_market()
         watch_stocks = self._get_watch_stocks(subscription, snapshot, exclude_st=exclude_st)
-        
+
         for ts_code, quote in watch_stocks.items():
             try:
                 alert = await self._evaluate_stock(
@@ -112,12 +112,12 @@ class MA5BuyStrategy(BaseStrategy):
                 )
                 if alert:
                     alerts.append(alert)
-                    
+
             except Exception as e:
                 self.logger.error(f"Error evaluating {ts_code}: {e}")
-        
+
         return alerts
-    
+
     async def _evaluate_stock(
         self,
         ts_code: str,
@@ -128,43 +128,43 @@ class MA5BuyStrategy(BaseStrategy):
         once_per_day: bool,
     ) -> Optional[StrategyAlert]:
         """评估单只股票"""
-        
+
         # 确保有数据缓存
         if ts_code not in self._stock_data:
             await self._load_stock_data(ts_code)
-        
+
         data = self._stock_data.get(ts_code)
         if not data:
             return None
-        
+
         ma5 = data.get("ma5", 0)
         prev_close = data.get("prev_close", 0)
-        
+
         if not ma5 or not prev_close:
             return None
-        
+
         # 获取或创建追踪器
         if ts_code not in self._trackers:
             self._trackers[ts_code] = StockTracker()
         tracker = self._trackers[ts_code]
-        
+
         # 检查是否今日已触发
         if once_per_day and tracker.alerted_today:
             return None
-        
+
         # 当前价格
         current_price = quote.get("price", 0)
         if not current_price:
             return None
-        
+
         stock_name = quote.get("name", ts_code)
-        
+
         # 计算与MA5的距离
         distance_pct = (current_price / ma5) - 1
         is_near_ma5 = abs(distance_pct) <= touch_range
         is_above_ma5 = current_price >= ma5
         was_above_ma5 = prev_close > ma5  # 昨天在MA5上方
-        
+
         # 状态机逻辑
         if tracker.state == StockState.NORMAL:
             # 条件: 昨天在MA5上方，今天回落到MA5附近
@@ -176,7 +176,7 @@ class MA5BuyStrategy(BaseStrategy):
                     f"[{ts_code}] 触及5日线: price={current_price:.2f}, "
                     f"MA5={ma5:.2f}, distance={distance_pct*100:.1f}%"
                 )
-        
+
         elif tracker.state == StockState.TOUCHED:
             if is_above_ma5:
                 # 在5日线上方，计数+1
@@ -184,17 +184,17 @@ class MA5BuyStrategy(BaseStrategy):
                 self.logger.debug(
                     f"[{ts_code}] 企稳计数: {tracker.stable_count}/{stable_periods}"
                 )
-                
+
                 # 达到企稳条件
                 if tracker.stable_count >= stable_periods:
                     tracker.state = StockState.STABILIZED
                     tracker.alerted_today = True
-                    
+
                     self.logger.info(
                         f"[ALERT] {ts_code} 5日线企稳! "
                         f"price={current_price:.2f}, MA5={ma5:.2f}"
                     )
-                    
+
                     # 创建预警
                     return self._create_alert(
                         subscription=subscription,
@@ -215,17 +215,17 @@ class MA5BuyStrategy(BaseStrategy):
                 if current_price < ma5 * (1 - touch_range):
                     self.logger.debug(f"[{ts_code}] 跌破5日线，重置状态")
                     tracker.reset()
-        
+
         elif tracker.state == StockState.STABILIZED:
             # 已触发，等待下一个交易日
             pass
-        
+
         return None
-    
+
     async def _ensure_cache_updated(self) -> None:
         """确保缓存数据是今天的"""
         today = date.today().strftime("%Y%m%d")
-        
+
         if self._cache_date != today:
             self._stock_data.clear()
             # 重置所有追踪器
@@ -234,7 +234,7 @@ class MA5BuyStrategy(BaseStrategy):
                 tracker.alerted_today = False
             self._cache_date = today
             self.logger.info(f"Cache reset for new trading day: {today}")
-    
+
     async def _load_stock_data(self, ts_code: str) -> None:
         """
         加载股票历史数据并计算MA5
@@ -249,18 +249,18 @@ class MA5BuyStrategy(BaseStrategy):
                 sort=[("trade_date", -1)],
                 limit=5,
             )
-            
+
             if not records or len(records) < 4:
                 self.logger.debug(f"Insufficient data for {ts_code}, got {len(records) if records else 0} records")
                 return
-            
+
             # 按日期排序（最新在前）
             records.sort(key=lambda x: x.get("trade_date", ""), reverse=True)
-            
+
             # 获取今日开盘价（从最新一条记录，可能是昨天的数据）
             # 如果有今天的数据，用今天的开盘价；否则用昨收作为参考
             today_str = date.today().strftime("%Y%m%d")
-            
+
             if records[0].get("trade_date") == today_str:
                 # 有今天的数据
                 today_open = records[0].get("open", 0)
@@ -271,7 +271,7 @@ class MA5BuyStrategy(BaseStrategy):
                 today_open = records[0].get("close", 0)
                 prev_4_closes = [r.get("close", 0) for r in records[0:4]]
                 prev_close = records[0].get("close", 0)
-            
+
             # 计算 MA5 = (前4天收盘价 + 今日开盘价 * 1.05) / 5
             # 使用开盘价的5%涨幅作为预估收盘价
             if len(prev_4_closes) >= 4 and today_open:
@@ -279,22 +279,22 @@ class MA5BuyStrategy(BaseStrategy):
                 ma5 = (sum(prev_4_closes[:4]) + estimated_close) / 5
             else:
                 ma5 = 0
-            
+
             self._stock_data[ts_code] = {
                 "ma5": ma5,
                 "prev_close": prev_close,
                 "today_open": today_open,
                 "prev_4_closes": prev_4_closes[:4],
             }
-            
+
             self.logger.debug(
                 f"Loaded {ts_code}: MA5={ma5:.2f}, prev_close={prev_close:.2f}, "
                 f"today_open={today_open:.2f}"
             )
-            
+
         except Exception as e:
             self.logger.error(f"Failed to load data for {ts_code}: {e}")
-    
+
     async def preload_watch_list(self, ts_codes: List[str]) -> None:
         """
         预加载监听列表的历史数据
@@ -302,20 +302,20 @@ class MA5BuyStrategy(BaseStrategy):
         可在每日开盘前调用，减少盘中数据库查询
         """
         self.logger.info(f"Preloading data for {len(ts_codes)} stocks...")
-        
+
         await self._ensure_cache_updated()
-        
+
         for ts_code in ts_codes:
             await self._load_stock_data(ts_code)
-        
+
         self.logger.info(f"Preloaded {len(self._stock_data)} stocks")
-    
+
     def get_tracker_status(self, ts_code: str) -> Dict[str, Any]:
         """获取股票追踪状态（调试用）"""
         tracker = self._trackers.get(ts_code)
         if not tracker:
             return {"state": "not_tracked"}
-        
+
         return {
             "state": tracker.state.name,
             "touch_time": tracker.touch_time.isoformat() if tracker.touch_time else None,

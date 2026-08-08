@@ -37,11 +37,11 @@ class NewsAnalysisMatcher:
             history_list = self.repo.get_list(code=stock_code, limit=1)
             if not history_list:
                 return None
-            
+
             latest = history_list[0]
             if not latest.analysis_summary and not latest.operation_advice:
                 return None
-                
+
             return {
                 "summary": latest.analysis_summary or "无明确摘要",
                 "advice": latest.operation_advice or "无明确建议",
@@ -67,7 +67,7 @@ class NewsAnalysisMatcher:
             summary = self.clean_data(item.get("summary", ""))
             if title or summary:
                 cleaned_news_count += 1
-                
+
         if cleaned_news_count == 0:
             return ""
 

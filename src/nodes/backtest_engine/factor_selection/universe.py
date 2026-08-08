@@ -32,10 +32,10 @@ class UniverseManager:
     - stock_basic: 获取 ST 状态、上市日期
     - limit_list: 获取涨跌停信息
     """
-    
+
     # 次新股定义：上市不满多少个交易日
     NEW_STOCK_DAYS = 250
-    
+
     async def get_universe(
         self,
         universe_type: UniverseType,
@@ -56,21 +56,21 @@ class UniverseManager:
         # 1. 获取基础股票池（当日有交易的股票）
         logger.debug(f"[{trade_date}] Getting tradable stocks...")
         stocks = await self._get_tradable_stocks(trade_date)
-        
+
         if not stocks:
             logger.warning(f"No tradable stocks found for {trade_date}")
             return set()
-        
+
         logger.info(f"[{trade_date}] Base universe: {len(stocks)} stocks")
-        
+
         # 2. 应用排除规则
         if exclude_rules:
             excluded = await self._apply_exclude_rules(stocks, trade_date, exclude_rules)
             stocks = stocks - excluded
             logger.debug(f"[{trade_date}] After exclusion: {len(stocks)} stocks")
-        
+
         return stocks
-    
+
     async def _get_tradable_stocks(self, trade_date: str) -> Set[str]:
         """获取当日有交易的股票"""
         # 从 stock_daily 获取当日有数据的股票
@@ -80,7 +80,7 @@ class UniverseManager:
             projection={"ts_code": 1},
         )
         return {doc["ts_code"] for doc in result}
-    
+
     async def _apply_exclude_rules(
         self,
         stocks: Set[str],
@@ -89,26 +89,26 @@ class UniverseManager:
     ) -> Set[str]:
         """应用排除规则，返回需要排除的股票集合"""
         excluded = set()
-        
+
         for rule in rules:
             if rule == ExcludeRule.ST:
                 st_stocks = await self._get_st_stocks()
                 excluded.update(st_stocks & stocks)
-                
+
             elif rule == ExcludeRule.NEW_STOCK:
                 new_stocks = await self._get_new_stocks(trade_date)
                 excluded.update(new_stocks & stocks)
-                
+
             elif rule == ExcludeRule.LIMIT_UP:
                 limit_up = await self._get_limit_up_stocks(trade_date)
                 excluded.update(limit_up & stocks)
-                
+
             elif rule == ExcludeRule.LIMIT_DOWN:
                 limit_down = await self._get_limit_down_stocks(trade_date)
                 excluded.update(limit_down & stocks)
-        
+
         return excluded
-    
+
     async def _get_st_stocks(self) -> Set[str]:
         """获取 ST 股票（从 stock_basic 表）"""
         # ST 股票名称包含 ST
@@ -118,13 +118,13 @@ class UniverseManager:
             projection={"ts_code": 1},
         )
         return {doc["ts_code"] for doc in result}
-    
+
     async def _get_new_stocks(self, trade_date: str) -> Set[str]:
         """获取次新股（上市不满 250 个交易日）"""
         # 计算截止日期（大约 1 年前）
         trade_dt = datetime.strptime(trade_date, "%Y%m%d")
         cutoff_date = (trade_dt - timedelta(days=365)).strftime("%Y%m%d")
-        
+
         # 上市日期晚于截止日期的都是次新股
         result = await mongo_manager.find_many(
             "stock_basic",
@@ -132,7 +132,7 @@ class UniverseManager:
             projection={"ts_code": 1},
         )
         return {doc["ts_code"] for doc in result}
-    
+
     async def _get_limit_up_stocks(self, trade_date: str) -> Set[str]:
         """获取涨停股（一字板：开盘=最低=涨停价）"""
         # 从 limit_list 获取涨停股
@@ -141,7 +141,7 @@ class UniverseManager:
             {"trade_date": trade_date, "limit": "U"},  # U = 涨停
             projection={"ts_code": 1, "open": 1, "low": 1, "close": 1},
         )
-        
+
         # 筛选一字板：open == low == close (涨停价)
         limit_up = set()
         for doc in result:
@@ -149,9 +149,9 @@ class UniverseManager:
             if doc.get("open") and doc.get("low"):
                 if abs(doc["open"] - doc["low"]) < 0.001:
                     limit_up.add(doc["ts_code"])
-        
+
         return limit_up
-    
+
     async def _get_limit_down_stocks(self, trade_date: str) -> Set[str]:
         """获取跌停股"""
         result = await mongo_manager.find_many(
@@ -160,7 +160,7 @@ class UniverseManager:
             projection={"ts_code": 1},
         )
         return {doc["ts_code"] for doc in result}
-    
+
     async def get_rebalance_dates(
         self,
         start_date: str,
@@ -182,12 +182,12 @@ class UniverseManager:
         logger.info(f"Getting rebalance dates: {start_date} -> {end_date}, freq={freq}")
         trade_dates, _ = await data_source_manager.get_trade_calendar(start_date, end_date)
         trade_dates = sorted(trade_dates)
-        
+
         if not trade_dates:
             return []
-        
+
         logger.info(f"Total trade dates: {len(trade_dates)}")
-        
+
         if freq == "daily":
             result = trade_dates
         elif freq == "weekly":
@@ -199,42 +199,42 @@ class UniverseManager:
         else:
             logger.warning(f"Unknown freq '{freq}', using all trade dates")
             result = trade_dates
-        
+
         logger.info(f"Filtered rebalance dates: {len(result)} (freq={freq})")
         return result
-    
+
     def _filter_by_week(self, dates: List[str]) -> List[str]:
         """筛选每周第一个交易日"""
         result = []
         last_week = None
-        
+
         for d in dates:
             dt = datetime.strptime(d, "%Y%m%d")
             week = dt.isocalendar()[:2]  # (year, week)
             if week != last_week:
                 result.append(d)
                 last_week = week
-        
+
         return result
-    
+
     def _filter_by_month(self, dates: List[str]) -> List[str]:
         """筛选每月第一个交易日"""
         result = []
         last_month = None
-        
+
         for d in dates:
             month = d[:6]  # YYYYMM
             if month != last_month:
                 result.append(d)
                 last_month = month
-        
+
         return result
-    
+
     def _filter_by_quarter(self, dates: List[str]) -> List[str]:
         """筛选每季度第一个交易日"""
         result = []
         last_quarter = None
-        
+
         for d in dates:
             year = d[:4]
             month = int(d[4:6])
@@ -243,9 +243,9 @@ class UniverseManager:
             if q != last_quarter:
                 result.append(d)
                 last_quarter = q
-        
+
         return result
-    
+
     async def get_all_trade_dates(
         self,
         start_date: str,

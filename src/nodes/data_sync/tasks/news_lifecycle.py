@@ -31,48 +31,48 @@ class NewsLifecycleTask(BaseTask):
         task = NewsLifecycleTask()
         result = await task.run()
     """
-    
+
     name = "news_lifecycle"
     description = "新闻数据生命周期管理"
     default_schedule = "0 3 * * *"  # 每天凌晨 3:00
     run_at_startup = False
-    
+
     def __init__(self):
         super().__init__()
         self._manager = NewsLifecycleManager()
-    
+
     @property
     def schedule(self) -> str:
         """从配置读取调度时间"""
         return getattr(settings.data_sync, "news_lifecycle_schedule", None) or self.default_schedule
-    
+
     async def execute(self) -> Dict[str, Any]:
         """执行生命周期管理"""
         trace_id = uuid.uuid4().hex[:8]
-        
+
         self.logger.info(f"[{trace_id}] Starting news lifecycle management...")
-        
+
         result = await self._manager.process_lifecycle(
             batch_size=500,
             trace_id=trace_id,
         )
-        
+
         self.logger.info(
             f"[{trace_id}] Lifecycle done: "
             f"compressed={result.compressed}, deleted={result.deleted}"
         )
-        
+
         return {
             "count": result.total_processed,
             "compressed": result.compressed,
             "deleted": result.deleted,
             "archived": result.archived,
         }
-    
+
     async def get_stats(self, trace_id: Optional[str] = None) -> Dict[str, Any]:
         """获取数据统计"""
         return await self._manager.get_stats(trace_id=trace_id)
-    
+
     @classmethod
     def get_retention_policies(cls) -> Dict[str, Dict[str, int]]:
         """获取保留策略"""

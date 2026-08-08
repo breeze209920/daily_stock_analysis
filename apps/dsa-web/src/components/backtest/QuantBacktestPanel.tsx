@@ -96,8 +96,9 @@ export const QuantBacktestPanel: React.FC = () => {
         <form onSubmit={handleSubmit} className="flex flex-col gap-5 flex-1">
           <div className="space-y-4">
             <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-semibold text-muted-foreground">测试标的 (股票代码)</label>
+              <label htmlFor="backtest-code" className="text-xs font-semibold text-muted-foreground">测试标的 (股票代码)</label>
               <input
+                id="backtest-code"
                 type="text"
                 value={code}
                 onChange={e => setCode(e.target.value)}
@@ -108,8 +109,9 @@ export const QuantBacktestPanel: React.FC = () => {
             
             <div className="flex gap-3">
               <div className="flex flex-col gap-1.5 flex-1">
-                <label className="text-xs font-semibold text-muted-foreground">开始日期</label>
+                <label htmlFor="backtest-start" className="text-xs font-semibold text-muted-foreground">开始日期</label>
                 <input
+                  id="backtest-start"
                   type="date"
                   value={startDate}
                   onChange={e => setStartDate(e.target.value)}
@@ -118,8 +120,9 @@ export const QuantBacktestPanel: React.FC = () => {
                 />
               </div>
               <div className="flex flex-col gap-1.5 flex-1">
-                <label className="text-xs font-semibold text-muted-foreground">结束日期</label>
+                <label htmlFor="backtest-end" className="text-xs font-semibold text-muted-foreground">结束日期</label>
                 <input
+                  id="backtest-end"
                   type="date"
                   value={endDate}
                   onChange={e => setEndDate(e.target.value)}
@@ -130,8 +133,9 @@ export const QuantBacktestPanel: React.FC = () => {
             </div>
 
             <div className="flex flex-col gap-1.5 mt-4">
-              <label className="text-xs font-semibold text-muted-foreground">选择策略因子</label>
+              <label htmlFor="backtest-strategy" className="text-xs font-semibold text-muted-foreground">选择策略因子</label>
               <select
+                id="backtest-strategy"
                 value={strategy}
                 onChange={e => setStrategy(e.target.value as StrategyType)}
                 className="input-surface input-focus-glow h-10 w-full rounded-lg border bg-transparent px-3 text-sm outline-none"
@@ -147,16 +151,16 @@ export const QuantBacktestPanel: React.FC = () => {
               <div className="p-4 bg-muted/30 rounded-lg border border-border/40 space-y-3 mt-2">
                 <h3 className="text-xs font-bold text-muted-text uppercase tracking-wider mb-2">MACD Parameters</h3>
                 <div className="flex items-center justify-between gap-4">
-                  <label className="text-xs text-foreground font-medium">Fast Period</label>
-                  <input type="number" value={fastPeriod} onChange={e => setFastPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
+                  <label htmlFor="backtest-fast" className="text-xs text-foreground font-medium">Fast Period</label>
+                  <input id="backtest-fast" type="number" value={fastPeriod} onChange={e => setFastPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <label className="text-xs text-foreground font-medium">Slow Period</label>
-                  <input type="number" value={slowPeriod} onChange={e => setSlowPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
+                  <label htmlFor="backtest-slow" className="text-xs text-foreground font-medium">Slow Period</label>
+                  <input id="backtest-slow" type="number" value={slowPeriod} onChange={e => setSlowPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <label className="text-xs text-foreground font-medium">Signal Period</label>
-                  <input type="number" value={signalPeriod} onChange={e => setSignalPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
+                  <label htmlFor="backtest-signal" className="text-xs text-foreground font-medium">Signal Period</label>
+                  <input id="backtest-signal" type="number" value={signalPeriod} onChange={e => setSignalPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
                 </div>
               </div>
             )}

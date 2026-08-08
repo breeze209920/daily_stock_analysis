@@ -64,6 +64,8 @@ export const ChangePasswordCard: React.FC = () => {
       description={t('settings.changePasswordDescription')}
     >
       <form onSubmit={handleSubmit} className="space-y-3">
+        {/* Hidden username field for accessibility / password managers */}
+        <input type="text" name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-3">
             <Input

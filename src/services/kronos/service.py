@@ -14,6 +14,7 @@ import logging
 import threading
 from typing import Dict, Any, List, Optional
 
+import numpy as np
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,54 @@ MODEL_REGISTRY: Dict[str, tuple] = {
 # ─────────────────────────────────────────────────────────────────────────────
 # A 股涨跌停辅助函数（移植自 Kronos examples/prediction_cn_markets_day.py）
 # ─────────────────────────────────────────────────────────────────────────────
+def resolve_price_limit_rate(stock_code: str, stock_name: Optional[str] = None) -> Optional[float]:
+    """
+    根据市场与板块解析 A 股涨跌停限制比例。
+
+    - 港股 / 美股等非 A 股市场：无涨跌停，返回 None（不限制）
+    - A 股 ST / *ST：±5%
+    - 北交所（92/43/83/87/88 开头）：±30%
+    - 创业板（30 开头）/ 科创板（688 开头）：±20%
+    - A 股主板：±10%
+    """
+    try:
+        from data_provider.base import is_bse_code, is_kc_cy_stock, is_st_stock
+        from src.core.trading_calendar import get_market_for_stock
+    except Exception:
+        # 数据源层不可用时保守按 A 股主板 10% 处理
+        return 0.10
+
+    if get_market_for_stock(stock_code) != "cn":
+        return None
+
+    if is_st_stock(stock_name or ""):
+        return 0.05
+    if is_bse_code(stock_code):
+        return 0.30
+    if is_kc_cy_stock(stock_code):
+        return 0.20
+    return 0.10
+
+
+def _ewma_volatility(closes: pd.Series, span: int = 20) -> float:
+    """
+    计算对数收益率的 EWMA（指数加权）日波动率。
+
+    相比等权历史标准差，EWMA 对近期波动更敏感，
+    更贴合“预测起点附近的真实波动水平”，默认 span=20。
+    """
+    try:
+        log_returns = np.log(closes / closes.shift(1)).dropna()
+        if len(log_returns) < 3:
+            return 0.02  # 数据不足时保守默认 2%
+        ewma_std = log_returns.ewm(span=span, min_periods=3).std().iloc[-1]
+        if not np.isfinite(ewma_std) or ewma_std <= 0:
+            return 0.02
+        return float(ewma_std)
+    except Exception:
+        return 0.02
+
+
 def _apply_price_limit(pred_df: pd.DataFrame, last_close: float, limit_rate: float = 0.1) -> pd.DataFrame:
     """
     对预测结果逐行应用 ±limit_rate 涨跌停限制（默认 ±10%，符合 A 股规则）。
@@ -49,6 +98,13 @@ def _apply_price_limit(pred_df: pd.DataFrame, last_close: float, limit_rate: flo
             val = pred_df.at[i, col]
             if pd.notna(val):
                 pred_df.at[i, col] = float(max(min(val, upper), lower))
+        # 修复 #16 P2：逐列裁剪后校验 OHLC 物理约束，避免产生 high < close 等非物理 K 线
+        o = pred_df.at[i, "open"]
+        c = pred_df.at[i, "close"]
+        h = pred_df.at[i, "high"]
+        l = pred_df.at[i, "low"]
+        pred_df.at[i, "high"]  = float(max(h, o, c))
+        pred_df.at[i, "low"]   = float(min(l, o, c))
         ref_close = float(pred_df.at[i, "close"])
 
     # 还原 index
@@ -58,9 +114,49 @@ def _apply_price_limit(pred_df: pd.DataFrame, last_close: float, limit_rate: flo
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# 预测方向与置信度推断
+# ─────────────────────────────────────────────────────────────────────────────
+def _infer_prediction_direction(
+    change_pct: float,
+    up_ratio: float,
+    dispersion_pct: Optional[float] = None,
+) -> tuple[str, float]:
+    """
+    根据预测涨跌幅与阳线占比推断方向标签与置信度（0-100）。
+
+    direction: up（看涨）/ down（看跌）/ range（震荡）
+    confidence: 基于预测幅度与多空一致性给出的 0-100 分数，
+                幅度越大、方向越一致时置信度越高；
+                传入样本离散度（dispersion_pct）时按离散度衰减，
+                样本越发散（分歧越大）置信度越低，避免过度自信。
+    """
+    if change_pct >= 0.5:
+        direction = "up"
+    elif change_pct <= -0.5:
+        direction = "down"
+    else:
+        direction = "range"
+
+    # 多空分歧越小（up_ratio 越接近 0 或 100）置信度越高
+    agreement = abs(up_ratio - 50.0) / 50.0  # 0.0 ~ 1.0
+    magnitude = min(abs(change_pct) / 10.0, 1.0)  # 10% 以上视为满幅度
+    confidence = 40.0 + 40.0 * agreement + 20.0 * magnitude
+
+    # 样本离散度校准：离散度 >= 10% 时置信度最多衰减 50%
+    if dispersion_pct is not None and dispersion_pct > 0:
+        confidence *= 1.0 - min(dispersion_pct / 10.0, 0.5)
+
+    return direction, round(max(0.0, min(confidence, 100.0)), 1)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # 预测摘要统计
 # ─────────────────────────────────────────────────────────────────────────────
-def _build_summary(last_close: float, pred_df: pd.DataFrame) -> Dict[str, Any]:
+def _build_summary(
+    last_close: float,
+    pred_df: pd.DataFrame,
+    dispersion_pct: Optional[float] = None,
+) -> Dict[str, Any]:
     """从预测 DataFrame 计算摘要统计数据。"""
     closes = pred_df["close"].dropna()
     opens  = pred_df["open"].dropna()
@@ -76,6 +172,18 @@ def _build_summary(last_close: float, pred_df: pd.DataFrame) -> Dict[str, Any]:
     total     = up_days + down_days
     up_ratio  = round(up_days / total * 100, 1) if total else 50.0
 
+    # 次日跳空预估及日内最大振幅 (做T核心指标)
+    next_day_gap_pct = 0.0
+    if len(opens) > 0 and last_close > 0:
+        next_day_gap_pct = round((float(opens.iloc[0]) - last_close) / last_close * 100, 2)
+
+    max_intraday_amplitude = 0.0
+    if len(pred_df) > 0:
+        amplitudes = (pred_df["high"] - pred_df["low"]) / pred_df["open"].replace(0, 1)
+        max_intraday_amplitude = round(float(amplitudes.max()) * 100, 2)
+
+    direction, confidence = _infer_prediction_direction(change_pct, up_ratio, dispersion_pct=dispersion_pct)
+
     return {
         "last_close":       round(last_close, 4),
         "pred_final_close": round(pred_final, 4),
@@ -85,21 +193,238 @@ def _build_summary(last_close: float, pred_df: pd.DataFrame) -> Dict[str, Any]:
         "up_days":          up_days,
         "down_days":        down_days,
         "up_ratio":         up_ratio,
+        "next_day_gap_pct": next_day_gap_pct,
+        "max_intraday_amplitude_pct": max_intraday_amplitude,
+        "direction":        direction,
+        "confidence":       confidence,
+        "dispersion_pct":   round(dispersion_pct, 3) if dispersion_pct is not None else None,
     }
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 交易日时间戳生成（跳过周末，bdate_range）
+# 交易日时间戳生成（跳过周末与节假日）
 # ─────────────────────────────────────────────────────────────────────────────
-def _make_trading_timestamps(last_date: pd.Timestamp, pred_len: int) -> pd.DatetimeIndex:
+def _make_trading_timestamps(last_date: pd.Timestamp, pred_len: int, market: str = "cn") -> pd.DatetimeIndex:
     """
-    生成未来 pred_len 个工作日时间戳（跳过周末）。
-    节假日调整依赖完整日历库，此处保守估算；前端已有免责声明。
+    生成未来 pred_len 个交易日时间戳。
+
+    优先使用 exchange-calendars 交易日历跳过节假日（与全库交易日口径一致）；
+    日历不可用时回退到 bdate_range（仅跳过周末）。
     """
-    return pd.bdate_range(
-        start=last_date + pd.Timedelta(days=1),
-        periods=pred_len,
-    )
+    try:
+        from src.core.trading_calendar import is_market_open
+
+        out: List[pd.Timestamp] = []
+        cur = last_date.normalize() + pd.Timedelta(days=1)
+        while len(out) < pred_len:
+            if is_market_open(market, cur.date()):
+                out.append(cur)
+            cur += pd.Timedelta(days=1)
+        return pd.DatetimeIndex(out)
+    except Exception:
+        return pd.bdate_range(
+            start=last_date + pd.Timedelta(days=1),
+            periods=pred_len,
+        )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 历史数据准备（预测与自评估共用）
+# ─────────────────────────────────────────────────────────────────────────────
+def resolve_market_for_timestamps(stock_code: str) -> str:
+    """解析股票所属市场，用于生成与市场一致的未来交易日时间戳。"""
+    try:
+        from src.core.trading_calendar import get_market_for_stock
+
+        return get_market_for_stock(stock_code) or "cn"
+    except Exception:
+        return "cn"
+
+
+def _prepare_history_df(
+    stock_code: str,
+    lookback: int,
+    manager: Optional[Any] = None,
+) -> tuple[Optional[pd.DataFrame], str]:
+    """
+    获取并预处理历史日 K 线，返回 (清洗后的 DataFrame, 数据源名)。
+
+    与自评估（evaluate_stock）共用同一管线，确保预测与验证的数据口径一致：
+    1. 拉取 lookback+60 天原始数据
+    2. 列名统一 / 类型转换 / amount 补全
+    3. StandardDataCleaner 标准化清洗（缺失插值、毛刺平滑、物理约束）
+    4. 截取最近 lookback 根
+    """
+    if manager is None:
+        from data_provider.base import DataFetcherManager  # noqa: PLC0415
+
+        manager = DataFetcherManager()
+
+    df, data_source = manager.get_daily_data(stock_code, days=lookback + 60)
+    if df is None or df.empty:
+        return None, data_source
+
+    df = df.copy()
+    if "date" in df.columns:
+        df = df.rename(columns={"date": "timestamps"})
+    df["timestamps"] = pd.to_datetime(df["timestamps"])
+    df = df.sort_values("timestamps").reset_index(drop=True)
+
+    for col in ["open", "high", "low", "close"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    for col in ("volume", "amount"):
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    # 补全 amount 列（Kronos 内部需要；如无则用 close * volume 近似）
+    if "amount" not in df.columns or df["amount"].isna().all():
+        df["amount"] = df["close"] * df.get("volume", pd.Series(0, index=df.index)).fillna(0)
+
+    df = df.dropna(subset=["open", "high", "low", "close"])
+
+    try:
+        from src.services.data_preprocessing import StandardDataCleaner
+
+        df = StandardDataCleaner.process(df, max_allowed_missing_days=3)
+    except Exception as e:
+        logger.error("[DataCleaner] 数据清洗失败: %s", e)
+        # 清洗失败不阻断预测流程，继续使用原 DataFrame
+
+    return df.tail(lookback).reset_index(drop=True), data_source
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 置信区间构建（经验分位数优先，理论合成兜底）
+# ─────────────────────────────────────────────────────────────────────────────
+def _build_confidence_bands(
+    point_close: float,
+    days_ahead: int,
+    ewma_vol: float,
+    sample_std_pct: Optional[float] = None,
+    samples_close: Optional[np.ndarray] = None,
+) -> tuple[float, float, float, float]:
+    """
+    计算单日预测价的置信区间，返回 (upper_86, lower_86, upper_95, lower_95)。
+
+    策略：
+    1. samples_close 样本数 >= 3 时，直接用样本经验分位数
+       （16%/84% ≈ 主边界，2.5%/97.5% ≈ 95% 宽边界），
+       反映模型对未来的真实不确定程度；
+    2. 否则用“历史 EWMA 波动率 + 样本离散度”的平方合成标准差：
+       σ_total = sqrt((close * ewma_vol * sqrt(days))^2 + (close * sample_std_pct)^2)，
+       再按 1.5σ / 1.96σ 扩展。
+    """
+    ewma_vol = ewma_vol if ewma_vol and np.isfinite(ewma_vol) and ewma_vol > 0 else 0.02
+
+    if samples_close is not None and len(samples_close) >= 3:
+        finite = samples_close[np.isfinite(samples_close)]
+        if len(finite) >= 3:
+            upper = round(float(np.percentile(finite, 84)), 4)
+            lower = round(float(np.percentile(finite, 16)), 4)
+            upper_95 = round(float(np.percentile(finite, 97.5)), 4)
+            lower_95 = round(float(np.percentile(finite, 2.5)), 4)
+            return (
+                max(upper, point_close),
+                max(min(lower, point_close), 0.01),
+                max(upper_95, point_close),
+                max(min(lower_95, point_close), 0.01),
+            )
+
+    # 理论合成边界（EWMA 路径波动 + 样本离散度）
+    vol_std = ewma_vol * np.sqrt(days_ahead)
+    disp_std = sample_std_pct if sample_std_pct is not None and np.isfinite(sample_std_pct) else 0.0
+    combined_std = float(np.sqrt(vol_std ** 2 + disp_std ** 2))
+
+    margin = point_close * combined_std * 1.5
+    margin_wide = point_close * combined_std * 1.96
+    upper_bound = round(point_close + margin, 4)
+    lower_bound = round(max(point_close - margin, 0.01), 4)
+    upper_bound_95 = round(point_close + margin_wide, 4)
+    lower_bound_95 = round(max(point_close - margin_wide, 0.01), 4)
+    return upper_bound, lower_bound, upper_bound_95, lower_bound_95
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 预测路径增强（拐点 / 上行概率 / 期望盈亏比）
+# ─────────────────────────────────────────────────────────────────────────────
+def _detect_turn_points(
+    closes: np.ndarray,
+    last_close: float,
+    min_move_pct: float = 0.3,
+) -> List[Optional[str]]:
+    """
+    检测预测中点路径的局部高低点（拐点）。
+
+    返回与 closes 等长的列表：'peak'（局部高点）/ 'trough'（局部低点）/ None。
+    要求与相邻点偏离 ≥ min_move_pct 才算有效极值，避免噪音标注。
+    """
+    n = len(closes)
+    out: List[Optional[str]] = [None] * n
+    if n < 3:
+        return out
+    arr = np.asarray(closes, dtype=float)
+    for i in range(n):
+        left = arr[i - 1] if i > 0 else last_close
+        if left is None or left <= 0:
+            continue
+        move_pct = abs(arr[i] - left) / left * 100
+        if move_pct < min_move_pct:
+            continue
+        if i < n - 1:
+            right = arr[i + 1]
+            if arr[i] > left and arr[i] >= right:
+                out[i] = "peak"
+            elif arr[i] < left and arr[i] <= right:
+                out[i] = "trough"
+        else:
+            # 末端：与左邻及预测段起点比较，确认趋势延续极值
+            if arr[i] > left and arr[i] > arr[0]:
+                out[i] = "peak"
+            elif arr[i] < left and arr[i] < arr[0]:
+                out[i] = "trough"
+    return out
+
+
+def _prob_up_series(
+    samples_close: Optional[np.ndarray],
+    pred_closes: np.ndarray,
+    last_close: float,
+    up_ratio: float,
+) -> List[float]:
+    """
+    逐根上行概率（0~1）：
+    - 有集成采样样本时，用样本中“收盘高于前一根样本收盘”的频率；
+    - 单次采样时，用整体阳线占比与点路径局部方向的 1:1 混合。
+    """
+    n = len(pred_closes)
+    if n == 0:
+        return []
+    if samples_close is not None and samples_close.shape[0] >= 2:
+        arr = np.asarray(samples_close, dtype=float)
+        out: List[float] = []
+        for i in range(n):
+            base = arr[:, i - 1] if i > 0 else np.full(arr.shape[0], last_close)
+            out.append(round(float(np.mean(arr[:, i] > base)), 4))
+        return out
+    base_prob = float(up_ratio or 50.0) / 100.0
+    out = []
+    for i, c in enumerate(pred_closes):
+        prev = pred_closes[i - 1] if i > 0 else last_close
+        local = 0.62 if c > prev else (0.38 if c < prev else 0.5)
+        out.append(round(0.5 * base_prob + 0.5 * local, 4))
+    return out
+
+
+def _expected_profit_ratio(pred_closes: np.ndarray, last_close: float) -> float:
+    """预测期期望盈亏比：潜在上行空间 / 潜在下行空间（%）。"""
+    if last_close is None or last_close <= 0 or len(pred_closes) == 0:
+        return 0.0
+    peak = float(np.max(pred_closes))
+    trough = float(np.min(pred_closes))
+    upside = (peak - last_close) / last_close * 100
+    downside = (last_close - trough) / last_close * 100
+    downside = max(downside, 0.3)  # 防除零：下行空间至少按 0.3% 计
+    return round(upside / downside, 2)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -221,11 +546,11 @@ class ForecastService:
             }
 
         try:
-            # 2. 获取历史 K 线 ──────────────────────────────────────────────
+            # 2. 获取历史 K 线（统一预处理管线，与自评估共用同一数据底座）
             from data_provider.base import DataFetcherManager  # noqa: PLC0415
 
             manager = DataFetcherManager()
-            df, data_source = manager.get_daily_data(stock_code, days=lookback + 60)
+            df, data_source = _prepare_history_df(stock_code, lookback=lookback, manager=manager)
 
             if df is None or df.empty:
                 return {
@@ -233,37 +558,6 @@ class ForecastService:
                     "stock_code": stock_code,
                     "error": f"无法获取 {stock_code} 的历史数据",
                 }
-
-            logger.info("[Kronos] %s 历史数据 %d 行 via %s", stock_code, len(df), data_source)
-
-            # 3. 列名统一 & 类型转换 ────────────────────────────────────────
-            if "date" in df.columns:
-                df = df.rename(columns={"date": "timestamps"})
-            df["timestamps"] = pd.to_datetime(df["timestamps"])
-            df = df.sort_values("timestamps").reset_index(drop=True)
-
-            for col in ["open", "high", "low", "close"]:
-                df[col] = pd.to_numeric(df[col], errors="coerce")
-            for col in ("volume", "amount"):
-                if col in df.columns:
-                    df[col] = pd.to_numeric(df[col], errors="coerce")
-
-            # 补全 amount 列（Kronos 内部需要；如无则用 close * volume 近似）
-            if "amount" not in df.columns or df["amount"].isna().all():
-                df["amount"] = df["close"] * df.get("volume", pd.Series(0, index=df.index)).fillna(0)
-
-            df = df.dropna(subset=["open", "high", "low", "close"])
-
-            # ---- 增强数据底座：标准化预处理管线 (Data Preprocessing Pipeline) ----
-            try:
-                from src.services.data_preprocessing import StandardDataCleaner
-                df = StandardDataCleaner.process(df, max_allowed_missing_days=3)
-            except Exception as e:
-                logger.error(f"[DataCleaner] 数据清洗失败: {e}")
-                # 就算清洗失败，不阻断预测流程，继续使用原 DataFrame
-
-            df = df.tail(lookback).reset_index(drop=True)
-
             if len(df) < 20:
                 return {
                     "success": False,
@@ -271,12 +565,15 @@ class ForecastService:
                     "error": f"历史数据不足（仅 {len(df)} 条），需要至少 20 条才能预测",
                 }
 
-            # 4. 时间戳 ─────────────────────────────────────────────────────
+            logger.info("[Kronos] %s 历史数据 %d 行 via %s", stock_code, len(df), data_source)
+
+            # 3. 时间戳（跳过周末与节假日）────────────────────────────────
+            market = resolve_market_for_timestamps(stock_code)
             x_timestamp  = df["timestamps"]
             last_ts      = x_timestamp.iloc[-1]
-            y_timestamp  = _make_trading_timestamps(last_ts, pred_len)
+            y_timestamp  = _make_trading_timestamps(last_ts, pred_len, market=market)
 
-            # 5. 构造输入特征 ────────────────────────────────────────────────
+            # 4. 构造输入特征 ────────────────────────────────────────────────
             feat_cols = ["open", "high", "low", "close"]
             if "volume" in df.columns:
                 feat_cols.append("volume")
@@ -284,30 +581,58 @@ class ForecastService:
                 feat_cols.append("amount")
             x_df = df[feat_cols].copy()
 
-            # 6. 执行预测 (加锁，防止并发导致 PyTorch 缓存崩溃) ───────────────────
+            # 5. 执行预测 (加锁，防止并发导致 PyTorch 缓存崩溃) ───────────────────
             logger.info(
                 "[Kronos] 开始推理 %s | lookback=%d pred_len=%d T=%.2f top_p=%.2f sample_count=%d",
                 stock_code, len(df), pred_len, temperature, top_p, sample_count,
             )
+            samples_close: Optional[np.ndarray] = None
+            sample_std_pct_series: Optional[pd.Series] = None
             with self._lock:
-                pred_df = self._predictor.predict(
-                    df=x_df,
-                    x_timestamp=x_timestamp,
-                    y_timestamp=pd.Series(y_timestamp),
-                    pred_len=pred_len,
-                    T=temperature,
-                    top_p=top_p,
-                    sample_count=sample_count,
-                    verbose=False,
-                )
+                if sample_count > 1:
+                    # 集成采样：中位数路径作为点预测，同时获得经验不确定性
+                    uncertainty = self._predictor.predict_with_uncertainty(
+                        df=x_df,
+                        x_timestamp=x_timestamp,
+                        y_timestamp=pd.Series(y_timestamp),
+                        pred_len=pred_len,
+                        T=temperature,
+                        top_p=top_p,
+                        sample_count=sample_count,
+                        verbose=False,
+                    )
+                    pred_df = uncertainty["point"].copy()
+                    std_df = uncertainty["std"]
+                    samples_arr = uncertainty["samples"]  # (S, pred_len, feat)
+                    closes = samples_arr[:, :, 3]  # close 列
+                    samples_close = closes
+                    point_closes = pred_df["close"].replace(0, np.nan)
+                    sample_std_pct_series = (std_df["close"] / point_closes).replace([np.inf, -np.inf], np.nan)
+                else:
+                    pred_df = self._predictor.predict(
+                        df=x_df,
+                        x_timestamp=x_timestamp,
+                        y_timestamp=pd.Series(y_timestamp),
+                        pred_len=pred_len,
+                        T=temperature,
+                        top_p=top_p,
+                        sample_count=sample_count,
+                        verbose=False,
+                    )
             logger.info("[Kronos] 推理完成 %s，预测 %d 行", stock_code, len(pred_df))
 
-            # 7. A 股涨跌停限制 ──────────────────────────────────────────────
+            # 6. 股票名称与 A 股涨跌停限制（按板块/市场自适应）──────────────
             last_close = float(df["close"].iloc[-1])
+            try:
+                stock_name: Optional[str] = manager.get_stock_name(stock_code)
+            except Exception:
+                stock_name = None
             if apply_price_limit:
-                pred_df = _apply_price_limit(pred_df, last_close, limit_rate=0.1)
+                limit_rate = resolve_price_limit_rate(stock_code, stock_name)
+                if limit_rate is not None:
+                    pred_df = _apply_price_limit(pred_df, last_close, limit_rate=limit_rate)
 
-            # 8. 格式化历史数据 ──────────────────────────────────────────────
+            # 7. 格式化历史数据 ──────────────────────────────────────────────
             historical_data: List[Dict[str, Any]] = [
                 {
                     "date":   row["timestamps"].strftime("%Y-%m-%d"),
@@ -320,28 +645,78 @@ class ForecastService:
                 for _, row in df.iterrows()
             ]
 
-            import numpy as np
+            # 历史波动率（EWMA 对近期波动更敏感，作为理论置信边界的兜底来源）
+            ewma_volatility = _ewma_volatility(df["close"])
 
-            # 计算历史波动率 (基于对数收益率的日标准差)
-            if len(df) > 1:
-                log_returns = np.log(df["close"] / df["close"].shift(1)).dropna()
-                daily_volatility = log_returns.std()
-            else:
-                daily_volatility = 0.02  # 默认 2% 波动率
+            # 8. 样本离散度与预测质量校验（提前执行，供 K 线标注可靠期限）───
+            dispersion_pct = None
+            if sample_std_pct_series is not None and not sample_std_pct_series.dropna().empty:
+                dispersion_pct = float(sample_std_pct_series.dropna().mean() * 100)
+            elif ewma_volatility > 0:
+                # sampleCount=1 时无真实离散度；用 EWMA 历史波动率的一半作为保守估计，
+                # 避免单次采样因 dispersion_pct=None 而跳过扣分，出现置信度"倒挂"现象。
+                dispersion_pct = ewma_volatility * 100 * 0.5
+            summary = _build_summary(last_close, pred_df, dispersion_pct=dispersion_pct)
+            quality = None
+            reliable_horizon = pred_len
+            try:
+                from src.services.kronos.quality import analyze_prediction_quality
 
-            # 9. 格式化预测数据并生成理论置信区间 (Confidence Intervals) ──────────────────
+                quality_report = analyze_prediction_quality(
+                    df=df,
+                    kronos_direction=summary.get("direction", "range"),
+                    kronos_confidence=summary.get("confidence", 50),
+                    pred_len=pred_len,
+                    dispersion_pct=dispersion_pct,
+                    ewma_vol=ewma_volatility,
+                )
+                quality = {
+                    "consensus_score": quality_report.consensus_score,
+                    "consensus_detail": quality_report.consensus_detail,
+                    "market_regime": quality_report.market_regime,
+                    "regime_risk_level": quality_report.regime_risk_level,
+                    "data_anomalies": quality_report.data_anomalies,
+                    "data_quality_score": quality_report.data_quality_score,
+                    "reliable_horizon": quality_report.reliable_horizon,
+                    "adjusted_confidence": quality_report.adjusted_confidence,
+                }
+                reliable_horizon = max(1, int(quality_report.reliable_horizon or pred_len))
+                quality["data_source"] = data_source
+            except Exception as e:
+                logger.warning("[Kronos] 预测质量校验失败: %s", e)
+
+            # 9. 格式化预测数据并生成置信区间 + 路径增强（拐点/概率/可靠期限）
+            # 置信区间优先使用“模型样本经验分位数”（sample_count >= 3 时），
+            # 否则退回“历史 EWMA 波动率 + 样本离散度”的理论合成边界。
+            pred_closes_arr = pred_df["close"].replace(0, np.nan).to_numpy(dtype=float)
+            turn_points = _detect_turn_points(pred_closes_arr, last_close)
+            prob_up_list = _prob_up_series(
+                samples_close, pred_closes_arr, last_close, up_ratio=float(summary.get("up_ratio", 50.0))
+            )
+
             predicted_data: List[Dict[str, Any]] = []
             for idx, (ts, row) in enumerate(pred_df.iterrows()):
                 date_str = ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)
-                
+
                 close_price = round(float(row.get("close", 0) or 0), 4)
-                
-                # 理论置信区间扩展: volatility * sqrt(days) * 1.5 (约86%置信度)
-                # 使用 max(idx, 1) 避免第一天边界为 0，或者就用 idx+1
-                days_ahead = idx + 1
-                margin = close_price * daily_volatility * np.sqrt(days_ahead) * 1.5
-                upper_bound = round(close_price + margin, 4)
-                lower_bound = round(max(close_price - margin, 0.01), 4) # 避免负数
+
+                sample_std_pct = None
+                if sample_std_pct_series is not None and idx < len(sample_std_pct_series):
+                    val = sample_std_pct_series.iloc[idx]
+                    sample_std_pct = float(val) if pd.notna(val) else None
+
+                samples_close_at_h = (
+                    samples_close[:, idx]
+                    if samples_close is not None and idx < samples_close.shape[1]
+                    else None
+                )
+                upper_bound, lower_bound, upper_bound_95, lower_bound_95 = _build_confidence_bands(
+                    point_close=close_price,
+                    days_ahead=idx + 1,
+                    ewma_vol=ewma_volatility,
+                    sample_std_pct=sample_std_pct,
+                    samples_close=samples_close_at_h,
+                )
 
                 predicted_data.append(
                     {
@@ -353,18 +728,39 @@ class ForecastService:
                         "volume": round(float(row.get("volume", 0) or 0), 2),
                         "upper_bound": upper_bound,
                         "lower_bound": lower_bound,
+                        "upper_bound_95": upper_bound_95,
+                        "lower_bound_95": lower_bound_95,
+                        "sample_std_pct": round(sample_std_pct * 100, 3) if sample_std_pct is not None else None,
+                        "prob_up": prob_up_list[idx] if idx < len(prob_up_list) else None,
+                        "turn_point": turn_points[idx] if idx < len(turn_points) else None,
+                        "reliable_horizon": idx < reliable_horizon,
                     }
                 )
 
-            # 10. 摘要统计 ───────────────────────────────────────────────────
-            summary = _build_summary(last_close, pred_df)
+            # 10. 摘要扩展：预测极值位置 / 可靠期限 / 期望盈亏比 ─────────────
+            pred_closes_arr = pred_df["close"].to_numpy(dtype=float)
+            if len(pred_closes_arr) > 0:
+                summary["pred_max_idx"] = int(np.nanargmax(pred_closes_arr))
+                summary["pred_min_idx"] = int(np.nanargmin(pred_closes_arr))
+                summary["expected_profit_ratio"] = _expected_profit_ratio(pred_closes_arr, last_close)
+            summary["reliable_horizon"] = reliable_horizon
+            summary["data_source"] = data_source
 
-            # 11. 获取股票名称 ────────────────────────────────────────────────
+            # 11. 多维度预测剧本（三情景 + 关键价位 + 操作倾向）─────────────
+            scenario = None
             try:
-                stock_name: Optional[str] = manager.get_stock_name(stock_code)
-            except Exception:
-                stock_name = stock_code
+                from src.services.kronos.scenario import build_prediction_scenario
 
+                scenario = build_prediction_scenario(
+                    df=df,
+                    predicted_data=predicted_data,
+                    summary=summary,
+                    quality=quality,
+                )
+            except Exception as e:
+                logger.warning("[Kronos] 预测剧本构建失败: %s", e)
+
+            # 12. 组装返回结果（stock_name 已在步骤 6 获取）─────────────────
             return {
                 "success":         True,
                 "stock_code":      stock_code,
@@ -373,6 +769,11 @@ class ForecastService:
                 "historical_data": historical_data,
                 "predicted_data":  predicted_data,
                 "summary":         summary,
+                "quality":         quality,
+                "scenario":        scenario,
+                "next_trading_date": (
+                    y_timestamp[0].strftime("%Y-%m-%d") if len(y_timestamp) > 0 else None
+                ),
             }
 
         except Exception as exc:
@@ -381,6 +782,65 @@ class ForecastService:
                 "success":    False,
                 "stock_code": stock_code,
                 "error":      str(exc),
+            }
+
+
+    # ── 公开：走查式自评估 ───────────────────────────────────────────────────
+
+    def evaluate_stock(
+        self,
+        stock_code: str,
+        lookback: int = 120,
+        pred_len: int = 5,
+        model_type: str = "kronos-mini",
+        temperature: float = 0.5,
+        top_p: float = 0.9,
+        sample_count: int = 3,
+        max_steps: int = 10,
+        eval_stride: int = 2,
+        use_cache: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        对单只股票做滚动走查式自评估，量化模型/参数在该标的上的预测能力。
+
+        内部复用与 :meth:`forecast_klines` 完全一致的数据预处理与推理路径，
+        逐点预测并与真实走势对比，产出方向准确率、逐 horizon MAPE、
+        次日命中率与置信区间覆盖率等指标；结果带 TTL 内存缓存。
+
+        Returns:
+            dict: success / metrics / horizons / steps / error
+        """
+        if not self._lazy_load(model_type):
+            return {
+                "success": False,
+                "stock_code": stock_code,
+                "error": (
+                    "Kronos 模型依赖未满足。"
+                    "请先安装 requirements-ml.txt（torch >= 2.0, einops 等）。"
+                ),
+            }
+
+        from src.services.kronos.evaluation import evaluate_forecast_history
+
+        try:
+            return evaluate_forecast_history(
+                stock_code=stock_code,
+                lookback=lookback,
+                pred_len=pred_len,
+                model_type=model_type,
+                temperature=temperature,
+                top_p=top_p,
+                sample_count=sample_count,
+                max_steps=max_steps,
+                eval_stride=eval_stride,
+                use_cache=use_cache,
+            )
+        except Exception as exc:
+            logger.error("[Kronos] evaluate_stock 异常 %s: %s", stock_code, exc, exc_info=True)
+            return {
+                "success": False,
+                "stock_code": stock_code,
+                "error": str(exc),
             }
 
 

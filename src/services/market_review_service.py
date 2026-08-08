@@ -1,0 +1,1048 @@
+# -*- coding: utf-8 -*-
+"""开盘前市场研判 + MARKET REVIEW + 大盘复盘 + 个股分析预测 综合报告服务
+
+架构定位（全链路的一环）：
+  开盘前综合研判 = 市场研判（宏观/政策/国际/情绪） + MARKET REVIEW（隔夜全球回顾）
+                + 大盘复盘（三大指数技术面） + 个股分析预测（技术 × 资讯 × 价值融合）
+
+数据流：
+  1. 市场研判 / MARKET REVIEW：复用 PreMarketAnalysisService 已生成的开盘前报告；
+  2. 大盘复盘：akshare 指数日线（上证/深成/创业板）→ StockTrendAnalyzer 技术面
+     （均线 / MACD / RSI / 支撑压力 / 量能），叠加市场情绪指标（涨跌家数、涨停数、
+     两市成交额、融资融券余额）；
+  3. 个股分析预测：个股池（个股栏 + 持仓 + 资讯高影响）→ 技术面 × 资讯信号 ×
+     价值评级 融合，输出短期（1-3 交易日）与中期（1-2 周）走势研判。
+
+设计原则：
+- 纯规则、可解释、无 LLM 依赖（与开盘前研判模块一致）；
+- 全部数据源 fail-open，缺失项在 data_status 中明确标注，不阻塞报告生成。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+
+import pandas as pd
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from src.services.pre_market_service import (
+    _cn_now,
+    _is_in_window,
+    _normalize_window,
+    today_cn,
+)
+from src.storage import DatabaseManager, MarketReviewAnalysis
+from src.stock_analyzer import StockTrendAnalyzer
+from src.core.kline_predictor import KLinePredictor
+
+logger = logging.getLogger(__name__)
+
+# 三大核心指数（akshare 日线 symbol 与展示名称）
+A_SHARE_INDICES = [
+    {"symbol": "sh000001", "name": "上证指数"},
+    {"symbol": "sz399001", "name": "深证成指"},
+    {"symbol": "sz399006", "name": "创业板指"},
+]
+
+INDEX_HISTORY_DAYS = 90  # 技术分析取用的日线窗口（交易日）
+
+# 市场情绪统计采集上限（秒）——akshare 全市场爬取较慢，超时降级
+MARKET_STATS_TIMEOUT_SECONDS = 35.0
+
+# 个股池规模上限
+MAX_STOCK_CANDIDATES = 10
+# MACD 状态：分析器输出中文枚举值，这里映射为英文机器枚举（与 /kline 端点口径一致），
+# 中文展示文案由 macd_signal 字段单独承载，避免前端把中文枚举当作机器状态解析。
+_MACD_STATUS_EN = {
+    "零轴上金叉": "golden_cross_zero",
+    "金叉": "golden_cross",
+    "多头": "bullish",
+    "上穿零轴": "crossing_up",
+    "下穿零轴": "crossing_down",
+    "空头": "bearish",
+    "死叉": "death_cross",
+}
+# 个股池为空时的蓝筹技术面初筛标的（仅技术面，不含 AI 资讯/价值评级）
+BLUE_CHIP_FALLBACK_POOL = [
+    ("600519", "贵州茅台"),
+    ("000858", "五粮液"),
+    ("601318", "中国平安"),
+    ("600036", "招商银行"),
+    ("000333", "美的集团"),
+    ("300750", "宁德时代"),
+    ("601899", "紫金矿业"),
+    ("002594", "比亚迪"),
+]
+STOCK_ANALYSIS_WORKERS = 4
+
+# 融合权重：短期（1-3 交易日）资讯权重更高，中期（1-2 周）价值权重更高
+SHORT_TERM_WEIGHTS = {"tech": 0.50, "news": 0.35, "value": 0.15}
+MEDIUM_TERM_WEIGHTS = {"tech": 0.60, "news": 0.20, "value": 0.20}
+
+# 方向阈值
+DIRECTION_THRESHOLD = 0.15
+
+
+# ---------------------------------------------------------------------------
+# 工具函数
+# ---------------------------------------------------------------------------
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        if value is None:
+            return default
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _json_default(obj: Any) -> Any:
+    """JSON 序列化兜底：日期/时间戳/数值类型转可序列化对象。"""
+    if isinstance(obj, (datetime, date)):
+        return obj.isoformat()
+    try:
+        import numpy as np
+
+        if isinstance(obj, np.integer):
+            return int(obj)
+        if isinstance(obj, np.floating):
+            return float(obj)
+        if isinstance(obj, np.bool_):
+            return bool(obj)
+    except Exception:  # noqa: BLE001 - numpy 不可用时忽略
+        pass
+    return str(obj)
+
+
+def _run_async_safe(coro: Any) -> Any:
+    """安全地运行协程：有现有事件循环时用 run_until_complete，否则用 asyncio.run()。
+
+    asyncio.run() 在已有事件循环（如 FastAPI 路由）的上下文中调用会触发
+    RuntimeError: This event loop is already running。本函数统一处理两种情况。
+    """
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            # 已在事件循环中（如 FastAPI / uvicorn），在线程池中运行避免冲突
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(asyncio.run, coro)
+                return future.result(timeout=30)
+        return loop.run_until_complete(coro)
+    except RuntimeError:
+        return asyncio.run(coro)
+
+
+def _tech_norm(signal_score: float) -> float:
+    """技术评分（0-100）归一化到 -1~1。"""
+    return max(-1.0, min(1.0, (_safe_float(signal_score, 50.0) - 50.0) / 50.0))
+
+
+def _news_norm(news: Optional[Dict[str, Any]]) -> float:
+    if not news:
+        return 0.0
+    return max(-1.0, min(1.0, _safe_float(news.get("news_impact"), 0.0) / 100.0))
+
+
+def _value_norm(value: Optional[Dict[str, Any]]) -> float:
+    """价值评级归一化到 -1~1。
+
+    修复 #7：原实现 High→+0.6 / Med→0.0 / Low→-0.6 三段固定跳变，High 与 Med
+    之间存在 0.6 的突变，对融合得分影响过大。改为连续线性映射：
+    - High (score ≥ 62)：+0.3 ~ +0.6（分数越高评分越高）
+    - Med  (45-62)：-0.15 ~ +0.15
+    - Low  (< 45)：最低 -0.45
+    若无原始 score 则按 rating 标签估算中间值。
+    """
+    if not value:
+        return 0.0
+    rating = value.get("rating")
+    # 优先使用数值化的时效评分（stock_value_service 写入的 score 字段）
+    raw_score = value.get("score")
+    if raw_score is not None:
+        s = _safe_float(raw_score, 53.5)  # 默认中间值
+        if s >= 62.0:
+            norm = 0.3 + (s - 62.0) / 38.0 * 0.3
+        elif s >= 45.0:
+            norm = (s - 45.0) / 17.0 * 0.3 - 0.15
+        else:
+            norm = max(-0.45, -(45.0 - s) / 45.0 * 0.3 - 0.15)
+        return round(max(-1.0, min(1.0, norm)), 3)
+    # 无 score 时退化为标签估算（保留一定兼容性，但避免硬跳变）
+    return {"high": 0.45, "medium": 0.0, "low": -0.35}.get(rating or "", 0.0)
+
+
+def _direction_label(score: float) -> str:
+    if score >= DIRECTION_THRESHOLD:
+        return "看多"
+    if score <= -DIRECTION_THRESHOLD:
+        return "看空"
+    return "震荡"
+
+
+def _fuse_score(tech_score: float, news: Optional[Dict], value: Optional[Dict], weights: Dict[str, float]) -> float:
+    """加权融合：技术面 × 资讯面 × 价值面 → -1~1。"""
+    fused = (
+        weights["tech"] * _tech_norm(tech_score)
+        + weights["news"] * _news_norm(news)
+        + weights["value"] * _value_norm(value)
+    )
+    return max(-1.0, min(1.0, round(fused, 3)))
+
+
+def _compute_change_pct(df: pd.DataFrame) -> float:
+    if df is None or len(df) < 2:
+        return 0.0
+    prev = _safe_float(df.iloc[-2]["close"])
+    last = _safe_float(df.iloc[-1]["close"])
+    if prev <= 0:
+        return 0.0
+    return round((last / prev - 1.0) * 100.0, 2)
+
+
+def _kline_pattern(df: pd.DataFrame, days: int = 3) -> Dict[str, Any]:
+    """近 N 根日 K 形态摘要：连续涨跌、振幅、区间高低点。"""
+    if df is None or df.empty:
+        return {}
+    tail = df.tail(days)
+    closes = [_safe_float(v) for v in tail["close"]]
+    changes = []
+    for i in range(1, len(closes)):
+        prev = closes[i - 1]
+        if prev > 0:
+            changes.append(round((closes[i] / prev - 1.0) * 100.0, 2))
+    up_days = sum(1 for c in changes if c > 0)
+    down_days = sum(1 for c in changes if c < 0)
+    high = max(_safe_float(v) for v in tail["high"]) if "high" in tail.columns else closes[-1]
+    low = min(_safe_float(v) for v in tail["low"]) if "low" in tail.columns else closes[-1]
+    return {
+        "days": len(tail),
+        "up_days": up_days,
+        "down_days": down_days,
+        "recent_changes": changes,
+        "range_high": round(high, 2),
+        "range_low": round(low, 2),
+    }
+
+
+def _short_summary(index: Dict[str, Any]) -> str:
+    """单指数技术面的一句话概括。"""
+    name = index.get("name", "")
+    close = index.get("close", 0)
+    pct = index.get("change_pct", 0)
+    trend = index.get("trend_label", "震荡")
+    macd = index.get("macd_signal", "")
+    rsi = index.get("rsi_signal", "")
+    parts = [f"{name}收于 {close:,.2f}（{pct:+.2f}%），技术形态{trend}"]
+    if macd:
+        parts.append(f"MACD {macd}")
+    if rsi:
+        parts.append(f"RSI {rsi}")
+    vol = index.get("volume_trend", "")
+    if vol:
+        parts.append(vol)
+    return "，".join(parts) + "。"
+
+
+class MarketReviewService:
+    """开盘前综合研判服务：市场研判 + MARKET REVIEW + 大盘复盘 + 个股分析预测。"""
+
+    def __init__(self, db_manager: Optional[DatabaseManager] = None):
+        self.db = db_manager or DatabaseManager.get_instance()
+
+    # ------------------------------------------------------------------
+    # 数据收集：大盘复盘（指数技术面）
+    # ------------------------------------------------------------------
+    def _fetch_index_history(self, symbol: str) -> Optional[pd.DataFrame]:
+        """akshare 新浪指数日线（上证/深成/创业板）。"""
+        try:
+            import akshare as ak
+
+            df = ak.stock_zh_index_daily(symbol=symbol)
+            if df is None or df.empty:
+                return None
+            df = df.tail(INDEX_HISTORY_DAYS).reset_index(drop=True)
+            for col in ("open", "high", "low", "close", "volume"):
+                if col in df.columns:
+                    df[col] = pd.to_numeric(df[col], errors="coerce")
+            df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+            return df.dropna(subset=["close"])
+        except Exception as exc:  # noqa: BLE001 - fail-open
+            logger.warning("[MarketReview] 获取指数 %s 日线失败: %s", symbol, exc)
+            return None
+
+    def _analyze_index(self, spec: Dict[str, str]) -> Optional[Dict[str, Any]]:
+        df = self._fetch_index_history(spec["symbol"])
+        if df is None or len(df) < 20:
+            return None
+        try:
+            result = StockTrendAnalyzer().analyze(df, spec["symbol"])
+            detail = result.to_dict()
+        except Exception as exc:  # noqa: BLE001 - fail-open
+            logger.warning("[MarketReview] 指数 %s 技术分析失败: %s", spec["name"], exc)
+            return None
+            
+        # 集成高精度 K 线预测引擎
+        try:
+            predictor = KLinePredictor(rr_threshold=1.5)
+            pred_result = predictor.evaluate_signal(df)
+        except Exception as exc:
+            logger.warning("[MarketReview] 指数 %s K线引擎预测失败: %s", spec["name"], exc)
+            pred_result = {}
+            
+        close = _safe_float(detail.get("current_price"))
+        ma5 = _safe_float(detail.get("ma5"))
+        ma10 = _safe_float(detail.get("ma10"))
+        ma20 = _safe_float(detail.get("ma20"))
+        # 支撑 / 压力：MA 与自动识别档位合并去重排序
+        support = sorted({round(v, 2) for v in [ma5, ma10, ma20] if v > 0} | set(detail.get("support_levels") or []))
+        resistance = sorted({round(v, 2) for v in [ma5, ma10, ma20] if v > 0} | set(detail.get("resistance_levels") or []))
+        trend = detail.get("trend_status", "CONSOLIDATION")
+        trend_label = {
+            "UP": "多头排列（上行趋势）",
+            "DOWN": "空头排列（下行趋势）",
+            "CONSOLIDATION": "震荡整理",
+        }.get(trend, "震荡整理")
+        item = {
+            "code": spec["symbol"],
+            "name": spec["name"],
+            "close": close,
+            "change_pct": _compute_change_pct(df),
+            "trend": trend,
+            "trend_label": trend_label,
+            "ma_alignment": detail.get("ma_alignment", ""),
+            "ma5": ma5,
+            "ma10": ma10,
+            "ma20": ma20,
+            "ma60": _safe_float(detail.get("ma60")),
+            "bias_ma5": _safe_float(detail.get("bias_ma5")),
+            "volume_ratio_5d": _safe_float(detail.get("volume_ratio_5d"), 1.0),
+            "volume_trend": detail.get("volume_trend", ""),
+            "macd_dif": round(_safe_float(detail.get("macd_dif")), 3),
+            "macd_dea": round(_safe_float(detail.get("macd_dea")), 3),
+            "macd_bar": round(_safe_float(detail.get("macd_bar")), 3),
+            "macd_status": _MACD_STATUS_EN.get(detail.get("macd_status", ""), "neutral"),
+            "macd_signal": detail.get("macd_signal", ""),
+            "rsi_6": _safe_float(detail.get("rsi_6")),
+            "rsi_12": _safe_float(detail.get("rsi_12")),
+            "rsi_24": _safe_float(detail.get("rsi_24")),
+            "rsi_status": detail.get("rsi_status", ""),
+            "rsi_signal": detail.get("rsi_signal", ""),
+            "support_levels": support[-4:],
+            "resistance_levels": resistance[:4],
+            "signal_score": detail.get("signal_score", 50),
+            "playbook_action": detail.get("playbook_action", "观望"),
+            "kline": _kline_pattern(df),
+            "kline_pred_action": pred_result.get("action", "hold"),
+            "kline_pred_reason": pred_result.get("reason", ""),
+            "kline_stop_loss": pred_result.get("stop_loss"),
+            "kline_target_price": pred_result.get("target_price"),
+            "kline_rr_ratio": pred_result.get("rr_ratio"),
+            "summary": "",
+        }
+        item["summary"] = _short_summary(item)
+        return item
+
+    def _collect_index_technicals(self) -> List[Dict[str, Any]]:
+        results = []
+        for spec in A_SHARE_INDICES:
+            item = self._analyze_index(spec)
+            if item is not None:
+                results.append(item)
+        return results
+
+    # ------------------------------------------------------------------
+    # 数据收集：市场情绪（成交额 / 涨跌家数 / 融资融券 / 北向资金）
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _collect_market_stats() -> Optional[Dict[str, Any]]:
+        """两市涨跌家数 / 涨停跌停 / 成交额（akshare 全市场爬取，超时降级）。"""
+        try:
+            from data_provider.base import DataFetcherManager
+
+            manager = DataFetcherManager()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(manager.get_market_stats, purpose="market_review")
+                try:
+                    stats = future.result(timeout=MARKET_STATS_TIMEOUT_SECONDS)
+                except TimeoutError:
+                    logger.warning("[MarketReview] 市场统计采集超时（>%ss），降级跳过", MARKET_STATS_TIMEOUT_SECONDS)
+                    return None
+            if not stats:
+                return None
+            return {
+                "up_count": int(_safe_float(stats.get("up_count"))),
+                "down_count": int(_safe_float(stats.get("down_count"))),
+                "flat_count": int(_safe_float(stats.get("flat_count"))),
+                "limit_up_count": int(_safe_float(stats.get("limit_up_count"))),
+                "limit_down_count": int(_safe_float(stats.get("limit_down_count"))),
+                "total_amount": round(_safe_float(stats.get("total_amount")), 2),
+            }
+        except Exception as exc:  # noqa: BLE001 - fail-open
+            logger.warning("[MarketReview] 市场统计采集失败: %s", exc)
+            return None
+
+    @staticmethod
+    def _collect_margin() -> Optional[Dict[str, Any]]:
+        """融资融券余额（上交所，fail-open）。"""
+        try:
+            import akshare as ak
+
+            end = _cn_now().date()
+            start = end - timedelta(days=7)
+            fn = getattr(ak, "stock_margin_sse", None)
+            if fn is None:
+                return None
+            df = fn(start_date=start.strftime("%Y%m%d"), end_date=end.strftime("%Y%m%d"))
+            if df is None or df.empty:
+                return None
+            row = df.iloc[-1]
+            return {
+                "trade_date": str(row.get("信用交易日期", "")),
+                "margin_balance": round(_safe_float(row.get("融资融券余额")), 2),  # 元
+                "financing_balance": round(_safe_float(row.get("融资余额")), 2),
+                "financing_buy": round(_safe_float(row.get("融资买入额")), 2),
+            }
+        except Exception as exc:  # noqa: BLE001 - fail-open
+            logger.warning("[MarketReview] 融资融券采集失败: %s", exc)
+            return None
+
+    @staticmethod
+    def _collect_northbound() -> Optional[Dict[str, Any]]:
+        """北向资金净流入（akshare 旧版接口缺失时明确标注不可用）。"""
+        try:
+            import akshare as ak
+
+            for name in ("stock_hsgt_fund_flow_summary_em", "stock_hsgt_fund_flow_summary", "stock_hsgt_north_net_flow_in_em"):
+                fn = getattr(ak, name, None)
+                if fn is None:
+                    continue
+                try:
+                    df = fn()
+                except Exception:  # noqa: BLE001 - 换下一个候选接口
+                    continue
+                if df is None or df.empty:
+                    continue
+                latest_row = df.tail(1).to_dict("records")[0]
+                return {
+                    "source": name,
+                    "rows": len(df),
+                    "latest": {k: _json_default(v) for k, v in latest_row.items()},
+                }
+        except Exception as exc:  # noqa: BLE001 - fail-open
+            logger.warning("[MarketReview] 北向资金采集失败: %s", exc)
+        return None
+
+    # ------------------------------------------------------------------
+    # 个股池与个股分析
+    # ------------------------------------------------------------------
+    def _collect_stock_candidates(self) -> List[Dict[str, str]]:
+        """个股池：个股栏 + 持仓 + 资讯高影响个股（去重，按优先级排序）。"""
+        seen: Dict[str, str] = {}
+
+        def _add(code: str, name: str) -> None:
+            code = (code or "").strip()
+            if code and code not in seen:
+                seen[code] = name or ""
+
+        # 1) 个股栏（TrackedPrediction）
+        try:
+            from src.storage import TrackedPrediction
+
+            with self.db.get_session() as session:
+                tracked = session.execute(
+                    select(TrackedPrediction).order_by(TrackedPrediction.created_at.desc()).limit(60)
+                ).scalars().all()
+                for r in tracked:
+                    _add(getattr(r, "code", ""), getattr(r, "name", ""))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[MarketReview] 读取个股栏失败: %s", exc)
+
+        # 2) 持仓（LockedStock）
+        try:
+            from src.storage import LockedStock
+
+            with self.db.get_session() as session:
+                locked = session.execute(select(LockedStock)).scalars().all()
+                for r in locked:
+                    _add(getattr(r, "code", ""), getattr(r, "name", ""))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[MarketReview] 读取持仓失败: %s", exc)
+
+        # 3) 资讯高影响个股（全球资讯 → 个股关联）
+        try:
+            from src.services.news_stock_link import NewsStockLinkEngine
+
+            linked = _run_async_safe(NewsStockLinkEngine().get_stock_links(
+                lookback_hours=24, min_abs_impact=5, limit=15,
+            ))
+            for stock in linked.get("stocks", []):
+                _add(stock.get("code", ""), stock.get("name", ""))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[MarketReview] 读取资讯高影响个股失败: %s", exc)
+
+        return [{"code": c, "name": n} for c, n in seen.items()][:MAX_STOCK_CANDIDATES]
+
+    @staticmethod
+    def _analyze_stock_technical(code: str) -> Optional[Dict[str, Any]]:
+        """个股技术面：DataFetcherManager 日线 + StockTrendAnalyzer。"""
+        try:
+            from data_provider.base import DataFetcherManager
+
+            df, _source = DataFetcherManager().get_daily_data(code, days=INDEX_HISTORY_DAYS)
+            if df is None or len(df) < 20:
+                return None
+            result = StockTrendAnalyzer().analyze(df, code)
+            detail = result.to_dict()
+            close = _safe_float(detail.get("current_price"))
+            support = sorted({round(v, 2) for v in detail.get("support_levels") or []} | {round(_safe_float(detail.get("ma20")), 2)} if _safe_float(detail.get("ma20")) > 0 else set(detail.get("support_levels") or []))
+            resistance = sorted({round(v, 2) for v in detail.get("resistance_levels") or []} | {round(_safe_float(detail.get("ma20")), 2)} if _safe_float(detail.get("ma20")) > 0 else set(detail.get("resistance_levels") or []))
+            return {
+                "close": close,
+                "change_pct": _compute_change_pct(df),
+                "trend": detail.get("trend_status", "CONSOLIDATION"),
+                "ma_alignment": detail.get("ma_alignment", ""),
+                "ma5": _safe_float(detail.get("ma5")),
+                "ma10": _safe_float(detail.get("ma10")),
+                "ma20": _safe_float(detail.get("ma20")),
+                "volume_ratio_5d": _safe_float(detail.get("volume_ratio_5d"), 1.0),
+                "volume_trend": detail.get("volume_trend", ""),
+                "macd_signal": detail.get("macd_signal", ""),
+                "rsi_6": _safe_float(detail.get("rsi_6")),
+                "rsi_12": _safe_float(detail.get("rsi_12")),
+                "rsi_status": detail.get("rsi_status", ""),
+                "support_levels": support[-3:],
+                "resistance_levels": resistance[:3],
+                "signal_score": detail.get("signal_score", 50),
+                "signal_reasons": detail.get("signal_reasons", [])[:5],
+                "risk_factors": detail.get("risk_factors", [])[:5],
+                "playbook_action": detail.get("playbook_action", "观望"),
+                "kline": _kline_pattern(df),
+            }
+        except Exception as exc:  # noqa: BLE001 - fail-open
+            logger.warning("[MarketReview] 个股 %s 技术面失败: %s", code, exc)
+            return None
+
+    def _build_stock_forecast(
+        self,
+        code: str,
+        name: str,
+        tech: Optional[Dict[str, Any]],
+        news: Optional[Dict[str, Any]],
+        value: Optional[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """融合技术面 × 资讯面 × 价值面，输出短期/中期预测与关键价位。"""
+        tech_score = _safe_float((tech or {}).get("signal_score"), 50.0)
+        short_score = _fuse_score(tech_score, news, value, SHORT_TERM_WEIGHTS)
+        medium_score = _fuse_score(tech_score, news, value, MEDIUM_TERM_WEIGHTS)
+        short_dir = _direction_label(short_score)
+        medium_dir = _direction_label(medium_score)
+
+        # 关键价位：支撑 / 压力 / 参考止损
+        support = (tech or {}).get("support_levels") or []
+        resistance = (tech or {}).get("resistance_levels") or []
+        close = _safe_float((tech or {}).get("close"))
+        # 止损口径：ATR 波动率感知（2×ATR），至少保留 5% 缓冲，避免低波动标的被噪声扫损
+        atr = _safe_float((tech or {}).get("atr"))
+        if close > 0:
+            if atr > 0:
+                stop = round(close - max(2 * atr, close * 0.05), 2)
+            else:
+                stop = round(close * 0.95, 2)
+        else:
+            stop = None
+
+        # 风险因素聚合
+        risks: List[str] = []
+        for f in (tech or {}).get("risk_factors", []) or []:
+            if f not in risks:
+                risks.append(f)
+        if news and news.get("stance") == "偏空警惕":
+            risks.append("全球资讯面偏空（资讯影响 %.1f）" % _safe_float(news.get("news_impact")))
+        if value and value.get("rating") == "low":
+            risks.append("价值评级为低价值（不宜持有）")
+        risks = risks[:4]
+
+        # 可解释评估文本
+        reasons: List[str] = []
+        if tech:
+            reasons.append("技术面评分 %d（%s）" % (round(tech_score), (tech.get("trend") or "震荡")))
+            if tech.get("volume_trend"):
+                reasons.append(tech["volume_trend"])
+        if news and news.get("news_count", 0) > 0:
+            reasons.append("全球资讯关联 %d 条，影响 %+.1f" % (
+                news.get("news_count", 0), _safe_float(news.get("news_impact")),
+            ))
+        if value and value.get("rating"):
+            reasons.append("价值评级 %s" % value.get("rating_label", value["rating"]))
+        explanation = "；".join(reasons) if reasons else "数据不足，以观望为主"
+
+        return {
+            "code": code,
+            "name": name,
+            "close": close,
+            "tech_score": round(tech_score, 1),
+            "news_count": (news or {}).get("news_count", 0),
+            "news_impact": round(_safe_float((news or {}).get("news_impact")), 2),
+            "value_rating": (value or {}).get("rating"),
+            "value_rating_label": (value or {}).get("rating_label"),
+            "short_term": {"direction": short_dir, "score": round(short_score, 3)},
+            "medium_term": {"direction": medium_dir, "score": round(medium_score, 3)},
+            "support_levels": support,
+            "resistance_levels": resistance,
+            "stop_loss": stop,
+            "risk_factors": risks,
+            "explanation": explanation,
+            "technical": tech,
+            "news": news,
+        }
+
+    def _analyze_stocks(self, candidates: List[Dict[str, str]]) -> List[Dict[str, Any]]:
+        """并行分析个股池：技术面（线程池）+ 资讯/价值（异步一次采集）。"""
+        if not candidates:
+            return []
+        codes = [c["code"] for c in candidates]
+
+        # 资讯信号（一次采集，批量计算）
+        news_map: Dict[str, Optional[Dict[str, Any]]] = {}
+        try:
+            from src.services.news_stock_link import NewsStockLinkEngine
+
+            news_map = _run_async_safe(NewsStockLinkEngine().get_stock_signals(codes, lookback_hours=48))
+        except Exception as exc:  # noqa: BLE001 - fail-open
+            logger.warning("[MarketReview] 个股资讯信号批量获取失败: %s", exc)
+
+        # 价值评级（Mongo 最新评估）
+        value_map: Dict[str, Optional[Dict[str, Any]]] = {}
+        try:
+            from src.services.stock_value_service import StockValueService
+
+            values = _run_async_safe(StockValueService().get_latest_assessments(codes))
+            value_map = {v.get("code"): v for v in values if v.get("code")}
+        except Exception as exc:  # noqa: BLE001 - fail-open
+            logger.warning("[MarketReview] 个股价值评级获取失败: %s", exc)
+
+        # 技术面（线程池并行）
+        tech_map: Dict[str, Optional[Dict[str, Any]]] = {}
+        with ThreadPoolExecutor(max_workers=STOCK_ANALYSIS_WORKERS) as pool:
+            future_map = {pool.submit(self._analyze_stock_technical, c["code"]): c for c in candidates}
+            for future in as_completed(future_map):
+                cand = future_map[future]
+                try:
+                    tech_map[cand["code"]] = future.result()
+                except Exception:  # noqa: BLE001 - 单股失败不影响整体
+                    tech_map[cand["code"]] = None
+
+        forecasts = []
+        for cand in candidates:
+            code, name = cand["code"], cand["name"]
+            forecasts.append(self._build_stock_forecast(
+                code, name, tech_map.get(code), news_map.get(code), value_map.get(code),
+            ))
+        # 排序：有技术面者优先，其次按 |短期得分| 降序
+        forecasts.sort(key=lambda f: (f.get("close") or 0) > 0, reverse=True)
+        forecasts.sort(key=lambda f: abs(f["short_term"]["score"]), reverse=True)
+        return forecasts
+
+    # ------------------------------------------------------------------
+    # 综合报告
+    # ------------------------------------------------------------------
+    def _build_report(
+        self,
+        pre_market: Optional[Dict[str, Any]],
+        index_technicals: List[Dict[str, Any]],
+        sentiment: Dict[str, Any],
+        stock_forecasts: List[Dict[str, Any]],
+        collected_at: str,
+        degraded_stock_pool: bool = False,
+    ) -> Dict[str, Any]:
+        src = f"数据来源：akshare 新浪财经 / 腾讯行情 / 东方财富 / Yahoo Finance，采集时间：{collected_at}（北京时间）"
+
+        # 一、市场研判部分：宏观指标 / 政策面 / 国际市场联动 / 市场情绪
+        pre_report = (pre_market or {}).get("report") or {}
+        market_assessment = pre_report.get("market_assessment") or {
+            "title": "市场整体态势",
+            "text": "开盘前综合研判尚未生成，请先运行开盘前市场分析。",
+            "indicators": [],
+        }
+        sentiment_summary = self._build_sentiment_summary(sentiment)
+        market_assessment = dict(market_assessment)
+        market_assessment["sentiment"] = sentiment_summary
+
+        # 二、MARKET REVIEW：隔夜全球市场回顾
+        market_review = pre_report.get("global_market") or {
+            "title": "全球市场表现",
+            "sections": [{"heading": "数据缺失", "text": "隔夜全球市场回顾尚未生成，请先运行开盘前市场分析。"}],
+        }
+
+        # 三、大盘复盘：指数技术面 + 板块轮动 + 资金流向
+        index_review = {
+            "title": "大盘复盘（技术面）",
+            "indices": index_technicals,
+            "summary": self._build_index_summary(index_technicals),
+            "sector_rotation": self._build_sector_rotation(pre_market),
+        }
+
+        # 四、个股分析预测
+        stock_section = {
+            "title": "个股分析预测",
+            "stocks": stock_forecasts,
+            "summary": self._build_stock_summary(stock_forecasts, degraded=degraded_stock_pool),
+            "degraded": degraded_stock_pool,
+        }
+
+        # 五、投资策略建议（整合）
+        strategy = self._build_strategy(
+            (pre_market or {}).get("risk_posture", "neutral"),
+            _safe_float((pre_market or {}).get("global_score")),
+            index_technicals,
+            stock_forecasts,
+            sentiment,
+        )
+
+        # 六、风险提示
+        risk_disclosure = pre_report.get("risk_disclosure") or {
+            "title": "风险提示",
+            "text": "数据不全，风险提示从略。",
+            "items": [],
+        }
+
+        return {
+            "collected_at": collected_at,
+            "source": src,
+            "market_assessment": market_assessment,
+            "market_review": market_review,
+            "index_review": index_review,
+            "stock_section": stock_section,
+            "strategy": strategy,
+            "risk_disclosure": risk_disclosure,
+        }
+
+    @staticmethod
+    def _build_sentiment_summary(sentiment: Dict[str, Any]) -> Dict[str, Any]:
+        stats = sentiment.get("market_stats")
+        margin = sentiment.get("margin")
+        north = sentiment.get("northbound")
+        parts: List[str] = []
+        if stats:
+            parts.append(
+                "两市成交额 %.0f 亿，上涨 %d 家 / 下跌 %d 家 / 平盘 %d 家，涨停 %d 家 / 跌停 %d 家" % (
+                    stats.get("total_amount", 0),
+                    stats.get("up_count", 0),
+                    stats.get("down_count", 0),
+                    stats.get("flat_count", 0),
+                    stats.get("limit_up_count", 0),
+                    stats.get("limit_down_count", 0),
+                )
+            )
+        if margin:
+            parts.append(
+                "融资融券余额 %.0f 亿元（%s）" % (margin.get("margin_balance", 0) / 1e8, margin.get("trade_date", ""))
+            )
+        if north is None:
+            parts.append("北向资金数据暂不可用（数据源未开放），以成交额与融资融券替代监测")
+        text = "；".join(parts) or "市场情绪指标暂不可用"
+        return {"text": text, "market_stats": stats, "margin": margin, "northbound": north}
+
+    @staticmethod
+    def _build_index_summary(indices: List[Dict[str, Any]]) -> str:
+        if not indices:
+            return "指数技术面数据暂不可用。"
+        lines = [_short_summary(i) for i in indices]
+        avg_score = sum(_safe_float(i.get("signal_score"), 50) for i in indices) / len(indices)
+        tone = "整体偏强" if avg_score >= 60 else "整体偏弱" if avg_score <= 40 else "整体中性"
+        return " ".join(lines) + f" 综合技术评分 {avg_score:.0f}，{tone}。"
+
+    @staticmethod
+    def _build_sector_rotation(pre_market: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        groups = (pre_market or {}).get("sector_groups") or []
+        result: Dict[str, Any] = {}
+        for g in groups:
+            key = g.get("key")
+            if key not in ("industry", "concept", "region"):
+                continue
+            result[key] = {
+                "label": g.get("label", key),
+                "top": (g.get("top") or [])[:5],
+                "bottom": (g.get("bottom") or [])[:5],
+            }
+        return result
+
+    @staticmethod
+    def _build_stock_summary(forecasts: List[Dict[str, Any]], degraded: bool = False) -> str:
+        if not forecasts:
+            return "暂无个股池数据，未能生成个股预测。"
+        bullish = sum(1 for f in forecasts if f["short_term"]["direction"] == "看多")
+        bearish = sum(1 for f in forecasts if f["short_term"]["direction"] == "看空")
+        names = "、".join(f"{f['name'] or f['code']}({f['short_term']['direction']})" for f in forecasts[:5])
+        text = f"共研判 {len(forecasts)} 只个股：短期看多 {bullish} 只、看空 {bearish} 只、震荡 {len(forecasts) - bullish - bearish} 只。代表标的：{names}。"
+        if degraded:
+            text += " 提示：个股池为空，本次为蓝筹技术面初筛（未含 AI 资讯与价值评级），结论仅供参考。"
+        return text
+
+    @staticmethod
+    def _build_strategy(
+        posture: str,
+        global_score: float,
+        indices: List[Dict[str, Any]],
+        forecasts: List[Dict[str, Any]],
+        sentiment: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """整合投资策略：仓位 / 配置比例 / 重点方向 / 风险控制。"""
+        posture_cn = {"risk_on": "偏多", "risk_off": "偏空", "neutral": "中性"}.get(posture, "中性")
+        tech_avg = (
+            sum(_safe_float(i.get("signal_score"), 50) for i in indices) / len(indices)
+            if indices else 50.0
+        )
+        bullish_count = sum(1 for f in forecasts if f["short_term"]["direction"] == "看多")
+        total = len(forecasts) or 1
+
+        if posture == "risk_on" and tech_avg >= 60:
+            position = "积极（总仓位 70%-80%）"
+            core, satellite, theme = 45, 35, 20
+        elif posture == "risk_off" or tech_avg <= 40:
+            position = "防御（总仓位 30%-40%）"
+            core, satellite, theme = 60, 30, 10
+        else:
+            position = "均衡（总仓位 50%-60%）"
+            core, satellite, theme = 50, 35, 15
+
+        # 重点方向：短期看多个股所在方向优先
+        focus = "、".join(f["name"] or f["code"] for f in forecasts if f["short_term"]["direction"] == "看多") or "以指数与板块研判为主"
+        text = (
+            f"外围姿态{posture_cn}（全球综合评分 {global_score:+.2f}），A 股技术面综合评分 {tech_avg:.0f}，"
+            f"个股池短期看多占比 {bullish_count}/{total}。建议{position}：核心配置 {core}% + 卫星配置 {satellite}% "
+            f"+ 主题配置 {theme}%。重点方向：{focus}。持仓个股严格执行止损纪律，跌破关键支撑或止损位坚决离场，"
+            "避免在放量下跌与利空资讯共振时加仓。"
+        )
+        return {
+            "title": "投资策略建议",
+            "position": position,
+            "allocation": {"core": core, "satellite": satellite, "theme": theme},
+            "focus": focus,
+            "text": text,
+            "risk_control": [
+                "单只个股止损位设为关键支撑下方 5% 或价值评估止损位，跌破即离场",
+                "总仓位跟随外围姿态与技术面信号动态调整，避免满仓单一方向",
+                "放量下跌、MACD 死叉与利空资讯共振时优先减仓，不做左侧抄底",
+            ],
+        }
+
+    # ------------------------------------------------------------------
+    # 持久化与对外接口
+    # ------------------------------------------------------------------
+    def _get_by_date(self, record_date: date) -> Optional[MarketReviewAnalysis]:
+        try:
+            with self.db.get_session() as session:
+                return session.execute(
+                    select(MarketReviewAnalysis).where(MarketReviewAnalysis.record_date == record_date)
+                ).scalar_one_or_none()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[MarketReview] 查询记录失败: %s", exc)
+            return None
+
+    def get_latest(self, limit: int = 1) -> List[Dict[str, Any]]:
+        try:
+            with self.db.get_session() as session:
+                rows = session.execute(
+                    select(MarketReviewAnalysis).order_by(MarketReviewAnalysis.record_date.desc()).limit(limit)
+                ).scalars().all()
+                return [r.to_dict() for r in rows]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[MarketReview] 读取最新报告失败: %s", exc)
+            return []
+
+    def run_analysis(self, record_date: Optional[date] = None, force: bool = False) -> Dict[str, Any]:
+        """执行一次开盘前综合研判并持久化（同一交易日仅一次；force 允许覆盖）。"""
+        target_date = record_date or today_cn()
+        if not force:
+            existing = self._get_by_date(target_date)
+            if existing is not None:
+                result = existing.to_dict()
+                result["cached"] = True
+                return result
+
+        collected_at = _cn_now().isoformat(timespec="seconds")
+
+        # 1) 复用开盘前研判（市场研判 + MARKET REVIEW）
+        pre_market = None
+        try:
+            from src.services.pre_market_service import PreMarketAnalysisService
+
+            latest = PreMarketAnalysisService(self.db).get_latest(limit=1)
+            if latest:
+                pre_market = latest[0]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[MarketReview] 读取开盘前研判失败: %s", exc)
+
+        # 2) 大盘复盘（指数技术面 + 市场情绪）
+        index_technicals = self._collect_index_technicals()
+        sentiment = {
+            "market_stats": self._collect_market_stats(),
+            "margin": self._collect_margin(),
+            "northbound": self._collect_northbound(),
+        }
+
+        # 3) 个股分析预测
+        candidates = self._collect_stock_candidates()
+        degraded_stock_pool = False
+        if not candidates:
+            logger.warning("[MarketReview] 个股池为空，降级为蓝筹技术面初筛")
+            candidates = [
+                {"code": code, "name": name}
+                for code, name in BLUE_CHIP_FALLBACK_POOL
+            ]
+            degraded_stock_pool = True
+        stock_forecasts = self._analyze_stocks(candidates)
+
+        posture = (pre_market or {}).get("risk_posture", "neutral")
+        global_score = _safe_float((pre_market or {}).get("global_score"))
+        report = self._build_report(
+            pre_market, index_technicals, sentiment, stock_forecasts, collected_at,
+            degraded_stock_pool=degraded_stock_pool,
+        )
+
+        payload = {
+            "record_date": target_date.isoformat(),
+            "risk_posture": posture,
+            "global_score": global_score,
+            "report": report,
+            "data_status": self._build_data_status(
+                index_technicals, sentiment, stock_forecasts,
+                degraded_stock_pool=degraded_stock_pool,
+            ),
+            "collected_at": collected_at,
+        }
+
+        try:
+            with self.db.get_session() as session:
+                if force:
+                    existing = session.execute(
+                        select(MarketReviewAnalysis).where(MarketReviewAnalysis.record_date == target_date)
+                    ).scalar_one_or_none()
+                    if existing is not None:
+                        existing.risk_posture = posture
+                        existing.global_score = global_score
+                        existing.payload = json.dumps(payload, ensure_ascii=False, default=_json_default)
+                        session.commit()
+                        session.refresh(existing)
+                        result = existing.to_dict()
+                        result["cached"] = False
+                        return result
+                row = MarketReviewAnalysis(
+                    record_date=target_date,
+                    risk_posture=posture,
+                    global_score=global_score,
+                    payload=json.dumps(payload, ensure_ascii=False, default=_json_default),
+                )
+                session.add(row)
+                session.commit()
+                session.refresh(row)
+                result = row.to_dict()
+                result["cached"] = False
+                return result
+        except IntegrityError:
+            existing = self._get_by_date(target_date)
+            if existing is not None:
+                result = existing.to_dict()
+                result["cached"] = True
+                return result
+            raise
+
+    @staticmethod
+    def _build_data_status(
+        index_technicals: List[Dict[str, Any]],
+        sentiment: Dict[str, Any],
+        stock_forecasts: List[Dict[str, Any]],
+        degraded_stock_pool: bool = False,
+    ) -> Dict[str, Any]:
+        missing: List[str] = []
+        if len(index_technicals) < len(A_SHARE_INDICES):
+            missing.append(
+                "指数日线缺失：%s" % "、".join(
+                    s["name"] for s in A_SHARE_INDICES
+                    if not any(i.get("code") == s["symbol"] for i in index_technicals)
+                )
+            )
+        if sentiment.get("market_stats") is None:
+            missing.append("两市涨跌统计/成交额（数据源超时或不可用）")
+        if sentiment.get("margin") is None:
+            missing.append("融资融券余额（数据源不可用）")
+        if sentiment.get("northbound") is None:
+            missing.append("北向资金（数据源未开放，以成交额与融资融券替代监测）")
+        if degraded_stock_pool:
+            missing.append("个股池为空，已降级为蓝筹技术面初筛（未含 AI 资讯/价值评级，仅供参考）")
+        elif not stock_forecasts:
+            missing.append("个股池为空（个股栏/持仓/资讯关联暂无数据）")
+        overall = "ok" if not missing else "partial" if len(missing) < 4 else "unavailable"
+        return {"overall": overall, "missing": missing}
+
+    # ------------------------------------------------------------------
+    # 背景定时调度（交易日 08:05-09:30，晚于开盘前研判 5 分钟）
+    # ------------------------------------------------------------------
+    @staticmethod
+    def is_enabled() -> bool:
+        return os.getenv("MARKET_REVIEW_ENABLED", "true").strip().lower() not in {
+            "0", "false", "no", "off",
+        }
+
+    def should_run_now(self, now: Optional[datetime] = None) -> Tuple[bool, str]:
+        from src.core.trading_calendar import is_market_open
+
+        now = now or _cn_now()
+        today = now.date()
+        if not self.is_enabled():
+            return False, "disabled"
+        try:
+            if not is_market_open("cn", today):
+                return False, "not_trading_day"
+        except Exception as exc:  # noqa: BLE001 - 交易日历异常时 fail-open 继续
+            logger.warning("[MarketReview] 交易日判断失败，按交易日处理: %s", exc)
+        start = _normalize_window(os.getenv("MARKET_REVIEW_START_TIME", ""), "08:05")
+        end = _normalize_window(os.getenv("MARKET_REVIEW_END_TIME", ""), "09:30")
+        if not _is_in_window(now, start, end):
+            return False, "outside_window"
+        if self._get_by_date(today) is not None:
+            return False, "already_done"
+        return True, "ready"
+
+    def start_background_scheduler(self, interval_seconds: int = 60) -> threading.Thread:
+        """启动背景守护线程：窗口内每分钟检查一次，同一交易日只执行一次。"""
+        def _loop() -> None:
+            logger.info("[MarketReview] 开盘前综合研判调度线程已启动，窗口 08:05-09:30（交易日）")
+            while True:
+                try:
+                    ok, reason = self.should_run_now()
+                    if ok:
+                        logger.info("[MarketReview] 到达综合研判窗口，开始执行")
+                        try:
+                            started = time.time()
+                            result = self.run_analysis()
+                            logger.info(
+                                "[MarketReview] 综合研判完成 posture=%s score=%+.2f 指数=%d 个股=%d 耗时=%.0fs",
+                                result.get("risk_posture"),
+                                result.get("global_score"),
+                                len((result.get("report") or {}).get("index_review", {}).get("indices", []) or []),
+                                len((result.get("report") or {}).get("stock_section", {}).get("stocks", []) or []),
+                                time.time() - started,
+                            )
+                        except Exception as exc:  # noqa: BLE001
+                            logger.exception("[MarketReview] 综合研判执行失败: %s", exc)
+                    elif reason not in ("outside_window", "already_done"):
+                        logger.debug("[MarketReview] 本轮跳过，原因=%s", reason)
+                except Exception:  # noqa: BLE001 - 调度循环永不退出
+                    logger.exception("[MarketReview] 调度检查异常")
+                time.sleep(interval_seconds)
+
+        thread = threading.Thread(target=_loop, daemon=True, name="market-review-scheduler")
+        thread.start()
+        return thread

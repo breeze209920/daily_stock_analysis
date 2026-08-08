@@ -137,6 +137,22 @@ export default defineConfig(({ mode }) => {
             res.end(JSON.stringify({ items: [], total: 0, hasMore: false }));
             return;
           }
+          // SSE 任务流：返回真正的 text/event-stream（含连接事件与心跳），
+          // 避免 EventSource 因收到 JSON MIME 而中断并陷入无休止重连。
+          if (req.url === '/api/v1/analysis/tasks/stream') {
+            res.writeHead(200, {
+              'Content-Type': 'text/event-stream',
+              'Cache-Control': 'no-cache',
+              'Connection': 'keep-alive',
+              'X-Accel-Buffering': 'no',
+            });
+            res.write('event: connected\ndata: {"message":"Connected to task stream"}\n\n');
+            const heartbeat = setInterval(() => {
+              res.write(`event: heartbeat\ndata: {"timestamp":${Date.now()}}\n\n`);
+            }, 5000);
+            req.on('close', () => clearInterval(heartbeat));
+            return;
+          }
           if (req.url?.startsWith('/api/v1/analysis/tasks')) {
             res.setHeader('Content-Type', 'application/json');
             res.end(JSON.stringify({ tasks: [] }));

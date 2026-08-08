@@ -49,16 +49,16 @@ class ReportGenerator:
         if result.success:
             print(result.report.content_markdown)
     """
-    
+
     def __init__(self):
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
         self.analyzer = EventAnalyzer()
         self.formatter = ReportFormatter()
-        
+
         self._mongo = None
         self._notification = None
         self._websocket = None
-    
+
     async def _get_mongo(self):
         if self._mongo is None:
             from src.agent_core.managers import mongo_manager
@@ -66,7 +66,7 @@ class ReportGenerator:
                 await mongo_manager.initialize()
             self._mongo = mongo_manager
         return self._mongo
-    
+
     async def _get_notification(self):
         if self._notification is None:
             from src.agent_core.managers import notification_manager
@@ -74,13 +74,13 @@ class ReportGenerator:
                 await notification_manager.initialize()
             self._notification = notification_manager
         return self._notification
-    
+
     async def _get_websocket(self):
         if self._websocket is None:
             from nodes.web.websocket import connection_manager
             self._websocket = connection_manager
         return self._websocket
-    
+
     async def generate(
         self,
         report_type: ReportType,
@@ -102,48 +102,48 @@ class ReportGenerator:
         """
         start_time = time.time()
         result = ReportGenerateResult()
-        
+
         if date is None:
             date = datetime.now().strftime("%Y-%m-%d")
-        
+
         report_id = create_report_id(report_type, date)
         trace_id = trace_id or report_id
-        
+
         self.logger.info(f"[{trace_id}] Generating {report_type.value} report for {date}")
-        
+
         try:
             # 1. 获取聚合后的事件
             events = await self._fetch_events(hours_back, trace_id)
-            
+
             if not events:
                 self.logger.warning(f"[{trace_id}] No events found in the past {hours_back} hours")
                 result.report = self._create_empty_report(report_type, date)
                 return result
-            
+
             self.logger.info(f"[{trace_id}] Found {len(events)} events")
-            
+
             # 2. 分析事件重要性
             items = await self.analyzer.analyze_importance(events, trace_id)
-            
+
             # 3. 按类别分组
             sections = self._group_by_category(items)
-            
+
             # 4. 为每个分类生成摘要
             for section in sections:
                 if section.items:
                     section.summary = await self.analyzer.generate_section_summary(
                         section.items, section.category, trace_id
                     )
-            
+
             # 5. 生成总体概述
             report_type_name = "早报" if report_type == ReportType.MORNING else "午报"
             overview = await self.analyzer.generate_overview(
                 sections, report_type_name, trace_id
             )
-            
+
             # 6. 构建报告
             stats = self._calculate_stats(items, sections)
-            
+
             report = Report(
                 id=report_id,
                 type=report_type,
@@ -153,29 +153,29 @@ class ReportGenerator:
                 sections=sections,
                 stats=stats,
             )
-            
+
             # 7. 格式化
             self.formatter.format_report(report)
-            
+
             # 8. 存储
             await self._save_report(report, trace_id)
-            
+
             result.report = report
             result.elapsed_ms = (time.time() - start_time) * 1000
-            
+
             self.logger.info(
                 f"[{trace_id}] Report generated: {len(items)} events, "
                 f"{stats.high_importance_count} important, "
                 f"elapsed={result.elapsed_ms:.0f}ms"
             )
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Report generation failed: {e}", exc_info=True)
             result.success = False
             result.errors.append(str(e))
-        
+
         return result
-    
+
     async def _fetch_events(
         self,
         hours_back: int,
@@ -183,9 +183,9 @@ class ReportGenerator:
     ) -> List[Dict[str, Any]]:
         """从 MongoDB 获取聚合后的事件"""
         mongo = await self._get_mongo()
-        
+
         cutoff = datetime.utcnow() - timedelta(hours=hours_back)
-        
+
         events = await mongo.find_many(
             "news_events",
             {
@@ -194,9 +194,9 @@ class ReportGenerator:
             limit=200,
             sort=[("news_count", -1), ("last_update_time", -1)],
         )
-        
+
         return events
-    
+
     def _group_by_category(self, items: List[ReportItem]) -> List[ReportSection]:
         """按类别分组事件"""
         category_items: Dict[ReportCategory, List[ReportItem]] = {
@@ -206,14 +206,14 @@ class ReportGenerator:
             ReportCategory.STOCK: [],
             ReportCategory.HOT: [],
         }
-        
+
         for item in items:
             # 从原始事件获取分类
             event_category = item.raw_event.get("category", "general")
             report_category = EVENT_CATEGORY_MAP.get(event_category, ReportCategory.HOT)
-            
+
             category_items[report_category].append(item)
-        
+
         # 每个分类内按重要性和新闻数排序
         sections = []
         for category, cat_items in category_items.items():
@@ -227,7 +227,7 @@ class ReportGenerator:
                     -x.news_count,
                 ),
             )
-            
+
             section = ReportSection(
                 category=category,
                 title=SECTION_TITLES.get(category, str(category)),
@@ -235,12 +235,12 @@ class ReportGenerator:
                 item_count=len(sorted_items),
             )
             sections.append(section)
-        
+
         # 按分类权重排序
         sections.sort(key=lambda s: SECTION_ORDER.get(s.category, 99))
-        
+
         return sections
-    
+
     def _calculate_stats(
         self,
         items: List[ReportItem],
@@ -254,7 +254,7 @@ class ReportGenerator:
                 1 for item in items if item.importance == EventImportance.HIGH
             ),
         )
-        
+
         # 各分类数量
         for section in sections:
             if section.category == ReportCategory.MACRO:
@@ -267,7 +267,7 @@ class ReportGenerator:
                 stats.stock_count = len(section.items)
             elif section.category == ReportCategory.HOT:
                 stats.hot_count = len(section.items)
-        
+
         # 时间范围
         event_times = [
             item.event_time for item in items if item.event_time
@@ -275,19 +275,19 @@ class ReportGenerator:
         if event_times:
             stats.time_range_start = min(event_times)
             stats.time_range_end = max(event_times)
-        
+
         # 统计核心板块（按出现频率排序）
         sector_counts: Dict[str, int] = {}
         for item in items:
             for sector in item.sectors:
                 sector_counts[sector] = sector_counts.get(sector, 0) + 1
-        
+
         # 取 Top 5 板块
         sorted_sectors = sorted(sector_counts.items(), key=lambda x: -x[1])
         stats.top_sectors = [s[0] for s in sorted_sectors[:5]]
-        
+
         return stats
-    
+
     def _create_empty_report(
         self,
         report_type: ReportType,
@@ -305,7 +305,7 @@ class ReportGenerator:
             content_markdown="# " + create_report_title(report_type, date) + "\n\n暂无内容",
             content_wechat="### " + create_report_title(report_type, date) + "\n\n暂无内容",
         )
-    
+
     async def _save_report(
         self,
         report: Report,
@@ -313,7 +313,7 @@ class ReportGenerator:
     ) -> None:
         """保存报告到 MongoDB"""
         mongo = await self._get_mongo()
-        
+
         try:
             await mongo.update_one(
                 "reports",
@@ -325,7 +325,7 @@ class ReportGenerator:
         except Exception as e:
             self.logger.error(f"[{trace_id}] Save report failed: {e}")
             raise
-    
+
     async def push_to_wechat(
         self,
         report: Report,
@@ -334,12 +334,12 @@ class ReportGenerator:
         """推送到企业微信"""
         try:
             notification = await self._get_notification()
-            
+
             await notification.send_markdown(
                 content=report.content_wechat,
                 mentioned_list=["@all"],  # 可配置
             )
-            
+
             # 更新推送状态
             mongo = await self._get_mongo()
             await mongo.update_one(
@@ -347,14 +347,14 @@ class ReportGenerator:
                 {"_id": report.id},
                 {"$set": {"pushed.wechat": True, "pushed_wechat_at": datetime.utcnow()}}
             )
-            
+
             self.logger.info(f"[{trace_id}] Report pushed to WeChat: {report.id}")
             return True
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Push to WeChat failed: {e}")
             return False
-    
+
     async def push_to_websocket(
         self,
         report: Report,
@@ -363,7 +363,7 @@ class ReportGenerator:
         """推送到前端 WebSocket"""
         try:
             ws = await self._get_websocket()
-            
+
             message = {
                 "type": "report",
                 "report_type": report.type.value,
@@ -374,10 +374,10 @@ class ReportGenerator:
                 "stats": report.stats.model_dump(),
                 "created_at": report.created_at.isoformat(),
             }
-            
+
             # 广播给所有连接的用户
             await ws.broadcast(message)
-            
+
             # 更新推送状态
             mongo = await self._get_mongo()
             await mongo.update_one(
@@ -385,14 +385,14 @@ class ReportGenerator:
                 {"_id": report.id},
                 {"$set": {"pushed.websocket": True, "pushed_websocket_at": datetime.utcnow()}}
             )
-            
+
             self.logger.info(f"[{trace_id}] Report pushed to WebSocket: {report.id}")
             return True
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Push to WebSocket failed: {e}")
             return False
-    
+
     async def generate_and_push(
         self,
         report_type: ReportType,
@@ -413,22 +413,22 @@ class ReportGenerator:
             hours_back=hours_back,
             trace_id=trace_id,
         )
-        
+
         if not result.success or not result.report:
             return result
-        
+
         report = result.report
-        
+
         # 推送到企业微信
         if push_wechat:
             result.pushed_wechat = await self.push_to_wechat(report, trace_id)
-        
+
         # 推送到 WebSocket
         if push_websocket:
             result.pushed_websocket = await self.push_to_websocket(report, trace_id)
-        
+
         return result
-    
+
     async def get_report(
         self,
         report_id: str,
@@ -436,12 +436,12 @@ class ReportGenerator:
     ) -> Optional[Report]:
         """获取已生成的报告"""
         mongo = await self._get_mongo()
-        
+
         doc = await mongo.find_one("reports", {"_id": report_id})
         if doc:
             return Report.from_mongo_doc(doc)
         return None
-    
+
     async def list_reports(
         self,
         limit: int = 20,
@@ -450,16 +450,16 @@ class ReportGenerator:
     ) -> List[Report]:
         """列出最近的报告"""
         mongo = await self._get_mongo()
-        
+
         query = {}
         if report_type:
             query["type"] = report_type.value
-        
+
         docs = await mongo.find_many(
             "reports",
             query,
             limit=limit,
             sort=[("created_at", -1)],
         )
-        
+
         return [Report.from_mongo_doc(doc) for doc in docs]

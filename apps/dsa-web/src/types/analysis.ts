@@ -44,6 +44,16 @@ export interface ForecastSummary {
   upDays:         number;
   downDays:       number;
   upRatio:        number;
+  nextDayGapPct?: number;
+  maxIntradayAmplitudePct?: number;
+  direction?:     'up' | 'down' | 'range';
+  confidence?:    number;
+  dispersionPct?: number;
+  predMaxIdx?:    number;
+  predMinIdx?:    number;
+  reliableHorizon?: number;
+  expectedProfitRatio?: number;
+  dataSource?:    string;
 }
 
 export interface ForecastKLineBar {
@@ -55,6 +65,98 @@ export interface ForecastKLineBar {
   volume: number;
   upperBound?: number;
   lowerBound?: number;
+  upperBound95?: number;
+  lowerBound95?: number;
+  sampleStdPct?: number;
+  probUp?: number;
+  turnPoint?: 'peak' | 'trough' | null;
+  reliableHorizon?: boolean;
+}
+
+/** Kronos 走查式自评估结果（POST /analysis/forecast/evaluate） */
+export interface ForecastEvaluation {
+  success: boolean;
+  stockCode?: string;
+  modelType?: string;
+  lookback?: number;
+  predLen?: number;
+  sampleCount?: number;
+  temperature?: number;
+  maxSteps?: number;
+  evalStride?: number;
+  evaluatedSteps?: number;
+  skippedSteps?: number;
+  window?: { startDate?: string; endDate?: string };
+  metrics?: {
+    directionAccuracy?: number | null;
+    nextDayHitRate?: number | null;
+    nextDayMape?: number | null;
+    nextDayMae?: number | null;
+    overallMape?: number | null;
+    overallBiasPct?: number | null;
+    winRate?: number | null;
+    avgGainPct?: number | null;
+    avgLossPct?: number | null;
+    profitFactor?: number | null;
+    avgHoldReturnPct?: number | null;
+    avgPredReturnPct?: number | null;
+    avgEdgePct?: number | null;
+    maxDrawdownPct?: number | null;
+  };
+  horizons?: Array<{
+    horizon: number;
+    mape?: number | null;
+    mae?: number | null;
+    biasPct?: number | null;
+    coverage86?: number | null;
+    coverage95?: number | null;
+  }>;
+  error?: string;
+}
+
+export interface ForecastQuality {
+  consensusScore?: number;
+  consensusDetail?: string;
+  marketRegime?: string;
+  regimeRiskLevel?: string;
+  dataAnomalies?: string[];
+  dataQualityScore?: number;
+  reliableHorizon?: number;
+  adjustedConfidence?: number;
+  dataSource?: string;
+}
+
+/** Kronos 多维度预测剧本（三情景 + 关键价位 + 操作倾向） */
+export interface ForecastScenario {
+  keyLevels?: {
+    support?: number[];
+    resistance?: number[];
+    predHigh?: number;
+    predLow?: number;
+    vwapEst?: number;
+  };
+  scenarios?: Array<{
+    tag: string;
+    label: string;
+    prob?: number | null;
+    target?: number | null;
+    desc: string;
+  }>;
+  advice?: {
+    bias: string;
+    action: string;
+    score: number;
+    reason: string;
+    range?: { low: number; high: number };
+  };
+  reliability?: {
+    reliableHorizon?: number;
+    consensusScore?: number | null;
+    marketRegime?: string;
+    regimeRiskLevel?: string;
+    dataSource?: string;
+    note?: string;
+  };
 }
 
 export interface ForecastResponse {
@@ -65,7 +167,27 @@ export interface ForecastResponse {
   historicalData?: ForecastKLineBar[];
   predictedData?: ForecastKLineBar[];
   summary?: ForecastSummary;
+  quality?: ForecastQuality;
+  scenario?: ForecastScenario;
   aiJudgment?: string;
+  evaluation?: ForecastEvaluation;
+  /** 预测来源分层：kronos(AI大模型) / engine(本系统量化引擎) / fallback(最简兜底) */
+  engineTier?: 'kronos' | 'engine' | 'fallback' | string;
+  /** 本系统引擎 v3.x 信号快照（Tier 1 组合研判透传：评分/动作/偏置/climax 旗标） */
+  engineSignal?: {
+    score: number;
+    action?: string;
+    actionCn?: string;
+    bias?: string;
+    confidence?: number;
+    climaxFlags?: number;
+    climaxDetail?: string;
+    weeklyTrend?: string;
+  };
+  /** 降级原因（仅降级预测时存在） */
+  degradedReason?: string;
+  /** 下一交易日（预测区间首个交易日，跳过周末与节假日） */
+  nextTradingDate?: string;
   error?: string;
 }
 
@@ -297,10 +419,26 @@ export interface AnalysisContextPackOverview {
   metadata: AnalysisContextPackOverviewMetadata;
 }
 
+export interface SignalAttribution {
+  technical_indicators?: number;
+  news_sentiment?: number;
+  fundamentals?: number;
+  market_conditions?: number;
+  global_market_impact?: number;
+  macro_risk_alignment?: number;
+  strongest_bullish_signal?: string;
+  strongest_bearish_signal?: string;
+}
+
+export interface AnalysisDashboard {
+  signal_attribution?: SignalAttribution;
+  // Other fields can be added here if needed
+}
+
 /** Details section */
 export interface ReportDetails {
   newsContent?: string;
-  rawResult?: Record<string, unknown>;
+  rawResult?: Record<string, unknown> & { dashboard?: AnalysisDashboard };
   contextSnapshot?: Record<string, unknown> & { marketReviewPayload?: MarketReviewPayload };
   analysisContextPackOverview?: AnalysisContextPackOverview | null;
   financialReport?: Record<string, unknown>;

@@ -53,10 +53,10 @@ async def get_current_user(user_id: str = Depends(get_current_user_id)):
         {"user_id": user_id},
         projection={"password_hash": 0},
     )
-    
+
     if not user:
         raise HTTPException(status_code=404, detail="用户不存在")
-    
+
     return UserInfo(
         user_id=user["user_id"],
         username=user["username"],
@@ -76,19 +76,19 @@ async def update_user(
 ):
     """更新用户信息"""
     update_data = {}
-    
+
     if body.nickname is not None:
         update_data["nickname"] = body.nickname
     if body.avatar is not None:
         update_data["avatar"] = body.avatar
-    
+
     if update_data:
         await mongo_manager.update_one(
             "users",
             {"user_id": user_id},
             {"$set": update_data},
         )
-    
+
     return {"message": "更新成功"}
 
 
@@ -103,7 +103,7 @@ async def get_watchlist(user_id: str = Depends(get_current_user_id)):
         {"user_id": user_id},
         projection={"watchlist": 1},
     )
-    
+
     return user.get("watchlist", []) if user else []
 
 
@@ -118,7 +118,7 @@ async def add_to_watchlist(
         {"user_id": user_id},
         {"$addToSet": {"watchlist": ts_code}},
     )
-    
+
     return {"message": f"已添加 {ts_code}"}
 
 
@@ -133,7 +133,7 @@ async def remove_from_watchlist(
         {"user_id": user_id},
         {"$pull": {"watchlist": ts_code}},
     )
-    
+
     return {"message": f"已移除 {ts_code}"}
 
 
@@ -147,19 +147,19 @@ async def update_preferences(
 ):
     """更新偏好设置"""
     update_data = {}
-    
+
     if body.theme is not None:
         update_data["preferences.theme"] = body.theme
     if body.language is not None:
         update_data["preferences.language"] = body.language
     if body.notification_enabled is not None:
         update_data["preferences.notification_enabled"] = body.notification_enabled
-    
+
     if update_data:
         await mongo_manager.update_one(
             "users",
             {"user_id": user_id},
             {"$set": update_data},
         )
-    
+
     return {"message": "设置已更新"}

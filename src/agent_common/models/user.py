@@ -10,11 +10,11 @@ from bson import ObjectId
 
 class PyObjectId(str):
     """MongoDB ObjectId 的 Pydantic 兼容类型"""
-    
+
     @classmethod
     def __get_validators__(cls):
         yield cls.validate
-    
+
     @classmethod
     def validate(cls, v, handler):
         if isinstance(v, ObjectId):
@@ -40,11 +40,11 @@ class User(UserBase):
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
     last_login: Optional[datetime] = None
-    
+
     # 用户偏好
     watchlist: List[str] = Field(default_factory=list, description="自选股列表")
     preferences: dict = Field(default_factory=dict, description="用户偏好设置")
-    
+
     model_config = {
         "populate_by_name": True,
         "json_encoders": {ObjectId: str},

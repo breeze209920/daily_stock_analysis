@@ -2,7 +2,6 @@
 """Theme Lifecycle Service."""
 
 from enum import Enum
-from typing import Dict, Any
 
 class LifecycleStage(Enum):
     INTRODUCTION = "导入期"

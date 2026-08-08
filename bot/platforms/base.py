@@ -40,7 +40,7 @@ class BotPlatform(ABC):
                 # 格式化响应逻辑
                 return WebhookResponse.success({"text": response.text})
     """
-    
+
     @property
     @abstractmethod
     def platform_name(self) -> str:
@@ -49,8 +49,7 @@ class BotPlatform(ABC):
         
         用于路由匹配和日志标识，如 "feishu", "dingtalk"
         """
-        pass
-    
+
     @abstractmethod
     def verify_request(self, headers: Dict[str, str], body: bytes) -> bool:
         """
@@ -65,8 +64,7 @@ class BotPlatform(ABC):
         Returns:
             签名是否有效
         """
-        pass
-    
+
     @abstractmethod
     def parse_message(self, data: Dict[str, Any]) -> Optional[BotMessage]:
         """
@@ -81,12 +79,11 @@ class BotPlatform(ABC):
         Returns:
             BotMessage 对象，或 None（不需要处理）
         """
-        pass
-    
+
     @abstractmethod
     def format_response(
-        self, 
-        response: BotResponse, 
+        self,
+        response: BotResponse,
         message: BotMessage
     ) -> WebhookResponse:
         """
@@ -99,8 +96,7 @@ class BotPlatform(ABC):
         Returns:
             WebhookResponse 对象
         """
-        pass
-    
+
     def send_followup(
         self,
         response: 'BotResponse',
@@ -131,10 +127,10 @@ class BotPlatform(ABC):
             验证响应，或 None（不是验证请求）
         """
         return None
-    
+
     def handle_webhook(
-        self, 
-        headers: Dict[str, str], 
+        self,
+        headers: Dict[str, str],
         body: bytes,
         data: Dict[str, Any]
     ) -> Tuple[Optional[BotMessage], Optional[WebhookResponse]]:
@@ -158,12 +154,12 @@ class BotPlatform(ABC):
         challenge_response = self.handle_challenge(data)
         if challenge_response:
             return None, challenge_response
-        
+
         # 2. 验证请求签名
         if not self.verify_request(headers, body):
             return None, WebhookResponse.error("Invalid signature", 403)
-        
+
         # 3. 解析消息
         message = self.parse_message(data)
-        
+
         return message, None

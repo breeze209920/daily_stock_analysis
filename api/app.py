@@ -55,6 +55,10 @@ _FRONTEND_INDEX_NO_CACHE_HEADERS = {
     "Expires": "0",
 }
 
+# PWA 更新保障：sw.js / registerSW.js 永不缓存，否则浏览器可能复用旧
+# Service Worker，导致其预缓存的旧 index.html / 旧 bundle 长期不更新。
+_SW_NO_CACHE_FILENAMES = frozenset({"sw.js", "registerSW.js"})
+
 
 def _frontend_index_response(static_dir: Path) -> FileResponse:
     return FileResponse(
@@ -176,16 +180,10 @@ from src.services.stock_index_remote_service import (
 
 # --- Added for Web Node Integration ---
 from src.agent_core.managers import redis_manager, mongo_manager
-from src.nodes.web.api import (
-    auth_router as sa_auth_router,
-    user_router as sa_user_router,
-    task_router as sa_task_router,
-    stock_router as sa_stock_router,
-    market_router as sa_market_router,
-    subscription_router as sa_subscription_router,
-    backtest_router as sa_backtest_router,
-    report_router as sa_report_router,
-)
+# 仅保留主前端（dsa-web）实际消费的 Web Node 路由：量化回测。
+# auth/user/task/stock/market/subscription/report 仅服务已停更的 dsa-vue 前端，
+# 且 auth 三端点与 v1 同路径（v1 先注册，sa 版不可达），不再挂载到主 API。
+from src.nodes.web.api import backtest_router as sa_backtest_router
 from src.nodes.web.websocket import websocket_router as sa_websocket_router
 # --------------------------------------
 
@@ -214,6 +212,35 @@ async def _refresh_stock_index_cache_in_background(reason: str) -> None:
         logger.warning("[stock-index] background refresh failed (%s): %s", reason, exc)
 
 
+async def _stock_value_assessment_window_loop() -> None:
+    """每 60s 检查一次评估窗口（开盘后 09:30-09:55 / 收盘后 15:00-15:30）。
+
+    命中窗口且本交易日该窗口尚未自动运行 → 触发个股栏批量价值评估。
+    """
+    from src.services.stock_value_service import (
+        StockValueService,
+        current_assessment_session,
+    )
+
+    service = StockValueService()
+    while True:
+        await asyncio.sleep(60)
+        try:
+            session = current_assessment_session()
+            if not session:
+                continue
+            if not await service.should_run_session(session):
+                continue
+            summary = await service.assess_bar_stocks(session=session)
+            if summary.get("assessed", 0) > 0:
+                await service.mark_session_run(session)
+                logger.info("[StockValue] auto window %s done: %s", session, summary)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("[StockValue] assessment window loop error")
+
+
 def _schedule_stock_index_background_refresh(app: FastAPI, reason: str) -> None:
     task = getattr(app.state, "stock_index_refresh_task", None)
     if task is not None and not task.done():
@@ -239,9 +266,40 @@ def _load_runtime_scheduler_args() -> dict:
     return parsed
 
 
+def _tune_concurrency_limits() -> None:
+    """
+    放大低配机器上的后台线程池。
+
+    anyio/事件循环默认按 ``min(32, cpu+4)`` 计算：2 核机器只有 6 个线程，
+    行情/K线/引擎信号/LLM 等同步 handler 并发稍高就会排队，进而触发前端超时。
+    这里将默认线程池放大到 24（网络 IO 为主，内存开销很小），避免请求互相饿死。
+    """
+    try:
+        import anyio
+
+        limiter = anyio.to_thread.current_default_thread_limiter()
+        limiter.total_tokens = max(int(limiter.total_tokens), 24)
+    except Exception as exc:  # noqa: BLE001 - 调优失败不影响启动
+        logger.warning("anyio 线程池调优失败（忽略）: %s", exc)
+    try:
+        import asyncio
+        import concurrent.futures
+
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(
+            concurrent.futures.ThreadPoolExecutor(
+                max_workers=24,
+                thread_name_prefix="api-worker",
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("事件循环默认执行器调优失败（忽略）: %s", exc)
+
+
 @asynccontextmanager
 async def app_lifespan(app: FastAPI):
     """Initialize and release shared services for the app lifecycle."""
+    _tune_concurrency_limits()
     runtime_owns_schedule = os.getenv(CLI_SCHEDULER_OWNER_ENV, "").strip().lower() not in {
         "1",
         "true",
@@ -293,7 +351,60 @@ async def app_lifespan(app: FastAPI):
     app.state.system_config_service = SystemConfigService(
         runtime_scheduler=app.state.runtime_scheduler_service,
     )
-    
+
+    # --- 开盘前市场分析调度：交易日 08:00-09:30 窗口内自动执行一次 ---
+    # 同一交易日通过数据库唯一键去重，多进程并发启动也只生成一份结果。
+    try:
+        from src.services.pre_market_service import PreMarketAnalysisService
+
+        if PreMarketAnalysisService.is_pre_market_enabled():
+            app.state.pre_market_scheduler_thread = (
+                PreMarketAnalysisService().start_background_scheduler()
+            )
+            logger.info("[PreMarket] 开盘前市场分析调度已启动（交易日 08:00-09:30）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[PreMarket] 开盘前市场分析调度启动失败: %s", exc)
+
+    # --- 开盘前综合研判调度（市场研判 + MARKET REVIEW + 大盘复盘 + 个股预测）---
+    # 复用同一 08:05-09:30 交易窗口，依赖开盘前分析报告，在其后执行。
+    try:
+        from src.services.market_review_service import MarketReviewService
+
+        if MarketReviewService.is_enabled():
+            app.state.market_review_scheduler_thread = (
+                MarketReviewService().start_background_scheduler()
+            )
+            logger.info("[MarketReview] 开盘前综合研判调度已启动（交易日 08:05-09:30）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[MarketReview] 开盘前综合研判调度启动失败: %s", exc)
+
+    # --- 趋势评估台账调度（交易日收盘后 15:05-23:59 生成当日回放台账）---
+    # 用于持续校准 K 线走势判断与个股分析预测精准度（walk-forward 回放）。
+    try:
+        from src.services.trend_evaluation_service import TrendEvaluationService
+
+        if TrendEvaluationService.is_enabled():
+            app.state.trend_eval_scheduler_thread = (
+                TrendEvaluationService().start_background_scheduler()
+            )
+            logger.info("[TrendEval] 趋势评估台账调度已启动（交易日 15:05-23:59）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[TrendEval] 趋势评估台账调度启动失败: %s", exc)
+
+    # --- 融合预测验证调度（交易日收盘后 15:05-23:59）---
+    # 同步开盘前综合研判个股预测并用未来真实收盘价验证方向命中，
+    # 形成「技术×资讯×价值」融合预测的独立命中率台账。
+    try:
+        from src.services.prediction_verification_service import PredictionVerificationService
+
+        if PredictionVerificationService.is_enabled():
+            app.state.pred_verify_scheduler_thread = (
+                PredictionVerificationService().start_background_scheduler()
+            )
+            logger.info("[PredVerify] 融合预测验证调度已启动（交易日 15:05-23:59）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[PredVerify] 融合预测验证调度启动失败: %s", exc)
+
     # Initialize managers for Web node logic
     await redis_manager.initialize()
     await mongo_manager.initialize()
@@ -304,7 +415,7 @@ async def app_lifespan(app: FastAPI):
     from src.nodes.inference.node import InferenceNode
     from src.nodes.backtest_engine.node import BacktestNode
     from src.nodes.mcp.node import MCPNode
-    
+
     app.state.agent_nodes = [
         ListenerNode(),
         DataSyncNode(),
@@ -313,7 +424,7 @@ async def app_lifespan(app: FastAPI):
         MCPNode()
     ]
     app.state.agent_tasks = []
-    
+
     for node in app.state.agent_nodes:
         try:
             await node.start()
@@ -323,9 +434,17 @@ async def app_lifespan(app: FastAPI):
             app.state.agent_tasks.append(run_task)
             logger.info(f"Agent Node {node.__class__.__name__} started successfully.")
         except Exception as e:
-            logger.error(f"Failed to start Agent Node {node.__class__.__name__}: {e}")
+            # 可选节点（如依赖 Milvus 的 Inference/MCP）未配置时失败属预期降级，不视为错误
+            logger.warning(f"Failed to start Agent Node {node.__class__.__name__}: {e}")
 
     _schedule_stock_index_background_refresh(app, "startup")
+    app.state.stock_value_assessment_task = asyncio.create_task(
+        _stock_value_assessment_window_loop()
+    )
+    # WebSocket 实时行情推送循环：订阅股票 → 批量拉取 → 广播推送
+    from src.nodes.web.market_ticker import market_ticker_loop
+
+    app.state.market_ticker_task = asyncio.create_task(market_ticker_loop())
     try:
         yield
     finally:
@@ -334,7 +453,11 @@ async def app_lifespan(app: FastAPI):
         for task in agent_tasks:
             if not task.done():
                 task.cancel()
-        
+
+        market_ticker_task = getattr(app.state, "market_ticker_task", None)
+        if market_ticker_task is not None and not market_ticker_task.done():
+            market_ticker_task.cancel()
+
         agent_nodes = getattr(app.state, "agent_nodes", [])
         for node in agent_nodes:
             try:
@@ -342,15 +465,20 @@ async def app_lifespan(app: FastAPI):
                 logger.info(f"Agent Node {node.__class__.__name__} stopped.")
             except Exception as e:
                 logger.error(f"Error stopping Agent Node {node.__class__.__name__}: {e}")
-                
+
         await mongo_manager.shutdown()
         await redis_manager.shutdown()
-        
+
         refresh_task = getattr(app.state, "stock_index_refresh_task", None)
         if refresh_task is not None and not refresh_task.done():
             refresh_task.cancel()
             with suppress(asyncio.CancelledError):
                 await refresh_task
+        value_assessment_task = getattr(app.state, "stock_value_assessment_task", None)
+        if value_assessment_task is not None and not value_assessment_task.done():
+            value_assessment_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await value_assessment_task
         if hasattr(app.state, "system_config_service"):
             delattr(app.state, "system_config_service")
         runtime_scheduler = getattr(app.state, "runtime_scheduler_service", None)
@@ -374,7 +502,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
 
     if static_dir is None:
         static_dir = Path(__file__).parent.parent / "static"
-    
+
     # 创建 FastAPI 实例
     app = FastAPI(
         title="Daily Stock Analysis API",
@@ -391,30 +519,30 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         version="1.0.0",
         lifespan=app_lifespan,
     )
-    
+
     # ============================================================
     # CORS 配置
     # ============================================================
-    
+
     allowed_origins = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     ]
-    
+
     # 从环境变量添加额外的允许来源
     extra_origins = os.environ.get("CORS_ORIGINS", "")
     if extra_origins:
         allowed_origins.extend([o.strip() for o in extra_origins.split(",") if o.strip()])
-    
+
     # 允许所有来源（开发/演示用）
     allow_all_origins = os.environ.get("CORS_ALLOW_ALL", "").lower() == "true"
     allow_credentials = not allow_all_origins
     if allow_all_origins:
         _warn_if_open_cors_without_auth()
         allowed_origins = ["*"]
-    
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
@@ -445,28 +573,22 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     add_auth_middleware(app)
     # 注册路由
     # ============================================================
-    
+
     app.include_router(api_v1_router, prefix="/api/v1")
     add_error_handlers(app)
-    
+
     # --- Register Web Node Routers ---
-    app.include_router(sa_auth_router, prefix="/api/v1/auth", tags=["认证"])
-    app.include_router(sa_user_router, prefix="/api/v1/users", tags=["用户"])
-    app.include_router(sa_task_router, prefix="/api/v1/tasks", tags=["任务"])
-    app.include_router(sa_stock_router, prefix="/api/v1/stocks", tags=["股票"])
-    app.include_router(sa_market_router, prefix="/api/v1", tags=["市场分析"])
-    app.include_router(sa_subscription_router, prefix="/api/v1/strategy/subscriptions", tags=["策略订阅"])
+    # 量化回测由 src/nodes/web/api/backtest.py 提供（dsa-web 使用）
     app.include_router(sa_backtest_router, prefix="/api/v1", tags=["量化回测"])
-    app.include_router(sa_report_router, prefix="/api/v1/reports", tags=["报告回顾"])
     app.include_router(sa_websocket_router)
     # ---------------------------------
-    
+
     # ============================================================
     # 根路由和健康检查
     # ============================================================
-    
+
     has_frontend = static_dir.exists() and (static_dir / "index.html").exists()
-    
+
     if has_frontend:
         # Surface bundle inconsistencies as soon as the app starts so that
         # blank-page reports (#1064 / #1065 / #1050) can be diagnosed from
@@ -509,7 +631,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         async def root():
             """根路由 - 前端未构建时返回引导页面"""
             return HTMLResponse(content=_FRONTEND_NOT_BUILT_HTML)
-    
+
     @app.get(
         "/health",
         response_model=HealthResponse,
@@ -572,11 +694,11 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             media_type="application/json",
             headers=_STOCK_INDEX_HEADERS,
         )
-    
+
     # ============================================================
     # 静态文件托管（前端 SPA）
     # ============================================================
-    
+
     if has_frontend:
         # Serve `/assets/*` explicitly so that misses return a plain-text
         # 404 with the correct Content-Type instead of the default JSON
@@ -632,10 +754,16 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
                 # Issue #520: Explicitly resolve MIME type to avoid
                 # browsers rejecting JS modules served as text/plain.
                 content_type = _frontend_asset_media_type(str(file_path))
+                if file_path.name in _SW_NO_CACHE_FILENAMES:
+                    return FileResponse(
+                        file_path,
+                        media_type=content_type,
+                        headers=_FRONTEND_INDEX_NO_CACHE_HEADERS,
+                    )
                 return FileResponse(file_path, media_type=content_type)
 
             return _frontend_index_response(static_dir)
-    
+
     return app
 
 

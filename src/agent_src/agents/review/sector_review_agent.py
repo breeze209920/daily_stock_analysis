@@ -18,11 +18,11 @@ class SectorReviewAgent(BaseAgent):
     - 板块轮动情况
     - 热点板块识别
     """
-    
+
     name = "sector_review"
     description = "分析板块表现和轮动"
     prompt_template_name = "agent_sector_review"
-    
+
     @property
     def available_tools(self) -> List[str]:
         return [

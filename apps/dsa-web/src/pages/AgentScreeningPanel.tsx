@@ -1,15 +1,13 @@
-import React, { useState, useEffect, useRef } from 'react';
-import type { ScreeningPrompt, ScreeningTaskStatus } from '../api/screening';
-import { screeningApi } from '../api/screening';
-import { systemConfigApi } from '../api/systemConfig';
-import { useStockPoolStore } from '../stores';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import type { ScreeningPrompt, ScreeningTaskStatus, ScreeningTaskSummary } from '../api/screening';
+import { screeningApi, screeningDirectionLabel } from '../api/screening';
 import { TrackedPredictionsPanel } from '../components/dashboard/TrackedPredictionsPanel';
 import { weatherApi } from '../api/weather';
 import { trackedPredictionsApi } from '../api/trackedPredictions';
 import {
   Play, PlusCircle, CheckCircle2, AlertCircle, RefreshCw, X,
   Trash2, Edit, Pause, FastForward, Square, Download, Upload,
-  Copy, ChevronDown, Sparkles, Clock, TrendingUp, FileJson, Bookmark, BookmarkCheck, ArrowUp, ArrowDown
+  Copy, ChevronDown, Sparkles, Clock, TrendingUp, FileJson, Bookmark, BookmarkCheck, ArrowUp, ArrowDown, SlidersHorizontal
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useMarketColor } from '../hooks';
@@ -25,22 +23,88 @@ const MODEL_OPTIONS = [
   { value: 'deepseek-chat', label: 'DeepSeek Chat' },
 ];
 
+/** 策略方向总纲快捷模板：一键填充可量化筛选指令（与总纲参数保持一致） */
+const SCREENING_DIRECTION_TEMPLATES = [
+  {
+    key: 'yaogu',
+    label: '妖股',
+    prefix: '妖股方向',
+    emoji: '🚀',
+    template:
+      '妖股方向。涨停概率评估：连板高度≥2（优选≥4）、首板时间10:30前优先、封单金额/流通市值≥1%、近3日炸板≤1次、近60日涨停≥3次、板块内身位前2；市场情绪：涨停家数≥50、连板晋级率≥40%、昨日涨停股今日溢价≥2%；技术面：量比≥1.5、换手率5%~25%、高开0~7%；风控：只做龙头/卡位，跌破分时均价或当日-5%止损，单票仓位≤10%。',
+  },
+  {
+    key: 'steady',
+    label: '稳步上涨',
+    prefix: '稳步上涨方向',
+    emoji: '📈',
+    template:
+      '稳步上涨方向。目标：未来5个交易日上涨≥5%；「稳步」波动范围：单日涨跌幅≤6%、区间最大回撤≤3%、收盘必须站稳MA5、单日跌幅≥-2%的天数累计≤1；技术面：MA5/MA10/MA20多头排列且MA5上行角度≥15°、上涨放量缩量回调、MACD金叉或DIF在零轴上方、RSI 45~70；风控：跌破MA10或回撤超3%即剔除、高位放巨量滞涨剔除，单票仓位≤20%。',
+  },
+  {
+    key: 't0',
+    label: 'T+0',
+    prefix: 'T+0日内交易方向',
+    emoji: '⚡',
+    template:
+      'T+0日内交易方向。日内振幅≥3%（理想≥5%）且有清晰分时高低点结构；流动性：近20日日均成交额≥5亿元、量比≥1.2、换手率2%~20%；交易活跃度：分时量能连续、VWAP偏离±1.5%内为可做区间；信号：上升回踩做正T、下降反抽做反T、震荡区间高抛低吸；风控：正T止损跌破低吸价-0.8%、反T止损突破高抛价+0.8%、无明确信号严禁做T。',
+  },
+];
+
 const STATUS_MAP: Record<string, { label: string; color: string }> = {
   pending:    { label: '排队等待中', color: 'text-yellow-400' },
   processing: { label: '正在深度筛选', color: 'text-primary' },
   paused:     { label: '已暂停', color: 'text-warning' },
   completed:  { label: '筛选完成', color: 'text-emerald-400' },
+  stopped:    { label: '已停止', color: 'text-orange-400' },
   failed:     { label: '任务失败', color: 'text-red-400' },
+};
+
+const csvEscape = (value: unknown): string => {
+  const text = value == null ? '' : String(value);
+  return `"${text.replace(/"/g, '""')}"`;
 };
 
 export const AgentScreeningPanel: React.FC = () => {
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [taskStatus, setTaskStatus] = useState<ScreeningTaskStatus | null>(null);
   const [polling, setPolling] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedModel, setSelectedModel] = useState('auto');
   const [showModelPicker, setShowModelPicker] = useState(false);
   const [actionError, setActionError] = useState<string>('');
+  const [actionNotice, setActionNotice] = useState<string>('');
+  // 用户自定义股价筛选区间（元），空字符串表示不限
+  const [priceMinInput, setPriceMinInput] = useState('');
+  const [priceMaxInput, setPriceMaxInput] = useState('');
+  // 用户自定义筛选指令（自由文本，最高优先级硬约束，如方向指定/行业/市值/题材等）
+  const [customInstructions, setCustomInstructions] = useState('');
+  const [instructionsCopied, setInstructionsCopied] = useState(false);
+  const copyInstructionsTimerRef = useRef<number | null>(null);
+  // 筛选完成后自动留存精选池到个股栏（本地持久化）
+  const AUTO_TRACK_KEY = 'dsa.screening.autoTrackEnabled.v1';
+  const [autoTrackEnabled, setAutoTrackEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(AUTO_TRACK_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const autoTrackTriggeredRef = useRef<string | null>(null);
+  const liveCompletionRef = useRef(false);
+
+  // 回归准确度评估相关的状态
+  const [evaluationResult, setEvaluationResult] = useState<any>(null);
+  const [evaluating, setEvaluating] = useState(false);
+  const [evalError, setEvalError] = useState<string>('');
+
+  const [completedTaskId, setCompletedTaskId] = useState<string | null>(null);
+
+  // 任务历史
+  const [taskHistory, setTaskHistory] = useState<ScreeningTaskSummary[]>([]);
+  const [taskHistoryLoading, setTaskHistoryLoading] = useState(false);
+  const [taskHistoryError, setTaskHistoryError] = useState('');
 
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -56,7 +120,7 @@ export const AgentScreeningPanel: React.FC = () => {
     try {
       const saved = localStorage.getItem('last_screening_results');
       return saved ? JSON.parse(saved) : null;
-    } catch (e) {
+    } catch {
       return null;
     }
   });
@@ -68,6 +132,16 @@ export const AgentScreeningPanel: React.FC = () => {
         setActiveTaskId(task._id);
       } else if (task.status === 'completed' || task.status === 'failed') {
         setTaskStatus(task as any);
+        if (task.status === 'completed') {
+          setCompletedTaskId(task._id);
+          // 如果该任务之前已经评估过，从 task 属性还原 evaluation 数据
+          if ((task as any).evaluation) {
+            setEvaluationResult({
+              summary: (task as any).evaluation,
+              evaluated_stocks: (task as any).evaluated_stocks
+            });
+          }
+        }
         if (task.final_stocks) {
           setLastFinalStocks(task.final_stocks as any);
         }
@@ -88,9 +162,68 @@ export const AgentScreeningPanel: React.FC = () => {
     }
   }, [taskStatus]);
 
+  const loadTaskHistory = useCallback(async () => {
+    setTaskHistoryLoading(true);
+    setTaskHistoryError('');
+    try {
+      const res = await screeningApi.listTasks(20);
+      setTaskHistory(res.tasks || []);
+    } catch (err) {
+      setTaskHistoryError(err instanceof Error ? err.message : '加载任务历史失败');
+    } finally {
+      setTaskHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadTaskHistory();
+  }, [loadTaskHistory]);
+
+  const refreshScreeningData = useCallback(() => {
+    loadTaskHistory();
+    mutate('/api/v1/screening/stats');
+  }, [loadTaskHistory]);
+
+  const handleViewTask = async (taskId: string) => {
+    try {
+      setActionError('');
+      setTaskStatus(null);
+      const detail = await screeningApi.getTaskStatus(taskId);
+      setTaskStatus(detail as any);
+      setEvaluationResult(null);
+      if (detail.status === 'completed') {
+        setCompletedTaskId(detail._id);
+        if (detail.final_stocks) {
+          setLastFinalStocks(detail.final_stocks as any);
+        }
+        if ((detail as any).evaluation) {
+          setEvaluationResult({
+            summary: (detail as any).evaluation,
+            evaluated_stocks: (detail as any).evaluated_stocks
+          });
+        }
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '加载任务详情失败');
+    }
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    if (!confirm('确定删除该筛选任务记录？')) return;
+    try {
+      await screeningApi.deleteTask(taskId);
+      setTaskHistory(prev => prev.filter(t => t._id !== taskId));
+      if (taskStatus?._id === taskId) {
+        setTaskStatus(null);
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '删除任务失败');
+    }
+  };
+
   // SWR hooks for data fetching
   const { data: prompts = [], error: promptsError, isLoading: promptsLoading } = useSWR(
-    '/api/v1/agent/screening/prompts',
+    '/api/v1/screening/prompts',
     screeningApi.getPrompts,
     { revalidateOnFocus: false, dedupingInterval: 60000 }
   );
@@ -118,6 +251,27 @@ export const AgentScreeningPanel: React.FC = () => {
     return map;
   }, [rawTracked]);
 
+  // 筛选绩效总览：由后端聚合接口计算，避免全量拉取历史任务
+  const { data: screeningStatsData } = useSWR(
+    '/api/v1/screening/stats',
+    screeningApi.getStats,
+    { revalidateOnFocus: false, dedupingInterval: 30000 }
+  );
+  const screeningStats = useMemo(() => {
+    const d = screeningStatsData;
+    if (!d || d.status !== 'success' || !d.evaluated_count) return null;
+    return {
+      count: d.evaluated_count,
+      avgWin1d: d.avg_win_rate_1d ?? 0,
+      avgWin3d: d.avg_win_rate_3d ?? 0,
+      avgRet3d: d.avg_return_3d ?? 0,
+      bestWin3d: d.best_task?.win_rate_3d ?? 0,
+      bestDate: d.best_task?.created_at ? String(d.best_task.created_at) : '',
+      recent: d.recent_win_rate_3d ?? [],
+      weatherBuckets: d.weather_buckets ?? [],
+    };
+  }, [screeningStatsData]);
+
   const setTrackedStocks = (updater: any) => {
     // A shim for toggleTrackStock to update the local SWR cache optimistically
     if (typeof updater === 'function') {
@@ -136,7 +290,7 @@ export const AgentScreeningPanel: React.FC = () => {
           delete next[stock.code];
           return next;
         });
-        try { await systemConfigApi.removeFromWatchlist(stock.code); } catch(e) {}
+        // Try to unlock/remove if it was locked? Since delete requires id, we'll just ignore for now or we could fetch the id first.
       } else {
         // Track the stock using backend API
         const payload = {
@@ -146,21 +300,15 @@ export const AgentScreeningPanel: React.FC = () => {
           predictionScore: stock.score || 0,
           shortTermPrediction: stock.shortTermPrediction || '',
           midTermPrediction: stock.midTermPrediction || '',
-          reason: stock.reason || ''
+          reason: stock.reason || '',
+          screeningTag: screeningDirectionLabel(taskStatus?.direction)
         };
         const record = await trackedPredictionsApi.addTrackedPrediction(payload);
-        try { 
-          await systemConfigApi.addToWatchlist(stock.code); 
-          useStockPoolStore.getState().refreshStockBar();
-        } catch(e) {}
+        
         setTrackedStocks((prev: any) => ({
           ...prev,
           [stock.code]: record
         }));
-        try { 
-          await systemConfigApi.addToWatchlist(stock.code); 
-          useStockPoolStore.getState().refreshStockBar();
-        } catch(e) {}
       }
     } catch (err) {
       console.error('Failed to toggle tracked stock', err);
@@ -168,6 +316,7 @@ export const AgentScreeningPanel: React.FC = () => {
   };
 
   const [isTrackingAll, setIsTrackingAll] = useState(false);
+  const [analyzingBatch, setAnalyzingBatch] = useState(false);
 
   const handleTrackAll = async () => {
     const finalStocks = taskStatus?.final_stocks || lastFinalStocks || [];
@@ -190,13 +339,10 @@ export const AgentScreeningPanel: React.FC = () => {
           predictionScore: stock.score || 0,
           shortTermPrediction: stock.shortTermPrediction || stock.short_term || '',
           midTermPrediction: stock.midTermPrediction || stock.mid_term || '',
-          reason: stock.reason || stock.advice || ''
+          reason: stock.reason || stock.advice || '',
+          screeningTag: screeningDirectionLabel(taskStatus?.direction)
         };
         const record = await trackedPredictionsApi.addTrackedPrediction(payload);
-        try { 
-          await systemConfigApi.addToWatchlist(stock.code); 
-          useStockPoolStore.getState().refreshStockBar();
-        } catch(e) {}
         newRecords[stock.code] = record;
       }));
 
@@ -212,54 +358,241 @@ export const AgentScreeningPanel: React.FC = () => {
     }
   };
 
+  const handleBatchAnalysis = async () => {
+    const finalStocks = taskStatus?.final_stocks || lastFinalStocks || [];
+    const safeFinalStocks = Array.isArray(finalStocks) ? finalStocks : [];
+    if (!safeFinalStocks.length) {
+      setActionError('当前没有可分析的筛选结果');
+      return;
+    }
+    // 批量接口上限 50，这里限制前 10 只高分标的，避免过度消耗算力
+    const targets = safeFinalStocks.slice(0, 10);
+    setAnalyzingBatch(true);
+    setActionError('');
+    try {
+      const { analysisApi } = await import('../api/analysis');
+      await analysisApi.analyzeAsync({
+        stockCodes: targets.map(s => s.code),
+        analysisPhase: 'auto',
+        notify: true,
+      });
+      setActionNotice(`已提交 ${targets.length} 只标的的深度分析，完成后可在个股栏 / 报告页查看`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '批量深度分析提交失败');
+    } finally {
+      setAnalyzingBatch(false);
+    }
+  };
+
+  const autoTrackFinalStocks = useCallback(async (finalStocks: any[]) => {
+    const safeFinalStocks = Array.isArray(finalStocks) ? finalStocks : [];
+    if (!safeFinalStocks.length) return;
+
+    const untrackedStocks = safeFinalStocks.filter((s: any) => !trackedStocks[s.code]);
+    if (!untrackedStocks.length) return;
+
+    try {
+      await Promise.all(untrackedStocks.map(async (stock: any) => {
+        const payload = {
+          code: stock.code,
+          name: stock.name || '',
+          predictionPrice: stock.price || 0,
+          predictionScore: stock.score || 0,
+          shortTermPrediction: stock.short_term || '',
+          midTermPrediction: stock.mid_term || '',
+          reason: stock.reason || stock.advice || '',
+          screeningTag: screeningDirectionLabel(taskStatus?.direction)
+        };
+        await trackedPredictionsApi.addTrackedPrediction(payload);
+      }));
+      mutateTracked();
+      setActionNotice(`已自动留存 ${untrackedStocks.length} 只标的到个股栏`);
+    } catch (err) {
+      console.error('Auto track screening results failed', err);
+      setActionNotice('自动留存部分失败，请点击「一键加入个股栏」重试');
+    }
+  }, [trackedStocks, mutateTracked, taskStatus?.direction]);
+
+  // 筛选完成后自动留存精选池（幂等：只补录未跟踪的标的）
+  useEffect(() => {
+    if (
+      liveCompletionRef.current &&
+      taskStatus?.status === 'completed' &&
+      autoTrackEnabled &&
+      taskStatus.final_stocks?.length
+    ) {
+      if (autoTrackTriggeredRef.current !== taskStatus._id) {
+        autoTrackTriggeredRef.current = taskStatus._id;
+        autoTrackFinalStocks(taskStatus.final_stocks);
+      }
+    }
+  }, [taskStatus, autoTrackEnabled, autoTrackFinalStocks]);
+
+  // 操作提示自动消失
+  useEffect(() => {
+    if (!actionNotice) return;
+    const timer = setTimeout(() => setActionNotice(''), 5000);
+    return () => clearTimeout(timer);
+  }, [actionNotice]);
+
+  // 任务进入终态后自动刷新历史列表（延迟等待后端结果落库）
+  const lastTerminalStatusRef = useRef<string | null>(null);
+  useEffect(() => {
+    const status = taskStatus?.status ?? null;
+    if (status && (status === 'completed' || status === 'failed' || status === 'stopped') && lastTerminalStatusRef.current !== status) {
+      lastTerminalStatusRef.current = status;
+      const timer = setTimeout(() => { refreshScreeningData(); }, 1500);
+      return () => clearTimeout(timer);
+    }
+    if (!status) {
+      lastTerminalStatusRef.current = null;
+    }
+  }, [taskStatus, refreshScreeningData]);
+
   const fetchPrompts = () => {
-    mutate('/api/v1/agent/screening/prompts');
+    mutate('/api/v1/screening/prompts');
   };
 
   useEffect(() => {
     if (!activeTaskId) return;
 
     setPolling(true);
-    const eventSource = new EventSource(`/api/v1/screening/tasks/${activeTaskId}/stream`);
-    
-    eventSource.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        setTaskStatus(data);
-        if (data.status === 'completed' || data.status === 'failed' || data.status === 'stopped') {
-          eventSource.close();
+    let retryCount = 0;
+    const MAX_RETRIES = 5;
+    let eventSource: EventSource | null = null;
+
+    const connect = () => {
+      eventSource = new EventSource(`/api/v1/screening/tasks/${activeTaskId}/stream`);
+
+      eventSource.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          setTaskStatus(data);
+          // stopped 和 failed 都属于终止状态
+          if (data.status === 'completed' || data.status === 'failed' || data.status === 'stopped') {
+            eventSource?.close();
+            setPolling(false);
+            setActiveTaskId(null);
+            if (data.status === 'completed') {
+              liveCompletionRef.current = true;
+              setCompletedTaskId(data._id);
+              // 重置之前的评测数据，确保使用新任务进行评测
+              setEvaluationResult(null);
+
+            }
+          }
+        } catch (err) {
+          console.error('Failed to parse SSE data', err);
+        }
+      };
+
+      eventSource.onerror = (err) => {
+        // Chrome 扩展消息通道关闭或网络波动可能触发此回调，小重试几次
+        console.warn('[Screening] SSE error, will retry if task still active', err);
+        eventSource?.close();
+        eventSource = null;
+
+        if (retryCount < MAX_RETRIES) {
+          retryCount++;
+          // 指数退避重试: 1s, 2s, 4s...
+          const delay = Math.min(1000 * Math.pow(2, retryCount - 1), 8000);
+          setTimeout(connect, delay);
+        } else {
+          setActionError('任务状态连接多次失败，请刷新页面重试');
           setPolling(false);
           setActiveTaskId(null);
         }
-      } catch (err) {
-        console.error('Failed to parse SSE data', err);
-      }
+      };
     };
 
-    eventSource.onerror = () => {
-      console.error('SSE connection error');
-      eventSource.close();
-      setActionError('任务流式连接已断开，请刷新页面重试');
-      setPolling(false);
-      setActiveTaskId(null);
-    };
+    connect();
 
     return () => {
-      eventSource.close();
+      eventSource?.close();
     };
   }, [activeTaskId]);
 
   const handleStartScreening = async () => {
+    if (submitting || polling || loading) return;
     try {
+      setSubmitting(true);
+      liveCompletionRef.current = false;
+      autoTrackTriggeredRef.current = null;
       setActionError('');
       setTaskStatus(null);
       const safePrompts = Array.isArray(prompts) ? prompts : [];
       const activeIds = safePrompts.filter(p => p.is_active).map(p => p._id);
       if (activeIds.length === 0) { setActionError('请至少启用一条提示词再开始筛选'); return; }
-      const { task_id } = await screeningApi.execute(activeIds, selectedModel);
+      const priceMin = priceMinInput.trim() === '' ? null : Number(priceMinInput);
+      const priceMax = priceMaxInput.trim() === '' ? null : Number(priceMaxInput);
+      if ((priceMin !== null && (!Number.isFinite(priceMin) || priceMin < 0)) ||
+          (priceMax !== null && (!Number.isFinite(priceMax) || priceMax < 0))) {
+        setActionError('价格筛选条件必须是非负数字，请检查输入');
+        return;
+      }
+      if (priceMin !== null && priceMax !== null && priceMin > priceMax) {
+        setActionError('价格下限不能大于价格上限，请检查输入');
+        return;
+      }
+      const activeDirection = SCREENING_DIRECTION_TEMPLATES.find((d) =>
+        customInstructions.trim().startsWith(d.prefix),
+      )?.key;
+      const { task_id } = await screeningApi.execute(
+        activeIds,
+        selectedModel,
+        weather ? { status: weather.status, description: weather.description } : undefined,
+        priceMin,
+        priceMax,
+        customInstructions.trim() === '' ? null : customInstructions,
+        activeDirection ?? null,
+      );
       setActiveTaskId(task_id);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : '启动筛选失败，请检查网络');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleEvaluateTask = async () => {
+    const targetId = completedTaskId || taskStatus?._id;
+    if (!targetId) {
+      setEvalError('未找到已完成的筛选任务，无法评估');
+      return;
+    }
+    
+    setEvaluating(true);
+    setEvalError('');
+    try {
+      const res = await screeningApi.evaluateTask(targetId);
+      if (res.status === 'success') {
+        setEvaluationResult(res);
+        refreshScreeningData();
+
+      } else if (res.status === 'pending_data' || res.status === 'no_data') {
+        setEvalError(res.message);
+      } else {
+        setEvalError('评估未就绪: ' + (res.message || '未知状态'));
+      }
+    } catch (err) {
+      setEvalError(err instanceof Error ? err.message : '获取准确性评估结果失败');
+    } finally {
+      setEvaluating(false);
+    }
+  };
+
+  const handleCopyInstructions = async () => {
+    const text = taskStatus?.custom_instructions;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setInstructionsCopied(true);
+      if (copyInstructionsTimerRef.current !== null) {
+        window.clearTimeout(copyInstructionsTimerRef.current);
+      }
+      copyInstructionsTimerRef.current = window.setTimeout(() => setInstructionsCopied(false), 1600);
+    } catch {
+      // 剪贴板不可用时静默降级，不影响详情展示
     }
   };
 
@@ -331,9 +664,22 @@ export const AgentScreeningPanel: React.FC = () => {
 
   const handleExportResults = () => {
     if (!taskStatus?.final_stocks) return;
-    const csv = ['代码,名称,综合评分,星级,当前股价,涨跌幅,核心风险,投资建议,短期预测,中期预测,长期预测,分析依据', ...taskStatus.final_stocks.map(s =>
-      `${s.code},${s.name},${s.score},${s.stars || ''},${s.price || ''},${s.change_pct ? s.change_pct + '%' : ''},"${(s.risk || '').replace(/"/g, '""')}","${(s.advice || '').replace(/"/g, '""')}","${(s.short_term || '').replace(/"/g, '""')}","${(s.mid_term || '').replace(/"/g, '""')}","${(s.long_term || '').replace(/"/g, '""')}","${(s.reason || '').replace(/"/g, '""')}"`
-    )].join('\n');
+    const header = ['代码', '名称', '综合评分', '星级', '当前股价', '涨跌幅', '核心风险', '投资建议', '短期预测', '中期预测', '长期预测', '分析依据'];
+    const rows = taskStatus.final_stocks.map(s => [
+      s.code,
+      s.name || s.code,
+      s.score,
+      s.stars ?? '',
+      s.price ?? '',
+      s.change_pct != null ? `${s.change_pct}%` : '',
+      s.risk ?? '',
+      s.advice ?? '',
+      s.short_term ?? '',
+      s.mid_term ?? '',
+      s.long_term ?? '',
+      s.reason ?? '',
+    ].map(csvEscape));
+    const csv = [header.map(csvEscape), ...rows].map(r => r.join(',')).join('\n');
     const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url;
@@ -383,11 +729,11 @@ export const AgentScreeningPanel: React.FC = () => {
             <h3 className="font-semibold text-foreground text-sm">筛选流编排</h3>
             <div className="flex gap-1.5">
               <input type="file" accept=".json" className="hidden" ref={fileInputRef} onChange={handleImport} />
-              <button onClick={handleExportPrompts} disabled={polling} title="导出配置"
+              <button onClick={handleExportPrompts} disabled={polling} aria-label="导出配置"
                 className="h-7 w-7 rounded-lg border border-border/50 flex items-center justify-center text-secondary-text hover:text-foreground hover:border-border transition-colors disabled:opacity-40">
                 <Download className="h-3.5 w-3.5" />
               </button>
-              <button onClick={() => fileInputRef.current?.click()} disabled={polling} title="导入配置"
+              <button onClick={() => fileInputRef.current?.click()} disabled={polling} aria-label="导入配置"
                 className="h-7 w-7 rounded-lg border border-border/50 flex items-center justify-center text-secondary-text hover:text-foreground hover:border-border transition-colors disabled:opacity-40">
                 <Upload className="h-3.5 w-3.5" />
               </button>
@@ -557,7 +903,7 @@ export const AgentScreeningPanel: React.FC = () => {
                   </button>
                 </>
               ) : (
-                <button onClick={handleStartScreening} disabled={polling || loading || activeCount === 0}
+                <button onClick={handleStartScreening} disabled={submitting || polling || loading || activeCount === 0}
                   className="h-9 px-5 rounded-xl bg-primary text-primary-foreground text-sm font-medium flex items-center gap-2 hover:bg-primary/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-lg shadow-primary/20">
                   <Play className="h-4 w-4" />
                   {polling ? '排队中...' : '开始筛选'}
@@ -565,6 +911,137 @@ export const AgentScreeningPanel: React.FC = () => {
               )}
             </div>
           </div>
+
+          {/* 用户自定义价格筛选条件 */}
+          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border/50 bg-surface/30 px-4 py-3">
+            <div className="flex items-center gap-1.5 text-xs text-secondary-text">
+              <TrendingUp className="h-3.5 w-3.5 text-primary" />
+              <span>股价筛选（元）</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="最低价"
+                value={priceMinInput}
+                onChange={(e) => setPriceMinInput(e.target.value)}
+                disabled={polling}
+                className="w-24 h-8 rounded-lg bg-surface border border-border/60 px-2.5 text-xs text-foreground focus:outline-none focus:border-primary/60 disabled:opacity-40"
+              />
+              <span className="text-muted-text text-xs">~</span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="最高价"
+                value={priceMaxInput}
+                onChange={(e) => setPriceMaxInput(e.target.value)}
+                disabled={polling}
+                className="w-24 h-8 rounded-lg bg-surface border border-border/60 px-2.5 text-xs text-foreground focus:outline-none focus:border-primary/60 disabled:opacity-40"
+              />
+            </div>
+            {(priceMinInput !== '' || priceMaxInput !== '') && (
+              <button
+                onClick={() => { setPriceMinInput(''); setPriceMaxInput(''); }}
+                disabled={polling}
+                className="flex items-center gap-1 text-[11px] text-muted-text hover:text-red-400 transition-colors disabled:opacity-40"
+              >
+                <X className="h-3 w-3" /> 清除
+              </button>
+            )}
+            <span className="text-[11px] text-muted-text ml-auto">
+              只保留最新股价在该区间内的股票，空值表示不限
+            </span>
+          </div>
+
+          {/* 用户自定义筛选指令（对接「策略方向总纲」D 方向） */}
+          <div className="mb-4 rounded-xl border border-border/50 bg-surface/30 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5 text-xs text-secondary-text">
+                <FileJson className="h-3.5 w-3.5 text-amber-400" />
+                <span>自定义筛选指令</span>
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 text-[10px] ring-1 ring-amber-500/25">最高优先级</span>
+              </div>
+              {customInstructions !== '' && (
+                <button
+                  onClick={() => setCustomInstructions('')}
+                  disabled={polling}
+                  className="flex items-center gap-1 text-[11px] text-muted-text hover:text-red-400 transition-colors disabled:opacity-40"
+                >
+                  <X className="h-3 w-3" /> 清除
+                </button>
+              )}
+              <span className="text-[11px] text-muted-text ml-auto">
+                将作为硬约束注入全部筛选步骤（如：妖股方向 / 剔除XX行业 / 市值大于100亿）
+              </span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-muted-text">快捷方向：</span>
+              {SCREENING_DIRECTION_TEMPLATES.map((d) => {
+                const active = customInstructions.trim().startsWith(d.prefix);
+                return (
+                  <button
+                    key={d.key}
+                    type="button"
+                    disabled={polling}
+                    onClick={() => setCustomInstructions(active ? '' : d.template)}
+                    aria-pressed={active}
+                    className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors disabled:opacity-40 ${
+                      active
+                        ? 'bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/40'
+                        : 'bg-surface/70 text-secondary-text ring-1 ring-border/50 hover:border-primary/40 hover:text-primary'
+                    }`}
+                  >
+                    <span aria-hidden="true">{d.emoji}</span>
+                    {d.label}
+                  </button>
+                );
+              })}
+            </div>
+            <textarea
+              value={customInstructions}
+              onChange={(e) => setCustomInstructions(e.target.value)}
+              disabled={polling}
+              rows={2}
+              maxLength={2000}
+              placeholder="例：选择妖股方向，只保留连板高度≥3且流通市值<80亿的标的，剔除ST与地产板块…"
+              className="mt-2 w-full h-[3.4rem] rounded-lg bg-surface border border-border/60 px-3 py-2 text-xs text-foreground resize-y focus:outline-none focus:border-primary/60 disabled:opacity-40"
+            />
+          </div>
+
+          {/* 自动留存开关 */}
+          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border/50 bg-surface/30 px-4 py-3">
+            <label className="flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoTrackEnabled}
+                onChange={(e) => {
+                  setAutoTrackEnabled(e.target.checked);
+                  try {
+                    window.localStorage.setItem(AUTO_TRACK_KEY, e.target.checked ? '1' : '0');
+                  } catch {
+                    // localStorage 不可用时静默忽略
+                  }
+                }}
+                disabled={polling}
+                className="w-4 h-4 rounded accent-primary"
+              />
+              <span className="text-xs text-secondary-text">
+                筛选完成后自动留存精选池到<span className="text-primary">个股栏</span>（幂等补录）
+              </span>
+            </label>
+            <span className="text-[11px] text-muted-text ml-auto">开启后每次完成筛选自动加入跟踪，无需手动点击</span>
+          </div>
+
+          {/* 操作提示 */}
+          {actionNotice && (
+            <div className="mb-4 flex items-start gap-2 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs">
+              <CheckCircle2 className="h-4 w-4 flex-shrink-0 mt-0.5" />
+              <div className="flex-1">{actionNotice}</div>
+              <button onClick={() => setActionNotice('')} className="flex-shrink-0"><X className="h-3.5 w-3.5" /></button>
+            </div>
+          )}
 
           {/* 错误提示 */}
           {displayError && (
@@ -589,13 +1066,14 @@ export const AgentScreeningPanel: React.FC = () => {
                       {taskStatus.status === 'pending'    && <Clock className="h-4 w-4 animate-pulse text-yellow-400" />}
                       {taskStatus.status === 'completed'  && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
                       {taskStatus.status === 'failed'     && <AlertCircle className="h-4 w-4 text-red-400" />}
+                      {taskStatus.status === 'stopped'    && <Square className="h-4 w-4 text-orange-400" />}
                       {taskStatus.status === 'paused'     && <Pause className="h-4 w-4 text-yellow-400" />}
                       <span className={`text-sm font-semibold ${STATUS_MAP[taskStatus.status]?.color ?? 'text-foreground'}`}>
                         {STATUS_MAP[taskStatus.status]?.label ?? taskStatus.status}
                       </span>
                       {taskStatus.status === 'processing' && (
                         <span className="text-xs text-muted-text">
-                          {taskStatus.steps.length} / {taskStatus.prompt_count ?? '?'} 步
+                          {(taskStatus.steps?.length ?? 0)} / {taskStatus.prompt_count ?? '?'} 步
                         </span>
                       )}
                     </div>
@@ -619,9 +1097,9 @@ export const AgentScreeningPanel: React.FC = () => {
                 </div>
 
                 {/* 步骤列表 */}
-                {taskStatus.steps.length > 0 && (
+                {(taskStatus.steps?.length ?? 0) > 0 && (
                   <div className="space-y-1.5">
-                    {taskStatus.steps.map((step, i) => (
+                    {taskStatus.steps?.map((step, i) => (
                       <div key={i} className="flex justify-between items-center text-xs px-3 py-2 rounded-lg bg-card/60 border border-border/30">
                         <div className="flex items-center gap-2">
                           {step.error ? (
@@ -635,7 +1113,7 @@ export const AgentScreeningPanel: React.FC = () => {
                           </span>
                         </div>
                         <span className="text-muted-text font-mono flex-shrink-0 ml-2">
-                          {step.duration_seconds.toFixed(1)}s
+                          {(step.duration_seconds ?? 0).toFixed(1)}s
                         </span>
                       </div>
                     ))}
@@ -649,8 +1127,41 @@ export const AgentScreeningPanel: React.FC = () => {
                   </div>
                 )}
 
-                {/* 完成后重置 */}
-                {(taskStatus.status === 'completed' || taskStatus.status === 'failed') && (
+                {/* 数据底座：AI 筛选所依据的真实量化池与热点 */}
+                {taskStatus.data_context && (taskStatus.data_context.stock_count > 0 || (taskStatus.data_context.hotspots?.length || 0) > 0) && (
+                  <div className="mt-3 rounded-lg border border-border/30 bg-card/40 p-3">
+                    <div className="flex items-center gap-2 mb-2">
+                      <span className="text-[11px] font-semibold text-secondary-text">数据底座</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
+                        {taskStatus.data_context.source === 'hot_stocks' ? '行情热点池' : taskStatus.data_context.source === 'alphasift' ? 'AlphaSift 量化池' : '降级运行'}
+                      </span>
+                      <span className="text-[10px] text-muted-text">
+                        基础池 {taskStatus.data_context.stock_count} 只 · 热点 {taskStatus.data_context.hotspot_count || 0} 个
+                      </span>
+                    </div>
+                    {(taskStatus.data_context.top_stocks?.length || 0) > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mb-2">
+                        {taskStatus.data_context.top_stocks.slice(0, 10).map((s: any, i: number) => (
+                          <span key={`${s.code}-${i}`} className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-border/40 text-secondary-text">
+                            {s.name || s.code} <span className="text-muted-text">{(s.score ?? 0).toFixed(1)}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {(taskStatus.data_context.hotspots?.length || 0) > 0 && (
+                      <div className="space-y-1">
+                        {taskStatus.data_context.hotspots.slice(0, 5).map((h: any, i: number) => (
+                          <div key={i} className="text-[10px] text-secondary-text leading-relaxed">
+                            <span className="text-primary">#{h.topic}</span> {h.summary}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 完成/失败/停止后重置 */}
+                {(taskStatus.status === 'completed' || taskStatus.status === 'failed' || taskStatus.status === 'stopped') && (
                   <button onClick={() => { setTaskStatus(null); setActionError(''); }}
                     className="mt-3 text-xs text-muted-text hover:text-secondary-text flex items-center gap-1 transition-colors">
                     <RefreshCw className="h-3 w-3" /> 清除状态，重新筛选
@@ -673,7 +1184,7 @@ export const AgentScreeningPanel: React.FC = () => {
 
         {/* 最终结果面板 */}
         <AnimatePresence>
-          {((taskStatus?.status === 'completed' && (taskStatus?.final_stocks?.length ?? 0) > 0) || (!taskStatus && lastFinalStocks && lastFinalStocks.length > 0)) && (
+          {((taskStatus?.status === 'completed' && taskStatus?.final_stocks) || (!taskStatus && lastFinalStocks)) && (
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
               className="border border-emerald-500/30 bg-card rounded-2xl p-5 shadow-lg relative overflow-hidden">
               <div className="absolute inset-0 bg-gradient-to-br from-emerald-500/5 via-transparent to-transparent pointer-events-none" />
@@ -681,13 +1192,23 @@ export const AgentScreeningPanel: React.FC = () => {
               <div className="flex items-center justify-between mb-4 relative z-10">
                 <h3 className="text-base font-bold text-emerald-400 flex items-center gap-2">
                   <CheckCircle2 className="h-5 w-5" />
-                  精选股票池 <span className="text-sm font-normal text-muted-text">({(taskStatus?.final_stocks || lastFinalStocks)?.length} 只)</span>
+                  精选股票池 <span className="text-sm font-normal text-muted-text">({(taskStatus?.final_stocks || lastFinalStocks)?.length || 0} 只)</span>
                 </h3>
                 <div className="flex items-center gap-2">
+                  <button onClick={handleEvaluateTask} disabled={evaluating || (!completedTaskId && !taskStatus?._id)}
+                    className="h-8 px-3 rounded-lg border border-amber-500/40 text-amber-400 text-xs flex items-center gap-1.5 hover:bg-amber-500/10 transition-colors disabled:opacity-40">
+                    {evaluating ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />} 
+                    回归准确性评测
+                  </button>
                   <button onClick={handleTrackAll} disabled={isTrackingAll}
                     className="h-8 px-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-500 text-xs flex items-center gap-1.5 hover:bg-amber-500/20 transition-colors disabled:opacity-50">
                     {isTrackingAll ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <BookmarkCheck className="h-3.5 w-3.5" />} 
                     一键加入个股栏
+                  </button>
+                  <button onClick={handleBatchAnalysis} disabled={analyzingBatch || !((taskStatus?.final_stocks || lastFinalStocks)?.length)}
+                    className="h-8 px-3 rounded-lg border border-cyan-500/40 text-cyan-400 text-xs flex items-center gap-1.5 hover:bg-cyan-500/10 transition-colors disabled:opacity-50">
+                    {analyzingBatch ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                    批量深度分析
                   </button>
                   <button onClick={handleExportResults}
                     className="h-8 px-3 rounded-lg border border-emerald-500/40 text-emerald-400 text-xs flex items-center gap-1.5 hover:bg-emerald-500/10 transition-colors">
@@ -696,22 +1217,161 @@ export const AgentScreeningPanel: React.FC = () => {
                 </div>
               </div>
 
-              {weather && (
-                <div className={`mb-4 px-4 py-3 rounded-xl border items-start gap-3 hidden md:flex ${weather.status === 'sunny' || weather.status === 'cloudy' ? 'bg-amber-500/10 border-amber-500/20' : 'bg-blue-500/10 border-blue-500/20'}`}>
+              {/* 本次筛选方向（留存到个股栏时自动贴标） */}
+              {taskStatus?.direction && (
+                <div className="mb-4 px-4 py-3 rounded-xl border border-amber-500/20 bg-amber-500/5 text-xs text-secondary-text flex items-center gap-2 relative z-10">
+                  <Sparkles className="h-4 w-4 shrink-0 text-amber-400" />
+                  <span>
+                    本次筛选方向：
+                    <span className="font-semibold text-amber-400">{screeningDirectionLabel(taskStatus.direction)}</span>
+                    <span className="ml-1 text-muted-text">（留存到个股栏的标的将自动贴上该方向标签）</span>
+                  </span>
+                </div>
+              )}
+
+              {/* 已应用的价格筛选条件 */}
+              {(taskStatus?.price_min != null || taskStatus?.price_max != null) && (
+                <div className="mb-4 px-4 py-3 rounded-xl border border-primary/20 bg-primary/5 text-xs text-secondary-text flex items-center gap-2 relative z-10">
+                  <SlidersHorizontal className="h-4 w-4 shrink-0 text-primary" />
+                  <span>
+                    本次筛选已应用股价条件：
+                    {taskStatus?.price_min != null && <span className="font-semibold text-foreground"> ≥ {taskStatus.price_min} 元</span>}
+                    {taskStatus?.price_min != null && taskStatus?.price_max != null && <span> 且 </span>}
+                    {taskStatus?.price_max != null && <span className="font-semibold text-foreground"> ≤ {taskStatus.price_max} 元</span>}
+                    （最终名单已按最新实时股价硬过滤）
+                  </span>
+                </div>
+              )}
+
+              {/* 已应用的自定义筛选指令 */}
+              {taskStatus?.custom_instructions && (
+                <div className="mb-4 px-4 py-3 rounded-xl border border-amber-500/20 bg-amber-500/5 text-xs text-secondary-text relative z-10">
+                  <div className="flex items-center gap-2">
+                    <FileJson className="h-4 w-4 shrink-0 text-amber-400" />
+                    <span className="font-medium text-amber-400">本次筛选已应用自定义指令（最高优先级硬约束）</span>
+                    <button
+                      type="button"
+                      onClick={handleCopyInstructions}
+                      aria-label="复制本次自定义指令"
+                      className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-muted-text hover:text-amber-400 transition-colors"
+                    >
+                      {instructionsCopied ? <CheckCircle2 className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      {instructionsCopied ? '已复制' : '复制'}
+                    </button>
+                  </div>
+                  <p className="mt-1.5 whitespace-pre-wrap break-words text-foreground/90 pl-6">
+                    {taskStatus.custom_instructions}
+                  </p>
+                </div>
+              )}
+
+              {/* 准确性回归评估看板 */}
+              {evalError && (
+                <div className="mb-4 px-4 py-3 rounded-xl border border-yellow-500/20 bg-yellow-500/5 text-yellow-500/80 text-xs flex items-center gap-2 relative z-10">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-yellow-500" />
+                  <span>{evalError}</span>
+                </div>
+              )}
+
+              {evaluationResult?.summary && (
+                <div className="mb-4 bg-surface/50 border border-border/50 rounded-xl p-4 relative z-10">
+                  <div className="flex justify-between items-center mb-3">
+                    <h4 className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
+                      🎯 1D / 3D / 5D 后真实涨幅回归分析
+                    </h4>
+                    <span className="text-[10px] text-muted-text">
+                      评测时间：{new Date(evaluationResult.summary.evaluated_at).toLocaleString()}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
+                    <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
+                      <span className="text-[10px] text-muted-text block mb-1">胜率 (1D / 3D / 5D)</span>
+                      <span className="text-xs font-semibold text-foreground">
+                        {evaluationResult.summary.win_rate_1d}% / <span className="text-red-400">{evaluationResult.summary.win_rate_3d}%</span> / {evaluationResult.summary.win_rate_5d}%
+                      </span>
+                    </div>
+                    <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
+                      <span className="text-[10px] text-muted-text block mb-1">平均收益 (1D / 3D / 5D)</span>
+                      <span className="text-xs font-semibold text-red-400">
+                        {evaluationResult.summary.avg_return_1d >= 0 ? '+' : ''}{evaluationResult.summary.avg_return_1d}% / 
+                        {evaluationResult.summary.avg_return_3d >= 0 ? '+' : ''}{evaluationResult.summary.avg_return_3d}% / 
+                        {evaluationResult.summary.avg_return_5d >= 0 ? '+' : ''}{evaluationResult.summary.avg_return_5d}%
+                      </span>
+                    </div>
+                    <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
+                      <span className="text-[10px] text-muted-text block mb-1">平均最大下探 / 样本量</span>
+                      <span className="text-xs font-semibold text-emerald-400">
+                        {evaluationResult.summary.avg_max_drawdown}% <span className="text-[10px] text-muted-text font-normal">/ {evaluationResult.summary.valid_stocks_count}只</span>
+                      </span>
+                    </div>
+                    <div className="bg-background/40 border border-border/30 rounded-lg p-2.5 text-center">
+                      <span className="text-[10px] text-muted-text block mb-1">AI 打分与收益相关性</span>
+                      <span className="text-xs font-semibold text-amber-400">
+                        {evaluationResult.summary.score_return_correlation}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col md:flex-row gap-3">
+                    {evaluationResult.summary.best_performer && (
+                      <div className="flex-1 bg-red-500/5 border border-red-500/10 rounded-lg px-3 py-2 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[9px] bg-red-500/20 text-red-400 px-1.5 py-0.5 rounded font-medium">最佳标的</span>
+                          <span className="text-xs font-bold text-foreground">{evaluationResult.summary.best_performer.name}</span>
+                          <span className="text-[9px] font-mono text-muted-text">{evaluationResult.summary.best_performer.code}</span>
+                        </div>
+                        <span className="text-xs font-bold text-red-400">+{evaluationResult.summary.best_performer.return_3d.toFixed(2)}%</span>
+                      </div>
+                    )}
+                    {evaluationResult.summary.worst_performer && (
+                      <div className="flex-1 bg-emerald-500/5 border border-emerald-500/10 rounded-lg px-3 py-2 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[9px] bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded font-medium">防守表现</span>
+                          <span className="text-xs font-bold text-foreground">{evaluationResult.summary.worst_performer.name}</span>
+                          <span className="text-[9px] font-mono text-muted-text">{evaluationResult.summary.worst_performer.code}</span>
+                        </div>
+                        <span className="text-xs font-bold text-emerald-400">{evaluationResult.summary.worst_performer.return_3d.toFixed(2)}%</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <p className="text-[10px] text-muted-text mt-2 leading-relaxed">
+                    诊断结论：AI 打分与个股 3D 收益率的相关系数为 <span className="font-bold text-foreground">{evaluationResult.summary.score_return_correlation}</span>。
+                    {evaluationResult.summary.score_return_correlation > 0.3 
+                      ? ' 强正相关性，表明高评分选股池的未来表现显著优于低分，模型打分排序有效。' 
+                      : evaluationResult.summary.score_return_correlation > 0 
+                      ? ' 弱正相关性，表明排序起到了温和的分类效果，需配合基本面二次核验。' 
+                      : ' 负相关或弱相关，说明模型给出的评分与未来走势出现了倒挂，需严格按照策略交易卡设定止损止盈防线。'}
+                  </p>
+                </div>
+              )}
+
+              {(() => {
+                const appliedWeather = taskStatus?.weather ?? weather;
+                if (!appliedWeather) return null;
+                return (
+                <div className={`mb-4 px-4 py-3 rounded-xl border items-start gap-3 hidden md:flex ${appliedWeather.status === 'sunny' || appliedWeather.status === 'cloudy' ? 'bg-amber-500/10 border-amber-500/20' : 'bg-blue-500/10 border-blue-500/20'}`}>
                   <div className="text-xl leading-none">
-                    {weather.status === 'sunny' ? '☀️' : weather.status === 'cloudy' ? '⛅' : weather.status === 'rain' ? '🌧️' : '⛈️'}
+                    {appliedWeather.status === 'sunny' ? '☀️' : appliedWeather.status === 'cloudy' ? '⛅' : appliedWeather.status === 'rain' ? '🌧️' : '⛈️'}
                   </div>
                   <div className="flex-1">
                     <div className="text-sm font-bold text-foreground mb-0.5">当前大盘气候系数已应用</div>
                     <div className="text-xs text-secondary-text leading-relaxed">
-                      系统检测到当前大盘处于「{weather.status === 'sunny' ? '晴天' : weather.status === 'cloudy' ? '多云' : weather.status === 'rain' ? '雨天' : '暴风雨'}」状态（{weather.description}）。以下个股的预测与评级已自动叠加气候防御系数修正。
+                      系统检测到筛选时大盘处于「{appliedWeather.status === 'sunny' ? '晴天' : appliedWeather.status === 'cloudy' ? '多云' : appliedWeather.status === 'rain' ? '雨天' : '暴风雨'}」状态（{appliedWeather.description}）。以下个股的预测与评级已自动叠加气候防御系数修正。
                     </div>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               <div className="flex flex-col gap-3 relative z-10">
-                {(taskStatus?.final_stocks || lastFinalStocks || []).map((stock: any, i: number) => {
+                {(taskStatus?.final_stocks || lastFinalStocks || []).length === 0 ? (
+                  <div className="text-center py-10 text-muted-text bg-surface/20 rounded-xl border border-dashed border-border/50">
+                    <p>经过多维交叉验证，当前未筛选出完全符合所有条件的个股。</p>
+                    <p className="text-xs mt-2">提示：尝试减少筛选条件，或在不同市场环境下重试。</p>
+                  </div>
+                ) : (taskStatus?.final_stocks || lastFinalStocks || []).map((stock: any, i: number) => {
                   const scoreColor = stock.score >= 80 ? 'text-emerald-400' : stock.score >= 60 ? 'text-yellow-400' : 'text-muted-text';
                   const changeColor = getMarketColor(stock.change_pct);
                   const changeSign = getMarketSign(stock.change_pct);
@@ -729,7 +1389,7 @@ export const AgentScreeningPanel: React.FC = () => {
                         <div className="flex justify-between md:flex-col md:w-36 shrink-0">
                           <div>
                             <div className="font-bold text-foreground text-lg group-hover:text-primary transition-colors flex items-center gap-2">
-                              {stock.name || '—'}
+                              {stock.name || stock.code || '—'}
                               <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                                 <button
                                   onClick={() => toggleTrackStock(stock)}
@@ -781,14 +1441,18 @@ export const AgentScreeningPanel: React.FC = () => {
 
                         {/* 右侧：预测与建议 */}
                         <div className="flex-1 flex flex-col gap-2 border-t border-border/30 pt-3 md:pt-0 md:border-0">
-                          <div className="grid grid-cols-2 gap-3">
+                          <div className="grid grid-cols-3 gap-3">
                             <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                              <span className="text-[10px] text-muted-text block mb-1">短期预测 (1-3月)</span>
+                              <span className="text-[10px] text-muted-text block mb-1">短期 (1-3月)</span>
                               <span className="text-xs text-foreground leading-relaxed">{stock.short_term || '暂无数据'}</span>
                             </div>
                             <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
-                              <span className="text-[10px] text-muted-text block mb-1">中期预测 (3-6月)</span>
+                              <span className="text-[10px] text-muted-text block mb-1">中期 (3-6月)</span>
                               <span className="text-xs text-foreground leading-relaxed">{stock.mid_term || '暂无数据'}</span>
+                            </div>
+                            <div className="bg-surface/60 rounded-lg p-2.5 border border-border/30">
+                              <span className="text-[10px] text-muted-text block mb-1">长期 (6月+)</span>
+                              <span className="text-xs text-foreground leading-relaxed">{stock.long_term || '暂无数据'}</span>
                             </div>
                           </div>
                           
@@ -811,6 +1475,141 @@ export const AgentScreeningPanel: React.FC = () => {
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* 任务历史 */}
+        <div className="border border-border/50 bg-card rounded-2xl p-4 shadow-sm">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+              <Clock className="h-4 w-4 text-primary" /> 任务历史
+              <span className="text-[11px] font-normal text-muted-text">最近 20 条</span>
+            </h3>
+            <button onClick={refreshScreeningData} disabled={taskHistoryLoading}
+              className="flex items-center gap-1 text-[11px] text-muted-text hover:text-primary transition-colors disabled:opacity-40">
+              <RefreshCw className={`h-3 w-3 ${taskHistoryLoading ? 'animate-spin' : ''}`} /> 刷新
+            </button>
+          </div>
+
+          {taskHistoryError && (
+            <div className="text-[11px] text-red-400 mb-2">{taskHistoryError}</div>
+          )}
+
+          {/* 绩效总览 */}
+          {screeningStats && (
+            <div className="mb-3 rounded-lg border border-border/30 bg-surface/20 p-3">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-2">
+                <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
+                  <div className="text-[10px] text-muted-text">已评测任务</div>
+                  <div className="text-sm font-bold text-foreground">{screeningStats.count}</div>
+                </div>
+                <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
+                  <div className="text-[10px] text-muted-text">平均 1D 胜率</div>
+                  <div className="text-sm font-bold text-foreground">{screeningStats.avgWin1d.toFixed(1)}%</div>
+                </div>
+                <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
+                  <div className="text-[10px] text-muted-text">平均 3D 胜率</div>
+                  <div className="text-sm font-bold text-emerald-400">{screeningStats.avgWin3d.toFixed(1)}%</div>
+                </div>
+                <div className="rounded-lg bg-card/60 border border-border/30 px-3 py-2">
+                  <div className="text-[10px] text-muted-text">平均 3D 收益</div>
+                  <div className={`text-sm font-bold ${screeningStats.avgRet3d >= 0 ? 'text-red-400' : 'text-emerald-400'}`}>
+                    {screeningStats.avgRet3d > 0 ? '+' : ''}{screeningStats.avgRet3d.toFixed(2)}%
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="text-[10px] text-muted-text shrink-0">
+                  最佳任务 3D 胜率 <span className="text-primary font-semibold">{screeningStats.bestWin3d}%</span>
+                  {screeningStats.bestDate && (
+                    <span className="block text-[9px] text-muted-text mt-0.5">{new Date(screeningStats.bestDate).toLocaleDateString('zh-CN')}</span>
+                  )}
+                </div>
+                <div className="flex items-end gap-1 h-10 flex-1" aria-label="最近 10 次任务 3D 胜率趋势">
+                  {screeningStats.recent.map((v: number, i: number) => (
+                    <div key={i}
+                      className={`flex-1 rounded-t ${v >= 50 ? 'bg-emerald-400/70' : 'bg-red-400/50'}`}
+                      style={{ height: `${Math.max(4, Math.min(100, v))}%` }}
+                      aria-label={`${v.toFixed(1)}%`}
+                    />
+                  ))}
+                </div>
+              </div>
+              {screeningStats.weatherBuckets.length > 0 && (
+                <div className="mt-2 pt-2 border-t border-border/30">
+                  <div className="text-[10px] text-muted-text mb-1.5">按筛选时大盘天气归因（3D 胜率）</div>
+                  <div className="flex flex-wrap gap-2">
+                    {screeningStats.weatherBuckets.map((b) => (
+                      <div key={b.status} className="flex items-center gap-1.5 rounded-lg bg-card/60 border border-border/30 px-2 py-1 text-[10px]">
+                        <span>{b.label}</span>
+                        <span className="text-muted-text">({b.count}次)</span>
+                        <span className={`font-semibold ${b.win3d >= 50 ? 'text-emerald-400' : 'text-red-400'}`}>{b.win3d.toFixed(1)}%</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {taskHistory.length === 0 ? (
+            !taskHistoryLoading && (
+              <div className="text-center py-6 text-muted-text text-xs border border-dashed border-border/40 rounded-lg">
+                暂无历史筛选任务
+              </div>
+            )
+          ) : (
+            <div className="space-y-2">
+              {taskHistory.slice(0, 20).map((t) => (
+                <div key={t._id} className="flex items-center gap-3 rounded-lg border border-border/30 bg-surface/20 px-3 py-2">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${t.status === 'completed' ? 'bg-emerald-400' : t.status === 'failed' ? 'bg-red-400' : t.status === 'stopped' ? 'bg-orange-400' : t.status === 'paused' ? 'bg-yellow-400' : t.status === 'processing' || t.status === 'pending' ? 'bg-primary animate-pulse' : 'bg-border'}`} />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className={`text-xs font-medium ${t.status === 'completed' ? 'text-emerald-400' : t.status === 'failed' ? 'text-red-400' : 'text-secondary-text'}`}>
+                        {STATUS_MAP[t.status]?.label ?? t.status}
+                      </span>
+                      {t.evaluation?.valid_stocks_count ? (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-normal" aria-label="已评测（1D/3D/5D 真实表现）">
+                          🎯 3D胜率 {t.evaluation.win_rate_3d}% · 收益 {t.evaluation.avg_return_3d}%
+                        </span>
+                      ) : null}
+                      <span className="text-[10px] text-muted-text font-mono">
+                        {t.created_at ? new Date(t.created_at).toLocaleString('zh-CN', { hour12: false }) : ''}
+                      </span>
+                      {t.weather?.status && (
+                        <span className="text-[10px] text-muted-text" aria-label={t.weather.description || ''}>
+                          {t.weather.status === 'sunny' ? '☀️' : t.weather.status === 'cloudy' ? '⛅' : t.weather.status === 'rain' ? '🌧️' : '⛈️'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-muted-text truncate mt-0.5">
+                      {t.prompt_count ? `${t.prompt_count} 条提示词 · ` : ''}
+                      {t.final_stock_count != null ? `${t.final_stock_count} 只标的 · ` : ''}
+                      {t.price_min != null || t.price_max != null
+                        ? `股价 ${t.price_min ?? '不限'} ~ ${t.price_max ?? '不限'} 元`
+                        : '无价格条件'}
+                      {t.market_snapshot?.up_count != null && (
+                        <>
+                          {' · '}涨 {t.market_snapshot.up_count} / 跌 {t.market_snapshot.down_count ?? 0}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button onClick={() => handleViewTask(t._id)}
+                      className="h-7 px-2.5 rounded-lg border border-border/50 text-[11px] text-secondary-text hover:text-primary hover:border-primary/40 transition-colors">
+                      查看
+                    </button>
+                    <button onClick={() => handleDeleteTask(t._id)}
+                      disabled={['pending', 'processing', 'paused'].includes(t.status)}
+                      className="h-7 px-2.5 rounded-lg border border-border/50 text-[11px] text-muted-text hover:text-red-400 hover:border-red-400/40 transition-colors disabled:opacity-40"
+                      title={['pending', 'processing', 'paused'].includes(t.status) ? '运行中的任务不可删除' : '删除记录'}>
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       
       {/* ── K线图抽屉 ── */}

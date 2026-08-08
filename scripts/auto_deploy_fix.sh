@@ -8,8 +8,9 @@ cd apps/dsa-web
 npm run build
 cd ../..
 
+export COPYFILE_DISABLE=1
 echo "=== Packaging backend ==="
-tar -czvf backend_update.tar.gz api/ src/
+tar -czvf backend_update.tar.gz api/ src/ data_provider/ main.py
 
 echo "=== Deploying backend ==="
 python3 scripts/deploy_backend.py

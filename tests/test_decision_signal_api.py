@@ -141,6 +141,10 @@ def test_decision_signal_api_requires_session_when_admin_auth_enabled(tmp_path) 
     )
     os.environ["ENV_FILE"] = str(env_path)
     os.environ["DATABASE_PATH"] = str(db_path)
+    old_auth_flag = os.environ.get("ADMIN_AUTH_ENABLED")
+    # 显式注入认证开关：防止进程内先前加载的根 .env（ADMIN_AUTH_ENABLED=false）
+    # 因 load_dotenv(override=False) 语义覆盖临时 .env 中的 true，导致测试不稳定
+    os.environ["ADMIN_AUTH_ENABLED"] = "true"
     _reset_auth_globals()
     Config.reset_instance()
     DatabaseManager.reset_instance()
@@ -162,6 +166,10 @@ def test_decision_signal_api_requires_session_when_admin_auth_enabled(tmp_path) 
             os.environ.pop("DATABASE_PATH", None)
         else:
             os.environ["DATABASE_PATH"] = old_database_path
+        if old_auth_flag is None:
+            os.environ.pop("ADMIN_AUTH_ENABLED", None)
+        else:
+            os.environ["ADMIN_AUTH_ENABLED"] = old_auth_flag
 
 
 def test_create_duplicate_list_detail_latest_and_status_update(client_and_db) -> None:

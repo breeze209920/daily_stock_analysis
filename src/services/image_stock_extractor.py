@@ -239,7 +239,7 @@ def _get_api_keys_for_model(model: str, cfg: Config) -> List[str]:
         # Include deepseek keys for deepseek models just in case
         if model.startswith("deepseek/"):
             keys.extend([k for k in cfg.deepseek_api_keys if k and len(k) >= 8])
-            
+
     # Always check llm_model_list to extract keys if they are defined there
     for route in getattr(cfg, "llm_model_list", []) or []:
         litellm_params = route.get("litellm_params", {})
@@ -263,7 +263,7 @@ def _get_api_keys_for_model(model: str, cfg: Config) -> List[str]:
                 for k in c_keys:
                     if k and len(k) >= 8 and k not in keys:
                         keys.append(k)
-                        
+
     return keys
 
 
@@ -301,7 +301,7 @@ def _call_litellm_vision(image_b64: str, mime_type: str, api_key: Optional[str] 
     # Add api_base and custom headers for OpenAI-compatible providers
     if not model.startswith("gemini/") and not model.startswith("anthropic/") and not model.startswith("vertex_ai/"):
         api_base = cfg.openai_base_url
-        
+
         # Look up in llm_model_list
         for route in getattr(cfg, "llm_model_list", []) or []:
             litellm_params = route.get("litellm_params", {})
@@ -309,7 +309,7 @@ def _call_litellm_vision(image_b64: str, mime_type: str, api_key: Optional[str] 
                 if litellm_params.get("api_base"):
                     api_base = litellm_params["api_base"]
                 break
-                
+
         # Look up in llm_channels if not found in route
         if not api_base:
             for channel in getattr(cfg, "llm_channels", []) or []:
@@ -322,7 +322,7 @@ def _call_litellm_vision(image_b64: str, mime_type: str, api_key: Optional[str] 
 
         if api_base:
             call_kwargs["api_base"] = api_base
-            
+
         if api_base and "aihubmix.com" in api_base:
             call_kwargs["extra_headers"] = {"APP-Code": "GPIJ3886"}
 

@@ -17,11 +17,11 @@ class SentimentCycleAgent(BaseAgent):
     - 情绪周期位置
     - 风险与机会提示
     """
-    
+
     name = "sentiment_cycle"
     description = "分析市场情绪周期"
     prompt_template_name = "agent_sentiment_cycle"
-    
+
     @property
     def available_tools(self) -> List[str]:
         return [

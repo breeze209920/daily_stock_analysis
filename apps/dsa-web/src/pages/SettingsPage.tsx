@@ -7,6 +7,7 @@ import { createParsedApiError, getParsedApiError, type ParsedApiError } from '..
 import { analysisApi } from '../api/analysis';
 import { alphasiftApi, notifyAlphaSiftConfigChanged, notifySystemConfigChanged } from '../api/alphasift';
 import { systemConfigApi } from '../api/systemConfig';
+import { systemApi } from '../api/system';
 import { ApiErrorAlert, Button, ConfirmDialog, EmptyState } from '../components/common';
 import {
   AuthSettingsCard,
@@ -866,6 +867,9 @@ const SettingsPage: React.FC = () => {
   const [setupSmokeError, setSetupSmokeError] = useState<ParsedApiError | null>(null);
   const [setupSmokeSuccess, setSetupSmokeSuccess] = useState('');
   const [llmChannelDraftItems, setLlmChannelDraftItems] = useState<SystemConfigUpdateItem[]>([]);
+  const [isClearingCache, setIsClearingCache] = useState(false);
+  const [clearCacheStatus, setClearCacheStatus] = useState<'idle' | 'success' | 'error'>('idle');
+  const clearCacheTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const envBackupImportRef = useRef<HTMLInputElement | null>(null);
   const setupStatusRequestIdRef = useRef(0);
   const desktopRuntimeApi = getDesktopRuntimeApi();
@@ -950,6 +954,15 @@ const SettingsPage: React.FC = () => {
   useEffect(() => {
     void refreshSetupStatus();
   }, [refreshSetupStatus]);
+
+  // 组件卸载时清理清缓存计时器，避免在已卸载组件上调用 setState 或 reload
+  useEffect(() => {
+    return () => {
+      if (clearCacheTimerRef.current) {
+        clearTimeout(clearCacheTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!toast) {
@@ -1230,6 +1243,75 @@ const SettingsPage: React.FC = () => {
     }
   };
 
+  /**
+   * 清系统缓存：全平台通用（Web / PWA / Electron 桌面版 / 移动端 WebView）
+   * 清理顺序：localStorage → sessionStorage → Service Worker Cache API → IndexedDB → 注销 SW → 后端系统缓存 → reload
+   */
+  const handleClearCache = async () => {
+    if (isClearingCache) return;
+    setIsClearingCache(true);
+    setClearCacheStatus('idle');
+    if (clearCacheTimerRef.current) clearTimeout(clearCacheTimerRef.current);
+
+    try {
+      // 1. localStorage
+      try { localStorage.clear(); } catch { /* 某些 WebView 沙盒中可能受限 */ }
+
+      // 2. sessionStorage
+      try { sessionStorage.clear(); } catch { /* 同上 */ }
+
+      // 3. Service Worker Cache API（Web / PWA / Electron Renderer）
+      if (typeof caches !== 'undefined') {
+        try {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        } catch { /* 隐身模式或受限环境可能无权访问 */ }
+      }
+
+      // 4. IndexedDB：列出全部数据库并删除
+      if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
+        try {
+          const dbs = await indexedDB.databases();
+          await Promise.all(
+            dbs.map((db) =>
+              db.name
+                ? new Promise<void>((res, rej) => {
+                    const req = indexedDB.deleteDatabase(db.name!);
+                    req.onsuccess = () => res();
+                    req.onerror = () => rej(req.error);
+                    req.onblocked = () => res(); // 不阻塞主流程
+                  })
+                : Promise.resolve(),
+            ),
+          );
+        } catch { /* 不支持时静默跳过 */ }
+      }
+
+      // 5. 注销所有 Service Worker（确保 SW 缓存彻底失效）
+      if ('serviceWorker' in navigator) {
+        try {
+          const registrations = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(registrations.map((r) => r.unregister()));
+        } catch { /* 静默跳过 */ }
+      }
+
+      // 6. 后端系统缓存（大盘天气 / 股票指数等），确保刷新后首页各模块拿到最新数据
+      try { await systemApi.clearCache(); } catch { /* 网络异常时忽略：前端缓存已清理，页面照常刷新 */ }
+
+      setClearCacheStatus('success');
+      // 1.5 秒后强制刷新页面，让所有缓存状态完全重置
+      clearCacheTimerRef.current = setTimeout(() => {
+        window.location.reload();
+      }, 1500);
+    } catch {
+      setClearCacheStatus('error');
+      clearCacheTimerRef.current = setTimeout(() => {
+        setClearCacheStatus('idle');
+        setIsClearingCache(false);
+      }, 3000);
+    }
+  };
+
   const handleSaveConfig = async () => {
     const changedItems = getChangedItems();
     const syncRuntimeSchedulerState =
@@ -1428,6 +1510,51 @@ const SettingsPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* ── 清系统缓存 ── */}
+            <Button
+              type="button"
+              variant="settings-secondary"
+              onClick={() => void handleClearCache()}
+              disabled={isClearingCache || isSaving}
+              title="清除 localStorage / sessionStorage / Service Worker 缓存 / IndexedDB，全平台通用"
+              className={[
+                'flex items-center gap-1.5 transition-colors',
+                clearCacheStatus === 'success' ? '!text-emerald-500 !border-emerald-500/40' : '',
+                clearCacheStatus === 'error'   ? '!text-danger !border-danger/40'           : '',
+              ].join(' ')}
+            >
+              {isClearingCache ? (
+                <>
+                  <svg className="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
+                  </svg>
+                  清理中...
+                </>
+              ) : clearCacheStatus === 'success' ? (
+                <>
+                  <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                  </svg>
+                  已清除，刷新中...
+                </>
+              ) : clearCacheStatus === 'error' ? (
+                <>
+                  <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                  </svg>
+                  清理失败
+                </>
+              ) : (
+                <>
+                  <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  </svg>
+                  清系统缓存
+                </>
+              )}
+            </Button>
+            {/* ── 重置草稿 ── */}
             <Button
               type="button"
               variant="settings-secondary"

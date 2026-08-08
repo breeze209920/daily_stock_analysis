@@ -22,15 +22,17 @@ export const analysisApi = {
    * Predict future K-lines using Kronos.
    * @param data Forecast request payload
    */
-  forecast: async (data: ForecastRequest): Promise<ForecastResponse> => {
+  forecast: async (data: ForecastRequest, options?: { silent?: boolean }): Promise<ForecastResponse> => {
+    data = { ...data };
     const requestData = {
       stock_code:        data.stockCode,
       lookback:          data.lookback          ?? 400,
-      pred_len:          data.predLen           ?? 120,
+      // 修复 #6 P1：与后端 Schema 默认值对齐（原 pred_len=120, temperature=1.0, sample_count=1）
+      pred_len:          data.predLen           ?? 5,
       model_type:        data.modelType         ?? 'kronos-mini',
-      temperature:       data.temperature       ?? 1.0,
+      temperature:       data.temperature       ?? 0.5,
       top_p:             data.topP              ?? 0.9,
-      sample_count:      data.sampleCount       ?? 1,
+      sample_count:      data.sampleCount       ?? 3,
       apply_price_limit: data.applyPriceLimit   ?? true,
     };
 
@@ -41,7 +43,7 @@ export const analysisApi = {
     const response = await apiClient.post<Record<string, unknown>>(
       '/api/v1/analysis/forecast',
       requestData,
-      { timeout: FORECAST_TIMEOUT_MS },
+      { timeout: FORECAST_TIMEOUT_MS, ...(options?.silent ? { silent: true } : {}) },
     );
 
     return toCamelCase<ForecastResponse>(response.data);
@@ -158,7 +160,9 @@ export const analysisApi = {
    */
   getStatus: async (taskId: string): Promise<TaskStatus> => {
     const response = await apiClient.get<Record<string, unknown>>(
-      `/api/v1/analysis/status/${taskId}`
+      `/api/v1/analysis/status/${taskId}`,
+      // 状态轮询为后台行为，失败仅由调用方局部提示，避免打断浏览
+      { silent: true },
     );
 
     const data = toCamelCase<TaskStatus>(response.data);
@@ -184,7 +188,7 @@ export const analysisApi = {
   }): Promise<TaskListResponse> => {
     const response = await apiClient.get<Record<string, unknown>>(
       '/api/v1/analysis/tasks',
-      { params }
+      { params, silent: true },
     );
 
     const data = toCamelCase<TaskListResponse>(response.data);
@@ -211,6 +215,28 @@ export const analysisApi = {
     // Read API base URL from the shared client.
     const baseUrl = apiClient.defaults.baseURL || '';
     return `${baseUrl}/api/v1/analysis/tasks/stream`;
+  },
+
+  /**
+   * Cancel an active analysis task.
+   * @param taskId Task ID
+   */
+  cancelTask: async (taskId: string): Promise<{ taskId: string; status: string; message: string }> => {
+    const response = await apiClient.post<Record<string, unknown>>(
+      `/api/v1/analysis/cancel/${encodeURIComponent(taskId)}`
+    );
+    return toCamelCase<{ taskId: string; status: string; message: string }>(response.data);
+  },
+
+  /**
+   * Force-release the market review execution lock.
+   * Use when a previous review task crashed and left the lock stuck.
+   */
+  forceReleaseMarketReviewLock: async (): Promise<{ status: string; wasLocked: boolean; message: string }> => {
+    const response = await apiClient.delete<Record<string, unknown>>(
+      '/api/v1/analysis/market-review/lock'
+    );
+    return toCamelCase<{ status: string; wasLocked: boolean; message: string }>(response.data);
   },
 };
 

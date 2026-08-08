@@ -4,7 +4,7 @@
 提供龙虎榜数据、游资追踪等功能。
 """
 
-from typing import Optional, List
+from typing import Optional
 from src.agent_src.tools.registry import tool
 
 
@@ -33,22 +33,23 @@ async def get_dragon_list(
         龙虎榜数据
     """
     from src.agent_core.managers import mongo_manager, data_source_manager
-    
+
     try:
         if not trade_date:
             trade_date, _ = await data_source_manager.get_latest_trade_date()
-        
+
         db = mongo_manager.db
-        
+
         query = {"trade_date": trade_date}
         if ts_code:
             query["ts_code"] = ts_code
-        
+
         sort_field = "net_buy" if sort_by == "net_buy" else "buy"
-        
+
         cursor = db["review_dragon"].find(query).sort(sort_field, -1).limit(limit)
         records = await cursor.to_list(limit)
-        
+        records = records or []
+
         return {
             "trade_date": trade_date,
             "count": len(records),
@@ -66,7 +67,7 @@ async def get_dragon_list(
                 for r in records
             ],
         }
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -96,15 +97,15 @@ async def get_hot_money_tracks(
         游资操作记录
     """
     from src.agent_core.managers import mongo_manager
-    
+
     try:
         db = mongo_manager.db
-        
+
         query = {}
-        
+
         if exalter:
             query["exalter"] = {"$regex": exalter, "$options": "i"}
-        
+
         if start_date:
             query["trade_date"] = {"$gte": start_date}
         if end_date:
@@ -112,10 +113,11 @@ async def get_hot_money_tracks(
                 query["trade_date"]["$lte"] = end_date
             else:
                 query["trade_date"] = {"$lte": end_date}
-        
+
         cursor = db["review_dragon"].find(query).sort("trade_date", -1).limit(limit)
         records = await cursor.to_list(limit)
-        
+        records = records or []
+
         return {
             "exalter_filter": exalter,
             "count": len(records),
@@ -132,7 +134,7 @@ async def get_hot_money_tracks(
                 for r in records
             ],
         }
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -158,16 +160,17 @@ async def get_stock_dragon_history(
         个股龙虎榜历史
     """
     from src.agent_core.managers import mongo_manager
-    
+
     try:
         db = mongo_manager.db
-        
+
         cursor = db["review_dragon"].find({
             "ts_code": ts_code
         }).sort("trade_date", -1).limit(limit)
-        
+
         records = await cursor.to_list(limit)
-        
+        records = records or []
+
         # 按日期聚合
         date_groups = {}
         for r in records:
@@ -179,28 +182,28 @@ async def get_stock_dragon_history(
                     "sellers": [],
                     "net_buy_total": 0,
                 }
-            
+
             item = {
                 "exalter": r.get("exalter"),
                 "buy": r.get("buy"),
                 "sell": r.get("sell"),
                 "net_buy": r.get("net_buy"),
             }
-            
+
             if r.get("side") == 0:
                 date_groups[trade_date]["buyers"].append(item)
             else:
                 date_groups[trade_date]["sellers"].append(item)
-            
+
             date_groups[trade_date]["net_buy_total"] += r.get("net_buy", 0)
-        
+
         result_list = sorted(date_groups.values(), key=lambda x: x["trade_date"], reverse=True)
-        
+
         return {
             "ts_code": ts_code,
             "count": len(result_list),
             "history": result_list,
         }
-        
+
     except Exception as e:
         return {"error": str(e)}

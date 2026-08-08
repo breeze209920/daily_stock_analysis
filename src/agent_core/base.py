@@ -50,15 +50,15 @@ class BaseTool(ABC, Generic[InputT, OutputT]):
                 data = await tushare_manager.get_stock_basic(input.ts_code)
                 return GetStockBasicOutput(data=data)
     """
-    
+
     name: str
     description: str
     input_model: Type[InputT]
     output_model: Type[OutputT]
-    
+
     def __init__(self):
         self.logger = logging.getLogger(f"tool.{self.name}")
-    
+
     @abstractmethod
     async def execute(self, input_data: InputT) -> OutputT:
         """
@@ -67,11 +67,11 @@ class BaseTool(ABC, Generic[InputT, OutputT]):
         子类必须实现此方法。
         """
         raise NotImplementedError
-    
+
     async def __call__(self, input_data: InputT) -> OutputT:
         """调用工具"""
         start_time = time.time()
-        
+
         try:
             result = await self.execute(input_data)
             result.execution_time_ms = (time.time() - start_time) * 1000
@@ -83,7 +83,7 @@ class BaseTool(ABC, Generic[InputT, OutputT]):
                 error_message=str(e),
                 execution_time_ms=(time.time() - start_time) * 1000,
             )
-    
+
     def get_schema(self) -> dict:
         """获取工具 Schema (用于 LLM Function Calling)"""
         return {
@@ -121,11 +121,11 @@ class BaseCollector(ABC):
                 await mongo_manager.bulk_upsert("stock_basic", data)
                 return {"count": len(data)}
     """
-    
+
     name: str
     description: str
     default_schedule: str  # 默认 cron 表达式
-    
+
     @property
     def schedule(self) -> str:
         """
@@ -134,12 +134,12 @@ class BaseCollector(ABC):
         子类可重写此 property 从配置读取。
         """
         return self.default_schedule
-    
+
     def __init__(self):
         self.logger = logging.getLogger(f"collector.{self.name}")
         self._last_run: Optional[datetime] = None
         self._last_result: Optional[dict] = None
-    
+
     @abstractmethod
     async def collect(self) -> Dict[str, Any]:
         """
@@ -151,16 +151,16 @@ class BaseCollector(ABC):
             采集结果，至少包含 count 字段
         """
         raise NotImplementedError
-    
+
     async def run(self) -> dict:
         """运行采集器"""
         start_time = time.time()
-        
+
         try:
             result = await self.collect()
-            
+
             duration_ms = (time.time() - start_time) * 1000
-            
+
             self._last_run = datetime.utcnow()
             self._last_result = {
                 "success": True,
@@ -168,23 +168,23 @@ class BaseCollector(ABC):
                 "duration_ms": duration_ms,
                 **result,
             }
-            
+
             return self._last_result
-            
+
         except Exception as e:
             self.logger.exception(f"Collector failed: {e}")
-            
+
             duration_ms = (time.time() - start_time) * 1000
-            
+
             self._last_run = datetime.utcnow()
             self._last_result = {
                 "success": False,
                 "error": str(e),
                 "duration_ms": duration_ms,
             }
-            
+
             return self._last_result
-    
+
     @property
     def status(self) -> dict:
         """获取采集器状态"""

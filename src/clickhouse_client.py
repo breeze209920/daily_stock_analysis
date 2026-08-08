@@ -3,9 +3,7 @@ import logging
 from typing import Optional, Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    import polars as pl
     import clickhouse_connect
-    from clickhouse_connect.driver.client import Client
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +35,7 @@ class ClickHouseManager:
     ClickHouse 数据库连接管理器
     负责创建并维护与 ClickHouse Server 的连接，并初始化系统所需的表结构。
     """
-    
+
     _instance = None
     _client: Optional[Any] = None  # type: ignore[assignment]  # 避免 TYPE_CHECKING 导致运行时 NameError
 
@@ -59,15 +57,16 @@ class ClickHouseManager:
         db = os.getenv("CLICKHOUSE_DB", "quant_db")
 
         logger.info(f"Connecting to ClickHouse at {host}:{port}/{db}")
-        
+
         try:
+            cc = _import_clickhouse_connect()
             # First connect without DB to ensure DB exists
-            temp_client = clickhouse_connect.get_client(host=host, port=port, username=user, password=password)
+            temp_client = cc.get_client(host=host, port=port, username=user, password=password)
             temp_client.command(f"CREATE DATABASE IF NOT EXISTS {db}")
             temp_client.close()
-            
+
             # Connect to specific DB
-            self._client = clickhouse_connect.get_client(
+            self._client = cc.get_client(
                 host=host, port=port, username=user, password=password, database=db
             )
             logger.info("ClickHouse connection established.")
@@ -103,7 +102,7 @@ class ClickHouseManager:
         ) ENGINE = ReplacingMergeTree(updated_at)
         ORDER BY (code, date)
         """
-        
+
         self._client.command(create_stock_daily_sql)
         logger.info("ClickHouse tables initialized successfully.")
 
@@ -112,19 +111,28 @@ class ClickHouseManager:
         if self._client is None:
             self._init_connection()
         return self._client
-        
+
     def insert_df(self, table_name: str, df) -> None:
         """
         将 Polars DataFrame 直接插入到 ClickHouse 中
-        clickhouse-connect 支持原生 Pandas/Arrow，这里我们使用 Arrow 格式零拷贝写入
+        优先使用 Arrow 格式零拷贝写入；容器未安装 pyarrow 时自动降级为原生值插入。
         """
         if df.is_empty():
             return
 
-        # clickhouse-connect supports arrow out of the box
-        arrow_table = df.to_arrow()
-        self.client.insert_arrow(table_name, arrow_table)
-        logger.info(f"Inserted {df.height} rows into {table_name}")
+        try:
+            # clickhouse-connect supports arrow out of the box
+            arrow_table = df.to_arrow()
+            self.client.insert_arrow(table_name, arrow_table)
+            logger.info(f"Inserted {df.height} rows into {table_name}")
+        except Exception as exc:
+            # pyarrow 未安装（或 Arrow 路径异常）时，降级为原生值插入，保证数据链路可用
+            logger.warning(
+                "Arrow 写入 %s 失败(%s: %s)，降级为原生值插入",
+                table_name, type(exc).__name__, str(exc)[:120],
+            )
+            self.client.insert(table_name, df.rows(), column_names=df.columns)
+            logger.info(f"Inserted {df.height} rows into {table_name} (native)")
 
     def query_df(self, query: str):
         """
@@ -133,8 +141,17 @@ class ClickHouseManager:
         pl = _import_polars()
         if pl is None:
             raise ImportError("polars 未安装，无法执行 ClickHouse 查询。")
-        result = self.client.query_arrow(query)
-        return pl.from_arrow(result)
+        try:
+            result = self.client.query_arrow(query)
+            return pl.from_arrow(result)
+        except Exception as exc:
+            # pyarrow 未安装（或 Arrow 查询异常）时，降级为原生查询，保证数据读取可用
+            logger.warning(
+                "Arrow 查询失败(%s: %s)，降级为原生查询",
+                type(exc).__name__, str(exc)[:120],
+            )
+            result = self.client.query(query)
+            return pl.DataFrame(result.result_rows, schema=list(result.column_names), orient="row")
 
 # 懒加载单例 —— 仅在 ClickHouse 配置存在时创建
 _clickhouse_manager_instance: Optional["ClickHouseManager"] = None

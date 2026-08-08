@@ -213,4 +213,65 @@ describe('TokenUsagePage', () => {
       });
     });
   });
+
+  it('renders unknown call types and invalid dates defensively', async () => {
+    get.mockResolvedValue({
+      data: makeDashboardResponse({
+        by_call_type: [
+          {
+            call_type: 'unknown_type',
+            calls: 1,
+            prompt_tokens: 10,
+            completion_tokens: 20,
+            total_tokens: 30,
+          },
+        ],
+        recent_calls: [
+          {
+            id: 9,
+            called_at: 'not-a-date',
+            call_type: 'unknown_type',
+            model: 'router',
+            stock_code: '000001',
+            prompt_tokens: 1,
+            completion_tokens: 2,
+            total_tokens: 3,
+          },
+        ],
+      }),
+    });
+
+    renderPage();
+
+    expect(await screen.findByRole('heading', { name: 'Token 用量监控' })).toBeInTheDocument();
+    expect((await screen.findAllByText('unknown_type')).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('unknown_type').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('not-a-date')).toBeInTheDocument();
+  });
+
+  it('shows error state when the dashboard request fails', async () => {
+    get.mockRejectedValue(new Error('network down'));
+
+    renderPage();
+
+    expect(await screen.findByText('Token 用量加载失败')).toBeInTheDocument();
+    expect(screen.getByText('network down')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /重试/ })).toBeInTheDocument();
+  });
+
+  it('shows error with parsedError payload', async () => {
+    get.mockRejectedValue({
+      parsedError: {
+        status: 503,
+        title: '服务暂不可用',
+        message: '上游服务繁忙，请稍后重试',
+        rawMessage: 'upstream busy',
+        category: 'upstream_timeout',
+      },
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('服务暂不可用')).toBeInTheDocument();
+  });
 });

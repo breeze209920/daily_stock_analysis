@@ -14,7 +14,6 @@
 - 周期判定: 冰点/修复/主升/分歧/退潮
 """
 
-import logging
 import math
 from typing import Dict, Any, Optional, Tuple, List
 from datetime import datetime
@@ -91,18 +90,18 @@ class AnalysisManager(BaseManager):
     4. 强弱差 ≥10 分才显示，图表更干净
     5. 因子权重聚焦核心，减少噪音
     """
-    
+
     # MA 周期配置
     MA_PERIOD = 10  # 10日 EMA 基准
-    
+
     # 默认基准值 (当历史数据不足时使用)
     DEFAULT_AVG_AMOUNT = 10000 * 1e8  # 1万亿（千元单位）
     DEFAULT_AVG_LIMIT_UP = 80         # 80家涨停
-    
+
     def __init__(self):
         super().__init__()
         self._ma_cache = {}  # 缓存 MA 数据，key 为 trade_date
-    
+
     @staticmethod
     def _safe_float(val, default: float = 0.0) -> float:
         """安全转换为浮点数"""
@@ -112,22 +111,22 @@ class AnalysisManager(BaseManager):
             return float(val)
         except (ValueError, TypeError):
             return default
-    
+
     async def initialize(self) -> None:
         """初始化"""
         self._initialized = True
         self.logger.info(f"AnalysisManager initialized (MA{self.MA_PERIOD} dynamic baseline V2)")
-    
+
     async def shutdown(self) -> None:
         """关闭"""
         self._initialized = False
         self._ma_cache.clear()
         self.logger.info("AnalysisManager shutdown")
-    
+
     async def health_check(self) -> bool:
         """健康检查"""
         return self._initialized
-    
+
     async def load_ma10_baseline(
         self,
         trade_date: str,
@@ -148,7 +147,7 @@ class AnalysisManager(BaseManager):
         cache_key = f"ma10_{trade_date}"
         if cache_key in self._ma_cache:
             return self._ma_cache[cache_key]
-        
+
         # 从 MongoDB 加载最近 MA_PERIOD 个交易日的数据
         history_data = await mongo_manager.find_many(
             "daily_stats",
@@ -174,19 +173,19 @@ class AnalysisManager(BaseManager):
             sort=[("trade_date", -1)],
             limit=self.MA_PERIOD,
         )
-        
+
         data_count = len(history_data) if history_data else 0
-        
+
         def calc_avg(field: str) -> Optional[float]:
             """计算字段均值"""
             if not history_data:
                 return None
             values = [self._safe_float(d.get(field)) for d in history_data if d.get(field) is not None]
             return sum(values) / len(values) if values else None
-        
+
         baseline = {
             "data_count": data_count,
-            
+
             # === 情绪评分因子均值 ===
             "avg_max_height": calc_avg("max_limit_height"),
             "avg_limit_up": calc_avg("limit_up_count"),
@@ -194,14 +193,14 @@ class AnalysisManager(BaseManager):
             "avg_cont_board": calc_avg("cont_board_count"),
             "avg_promo_rate": calc_avg("promotion_rate"),
             "avg_limit_down": calc_avg("limit_down_count"),
-            
+
             # === 强度评分因子均值 ===
             "avg_amount": calc_avg("total_amount"),
             "avg_up_ratio": calc_avg("up_ratio"),
             "avg_pct_median": calc_avg("pct_chg_median"),
             "avg_index_chg": calc_avg("index_pct_chg"),
         }
-        
+
         # 计算涨跌5%比均值
         if history_data:
             ratios = []
@@ -215,17 +214,17 @@ class AnalysisManager(BaseManager):
             baseline["avg_up5_down5_ratio"] = sum(ratios) / len(ratios) if ratios else None
         else:
             baseline["avg_up5_down5_ratio"] = None
-        
+
         if data_count >= 5:
             self.logger.debug(
                 f"MA{self.MA_PERIOD} baseline loaded ({data_count} days)"
             )
         else:
             self.logger.info(f"MA{self.MA_PERIOD} baseline: only {data_count} days available")
-        
+
         self._ma_cache[cache_key] = baseline
         return baseline
-    
+
     async def load_ma30_baseline(
         self,
         trade_date: str,
@@ -239,7 +238,7 @@ class AnalysisManager(BaseManager):
             "avg_limit_down_30d": baseline.get("avg_limit_down"),
             "data_count": baseline.get("data_count", 0),
         }
-    
+
     async def load_recent_v_ratios(
         self,
         trade_date: str,
@@ -261,9 +260,9 @@ class AnalysisManager(BaseManager):
             sort=[("trade_date", -1)],
             limit=days,
         )
-        
+
         return [self._safe_float(d.get("v_ratio", 1.0)) for d in history if d.get("v_ratio")]
-    
+
     async def load_prev_sentiment(
         self,
         trade_date: str,
@@ -281,7 +280,7 @@ class AnalysisManager(BaseManager):
             projection={"sentiment_score_ema": 1, "sentiment_score": 1, "_id": 0},
             sort=[("trade_date", -1)],
         )
-        
+
         if prev:
             # 优先使用 EMA 值，如果没有则用原始值
             return self._safe_float(
@@ -289,7 +288,7 @@ class AnalysisManager(BaseManager):
                 default=None
             )
         return None
-    
+
     def apply_ema_smoothing(
         self,
         current_score: float,
@@ -304,9 +303,9 @@ class AnalysisManager(BaseManager):
         if prev_ema is None:
             return current_score
         return round(current_score * alpha + prev_ema * (1 - alpha), 2)
-    
+
     # ==================== V2 双评分系统 ====================
-    
+
     def _calc_relative_score(
         self,
         current: float,
@@ -328,16 +327,16 @@ class AnalysisManager(BaseManager):
         """
         if avg is None or avg <= 0:
             return max_score * 0.5  # 无基准时给 50%
-        
+
         if inverse:
             # 反向: avg / current
             ratio = avg / current if current > 0 else 2.0
         else:
             ratio = current / avg
-        
+
         score = ratio * max_score
         return min(max_score, max(0, score))
-    
+
     def calculate_sentiment_core_v2(
         self,
         stats: Dict[str, Any],
@@ -369,16 +368,16 @@ class AnalysisManager(BaseManager):
         cont_board = self._safe_float(stats.get("cont_board_count"))
         promo_rate = self._safe_float(stats.get("promotion_rate"))
         limit_down = self._safe_float(stats.get("limit_down_count"))
-        
+
         # 提取MA基准
         avg_height = baseline.get("avg_max_height")
         avg_cont_board = baseline.get("avg_cont_board")
         avg_promo_rate = baseline.get("avg_promo_rate")
         avg_seal_rate = baseline.get("avg_seal_rate")
         avg_limit_down = baseline.get("avg_limit_down")
-        
+
         detail = {}
-        
+
         # === 1. 连板高度 (25分) - 超短核心锚 ===
         # 绝对阈值: ≤2板=0分, ≥5板=满分
         height_abs = self._calc_absolute_score(
@@ -388,7 +387,7 @@ class AnalysisManager(BaseManager):
         height_rel = self._calc_relative_score(max_height, avg_height, 25)
         # 取较小值
         detail["height_score"] = min(height_abs, height_rel)
-        
+
         # === 2. 昨日连板晋级率 (25分) - 接力质量 ===
         # 绝对阈值: ≤30%=0分, ≥60%=满分 (promo_rate 是百分比 0-100)
         if promo_rate is not None:
@@ -399,7 +398,7 @@ class AnalysisManager(BaseManager):
             detail["promo_rate_score"] = min(promo_abs, promo_rel)
         else:
             detail["promo_rate_score"] = 12.5  # 无数据给50%
-        
+
         # === 3. 连板家数 2板+ (10分) ===
         # 绝对阈值: ≤3家=0分, ≥10家=满分
         cont_abs = self._calc_absolute_score(
@@ -407,19 +406,19 @@ class AnalysisManager(BaseManager):
         )
         cont_rel = self._calc_relative_score(cont_board, avg_cont_board, 10)
         detail["cont_board_score"] = min(cont_abs, cont_rel)
-        
+
         # === 4. 封板率 (5分) ===
         detail["seal_rate_score"] = self._calc_relative_score(seal_rate, avg_seal_rate, 5)
-        
+
         # === 5. 跌停惩罚 (15分反向) ===
         # 跌停越多，得分越低
         detail["limit_down_score"] = self._calc_relative_score(
             limit_down, avg_limit_down, 15, inverse=True
         )
-        
+
         # 汇总核心分
         core_score = sum(detail.values())
-        
+
         # === 绝对底仓约束 ===
         # 连板高度≤2板 → 核心分封顶40
         if max_height <= 2:
@@ -429,11 +428,11 @@ class AnalysisManager(BaseManager):
         elif promo_rate is not None and promo_rate <= 30:
             core_score = max(0, core_score - 10)
             detail["penalty"] = "promo<=30%"
-        
+
         core_score = min(70, max(0, core_score))
-        
+
         return round(core_score, 2), detail
-    
+
     def _calc_absolute_score(
         self,
         value: float,
@@ -447,14 +446,14 @@ class AnalysisManager(BaseManager):
         """
         low = thresholds.get("low", 0)
         high = thresholds.get("high", 1)
-        
+
         if value <= low:
             return 0
         elif value >= high:
             return max_score
         else:
             return max_score * (value - low) / (high - low)
-    
+
     def calculate_strength_core_v2(
         self,
         stats: Dict[str, Any],
@@ -484,15 +483,15 @@ class AnalysisManager(BaseManager):
         up_5pct = self._safe_float(stats.get("up_5pct_count"))
         down_5pct = self._safe_float(stats.get("down_5pct_count"))
         index_chg = self._safe_float(stats.get("index_pct_chg"))
-        
+
         # 提取MA基准
         avg_amount = baseline.get("avg_amount")
         avg_up_ratio = baseline.get("avg_up_ratio")
         avg_pct_median = baseline.get("avg_pct_median")
         avg_up5_down5_ratio = baseline.get("avg_up5_down5_ratio")
-        
+
         detail = {}
-        
+
         # === 1. 上涨家数占比 (20分) - 绝对+相对双重约束 ===
         # 绝对阈值: <30%=0分, >60%=满分
         up_ratio_abs = self._calc_absolute_score(
@@ -502,7 +501,7 @@ class AnalysisManager(BaseManager):
         up_ratio_rel = self._calc_relative_score(up_ratio, avg_up_ratio, 20)
         # 取较小值，避免熊市误判
         detail["up_ratio_score"] = min(up_ratio_abs, up_ratio_rel)
-        
+
         # === 2. 涨幅中位数 (20分) - 绝对+相对双重约束 ===
         # 绝对阈值: <=-0.5%=0分, >=1%=满分 (pct_median 单位是百分比)
         median_abs = self._calc_absolute_score(
@@ -519,10 +518,10 @@ class AnalysisManager(BaseManager):
             median_rel = 10.0
         # 取较小值
         detail["median_score"] = min(median_abs, median_rel)
-        
+
         # === 3. 成交额相对强度 (15分) - 降权 ===
         detail["amount_score"] = self._calc_relative_score(total_amount, avg_amount, 15)
-        
+
         # === 4. 涨5%/跌5%家数比 (15分) - 亏钱效应核心 ===
         if down_5pct > 0:
             current_ratio = up_5pct / down_5pct
@@ -536,10 +535,10 @@ class AnalysisManager(BaseManager):
         )
         up5_rel = self._calc_relative_score(current_ratio, avg_up5_down5_ratio, 15)
         detail["up5_down5_score"] = min(up5_abs, up5_rel)
-        
+
         # 汇总核心分
         core_score = sum(detail.values())
-        
+
         # === 绝对底仓约束 ===
         # 上涨家数≤30% (4000+下跌) → 核心分封顶40
         if up_ratio <= 0.30:
@@ -549,11 +548,11 @@ class AnalysisManager(BaseManager):
         elif pct_median <= -0.5:
             core_score = max(0, core_score - 10)
             detail["penalty"] = "median<=-0.5%"
-        
+
         core_score = min(70, max(0, core_score))
-        
+
         return round(core_score, 2), detail
-    
+
     def calculate_trend_score(
         self,
         today_core: float,
@@ -576,9 +575,9 @@ class AnalysisManager(BaseManager):
         """
         if prev_core is None or prev_core <= 0:
             return 15, "flat"
-        
+
         trend_ratio = (today_core - prev_core) / prev_core
-        
+
         if trend_ratio >= TREND_THRESHOLDS["strong_up"]:
             return TREND_SCORES["strong_up"], "up"
         elif trend_ratio >= TREND_THRESHOLDS["mild_up"]:
@@ -587,7 +586,7 @@ class AnalysisManager(BaseManager):
             return TREND_SCORES["flat"], "flat"
         else:
             return TREND_SCORES["strong_down"], "down"
-    
+
     def apply_3day_ema(
         self,
         today: float,
@@ -602,20 +601,20 @@ class AnalysisManager(BaseManager):
         w0 = EMA_WEIGHTS_3D["day0"]
         w1 = EMA_WEIGHTS_3D["day1"]
         w2 = EMA_WEIGHTS_3D["day2"]
-        
+
         total_weight = w0
         smoothed = today * w0
-        
+
         if day1 is not None:
             smoothed += day1 * w1
             total_weight += w1
-        
+
         if day2 is not None:
             smoothed += day2 * w2
             total_weight += w2
-        
+
         return round(smoothed / total_weight * (w0 + w1 + w2), 2)
-    
+
     def apply_5day_ema(
         self,
         scores: List[Optional[float]],
@@ -635,20 +634,20 @@ class AnalysisManager(BaseManager):
             EMA_WEIGHTS_5D["day3"],
             EMA_WEIGHTS_5D["day4"],
         ]
-        
+
         total_weight = 0
         smoothed = 0
-        
+
         for i, score in enumerate(scores):
             if score is not None and i < len(weights):
                 smoothed += score * weights[i]
                 total_weight += weights[i]
-        
+
         if total_weight == 0:
             return scores[0] if scores and scores[0] is not None else 0
-        
+
         return round(smoothed / total_weight * sum(weights), 2)
-    
+
     def identify_3day_trend(
         self,
         today: float,
@@ -664,14 +663,14 @@ class AnalysisManager(BaseManager):
         """
         if day1 is None or day2 is None:
             return "flat"
-        
+
         if today > day1 > day2:
             return "up"
         elif today < day1 < day2:
             return "down"
         else:
             return "flat"
-    
+
     def identify_cycle_by_trends(
         self,
         sentiment_trend: str,
@@ -697,27 +696,27 @@ class AnalysisManager(BaseManager):
         # 冰点期: 双分都极低
         if sentiment_score < 20 and strength_score < 20:
             return MarketCycle.ICE_POINT, "双分极低(<20)"
-        
+
         # 修复期: 双低但有止跌迹象
         if sentiment_score < 40 and strength_score < 40:
             if sentiment_trend == "up" or strength_trend == "up":
                 return MarketCycle.RECOVERY, "双低(<40)但有止跌"
-        
+
         # 主升期: 双趋势向上
         if sentiment_trend == "up" and strength_trend == "up":
             return MarketCycle.MAIN_UPWARD, "双趋势向上"
-        
+
         # 退潮期: 双趋势向下
         if sentiment_trend == "down" and strength_trend == "down":
             return MarketCycle.DECLINE, "双趋势向下"
-        
+
         # 分歧期: 趋势方向相反
         if sentiment_trend != strength_trend and sentiment_trend != "flat" and strength_trend != "flat":
             return MarketCycle.DIVERGENCE, f"趋势背离(情绪{sentiment_trend}/强度{strength_trend})"
-        
+
         # 混沌期: 其他情况
         return MarketCycle.CHAOS, "趋势不明确"
-    
+
     async def load_prev_core_scores(
         self,
         trade_date: str,
@@ -733,7 +732,7 @@ class AnalysisManager(BaseManager):
         if history:
             return history[0]
         return None, None
-    
+
     async def load_recent_core_scores(
         self,
         trade_date: str,
@@ -761,7 +760,7 @@ class AnalysisManager(BaseManager):
             sort=[("trade_date", -1)],
             limit=days,
         )
-        
+
         result = []
         for item in history:
             # 优先使用已平滑的值
@@ -774,9 +773,9 @@ class AnalysisManager(BaseManager):
                 default=None
             )
             result.append((sent, stren))
-        
+
         return result
-    
+
     def identify_cycle_v2(
         self,
         sentiment_score: float,
@@ -801,46 +800,46 @@ class AnalysisManager(BaseManager):
         stren = strength_score
         s_trend = sentiment_trend
         st_trend = strength_trend
-        
+
         # 1. 冰点期: 双低 + 非走强
         if sent < 20 and stren < 20:
             if s_trend != "up" and st_trend != "up":
                 return MarketCycle.ICE_POINT, f"双评分极低(情绪{sent:.0f},强度{stren:.0f})，市场冰点"
-        
+
         # 2. 修复期: 双低~中 + 双走强
         if 20 <= sent < 40 and 20 <= stren < 40:
             if s_trend == "up" and st_trend == "up":
                 return MarketCycle.RECOVERY, f"双评分回暖(情绪{sent:.0f},强度{stren:.0f})，双趋势走强，修复萌芽"
-        
+
         # 3. 主升期: 双高 + 非走弱
         if sent >= 60 and stren >= 60:
             if s_trend != "down" and st_trend != "down":
                 return MarketCycle.MAIN_UPWARD, f"双评分强势(情绪{sent:.0f},强度{stren:.0f})，主升行情"
-        
+
         # 4. 分歧期: 评分背离 或 趋势背离
         # 4a. 评分背离: 一高一低
         if (sent >= 60 and stren < 60) or (stren >= 60 and sent < 60):
             return MarketCycle.DIVERGENCE, f"评分背离(情绪{sent:.0f},强度{stren:.0f})，高低分化"
-        
+
         # 4b. 趋势背离: 双高但趋势不一致
         if sent >= 50 and stren >= 50:
             if (s_trend == "up" and st_trend == "down") or (s_trend == "down" and st_trend == "up"):
                 return MarketCycle.DIVERGENCE, f"趋势背离(情绪{s_trend},强度{st_trend})，警惕分化"
-        
+
         # 5. 退潮期: 双低 + 双走弱
         if sent < 40 and stren < 40:
             if s_trend == "down" and st_trend == "down":
                 return MarketCycle.DECLINE, f"双评分走弱(情绪{sent:.0f},强度{stren:.0f})，退潮中"
-        
+
         # 6. 混沌期: 其他情况
         return MarketCycle.CHAOS, f"无明确周期(情绪{sent:.0f},强度{stren:.0f})，轮动观望"
-    
+
     def get_position_advice(self, cycle: MarketCycle) -> Dict[str, str]:
         """获取仓位建议"""
         return POSITION_ADVICE.get(cycle, POSITION_ADVICE[MarketCycle.UNKNOWN])
-    
+
     def calculate_scores_with_baseline(
-        self, 
+        self,
         stats: Dict[str, Any],
         baseline: Dict[str, float],
     ) -> Tuple[float, float, float]:
@@ -864,12 +863,12 @@ class AnalysisManager(BaseManager):
         limit_1 = self._safe_float(stats.get("limit_1"))
         total_amount = self._safe_float(stats.get("total_amount"))  # 千元
         north_money = self._safe_float(stats.get("north_money"))    # 百万元
-        
+
         # 提取 MA30 基准 (None 表示无历史数据，使用当日数据作为基准)
         avg_amount = baseline.get("avg_amount_30d")
         avg_limit_up = baseline.get("avg_limit_up_30d")
         avg_limit_down = baseline.get("avg_limit_down_30d")
-        
+
         # 如果没有历史基准，使用当日数据作为基准 (ratio = 1.0)
         if avg_amount is None or avg_amount <= 0:
             avg_amount = total_amount if total_amount > 0 else 1.0
@@ -877,13 +876,13 @@ class AnalysisManager(BaseManager):
             avg_limit_up = limit_up if limit_up > 0 else 1.0
         if avg_limit_down is None or avg_limit_down <= 0:
             avg_limit_down = limit_down if limit_down > 0 else 1.0
-        
+
         # ==================== 市场强度评分 (Strength Score) ====================
         # 引入"量能效率"概念: Strength = Volume_Score * DirectionFactor
         # 放量杀跌时强度分应回落至 50-60 分区间
-        
+
         v_ratio = total_amount / avg_amount if avg_amount > 0 else 1.0
-        
+
         # 1. 量能得分 (Volume_Score): 基于 v_ratio 的对数映射，防止极端值
         # v_ratio=0.5 -> 35分, v_ratio=1.0 -> 65分, v_ratio=1.5 -> 80分, v_ratio=2.0 -> 95分
         if v_ratio > 0:
@@ -891,7 +890,7 @@ class AnalysisManager(BaseManager):
         else:
             volume_score = 30
         volume_score = max(20, min(95, volume_score))  # 限制在 20-95 范围
-        
+
         # 2. 方向因子 (DirectionFactor): 当 up_ratio < 45% 时线性减小
         # up_ratio=45% -> factor=1.0 (无惩罚)
         # up_ratio=30% -> factor=0.8 (打8折)
@@ -905,41 +904,41 @@ class AnalysisManager(BaseManager):
             direction_factor = min(1.15, 1 + (up_ratio - 60) * 0.004)
         else:
             direction_factor = 1.0
-        
+
         # 3. 计算最终强度分 = Volume_Score * DirectionFactor
         strength_score = volume_score * direction_factor
-        
+
         # 4. 北向资金加成/惩罚 (±8分)
         north_in_yi = north_money / 100  # 百万元 -> 亿元
         if north_in_yi > 50:
             strength_score += min(8, north_in_yi / 50 * 4)
         elif north_in_yi < -50:
             strength_score -= min(8, abs(north_in_yi) / 50 * 4)
-        
+
         # 限制范围
         strength_score = max(0, min(100, strength_score))
-        
+
         self.logger.debug(
             f"Strength calc: v_ratio={v_ratio:.2f}, vol_score={volume_score:.1f}, "
             f"up_ratio={up_ratio:.1f}%, dir_factor={direction_factor:.2f}, final={strength_score:.1f}"
         )
-        
+
         # ==================== 情绪评分 (Sentiment Score) ====================
         # 基于 MA30 动态对比
-        
+
         # 1. 普涨率因子 (0-20分)
         r_up_score = min(20, up_ratio * 0.4)  # 50% 普涨率 = 20分
-        
+
         # 2. 高度分 (0-25分，8板满分)
         h_score = min(25, max_height * 3.125)
-        
+
         # 3. 封板率 (0-20分)
         if limit_up + broken > 0:
             success_rate = limit_up / (limit_up + broken)
         else:
             success_rate = 0
         success_score = success_rate * 20
-        
+
         # 4. 涨停家数对比 MA30 (0-25分)
         # limit_up_ratio = current_limit_up / avg_limit_up_30d
         if avg_limit_up > 0:
@@ -948,7 +947,7 @@ class AnalysisManager(BaseManager):
             limit_up_ratio = 1.0
         # 1.0 倍 = 12.5分，2.0 倍 = 25分，0.5 倍 = 6.25分
         limit_up_score = min(25, limit_up_ratio * 12.5)
-        
+
         # 5. 跌停惩罚 (动态基准)
         # 跌停数超过平均涨停数的 20% 时开始重罚
         down_threshold = avg_limit_up * 0.2
@@ -957,26 +956,26 @@ class AnalysisManager(BaseManager):
             down_penalty = min(30, down_penalty)  # 最多扣 30 分
         else:
             down_penalty = 0
-        
+
         # 6. 接力率加分 (0-10分)
         if total_limit_up > 0:
             promo_rate = (total_limit_up - limit_1) / total_limit_up
         else:
             promo_rate = 0
         promo_score = promo_rate * 10
-        
+
         # 计算情绪分
         sentiment_score = r_up_score + h_score + success_score + limit_up_score + promo_score - down_penalty
         sentiment_score = max(0, min(100, sentiment_score))
-        
+
         self.logger.debug(
             f"Scores (MA30): sentiment={sentiment_score:.1f}, strength={strength_score:.1f}, v_ratio={v_ratio:.2f} | "
             f"r_up={r_up_score:.1f}, h={h_score:.1f}, success={success_score:.1f}, "
             f"limit_up_score={limit_up_score:.1f}, promo={promo_score:.1f}, down_penalty={down_penalty:.1f}"
         )
-        
+
         return round(sentiment_score, 2), round(strength_score, 2), round(v_ratio, 3)
-    
+
     async def identify_cycle_with_baseline(
         self,
         stats: Dict[str, Any],
@@ -1004,109 +1003,109 @@ class AnalysisManager(BaseManager):
         broken = self._safe_float(stats.get("broken_limit_count"))
         limit_up = self._safe_float(stats.get("limit_up_count"))
         total_amount = self._safe_float(stats.get("total_amount"))
-        
+
         # 提取 MA 基准 (None 表示无历史数据，使用当日数据作为基准)
         avg_limit_up = baseline.get("avg_limit_up_30d")
         avg_limit_down = baseline.get("avg_limit_down_30d")
-        
+
         # 如果没有历史基准，使用当日数据作为基准
         if avg_limit_up is None or avg_limit_up <= 0:
             avg_limit_up = limit_up if limit_up > 0 else 1.0
         if avg_limit_down is None or avg_limit_down <= 0:
             avg_limit_down = limit_down if limit_down > 0 else 1.0
-        
+
         # 计算评分
         sentiment, strength, _ = self.calculate_scores_with_baseline(stats, baseline)
-        
+
         # 封板率
         if limit_up + broken > 0:
             success_rate = limit_up / (limit_up + broken) * 100
         else:
             success_rate = 0
-        
+
         # 炸板率
         if limit_up > 0:
             broken_rate = broken / limit_up * 100
         else:
             broken_rate = 0
-        
+
         # 成交额 (亿元)
         amount_yi = total_amount / 1e8
-        
+
         # 昨日数据
         prev_height = 0.0
         prev_amount = 0.0
         if prev_stats:
             prev_height = self._safe_float(prev_stats.get("max_limit_height"))
             prev_amount = self._safe_float(prev_stats.get("total_amount"))
-        
+
         # 判断 v_ratio 趋势
         v_ratio_declining = False
         if len(recent_v_ratios) >= 2:
             # 检查是否连续 2 日下降
             if recent_v_ratios[0] < recent_v_ratios[1] and v_ratio < recent_v_ratios[0]:
                 v_ratio_declining = True
-        
+
         # v_ratio 低位回升判断
         v_ratio_rebounding = False
         if len(recent_v_ratios) >= 1:
             prev_v = recent_v_ratios[0]
             if prev_v < 0.8 and v_ratio > prev_v:
                 v_ratio_rebounding = True
-        
+
         # ==================== 周期判定逻辑 (按优先级) ====================
-        
+
         # 1. 冰点期: 高度 <= 2 且 情绪分 < 30 且 跌停超过均值 2 倍
         if max_height <= 2 and sentiment < 30 and limit_down > avg_limit_down * 2:
             return MarketCycle.ICE_POINT, f"高度仅{max_height}板，情绪{sentiment:.0f}分，跌停{limit_down}家(>{avg_limit_down*2:.0f})"
-        
+
         # 2. 退潮期: v_ratio 连续 2 日下降且跌停超过均值 2 倍
         if v_ratio_declining and limit_down > avg_limit_down * 2:
             return MarketCycle.DECLINE, f"量能连续萎缩(v_ratio={v_ratio:.2f})，跌停{limit_down}家激增"
-        
+
         # 2b. 退潮期: 高度大幅回落
         if prev_height >= 4 and max_height < prev_height - 2:
             return MarketCycle.DECLINE, f"高度从{prev_height}板回落至{max_height}板，高标补跌"
-        
+
         # 2c. 退潮期: 跌停激增
         if limit_down > avg_limit_down * 3:
             return MarketCycle.DECLINE, f"跌停{limit_down}家(均值{avg_limit_down:.0f}的3倍)，市场情绪快速降温"
-        
+
         # 3. 主升期: 高度 >= 5 且 v_ratio > 1.2 且 封板率 > 80%
         if max_height >= 5 and v_ratio > 1.2 and success_rate > 80:
             return MarketCycle.MAIN_UPWARD, f"高度{max_height}板，量能{v_ratio:.2f}倍均值，封板率{success_rate:.0f}%"
-        
+
         # 4. 分歧/轮动期: 高度高但炸板率 > 25% 或 封板率 < 60%
         if max_height >= 4 and (broken_rate > 25 or success_rate < 60):
             return MarketCycle.ROTATION, f"高度{max_height}板但炸板率{broken_rate:.0f}%，封板率{success_rate:.0f}%"
-        
+
         # 5. 萌芽期: 量能从低位回升 且 高度突破
         if v_ratio_rebounding and prev_amount > 0 and total_amount > prev_amount:
             if max_height >= 3:
                 return MarketCycle.INCUBATION, f"量能回升(v_ratio={v_ratio:.2f})，高度{max_height}板，新周期萌芽"
-        
+
         # 5b. 萌芽期: 高度突破且量能放大
         if prev_height > 0 and max_height > prev_height and max_height >= 4:
             if v_ratio > 1.0:
                 return MarketCycle.INCUBATION, f"高度从{prev_height}突破至{max_height}板，量能{v_ratio:.2f}倍均值"
-        
+
         # 6. 混沌期: 量能低于均值 且 高度 <= 3
         if v_ratio < 0.9 and max_height <= 3:
             return MarketCycle.CHAOS, f"量能{v_ratio:.2f}倍均值偏低，高度{max_height}板，无明确主线"
-        
+
         # 6b. 混沌期: 情绪震荡
         if max_height <= 3 and 30 <= sentiment <= 50:
             return MarketCycle.CHAOS, f"高度{max_height}板，情绪{sentiment:.0f}分震荡，轮动行情"
-        
+
         # 7. 冰点期 (兜底)
         if max_height <= 2 and sentiment < 30:
             return MarketCycle.ICE_POINT, f"高度仅{max_height}板，情绪{sentiment:.0f}分"
-        
+
         # 默认情况
         return MarketCycle.UNKNOWN, f"数据不足或处于过渡状态(v_ratio={v_ratio:.2f})"
-    
+
     # ==================== 兼容旧接口 ====================
-    
+
     def calculate_scores(self, stats: Dict[str, Any]) -> Tuple[float, float]:
         """
         计算情绪评分和市场强度评分 (旧接口，使用默认基准)
@@ -1120,10 +1119,10 @@ class AnalysisManager(BaseManager):
         }
         sentiment, strength, _ = self.calculate_scores_with_baseline(stats, baseline)
         return sentiment, strength
-    
+
     def identify_cycle(
-        self, 
-        stats: Dict[str, Any], 
+        self,
+        stats: Dict[str, Any],
         prev_stats: Optional[Dict[str, Any]] = None
     ) -> Tuple[MarketCycle, str]:
         """
@@ -1137,43 +1136,43 @@ class AnalysisManager(BaseManager):
         broken = self._safe_float(stats.get("broken_limit_count"))
         limit_up = self._safe_float(stats.get("limit_up_count"))
         total_amount = self._safe_float(stats.get("total_amount"))
-        
+
         sentiment, strength = self.calculate_scores(stats)
-        
+
         if limit_up + broken > 0:
             success_rate = limit_up / (limit_up + broken) * 100
         else:
             success_rate = 0
-        
+
         if limit_up > 0:
             broken_rate = broken / limit_up * 100
         else:
             broken_rate = 0
-        
+
         amount_yi = total_amount / 1e8
-        
+
         prev_height = 0.0
         if prev_stats:
             prev_height = self._safe_float(prev_stats.get("max_limit_height"))
-        
+
         # 简化的周期判定
         if max_height <= 2 and sentiment < 30 and limit_down > 15:
             return MarketCycle.ICE_POINT, f"高度仅{max_height}板，情绪{sentiment:.0f}分，跌停{limit_down}家"
-        
+
         if limit_down > 15:
             return MarketCycle.DECLINE, f"跌停{limit_down}家，市场情绪快速降温"
-        
+
         if max_height >= 5 and amount_yi > 8000 and success_rate > 80:
             return MarketCycle.MAIN_UPWARD, f"高度{max_height}板，成交{amount_yi:.0f}亿，封板率{success_rate:.0f}%"
-        
+
         if max_height >= 4 and (broken_rate > 25 or success_rate < 60):
             return MarketCycle.ROTATION, f"高度{max_height}板但炸板率{broken_rate:.0f}%"
-        
+
         if max_height <= 3 and 30 <= sentiment <= 50:
             return MarketCycle.CHAOS, f"高度{max_height}板，情绪{sentiment:.0f}分震荡"
-        
+
         return MarketCycle.UNKNOWN, "数据不足或处于过渡状态"
-    
+
     async def load_recent_final_scores(
         self,
         trade_date: str,
@@ -1200,7 +1199,7 @@ class AnalysisManager(BaseManager):
             sort=[("trade_date", -1)],
             limit=days,
         )
-        
+
         result = []
         for item in history:
             sent = self._safe_float(
@@ -1212,9 +1211,9 @@ class AnalysisManager(BaseManager):
                 default=None
             )
             result.append((sent, stren))
-        
+
         return result
-    
+
     async def analyze_and_store(
         self,
         stats: Dict[str, Any],
@@ -1239,7 +1238,7 @@ class AnalysisManager(BaseManager):
         5. 双趋势组合判定周期
         """
         trade_date = stats.get("trade_date", "")
-        
+
         # 1. 加载数据
         if mongo_manager:
             baseline = await self.load_ma10_baseline(trade_date, mongo_manager)
@@ -1249,17 +1248,17 @@ class AnalysisManager(BaseManager):
             baseline = {"data_count": 0}
             recent_core = []
             recent_final = []
-        
+
         # 解析历史数据
         prev_sent_cores = [s[0] for s in recent_core if s[0] is not None]
         prev_stren_cores = [s[1] for s in recent_core if s[1] is not None]
         prev_sent_finals = [s[0] for s in recent_final if s[0] is not None]
         prev_stren_finals = [s[1] for s in recent_final if s[1] is not None]
-        
+
         # 2. 计算当日核心分
         sentiment_core_raw, sent_detail = self.calculate_sentiment_core_v2(stats, baseline)
         strength_core_raw, stren_detail = self.calculate_strength_core_v2(stats, baseline)
-        
+
         # 3. 核心分 3 日 EMA 平滑
         sentiment_core_ema = self.apply_3day_ema(
             sentiment_core_raw,
@@ -1271,18 +1270,18 @@ class AnalysisManager(BaseManager):
             prev_stren_cores[0] if len(prev_stren_cores) > 0 else None,
             prev_stren_cores[1] if len(prev_stren_cores) > 1 else None,
         )
-        
+
         # 4. 计算趋势分
         prev_sent_ema = prev_sent_cores[0] if prev_sent_cores else None
         prev_stren_ema = prev_stren_cores[0] if prev_stren_cores else None
-        
+
         sentiment_trend_score, _ = self.calculate_trend_score(sentiment_core_ema, prev_sent_ema)
         strength_trend_score, _ = self.calculate_trend_score(strength_core_ema, prev_stren_ema)
-        
+
         # 5. 原始评分 = 平滑核心分 + 趋势分
         sentiment_raw = min(100, max(0, sentiment_core_ema + sentiment_trend_score))
         strength_raw = min(100, max(0, strength_core_ema + strength_trend_score))
-        
+
         # 6. 最终评分: 5 日 EMA 强平滑
         sentiment_ema5 = self.apply_5day_ema(
             [sentiment_raw] + prev_sent_finals[:4]
@@ -1290,7 +1289,7 @@ class AnalysisManager(BaseManager):
         strength_ema5 = self.apply_5day_ema(
             [strength_raw] + prev_stren_finals[:4]
         )
-        
+
         # 7. 计算 3 日趋势方向
         sentiment_trend_3d = self.identify_3day_trend(
             sentiment_ema5,
@@ -1302,13 +1301,13 @@ class AnalysisManager(BaseManager):
             prev_stren_finals[0] if len(prev_stren_finals) > 0 else None,
             prev_stren_finals[1] if len(prev_stren_finals) > 1 else None,
         )
-        
+
         # 8. 双趋势组合判定周期
         cycle, reason = self.identify_cycle_by_trends(
             sentiment_trend_3d, strength_trend_3d,
             sentiment_ema5, strength_ema5
         )
-        
+
         # 9. 强弱差 (≥15分且趋势方向相反才显示)
         raw_diff = strength_ema5 - sentiment_ema5
         show_divergence = (
@@ -1318,56 +1317,56 @@ class AnalysisManager(BaseManager):
             strength_trend_3d != "flat"
         )
         strength_diff = round(raw_diff, 2) if show_divergence else 0
-        
+
         # 10. 获取仓位建议
         position = self.get_position_advice(cycle)
-        
+
         # 11. 构建分析结果
         analysis = {
             "trade_date": trade_date,
             "created_at": datetime.utcnow(),
-            
+
             # === V2.3 双评分 (5日EMA平滑后) ===
             "sentiment_score": round(sentiment_ema5, 2),
             "strength_score": round(strength_ema5, 2),
-            
+
             # 5日EMA平滑后的评分 (用于下次计算)
             "sentiment_ema5": sentiment_ema5,
             "strength_ema5": strength_ema5,
-            
+
             # 原始评分 (未5日平滑)
             "sentiment_raw": round(sentiment_raw, 2),
             "strength_raw": round(strength_raw, 2),
-            
+
             # 核心分 (原始 + 3日平滑)
             "sentiment_core_score": sentiment_core_raw,
             "strength_core_score": strength_core_raw,
             "sentiment_core_ema": sentiment_core_ema,
             "strength_core_ema": strength_core_ema,
-            
+
             # 趋势分
             "sentiment_trend_score": sentiment_trend_score,
             "strength_trend_score": strength_trend_score,
-            
+
             # 3日趋势方向 (区间化关键)
             "sentiment_trend_3d": sentiment_trend_3d,
             "strength_trend_3d": strength_trend_3d,
-            
+
             # 强弱差 (≥15分且趋势相反才有效)
             "strength_diff": strength_diff,
             "strength_diff_raw": round(raw_diff, 2),
-            
+
             # === 周期 (基于双趋势组合) ===
             "cycle": cycle.value,
             "cycle_name": CYCLE_DESCRIPTIONS.get(cycle, ""),
             "cycle_reason": reason,
-            
+
             # === 仓位建议 ===
             "position_advice": position,
-            
+
             # === MA基准 ===
             "baseline_data_count": baseline.get("data_count", 0),
-            
+
             # === 关键指标快照 ===
             "max_limit_height": stats.get("max_limit_height", 0),
             "limit_up_count": stats.get("limit_up_count", 0),
@@ -1380,23 +1379,23 @@ class AnalysisManager(BaseManager):
             "index_pct_chg": stats.get("index_pct_chg"),
             "total_amount": stats.get("total_amount", 0),
             "north_money": stats.get("north_money", 0),
-            
+
             # === 兼容旧字段 ===
             "sentiment_score_ema": round(sentiment_ema5, 2),
             "v_ratio": (stats.get("total_amount", 0) / baseline.get("avg_amount", 1)) if baseline.get("avg_amount") else 1.0,
         }
-        
+
         # 趋势符号
         trend_sym = {"up": "↑", "flat": "→", "down": "↓"}
         sent_sym = trend_sym.get(sentiment_trend_3d, "?")
         stren_sym = trend_sym.get(strength_trend_3d, "?")
-        
+
         self.logger.info(
             f"[{trade_date}] 情绪={sentiment_ema5:.0f}{sent_sym} "
             f"强度={strength_ema5:.0f}{stren_sym} | "
             f"{cycle.value} | {position['range']}"
         )
-        
+
         # 存储到 MongoDB
         if mongo_manager:
             await mongo_manager.update_one(
@@ -1405,7 +1404,7 @@ class AnalysisManager(BaseManager):
                 {"$set": analysis},
                 upsert=True,
             )
-        
+
         return analysis
 
 

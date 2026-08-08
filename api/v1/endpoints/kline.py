@@ -22,19 +22,10 @@ from datetime import datetime, timedelta
 from threading import RLock
 from typing import Any, Dict, List, Optional, Tuple
 import concurrent.futures
-try:
-    import zoneinfo
-    _SHANGHAI_TZ = zoneinfo.ZoneInfo("Asia/Shanghai")
-except ImportError:
-    # Python < 3.9 备用方案使用 pytz
-    try:
-        import pytz as _pytz
-        _SHANGHAI_TZ = _pytz.timezone("Asia/Shanghai")  # type: ignore[assignment]
-    except ImportError:
-        _SHANGHAI_TZ = None  # type: ignore[assignment]
 
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query, Body, Path
+from starlette.concurrency import run_in_threadpool
 
 from api.v1.schemas.kline import (
     KLineBar,
@@ -43,6 +34,7 @@ from api.v1.schemas.kline import (
     RealtimeQuote,
     RealtimeQuoteResponse,
     TechnicalScore,
+    ChipDistributionInfo,
 )
 
 logger = logging.getLogger(__name__)
@@ -202,16 +194,14 @@ def _compute_technical_score(df: pd.DataFrame) -> TechnicalScore:
         elif close < ma5 < ma10 < ma20:
             ma_alignment = "bearish"
 
-    # MACD 状态
+    # MACD 状态（DIF 与 DEA 的相对位置 = 金叉/死叉；此处无价格序列，无法判定真正背离，
+    # 原实现将 "DIF>DEA 且 DIF>0" 误标为 bullish_diverge、对称误标 bearish_diverge，
+    # 与前端 golden_cross/death_cross 口径不一致，已纠正）
     macd_status = "neutral"
     if macd_v is not None and macd_sig is not None:
-        if macd_v > macd_sig and macd_v > 0:
-            macd_status = "bullish_diverge"
-        elif macd_v > macd_sig and macd_v <= 0:
+        if macd_v > macd_sig:
             macd_status = "golden_cross"
-        elif macd_v < macd_sig and macd_v < 0:
-            macd_status = "bearish_diverge"
-        elif macd_v < macd_sig and macd_v >= 0:
+        elif macd_v < macd_sig:
             macd_status = "death_cross"
 
     # RSI 状态
@@ -289,11 +279,25 @@ def _df_to_bars(
 
     is_minute=True 时保留 'YYYY-MM-DD HH:MM' 格式，保证同一天多根分钟K线
     拥有不同的时间戳，轻量图表库才能正确渲染。
+
+    性能说明：按列 tolist() 后按索引取值，替代 df.iterrows()（逐行构造 Series），
+    分钟线/长周期数据量较大时序列化耗时显著降低（多周期请求场景收益明显）。
     """
+    if df is None or df.empty or "date" not in df.columns:
+        return []
+
+    cols: Dict[str, List[Any]] = {name: df[name].tolist() for name in df.columns}
+    n = len(df)
+
+    def _col(name: str, i: int) -> Any:
+        values = cols.get(name)
+        return None if values is None else values[i]
+
     bars = []
-    for _, row in df.iterrows():
-        date_val = row.get("date")
-        if date_val is None:
+    for i in range(n):
+        date_val = _col("date", i)
+        # 跳过空/NaN/NaT 日期行，避免将 'nan' 字符串注入前端 K 线
+        if date_val is None or pd.isna(date_val):
             continue
         # 统一日期格式为字符串，分钟线保留时分
         if hasattr(date_val, "strftime"):
@@ -310,21 +314,21 @@ def _df_to_bars(
 
         bars.append(KLineBar(
             date=date_str,
-            open=_safe_float(row.get("open")),
-            high=_safe_float(row.get("high")),
-            low=_safe_float(row.get("low")),
-            close=_safe_float(row.get("close")),
-            volume=_safe_float(row.get("volume")),
-            amount=_safe_float(row.get("amount")),
-            pct_chg=_safe_float(row.get("pct_chg")),
-            ma5=_safe_float(row.get("ma5")),
-            ma10=_safe_float(row.get("ma10")),
-            ma20=_safe_float(row.get("ma20")),
-            macd=_safe_float(row.get("macd")),
-            macd_signal=_safe_float(row.get("macd_signal")),
-            macd_hist=_safe_float(row.get("macd_hist")),
-            rsi=_safe_float(row.get("rsi")),
-            volume_ratio=_safe_float(row.get("volume_ratio")),
+            open=_safe_float(_col("open", i)),
+            high=_safe_float(_col("high", i)),
+            low=_safe_float(_col("low", i)),
+            close=_safe_float(_col("close", i)),
+            volume=_safe_float(_col("volume", i)),
+            amount=_safe_float(_col("amount", i)),
+            pct_chg=_safe_float(_col("pct_chg", i)),
+            ma5=_safe_float(_col("ma5", i)),
+            ma10=_safe_float(_col("ma10", i)),
+            ma20=_safe_float(_col("ma20", i)),
+            macd=_safe_float(_col("macd", i)),
+            macd_signal=_safe_float(_col("macd_signal", i)),
+            macd_hist=_safe_float(_col("macd_hist", i)),
+            rsi=_safe_float(_col("rsi", i)),
+            volume_ratio=_safe_float(_col("volume_ratio", i)),
             sentiment_score=report_info.get("sentiment_score"),
             action=report_info.get("action"),
             report_id=report_info.get("id"),
@@ -335,55 +339,190 @@ def _df_to_bars(
 _LOOKBACK_MULTIPLIER = 1.6
 
 def _fetch_daily_bars(stock_code: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
-    """通过 DataFetcherManager 获取日线数据，返回 (DataFrame, source_name)"""
-    try:
-        from data_provider.base import DataFetcherManager
-        manager = DataFetcherManager()
-        end_date = datetime.now().strftime("%Y-%m-%d")
-        start_dt = datetime.now() - timedelta(days=int(days * _LOOKBACK_MULTIPLIER))
-        start_date = start_dt.strftime("%Y-%m-%d")
-        result = manager.get_daily_data(stock_code, start_date=start_date, end_date=end_date)
-        if isinstance(result, tuple):
-            df, src = result
-            source = src if src else getattr(manager, "_last_successful_fetcher", "unknown") or "unknown"
-        else:
-            df = result
-            source = getattr(manager, "_last_successful_fetcher", "unknown") or "unknown"
-        return df, source
-    except Exception as exc:
-        logger.warning("[KLine] 获取日线失败 %s: %s", stock_code, exc)
-        return None, "error"
+    """通过 DataFetcherManager 获取日线数据，返回 (DataFrame, source_name)
+    增加重试机制应对偶发网络抖动
+    """
+    import time
+    for attempt in range(3):
+        try:
+            from data_provider.base import DataFetcherManager
+            manager = DataFetcherManager()
+            end_date = datetime.now().strftime("%Y-%m-%d")
+            start_dt = datetime.now() - timedelta(days=int(days * _LOOKBACK_MULTIPLIER))
+            start_date = start_dt.strftime("%Y-%m-%d")
+            result = manager.get_daily_data(stock_code, start_date=start_date, end_date=end_date)
+            if isinstance(result, tuple):
+                df, src = result
+                source = src if src else getattr(manager, "_last_successful_fetcher", "unknown") or "unknown"
+            else:
+                df = result
+                source = getattr(manager, "_last_successful_fetcher", "unknown") or "unknown"
+            return df, source
+        except Exception as exc:
+            if attempt < 2:
+                time.sleep(0.5)
+                continue
+            logger.warning("[KLine] 获取日线失败 %s (重试 %d 次): %s", stock_code, attempt, exc)
+            return None, "error"
+    return None, "error"
 
 
 def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
-    """获取分钟线数据（通过 akshare fallback）"""
+    """获取分钟线数据（引入 efinance 与 akshare 双通道 Fallback 及后缀剥离）"""
+    from data_provider.base import normalize_stock_code
+    clean_code = normalize_stock_code(stock_code)
+
+    # 1. 优先尝试使用 efinance 获取分钟 K 线
+    try:
+        import efinance as ef
+        ef_period_map = {"60min": 60, "30min": 30, "15min": 15, "5min": 5, "1min": 1}
+        klt = ef_period_map.get(period, 60)
+        beg_date = (datetime.now() - timedelta(days=days)).strftime("%Y%m%d")
+
+        df = _run_with_timeout(
+            lambda: ef.stock.get_quote_history(
+                stock_codes=clean_code,
+                beg=beg_date,
+                klt=klt,
+                fqt=1  # 前复权
+            ),
+            timeout=8.0
+        )
+        if df is not None and not df.empty:
+            df = df.rename(columns={
+                "日期": "date",
+                "开盘": "open",
+                "最高": "high",
+                "最低": "low",
+                "收盘": "close",
+                "成交量": "volume",
+                "成交额": "amount",
+                "涨跌幅": "pct_chg"
+            })
+            if "date" in df.columns:
+                df["date"] = pd.to_datetime(df["date"])
+                cutoff = datetime.now() - timedelta(days=days)
+                df = df[df["date"] >= cutoff]
+            return df, "efinance"
+    except Exception as ef_err:
+        logger.debug("[KLine] efinance 获取分钟线失败 %s %s, 尝试 akshare: %s", clean_code, period, ef_err)
+
+    # 2. 失败后 fallback 备用通道 akshare
     try:
         import akshare as ak
-        # akshare period 映射
         period_map = {"60min": "60", "30min": "30", "15min": "15", "5min": "5", "1min": "1"}
         ak_period = period_map.get(period, "60")
-        # 仅支持 A 股分钟线
+
         df = ak.stock_zh_a_hist_min_em(
-            symbol=stock_code,
+            symbol=clean_code,
             period=ak_period,
             adjust="qfq",
         )
-        if df is None or df.empty:
-            return None, "akshare"
-        df = df.rename(columns={
-            "时间": "date", "开盘": "open", "最高": "high",
-            "最低": "low", "收盘": "close", "成交量": "volume",
-            "成交额": "amount", "涨跌幅": "pct_chg",
-        })
-        # 按 days 截断
-        if "date" in df.columns:
-            df["date"] = pd.to_datetime(df["date"])
-            cutoff = datetime.now() - timedelta(days=days)
-            df = df[df["date"] >= cutoff]
-        return df, "akshare"
-    except Exception as exc:
-        logger.warning("[KLine] 获取分钟线失败 %s %s: %s", stock_code, period, exc)
+        if df is not None and not df.empty:
+            df = df.rename(columns={
+                "时间": "date", "开盘": "open", "最高": "high",
+                "最低": "low", "收盘": "close", "成交量": "volume",
+                "成交额": "amount", "涨跌幅": "pct_chg",
+            })
+            if "date" in df.columns:
+                df["date"] = pd.to_datetime(df["date"])
+                cutoff = datetime.now() - timedelta(days=days)
+                df = df[df["date"] >= cutoff]
+            return df, "akshare"
+    except Exception as ak_err:
+        logger.warning("[KLine] akshare 获取分钟线失败 %s %s: %s", clean_code, period, ak_err)
+
+    # 3. 兜底通道：腾讯（东财接口被风控断连时仍可用）
+    try:
+        df, tsrc = _fetch_tencent_minute_bars(clean_code, period)
+        if df is not None and not df.empty:
+            return df, tsrc
+    except Exception as ten_err:
+        logger.warning("[KLine] tencent 获取分钟线失败 %s %s: %s", clean_code, period, ten_err)
+
+    return None, "error"
+
+
+def _fetch_tencent_minute_bars(stock_code: str, period: str) -> Tuple[Optional[pd.DataFrame], str]:
+    """腾讯分钟线通道：1min 分时（minute/query）+ 5/15/30/60min K线（mkline）。
+
+    东财历史K线接口（push2his.eastmoney.com）对部分服务器 IP 存在风控断连，
+    腾讯接口（web.ifzq.gtimg.cn / ifzq.gtimg.cn）作为分钟线兜底数据源。
+    """
+    import requests
+
+    # A 股代码 → 腾讯 symbol 前缀
+    if stock_code.startswith(("6", "9")):
+        symbol = "sh" + stock_code
+    elif stock_code.startswith(("0", "2", "3")):
+        symbol = "sz" + stock_code
+    elif stock_code.startswith(("4", "8")):
+        symbol = "bj" + stock_code
+    else:
         return None, "error"
+
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
+
+    if period == "1min":
+        # 分时：逐分钟 price / 累计成交量 / 累计成交额
+        url = f"https://web.ifzq.gtimg.cn/appstock/app/minute/query?code={symbol}"
+        payload = requests.get(url, timeout=8.0, headers=headers).json()
+        node = payload.get("data", {}).get(symbol, {}).get("data")
+        if not node or not node.get("data"):
+            return None, "error"
+        day = str(node.get("date", "")).strip()
+        rows = []
+        prev_vol = 0.0
+        for line in node["data"]:
+            parts = str(line).split()
+            if len(parts) < 3:
+                continue
+            hm, price, vol = parts[0], float(parts[1]), float(parts[2])
+            # 腾讯返回累计成交量，差分得到单分钟量（首行即当日首分钟）
+            minute_vol = max(0.0, vol - prev_vol) if prev_vol > 0 else vol
+            prev_vol = vol
+            if day and len(hm) == 4:
+                ts = pd.Timestamp(f"{day[:4]}-{day[4:6]}-{day[6:]} {hm[:2]}:{hm[2:]}")
+            else:
+                ts = pd.Timestamp.now().normalize() + pd.Timedelta(hours=int(hm[:2]), minutes=int(hm[2:]))
+            rows.append({
+                "date": ts, "open": price, "high": price,
+                "low": price, "close": price, "volume": minute_vol,
+                "amount": minute_vol * price,
+            })
+        if not rows:
+            return None, "error"
+        df = pd.DataFrame(rows)
+        return df, "tencent_minute"
+    else:
+        # 5/15/30/60 分钟 K 线
+        tencent_period = {"5min": "m5", "15min": "m15", "30min": "m30", "60min": "m60"}.get(period)
+        if not tencent_period:
+            return None, "error"
+        url = f"https://ifzq.gtimg.cn/appstock/app/kline/mkline?param={symbol},{tencent_period},,320"
+        payload = requests.get(url, timeout=8.0, headers=headers).json()
+        klines = payload.get("data", {}).get(symbol, {}).get(tencent_period)
+        if not isinstance(klines, list) or not klines:
+            return None, "error"
+        rows = []
+        for k in klines:
+            if not isinstance(k, list) or len(k) < 6:
+                continue
+            # 腾讯顺序：时间, 开盘, 收盘, 最高, 最低, 成交量
+            try:
+                rows.append({
+                    "date": pd.Timestamp(str(k[0])),
+                    "open": float(k[1]), "close": float(k[2]),
+                    "high": float(k[3]), "low": float(k[4]),
+                    "volume": float(k[5]),
+                    "amount": float(k[5]) * float(k[2]),
+                })
+            except (ValueError, TypeError):
+                continue
+        if not rows:
+            return None, "error"
+        df = pd.DataFrame(rows)
+        return df, "tencent_mkline"
 
 
 def _fetch_week_month_bars(stock_code: str, period: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
@@ -395,15 +534,25 @@ def _fetch_week_month_bars(stock_code: str, period: str, days: int) -> Tuple[Opt
         df["date"] = pd.to_datetime(df["date"])
         df = df.set_index("date")
         freq = "W-FRI" if period == "week" else "ME"
-        ohlcv = df[["open", "high", "low", "close", "volume", "amount", "pct_chg"]].resample(freq).agg({
+        ohlcv = df[["open", "high", "low", "close", "volume", "amount"]].resample(freq).agg({
             "open": "first",
             "high": "max",
             "low": "min",
             "close": "last",
             "volume": "sum",
             "amount": "sum",
-            "pct_chg": "sum",
         }).dropna(subset=["close"])
+
+        # 重新计算周/月线级别的涨跌幅
+        ohlcv["pct_chg"] = (ohlcv["close"].pct_change() * 100).round(2)
+        # 第一根K线没有前一根的close，用 (close - open) / open 近似
+        if not ohlcv.empty and pd.isna(ohlcv["pct_chg"].iloc[0]):
+            first_open = ohlcv["open"].iloc[0]
+            if first_open > 0:
+                ohlcv.iloc[0, ohlcv.columns.get_loc("pct_chg")] = round((ohlcv["close"].iloc[0] - first_open) / first_open * 100, 2)
+            else:
+                ohlcv.iloc[0, ohlcv.columns.get_loc("pct_chg")] = 0.0
+
         ohlcv = ohlcv.reset_index()
         return ohlcv, source
     except Exception as exc:
@@ -443,6 +592,41 @@ def _get_stock_name(stock_code: str) -> Optional[str]:
     except Exception:
         return None
 
+
+def _fetch_chip_data(stock_code: str) -> Optional[ChipDistributionInfo]:
+    """并发获取筹码分布数据，4 秒内没有结果则返回 None（不阻塞 K 线主流程）"""
+    import concurrent.futures
+    def _do_fetch():
+        try:
+            from data_provider.base import DataFetcherManager
+            mgr = DataFetcherManager()
+            chip = mgr.get_chip_distribution(stock_code)
+            if chip is None:
+                return None
+            return ChipDistributionInfo(
+                avg_cost=chip.avg_cost or None,
+                profit_ratio=chip.profit_ratio or None,
+                cost_90_low=chip.cost_90_low or None,
+                cost_90_high=chip.cost_90_high or None,
+                cost_70_low=chip.cost_70_low or None,
+                cost_70_high=chip.cost_70_high or None,
+                concentration_90=chip.concentration_90 or None,
+                source=chip.source,
+                date=chip.date or None,
+            )
+        except Exception as exc:
+            logger.debug("[KLine] 筹码数据获取失败 %s: %s", stock_code, exc)
+            return None
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(_do_fetch)
+            return future.result(timeout=4)
+    except concurrent.futures.TimeoutError:
+        logger.debug("[KLine] 筹码数据超时 %s", stock_code)
+        return None
+    except Exception:
+        return None
 
 # ────────────────────────────────────────────────────────────────────────────
 # GET /api/v1/analysis/kline/{stock_code}
@@ -487,6 +671,15 @@ def get_multi_period_kline(
     period_results: List[KLinePeriodData] = []
     latest_price: Optional[float] = None
     latest_change_pct: Optional[float] = None
+    recommended_entry_price: Optional[float] = None
+    best_target_price: Optional[float] = None
+
+    # 获取一次盘中实时行情
+    from src.services.kline_service import fetch_realtime_quote
+    try:
+        rt_quote = fetch_realtime_quote(code)
+    except Exception:
+        rt_quote = None
 
     for period in requested_periods:
         cache_key = f"kline:{code}:{period}"
@@ -525,9 +718,43 @@ def get_multi_period_kline(
             latest_price = _safe_float(last_row.get("close"))
             latest_change_pct = _safe_float(last_row.get("pct_chg"))
 
+        # 合并实时行情到当天的 K 线
+        if rt_quote and not df.empty and rt_quote.price is not None:
+            last_date_str = pd.to_datetime(df.iloc[-1]['date']).strftime('%Y-%m-%d')
+            rt_date_str = rt_quote.trade_date or datetime.now().strftime('%Y-%m-%d')
+            
+            # 如果是日线，且日期相同，更新最新价格
+            if period == 'day' and last_date_str == rt_date_str:
+                df.at[df.index[-1], 'close'] = rt_quote.price
+                if rt_quote.high is not None:
+                    df.at[df.index[-1], 'high'] = max(df.iloc[-1]['high'], rt_quote.high)
+                if rt_quote.low is not None:
+                    df.at[df.index[-1], 'low'] = min(df.iloc[-1]['low'], rt_quote.low)
+                if rt_quote.volume is not None:
+                    df.at[df.index[-1], 'volume'] = rt_quote.volume
+                if rt_quote.amount is not None:
+                    df.at[df.index[-1], 'amount'] = rt_quote.amount
+                if rt_quote.change_pct is not None:
+                    df.at[df.index[-1], 'pct_chg'] = rt_quote.change_pct
+                
+                # 重新计算指标
+                df = _enrich_df_with_indicators(df)
+
         is_minute = period in _MINUTE_PERIODS
         bars = _df_to_bars(df, report_map if with_annotations else None, is_minute=is_minute)
         tech_score = _compute_technical_score(df)
+        
+        if period == 'day' and tech_score and latest_price:
+            # 简单计算建议入场点：MA10或支撑位
+            try:
+                ma10 = df.iloc[-1]['ma10']
+                ma20 = df.iloc[-1]['ma20']
+                if not pd.isna(ma10):
+                    recommended_entry_price = round(float(ma10) * 0.99, 2)
+                if not pd.isna(ma20):
+                    best_target_price = round(float(ma20) * 1.01, 2)
+            except Exception:
+                pass
 
         period_results.append(KLinePeriodData(
             period=period,
@@ -553,16 +780,25 @@ def get_multi_period_kline(
 
     stock_name = _get_stock_name(code)
 
+    # 获取筹码分布（仅 A 股，并发不阻塞，超时 4s 自动跳过）
+    chip_info: Optional[ChipDistributionInfo] = None
+    market_str = _detect_market(code)
+    if market_str == 'cn':
+        chip_info = _fetch_chip_data(code)
+
     return MultiPeriodKLineResponse(
         stock_code=code,
         stock_name=stock_name,
-        market=_detect_market(code),
+        market=market_str,
         periods=period_results,
         latest_price=latest_price,
         latest_change_pct=latest_change_pct,
         latest_sentiment_score=latest_sentiment,
         latest_action=latest_action,
         latest_report_id=latest_report_id,
+        recommended_entry_price=recommended_entry_price,
+        best_target_price=best_target_price,
+        chip=chip_info,
         generated_at=datetime.now().isoformat(),
     )
 
@@ -581,72 +817,36 @@ def get_multi_period_kline(
 def get_realtime_quote(
     stock_code: str = Path(..., description="股票代码"),
 ) -> RealtimeQuote:
-    from data_provider.base import canonical_stock_code
-    code = canonical_stock_code(stock_code)
+    from src.services.kline_service import fetch_realtime_quote
 
-    cache_key = f"realtime:{code}"
-    cached = _cache_get(cache_key)
-    if cached is not None:
-        return cached
-
-    quote = _fetch_realtime_quote(code)
-    _cache_set(cache_key, quote)
-    return quote
+    return fetch_realtime_quote(stock_code)
 
 
 @router.post(
     "/realtime/quotes",
     response_model=RealtimeQuoteResponse,
     summary="批量获取实时行情",
-    description="批量获取多只股票实时行情，最多 20 只。",
+    description="批量获取多只股票实时行情，最多 20 只。使用异步线程池优化并发吞吐。",
     tags=["Realtime"],
 )
-def get_realtime_quotes_batch(
-    stock_codes: List[str] = Body(..., description="股票代码列表（最多 20 只）"),
+async def get_realtime_quotes_batch(
+    stock_codes: List[str] = Body(..., description="股票代码列表（最多 100 只）"),
 ) -> RealtimeQuoteResponse:
     if not stock_codes:
         raise HTTPException(status_code=400, detail="stock_codes 不能为空")
-    if len(stock_codes) > 20:
-        raise HTTPException(status_code=400, detail="批量查询最多支持 20 只股票")
+    if len(stock_codes) > 100:
+        raise HTTPException(status_code=400, detail="批量查询最多支持 100 只股票")
 
-    from data_provider.base import canonical_stock_code
-    import concurrent.futures
-    
-    codes = [canonical_stock_code(c) for c in stock_codes]
+    from src.services.kline_service import get_multi_realtime_quotes
 
-    items = []
-    missing_codes = []
-    
-    for code in codes:
-        cache_key = f"realtime:{code}"
-        cached = _cache_get(cache_key)
-        if cached is not None:
-            items.append(cached)
-        else:
-            missing_codes.append(code)
-            
-    if missing_codes:
-        def fetch_and_cache(code):
-            try:
-                quote = _fetch_realtime_quote(code)
-                _cache_set(f"realtime:{code}", quote)
-                return quote
-            except Exception as e:
-                logger.error(f"[Realtime] batch fetch error for {code}: {e}")
-                return None
-                
-        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
-            results = list(executor.map(fetch_and_cache, missing_codes))
-            for res in results:
-                if res:
-                    items.append(res)
+    quotes = await run_in_threadpool(get_multi_realtime_quotes, stock_codes)
+    items = [quotes[code] for code in stock_codes if code in quotes]
 
     return RealtimeQuoteResponse(
         items=items,
         total=len(items),
         fetched_at=datetime.now().isoformat(),
     )
-
 
 def _run_with_timeout(func, timeout: float):
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
@@ -655,81 +855,6 @@ def _run_with_timeout(func, timeout: float):
             return future.result(timeout=timeout)
         except concurrent.futures.TimeoutError:
             raise TimeoutError(f"Task timed out after {timeout} seconds")
-
-def _fetch_realtime_quote(code: str) -> RealtimeQuote:
-    """获取单只实时行情，使用 DataFetcherManager 统一接入"""
-    updated_at = datetime.now().isoformat()
-    market_phase, is_trading = _get_market_phase(code)
-    
-    try:
-        from data_provider.base import DataFetcherManager
-        mgr = DataFetcherManager()
-        unified_quote = mgr.get_realtime_quote(code)
-        
-        if unified_quote:
-            return RealtimeQuote(
-                stock_code=code,
-                stock_name=unified_quote.name,
-                price=unified_quote.price,
-                open=unified_quote.open_price,
-                high=unified_quote.high,
-                low=unified_quote.low,
-                prev_close=unified_quote.pre_close,
-                change=unified_quote.change_amount,
-                change_pct=unified_quote.change_pct,
-                volume=unified_quote.volume,
-                amount=unified_quote.amount,
-                market_phase=market_phase,
-                is_trading=is_trading,
-                updated_at=updated_at,
-                data_source=unified_quote.source.value if hasattr(unified_quote.source, 'value') else str(unified_quote.source),
-            )
-    except Exception as exc:
-        logger.warning("[Realtime] DataFetcherManager 获取行情失败 %s: %s", code, exc)
-
-    # 所有数据源失败，返回空行情
-    return RealtimeQuote(
-        stock_code=code,
-        price=None,
-        market_phase=market_phase,
-        is_trading=is_trading,
-        updated_at=updated_at,
-        data_source="unavailable",
-    )
-
-
-def _get_market_phase(code: str) -> Tuple[str, bool]:
-    """简化版市场阶段判断，强制使用上海时区避免服务器时区差异导致误判。"""
-    try:
-        from src.market_phase_summary import extract_market_phase_summary
-        summary = extract_market_phase_summary(code)
-        if summary:
-            phase = getattr(summary, "phase", "unknown")
-            is_trading = phase == "intraday"
-            return str(phase), is_trading
-    except Exception:
-        pass
-
-    # 使用上海时区 (Asia/Shanghai) 不依赖服务器本地时区
-    if _SHANGHAI_TZ is not None:
-        now = datetime.now(_SHANGHAI_TZ)
-    else:
-        # 备用：无法导入时区库时使用本地时间并记录警告
-        logger.warning("[KLine] 无法加载时区库(zoneinfo/pytz)，市场阶段判断将使用本地时间，请安装 zoneinfo 或 pytz")
-        now = datetime.now()
-    hour_min = now.hour * 60 + now.minute
-    weekday = now.weekday()
-
-    if weekday >= 5:  # 周末
-        return "non_trading", False
-    # A 股交易时间
-    if 9 * 60 + 30 <= hour_min < 11 * 60 + 30:
-        return "intraday", True
-    if 13 * 60 <= hour_min < 15 * 60:
-        return "intraday", True
-    if 9 * 60 <= hour_min < 9 * 60 + 30:
-        return "premarket", False
-    return "postmarket", False
 
 
 def _detect_market(code: str) -> str:

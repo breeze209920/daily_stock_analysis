@@ -33,26 +33,26 @@ async def get_top_sectors(
         板块排名列表
     """
     from src.agent_core.managers import mongo_manager, data_source_manager
-    
+
     try:
         if not trade_date:
             trade_date, _ = await data_source_manager.get_latest_trade_date()
-        
+
         db = mongo_manager.db
-        
+
         # 查询板块日线
         query = {"trade_date": trade_date}
-        
+
         sort_order = -1 if direction == "up" else 1
-        
+
         cursor = db["review_sector_daily"].find(query).sort("pct_change", sort_order).limit(limit)
         records = await cursor.to_list(limit)
-        
+
         # 补充板块类型信息
         result = []
         for r in records:
             sector_info = await db["ths_sectors"].find_one({"ts_code": r.get("ts_code")})
-            
+
             item = {
                 "ts_code": r.get("ts_code"),
                 "name": r.get("name") or (sector_info.get("name") if sector_info else ""),
@@ -63,20 +63,20 @@ async def get_top_sectors(
                 "sector_type": sector_info.get("sector_type") if sector_info else None,
                 "type_name": sector_info.get("type_name") if sector_info else None,
             }
-            
+
             # 如果指定了板块类型，则过滤
             if sector_type and item["sector_type"] != sector_type:
                 continue
-            
+
             result.append(item)
-        
+
         return {
             "trade_date": trade_date,
             "direction": direction,
             "count": len(result),
             "sectors": result[:limit],
         }
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -102,25 +102,25 @@ async def get_sector_detail(
         板块详细数据
     """
     from src.agent_core.managers import mongo_manager, data_source_manager
-    
+
     try:
         if not trade_date:
             trade_date, _ = await data_source_manager.get_latest_trade_date()
-        
+
         db = mongo_manager.db
-        
+
         result = {
             "ts_code": ts_code,
             "trade_date": trade_date,
         }
-        
+
         # 1. 板块基本信息
         sector_info = await db["ths_sectors"].find_one({"ts_code": ts_code})
         if sector_info:
             result["name"] = sector_info.get("name")
             result["sector_type"] = sector_info.get("sector_type")
             result["stock_count"] = sector_info.get("count")
-        
+
         # 2. 板块日线数据
         daily = await db["review_sector_daily"].find_one({
             "ts_code": ts_code,
@@ -131,7 +131,7 @@ async def get_sector_detail(
             result["close"] = daily.get("close")
             result["vol"] = daily.get("vol")
             result["turnover_rate"] = daily.get("turnover_rate")
-        
+
         # 3. 板块涨停统计
         limit_stats = await db["review_sector_limit"].find_one({
             "ts_code": ts_code,
@@ -141,14 +141,14 @@ async def get_sector_detail(
             result["limit_up_num"] = limit_stats.get("up_num")
             result["limit_down_num"] = limit_stats.get("down_num")
             result["up_rate"] = limit_stats.get("up_rate")
-        
+
         # 4. 板块成分股列表
         sector_stocks = await db["sector_stocks"].find_one({"ts_code": ts_code})
         if sector_stocks:
             result["component_stocks"] = sector_stocks.get("stocks", [])[:20]
-        
+
         return result
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -170,21 +170,21 @@ async def get_stock_sectors(stock_code: str) -> dict:
         所属板块列表
     """
     from src.agent_core.managers import mongo_manager
-    
+
     try:
         db = mongo_manager.db
-        
+
         doc = await db["stock_sector_map"].find_one({"code": stock_code})
-        
+
         if not doc:
             return {"code": stock_code, "sectors": [], "count": 0}
-        
+
         return {
             "code": stock_code,
             "sectors": doc.get("sectors", []),
             "count": doc.get("sector_count", 0),
         }
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -210,17 +210,17 @@ async def get_sector_stocks(
         成分股列表
     """
     from src.agent_core.managers import mongo_manager
-    
+
     try:
         db = mongo_manager.db
-        
+
         doc = await db["sector_stocks"].find_one({"ts_code": ts_code})
-        
+
         if not doc:
             return {"ts_code": ts_code, "stocks": [], "count": 0}
-        
+
         stocks = doc.get("stocks", [])[:limit]
-        
+
         return {
             "ts_code": ts_code,
             "name": doc.get("name"),
@@ -228,7 +228,7 @@ async def get_sector_stocks(
             "count": len(stocks),
             "total_count": doc.get("stock_count", 0),
         }
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -254,13 +254,13 @@ async def get_common_sectors(
         共同板块列表
     """
     from src.agent_core.managers import mongo_manager
-    
+
     try:
         db = mongo_manager.db
-        
+
         # 获取每只股票的板块
         sector_counts = {}
-        
+
         for code in stock_codes:
             doc = await db["stock_sector_map"].find_one({"code": code})
             if doc:
@@ -275,19 +275,19 @@ async def get_common_sectors(
                         }
                     sector_counts[ts_code]["count"] += 1
                     sector_counts[ts_code]["stocks"].append(code)
-        
+
         # 过滤并排序
         result = [
             s for s in sector_counts.values()
             if s["count"] >= min_overlap
         ]
         result.sort(key=lambda x: x["count"], reverse=True)
-        
+
         return {
             "input_stocks": stock_codes,
             "common_sectors": result,
             "count": len(result),
         }
-        
+
     except Exception as e:
         return {"error": str(e)}

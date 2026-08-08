@@ -21,7 +21,6 @@ from pydantic import BaseModel, Field, ValidationError
 
 from src.agent_core.managers import mongo_manager
 from src.agent_core.rpc import RPCClient
-from src.agent_common.enums import TaskStatus
 from .auth import get_current_user_id
 
 router = APIRouter(prefix="/backtest", tags=["Backtest"])
@@ -37,26 +36,26 @@ class BacktestRequest(BaseModel):
     stock_name: Optional[str] = Field(default=None, description="股票名称")
     start_date: str = Field(..., description="开始日期", pattern=r"^\d{8}$")
     end_date: str = Field(..., description="结束日期", pattern=r"^\d{8}$")
-    
+
     # 资金配置
     initial_cash: float = Field(default=100000.0, ge=10000, le=100000000, description="初始资金")
-    
+
     # 信号阈值
     entry_threshold: float = Field(default=0.7, ge=0.5, le=0.95, description="买入阈值")
     exit_threshold: float = Field(default=0.3, ge=0.05, le=0.5, description="卖出阈值")
-    
+
     # 仓位管理
     position_size: float = Field(default=1.0, ge=0.1, le=1.0, description="仓位比例")
-    
+
     # 因子权重 (可选)
     factor_weights: Dict[str, float] = Field(
         default_factory=dict,
         description="因子权重配置，key 为因子名，value 为权重"
     )
-    
+
     # 是否自动计算技术指标
     auto_technical: bool = Field(default=True, description="自动计算技术指标")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -89,16 +88,16 @@ class FactorSelectionRequest(BaseModel):
     universe: str = Field(default="all_a", description="股票池类型")
     start_date: str = Field(..., description="开始日期", pattern=r"^\d{8}$")
     end_date: str = Field(..., description="结束日期", pattern=r"^\d{8}$")
-    
+
     initial_cash: float = Field(default=1000000.0, ge=100000, le=100000000, description="初始资金")
     rebalance_freq: str = Field(default="monthly", description="调仓频率: daily/weekly/monthly/quarterly")
     top_n: int = Field(default=20, ge=1, le=100, description="选股数量")
     weight_method: str = Field(default="equal", description="权重方法: equal/factor_weighted")
-    
+
     factors: List[FactorConfig] = Field(..., description="因子配置列表", min_length=1)
     exclude: List[str] = Field(default=["st", "new_stock"], description="排除规则")
     benchmark: str = Field(default="000300.SH", description="基准指数")
-    
+
     class Config:
         json_schema_extra = {
             "example": {
@@ -144,9 +143,9 @@ async def submit_backtest(
     客户端需要轮询 /status/{task_id} 或 /result/{task_id} 获取结果。
     """
     task_id = f"bt_{uuid.uuid4().hex[:12]}"
-    
+
     logger.info(f"[{task_id}] Backtest request from user {user_id}: {request.ts_code}")
-    
+
     # 构建 RPC 参数
     rpc_params = {
         "task_id": task_id,
@@ -162,10 +161,10 @@ async def submit_backtest(
         "factor_weights": request.factor_weights,
         "auto_technical": request.auto_technical,
     }
-    
+
     # 通过 RPC 调用 BacktestNode (仅投递任务，不等待执行结果)
     rpc_client = RPCClient()
-    
+
     try:
         results = await rpc_client.broadcast_by_type(
             node_type="backtest",
@@ -174,29 +173,29 @@ async def submit_backtest(
             timeout=10.0,  # 只等待任务投递确认，不等待执行
             source_node="web-node",
         )
-        
+
         if not results:
             raise HTTPException(
                 status_code=503,
                 detail="No BacktestNode available. Please ensure backtest node is running."
             )
-        
+
         # 取第一个响应
         first_result = results[0]
-        
+
         if not first_result.get("success"):
             error_msg = first_result.get("error", "Unknown error")
             logger.error(f"[{task_id}] RPC failed: {error_msg}")
             raise HTTPException(status_code=500, detail=error_msg)
-        
+
         rpc_response = first_result.get("result", {})
-        
+
         return BacktestTaskResponse(
             task_id=task_id,
             status=rpc_response.get("status", "queued"),
             message="任务已提交到回测节点，请使用 task_id 查询进度",
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -217,14 +216,14 @@ async def get_backtest_status(
         "backtest_tasks",
         {"task_id": task_id},
     )
-    
+
     if not record:
         raise HTTPException(status_code=404, detail="任务不存在")
-    
+
     # 权限检查 (如果记录中有 user_id)
     if record.get("params", {}).get("user_id") and record["params"]["user_id"] != user_id:
         raise HTTPException(status_code=403, detail="无权访问此任务")
-    
+
     return {
         "task_id": task_id,
         "status": record.get("status"),
@@ -249,32 +248,32 @@ async def get_backtest_result(
         "backtest_tasks",
         {"task_id": task_id},
     )
-    
+
     if not record:
         raise HTTPException(status_code=404, detail="任务不存在")
-    
+
     # 权限检查
     if record.get("params", {}).get("user_id") and record["params"]["user_id"] != user_id:
         raise HTTPException(status_code=403, detail="无权访问此任务")
-    
+
     status = record.get("status")
-    
+
     if status == "pending" or status == "queued":
         return {"task_id": task_id, "status": status, "message": "任务等待中"}
-    
+
     if status == "running":
         return {"task_id": task_id, "status": "running", "message": "任务执行中"}
-    
+
     if status == "failed":
         return {
             "task_id": task_id,
             "status": "failed",
             "error": record.get("error", "Unknown error"),
         }
-    
+
     if status == "cancelled":
         return {"task_id": task_id, "status": "cancelled", "message": "任务已取消"}
-    
+
     return {
         "task_id": task_id,
         "status": "completed",
@@ -299,7 +298,7 @@ async def get_backtest_history(
             - "factor_selection": 因子选股回测
     """
     query: Dict[str, Any] = {"params.user_id": user_id, "status": "completed"}
-    
+
     # 根据任务类型筛选 (task_type 存储在顶层)
     if task_type == "single":
         # 单股回测：task_type 不存在或不等于 factor_selection
@@ -310,7 +309,7 @@ async def get_backtest_history(
     elif task_type == "factor_selection":
         # 因子选股：task_type 等于 factor_selection
         query["task_type"] = "factor_selection"
-    
+
     records = await mongo_manager.find_many(
         "backtest_tasks",
         query,
@@ -318,7 +317,7 @@ async def get_backtest_history(
         skip=offset,
         limit=limit,
     )
-    
+
     # 简化返回数据
     items = []
     for r in records:
@@ -327,7 +326,7 @@ async def get_backtest_history(
         metrics = result.get("metrics", {})
         params = r.get("params", {})
         task_type_val = params.get("task_type", "single")
-        
+
         item = {
             "task_id": r.get("task_id"),
             "task_type": task_type_val,
@@ -335,7 +334,7 @@ async def get_backtest_history(
             "end_date": params.get("end_date"),
             "created_at": r.get("created_at", "").isoformat() if r.get("created_at") else None,
         }
-        
+
         if task_type_val == "factor_selection":
             # 因子选股回测特有字段 - 从 performance 中读取
             performance = result.get("performance", {})
@@ -357,9 +356,9 @@ async def get_backtest_history(
                 "sharpe_ratio": metrics.get("risk", {}).get("sharpe_ratio"),
                 "max_drawdown_pct": metrics.get("risk", {}).get("max_drawdown_pct"),
             })
-        
+
         items.append(item)
-    
+
     return {
         "total": len(items),
         "items": items,
@@ -381,24 +380,24 @@ async def cancel_backtest(
         "backtest_tasks",
         {"task_id": task_id},
     )
-    
+
     if not record:
         raise HTTPException(status_code=404, detail="任务不存在")
-    
+
     # 权限检查
     if record.get("params", {}).get("user_id") and record["params"]["user_id"] != user_id:
         raise HTTPException(status_code=403, detail="无权操作此任务")
-    
+
     status = record.get("status")
     if status not in ["pending", "queued"]:
         raise HTTPException(
             status_code=400,
             detail=f"任务状态为 {status}，无法取消"
         )
-    
+
     # 通过 RPC 取消任务
     rpc_client = RPCClient()
-    
+
     try:
         results = await rpc_client.broadcast_by_type(
             node_type="backtest",
@@ -407,20 +406,20 @@ async def cancel_backtest(
             timeout=10.0,
             source_node="web-node",
         )
-        
+
         if results and results[0].get("success"):
             return {"task_id": task_id, "status": "cancelled", "message": "任务已取消"}
-        
+
     except Exception as e:
         logger.warning(f"Failed to cancel task via RPC: {e}")
-    
+
     # 直接更新数据库
     await mongo_manager.update_one(
         "backtest_tasks",
         {"task_id": task_id},
         {"$set": {"status": "cancelled", "cancelled_at": datetime.utcnow()}},
     )
-    
+
     return {"task_id": task_id, "status": "cancelled", "message": "任务已取消"}
 
 
@@ -433,9 +432,9 @@ async def list_available_factors() -> Dict[str, Any]:
     获取可用的因子列表
     """
     from nodes.backtest_engine.factor_selection import FactorLibrary
-    
+
     factors = FactorLibrary.list_factors()
-    
+
     # 按分类分组
     grouped = {}
     for f in factors:
@@ -443,7 +442,7 @@ async def list_available_factors() -> Dict[str, Any]:
         if category not in grouped:
             grouped[category] = []
         grouped[category].append(f)
-    
+
     return {
         "factors": factors,
         "grouped": grouped,
@@ -477,12 +476,12 @@ async def submit_factor_selection_backtest(
         logger.error(f"Validation error: {e.errors()}")
         raise HTTPException(status_code=422, detail=e.errors())
     task_id = f"fs_{uuid.uuid4().hex[:12]}"
-    
+
     logger.info(
         f"[{task_id}] Factor selection backtest from user {user_id}: "
         f"{request.start_date} ~ {request.end_date}, {len(request.factors)} factors"
     )
-    
+
     # 构建 RPC 参数
     rpc_params = {
         "task_id": task_id,
@@ -498,10 +497,10 @@ async def submit_factor_selection_backtest(
         "exclude": request.exclude,
         "benchmark": request.benchmark,
     }
-    
+
     # 通过 RPC 调用 BacktestNode
     rpc_client = RPCClient()
-    
+
     try:
         results = await rpc_client.broadcast_by_type(
             node_type="backtest",
@@ -510,28 +509,28 @@ async def submit_factor_selection_backtest(
             timeout=10.0,
             source_node="web-node",
         )
-        
+
         if not results:
             raise HTTPException(
                 status_code=503,
                 detail="No BacktestNode available. Please ensure backtest node is running."
             )
-        
+
         first_result = results[0]
-        
+
         if not first_result.get("success"):
             error_msg = first_result.get("error", "Unknown error")
             logger.error(f"[{task_id}] RPC failed: {error_msg}")
             raise HTTPException(status_code=500, detail=error_msg)
-        
+
         rpc_response = first_result.get("result", {})
-        
+
         return BacktestTaskResponse(
             task_id=task_id,
             status=rpc_response.get("status", "queued"),
             message="因子选股回测任务已提交，请使用 task_id 查询进度",
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:

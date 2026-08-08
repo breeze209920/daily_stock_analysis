@@ -1074,7 +1074,7 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
       const response = await historyApi.getStockBarList({
         startDate: getRecentStartDate(90),
         endDate: getTodayInShanghai(),
-      });
+      }, { silent: true });
       set({ stockBarItems: response.items });
     } catch {
       // keep existing items on error

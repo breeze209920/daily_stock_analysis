@@ -17,7 +17,6 @@ import time
 import logging
 from datetime import datetime
 from typing import Dict, Any, Optional
-from urllib.parse import quote_plus
 
 from bot.platforms.base import BotPlatform
 from bot.models import BotMessage, BotResponse, WebhookResponse, ChatType
@@ -38,18 +37,18 @@ class DingtalkPlatform(BotPlatform):
     - DINGTALK_APP_KEY: 应用 AppKey
     - DINGTALK_APP_SECRET: 应用 AppSecret（用于签名验证）
     """
-    
+
     def __init__(self):
         from src.config import get_config
         config = get_config()
-        
+
         self._app_key = getattr(config, 'dingtalk_app_key', None)
         self._app_secret = getattr(config, 'dingtalk_app_secret', None)
-    
+
     @property
     def platform_name(self) -> str:
         return "dingtalk"
-    
+
     def verify_request(self, headers: Dict[str, str], body: bytes) -> bool:
         """
         验证钉钉请求签名
@@ -62,14 +61,14 @@ class DingtalkPlatform(BotPlatform):
         if not self._app_secret:
             logger.warning("[DingTalk] 未配置 app_secret，跳过签名验证")
             return True
-        
+
         timestamp = headers.get('timestamp', '')
         sign = headers.get('sign', '')
-        
+
         if not timestamp or not sign:
             logger.warning("[DingTalk] 缺少签名参数")
             return True  # 可能是不需要签名的请求
-        
+
         # 验证时间戳（1小时内有效）
         try:
             request_time = int(timestamp)
@@ -80,7 +79,7 @@ class DingtalkPlatform(BotPlatform):
         except ValueError:
             logger.warning("[DingTalk] 无效的时间戳")
             return False
-        
+
         # 计算签名
         string_to_sign = f"{timestamp}\n{self._app_secret}"
         hmac_code = hmac.new(
@@ -89,17 +88,17 @@ class DingtalkPlatform(BotPlatform):
             digestmod=hashlib.sha256
         ).digest()
         expected_sign = base64.b64encode(hmac_code).decode('utf-8')
-        
+
         if sign != expected_sign:
             logger.warning(f"[DingTalk] 签名验证失败")
             return False
-        
+
         return True
-    
+
     def handle_challenge(self, data: Dict[str, Any]) -> Optional[WebhookResponse]:
         """钉钉不需要 URL 验证"""
         return None
-    
+
     def parse_message(self, data: Dict[str, Any]) -> Optional[BotMessage]:
         """
         解析钉钉消息
@@ -131,18 +130,18 @@ class DingtalkPlatform(BotPlatform):
         if msg_type != 'text':
             logger.debug(f"[DingTalk] 忽略非文本消息: {msg_type}")
             return None
-        
+
         # 获取消息内容
         text_content = data.get('text', {})
         raw_content = text_content.get('content', '')
-        
+
         # 提取命令（去除 @机器人）
         content = self._extract_command(raw_content)
-        
+
         # 检查是否 @了机器人
         at_users = data.get('atUsers', [])
         mentioned = len(at_users) > 0
-        
+
         # 会话类型
         conversation_type = data.get('conversationType', '')
         if conversation_type == '1':
@@ -151,17 +150,17 @@ class DingtalkPlatform(BotPlatform):
             chat_type = ChatType.GROUP
         else:
             chat_type = ChatType.UNKNOWN
-        
+
         # 创建时间
         create_at = data.get('createAt', '')
         try:
             timestamp = datetime.fromtimestamp(int(create_at) / 1000)
         except (ValueError, TypeError):
             timestamp = datetime.now()
-        
+
         # 保存 session webhook 用于回复
         session_webhook = data.get('sessionWebhook', '')
-        
+
         return BotMessage(
             platform=self.platform_name,
             message_id=data.get('msgId', ''),
@@ -179,7 +178,7 @@ class DingtalkPlatform(BotPlatform):
                 '_session_webhook': session_webhook,
             },
         )
-    
+
     def _extract_command(self, text: str) -> str:
         """
         提取命令内容（去除 @机器人）
@@ -191,10 +190,10 @@ class DingtalkPlatform(BotPlatform):
         # 匹配开头的 @xxx（中英文都可能）
         text = re.sub(r'^@[\S]+\s*', '', text.strip())
         return text.strip()
-    
+
     def format_response(
-        self, 
-        response: BotResponse, 
+        self,
+        response: BotResponse,
         message: BotMessage
     ) -> WebhookResponse:
         """
@@ -213,36 +212,44 @@ class DingtalkPlatform(BotPlatform):
         """
         if not response.text:
             return WebhookResponse.success()
-        
+
+        # 钉钉 Outgoing Webhook 响应限制在 ~20KB，保险起见截断为 18000 字节
+        text_content = response.text
+        text_bytes = len(text_content.encode('utf-8'))
+        if text_bytes > 18000:
+            # 截断长报告，避免超出 20KB 限制导致网关 40035 错误或网络截断
+            trunc_msg = "\n\n...(报告过长，部分内容已转入后台异步分段推送中，请留意新消息)..."
+            text_content = text_content.encode('utf-8')[:18000].decode('utf-8', 'ignore') + trunc_msg
+
         # 构建响应
         if response.markdown:
             body = {
                 "msgtype": "markdown",
                 "markdown": {
                     "title": "股票分析助手",
-                    "text": response.text,
+                    "text": text_content,
                 }
             }
         else:
             body = {
                 "msgtype": "text",
                 "text": {
-                    "content": response.text,
+                    "content": text_content,
                 }
             }
-        
+
         # @发送者
         if response.at_user and message.user_id:
             body["at"] = {
                 "atUserIds": [message.user_id],
                 "isAtAll": False,
             }
-        
+
         return WebhookResponse.success(body)
-    
+
     def send_by_session_webhook(
-        self, 
-        session_webhook: str, 
+        self,
+        session_webhook: str,
         response: BotResponse,
         message: BotMessage
     ) -> bool:
@@ -262,9 +269,9 @@ class DingtalkPlatform(BotPlatform):
         if not session_webhook:
             logger.warning("[DingTalk] 没有可用的 sessionWebhook")
             return False
-        
+
         import requests
-        
+
         try:
             # 构建消息
             if response.markdown:
@@ -282,21 +289,21 @@ class DingtalkPlatform(BotPlatform):
                         "content": response.text,
                     }
                 }
-            
+
             # @发送者
             if response.at_user and message.user_id:
                 payload["at"] = {
                     "atUserIds": [message.user_id],
                     "isAtAll": False,
                 }
-            
+
             # 发送请求
             resp = requests.post(
                 session_webhook,
                 json=payload,
                 timeout=10
             )
-            
+
             if resp.status_code == 200:
                 result = resp.json()
                 if result.get('errcode') == 0:
@@ -308,7 +315,7 @@ class DingtalkPlatform(BotPlatform):
             else:
                 logger.error(f"[DingTalk] sessionWebhook 请求失败: {resp.status_code}")
                 return False
-                
+
         except Exception as e:
             logger.error(f"[DingTalk] sessionWebhook 发送异常: {e}")
             return False

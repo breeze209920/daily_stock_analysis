@@ -42,9 +42,9 @@ class RulesKnowledgeBase:
         # 查询规则
         rules = await kb.get_rules(category="涨停规则")
     """
-    
+
     COLLECTION = "kb_rules"
-    
+
     CATEGORIES = [
         "涨停规则",
         "板块规则",
@@ -52,17 +52,17 @@ class RulesKnowledgeBase:
         "风险规则",
         "联动规则",
     ]
-    
+
     def __init__(self, db: Optional[AsyncIOMotorDatabase] = None):
         self.db = db
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-    
+
     async def _get_db(self) -> AsyncIOMotorDatabase:
         """获取数据库连接"""
         if self.db is None:
             self.db = get_mongo_manager().db()
         return self.db
-    
+
     async def add_rule(
         self,
         category: str,
@@ -87,7 +87,7 @@ class RulesKnowledgeBase:
             规则ID
         """
         db = await self._get_db()
-        
+
         doc = {
             "category": category,
             "name": name,
@@ -99,13 +99,13 @@ class RulesKnowledgeBase:
             "created_at": datetime.utcnow(),
             "updated_at": datetime.utcnow(),
         }
-        
+
         result = await db[self.COLLECTION].insert_one(doc)
-        
+
         self.logger.info(f"Added rule: {name} ({category})")
-        
+
         return str(result.inserted_id)
-    
+
     async def update_rule(
         self,
         rule_id: str,
@@ -113,28 +113,28 @@ class RulesKnowledgeBase:
     ) -> bool:
         """更新规则"""
         from bson import ObjectId
-        
+
         db = await self._get_db()
-        
+
         updates["updated_at"] = datetime.utcnow()
-        
+
         result = await db[self.COLLECTION].update_one(
             {"_id": ObjectId(rule_id)},
             {"$set": updates},
         )
-        
+
         return result.modified_count > 0
-    
+
     async def delete_rule(self, rule_id: str) -> bool:
         """删除规则"""
         from bson import ObjectId
-        
+
         db = await self._get_db()
-        
+
         result = await db[self.COLLECTION].delete_one({"_id": ObjectId(rule_id)})
-        
+
         return result.deleted_count > 0
-    
+
     async def get_rules(
         self,
         category: Optional[str] = None,
@@ -153,7 +153,7 @@ class RulesKnowledgeBase:
             规则列表
         """
         db = await self._get_db()
-        
+
         query = {}
         if category:
             query["category"] = category
@@ -161,16 +161,16 @@ class RulesKnowledgeBase:
             query["tags"] = {"$all": tags}
         if enabled_only:
             query["enabled"] = True
-        
+
         cursor = db[self.COLLECTION].find(query).sort("priority", -1)
         rules = await cursor.to_list(None)
-        
+
         # 转换 ObjectId
         for rule in rules:
             rule["_id"] = str(rule["_id"])
-        
+
         return rules
-    
+
     async def search_rules(
         self,
         keyword: str,
@@ -187,7 +187,7 @@ class RulesKnowledgeBase:
             匹配的规则列表
         """
         db = await self._get_db()
-        
+
         query = {
             "$or": [
                 {"name": {"$regex": keyword, "$options": "i"}},
@@ -196,15 +196,15 @@ class RulesKnowledgeBase:
             ],
             "enabled": True,
         }
-        
+
         cursor = db[self.COLLECTION].find(query).limit(limit)
         rules = await cursor.to_list(limit)
-        
+
         for rule in rules:
             rule["_id"] = str(rule["_id"])
-        
+
         return rules
-    
+
     async def init_default_rules(self) -> int:
         """
         初始化默认规则
@@ -328,25 +328,25 @@ class RulesKnowledgeBase:
                 "tags": ["中军", "大票"],
             },
         ]
-        
+
         db = await self._get_db()
-        
+
         # 清空现有规则
         await db[self.COLLECTION].delete_many({})
-        
+
         # 添加默认规则
         for rule in default_rules:
             rule["enabled"] = True
             rule["created_at"] = datetime.utcnow()
             rule["updated_at"] = datetime.utcnow()
-        
+
         result = await db[self.COLLECTION].insert_many(default_rules)
-        
+
         # 创建索引
         await db[self.COLLECTION].create_index("category")
         await db[self.COLLECTION].create_index("tags")
         await db[self.COLLECTION].create_index([("category", 1), ("priority", -1)])
-        
+
         self.logger.info(f"Initialized {len(result.inserted_ids)} default rules")
-        
+
         return len(result.inserted_ids)

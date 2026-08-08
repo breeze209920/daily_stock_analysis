@@ -19,7 +19,7 @@ import random
 import time
 from threading import BoundedSemaphore, RLock, Thread
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional, List, Tuple, Dict, Any
 
 import pandas as pd
@@ -30,10 +30,22 @@ from src.services.market_symbol_utils import is_suffix_market_symbol
 from src.services.run_diagnostics import record_provider_run, record_provider_run_started
 from .fundamental_adapter import AkshareFundamentalAdapter
 from .yfinance_fundamental_adapter import YfinanceFundamentalAdapter
-from .realtime_types import CircuitBreaker
+from .realtime_types import CircuitBreaker, ChipDistribution
 
 # 配置日志
 logger = logging.getLogger(__name__)
+
+# 中国市场时区与交易时段判定（供全市场统计/指数本地缓存 TTL 分级使用）
+_CN_TZ = timezone(timedelta(hours=8))
+
+
+def _cn_is_trading_session(now: Optional[datetime] = None) -> bool:
+    """北京时间周一至周五 09:15-15:05 视为交易时段（含集合竞价与收盘）。"""
+    now = now or datetime.now(_CN_TZ)
+    if now.weekday() >= 5:
+        return False
+    hm = now.hour * 100 + now.minute
+    return 915 <= hm <= 1505
 
 
 # === 标准化列名定义 ===
@@ -311,52 +323,48 @@ def canonical_stock_code(code: str) -> str:
 
 class DataFetchError(Exception):
     """数据获取异常基类"""
-    pass
 
 
 class RateLimitError(DataFetchError):
     """API 速率限制异常"""
-    pass
 
 
 class DataSourceUnavailableError(DataFetchError):
     """数据源不可用异常"""
-    pass
 
 
 class BaseFetcher(ABC):
     """
     数据源抽象基类
-    
+
     职责：
     1. 定义统一的数据获取接口
     2. 提供数据标准化方法
     3. 实现通用的技术指标计算
-    
+
     子类实现：
     - _fetch_raw_data(): 从具体数据源获取原始数据
     - _normalize_data(): 将原始数据转换为标准格式
     """
-    
+
     name: str = "BaseFetcher"
     priority: int = 99  # 优先级数字越小越优先
     allow_empty_daily_data: bool = False
-    
+
     @abstractmethod
     def _fetch_raw_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
         """
         从数据源获取原始数据（子类必须实现）
-        
+
         Args:
             stock_code: 股票代码，如 '600519', '000001'
             start_date: 开始日期，格式 'YYYY-MM-DD'
             end_date: 结束日期，格式 'YYYY-MM-DD'
-            
+
         Returns:
             原始数据 DataFrame（列名因数据源而异）
         """
-        pass
-    
+
     @abstractmethod
     def _normalize_data(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
         """
@@ -365,7 +373,6 @@ class BaseFetcher(ABC):
         将不同数据源的列名统一为：
         ['date', 'open', 'high', 'low', 'close', 'volume', 'amount', 'pct_chg']
         """
-        pass
 
     def get_main_indices(self, region: str = "cn") -> Optional[List[Dict[str, Any]]]:
         """
@@ -422,6 +429,15 @@ class BaseFetcher(ABC):
         """
         return None
 
+    def get_region_rankings(self, n: int = 5) -> Optional[Tuple[List[Dict], List[Dict]]]:
+        """
+        获取地域板块涨跌榜。
+
+        Returns:
+            Tuple: (领涨地域板块列表, 领跌地域板块列表)
+        """
+        return None
+
     def get_hot_stocks(self, n: int = 10) -> Optional[List[Dict[str, Any]]]:
         """
         获取市场人气股榜。
@@ -447,33 +463,33 @@ class BaseFetcher(ABC):
 
     def get_daily_data(
         self,
-        stock_code: str, 
+        stock_code: str,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
         days: int = 30
     ) -> pd.DataFrame:
         """
         获取日线数据（统一入口）
-        
+
         流程：
         1. 计算日期范围
         2. 调用子类获取原始数据
         3. 标准化列名
         4. 计算技术指标
-        
+
         Args:
             stock_code: 股票代码
             start_date: 开始日期（可选）
             end_date: 结束日期（可选，默认今天）
             days: 获取天数（当 start_date 未指定时使用）
-            
+
         Returns:
             标准化的 DataFrame，包含技术指标
         """
         # 计算日期范围
         if end_date is None:
             end_date = datetime.now().strftime('%Y-%m-%d')
-        
+
         if start_date is None:
             # 默认获取最近 30 个交易日（按日历日估算，多取一些）
             from datetime import timedelta
@@ -482,11 +498,11 @@ class BaseFetcher(ABC):
 
         request_start = time.time()
         logger.info(f"[{self.name}] 开始获取 {stock_code} 日线数据: 范围={start_date} ~ {end_date}")
-        
+
         try:
             # Step 1: 获取原始数据
             raw_df = self._fetch_raw_data(stock_code, start_date, end_date)
-            
+
             if raw_df is None:
                 raise DataFetchError(f"[{self.name}] 未获取到 {stock_code} 的数据")
             if raw_df.empty:
@@ -498,13 +514,13 @@ class BaseFetcher(ABC):
                 if self.allow_empty_daily_data:
                     return pd.DataFrame(columns=STANDARD_COLUMNS)
                 raise DataFetchError(f"[{self.name}] 未获取到 {stock_code} 的数据")
-            
+
             # Step 2: 标准化列名
             df = self._normalize_data(raw_df, stock_code)
-            
+
             # Step 3: 数据清洗
             df = self._clean_data(df)
-            
+
             # Step 4: 计算技术指标
             df = self._calculate_indicators(df)
 
@@ -514,7 +530,7 @@ class BaseFetcher(ABC):
                 f"rows={len(df)}, elapsed={elapsed:.2f}s"
             )
             return df
-            
+
         except Exception as e:
             elapsed = time.time() - request_start
             error_type, error_reason = summarize_exception(e)
@@ -523,11 +539,11 @@ class BaseFetcher(ABC):
                 f"error_type={error_type}, elapsed={elapsed:.2f}s, reason={error_reason}"
             )
             raise DataFetchError(f"[{self.name}] {stock_code}: {error_reason}") from e
-    
+
     def _clean_data(self, df: pd.DataFrame) -> pd.DataFrame:
         """
         数据清洗
-        
+
         处理：
         1. 确保日期列格式正确
         2. 数值类型转换
@@ -535,40 +551,40 @@ class BaseFetcher(ABC):
         4. 按日期排序
         """
         df = df.copy()
-        
+
         # 确保日期列为 datetime 类型
         if 'date' in df.columns:
             df['date'] = pd.to_datetime(df['date'])
-        
+
         # 数值列类型转换
         numeric_cols = ['open', 'high', 'low', 'close', 'volume', 'amount', 'pct_chg']
         for col in numeric_cols:
             if col in df.columns:
                 df[col] = pd.to_numeric(df[col], errors='coerce')
-        
+
         # 去除关键列为空的行
         df = df.dropna(subset=['close', 'volume'])
-        
+
         # 按日期升序排序
         df = df.sort_values('date', ascending=True).reset_index(drop=True)
-        
+
         return df
-    
+
     def _calculate_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
         """
         计算技术指标
-        
+
         计算指标：
         - MA5, MA10, MA20: 移动平均线
         - Volume_Ratio: 量比（今日成交量 / 5日平均成交量）
         """
         df = df.copy()
-        
+
         # 移动平均线
         df['ma5'] = df['close'].rolling(window=5, min_periods=1).mean()
         df['ma10'] = df['close'].rolling(window=10, min_periods=1).mean()
         df['ma20'] = df['close'].rolling(window=20, min_periods=1).mean()
-        
+
         # 量比：当日成交量 / 5日平均成交量
         # 注意：此处的 volume_ratio 是“日线成交量 / 前5日均量(shift 1)”的相对倍数，
         # 与部分交易软件口径的“分时量比（同一时刻对比）”不同，含义更接近“放量倍数”。
@@ -576,19 +592,19 @@ class BaseFetcher(ABC):
         avg_volume_5 = df['volume'].rolling(window=5, min_periods=1).mean()
         df['volume_ratio'] = df['volume'] / avg_volume_5.shift(1)
         df['volume_ratio'] = df['volume_ratio'].fillna(1.0)
-        
+
         # 保留2位小数
         for col in ['ma5', 'ma10', 'ma20', 'volume_ratio']:
             if col in df.columns:
                 df[col] = df[col].round(2)
-        
+
         return df
-    
+
     @staticmethod
     def random_sleep(min_seconds: float = 1.0, max_seconds: float = 3.0) -> None:
         """
         智能随机休眠（Jitter）
-        
+
         防封禁策略：模拟人类行为的随机延迟
         在请求之间加入不规则的等待时间
         """
@@ -600,12 +616,12 @@ class BaseFetcher(ABC):
 class DataFetcherManager:
     """
     数据源策略管理器
-    
+
     职责：
     1. 管理多个数据源（按优先级排序）
     2. 自动故障切换（Failover）
     3. 提供统一的数据获取接口
-    
+
     切换策略：
     - 优先使用高优先级数据源
     - 失败后自动切换到下一个
@@ -630,15 +646,26 @@ class DataFetcherManager:
     _CONCEPT_RANKINGS_EMPTY_CACHE_TTL_SECONDS = 30.0
     _concept_rankings_cache_lock = RLock()
     _concept_rankings_cache: Dict[int, Tuple[float, List[Dict], List[Dict]]] = {}
-    
-    _DAILY_DATA_CACHE_TTL_SECONDS = 180.0
-    _daily_data_cache_lock = RLock()
-    _daily_data_cache: Dict[str, Tuple[float, pd.DataFrame, str]] = {}
+    _REGION_RANKINGS_CACHE_TTL_SECONDS = 300.0
+    _REGION_RANKINGS_EMPTY_CACHE_TTL_SECONDS = 30.0
+    _region_rankings_cache_lock = RLock()
+    _region_rankings_cache: Dict[int, Tuple[float, List[Dict], List[Dict]]] = {}
+    # 全市场统计/主要指数本地缓存（缓解远端限流：盘中短 TTL 保新鲜，非交易时段长 TTL 保上一快照）
+    _MARKET_STATS_CACHE_TTL_TRADING_SECONDS = 60.0
+    _MARKET_STATS_CACHE_TTL_IDLE_SECONDS = 3600.0
+    _MARKET_STATS_EMPTY_CACHE_TTL_SECONDS = 30.0
+    _market_stats_cache_lock = RLock()
+    _market_stats_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+    _MAIN_INDICES_CACHE_TTL_TRADING_SECONDS = 30.0
+    _MAIN_INDICES_CACHE_TTL_IDLE_SECONDS = 3600.0
+    _MAIN_INDICES_EMPTY_CACHE_TTL_SECONDS = 30.0
+    _main_indices_cache_lock = RLock()
+    _main_indices_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
 
     def __init__(self, fetchers: Optional[List[BaseFetcher]] = None):
         """
         初始化管理器
-        
+
         Args:
             fetchers: 数据源列表（可选，默认按优先级自动创建）
         """
@@ -649,7 +676,7 @@ class DataFetcherManager:
         self._fetcher_call_locks_lock = RLock()
         self._stock_name_cache: Dict[str, str] = {}
         self._stock_name_cache_lock = RLock()
-        
+
         if fetchers:
             # 按优先级排序
             self._fetchers = sorted(fetchers, key=lambda f: f.priority)
@@ -952,7 +979,7 @@ class DataFetcherManager:
                 expired_keys = [
                     key
                     for key, value in cache_items
-                    if now_ts - float(value.get("ts", 0)) > ttl_seconds
+                    if now_ts > value.get("expire_at", float(value.get("ts", 0)) + ttl_seconds)
                 ]
                 for key in expired_keys:
                     self._fundamental_cache.pop(key, None)
@@ -1139,7 +1166,7 @@ class DataFetcherManager:
             board_name = str(raw_data).strip()
             return [{"name": board_name}]
         return []
-    
+
     def _init_default_fetchers(self) -> None:
         """
         初始化默认数据源列表
@@ -1234,7 +1261,7 @@ class DataFetcherManager:
         # 构建优先级说明
         priority_info = ", ".join([f"{f.name}(P{f.priority})" for f in self._get_fetchers_snapshot()])
         logger.info(f"已初始化 {len(self._fetchers)} 个数据源（按优先级）: {priority_info}")
-    
+
     def add_fetcher(self, fetcher: BaseFetcher) -> None:
         """添加数据源并重新排序"""
         self._ensure_concurrency_guards()
@@ -1242,9 +1269,9 @@ class DataFetcherManager:
             self._fetchers.append(fetcher)
             self._fetchers.sort(key=lambda f: f.priority)
             self._refresh_fetcher_indexes_locked()
-    
+
     def get_daily_data(
-        self, 
+        self,
         stock_code: str,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
@@ -1252,23 +1279,23 @@ class DataFetcherManager:
     ) -> Tuple[pd.DataFrame, str]:
         """
         获取日线数据（自动切换数据源）
-        
+
         故障切换策略：
         1. 美股指数/美股股票直接路由到 YfinanceFetcher
         2. 其他代码从最高优先级数据源开始尝试
         3. 捕获异常后自动切换到下一个
         4. 记录每个数据源的失败原因
         5. 所有数据源失败后抛出详细异常
-        
+
         Args:
             stock_code: 股票代码
             start_date: 开始日期
             end_date: 结束日期
             days: 获取天数
-            
+
         Returns:
             Tuple[DataFrame, str]: (数据, 成功的数据源名称)
-            
+
         Raises:
             DataFetchError: 所有数据源都失败时抛出
         """
@@ -1285,19 +1312,6 @@ class DataFetcherManager:
         fetchers = self._get_fetchers_snapshot()
         errors = []
         request_start = time.time()
-        
-        # --- 缓存检查 ---
-        cache_key = f"{stock_code}_{start_date}_{end_date}_{days}"
-        with self._daily_data_cache_lock:
-            cached_data = self._daily_data_cache.get(cache_key)
-            if cached_data is not None:
-                expire_at, df, provider_name = cached_data
-                if time.time() < expire_at:
-                    logger.info(f"[缓存命中] {stock_code} 日线数据 (来源: {provider_name})")
-                    return df.copy(), provider_name
-                else:
-                    del self._daily_data_cache[cache_key]
-        # --- 缓存检查结束 ---
 
         # 快速路径：美股使用专用数据源路由；港股先过滤不支持港股日线的数据源
         #   - 配置长桥凭据后: Longbridge 为首选, YFinance/AkShare 兜底
@@ -1377,14 +1391,6 @@ class DataFetcherManager:
                                 latency_ms=duration_ms,
                                 record_count=len(df),
                             )
-                            # --- 写入缓存 ---
-                            with self._daily_data_cache_lock:
-                                now = time.time()
-                                keys_to_delete = [k for k, v in self._daily_data_cache.items() if v[0] <= now]
-                                for k in keys_to_delete:
-                                    del self._daily_data_cache[k]
-                                self._daily_data_cache[cache_key] = (now + self._DAILY_DATA_CACHE_TTL_SECONDS, df.copy(), fetcher.name)
-                            
                             elapsed = time.time() - request_start
                             logger.info(
                                 f"[数据源完成] {stock_code} 使用 [{fetcher.name}] 获取成功: "
@@ -1454,7 +1460,7 @@ class DataFetcherManager:
                     end_date=end_date,
                     days=days
                 )
-                
+
                 if df is not None and not df.empty:
                     # ---- 注入实时行情，对齐最新收盘价 ----
                     try:
@@ -1466,9 +1472,9 @@ class DataFetcherManager:
                             today_str = datetime.date.today().strftime("%Y-%m-%d")
                             last_ts = pd.to_datetime(df["date"].iloc[-1])
                             last_ts_str = last_ts.strftime("%Y-%m-%d")
-                            
+
                             is_updated = False
-                            
+
                             if last_ts_str < today_str:
                                 # 数据源滞后，追加今天的新K线
                                 logger.info(f"[数据源对齐] {stock_code} 追加实时行情: {today_str} 收盘价 {rt_quote.price}")
@@ -1500,7 +1506,7 @@ class DataFetcherManager:
                                 if rt_quote.amount: df.at[last_idx, 'amount'] = rt_quote.amount
                                 if rt_quote.change_pct: df.at[last_idx, 'pct_chg'] = rt_quote.change_pct
                                 is_updated = True
-                                
+
                             if is_updated:
                                 # 重新计算技术指标以反映最新价格
                                 df = self._call_fetcher_method(fetcher, "_calculate_indicators", df)
@@ -1523,11 +1529,6 @@ class DataFetcherManager:
                         f"rows={len(df)}, elapsed={elapsed:.2f}s"
                     )
                     self._record_daily_source_success(fetcher, market)
-                    
-                    # --- 写入缓存 ---
-                    with self._daily_data_cache_lock:
-                        expire_at = time.time() + self._DAILY_DATA_CACHE_TTL_SECONDS
-                        self._daily_data_cache[cache_key] = (expire_at, df.copy(), fetcher.name)
 
                     return df, fetcher.name
                 duration_ms = int((time.time() - attempt_start) * 1000)
@@ -1570,35 +1571,35 @@ class DataFetcherManager:
                     logger.info(f"[数据源切换] {stock_code}: [{fetcher.name}] -> [{next_fetcher.name}]")
                 # 继续尝试下一个数据源
                 continue
-        
+
         # 所有数据源都失败
         error_summary = f"所有数据源获取 {stock_code} 失败:\n" + "\n".join(errors)
         elapsed = time.time() - request_start
         logger.error(f"[数据源终止] {stock_code} 获取失败: elapsed={elapsed:.2f}s\n{error_summary}")
         raise DataFetchError(error_summary)
-    
+
     @property
     def available_fetchers(self) -> List[str]:
         """返回可用数据源名称列表"""
         return [f.name for f in self._get_fetchers_snapshot()]
-    
+
     def prefetch_realtime_quotes(self, stock_codes: List[str]) -> int:
         """
         批量预取实时行情数据（在分析开始前调用）
-        
+
         策略：
         1. 检查优先级中是否包含适合预取的数据源（efinance/akshare_em/tushare/tickflow）
         2. 如果不包含，跳过预取（新浪/腾讯是单股票查询，无需预取）
         3. 如果自选股数量 >= 5 且使用可预取数据源，则预取填充缓存
-        
+
         这样做的好处：
         - 使用新浪/腾讯时：每只股票独立查询，无全量拉取问题
         - 使用 efinance/东财/Tushare 时：预取一次，后续缓存命中
         - 使用 TickFlow 时：按当前自选股批量预取，避免逐股重复请求
-        
+
         Args:
             stock_codes: 待分析的股票代码列表
-            
+
         Returns:
             预取的股票数量（0 表示跳过预取）
         """
@@ -1618,13 +1619,13 @@ class DataFetcherManager:
         if not config.enable_realtime_quote:
             logger.debug("[预取] component=realtime_prefetch action=skip reason=realtime_quote_disabled")
             return 0
-        
+
         # 检查优先级中是否包含适合批量预取的数据源
         # efinance/akshare_em/tushare 通过一次调用填充全市场缓存；
         # tickflow 通过 symbols 批量接口预取当前自选股缓存。
         priority = config.realtime_source_priority.lower()
         prefetch_sources = ['efinance', 'akshare_em', 'tushare', 'tickflow']
-        
+
         # 如果优先级中前两个都不是可预取数据源，跳过预取
         # 因为新浪/腾讯是单股票查询，不需要预取
         priority_list = [s.strip() for s in priority.split(',')]
@@ -1633,7 +1634,7 @@ class DataFetcherManager:
             if source in prefetch_sources:
                 first_prefetch_source_index = i
                 break
-        
+
         # 如果没有可预取数据源，跳过预取
         if first_prefetch_source_index is None:
             logger.info(
@@ -1641,7 +1642,7 @@ class DataFetcherManager:
                 priority,
             )
             return 0
-        
+
         # 如果股票数量少于 5 个，不进行批量预取（逐个查询更高效）
         if len(stock_codes) < 5:
             logger.info(
@@ -1651,7 +1652,7 @@ class DataFetcherManager:
                 priority_list[first_prefetch_source_index],
             )
             return 0
-        
+
         prefetch_source = priority_list[first_prefetch_source_index]
         logger.info(
             "[预取] component=realtime_prefetch action=start stock_count=%d prefetch_source=%s first_code=%s",
@@ -1659,7 +1660,7 @@ class DataFetcherManager:
             prefetch_source,
             stock_codes[0],
         )
-        
+
         # TickFlow 使用 symbols 批量接口；其他可预取源通过首次查询触发自身缓存。
         if prefetch_source == "tickflow":
             fetcher = self._get_fetcher_by_name("TickFlowFetcher", capability="realtime_quote")
@@ -1686,7 +1687,7 @@ class DataFetcherManager:
             # 用第一只股票触发全量拉取
             first_code = stock_codes[0]
             quote = self.get_realtime_quote(first_code)
-            
+
             if quote:
                 logger.info(
                     "[预取] component=realtime_prefetch action=complete status=success "
@@ -1703,7 +1704,7 @@ class DataFetcherManager:
                     prefetch_source,
                 )
                 return 0
-                
+
         except Exception as e:
             logger.error(
                 "[预取] component=realtime_prefetch action=complete status=error "
@@ -1805,11 +1806,11 @@ class DataFetcherManager:
         setattr(quote, "stale_seconds", stale_seconds)
         setattr(quote, "is_stale", stale_seconds > int(ttl))
         return quote
-    
+
     def get_realtime_quote(self, stock_code: str, *, log_final_failure: bool = True, force_refresh: bool = False):
         """
         获取实时行情数据（自动故障切换）
-        
+
         故障切换策略（按配置的优先级）：
         1. 美股：使用 YfinanceFetcher.get_realtime_quote()
         2. EfinanceFetcher.get_realtime_quote()
@@ -1817,13 +1818,13 @@ class DataFetcherManager:
         4. AkshareFetcher.get_realtime_quote(source="sina") - 新浪
         5. AkshareFetcher.get_realtime_quote(source="tencent") - 腾讯
         6. 返回 None（降级兜底）
-        
+
         Args:
             stock_code: 股票代码
             log_final_failure: Whether to emit the final "all sources failed"
                 summary log when no realtime quote is available.
             force_refresh: Whether to force bypass cache.
-            
+
         Returns:
             UnifiedRealtimeQuote 对象，所有数据源都失败则返回 None
         """
@@ -1906,28 +1907,28 @@ class DataFetcherManager:
             if log_final_failure:
                 logger.info(f"[实时行情] {market_label} {stock_code} 无可用数据源")
             return None
-        
+
         # 获取配置的数据源优先级
         source_priority = [
             source.strip().lower()
             for source in config.realtime_source_priority.split(',')
             if source.strip()
         ]
-        
+
         errors = []
         failed_sources: List[str] = []
         # primary_quote holds the first successful result; we may supplement
         # missing fields (volume_ratio, turnover_rate, etc.) from later sources.
         primary_quote = None
         primary_fallback_from: Optional[str] = None
-        
+
         for source_index, source in enumerate(source_priority):
             attempt_start = time.time()
             fallback_to = source_priority[source_index + 1] if source_index + 1 < len(source_priority) else None
             fetcher = None
             try:
                 quote = None
-                
+
                 if source == "efinance":
                     fetcher = self._get_fetcher_by_name("EfinanceFetcher", capability="realtime_quote")
                     if fetcher is not None and hasattr(fetcher, 'get_realtime_quote'):
@@ -1937,7 +1938,7 @@ class DataFetcherManager:
                             operation="get_realtime_quote",
                         )
                         quote = self._call_fetcher_method(fetcher, 'get_realtime_quote', stock_code, force_refresh=force_refresh)
-                
+
                 elif source == "akshare_em":
                     fetcher = self._get_fetcher_by_name("AkshareFetcher", capability="realtime_quote")
                     if fetcher is not None and hasattr(fetcher, 'get_realtime_quote'):
@@ -1947,7 +1948,7 @@ class DataFetcherManager:
                             operation="get_realtime_quote",
                         )
                         quote = self._call_fetcher_method(fetcher, 'get_realtime_quote', stock_code, source="em", force_refresh=force_refresh)
-                
+
                 elif source == "akshare_sina":
                     fetcher = self._get_fetcher_by_name("AkshareFetcher", capability="realtime_quote")
                     if fetcher is not None and hasattr(fetcher, 'get_realtime_quote'):
@@ -1957,7 +1958,7 @@ class DataFetcherManager:
                             operation="get_realtime_quote",
                         )
                         quote = self._call_fetcher_method(fetcher, 'get_realtime_quote', stock_code, source="sina", force_refresh=force_refresh)
-                
+
                 elif source in ("tencent", "akshare_qq"):
                     fetcher = self._get_fetcher_by_name("AkshareFetcher", capability="realtime_quote")
                     if fetcher is not None and hasattr(fetcher, 'get_realtime_quote'):
@@ -1967,7 +1968,7 @@ class DataFetcherManager:
                             operation="get_realtime_quote",
                         )
                         quote = self._call_fetcher_method(fetcher, 'get_realtime_quote', stock_code, source="tencent", force_refresh=force_refresh)
-                
+
                 elif source == "tushare":
                     fetcher = self._get_fetcher_by_name("TushareFetcher", capability="realtime_quote")
                     if fetcher is not None and hasattr(fetcher, 'get_realtime_quote'):
@@ -1989,7 +1990,7 @@ class DataFetcherManager:
                         quote = self._call_fetcher_method(fetcher, 'get_realtime_quote', raw_stock_code or stock_code, force_refresh=force_refresh)
 
                 provider_name = fetcher.name if fetcher is not None else source
-                
+
                 if quote is not None and quote.has_basic_data():
                     record_provider_run(
                         data_type="realtime_quote",
@@ -2041,7 +2042,7 @@ class DataFetcherManager:
                     )
                     if primary_quote is None:
                         failed_sources.append(source)
-                    
+
             except Exception as e:
                 error_msg = f"[{source}] 失败: {str(e)}"
                 error_type, error_reason = summarize_exception(e)
@@ -2060,7 +2061,7 @@ class DataFetcherManager:
                 if primary_quote is None:
                     failed_sources.append(source)
                 continue
-        
+
         # Return primary even if some fields are still missing
         if primary_quote is not None:
             return self._enrich_realtime_quote(
@@ -2338,7 +2339,7 @@ class DataFetcherManager:
             today = date.today()
             start = today - timedelta(days=90)
             bars = db.get_data_range(stock_code, start, today)
-            if not bars or len(bars) < 5:
+            if not bars or len(bars) < 3:
                 logger.debug(f"[筹码估算] {stock_code} 本地K线不足，跳过估算")
                 return None
 
@@ -2406,19 +2407,19 @@ class DataFetcherManager:
     def get_stock_name(self, stock_code: str, allow_realtime: bool = True) -> Optional[str]:
         """
         获取股票中文名称（自动切换数据源）
-        
+
         尝试从多个数据源获取股票名称：
         1. 先从内存缓存中获取（如果有）
         2. 再尝试本地维护映射与 stocks.index.json 索引
         3. 然后按需查询实时行情
         4. 依次尝试各个数据源的 get_stock_name 方法
-        
+
         Args:
             stock_code: 股票代码
             allow_realtime: Whether to query realtime quote first. Set False when
                 caller only wants lightweight prefetch without triggering heavy
                 realtime source calls.
-            
+
         Returns:
             股票中文名称，所有数据源都失败则返回 None
         """
@@ -2431,7 +2432,7 @@ class DataFetcherManager:
         cached_name = self._get_cached_stock_name(stock_code)
         if cached_name is not None:
             return cached_name
-        
+
         if is_meaningful_stock_name(static_name, stock_code):
             return self._cache_stock_name(stock_code, static_name) or static_name
 
@@ -2565,19 +2566,19 @@ class DataFetcherManager:
     def batch_get_stock_names(self, stock_codes: List[str]) -> Dict[str, str]:
         """
         批量获取股票中文名称
-        
+
         先尝试从支持批量查询的数据源获取股票列表，
         然后再逐个查询缺失的股票名称。
-        
+
         Args:
             stock_codes: 股票代码列表
-            
+
         Returns:
             {股票代码: 股票名称} 字典
         """
         result = {}
         missing_codes = set(stock_codes)
-        
+
         # 1. 先检查缓存
         self._ensure_concurrency_guards()
         with self._stock_name_cache_lock:
@@ -2586,10 +2587,10 @@ class DataFetcherManager:
                 if cached_name is not None:
                     result[code] = cached_name
                     missing_codes.discard(code)
-        
+
         if not missing_codes:
             return result
-        
+
         # 2. 尝试批量获取股票列表
         for fetcher in self._get_fetchers_snapshot():
             if not hasattr(fetcher, 'get_stock_list') or not missing_codes:
@@ -2612,27 +2613,36 @@ class DataFetcherManager:
                     if cache_updates:
                         with self._stock_name_cache_lock:
                             self._stock_name_cache.update(cache_updates)
-                    
+
                     if not missing_codes:
                         break
-                    
+
                     logger.info(f"[股票名称] 从 {fetcher.name} 批量获取完成，剩余 {len(missing_codes)} 个待查")
             except Exception as e:
                 logger.debug(f"[股票名称] {fetcher.name} 批量获取失败: {e}")
                 continue
-        
+
         # 3. 逐个获取剩余的
         for code in list(missing_codes):
             name = self.get_stock_name(code)
             if name:
                 result[code] = name
                 missing_codes.discard(code)
-        
+
         logger.info(f"[股票名称] 批量获取完成，成功 {len(result)}/{len(stock_codes)}")
         return result
 
-    def get_main_indices(self, region: str = "cn") -> List[Dict[str, Any]]:
-        """获取主要指数实时行情（自动切换数据源）"""
+    def get_main_indices(self, region: str = "cn", *, force_refresh: bool = False) -> List[Dict[str, Any]]:
+        """获取主要指数实时行情（自动切换数据源 + 本地 TTL 缓存缓解限流）。"""
+        key = str(region or "cn")
+        now = time.monotonic()
+        with self.__class__._main_indices_cache_lock:
+            cached = self.__class__._main_indices_cache.get(key)
+            if not force_refresh and cached and cached[0] > now:
+                logger.debug("[指数行情] 命中本地缓存 region=%s", key)
+                return [dict(r) for r in cached[1]]
+
+        data: List[Dict[str, Any]] = []
         if region == "cn":
             tickflow_fetcher = self._get_tickflow_fetcher()
             if tickflow_fetcher is not None:
@@ -2640,26 +2650,53 @@ class DataFetcherManager:
                     data = tickflow_fetcher.get_main_indices(region=region)
                     if data:
                         logger.info("[TickFlowFetcher] 获取指数行情成功")
-                        return data
                 except Exception as e:
                     logger.warning(f"[TickFlowFetcher] 获取指数行情失败: {e}")
 
-        for fetcher in self._fetchers:
-            if region == "cn" and fetcher.name == "TickFlowFetcher":
-                continue
-            try:
-                data = fetcher.get_main_indices(region=region)
-                if data:
-                    logger.info(f"[{fetcher.name}] 获取指数行情成功")
-                    return data
-            except Exception as e:
-                logger.warning(f"[{fetcher.name}] 获取指数行情失败: {e}")
-                continue
-        return []
+        if not data:
+            for fetcher in self._fetchers:
+                if region == "cn" and fetcher.name == "TickFlowFetcher":
+                    continue
+                try:
+                    data = fetcher.get_main_indices(region=region)
+                    if data:
+                        logger.info(f"[{fetcher.name}] 获取指数行情成功")
+                        break
+                except Exception as e:
+                    logger.warning(f"[{fetcher.name}] 获取指数行情失败: {e}")
+                    continue
 
-    def get_market_stats(self, *, purpose: str = "unspecified") -> Dict[str, Any]:
-        """获取市场涨跌统计（自动切换数据源）"""
+        if data:
+            ttl = (
+                self.__class__._MAIN_INDICES_CACHE_TTL_TRADING_SECONDS
+                if region == "cn" and _cn_is_trading_session()
+                else self.__class__._MAIN_INDICES_CACHE_TTL_IDLE_SECONDS
+            )
+        else:
+            ttl = self.__class__._MAIN_INDICES_EMPTY_CACHE_TTL_SECONDS
+        cached_rows = [dict(r) for r in data]
+        with self.__class__._main_indices_cache_lock:
+            self.__class__._main_indices_cache[key] = (time.monotonic() + ttl, cached_rows)
+        return cached_rows
+
+    @classmethod
+    def clear_main_indices_cache_for_tests(cls) -> None:
+        with cls._main_indices_cache_lock:
+            cls._main_indices_cache.clear()
+
+    def get_market_stats(self, *, purpose: str = "unspecified", force_refresh: bool = False) -> Dict[str, Any]:
+        """获取市场涨跌统计（自动切换数据源 + 本地 TTL 缓存缓解限流）。"""
         logger.info("[MarketStats] component=market_stats action=start purpose=%s", purpose)
+        # 按中国自然日缓存：盘中短 TTL 保新鲜，非交易时段长 TTL 保留上一交易日快照（开盘前研判直接用）
+        key = datetime.now(_CN_TZ).strftime("%Y-%m-%d")
+        now = time.monotonic()
+        with self.__class__._market_stats_cache_lock:
+            cached = self.__class__._market_stats_cache.get(key)
+            if not force_refresh and cached and cached[0] > now:
+                logger.debug("[MarketStats] 命中本地缓存 date=%s", key)
+                return dict(cached[1])
+
+        data: Dict[str, Any] = {}
         tickflow_fetcher = self._get_tickflow_fetcher()
         if tickflow_fetcher is not None:
             started_at = time.monotonic()
@@ -2673,13 +2710,13 @@ class DataFetcherManager:
                         purpose,
                         elapsed,
                     )
-                    return data
-                logger.info(
-                    "[MarketStats] component=market_stats action=provider_empty "
-                    "purpose=%s provider=TickFlowFetcher elapsed=%.2fs",
-                    purpose,
-                    elapsed,
-                )
+                else:
+                    logger.info(
+                        "[MarketStats] component=market_stats action=provider_empty "
+                        "purpose=%s provider=TickFlowFetcher elapsed=%.2fs",
+                        purpose,
+                        elapsed,
+                    )
             except Exception as e:
                 elapsed = time.monotonic() - started_at
                 logger.warning(
@@ -2690,42 +2727,69 @@ class DataFetcherManager:
                     e,
                 )
 
-        for fetcher in self._fetchers:
-            if fetcher.name == "TickFlowFetcher":
-                continue
-            started_at = time.monotonic()
-            try:
-                data = fetcher.get_market_stats()
-                elapsed = time.monotonic() - started_at
-                if data:
+        if not data:
+            for fetcher in self._fetchers:
+                if fetcher.name == "TickFlowFetcher":
+                    continue
+                started_at = time.monotonic()
+                try:
+                    data = fetcher.get_market_stats()
+                    elapsed = time.monotonic() - started_at
+                    if data:
+                        logger.info(
+                            "[MarketStats] component=market_stats action=provider_success "
+                            "purpose=%s provider=%s elapsed=%.2fs",
+                            purpose,
+                            fetcher.name,
+                            elapsed,
+                        )
+                        break
                     logger.info(
-                        "[MarketStats] component=market_stats action=provider_success "
+                        "[MarketStats] component=market_stats action=provider_empty "
                         "purpose=%s provider=%s elapsed=%.2fs",
                         purpose,
                         fetcher.name,
                         elapsed,
                     )
-                    return data
-                logger.info(
-                    "[MarketStats] component=market_stats action=provider_empty "
-                    "purpose=%s provider=%s elapsed=%.2fs",
-                    purpose,
-                    fetcher.name,
-                    elapsed,
-                )
-            except Exception as e:
-                elapsed = time.monotonic() - started_at
-                logger.warning(
-                    "[MarketStats] component=market_stats action=provider_failed "
-                    "purpose=%s provider=%s elapsed=%.2fs error=%s",
-                    purpose,
-                    fetcher.name,
-                    elapsed,
-                    e,
-                )
-                continue
-        logger.warning("[MarketStats] component=market_stats action=complete status=empty purpose=%s", purpose)
-        return {}
+                except Exception as e:
+                    elapsed = time.monotonic() - started_at
+                    logger.warning(
+                        "[MarketStats] component=market_stats action=provider_failed "
+                        "purpose=%s provider=%s elapsed=%.2fs error=%s",
+                        purpose,
+                        fetcher.name,
+                        elapsed,
+                        e,
+                    )
+                    continue
+
+        data = data or {}
+        if not data:
+            logger.warning("[MarketStats] component=market_stats action=complete status=empty purpose=%s", purpose)
+
+        if data:
+            ttl = (
+                self.__class__._MARKET_STATS_CACHE_TTL_TRADING_SECONDS
+                if _cn_is_trading_session()
+                else self.__class__._MARKET_STATS_CACHE_TTL_IDLE_SECONDS
+            )
+        else:
+            ttl = self.__class__._MARKET_STATS_EMPTY_CACHE_TTL_SECONDS
+        cached_stats = dict(data)
+        with self.__class__._market_stats_cache_lock:
+            self.__class__._market_stats_cache[key] = (time.monotonic() + ttl, cached_stats)
+        return cached_stats
+
+    @classmethod
+    def clear_market_stats_cache_for_tests(cls) -> None:
+        with cls._market_stats_cache_lock:
+            cls._market_stats_cache.clear()
+
+    def warmup_market_snapshot(self, region: str = "cn") -> Dict[str, Any]:
+        """开盘前预拉：提前填充全市场统计与主要指数本地缓存，缓解分析高峰远端限流。"""
+        stats = self.get_market_stats(purpose="warmup")
+        self.get_main_indices(region=region)
+        return stats
 
     def _run_with_timeout(
         self,
@@ -2940,7 +3004,7 @@ class DataFetcherManager:
     def _build_market_not_supported(self, market: str, reason: str) -> Dict[str, Any]:
         blocks = {
             "valuation": self._build_fundamental_block(
-                "partial" if market == "etf" else "not_supported",
+                "partial" if market == "et" else "not_supported",
                 {},
                 [{"provider": "fundamental_pipeline", "result": "not_supported", "duration_ms": 0}],
                 [reason],
@@ -2984,7 +3048,7 @@ class DataFetcherManager:
         }
         return {
             "market": market,
-            "status": "partial" if market == "etf" else "not_supported",
+            "status": "partial" if market == "et" else "not_supported",
             "coverage": {
                 block: blocks[block]["status"] for block in blocks
             },
@@ -3033,7 +3097,7 @@ class DataFetcherManager:
         result_ctx: Dict[str, Any] = {
             "market": market,
             "provider": "yfinance",
-            "as_of": datetime.now(timezone.utc).isoformat(),
+            "as_o": datetime.now(timezone.utc).isoformat(),
             "data_quality": "unavailable",
             "missing_fields": [],
             "valuation": {},
@@ -3248,6 +3312,7 @@ class DataFetcherManager:
             with self._fundamental_cache_lock:
                 self._fundamental_cache[cache_key] = {
                     "ts": time.time(),
+                    "expire_at": time.time() + cache_ttl,
                     "context": result_ctx,
                 }
             self._prune_fundamental_cache(cache_ttl, cache_max_entries)
@@ -3582,6 +3647,7 @@ class DataFetcherManager:
             with self._fundamental_cache_lock:
                 self._fundamental_cache[cache_key] = {
                     "ts": time.time(),
+                    "expire_at": time.time() + cache_ttl,
                     "context": result_ctx,
                 }
             self._prune_fundamental_cache(cache_ttl, cache_max_entries)
@@ -3875,6 +3941,62 @@ class DataFetcherManager:
             cached_top = self._copy_ranking_rows(top)
             cached_bottom = self._copy_ranking_rows(bottom)
             self.__class__._concept_rankings_cache[normalized_n] = (
+                time.monotonic() + ttl,
+                cached_top,
+                cached_bottom,
+            )
+            return self._copy_ranking_rows(cached_top), self._copy_ranking_rows(cached_bottom)
+
+    @classmethod
+    def clear_region_rankings_cache_for_tests(cls) -> None:
+        with cls._region_rankings_cache_lock:
+            cls._region_rankings_cache.clear()
+
+    def get_region_rankings(self, n: int = 5) -> Tuple[List[Dict], List[Dict]]:
+        """获取地域板块涨跌榜（自动切换数据源）。"""
+        try:
+            normalized_n = int(n)
+        except (TypeError, ValueError):
+            normalized_n = 5
+        if normalized_n <= 0:
+            normalized_n = 5
+
+        last_error = ""
+        now = time.monotonic()
+
+        with self.__class__._region_rankings_cache_lock:
+            cached = self.__class__._region_rankings_cache.get(normalized_n)
+            if cached and cached[0] > now:
+                logger.debug("[地域板块排行] 命中共享缓存 n=%s", normalized_n)
+                return self._copy_ranking_rows(cached[1]), self._copy_ranking_rows(cached[2])
+
+            top: List[Dict] = []
+            bottom: List[Dict] = []
+            for fetcher in self._get_fetchers_snapshot():
+                try:
+                    data = fetcher.get_region_rankings(normalized_n)
+                    if data and (data[0] or data[1]):
+                        top = data[0] or []
+                        bottom = data[1] or []
+                        logger.info(f"[{fetcher.name}] 获取地域板块排行成功")
+                        break
+                    last_error = f"{fetcher.name}返回空结果"
+                except Exception as e:
+                    error_type, error_reason = summarize_exception(e)
+                    last_error = f"{fetcher.name} ({error_type}) {error_reason}"
+                    logger.warning(f"[{fetcher.name}] 获取地域板块排行失败: {error_reason}")
+
+            if not top and not bottom and last_error:
+                logger.warning(f"[地域板块排行] 所有数据源均失败，最终错误: {last_error}")
+
+            ttl = (
+                self.__class__._REGION_RANKINGS_CACHE_TTL_SECONDS
+                if top or bottom
+                else self.__class__._REGION_RANKINGS_EMPTY_CACHE_TTL_SECONDS
+            )
+            cached_top = self._copy_ranking_rows(top)
+            cached_bottom = self._copy_ranking_rows(bottom)
+            self.__class__._region_rankings_cache[normalized_n] = (
                 time.monotonic() + ttl,
                 cached_top,
                 cached_bottom,

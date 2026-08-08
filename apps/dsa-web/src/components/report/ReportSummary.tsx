@@ -14,13 +14,6 @@ import { RelatedBoardsSection } from './RelatedBoardsSection';
 interface ReportSummaryProps {
   data: AnalysisResult | AnalysisReport;
   isHistory?: boolean;
-  /** 自选相关 */
-  watchlist?: {
-    isInWatchlist: (code: string) => boolean;
-    onToggle: (code: string) => void;
-    isActioning: boolean;
-    actionMessage: string | null;
-  };
   onOpenRunFlow?: (recordId: number) => void;
 }
 
@@ -31,7 +24,6 @@ interface ReportSummaryProps {
 export const ReportSummary: React.FC<ReportSummaryProps> = ({
   data,
   isHistory = false,
-  watchlist,
   onOpenRunFlow,
 }) => {
   // 兼容 AnalysisResult 和 AnalysisReport 两种数据格式
@@ -87,7 +79,6 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
         summary={summary}
         details={details}
         isHistory={isHistory}
-        watchlist={watchlist}
         overridePrice={kronosPrice}
         overrideChangePct={kronosChangePct}
       />
@@ -100,6 +91,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
             initialData={kronosPrediction}
             onPriceUpdate={handlePriceUpdate}
             initialAiJudgment={aiForecast && aiForecast !== '数据缺失，无法判断' ? aiForecast : undefined}
+            signalAttribution={rawResult?.dashboard?.signal_attribution || rawResult?.dashboard?.signalAttribution}
           />
         </div>
       )}

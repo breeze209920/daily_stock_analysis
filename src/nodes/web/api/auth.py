@@ -84,7 +84,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     to_encode = data.copy()
     expire = datetime.utcnow() + (expires_delta or timedelta(minutes=settings.jwt_expire_minutes))
     to_encode.update({"exp": expire, "type": "access"})
-    
+
     return jwt.encode(
         to_encode,
         settings.jwt_secret.get_secret_value(),
@@ -97,7 +97,7 @@ def create_refresh_token(data: dict) -> str:
     to_encode = data.copy()
     expire = datetime.utcnow() + timedelta(days=30)
     to_encode.update({"exp": expire, "type": "refresh"})
-    
+
     return jwt.encode(
         to_encode,
         settings.jwt_secret.get_secret_value(),
@@ -112,39 +112,39 @@ async def get_current_user_id(token: str = Depends(oauth2_scheme)) -> str:
         detail="无效的认证凭据",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    
+
     try:
         payload = jwt.decode(
             token,
             settings.jwt_secret.get_secret_value(),
             algorithms=[settings.jwt_algorithm],
         )
-        
+
         user_id: str = payload.get("sub")
         token_type: str = payload.get("type")
-        
+
         if user_id is None or token_type != "access":
             raise credentials_exception
-            
+
     except JWTError:
         raise credentials_exception
-    
+
     return user_id
 
 
 async def get_current_user(token: str = Depends(oauth2_scheme)) -> CurrentUser:
     """获取当前用户（含管理员信息）"""
     user_id = await get_current_user_id(token)
-    
+
     user = await mongo_manager.find_one(
         "users",
         {"user_id": user_id},
         projection={"user_id": 1, "username": 1, "is_admin": 1},
     )
-    
+
     if not user:
         raise HTTPException(status_code=404, detail="用户不存在")
-    
+
     return CurrentUser(
         user_id=user["user_id"],
         username=user["username"],
@@ -173,17 +173,17 @@ async def register(body: RegisterRequest):
         "users",
         {"$or": [{"username": body.username}, {"email": body.email}]},
     )
-    
+
     if existing:
         if existing.get("username") == body.username:
             raise HTTPException(status_code=400, detail="用户名已存在")
         else:
             raise HTTPException(status_code=400, detail="邮箱已被注册")
-    
+
     # 创建用户
     import uuid
     user_id = uuid.uuid4().hex
-    
+
     await mongo_manager.insert_one("users", {
         "user_id": user_id,
         "username": body.username,
@@ -195,7 +195,7 @@ async def register(body: RegisterRequest):
         "preferences": {},
         "is_admin": False,  # 新用户默认非管理员
     })
-    
+
     return RegisterResponse(
         user_id=user_id,
         username=body.username,
@@ -208,14 +208,14 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
     """用户登录"""
     import logging
     logger = logging.getLogger("auth")
-    
+
     logger.info(f"Login attempt: username={form_data.username}")
-    
+
     user = await mongo_manager.find_one(
         "users",
         {"username": form_data.username},
     )
-    
+
     if not user:
         logger.warning(f"User not found: {form_data.username}")
         raise HTTPException(
@@ -223,9 +223,9 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
             detail="用户名或密码错误",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     logger.info(f"User found: {user.get('username')}, checking password...")
-    
+
     if not verify_password(form_data.password, user["password_hash"]):
         logger.warning(f"Password mismatch for user: {form_data.username}")
         raise HTTPException(
@@ -233,19 +233,19 @@ async def login(form_data: OAuth2PasswordRequestForm = Depends()):
             detail="用户名或密码错误",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
+
     logger.info(f"Login successful: {form_data.username}")
-    
+
     # 更新最后登录时间
     await mongo_manager.update_one(
         "users",
         {"user_id": user["user_id"]},
         {"$set": {"last_login": datetime.utcnow()}},
     )
-    
+
     # 生成 Token
     token_data = {"sub": user["user_id"]}
-    
+
     return TokenResponse(
         access_token=create_access_token(token_data),
         refresh_token=create_refresh_token(token_data),
@@ -263,24 +263,24 @@ async def refresh_token(body: RefreshRequest):
             settings.jwt_secret.get_secret_value(),
             algorithms=[settings.jwt_algorithm],
         )
-        
+
         user_id: str = payload.get("sub")
         token_type: str = payload.get("type")
-        
+
         if not user_id or token_type != "refresh":
             raise HTTPException(status_code=401, detail="无效的刷新 Token")
-            
+
     except JWTError:
         raise HTTPException(status_code=401, detail="无效的刷新 Token")
-    
+
     # 获取用户
     user = await mongo_manager.find_one("users", {"user_id": user_id})
     if not user:
         raise HTTPException(status_code=401, detail="用户不存在")
-    
+
     # 生成新 Token
     token_data = {"sub": user_id}
-    
+
     return TokenResponse(
         access_token=create_access_token(token_data),
         refresh_token=create_refresh_token(token_data),
@@ -304,14 +304,14 @@ async def change_password(
 ):
     """修改密码"""
     user = await mongo_manager.find_one("users", {"user_id": user_id})
-    
+
     if not user or not verify_password(old_password, user["password_hash"]):
         raise HTTPException(status_code=400, detail="原密码错误")
-    
+
     await mongo_manager.update_one(
         "users",
         {"user_id": user_id},
         {"$set": {"password_hash": hash_password(new_password)}},
     )
-    
+
     return {"message": "密码修改成功"}

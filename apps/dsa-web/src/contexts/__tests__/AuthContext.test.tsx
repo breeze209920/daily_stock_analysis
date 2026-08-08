@@ -1,172 +1,185 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApiError, createParsedApiError } from '../../api/error';
 import { AuthProvider, useAuth } from '../AuthContext';
 
-const { getStatus, login, changePassword, logout, resetDashboardState } = vi.hoisted(() => ({
-  getStatus: vi.fn(),
-  login: vi.fn(),
-  changePassword: vi.fn(),
-  logout: vi.fn(),
-  resetDashboardState: vi.fn(),
+const { getStatusMock, loginMock, changePasswordMock, logoutMock, resetDashboardMock } = vi.hoisted(() => ({
+  getStatusMock: vi.fn(),
+  loginMock: vi.fn(),
+  changePasswordMock: vi.fn(),
+  logoutMock: vi.fn(),
+  resetDashboardMock: vi.fn(),
 }));
 
 vi.mock('../../api/auth', () => ({
   authApi: {
-    getStatus,
-    login,
-    changePassword,
-    logout,
+    getStatus: getStatusMock,
+    login: loginMock,
+    changePassword: changePasswordMock,
+    logout: logoutMock,
   },
 }));
 
 vi.mock('../../stores', () => ({
-  useStockPoolStore: {
-    getState: () => ({
-      resetDashboardState,
-    }),
-  },
+  useStockPoolStore: { getState: () => ({ resetDashboardState: resetDashboardMock }) },
 }));
 
-const Probe = () => {
-  const auth = useAuth();
+function renderProvider() {
+  return renderHook(() => useAuth(), {
+    wrapper: ({ children }: any) => <AuthProvider>{children}</AuthProvider>,
+  });
+}
 
-  return (
-    <div>
-      <span data-testid="status">{auth.loggedIn ? 'logged-in' : 'logged-out'}</span>
-      <span data-testid="password-set">{auth.passwordSet ? 'set' : 'unset'}</span>
-      <button type="button" onClick={() => void auth.login('passwd6', 'passwd6')}>
-        trigger-login
-      </button>
-      <button type="button" onClick={() => void auth.logout()}>
-        trigger-logout
-      </button>
-    </div>
-  );
-};
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
 describe('AuthContext', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it('refreshes auth state after a successful login', async () => {
-    getStatus
-      .mockResolvedValueOnce({
-        authEnabled: true,
-        loggedIn: false,
-        passwordSet: false,
-        passwordChangeable: true,
-      })
-      .mockResolvedValueOnce({
-        authEnabled: true,
-        loggedIn: true,
-        passwordSet: true,
-        passwordChangeable: true,
-      });
-    login.mockResolvedValue(undefined);
-
-    render(
-      <AuthProvider>
-        <Probe />
-      </AuthProvider>
-    );
-
-    await screen.findByTestId('status');
-    fireEvent.click(screen.getByRole('button', { name: 'trigger-login' }));
-
-    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('logged-in'));
-    expect(screen.getByTestId('password-set')).toHaveTextContent('set');
-  });
-
-  it('refreshes auth state after logout', async () => {
-    getStatus
-      .mockResolvedValueOnce({
-        authEnabled: true,
-        loggedIn: true,
-        passwordSet: true,
-        passwordChangeable: true,
-      })
-      .mockResolvedValueOnce({
-        authEnabled: true,
-        loggedIn: false,
-        passwordSet: true,
-        passwordChangeable: true,
-        setupState: 'enabled',
-      });
-    logout.mockResolvedValue(undefined);
-
-    render(
-      <AuthProvider>
-        <Probe />
-      </AuthProvider>
-    );
-
-    await screen.findByTestId('status');
-    fireEvent.click(screen.getByRole('button', { name: 'trigger-logout' }));
-
-    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('logged-out'));
-    expect(resetDashboardState).toHaveBeenCalled();
-  });
-
-  it('does not reset dashboard state when auth is disabled', async () => {
-    getStatus.mockResolvedValueOnce({
-      authEnabled: false,
-      loggedIn: false,
-      passwordSet: false,
-      passwordChangeable: false,
-      setupState: 'no_password',
+  it('loads auth status and exposes login state', async () => {
+    getStatusMock.mockResolvedValue({
+      authEnabled: true,
+      loggedIn: true,
+      passwordSet: true,
+      passwordChangeable: true,
+      setupState: 'password_retained',
     });
-
-    render(
-      <AuthProvider>
-        <Probe />
-      </AuthProvider>
-    );
-
-    await screen.findByTestId('status');
-    expect(resetDashboardState).not.toHaveBeenCalled();
+    const { result } = renderProvider();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.authEnabled).toBe(true);
+    expect(result.current.loggedIn).toBe(true);
+    expect(result.current.setupState).toBe('password_retained');
+    expect(resetDashboardMock).not.toHaveBeenCalled();
   });
 
-  it('treats a 401 logout as already signed out after status refresh', async () => {
-    getStatus
-      .mockResolvedValueOnce({
-        authEnabled: true,
-        loggedIn: true,
-        passwordSet: true,
-        passwordChangeable: true,
-        setupState: 'enabled',
-      })
-      .mockResolvedValueOnce({
-        authEnabled: true,
-        loggedIn: false,
-        passwordSet: true,
-        passwordChangeable: true,
-        setupState: 'enabled',
-      });
-    logout.mockRejectedValue(
-      createApiError(
-        createParsedApiError({
-          title: '未登录',
-          message: 'Login required',
-          rawMessage: 'Login required',
-          status: 401,
-          category: 'http_error',
-        }),
-        { response: { status: 401, data: { error: 'unauthorized' } } }
-      )
-    );
+  it('resets the dashboard when auth is enabled but not logged in', async () => {
+    getStatusMock.mockResolvedValue({
+      authEnabled: true,
+      loggedIn: false,
+      passwordSet: true,
+      passwordChangeable: false,
+      setupState: 'enabled',
+    });
+    const { result } = renderProvider();
+    await waitFor(() => expect(resetDashboardMock).toHaveBeenCalled());
+    expect(result.current.authEnabled).toBe(true);
+    expect(result.current.loggedIn).toBe(false);
+  });
 
-    render(
-      <AuthProvider>
-        <Probe />
-      </AuthProvider>
-    );
+  it('surfaces load errors and resets to no-password state', async () => {
+    getStatusMock.mockRejectedValue(new Error('backend down'));
+    const { result } = renderProvider();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.loadError).not.toBeNull();
+    expect(result.current.authEnabled).toBe(false);
+    expect(result.current.setupState).toBe('no_password');
+    expect(resetDashboardMock).toHaveBeenCalled();
+  });
 
-    await screen.findByTestId('status');
-    fireEvent.click(screen.getByRole('button', { name: 'trigger-logout' }));
+  it('login succeeds and refreshes status', async () => {
+    getStatusMock.mockResolvedValue({
+      authEnabled: true,
+      loggedIn: false,
+      passwordSet: true,
+      passwordChangeable: true,
+      setupState: 'enabled',
+    });
+    loginMock.mockResolvedValue({});
+    const { result } = renderProvider();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('logged-out'));
-    expect(resetDashboardState).toHaveBeenCalled();
+    getStatusMock.mockResolvedValue({
+      authEnabled: true,
+      loggedIn: true,
+      passwordSet: true,
+      passwordChangeable: true,
+      setupState: 'enabled',
+    });
+    let outcome: any;
+    await act(async () => {
+      outcome = await result.current.login('pass');
+    });
+    expect(loginMock).toHaveBeenCalledWith('pass', undefined);
+    expect(outcome).toEqual({ success: true });
+    expect(result.current.loggedIn).toBe(true);
+  });
+
+  it('login failure maps 429 to rate-limit error', async () => {
+    getStatusMock.mockResolvedValue({
+      authEnabled: true,
+      loggedIn: false,
+      passwordSet: true,
+      passwordChangeable: true,
+      setupState: 'enabled',
+    });
+    loginMock.mockRejectedValue({
+      parsedError: { status: 429, title: 'too many', message: 'too many', rawMessage: 'x', category: 'rate_limit' },
+    });
+    const { result } = renderProvider();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    let outcome: any;
+    await act(async () => {
+      outcome = await result.current.login('pass');
+    });
+    expect(outcome.success).toBe(false);
+    expect(outcome.error.title).toBe('登录尝试过于频繁');
+  });
+
+  it('changePassword succeeds and non-429 login errors pass through', async () => {
+    getStatusMock.mockResolvedValue({
+      authEnabled: true,
+      loggedIn: false,
+      passwordSet: true,
+      passwordChangeable: true,
+      setupState: 'enabled',
+    });
+    changePasswordMock.mockResolvedValue({});
+    loginMock.mockRejectedValue(new Error('wrong password'));
+    const { result } = renderProvider();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    let changeOutcome: any;
+    await act(async () => {
+      changeOutcome = await result.current.changePassword('old', 'new', 'new');
+    });
+    expect(changePasswordMock).toHaveBeenCalledWith('old', 'new', 'new');
+    expect(changeOutcome).toEqual({ success: true });
+
+    let loginOutcome: any;
+    await act(async () => {
+      loginOutcome = await result.current.login('bad');
+    });
+    expect(loginOutcome.success).toBe(false);
+    expect(loginOutcome.error.title).toBe('请求失败');
+  });
+
+  it('logout refreshes status and rethrows non-401 failures', async () => {
+    getStatusMock.mockResolvedValue({
+      authEnabled: true,
+      loggedIn: false,
+      passwordSet: true,
+      passwordChangeable: true,
+      setupState: 'enabled',
+    });
+    logoutMock.mockRejectedValue(new Error('network'));
+    const { result } = renderProvider();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    let threw = false;
+    await act(async () => {
+      try {
+        await result.current.logout();
+      } catch {
+        threw = true;
+      }
+    });
+    expect(threw).toBe(true);
+    // 401 不抛错
+    logoutMock.mockRejectedValue({ parsedError: { status: 401, title: 'x', message: 'x', rawMessage: 'x', category: 'auth' } });
+    await act(async () => {
+      await result.current.logout();
+    });
+    expect(getStatusMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('useAuth throws outside of provider', () => {
+    expect(() => renderHook(() => useAuth())).toThrow('useAuth must be used within AuthProvider');
   });
 });

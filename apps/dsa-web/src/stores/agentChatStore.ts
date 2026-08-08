@@ -145,7 +145,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
   },
 
   loadInitialSession: async () => {
-    const { hasInitialLoad } = get();
+    const { hasInitialLoad, sessionId: initialSessionId } = get();
     if (hasInitialLoad) return;
     set({ hasInitialLoad: true, sessionsLoading: true });
 
@@ -168,12 +168,17 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
             });
           }
         } else {
-          const newId = generateUUID();
-          set({ sessionId: newId });
-          localStorage.setItem(STORAGE_KEY_SESSION, newId);
+          // If the session ID changed during the API call (e.g., user started a new chat), don't overwrite it
+          if (get().sessionId === initialSessionId) {
+            const newId = generateUUID();
+            set({ sessionId: newId });
+            localStorage.setItem(STORAGE_KEY_SESSION, newId);
+          }
         }
       } else {
-        localStorage.setItem(STORAGE_KEY_SESSION, get().sessionId);
+        if (get().sessionId === initialSessionId) {
+          localStorage.setItem(STORAGE_KEY_SESSION, get().sessionId);
+        }
       }
     } catch {
       // Ignore

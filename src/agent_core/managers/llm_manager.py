@@ -8,15 +8,12 @@ LLM 管理器 (Integrated with DSA src.llm)
 """
 
 import asyncio
-from typing import Optional, List, Dict, Any, AsyncGenerator
-import logging
+from typing import Optional, List, Dict, Any
 
 from src.agent_core.base import BaseManager
 from src.agent_core.settings import settings
 
-from src.llm.backend_registry import resolve_generation_backend_id
 from src.llm.litellm_backend import LiteLLMGenerationBackend
-from src.llm.generation_backend import GenerationResult
 
 class LLMManager(BaseManager):
     def __init__(self):
@@ -50,16 +47,16 @@ class LLMManager(BaseManager):
         **kwargs,
     ) -> str:
         self._ensure_initialized()
-        
+
         target_model = model
         if not target_model or str(target_model).strip().lower() in ("default", "auto", ""):
             target_model = None
-        
+
         if not target_model:
             try:
                 from src.config import get_config
                 from src.agent.litellm_route_resolution import resolve_agent_litellm_route
-                
+
                 c = get_config()
                 route_res = resolve_agent_litellm_route(c)
                 if route_res.available and route_res.primary_model:
@@ -78,15 +75,15 @@ class LLMManager(BaseManager):
                 self.logger.warning(f"[LLMManager] 动态路由解析异常 ({e})，回退到静态配置: {self._config.model_name}")
                 target_model = self._config.model_name
 
-        
+
         # litellm requires dashscope/ prefix for qwen models
         if target_model and target_model.startswith("qwen-") and not target_model.startswith("dashscope/"):
             target_model = f"dashscope/{target_model}"
-            
+
         # litellm requires deepseek/ prefix for deepseek models if using deepseek provider
         if target_model and target_model.startswith("deepseek-") and not target_model.startswith("deepseek/"):
             target_model = f"deepseek/{target_model}"
-            
+
         generation_config = {
             "model": target_model,
             "temperature": temperature or self._config.temperature,
@@ -114,22 +111,66 @@ class LLMManager(BaseManager):
                 self.logger.debug(f"[LLMManager] 提取 API 凭证失败: {e}")
 
         async with self._semaphore:
-            try:
-                import litellm
-                response = await litellm.acompletion(
-                    messages=messages,
-                    **generation_config
-                )
-                
-                # 统计
-                if hasattr(response, "usage") and response.usage:
-                    self._total_prompt_tokens += getattr(response.usage, "prompt_tokens", 0)
-                    self._total_completion_tokens += getattr(response.usage, "completion_tokens", 0)
+            import litellm
 
-                return response.choices[0].message.content or ""
-            except Exception as e:
-                self.logger.error(f"DSA LLM Generation failed: {e}")
-                raise
+            # 准备待选模型列表 (包含目标模型和所有可能的备用模型)
+            fallback_models = []
+            if target_model:
+                fallback_models.append((target_model, generation_config.get("api_key"), generation_config.get("api_base")))
+
+            try:
+                from src.config import get_config
+                c = get_config()
+                llm_model_list = getattr(c, "llm_model_list", []) or []
+                for model_info in llm_model_list:
+                    params = model_info.get("litellm_params", {})
+                    cfg_model = params.get("model") or ""
+
+                    if cfg_model.startswith("qwen-") and not cfg_model.startswith("dashscope/"):
+                        cfg_model = f"dashscope/{cfg_model}"
+                    elif cfg_model.startswith("deepseek-") and not cfg_model.startswith("deepseek/"):
+                        cfg_model = f"deepseek/{cfg_model}"
+
+                    if cfg_model and cfg_model != target_model:
+                        fallback_models.append((cfg_model, params.get("api_key"), params.get("api_base")))
+            except Exception:
+                pass
+
+            if not fallback_models:
+                fallback_models.append((target_model, generation_config.get("api_key"), generation_config.get("api_base")))
+
+            last_error = None
+            for fb_model, fb_key, fb_base in fallback_models:
+                try:
+                    current_config = generation_config.copy()
+                    current_config["model"] = fb_model
+                    if fb_key:
+                        current_config["api_key"] = fb_key
+                    if fb_base:
+                        current_config["api_base"] = fb_base
+
+                    response = await litellm.acompletion(
+                        messages=messages,
+                        **current_config
+                    )
+
+                    # 统计
+                    if hasattr(response, "usage") and response.usage:
+                        self._total_prompt_tokens += getattr(response.usage, "prompt_tokens", 0)
+                        self._total_completion_tokens += getattr(response.usage, "completion_tokens", 0)
+
+                    if last_error:
+                        self.logger.info(f"[LLMManager] 成功通过备用模型 {fb_model} 完成请求")
+
+                    return response.choices[0].message.content or ""
+                except Exception as e:
+                    last_error = e
+                    self.logger.warning(f"[LLMManager] 模型 {fb_model} 请求失败: {e}")
+                    # 如果是致命错误，且还有备用模型，则继续尝试
+                    continue
+
+            self.logger.error(f"DSA LLM Generation failed completely after trying all fallbacks. Last error: {last_error}")
+            raise last_error
 
     async def chat_with_tools(
         self,
@@ -146,13 +187,13 @@ class LLMManager(BaseManager):
         """
         self._ensure_initialized()
         import litellm
-        
+
         target_model = model
         if not target_model:
             try:
                 from src.config import get_config
                 from src.agent.litellm_route_resolution import resolve_agent_litellm_route
-                
+
                 c = get_config()
                 route_res = resolve_agent_litellm_route(c)
                 if route_res.available and route_res.primary_model:
@@ -161,11 +202,11 @@ class LLMManager(BaseManager):
                     target_model = self._config.model_name
             except ImportError:
                 target_model = self._config.model_name
-        
+
         # litellm requires dashscope/ prefix for qwen models
         if target_model and target_model.startswith("qwen-") and not target_model.startswith("dashscope/"):
             target_model = f"dashscope/{target_model}"
-            
+
         # litellm requires deepseek/ prefix for deepseek models if using deepseek provider
         if target_model and target_model.startswith("deepseek-") and not target_model.startswith("deepseek/"):
             target_model = f"deepseek/{target_model}"
@@ -188,7 +229,7 @@ class LLMManager(BaseManager):
                         break
             except Exception as e:
                 self.logger.debug(f"[LLMManager] 提取 API 凭证失败: {e}")
-        
+
         async with self._semaphore:
             try:
                 response = await asyncio.to_thread(
@@ -200,15 +241,15 @@ class LLMManager(BaseManager):
                     max_tokens=max_tokens or self._config.max_tokens,
                     **kwargs
                 )
-                
+
                 # 更新 token 统计
                 if hasattr(response, "usage") and response.usage:
                     self._total_prompt_tokens += getattr(response.usage, "prompt_tokens", 0)
                     self._total_completion_tokens += getattr(response.usage, "completion_tokens", 0)
-                
+
                 # 转换响应格式为标准字典
                 message = response.choices[0].message
-                
+
                 tool_calls = []
                 if hasattr(message, "tool_calls") and message.tool_calls:
                     for tc in message.tool_calls:
@@ -218,13 +259,13 @@ class LLMManager(BaseManager):
                             "name": tc.function.name,
                             "arguments": tc.function.arguments if isinstance(tc.function.arguments, dict) else __import__('json').loads(tc.function.arguments)
                         })
-                        
+
                 return {
                     "content": message.content or "",
                     "tool_calls": tool_calls,
                     "usage": dict(response.usage) if hasattr(response, "usage") else {}
                 }
-                
+
             except Exception as e:
                 self.logger.error(f"DSA LLM Tool Generation failed: {e}")
                 raise

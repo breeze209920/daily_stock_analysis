@@ -7,6 +7,8 @@ import { historyApi } from '../../api/history';
 import { systemConfigApi } from '../../api/systemConfig';
 import { UiLanguageProvider } from '../../contexts/UiLanguageContext';
 import { useStockPoolStore } from '../../stores';
+import { useUIStore } from '../../stores/uiStore';
+import { requestNotificationPermission, sendNotification } from '../../utils/notificationUtils';
 import type { RunFlowSnapshot } from '../../types/runFlow';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 import { UI_LANGUAGE_STORAGE_KEY } from '../../utils/uiLanguage';
@@ -45,6 +47,8 @@ vi.mock('../../api/analysis', async () => {
       getStatus: vi.fn(),
       getTasks: vi.fn(),
       getTaskFlow: vi.fn(),
+      cancelTask: vi.fn(),
+      forceReleaseMarketReviewLock: vi.fn(),
     },
   };
 });
@@ -62,8 +66,21 @@ vi.mock('../../api/agent', () => ({
   },
 }));
 
+vi.mock('../../api/preMarket', () => ({
+  preMarketApi: {
+    getLatest: vi.fn().mockResolvedValue({ success: true, data: null, message: '今日尚无开盘前分析' }),
+    getHistory: vi.fn().mockResolvedValue({ success: true, data: [] }),
+    runAnalysis: vi.fn().mockResolvedValue({ success: true, data: null }),
+  },
+}));
+
 vi.mock('../../hooks/useTaskStream', () => ({
   useTaskStream: vi.fn(),
+}));
+
+vi.mock('../../utils/notificationUtils', () => ({
+  requestNotificationPermission: vi.fn(),
+  sendNotification: vi.fn(),
 }));
 
 const historyItem = {
@@ -183,6 +200,7 @@ describe('HomePage', () => {
     navigateMock.mockReset();
     window.localStorage.clear();
     useStockPoolStore.getState().resetDashboardState();
+    useUIStore.getState().setNotificationsEnabled(false);
     vi.mocked(analysisApi.getTasks).mockResolvedValue({
       total: 0,
       pending: 0,
@@ -229,8 +247,9 @@ describe('HomePage', () => {
 
     const dashboard = await screen.findByTestId('home-dashboard');
     expect(dashboard).toBeInTheDocument();
-    expect(dashboard.className).toContain('h-[calc(100vh-5rem)]');
-    expect(dashboard.className).toContain('lg:h-[calc(100vh-2rem)]');
+    expect(dashboard.className).toContain('h-full');
+    expect(dashboard.className).toContain('flex-col');
+    expect(dashboard.className).toContain('overflow-hidden');
     expect(dashboard.firstElementChild?.className).toContain('min-h-0');
     expect(dashboard.querySelector('.flex-1.flex.min-h-0.overflow-hidden')).toBeTruthy();
     expect(screen.getByTestId('home-dashboard-scroll')).toBeInTheDocument();
@@ -383,10 +402,10 @@ describe('HomePage', () => {
         });
       }
       return Promise.resolve({
-        total: 0,
+        total: 1,
         page: 1,
         limit: 20,
-        items: [],
+        items: [marketReviewHistoryItem],
       });
     });
     vi.mocked(historyApi.getDetail).mockResolvedValue(marketReviewHistoryReport);
@@ -400,7 +419,8 @@ describe('HomePage', () => {
     expect(await screen.findByRole('button', { name: /MARKET/ })).toBeInTheDocument();
     const newerStockButton = await screen.findByRole('button', { name: /AAPL/ });
     const marketButton = await screen.findByRole('button', { name: /MARKET/ });
-    expect(newerStockButton.compareDocumentPosition(marketButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 当前个股栏设计：大盘复盘置顶，其次持仓股，再按实时涨跌幅
+    expect(marketButton.compareDocumentPosition(newerStockButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText('大盘复盘历史')).not.toBeInTheDocument();
     expect(historyApi.getList).toHaveBeenCalledWith({
       stockCode: 'MARKET',
@@ -624,6 +644,13 @@ describe('HomePage', () => {
       status: 'completed',
       marketReviewReport: '市场复盘报告示例文本',
     });
+    vi.mocked(historyApi.getMarkdown).mockResolvedValue([
+      '# 大盘复盘详情',
+      '',
+      '## 市场情绪与赚钱效应',
+      '',
+      '**赚钱效应** 改善',
+    ].join('\n'));
 
     render(
       <MemoryRouter>
@@ -756,6 +783,13 @@ describe('HomePage', () => {
       status: 'completed',
       marketReviewReport: '市场复盘报告示例文本',
     });
+    vi.mocked(historyApi.getMarkdown).mockResolvedValue([
+      '# 大盘复盘详情',
+      '',
+      '## 市场情绪与赚钱效应',
+      '',
+      '**赚钱效应** 改善',
+    ].join('\n'));
 
     render(
       <MemoryRouter>
@@ -1312,6 +1346,13 @@ describe('HomePage', () => {
       status: 'completed',
       marketReviewReport: '市场复盘报告示例文本',
     });
+    vi.mocked(historyApi.getMarkdown).mockResolvedValue([
+      '# 大盘复盘详情',
+      '',
+      '## 市场情绪与赚钱效应',
+      '',
+      '**赚钱效应** 改善',
+    ].join('\n'));
 
     render(
       <MemoryRouter>
@@ -1339,4 +1380,275 @@ describe('HomePage', () => {
     expect(screen.getByRole('heading', { name: '市场情绪与赚钱效应' })).toBeInTheDocument();
     expect(vi.mocked(historyApi.getDetail)).toHaveBeenCalledWith(2);
   });
+  it('enables native notifications when the browser grants permission', async () => {
+    vi.mocked(requestNotificationPermission).mockResolvedValue(true);
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '开启后，收到强烈的买卖信号将通过系统原生通知弹窗提醒您' }));
+
+    await waitFor(() => expect(useUIStore.getState().notificationsEnabled).toBe(true));
+    expect(requestNotificationPermission).toHaveBeenCalled();
+    expect(sendNotification).toHaveBeenCalledWith('推送已开启', expect.stringContaining('提醒'));
+  });
+
+  it('keeps notifications disabled when permission is denied', async () => {
+    vi.mocked(requestNotificationPermission).mockResolvedValue(false);
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '开启后，收到强烈的买卖信号将通过系统原生通知弹窗提醒您' }));
+
+    await waitFor(() => expect(requestNotificationPermission).toHaveBeenCalled());
+    expect(useUIStore.getState().notificationsEnabled).toBe(false);
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('disables notifications without requesting permission again', async () => {
+    useUIStore.getState().setNotificationsEnabled(true);
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '开启后，收到强烈的买卖信号将通过系统原生通知弹窗提醒您' }));
+
+    await waitFor(() => expect(useUIStore.getState().notificationsEnabled).toBe(false));
+    expect(requestNotificationPermission).not.toHaveBeenCalled();
+  });
+
+  it('opens and closes the mobile history drawer', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '历史记录' }));
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(document.querySelector('.page-drawer-overlay')).not.toBeNull();
+
+    const overlay = document.querySelector('.page-drawer-overlay');
+    fireEvent.click(overlay as Element);
+    await waitFor(() => expect(document.body.style.overflow).toBe(''));
+    expect(document.querySelector('.page-drawer-overlay')).toBeNull();
+  });
+
+  it('surfaces a failed market review through the error alert', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] });
+    vi.mocked(analysisApi.triggerMarketReview).mockResolvedValue({
+      status: 'accepted',
+      sendNotification: true,
+      message: '大盘复盘任务已提交',
+      taskId: 'task-1',
+    });
+    vi.mocked(analysisApi.getStatus).mockResolvedValue({
+      taskId: 'task-1',
+      status: 'failed',
+      error: 'model exploded',
+    });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '大盘复盘' }));
+    expect(await screen.findByText('model exploded')).toBeInTheDocument();
+    expect(analysisApi.getStatus).toHaveBeenCalledWith('task-1');
+  });
+
+  it('unlocks a stuck market review lock with the force-release button', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] });
+    vi.mocked(analysisApi.triggerMarketReview).mockRejectedValue({ response: { status: 409 } });
+    vi.mocked(analysisApi.forceReleaseMarketReviewLock).mockResolvedValue({
+      status: 'released',
+      wasLocked: true,
+      message: '锁已成功释放',
+    });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '大盘复盘' }));
+    expect(await screen.findByText('大盘复盘正在执行中')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '强制解锁' }));
+    await waitFor(() => expect(analysisApi.forceReleaseMarketReviewLock).toHaveBeenCalled());
+    expect(await screen.findByText('锁已解除')).toBeInTheDocument();
+    expect(screen.queryByText('大盘复盘正在执行中')).not.toBeInTheDocument();
+  });
+
+  it('cancels an active task from the task panel', async () => {
+    const activeTask = {
+      taskId: 'task-1',
+      stockCode: '600519',
+      stockName: '贵州茅台',
+      status: 'processing' as const,
+      progress: 45,
+      message: '正在抓取最新行情',
+      reportType: 'detailed',
+      createdAt: '2026-03-18T08:00:00Z',
+    };
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] });
+    vi.mocked(analysisApi.getTasks).mockResolvedValue({
+      total: 1,
+      pending: 0,
+      processing: 1,
+      tasks: [activeTask],
+    });
+    vi.mocked(analysisApi.cancelTask).mockResolvedValue({ taskId: 'task-1', status: 'cancelled', message: '已取消' });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: '终止任务' }));
+    await waitFor(() => expect(analysisApi.cancelTask).toHaveBeenCalledWith('task-1'));
+  });
+
+  it('shows and clears the error when cancelling a task fails', async () => {
+    vi.useFakeTimers();
+    try {
+      const activeTask = {
+        taskId: 'task-1',
+        stockCode: '600519',
+        stockName: '贵州茅台',
+        status: 'processing' as const,
+        progress: 10,
+        message: '进行中',
+        reportType: 'detailed',
+        createdAt: '2026-03-18T08:00:00Z',
+      };
+      vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] });
+      vi.mocked(analysisApi.getTasks).mockResolvedValue({
+        total: 1,
+        pending: 0,
+        processing: 1,
+        tasks: [activeTask],
+      });
+      vi.mocked(analysisApi.cancelTask).mockRejectedValue(new Error('cancel rejected'));
+
+      render(
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      fireEvent.click(screen.getByRole('button', { name: '终止任务' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(analysisApi.cancelTask).toHaveBeenCalledWith('task-1');
+      expect(screen.getByText('cancel rejected')).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(screen.queryByText('cancel rejected')).not.toBeInTheDocument();
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it('个股栏显隐开关：隐藏后展示恢复条，点击恢复', async () => {
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const hideBtn = await screen.findByRole('button', { name: '隐藏个股栏' });
+    fireEvent.click(hideBtn);
+
+    expect(await screen.findByText(/个股栏已隐藏/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '隐藏个股栏' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '显示个股栏' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /个股栏 · 点击恢复/ }));
+    expect(await screen.findByRole('button', { name: '隐藏个股栏' })).toBeInTheDocument();
+    expect(screen.queryByText(/个股栏已隐藏/)).not.toBeInTheDocument();
+  });
+
+  it('开盘前研判固定隐藏后可通过恢复条一键找回', async () => {
+    window.localStorage.setItem('dsa_pre_market_vis_mode', 'pinned-closed');
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    // 收起时面板保持挂载（CSS 折叠），置顶恢复条出现
+    expect(await screen.findByRole('button', { name: /开盘前研判 · 点击恢复/ })).toBeInTheDocument();
+    expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: /开盘前研判 · 点击恢复/ }));
+    // 恢复后回到智能跟随并展开，恢复条消失
+    expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'true');
+    expect(screen.queryByRole('button', { name: /开盘前研判 · 点击恢复/ })).not.toBeInTheDocument();
+  });
+
+  it('开盘前研判固定隐藏后，滚动到子页面顶部自动展开', async () => {
+    window.localStorage.setItem('dsa_pre_market_vis_mode', 'pinned-closed');
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const dashboard = screen.getByTestId('home-dashboard-scroll');
+    expect(await screen.findByRole('button', { name: /开盘前研判 · 点击恢复/ })).toBeInTheDocument();
+    expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'false');
+
+    // 停留在内容区（非顶部）：保持收起
+    fireEvent.scroll(dashboard, { target: { scrollTop: 800 } });
+    expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'false');
+
+    // 滚动回子页面顶部：自动展开，恢复条消失，无需点击
+    fireEvent.scroll(dashboard, { target: { scrollTop: 0 } });
+    expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'true');
+    expect(screen.queryByRole('button', { name: /开盘前研判 · 点击恢复/ })).not.toBeInTheDocument();
+  });
+
+  it('开盘前研判（智能跟随）常驻页面滚动流，不随滚动收缩', async () => {
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const dashboard = screen.getByTestId('home-dashboard-scroll');
+    expect(await screen.findByTestId('pre-market-panel')).toBeInTheDocument();
+
+    // 常驻滚动流：任意滚动都不会收缩模块，确保能完整浏览模块内容
+    fireEvent.scroll(dashboard, { target: { scrollTop: 600 } });
+    expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'true');
+    expect(screen.getByTestId('pre-market-panel')).toBeInTheDocument();
+  });
+
 });

@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RealtimeQuote } from '../api/kline';
 import { klineApi } from '../api/kline';
 import { wsClient } from '../utils/wsClient';
+import { pickRefreshMs } from '../utils/realtime';
 
 // ─── 单只行情 Hook ──────────────────────────────────────────────────────────
 
@@ -38,6 +39,8 @@ export function useRealtimeQuote(
 
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
+  // 最新行情交易状态（供自适应轮询闭包读取，避免 effect 因行情变化反复重建）
+  const tradingRef = useRef(false);
 
   const doFetch = useCallback(async (code: string) => {
     if (inFlightRef.current || !mountedRef.current) return;
@@ -45,6 +48,7 @@ export function useRealtimeQuote(
     try {
       const data = await klineApi.getRealtimeQuote(code);
       if (!mountedRef.current) return;
+      tradingRef.current = !!data.isTrading;
       setQuote(data);
       setError(null);
     } catch (err) {
@@ -71,18 +75,39 @@ export function useRealtimeQuote(
 
     inFlightRef.current = false;
     setIsLoading(true);
-    void doFetch(stockCode);
 
     // 订阅 WS
     wsClient.send({ type: 'subscribe_stock', codes: [stockCode] });
 
     const unsubscribe = wsClient.subscribe((msg) => {
       if (msg.type === 'quote' && msg.code === stockCode) {
+        tradingRef.current = !!msg.data?.isTrading;
         setQuote(msg.data);
       }
     });
 
+    // 自适应轮询节奏：盘中 3s / 非盘中 15s / 页面隐藏 30s（隐藏时不发请求，WS 推送兜底）。
+    // 首次快照返回后按最新交易状态建立轮询节奏，避免用挂载时的未知状态调度首轮。
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const delay = pickRefreshMs({
+        trading: tradingRef.current,
+        collapsed: false,
+        hidden: typeof document !== 'undefined' && document.hidden,
+      });
+      timer = setTimeout(() => {
+        if (!document.hidden) void doFetch(stockCode);
+        schedule();
+      }, delay);
+    };
+    // 首拉快照；快照完成后启动自适应轮询（此时 tradingRef 已就绪）
+    void doFetch(stockCode).finally(() => {
+      if (!mountedRef.current) return;
+      schedule();
+    });
+
     return () => {
+      if (timer) clearTimeout(timer);
       wsClient.send({ type: 'unsubscribe_stock', codes: [stockCode] });
       unsubscribe();
     };
@@ -119,8 +144,11 @@ export function useRealtimeQuotesBatch(
 
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
-  // 稳定的 codes key，避免数组引用变化触发 effect
-  const codesKey = stockCodes.slice(0, 20).join(',');
+  // 稳定的 codes key，避免数组引用变化触发 effect；
+  // 全量参与订阅与拉取，不再截断前 20 只，支持 500+ 只股票实时监控
+  const codesKey = stockCodes.join(',');
+  // 单次批量接口上限（后端 POST /api/v1/realtime/quotes 最多 100 只）
+  const BATCH_LIMIT = 50;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -133,13 +161,20 @@ export function useRealtimeQuotesBatch(
     if (inFlightRef.current || codes.length === 0 || !mountedRef.current) return;
     inFlightRef.current = true;
     try {
-      const resp = await klineApi.getRealtimeQuotesBatch(codes);
+      // 全量分片拉取：避免超大批量触发后端上限，且任一分片失败不影响其他
+      const chunks: string[][] = [];
+      for (let i = 0; i < codes.length; i += BATCH_LIMIT) {
+        chunks.push(codes.slice(i, i + BATCH_LIMIT));
+      }
+      const responses = await Promise.all(chunks.map((chunk) => klineApi.getRealtimeQuotesBatch(chunk)));
       if (!mountedRef.current) return;
-      
+
       setQuotes((prev) => {
         const newMap = new Map(prev);
-        for (const q of resp.items) {
-          newMap.set(q.stockCode, q);
+        for (const resp of responses) {
+          for (const q of resp.items) {
+            newMap.set(q.stockCode, q);
+          }
         }
         return newMap;
       });
@@ -178,7 +213,13 @@ export function useRealtimeQuotesBatch(
       }
     });
 
+    const intervalId = setInterval(() => {
+      // 页面隐藏时暂停 HTTP 轮询（WS 推送持续兜底），减少后台无效请求
+      if (!document.hidden) void doFetch(codes);
+    }, 10000);
+
     return () => {
+      clearInterval(intervalId);
       wsClient.send({ type: 'unsubscribe_stock', codes });
       unsubscribe();
     };

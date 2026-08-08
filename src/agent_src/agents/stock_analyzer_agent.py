@@ -26,11 +26,11 @@ class StockAnalyzerAgent(BaseAgent):
         agent = StockAnalyzerAgent(llm_service, tool_registry)
         result = await agent.run("分析贵州茅台 600519.SH")
     """
-    
+
     name = "stock_analyzer"
     description = "股票分析 Agent，提供技术面、基本面、资讯面综合分析"
     prompt_template_name = "agent_stock_analyzer"
-    
+
     @property
     def available_tools(self) -> List[str]:
         return [

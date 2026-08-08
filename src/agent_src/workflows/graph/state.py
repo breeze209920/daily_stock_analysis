@@ -4,7 +4,7 @@ LangGraph 状态定义
 定义各种工作流的状态类型。
 """
 
-from typing import TypedDict, Optional, List, Any, Annotated
+from typing import TypedDict, Optional, List, Annotated
 from operator import add
 
 
@@ -36,17 +36,17 @@ class ReviewState(BaseWorkflowState):
         conflicts: 分析冲突列表
     """
     trade_date: str
-    
+
     # 各维度分析结果
     market_result: Optional[dict]
     sector_result: Optional[dict]
     limit_result: Optional[dict]
     linkage_result: Optional[dict]
     sentiment_result: Optional[dict]
-    
+
     # 最终报告
     report: Optional[str]
-    
+
     # 冲突检测
     conflicts: List[str]
 
@@ -59,12 +59,12 @@ class StockAnalysisState(BaseWorkflowState):
     """
     ts_code: str
     stock_name: Optional[str]
-    
+
     # 分析结果
     fundamental_result: Optional[dict]
     technical_result: Optional[dict]
     news_result: Optional[dict]
-    
+
     # 综合分析
     analysis_result: Optional[dict]
     report: Optional[str]

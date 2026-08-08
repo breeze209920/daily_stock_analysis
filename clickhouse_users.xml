@@ -1,0 +1,11 @@
+<clickhouse>
+  <!-- 应用访问配置：允许 stock-server 经 Docker 网络连接默认用户
+       覆盖镜像自带 users.d/default-user.xml 的仅回环限制 -->
+  <users>
+    <default>
+      <networks>
+        <ip>::/0</ip>
+      </networks>
+    </default>
+  </users>
+</clickhouse>

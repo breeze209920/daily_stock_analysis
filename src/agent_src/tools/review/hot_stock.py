@@ -4,7 +4,7 @@
 提供同花顺热股排行榜查询功能。
 """
 
-from typing import Optional, List
+from typing import Optional
 from src.agent_src.tools.registry import tool
 
 
@@ -29,19 +29,20 @@ async def get_hot_stocks(
         热股排行数据
     """
     from src.agent_core.managers import mongo_manager, data_source_manager
-    
+
     try:
         if not trade_date:
             trade_date, _ = await data_source_manager.get_latest_trade_date()
-        
+
         db = mongo_manager.db
-        
+
         cursor = db["review_hot"].find({
             "trade_date": trade_date
         }).sort("rank", 1).limit(limit)
-        
+
         records = await cursor.to_list(limit)
-        
+        records = records or []
+
         return {
             "trade_date": trade_date,
             "count": len(records),
@@ -57,7 +58,7 @@ async def get_hot_stocks(
                 for r in records
             ],
         }
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -83,16 +84,17 @@ async def get_stock_hot_history(
         个股热度历史
     """
     from src.agent_core.managers import mongo_manager
-    
+
     try:
         db = mongo_manager.db
-        
+
         cursor = db["review_hot"].find({
             "ts_code": ts_code
         }).sort("trade_date", -1).limit(limit)
-        
+
         records = await cursor.to_list(limit)
-        
+        records = records or []
+
         return {
             "ts_code": ts_code,
             "count": len(records),
@@ -107,7 +109,7 @@ async def get_stock_hot_history(
                 for r in records
             ],
         }
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -135,20 +137,21 @@ async def search_hot_stocks_by_tag(
         匹配的热股列表
     """
     from src.agent_core.managers import mongo_manager, data_source_manager
-    
+
     try:
         if not trade_date:
             trade_date, _ = await data_source_manager.get_latest_trade_date()
-        
+
         db = mongo_manager.db
-        
+
         cursor = db["review_hot"].find({
             "trade_date": trade_date,
             "tag": {"$regex": tag, "$options": "i"},
         }).sort("rank", 1).limit(limit)
-        
+
         records = await cursor.to_list(limit)
-        
+        records = records or []
+
         return {
             "trade_date": trade_date,
             "tag_filter": tag,
@@ -165,6 +168,6 @@ async def search_hot_stocks_by_tag(
                 for r in records
             ],
         }
-        
+
     except Exception as e:
         return {"error": str(e)}

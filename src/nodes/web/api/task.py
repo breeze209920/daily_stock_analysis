@@ -44,11 +44,11 @@ def _normalize_ts_code(code: str) -> str:
     """
     if not code:
         return code
-    
+
     # 如果已有后缀，直接返回
     if "." in code:
         return code.upper()
-    
+
     # 根据代码前缀判断市场
     if code.startswith("6"):
         return f"{code}.SH"
@@ -70,23 +70,23 @@ async def _get_stock_names(ts_codes: List[str]) -> Dict[str, str]:
     """
     if not ts_codes:
         return {}
-    
+
     result = {}
     codes_to_fetch = []
-    
+
     # 构建原始代码到标准化代码的映射
     code_mapping: Dict[str, str] = {}  # original -> normalized
-    
+
     for code in ts_codes:
         normalized = _normalize_ts_code(code)
         code_mapping[code] = normalized
-        
+
         # 先从缓存获取（使用标准化代码）
         if normalized in _stock_names_cache:
             result[code] = _stock_names_cache[normalized]
         else:
             codes_to_fetch.append(normalized)
-    
+
     # 批量查询未缓存的
     if codes_to_fetch:
         stocks = await mongo_manager.find_many(
@@ -94,7 +94,7 @@ async def _get_stock_names(ts_codes: List[str]) -> Dict[str, str]:
             {"ts_code": {"$in": codes_to_fetch}},
             projection={"ts_code": 1, "name": 1, "_id": 0},
         )
-        
+
         # 构建查询结果映射
         db_results: Dict[str, str] = {}
         for stock in stocks:
@@ -102,7 +102,7 @@ async def _get_stock_names(ts_codes: List[str]) -> Dict[str, str]:
             name = stock.get("name", ts_code)
             db_results[ts_code] = name
             _stock_names_cache[ts_code] = name
-        
+
         # 将结果映射回原始代码
         for original, normalized in code_mapping.items():
             if original not in result:  # 未从缓存获取到的
@@ -111,7 +111,7 @@ async def _get_stock_names(ts_codes: List[str]) -> Dict[str, str]:
                 else:
                     # 对于没找到的代码，使用代码本身
                     result[original] = original
-    
+
     return result
 
 
@@ -180,15 +180,15 @@ async def dispatch_task(task: AgentTask) -> None:
     """
     # 获取所有 Inference 节点
     nodes = await redis_manager.get_all_nodes(node_type="inference")
-    
+
     if not nodes:
         # 没有节点，仍然入队等待
         await redis_manager.enqueue_task(task.model_dump(mode="json"))
         return
-    
+
     # 筛选可用节点
     available_nodes = [n for n in nodes if n.get("status") != "busy"]
-    
+
     if available_nodes:
         # 选择负载最低的节点
         best_node = min(
@@ -196,7 +196,7 @@ async def dispatch_task(task: AgentTask) -> None:
             key=lambda n: n.get("current_tasks", 0) / max(n.get("max_tasks", 1), 1)
         )
         task.target_node_id = best_node.get("node_id")
-    
+
     # 入队
     await redis_manager.enqueue_task(task.model_dump(mode="json"))
 
@@ -212,7 +212,7 @@ async def create_task(
 ):
     """创建分析任务"""
     trace_id = getattr(request.state, "trace_id", uuid.uuid4().hex)
-    
+
     # 创建任务
     task = AgentTask(
         task_id=uuid.uuid4().hex,
@@ -224,14 +224,14 @@ async def create_task(
         user_id=user_id,
         priority=body.priority,
     )
-    
+
     # 获取股票名称（创建时获取，存储到任务文档）
     stock_names_map = await _get_stock_names(body.ts_codes) if body.ts_codes else {}
     stock_names_list = [
         {"ts_code": code, "name": stock_names_map.get(code, code)}
         for code in body.ts_codes
     ]
-    
+
     # 保存到数据库
     await mongo_manager.insert_one("tasks", {
         "task_id": task.task_id,
@@ -246,10 +246,10 @@ async def create_task(
         "priority": task.priority,
         "node_id": None,  # 初始为空，由 Inference 节点更新
     })
-    
+
     # 派发任务
     await dispatch_task(task)
-    
+
     return CreateTaskResponse(
         task_id=task.task_id,
         trace_id=task.trace_id,
@@ -268,12 +268,12 @@ async def list_tasks(
 ):
     """获取任务列表"""
     filter_query = {"user_id": user_id}
-    
+
     if status:
         filter_query["status"] = status.value
     if task_type:
         filter_query["task_type"] = task_type.value
-    
+
     # 查询
     tasks = await mongo_manager.find_many(
         "tasks",
@@ -282,9 +282,9 @@ async def list_tasks(
         limit=limit,
         skip=offset,
     )
-    
+
     total = await mongo_manager.count("tasks", filter_query)
-    
+
     return TaskListResponse(
         tasks=[
             TaskItem(
@@ -323,10 +323,10 @@ async def get_task(
         "tasks",
         {"task_id": task_id, "user_id": user_id},
     )
-    
+
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
-    
+
     return TaskItem(
         task_id=task["task_id"],
         trace_id=task.get("trace_id", ""),
@@ -358,10 +358,10 @@ async def cancel_task(
         {"task_id": task_id, "user_id": user_id, "status": {"$in": ["pending", "queued"]}},
         {"$set": {"status": TaskStatus.CANCELLED.value}},
     )
-    
+
     if result == 0:
         raise HTTPException(status_code=400, detail="任务无法取消")
-    
+
     return {"message": "任务已取消"}
 
 
@@ -380,29 +380,29 @@ async def delete_task(
         "tasks",
         {"task_id": task_id, "user_id": user_id},
     )
-    
+
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
-    
+
     # 检查任务状态
     deletable_statuses = ["completed", "failed", "cancelled"]
     if task["status"] not in deletable_statuses:
         raise HTTPException(
-            status_code=400, 
+            status_code=400,
             detail=f"只能删除已完成/失败/已取消的任务，当前状态: {task['status']}"
         )
-    
+
     # 删除任务
     result = await mongo_manager.delete_one(
         "tasks",
         {"task_id": task_id, "user_id": user_id},
     )
-    
+
     if result == 0:
         raise HTTPException(status_code=500, detail="删除失败")
-    
+
     logger.info(f"Task deleted: {task_id} by user {user_id}")
-    
+
     return {"message": "任务已删除", "task_id": task_id}
 
 
@@ -418,7 +418,7 @@ async def analyze_stock(
 ):
     """快速个股分析"""
     trace_id = getattr(request.state, "trace_id", uuid.uuid4().hex)
-    
+
     task = AgentTask(
         trace_id=trace_id,
         task_type=TaskType.STOCK_ANALYSIS,
@@ -426,12 +426,12 @@ async def analyze_stock(
         params={"analysis_type": analysis_type},
         user_id=user_id,
     )
-    
+
     # 获取股票名称
     stock_names_map = await _get_stock_names([ts_code])
     stock_name = stock_names_map.get(ts_code, ts_code)
     stock_names_list = [{"ts_code": ts_code, "name": stock_name}]
-    
+
     await mongo_manager.insert_one("tasks", {
         "task_id": task.task_id,
         "trace_id": task.trace_id,
@@ -443,9 +443,9 @@ async def analyze_stock(
         "user_id": user_id,
         "node_id": None,
     })
-    
+
     await dispatch_task(task)
-    
+
     return CreateTaskResponse(
         task_id=task.task_id,
         trace_id=task.trace_id,
@@ -461,13 +461,13 @@ async def analyze_market(
 ):
     """快速大盘分析"""
     trace_id = getattr(request.state, "trace_id", uuid.uuid4().hex)
-    
+
     task = AgentTask(
         trace_id=trace_id,
         task_type=TaskType.MARKET_OVERVIEW,
         user_id=user_id,
     )
-    
+
     await mongo_manager.insert_one("tasks", {
         "task_id": task.task_id,
         "trace_id": task.trace_id,
@@ -478,9 +478,9 @@ async def analyze_market(
         "user_id": user_id,
         "node_id": None,
     })
-    
+
     await dispatch_task(task)
-    
+
     return CreateTaskResponse(
         task_id=task.task_id,
         trace_id=task.trace_id,
@@ -497,14 +497,14 @@ async def query_analysis(
 ):
     """自然语言查询"""
     trace_id = getattr(request.state, "trace_id", uuid.uuid4().hex)
-    
+
     task = AgentTask(
         trace_id=trace_id,
         task_type=TaskType.CUSTOM_QUERY,
         query=query,
         user_id=user_id,
     )
-    
+
     await mongo_manager.insert_one("tasks", {
         "task_id": task.task_id,
         "trace_id": task.trace_id,
@@ -516,9 +516,9 @@ async def query_analysis(
         "user_id": user_id,
         "node_id": None,
     })
-    
+
     await dispatch_task(task)
-    
+
     return CreateTaskResponse(
         task_id=task.task_id,
         trace_id=task.trace_id,

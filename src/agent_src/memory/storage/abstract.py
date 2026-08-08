@@ -16,7 +16,7 @@ class AbstractStore(ABC):
     
     所有存储实现（Milvus, FAISS, etc.）必须继承此类。
     """
-    
+
     @abstractmethod
     async def upsert(
         self,
@@ -33,8 +33,7 @@ class AbstractStore(ABC):
         Returns:
             成功插入/更新的数量
         """
-        pass
-    
+
     @abstractmethod
     async def search(
         self,
@@ -55,8 +54,7 @@ class AbstractStore(ABC):
         Returns:
             相似度最高的记忆项列表
         """
-        pass
-    
+
     @abstractmethod
     async def delete(
         self,
@@ -73,8 +71,7 @@ class AbstractStore(ABC):
         Returns:
             成功删除的数量
         """
-        pass
-    
+
     @abstractmethod
     async def get(
         self,
@@ -91,12 +88,11 @@ class AbstractStore(ABC):
         Returns:
             记忆项列表
         """
-        pass
-    
+
     async def count(self, trace_id: Optional[str] = None) -> int:
         """获取记忆项总数"""
         return 0
-    
+
     async def clear(self, trace_id: Optional[str] = None) -> bool:
         """清空所有记忆项"""
         return False

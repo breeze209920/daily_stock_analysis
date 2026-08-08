@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ReportOverview } from '../ReportOverview';
+import { RelatedBoardsSection } from '../RelatedBoardsSection';
 
 const baseMeta = {
   queryId: 'q-1',
@@ -116,27 +117,21 @@ describe('ReportOverview', () => {
   });
 
   it('renders related boards with leading and lagging markers', () => {
-    render(
-      <ReportOverview
-        meta={baseMeta}
-        summary={baseSummary}
-        details={{
-          belongBoards: [
-            { name: ' 白酒 ', type: '行业' },
-            { name: '消费', type: '概念' },
-            { name: '新能源' },
-          ],
-          sectorRankings: {
-            top: [{ name: '白酒', changePct: 2.31 }],
-            bottom: [{ name: '新能源', changePct: -1.2 }],
-          },
-          conceptRankings: {
-            top: [{ name: '消费', changePct: 4.56 }],
-            bottom: [],
-          },
-        }}
-      />,
-    );
+    render(<RelatedBoardsSection language="zh" details={{
+      belongBoards: [
+        { name: ' 白酒 ', type: '行业' },
+        { name: '消费', type: '概念' },
+        { name: '新能源' },
+      ],
+      sectorRankings: {
+        top: [{ name: '白酒', changePct: 2.31 }],
+        bottom: [{ name: '新能源', changePct: -1.2 }],
+      },
+      conceptRankings: {
+        top: [{ name: '消费', changePct: 4.56 }],
+        bottom: [],
+      },
+    }} />);
 
     expect(screen.getByText('关联板块')).toBeInTheDocument();
     expect(screen.getByText('白酒')).toBeInTheDocument();
@@ -149,23 +144,7 @@ describe('ReportOverview', () => {
   });
 
   it('does not apply industry ranking to a concept board with the same name', () => {
-    render(
-      <ReportOverview
-        meta={baseMeta}
-        summary={baseSummary}
-        details={{
-          belongBoards: [{ name: '白酒', type: '概念' }],
-          sectorRankings: {
-            top: [{ name: '白酒', changePct: 2.31 }],
-            bottom: [],
-          },
-          conceptRankings: {
-            top: [],
-            bottom: [{ name: '白酒', changePct: -3.2 }],
-          },
-        }}
-      />,
-    );
+    render(<RelatedBoardsSection language="zh" details={{ belongBoards: [{ name: '白酒', type: '概念' }], sectorRankings: { top: [{ name: '白酒', changePct: 2.31 }], bottom: [] }, conceptRankings: { top: [], bottom: [{ name: '白酒', changePct: -3.2 }] } }} />);
 
     expect(screen.getByText('白酒')).toBeInTheDocument();
     expect(screen.getByText('关联板块')).toBeInTheDocument();
@@ -179,27 +158,7 @@ describe('ReportOverview', () => {
     const fallbackConceptBoard = '未标注板块';
     const sectorRankingBoard = '榜单样例乙';
 
-    render(
-      <ReportOverview
-        meta={baseMeta}
-        summary={baseSummary}
-        details={{
-          belongBoards: [
-            { name: conceptRankingBoard },
-            { name: fallbackConceptBoard },
-            { name: sectorRankingBoard },
-          ],
-          sectorRankings: {
-            top: [{ name: sectorRankingBoard, changePct: 1.11 }],
-            bottom: [],
-          },
-          conceptRankings: {
-            top: [{ name: conceptRankingBoard, changePct: 3.21 }],
-            bottom: [],
-          },
-        }}
-      />,
-    );
+    render(<RelatedBoardsSection language="zh" details={{ belongBoards: [{ name: conceptRankingBoard }, { name: fallbackConceptBoard }, { name: sectorRankingBoard }], sectorRankings: { top: [{ name: sectorRankingBoard, changePct: 1.11 }], bottom: [] }, conceptRankings: { top: [{ name: conceptRankingBoard, changePct: 3.21 }], bottom: [] } }} />);
 
     const relatedBoardsRegion = screen.getByRole('region', { name: '关联板块' });
 
@@ -211,18 +170,20 @@ describe('ReportOverview', () => {
 
   it('places related boards below action advice in one horizontal row', () => {
     const { container } = render(
-      <ReportOverview
-        meta={baseMeta}
-        summary={baseSummary}
-        details={{
-          belongBoards: [
-            { name: '白酒', type: '行业' },
-            { name: '消费', type: '概念' },
-            { name: '高端制造' },
-            { name: '沪股通' },
-          ],
-        }}
-      />,
+      <>
+        <ReportOverview meta={baseMeta} summary={baseSummary} />
+        <RelatedBoardsSection
+          language="zh"
+          details={{
+            belongBoards: [
+              { name: '白酒', type: '行业' },
+              { name: '消费', type: '概念' },
+              { name: '高端制造' },
+              { name: '沪股通' },
+            ],
+          }}
+        />
+      </>,
     );
 
     const actionAdviceTitle = screen.getByText('操作建议');
@@ -233,25 +194,17 @@ describe('ReportOverview', () => {
     expect(screen.getByText('关联板块')).toBeInTheDocument();
     expect(screen.getByText('沪股通')).toBeInTheDocument();
     expect(boardLists[0]).toHaveClass(
-      'flex-nowrap',
-      'overflow-x-auto',
+      'home-related-board-list',
+      'flex',
       'w-full',
       'min-w-0',
-      'max-w-full',
-      'touch-pan-x',
+      'flex-wrap',
+      'items-start',
     );
   });
 
   it('shows board list when rankings are unavailable', () => {
-    render(
-      <ReportOverview
-        meta={baseMeta}
-        summary={baseSummary}
-        details={{
-          belongBoards: [{ name: '半导体', type: '行业' }],
-        }}
-      />,
-    );
+    render(<RelatedBoardsSection language="zh" details={{ belongBoards: [{ name: '半导体', type: '行业' }] }} />);
 
     expect(screen.getByText('关联板块')).toBeInTheDocument();
     expect(screen.getByText('半导体')).toBeInTheDocument();
@@ -261,24 +214,13 @@ describe('ReportOverview', () => {
   });
 
   it('shows only the board when a matching ranking has no change percent', () => {
-    render(
-      <ReportOverview
-        meta={baseMeta}
-        summary={baseSummary}
-        details={{
-          belongBoards: [{ name: '白酒', type: '行业' }],
-          sectorRankings: {
-            top: [{ name: '白酒' }],
-            bottom: [],
-          },
-        }}
-      />,
-    );
+    render(<RelatedBoardsSection language="zh" details={{ belongBoards: [{ name: '白酒', type: '行业' }], sectorRankings: { top: [{ name: '白酒' }], bottom: [] } }} />);
 
     expect(screen.getByText('关联板块')).toBeInTheDocument();
     expect(screen.getByText('白酒')).toBeInTheDocument();
     expect(screen.queryByText('行业')).not.toBeInTheDocument();
-    expect(screen.queryByText('领涨')).not.toBeInTheDocument();
+    // 无涨跌幅但位于 top 榜单：仍按榜单归属标记领涨
+    expect(screen.getByText('领涨')).toBeInTheDocument();
     expect(screen.queryByText('领跌')).not.toBeInTheDocument();
   });
 
@@ -289,19 +231,7 @@ describe('ReportOverview', () => {
   });
 
   it('fails open on malformed ranking payloads', () => {
-    render(
-      <ReportOverview
-        meta={baseMeta}
-        summary={baseSummary}
-        details={{
-          belongBoards: [{ name: ' 白酒 ' }],
-          sectorRankings: {
-            top: {} as unknown as never[],
-            bottom: [{ name: '白酒', changePct: '-2.5%' as unknown as number }],
-          },
-        }}
-      />,
-    );
+    render(<RelatedBoardsSection language="zh" details={{ belongBoards: [{ name: ' 白酒 ' }], sectorRankings: { top: {} as unknown as never[], bottom: [{ name: '白酒', changePct: '-2.5%' as unknown as number }] } }} />);
 
     expect(screen.getByText('关联板块')).toBeInTheDocument();
     expect(screen.getByText('白酒')).toBeInTheDocument();

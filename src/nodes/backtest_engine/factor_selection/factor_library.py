@@ -41,19 +41,19 @@ class FactorLibrary:
     
     管理所有内置因子和自定义因子
     """
-    
+
     _factors: Dict[str, FactorDefinition] = {}
-    
+
     @classmethod
     def register(cls, factor_def: FactorDefinition):
         """注册因子"""
         cls._factors[factor_def.name] = factor_def
-    
+
     @classmethod
     def get(cls, name: str) -> Optional[FactorDefinition]:
         """获取因子定义"""
         return cls._factors.get(name)
-    
+
     @classmethod
     def list_factors(cls) -> List[Dict]:
         """列出所有因子"""
@@ -68,7 +68,7 @@ class FactorLibrary:
             }
             for f in cls._factors.values()
         ]
-    
+
     @classmethod
     def get_factors_by_category(cls, category: FactorCategory) -> List[FactorDefinition]:
         """按分类获取因子"""
@@ -345,7 +345,7 @@ FactorLibrary.register(FactorDefinition(
     required_fields=["close", "high", "low"],
     lookback_days=70,
     compute_func=lambda df: (
-        (df["close"] - df["low"].rolling(60).min()) / 
+        (df["close"] - df["low"].rolling(60).min()) /
         (df["high"].rolling(60).max() - df["low"].rolling(60).min() + 1e-10)
     ),
 ))

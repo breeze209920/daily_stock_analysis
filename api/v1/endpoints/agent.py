@@ -151,12 +151,12 @@ async def agent_chat(request: ChatRequest):
     Chat with the AI Agent.
     """
     config = get_config()
-    
+
     if not config.is_agent_available():
         raise HTTPException(status_code=400, detail="Agent mode is not enabled")
-        
+
     session_id = request.session_id or str(uuid.uuid4())
-    
+
     try:
         skills = request.effective_skills
         executor = _build_executor(config, skills or None)
@@ -182,7 +182,7 @@ async def agent_chat(request: ChatRequest):
             session_id=session_id,
             error=result.error
         )
-            
+
     except Exception as e:
         logger.error(f"Agent chat API failed: {e}")
         logger.exception("Agent chat error details:")
@@ -483,43 +483,42 @@ async def agent_workflow_stream(request: WorkflowRequest):
     config = get_config()
     if not config.is_agent_available():
         raise HTTPException(status_code=400, detail="Agent mode is not enabled")
-        
+
     session_id = request.session_id or str(uuid.uuid4())
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
-    
+
     async def worker_task():
         try:
             from src.agent_src.llm.service import llm_service
             if not getattr(llm_service, '_initialized', False):
                 await llm_service.initialize()
-                
+
             workflow_name = request.workflow_name
             parameters = request.parameters
-            
+
             await queue.put({
                 "type": "stage_start",
                 "stage": workflow_name,
                 "message": f"Starting workflow {workflow_name}...",
             })
-            
+
             import importlib
-            from src.agent_src.workflows.base import BaseWorkflow
-            
+
             WORKFLOW_MAP = {
                 "market_review": ("src.agent_src.workflows.review_workflow", "ReviewWorkflow"),
                 "stock_deep_dive": ("src.agent_src.workflows.stock_deep_dive", "StockDeepDiveWorkflow"),
             }
-            
+
             if workflow_name not in WORKFLOW_MAP:
                 raise ValueError(f"Unknown workflow: {workflow_name}")
-                
+
             module_path, class_name = WORKFLOW_MAP[workflow_name]
             module = importlib.import_module(module_path)
             WorkflowClass = getattr(module, class_name)
-            
+
             workflow = WorkflowClass(llm_service)
-            
+
             if hasattr(workflow, "run"):
                 result = await workflow.run(**parameters)
                 content = result.get("report", "")
@@ -537,7 +536,7 @@ async def agent_workflow_stream(request: WorkflowRequest):
                 error = result.error
             else:
                 raise ValueError(f"Workflow {workflow_name} has no valid execution method")
-                
+
             await queue.put({
                 "type": "done",
                 "success": success,
@@ -545,7 +544,7 @@ async def agent_workflow_stream(request: WorkflowRequest):
                 "error": error,
                 "session_id": session_id,
             })
-                
+
         except Exception as exc:
             logger.error(f"Workflow stream error: {exc}")
             await queue.put({"type": "error", "message": str(exc)})
@@ -564,9 +563,9 @@ async def agent_workflow_stream(request: WorkflowRequest):
                         break
                     yield ": heartbeat\n\n"
                     continue
-                
+
                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
-                
+
                 if event.get("type") in ("done", "error"):
                     break
         finally:

@@ -77,7 +77,7 @@ def build_agent_event_monitor_background_tasks(
 
     interval_seconds = _agent_event_monitor_interval_seconds(config)
     try:
-        alert_worker = AlertWorker(config_provider=config_provider)
+        alert_worker = AlertWorker(config_provider=config_provider, price_debounce_count=3)
     except Exception as exc:  # pragma: no cover - defensive branch
         logger.warning("Failed to initialize AlertWorker for event monitor: %s", exc)
         return []

@@ -15,7 +15,7 @@ from .portfolio_backtest import PortfolioBacktester
 
 __all__ = [
     "UniverseManager",
-    "UniverseType", 
+    "UniverseType",
     "ExcludeRule",
     "FactorLibrary",
     "FactorDefinition",

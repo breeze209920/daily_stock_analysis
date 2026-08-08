@@ -1,6 +1,6 @@
 import type React from 'react';
 import { PanelRightOpen } from 'lucide-react';
-import { Badge, Card, JsonViewer } from '../common';
+import { Badge, Card, JsonViewer, Tooltip } from '../common';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import type { UiLanguage, UiTextKey } from '../../i18n/uiText';
 import type {
@@ -211,15 +211,36 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
   const actionLabel = getActionLabel(item, t);
   const interactive = Boolean(onSelect);
   const entryRange = formatEntryRange(item);
+
+  // P4: 矛盾检测 — 读取后端 P0 门禁触发标记
+  const meta = item.metadata as Record<string, unknown> | null | undefined;
+  const coherenceGuardTriggered = Boolean(meta?.coherenceGuardTriggered);
+  const originalAction = typeof meta?.originalActionBeforeGuard === 'string'
+    ? meta.originalActionBeforeGuard : null;
+  const guardrailRules = Array.isArray(meta?.coherenceGuardRules)
+    ? (meta.coherenceGuardRules as string[]) : null;
+
   const pricePlanItems = [
     { label: t('decisionSignals.entryRange'), value: entryRange, tone: 'default' as const },
     { label: t('decisionSignals.stopLoss'), value: formatNumber(item.stopLoss), tone: 'danger' as const },
     { label: t('decisionSignals.targetPrice'), value: formatNumber(item.targetPrice), tone: 'success' as const },
   ].filter((entry) => hasDisplayValue(entry.value));
+
+  // 计算风险收益比 RR = (目标价 - 入场价) / (入场价 - 止损价)
+  const rrRatio = (() => {
+    const entry = item.entryLow ?? item.entryHigh;
+    if (!item.stopLoss || !item.targetPrice || !entry) return null;
+    const risk   = entry - item.stopLoss;
+    const reward = item.targetPrice - entry;
+    if (risk <= 0 || reward <= 0) return null;
+    return reward / risk;
+  })();
+
   const className = cn(
     'block w-full rounded-2xl border bg-card/75 p-4 text-left',
     interactive ? 'transition-colors hover:border-cyan/40 hover:bg-hover/70' : '',
     selected ? 'border-cyan/50 bg-cyan/10' : 'border-border/70',
+    coherenceGuardTriggered ? 'ring-1 ring-amber-500/30' : '',
   );
   const content = (
     <>
@@ -229,6 +250,18 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
             <Badge variant={getActionVariant(item)}>{actionLabel}</Badge>
             <Badge variant={STATUS_VARIANTS[item.status]}>{t(STATUS_LABEL_KEYS[item.status])}</Badge>
             <span className="font-mono text-sm text-secondary-text">{item.stockCode}</span>
+            {/* P4: 一致性门禁降级标记 */}
+            {coherenceGuardTriggered && (
+              <Tooltip
+                content={guardrailRules ? guardrailRules.join('；') : '信号已由一致性门禁降级'}
+                side="top"
+              >
+                <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 text-[11px] font-medium text-amber-400 cursor-help">
+                  ⚠️ 门禁降级
+                  {originalAction && <span className="text-amber-300/70">({originalAction}→观望)</span>}
+                </span>
+              </Tooltip>
+            )}
           </div>
           <h3 className="mt-2 text-base font-semibold text-foreground">
             {item.stockName || item.stockCode}
@@ -239,6 +272,7 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
           <div className="mt-1">{formatDateTime(item.createdAt, language)}</div>
         </div>
       </div>
+
 
       <div className="mt-4 grid grid-cols-3 gap-2">
         <SignalMetric label={t('decisionSignals.score')} value={formatNumber(item.score)} />
@@ -258,6 +292,28 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
               </div>
             ))}
           </div>
+          {/* 风险收益比 RR 展示 */}
+          {rrRatio !== null && (
+            <div className="mt-2 flex items-center gap-1.5 border-t border-border/40 pt-2">
+              <span className="text-[11px] text-muted-text">风险收益比</span>
+              <span
+                className={cn(
+                  'rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums',
+                  rrRatio >= 2
+                    ? 'bg-success/15 text-success'
+                    : rrRatio >= 1
+                    ? 'bg-warning/15 text-warning'
+                    : 'bg-danger/15 text-danger',
+                )}
+              >
+                {rrRatio >= 2 ? '✅ ' : rrRatio < 1 ? '⚠️ ' : ''}
+                RR {rrRatio.toFixed(1)}x
+              </span>
+              {rrRatio < 1 && (
+                <span className="text-[10px] text-danger/70">赔率偏低，慎入</span>
+              )}
+            </div>
+          )}
         </div>
       ) : null}
 
@@ -480,6 +536,8 @@ type PortfolioSignalSummaryProps = {
   loading?: boolean;
 };
 
+import { motion } from 'motion/react';
+
 export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ item, loading = false }) => {
   const { t } = useUiLanguage();
   if (loading && !item) {
@@ -489,14 +547,65 @@ export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ 
     return <span className="text-xs text-muted-text">{t('decisionSignals.portfolioEmpty')}</span>;
   }
   const actionLabel = getActionLabel(item, t);
+  const variant = getActionVariant(item);
+
+  // Custom badges and halos based on variant
+  let haloClass = "";
+  let extraBadge = null;
+  let pulseVariants = null;
+
+  if (variant === 'success') {
+    haloClass = "relative shadow-[0_0_15px_rgba(16,185,129,0.7)] border-emerald-500/60";
+    extraBadge = (
+      <span className="absolute -top-3.5 -right-3 bg-gradient-to-br from-emerald-400 to-green-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow-md z-10 whitespace-nowrap border border-green-300/30">
+        ⚡ 中期看多
+      </span>
+    );
+    pulseVariants = {
+      animate: {
+        boxShadow: ["0 0 8px rgba(16,185,129,0.5)", "0 0 16px rgba(16,185,129,0.9)", "0 0 8px rgba(16,185,129,0.5)"],
+        borderColor: ["rgba(16,185,129,0.4)", "rgba(16,185,129,0.8)", "rgba(16,185,129,0.4)"],
+      }
+    };
+  } else if (variant === 'danger' || variant === 'warning') {
+    haloClass = "relative shadow-[0_0_15px_rgba(239,68,68,0.7)] border-red-500/60";
+    extraBadge = (
+      <span className="absolute -top-3.5 -right-3 bg-gradient-to-br from-red-500 to-rose-700 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow-md z-10 whitespace-nowrap border border-red-300/30">
+        🔴 中期回避
+      </span>
+    );
+    pulseVariants = {
+      animate: {
+        boxShadow: ["0 0 8px rgba(239,68,68,0.5)", "0 0 16px rgba(239,68,68,0.9)", "0 0 8px rgba(239,68,68,0.5)"],
+        borderColor: ["rgba(239,68,68,0.4)", "rgba(239,68,68,0.8)", "rgba(239,68,68,0.4)"],
+      }
+    };
+  }
+
   return (
     <div className="min-w-[11rem] max-w-[18rem] text-left">
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
-        <Badge variant={getActionVariant(item)}>{actionLabel}</Badge>
+      <div className="flex flex-wrap items-center justify-end gap-2 pr-3 relative">
+        {extraBadge}
+        {pulseVariants ? (
+          <motion.div
+            className={cn("inline-flex items-center rounded-md border", haloClass)}
+            variants={pulseVariants}
+            animate="animate"
+            transition={{ duration: 2, repeat: Infinity, ease: "easeInOut" }}
+          >
+            <Badge variant={variant}>{actionLabel}</Badge>
+          </motion.div>
+        ) : (
+          <Badge variant={variant}>{actionLabel}</Badge>
+        )}
         {item.horizon ? <span className="text-[11px] text-secondary-text">{getDecisionSignalHorizonLabel(item.horizon, t)}</span> : null}
       </div>
+      {/* 时间框架说明：提示用户这是中期 AI 分析信号，与短线 MA5 技术面可能有时框差 */}
+      <p className="mt-1 text-[10px] text-muted-text/60 text-right pr-3">中期AI信号 · 与短线技术面独立</p>
       {item.riskSummary ? <p className="mt-1 line-clamp-2 text-[11px] text-warning">{item.riskSummary}</p> : null}
       {item.watchConditions ? <p className="mt-1 line-clamp-2 text-[11px] text-secondary-text">{item.watchConditions}</p> : null}
     </div>
   );
+
 };
+

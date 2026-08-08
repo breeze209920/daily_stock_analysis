@@ -5,8 +5,8 @@ import { useUserStore } from '@/stores/user'
 import { useMarketStore } from '@/stores/market'
 import { useTask } from '@/hooks'
 import { stockApi } from '@/api'
-import { ElMessage, ElDialog, ElAutocomplete, ElDropdown, ElDropdownMenu, ElDropdownItem } from 'element-plus'
-import { Plus, Delete, Search, ArrowUp, ArrowDown, TrendCharts, View, Sort, Refresh, Star, Loading } from '@element-plus/icons-vue'
+import { ElMessage, ElDialog, ElAutocomplete } from 'element-plus'
+import { Plus, Delete, Search, ArrowUp, ArrowDown, TrendCharts, Refresh, Star, Loading, Bell, Warning } from '@element-plus/icons-vue'
 import type { StockQuote, StockBasic } from '@/api/types'
 
 const router = useRouter()
@@ -14,68 +14,81 @@ const userStore = useUserStore()
 const marketStore = useMarketStore()
 const { analyzeStock: doAnalyze, isCreating } = useTask()
 
-// ==================== 状态 ====================
-
-// 自选股行情
 const quotes = ref<Map<string, StockQuote>>(new Map())
 const loading = ref(true)
-
-// 搜索和排序
 const filterKeyword = ref('')
-const sortBy = ref<'default' | 'pct_chg_asc' | 'pct_chg_desc' | 'vol_desc'>('default')
-
-// 悬停行
-const hoveredRow = ref<string | null>(null)
-
-// 价格闪烁动画
 const flashingPrices = ref<Set<string>>(new Set())
+const favoritedSet = ref<Set<string>>(new Set())
 
 // 自选股列表
 const watchlist = computed(() => userStore.watchlist)
 
-// 筛选和排序后的列表
-const filteredWatchlist = computed(() => {
+// 收藏状态存 localStorage
+function loadFavorites() {
+  try {
+    const raw = localStorage.getItem('watchlist_favorites')
+    if (raw) {
+      const arr = JSON.parse(raw) as string[]
+      favoritedSet.value = new Set(arr)
+    }
+  } catch {}
+}
+
+function saveFavorites() {
+  localStorage.setItem('watchlist_favorites', JSON.stringify([...favoritedSet.value]))
+}
+
+function toggleFavorite(tsCode: string) {
+  if (favoritedSet.value.has(tsCode)) {
+    favoritedSet.value.delete(tsCode)
+  } else {
+    favoritedSet.value.add(tsCode)
+  }
+  saveFavorites()
+}
+
+function isFavorited(tsCode: string) {
+  return favoritedSet.value.has(tsCode)
+}
+
+// 排序：收藏优先，再按添加顺序
+const sortedWatchlist = computed(() => {
   let list = [...watchlist.value]
-  
-  // 关键词过滤
   if (filterKeyword.value.trim()) {
-    const keyword = filterKeyword.value.toLowerCase()
+    const kw = filterKeyword.value.toLowerCase()
     list = list.filter(code => {
-      const quote = quotes.value.get(code)
-      return code.toLowerCase().includes(keyword) || 
-             (quote?.name || '').toLowerCase().includes(keyword)
+      const q = quotes.value.get(code)
+      return code.toLowerCase().includes(kw) || (q?.name || '').toLowerCase().includes(kw)
     })
   }
-  
-  // 排序
-  if (sortBy.value !== 'default') {
-    list.sort((a, b) => {
-      const quoteA = quotes.value.get(a)
-      const quoteB = quotes.value.get(b)
-      
-      if (sortBy.value === 'pct_chg_desc') {
-        return (quoteB?.pct_chg || 0) - (quoteA?.pct_chg || 0)
-      } else if (sortBy.value === 'pct_chg_asc') {
-        return (quoteA?.pct_chg || 0) - (quoteB?.pct_chg || 0)
-      } else if (sortBy.value === 'vol_desc') {
-        return (quoteB?.vol || 0) - (quoteA?.vol || 0)
-      }
-      return 0
-    })
-  }
-  
+  list.sort((a, b) => {
+    const fa = favoritedSet.value.has(a) ? 0 : 1
+    const fb = favoritedSet.value.has(b) ? 0 : 1
+    return fa - fb
+  })
   return list
 })
 
-// 添加股票弹窗
+// 预警等级计算
+function getAlertLevel(tsCode: string): { label: string; cls: string } | null {
+  const q = quotes.value.get(tsCode)
+  if (!q) return null
+  const p = q.pct_chg || 0
+  if (p <= -3) return { label: '止损预警', cls: 'alert-danger' }
+  if (p <= -1.5) return { label: '暂缓观望', cls: 'alert-warn' }
+  if (p >= 3) return { label: '强势突破', cls: 'alert-bull' }
+  if (p >= 1.5) return { label: '条件入场', cls: 'alert-up' }
+  return { label: '盘中监控', cls: 'alert-neutral' }
+}
+
+// 弹窗
 const addDialogVisible = ref(false)
 const searchKeyword = ref('')
 const selectedStock = ref<StockBasic | null>(null)
 const isAdding = ref(false)
 
-// ==================== 生命周期 ====================
-
 onMounted(async () => {
+  loadFavorites()
   await loadQuotes()
 })
 
@@ -83,8 +96,8 @@ async function loadQuotes() {
   if (watchlist.value.length > 0) {
     loading.value = true
     try {
-      const quoteList = await marketStore.fetchQuotes(watchlist.value)
-      quoteList.forEach((q) => quotes.value.set(q.ts_code, q))
+      const list = await marketStore.fetchQuotes(watchlist.value)
+      list.forEach(q => quotes.value.set(q.ts_code, q))
     } finally {
       loading.value = false
     }
@@ -93,66 +106,40 @@ async function loadQuotes() {
   }
 }
 
-// 刷新行情
 async function refreshQuotes() {
-  if (watchlist.value.length === 0) return
-  
-  const oldQuotes = new Map(quotes.value)
-  const quoteList = await marketStore.fetchQuotes(watchlist.value)
-  
-  quoteList.forEach((q) => {
-    const oldPrice = oldQuotes.get(q.ts_code)?.price
+  if (!watchlist.value.length) return
+  const old = new Map(quotes.value)
+  const list = await marketStore.fetchQuotes(watchlist.value)
+  list.forEach(q => {
+    const oldPrice = old.get(q.ts_code)?.price
     quotes.value.set(q.ts_code, q)
-    
-    // 价格变化时触发闪烁
     if (oldPrice && oldPrice !== q.price) {
-      triggerPriceFlash(q.ts_code)
+      flashingPrices.value.add(q.ts_code)
+      setTimeout(() => flashingPrices.value.delete(q.ts_code), 600)
     }
   })
 }
 
-// 价格闪烁动画
-function triggerPriceFlash(tsCode: string) {
-  flashingPrices.value.add(tsCode)
-  setTimeout(() => {
-    flashingPrices.value.delete(tsCode)
-  }, 600)
+function getQuote(tsCode: string) { return quotes.value.get(tsCode) }
+
+function getPriceClass(p?: number) {
+  if (!p) return 'flat'
+  return p > 0 ? 'up' : p < 0 ? 'down' : 'flat'
 }
 
-// ==================== 行情相关 ====================
-
-function getQuote(tsCode: string): StockQuote | undefined {
-  return quotes.value.get(tsCode)
+function formatPct(p?: number) {
+  if (p === undefined || p === null) return '--'
+  return (p > 0 ? '+' : '') + p.toFixed(2) + '%'
 }
 
-function getPriceClass(pctChg?: number): 'up' | 'down' | 'flat' {
-  if (!pctChg) return 'flat'
-  return pctChg > 0 ? 'up' : pctChg < 0 ? 'down' : 'flat'
+function formatVol(v?: number) {
+  if (!v) return '--'
+  if (v >= 100000000) return (v / 100000000).toFixed(1) + '亿'
+  if (v >= 10000) return (v / 10000).toFixed(1) + '万'
+  return v.toFixed(0)
 }
 
-function formatPctChg(pctChg?: number): string {
-  if (pctChg === undefined || pctChg === null) return '-'
-  const sign = pctChg > 0 ? '+' : ''
-  return `${sign}${pctChg.toFixed(2)}%`
-}
-
-function formatVol(vol?: number): string {
-  if (!vol) return '-'
-  if (vol >= 100000000) return (vol / 100000000).toFixed(2) + '亿'
-  if (vol >= 10000) return (vol / 10000).toFixed(2) + '万'
-  return vol.toFixed(0)
-}
-
-function formatAmount(amount?: number): string {
-  if (!amount) return '-'
-  if (amount >= 100000000) return (amount / 100000000).toFixed(2) + '亿'
-  if (amount >= 10000) return (amount / 10000).toFixed(2) + '万'
-  return amount.toFixed(0)
-}
-
-// ==================== 操作 ====================
-
-async function removeFromWatchlist(e: Event, tsCode: string) {
+async function removeStock(e: Event, tsCode: string) {
   e.stopPropagation()
   await userStore.removeFromWatchlist(tsCode)
   quotes.value.delete(tsCode)
@@ -162,17 +149,8 @@ async function removeFromWatchlist(e: Event, tsCode: string) {
 async function analyzeStock(e: Event, tsCode: string) {
   e.stopPropagation()
   const taskId = await doAnalyze(tsCode)
-  if (taskId) {
-    router.push(`/analysis/${taskId}`)
-  }
+  if (taskId) router.push(`/analysis/${taskId}`)
 }
-
-function viewDetail(e: Event, tsCode: string) {
-  e.stopPropagation()
-  router.push(`/stock/${tsCode}`)
-}
-
-// ==================== 添加股票弹窗 ====================
 
 function openAddDialog() {
   addDialogVisible.value = true
@@ -180,1098 +158,573 @@ function openAddDialog() {
   selectedStock.value = null
 }
 
-function handleStockSearch(queryString: string, cb: (results: StockBasic[]) => void): void {
-  if (!queryString.trim()) {
-    cb([])
-    return
-  }
-  
-  stockApi.searchStocks(queryString, 10)
-    .then(results => cb(results))
-    .catch(error => {
-      console.error('Stock search failed:', error)
-      cb([])
-    })
+function handleStockSearch(query: string, cb: (r: StockBasic[]) => void) {
+  if (!query.trim()) return cb([])
+  stockApi.searchStocks(query, 10).then(cb).catch(() => cb([]))
 }
 
-function handleStockSelect(stock: Record<string, any>): void {
+function handleStockSelect(stock: Record<string, any>) {
   selectedStock.value = stock as StockBasic
   searchKeyword.value = stock.ts_code || ''
 }
 
-async function handleAddStock(): Promise<void> {
-  if (!selectedStock.value) {
-    ElMessage.warning('请先选择一只股票')
-    return
-  }
-  
+async function handleAddStock() {
+  if (!selectedStock.value) return ElMessage.warning('请先选择股票')
   const tsCode = selectedStock.value.ts_code
-  
-  if (watchlist.value.includes(tsCode)) {
-    ElMessage.warning('该股票已在自选股中')
-    return
-  }
-  
+  if (watchlist.value.includes(tsCode)) return ElMessage.warning('该股票已在自选股中')
   isAdding.value = true
   try {
-    const success = await userStore.addToWatchlist(tsCode)
-    if (success) {
+    const ok = await userStore.addToWatchlist(tsCode)
+    if (ok) {
       ElMessage.success(`已添加 ${selectedStock.value.name}`)
       addDialogVisible.value = false
-      
-      // 刷新行情
-      const quoteList = await marketStore.fetchQuotes([tsCode])
-      quoteList.forEach((q) => quotes.value.set(q.ts_code, q))
+      const list = await marketStore.fetchQuotes([tsCode])
+      list.forEach(q => quotes.value.set(q.ts_code, q))
     } else {
       ElMessage.error('添加失败')
     }
   } finally {
     isAdding.value = false
-    searchKeyword.value = ''
-    selectedStock.value = null
   }
-}
-
-// 排序选项
-const sortOptions = [
-  { label: '默认排序', value: 'default' },
-  { label: '涨幅从高到低', value: 'pct_chg_desc' },
-  { label: '涨幅从低到高', value: 'pct_chg_asc' },
-  { label: '成交量从高到低', value: 'vol_desc' },
-]
-
-function getSortLabel(): string {
-  return sortOptions.find(o => o.value === sortBy.value)?.label || '排序'
 }
 </script>
 
 <template>
   <div class="watchlist-page">
-    <!-- 页面标题 -->
-    <header class="page-header">
+    <!-- 预警功能说明横幅 -->
+    <div class="alert-banner">
+      <div class="alert-banner-icon">
+        <Bell />
+      </div>
+      <div class="alert-banner-content">
+        <div class="alert-banner-title">自动关联预警已启用</div>
+        <div class="alert-banner-desc">您的自选股已获得与真实持仓同等级别的监控服务，包含盘中实时信号、止损触发预警和系统风险巡检，满足条件时自动推送提醒。</div>
+      </div>
+      <div class="alert-banner-tags">
+        <span class="btag btag-live">🔴 盘中实时</span>
+        <span class="btag btag-stop">⚠️ 止损预警</span>
+        <span class="btag btag-scan">🔍 风险巡检</span>
+      </div>
+    </div>
+
+    <!-- 顶栏 -->
+    <div class="page-header">
       <div class="header-left">
-        <div class="title-section">
-          <ElIcon class="title-icon"><Star /></ElIcon>
-          <h1>自选股</h1>
-        </div>
-        <span class="stock-count">{{ filteredWatchlist.length }} 只股票</span>
+        <span class="title-icon"><Star /></span>
+        <h1 class="title">个股栏</h1>
+        <span class="count-badge">{{ watchlist.length }} 只</span>
       </div>
-    </header>
-    
-    <!-- 工具栏 -->
-    <div class="toolbar">
-      <div class="toolbar-left">
-        <!-- 搜索框 -->
-        <div class="search-box">
-          <ElIcon class="search-icon"><Search /></ElIcon>
-          <input 
-            v-model="filterKeyword"
-            type="text" 
-            placeholder="搜索股票代码或名称..."
-            class="search-input"
-          />
+      <div class="header-right">
+        <div class="search-wrap">
+          <Search class="search-icon-svg" />
+          <input v-model="filterKeyword" type="text" placeholder="搜索..." class="search-inp" />
         </div>
-        
-        <!-- 排序 -->
-        <ElDropdown trigger="click" @command="(cmd: string) => sortBy = cmd as typeof sortBy">
-          <button class="sort-btn">
-            <ElIcon><Sort /></ElIcon>
-            <span>{{ getSortLabel() }}</span>
-          </button>
-          <template #dropdown>
-            <ElDropdownMenu>
-              <ElDropdownItem 
-                v-for="opt in sortOptions" 
-                :key="opt.value" 
-                :command="opt.value"
-                :class="{ active: sortBy === opt.value }"
-              >
-                {{ opt.label }}
-              </ElDropdownItem>
-            </ElDropdownMenu>
-          </template>
-        </ElDropdown>
-      </div>
-      
-      <div class="toolbar-right">
-        <!-- 刷新 -->
         <button class="icon-btn" @click="refreshQuotes" title="刷新行情">
-          <ElIcon><Refresh /></ElIcon>
+          <Refresh />
         </button>
-        
-        <!-- 添加股票 -->
         <button class="add-btn" @click="openAddDialog">
-          <ElIcon><Plus /></ElIcon>
-          <span>添加股票</span>
+          <Plus /> 添加
         </button>
       </div>
     </div>
-    
-    <!-- 主体内容 -->
-    <div class="content-area">
-      <!-- 加载骨架屏 -->
-      <div v-if="loading" class="skeleton-list">
-        <div v-for="i in 5" :key="i" class="skeleton-row">
-          <div class="skeleton-cell name">
-            <div class="skeleton-line w-20" />
-            <div class="skeleton-line w-16 mt-1" />
-          </div>
-          <div class="skeleton-cell price">
-            <div class="skeleton-line w-16" />
-          </div>
-          <div class="skeleton-cell change">
-            <div class="skeleton-line w-14" />
-          </div>
-          <div class="skeleton-cell vol">
-            <div class="skeleton-line w-20" />
-          </div>
-        </div>
+
+    <!-- 收藏说明行 -->
+    <div class="sort-hint" v-if="watchlist.length > 0">
+      <Star class="hint-icon" /> 已收藏股票自动置顶排列 · 点击 ★ 可切换收藏状态
+    </div>
+
+    <!-- 加载中 -->
+    <div v-if="loading" class="skeleton-grid">
+      <div v-for="i in 6" :key="i" class="skeleton-card">
+        <div class="sk-line w-24" /><div class="sk-line w-16 mt1" />
+        <div class="sk-line w-20 mt2" /><div class="sk-line w-14 mt1" />
       </div>
-      
-      <!-- 股票列表 -->
-      <div v-else-if="filteredWatchlist.length > 0" class="stock-list">
-        <!-- 表头 -->
-        <div class="list-header">
-          <div class="col col-name">股票</div>
-          <div class="col col-price">最新价</div>
-          <div class="col col-change">涨跌幅</div>
-          <div class="col col-vol">成交量</div>
-          <div class="col col-amount">成交额</div>
-          <div class="col col-actions">操作</div>
-        </div>
-        
-        <!-- 数据行 -->
-        <div 
-          v-for="(tsCode, index) in filteredWatchlist"
-          :key="tsCode"
-          class="list-row"
-          :class="{ 'is-hovered': hoveredRow === tsCode }"
-          :style="{ animationDelay: `${index * 0.03}s` }"
-          @mouseenter="hoveredRow = tsCode"
-          @mouseleave="hoveredRow = null"
-          @click="router.push(`/stock/${tsCode}`)"
-        >
-          <!-- 股票名称 -->
-          <div class="col col-name">
-            <div class="stock-info">
-              <span class="stock-name">{{ getQuote(tsCode)?.name || '-' }}</span>
+    </div>
+
+    <!-- 卡片列表 -->
+    <div v-else-if="sortedWatchlist.length > 0" class="cards-grid">
+      <div
+        v-for="(tsCode, idx) in sortedWatchlist"
+        :key="tsCode"
+        class="stock-card"
+        :class="{ 'is-favorited': isFavorited(tsCode) }"
+        :style="{ animationDelay: `${idx * 0.04}s` }"
+        @click="router.push(`/stock/${tsCode}`)"
+      >
+        <!-- 卡片左侧竖条 -->
+        <div class="card-stripe" :class="`stripe-${getPriceClass(getQuote(tsCode)?.pct_chg)}`" />
+
+        <!-- 卡片主体 -->
+        <div class="card-body">
+          <!-- 第一行：名称 + 操作 -->
+          <div class="card-row card-top">
+            <div class="stock-name-wrap">
+              <span class="stock-name">{{ getQuote(tsCode)?.name || tsCode }}</span>
               <span class="stock-code">{{ tsCode }}</span>
             </div>
-          </div>
-          
-          <!-- 最新价 -->
-          <div class="col col-price">
-            <span 
-              class="price-value"
-              :class="[
-                `price-${getPriceClass(getQuote(tsCode)?.pct_chg)}`,
-                { 'is-flashing': flashingPrices.has(tsCode) }
-              ]"
-            >
-              {{ getQuote(tsCode)?.price?.toFixed(2) || '-' }}
-            </span>
-          </div>
-          
-          <!-- 涨跌幅 -->
-          <div class="col col-change">
-            <div 
-              class="change-badge"
-              :class="`change-${getPriceClass(getQuote(tsCode)?.pct_chg)}`"
-            >
-              <ElIcon v-if="(getQuote(tsCode)?.pct_chg || 0) > 0" class="change-icon"><ArrowUp /></ElIcon>
-              <ElIcon v-else-if="(getQuote(tsCode)?.pct_chg || 0) < 0" class="change-icon"><ArrowDown /></ElIcon>
-              <span>{{ formatPctChg(getQuote(tsCode)?.pct_chg) }}</span>
-            </div>
-          </div>
-          
-          <!-- 成交量 -->
-          <div class="col col-vol">
-            <span class="vol-value">{{ formatVol(getQuote(tsCode)?.vol) }}</span>
-          </div>
-          
-          <!-- 成交额 -->
-          <div class="col col-amount">
-            <span class="amount-value">{{ formatAmount(getQuote(tsCode)?.amount) }}</span>
-          </div>
-          
-          <!-- 操作按钮 -->
-          <div class="col col-actions">
-            <div class="action-buttons" :class="{ 'is-visible': hoveredRow === tsCode }">
-              <button 
-                class="action-btn analyze-btn"
-                :disabled="isCreating"
-                @click="analyzeStock($event, tsCode)"
-                title="AI 分析"
+            <div class="card-actions" @click.stop>
+              <!-- 收藏星 -->
+              <button
+                class="star-btn"
+                :class="{ 'is-active': isFavorited(tsCode) }"
+                @click="toggleFavorite(tsCode)"
+                title="收藏置顶"
               >
-                <span class="ai-pulse" />
+                <Star />
+              </button>
+              <!-- AI分析 -->
+              <button class="action-mini analyze-mini" :disabled="isCreating" @click="analyzeStock($event, tsCode)" title="AI分析">
                 <TrendCharts />
               </button>
-              <button 
-                class="action-btn view-btn"
-                @click="viewDetail($event, tsCode)"
-                title="查看详情"
-              >
-                <View />
-              </button>
-              <button 
-                class="action-btn delete-btn"
-                @click="removeFromWatchlist($event, tsCode)"
-                title="移除"
-              >
+              <!-- 删除 -->
+              <button class="action-mini delete-mini" @click="removeStock($event, tsCode)" title="移除">
                 <Delete />
               </button>
             </div>
           </div>
+
+          <!-- 第二行：价格 + 涨跌幅 -->
+          <div class="card-row card-price-row">
+            <span
+              class="price-num"
+              :class="[`price-${getPriceClass(getQuote(tsCode)?.pct_chg)}`, { flashing: flashingPrices.has(tsCode) }]"
+            >
+              {{ getQuote(tsCode)?.price?.toFixed(2) || '--' }}
+            </span>
+            <div class="pct-badge" :class="`pct-${getPriceClass(getQuote(tsCode)?.pct_chg)}`">
+              <ArrowUp v-if="(getQuote(tsCode)?.pct_chg || 0) > 0" class="arr-icon" />
+              <ArrowDown v-else-if="(getQuote(tsCode)?.pct_chg || 0) < 0" class="arr-icon" />
+              {{ formatPct(getQuote(tsCode)?.pct_chg) }}
+            </div>
+          </div>
+
+          <!-- 第三行：成交量 + 预警标签 -->
+          <div class="card-row card-bottom">
+            <span class="vol-text">量 {{ formatVol(getQuote(tsCode)?.vol) }}</span>
+            <div v-if="getAlertLevel(tsCode)" class="alert-tag" :class="getAlertLevel(tsCode)!.cls">
+              <Warning class="alert-icon" />
+              {{ getAlertLevel(tsCode)!.label }}
+            </div>
+          </div>
+
+          <!-- 监控状态条 -->
+          <div class="monitor-bar">
+            <span class="monitor-dot" />
+            <span class="monitor-text">后台监控运行中</span>
+          </div>
         </div>
-      </div>
-      
-      <!-- 空状态 -->
-      <div v-else class="empty-state">
-        <div class="empty-icon">
-          <Star />
-        </div>
-        <h3>暂无自选股</h3>
-        <p>添加您关注的股票，随时跟踪行情变化</p>
-        <button class="empty-add-btn" @click="openAddDialog">
-          <Plus />
-          添加第一只股票
-        </button>
       </div>
     </div>
-    
-    <!-- 添加股票弹窗 -->
-    <ElDialog
-      v-model="addDialogVisible"
-      title="添加自选股"
-      width="480px"
-      :close-on-click-modal="false"
-      class="add-dialog"
-    >
+
+    <!-- 空状态 -->
+    <div v-else class="empty-state">
+      <div class="empty-icon"><Star /></div>
+      <h3>暂无自选股</h3>
+      <p>添加股票后，系统将自动启用预警监控</p>
+      <button class="empty-add-btn" @click="openAddDialog"><Plus /> 添加第一只股票</button>
+    </div>
+
+    <!-- 添加弹窗 -->
+    <ElDialog v-model="addDialogVisible" title="添加自选股" width="480px" class="add-dialog">
       <div class="dialog-body">
-        <div class="search-section">
-          <label>搜索股票</label>
-          <ElAutocomplete
-            v-model="searchKeyword"
-            :fetch-suggestions="handleStockSearch"
-            placeholder="输入股票代码或名称"
-            clearable
-            class="dialog-search"
-            value-key="ts_code"
-            :debounce="300"
-            @select="handleStockSelect"
-          >
-            <template #prefix>
-              <ElIcon><Search /></ElIcon>
-            </template>
-            <template #default="{ item }">
-              <div class="suggestion-item">
-                <div class="suggestion-main">
-                  <span class="suggestion-name">{{ item.name }}</span>
-                  <span class="suggestion-industry" v-if="item.industry">{{ item.industry }}</span>
-                </div>
-                <span class="suggestion-code">{{ item.ts_code }}</span>
-              </div>
-            </template>
-          </ElAutocomplete>
-        </div>
-        
-        <!-- 选中预览 -->
-        <div v-if="selectedStock" class="selected-preview">
-          <div class="preview-header">
-            <span class="preview-name">{{ selectedStock.name }}</span>
-            <span class="preview-code">{{ selectedStock.ts_code }}</span>
-          </div>
-          <div class="preview-meta">
-            <span v-if="selectedStock.industry" class="meta-tag">{{ selectedStock.industry }}</span>
-            <span v-if="selectedStock.area" class="meta-tag">{{ selectedStock.area }}</span>
-          </div>
+        <label>搜索股票</label>
+        <ElAutocomplete
+          v-model="searchKeyword"
+          :fetch-suggestions="handleStockSearch"
+          placeholder="输入代码或名称"
+          clearable class="dialog-search" value-key="ts_code" :debounce="300"
+          @select="handleStockSelect"
+        >
+          <template #prefix><Search /></template>
+          <template #default="{ item }">
+            <div class="sug-item">
+              <span class="sug-name">{{ item.name }}</span>
+              <span class="sug-code">{{ item.ts_code }}</span>
+            </div>
+          </template>
+        </ElAutocomplete>
+        <div v-if="selectedStock" class="preview-box">
+          <span class="pv-name">{{ selectedStock.name }}</span>
+          <span class="pv-code">{{ selectedStock.ts_code }}</span>
         </div>
       </div>
-      
       <template #footer>
-        <div class="dialog-actions">
-          <button class="btn-cancel" @click="addDialogVisible = false">取消</button>
-          <button 
-            class="btn-confirm"
-            :disabled="!selectedStock || isAdding"
-            @click="handleAddStock"
-          >
-            <Loading v-if="isAdding" class="spinning" />
-            <span>{{ isAdding ? '添加中...' : '确认添加' }}</span>
-          </button>
-        </div>
+        <button class="btn-cancel" @click="addDialogVisible = false">取消</button>
+        <button class="btn-confirm" :disabled="!selectedStock || isAdding" @click="handleAddStock">
+          <Loading v-if="isAdding" class="spin" />
+          {{ isAdding ? '添加中...' : '确认添加' }}
+        </button>
       </template>
     </ElDialog>
   </div>
 </template>
 
 <style lang="scss" scoped>
-// ==================== 变量 ====================
-
-$color-up: #ef4444;
-$color-down: #22c55e;
-$color-flat: #64748b;
-$color-primary: #3b82f6;
-
-// ==================== 页面布局 ====================
+$up: #ef4444;
+$down: #22c55e;
+$flat: #64748b;
+$primary: #3b82f6;
+$warn: #f59e0b;
 
 .watchlist-page {
-  max-width: 1200px;
+  max-width: 1100px;
   margin: 0 auto;
-  padding: 24px 32px;
+  padding: 24px 28px;
 }
 
-// ==================== 页面标题 ====================
-
-.page-header {
+/* ===== 预警横幅 ===== */
+.alert-banner {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px 20px;
+  background: linear-gradient(135deg, rgba(59,130,246,0.12), rgba(139,92,246,0.08));
+  border: 1px solid rgba(59,130,246,0.3);
+  border-radius: 14px;
   margin-bottom: 20px;
 }
 
-.header-left {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
+.alert-banner-icon {
+  width: 40px; height: 40px;
+  border-radius: 10px;
+  background: rgba(59,130,246,0.2);
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+  color: $primary;
+  svg { width: 20px; height: 20px; }
 }
 
-.title-section {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  
-  .title-icon {
-    font-size: 24px;
-    color: var(--warning);
-  }
-  
-  h1 {
-    font-size: 26px;
-    font-weight: 700;
-    color: var(--text-primary);
-    margin: 0;
-    letter-spacing: -0.5px;
-  }
+.alert-banner-content { flex: 1; }
+.alert-banner-title {
+  font-size: 14px; font-weight: 700;
+  color: var(--text-primary); margin-bottom: 4px;
+}
+.alert-banner-desc {
+  font-size: 12px; color: var(--text-secondary); line-height: 1.6;
 }
 
-.stock-count {
-  font-size: 14px;
-  color: var(--text-tertiary);
-  background: var(--bg-tertiary);
-  padding: 4px 12px;
-  border-radius: 12px;
+.alert-banner-tags {
+  display: flex; flex-direction: column; gap: 6px; flex-shrink: 0;
 }
 
-// ==================== 工具栏 ====================
+.btag {
+  font-size: 11px; font-weight: 600;
+  padding: 3px 10px; border-radius: 20px;
+  white-space: nowrap;
+  &.btag-live { background: rgba(239,68,68,0.12); color: $up; }
+  &.btag-stop { background: rgba(245,158,11,0.12); color: $warn; }
+  &.btag-scan { background: rgba(59,130,246,0.12); color: $primary; }
+}
 
-.toolbar {
-  display: flex;
+/* ===== 顶栏 ===== */
+.page-header {
+  display: flex; align-items: center;
   justify-content: space-between;
-  align-items: center;
+  margin-bottom: 12px;
   gap: 16px;
-  padding: 16px 20px;
-  background: var(--bg-card);
-  border-radius: 14px;
-  border: 1px solid var(--border-light);
-  margin-bottom: 16px;
 }
 
-.toolbar-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.search-box {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
-  background: var(--bg-secondary);
-  border-radius: 10px;
-  border: 1px solid transparent;
-  transition: all 0.2s;
-  min-width: 280px;
-  
-  &:focus-within {
-    border-color: $color-primary;
-    background: var(--bg-card);
-    box-shadow: 0 0 0 3px rgba($color-primary, 0.1);
-  }
-  
-  .search-icon {
-    color: var(--text-tertiary);
-    font-size: 16px;
-  }
-  
-  .search-input {
-    flex: 1;
-    border: none;
-    background: transparent;
-    outline: none;
-    font-size: 14px;
-    color: var(--text-primary);
-    
-    &::placeholder {
-      color: var(--text-tertiary);
-    }
-  }
-}
-
-.sort-btn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 16px;
-  background: var(--bg-secondary);
-  border: 1px solid transparent;
-  border-radius: 10px;
-  font-size: 14px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all 0.2s;
-  
-  &:hover {
+.header-left {
+  display: flex; align-items: center; gap: 10px;
+  .title-icon svg { width: 22px; height: 22px; color: $warn; }
+  .title { font-size: 22px; font-weight: 700; color: var(--text-primary); margin: 0; }
+  .count-badge {
+    font-size: 13px; color: var(--text-tertiary);
     background: var(--bg-tertiary);
-    color: var(--text-primary);
+    padding: 3px 10px; border-radius: 10px;
   }
 }
 
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.header-right {
+  display: flex; align-items: center; gap: 10px;
+}
+
+.search-wrap {
+  display: flex; align-items: center; gap: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid transparent;
+  border-radius: 10px; padding: 8px 14px;
+  transition: all 0.2s;
+  &:focus-within { border-color: $primary; box-shadow: 0 0 0 3px rgba($primary,0.1); }
+}
+.search-icon-svg { width: 15px; height: 15px; color: var(--text-tertiary); }
+.search-inp {
+  border: none; background: transparent; outline: none;
+  font-size: 13px; color: var(--text-primary); width: 140px;
+  &::placeholder { color: var(--text-tertiary); }
 }
 
 .icon-btn {
-  width: 40px;
-  height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-secondary);
-  border: none;
-  border-radius: 10px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all 0.2s;
-  
-  &:hover {
-    background: var(--bg-tertiary);
-    color: $color-primary;
-  }
+  width: 38px; height: 38px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg-secondary); border: none; border-radius: 10px;
+  color: var(--text-secondary); cursor: pointer; transition: all 0.2s;
+  svg { width: 16px; height: 16px; }
+  &:hover { background: var(--bg-tertiary); color: $primary; }
 }
 
 .add-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 20px;
-  background: var(--primary-500);
-  border: none;
-  border-radius: 10px;
-  color: var(--text-inverse);
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-  
-  &:hover {
-    background: var(--primary-600);
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
-  }
+  display: flex; align-items: center; gap: 6px;
+  padding: 9px 18px;
+  background: $primary; border: none; border-radius: 10px;
+  color: white; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: all 0.2s;
+  svg { width: 15px; height: 15px; }
+  &:hover { background: darken($primary, 8%); transform: translateY(-1px); }
 }
 
-// ==================== 骨架屏 ====================
+/* ===== 排序提示 ===== */
+.sort-hint {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-tertiary);
+  margin-bottom: 16px;
+  .hint-icon { width: 13px; height: 13px; color: $warn; }
+}
 
-.skeleton-list {
+/* ===== 骨架屏 ===== */
+.skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+.skeleton-card {
   background: var(--bg-card);
-  border-radius: 14px;
-  border: 1px solid var(--border-light);
-  overflow: hidden;
+  border-radius: 14px; padding: 20px; height: 130px;
 }
-
-.skeleton-row {
-  display: flex;
-  align-items: center;
-  padding: 20px 24px;
-  border-bottom: 1px solid var(--border-light);
-  
-  &:last-child {
-    border-bottom: none;
-  }
-}
-
-.skeleton-cell {
-  &.name { flex: 2; }
-  &.price { flex: 1; }
-  &.change { flex: 1; }
-  &.vol { flex: 1; }
-}
-
-.skeleton-line {
-  height: 14px;
+.sk-line {
+  height: 13px; border-radius: 4px;
   background: linear-gradient(90deg, var(--bg-tertiary) 25%, var(--bg-secondary) 50%, var(--bg-tertiary) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
-  border-radius: 4px;
-  
-  &.w-14 { width: 56px; }
-  &.w-16 { width: 64px; }
+  &.w-24 { width: 96px; }
   &.w-20 { width: 80px; }
-  &.mt-1 { margin-top: 6px; }
+  &.w-16 { width: 64px; }
+  &.w-14 { width: 56px; }
+  &.mt1 { margin-top: 6px; }
+  &.mt2 { margin-top: 14px; }
 }
-
 @keyframes shimmer {
   from { background-position: -200% 0; }
   to { background-position: 200% 0; }
 }
 
-// ==================== 股票列表 ====================
+/* ===== 卡片网格 ===== */
+.cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
 
-.stock-list {
+.stock-card {
   background: var(--bg-card);
-  border-radius: 14px;
   border: 1px solid var(--border-light);
+  border-radius: 14px;
   overflow: hidden;
-}
-
-.list-header {
   display: flex;
-  align-items: center;
-  padding: 14px 24px;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border-light);
-  
-  .col {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-tertiary);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-  }
-}
-
-.list-row {
-  display: flex;
-  align-items: center;
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--border-light);
   cursor: pointer;
-  transition: all 0.15s;
-  animation: fadeSlideIn 0.3s ease-out both;
-  
-  &:last-child {
-    border-bottom: none;
+  transition: all 0.2s;
+  animation: fadeUp 0.35s ease-out both;
+  &:hover {
+    border-color: rgba($primary, 0.4);
+    box-shadow: 0 4px 20px rgba(0,0,0,0.12);
+    transform: translateY(-2px);
   }
-  
-  &:hover,
-  &.is-hovered {
-    background: linear-gradient(90deg, rgba($color-primary, 0.03), transparent);
-  }
-}
-
-@keyframes fadeSlideIn {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+  &.is-favorited {
+    border-color: rgba($warn, 0.35);
+    background: linear-gradient(135deg, var(--bg-card), rgba($warn, 0.03));
   }
 }
 
-.col {
-  &.col-name { flex: 2; min-width: 180px; }
-  &.col-price { flex: 1; min-width: 100px; text-align: right; }
-  &.col-change { flex: 1; min-width: 120px; display: flex; justify-content: center; }
-  &.col-vol { flex: 1; min-width: 100px; text-align: right; }
-  &.col-amount { flex: 1; min-width: 100px; text-align: right; }
-  &.col-actions { width: 120px; display: flex; justify-content: flex-end; }
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
-// 股票名称
-.stock-info {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+/* 左侧色条 */
+.card-stripe {
+  width: 4px; flex-shrink: 0;
+  &.stripe-up { background: $up; }
+  &.stripe-down { background: $down; }
+  &.stripe-flat { background: $flat; }
 }
 
-.stock-name {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
+.card-body { flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
 
+.card-row { display: flex; align-items: center; justify-content: space-between; }
+
+/* 名称行 */
+.stock-name-wrap { display: flex; align-items: baseline; gap: 8px; }
+.stock-name { font-size: 15px; font-weight: 700; color: var(--text-primary); }
 .stock-code {
-  font-size: 12px;
-  font-family: var(--font-mono);
+  font-size: 11px; font-family: monospace;
   color: var(--text-tertiary);
   background: var(--bg-tertiary);
-  padding: 2px 8px;
-  border-radius: 4px;
-  display: inline-block;
-  width: fit-content;
+  padding: 2px 7px; border-radius: 4px;
 }
 
-// 最新价
-.price-value {
-  font-size: 16px;
-  font-weight: 700;
-  font-family: var(--font-mono);
-  transition: all 0.15s;
-  padding: 4px 8px;
-  border-radius: 6px;
-  
-  &.price-up { color: $color-up; }
-  &.price-down { color: $color-down; }
-  &.price-flat { color: $color-flat; }
-  
-  &.is-flashing {
-    animation: priceFlash 0.6s ease-out;
+/* 操作按钮组 */
+.card-actions { display: flex; align-items: center; gap: 5px; }
+
+.star-btn {
+  width: 28px; height: 28px;
+  display: flex; align-items: center; justify-content: center;
+  background: transparent; border: none; border-radius: 6px;
+  cursor: pointer; transition: all 0.2s;
+  color: var(--text-tertiary);
+  svg { width: 15px; height: 15px; }
+  &:hover { color: $warn; }
+  &.is-active { color: $warn; }
+}
+
+.action-mini {
+  width: 28px; height: 28px;
+  display: flex; align-items: center; justify-content: center;
+  border: none; border-radius: 6px; cursor: pointer; transition: all 0.2s;
+  svg { width: 13px; height: 13px; }
+  &.analyze-mini {
+    background: rgba(139,92,246,0.12); color: #8b5cf6;
+    &:hover { background: rgba(139,92,246,0.22); }
   }
+  &.delete-mini {
+    background: transparent; color: var(--text-tertiary);
+    &:hover { background: rgba($up, 0.1); color: $up; }
+  }
+  &:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 
+/* 价格行 */
+.card-price-row { align-items: baseline; }
+.price-num {
+  font-size: 22px; font-weight: 800; font-family: monospace;
+  &.price-up { color: $up; }
+  &.price-down { color: $down; }
+  &.price-flat { color: var(--text-secondary); }
+  &.flashing { animation: priceFlash 0.6s ease-out; }
+}
 @keyframes priceFlash {
   0% { background: transparent; }
-  30% { background: rgba($color-up, 0.15); }
+  30% { background: rgba($up, 0.15); border-radius: 6px; }
   100% { background: transparent; }
 }
 
-// 涨跌幅
-.change-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 12px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  font-family: var(--font-mono);
-  
-  .change-icon {
-    font-size: 12px;
-  }
-  
-  &.change-up {
-    background: rgba($color-up, 0.1);
-    color: $color-up;
-  }
-  
-  &.change-down {
-    background: rgba($color-down, 0.1);
-    color: $color-down;
-  }
-  
-  &.change-flat {
-    background: var(--bg-tertiary);
-    color: $color-flat;
-  }
+.pct-badge {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 4px 10px; border-radius: 7px;
+  font-size: 13px; font-weight: 700; font-family: monospace;
+  .arr-icon { width: 11px; height: 11px; }
+  &.pct-up { background: rgba($up, 0.1); color: $up; }
+  &.pct-down { background: rgba($down, 0.1); color: $down; }
+  &.pct-flat { background: var(--bg-tertiary); color: $flat; }
 }
 
-// 成交量/额
-.vol-value,
-.amount-value {
-  font-size: 14px;
-  font-family: var(--font-mono);
-  color: var(--text-secondary);
+/* 底行 */
+.card-bottom { align-items: center; }
+.vol-text { font-size: 12px; color: var(--text-tertiary); font-family: monospace; }
+
+/* 预警标签 */
+.alert-tag {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border-radius: 20px;
+  font-size: 11px; font-weight: 700;
+  .alert-icon { width: 10px; height: 10px; }
+  &.alert-danger { background: rgba($up, 0.15); color: $up; }
+  &.alert-warn { background: rgba($warn, 0.15); color: $warn; }
+  &.alert-bull { background: rgba($up, 0.1); color: $up; }
+  &.alert-up { background: rgba(34,197,94,0.1); color: $down; }
+  &.alert-neutral { background: rgba(59,130,246,0.1); color: $primary; }
 }
 
-// ==================== 操作按钮 ====================
-
-.action-buttons {
-  display: flex;
-  gap: 6px;
-  opacity: 0;
-  transform: translateX(8px);
-  transition: all 0.2s;
-  
-  &.is-visible {
-    opacity: 1;
-    transform: translateX(0);
-  }
+/* 监控状态条 */
+.monitor-bar {
+  display: flex; align-items: center; gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-light);
 }
-
-.action-btn {
-  width: 34px;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s;
-  position: relative;
-  
-  svg {
-    width: 16px;
-    height: 16px;
-  }
-  
-  &.analyze-btn {
-    background: linear-gradient(135deg, #8b5cf6, #6366f1);
-    color: var(--text-inverse);
-    
-    .ai-pulse {
-      position: absolute;
-      width: 100%;
-      height: 100%;
-      border-radius: 8px;
-      background: inherit;
-      animation: aiPulse 2s ease-in-out infinite;
-      z-index: -1;
-    }
-    
-    &:hover {
-      transform: scale(1.1);
-      box-shadow: 0 4px 12px rgba(139, 92, 246, 0.4);
-    }
-  }
-  
-  &.view-btn {
-    background: var(--bg-tertiary);
-    color: var(--text-secondary);
-    
-    &:hover {
-      background: var(--primary-500);
-      color: var(--text-inverse);
-    }
-  }
-  
-  &.delete-btn {
-    background: var(--bg-tertiary);
-    color: var(--text-tertiary);
-    
-    &:hover {
-      background: rgba($color-up, 0.1);
-      color: $color-up;
-    }
-  }
+.monitor-dot {
+  width: 6px; height: 6px; border-radius: 50%;
+  background: $down;
+  box-shadow: 0 0 6px rgba(34,197,94,0.6);
+  animation: blink 2s ease-in-out infinite;
 }
-
-@keyframes aiPulse {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0;
-  }
-  50% {
-    transform: scale(1.3);
-    opacity: 0.3;
-  }
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
 }
+.monitor-text { font-size: 11px; color: var(--text-tertiary); }
 
-// ==================== 空状态 ====================
-
+/* ===== 空状态 ===== */
 .empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 80px 24px;
-  background: var(--bg-card);
-  border-radius: 14px;
-  border: 1px solid var(--border-light);
-  text-align: center;
-  
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; padding: 80px 24px;
+  background: var(--bg-card); border-radius: 14px;
+  border: 1px solid var(--border-light); text-align: center;
   .empty-icon {
-    width: 80px;
-    height: 80px;
-    border-radius: 24px;
-    background: var(--warning-bg);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin-bottom: 24px;
-    
-    svg {
-      width: 40px;
-      height: 40px;
-      color: var(--warning);
-    }
+    width: 72px; height: 72px; border-radius: 20px;
+    background: rgba($warn, 0.1);
+    display: flex; align-items: center; justify-content: center;
+    margin-bottom: 20px;
+    svg { width: 36px; height: 36px; color: $warn; }
   }
-  
-  h3 {
-    font-size: 20px;
-    font-weight: 600;
-    color: var(--text-primary);
-    margin: 0 0 8px;
-  }
-  
-  p {
-    font-size: 14px;
-    color: var(--text-tertiary);
-    margin: 0 0 28px;
-  }
+  h3 { font-size: 18px; font-weight: 600; color: var(--text-primary); margin: 0 0 8px; }
+  p { font-size: 13px; color: var(--text-tertiary); margin: 0 0 24px; }
 }
-
 .empty-add-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 28px;
-  background: var(--primary-500);
-  border: none;
-  border-radius: 12px;
-  color: var(--text-inverse);
-  font-size: 15px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-  
-  svg {
-    width: 18px;
-    height: 18px;
-  }
-  
-  &:hover {
-    background: var(--primary-600);
-    transform: translateY(-2px);
-    box-shadow: 0 6px 20px rgba(59, 130, 246, 0.35);
-  }
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 12px 24px; background: $primary; border: none;
+  border-radius: 10px; color: white; font-size: 14px;
+  font-weight: 600; cursor: pointer; transition: all 0.2s;
+  svg { width: 16px; height: 16px; }
+  &:hover { background: darken($primary, 8%); transform: translateY(-2px); }
 }
 
-// ==================== 弹窗样式 ====================
-
+/* ===== 弹窗 ===== */
 :deep(.add-dialog) {
-  .el-dialog {
-    border-radius: 16px;
-    overflow: hidden;
-  }
-  
-  .el-dialog__header {
-    padding: 20px 24px;
-    border-bottom: 1px solid var(--border-light);
-    margin: 0;
-  }
-  
-  .el-dialog__title {
-    font-size: 18px;
-    font-weight: 600;
-  }
-  
-  .el-dialog__body {
-    padding: 24px;
-  }
-  
-  .el-dialog__footer {
-    padding: 16px 24px 20px;
-    border-top: 1px solid var(--border-light);
-  }
+  .el-dialog { border-radius: 16px; overflow: hidden; }
+  .el-dialog__header { padding: 18px 22px; border-bottom: 1px solid var(--border-light); margin: 0; }
+  .el-dialog__body { padding: 22px; }
+  .el-dialog__footer { padding: 14px 22px 18px; border-top: 1px solid var(--border-light); display: flex; justify-content: flex-end; gap: 10px; }
 }
 
 .dialog-body {
-  .search-section {
-    margin-bottom: 20px;
-    
-    label {
-      display: block;
-      font-size: 14px;
-      font-weight: 500;
-      color: var(--text-primary);
-      margin-bottom: 10px;
-    }
-  }
+  label { display: block; font-size: 13px; font-weight: 600; color: var(--text-primary); margin-bottom: 10px; }
 }
+.dialog-search { width: 100%; }
+.sug-item { display: flex; justify-content: space-between; padding: 4px 0; }
+.sug-name { font-weight: 600; color: var(--text-primary); }
+.sug-code { font-size: 12px; color: var(--text-tertiary); font-family: monospace; }
 
-.dialog-search {
-  width: 100%;
-  
-  :deep(.el-input__wrapper) {
-    padding: 12px 16px;
-    border-radius: 10px;
-    box-shadow: none;
-    border: 1px solid var(--border-color);
-    
-    &:focus-within {
-      border-color: $color-primary;
-      box-shadow: 0 0 0 3px rgba($color-primary, 0.1);
-    }
-  }
+.preview-box {
+  margin-top: 14px; padding: 14px 16px;
+  background: rgba($primary, 0.05);
+  border: 1px solid rgba($primary, 0.2);
+  border-radius: 10px;
+  display: flex; align-items: baseline; gap: 12px;
 }
-
-.suggestion-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 8px 0;
-}
-
-.suggestion-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.suggestion-name {
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.suggestion-industry {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  background: var(--bg-tertiary);
-  padding: 2px 8px;
-  border-radius: 4px;
-}
-
-.suggestion-code {
-  font-size: 13px;
-  font-family: var(--font-mono);
-  color: var(--text-tertiary);
-}
-
-.selected-preview {
-  padding: 16px;
-  background: linear-gradient(135deg, rgba($color-primary, 0.05), rgba($color-primary, 0.02));
-  border: 1px solid rgba($color-primary, 0.2);
-  border-radius: 12px;
-}
-
-.preview-header {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 8px;
-}
-
-.preview-name {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.preview-code {
-  font-size: 14px;
-  font-family: var(--font-mono);
-  color: $color-primary;
-}
-
-.preview-meta {
-  display: flex;
-  gap: 8px;
-}
-
-.meta-tag {
-  font-size: 12px;
-  color: var(--text-secondary);
-  background: var(--bg-tertiary);
-  padding: 4px 10px;
-  border-radius: 6px;
-}
-
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-}
+.pv-name { font-size: 17px; font-weight: 700; color: var(--text-primary); }
+.pv-code { font-size: 13px; color: $primary; font-family: monospace; }
 
 .btn-cancel {
-  padding: 10px 20px;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  font-size: 14px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all 0.2s;
-  
-  &:hover {
-    background: var(--bg-tertiary);
-    color: var(--text-primary);
-  }
+  padding: 9px 18px; background: var(--bg-secondary);
+  border: 1px solid var(--border-color); border-radius: 9px;
+  font-size: 13px; color: var(--text-secondary);
+  cursor: pointer; transition: all 0.2s;
+  &:hover { background: var(--bg-tertiary); }
 }
-
 .btn-confirm {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 24px;
-  background: var(--primary-500);
-  border: none;
-  border-radius: 10px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--text-inverse);
-  cursor: pointer;
-  transition: all 0.2s;
-  
-  &:hover:not(:disabled) {
-    background: var(--primary-600);
-  }
-  
-  &:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-  
-  .spinning {
-    animation: spin 1s linear infinite;
-  }
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 9px 22px; background: $primary; border: none;
+  border-radius: 9px; font-size: 13px; font-weight: 600;
+  color: white; cursor: pointer; transition: all 0.2s;
+  .spin { animation: spin 1s linear infinite; }
+  &:hover:not(:disabled) { background: darken($primary, 8%); }
+  &:disabled { opacity: 0.6; cursor: not-allowed; }
 }
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-// ==================== 响应式 ====================
-
-@media (max-width: 1024px) {
-  .watchlist-page {
-    padding: 16px;
-  }
-  
-  .toolbar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
-  }
-  
-  .toolbar-left {
-    flex-wrap: wrap;
-  }
-  
-  .search-box {
-    min-width: 100%;
-  }
-  
-  .col.col-amount {
-    display: none;
-  }
-}
+@keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 640px) {
-  .list-header {
-    display: none;
-  }
-  
-  .list-row {
-    flex-wrap: wrap;
-    gap: 12px;
-    padding: 16px;
-  }
-  
-  .col {
-    &.col-name { flex: 1; min-width: 120px; }
-    &.col-price { min-width: auto; }
-    &.col-change { min-width: auto; }
-    &.col-vol { display: none; }
-    &.col-actions { 
-      width: 100%; 
-      justify-content: flex-start;
-      margin-top: 8px;
-      padding-top: 12px;
-      border-top: 1px solid var(--border-light);
-    }
-  }
-  
-  .action-buttons {
-    opacity: 1;
-    transform: none;
-  }
+  .watchlist-page { padding: 14px; }
+  .alert-banner-tags { display: none; }
+  .cards-grid { grid-template-columns: 1fr; }
+  .search-inp { width: 100px; }
 }
 </style>

@@ -20,7 +20,6 @@
   mongo_db = settings.mongo.database
 """
 
-import os
 from functools import lru_cache
 from typing import Optional, Literal
 from pydantic import Field, SecretStr
@@ -42,18 +41,18 @@ class RedisSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     host: str = "sex-mall-redis"
     port: int = 6379
     password: Optional[SecretStr] = None
     db: int = 0
     max_connections: int = 100  # 连接池大小
-    
+
     # 队列名称
     task_queue: str = "agent:tasks"
     result_channel_prefix: str = "agent:results"
     node_registry_prefix: str = "agent:nodes"
-    
+
     @property
     def url(self) -> str:
         pwd = self.password.get_secret_value() if self.password else None
@@ -72,7 +71,7 @@ class MongoSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     host: str = "dsa-mongo"
     port: int = 27017
     username: Optional[str] = None
@@ -80,7 +79,7 @@ class MongoSettings(BaseSettings):
     database: str = "stock_agent"
     auth_source: str = "admin"
     max_pool_size: int = 50
-    
+
     @property
     def url(self) -> str:
         if self.username and self.password:
@@ -100,16 +99,16 @@ class MilvusSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     host: str = "localhost"
     port: int = 19530
     user: Optional[str] = None
     password: Optional[SecretStr] = None
-    
+
     # Collections
     research_reports_collection: str = "research_reports"
     market_snippets_collection: str = "market_snippets"
-    
+
     # 向量维度 (与 embedding model 对应)
     embedding_dim: int = 1024
 
@@ -125,18 +124,18 @@ class TushareSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     # Token (必须配置)
     token: SecretStr = Field(
         default=SecretStr(""),
         description="Tushare Pro API Token"
     )
-    
+
     # 频率限制 (每分钟请求数)
     rate_limit: int = 200
     # 批量请求大小
     batch_size: int = 100
-    
+
     @property
     def is_configured(self) -> bool:
         """检查是否已配置 Token"""
@@ -159,28 +158,28 @@ class LLMSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     # 主模型提供商: openai, dashscope (阿里), zhipu, ollama, deepseek
     provider: Literal["openai", "dashscope", "zhipu", "ollama", "deepseek"] = "dashscope"
-    
+
     # API 配置
     api_key: Optional[SecretStr] = None
     api_base: Optional[str] = None
-    
+
     # 主模型名称
     model_name: str = "qwen-plus"
     embedding_model: str = "text-embedding-v3"
-    
+
     # 模型路由 (可选，不配置则使用主模型)
     fast_model: Optional[str] = None       # 简单任务用的模型
     balanced_model: Optional[str] = None   # 一般任务用的模型
     quality_model: Optional[str] = None    # 复杂任务用的模型
-    
+
     # Embedding 单独配置 (可选，如果 provider 不支持 embedding)
     embedding_provider: Optional[Literal["openai", "dashscope", "zhipu", "ollama"]] = None
     embedding_api_key: Optional[SecretStr] = None
     embedding_api_base: Optional[str] = None
-    
+
     # 备用 Provider 配置 (用于多模型路由)
     openai_api_key: Optional[SecretStr] = None
     openai_api_base: Optional[str] = None
@@ -188,20 +187,20 @@ class LLMSettings(BaseSettings):
     dashscope_api_key: Optional[SecretStr] = None
     ollama_api_base: Optional[str] = None
     ollama_model: Optional[str] = None
-    
+
     # 模型参数
     temperature: float = 0.7
     max_tokens: int = 4096
-    
+
     # 并发限制
     max_concurrent_requests: int = 10
-    
+
     # 缓存配置
     cache_enabled: bool = True
     cache_use_redis: bool = False
     cache_chat_ttl: int = 3600       # Chat 缓存 TTL (秒)
     cache_embedding_ttl: int = 86400  # Embedding 缓存 TTL (秒)
-    
+
     @property
     def is_configured(self) -> bool:
         """检查是否已配置 API Key"""
@@ -219,18 +218,18 @@ class ObservabilitySettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     # Loki 日志
     loki_url: Optional[str] = None
     loki_enabled: bool = False
-    
+
     # Arize Phoenix 追踪
     phoenix_enabled: bool = False
     phoenix_project: str = "stock-agent"
-    
+
     # 日志级别
     log_level: str = "INFO"
-    
+
     # 日志文件配置
     log_to_file: bool = True  # 是否输出到文件
     log_dir: str = "logs"  # 日志目录
@@ -249,16 +248,16 @@ class NodeSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     # 节点类型: web, data_sync, mcp, inference, listener
     node_type: Literal["web", "data_sync", "mcp", "inference", "listener"] = "web"
-    
+
     # 节点 ID (自动生成或指定)
     node_id: Optional[str] = None
-    
+
     # 心跳间隔 (秒)
     heartbeat_interval: int = 10
-    
+
     # 节点过期时间 (秒)
     node_ttl: int = 30
 
@@ -274,7 +273,7 @@ class RPCSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     # 各节点 RPC 端口
     web_port: int = 50051
     inference_port: int = 50052
@@ -282,10 +281,10 @@ class RPCSettings(BaseSettings):
     data_sync_port: int = 50054
     mcp_port: int = 50055
     backtest_port: int = 50056
-    
+
     # RPC 超时 (秒)
     timeout: float = 10.0
-    
+
     # 重试次数
     max_retries: int = 3
 
@@ -311,46 +310,46 @@ class DataSyncSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     # 股票基础信息采集时间 (默认: 每个交易日 9:00)
     stock_basic_schedule: Optional[str] = None
-    
+
     # 股票日线数据采集时间 (默认: 每个交易日 15:30)
     stock_daily_schedule: Optional[str] = None
-    
+
     # 指数基础信息采集时间 (默认: 每个交易日 9:00)
     index_basic_schedule: Optional[str] = None
-    
+
     # 指数日线数据采集时间 (默认: 每个交易日 15:35)
     index_daily_schedule: Optional[str] = None
-    
+
     # 行业资金流向采集时间 (默认: 每个交易日 16:00)
     moneyflow_industry_schedule: Optional[str] = None
-    
+
     # 概念板块资金流向采集时间 (默认: 每个交易日 16:05)
     moneyflow_concept_schedule: Optional[str] = None
-    
+
     # 涨跌停数据采集时间 (默认: 每个交易日 16:10)
     limit_list_schedule: Optional[str] = None
-    
+
     # 每日统计数据计算时间 (默认: 每个交易日 18:10)
     daily_stats_schedule: Optional[str] = None
-    
+
     # 每日复盘数据采集时间 (默认: 每个交易日 18:05)
     review_data_schedule: Optional[str] = None
-    
+
     # 同花顺板块数据采集时间 (默认: 每周六凌晨 2:00)
     ths_sector_schedule: Optional[str] = None
-    
+
     # 新闻采集时间 (默认: 每 2 小时)
     news_schedule: Optional[str] = None
-    
+
     # 多源新闻采集检查时间 (默认: 每分钟检查，内部按分组差异化调度)
     multi_source_news_schedule: Optional[str] = None
-    
+
     # 事件聚类时间 (默认: 每 30 分钟，LLM 深度去重)
     event_clustering_schedule: Optional[str] = None
-    
+
     # 数据生命周期管理时间 (默认: 每天凌晨 3:00)
     news_lifecycle_schedule: Optional[str] = None
 
@@ -366,7 +365,7 @@ class WebSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     host: str = "0.0.0.0"
     port: int = 8000
     workers: int = 1
@@ -384,17 +383,17 @@ class ListenerSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     # 轮询间隔 (秒)
     poll_interval: int = 60
-    
+
     # 每日涨跌停数据获取时间 (格式: HH:MM)
     limit_fetch_time: str = "09:15"
-    
+
     # 交易时间配置 (格式: HH:MM-HH:MM)
     morning_session: str = "09:30-11:30"
     afternoon_session: str = "13:00-15:00"
-    
+
     # 是否在非交易时间静默
     silent_outside_trading: bool = True
 
@@ -410,16 +409,16 @@ class NotificationSettings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     # 企业微信 Webhook URL
     wecom_webhook: Optional[str] = None
-    
+
     # 是否启用通知
     enabled: bool = True
-    
+
     # 消息发送间隔 (秒，防止刷屏)
     min_interval: int = 10
-    
+
     @property
     def is_configured(self) -> bool:
         """检查是否已配置 Webhook"""
@@ -448,11 +447,11 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
-    
+
     # 应用基础配置
     app_name: str = "StockAgent"
     debug: bool = Field(default=False, alias="DEBUG")
-    
+
     # JWT 配置
     jwt_secret: SecretStr = Field(
         default=SecretStr("change-me-in-production"),
@@ -460,52 +459,52 @@ class Settings(BaseSettings):
     )
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
     jwt_expire_minutes: int = Field(default=60 * 24, alias="JWT_EXPIRE_MINUTES")  # 24 小时
-    
+
     # 子配置 - 每个子配置独立从环境变量读取
     @property
     def redis(self) -> RedisSettings:
         return _get_redis_settings()
-    
+
     @property
     def mongo(self) -> MongoSettings:
         return _get_mongo_settings()
-    
+
     @property
     def milvus(self) -> MilvusSettings:
         return _get_milvus_settings()
-    
+
     @property
     def tushare(self) -> TushareSettings:
         return _get_tushare_settings()
-    
+
     @property
     def llm(self) -> LLMSettings:
         return _get_llm_settings()
-    
+
     @property
     def observability(self) -> ObservabilitySettings:
         return _get_obs_settings()
-    
+
     @property
     def node(self) -> NodeSettings:
         return _get_node_settings()
-    
+
     @property
     def web(self) -> WebSettings:
         return _get_web_settings()
-    
+
     @property
     def data_sync(self) -> DataSyncSettings:
         return _get_data_sync_settings()
-    
+
     @property
     def listener(self) -> ListenerSettings:
         return _get_listener_settings()
-    
+
     @property
     def notification(self) -> NotificationSettings:
         return _get_notification_settings()
-    
+
     @property
     def rpc(self) -> RPCSettings:
         return _get_rpc_settings()

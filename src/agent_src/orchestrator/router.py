@@ -6,7 +6,7 @@ Agent 路由器
 
 import logging
 import re
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Union
 
 from src.agent_src.agents.base import BaseAgent, AgentResult
 from src.agent_src.workflows.base import BaseWorkflow, WorkflowResult
@@ -30,7 +30,7 @@ class AgentRouter:
         handler = await router.route("深度分析贵州茅台")
         result = await handler.execute({"stock_code": "600519.SH"})
     """
-    
+
     def __init__(
         self,
         agents: Dict[str, BaseAgent],
@@ -49,10 +49,10 @@ class AgentRouter:
         self.workflows = workflows
         self.llm = llm_service
         self.logger = logging.getLogger(f"{__name__}.AgentRouter")
-        
+
         # 路由规则
         self._rules = self._build_rules()
-    
+
     def _build_rules(self) -> List[Dict]:
         """构建路由规则"""
         return [
@@ -74,7 +74,7 @@ class AgentRouter:
                 "target_name": "report_writer",
             },
         ]
-    
+
     async def route(self, task: str) -> Union[BaseAgent, BaseWorkflow, None]:
         """
         根据任务路由到合适的 Agent 或 Workflow
@@ -86,25 +86,25 @@ class AgentRouter:
             Agent 或 Workflow 实例
         """
         self.logger.info(f"Routing task: {task[:50]}...")
-        
+
         # 规则匹配
         for rule in self._rules:
             for pattern in rule["patterns"]:
                 if re.search(pattern, task):
                     target_type = rule["target_type"]
                     target_name = rule["target_name"]
-                    
+
                     self.logger.info(f"Rule matched: {target_type}:{target_name}")
-                    
+
                     if target_type == "workflow":
                         return self.workflows.get(target_name)
                     else:
                         return self.agents.get(target_name)
-        
+
         # 默认使用股票分析 Agent
         self.logger.info("No rule matched, using default: stock_analyzer")
         return self.agents.get("stock_analyzer")
-    
+
     async def route_with_llm(self, task: str) -> Union[BaseAgent, BaseWorkflow, None]:
         """
         使用 LLM 进行智能路由
@@ -117,16 +117,16 @@ class AgentRouter:
         """
         if not self.llm:
             return await self.route(task)
-        
+
         # 构建选项描述
         options = {}
         for name, agent in self.agents.items():
             options[f"agent:{name}"] = agent.description
         for name, workflow in self.workflows.items():
             options[f"workflow:{name}"] = workflow.description
-        
+
         options_text = "\n".join([f"- {k}: {v}" for k, v in options.items()])
-        
+
         prompt = f"""根据用户任务选择最合适的处理方式。
 
 用户任务: {task}
@@ -136,23 +136,23 @@ class AgentRouter:
 
 请只返回选项名称（如 "agent:stock_analyzer" 或 "workflow:stock_deep_dive"），不要其他内容。
 """
-        
+
         try:
             response = await self.llm.chat([{"role": "user", "content": prompt}])
             choice = response.get("content", "").strip()
-            
+
             self.logger.info(f"LLM routing choice: {choice}")
-            
+
             if choice.startswith("agent:"):
                 return self.agents.get(choice[6:])
             elif choice.startswith("workflow:"):
                 return self.workflows.get(choice[9:])
         except Exception as e:
             self.logger.error(f"LLM routing failed: {e}")
-        
+
         # 降级到规则路由
         return await self.route(task)
-    
+
     async def run(
         self,
         task: str,
@@ -177,19 +177,19 @@ class AgentRouter:
             handler = await self.route_with_llm(task)
         else:
             handler = await self.route(task)
-        
+
         if handler is None:
             return AgentResult(
                 success=False,
                 error="No suitable agent or workflow found",
             )
-        
+
         # 执行
         if isinstance(handler, BaseWorkflow):
             return await handler.execute(input_data or {})
         else:
             return await handler.run(task, input_data)
-    
+
     def list_available(self) -> Dict[str, List[str]]:
         """列出所有可用的 Agent 和 Workflow"""
         return {

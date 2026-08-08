@@ -1,17 +1,43 @@
 name: daily-stock-analysis
+x-common: &common
+  env_file:
+    - ../.env
+  volumes: &common_volumes
+    - ../data:/app/data
+    - ../logs:/app/logs
+    - ../reports:/app/reports
+    - ../strategies:/app/strategies:ro
+    - ../longbridge_tokens:/home/dsa/.longbridge
+    - ../static:/app/static:ro
+    - ../src:/app/src:ro
+    - ../api:/app/api:ro
+    - ../bot:/app/bot:ro
+    - ../agent_config:/app/agent_config:ro
+    - ../data_provider:/app/data_provider:ro
+    - ../requirements.txt:/app/requirements.txt:ro
+    - ../requirements-ml.txt:/app/requirements-ml.txt:ro
+    - ../main.py:/app/main.py:ro
+  deploy:
+    resources:
+      limits:
+        memory: 1G
+      reservations:
+        memory: 512M
 services:
   analyzer:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    command: >
-      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt pydantic-settings redis motor pymongo pymilvus[milvus_lite] passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator polars && python main.py"
+    command: ["python", "main.py", "--schedule"]
     container_name: stock-analyzer
-    env_file:
-      - ../.env
+    <<: *common
     environment: &common_env
       - TZ=Asia/Shanghai
       - WEBUI_HOST=0.0.0.0
+      - REDIS_HOST=redis
+      - CLICKHOUSE_HOST=clickhouse
+      - MONGO_HOST=dsa-mongo
+      - MAX_WORKERS=1
       - MALLOC_ARENA_MAX=2
       - OMP_NUM_THREADS=1
       - MKL_NUM_THREADS=1
@@ -21,35 +47,19 @@ services:
         max-file: '3'
         max-size: 10m
     restart: unless-stopped
-    volumes: &common_volumes
-      - ../data:/app/data
-      - ../logs:/app/logs
-      - ../reports:/app/reports
-      - ../strategies:/app/strategies:ro
-      - ../longbridge_tokens:/home/dsa/.longbridge
-      - ../static:/app/static:ro
-      - ../src:/app/src:ro
-      - ../api:/app/api:ro
-      - ../bot:/app/bot:ro
-      - ../agent_config:/app/agent_config:ro
-      - ../requirements.txt:/app/requirements.txt:ro
-      - ../requirements-ml.txt:/app/requirements-ml.txt:ro
-      - ../main.py:/app/main.py:ro
+
   server:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    command: >
-      sh -c "pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt pydantic-settings redis motor pymongo pymilvus[milvus_lite] passlib bcrypt python-jose python-multipart litellm langchain langchain-core email-validator polars && python main.py --serve-only --host 0.0.0.0 --port 8000"
+    command: ["python", "main.py", "--serve-only", "--host", "0.0.0.0", "--port", "8000"]
     container_name: stock-server
-    env_file:
-      - ../.env
+    <<: *common
     environment: *common_env
     logging: *common_logging
     ports:
       - 8000:8000
     restart: unless-stopped
-    volumes: *common_volumes
 
   clickhouse:
     image: clickhouse/clickhouse-server:latest
@@ -63,27 +73,13 @@ services:
       - 9000:9000
     volumes:
       - clickhouse-data:/var/lib/clickhouse
+      - ../clickhouse_users.xml:/etc/clickhouse-server/users.d/default-user.xml:ro
     restart: unless-stopped
 
   redis:
     image: redis:alpine
     container_name: stock-redis
     restart: unless-stopped
-
-  celery-worker:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-    command: >
-      sh -c "pip install -r requirements.txt && celery -A src.core.celery_app worker --loglevel=info"
-    container_name: stock-celery-worker
-    env_file:
-      - ../.env
-    environment: *common_env
-    volumes: *common_volumes
-    depends_on:
-      - redis
-      - clickhouse
 
 volumes:
   clickhouse-data:

@@ -51,7 +51,7 @@ class HistoryItem(BaseModel):
         description="大盘复盘板块数据",
     )
     created_at: Optional[str] = Field(None, description="创建时间")
-    
+
     model_config = ConfigDict(json_schema_extra={
         "example": {
             "id": 1234,
@@ -68,12 +68,12 @@ class HistoryItem(BaseModel):
 
 class HistoryListResponse(BaseModel):
     """历史记录列表响应"""
-    
+
     total: int = Field(..., description="总记录数")
     page: int = Field(..., description="当前页码")
     limit: int = Field(..., description="每页数量")
     items: List[HistoryItem] = Field(default_factory=list, description="记录列表")
-    
+
     model_config = ConfigDict(json_schema_extra={
         "example": {
             "total": 100,
@@ -152,7 +152,7 @@ class ReportMeta(BaseModel):
 
 class ReportSummary(BaseModel):
     """报告概览区"""
-    
+
     analysis_summary: Optional[str] = Field(None, description="关键结论")
     operation_advice: Optional[str] = Field(None, description="操作建议")
     action: Optional[DecisionAction] = Field(None, description="结构化建议动作 taxonomy")
@@ -167,7 +167,7 @@ class ReportSummary(BaseModel):
 
 class ReportStrategy(BaseModel):
     """策略点位区"""
-    
+
     ideal_buy: Optional[str] = Field(None, description="理想买入价")
     secondary_buy: Optional[str] = Field(None, description="第二买入价")
     stop_loss: Optional[str] = Field(None, description="止损价")
@@ -252,7 +252,7 @@ class AnalysisContextPackOverview(BaseModel):
 
 class ReportDetails(BaseModel):
     """报告详情区"""
-    
+
     news_content: Optional[str] = Field(None, description="新闻摘要")
     raw_result: Optional[Any] = Field(None, description="原始分析结果（JSON）")
     context_snapshot: Optional[Any] = Field(None, description="分析时上下文快照（JSON）")

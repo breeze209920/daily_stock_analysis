@@ -200,11 +200,14 @@ class TestUsMappingCompleteness(unittest.TestCase):
                 self.assertTrue(len(name) > 0, f"{code} should have a non-empty name")
 
     def test_all_indices_have_yf_symbols(self):
-        """All indices in mapping should have valid YF symbols starting with ^"""
+        """All entries in mapping should have valid YF symbols (^ index or =X forex pair)"""
         for code, (symbol, name) in US_INDEX_MAPPING.items():
             with self.subTest(code=code):
                 self.assertIsNotNone(symbol)
-                self.assertTrue(symbol.startswith('^'), f"{code}'s YF symbol should start with ^")
+                self.assertTrue(
+                    symbol.startswith('^') or symbol.endswith('=X'),
+                    f"{code}'s YF symbol should start with ^ or be a =X forex pair",
+                )
 
 
 if __name__ == '__main__':

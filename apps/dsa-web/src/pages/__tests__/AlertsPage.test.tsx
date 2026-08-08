@@ -271,4 +271,104 @@ describe('AlertsPage', () => {
     expect(await screen.findByText('加载失败')).toBeInTheDocument();
     expect(screen.getByText('告警 API 不可用')).toBeInTheDocument();
   });
+  it('toggles a rule off and back on', async () => {
+    listTriggers.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
+    listNotifications.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
+    render(<AlertsPage />);
+
+    await screen.findByText('茅台价格突破');
+    listRules.mockImplementationOnce(() => Promise.resolve({ items: [{ ...rule, enabled: false }], total: 1, page: 1, pageSize: 20 }));
+    fireEvent.click(screen.getByRole('button', { name: '停用' }));
+    await waitFor(() => expect(disableRule).toHaveBeenCalledWith(1));
+    expect(await screen.findByRole('button', { name: '启用' })).toBeInTheDocument();
+
+    listRules.mockImplementationOnce(() => Promise.resolve({ items: [rule], total: 1, page: 1, pageSize: 20 }));
+    fireEvent.click(screen.getByRole('button', { name: '启用' }));
+    await waitFor(() => expect(enableRule).toHaveBeenCalledWith(1));
+    expect(await screen.findByRole('button', { name: '停用' })).toBeInTheDocument();
+  });
+
+  it('shows rule errors when toggle and delete fail', async () => {
+    listTriggers.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
+    listNotifications.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
+    render(<AlertsPage />);
+
+    disableRule.mockRejectedValueOnce({ parsedError });
+    fireEvent.click(await screen.findByRole('button', { name: '停用' }));
+    expect(await screen.findByText('加载失败')).toBeInTheDocument();
+
+    deleteRule.mockRejectedValueOnce({ parsedError });
+    fireEvent.click(screen.getByLabelText('删除 茅台价格突破'));
+    fireEvent.click(await screen.findByRole('button', { name: '删除' }));
+    await waitFor(() => expect(deleteRule).toHaveBeenCalledWith(1));
+  });
+
+  it('renders a danger variant for evaluation error tests', async () => {
+    listTriggers.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
+    listNotifications.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
+    testRule.mockResolvedValueOnce({
+      ruleId: 1,
+      status: 'evaluation_error',
+      triggered: false,
+      observedValue: null,
+      message: '数据不足，无法评估',
+    });
+    render(<AlertsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '测试' }));
+    expect(await screen.findByText(/数据不足，无法评估/)).toBeInTheDocument();
+    expect(screen.getByText(/观察值：--/)).toBeInTheDocument();
+  });
+
+  it('renders rule errors when a dry-run test fails', async () => {
+    listTriggers.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
+    listNotifications.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
+    testRule.mockRejectedValueOnce({ parsedError });
+    render(<AlertsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '测试' }));
+    expect(await screen.findByText('加载失败')).toBeInTheDocument();
+  });
+
+  it('renders the notification attempt table with formatted rows', async () => {
+    listTriggers.mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 });
+    listNotifications.mockResolvedValueOnce({
+      items: [
+        {
+          id: 'n1',
+          ruleId: 1,
+          channel: '__cooldown__',
+          success: false,
+          errorCode: 'cooldown_active',
+          latencyMs: 12,
+          createdAt: '2026-05-18T09:30:01',
+          diagnostics: 'cooldown window active',
+        },
+        {
+          id: 'n2',
+          ruleId: 1,
+          channel: 'web_push',
+          success: true,
+          errorCode: null,
+          latencyMs: null,
+          createdAt: '2026-05-18T09:30:02',
+          diagnostics: null,
+        },
+      ],
+      total: 2,
+      page: 1,
+      pageSize: 20,
+    });
+    render(<AlertsPage />);
+
+    expect(await screen.findByText('业务冷却')).toBeInTheDocument();
+    expect(screen.getByText('冷却抑制')).toBeInTheDocument();
+    expect(screen.getByText('成功')).toBeInTheDocument();
+    expect(screen.getByText('cooldown_active')).toBeInTheDocument();
+    expect(screen.getByText('12ms')).toBeInTheDocument();
+    expect(screen.getAllByText('--').length).toBeGreaterThan(0);
+    expect(screen.getByText('cooldown window active')).toBeInTheDocument();
+    expect(screen.queryByText('暂无通知尝试记录')).not.toBeInTheDocument();
+  });
+
 });

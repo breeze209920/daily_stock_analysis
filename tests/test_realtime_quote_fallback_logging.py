@@ -66,6 +66,7 @@ def _make_pipeline(enable_realtime_quote: bool, realtime_quote=None) -> StockAna
         fundamental_stage_timeout_seconds=1.5,
         report_language="zh",
     )
+    pipeline.analysis_skills = []
     pipeline.fetcher_manager = MagicMock()
     pipeline.fetcher_manager.get_stock_name.return_value = "贵州茅台"
     pipeline.fetcher_manager.get_realtime_quote.return_value = realtime_quote
@@ -198,7 +199,7 @@ def test_pipeline_warns_once_when_all_realtime_sources_fail(caplog):
 
     assert result is None
     pipeline.fetcher_manager.get_stock_name.assert_called_once_with("600519", allow_realtime=False)
-    pipeline.fetcher_manager.get_realtime_quote.assert_called_once_with("600519", log_final_failure=False)
+    pipeline.fetcher_manager.get_realtime_quote.assert_called_once_with("600519", log_final_failure=False, force_refresh=False)
     downgrade_logs = [
         record.message
         for record in caplog.records

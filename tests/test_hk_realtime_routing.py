@@ -46,7 +46,7 @@ class TestHKRealtimeRouting(unittest.TestCase):
         quote = manager.get_realtime_quote("1810.HK")
 
         self.assertIsNone(quote)
-        self.assertEqual(akshare.calls, [(("HK01810",), {"source": "hk"})])
+        self.assertEqual(akshare.calls, [(("HK01810",), {"force_refresh": False, "source": "hk"})])
         self.assertEqual(efinance.calls, [])
         self.assertEqual(tushare.calls, [])
 

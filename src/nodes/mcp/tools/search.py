@@ -24,23 +24,23 @@ class SearchSimilarReportsOutput(ToolResult):
 
 class SearchSimilarReportsTool(BaseTool[SearchSimilarReportsInput, SearchSimilarReportsOutput]):
     """搜索相似研报"""
-    
+
     name = "search_similar_reports"
     description = "基于语义搜索相似的研报和分析文档"
     input_model = SearchSimilarReportsInput
     output_model = SearchSimilarReportsOutput
-    
+
     async def execute(self, input_data: SearchSimilarReportsInput) -> SearchSimilarReportsOutput:
         """执行"""
         # 生成查询向量
         embeddings = await llm_manager.embedding([input_data.query])
         query_vector = embeddings[0]
-        
+
         # 搜索相似研报
         results = await milvus_manager.search_reports(
             query_vector=query_vector,
             top_k=input_data.top_k,
             ts_code=input_data.ts_code,
         )
-        
+
         return SearchSimilarReportsOutput(data=results)

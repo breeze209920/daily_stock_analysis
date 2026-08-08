@@ -4,15 +4,19 @@ import { Pie, PieChart, ResponsiveContainer, Tooltip, Legend, Cell } from 'recha
 import { decisionSignalsApi } from '../api/decisionSignals';
 import { portfolioApi } from '../api/portfolio';
 import { stocksApi } from '../api/stocks';
+import { watchlistApi } from '../api/watchlist';
 import type { StockQuote } from '../api/stocks';
 import type { ParsedApiError } from '../api/error';
 import { getParsedApiError } from '../api/error';
 import { ApiErrorAlert, Card, Badge, ConfirmDialog, EmptyState, InlineAlert } from '../components/common';
 import { PortfolioSignalSummary } from '../components/decision-signals/DecisionSignalDisplay';
+import { ConflictSignalAdvisory } from '../components/portfolio/ConflictSignalAdvisory';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { formatUiText } from '../i18n/uiText';
 import { PORTFOLIO_TEXT } from '../locales/featureText';
+import { notification } from 'antd';
 import type { FxRefreshFeedback } from '../utils/portfolioFormat';
+import type { WatchlistItem } from '../types/watchlist';
 import {
   buildFxRefreshFeedback,
   formatBrokerLabel,
@@ -272,6 +276,14 @@ const PortfolioPage: React.FC = () => {
   const portfolioSignalsRequestRef = useRef(0);
   const [positionAnalysisLoadingKey, setPositionAnalysisLoadingKey] = useState<string | null>(null);
   const [positionAnalysisMessage, setPositionAnalysisMessage] = useState<string | null>(null);
+  // 操盘建议面板状态
+  const [advisorySymbol, setAdvisorySymbol] = useState<string | null>(null);
+  const [advisoryAccountId, setAdvisoryAccountId] = useState<number | undefined>(undefined);
+
+  // ---- Watchlist state ----
+  const [watchlistMap, setWatchlistMap] = useState<Map<string, WatchlistItem>>(new Map());
+  const [, setWatchlistLoading] = useState(false);
+
 
   const [brokers, setBrokers] = useState<PortfolioImportBrokerItem[]>([]);
   const [selectedBroker, setSelectedBroker] = useState('huatai');
@@ -884,10 +896,135 @@ const PortfolioPage: React.FC = () => {
     }
   };
 
+  const prevSignalsRef = useRef<Map<string, string>>(new Map());
+  const isInitialSignalsLoadRef = useRef(true);
+  const lastRefreshTimeRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    if (portfolioSignalsLoading) return;
+    
+    const newSignalsMap = new Map<string, string>();
+    for (const signal of portfolioSignals) {
+      newSignalsMap.set(signal.stockCode, signal.action);
+    }
+    
+    if (isInitialSignalsLoadRef.current) {
+      prevSignalsRef.current = newSignalsMap;
+      isInitialSignalsLoadRef.current = false;
+      return;
+    }
+    
+    // Diffing
+    for (const [code, newAction] of newSignalsMap.entries()) {
+      const oldAction = prevSignalsRef.current.get(code);
+      if (oldAction && oldAction !== newAction) {
+        if (newAction === 'buy' || newAction === 'strong_buy') {
+          notification.success({
+            message: '入场信号触发',
+            description: `【赶紧可入场】股票 ${code} 现已达到入场条件！`,
+            placement: 'topRight',
+          });
+        } else if (newAction === 'sell' || newAction === 'strong_sell' || newAction === 'reduce') {
+          notification.warning({
+            message: '离场/减仓提醒',
+            description: `【禁止入场/需减仓】股票 ${code} 信号转为空头，请注意风险！`,
+            placement: 'topRight',
+          });
+        }
+      }
+    }
+    
+    prevSignalsRef.current = newSignalsMap;
+  }, [portfolioSignals, portfolioSignalsLoading]);
+
   const handleRefresh = async () => {
     await Promise.all([loadAccounts(), loadSnapshotAndRisk(), loadEvents(), loadBrokers()]);
     setPortfolioSignalsRefreshKey((current) => current + 1);
   };
+
+  // ---- Watchlist helpers ----
+
+  const loadWatchlist = useCallback(async () => {
+    setWatchlistLoading(true);
+    try {
+      const resp = await watchlistApi.list();
+      const map = new Map<string, WatchlistItem>();
+      for (const item of resp.items || []) {
+        map.set(item.symbol.toUpperCase(), item);
+      }
+      setWatchlistMap(map);
+    } catch {
+      // 静默失败，不影响主流程
+    } finally {
+      setWatchlistLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void loadWatchlist(); }, [loadWatchlist]);
+
+  /** 三态切换：无 -> watch -> special -> 无 */
+  const handleToggleWatch = useCallback(async (symbol: string, market?: string) => {
+    const key = symbol.toUpperCase();
+    const current = watchlistMap.get(key);
+    const currentLevel = current?.level ?? null;
+
+    // 乐观更新
+    setWatchlistMap((prev) => {
+      const next = new Map(prev);
+      if (currentLevel === null) {
+        // 未关注 → 已关注
+        next.set(key, { id: 0, symbol: key, market, level: 'watch' });
+      } else if (currentLevel === 'watch') {
+        // 已关注 → 特别关注
+        next.set(key, { ...current!, level: 'special' });
+      } else {
+        // 特别关注 → 未关注
+        next.delete(key);
+      }
+      return next;
+    });
+
+    try {
+      if (currentLevel === null) {
+        await watchlistApi.upsert({ symbol: key, market, level: 'watch' });
+      } else if (currentLevel === 'watch') {
+        await watchlistApi.upsert({ symbol: key, market, level: 'special' });
+      } else {
+        await watchlistApi.remove(key);
+      }
+    } catch {
+      // 回滚乐观更新
+      await loadWatchlist();
+    }
+  }, [watchlistMap, loadWatchlist]);
+  useEffect(() => {
+    const doRefresh = () => {
+      void Promise.all([loadAccounts(), loadSnapshotAndRisk(), loadEvents(), loadBrokers()]).then(() => {
+        setPortfolioSignalsRefreshKey((current) => current + 1);
+      });
+    };
+
+    const timer = setInterval(() => {
+      lastRefreshTimeRef.current = Date.now();
+      doRefresh();
+    }, 3600_000); // 1 hour auto refresh
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        const now = Date.now();
+        if (now - lastRefreshTimeRef.current > 5 * 60 * 1000) {
+          lastRefreshTimeRef.current = now;
+          doRefresh();
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [loadAccounts, loadSnapshotAndRisk, loadEvents, loadBrokers]);
 
   const reloadSnapshotAndRiskForScope = useCallback(async (
     requestedViewKey: string,
@@ -1027,7 +1164,7 @@ const PortfolioPage: React.FC = () => {
                   <option value="all">{text.allAccounts}</option>
                   {accounts.map((account) => (
                     <option key={account.id} value={account.id}>
-                      {account.name} (#{account.id})
+                      {account.isVirtual ? '⭐ 关注/自选 (时时动态)' : `${account.name} (#${account.id})`}
                     </option>
                   ))}
                 </select>
@@ -1287,6 +1424,7 @@ const PortfolioPage: React.FC = () => {
                     <th className="text-right py-2 pr-3">{text.unrealizedPnl}</th>
                     <th className="text-right py-2 pr-3">{text.returnPct}</th>
                     <th className="min-w-[9rem] text-right py-2 pr-3">{t('decisionSignals.portfolioColumn')}</th>
+                    <th className="w-24 text-center py-2 pr-2">关注</th>
                     <th className="w-20 text-right py-2">{text.action}</th>
                   </tr>
                 </thead>
@@ -1337,6 +1475,47 @@ const PortfolioPage: React.FC = () => {
                       <td className="py-2 pr-3 text-right align-top">
                         <PortfolioSignalSummary item={signal} loading={portfolioSignalsLoading} />
                       </td>
+                      <td className="py-2 pr-2 text-center" onClick={(e) => e.stopPropagation()}>
+                        {(() => {
+                          const wKey = row.symbol.toUpperCase();
+                          const wItem = watchlistMap.get(wKey);
+                          const wLevel = wItem?.level ?? null;
+                          if (wLevel === 'special') {
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleWatch(row.symbol, row.market)}
+                                className="watch-btn watch-btn--special"
+                                title="特别关注（点击取消）"
+                              >
+                                ⭐ 特别关注
+                              </button>
+                            );
+                          }
+                          if (wLevel === 'watch') {
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleWatch(row.symbol, row.market)}
+                                className="watch-btn watch-btn--watch"
+                                title="已关注（点击升级为特别关注）"
+                              >
+                                👁 已关注
+                              </button>
+                            );
+                          }
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleWatch(row.symbol, row.market)}
+                              className="watch-btn watch-btn--none"
+                              title="点击添加关注"
+                            >
+                              ＋ 关注
+                            </button>
+                          );
+                        })()}
+                      </td>
                       <td className="py-2 text-right">
                         <button
                           type="button"
@@ -1345,6 +1524,36 @@ const PortfolioPage: React.FC = () => {
                           className="btn-secondary px-2 py-1 text-xs disabled:cursor-wait disabled:opacity-60"
                         >
                           {analyzing ? text.submitting : text.analyze}
+                        </button>
+                        <button
+                          type="button"
+                          id={`advisory-btn-${row.symbol}`}
+                          onClick={() => {
+                            if (advisorySymbol === row.symbol) {
+                              setAdvisorySymbol(null);
+                            } else {
+                              setAdvisorySymbol(row.symbol);
+                              setAdvisoryAccountId(row.accountId);
+                            }
+                          }}
+                          style={{
+                            marginLeft: 4,
+                            padding: '3px 8px',
+                            fontSize: 11,
+                            borderRadius: 6,
+                            border: advisorySymbol === row.symbol
+                              ? '1px solid #f97316'
+                              : '1px solid rgba(249,115,22,0.4)',
+                            background: advisorySymbol === row.symbol
+                              ? 'rgba(249,115,22,0.2)'
+                              : 'rgba(249,115,22,0.06)',
+                            color: '#fb923c',
+                            cursor: 'pointer',
+                            fontWeight: 600,
+                          }}
+                          title="查看矛盾信号操盘建议"
+                        >
+                          {advisorySymbol === row.symbol ? '▲ 建议' : '⚡ 建议'}
                         </button>
                       </td>
                     </tr>
@@ -1355,6 +1564,17 @@ const PortfolioPage: React.FC = () => {
             </div>
           )}
         </Card>
+
+        {/* ── 操盘建议面板（矛盾信号 + 全仓亏损场景）── */}
+        {advisorySymbol && (
+          <div style={{ marginTop: -8 }}>
+            <ConflictSignalAdvisory
+              symbol={advisorySymbol}
+              accountId={advisoryAccountId}
+              onClose={() => setAdvisorySymbol(null)}
+            />
+          </div>
+        )}
 
         <Card padding="md">
           <h2 className="text-sm font-semibold text-foreground mb-3">

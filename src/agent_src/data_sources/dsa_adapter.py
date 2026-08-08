@@ -1,7 +1,6 @@
 import asyncio
 from typing import Optional, List, Dict, Any
 import pandas as pd
-from datetime import datetime
 
 from .base import (
     AsyncDataSourceAdapter,
@@ -9,7 +8,6 @@ from .base import (
     DataSourceCapability,
 )
 from data_provider.base import DataFetcherManager as DSADataFetcherManager
-from src.agent_core.settings import settings
 
 # 全局单例
 _dsa_manager = DSADataFetcherManager()
@@ -19,19 +17,19 @@ class DSAFetcherAdapter(AsyncDataSourceAdapter):
     桥接 DSA 原本的 DataFetcherManager，
     作为 StockAgent 的一个高优先级数据源。
     """
-    
+
     def __init__(self):
         super().__init__()
         self._dsa_manager = _dsa_manager
-    
+
     @property
     def name(self) -> str:
         return "dsa_fetcher"
-    
+
     @property
     def source_type(self) -> DataSourceType:
         return DataSourceType.AKSHARE  # 借用枚举
-    
+
     @property
     def capability(self) -> DataSourceCapability:
         return DataSourceCapability(
@@ -39,21 +37,21 @@ class DSAFetcherAdapter(AsyncDataSourceAdapter):
             daily_quotes=True,
             realtime_quotes=True,
         )
-    
+
     def _get_default_priority(self) -> int:
         return 999  # 最高优先级，优先使用 DSA 稳定的 Fetcher
-    
+
     async def initialize(self) -> None:
         self._initialized = True
-    
+
     async def shutdown(self) -> None:
         self._initialized = False
-    
+
     async def is_available(self) -> bool:
         return self._initialized
-    
+
     # ==================== 接口实现 ====================
-    
+
     async def get_stock_basic(
         self,
         ts_code: Optional[str] = None,
@@ -76,7 +74,7 @@ class DSAFetcherAdapter(AsyncDataSourceAdapter):
                         ts = f"{code}.BJ"
                     else:
                         ts = code
-                        
+
                     records.append({
                         "ts_code": ts,
                         "symbol": code,
@@ -91,7 +89,7 @@ class DSAFetcherAdapter(AsyncDataSourceAdapter):
                     return [r for r in records if r['ts_code'] == ts_code]
                 return records
             return []
-            
+
         return await asyncio.to_thread(sync_call)
 
     async def get_daily(
@@ -123,5 +121,5 @@ class DSAFetcherAdapter(AsyncDataSourceAdapter):
                     })
                 return records
             return []
-            
+
         return await asyncio.to_thread(sync_call)

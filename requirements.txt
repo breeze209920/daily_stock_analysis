@@ -1,0 +1,90 @@
+# ===================================
+# Daily Stock Analysis - dependencies
+# ===================================
+
+# Core dependencies
+python-dotenv>=1.0.0
+tenacity>=8.2.0
+sqlalchemy>=2.0.0
+schedule>=1.2.0
+apscheduler>=3.10.0
+exchange-calendars>=4.13.0
+
+# Data source dependencies
+efinance>=0.5.5
+akshare>=1.12.0
+tushare>=1.4.0
+pytdx>=1.72
+baostock>=0.8.0
+yfinance>=0.2.0
+tickflow>=0.1.24
+
+# Feishu & Discord & DingTalk
+lark-oapi>=1.0.0
+discord.py>=2.0.0
+PyNaCl>=1.5.0
+dingtalk-stream>=0.24.3
+
+# Data processing
+pandas>=2.1.0
+polars>=1.4.1
+vectorbt>=0.25.3
+celery>=5.3.6
+redis>=5.0.1
+numpy>=1.26.0
+pypinyin>=0.50.0
+openpyxl>=3.1.0
+json-repair>=0.55.1
+clickhouse-connect>=0.8.2
+pyarrow>=15.0.0
+
+# AI analysis
+litellm>=1.80.10,!=1.82.7,!=1.82.8,<2.0.0
+tiktoken>=0.8.0,<0.12.0
+openai>=1.10.0
+PyYAML>=6.0.0
+langchain>=0.1.0
+langchain-core>=0.1.0
+langgraph>=0.0.20
+
+# Search engines for stock news
+tavily-python>=0.3.0
+google-search-results>=2.4.0
+
+# Network requests & Extractors
+requests>=2.31.0
+httpx[socks]>=0.26.0
+fake-useragent>=1.4.0
+newspaper3k>=0.2.8
+lxml_html_clean
+
+# Report & Template
+markdown2>=2.4.0
+imgkit>=1.2.0
+jinja2>=3.1.0
+
+# FastAPI Web framework
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+python-multipart>=0.0.6
+pydantic>=2.5.0
+pydantic-settings>=2.1.0
+python-jose[cryptography]>=3.3.0
+passlib[bcrypt]>=1.7.4
+bcrypt
+
+# Database & Cache & Vector Store
+redis>=5.0.0
+motor>=3.3.0
+pymongo>=4.6.0
+pymilvus[lite]>=2.3.0
+
+# Observability
+python-logging-loki>=0.3.1
+
+
+# RPC
+grpcio>=1.60.0
+grpcio-tools>=1.60.0
+email-validator>=2.0.0
+git+https://github.com/ZhuLinsen/alphasift.git@9f522747caafd3c0b1ddb7e14d5cf44c8580b6cf#egg=alphasift

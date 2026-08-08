@@ -12,20 +12,12 @@
 """
 
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 from datetime import datetime
 from enum import Enum
 from pydantic import BaseModel, Field
 import uuid
 
-from ..types import (
-    LongTermMemoryItem,
-    LongTermMemoryType,
-    MemoryMetadata,
-    MemoryVisibility,
-    TradingPatternMetadata,
-    InsertResult,
-)
 
 
 class PatternType(str, Enum):
@@ -54,11 +46,11 @@ class TradingPattern(BaseModel):
     pattern_type: PatternType
     name: str = Field(description="模式名称")
     description: str = Field(description="模式描述")
-    
+
     # 模式规则
     conditions: List[str] = Field(default_factory=list, description="触发条件")
     actions: List[str] = Field(default_factory=list, description="执行动作")
-    
+
     # 统计数据
     sample_count: int = Field(default=0, description="样本数量")
     success_count: int = Field(default=0, description="成功次数")
@@ -67,45 +59,45 @@ class TradingPattern(BaseModel):
     max_profit: float = Field(default=0.0, description="最大盈利")
     max_loss: float = Field(default=0.0, description="最大亏损")
     max_drawdown: float = Field(default=0.0, description="最大回撤")
-    
+
     # 适用范围
     applicable_sectors: List[str] = Field(default_factory=list, description="适用板块")
     applicable_market_conditions: List[str] = Field(default_factory=list, description="适用市场环境")
-    
+
     # 关联信息
     related_trades: List[str] = Field(default_factory=list, description="相关交易ID")
     derived_from: Optional[str] = Field(default=None, description="衍生自哪个模式")
-    
+
     # 时间戳
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
     last_used_at: Optional[datetime] = Field(default=None)
-    
+
     # 状态
     is_active: bool = Field(default=True)
     confidence: float = Field(default=0.5, ge=0, le=1, description="置信度")
-    
+
     def update_stats(self, outcome: TradeOutcome, return_pct: float) -> None:
         """更新统计数据"""
         self.sample_count += 1
-        
+
         if outcome == TradeOutcome.WIN:
             self.success_count += 1
             self.max_profit = max(self.max_profit, return_pct)
         elif outcome == TradeOutcome.LOSS:
             self.max_loss = min(self.max_loss, return_pct)
-        
+
         # 更新成功率
         self.success_rate = self.success_count / self.sample_count
-        
+
         # 更新平均收益
         old_total = self.avg_return * (self.sample_count - 1)
         self.avg_return = (old_total + return_pct) / self.sample_count
-        
+
         # 更新置信度 (基于样本量和成功率)
         sample_factor = min(1.0, self.sample_count / 20)  # 20 个样本达到最大
         self.confidence = sample_factor * self.success_rate
-        
+
         self.updated_at = datetime.utcnow()
         self.last_used_at = datetime.utcnow()
 
@@ -116,34 +108,34 @@ class TradeRecord(BaseModel):
     user_id: str
     ts_code: str
     ts_name: Optional[str] = None
-    
+
     # 交易信息
     direction: str = Field(description="方向: buy/sell")
     entry_price: float
     entry_date: str
     entry_reason: str = Field(description="入场原因")
-    
+
     exit_price: Optional[float] = None
     exit_date: Optional[str] = None
     exit_reason: Optional[str] = None
-    
+
     quantity: int
-    
+
     # 结果
     outcome: TradeOutcome = TradeOutcome.PENDING
     return_pct: Optional[float] = None
     holding_days: Optional[int] = None
-    
+
     # 关联模式
     pattern_ids: List[str] = Field(default_factory=list)
-    
+
     # 上下文
     market_condition: Optional[str] = Field(default=None, description="市场环境")
     sector: Optional[str] = Field(default=None, description="所属板块")
-    
+
     # 反思
     lessons_learned: Optional[str] = Field(default=None, description="复盘总结")
-    
+
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
@@ -185,7 +177,7 @@ class ProceduralStore:
         # 分析持仓，获取建议
         suggestions = await store.analyze_holdings(user_id, holdings)
     """
-    
+
     def __init__(
         self,
         patterns_collection: str = "trading_patterns",
@@ -196,21 +188,21 @@ class ProceduralStore:
         self.logger = logging.getLogger("src.memory.longterm.ProceduralStore")
         self._mongo_manager = None
         self._llm_manager = None
-    
+
     async def _get_mongo(self):
         if self._mongo_manager is None:
             from src.agent_core.managers import mongo_manager
             self._mongo_manager = mongo_manager
         return self._mongo_manager
-    
+
     async def _get_llm(self):
         if self._llm_manager is None:
             from src.agent_core.managers import llm_manager
             self._llm_manager = llm_manager
         return self._llm_manager
-    
+
     # ==================== 交易记录管理 ====================
-    
+
     async def record_trade(
         self,
         trade: TradeRecord,
@@ -218,19 +210,19 @@ class ProceduralStore:
     ) -> bool:
         """记录一笔交易"""
         mongo = await self._get_mongo()
-        
+
         try:
             doc = trade.model_dump()
             doc["_id"] = trade.id
-            
+
             await mongo.insert_one(self.trades_collection, doc)
             self.logger.info(f"[{trace_id}] Recorded trade: {trade.id}")
             return True
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Record trade failed: {e}")
             return False
-    
+
     async def close_trade(
         self,
         trade_id: str,
@@ -248,26 +240,26 @@ class ProceduralStore:
             更新后的交易记录
         """
         mongo = await self._get_mongo()
-        
+
         try:
             # 获取原交易
             doc = await mongo.find_one(
                 self.trades_collection,
                 {"_id": trade_id, "user_id": user_id},
             )
-            
+
             if not doc:
                 return None
-            
+
             trade = TradeRecord(**{k: v for k, v in doc.items() if k != "_id"})
             trade.id = trade_id
-            
+
             # 计算收益
             if trade.direction == "buy":
                 return_pct = (exit_price - trade.entry_price) / trade.entry_price * 100
             else:
                 return_pct = (trade.entry_price - exit_price) / trade.entry_price * 100
-            
+
             # 确定结果
             if return_pct > 0.5:
                 outcome = TradeOutcome.WIN
@@ -275,13 +267,13 @@ class ProceduralStore:
                 outcome = TradeOutcome.LOSS
             else:
                 outcome = TradeOutcome.BREAKEVEN
-            
+
             # 计算持仓天数
             from datetime import datetime
             entry_dt = datetime.strptime(trade.entry_date, "%Y%m%d")
             exit_dt = datetime.strptime(exit_date, "%Y%m%d")
             holding_days = (exit_dt - entry_dt).days
-            
+
             # 更新交易
             update_data = {
                 "exit_price": exit_price,
@@ -293,34 +285,34 @@ class ProceduralStore:
                 "lessons_learned": lessons_learned,
                 "updated_at": datetime.utcnow(),
             }
-            
+
             await mongo.update_one(
                 self.trades_collection,
                 {"_id": trade_id},
                 {"$set": update_data},
             )
-            
+
             # 更新关联的交易模式
             for pattern_id in trade.pattern_ids:
                 await self._update_pattern_stats(pattern_id, outcome, return_pct, trace_id)
-            
+
             # 更新本地对象
             for k, v in update_data.items():
                 if k != "outcome":
                     setattr(trade, k, v)
             trade.outcome = outcome
-            
+
             self.logger.info(
                 f"[{trace_id}] Closed trade: {trade_id}, "
                 f"outcome={outcome.value}, return={return_pct:.2f}%"
             )
-            
+
             return trade
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Close trade failed: {e}")
             return None
-    
+
     async def get_trades(
         self,
         user_id: str,
@@ -331,37 +323,37 @@ class ProceduralStore:
     ) -> List[TradeRecord]:
         """获取用户的交易记录"""
         mongo = await self._get_mongo()
-        
+
         try:
             query: Dict[str, Any] = {"user_id": user_id}
-            
+
             if ts_code:
                 query["ts_code"] = ts_code
-            
+
             if outcome:
                 query["outcome"] = outcome.value
-            
+
             docs = await mongo.find(
                 self.trades_collection,
                 query,
                 sort=[("created_at", -1)],
                 limit=limit,
             )
-            
+
             trades = []
             for doc in docs:
                 trade = TradeRecord(**{k: v for k, v in doc.items() if k != "_id"})
                 trade.id = doc["_id"]
                 trades.append(trade)
-            
+
             return trades
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Get trades failed: {e}")
             return []
-    
+
     # ==================== 交易模式管理 ====================
-    
+
     async def create_pattern(
         self,
         pattern: TradingPattern,
@@ -369,19 +361,19 @@ class ProceduralStore:
     ) -> bool:
         """创建交易模式"""
         mongo = await self._get_mongo()
-        
+
         try:
             doc = pattern.model_dump()
             doc["_id"] = pattern.id
-            
+
             await mongo.insert_one(self.patterns_collection, doc)
             self.logger.info(f"[{trace_id}] Created pattern: {pattern.name}")
             return True
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Create pattern failed: {e}")
             return False
-    
+
     async def get_patterns(
         self,
         user_id: str,
@@ -392,37 +384,37 @@ class ProceduralStore:
     ) -> List[TradingPattern]:
         """获取用户的交易模式"""
         mongo = await self._get_mongo()
-        
+
         try:
             query: Dict[str, Any] = {"user_id": user_id}
-            
+
             if pattern_type:
                 query["pattern_type"] = pattern_type.value
-            
+
             if only_active:
                 query["is_active"] = True
-            
+
             if min_confidence > 0:
                 query["confidence"] = {"$gte": min_confidence}
-            
+
             docs = await mongo.find(
                 self.patterns_collection,
                 query,
                 sort=[("confidence", -1), ("sample_count", -1)],
             )
-            
+
             patterns = []
             for doc in docs:
                 pattern = TradingPattern(**{k: v for k, v in doc.items() if k != "_id"})
                 pattern.id = doc["_id"]
                 patterns.append(pattern)
-            
+
             return patterns
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Get patterns failed: {e}")
             return []
-    
+
     async def _update_pattern_stats(
         self,
         pattern_id: str,
@@ -432,30 +424,30 @@ class ProceduralStore:
     ) -> bool:
         """更新模式统计数据"""
         mongo = await self._get_mongo()
-        
+
         try:
             doc = await mongo.find_one(self.patterns_collection, {"_id": pattern_id})
             if not doc:
                 return False
-            
+
             pattern = TradingPattern(**{k: v for k, v in doc.items() if k != "_id"})
             pattern.id = pattern_id
             pattern.update_stats(outcome, return_pct)
-            
+
             await mongo.update_one(
                 self.patterns_collection,
                 {"_id": pattern_id},
                 {"$set": pattern.model_dump()},
             )
-            
+
             return True
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Update pattern stats failed: {e}")
             return False
-    
+
     # ==================== 持仓分析 ====================
-    
+
     async def analyze_holdings(
         self,
         user_id: str,
@@ -485,35 +477,35 @@ class ProceduralStore:
             - trading_system_review: 交易体系评估
         """
         llm = await self._get_llm()
-        
+
         try:
             # 获取用户的交易模式
             patterns = await self.get_patterns(user_id, trace_id=trace_id)
-            
+
             # 获取历史交易
             trades = await self.get_trades(user_id, limit=100, trace_id=trace_id)
-            
+
             # 构建分析上下文
             context = self._build_analysis_context(holdings, patterns, trades)
-            
+
             # 调用 LLM 进行分析
             analysis_prompt = self._build_analysis_prompt(context)
-            
+
             response = await llm.chat([
                 {"role": "system", "content": self._get_trading_system_prompt()},
                 {"role": "user", "content": analysis_prompt},
             ])
-            
+
             # 解析 LLM 响应
             analysis_result = self._parse_analysis_response(response, holdings, patterns)
-            
+
             # 记录分析到情景记忆
             # (这里可以调用 EpisodicStore)
-            
+
             self.logger.info(f"[{trace_id}] Analyzed {len(holdings)} holdings for user {user_id}")
-            
+
             return analysis_result
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Analyze holdings failed: {e}")
             return {
@@ -521,7 +513,7 @@ class ProceduralStore:
                 "holdings_analysis": [],
                 "suggestions": [],
             }
-    
+
     def _build_analysis_context(
         self,
         holdings: List[Dict[str, Any]],
@@ -531,36 +523,36 @@ class ProceduralStore:
         """构建分析上下文"""
         # 计算持仓统计
         total_value = sum(
-            h.get("quantity", 0) * h.get("current_price", 0) 
+            h.get("quantity", 0) * h.get("current_price", 0)
             for h in holdings
         )
-        
+
         holdings_summary = []
         for h in holdings:
             cost = h.get("cost_price", 0)
             current = h.get("current_price", 0)
             profit_pct = ((current - cost) / cost * 100) if cost > 0 else 0
-            
+
             position_value = h.get("quantity", 0) * current
             position_pct = (position_value / total_value * 100) if total_value > 0 else 0
-            
+
             holdings_summary.append({
                 **h,
                 "profit_pct": round(profit_pct, 2),
                 "position_pct": round(position_pct, 2),
             })
-        
+
         # 计算交易统计
         completed_trades = [t for t in trades if t.outcome != TradeOutcome.PENDING]
         win_trades = [t for t in completed_trades if t.outcome == TradeOutcome.WIN]
-        
+
         trade_stats = {
             "total_trades": len(completed_trades),
             "win_rate": len(win_trades) / len(completed_trades) if completed_trades else 0,
             "avg_return": sum(t.return_pct or 0 for t in completed_trades) / len(completed_trades) if completed_trades else 0,
             "avg_holding_days": sum(t.holding_days or 0 for t in completed_trades) / len(completed_trades) if completed_trades else 0,
         }
-        
+
         # 汇总模式
         patterns_summary = []
         for p in patterns[:10]:  # 取置信度最高的 10 个
@@ -573,14 +565,14 @@ class ProceduralStore:
                 "avg_return": p.avg_return,
                 "confidence": p.confidence,
             })
-        
+
         return {
             "holdings": holdings_summary,
             "total_value": total_value,
             "trade_stats": trade_stats,
             "patterns": patterns_summary,
         }
-    
+
     def _build_analysis_prompt(self, context: Dict[str, Any]) -> str:
         """构建分析提示词"""
         holdings_text = "\n".join([
@@ -590,16 +582,16 @@ class ProceduralStore:
             f"{', 入场原因: ' + h.get('entry_reason') if h.get('entry_reason') else ''}"
             for h in context["holdings"]
         ])
-        
+
         patterns_text = "\n".join([
             f"- {p['name']} ({p['type']}): "
             f"成功率{p['success_rate']*100:.1f}%, 样本{p['sample_count']}次, "
             f"平均收益{p['avg_return']:.2f}%"
             for p in context["patterns"]
         ]) if context["patterns"] else "暂无已识别的交易模式"
-        
+
         stats = context["trade_stats"]
-        
+
         return f"""请分析以下持仓情况，并提供交易体系建议：
 
 ## 当前持仓
@@ -623,7 +615,7 @@ class ProceduralStore:
 5. 风险提示
 
 请用 JSON 格式输出分析结果。"""
-    
+
     def _get_trading_system_prompt(self) -> str:
         """交易体系分析的系统提示词"""
         return """你是一个专业的量化交易分析师，擅长帮助投资者完善交易体系。
@@ -663,7 +655,7 @@ class ProceduralStore:
   "risk_warnings": ["风险1", "风险2"]
 }
 ```"""
-    
+
     def _parse_analysis_response(
         self,
         response: str,
@@ -673,24 +665,24 @@ class ProceduralStore:
         """解析 LLM 分析响应"""
         import json
         import re
-        
+
         # 尝试提取 JSON
         json_match = re.search(r'```json\s*(.*?)\s*```', response, re.DOTALL)
-        
+
         if json_match:
             try:
                 result = json.loads(json_match.group(1))
                 return result
             except json.JSONDecodeError:
                 pass
-        
+
         # 尝试直接解析
         try:
             result = json.loads(response)
             return result
         except json.JSONDecodeError:
             pass
-        
+
         # 返回原始响应
         return {
             "raw_analysis": response,
@@ -699,9 +691,9 @@ class ProceduralStore:
             "trading_system_review": {},
             "risk_warnings": [],
         }
-    
+
     # ==================== 模式学习 ====================
-    
+
     async def learn_patterns_from_trades(
         self,
         user_id: str,
@@ -720,20 +712,20 @@ class ProceduralStore:
             识别出的新模式
         """
         llm = await self._get_llm()
-        
+
         try:
             # 获取已完成的交易
             trades = await self.get_trades(user_id, limit=200, trace_id=trace_id)
             completed = [t for t in trades if t.outcome != TradeOutcome.PENDING]
-            
+
             if len(completed) < min_samples:
                 self.logger.info(f"[{trace_id}] Not enough trades for pattern learning")
                 return []
-            
+
             # 获取现有模式
             existing = await self.get_patterns(user_id, trace_id=trace_id)
             existing_names = {p.name for p in existing}
-            
+
             # 构建学习提示
             trades_text = "\n".join([
                 f"- {t.ts_code} {t.direction}: "
@@ -742,7 +734,7 @@ class ProceduralStore:
                 f"收益{t.return_pct:.2f}%, 原因: {t.entry_reason} -> {t.exit_reason}"
                 for t in completed[:50]
             ])
-            
+
             prompt = f"""分析以下交易记录，识别交易模式：
 
 {trades_text}
@@ -766,30 +758,30 @@ class ProceduralStore:
   }}
 ]
 ```"""
-            
+
             response = await llm.chat([
                 {"role": "system", "content": "你是交易模式识别专家，擅长从交易记录中发现规律。"},
                 {"role": "user", "content": prompt},
             ])
-            
+
             # 解析响应
             new_patterns = self._parse_patterns_response(response, user_id)
-            
+
             # 过滤已存在的模式
             new_patterns = [p for p in new_patterns if p.name not in existing_names]
-            
+
             # 保存新模式
             for pattern in new_patterns:
                 await self.create_pattern(pattern, trace_id)
-            
+
             self.logger.info(f"[{trace_id}] Learned {len(new_patterns)} new patterns")
-            
+
             return new_patterns
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Learn patterns failed: {e}")
             return []
-    
+
     def _parse_patterns_response(
         self,
         response: str,
@@ -798,12 +790,12 @@ class ProceduralStore:
         """解析模式学习响应"""
         import json
         import re
-        
+
         patterns = []
-        
+
         # 提取 JSON
         json_match = re.search(r'```json\s*(.*?)\s*```', response, re.DOTALL)
-        
+
         if json_match:
             try:
                 items = json.loads(json_match.group(1))
@@ -821,11 +813,11 @@ class ProceduralStore:
                     patterns.append(pattern)
             except (json.JSONDecodeError, ValueError) as e:
                 self.logger.warning(f"Failed to parse patterns response: {e}")
-        
+
         return patterns
-    
+
     # ==================== 交易建议 ====================
-    
+
     async def get_entry_suggestions(
         self,
         user_id: str,
@@ -849,15 +841,15 @@ class ProceduralStore:
         """
         # 获取入场模式
         entry_patterns = await self.get_patterns(
-            user_id, 
+            user_id,
             pattern_type=PatternType.ENTRY,
             min_confidence=0.4,
             trace_id=trace_id,
         )
-        
+
         # 获取该股票的历史交易
         stock_trades = await self.get_trades(user_id, ts_code=ts_code, trace_id=trace_id)
-        
+
         suggestions = {
             "ts_code": ts_code,
             "current_price": current_price,
@@ -866,7 +858,7 @@ class ProceduralStore:
             "recommendation": "neutral",
             "reasons": [],
         }
-        
+
         # 检查匹配的模式
         for pattern in entry_patterns:
             # TODO: 实现条件匹配逻辑
@@ -877,7 +869,7 @@ class ProceduralStore:
                 "avg_return": pattern.avg_return,
                 "conditions": pattern.conditions,
             })
-        
+
         # 历史表现
         if stock_trades:
             wins = sum(1 for t in stock_trades if t.outcome == TradeOutcome.WIN)
@@ -886,5 +878,5 @@ class ProceduralStore:
                 "win_rate": wins / len(stock_trades) if stock_trades else 0,
                 "avg_return": sum(t.return_pct or 0 for t in stock_trades) / len(stock_trades) if stock_trades else 0,
             }
-        
+
         return suggestions

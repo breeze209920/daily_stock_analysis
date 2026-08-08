@@ -19,7 +19,7 @@ const issue1600Item: StockBarItem = {
 };
 
 describe('StockBarItemComponent', () => {
-  it('keeps market phase in the meta row instead of the action row', () => {
+  it('keeps market phase in the meta row instead of the action badge', () => {
     render(
       <StockBarItemComponent
         item={issue1600Item}
@@ -29,20 +29,80 @@ describe('StockBarItemComponent', () => {
       />,
     );
 
-    const actions = screen.getByTestId('history-card-actions');
+    const badge = screen.getByTestId('history-card-badge');
     const meta = screen.getByTestId('history-card-meta');
 
-    expect(within(actions).getByText('观望 62')).toBeInTheDocument();
-    expect(within(actions).getByRole('button', { name: /删除 贵州茅台股票股份有限公司 历史记录/ })).toBeInTheDocument();
-    expect(within(actions).queryByText('CN · 非交易日')).not.toBeInTheDocument();
+    expect(within(badge).getByText('观望')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /删除 贵州茅台股票股份有限公司 历史记录/ })).toBeInTheDocument();
+    expect(within(badge).queryByText('CN · 非交易日')).not.toBeInTheDocument();
     expect(within(meta).getByText('CN · 非交易日')).toBeVisible();
 
-    expect(screen.getByText('贵州茅台股票股份.')).toBeVisible();
+    expect(screen.getByText('贵州茅台股票股份有限公司')).toBeVisible();
     expect(
       screen.getByRole('button', {
         name: /^贵州茅台股票股份有限公司 600519 历史记录$/,
       }),
     ).toBeInTheDocument();
+  });
+
+  it('shows timing score and five-factor breakdown as the assessment basis', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        assessment={{
+          code: '600519',
+          name: '贵州茅台',
+          rating: 'high',
+          rating_label: '高价值',
+          score: 78.4,
+          decision: 'buy',
+          decision_label: '值得入手',
+          factors: { trend: 82, momentum: 70, position: 75, volume: 80, market: 65 },
+          hold_signal: '多头排列，可继续持有',
+          sell_signal: '跌破止损价再离场',
+          stale: false,
+        }}
+      />,
+    );
+
+    const factors = screen.getByTestId('stock-card-factors');
+    expect(within(factors).getByText('时效')).toBeInTheDocument();
+    expect(within(factors).getByText('78')).toBeInTheDocument();
+    expect(within(factors).getByText('趋势')).toBeInTheDocument();
+    expect(within(factors).getByText('82')).toBeInTheDocument();
+    expect(within(factors).getByText('动量')).toBeInTheDocument();
+    expect(within(factors).getByText('70')).toBeInTheDocument();
+    expect(within(factors).getByText('位置')).toBeInTheDocument();
+    expect(within(factors).getByText('75')).toBeInTheDocument();
+    expect(within(factors).getByText('量能')).toBeInTheDocument();
+    expect(within(factors).getByText('80')).toBeInTheDocument();
+    expect(within(factors).getByText('市场')).toBeInTheDocument();
+    expect(within(factors).getByText('65')).toBeInTheDocument();
+  });
+
+  it('omits the factor breakdown when the assessment has no factors', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        assessment={{
+          code: '600519',
+          name: '贵州茅台',
+          rating: 'medium',
+          rating_label: '中等价值',
+          score: 55,
+          decision: 'hold',
+          decision_label: '不建议入手',
+          hold_signal: '支撑上方可持有',
+          sell_signal: '跌破支撑即离场',
+          stale: false,
+        }}
+      />,
+    );
+    expect(screen.queryByTestId('stock-card-factors')).not.toBeInTheDocument();
   });
 
   it('uses structured action before legacy operation advice', () => {
@@ -60,9 +120,9 @@ describe('StockBarItemComponent', () => {
       />,
     );
 
-    const actions = screen.getByTestId('history-card-actions');
-    expect(within(actions).getByText('回避 35')).toBeInTheDocument();
-    expect(within(actions).queryByText('买入 35')).not.toBeInTheDocument();
+    const badge = screen.getByTestId('history-card-badge');
+    expect(within(badge).getByText(/回避/)).toBeInTheDocument();
+    expect(within(badge).queryByText(/买入/)).not.toBeInTheDocument();
   });
 
   it('uses the unified legacy fallback for negated buy advice without structured action', () => {
@@ -80,9 +140,9 @@ describe('StockBarItemComponent', () => {
       />,
     );
 
-    const actions = screen.getByTestId('history-card-actions');
-    expect(within(actions).getByText('回避 28')).toBeInTheDocument();
-    expect(within(actions).queryByText('买入 28')).not.toBeInTheDocument();
+    const badge = screen.getByTestId('history-card-badge');
+    expect(within(badge).getByText(/回避/)).toBeInTheDocument();
+    expect(within(badge).queryByText(/买入/)).not.toBeInTheDocument();
   });
 
   it('uses the unified legacy fallback for backend-aligned hold advice without structured action', () => {
@@ -100,8 +160,8 @@ describe('StockBarItemComponent', () => {
       />,
     );
 
-    const actions = screen.getByTestId('history-card-actions');
-    expect(within(actions).getByText('持有 48')).toBeInTheDocument();
+    const badge = screen.getByTestId('history-card-badge');
+    expect(within(badge).getByText(/持有/)).toBeInTheDocument();
   });
 
   it('does not render ambiguous English legacy advice as a buy action', () => {
@@ -119,9 +179,11 @@ describe('StockBarItemComponent', () => {
       />,
     );
 
-    const actions = screen.getByTestId('history-card-actions');
-    expect(within(actions).queryByText('buy 28')).not.toBeInTheDocument();
-    expect(within(actions).getByText(/28/)).toBeInTheDocument();
+    const badge = screen.getByTestId('history-card-badge');
+    expect(within(badge).queryByText(/买入/)).not.toBeInTheDocument();
+    expect(within(badge).queryByText(/卖出/)).not.toBeInTheDocument();
+    // 无法映射时回退到空标签（不强行归因买卖方向）
+    expect(within(badge).getByText(/情绪|Sentiment/)).toBeInTheDocument();
   });
 
   it('does not render financial compound English advice as an action badge', () => {
@@ -139,9 +201,9 @@ describe('StockBarItemComponent', () => {
       />,
     );
 
-    let actions = screen.getByTestId('history-card-actions');
-    expect(within(actions).queryByText('持有 28')).not.toBeInTheDocument();
-    expect(within(actions).getByText(/28/)).toBeInTheDocument();
+    let badge = screen.getByTestId('history-card-badge');
+    expect(within(badge).queryByText(/持有/)).not.toBeInTheDocument();
+    expect(within(badge).queryByText(/卖出/)).not.toBeInTheDocument();
 
     rerender(
       <StockBarItemComponent
@@ -157,9 +219,9 @@ describe('StockBarItemComponent', () => {
       />,
     );
 
-    actions = screen.getByTestId('history-card-actions');
-    expect(within(actions).queryByText('卖出 31')).not.toBeInTheDocument();
-    expect(within(actions).getByText(/31/)).toBeInTheDocument();
+    badge = screen.getByTestId('history-card-badge');
+    expect(within(badge).queryByText(/卖出/)).not.toBeInTheDocument();
+    expect(within(badge).queryByText(/持有/)).not.toBeInTheDocument();
   });
 
   it('does not render Chinese financial context legacy advice as an action badge', () => {
@@ -177,9 +239,8 @@ describe('StockBarItemComponent', () => {
       />,
     );
 
-    let actions = screen.getByTestId('history-card-actions');
-    expect(within(actions).queryByText('买入 32')).not.toBeInTheDocument();
-    expect(within(actions).getByText(/32/)).toBeInTheDocument();
+    let badge = screen.getByTestId('history-card-badge');
+    expect(within(badge).queryByText(/买入/)).not.toBeInTheDocument();
 
     rerender(
       <StockBarItemComponent
@@ -195,9 +256,8 @@ describe('StockBarItemComponent', () => {
       />,
     );
 
-    actions = screen.getByTestId('history-card-actions');
-    expect(within(actions).queryByText('卖出 34')).not.toBeInTheDocument();
-    expect(within(actions).getByText(/34/)).toBeInTheDocument();
+    badge = screen.getByTestId('history-card-badge');
+    expect(within(badge).queryByText(/卖出/)).not.toBeInTheDocument();
   });
 
   it('does not render multi-guard legacy advice as an action badge', () => {
@@ -215,9 +275,45 @@ describe('StockBarItemComponent', () => {
       />,
     );
 
-    const actions = screen.getByTestId('history-card-actions');
-    expect(within(actions).queryByText('回避 28')).not.toBeInTheDocument();
-    expect(within(actions).queryByText('预警 28')).not.toBeInTheDocument();
-    expect(within(actions).getByText(/28/)).toBeInTheDocument();
+    const badge = screen.getByTestId('history-card-badge');
+    expect(within(badge).queryByText(/回避/)).not.toBeInTheDocument();
+    expect(within(badge).queryByText(/预警/)).not.toBeInTheDocument();
+    expect(within(badge).queryByText(/买入/)).not.toBeInTheDocument();
+  });
+
+  it('renders the K-line engine score badge with action label', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        onDelete={vi.fn()}
+        engineSignal={{
+          stock_code: '600519',
+          available: true,
+          score: 72,
+          bias: '看多',
+          action_label: '强买',
+          weekly_trend: 'up',
+        }}
+      />,
+    );
+
+    expect(screen.getByText('72')).toBeInTheDocument();
+    expect(screen.getByText('强买')).toBeInTheDocument();
+  });
+
+  it('hides the engine badge when the signal is unavailable', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        onDelete={vi.fn()}
+        engineSignal={{ stock_code: '600519', available: false, score: null, error: '日线样本不足' }}
+      />,
+    );
+
+    expect(screen.queryByText('72')).not.toBeInTheDocument();
   });
 });

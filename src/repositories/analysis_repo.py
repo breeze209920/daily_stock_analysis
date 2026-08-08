@@ -10,7 +10,6 @@
 """
 
 import logging
-from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
 
 from src.storage import DatabaseManager, AnalysisHistory
@@ -24,7 +23,7 @@ class AnalysisRepository:
     
     封装 AnalysisHistory 表的数据库操作
     """
-    
+
     def __init__(self, db_manager: Optional[DatabaseManager] = None):
         """
         初始化数据访问层
@@ -33,7 +32,7 @@ class AnalysisRepository:
             db_manager: 数据库管理器（可选，默认使用单例）
         """
         self.db = db_manager or DatabaseManager.get_instance()
-    
+
     def get_by_query_id(self, query_id: str) -> Optional[AnalysisHistory]:
         """
         根据 query_id 获取分析记录
@@ -50,7 +49,7 @@ class AnalysisRepository:
         except Exception as e:
             logger.error(f"查询分析记录失败: {e}")
             return None
-    
+
     def get_list(
         self,
         code: Optional[str] = None,
@@ -77,7 +76,7 @@ class AnalysisRepository:
         except Exception as e:
             logger.error(f"获取分析列表失败: {e}")
             return []
-    
+
     def save(
         self,
         result: Any,
@@ -110,7 +109,7 @@ class AnalysisRepository:
         except Exception as e:
             logger.error(f"保存分析结果失败: {e}")
             return 0
-    
+
     def count_by_code(self, code: str, days: int = 30) -> int:
         """
         统计指定股票的分析记录数

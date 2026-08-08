@@ -13,37 +13,54 @@ import {
   DecisionSignalTimeline,
 } from '../DecisionSignalTimeline';
 
-vi.mock('recharts', () => ({
-  ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  ScatterChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  CartesianGrid: () => null,
-  XAxis: () => null,
-  YAxis: () => null,
-  Tooltip: () => null,
-  Scatter: ({
-    data,
-    onClick,
-    shape,
-  }: {
-    data: Array<{ item: DecisionSignalItem; radius: number; strokeWidth: number }>;
-    onClick: (datum: { item: DecisionSignalItem }) => void;
-    shape: (props: unknown) => React.ReactNode;
-  }) => (
-    <div>
-      {data.map((datum, index) => (
-        <button
-          key={datum.item.id}
-          type="button"
-          data-testid={`timeline-click-${datum.item.id}`}
-          onClick={() => onClick(datum)}
-        >
-          {shape({ cx: 20 + index * 20, cy: 20, payload: datum })}
-          {datum.item.stockCode}
-        </button>
-      ))}
-    </div>
-  ),
-}));
+vi.mock('recharts', () => {
+  let lastData: Array<{ item: DecisionSignalItem }> = [];
+  return {
+    ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+    ScatterChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+    CartesianGrid: () => null,
+    XAxis: () => null,
+    YAxis: () => null,
+    Tooltip: ({ content }: { content: (props: unknown) => React.ReactNode }) =>
+      lastData.length > 0 ? (
+        <div data-testid="tooltip-render">{content({ active: true, payload: [{ payload: lastData[0] }] })}</div>
+      ) : null,
+    Scatter: ({
+      data,
+      onClick,
+      shape,
+    }: {
+      data: Array<{ item: DecisionSignalItem; radius: number; strokeWidth: number }>;
+      onClick: (datum: unknown) => void;
+      shape: (props: unknown) => React.ReactNode;
+    }) => {
+      lastData = data;
+      return (
+        <div>
+          {data.map((datum, index) => (
+            <div key={datum.item.id}>
+              <button
+                type="button"
+                data-testid={`timeline-click-${datum.item.id}`}
+                onClick={() => onClick(datum)}
+              >
+                {shape({ cx: 20 + index * 20, cy: 20, payload: datum })}
+                {datum.item.stockCode}
+              </button>
+              <button
+                type="button"
+                data-testid={`timeline-click-payload-${datum.item.id}`}
+                onClick={() => onClick({ payload: datum })}
+              >
+                payload-click
+              </button>
+            </div>
+          ))}
+        </div>
+      );
+    },
+  };
+});
 
 const baseSignal: DecisionSignalItem = {
   id: 1,
@@ -165,4 +182,37 @@ describe('DecisionSignalTimeline', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent('timeline failed');
   });
+  it('renders the loading state', () => {
+    renderTimeline({ loading: true });
+
+    expect(screen.getByText('正在加载...')).toBeInTheDocument();
+  });
+
+  it('shows the selected point index when a record is selected', () => {
+    renderTimeline({ selectedId: 1 });
+
+    expect(screen.getByText('已选第 1 个点')).toBeInTheDocument();
+  });
+
+  it('renders the tooltip with formatted values and handles payload clicks', () => {
+    const { onSelect } = renderTimeline();
+
+    expect(screen.getByTestId('tooltip-render')).toBeInTheDocument();
+    expect(screen.getByText('贵州茅台')).toBeInTheDocument();
+    expect(screen.getByText(/评分: 50/)).toBeInTheDocument();
+    expect(screen.getByText(/置信度: 50%/)).toBeInTheDocument();
+    expect(screen.getByText(/动作: 观望/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('timeline-click-payload-1'));
+    expect(onSelect).toHaveBeenCalledWith(baseSignal);
+  });
+
+  it('renders diamond points for alert actions', () => {
+    const alertSignal = makeSignal({ id: 2, stockCode: '000001', stockName: '平安银行', action: 'alert' });
+    renderTimeline({ items: [alertSignal, baseSignal] });
+
+    expect(screen.getByTestId('timeline-point-2')).toBeInTheDocument();
+    expect(screen.getByTestId('timeline-point-1')).toBeInTheDocument();
+  });
+
 });

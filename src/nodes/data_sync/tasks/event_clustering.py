@@ -29,45 +29,45 @@ class EventClusteringTask(BaseTask):
         task = EventClusteringTask()
         result = await task.run()
     """
-    
+
     name = "event_clustering"
     description = "新闻事件聚类 (深度去重)"
     default_schedule = "*/30 * * * *"  # 每 30 分钟
     run_at_startup = False
-    
+
     def __init__(self):
         super().__init__()
         self._engine = EventClusterEngine()
-    
+
     @property
     def schedule(self) -> str:
         """从配置读取调度时间"""
         return getattr(settings.data_sync, "event_clustering_schedule", None) or self.default_schedule
-    
+
     async def execute(self) -> Dict[str, Any]:
         """执行事件聚类"""
         trace_id = uuid.uuid4().hex[:8]
-        
+
         self.logger.info(f"[{trace_id}] Starting event clustering...")
-        
+
         result = await self._engine.process_pending_news(
             batch_size=100,
             trace_id=trace_id,
         )
-        
+
         self.logger.info(
             f"[{trace_id}] Event clustering done: "
             f"processed={result.total_processed}, "
             f"new_events={result.new_events}, "
             f"merged={result.merged_news}"
         )
-        
+
         return {
             "count": result.total_processed,
             "new_events": result.new_events,
             "merged_news": result.merged_news,
         }
-    
+
     async def get_recent_events(
         self,
         hours: int = 24,

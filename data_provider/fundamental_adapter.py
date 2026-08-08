@@ -233,7 +233,7 @@ def _build_dividend_payload(
             if ttm_events else None
         ),
         "coverage": "cash_dividend_pre_tax",
-        "as_of": now_date.isoformat(),
+        "as_o": now_date.isoformat(),
     }
 
 
@@ -298,13 +298,15 @@ class AkshareFundamentalAdapter:
             "growth": {},
             "earnings": {},
             "institution": {},
+            "capital_flow": {},
+            "dragon_tiger": {},
             "source_chain": [],
             "errors": [],
         }
 
         # Financial indicators
         fin_df, fin_source, fin_errors = self._call_df_candidates([
-            ("stock_financial_abstract", {"symbol": stock_code}),
+            ("stock_financial_abstract_th", {"symbol": stock_code}),
             ("stock_financial_analysis_indicator", {"symbol": stock_code}),
             ("stock_financial_analysis_indicator", {}),
         ])
@@ -312,15 +314,15 @@ class AkshareFundamentalAdapter:
         if fin_df is not None:
             row = _extract_latest_row(fin_df, stock_code)
             if row is not None:
-                revenue_yoy = _safe_float(_pick_by_keywords(row, ["营业收入同比", "营收同比", "收入同比", "同比增长"]))
-                profit_yoy = _safe_float(_pick_by_keywords(row, ["净利润同比", "净利同比", "归母净利润同比"]))
-                roe = _safe_float(_pick_by_keywords(row, ["净资产收益率", "ROE", "净资产收益"]))
-                gross_margin = _safe_float(_pick_by_keywords(row, ["毛利率"]))
-                report_date = _normalize_report_date(_pick_by_keywords(row, _DIVIDEND_KEYWORD_MAP["report_date"]))
+                revenue_yoy = _safe_float(_pick_by_keywords(row, ["营业收入同比", "营收同比", "收入同比", "同比增长", "营业总收入同比增长率"]))
+                profit_yoy = _safe_float(_pick_by_keywords(row, ["净利润同比", "净利同比", "归母净利润同比", "净利润同比增长率"]))
+                roe = _safe_float(_pick_by_keywords(row, ["净资产收益率", "ROE", "净资产收益", "加权净资产收益率"]))
+                gross_margin = _safe_float(_pick_by_keywords(row, ["毛利率", "销售毛利率"]))
+                report_date = _normalize_report_date(_pick_by_keywords(row, _DIVIDEND_KEYWORD_MAP["report_date"] + ["日期", "报告期"]))
                 revenue = _safe_float(_pick_by_keywords(row, ["营业总收入", "营业收入", "营收"]))
                 net_profit_parent = _safe_float(_pick_by_keywords(row, ["归母净利润", "母公司股东净利润", "净利润"]))
                 operating_cash_flow = _safe_float(
-                    _pick_by_keywords(row, ["经营活动产生的现金流量净额", "经营现金流", "经营活动现金流"])
+                    _pick_by_keywords(row, ["经营活动产生的现金流量净额", "经营现金流", "经营活动现金流", "经营性现金流"])
                 )
                 result["growth"] = {
                     "revenue_yoy": revenue_yoy,
@@ -341,10 +343,9 @@ class AkshareFundamentalAdapter:
 
         # Earnings forecast
         forecast_df, forecast_source, forecast_errors = self._call_df_candidates([
+            ("stock_yjyg_em", {"date": ""}),
             ("stock_yjyg_em", {"symbol": stock_code}),
-            ("stock_yjyg_em", {}),
-            ("stock_yjbb_em", {"symbol": stock_code}),
-            ("stock_yjbb_em", {}),
+            ("stock_yjbb_em", {"date": ""}),
         ])
         result["errors"].extend(forecast_errors)
         if forecast_df is not None:
@@ -409,7 +410,25 @@ class AkshareFundamentalAdapter:
                 result["institution"]["top10_holder_change"] = holder_change
                 result["source_chain"].append(f"top10:{top10_source}")
 
-        has_content = bool(result["growth"] or result["earnings"] or result["institution"])
+
+        # Fetch Capital Flow and Dragon Tiger
+        capital_flow_result = self.get_capital_flow(stock_code)
+        if capital_flow_result.get("status") == "partial":
+            result["capital_flow"] = capital_flow_result.get("stock_flow", {})
+            if capital_flow_result.get("source_chain"):
+                result["source_chain"].extend(capital_flow_result["source_chain"])
+
+        dt_result = self.get_dragon_tiger_flag(stock_code)
+        if dt_result.get("status") == "partial":
+            result["dragon_tiger"] = {
+                "on_list": dt_result.get("on_list"),
+                "net_buy": dt_result.get("net_buy"),
+                "reason": dt_result.get("reason"),
+            }
+            if dt_result.get("source_chain"):
+                result["source_chain"].extend(dt_result["source_chain"])
+
+        has_content = bool(result["growth"] or result["earnings"] or result["institution"] or result["capital_flow"] or result["dragon_tiger"])
         result["status"] = "partial" if has_content else "not_supported"
         return result
 

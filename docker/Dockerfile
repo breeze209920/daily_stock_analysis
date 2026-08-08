@@ -59,7 +59,8 @@ COPY strategies/ ./strategies/
 COPY --from=web-builder /app/static ./static/
 COPY docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-# Verify the bundled AlphaSift adapter from requirements (Removed because it is optional).
+# Verify the bundled AlphaSift adapter from requirements (optional dependency).
+RUN python -c "import alphasift.dsa_adapter" 2>/dev/null || echo "alphasift adapter not bundled (optional)" 
 
 # 确保数据目录存在并授权给 non-root 用户
 RUN mkdir -p /app/data /app/logs /app/reports && \

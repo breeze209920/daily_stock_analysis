@@ -26,7 +26,7 @@ class _FakeTickFlowFetcher:
         self.prefetch_quote_calls = []
         self.prefetch_daily_calls = []
 
-    def get_realtime_quote(self, stock_code):
+    def get_realtime_quote(self, stock_code, force_refresh=False):
         self.quote_calls.append(stock_code)
         return UnifiedRealtimeQuote(
             code="600519",

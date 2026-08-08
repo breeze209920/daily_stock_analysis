@@ -198,20 +198,19 @@ def _write_alphasift_hotspot_detail_cache(*, provider: str, topic: str, payload:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cleaned = _remove_non_finite_json_values(_ensure_hotspot_detail_compat_fields(dict(payload)))
         cached_at = _utc_now_iso()
-        cache_path.write_text(
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "provider": provider or cleaned.get("provider") or "akshare",
-                    "topic": topic,
-                    "cached_at": cached_at,
-                    "payload": cleaned,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
+        content = json.dumps(
+            {
+                "schema_version": 1,
+                "provider": provider or cleaned.get("provider") or "akshare",
+                "topic": topic,
+                "cached_at": cached_at,
+                "payload": cleaned,
+            },
+            ensure_ascii=False,
         )
+        tmp_path = cache_path.with_suffix(".tmp")
+        tmp_path.write_text(content, encoding="utf-8")
+        tmp_path.rename(cache_path)
     except Exception as exc:
         logger.warning("Failed to write AlphaSift hotspot detail cache for %s: %s", topic, exc)
 
@@ -669,28 +668,27 @@ def _write_alphasift_hotspot_cache(payload: Dict[str, Any]) -> None:
         cache_payload = dict(payload)
         cache_payload["cache_used"] = False
         cache_payload["cached_at"] = cached_at
-        cache_path.write_text(
-            json.dumps(
-                {
+        content = json.dumps(
+            {
+                "schema_version": 2,
+                "generated_at": cached_at,
+                "cached_at": cached_at,
+                "metadata": {
                     "schema_version": 2,
-                    "generated_at": cached_at,
-                    "cached_at": cached_at,
-                    "metadata": {
-                        "schema_version": 2,
-                        "asset_type": "hotspot_cache",
-                        "provider": cache_payload.get("provider"),
-                        "provider_used": cache_payload.get("provider_used"),
-                        "row_count": len(cache_payload.get("hotspots") or []),
-                        "source_errors": _list_text_values(cache_payload.get("source_errors")),
-                    },
-                    "hotspots": cache_payload.get("hotspots") or [],
-                    "payload": cache_payload,
+                    "asset_type": "hotspot_cache",
+                    "provider": cache_payload.get("provider"),
+                    "provider_used": cache_payload.get("provider_used"),
+                    "row_count": len(cache_payload.get("hotspots") or []),
+                    "source_errors": _list_text_values(cache_payload.get("source_errors")),
                 },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
+                "hotspots": cache_payload.get("hotspots") or [],
+                "payload": cache_payload,
+            },
+            ensure_ascii=False,
         )
+        tmp_path = cache_path.with_suffix(".tmp")
+        tmp_path.write_text(content, encoding="utf-8")
+        tmp_path.rename(cache_path)
     except Exception as exc:
         logger.warning("Failed to write AlphaSift hotspot cache to %s: %s", cache_path, exc)
 

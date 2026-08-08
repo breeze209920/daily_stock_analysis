@@ -1,7 +1,7 @@
 import logging
 import pandas as pd
 import vectorbt as vbt
-from typing import Dict, Any, Tuple
+from typing import Dict, Any
 from src.clickhouse_client import clickhouse_manager
 
 logger = logging.getLogger(__name__)
@@ -10,7 +10,7 @@ class VectorBTBacktestEngine:
     """
     基于 VectorBT 的高速向量化量化回测引擎
     """
-    
+
     def __init__(self, init_cash: float = 100000.0, fees: float = 0.001):
         self.init_cash = init_cash
         self.fees = fees
@@ -29,7 +29,7 @@ class VectorBTBacktestEngine:
             pl_df = clickhouse_manager.query_df(query)
             if pl_df.is_empty():
                 return pd.DataFrame()
-            
+
             # 转换为 Pandas DataFrame 并设置时间索引
             df = pl_df.to_pandas()
             df['date'] = pd.to_datetime(df['date'])
@@ -51,10 +51,10 @@ class VectorBTBacktestEngine:
             fees=self.fees,
             freq='D'
         )
-        
+
         # 提取关键指标
         stats = portfolio.stats()
-        
+
         try:
             total_return = stats.get('Total Return [%]', 0.0)
             max_drawdown = stats.get('Max Drawdown [%]', 0.0)
@@ -66,9 +66,9 @@ class VectorBTBacktestEngine:
             max_drawdown = portfolio.max_drawdown() * 100
             win_rate = portfolio.trades.win_rate() * 100 if len(portfolio.trades) > 0 else 0
             sharpe_ratio = portfolio.sharpe_ratio()
-            
+
         equity_curve = portfolio.value()
-        
+
         return {
             "metrics": {
                 "total_return_pct": total_return,

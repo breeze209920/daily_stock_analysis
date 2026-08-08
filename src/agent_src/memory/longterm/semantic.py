@@ -6,7 +6,7 @@
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 from datetime import datetime
 
 from ..types import (
@@ -16,7 +16,6 @@ from ..types import (
     MemoryVisibility,
     InsertResult,
     SearchResult,
-    DecayStrategy,
 )
 
 
@@ -47,7 +46,7 @@ class SemanticStore:
         # 向量检索
         results = await store.search(query_vector, top_k=10, ts_code="000001.SZ")
     """
-    
+
     def __init__(
         self,
         collection_name: str = "semantic_memory",
@@ -56,21 +55,21 @@ class SemanticStore:
         self.logger = logging.getLogger("src.memory.longterm.SemanticStore")
         self._milvus_manager = None
         self._llm_manager = None
-    
+
     async def _get_milvus(self):
         """延迟导入 milvus_manager"""
         if self._milvus_manager is None:
             from src.agent_core.managers import milvus_manager
             self._milvus_manager = milvus_manager
         return self._milvus_manager
-    
+
     async def _get_llm(self):
         """延迟导入 llm_manager"""
         if self._llm_manager is None:
             from src.agent_core.managers import llm_manager
             self._llm_manager = llm_manager
         return self._llm_manager
-    
+
     async def insert(
         self,
         items: List[LongTermMemoryItem],
@@ -88,15 +87,15 @@ class SemanticStore:
         """
         if not items:
             return InsertResult(success=True, inserted_ids=[], message="No items to insert")
-        
+
         milvus = await self._get_milvus()
         llm = await self._get_llm()
-        
+
         try:
             # 准备数据
             inserted_ids = []
             failed_count = 0
-            
+
             for item in items:
                 # 确保有向量
                 if not item.vector:
@@ -106,7 +105,7 @@ class SemanticStore:
                     else:
                         failed_count += 1
                         continue
-                
+
                 # 准备元数据
                 metadata = {
                     "id": item.id,
@@ -120,7 +119,7 @@ class SemanticStore:
                     "created_at": item.metadata.created_at.isoformat(),
                     "importance_score": item.metadata.importance_score,
                 }
-                
+
                 # 插入到 Milvus
                 await milvus.insert(
                     collection=self.collection_name,
@@ -128,19 +127,19 @@ class SemanticStore:
                     metadata=[metadata],
                 )
                 inserted_ids.append(item.id)
-            
+
             self.logger.info(
                 f"[{trace_id}] Inserted {len(inserted_ids)} semantic memories, "
                 f"failed: {failed_count}"
             )
-            
+
             return InsertResult(
                 success=True,
                 inserted_ids=inserted_ids,
                 failed_count=failed_count,
                 message=f"Inserted {len(inserted_ids)} items",
             )
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Insert failed: {e}")
             return InsertResult(
@@ -148,7 +147,7 @@ class SemanticStore:
                 message=str(e),
                 failed_count=len(items),
             )
-    
+
     async def search(
         self,
         query: str,
@@ -182,53 +181,53 @@ class SemanticStore:
         """
         milvus = await self._get_milvus()
         llm = await self._get_llm()
-        
+
         try:
             start_time = datetime.utcnow()
-            
+
             # 生成查询向量
             vectors = await llm.embedding([query])
             if not vectors:
                 return SearchResult(items=[], total_count=0)
-            
+
             query_vector = vectors[0]
-            
+
             # 构建过滤表达式
             filter_parts = []
-            
+
             if ts_code:
                 filter_parts.append(f'ts_code == "{ts_code}"')
             elif ts_codes:
                 codes_str = ", ".join([f'"{c}"' for c in ts_codes])
                 filter_parts.append(f'ts_code in [{codes_str}]')
-            
+
             if source:
                 filter_parts.append(f'source == "{source}"')
-            
+
             if category:
                 filter_parts.append(f'category == "{category}"')
-            
+
             if date_from:
                 filter_parts.append(f'publish_date >= "{date_from}"')
-            
+
             if date_to:
                 filter_parts.append(f'publish_date <= "{date_to}"')
-            
+
             if min_importance > 0:
                 filter_parts.append(f'importance_score >= {min_importance}')
-            
+
             filter_expr = " and ".join(filter_parts) if filter_parts else None
-            
+
             # 执行检索
             results = await milvus.search(
                 collection=self.collection_name,
                 query_vector=query_vector,
                 top_k=top_k,
                 filter_expr=filter_expr,
-                output_fields=["id", "content", "user_id", "ts_code", "source", 
+                output_fields=["id", "content", "user_id", "ts_code", "source",
                               "category", "publish_date", "importance_score"],
             )
-            
+
             # 转换为 LongTermMemoryItem
             items = []
             for hit in results:
@@ -249,19 +248,19 @@ class SemanticStore:
                     ),
                 )
                 items.append(item)
-            
+
             elapsed_ms = (datetime.utcnow() - start_time).total_seconds() * 1000
-            
+
             return SearchResult(
                 items=items,
                 total_count=len(items),
                 query_time_ms=elapsed_ms,
             )
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Search failed: {e}")
             return SearchResult(items=[], total_count=0)
-    
+
     async def delete_by_ids(
         self,
         ids: List[str],
@@ -269,7 +268,7 @@ class SemanticStore:
     ) -> int:
         """删除指定 ID 的记忆"""
         milvus = await self._get_milvus()
-        
+
         try:
             await milvus.delete(
                 collection=self.collection_name,
@@ -280,7 +279,7 @@ class SemanticStore:
         except Exception as e:
             self.logger.error(f"[{trace_id}] Delete failed: {e}")
             return 0
-    
+
     async def get_by_ts_code(
         self,
         ts_code: str,

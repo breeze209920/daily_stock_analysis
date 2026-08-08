@@ -252,34 +252,6 @@ export interface MarketOverview {
   hot_sectors: string[]
 }
 
-// ==================== 策略 ====================
-
-export interface Strategy {
-  strategy_id: string
-  name: string
-  description?: string
-  is_active: boolean
-  is_public: boolean
-  stock_pool: string[]
-  filters: Record<string, unknown>
-  weights: Record<string, number>
-  alert_enabled: boolean
-  alert_conditions?: Record<string, unknown>
-  run_count: number
-  last_run_at?: string
-  created_at: string
-  updated_at: string
-}
-
-export interface CreateStrategyRequest {
-  name: string
-  description?: string
-  stock_pool?: string[]
-  filters?: Record<string, unknown>
-  weights?: Record<string, number>
-  alert_enabled?: boolean
-}
-
 // ==================== 策略订阅 (Listener 节点) ====================
 
 /** 策略类型 - 对应后端 StrategyType */

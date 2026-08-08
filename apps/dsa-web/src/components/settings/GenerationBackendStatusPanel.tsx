@@ -134,8 +134,13 @@ export const GenerationBackendStatusPanel: React.FC<GenerationBackendStatusPanel
     }
   }, [hasDraft, maskToken, requestItems]);
 
+  // 输入防抖：草稿内容快速变化时合并请求，避免每个按键都触发预览/状态请求。
+  const PREVIEW_DEBOUNCE_MS = 400;
   useEffect(() => {
-    void refresh();
+    const timer = globalThis.setTimeout(() => {
+      void refresh();
+    }, PREVIEW_DEBOUNCE_MS);
+    return () => globalThis.clearTimeout(timer);
   }, [refresh]);
 
   const runSmoke = useCallback(async () => {

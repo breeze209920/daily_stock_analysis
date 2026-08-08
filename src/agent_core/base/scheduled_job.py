@@ -31,25 +31,25 @@ class ScheduledJob(ABC):
         default_schedule: 默认 cron 表达式
         run_at_startup: 启动时是否立即运行
     """
-    
+
     name: str
     description: str
     default_schedule: str
     run_at_startup: bool = True
-    
+
     # 子类需要设置的日志前缀
     _log_prefix: str = "job"
-    
+
     @property
     def schedule(self) -> str:
         """获取调度时间，子类可重写从配置读取"""
         return self.default_schedule
-    
+
     def __init__(self):
         self.logger = logging.getLogger(f"{self._log_prefix}.{self.name}")
         self._last_run: Optional[datetime] = None
         self._last_result: Optional[dict] = None
-    
+
     @abstractmethod
     async def _do_work(self) -> Dict[str, Any]:
         """
@@ -58,16 +58,16 @@ class ScheduledJob(ABC):
         子类必须实现，返回至少包含 count 字段的 dict。
         """
         raise NotImplementedError
-    
+
     async def run(self) -> dict:
         """运行任务"""
         start_time = time.time()
-        
+
         try:
             result = await self._do_work()
-            
+
             duration_ms = (time.time() - start_time) * 1000
-            
+
             self._last_run = datetime.utcnow()
             self._last_result = {
                 "success": True,
@@ -75,23 +75,23 @@ class ScheduledJob(ABC):
                 "duration_ms": duration_ms,
                 **result,
             }
-            
+
             return self._last_result
-            
+
         except Exception as e:
             self.logger.exception(f"{self.__class__.__name__} failed: {e}")
-            
+
             duration_ms = (time.time() - start_time) * 1000
-            
+
             self._last_run = datetime.utcnow()
             self._last_result = {
                 "success": False,
                 "error": str(e),
                 "duration_ms": duration_ms,
             }
-            
+
             return self._last_result
-    
+
     @property
     def status(self) -> dict:
         """获取任务状态"""

@@ -39,6 +39,100 @@ _CONFIDENCE_MAP = {
     "low": 0.4,
 }
 
+# P0 一致性门禁常量
+_BIAS_ALERT_LEVELS_BLOCK_BUY = frozenset({"critical", "warning"})
+_COHERENCE_GUARD_MIN_QUANT_SCORE = 55.0
+_BUY_ACTIONS = frozenset({"buy", "strong_buy"})
+
+
+def _apply_coherence_guard(payload: dict, context_snapshot: dict) -> dict:
+    """P0 信号一致性门禁：将 LLM 软规则升级为代码层硬约束。
+
+    防止「偏离过大」告警与「量化着涨」建议同时出现的矛盾输出。
+    触发条件（满足任一即将 buy/strong_buy 降级为 watch）：
+    1. bias_alert_level in {critical, warning}
+    2. quant_score < 55
+    3. market_gate_mode == bear
+    """
+    ctx = context_snapshot or {}
+    
+    # === KLine 2.0 强制接管 ===
+    anchors = ctx.get("quant_price_anchors") or {}
+    kline_action = anchors.get("kline_action")
+    if kline_action in ("strong_buy", "buy", "reduce", "watch"):
+        original_action = payload.get("action")
+        if original_action != kline_action:
+            payload = dict(payload)
+            payload["action"] = kline_action
+            if kline_action == "strong_buy":
+                payload["action_label"] = "强烈买入"
+            elif kline_action == "buy":
+                payload["action_label"] = "建议买入"
+            elif kline_action == "reduce":
+                payload["action_label"] = "减仓警报"
+            else:
+                payload["action_label"] = "暂缓观望"
+                
+            if "kline_stop" in anchors:
+                payload["stop_loss"] = anchors["kline_stop"]
+            if "kline_target" in anchors:
+                payload["target_price"] = anchors["kline_target"]
+                
+            metadata = dict(payload.get("metadata") or {})
+            metadata["kline_2_override"] = True
+            metadata["original_action_before_kline"] = original_action
+            payload["metadata"] = metadata
+            
+            logger.info(
+                "[KLine2.0 Override] stock=%s action %s->%s",
+                payload.get("stock_code"), original_action, kline_action
+            )
+
+    action = payload.get("action", "")
+    if action not in _BUY_ACTIONS:
+        return payload
+
+    ctx = context_snapshot or {}
+    reasons = []
+
+    bias_level = str(ctx.get("bias_alert_level") or "").lower()
+    if bias_level in _BIAS_ALERT_LEVELS_BLOCK_BUY:
+        reasons.append(f"偏离告警[{bias_level}]触发，禁止做多")
+
+    try:
+        qs = float(ctx.get("quant_score") or ctx.get("final_score") or 100.0)
+        if qs < _COHERENCE_GUARD_MIN_QUANT_SCORE:
+            reasons.append(f"量化分{qs:.1f}<{_COHERENCE_GUARD_MIN_QUANT_SCORE}，多头信号被压制")
+    except (TypeError, ValueError):
+        pass
+
+    if str(ctx.get("market_gate_mode") or "").lower() == "bear":
+        reasons.append("大盘熊市门禁")
+
+    if not reasons:
+        return payload
+
+    original_action = action
+    payload = dict(payload)
+    payload["action"] = "watch"
+    payload["action_label"] = "暂缓观望"
+    payload["confidence"] = min(float(payload.get("confidence") or 0.6), 0.35)
+
+    full_reason = f"[一致性门禁] {'；'.join(reasons)}（原:{original_action}已降级）"
+    metadata = dict(payload.get("metadata") or {})
+    existing = metadata.get("guardrail_reason") or ""
+    metadata["guardrail_reason"] = f"{full_reason}；{existing}" if existing else full_reason
+    metadata["coherence_guard_triggered"] = True
+    metadata["coherence_guard_rules"] = reasons
+    metadata["original_action_before_guard"] = original_action
+    payload["metadata"] = metadata
+
+    logger.info(
+        "[CoherenceGuard] stock=%s action %s->watch reasons=%s",
+        payload.get("stock_code"), original_action, reasons,
+    )
+    return payload
+
 
 def build_decision_signal_payload_from_report(
     result: AnalysisResult,
@@ -50,6 +144,7 @@ def build_decision_signal_payload_from_report(
     query_source: str,
     report_type: str,
     profile_source: ProfileSource,
+    service: Optional["DecisionSignalService"] = None,
 ) -> Dict[str, Any] | None:
     """Build a DecisionSignal payload from a completed stock analysis report."""
 
@@ -150,7 +245,11 @@ def build_decision_signal_payload_from_report(
         "trigger_source": str(query_source or "").strip() or "system",
         "action": action,
         "action_label": action_fields.get("action_label"),
-        "confidence": _confidence_from_level(getattr(result, "confidence_level", None)),
+        "confidence": _confidence_from_level(
+            getattr(result, "confidence_level", None),
+            stock_code=raw_code,
+            service=service,
+        ),
         "score": score,
         "entry_low": entry_low,
         "entry_high": entry_high,
@@ -169,7 +268,10 @@ def build_decision_signal_payload_from_report(
         "metadata": metadata,
         "report_language": getattr(result, "report_language", None),
     }
+    # P0: 信号一致性门禁（硬约束，防止告警与买入建议并存）
+    payload = _apply_coherence_guard(payload, context_snapshot or {})
     return {key: value for key, value in payload.items() if value not in (None, "", [], {})}
+
 
 
 def extract_and_persist_from_analysis_result(
@@ -196,6 +298,7 @@ def extract_and_persist_from_analysis_result(
             query_source=query_source,
             report_type=report_type,
             profile_source=profile_source,
+            service=service,
         )
         if payload is None:
             return None
@@ -326,7 +429,18 @@ def _extract_guardrail_reason(
     return None
 
 
-def _confidence_from_level(value: Any) -> Optional[float]:
+def _confidence_from_level(
+    value: Any,
+    stock_code: Optional[str] = None,
+    service: Optional["DecisionSignalService"] = None,
+) -> Optional[float]:
+    # P3: 如果提供了 service 和股票代码，优先尝试获取真实历史胜率
+    if stock_code and service:
+        win_rate = service.get_history_win_rate(stock_code)
+        if win_rate is not None:
+            # 真实胜率范围限定在 [0.3, 0.95] 之间
+            return round(max(0.3, min(0.95, win_rate)), 2)
+
     key = str(value or "").strip().lower()
     return _CONFIDENCE_MAP.get(key)
 

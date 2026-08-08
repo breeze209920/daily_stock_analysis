@@ -47,21 +47,21 @@ class DragonsKnowledgeBase:
         # 查询历史龙头
         dragons = await kb.get_sector_dragons("人工智能")
     """
-    
+
     COLLECTION = "kb_dragons"
-    
+
     ROLES = ["龙一", "龙二", "中军", "补涨", "跟风"]
-    
+
     def __init__(self, db: Optional[AsyncIOMotorDatabase] = None):
         self.db = db
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-    
+
     async def _get_db(self) -> AsyncIOMotorDatabase:
         """获取数据库连接"""
         if self.db is None:
             self.db = get_mongo_manager().db()
         return self.db
-    
+
     async def record_dragon(
         self,
         ts_code: str,
@@ -92,7 +92,7 @@ class DragonsKnowledgeBase:
             记录ID
         """
         db = await self._get_db()
-        
+
         doc = {
             "ts_code": ts_code,
             "name": name,
@@ -106,13 +106,13 @@ class DragonsKnowledgeBase:
             "created_at": datetime.utcnow(),
             "updated_at": datetime.utcnow(),
         }
-        
+
         result = await db[self.COLLECTION].insert_one(doc)
-        
+
         self.logger.info(f"Recorded dragon: {name} ({role}) in {sector}")
-        
+
         return str(result.inserted_id)
-    
+
     async def update_dragon(
         self,
         ts_code: str,
@@ -121,16 +121,16 @@ class DragonsKnowledgeBase:
     ) -> bool:
         """更新龙头记录"""
         db = await self._get_db()
-        
+
         updates["updated_at"] = datetime.utcnow()
-        
+
         result = await db[self.COLLECTION].update_one(
             {"ts_code": ts_code, "start_date": start_date},
             {"$set": updates},
         )
-        
+
         return result.modified_count > 0
-    
+
     async def get_stock_history(
         self,
         ts_code: str,
@@ -147,18 +147,18 @@ class DragonsKnowledgeBase:
             龙头记录列表
         """
         db = await self._get_db()
-        
+
         cursor = db[self.COLLECTION].find(
             {"ts_code": ts_code}
         ).sort("start_date", -1).limit(limit)
-        
+
         records = await cursor.to_list(limit)
-        
+
         for r in records:
             r["_id"] = str(r["_id"])
-        
+
         return records
-    
+
     async def get_sector_dragons(
         self,
         sector: str,
@@ -177,25 +177,25 @@ class DragonsKnowledgeBase:
             龙头记录列表
         """
         db = await self._get_db()
-        
+
         cutoff_date = (datetime.now() - timedelta(days=days)).strftime("%Y%m%d")
-        
+
         query = {
             "sector": {"$regex": sector, "$options": "i"},
             "start_date": {"$gte": cutoff_date},
         }
-        
+
         if role:
             query["role"] = role
-        
+
         cursor = db[self.COLLECTION].find(query).sort("start_date", -1)
         records = await cursor.to_list(None)
-        
+
         for r in records:
             r["_id"] = str(r["_id"])
-        
+
         return records
-    
+
     async def get_recent_dragons(
         self,
         days: int = 30,
@@ -212,21 +212,21 @@ class DragonsKnowledgeBase:
             龙头记录列表
         """
         db = await self._get_db()
-        
+
         cutoff_date = (datetime.now() - timedelta(days=days)).strftime("%Y%m%d")
-        
+
         cursor = db[self.COLLECTION].find({
             "start_date": {"$gte": cutoff_date},
             "max_step": {"$gte": min_step},
         }).sort([("max_step", -1), ("start_date", -1)])
-        
+
         records = await cursor.to_list(None)
-        
+
         for r in records:
             r["_id"] = str(r["_id"])
-        
+
         return records
-    
+
     async def find_similar_dragons(
         self,
         ts_code: str,
@@ -243,7 +243,7 @@ class DragonsKnowledgeBase:
             相似龙头列表
         """
         db = await self._get_db()
-        
+
         # 获取当前股票的板块
         if not sector:
             from src.agent_core.managers import mongo_manager
@@ -257,10 +257,10 @@ class DragonsKnowledgeBase:
                 sectors = []
         else:
             sectors = [sector]
-        
+
         if not sectors:
             return []
-        
+
         # 查找同板块历史龙头
         query = {
             "ts_code": {"$ne": ts_code},
@@ -269,15 +269,15 @@ class DragonsKnowledgeBase:
                 for s in sectors[:3]
             ],
         }
-        
+
         cursor = db[self.COLLECTION].find(query).sort("max_step", -1).limit(10)
         records = await cursor.to_list(10)
-        
+
         for r in records:
             r["_id"] = str(r["_id"])
-        
+
         return records
-    
+
     async def auto_record_from_limit(
         self,
         trade_date: str,
@@ -292,40 +292,40 @@ class DragonsKnowledgeBase:
             记录数量
         """
         db = await self._get_db()
-        
+
         # 获取连板数据
         step_data = await db["review_limit_step"].find({
             "trade_date": trade_date,
             "step": {"$gte": 3},
         }).to_list(None)
-        
+
         if not step_data:
             return 0
-        
+
         count = 0
-        
+
         for item in step_data:
             ts_code = item.get("ts_code")
             name = item.get("name")
             step = item.get("step", 1)
-            
+
             # 获取股票所属板块
             stock_map = await db["stock_sector_map"].find_one(
                 {"code": ts_code[:6]}
             )
-            
+
             sector = ""
             if stock_map:
                 sectors = stock_map.get("sectors", [])
                 if sectors:
                     sector = sectors[0].get("name", "")
-            
+
             # 检查是否已记录
             existing = await db[self.COLLECTION].find_one({
                 "ts_code": ts_code,
                 "start_date": trade_date,
             })
-            
+
             if not existing:
                 await self.record_dragon(
                     ts_code=ts_code,
@@ -336,15 +336,15 @@ class DragonsKnowledgeBase:
                     max_step=step,
                 )
                 count += 1
-        
+
         self.logger.info(f"Auto recorded {count} dragons for {trade_date}")
-        
+
         return count
-    
+
     async def ensure_indexes(self):
         """创建索引"""
         db = await self._get_db()
-        
+
         await db[self.COLLECTION].create_index([("ts_code", 1), ("start_date", -1)])
         await db[self.COLLECTION].create_index("sector")
         await db[self.COLLECTION].create_index("role")

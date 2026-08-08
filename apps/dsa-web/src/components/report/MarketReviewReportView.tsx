@@ -385,18 +385,22 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
   const error = loadError && loadError.recordId === recordId ? loadError.message : null;
   const hasStructuredContent = Boolean(marketReviewPayload?.sections?.length || marketReviewPayload?.markets);
   const isLoading = Boolean(recordId && !providedContent && !hasStructuredContent && loadedMarkdown?.recordId !== recordId && !error);
-  const displayTitle = marketReviewPayload?.rootTitle || marketReviewPayload?.title || meta?.stockName || 'Market Review';
+const displayTitle = marketReviewPayload?.rootTitle || marketReviewPayload?.title || meta?.stockName || 'Market Review';
   const structuredContent = useMemo(
     () => stripTopHeading(content, displayTitle),
     [content, displayTitle],
   );
-  const sections = useMemo(
-    () => {
+  const sections = useMemo(() => {
+    if (hasStructuredContent) {
       const payloadSections = getPayloadSections(marketReviewPayload);
-      return payloadSections.length > 0 ? payloadSections : splitMarketReviewSections(structuredContent);
-    },
-    [marketReviewPayload, structuredContent],
-  );
+      if (payloadSections.length > 0) {
+        return payloadSections;
+      }
+    }
+    const markdownContent = typeof structuredContent === 'string' ? structuredContent : (content ?? '');
+    return splitMarketReviewSections(stripTopHeading(markdownContent, displayTitle));
+  }, [hasStructuredContent, structuredContent, displayTitle, marketReviewPayload, content]);
+
   const structuredMarketData = useMemo(
     () => getStructuredMarketData(marketReviewPayload),
     [marketReviewPayload],
@@ -729,7 +733,7 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
             <p className="text-sm text-danger">{error}</p>
           </div>
         </Card>
-      ) : (
+      ) : sections.length > 0 ? (
         <div data-testid="market-review-report" className="space-y-4">
           {sections.map(({ id, title, content: sectionContent, icon: Icon }) => (
             <Card key={id} variant="bordered" padding="md" className="home-panel-card text-left">
@@ -745,6 +749,15 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
               />
             </Card>
           ))}
+        </div>
+      ) : (
+        <div data-testid="market-review-report-fallback" className="space-y-4">
+          <Card variant="bordered" padding="md" className="home-panel-card text-left">
+            <ReportMarkdownBody
+              content={content || '未能生成复盘详情。'}
+              className="market-review-markdown"
+            />
+          </Card>
         </div>
       )}
     </div>

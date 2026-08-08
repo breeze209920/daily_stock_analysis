@@ -504,3 +504,35 @@ def test_asset_traversal_attempts_are_rejected(
     assert response.status_code == 404
     assert response.text == "not found"
     assert "top secret" not in response.text
+
+
+def test_sw_js_served_with_no_cache_headers(tmp_path: Path) -> None:
+    """sw.js / registerSW.js 必须带 no-cache 头，保证浏览器每次导航都校验 PWA 更新。
+
+    若缺少该头，浏览器可能复用旧 Service Worker，其预缓存的旧 index.html /
+    旧 bundle 会长期遮挡新版本（用户侧表现为"回到老旧版本"）。
+    """
+    from api.app import create_app
+
+    static_dir = tmp_path / "static"
+    assets_dir = static_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (assets_dir / "index-abc.js").write_text("// ok", encoding="utf-8")
+    (assets_dir / "index-abc.css").write_text("/* ok */", encoding="utf-8")
+    (static_dir / "sw.js").write_text("/* sw */", encoding="utf-8")
+    (static_dir / "registerSW.js").write_text("/* reg */", encoding="utf-8")
+    _write_index(static_dir, _vite_index("index-abc.js", "index-abc.css"))
+
+    client = TestClient(create_app(static_dir=static_dir))
+
+    for path in ("/sw.js", "/registerSW.js"):
+        response = client.get(path)
+        assert response.status_code == 200
+        cache_control = response.headers.get("cache-control", "").lower()
+        assert "no-cache" in cache_control
+        assert "no-store" in cache_control
+
+    # 普通 hash 资产不强制 no-cache（保留浏览器默认/启发式缓存行为即可）
+    response = client.get("/assets/index-abc.js")
+    assert response.status_code == 200
+    assert "no-store" not in response.headers.get("cache-control", "").lower()

@@ -17,11 +17,11 @@ class DataQualityMonitor:
         """Check the completeness of data (missing values)."""
         if data.empty:
             return {"source": source_name, "completeness_score": 0.0, "status": "FAIL"}
-        
+
         total_cells = data.size
         missing_cells = data.isnull().sum().sum()
         completeness = 1.0 - (missing_cells / total_cells)
-        
+
         report = {
             "source": source_name,
             "completeness_score": completeness,
@@ -35,7 +35,7 @@ class DataQualityMonitor:
         """Check for outliers or invalid values."""
         if data.empty:
             return {"source": source_name, "accuracy_score": 0.0, "status": "FAIL"}
-            
+
         outlier_count = 0
         for col in numeric_columns:
             if col in data.columns:

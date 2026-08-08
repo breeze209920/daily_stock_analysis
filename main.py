@@ -37,9 +37,8 @@ except ImportError:
     import site
     import importlib
     importlib.invalidate_caches()
-    import site
     site.main()
-    import apscheduler
+    import apscheduler  # noqa: F401
 
 from dotenv import dotenv_values
 from src.config import setup_env
@@ -267,170 +266,7 @@ def _reload_env_file_values_preserving_overrides() -> None:
     _RUNTIME_ENV_FILE_KEYS = managed_keys
 
 
-def parse_arguments() -> argparse.Namespace:
-    """解析命令行参数"""
-    parser = argparse.ArgumentParser(
-        description='A股自选股智能分析系统',
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog='''
-示例:
-  python main.py                    # 正常运行
-  python main.py --debug            # 调试模式
-  python main.py --dry-run          # 仅获取数据，不进行 AI 分析
-  python main.py --stocks 600519,000001  # 指定分析特定股票
-  python main.py --no-notify        # 不发送推送通知
-  python main.py --check-notify     # 检查通知配置，不发送通知
-  python main.py --single-notify    # 启用单股推送模式（每分析完一只立即推送）
-  python main.py --schedule         # 启用定时任务模式
-  python main.py --market-review    # 仅运行大盘复盘
-        '''
-    )
-
-    parser.add_argument(
-        '--debug',
-        action='store_true',
-        help='启用调试模式，输出详细日志'
-    )
-
-    parser.add_argument(
-        '--dry-run',
-        action='store_true',
-        help='仅获取数据，不进行 AI 分析'
-    )
-
-    parser.add_argument(
-        '--stocks',
-        type=str,
-        help='指定要分析的股票代码，逗号分隔（覆盖配置文件）'
-    )
-
-    parser.add_argument(
-        '--no-notify',
-        action='store_true',
-        help='不发送推送通知'
-    )
-
-    parser.add_argument(
-        '--check-notify',
-        action='store_true',
-        help='只读检查通知渠道配置，不发送通知'
-    )
-
-    parser.add_argument(
-        '--single-notify',
-        action='store_true',
-        help='启用单股推送模式：每分析完一只股票立即推送，而不是汇总推送'
-    )
-
-    parser.add_argument(
-        '--workers',
-        type=int,
-        default=None,
-        help='并发线程数（默认使用配置值）'
-    )
-
-    parser.add_argument(
-        '--schedule',
-        action='store_true',
-        help='启用定时任务模式，每日定时执行'
-    )
-
-    parser.add_argument(
-        '--no-run-immediately',
-        action='store_true',
-        help='定时任务启动时不立即执行一次'
-    )
-
-    parser.add_argument(
-        '--market-review',
-        action='store_true',
-        help='仅运行大盘复盘分析'
-    )
-
-    parser.add_argument(
-        '--no-market-review',
-        action='store_true',
-        help='跳过大盘复盘分析'
-    )
-
-    parser.add_argument(
-        '--force-run',
-        action='store_true',
-        help='跳过交易日检查，强制执行全量分析（Issue #373）'
-    )
-
-    parser.add_argument(
-        '--webui',
-        action='store_true',
-        help='启动 Web 管理界面'
-    )
-
-    parser.add_argument(
-        '--webui-only',
-        action='store_true',
-        help='仅启动 Web 服务，不执行自动分析'
-    )
-
-    parser.add_argument(
-        '--serve',
-        action='store_true',
-        help='启动 FastAPI 后端服务（同时执行分析任务）'
-    )
-
-    parser.add_argument(
-        '--serve-only',
-        action='store_true',
-        help='仅启动 FastAPI 后端服务，不自动执行分析'
-    )
-
-    parser.add_argument(
-        '--port',
-        type=int,
-        default=8000,
-        help='FastAPI 服务端口（默认 8000）'
-    )
-
-    parser.add_argument(
-        '--host',
-        type=str,
-        default='0.0.0.0',
-        help='FastAPI 服务监听地址（默认 0.0.0.0）'
-    )
-
-    parser.add_argument(
-        '--no-context-snapshot',
-        action='store_true',
-        help='不保存分析上下文快照'
-    )
-
-    # === Backtest ===
-    parser.add_argument(
-        '--backtest',
-        action='store_true',
-        help='运行回测（对历史分析结果进行评估）'
-    )
-
-    parser.add_argument(
-        '--backtest-code',
-        type=str,
-        default=None,
-        help='仅回测指定股票代码'
-    )
-
-    parser.add_argument(
-        '--backtest-days',
-        type=int,
-        default=None,
-        help='回测评估窗口（交易日数，默认使用配置）'
-    )
-
-    parser.add_argument(
-        '--backtest-force',
-        action='store_true',
-        help='强制回测（即使已有回测结果也重新计算）'
-    )
-
-    return parser.parse_args()
+from src.cli.parser import parse_arguments
 
 
 def _compute_trading_day_filter(
@@ -992,6 +828,41 @@ def run_full_analysis(
         except Exception as e:
             logger.warning(f"自动回测失败（已忽略）: {e}")
 
+        # === 自动盘后对账与验证 ===
+        try:
+            logger.info("启动后台自动对账与验证（选股预测与锁定对账）...")
+            import threading
+
+            def _do_verifications():
+                import asyncio
+                from api.v1.endpoints.tracked_prediction import verify_tracked_predictions
+                from api.locked_stocks import get_locked_stock_repo, get_stock_repo
+                from src.services.locked_stock_service import LockedStockService
+
+                async def run_verifications():
+                    # 1. 验证预测榜单 (Tracked Predictions)
+                    try:
+                        pred_res = await verify_tracked_predictions()
+                        logger.info(f"预测榜单自动验证完成: 结算了 {pred_res.get('verified_count', 0)} 条记录")
+                    except Exception as e:
+                        logger.warning(f"预测榜单自动验证异常: {e}")
+
+                    # 2. 验证锁定对账 (Locked Stocks)
+                    try:
+                        ls_repo = get_locked_stock_repo()
+                        stock_repo = get_stock_repo()
+                        svc = LockedStockService(locked_stock_repo=ls_repo, stock_repo=stock_repo)
+                        count = await svc.run_daily_reconciliation()
+                        logger.info(f"锁定对账自动验证完成: 结算了 {count} 条记录")
+                    except Exception as e:
+                        logger.warning(f"锁定对账自动验证异常: {e}")
+
+                asyncio.run(run_verifications())
+
+            threading.Thread(target=_do_verifications, daemon=True).start()
+        except Exception as e:
+            logger.warning(f"自动盘后对账与验证失败（已忽略）: {e}")
+
         return True
 
     except Exception as e:
@@ -1400,55 +1271,13 @@ def main() -> int:
     try:
         # 模式0: 回测
         if getattr(args, 'backtest', False):
-            logger.info("模式: 回测")
-            from src.services.backtest_service import BacktestService
-
-            service = BacktestService()
-            stats = service.run_backtest(
-                code=getattr(args, 'backtest_code', None),
-                force=getattr(args, 'backtest_force', False),
-                eval_window_days=getattr(args, 'backtest_days', None),
-            )
-            logger.info(
-                f"回测完成: processed={stats.get('processed')} saved={stats.get('saved')} "
-                f"completed={stats.get('completed')} insufficient={stats.get('insufficient')} errors={stats.get('errors')}"
-            )
-            return 0
+            from src.cli.runner import run_backtest_mode
+            return run_backtest_mode(args)
 
         # 模式1: 仅大盘复盘
         if args.market_review:
-            from src.core.market_review import run_market_review
-            from src.core.market_review_runtime import build_market_review_runtime
-
-            # Issue #373: Trading day check for market-review-only mode.
-            # Do NOT use _compute_trading_day_filter here: that helper checks
-            # config.market_review_enabled, which would wrongly block an
-            # explicit --market-review invocation when the flag is disabled.
-            effective_region = None
-            if not getattr(args, 'force_run', False) and getattr(config, 'trading_day_check_enabled', True):
-                from src.core.trading_calendar import get_open_markets_today, compute_effective_region as _compute_region
-                open_markets = get_open_markets_today()
-                effective_region = _compute_region(
-                    getattr(config, 'market_review_region', 'cn') or 'cn', open_markets
-                )
-                if effective_region == '':
-                    logger.info("今日大盘复盘相关市场均为非交易日，跳过执行。可使用 --force-run 强制执行。")
-                    return 0
-
-            logger.info("模式: 仅大盘复盘")
-            notifier, analyzer, search_service = build_market_review_runtime(config)
-
-            _run_market_review_with_shared_lock(
-                config,
-                run_market_review,
-                notifier=notifier,
-                analyzer=analyzer,
-                search_service=search_service,
-                send_notification=not args.no_notify,
-                override_region=effective_region,
-                trigger_source="cli",
-            )
-            return 0
+            from src.cli.runner import run_market_review_mode
+            return run_market_review_mode(config, args, _run_market_review_with_shared_lock)
 
         # 模式2: 定时任务模式
         if args.schedule or config.schedule_enabled:
@@ -1483,6 +1312,16 @@ def main() -> int:
 
             def scheduled_task():
                 runtime_config = _reload_runtime_config()
+                
+                # 执行每日量化选股
+                try:
+                    from src.services.quant_screening_service import QuantScreeningService
+                    logger.info("执行每日量化选股...")
+                    qs_service = QuantScreeningService()
+                    qs_service.run_daily_screening()
+                except Exception as e:
+                    logger.exception(f"量化选股执行失败: {e}")
+                
                 run_full_analysis(runtime_config, args, scheduled_stock_codes)
 
             background_tasks = []
@@ -1490,7 +1329,7 @@ def main() -> int:
                 from src.services.alert_worker import AlertWorker
 
                 interval_minutes = max(1, getattr(config, 'agent_event_monitor_interval_minutes', 5))
-                alert_worker = AlertWorker(config_provider=_reload_runtime_config)
+                alert_worker = AlertWorker(config_provider=_reload_runtime_config, price_debounce_count=3)
 
                 def event_monitor_task():
                     stats = alert_worker.run_once()

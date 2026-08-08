@@ -5,17 +5,13 @@
 """
 
 import logging
-from typing import Any, Dict, List, Optional, Union
-from datetime import datetime
-import asyncio
+from typing import Any, Dict, List, Optional
 
 from .types import (
-    BaseMemoryItem,
     SensoryMemoryItem,
     WorkingMemoryItem,
     LongTermMemoryItem,
     LongTermMemoryType,
-    MemoryType,
     MemoryMetadata,
     MemoryVisibility,
     InsertResult,
@@ -24,7 +20,7 @@ from .types import (
 )
 from .sensory import SensoryStream, AttentionGate
 from .working import WorkingBuffer, ContextWindow
-from .longterm import SemanticStore, EpisodicStore, ProceduralStore, TradingPattern
+from .longterm import SemanticStore, EpisodicStore, ProceduralStore
 from .consolidation import ConsolidationEngine
 from .decay import DecayEngine
 from .retrieval import UnifiedRetriever, RetrievalQuery, RetrievalResult
@@ -58,38 +54,38 @@ class MemoryManager:
         # 获取任务上下文
         context = await manager.get_context(user_id, task_description)
     """
-    
+
     def __init__(self):
         self.logger = logging.getLogger("src.memory.MemoryManager")
-        
+
         # 感觉记忆
         self.sensory = SensoryStream()
         self.attention = AttentionGate()
-        
+
         # 工作记忆
         self.working = WorkingBuffer()
         self.context = ContextWindow()
-        
+
         # 长期记忆
         self.semantic = SemanticStore()
         self.episodic = EpisodicStore()
         self.procedural = ProceduralStore()
-        
+
         # 记忆流程
         self.consolidation = ConsolidationEngine()
         self.decay = DecayEngine()
         self.retriever = UnifiedRetriever()
-        
+
         self._llm_manager = None
-    
+
     async def _get_llm(self):
         if self._llm_manager is None:
             from src.agent_core.managers import llm_manager
             self._llm_manager = llm_manager
         return self._llm_manager
-    
+
     # ==================== 便捷方法 ====================
-    
+
     async def add_to_working(
         self,
         user_id: str,
@@ -128,9 +124,9 @@ class MemoryManager:
                 category=category,
             ),
         )
-        
+
         return await self.working.add(user_id, item, trace_id)
-    
+
     async def store_news(
         self,
         content: str,
@@ -154,12 +150,12 @@ class MemoryManager:
             trace_id: 追踪ID
         """
         llm = await self._get_llm()
-        
+
         # 生成向量
         text = f"{title}\n{content}" if title else content
         vectors = await llm.embedding([text])
         vector = vectors[0] if vectors else []
-        
+
         item = LongTermMemoryItem(
             memory_type="long_term",
             subtype=LongTermMemoryType.SEMANTIC,
@@ -175,9 +171,9 @@ class MemoryManager:
                 extra={"publish_date": publish_date, "title": title},
             ),
         )
-        
+
         return await self.semantic.insert([item], trace_id)
-    
+
     async def store_analysis(
         self,
         user_id: str,
@@ -201,10 +197,10 @@ class MemoryManager:
             trace_id: 追踪ID
         """
         llm = await self._get_llm()
-        
+
         vectors = await llm.embedding([content])
         vector = vectors[0] if vectors else []
-        
+
         item = LongTermMemoryItem(
             memory_type="long_term",
             subtype=LongTermMemoryType.EPISODIC,
@@ -219,9 +215,9 @@ class MemoryManager:
                 importance_score=importance,
             ),
         )
-        
+
         return await self.episodic.insert(user_id, [item], trace_id)
-    
+
     async def search(
         self,
         user_id: str,
@@ -261,9 +257,9 @@ class MemoryManager:
             include_semantic=include_semantic,
             include_episodic=include_episodic,
         )
-        
+
         return await self.retriever.search(retrieval_query, trace_id)
-    
+
     async def get_context(
         self,
         user_id: str,
@@ -280,9 +276,9 @@ class MemoryManager:
             max_items=max_items,
             trace_id=trace_id,
         )
-    
+
     # ==================== 交易体系 ====================
-    
+
     async def record_trade(
         self,
         user_id: str,
@@ -298,7 +294,7 @@ class MemoryManager:
     ) -> bool:
         """记录一笔交易"""
         from .longterm.procedural import TradeRecord
-        
+
         trade = TradeRecord(
             user_id=user_id,
             ts_code=ts_code,
@@ -310,9 +306,9 @@ class MemoryManager:
             quantity=quantity,
             pattern_ids=pattern_ids or [],
         )
-        
+
         return await self.procedural.record_trade(trade, trace_id)
-    
+
     async def close_trade(
         self,
         user_id: str,
@@ -333,11 +329,11 @@ class MemoryManager:
             lessons_learned=lessons_learned,
             trace_id=trace_id,
         )
-        
+
         if result:
             return result.model_dump()
         return None
-    
+
     async def analyze_holdings(
         self,
         user_id: str,
@@ -356,7 +352,7 @@ class MemoryManager:
             分析结果
         """
         return await self.procedural.analyze_holdings(user_id, holdings, trace_id)
-    
+
     async def get_trading_patterns(
         self,
         user_id: str,
@@ -366,18 +362,18 @@ class MemoryManager:
     ) -> List[Dict]:
         """获取用户的交易模式"""
         from .longterm.procedural import PatternType
-        
+
         pt = PatternType(pattern_type) if pattern_type else None
-        
+
         patterns = await self.procedural.get_patterns(
             user_id=user_id,
             pattern_type=pt,
             min_confidence=min_confidence,
             trace_id=trace_id,
         )
-        
+
         return [p.model_dump() for p in patterns]
-    
+
     async def learn_patterns(
         self,
         user_id: str,
@@ -390,9 +386,9 @@ class MemoryManager:
             min_samples=min_samples,
             trace_id=trace_id,
         )
-        
+
         return [p.model_dump() for p in patterns]
-    
+
     async def get_entry_suggestions(
         self,
         user_id: str,
@@ -409,9 +405,9 @@ class MemoryManager:
             market_data=market_data,
             trace_id=trace_id,
         )
-    
+
     # ==================== 生命周期管理 ====================
-    
+
     async def consolidate(
         self,
         user_id: str,
@@ -419,7 +415,7 @@ class MemoryManager:
     ) -> ConsolidationResult:
         """执行记忆巩固"""
         return await self.consolidation.consolidate(user_id, trace_id=trace_id)
-    
+
     async def consolidate_conversation(
         self,
         user_id: str,
@@ -434,7 +430,7 @@ class MemoryManager:
             messages=messages,
             trace_id=trace_id,
         )
-    
+
     async def run_decay(
         self,
         user_id: Optional[str] = None,
@@ -442,7 +438,7 @@ class MemoryManager:
     ) -> DecayResult:
         """执行记忆衰减"""
         return await self.decay.run_decay(user_id, trace_id)
-    
+
     async def boost_memory(
         self,
         user_id: str,
@@ -452,7 +448,7 @@ class MemoryManager:
     ) -> bool:
         """提升记忆重要性 (被访问时调用)"""
         return await self.decay.boost_importance(user_id, item_id, collection, trace_id=trace_id)
-    
+
     async def mark_permanent(
         self,
         user_id: str,
@@ -462,9 +458,9 @@ class MemoryManager:
     ) -> bool:
         """标记记忆为永久保留"""
         return await self.decay.mark_as_permanent(user_id, item_id, collection, trace_id)
-    
+
     # ==================== 上下文管理 ====================
-    
+
     async def add_message(
         self,
         user_id: str,
@@ -475,7 +471,7 @@ class MemoryManager:
     ) -> bool:
         """添加对话消息"""
         return await self.context.add_message(user_id, role, content, session_id, trace_id)
-    
+
     async def build_llm_messages(
         self,
         user_id: str,
@@ -486,10 +482,10 @@ class MemoryManager:
     ) -> List[Dict[str, str]]:
         """构建 LLM 消息列表"""
         working_items = []
-        
+
         if include_working_memory:
             working_items = await self.working.get_all(user_id, trace_id)
-        
+
         return await self.context.build_messages(
             user_id=user_id,
             working_items=working_items,
@@ -497,7 +493,7 @@ class MemoryManager:
             session_id=session_id,
             trace_id=trace_id,
         )
-    
+
     async def clear_session(
         self,
         user_id: str,
@@ -507,22 +503,22 @@ class MemoryManager:
     ) -> bool:
         """清空会话"""
         success = await self.context.clear_session(user_id, session_id, trace_id)
-        
+
         if clear_working:
             await self.working.clear(user_id, trace_id)
-        
+
         return success
-    
+
     # ==================== 注意力机制 ====================
-    
+
     def set_watchlist(self, user_id: str, ts_codes: List[str]) -> None:
         """设置用户关注股票列表"""
         self.attention.set_watchlist(user_id, ts_codes)
-    
+
     def set_task_context(self, user_id: str, context: Dict[str, Any]) -> None:
         """设置当前任务上下文"""
         self.attention.set_task_context(user_id, context)
-    
+
     async def filter_sensory_to_working(
         self,
         user_id: str,
@@ -531,11 +527,11 @@ class MemoryManager:
     ) -> List[WorkingMemoryItem]:
         """过滤感觉记忆到工作记忆"""
         working_items = await self.attention.filter(items, user_id, trace_id)
-        
+
         # 添加到工作缓冲区
         for item in working_items:
             await self.working.add(user_id, item, trace_id)
-        
+
         return working_items
 
 

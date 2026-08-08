@@ -282,3 +282,126 @@ describe('agentChatStore.switchSession', () => {
     ]);
   });
 });
+
+describe('agentChatStore session management', () => {
+  it('loads sessions and ignores load errors', async () => {
+    vi.mocked(agentApi.getChatSessions).mockResolvedValueOnce([{ session_id: 's1', title: 't', message_count: 1, created_at: 'x', last_active: 'x' }] as never);
+    await useAgentChatStore.getState().loadSessions();
+    expect(useAgentChatStore.getState().sessions).toHaveLength(1);
+
+    vi.mocked(agentApi.getChatSessions).mockRejectedValueOnce(new Error('boom'));
+    await useAgentChatStore.getState().loadSessions();
+    expect(useAgentChatStore.getState().sessionsLoading).toBe(false);
+  });
+
+  it('loadInitialSession persists a new session id when none is saved', async () => {
+    vi.mocked(agentApi.getChatSessions).mockResolvedValueOnce([] as never);
+    useAgentChatStore.setState({ hasInitialLoad: false, sessionId: 'fresh-id' });
+    await useAgentChatStore.getState().loadInitialSession();
+    expect(localStorage.getItem('dsa_chat_session_id')).toBe('fresh-id');
+    expect(useAgentChatStore.getState().hasInitialLoad).toBe(true);
+  });
+
+  it('loadInitialSession loads messages for an existing saved session', async () => {
+    vi.mocked(agentApi.getChatSessions).mockResolvedValueOnce([{ session_id: 'saved-1', title: 't', message_count: 2, created_at: 'x', last_active: 'x' }] as never);
+    vi.mocked(agentApi.getChatSessionMessages).mockResolvedValueOnce([
+      { id: 'm1', role: 'user', content: '你好' },
+      { id: 'm2', role: 'assistant', content: '好的' },
+    ] as never);
+    localStorage.setItem('dsa_chat_session_id', 'saved-1');
+    useAgentChatStore.setState({ hasInitialLoad: false, sessionId: 'other' });
+    await useAgentChatStore.getState().loadInitialSession();
+    expect(useAgentChatStore.getState().messages.map((m) => m.content)).toEqual(['你好', '好的']);
+    // 已存在会话时 sessionId 保持不变（仅加载消息）
+    expect(useAgentChatStore.getState().sessionId).toBe('other');
+  });
+
+  it('loadInitialSession regenerates id when the saved session no longer exists', async () => {
+    vi.mocked(agentApi.getChatSessions).mockResolvedValueOnce([{ session_id: 'other-1', title: 't', message_count: 1, created_at: 'x', last_active: 'x' }] as never);
+    localStorage.setItem('dsa_chat_session_id', 'gone-1');
+    useAgentChatStore.setState({ hasInitialLoad: false, sessionId: 'old' });
+    await useAgentChatStore.getState().loadInitialSession();
+    const newId = useAgentChatStore.getState().sessionId;
+    expect(newId).not.toBe('gone-1');
+    expect(localStorage.getItem('dsa_chat_session_id')).toBe(newId);
+  });
+
+  it('loadInitialSession early-returns once loaded and survives errors', async () => {
+    useAgentChatStore.setState({ hasInitialLoad: true });
+    await useAgentChatStore.getState().loadInitialSession();
+    expect(agentApi.getChatSessions).not.toHaveBeenCalled();
+
+    vi.mocked(agentApi.getChatSessions).mockRejectedValueOnce(new Error('net'));
+    useAgentChatStore.setState({ hasInitialLoad: false });
+    await useAgentChatStore.getState().loadInitialSession();
+    expect(useAgentChatStore.getState().sessionsLoading).toBe(false);
+  });
+
+  it('switchSession aborts in-flight stream and loads target messages', async () => {
+    const abort = vi.fn();
+    useAgentChatStore.setState({ abortController: { abort } as unknown as AbortController, sessionId: 'a', messages: [{ id: '1', role: 'user', content: 'x' }] });
+    vi.mocked(agentApi.getChatSessionMessages).mockResolvedValueOnce([{ id: 'm9', role: 'assistant', content: '目标会话内容' }] as never);
+
+    await useAgentChatStore.getState().switchSession('b');
+
+    expect(abort).toHaveBeenCalled();
+    expect(useAgentChatStore.getState().sessionId).toBe('b');
+    expect(localStorage.getItem('dsa_chat_session_id')).toBe('b');
+    expect(useAgentChatStore.getState().messages[0].content).toBe('目标会话内容');
+  });
+
+  it('switchSession ignores stale results after the session changed again', async () => {
+    useAgentChatStore.setState({ sessionId: 'a', messages: [] });
+    const deferred = createDeferred<never[]>();
+    vi.mocked(agentApi.getChatSessionMessages).mockReturnValueOnce(deferred.promise as never);
+
+    const pending = useAgentChatStore.getState().switchSession('b');
+    // 等待期间用户又切换到 c
+    useAgentChatStore.setState({ sessionId: 'c' });
+    deferred.resolve([]);
+    await pending;
+    expect(useAgentChatStore.getState().sessionId).toBe('c');
+  });
+
+  it('switchSession early-returns for the same session with existing messages', async () => {
+    useAgentChatStore.setState({ sessionId: 'same', messages: [{ id: '1', role: 'user', content: 'x' }] });
+    await useAgentChatStore.getState().switchSession('same');
+    expect(agentApi.getChatSessionMessages).not.toHaveBeenCalled();
+  });
+
+  it('startNewChat resets state and aborts the previous controller', async () => {
+    const abort = vi.fn();
+    useAgentChatStore.setState({ abortController: { abort } as unknown as AbortController, messages: [{ id: '1', role: 'user', content: 'x' }], loading: true, completionBadge: true });
+    useAgentChatStore.getState().startNewChat();
+    const state = useAgentChatStore.getState();
+    expect(abort).toHaveBeenCalled();
+    expect(state.messages).toEqual([]);
+    expect(state.loading).toBe(false);
+    expect(localStorage.getItem('dsa_chat_session_id')).toBe(state.sessionId);
+  });
+
+  it('startStream skips when already loading', async () => {
+    useAgentChatStore.setState({ loading: true });
+    await useAgentChatStore.getState().startStream({ message: 'x' }, {});
+    expect(agentApi.chatStream).not.toHaveBeenCalled();
+  });
+
+  it('startStream sets completion badge off the chat route', async () => {
+    useAgentChatStore.setState({ currentRoute: '/elsewhere' });
+    vi.mocked(agentApi.chatStream).mockResolvedValue(
+      createStreamResponse(['data: {"type":"done","success":true,"content":"结果"}']),
+    );
+    await useAgentChatStore.getState().startStream({ message: 'hi', session_id: 'session-test' }, {});
+    expect(useAgentChatStore.getState().completionBadge).toBe(true);
+  });
+
+  it('startStream silently swallows AbortError', async () => {
+    vi.mocked(agentApi.chatStream).mockRejectedValueOnce(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    useAgentChatStore.setState({ currentRoute: '/elsewhere' });
+    await useAgentChatStore.getState().startStream({ message: 'hi', session_id: 'session-test' }, {});
+    const state = useAgentChatStore.getState();
+    expect(state.chatError).toBeNull();
+    expect(state.completionBadge).toBe(false);
+    expect(state.loading).toBe(false);
+  });
+});

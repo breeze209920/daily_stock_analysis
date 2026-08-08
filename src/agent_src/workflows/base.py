@@ -33,7 +33,7 @@ class WorkflowResult:
     total_steps: int = 0
     elapsed_ms: float = 0
     error: Optional[str] = None
-    
+
     def to_dict(self) -> dict:
         """转换为字典"""
         return {
@@ -79,10 +79,10 @@ class BaseWorkflow(ABC):
                 
                 return WorkflowResult(...)
     """
-    
+
     name: str = "base_workflow"
     description: str = "Base workflow"
-    
+
     def __init__(self, agents: Dict[str, BaseAgent]):
         """
         初始化工作流
@@ -92,7 +92,7 @@ class BaseWorkflow(ABC):
         """
         self.agents = agents
         self.logger = logging.getLogger(f"workflow.{self.name}")
-    
+
     @abstractmethod
     async def execute(self, input_data: Dict[str, Any]) -> WorkflowResult:
         """
@@ -104,8 +104,7 @@ class BaseWorkflow(ABC):
         Returns:
             WorkflowResult
         """
-        pass
-    
+
     async def run_step(
         self,
         step_name: str,
@@ -134,38 +133,38 @@ class BaseWorkflow(ABC):
                 error=f"Agent '{agent_name}' not found",
             )
             return step, None
-        
+
         step = WorkflowStep(
             name=step_name,
             agent_name=agent_name,
             status="running",
         )
-        
+
         self.logger.info(f"Running step: {step_name} (agent: {agent_name})")
         start_time = time.time()
-        
+
         try:
             result = await agent.run(task, context)
             elapsed_ms = (time.time() - start_time) * 1000
-            
+
             step.status = "success" if result.success else "failed"
             step.result = result
             step.elapsed_ms = elapsed_ms
             step.error = result.error
-            
+
             self.logger.info(
                 f"Step {step_name} completed: "
                 f"success={result.success}, elapsed={elapsed_ms:.0f}ms"
             )
-            
+
             return step, result
-            
+
         except Exception as e:
             elapsed_ms = (time.time() - start_time) * 1000
             step.status = "failed"
             step.elapsed_ms = elapsed_ms
             step.error = str(e)
-            
+
             self.logger.error(f"Step {step_name} failed: {e}")
-            
+
             return step, None

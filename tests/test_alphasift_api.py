@@ -6,6 +6,8 @@ from __future__ import annotations
 import os
 import json
 import sys
+import asyncio
+import inspect
 import tempfile
 import time
 import unittest
@@ -30,6 +32,14 @@ from src.services import alphasift_service
 from src.services.task_queue import TaskInfo, TaskStatus as QueueTaskStatus
 
 DEFAULT_ALPHASIFT_TEST_SPEC = DEFAULT_ALPHASIFT_INSTALL_SPEC
+
+
+
+def _run(value):
+    """Await api_cache-wrapped (async) endpoints; pass through sync results."""
+    if inspect.isawaitable(value):
+        return asyncio.run(value)
+    return value
 
 
 def _alphasift_unavailable() -> HTTPException:
@@ -112,14 +122,14 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         return alphasift_endpoint.alphasift_strategies(request=self._request(), config=config)
 
     def _hotspots(self, config: Config, **kwargs):
-        return alphasift_endpoint.alphasift_hotspots(config=config, **kwargs)
+        return _run(alphasift_endpoint.alphasift_hotspots(config=config, **kwargs))
 
     def _hotspot_detail(self, config: Config, **kwargs):
         if os.environ.get("ALPHASIFT_DATA_DIR"):
-            return alphasift_endpoint.alphasift_hotspot_detail(config=config, **kwargs)
+            return _run(alphasift_endpoint.alphasift_hotspot_detail(config=config, **kwargs))
         with tempfile.TemporaryDirectory() as tmpdir:
             with patch.dict(os.environ, {"ALPHASIFT_DATA_DIR": str(Path(tmpdir) / "alphasift")}, clear=False):
-                return alphasift_endpoint.alphasift_hotspot_detail(config=config, **kwargs)
+                return _run(alphasift_endpoint.alphasift_hotspot_detail(config=config, **kwargs))
 
     def test_default_install_spec_is_commit_pinned(self) -> None:
         self.assertRegex(
@@ -131,7 +141,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         config = self._config(enabled=False)
 
         with patch("src.services.alphasift_service._call_alphasift_status", side_effect=_raise_alphasift_unavailable):
-            payload = alphasift_endpoint.alphasift_status(config=config)
+            payload = _run(alphasift_endpoint.alphasift_status(config=config))
 
         self.assertEqual(payload["enabled"], False)
         self.assertEqual(payload["available"], False)
@@ -143,7 +153,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         config = self._config(enabled=False, install_spec="git+https://example.com/private/alphasift.git")
 
         with patch("src.services.alphasift_service._call_alphasift_status", side_effect=_raise_alphasift_unavailable):
-            payload = alphasift_endpoint.alphasift_status(config=config)
+            payload = _run(alphasift_endpoint.alphasift_status(config=config))
 
         self.assertEqual(payload["install_spec_is_default"], False)
         self.assertNotIn("install_spec", payload)
@@ -155,7 +165,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
             "src.services.alphasift_service._call_alphasift_status",
             return_value={"available": True, "contract_version": "1", "version": "0.2.0", "strategy_count": 8},
         ):
-            payload = alphasift_endpoint.alphasift_status(config=config)
+            payload = _run(alphasift_endpoint.alphasift_status(config=config))
 
         self.assertTrue(payload["available"])
         self.assertEqual(payload["contract_version"], "1")
@@ -175,7 +185,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
                 return_value={"snapshot": {"sina": {"failures": 2, "disabled": False}}},
             ),
         ):
-            payload = alphasift_endpoint.alphasift_status(config=config)
+            payload = _run(alphasift_endpoint.alphasift_status(config=config))
 
         self.assertEqual(payload["source_health"]["snapshot"]["sina"]["failures"], 2)
 
@@ -186,7 +196,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
             "src.services.alphasift_service._call_alphasift_status",
             return_value={"available": False, "contract_version": "1", "version": "0.2.0", "strategy_count": 0},
         ):
-            payload = alphasift_endpoint.alphasift_status(config=config)
+            payload = _run(alphasift_endpoint.alphasift_status(config=config))
 
         self.assertFalse(payload["available"])
         self.assertEqual(payload["contract_version"], "1")
@@ -200,7 +210,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
             patch("src.services.alphasift_service._import_alphasift", return_value=fake_module),
             self.assertLogs("src.services.alphasift_service", level="WARNING") as captured,
         ):
-            payload = alphasift_endpoint.alphasift_status(config=config)
+            payload = _run(alphasift_endpoint.alphasift_status(config=config))
 
         self.assertFalse(payload["available"])
         self.assertEqual(payload["diagnostics"]["reason"], "unexpected_exception")
@@ -217,7 +227,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
             patch("src.services.alphasift_service.importlib.import_module", side_effect=missing_sub_dependency),
             self.assertLogs("src.services.alphasift_service", level="WARNING") as captured,
         ):
-            payload = alphasift_endpoint.alphasift_status(config=config)
+            payload = _run(alphasift_endpoint.alphasift_status(config=config))
 
         self.assertFalse(payload["available"])
         self.assertEqual(payload["diagnostics"]["reason"], "unexpected_exception")
@@ -233,7 +243,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
             patch("src.services.alphasift_service._import_alphasift", side_effect=missing_module_exc),
             self.assertLogs("src.services.alphasift_service", level="WARNING"),
         ):
-            payload = alphasift_endpoint.alphasift_status(config=config)
+            payload = _run(alphasift_endpoint.alphasift_status(config=config))
 
         self.assertFalse(payload["available"])
         self.assertEqual(payload["diagnostics"]["reason"], "missing_module")
@@ -248,7 +258,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
             patch("src.services.alphasift_service._import_alphasift", return_value=fake_module),
             self.assertLogs("src.services.alphasift_service", level="WARNING") as captured,
         ):
-            payload = alphasift_endpoint.alphasift_status(config=config)
+            payload = _run(alphasift_endpoint.alphasift_status(config=config))
 
         self.assertFalse(payload["available"])
         self.assertEqual(payload["diagnostics"]["reason"], "unexpected_exception")
@@ -264,7 +274,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
             patch("src.services.alphasift_service._import_alphasift", return_value=fake_module),
             self.assertLogs("src.services.alphasift_service", level="WARNING") as captured,
         ):
-            payload = alphasift_endpoint.alphasift_status(config=config)
+            payload = _run(alphasift_endpoint.alphasift_status(config=config))
 
         self.assertFalse(payload["available"])
         self.assertEqual(payload["diagnostics"]["reason"], "unexpected_exception")

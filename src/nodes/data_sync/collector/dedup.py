@@ -32,15 +32,15 @@ class DeduplicationResult:
     new_items: List[Any] = field(default_factory=list)
     duplicate_items: List[Any] = field(default_factory=list)
     similar_items: List[Tuple[Any, Any, float]] = field(default_factory=list)  # (新项, 已存在项, 相似度)
-    
+
     @property
     def new_count(self) -> int:
         return len(self.new_items)
-    
+
     @property
     def duplicate_count(self) -> int:
         return len(self.duplicate_items)
-    
+
     @property
     def similar_count(self) -> int:
         return len(self.similar_items)
@@ -75,7 +75,7 @@ class DeduplicationEngine:
         # 批量去重
         result = await engine.deduplicate_batch(news_items)
     """
-    
+
     def __init__(
         self,
         title_similarity_threshold: float = 0.85,
@@ -91,11 +91,11 @@ class DeduplicationEngine:
         self.title_threshold = title_similarity_threshold
         self.vector_threshold = vector_similarity_threshold
         self.time_window = timedelta(hours=time_window_hours)
-        
+
         self.logger = logging.getLogger("src.collector.DeduplicationEngine")
         self._mongo_manager = None
         self._milvus_manager = None
-    
+
     async def _get_mongo(self):
         if self._mongo_manager is None:
             from src.agent_core.managers import mongo_manager
@@ -103,7 +103,7 @@ class DeduplicationEngine:
                 await mongo_manager.initialize()
             self._mongo_manager = mongo_manager
         return self._mongo_manager
-    
+
     async def _get_milvus(self):
         if self._milvus_manager is None:
             from src.agent_core.managers import milvus_manager
@@ -111,9 +111,9 @@ class DeduplicationEngine:
                 await milvus_manager.initialize()
             self._milvus_manager = milvus_manager
         return self._milvus_manager
-    
+
     # ==================== 精确去重 ====================
-    
+
     async def check_hash_exists(
         self,
         content_hash: str,
@@ -122,14 +122,14 @@ class DeduplicationEngine:
     ) -> bool:
         """检查内容哈希是否已存在"""
         mongo = await self._get_mongo()
-        
+
         try:
             doc = await mongo.find_one(collection, {"content_hash": content_hash})
             return doc is not None
         except Exception as e:
             self.logger.error(f"[{trace_id}] Check hash error: {e}")
             return False
-    
+
     async def check_hash_batch(
         self,
         content_hashes: List[str],
@@ -138,7 +138,7 @@ class DeduplicationEngine:
     ) -> Dict[str, bool]:
         """批量检查内容哈希"""
         mongo = await self._get_mongo()
-        
+
         try:
             docs = await mongo.find_many(
                 collection,
@@ -150,9 +150,9 @@ class DeduplicationEngine:
         except Exception as e:
             self.logger.error(f"[{trace_id}] Check hash batch error: {e}")
             return {h: False for h in content_hashes}
-    
+
     # ==================== 标题相似度去重 ====================
-    
+
     def compute_title_similarity(self, title1: str, title2: str) -> float:
         """
         计算标题相似度
@@ -164,13 +164,13 @@ class DeduplicationEngine:
         # 预处理
         t1 = self._normalize_title(title1)
         t2 = self._normalize_title(title2)
-        
+
         if not t1 or not t2:
             return 0.0
-        
+
         # 计算相似度
         return SequenceMatcher(None, t1, t2).ratio()
-    
+
     def _normalize_title(self, title: str) -> str:
         """标题标准化"""
         # 去除标点符号
@@ -180,7 +180,7 @@ class DeduplicationEngine:
         # 去除空格
         title = re.sub(r'\s+', '', title)
         return title.lower()
-    
+
     async def find_similar_by_title(
         self,
         title: str,
@@ -196,7 +196,7 @@ class DeduplicationEngine:
         """
         mongo = await self._get_mongo()
         time_window = time_window or self.time_window
-        
+
         try:
             # 查询时间窗口内的新闻
             cutoff = datetime.utcnow() - time_window
@@ -206,23 +206,23 @@ class DeduplicationEngine:
                 projection={"_id": 1, "title": 1},
                 limit=1000,
             )
-            
+
             similar = []
             for doc in docs:
                 sim = self.compute_title_similarity(title, doc.get("title", ""))
                 if sim >= self.title_threshold:
                     similar.append((doc["_id"], doc["title"], sim))
-            
+
             # 按相似度排序
             similar.sort(key=lambda x: x[2], reverse=True)
             return similar[:5]  # 返回最相似的5个
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Find similar error: {e}")
             return []
-    
+
     # ==================== 向量语义去重 ====================
-    
+
     async def find_similar_by_vector(
         self,
         vector: List[float],
@@ -238,7 +238,7 @@ class DeduplicationEngine:
         """
         milvus = await self._get_milvus()
         threshold = threshold or self.vector_threshold
-        
+
         try:
             results = await milvus.search(
                 collection=collection,
@@ -246,7 +246,7 @@ class DeduplicationEngine:
                 top_k=5,
                 output_fields=["id"],
             )
-            
+
             similar = []
             for hit in results:
                 # Milvus 返回的是距离，需要转换为相似度
@@ -254,18 +254,18 @@ class DeduplicationEngine:
                 # 假设使用 L2 距离，转换为相似度
                 # 或者如果使用 IP (内积)，distance 就是相似度
                 similarity = 1 - distance if distance < 1 else 1 / (1 + distance)
-                
+
                 if similarity >= threshold:
                     similar.append((hit.get("entity", {}).get("id", ""), similarity))
-            
+
             return similar
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Find similar by vector error: {e}")
             return []
-    
+
     # ==================== 综合去重 ====================
-    
+
     async def is_duplicate(
         self,
         news_item: "NewsItem",
@@ -286,7 +286,7 @@ class DeduplicationEngine:
         # 1. 精确哈希匹配
         if await self.check_hash_exists(news_item.content_hash, collection, trace_id):
             return True, "exact_hash_match", None
-        
+
         # 2. 标题相似度匹配
         similar = await self.find_similar_by_title(
             news_item.title, collection, trace_id=trace_id
@@ -294,7 +294,7 @@ class DeduplicationEngine:
         if similar:
             best_match = similar[0]
             return True, f"title_similar({best_match[2]:.2f})", best_match[0]
-        
+
         # 3. 向量语义匹配 (如果有向量)
         if news_item.vector:
             vector_similar = await self.find_similar_by_vector(
@@ -303,9 +303,9 @@ class DeduplicationEngine:
             if vector_similar:
                 best_match = vector_similar[0]
                 return True, f"vector_similar({best_match[1]:.2f})", best_match[0]
-        
+
         return False, "new", None
-    
+
     async def deduplicate_batch(
         self,
         items: List["NewsItem"],
@@ -326,14 +326,14 @@ class DeduplicationEngine:
             去重结果
         """
         result = DeduplicationResult(total=len(items))
-        
+
         if not items:
             return result
-        
+
         # 1. 批量哈希检查
         content_hashes = [item.content_hash for item in items]
         hash_exists = await self.check_hash_batch(content_hashes, collection, trace_id)
-        
+
         # 分离精确重复和需要进一步检查的
         to_check = []
         for item in items:
@@ -341,7 +341,7 @@ class DeduplicationEngine:
                 result.duplicate_items.append(item)
             else:
                 to_check.append(item)
-        
+
         # 2. 标题相似度检查
         for item in to_check:
             similar = await self.find_similar_by_title(
@@ -352,17 +352,17 @@ class DeduplicationEngine:
                 result.similar_items.append((item, best_match[0], best_match[2]))
             else:
                 result.new_items.append(item)
-        
+
         self.logger.info(
             f"[{trace_id}] Deduplication: {result.total} total, "
             f"{result.new_count} new, {result.duplicate_count} dup, "
             f"{result.similar_count} similar"
         )
-        
+
         return result
-    
+
     # ==================== 内存缓存去重 ====================
-    
+
     def deduplicate_in_memory(
         self,
         items: List["NewsItem"],
@@ -376,14 +376,14 @@ class DeduplicationEngine:
         seen_hashes: Set[str] = set()
         unique = []
         duplicates = []
-        
+
         for item in items:
             if item.content_hash in seen_hashes:
                 duplicates.append(item)
             else:
                 seen_hashes.add(item.content_hash)
                 unique.append(item)
-        
+
         return unique, duplicates
 
 
@@ -404,17 +404,17 @@ class EventCoreFingerprint:
     policy_level: str = ""
     core_subject: str = ""
     impact_scope: str = ""
-    
+
     @property
     def fingerprint(self) -> str:
         """生成指纹字符串"""
         return f"{self.policy_level}:{self.core_subject}:{self.impact_scope}"
-    
+
     @property
     def fingerprint_hash(self) -> str:
         """生成指纹哈希"""
         return hashlib.md5(self.fingerprint.encode('utf-8')).hexdigest()[:16]
-    
+
     def is_valid(self) -> bool:
         """是否有效指纹（至少有核心主体）"""
         return bool(self.core_subject)
@@ -426,7 +426,7 @@ class EventFingerprintExtractor:
     
     从新闻标题/内容中提取核心指纹要素。
     """
-    
+
     # 默认核心主体关键词
     _DEFAULT_CORE_SUBJECTS = [
         "水资源", "节水", "水利", "污水", "环保",
@@ -439,18 +439,18 @@ class EventFingerprintExtractor:
         "房地产", "地产", "银行", "保险",
         "央企", "国企", "混改", "重组",
     ]
-    
+
     _DEFAULT_IMPACT_KEYWORDS = {
         "market": ["A股", "全市场", "大盘", "指数", "两会", "政府工作报告", "中央经济工作会议", "降准", "降息", "印花税"],
         "sector": ["行业", "板块", "产业链", "赛道", "龙头"],
         "stock": ["公司", "股份", "集团"],
     }
-    
+
     def __init__(self):
         self.logger = logging.getLogger("src.collector.EventFingerprintExtractor")
         self._core_subjects: Optional[List[str]] = None
         self._impact_keywords: Optional[Dict[str, List[str]]] = None
-    
+
     @property
     def core_subjects(self) -> List[str]:
         """获取核心主体关键词（从配置或默认）"""
@@ -460,7 +460,7 @@ class EventFingerprintExtractor:
             )
             self._core_subjects = config_keywords if config_keywords else self._DEFAULT_CORE_SUBJECTS
         return self._core_subjects
-    
+
     @property
     def impact_keywords(self) -> Dict[str, List[str]]:
         """获取影响范围关键词（从配置或默认）"""
@@ -470,7 +470,7 @@ class EventFingerprintExtractor:
             )
             self._impact_keywords = config_keywords if config_keywords else self._DEFAULT_IMPACT_KEYWORDS
         return self._impact_keywords
-    
+
     def extract(
         self,
         title: str,
@@ -489,14 +489,14 @@ class EventFingerprintExtractor:
             EventCoreFingerprint
         """
         text = f"{title} {content[:500]}" if content else title
-        
+
         # 1. 提取核心主体（取第一个匹配的关键词）
         core_subject = ""
         for keyword in self.core_subjects:
             if keyword in text:
                 core_subject = keyword
                 break
-        
+
         # 2. 确定影响范围
         impact_scope = "stock"  # 默认个股级
         for scope, keywords in self.impact_keywords.items():
@@ -506,23 +506,23 @@ class EventFingerprintExtractor:
                     break
             if impact_scope != "stock":
                 break
-        
+
         # 3. 政策级别（如果未提供，尝试从文本推断）
         if not policy_level:
             policy_level = self._infer_policy_level(text)
-        
+
         return EventCoreFingerprint(
             policy_level=policy_level or "",
             core_subject=core_subject,
             impact_scope=impact_scope,
         )
-    
+
     def _infer_policy_level(self, text: str) -> str:
         """从文本推断政策级别"""
         central_keywords = ["国务院", "中央", "总书记", "总理", "两会", "全国人大", "全国政协"]
         ministry_keywords = ["工信部", "发改委", "财政部", "央行", "证监会", "银保监", "商务部"]
         local_keywords = ["省", "市", "地方", "区域"]
-        
+
         for kw in central_keywords:
             if kw in text:
                 return "central"
@@ -576,11 +576,11 @@ class QuickDeduplicator:
         # 只对 result.to_check 做完整去重
         final = await dedup_engine.deduplicate_batch(result.to_check)
     """
-    
+
     # Redis 键前缀
     REDIS_KEY_PREFIX = "news:seen:"
     REDIS_FINGERPRINT_PREFIX = "news:fp:"  # 事件指纹前缀
-    
+
     # 默认 TTL 配置（秒）- 按优先级差异化
     DEFAULT_TTL_BY_PRIORITY = {
         5: 86400,   # P1_OFFICIAL: 24小时
@@ -589,10 +589,10 @@ class QuickDeduplicator:
         2: 21600,   # P4_GENERAL_MEDIA: 6小时
         1: 3600,    # P5_COMMUNITY: 1小时
     }
-    
+
     # 内存缓存最大容量
     MEMORY_CACHE_MAX = 10000
-    
+
     def __init__(self):
         self.logger = logging.getLogger("src.collector.QuickDeduplicator")
         self._title_hash_cache: Set[str] = set()
@@ -600,7 +600,7 @@ class QuickDeduplicator:
         self._redis = None
         self._fingerprint_extractor = EventFingerprintExtractor()
         self._ttl_config: Optional[Dict[int, int]] = None
-    
+
     @property
     def ttl_by_priority(self) -> Dict[int, int]:
         """获取按优先级的 TTL 配置（秒）"""
@@ -623,11 +623,11 @@ class QuickDeduplicator:
             else:
                 self._ttl_config = self.DEFAULT_TTL_BY_PRIORITY
         return self._ttl_config
-    
+
     def get_ttl_for_priority(self, priority: int) -> int:
         """根据优先级获取 TTL（秒）"""
         return self.ttl_by_priority.get(priority, 21600)  # 默认 6 小时
-    
+
     async def _get_redis(self):
         """延迟获取 Redis 连接"""
         if self._redis is None:
@@ -636,7 +636,7 @@ class QuickDeduplicator:
                 await redis_manager.initialize()
             self._redis = redis_manager
         return self._redis
-    
+
     async def quick_dedup(
         self,
         items: List["NewsItem"],
@@ -661,15 +661,15 @@ class QuickDeduplicator:
             QuickDedupResult: 需进一步检查的列表和统计
         """
         result = QuickDedupResult()
-        
+
         if not items:
             return result
-        
+
         redis = await self._get_redis()
         fingerprint_enabled = use_fingerprint and config_manager.get(
             "collector.dedup.event_fingerprint.enabled", True
         )
-        
+
         for item in items:
             # Layer 1: Redis source_unique_key 去重
             if item.source_unique_key:
@@ -681,12 +681,12 @@ class QuickDeduplicator:
                         continue
                 except Exception as e:
                     self.logger.debug(f"[{trace_id}] Redis check error: {e}")
-            
+
             # Layer 2: 内存 title_hash 去重
             if item.title_hash in self._title_hash_cache:
                 result.skipped_by_memory += 1
                 continue
-            
+
             # Layer 3: 事件核心指纹去重（仅对高优先级源启用）
             if fingerprint_enabled and item.source_priority >= 3:
                 fingerprint = self._fingerprint_extractor.extract(
@@ -694,10 +694,10 @@ class QuickDeduplicator:
                     content=item.content,
                     policy_level=item.policy_level.value if item.policy_level else None,
                 )
-                
+
                 if fingerprint.is_valid():
                     fp_hash = fingerprint.fingerprint_hash
-                    
+
                     # 检查 Redis 指纹
                     fp_redis_key = f"{self.REDIS_FINGERPRINT_PREFIX}{fp_hash}"
                     try:
@@ -710,25 +710,25 @@ class QuickDeduplicator:
                             continue
                     except Exception as e:
                         self.logger.debug(f"[{trace_id}] Redis fingerprint check error: {e}")
-                    
+
                     # 检查内存指纹缓存
                     if fp_hash in self._fingerprint_cache:
                         result.skipped_by_fingerprint += 1
                         continue
-                    
+
                     # 添加到指纹缓存
                     self._fingerprint_cache.add(fp_hash)
-            
+
             # 通过所有层，加入待检查列表
             result.to_check.append(item)
-            
+
             # 更新内存缓存
             self._title_hash_cache.add(item.title_hash)
-            
+
             # 缓存容量控制
             if len(self._title_hash_cache) > self.MEMORY_CACHE_MAX:
                 self._trim_cache()
-        
+
         self.logger.debug(
             f"[{trace_id}] QuickDedup: {len(items)} items -> "
             f"redis_skip={result.skipped_by_redis}, "
@@ -736,9 +736,9 @@ class QuickDeduplicator:
             f"fingerprint_skip={result.skipped_by_fingerprint}, "
             f"to_check={len(result.to_check)}"
         )
-        
+
         return result
-    
+
     async def mark_seen(
         self,
         items: List["NewsItem"],
@@ -761,17 +761,17 @@ class QuickDeduplicator:
         """
         if not items:
             return 0
-        
+
         redis = await self._get_redis()
         marked = 0
         fingerprint_enabled = config_manager.get(
             "collector.dedup.event_fingerprint.enabled", True
         )
-        
+
         for item in items:
             # 获取该项的 TTL
             ttl = self.get_ttl_for_priority(item.source_priority)
-            
+
             # 标记 source_unique_key
             if item.source_unique_key:
                 redis_key = f"{self.REDIS_KEY_PREFIX}{item.source_unique_key}"
@@ -780,7 +780,7 @@ class QuickDeduplicator:
                     marked += 1
                 except Exception as e:
                     self.logger.debug(f"[{trace_id}] Redis set error: {e}")
-            
+
             # 标记事件指纹（仅高优先级）
             if fingerprint_enabled and item.source_priority >= 3:
                 fingerprint = self._fingerprint_extractor.extract(
@@ -794,12 +794,12 @@ class QuickDeduplicator:
                         await redis.setex(fp_redis_key, ttl, fingerprint.fingerprint)
                     except Exception as e:
                         self.logger.debug(f"[{trace_id}] Redis fingerprint set error: {e}")
-            
+
             # 同步更新内存缓存
             self._title_hash_cache.add(item.title_hash)
-        
+
         return marked
-    
+
     async def batch_mark_seen(
         self,
         items: List["NewsItem"],
@@ -819,27 +819,27 @@ class QuickDeduplicator:
         """
         if not items:
             return 0
-        
+
         redis = await self._get_redis()
         fingerprint_enabled = config_manager.get(
             "collector.dedup.event_fingerprint.enabled", True
         )
-        
+
         try:
             # 使用 pipeline 批量设置
             pipe = redis.client.pipeline()
             count = 0
-            
+
             for item in items:
                 # 获取该项的 TTL
                 ttl = self.get_ttl_for_priority(item.source_priority)
-                
+
                 # 标记 source_unique_key
                 if item.source_unique_key:
                     redis_key = f"{self.REDIS_KEY_PREFIX}{item.source_unique_key}"
                     pipe.setex(redis_key, ttl, "1")
                     count += 1
-                
+
                 # 标记事件指纹（仅高优先级）
                 if fingerprint_enabled and item.source_priority >= 3:
                     fingerprint = self._fingerprint_extractor.extract(
@@ -850,38 +850,38 @@ class QuickDeduplicator:
                     if fingerprint.is_valid():
                         fp_redis_key = f"{self.REDIS_FINGERPRINT_PREFIX}{fingerprint.fingerprint_hash}"
                         pipe.setex(fp_redis_key, ttl, fingerprint.fingerprint)
-                
+
                 # 同步更新内存缓存
                 self._title_hash_cache.add(item.title_hash)
-            
+
             await pipe.execute()
-            
+
             self.logger.debug(f"[{trace_id}] Batch marked {count} items as seen (TTL by priority)")
             return count
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Batch mark seen error: {e}")
             # 降级为单条标记
             return await self.mark_seen(items, trace_id)
-    
+
     def _trim_cache(self):
         """清理内存缓存 (保留最近一半)"""
         if len(self._title_hash_cache) > self.MEMORY_CACHE_MAX:
             cache_list = list(self._title_hash_cache)
             self._title_hash_cache = set(cache_list[len(cache_list) // 2:])
             self.logger.debug(f"Trimmed title cache to {len(self._title_hash_cache)} items")
-        
+
         if len(self._fingerprint_cache) > self.MEMORY_CACHE_MAX:
             fp_list = list(self._fingerprint_cache)
             self._fingerprint_cache = set(fp_list[len(fp_list) // 2:])
             self.logger.debug(f"Trimmed fingerprint cache to {len(self._fingerprint_cache)} items")
-    
+
     def clear_cache(self):
         """清空内存缓存"""
         self._title_hash_cache.clear()
         self._fingerprint_cache.clear()
         self.logger.info("Memory caches cleared")
-    
+
     async def get_stats(self) -> Dict[str, Any]:
         """获取统计信息"""
         return {

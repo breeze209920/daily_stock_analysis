@@ -2,11 +2,11 @@
 """Portfolio Manager Service."""
 
 import numpy as np
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 
 class RiskParityAllocator:
     """Risk Parity Allocator: allocates weights such that each asset contributes equally to portfolio risk."""
-    
+
     @staticmethod
     def calculate_weights(cov_matrix: np.ndarray) -> np.ndarray:
         """
@@ -23,21 +23,21 @@ class RiskParityAllocator:
 
 class VaR_CVaR_Calculator:
     """Value at Risk and Conditional Value at Risk Calculator."""
-    
+
     @staticmethod
     def calculate_historical(returns: np.ndarray, confidence_level: float = 0.95) -> Dict[str, float]:
         """Calculate VaR and CVaR using historical simulation."""
         if len(returns) == 0:
             return {"VaR": 0.0, "CVaR": 0.0}
-            
+
         sorted_returns = np.sort(returns)
         index = int((1 - confidence_level) * len(sorted_returns))
         var = sorted_returns[index]
-        
+
         # CVaR is the expected shortfall (average of returns worse than VaR)
         cvar_array = sorted_returns[:index]
         cvar = np.mean(cvar_array) if len(cvar_array) > 0 else var
-        
+
         return {
             "VaR": float(abs(var)),    # usually expressed as positive number
             "CVaR": float(abs(cvar))
@@ -48,7 +48,7 @@ class PortfolioManagerService:
 
     def __init__(self):
         self.active_strategies: List[Dict[str, Any]] = []
-        
+
     def add_strategy(self, strategy_config: Dict[str, Any]):
         """Add a strategy to the portfolio."""
         self.active_strategies.append(strategy_config)

@@ -186,6 +186,8 @@ const LoginPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-6">
+              {/* Hidden username field for accessibility / password managers */}
+              <input type="text" name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
               <div className="space-y-4">
                 <Input
                   id="password"

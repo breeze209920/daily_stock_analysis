@@ -1581,6 +1581,7 @@ class TestPipelineRouting(unittest.TestCase):
             pipeline.search_service.is_available = False
             # Mock DB context
             pipeline.db.get_analysis_context.return_value = None
+            pipeline.db.get_latest_chip_distribution.return_value = None
             # Mock analyzer
             pipeline.analyzer.analyze.return_value = None
 

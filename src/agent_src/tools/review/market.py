@@ -4,7 +4,7 @@
 提供指数行情、北向资金等大盘相关数据查询。
 """
 
-from typing import Optional, List
+from typing import Optional
 from src.agent_src.tools.registry import tool
 
 
@@ -25,32 +25,33 @@ async def get_market_overview(trade_date: Optional[str] = None) -> dict:
         大盘概况数据
     """
     from src.agent_core.managers import mongo_manager, data_source_manager
-    
+
     try:
         # 获取交易日期
         if not trade_date:
             trade_date, _ = await data_source_manager.get_latest_trade_date()
-        
+
         db = mongo_manager.db
-        
+
         result = {
             "trade_date": trade_date,
             "indices": [],
             "northbound": None,
             "limit_stats": None,
         }
-        
+
         # 1. 获取指数数据
         indices = await db["review_index"].find(
             {"trade_date": trade_date}
         ).to_list(None)
-        
+        indices = indices or []
+
         index_names = {
             "000001.SH": "上证指数",
             "399001.SZ": "深证成指",
             "399006.SZ": "创业板指",
         }
-        
+
         for idx in indices:
             result["indices"].append({
                 "code": idx.get("ts_code"),
@@ -61,7 +62,7 @@ async def get_market_overview(trade_date: Optional[str] = None) -> dict:
                 "vol": idx.get("vol"),
                 "amount": idx.get("amount"),
             })
-        
+
         # 2. 获取北向资金
         northbound = await db["review_northbound"].find_one({"trade_date": trade_date})
         if northbound:
@@ -71,7 +72,7 @@ async def get_market_overview(trade_date: Optional[str] = None) -> dict:
                 "ggt_ss": northbound.get("ggt_ss"),
                 "ggt_sz": northbound.get("ggt_sz"),
             }
-        
+
         # 3. 获取涨跌停统计
         limit_up = await db["review_limit"].count_documents({
             "trade_date": trade_date,
@@ -81,14 +82,14 @@ async def get_market_overview(trade_date: Optional[str] = None) -> dict:
             "trade_date": trade_date,
             "limit": "D"
         })
-        
+
         result["limit_stats"] = {
             "limit_up": limit_up,
             "limit_down": limit_down,
         }
-        
+
         return result
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -118,10 +119,10 @@ async def get_index_daily(
         指数日线数据列表
     """
     from src.agent_core.managers import mongo_manager
-    
+
     try:
         db = mongo_manager.db
-        
+
         query = {"ts_code": ts_code}
         if start_date:
             query["trade_date"] = {"$gte": start_date}
@@ -130,10 +131,11 @@ async def get_index_daily(
                 query["trade_date"]["$lte"] = end_date
             else:
                 query["trade_date"] = {"$lte": end_date}
-        
+
         cursor = db["review_index"].find(query).sort("trade_date", -1).limit(limit)
         records = await cursor.to_list(limit)
-        
+        records = records or []
+
         return {
             "ts_code": ts_code,
             "count": len(records),
@@ -151,7 +153,7 @@ async def get_index_daily(
                 for r in records
             ],
         }
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -179,10 +181,10 @@ async def get_northbound_flow(
         北向资金数据列表
     """
     from src.agent_core.managers import mongo_manager
-    
+
     try:
         db = mongo_manager.db
-        
+
         query = {}
         if start_date:
             query["trade_date"] = {"$gte": start_date}
@@ -191,10 +193,11 @@ async def get_northbound_flow(
                 query["trade_date"]["$lte"] = end_date
             else:
                 query["trade_date"] = {"$lte": end_date}
-        
+
         cursor = db["review_northbound"].find(query).sort("trade_date", -1).limit(limit)
         records = await cursor.to_list(limit)
-        
+        records = records or []
+
         return {
             "count": len(records),
             "data": [
@@ -208,6 +211,6 @@ async def get_northbound_flow(
                 for r in records
             ],
         }
-        
+
     except Exception as e:
         return {"error": str(e)}

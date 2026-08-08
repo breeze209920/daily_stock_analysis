@@ -18,11 +18,11 @@ class StockLinkageAgent(BaseAgent):
     - 补涨股和跟风股
     - 板块内个股梯队
     """
-    
+
     name = "stock_linkage"
     description = "分析板块内个股联动关系"
     prompt_template_name = "agent_stock_linkage"
-    
+
     @property
     def available_tools(self) -> List[str]:
         return [

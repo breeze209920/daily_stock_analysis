@@ -79,6 +79,19 @@ class DecisionSignalService:
         self.portfolio_repo = portfolio_repo or PortfolioRepository(db_manager)
         self.db = db_manager or getattr(self.repo, "db", None) or DatabaseManager.get_instance()
 
+    def get_history_win_rate(self, code: str) -> Optional[float]:
+        """获取某只股票过去 3 个月的预测历史胜率（如果样本数不足 3 则返回 None）。"""
+        try:
+            from src.services.prediction_verification_service import PredictionVerificationService
+            svc = PredictionVerificationService(db_manager=self.db)
+            stats = svc.get_stock_history_stats(code, months=3)
+            if stats.get("valid_samples", 0) >= 3:
+                return stats.get("hit_rate")
+        except Exception as exc:  # noqa: BLE001
+            import logging
+            logging.getLogger(__name__).warning("[DecisionSignal] 获取历史胜率失败: %s", exc)
+        return None
+
     def create_signal(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         fields, lifecycle = self._normalize_payload(payload)
         result = self.repo.create_if_absent(

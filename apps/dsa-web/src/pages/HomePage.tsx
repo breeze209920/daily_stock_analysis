@@ -1,18 +1,21 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { BarChart3, Check, SlidersHorizontal, X } from 'lucide-react';
+import { BarChart3, Check, SlidersHorizontal, X, BellRing, BellOff } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { getParsedApiError, type ParsedApiError } from '../api/error';
 import { analysisApi } from '../api/analysis';
 import { historyApi } from '../api/history';
 import { agentApi, type SkillInfo } from '../api/agent';
 import { systemConfigApi } from '../api/systemConfig';
-import { ApiErrorAlert, Button, Drawer, EmptyState, InlineAlert } from '../components/common';
+import { ApiErrorAlert, Button, Drawer, EmptyState, InlineAlert, ErrorBoundary } from '../components/common';
 import {
   DashboardStateBlock,
+  LatestScreeningPanel,
   MarketWeatherRadar,
+  PreMarketAnalysisPanel,
   SectorHeatmap,
+  T0WatchlistPanel,
 } from '../components/dashboard';
 import { SetupWizard } from '../components/layout/SetupWizard';
 import { StockAutocomplete } from '../components/StockAutocomplete';
@@ -24,8 +27,11 @@ import { ReportSummary } from '../components/report/ReportSummary';
 import { RunFlowPanel } from '../components/run-flow';
 import { TaskPanel } from '../components/tasks';
 import { useDashboardLifecycle, useHomeDashboardState } from '../hooks';
-import { useWatchlist } from '../hooks/useWatchlist';
+import { useSmartVisibility } from '../hooks/useSmartVisibility';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
+import { useUIStore } from '../stores/uiStore';
+import { requestNotificationPermission, sendNotification } from '../utils/notificationUtils';
+import { areStockCodesEquivalent } from '../utils/stockCode';
 import type { SetupStatusResponse } from '../types/systemConfig';
 import { normalizeReportLanguage } from '../utils/reportLanguage';
 import type { MarketReviewPayload, StockBarItem, TaskInfo } from '../types/analysis';
@@ -50,11 +56,47 @@ type StockAnalysisNavigationState = {
 
 const DUPLICATE_BANNER_AUTO_DISMISS_MS = 5000;
 
+/**
+ * 模块折叠容器：隐藏时 CSS 折叠（grid-rows 0fr）而非卸载，
+ * 保持面板挂载避免重复拉取数据，并用过渡动画实现无缝展开/收起。
+ */
+function ModuleCollapse({ name, visible, children }: { name: string; visible: boolean; children: React.ReactNode }) {
+  return (
+    <div
+      data-testid={`module-collapse-${name}`}
+      data-visible={visible ? 'true' : 'false'}
+      aria-hidden={!visible}
+      className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out ${
+        visible ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+      }`}
+    >
+      <div className="min-h-0 overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
 const HomePage: React.FC = () => {
+  const { isNoviceMode, toggleNoviceMode, notificationsEnabled, setNotificationsEnabled } = useUIStore();
   const navigate = useNavigate();
   const location = useLocation();
   const { language: uiLanguage, t } = useUiLanguage();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // 个股栏独立显示/隐藏开关（持久化；桌面端隐藏时保留恢复条）
+  const [stockBarVisible, setStockBarVisible] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem('dsa_stock_bar_visible') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('dsa_stock_bar_visible', String(stockBarVisible));
+    } catch {
+      /* localStorage 不可用时忽略 */
+    }
+  }, [stockBarVisible]);
   
   useEffect(() => {
     if (sidebarOpen) {
@@ -66,11 +108,27 @@ const HomePage: React.FC = () => {
       document.body.style.overflow = '';
     };
   }, [sidebarOpen]);
+
+  const handleToggleNotifications = async () => {
+    if (!notificationsEnabled) {
+      const granted = await requestNotificationPermission();
+      if (granted) {
+        setNotificationsEnabled(true);
+        sendNotification("推送已开启", "当有强买卖信号时，您将第一时间收到提醒！");
+      }
+    } else {
+      setNotificationsEnabled(false);
+    }
+  };
+
   const [isSubmittingMarketReview, setIsSubmittingMarketReview] = useState(false);
   const [isPollingMarketReview, setIsPollingMarketReview] = useState(false);
   const isMarketReviewRunning = isSubmittingMarketReview || isPollingMarketReview;
   const [marketReviewNotice, setMarketReviewNotice] = useState<MarketReviewNotice>(null);
+  const [weatherRefreshKey, setWeatherRefreshKey] = useState(0); // 系统控制中心刷新按钮 → 天气雷达刷新信号
   const [marketReviewError, setMarketReviewError] = useState<ParsedApiError | null>(null);
+  const [is409Locked, setIs409Locked] = useState(false);          // 大盘复盘锁占用
+  const [isUnlockingMarketReview, setIsUnlockingMarketReview] = useState(false);
   const [deleteStockError, setDeleteStockError] = useState<ParsedApiError | null>(null);
   const [marketReviewReport, setMarketReviewReport] = useState<string | null>(null);
   const [marketReviewPayload, setMarketReviewPayload] = useState<MarketReviewPayload | null>(null);
@@ -111,9 +169,13 @@ const HomePage: React.FC = () => {
 
   useEffect(() => stopMarketReviewPolling, [stopMarketReviewPolling]);
   const [setupStatus, setSetupStatus] = useState<SetupStatusResponse | null>(null);
-  const [isWeatherHidden, setIsWeatherHidden] = useState(false);
-  const lastScrollY = useRef(0);
-
+  // 天气雷达 / T+0 矩阵智能显隐（auto 随滚动显隐，pinned 手动锁定）
+  const weatherVis = useSmartVisibility('dsa_weather_vis_mode');
+  const t0Vis = useSmartVisibility('dsa_t0_vis_mode');
+  // 最新选股成果默认智能跟随滚动（不锁定，避免挡住下方内容）；用户可固定/隐藏
+  const screeningVis = useSmartVisibility('dsa_screening_vis_mode', 'auto');
+  // 开盘前市场研判：默认跟随智能显隐，位于天气模块正下方
+  const preMarketVis = useSmartVisibility('dsa_pre_market_vis_mode', 'auto');
   const {
     query,
     inputError,
@@ -416,7 +478,7 @@ const HomePage: React.FC = () => {
     removeTask,
   });
 
-  const watchlistState = useWatchlist();
+
 
   const clearMarketReviewState = useCallback(() => {
     stopMarketReviewPolling();
@@ -504,6 +566,12 @@ const HomePage: React.FC = () => {
     });
   }, [selectedAnalysisSkills, selectedReport, submitAnalysis]);
 
+  // 个股栏快捷重新分析——固化 selectionSource='manual' 形成稳定引用，避免 sidebarContent useMemo 每轮重建
+  const handleReanalyzeStockBarItem = useCallback(
+    (stockCode: string, stockName: string) => handleSubmitAnalysis(stockCode, stockName, 'manual'),
+    [handleSubmitAnalysis],
+  );
+
   const openTaskRunFlow = useCallback((task: TaskInfo) => {
     const stock = task.stockName || task.stockCode || task.taskId;
     setRunFlowDrawer({
@@ -512,6 +580,16 @@ const HomePage: React.FC = () => {
       title: t('runFlow.taskDrawerTitle', { stock }),
     });
   }, [t]);
+
+  const handleCancelTask = useCallback(async (taskId: string) => {
+    try {
+      await analysisApi.cancelTask(taskId);
+      refreshActiveTasks();
+    } catch (err) {
+      setDeleteStockError(getParsedApiError(err));
+      setTimeout(() => setDeleteStockError(null), 3000);
+    }
+  }, [refreshActiveTasks]);
 
   const openHistoryRunFlow = useCallback((recordId: number) => {
     const meta = selectedReport?.meta.id === recordId ? selectedReport.meta : null;
@@ -645,12 +723,31 @@ const HomePage: React.FC = () => {
     [refreshMarketReviewHistory, scrollMarketReviewFeedbackIntoView, stopMarketReviewPolling, t],
   );
 
+  const handleForceReleaseLock = useCallback(async () => {
+    setIsUnlockingMarketReview(true);
+    try {
+      const res = await analysisApi.forceReleaseMarketReviewLock();
+      setIs409Locked(false);
+      setMarketReviewError(null);
+      setMarketReviewNotice({
+        variant: 'success',
+        title: '锁已解除',
+        message: res.message,
+      });
+    } catch (err) {
+      setMarketReviewError(getParsedApiError(err));
+    } finally {
+      setIsUnlockingMarketReview(false);
+    }
+  }, []);
+
   const handleTriggerMarketReview = useCallback(async () => {
     setIsSubmittingMarketReview(true);
     setMarketReviewNotice(null);
     setMarketReviewError(null);
     setMarketReviewReport(null);
     setMarketReviewPayload(null);
+    setIs409Locked(false);
     scrollMarketReviewFeedbackIntoView();
     try {
       const result = await analysisApi.triggerMarketReview({ sendNotification: notify });
@@ -665,8 +762,16 @@ const HomePage: React.FC = () => {
         await pollMarketReviewStatus(result.taskId);
       }
     } catch (err: unknown) {
-      setMarketReviewError(getParsedApiError(err));
-      setMarketReviewNotice(null);
+      // 检查是否是 409 锁冲突
+      const raw = err as { response?: { status?: number } };
+      const httpStatus = raw?.response?.status;
+      if (httpStatus === 409) {
+        setIs409Locked(true);
+        setMarketReviewNotice(null);
+      } else {
+        setMarketReviewError(getParsedApiError(err));
+        setMarketReviewNotice(null);
+      }
       scrollMarketReviewFeedbackIntoView();
     } finally {
       setIsSubmittingMarketReview(false);
@@ -721,18 +826,42 @@ const HomePage: React.FC = () => {
   const handleHistoryItemClick = useCallback((recordId: number) => {
     clearMarketReviewState();
     
-    // Auto-refresh the selected item to fetch the latest data
-    const item = mergedStockBarItems.find((i) => i.id === recordId);
-    if (item && item.stockCode === 'MARKET') {
-      void handleTriggerMarketReview();
-    } else {
-      // 不再强制触发昂贵的全局 submitAnalysis，直接极速加载本地分析报告快照
-      // 实时的行情数据将在 ReportOverview 中通过自动轮询获取更新
-      void selectHistoryItem(recordId);
-    }
+    // 大盘复盘历史（MARKET）与个股一致：直接极速加载历史报告快照。
+    // 如需重新复盘，使用顶部「大盘复盘」按钮或报告内的「重新复盘」按钮，避免误触发新任务。
+    // 实时的行情数据将在 ReportOverview 中通过自动轮询获取更新
+    void selectHistoryItem(recordId);
     
     setSidebarOpen(false);
-  }, [clearMarketReviewState, mergedStockBarItems, handleTriggerMarketReview, selectHistoryItem]);
+  }, [clearMarketReviewState, selectHistoryItem]);
+
+  /**
+   * T+0 监控矩阵点击行为：
+   * - 该股已在个股栏 → 不重新分析，直接极速加载分析报告快照
+   * - 不在个股栏 → 必然先分析再看结果
+   */
+  const handleT0SelectStock = useCallback(
+    (code: string) => {
+      const item = mergedStockBarItems.find(
+        (i) => i.stockCode !== 'MARKET' && areStockCodesEquivalent(i.stockCode, code),
+      );
+      if (item) {
+        clearMarketReviewState();
+        void selectHistoryItem(item.id);
+        setSidebarOpen(false);
+        return;
+      }
+      handleSubmitAnalysis(code, '', 'manual');
+    },
+    [clearMarketReviewState, handleSubmitAnalysis, mergedStockBarItems, selectHistoryItem],
+  );
+
+  const isStockTracked = useCallback(
+    (code: string) =>
+      mergedStockBarItems.some(
+        (i) => i.stockCode !== 'MARKET' && areStockCodesEquivalent(i.stockCode, code),
+      ),
+    [mergedStockBarItems],
+  );
 
   const sidebarContent = useMemo(
     () => (
@@ -742,17 +871,25 @@ const HomePage: React.FC = () => {
             <ApiErrorAlert error={deleteStockError} />
           </div>
         )}
-        <TaskPanel tasks={activeTasks} onOpenRunFlow={openTaskRunFlow} />
-        <StockBar
-          items={mergedStockBarItems}
-          isLoading={isLoadingStockBar}
-          selectedStockCode={selectedReport?.meta.stockCode}
-          selectedRecordId={selectedReport?.meta.id}
-          onItemClick={handleHistoryItemClick}
-          onDeleteStock={handleDeleteStock}
-          isDeleting={isDeletingStock}
-          className="flex-1 overflow-hidden min-h-0"
-        />
+        <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">任务面板加载失败</div>}>
+          <div className="task-panel-container shrink-0">
+            <TaskPanel tasks={activeTasks} onOpenRunFlow={openTaskRunFlow} onCancelTask={handleCancelTask} />
+          </div>
+        </ErrorBoundary>
+        <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">股票列表加载失败</div>}>
+          <StockBar
+            items={mergedStockBarItems}
+            isLoading={isLoadingStockBar}
+            selectedStockCode={selectedReport?.meta.stockCode}
+            selectedRecordId={selectedReport?.meta.id}
+            onItemClick={handleHistoryItemClick}
+            onDeleteStock={handleDeleteStock}
+            onReanalyzeStock={handleReanalyzeStockBarItem}
+            onAddStock={(code, name, source) => handleSubmitAnalysis(code, name ?? '', source ?? 'manual')}
+            isDeleting={isDeletingStock}
+            className="flex-1 overflow-hidden min-h-0"
+          />
+        </ErrorBoundary>
       </div>
     ),
     [
@@ -761,60 +898,112 @@ const HomePage: React.FC = () => {
       isLoadingStockBar,
       handleHistoryItemClick,
       handleDeleteStock,
+      handleReanalyzeStockBarItem,
+      handleSubmitAnalysis,
       isDeletingStock,
       openTaskRunFlow,
+      handleCancelTask,
       selectedReport?.meta.stockCode,
       selectedReport?.meta.id,
       deleteStockError,
     ],
   );
 
-  const marketWeatherRadarWidget = (
-    <MarketWeatherRadar
-      score={marketScore}
-      trend={marketTrend}
-      historyScores={marketHistoryScores}
-    >
-      <div className="flex flex-col gap-2 w-full sm:min-w-[240px] sm:pl-2">
-        {/* 系统控制中心标题行 */}
-        <div className="flex items-center justify-between text-xs font-medium text-muted-text">
-          <span className="hidden sm:inline">系统控制中心</span>
-          <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-600 border border-green-500/20 text-xs">
-            <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
-            正常
-          </span>
-        </div>
-        {/* 操作按钮：移动端一行两列，更紧凑 */}
-        <div className="flex gap-2">
-          <button
-            onClick={() => navigate('/workflows')}
-            className="flex-1 py-1.5 px-2 rounded bg-elevated border border-border/50 text-foreground hover:bg-hover hover:border-border transition-all text-center flex items-center justify-center gap-1.5 text-xs font-medium group"
-          >
-            <svg className="w-3.5 h-3.5 text-primary group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-            运行配置
-          </button>
-          <button
-            onClick={() => {
-              const dashboard = document.querySelector('.task-panel-container');
-              if (dashboard) {
-                dashboard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }
-            }}
-            className="flex-1 py-1.5 px-2 rounded bg-elevated border border-border/50 text-foreground hover:bg-hover hover:border-border transition-all text-center flex items-center justify-center gap-1.5 text-xs font-medium group"
-          >
-            <svg className="w-3.5 h-3.5 text-purple-500 group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
-            任务面板
-          </button>
-        </div>
-        {/* 板块热力图：仅桌面显示，移动端省空间 */}
-        {marketSectors && (marketSectors.top?.length || marketSectors.bottom?.length) ? (
-          <div className="hidden sm:block mt-1 transform scale-90 origin-top">
-            <SectorHeatmap sectors={marketSectors} />
-          </div>
-        ) : null}
-      </div>
-    </MarketWeatherRadar>
+  // 已在个股栏的股票代码集合（供精选股票池标注"已追踪"状态）
+  const stockBarCodesSet = useMemo(
+    () => new Set(mergedStockBarItems.map((item) => item.stockCode).filter(Boolean)),
+    [mergedStockBarItems],
   );
+
+  const marketWeatherRadarWidget = useMemo(() => (
+    <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">大盘天气雷达加载失败</div>}>
+      <MarketWeatherRadar
+        score={marketScore}
+        trend={marketTrend}
+        historyScores={marketHistoryScores}
+        stockBarCodes={stockBarCodesSet}
+        visibilityMode={weatherVis.mode}
+        onToggleVisibility={weatherVis.togglePin}
+        refreshKey={weatherRefreshKey}
+        onStockClick={(code, name) => {
+          // 直接触发分析任务，这将自动加入个股栏并开始分析
+          handleSubmitAnalysis(code, name, 'manual');
+        }}
+      >
+        <div className="flex flex-col gap-2 w-full sm:min-w-[240px] sm:pl-2">
+          {/* 系统控制中心标题行 */}
+          <div className="flex items-center justify-between text-xs font-medium text-muted-text">
+            <span className="hidden sm:inline">系统控制中心</span>
+            <div className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-600 border border-green-500/20 text-xs">
+                <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
+                正常
+              </span>
+              {/* 刷新按钮：静默刷新大盘天气 + 个股栏 + 任务状态 */}
+              <button
+                id="ctrl-center-refresh-btn"
+                onClick={() => {
+                  const btn = document.getElementById('ctrl-center-refresh-btn');
+                  if (btn) {
+                    const icon = btn.querySelector('svg');
+                    if (icon) {
+                      icon.classList.add('animate-spin');
+                      setTimeout(() => icon.classList.remove('animate-spin'), 800);
+                    }
+                  }
+                  setWeatherRefreshKey((k) => k + 1); // 触发天气雷达清缓存并刷新
+                  void Promise.all([
+                    refreshMarketReviewHistory(true),
+                    refreshStockBar(),
+                    refreshActiveTasks(),
+                  ]);
+                }}
+                aria-label="刷新大盘天气与任务状态"
+                className="group flex items-center justify-center w-6 h-6 rounded-full bg-elevated border border-border/50 text-muted-text hover:text-primary hover:border-primary/40 hover:bg-primary/8 transition-all duration-200 active:scale-90"
+              >
+                <svg
+                  className="w-3.5 h-3.5 transition-transform duration-500 group-active:rotate-180"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          {/* 操作按钮：移动端一行两列，更紧凑 */}
+          <div className="flex gap-2">
+            <button
+              onClick={() => navigate('/workflows')}
+              className="flex-1 py-1.5 px-2 rounded bg-elevated border border-border/50 text-foreground hover:bg-hover hover:border-border transition-all text-center flex items-center justify-center gap-1.5 text-xs font-medium group"
+            >
+              <svg className="w-3.5 h-3.5 text-primary group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+              运行配置
+            </button>
+            <button
+              onClick={() => {
+                const dashboard = document.querySelector('.task-panel-container');
+                if (dashboard) {
+                  dashboard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+              }}
+              className="flex-1 py-1.5 px-2 rounded bg-elevated border border-border/50 text-foreground hover:bg-hover hover:border-border transition-all text-center flex items-center justify-center gap-1.5 text-xs font-medium group"
+            >
+              <svg className="w-3.5 h-3.5 text-purple-500 group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
+              任务面板
+            </button>
+          </div>
+          {/* 板块热力图：仅桌面显示，移动端省空间 */}
+          {marketSectors && (marketSectors.top?.length || marketSectors.bottom?.length) ? (
+            <div className="hidden sm:block mt-1 transform scale-90 origin-top">
+              <SectorHeatmap sectors={marketSectors} />
+            </div>
+          ) : null}
+        </div>
+      </MarketWeatherRadar>
+    </ErrorBoundary>
+  ), [marketScore, marketTrend, marketHistoryScores, stockBarCodesSet, handleSubmitAnalysis, refreshMarketReviewHistory, refreshStockBar, navigate, marketSectors, weatherRefreshKey, weatherVis.mode, weatherVis.togglePin, weatherVis.backToAuto]);
 
   return (
     <div
@@ -833,11 +1022,6 @@ const HomePage: React.FC = () => {
           }} 
         />
 
-        {/* Market Weather Radar Widget (Desktop Only, sits above header) */}
-        <div className={`hidden md:block transition-all duration-300 ease-in-out origin-top overflow-hidden flex-shrink-0 ${isWeatherHidden ? 'max-h-0 opacity-0' : 'max-h-[600px] opacity-100'}`}>
-          {marketWeatherRadarWidget}
-        </div>
-
         <header className="sticky top-0 z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible px-2 py-2 md:px-4 md:py-4 bg-background/95 backdrop-blur-sm transform-gpu">
           <div className="flex min-w-0 flex-1 flex-col gap-2.5 md:flex-row md:items-center">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -849,6 +1033,24 @@ const HomePage: React.FC = () => {
                 <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
                 </svg>
+              </button>
+              {/* 桌面端：个股栏独立显示/隐藏开关（持久化） */}
+              <button
+                type="button"
+                onClick={() => setStockBarVisible((v) => !v)}
+                className="hidden lg:flex -ml-1 flex-shrink-0 rounded-lg p-1.5 text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
+                aria-label={stockBarVisible ? '隐藏个股栏' : '显示个股栏'}
+              >
+                {stockBarVisible ? (
+                  <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24M1 1l22 22" />
+                  </svg>
+                ) : (
+                  <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                )}
               </button>
               <div className="relative min-w-0 flex-1">
                 <StockAutocomplete
@@ -916,6 +1118,32 @@ const HomePage: React.FC = () => {
               ) : null}
             </div>
             <div className="flex min-w-0 flex-shrink-0 items-center gap-2.5 flex-wrap sm:flex-nowrap">
+              <button
+                onClick={toggleNoviceMode}
+                className={`flex h-10 flex-shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-all ${
+                  isNoviceMode 
+                    ? 'border-green-500/40 bg-green-500/10 text-green-500 hover:bg-green-500/20'
+                    : 'border-subtle bg-surface/60 text-secondary-text hover:border-subtle-hover hover:text-foreground'
+                }`}
+                aria-label="开启后隐藏复杂技术指标，适合新手使用"
+              >
+                <div className={`w-2 h-2 rounded-full ${isNoviceMode ? 'bg-green-500 animate-pulse' : 'bg-secondary-text'}`}></div>
+                极简模式
+              </button>
+              
+              <button
+                onClick={handleToggleNotifications}
+                className={`flex h-10 flex-shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-all ${
+                  notificationsEnabled
+                    ? 'border-blue-500/40 bg-blue-500/10 text-blue-500 hover:bg-blue-500/20'
+                    : 'border-subtle bg-surface/60 text-secondary-text hover:border-subtle-hover hover:text-foreground'
+                }`}
+                aria-label="开启后，收到强烈的买卖信号将通过系统原生通知弹窗提醒您"
+              >
+                {notificationsEnabled ? <BellRing className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
+                原生推送
+              </button>
+
               <label className="flex h-10 flex-shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-subtle bg-surface/60 px-3 text-xs text-secondary-text select-none transition-colors hover:border-subtle-hover hover:text-foreground">
                 <input
                   type="checkbox"
@@ -1016,9 +1244,11 @@ const HomePage: React.FC = () => {
         ) : null}
 
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          <div className="hidden min-h-0 w-64 shrink-0 flex-col overflow-hidden pl-4 pb-4 lg:flex lg:w-72">
-            {sidebarContent}
-          </div>
+          {stockBarVisible && (
+            <div className="hidden min-h-0 w-64 shrink-0 flex-col overflow-hidden pl-4 pb-4 lg:flex lg:w-72">
+              {sidebarContent}
+            </div>
+          )}
 
           {sidebarOpen ? (
             <div className="fixed inset-0 z-40 lg:hidden" onClick={() => setSidebarOpen(false)}>
@@ -1038,21 +1268,115 @@ const HomePage: React.FC = () => {
             transition={{ duration: 0.5, delay: 0.1 }}
             ref={dashboardScrollRef}
             data-testid="home-dashboard-scroll"
-            className="flex-1 min-w-0 min-h-0 overflow-x-hidden overflow-y-auto px-3 pb-4 md:px-6 touch-pan-y"
+            className="flex-1 min-w-0 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-4 md:px-6 touch-pan-y"
             onScroll={(e) => {
               const currentScrollY = e.currentTarget.scrollTop;
-              if (currentScrollY > 50 && currentScrollY > lastScrollY.current) {
-                setIsWeatherHidden(true);
-              } else if (currentScrollY < lastScrollY.current - 5 || currentScrollY <= 50) {
-                setIsWeatherHidden(false);
-              }
-              lastScrollY.current = currentScrollY;
+              weatherVis.handleScroll(currentScrollY);
+              t0Vis.handleScroll(currentScrollY);
+              screeningVis.handleScroll(currentScrollY);
+              preMarketVis.handleScroll(currentScrollY);
             }}
           >
-            {/* Market Weather Radar Widget (Mobile Only, scrolls with content) */}
-            <div className={`md:hidden transition-all duration-300 ease-in-out origin-top flex-shrink-0 overflow-hidden ${isWeatherHidden ? 'max-h-0 opacity-0 mb-0' : 'max-h-[800px] opacity-100 mb-4'}`}>
-              {marketWeatherRadarWidget}
+            {/* 功能模块区：并入主滚动流（连续页面），收起模块 CSS 折叠、保持挂载；
+                滚动到子页面顶部时，固定隐藏模块自动展开。 */}
+            <div className="shrink-0 pt-2 md:pt-3">
+              <ModuleCollapse name="weather" visible={weatherVis.visible}>
+                <div className="mb-2 md:mb-3 px-2 md:px-4">
+                  {marketWeatherRadarWidget}
+                </div>
+              </ModuleCollapse>
+              <ModuleCollapse name="pre-market" visible={preMarketVis.visible}>
+                <div className="mb-2 md:mb-3 px-2 md:px-4">
+                  <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">开盘前市场研判加载失败</div>}>
+                    <PreMarketAnalysisPanel
+                      visibilityMode={preMarketVis.mode}
+                      onToggleVisibility={preMarketVis.togglePin}
+                    />
+                  </ErrorBoundary>
+                </div>
+              </ModuleCollapse>
+              <ModuleCollapse name="screening" visible={screeningVis.visible}>
+                <div className="mb-2 md:mb-3 px-2 md:px-4">
+                  <LatestScreeningPanel
+                    onSelectStock={handleT0SelectStock}
+                    visibilityMode={screeningVis.mode}
+                    onToggleVisibility={screeningVis.togglePin}
+                  />
+                </div>
+              </ModuleCollapse>
+              <ModuleCollapse name="t0" visible={t0Vis.visible}>
+                <div className="px-2 md:px-4 pb-2 md:pb-3">
+                  <T0WatchlistPanel
+                    onSelectStock={handleT0SelectStock}
+                    isTracked={isStockTracked}
+                    visible={t0Vis.visible}
+                    visibilityMode={t0Vis.mode}
+                    onToggleVisibility={t0Vis.togglePin}
+                  />
+                </div>
+              </ModuleCollapse>
             </div>
+            {/* 个股栏已隐藏时的快速恢复条（仅桌面端出现） */}
+            {!stockBarVisible && (
+              <div className="sticky top-0 z-30 mb-2 hidden rounded-xl border border-amber-500/25 bg-background/95 backdrop-blur-md px-2.5 py-1.5 text-[11px] text-muted-text shadow-sm lg:flex">
+                <span className="text-amber-400 font-medium shrink-0">🔒 个股栏已隐藏：</span>
+                <button
+                  type="button"
+                  onClick={() => setStockBarVisible(true)}
+                  className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
+                >
+                  📊 个股栏 · 点击恢复
+                </button>
+              </div>
+            )}
+
+            {/* 收起模块的快速恢复条（sticky 置顶，仅当模块当前确实收起时出现；
+                滚动到页面顶部会自动展开，此时恢复条随之消失） */}
+            {(weatherVis.mode === 'pinned-closed' && !weatherVis.visible)
+              || (t0Vis.mode === 'pinned-closed' && !t0Vis.visible)
+              || (screeningVis.mode === 'pinned-closed' && !screeningVis.visible)
+              || (preMarketVis.mode === 'pinned-closed' && !preMarketVis.visible) ? (
+              <div className="sticky top-0 z-30 mb-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-500/25 bg-background/95 backdrop-blur-md px-2.5 py-1.5 text-[11px] text-muted-text shadow-sm">
+                <span className="text-amber-400 font-medium shrink-0">🔒 已收起（滚动到顶部自动展开）：</span>
+                {weatherVis.mode === 'pinned-closed' && !weatherVis.visible ? (
+                  <button
+                    type="button"
+                    onClick={weatherVis.backToAuto}
+                    className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
+                  >
+                    ☁️ 大盘天气 · 点击恢复
+                  </button>
+                ) : null}
+                {preMarketVis.mode === 'pinned-closed' && !preMarketVis.visible ? (
+                  <button
+                    type="button"
+                    onClick={preMarketVis.backToAuto}
+                    className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
+                  >
+                    🌐 开盘前研判 · 点击恢复
+                  </button>
+                ) : null}
+                {screeningVis.mode === 'pinned-closed' && !screeningVis.visible ? (
+                  <button
+                    type="button"
+                    onClick={screeningVis.backToAuto}
+                    className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
+                  >
+                    🎯 最新选股成果 · 点击恢复
+                  </button>
+                ) : null}
+                {t0Vis.mode === 'pinned-closed' && !t0Vis.visible ? (
+                  <button
+                    type="button"
+                    onClick={t0Vis.backToAuto}
+                    className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
+                  >
+                    🎯 T+0 矩阵 · 点击恢复
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
             {marketReviewNotice ? (
               <div className="mb-3">
                 <InlineAlert
@@ -1074,13 +1398,44 @@ const HomePage: React.FC = () => {
               </div>
             ) : null}
 
-            {marketReviewReport ? (
-              <MarketReviewReportView
-                content={marketReviewReport}
-                payload={marketReviewPayload}
-                reportLanguage={liveMarketReviewLanguage}
-                className="mb-3"
-              />
+            {is409Locked ? (
+              <div className="mb-3">
+                <InlineAlert
+                  variant="danger"
+                  title="大盘复盘正在执行中"
+                  message="若任务已因意外退出导致卡死（锁未释放），您可尝试强制解锁："
+                  className="rounded-xl px-3 py-2 text-xs shadow-none"
+                  action={(
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      isLoading={isUnlockingMarketReview}
+                      loadingText="解锁中..."
+                      onClick={() => void handleForceReleaseLock()}
+                      className="whitespace-nowrap shadow-glow-red bg-red-600/90 hover:bg-red-500 border-red-500 text-white"
+                    >
+                      <X className="h-4 w-4" />
+                      强制解锁
+                    </Button>
+                  )}
+                />
+              </div>
+            ) : null}
+
+            {(marketReviewReport || marketReviewPayload) ? (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.98 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.3 }}
+              >
+                <MarketReviewReportView
+                  content={marketReviewReport || undefined}
+                  payload={marketReviewPayload}
+                  reportLanguage={liveMarketReviewLanguage}
+                  className="mb-3 shadow-soft-card"
+                />
+              </motion.div>
             ) : null}
 
             {error ? (
@@ -1181,19 +1536,17 @@ const HomePage: React.FC = () => {
                     onRetry={() => void openHistoryTrend()}
                   />
                 ) : (
-                  <>
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.4 }}
+                  >
                     <ReportSummary
                       data={selectedReport}
                       isHistory
                       onOpenRunFlow={openHistoryRunFlow}
-                      watchlist={{
-                        isInWatchlist: watchlistState.isInWatchlist,
-                        onToggle: watchlistState.toggleWatchlist,
-                        isActioning: watchlistState.isActioning,
-                        actionMessage: watchlistState.actionMessage,
-                      }}
                     />
-                  </>
+                  </motion.div>
                 )}
               </div>
             ) : !marketReviewReport ? (

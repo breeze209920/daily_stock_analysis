@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import os
 import time
 import threading
 from collections.abc import Awaitable, Callable
@@ -14,6 +15,7 @@ from typing import Any, TypeVar
 from warnings import warn
 
 import anyio.to_thread
+import pytest
 import fastapi.testclient
 import httpx
 import starlette.testclient
@@ -249,3 +251,17 @@ class _ThreadlessTestClient:
 
 fastapi.testclient.TestClient = _ThreadlessTestClient
 starlette.testclient.TestClient = _ThreadlessTestClient
+
+
+@pytest.fixture(autouse=True)
+def _fast_fail_clickhouse():
+    """Point ClickHouse at a closed local port so offline tests fail fast and fall back to SQLite."""
+    saved = {key: os.environ.get(key) for key in ("CLICKHOUSE_HOST", "CLICKHOUSE_PORT")}
+    os.environ["CLICKHOUSE_HOST"] = "127.0.0.1"
+    os.environ["CLICKHOUSE_PORT"] = "1"
+    yield
+    for key, value in saved.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value

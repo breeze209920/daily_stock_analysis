@@ -7,15 +7,14 @@ WebSocket 端点
 - 心跳保活
 """
 
-import asyncio
 import json
 from typing import Dict, Set
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from jose import JWTError, jwt
 
 from src.agent_core.settings import settings
-from src.agent_core.managers import redis_manager
+from src.auth import COOKIE_NAME, is_auth_enabled, verify_session
 
 
 router = APIRouter()
@@ -24,7 +23,7 @@ router = APIRouter()
 # 连接管理
 class ConnectionManager:
     """WebSocket 连接管理器"""
-    
+
     def __init__(self):
         # user_id -> [websocket, ...]
         self._connections: Dict[str, Set[WebSocket]] = {}
@@ -32,28 +31,28 @@ class ConnectionManager:
         self._task_subscribers: Dict[str, Set[str]] = {}
         # stock_code -> [user_id, ...]
         self._stock_subscribers: Dict[str, Set[str]] = {}
-    
+
     async def connect(self, websocket: WebSocket, user_id: str) -> None:
         """连接"""
         await websocket.accept()
-        
+
         if user_id not in self._connections:
             self._connections[user_id] = set()
         self._connections[user_id].add(websocket)
-    
+
     def disconnect(self, websocket: WebSocket, user_id: str) -> None:
         """断开连接"""
         if user_id in self._connections:
             self._connections[user_id].discard(websocket)
             if not self._connections[user_id]:
                 del self._connections[user_id]
-        
+
         # Cleanup user subscriptions
         for task_id in list(self._task_subscribers.keys()):
             self.unsubscribe_task(user_id, task_id)
         for stock_code in list(self._stock_subscribers.keys()):
             self.unsubscribe_stock(user_id, stock_code)
-    
+
     async def send_to_user(self, user_id: str, message: dict) -> None:
         """发送消息给用户"""
         if user_id in self._connections:
@@ -62,43 +61,43 @@ class ConnectionManager:
                     await ws.send_json(message)
                 except Exception:
                     self._connections[user_id].discard(ws)
-    
+
     def subscribe_task(self, user_id: str, task_id: str) -> None:
         """订阅任务"""
         if task_id not in self._task_subscribers:
             self._task_subscribers[task_id] = set()
         self._task_subscribers[task_id].add(user_id)
-    
+
     def unsubscribe_task(self, user_id: str, task_id: str) -> None:
         """取消订阅"""
         if task_id in self._task_subscribers:
             self._task_subscribers[task_id].discard(user_id)
             if not self._task_subscribers[task_id]:
                 del self._task_subscribers[task_id]
-                
+
     def subscribe_stock(self, user_id: str, stock_code: str) -> None:
         """订阅行情"""
         if stock_code not in self._stock_subscribers:
             self._stock_subscribers[stock_code] = set()
         self._stock_subscribers[stock_code].add(user_id)
-        
+
     def unsubscribe_stock(self, user_id: str, stock_code: str) -> None:
         """取消订阅行情"""
         if stock_code in self._stock_subscribers:
             self._stock_subscribers[stock_code].discard(user_id)
             if not self._stock_subscribers[stock_code]:
                 del self._stock_subscribers[stock_code]
-                
+
     def get_all_subscribed_stocks(self) -> Set[str]:
         """获取当前所有被订阅的股票"""
         return set(self._stock_subscribers.keys())
-    
+
     async def broadcast_task_update(self, task_id: str, message: dict) -> None:
         """广播任务更新"""
         if task_id in self._task_subscribers:
             for user_id in list(self._task_subscribers[task_id]):
                 await self.send_to_user(user_id, message)
-                
+
     async def broadcast_stock_quote(self, stock_code: str, quote_data: dict) -> None:
         """广播行情更新"""
         if stock_code in self._stock_subscribers:
@@ -126,14 +125,34 @@ def verify_token(token: str) -> str:
     return ""
 
 
+def _auth_user_id(websocket: WebSocket) -> str:
+    """按优先级尝试认证：管理员会话 Cookie -> JWT access_token。
+
+    支持 dsa-web（Cookie 会话）与 dsa-vue（?token= 查询参数）两种前端约定，
+    Authorization: Bearer <token> 头亦可用。
+    认证失败返回空字符串。
+    """
+    session_cookie = websocket.cookies.get(COOKIE_NAME)
+    if session_cookie and verify_session(session_cookie):
+        return "default_user"
+
+    token = websocket.query_params.get("token") or ""
+    if not token:
+        auth_header = websocket.headers.get("authorization") or ""
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+    if token:
+        user_id = verify_token(token)
+        if user_id:
+            return user_id
+    return ""
+
+
 async def listen_redis_results(user_id: str, websocket: WebSocket):
     """监听 Redis 结果并推送"""
     # 这里简化实现，实际应该使用 Pub/Sub
     # 为了演示，我们使用轮询
-    pass
 
-
-from src.auth import is_auth_enabled, verify_session
 
 @router.websocket("/ws")
 async def websocket_endpoint(
@@ -142,34 +161,38 @@ async def websocket_endpoint(
     """WebSocket 端点"""
     user_id = "default_user"
     if is_auth_enabled():
-        session_cookie = websocket.cookies.get("dsa_session")
-        if not session_cookie or not verify_session(session_cookie):
-            await websocket.close(code=4001, reason="Invalid or missing session")
+        user_id = _auth_user_id(websocket)
+        if not user_id:
+            # 先 accept 再以 4401 关闭：若在 accept 前 close，uvicorn 会退化为
+            # HTTP 403 握手失败，浏览器侧只能观察到 1006 而无法识别认证拒绝，
+            # 前端也就无法停止重连。accept 后立即关闭仍是安全终止（不交换数据）。
+            await websocket.accept()
+            await websocket.close(code=4401, reason="Invalid or missing session")
             return
-            
+
     # 连接
     # await manager.connect(websocket, user_id)
-    
+
     # 连接
     await manager.connect(websocket, user_id)
-    
+
     # 发送连接确认
     await websocket.send_json({
         "type": "connected",
         "user_id": user_id,
     })
-    
+
     try:
         while True:
             # 接收消息
             data = await websocket.receive_text()
             message = json.loads(data)
-            
+
             msg_type = message.get("type")
-            
+
             if msg_type == "ping":
                 await websocket.send_json({"type": "pong"})
-                
+
             elif msg_type == "subscribe":
                 task_id = message.get("task_id")
                 if task_id:
@@ -178,7 +201,7 @@ async def websocket_endpoint(
                         "type": "subscribed",
                         "task_id": task_id,
                     })
-                    
+
             elif msg_type == "unsubscribe":
                 task_id = message.get("task_id")
                 if task_id:
@@ -192,12 +215,12 @@ async def websocket_endpoint(
                     "type": "stock_subscribed",
                     "codes": codes,
                 })
-                    
+
             elif msg_type == "unsubscribe_stock":
                 codes = message.get("codes", [])
                 for code in codes:
                     manager.unsubscribe_stock(user_id, code)
-                    
+
     except WebSocketDisconnect:
         manager.disconnect(websocket, user_id)
 

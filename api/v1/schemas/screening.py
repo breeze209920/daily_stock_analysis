@@ -24,7 +24,7 @@ class ScreeningPromptResponse(ScreeningPromptBase):
     is_system: bool = Field(False, description="是否为系统预设（不可删除）")
     created_at: datetime
     updated_at: datetime
-    
+
     class Config:
         populate_by_name = True
 
@@ -32,3 +32,13 @@ class ScreeningExecutionRequest(BaseModel):
     prompt_ids: Optional[List[str]] = Field(None, description="要执行的提示词ID列表，为空则执行所有激活的")
     model_type: Optional[str] = Field(None, description="模型类型，为空则读取系统配置的主模型")
     weather: Optional[Dict[str, Any]] = Field(None, description="大盘天气状态")
+    price_min: Optional[float] = Field(None, ge=0, description="用户自定义股价筛选下限（元），为空表示不限")
+    price_max: Optional[float] = Field(None, ge=0, description="用户自定义股价筛选上限（元），为空表示不限")
+    custom_instructions: Optional[str] = Field(
+        None, max_length=2000,
+        description="用户自定义筛选条件（自由文本），作为最高优先级硬约束注入全部筛选步骤，如：妖股方向、剔除XX行业、市值大于100亿等",
+    )
+    direction: Optional[str] = Field(
+        None, max_length=20,
+        description="筛选方向（yaogu/steady/t0/custom，与快捷方向模板对齐）；为空时按自定义指令内容自动识别",
+    )

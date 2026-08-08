@@ -152,16 +152,30 @@ def is_market_open(market: str, check_date: date) -> bool:
     """
     Check if the given market is open on the given date.
 
-    Fail-open: returns True if exchange-calendars unavailable or date out of range.
+    行为：
+    - exchange-calendars 可用：精确判断（含节假日）
+    - exchange-calendars 不可用：Fail-safe 降级，仅用 weekday() 排除周六/周日，
+      节假日无法识别但至少不会把明显非交易日纳入预测序列。
+      原 Fail-open（直接返回 True）会让所有节假日进入预测 K 线日期。
 
     Args:
         market: 'cn' | 'hk' | 'us'
         check_date: Date to check
 
     Returns:
-        True if trading day (or fail-open), False otherwise
+        True if trading day (or best-effort weekday), False otherwise
     """
     if not _XCALS_AVAILABLE:
+        # 修复 #19 P2：原 Fail-open 直接返回 True，导致节假日进入预测序列。
+        # 降级为：至少排除周末（weekday 0=Mon … 4=Fri, 5=Sat, 6=Sun）
+        is_weekday = check_date.weekday() < 5
+        if not is_weekday:
+            return False
+        logger.debug(
+            "exchange-calendars unavailable; weekday-only fallback for %s %s. "
+            "Install with: pip install exchange-calendars",
+            market, check_date,
+        )
         return True
     ex = MARKET_EXCHANGE.get(market)
     if not ex:
@@ -172,7 +186,8 @@ def is_market_open(market: str, check_date: date) -> bool:
         return cal.is_session(session)
     except Exception as e:
         logger.warning("trading_calendar.is_market_open fail-open: %s", e)
-        return True
+        # 异常时也降级为周末过滤而非完全 fail-open
+        return check_date.weekday() < 5
 
 
 def get_market_now(

@@ -7,7 +7,7 @@ import type {
   PortfolioPositionItem,
   PortfolioSide,
 } from '../types/portfolio';
-import { toDateInputValue } from './format';
+import { getTodayInShanghai } from './format';
 
 export type FxRefreshFeedback = {
   tone: 'neutral' | 'success' | 'warning';
@@ -17,7 +17,7 @@ export type FxRefreshFeedback = {
 export type PortfolioAlertVariant = 'info' | 'success' | 'warning' | 'danger';
 
 export function getTodayIso(): string {
-  return toDateInputValue(new Date());
+  return getTodayInShanghai();
 }
 
 export function formatMoney(value: number | undefined | null, currency = 'CNY'): string {

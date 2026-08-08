@@ -88,3 +88,13 @@ static/
 /apps/dsa-desktop/dist/
 /apps/dsa-desktop/node_modules/
 docs/specs/
+
+# 构建/部署产物，避免误提交
+/deploy_static.tar.gz
+/backend_update.tar.gz
+/update_files.tar.gz
+apps/dsa-web/deploy_static.tar.gz
+apps/dsa-web/coverage/
+apps/dsa-web/check_local.mjs
+apps/dsa-web/numin_tmp.js
+node_modules/

@@ -124,11 +124,15 @@ def classify_litellm_generation_param_error(
     return None
 
 
-_LITELLM_RETRY_EXCEPTIONS = (
-    litellm.exceptions.RateLimitError,
-    litellm.exceptions.Timeout,
-    litellm.exceptions.APIConnectionError,
-    litellm.exceptions.ServiceUnavailableError,
+_LITELLM_RETRY_EXCEPTIONS = tuple(
+    exc
+    for exc in (
+        getattr(litellm, 'RateLimitError', getattr(getattr(litellm, 'exceptions', None), 'RateLimitError', None)),
+        getattr(litellm, 'Timeout', getattr(getattr(litellm, 'exceptions', None), 'Timeout', None)),
+        getattr(litellm, 'APIConnectionError', getattr(getattr(litellm, 'exceptions', None), 'APIConnectionError', None)),
+        getattr(litellm, 'ServiceUnavailableError', getattr(getattr(litellm, 'exceptions', None), 'ServiceUnavailableError', None)),
+    )
+    if isinstance(exc, type) and issubclass(exc, Exception)
 )
 
 @retry(

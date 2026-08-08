@@ -48,21 +48,21 @@ __all__ = [
     "Report",
     "ReportGenerateResult",
     "FilteredEvent",
-    
+
     # Constants
     "EVENT_CATEGORY_MAP",
     "SECTION_TITLES",
     "SECTION_ORDER",
-    
+
     # Classes
     "EventAnalyzer",
     "ReportFormatter",
     "ReportGenerator",
     "NewsFilter",
-    
+
     # Instances
     "news_filter",
-    
+
     # Functions
     "create_report_id",
     "create_report_title",

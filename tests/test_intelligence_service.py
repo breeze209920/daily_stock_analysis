@@ -230,6 +230,24 @@ class IntelligenceServiceTestCase(unittest.TestCase):
         self.assertNotIn("token=secret", failures[0]["error"])
         self.assertNotIn("secret", failures[0]["error"])
 
+    def test_fetch_does_not_mutate_global_proxy_config(self) -> None:
+        """requests 合并环境代理时会原地改写传入的 proxies 字典，必须逐次复制，防止污染模块级常量。"""
+        import src.services.intelligence_service as intel_mod
+
+        self.service.create_source({"name": "proxy-feed", "url": "https://feeds.example.com/rss.xml", "scope_type": "market"})
+        original = dict(intel_mod._DISABLE_REQUEST_PROXIES)
+
+        def fake_get(_url, **kwargs):
+            # 模拟 requests merge_environment_settings 的原地改写行为
+            kwargs["proxies"].update({"use": "false"})
+            return self._mock_response()
+
+        with patch("src.services.intelligence_service.requests.get", side_effect=fake_get):
+            result = self.service.fetch_enabled_sources()
+
+        self.assertEqual(result["saved_count"], 2)  # RSS fixture 含 2 条
+        self.assertEqual(intel_mod._DISABLE_REQUEST_PROXIES, original)
+
     def test_fetch_enabled_sources_paginates_all_enabled_sources(self) -> None:
         for index in range(150):
             self.service.create_source({
@@ -335,11 +353,11 @@ class IntelligenceServiceTestCase(unittest.TestCase):
         self.assertEqual(sources["total"], first["total"])
         self.assertTrue(all(not item["enabled"] for item in sources["items"]))
 
-    def test_refresh_auto_sources_skips_when_disabled(self) -> None:
+    def test_perform_auto_fetch_skips_when_disabled(self) -> None:
         self.service.config.news_intel_auto_fetch_enabled = False
 
         with patch("src.services.intelligence_service.requests.get") as mock_get:
-            result = self.service.refresh_auto_sources(force=True)
+            result = self.service.perform_auto_fetch(force=True)
 
         self.assertTrue(result["skipped"])
         self.assertEqual(result["reason"], "disabled")
@@ -351,13 +369,13 @@ class IntelligenceServiceTestCase(unittest.TestCase):
 
         with patch("src.services.intelligence_service.requests.get") as mock_get:
             service = IntelligenceService(config=explicit_config)
-            result = service.refresh_auto_sources(force=True)
+            result = service.perform_auto_fetch(force=True)
 
         self.assertTrue(result["skipped"])
         self.assertEqual(result["reason"], "disabled")
         mock_get.assert_not_called()
 
-    def test_refresh_auto_sources_bootstraps_enabled_defaults_and_fetches(self) -> None:
+    def test_perform_auto_fetch_bootstraps_enabled_defaults_and_fetches(self) -> None:
         self.service.config.news_intel_auto_fetch_enabled = True
 
         def fake_get(url, **_kwargs):
@@ -366,7 +384,7 @@ class IntelligenceServiceTestCase(unittest.TestCase):
             return self._mock_response(source_url=url)
 
         with patch("src.services.intelligence_service.requests.get", side_effect=fake_get):
-            result = self.service.refresh_auto_sources(force=True)
+            result = self.service.perform_auto_fetch(force=True)
 
         self.assertTrue(result["ok"])
         self.assertFalse(result["skipped"])
@@ -376,7 +394,7 @@ class IntelligenceServiceTestCase(unittest.TestCase):
         self.assertEqual(sources["total"], result["fetch"]["source_count"])
         self.assertEqual(self.service.list_items()["total"], result["saved_count"])
 
-    def test_refresh_auto_sources_enables_existing_default_sources(self) -> None:
+    def test_perform_auto_fetch_enables_existing_default_sources(self) -> None:
         self.service.config.news_intel_auto_fetch_enabled = True
         created = self.service.create_default_sources()
         self.assertGreaterEqual(created["created_count"], 8)
@@ -387,13 +405,13 @@ class IntelligenceServiceTestCase(unittest.TestCase):
             return self._mock_response(source_url=url)
 
         with patch("src.services.intelligence_service.requests.get", side_effect=fake_get):
-            result = self.service.refresh_auto_sources(force=True)
+            result = self.service.perform_auto_fetch(force=True)
 
         self.assertEqual(result["bootstrap"]["created_count"], 0)
         self.assertEqual(result["bootstrap"]["enabled_count"], created["total"])
         self.assertEqual(self.service.list_sources(enabled=True)["total"], created["total"])
 
-    def test_refresh_auto_sources_uses_cooldown_after_success(self) -> None:
+    def test_perform_auto_fetch_uses_cooldown_after_success(self) -> None:
         self.service.config.news_intel_auto_fetch_enabled = True
 
         def fake_get(url, **_kwargs):
@@ -402,16 +420,16 @@ class IntelligenceServiceTestCase(unittest.TestCase):
             return self._mock_response(source_url=url)
 
         with patch("src.services.intelligence_service.requests.get", side_effect=fake_get):
-            first = self.service.refresh_auto_sources(force=True)
+            first = self.service.perform_auto_fetch(force=True)
         with patch("src.services.intelligence_service.requests.get") as mock_get:
-            second = self.service.refresh_auto_sources()
+            second = self.service.perform_auto_fetch()
 
         self.assertTrue(first["ok"])
         self.assertTrue(second["skipped"])
         self.assertEqual(second["reason"], "cooldown")
         mock_get.assert_not_called()
 
-    def test_refresh_auto_sources_waits_for_in_flight_fetch_before_reading_items(self) -> None:
+    def test_perform_auto_fetch_waits_for_in_flight_fetch_before_reading_items(self) -> None:
         self.service.config.news_intel_auto_fetch_enabled = True
         fetch_started = threading.Event()
         release_fetch = threading.Event()
@@ -441,7 +459,7 @@ class IntelligenceServiceTestCase(unittest.TestCase):
         def refresh_then_count(started_event=None):
             if started_event is not None:
                 started_event.set()
-            result = self.service.refresh_auto_sources()
+            result = self.service.perform_auto_fetch()
             total = self.service.list_items(scope_type="market", market="cn")["total"]
             return result, total
 

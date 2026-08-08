@@ -32,6 +32,6 @@ def register_all_tools():
     """注册所有工具"""
     from .data import register_all_data_tools
     from .review import register_all_review_tools
-    
+
     register_all_data_tools()
     register_all_review_tools()

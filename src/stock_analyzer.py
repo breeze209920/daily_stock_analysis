@@ -84,29 +84,51 @@ class RSIStatus(Enum):
 class TrendAnalysisResult:
     """趋势分析结果"""
     code: str
-    
+
     # 趋势判断
     trend_status: TrendStatus = TrendStatus.CONSOLIDATION
     ma_alignment: str = ""           # 均线排列描述
     trend_strength: float = 0.0      # 趋势强度 0-100
-    
+
     # 均线数据
     ma5: float = 0.0
     ma10: float = 0.0
     ma20: float = 0.0
     ma60: float = 0.0
     current_price: float = 0.0
-    
+
+    # ── 操盘五大规则评估（MA5 Playbook）──────────────────────────────────────
+    # 规则①：近N日内是否出现过涨幅≥5%的大阳线
+    has_big_yang: bool = False
+    big_yang_pct: float = 0.0        # 最近大阳线的涨幅
+    big_yang_days_ago: int = -1      # 距今多少日（-1=无）
+
+    # 规则②：是否处于"大阳线后回落触碰MA5"的绝佳买点
+    is_ma5_pullback_buy: bool = False
+
+    # 规则③：是否"向上远离MA5过大"（需卖出一半）
+    is_far_from_ma5: bool = False
+
+    # 规则④：是否"收盘跌破MA5"（减仓信号）
+    is_below_ma5: bool = False
+
+    # 规则⑤：跌破MA5后连续几日未站回（清仓信号）
+    days_below_ma5: int = 0          # 连续跌破天数 ≥3 → 清仓
+
+    # 综合操盘信号
+    playbook_action: str = "观望"    # 买入/持有/减半/清仓/禁止/观望
+    playbook_reason: str = ""
+
     # 乖离率（与 MA5 的偏离度）
     bias_ma5: float = 0.0            # (Close - MA5) / MA5 * 100
     bias_ma10: float = 0.0
     bias_ma20: float = 0.0
-    
+
     # 量能分析
     volume_status: VolumeStatus = VolumeStatus.NORMAL
     volume_ratio_5d: float = 0.0     # 当日成交量/5日均量
     volume_trend: str = ""           # 量能趋势描述
-    
+
     # 支撑压力
     support_ma5: bool = False        # MA5 是否构成支撑
     support_ma10: bool = False       # MA10 是否构成支撑
@@ -127,12 +149,31 @@ class TrendAnalysisResult:
     rsi_status: RSIStatus = RSIStatus.NEUTRAL
     rsi_signal: str = ""              # RSI 信号描述
 
+    # 波动率（ATR）
+    atr: float = 0.0               # ATR(14) 真实波幅均值
+    atr_pct: float = 0.0           # ATR/现价（%），波动率水平
+
+    # 动量与价格位置特征
+    momentum_5: float = 0.0        # 近5日涨跌幅（%）
+    momentum_10: float = 0.0       # 近10日涨跌幅（%）
+    momentum_20: float = 0.0       # 近20日涨跌幅（%）
+    price_position_20: float = 0.0 # 现价在近20日高低区间的位置 0-1
+    volume_trend_3d: float = 0.0   # 近3日均量 / 近20日均量
+
+    # K线形态识别
+    candle_pattern: str = ""       # 形态名称（如：看涨吞没 / 锤头线）
+    candle_bias: str = "中性"      # 形态偏向：看涨 / 看跌 / 中性
+
+    # 指标背离
+    macd_divergence: str = ""      # MACD 顶背离 / 底背离 / 空
+    rsi_divergence: str = ""       # RSI 顶背离 / 底背离 / 空
+
     # 买入信号
     buy_signal: BuySignal = BuySignal.WAIT
     signal_score: int = 0            # 综合评分 0-100
     signal_reasons: List[str] = field(default_factory=list)
     risk_factors: List[str] = field(default_factory=list)
-    
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             'code': self.code,
@@ -161,11 +202,32 @@ class TrendAnalysisResult:
             'macd_bar': self.macd_bar,
             'macd_status': self.macd_status.value,
             'macd_signal': self.macd_signal,
+            'atr': self.atr,
+            'atr_pct': self.atr_pct,
+            'momentum_5': self.momentum_5,
+            'momentum_10': self.momentum_10,
+            'momentum_20': self.momentum_20,
+            'price_position_20': self.price_position_20,
+            'volume_trend_3d': self.volume_trend_3d,
+            'candle_pattern': self.candle_pattern,
+            'candle_bias': self.candle_bias,
+            'macd_divergence': self.macd_divergence,
+            'rsi_divergence': self.rsi_divergence,
             'rsi_6': self.rsi_6,
             'rsi_12': self.rsi_12,
             'rsi_24': self.rsi_24,
             'rsi_status': self.rsi_status.value,
             'rsi_signal': self.rsi_signal,
+            # 操盘规则
+            'has_big_yang': self.has_big_yang,
+            'big_yang_pct': self.big_yang_pct,
+            'big_yang_days_ago': self.big_yang_days_ago,
+            'is_ma5_pullback_buy': self.is_ma5_pullback_buy,
+            'is_far_from_ma5': self.is_far_from_ma5,
+            'is_below_ma5': self.is_below_ma5,
+            'days_below_ma5': self.days_below_ma5,
+            'playbook_action': self.playbook_action,
+            'playbook_reason': self.playbook_reason,
         }
 
 
@@ -181,7 +243,7 @@ class StockTrendAnalyzer:
     5. MACD 指标 - 趋势确认和金叉死叉信号
     6. RSI 指标 - 超买超卖判断
     """
-    
+
     # 交易参数配置（BIAS_THRESHOLD 从 Config 读取，见 _generate_signal）
     VOLUME_SHRINK_RATIO = 0.7   # 缩量判断阈值（当日量/5日均量）
     VOLUME_HEAVY_RATIO = 1.5    # 放量判断阈值
@@ -198,11 +260,22 @@ class StockTrendAnalyzer:
     RSI_LONG = 24              # 长期RSI周期
     RSI_OVERBOUGHT = 70        # 超买阈值
     RSI_OVERSOLD = 30          # 超卖阈值
-    
+
+    # ATR（真实波幅均值）参数
+    ATR_PERIOD = 14              # ATR 周期（Wilder 平滑）
+
+    # K线形态识别参数
+    PATTERN_BODY_MIN_PCT = 3.0   # 大阳/大阴线实体涨幅门槛（%）
+    DOJI_BODY_RANGE_RATIO = 0.1  # 十字星：实体/振幅上限
+    SHADOW_BODY_RATIO = 2.0      # 锤头/射击之星：影线/实体倍数
+
+    # 背离检测参数
+    DIVERGENCE_LOOKBACK = 30     # 背离检测窗口（根K线）
+    DIVERGENCE_MIN_SWING_PCT = 0.8  # 摆动点最小幅度（%），过滤噪声
+
     def __init__(self):
         """初始化分析器"""
-        pass
-    
+
     def analyze(self, df: pd.DataFrame, code: str) -> TrendAnalysisResult:
         """
         分析股票趋势
@@ -215,21 +288,24 @@ class StockTrendAnalyzer:
             TrendAnalysisResult 分析结果
         """
         result = TrendAnalysisResult(code=code)
-        
+
         if df is None or df.empty or len(df) < 20:
             logger.warning(f"{code} 数据不足，无法进行趋势分析")
             result.risk_factors.append("数据不足，无法完成分析")
             return result
-        
+
         # 确保数据按日期排序
         df = df.sort_values('date').reset_index(drop=True)
-        
+
         # 计算均线
         df = self._calculate_mas(df)
 
         # 计算 MACD 和 RSI
         df = self._calculate_macd(df)
         df = self._calculate_rsi(df)
+
+        # 计算 ATR（波动率）
+        df = self._calculate_atr(df)
 
         # 获取最新数据
         latest = df.iloc[-1]
@@ -238,6 +314,9 @@ class StockTrendAnalyzer:
         result.ma10 = float(latest['MA10'])
         result.ma20 = float(latest['MA20'])
         result.ma60 = float(latest.get('MA60', 0))
+        result.atr = float(latest.get('ATR', 0) or 0)
+        result.atr_pct = round(result.atr / result.current_price * 100, 2) if result.current_price > 0 else 0.0
+        self._calculate_momentum_features(df, result)
 
         # 1. 趋势判断
         self._analyze_trend(df, result)
@@ -257,11 +336,20 @@ class StockTrendAnalyzer:
         # 6. RSI 分析
         self._analyze_rsi(df, result)
 
-        # 7. 生成买入信号
+        # 7. K线形态识别
+        self._analyze_candlestick(df, result)
+
+        # 8. 指标背离检测（MACD / RSI）
+        self._analyze_divergence(df, result)
+
+        # 9. 生成买入信号
         self._generate_signal(result)
 
+        # 10. 操盘五大规则评估（MA5 Playbook）
+        self._evaluate_playbook(df, result)
+
         return result
-    
+
     def _calculate_mas(self, df: pd.DataFrame) -> pd.DataFrame:
         """计算均线"""
         df = df.copy()
@@ -337,7 +425,7 @@ class StockTrendAnalyzer:
             df[col_name] = rsi
 
         return df
-    
+
     def _analyze_trend(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
         """
         分析趋势状态
@@ -345,14 +433,14 @@ class StockTrendAnalyzer:
         核心逻辑：判断均线排列和趋势强度
         """
         ma5, ma10, ma20 = result.ma5, result.ma10, result.ma20
-        
+
         # 判断均线排列
         if ma5 > ma10 > ma20:
             # 检查间距是否在扩大（强势）
             prev = df.iloc[-5] if len(df) >= 5 else df.iloc[-1]
             prev_spread = (prev['MA5'] - prev['MA20']) / prev['MA20'] * 100 if prev['MA20'] > 0 else 0
             curr_spread = (ma5 - ma20) / ma20 * 100 if ma20 > 0 else 0
-            
+
             if curr_spread > prev_spread and curr_spread > 5:
                 result.trend_status = TrendStatus.STRONG_BULL
                 result.ma_alignment = "强势多头排列，均线发散上行"
@@ -361,17 +449,17 @@ class StockTrendAnalyzer:
                 result.trend_status = TrendStatus.BULL
                 result.ma_alignment = "多头排列 MA5>MA10>MA20"
                 result.trend_strength = 75
-                
+
         elif ma5 > ma10 and ma10 <= ma20:
             result.trend_status = TrendStatus.WEAK_BULL
             result.ma_alignment = "弱势多头，MA5>MA10 但 MA10≤MA20"
             result.trend_strength = 55
-            
+
         elif ma5 < ma10 < ma20:
             prev = df.iloc[-5] if len(df) >= 5 else df.iloc[-1]
             prev_spread = (prev['MA20'] - prev['MA5']) / prev['MA5'] * 100 if prev['MA5'] > 0 else 0
             curr_spread = (ma20 - ma5) / ma5 * 100 if ma5 > 0 else 0
-            
+
             if curr_spread > prev_spread and curr_spread > 5:
                 result.trend_status = TrendStatus.STRONG_BEAR
                 result.ma_alignment = "强势空头排列，均线发散下行"
@@ -380,17 +468,17 @@ class StockTrendAnalyzer:
                 result.trend_status = TrendStatus.BEAR
                 result.ma_alignment = "空头排列 MA5<MA10<MA20"
                 result.trend_strength = 25
-                
+
         elif ma5 < ma10 and ma10 >= ma20:
             result.trend_status = TrendStatus.WEAK_BEAR
             result.ma_alignment = "弱势空头，MA5<MA10 但 MA10≥MA20"
             result.trend_strength = 40
-            
+
         else:
             result.trend_status = TrendStatus.CONSOLIDATION
             result.ma_alignment = "均线缠绕，趋势不明"
             result.trend_strength = 50
-    
+
     def _calculate_bias(self, result: TrendAnalysisResult) -> None:
         """
         计算乖离率
@@ -400,14 +488,14 @@ class StockTrendAnalyzer:
         严进策略：乖离率超过 5% 不追高
         """
         price = result.current_price
-        
+
         if result.ma5 > 0:
             result.bias_ma5 = (price - result.ma5) / result.ma5 * 100
         if result.ma10 > 0:
             result.bias_ma10 = (price - result.ma10) / result.ma10 * 100
         if result.ma20 > 0:
             result.bias_ma20 = (price - result.ma20) / result.ma20 * 100
-    
+
     def _analyze_volume(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
         """
         分析量能
@@ -416,17 +504,17 @@ class StockTrendAnalyzer:
         """
         if len(df) < 5:
             return
-        
+
         latest = df.iloc[-1]
         vol_5d_avg = df['volume'].iloc[-6:-1].mean()
-        
+
         if vol_5d_avg > 0:
             result.volume_ratio_5d = float(latest['volume']) / vol_5d_avg
-        
+
         # 判断价格变化
         prev_close = df.iloc[-2]['close']
         price_change = (latest['close'] - prev_close) / prev_close * 100
-        
+
         # 量能状态判断
         if result.volume_ratio_5d >= self.VOLUME_HEAVY_RATIO:
             if price_change > 0:
@@ -445,7 +533,7 @@ class StockTrendAnalyzer:
         else:
             result.volume_status = VolumeStatus.NORMAL
             result.volume_trend = "量能正常"
-    
+
     def _analyze_support_resistance(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
         """
         分析支撑压力位
@@ -453,14 +541,14 @@ class StockTrendAnalyzer:
         买点偏好：回踩 MA5/MA10 获得支撑
         """
         price = result.current_price
-        
+
         # 检查是否在 MA5 附近获得支撑
         if result.ma5 > 0:
             ma5_distance = abs(price - result.ma5) / result.ma5
             if ma5_distance <= self.MA_SUPPORT_TOLERANCE and price >= result.ma5:
                 result.support_ma5 = True
                 result.support_levels.append(result.ma5)
-        
+
         # 检查是否在 MA10 附近获得支撑
         if result.ma10 > 0:
             ma10_distance = abs(price - result.ma10) / result.ma10
@@ -468,11 +556,11 @@ class StockTrendAnalyzer:
                 result.support_ma10 = True
                 if result.ma10 not in result.support_levels:
                     result.support_levels.append(result.ma10)
-        
+
         # MA20 作为重要支撑
         if result.ma20 > 0 and price >= result.ma20:
             result.support_levels.append(result.ma20)
-        
+
         # 近期高点作为压力
         if len(df) >= 20:
             recent_high = df['high'].iloc[-20:].max()
@@ -581,6 +669,165 @@ class StockTrendAnalyzer:
         else:
             result.rsi_status = RSIStatus.OVERSOLD
             result.rsi_signal = f"⭐ RSI超卖({rsi_mid:.1f}<30)，反弹机会大"
+
+    def _calculate_atr(self, df: pd.DataFrame) -> pd.DataFrame:
+        """计算 ATR(14)（Wilder 平滑口径）。
+
+        TR = max(high-low, |high-prev_close|, |low-prev_close|)
+        ATR = TR 的 Wilder EMA（alpha=1/period）
+        """
+        df = df.copy()
+        prev_close = df['close'].shift(1)
+        tr = pd.concat([
+            df['high'] - df['low'],
+            (df['high'] - prev_close).abs(),
+            (df['low'] - prev_close).abs(),
+        ], axis=1).max(axis=1)
+        df['ATR'] = tr.ewm(alpha=1 / self.ATR_PERIOD, adjust=False).mean()
+        return df
+
+    def _calculate_momentum_features(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+        """动量 / 价格位置 / 量能趋势特征（供预测、回测与评估使用）。"""
+        close = df['close']
+        if len(df) >= 6 and close.iloc[-6] > 0:
+            result.momentum_5 = round((float(close.iloc[-1]) / float(close.iloc[-6]) - 1) * 100, 2)
+        if len(df) >= 11 and close.iloc[-11] > 0:
+            result.momentum_10 = round((float(close.iloc[-1]) / float(close.iloc[-11]) - 1) * 100, 2)
+        if len(df) >= 21 and close.iloc[-21] > 0:
+            result.momentum_20 = round((float(close.iloc[-1]) / float(close.iloc[-21]) - 1) * 100, 2)
+        if len(df) >= 20:
+            lo20 = float(df['low'].iloc[-20:].min())
+            hi20 = float(df['high'].iloc[-20:].max())
+            if hi20 > lo20:
+                result.price_position_20 = round((float(close.iloc[-1]) - lo20) / (hi20 - lo20), 4)
+        if len(df) >= 20:
+            v3 = float(df['volume'].iloc[-3:].mean())
+            v20 = float(df['volume'].iloc[-20:].mean())
+            if v20 > 0:
+                result.volume_trend_3d = round(v3 / v20, 3)
+
+    def _analyze_candlestick(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+        """K线形态识别。
+
+        单根形态：大阳线 / 大阴线 / 十字星 / 锤头线 / 射击之星；
+        组合形态：早晨之星 / 黄昏之星 / 看涨吞没 / 看跌吞没 / 三连阳 / 三连阴。
+        输出 result.candle_pattern（形态名）与 result.candle_bias（看涨/看跌/中性）。
+        """
+        if df is None or len(df) < 3:
+            return
+        df = df.reset_index(drop=True)
+        o, h, l, c = (float(df[col].iloc[-1]) for col in ('open', 'high', 'low', 'close'))
+        body = abs(c - o)
+        rng = h - l
+        if rng <= 0 or o <= 0:
+            return
+        body_pct = (c - o) / o * 100
+        upper_shadow = h - max(o, c)
+        lower_shadow = min(o, c) - l
+
+        pattern, bias = "", "中性"
+
+        p1 = df.iloc[-2]
+        p2 = df.iloc[-3]
+        o1, c1, h1, l1 = (float(p1[col]) for col in ('open', 'high', 'low', 'close'))
+        o2, c2, h2, l2 = (float(p2[col]) for col in ('open', 'high', 'low', 'close'))
+        body1 = abs(c1 - o1)
+        body2 = abs(c2 - o2)
+
+        # 早晨之星：首根大阴 → 中间小实体 → 末根大阳且收盘越过首根阴线中点
+        if c > o and c2 < o2 and body1 <= 0.5 * max(body2, 1e-9):
+            if body_pct >= self.PATTERN_BODY_MIN_PCT and c > (o2 + c2) / 2:
+                pattern, bias = "早晨之星", "看涨"
+        # 黄昏之星：首根大阳 → 中间小实体 → 末根大阴且收盘跌破首根阳线中点
+        elif c < o and c2 > o2 and body1 <= 0.5 * max(body2, 1e-9):
+            if body_pct <= -self.PATTERN_BODY_MIN_PCT and c < (o2 + c2) / 2:
+                pattern, bias = "黄昏之星", "看跌"
+
+        # 吞没形态：末根实体完全吞没前一根实体
+        if not pattern:
+            if c > o and c1 < o1 and c >= max(o1, c1) and o <= min(o1, c1) and body > body1:
+                pattern, bias = "看涨吞没", "看涨"
+            elif c < o and c1 > o1 and c <= min(o1, c1) and o >= max(o1, c1) and body > body1:
+                pattern, bias = "看跌吞没", "看跌"
+
+        # 锤头线（下影≥2倍实体、上影≤实体） / 射击之星（上影≥2倍实体、下影≤实体）
+        if not pattern and body > 0:
+            if lower_shadow >= self.SHADOW_BODY_RATIO * body and upper_shadow <= body:
+                pattern, bias = "锤头线", "看涨"
+            elif upper_shadow >= self.SHADOW_BODY_RATIO * body and lower_shadow <= body:
+                pattern, bias = "射击之星", "看跌"
+
+        # 三连阳 / 三连阴
+        if not pattern and len(df) >= 3:
+            if all(float(df['close'].iloc[-i]) > float(df['open'].iloc[-i]) for i in (1, 2, 3)):
+                pattern, bias = "三连阳", "看涨"
+            elif all(float(df['close'].iloc[-i]) < float(df['open'].iloc[-i]) for i in (1, 2, 3)):
+                pattern, bias = "三连阴", "看跌"
+
+        # 十字星（结合趋势上下文给偏向：高位十字星警惕变盘，低位十字星关注反转）
+        if not pattern:
+            if body <= self.DOJI_BODY_RANGE_RATIO * rng:
+                pattern = "十字星"
+                if result.trend_status in (TrendStatus.STRONG_BULL, TrendStatus.BULL):
+                    bias = "看跌"
+                elif result.trend_status in (TrendStatus.STRONG_BEAR, TrendStatus.BEAR):
+                    bias = "看涨"
+                else:
+                    bias = "中性"
+
+        # 大阳线 / 大阴线
+        if not pattern:
+            if body_pct >= self.PATTERN_BODY_MIN_PCT:
+                pattern, bias = "大阳线", "看涨"
+            elif body_pct <= -self.PATTERN_BODY_MIN_PCT:
+                pattern, bias = "大阴线", "看跌"
+
+        result.candle_pattern = pattern
+        result.candle_bias = bias
+
+    def _analyze_divergence(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+        """MACD / RSI 顶底背离检测。
+
+        底背离：价格创出新低但指标低点抬高（下跌动能衰竭，偏看涨）；
+        顶背离：价格创出新高但指标高点走低（上涨动能衰竭，偏看跌）。
+        摆动点取 ±2 根K线的局部极值，且价格摆幅不低于 DIVERGENCE_MIN_SWING_PCT%。
+        """
+        if df is None or len(df) < self.DIVERGENCE_LOOKBACK:
+            return
+        seg = df.reset_index(drop=True).tail(self.DIVERGENCE_LOOKBACK).reset_index(drop=True)
+        close = seg['close'].astype(float)
+        dif = seg['MACD_DIF'].astype(float)
+        rsi = seg[f'RSI_{self.RSI_MID}'].astype(float)
+
+        def _swings(values: pd.Series) -> List[tuple]:
+            pts = []
+            for i in range(2, len(values) - 2):
+                window = values.iloc[i - 2:i + 3]
+                if values.iloc[i] == window.min():
+                    pts.append((i, 'low', float(values.iloc[i])))
+                elif values.iloc[i] == window.max():
+                    pts.append((i, 'high', float(values.iloc[i])))
+            return pts
+
+        c_swings = _swings(close)
+        lows = [p for p in c_swings if p[1] == 'low'][-2:]
+        highs = [p for p in c_swings if p[1] == 'high'][-2:]
+
+        if len(lows) == 2:
+            (i0, _, p0), (i1, _, p1) = lows
+            if p1 < p0 and (p0 - p1) / p0 * 100 >= self.DIVERGENCE_MIN_SWING_PCT:
+                if float(dif.iloc[i1]) > float(dif.iloc[i0]):
+                    result.macd_divergence = "底背离"
+                if float(rsi.iloc[i1]) > float(rsi.iloc[i0]):
+                    result.rsi_divergence = "底背离"
+
+        if len(highs) == 2:
+            (i0, _, p0), (i1, _, p1) = highs
+            if p1 > p0 and (p1 - p0) / p0 * 100 >= self.DIVERGENCE_MIN_SWING_PCT:
+                if float(dif.iloc[i1]) < float(dif.iloc[i0]):
+                    result.macd_divergence = "顶背离"
+                if float(rsi.iloc[i1]) < float(rsi.iloc[i0]):
+                    result.rsi_divergence = "顶背离"
 
     def _generate_signal(self, result: TrendAnalysisResult) -> None:
         """
@@ -726,8 +973,32 @@ class StockTrendAnalyzer:
         else:
             reasons.append(result.rsi_signal)
 
-        # === 综合判断 ===
-        result.signal_score = score
+        # === 形态确认分（±3，封顶）===
+        pattern_score = 0
+        if result.candle_bias == "看涨":
+            pattern_score = 3
+            reasons.append(f"📊 K线形态：{result.candle_pattern}，看涨确认")
+        elif result.candle_bias == "看跌":
+            pattern_score = -3
+            risks.append(f"📊 K线形态：{result.candle_pattern}，看跌警示")
+
+        # === 背离确认分（±3，封顶）===
+        divergence_score = 0
+        divergence_notes = [d for d in (result.macd_divergence, result.rsi_divergence) if d]
+        has_bull_div = "底背离" in divergence_notes
+        has_bear_div = "顶背离" in divergence_notes
+        if has_bull_div and not has_bear_div:
+            divergence_score += 3
+            reasons.append("📉 指标底背离（下跌动能衰竭），反转信号")
+        elif has_bear_div and not has_bull_div:
+            divergence_score -= 3
+            risks.append("📈 指标顶背离（上涨动能衰竭），回调警示")
+        elif divergence_notes:
+            # 顶底背离并存（罕见矛盾）：保持中性，不加减分
+            reasons.append("📊 指标背离信号矛盾（顶底并存），暂不确认")
+
+        # === 综合判断（确认分钳制在 0-100，保持 canonical 档位口径）===
+        result.signal_score = max(0, min(100, score + pattern_score + divergence_score))
         result.signal_reasons = reasons
         result.risk_factors = risks
 
@@ -752,7 +1023,118 @@ class StockTrendAnalyzer:
             result.buy_signal = BuySignal.STRONG_SELL
         else:
             result.buy_signal = BuySignal.SELL
-    
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # 操盘五大规则评估引擎（MA5 Playbook Engine）
+    # ─────────────────────────────────────────────────────────────────────────
+
+    BIG_YANG_THRESHOLD = 5.0   # 大阳线涨幅门槛（%）
+    BIG_YANG_LOOKBACK  = 10    # 大阳线回溯天数
+    FAR_FROM_MA5_RATIO = 7.0   # 远离MA5警戒线（%），超过此值减半
+    MA5_BREAK_DAYS     = 3     # 跌破MA5后连续N日不回 → 清仓
+
+    def _evaluate_playbook(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+        """
+        操盘五大规则量化评估
+
+        规则① 不参与：没有涨超5%大阳线 → 禁止入场
+        规则② 买入点：大阳线后回落触碰MA5且不跌破 → 绝佳买点
+        规则③ 远离卖：股价向上远离MA5过大 → 卖出一半
+        规则④ 跌破减：收盘跌破MA5 → 减掉一半
+        规则⑤ 破线清：跌破MA5后连续3日无法站回 → 全部清仓
+        """
+        if df is None or len(df) < 10:
+            result.playbook_action = "数据不足"
+            return
+
+        df = df.copy().reset_index(drop=True)
+        price  = result.current_price
+        ma5    = result.ma5
+        bias   = result.bias_ma5   # (price - ma5) / ma5 * 100
+
+        # ── 规则①：检测近期大阳线 ─────────────────────────────────────────
+        lookback = df.tail(self.BIG_YANG_LOOKBACK + 1)
+        best_yang_pct  = 0.0
+        best_yang_days = -1
+
+        for idx, row in lookback.iterrows():
+            if row['open'] > 0:
+                pct = (row['close'] - row['open']) / row['open'] * 100
+                if pct >= self.BIG_YANG_THRESHOLD:
+                    days_ago = len(df) - 1 - idx
+                    if days_ago == 0:
+                        continue   # 当日不算，需次日判断
+                    if pct > best_yang_pct:
+                        best_yang_pct  = pct
+                        best_yang_days = days_ago
+
+        result.has_big_yang      = best_yang_pct >= self.BIG_YANG_THRESHOLD
+        result.big_yang_pct      = round(best_yang_pct, 2)
+        result.big_yang_days_ago = best_yang_days
+
+        # ── 规则④⑤：连续跌破MA5天数 ─────────────────────────────────────
+        days_below = 0
+        for row in reversed(list(df.tail(10).itertuples())):
+            if hasattr(row, 'MA5') and row.MA5 > 0 and row.close < row.MA5:
+                days_below += 1
+            else:
+                break
+
+        result.is_below_ma5   = price < ma5
+        result.days_below_ma5 = days_below
+
+        # ── 规则③：远离MA5 ────────────────────────────────────────────────
+        result.is_far_from_ma5 = bias > self.FAR_FROM_MA5_RATIO
+
+        # ── 规则②：大阳线后回落触碰MA5买点 ──────────────────────────────
+        # 条件: 有大阳线 + 当前价接近MA5（±1.5%）+ 未跌破MA5
+        near_ma5 = abs(bias) <= 1.5
+        result.is_ma5_pullback_buy = (
+            result.has_big_yang
+            and near_ma5
+            and not result.is_below_ma5
+        )
+
+        # ── 综合操盘指令 ────────────────────────────────────────────────────
+        reasons = []
+
+        # 优先级：清仓 > 减仓 > 禁止 > 买点 > 持有
+        if days_below >= self.MA5_BREAK_DAYS:
+            result.playbook_action = "🚨 清仓"
+            reasons.append(f"跌破MA5已{days_below}日未站回，规则⑤触发全清")
+
+        elif result.is_below_ma5:
+            result.playbook_action = "🔴 减半"
+            reasons.append(f"收盘跌破MA5（偏离{bias:.1f}%），规则④立即减仓一半")
+
+        elif result.is_far_from_ma5:
+            result.playbook_action = "🟡 减半"
+            reasons.append(f"股价过度偏离MA5（+{bias:.1f}%>{self.FAR_FROM_MA5_RATIO}%），规则③先卖出一半锁利")
+
+        elif result.is_ma5_pullback_buy:
+            result.playbook_action = "🟢 买入"
+            reasons.append(
+                f"大阳线({result.big_yang_pct:.1f}%，{result.big_yang_days_ago}日前)"
+                f"后回落触碰MA5（偏离{bias:.1f}%），规则②绝佳买点"
+            )
+
+        elif not result.has_big_yang:
+            result.playbook_action = "⛔ 禁止入场"
+            reasons.append(f"近{self.BIG_YANG_LOOKBACK}日无≥{self.BIG_YANG_THRESHOLD}%大阳线，规则①不参与")
+
+        elif bias > 3.0:
+            result.playbook_action = "⚠️ 追高风险"
+            reasons.append(f"有大阳线但价格偏离MA5较大（+{bias:.1f}%），等待回踩")
+
+        else:
+            result.playbook_action = "🔵 持有/观望"
+            if result.has_big_yang:
+                reasons.append(f"有大阳线({result.big_yang_pct:.1f}%)，等待回踩MA5买点")
+            else:
+                reasons.append("等待5%以上大阳线触发")
+
+        result.playbook_reason = "；".join(reasons)
+
     def format_analysis(self, result: TrendAnalysisResult) -> str:
         """
         格式化分析结果为文本
@@ -795,6 +1177,13 @@ class StockTrendAnalyzer:
             f"🎯 操作建议: {result.buy_signal.value}",
             f"   综合评分: {result.signal_score}/100",
         ]
+        if result.candle_pattern:
+            lines.append(f"📊 K线形态: {result.candle_pattern}（{result.candle_bias}）")
+        divergence_notes = [d for d in (result.macd_divergence, result.rsi_divergence) if d]
+        if divergence_notes:
+            lines.append(f"📉 指标背离: {'、'.join(divergence_notes)}")
+        if result.atr > 0:
+            lines.append(f"🌊 波动率: ATR {result.atr:.2f}（{result.atr_pct:.1f}%）")
 
         if result.signal_reasons:
             lines.append(f"")
@@ -829,20 +1218,20 @@ def analyze_stock(df: pd.DataFrame, code: str) -> TrendAnalysisResult:
 if __name__ == "__main__":
     # 测试代码
     logging.basicConfig(level=logging.INFO)
-    
+
     # 模拟数据测试
     import numpy as np
-    
+
     dates = pd.date_range(start='2025-01-01', periods=60, freq='D')
     np.random.seed(42)
-    
+
     # 模拟多头排列的数据
     base_price = 10.0
     prices = [base_price]
     for i in range(59):
         change = np.random.randn() * 0.02 + 0.003  # 轻微上涨趋势
         prices.append(prices[-1] * (1 + change))
-    
+
     df = pd.DataFrame({
         'date': dates,
         'open': prices,
@@ -851,7 +1240,7 @@ if __name__ == "__main__":
         'close': prices,
         'volume': [np.random.randint(1000000, 5000000) for _ in prices],
     })
-    
+
     analyzer = StockTrendAnalyzer()
     result = analyzer.analyze(df, '000001')
     print(analyzer.format_analysis(result))

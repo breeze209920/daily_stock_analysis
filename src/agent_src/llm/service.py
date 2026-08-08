@@ -9,10 +9,10 @@ from typing import Any, Dict, List, Optional, Type, TypeVar
 
 from pydantic import BaseModel
 
-from .prompts import PromptTemplate, prompt_registry, OutputFormat
-from .router import ModelRouter, ModelTier, model_router
-from .parser import OutputParser, output_parser, ParseError
-from .cache import LLMCache, llm_cache
+from .prompts import prompt_registry
+from .router import ModelTier, model_router
+from .parser import output_parser
+from .cache import LLMCache
 
 
 logger = logging.getLogger(__name__)
@@ -57,7 +57,7 @@ class LLMService:
             content="yyy",
         )
     """
-    
+
     def __init__(
         self,
         use_cache: Optional[bool] = None,
@@ -69,56 +69,56 @@ class LLMService:
         self._router = model_router
         self._parser = output_parser
         self._registry = prompt_registry
-        
+
         self._use_cache = use_cache
         self._use_redis_cache = use_redis_cache
         self._max_retries = max_retries
         self._initialized = False
-    
+
     async def initialize(self) -> None:
         """初始化服务"""
         if self._initialized:
             return
-        
+
         # 读取配置
         from src.agent_core.settings import settings
         llm_config = settings.llm
-        
+
         # 初始化 LLM Manager
         from src.agent_core.managers import llm_manager
         if not llm_manager.is_initialized:
             await llm_manager.initialize()
         self._llm = llm_manager
-        
+
         # 初始化缓存 (从配置读取)
         use_cache = self._use_cache if self._use_cache is not None else llm_config.cache_enabled
         use_redis = self._use_redis_cache if self._use_redis_cache is not None else llm_config.cache_use_redis
-        
+
         if use_cache:
             self._cache = LLMCache(
                 use_redis=use_redis,
                 chat_ttl=llm_config.cache_chat_ttl,
                 embedding_ttl=llm_config.cache_embedding_ttl,
             )
-        
+
         # 配置路由器
         self._router.configure_from_env()
-        
+
         # 加载模板
         self._registry.load_templates()
-        
+
         self._initialized = True
         logger.info(
             f"LLMService initialized: cache={use_cache}, "
             f"redis={use_redis if use_cache else 'N/A'}"
         )
-    
+
     def _ensure_initialized(self) -> None:
         if not self._initialized:
             raise RuntimeError("LLMService not initialized")
-    
+
     # ==================== 模板调用 ====================
-    
+
     async def invoke_template(
         self,
         template_name: str,
@@ -137,17 +137,17 @@ class LLMService:
             LLM 响应
         """
         self._ensure_initialized()
-        
+
         # 获取模板
         template = self._registry.get_or_raise(template_name)
-        
+
         # 渲染模板
         rendered = template.render(**variables)
-        
+
         # 选择模型
         model_config = self._router.select_for_prompt(template)
         model_name = model_config.name if model_config else None
-        
+
         # 调用
         return await self.chat(
             messages=rendered["messages"],
@@ -156,7 +156,7 @@ class LLMService:
             max_tokens=rendered["max_tokens"],
             use_cache=use_cache,
         )
-    
+
     async def invoke_and_parse(
         self,
         template_name: str,
@@ -177,14 +177,14 @@ class LLMService:
             解析后的模型实例
         """
         response = await self.invoke_template(template_name, **variables)
-        
+
         if output_model:
             return self._parser.parse_model(response, output_model, strict)
         else:
             return self._parser.parse_json(response, strict)
-    
+
     # ==================== 直接调用 ====================
-    
+
     async def chat(
         self,
         messages: List[Dict[str, str]],
@@ -210,18 +210,18 @@ class LLMService:
             响应文本
         """
         self._ensure_initialized()
-        
+
         # 确定模型
         if model is None and tier:
             model_config = self._router.select(tier=tier)
             model = model_config.name if model_config else None
-        
+
         # 检查缓存
         if use_cache and self._cache:
             cached = await self._cache.get_chat(messages, model or "", temperature)
             if cached:
                 return cached
-        
+
         # 调用 LLM (带重试)
         response = await self._call_with_retry(
             self._llm.chat,
@@ -231,13 +231,13 @@ class LLMService:
             max_tokens=max_tokens,
             **kwargs,
         )
-        
+
         # 存入缓存
         if use_cache and self._cache:
             await self._cache.set_chat(messages, model or "", response, temperature)
-        
+
         return response
-    
+
     async def embedding(
         self,
         texts: List[str],
@@ -256,17 +256,17 @@ class LLMService:
             向量列表
         """
         self._ensure_initialized()
-        
+
         model = model or ""
-        
+
         if use_cache and self._cache:
             # 批量检查缓存
             cached, missing_indices = await self._cache.get_embeddings_batch(texts, model)
-            
+
             if not missing_indices:
                 # 全部命中缓存
                 return cached
-            
+
             # 只请求未缓存的
             missing_texts = [texts[i] for i in missing_indices]
             new_embeddings = await self._call_with_retry(
@@ -274,15 +274,15 @@ class LLMService:
                 texts=missing_texts,
                 model=model if model else None,
             )
-            
+
             # 合并结果
             result = cached.copy()
             for i, idx in enumerate(missing_indices):
                 result[idx] = new_embeddings[i]
-            
+
             # 缓存新结果
             await self._cache.set_embeddings_batch(missing_texts, model, new_embeddings)
-            
+
             return result
         else:
             return await self._call_with_retry(
@@ -290,19 +290,19 @@ class LLMService:
                 texts=texts,
                 model=model if model else None,
             )
-    
+
     async def _call_with_retry(self, func, **kwargs) -> Any:
         """带重试的调用"""
         import asyncio
-        
+
         last_error = None
-        
+
         for attempt in range(self._max_retries):
             try:
                 return await func(**kwargs)
             except Exception as e:
                 last_error = e
-                
+
                 if attempt < self._max_retries - 1:
                     wait_time = 2 ** attempt  # 指数退避
                     logger.warning(
@@ -310,9 +310,9 @@ class LLMService:
                         f"retrying in {wait_time}s..."
                     )
                     await asyncio.sleep(wait_time)
-        
+
         raise last_error
-    
+
     # ==================== 工具调用（供 Agent 使用）====================
 
     async def chat_with_tools(
@@ -372,7 +372,7 @@ class LLMService:
 
     # ==================== 便捷方法 ====================
 
-    
+
     async def extract_json(
         self,
         prompt: str,
@@ -387,7 +387,7 @@ class LLMService:
             **kwargs,
         )
         return self._parser.parse_json(response)
-    
+
     async def summarize(
         self,
         text: str,
@@ -402,7 +402,7 @@ class LLMService:
             temperature=0.3,
             max_tokens=max_length * 2,
         )
-    
+
     async def classify(
         self,
         text: str,
@@ -416,7 +416,7 @@ class LLMService:
 文本: {text}
 
 只返回类别名称，不要其他内容。"""
-        
+
         response = await self.chat(
             messages=[{"role": "user", "content": prompt}],
             tier=tier,
@@ -424,24 +424,24 @@ class LLMService:
             max_tokens=50,
         )
         return response.strip()
-    
+
     # ==================== 管理 ====================
-    
+
     async def get_stats(self) -> Dict[str, Any]:
         """获取服务统计"""
         stats = {
             "initialized": self._initialized,
             "templates": self._registry.list_templates(),
         }
-        
+
         if self._cache:
             stats["cache"] = await self._cache.stats()
-        
+
         if self._llm:
             stats["token_usage"] = self._llm.get_token_usage()
-        
+
         return stats
-    
+
     async def clear_cache(self) -> None:
         """清空缓存"""
         if self._cache:

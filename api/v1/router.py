@@ -16,23 +16,31 @@ from api.v1.endpoints import (
     alerts,
     alphasift,
     news,
+    news_link,
     analysis,
     auth,
-    backtest,
     decision_signals,
     health,
     history,
-    intelligence,
     kline,
     portfolio,
-    prediction,
     stocks,
+    value_assessment,
     system_config,
     usage,
     screening,
     weather,
+    pre_market,
+    market_review,
+    trend_eval,
     tracked_prediction,
+    watchlist,
+    notifications,
+    market_watch,
+    broker_ths,
+    system_cache,
 )
+from api import locked_stocks
 
 # 创建 v1 版本主路由。
 # /api/v1 前缀在 api.app 挂载，避免新版 FastAPI 误判子路由 "" 为 empty path。
@@ -46,6 +54,24 @@ router.include_router(
 
 router.include_router(
     weather.router, prefix="/weather", tags=["weather"]
+)
+router.include_router(
+    system_cache.router, prefix="/system/cache", tags=["System-Cache"]
+)
+router.include_router(
+    pre_market.router,
+    prefix="/pre-market",
+    tags=["Pre-Market"],
+)
+router.include_router(
+    market_review.router,
+    prefix="/market-review",
+    tags=["Market Review"],
+)
+router.include_router(
+    trend_eval.router,
+    prefix="/trend-eval",
+    tags=["Trend Eval"],
 )
 router.include_router(
     tracked_prediction.router, prefix="/predictions/track", tags=["prediction"]
@@ -82,9 +108,9 @@ router.include_router(
 )
 
 router.include_router(
-    backtest.router,
-    prefix="/backtest",
-    tags=["Backtest"]
+    value_assessment.router,
+    prefix="/stocks",
+    tags=["Stocks"]
 )
 
 router.include_router(
@@ -130,9 +156,9 @@ router.include_router(
 )
 
 router.include_router(
-    intelligence.router,
-    prefix="/intelligence",
-    tags=["Intelligence"]
+    news_link.router,
+    prefix="/news-link",
+    tags=["News Link"],
 )
 
 router.include_router(
@@ -141,18 +167,34 @@ router.include_router(
 )
 
 router.include_router(
-    prediction.router,
-    prefix="/prediction",
-    tags=["Prediction"],
-)
-
-router.include_router(
     health.router,
     tags=["Health"]
 )
 
 router.include_router(
-    backtest.router,
-    prefix="/backtest",
-    tags=["Backtest"]
+    watchlist.router,
+    prefix="/watchlist",
+    tags=["Watchlist"],
+)
+
+router.include_router(
+    notifications.router,
+    tags=["Notifications"],
+)
+
+router.include_router(
+    market_watch.router,
+    prefix="/market-watch",
+    tags=["Market Watch"],
+)
+
+router.include_router(
+    locked_stocks.router,
+    tags=["Locked Stocks"],
+)
+
+router.include_router(
+    broker_ths.router,
+    prefix="/broker/ths",
+    tags=["Broker"],
 )

@@ -850,7 +850,8 @@ def _plain_value(value: Any) -> Any:
         if callable(method):
             try:
                 dumped = method()
-                return _plain_value(dumped)
+                if isinstance(dumped, Mapping):
+                    return _plain_value(dumped)
             except Exception:
                 pass
     return str(value)

@@ -10,7 +10,6 @@ Redis 管理器
 """
 
 from typing import Optional, Any, Callable
-from contextlib import asynccontextmanager
 from datetime import datetime
 import json
 import asyncio
@@ -35,7 +34,7 @@ class DistributedLock:
             # 只有一个节点能执行这里的代码
             await sync_daily_data("20240101")
     """
-    
+
     def __init__(
         self,
         client: aioredis.Redis,
@@ -52,7 +51,7 @@ class DistributedLock:
         self._token = uuid.uuid4().hex
         self._acquired = False
         self._extend_task: Optional[asyncio.Task] = None
-    
+
     async def acquire(self) -> bool:
         """获取锁"""
         for _ in range(self._retry_times):
@@ -63,22 +62,22 @@ class DistributedLock:
                 ex=self._timeout,
                 nx=True,
             )
-            
+
             if result:
                 self._acquired = True
                 # 启动自动续期
                 self._extend_task = asyncio.create_task(self._auto_extend())
                 return True
-            
+
             await asyncio.sleep(self._retry_interval)
-        
+
         return False
-    
+
     async def release(self) -> bool:
         """释放锁"""
         if not self._acquired:
             return False
-        
+
         # 停止续期
         if self._extend_task:
             self._extend_task.cancel()
@@ -86,7 +85,7 @@ class DistributedLock:
                 await self._extend_task
             except asyncio.CancelledError:
                 pass
-        
+
         # 使用 Lua 脚本确保只删除自己的锁
         lua_script = """
         if redis.call("get", KEYS[1]) == ARGV[1] then
@@ -95,21 +94,21 @@ class DistributedLock:
             return 0
         end
         """
-        
+
         try:
             result = await self._client.eval(lua_script, 1, self._key, self._token)
             self._acquired = False
             return result == 1
         except Exception:
             return False
-    
+
     async def _auto_extend(self) -> None:
         """自动续期 (每 timeout/3 秒)"""
         extend_interval = self._timeout / 3
-        
+
         while self._acquired:
             await asyncio.sleep(extend_interval)
-            
+
             if self._acquired:
                 try:
                     # 只有持有锁的情况下才续期
@@ -118,12 +117,12 @@ class DistributedLock:
                         await self._client.expire(self._key, self._timeout)
                 except Exception:
                     pass
-    
+
     async def __aenter__(self):
         if not await self.acquire():
             raise RuntimeError(f"Failed to acquire lock: {self._key}")
         return self
-    
+
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         await self.release()
         return False
@@ -138,62 +137,71 @@ class RedisManager(BaseManager):
     - 分布式锁支持
     - 任务队列和 Pub/Sub
     """
-    
+
     # 默认连接池大小
     DEFAULT_MAX_CONNECTIONS = 100
-    
+
     def __init__(self):
         super().__init__()
         self._pool: Optional[ConnectionPool] = None
         self._client: Optional[aioredis.Redis] = None
         self._pubsub: Optional[PubSub] = None
         self._config = settings.redis
-    
+
     async def initialize(self) -> None:
         """初始化 Redis 连接池"""
         if self._initialized:
             return
-        
+
         max_connections = self._config.max_connections or self.DEFAULT_MAX_CONNECTIONS
-        
+
         self.logger.info(
             f"Connecting to Redis: {self._config.host}:{self._config.port} "
             f"(pool_size={max_connections})"
         )
-        
+
         # 显式创建连接池
         self._pool = ConnectionPool.from_url(
             self._config.url,
             max_connections=max_connections,
             decode_responses=True,
         )
-        
+
         # 从连接池创建客户端
         self._client = aioredis.Redis(connection_pool=self._pool)
-        
+
         # 测试连接
         await self._client.ping()
-        
+
         self._initialized = True
         self.logger.info(f"Redis connected ✓ (pool_size={max_connections})")
-    
+
     async def shutdown(self) -> None:
-        """关闭连接池"""
-        if self._pubsub:
-            await self._pubsub.close()
+        """关闭连接池（幂等；连接绑定的事件循环已被关闭时降级为尽力清理）"""
+        try:
+            if self._pubsub:
+                await self._pubsub.close()
+                self._pubsub = None
+
+            if self._client:
+                await self._client.close()
+                self._client = None
+
+            if self._pool:
+                await self._pool.disconnect()
+                self._pool = None
+        except (RuntimeError, ConnectionError, OSError) as exc:
+            # 测试/多应用场景下连接池可能绑定到已被关闭的事件循环，
+            # 断开时抛 "Event loop is closed"。此时进程即将退出或循环已换，
+            # 无需让应用关闭流程因此崩溃，记录后按已清理处理。
+            self.logger.warning("Redis shutdown best-effort: %s", exc)
             self._pubsub = None
-        
-        if self._client:
-            await self._client.close()
             self._client = None
-        
-        if self._pool:
-            await self._pool.disconnect()
             self._pool = None
-        
+
         self._initialized = False
         self.logger.info("Redis disconnected")
-    
+
     async def health_check(self) -> bool:
         """健康检查"""
         try:
@@ -203,25 +211,25 @@ class RedisManager(BaseManager):
         except Exception:
             pass
         return False
-    
+
     @property
     def client(self) -> aioredis.Redis:
         """获取 Redis 客户端"""
         self._ensure_initialized()
         return self._client
-    
+
     def get_pool_stats(self) -> dict:
         """获取连接池状态"""
         if not self._pool:
             return {"status": "not_initialized"}
-        
+
         return {
             "max_connections": self._pool.max_connections,
             # ConnectionPool 的具体统计取决于 redis-py 版本
         }
-    
+
     # ==================== 分布式锁 ====================
-    
+
     def dist_lock(
         self,
         key: str,
@@ -254,7 +262,7 @@ class RedisManager(BaseManager):
             retry_interval=retry_interval,
             retry_times=retry_times,
         )
-    
+
     async def try_lock(
         self,
         key: str,
@@ -270,9 +278,9 @@ class RedisManager(BaseManager):
         if await lock.acquire():
             return lock
         return None
-    
+
     # ==================== 任务队列 ====================
-    
+
     async def enqueue_task(self, task_data: dict, queue: Optional[str] = None) -> None:
         """
         将任务推入队列
@@ -283,8 +291,8 @@ class RedisManager(BaseManager):
         """
         self._ensure_initialized()
         queue = queue or self._config.task_queue
-        await self._client.lpush(queue, json.dumps(task_data))
-    
+        await self._client.lpush(queue, json.dumps(task_data, default=str))
+
     async def dequeue_task(
         self,
         queue: Optional[str] = None,
@@ -302,20 +310,20 @@ class RedisManager(BaseManager):
         """
         self._ensure_initialized()
         queue = queue or self._config.task_queue
-        
+
         result = await self._client.brpop(queue, timeout=timeout)
         if result:
             return result[1]  # (queue_name, data)
         return None
-    
+
     async def get_queue_length(self, queue: Optional[str] = None) -> int:
         """获取队列长度"""
         self._ensure_initialized()
         queue = queue or self._config.task_queue
         return await self._client.llen(queue)
-    
+
     # ==================== 发布订阅 ====================
-    
+
     async def publish_result(self, task_id: str, result: Any) -> None:
         """
         发布任务结果
@@ -326,14 +334,14 @@ class RedisManager(BaseManager):
         """
         self._ensure_initialized()
         channel = f"{self._config.result_channel_prefix}:{task_id}"
-        
+
         if hasattr(result, "model_dump"):
             data = result.model_dump(mode="json")
         else:
             data = result
-        
+
         await self._client.publish(channel, json.dumps(data, default=str))
-    
+
     async def subscribe_result(
         self,
         task_id: str,
@@ -351,21 +359,21 @@ class RedisManager(BaseManager):
         """
         self._ensure_initialized()
         channel = f"{self._config.result_channel_prefix}:{task_id}"
-        
+
         pubsub = self._client.pubsub()
         await pubsub.subscribe(channel)
-        
+
         async def listener():
             async for message in pubsub.listen():
                 if message["type"] == "message":
                     data = json.loads(message["data"])
                     callback(data)
-        
+
         asyncio.create_task(listener())
         return pubsub
-    
+
     # ==================== 节点注册与心跳 ====================
-    
+
     async def register_node(
         self,
         node_id: str,
@@ -383,7 +391,7 @@ class RedisManager(BaseManager):
         self._ensure_initialized()
         key = f"{self._config.node_registry_prefix}:{node_id}"
         await self._client.setex(key, ttl, json.dumps(node_info, default=str))
-    
+
     async def heartbeat(
         self,
         node_id: str,
@@ -394,7 +402,7 @@ class RedisManager(BaseManager):
         心跳续期 (与 register_node 相同，语义更清晰)
         """
         await self.register_node(node_id, node_info, ttl)
-    
+
     async def unregister_node(self, node_id: str) -> bool:
         """
         注销节点
@@ -406,7 +414,7 @@ class RedisManager(BaseManager):
         key = f"{self._config.node_registry_prefix}:{node_id}"
         result = await self._client.delete(key)
         return result > 0
-    
+
     async def get_all_nodes(self, node_type: Optional[str] = None) -> list[dict]:
         """
         获取所有活跃节点
@@ -419,7 +427,7 @@ class RedisManager(BaseManager):
         """
         self._ensure_initialized()
         pattern = f"{self._config.node_registry_prefix}:*"
-        
+
         nodes = []
         async for key in self._client.scan_iter(match=pattern):
             data = await self._client.get(key)
@@ -427,9 +435,9 @@ class RedisManager(BaseManager):
                 node_info = json.loads(data)
                 if node_type is None or node_info.get("node_type") == node_type:
                     nodes.append(node_info)
-        
+
         return nodes
-    
+
     async def get_node(self, node_id: str) -> Optional[dict]:
         """获取指定节点信息"""
         self._ensure_initialized()
@@ -438,14 +446,14 @@ class RedisManager(BaseManager):
         if data:
             return json.loads(data)
         return None
-    
+
     # ==================== 缓存 ====================
-    
+
     async def cache_get(self, key: str) -> Optional[str]:
         """获取缓存"""
         self._ensure_initialized()
         return await self._client.get(f"cache:{key}")
-    
+
     async def cache_set(
         self,
         key: str,
@@ -459,18 +467,18 @@ class RedisManager(BaseManager):
             await self._client.setex(cache_key, ttl, value)
         else:
             await self._client.set(cache_key, value)
-    
+
     async def cache_delete(self, key: str) -> None:
         """删除缓存"""
         self._ensure_initialized()
         await self._client.delete(f"cache:{key}")
-    
+
     # ==================== 实时市场数据 ====================
-    
+
     # Redis Key 前缀
     REALTIME_MARKET_KEY = "realtime:market"
     REALTIME_MARKET_TTL = 3600  # 1小时过期（交易时间会持续更新）
-    
+
     async def set_realtime_market_data(self, data: dict) -> None:
         """
         存储实时市场数据（三大指数 + 涨跌统计）
@@ -498,7 +506,7 @@ class RedisManager(BaseManager):
             json.dumps(data, default=str)
         )
         self.logger.debug(f"Set realtime market data: up={data.get('up_count')}, down={data.get('down_count')}")
-    
+
     async def get_realtime_market_data(self) -> Optional[dict]:
         """
         获取实时市场数据
@@ -511,17 +519,17 @@ class RedisManager(BaseManager):
         if data:
             return json.loads(data)
         return None
-    
+
     async def delete_realtime_market_data(self) -> None:
         """删除实时市场数据（用于收盘后清理）"""
         self._ensure_initialized()
         await self._client.delete(self.REALTIME_MARKET_KEY)
 
     # ==================== 热点新闻 ====================
-    
+
     HOT_NEWS_KEY_PREFIX = "hot_news"
     HOT_NEWS_TTL = 7200  # 2小时过期
-    
+
     async def set_hot_news(self, source: str, news_list: list[dict]) -> None:
         """
         存储热点新闻
@@ -537,9 +545,9 @@ class RedisManager(BaseManager):
             "news": news_list,
             "updated_at": datetime.now().isoformat(),
         }
-        await self._client.setex(key, self.HOT_NEWS_TTL, json.dumps(data, ensure_ascii=False))
+        await self._client.setex(key, self.HOT_NEWS_TTL, json.dumps(data, ensure_ascii=False, default=str))
         self.logger.debug(f"Set hot news: source={source}, count={len(news_list)}")
-    
+
     async def get_hot_news(self, source: str) -> Optional[dict]:
         """
         获取指定来源的热点新闻
@@ -556,7 +564,7 @@ class RedisManager(BaseManager):
         if data:
             return json.loads(data)
         return None
-    
+
     async def get_all_hot_news(self) -> dict[str, dict]:
         """
         获取所有来源的热点新闻
@@ -567,7 +575,7 @@ class RedisManager(BaseManager):
         self._ensure_initialized()
         pattern = f"{self.HOT_NEWS_KEY_PREFIX}:*"
         keys = await self._client.keys(pattern)
-        
+
         result = {}
         if keys:
             for key in keys:
@@ -575,9 +583,9 @@ class RedisManager(BaseManager):
                 data = await self._client.get(key)
                 if data:
                     result[source] = json.loads(data)
-        
+
         return result
-    
+
     async def get_hot_news_stats(self) -> dict:
         """
         获取热点新闻统计
@@ -587,10 +595,10 @@ class RedisManager(BaseManager):
         """
         self._ensure_initialized()
         all_news = await self.get_all_hot_news()
-        
+
         stats = []
         total = 0
-        
+
         for source, data in all_news.items():
             count = len(data.get("news", []))
             total += count
@@ -600,9 +608,9 @@ class RedisManager(BaseManager):
                 "count": count,
                 "updated_at": data.get("updated_at", ""),
             })
-        
+
         return {"stats": stats, "total": total}
-    
+
     async def delete_hot_news(self, source: Optional[str] = None) -> int:
         """
         删除热点新闻
@@ -614,7 +622,7 @@ class RedisManager(BaseManager):
             删除的 key 数量
         """
         self._ensure_initialized()
-        
+
         if source:
             key = f"{self.HOT_NEWS_KEY_PREFIX}:{source}"
             return await self._client.delete(key)

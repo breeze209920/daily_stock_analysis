@@ -2249,7 +2249,13 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             },
         )
 
-    def test_openapi_declares_backtest_phase_filter_enum_and_400(self) -> None:
+    def test_openapi_declares_backtest_endpoints_contract(self) -> None:
+        """Backtest API is served by src/nodes/web/api/backtest.py only.
+
+        The legacy Celery-based api.v1.endpoints.backtest router was removed;
+        the OpenAPI contract must expose the current RPC-based surface
+        (submit / status / result / history) exactly once.
+        """
         if create_app is None:
             self.skipTest("fastapi is not installed in this test environment")
 
@@ -2257,26 +2263,26 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             app = create_app(static_dir=Path(temp_dir))
             paths = app.openapi()["paths"]
 
-        for path in (
-            "/api/v1/backtest/results",
-            "/api/v1/backtest/performance",
-            "/api/v1/backtest/performance/{code}",
-        ):
-            operation = paths[path]["get"]
-            self.assertIn("400", operation["responses"])
-            params = {param["name"]: param for param in operation["parameters"]}
-            schema = params["analysis_phase"]["schema"]
-            enum_values = set()
-            stack = [schema]
-            while stack:
-                current = stack.pop()
-                if not isinstance(current, dict):
-                    continue
-                enum_values.update(current.get("enum") or [])
-                stack.extend(current.get("anyOf") or [])
-                stack.extend(current.get("oneOf") or [])
+        expected = {
+            "/api/v1/backtest/submit": "post",
+            "/api/v1/backtest/status/{task_id}": "get",
+            "/api/v1/backtest/result/{task_id}": "get",
+            "/api/v1/backtest/history": "get",
+        }
+        for path, method in expected.items():
+            self.assertIn(path, paths)
+            self.assertIn(method, paths[path])
 
-            self.assertEqual(enum_values, {"premarket", "intraday", "postmarket", "unknown"})
+        # The legacy duplicated router must not re-register /submit or /status.
+        self.assertEqual(
+            paths["/api/v1/backtest/submit"]["post"]["operationId"],
+            "submit_backtest_api_v1_backtest_submit_post",
+        )
+
+        # A task_id path param must exist on status/result endpoints.
+        for path in ("/api/v1/backtest/status/{task_id}", "/api/v1/backtest/result/{task_id}"):
+            params = {param["name"]: param for param in paths[path]["get"]["parameters"]}
+            self.assertIn("task_id", params)
 
     def test_market_review_endpoint_accepts_omitted_body(self) -> None:
         if create_app is None or analysis_endpoint_module is None:
@@ -3191,12 +3197,21 @@ class BatchTaskQueueContractTestCase(unittest.TestCase):
         self.assertEqual(queue._analyzing_stocks, {})
         self.assertEqual(queue._futures, {})
 
-    def test_batch_submit_broadcasts_task_created_while_queue_lock_is_held(self) -> None:
+    def test_batch_submit_broadcasts_task_created_after_batch_locked_phase(self) -> None:
+        """Batch submission emits one task_created per accepted task.
+
+        Broadcasting intentionally happens *after* the batch mutation phase
+        (outside ``_data_lock``) so subscriber callbacks cannot deadlock by
+        re-entering the data lock; the events must still be emitted in
+        submission order before the worker can emit task_started.
+        """
         queue = AnalysisTaskQueue(max_workers=1)
         queue._executor = type("ExecutorStub", (), {"submit": lambda self, *args, **kwargs: Future()})()
         lock_states = []
+        event_order = []
 
         def record_broadcast(event_type, data):
+            event_order.append(event_type)
             if event_type == "task_created":
                 lock_states.append(queue._data_lock._is_owned())
 
@@ -3206,7 +3221,10 @@ class BatchTaskQueueContractTestCase(unittest.TestCase):
 
         self.assertEqual(len(accepted), 2)
         self.assertEqual(duplicates, [])
-        self.assertEqual(lock_states, [True, True])
+        # Broadcasts happen outside _data_lock (deliberate, avoids lock nesting),
+        # and both task_created events are emitted in submission order.
+        self.assertEqual(lock_states, [False, False])
+        self.assertEqual(event_order, ["task_created", "task_created"])
 
     def test_update_task_progress_broadcasts_task_progress_event(self) -> None:
         queue = AnalysisTaskQueue(max_workers=1)

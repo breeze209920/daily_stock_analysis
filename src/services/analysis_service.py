@@ -41,12 +41,12 @@ class AnalysisService:
     
     封装股票分析相关的业务逻辑
     """
-    
+
     def __init__(self):
         """初始化分析服务"""
         self.repo = AnalysisRepository()
         self.last_error: Optional[str] = None
-    
+
     def analyze_stock(
         self,
         stock_code: str,
@@ -85,7 +85,7 @@ class AnalysisService:
             from src.config import get_config
             from src.core.pipeline import StockAnalysisPipeline
             from src.enums import ReportType
-            
+
             # 生成 query_id
             if query_id is None:
                 query_id = uuid.uuid4().hex
@@ -98,14 +98,14 @@ class AnalysisService:
                     stock_code=stock_code,
                     trigger_source=query_source or "api",
                 )
-            
+
             # 获取配置
             config = get_config()
             normalized_report_language = normalize_report_language(report_language, default="")
             if normalized_report_language:
                 config = copy.copy(config)
                 config.report_language = normalized_report_language
-            
+
             # 创建分析流水线
             pipeline = StockAnalysisPipeline(
                 config=config,
@@ -117,10 +117,10 @@ class AnalysisService:
                 analysis_phase=analysis_phase,
                 portfolio_context=portfolio_context,
             )
-            
+
             # 确定报告类型 (API: simple/detailed/full/brief -> ReportType)
             rt = ReportType.from_str(report_type)
-            
+
             # 执行分析
             result = pipeline.process_single_stock(
                 code=stock_code,
@@ -129,7 +129,7 @@ class AnalysisService:
                 report_type=rt,
                 force_refresh=force_refresh,
             )
-            
+
             if result is None:
                 logger.warning(f"分析股票 {stock_code} 返回空结果")
                 self.last_error = self.last_error or f"分析股票 {stock_code} 返回空结果"
@@ -139,10 +139,10 @@ class AnalysisService:
                 self.last_error = getattr(result, "error_message", None) or f"分析股票 {stock_code} 失败"
                 logger.warning(f"分析股票 {stock_code} 未成功完成: {self.last_error}")
                 return None
-            
+
             # 构建响应
             return self._build_analysis_response(result, query_id, report_type=rt.value)
-            
+
         except Exception as e:
             self.last_error = str(e)
             logger.error(f"分析股票 {stock_code} 失败: {e}", exc_info=True)
@@ -150,10 +150,10 @@ class AnalysisService:
         finally:
             if diag_token is not None:
                 reset_run_diagnostic_context(diag_token)
-    
+
     def _build_analysis_response(
-        self, 
-        result: Any, 
+        self,
+        result: Any,
         query_id: str,
         report_type: str = "detailed",
     ) -> Dict[str, Any]:
@@ -172,7 +172,7 @@ class AnalysisService:
         sniper_points = {}
         if hasattr(result, 'get_sniper_points'):
             sniper_points = result.get_sniper_points() or {}
-        
+
         # 计算情绪标签
         report_language = normalize_report_language(getattr(result, "report_language", "zh"))
         sentiment_label = get_sentiment_label(result.sentiment_score, report_language)
@@ -206,7 +206,7 @@ class AnalysisService:
             query_id=query_id,
             stock_code=result.code,
         )
-        
+
         # 构建报告结构
         report = {
             "meta": {
@@ -243,7 +243,7 @@ class AnalysisService:
                 "risk_warning": result.risk_warning,
             }
         }
-        
+
         return {
             "query_id": query_id,
             "trace_id": trace_id,

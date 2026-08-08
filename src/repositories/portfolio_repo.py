@@ -24,7 +24,7 @@ from src.storage import (
     PortfolioPosition,
     PortfolioPositionLot,
     PortfolioTrade,
-    PortfolioTrade,
+    StockDaily,
 )
 from src.clickhouse_client import clickhouse_manager
 
@@ -713,6 +713,12 @@ class PortfolioRepository:
         return close[0] if close is not None else None
 
     def get_latest_close_with_date(self, symbol: str, as_of: date) -> Optional[Tuple[float, date]]:
+        """Return the latest close price for ``symbol`` on or before ``as_of``.
+
+        ClickHouse is the primary store; when it is unavailable or has no rows
+        (e.g. local development or test environments that seed the SQLite
+        ``stock_daily`` table), fall back to SQLite.
+        """
         try:
             query = f"""
                 SELECT close, date FROM stock_daily
@@ -720,11 +726,27 @@ class PortfolioRepository:
                 ORDER BY date DESC LIMIT 1
             """
             df = clickhouse_manager.query_df(query)
-            if df.is_empty():
-                return None
-            return float(df["close"][0]), df["date"][0].date() if hasattr(df["date"][0], "date") else df["date"][0]
+            if not df.is_empty():
+                return float(df["close"][0]), df["date"][0].date() if hasattr(df["date"][0], "date") else df["date"][0]
         except Exception as e:
             logger.error(f"Error fetching latest close from ClickHouse for {symbol}: {e}")
+
+        return self._get_latest_close_from_sqlite(symbol=symbol, as_of=as_of)
+
+    def _get_latest_close_from_sqlite(self, *, symbol: str, as_of: date) -> Optional[Tuple[float, date]]:
+        try:
+            with self.db.get_session() as session:
+                row = session.execute(
+                    select(StockDaily)
+                    .where(and_(StockDaily.code == symbol, StockDaily.date <= as_of))
+                    .order_by(StockDaily.date.desc())
+                    .limit(1)
+                ).scalar_one_or_none()
+            if row is None or row.close is None:
+                return None
+            return float(row.close), row.date
+        except Exception as e:
+            logger.error(f"Error fetching latest close from SQLite for {symbol}: {e}")
             return None
 
     def save_fx_rate(

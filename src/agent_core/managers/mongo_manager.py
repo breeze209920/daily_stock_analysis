@@ -8,11 +8,11 @@ MongoDB 管理器
 - 聚合查询
 """
 
-from typing import Optional, Any, List, Dict, Tuple
+from typing import Optional, List, Tuple
 from datetime import datetime
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
-from pymongo import ASCENDING, DESCENDING, IndexModel, UpdateOne, InsertOne
+from pymongo import ASCENDING, DESCENDING, IndexModel, UpdateOne
 from pymongo.errors import OperationFailure
 
 from src.agent_core.base import BaseManager
@@ -28,36 +28,36 @@ class MongoManager(BaseManager):
     - 索引自动创建
     - 高性能批量写入
     """
-    
+
     def __init__(self):
         super().__init__()
         self._client: Optional[AsyncIOMotorClient] = None
         self._db: Optional[AsyncIOMotorDatabase] = None
         self._config = settings.mongo
-    
+
     async def initialize(self) -> None:
         """初始化 MongoDB 连接"""
         if self._initialized:
             return
-        
+
         self.logger.info(
             f"Connecting to MongoDB: {self._config.host}:{self._config.port} "
             f"(pool_size={self._config.max_pool_size})"
         )
-        
+
         self._client = AsyncIOMotorClient(
             self._config.url,
             maxPoolSize=self._config.max_pool_size,
         )
         self._db = self._client[self._config.database]
-        
+
         try:
             # 测试连接
             await self._client.admin.command("ping")
-            
+
             # 创建索引
             await self._ensure_indexes()
-            
+
             self._initialized = True
             self.logger.info("MongoDB connected ✓")
         except Exception as e:
@@ -65,17 +65,17 @@ class MongoManager(BaseManager):
             self._client = None
             self._db = None
             self._initialized = True
-    
+
     async def shutdown(self) -> None:
         """关闭连接"""
         if self._client:
             self._client.close()
             self._client = None
             self._db = None
-        
+
         self._initialized = False
         self.logger.info("MongoDB disconnected")
-    
+
     async def health_check(self) -> bool:
         """健康检查"""
         try:
@@ -85,13 +85,13 @@ class MongoManager(BaseManager):
         except Exception:
             pass
         return False
-    
+
     @property
     def db(self) -> AsyncIOMotorDatabase:
         """获取数据库实例"""
         self._ensure_initialized()
         return self._db
-    
+
     async def _safe_create_indexes(self, collection_name: str, indexes: List[IndexModel]) -> None:
         """安全创建索引，处理索引冲突
         
@@ -118,7 +118,7 @@ class MongoManager(BaseManager):
                 await collection.create_indexes(indexes)
             else:
                 raise
-    
+
     async def create_index(
         self,
         collection_name: str,
@@ -140,7 +140,7 @@ class MongoManager(BaseManager):
         """
         self._ensure_initialized()
         collection = self._db[collection_name]
-        
+
         index_model = IndexModel(keys, unique=unique, **kwargs)
         try:
             result = await collection.create_indexes([index_model])
@@ -165,13 +165,13 @@ class MongoManager(BaseManager):
         在初始化时自动调用，为所有业务表创建必要的索引。
         """
         self.logger.info("Ensuring MongoDB indexes...")
-        
+
         # 用户表
         await self._safe_create_indexes("users", [
             IndexModel([("username", ASCENDING)], unique=True),
             IndexModel([("email", ASCENDING)], unique=True),
         ])
-        
+
         # 任务表
         await self._safe_create_indexes("tasks", [
             IndexModel([("task_id", ASCENDING)], unique=True),
@@ -181,7 +181,7 @@ class MongoManager(BaseManager):
             IndexModel([("trace_id", ASCENDING)]),
             IndexModel([("node_id", ASCENDING)]),
         ])
-        
+
         # 股票基础信息表
         await self._safe_create_indexes("stock_basic", [
             IndexModel([("ts_code", ASCENDING)], unique=True),
@@ -192,7 +192,7 @@ class MongoManager(BaseManager):
             IndexModel([("pe", 1)]),
             IndexModel([("pb", 1)]),
         ])
-        
+
         # 日线数据表 (高频查询)
         await self._safe_create_indexes("stock_daily", [
             IndexModel(
@@ -201,7 +201,7 @@ class MongoManager(BaseManager):
             ),
             IndexModel([("trade_date", DESCENDING)]),
         ])
-        
+
         # 指数基础信息表
         await self._safe_create_indexes("index_basic", [
             IndexModel([("ts_code", ASCENDING)], unique=True),
@@ -209,7 +209,7 @@ class MongoManager(BaseManager):
             IndexModel([("market", ASCENDING)]),
             IndexModel([("index_type", ASCENDING)]),
         ])
-        
+
         # 指数日线数据表 (高频查询)
         await self._safe_create_indexes("index_daily", [
             IndexModel(
@@ -218,7 +218,7 @@ class MongoManager(BaseManager):
             ),
             IndexModel([("trade_date", DESCENDING)]),
         ])
-        
+
         # 行业资金流向表
         await self._safe_create_indexes("moneyflow_industry", [
             IndexModel(
@@ -229,7 +229,7 @@ class MongoManager(BaseManager):
             IndexModel([("name", ASCENDING)]),
             IndexModel([("net_amount", DESCENDING)]),
         ])
-        
+
         # 概念板块资金流向表
         await self._safe_create_indexes("moneyflow_concept", [
             IndexModel(
@@ -240,7 +240,7 @@ class MongoManager(BaseManager):
             IndexModel([("name", ASCENDING)]),
             IndexModel([("net_amount", DESCENDING)]),
         ])
-        
+
         # 涨跌停数据表
         await self._safe_create_indexes("limit_list", [
             IndexModel(
@@ -252,7 +252,7 @@ class MongoManager(BaseManager):
             IndexModel([("industry", ASCENDING)]),
             IndexModel([("limit_times", DESCENDING)]),
         ])
-        
+
         # 板块/行业排名表
         await self._safe_create_indexes("sector_ranking", [
             IndexModel(
@@ -262,12 +262,12 @@ class MongoManager(BaseManager):
             IndexModel([("trade_date", DESCENDING)]),
             IndexModel([("ranking_type", ASCENDING)]),
         ])
-        
+
         # 每日统计表
         await self._safe_create_indexes("daily_stats", [
             IndexModel([("trade_date", DESCENDING)], unique=True),
         ])
-        
+
         # 每日指标表 (PE/PB/换手率/市值等)
         await self._safe_create_indexes("daily_basic", [
             IndexModel(
@@ -279,13 +279,13 @@ class MongoManager(BaseManager):
             IndexModel([("pb", ASCENDING)]),
             IndexModel([("total_mv", DESCENDING)]),
         ])
-        
+
         # 市场分析表 (情绪周期分析结果)
         await self._safe_create_indexes("market_analysis", [
             IndexModel([("trade_date", DESCENDING)], unique=True),
             IndexModel([("cycle", ASCENDING)]),
         ])
-        
+
         # 新闻表
         await self._safe_create_indexes("news", [
             IndexModel([("_key", ASCENDING)], unique=True, sparse=True),
@@ -295,29 +295,29 @@ class MongoManager(BaseManager):
             IndexModel([("event_id", ASCENDING)], sparse=True),
             IndexModel([("title", "text"), ("content", "text")]),
         ])
-        
+
         # 策略表
         await self._safe_create_indexes("strategies", [
             IndexModel([("strategy_id", ASCENDING)], unique=True),
             IndexModel([("user_id", ASCENDING)]),
         ])
-        
+
         # 数据同步记录表 (每个 sync_type 只保留一条记录)
         await self._safe_create_indexes("sync_records", [
             IndexModel([("sync_type", ASCENDING)], unique=True),
         ])
-        
+
         self.logger.info("MongoDB indexes ensured")
-    
+
     # ==================== 通用 CRUD ====================
-    
+
     async def insert_one(self, collection: str, document: dict) -> str:
         """插入单条文档"""
         self._ensure_initialized()
         document["created_at"] = datetime.utcnow()
         result = await self._db[collection].insert_one(document)
         return str(result.inserted_id)
-    
+
     async def insert_many(self, collection: str, documents: List[dict]) -> List[str]:
         """批量插入"""
         self._ensure_initialized()
@@ -326,17 +326,7 @@ class MongoManager(BaseManager):
             doc["created_at"] = now
         result = await self._db[collection].insert_many(documents)
         return [str(id) for id in result.inserted_ids]
-    
-    async def find_one(
-        self,
-        collection: str,
-        filter: dict,
-        projection: Optional[dict] = None,
-    ) -> Optional[dict]:
-        """查询单条文档"""
-        self._ensure_initialized()
-        return await self._db[collection].find_one(filter, projection)
-    
+
     async def find_many(
         self,
         collection: str,
@@ -348,18 +338,18 @@ class MongoManager(BaseManager):
     ) -> List[dict]:
         """查询多条文档"""
         self._ensure_initialized()
-        
+
         cursor = self._db[collection].find(filter, projection)
-        
+
         if sort:
             cursor = cursor.sort(sort)
         if skip:
             cursor = cursor.skip(skip)
         if limit:
             cursor = cursor.limit(limit)
-        
+
         return await cursor.to_list(length=limit or None)
-    
+
     async def update_one(
         self,
         collection: str,
@@ -369,23 +359,23 @@ class MongoManager(BaseManager):
     ) -> int:
         """更新单条文档"""
         self._ensure_initialized()
-        
+
         # 检查是否包含任何 MongoDB 更新操作符
         has_operator = any(key.startswith("$") for key in update.keys())
-        
+
         if not has_operator:
             # 如果没有操作符，自动包装为 $set
             update = {"$set": update}
-        
+
         # 添加 updated_at 时间戳
         if "$set" in update:
             update["$set"]["updated_at"] = datetime.utcnow()
         else:
             update["$set"] = {"updated_at": datetime.utcnow()}
-        
+
         result = await self._db[collection].update_one(filter, update, upsert=upsert)
         return result.modified_count
-    
+
     async def update_many(
         self,
         collection: str,
@@ -394,40 +384,40 @@ class MongoManager(BaseManager):
     ) -> int:
         """更新多条文档"""
         self._ensure_initialized()
-        
+
         # 检查是否包含任何 MongoDB 更新操作符
         has_operator = any(key.startswith("$") for key in update.keys())
-        
+
         if not has_operator:
             # 如果没有操作符，自动包装为 $set
             update = {"$set": update}
-        
+
         # 添加 updated_at 时间戳
         if "$set" in update:
             update["$set"]["updated_at"] = datetime.utcnow()
         else:
             update["$set"] = {"updated_at": datetime.utcnow()}
-        
+
         result = await self._db[collection].update_many(filter, update)
         return result.modified_count
-    
+
     async def delete_one(self, collection: str, filter: dict) -> int:
         """删除单条文档"""
         self._ensure_initialized()
         result = await self._db[collection].delete_one(filter)
         return result.deleted_count
-    
+
     async def delete_many(self, collection: str, filter: dict) -> int:
         """删除多条文档"""
         self._ensure_initialized()
         result = await self._db[collection].delete_many(filter)
         return result.deleted_count
-    
+
     async def count(self, collection: str, filter: dict) -> int:
         """统计数量"""
         self._ensure_initialized()
         return await self._db[collection].count_documents(filter)
-    
+
     async def aggregate(
         self,
         collection: str,
@@ -437,9 +427,9 @@ class MongoManager(BaseManager):
         self._ensure_initialized()
         cursor = self._db[collection].aggregate(pipeline)
         return await cursor.to_list(length=None)
-    
+
     # ==================== 高性能批量写入 ====================
-    
+
     async def bulk_upsert(
         self,
         collection: str,
@@ -467,20 +457,20 @@ class MongoManager(BaseManager):
             }
         """
         self._ensure_initialized()
-        
+
         if not documents:
             return {"matched": 0, "modified": 0, "upserted": 0, "total": 0}
-        
+
         total_matched = 0
         total_modified = 0
         total_upserted = 0
-        
+
         now = datetime.utcnow()
-        
+
         # 分批处理
         for i in range(0, len(documents), batch_size):
             batch = documents[i:i + batch_size]
-            
+
             operations = []
             for doc in batch:
                 doc["updated_at"] = now
@@ -493,23 +483,23 @@ class MongoManager(BaseManager):
                         upsert=True,
                     )
                 )
-            
+
             result = await self._db[collection].bulk_write(
                 operations,
                 ordered=False,  # 无序执行，提高性能
             )
-            
+
             total_matched += result.matched_count
             total_modified += result.modified_count
             total_upserted += result.upserted_count
-        
+
         return {
             "matched": total_matched,
             "modified": total_modified,
             "upserted": total_upserted,
             "total": len(documents),
         }
-    
+
     async def bulk_insert(
         self,
         collection: str,
@@ -530,19 +520,19 @@ class MongoManager(BaseManager):
             插入的文档数
         """
         self._ensure_initialized()
-        
+
         if not documents:
             return 0
-        
+
         now = datetime.utcnow()
         total_inserted = 0
-        
+
         for i in range(0, len(documents), batch_size):
             batch = documents[i:i + batch_size]
-            
+
             for doc in batch:
                 doc["created_at"] = now
-            
+
             try:
                 result = await self._db[collection].insert_many(
                     batch,
@@ -552,11 +542,11 @@ class MongoManager(BaseManager):
             except Exception as e:
                 # 如果是 unordered 模式，可能部分成功
                 self.logger.warning(f"Bulk insert partial failure: {e}")
-        
+
         return total_inserted
-    
+
     # ==================== 数据同步辅助 ====================
-    
+
     async def record_sync(
         self,
         sync_type: str,
@@ -584,7 +574,7 @@ class MongoManager(BaseManager):
             },
             upsert=True,
         )
-    
+
     async def is_synced(self, sync_type: str, sync_date: str, granularity: str = "day") -> bool:
         """
         检查指定日期是否已同步
@@ -604,14 +594,14 @@ class MongoManager(BaseManager):
         if not record:
             return False
         last_sync = record.get("sync_date", "")
-        
+
         if granularity == "month":
             # 按月比较: 只比较 YYYYMM
             return sync_date[:6] <= last_sync[:6]
         else:
             # 按天比较
             return sync_date <= last_sync
-    
+
     async def get_last_sync_date(self, sync_type: str) -> Optional[str]:
         """
         获取最后同步日期
@@ -627,7 +617,7 @@ class MongoManager(BaseManager):
             {"sync_type": sync_type},
         )
         return record.get("sync_date") if record else None
-    
+
     async def find_one(
         self,
         collection: str,
@@ -645,12 +635,12 @@ class MongoManager(BaseManager):
             sort: 排序规则
         """
         self._ensure_initialized()
-        
+
         if sort:
             cursor = self._db[collection].find(filter, projection).sort(sort).limit(1)
             results = await cursor.to_list(length=1)
             return results[0] if results else None
-        
+
         return await self._db[collection].find_one(filter, projection)
 
 

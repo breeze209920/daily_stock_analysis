@@ -134,7 +134,7 @@ class AnalyzerNewsPromptTestCase(unittest.TestCase):
             self.assertIn('"watch_conditions"', prompt)
             self.assertIn('"data_limitations"', prompt)
             self.assertIn("quote/daily_bars/technical 存在 stale、fallback、missing、fetch_failed、partial 或 estimated", prompt)
-            self.assertIn("`confidence_level` 不得为高", prompt)
+            self.assertIn("`confidence_level` 强制不得为“高”", prompt)
 
     def test_analysis_prompt_contains_actionability_guardrails(self) -> None:
         with patch.object(GeminiAnalyzer, "_init_litellm", return_value=None):
@@ -142,10 +142,10 @@ class AnalyzerNewsPromptTestCase(unittest.TestCase):
 
         prompt = analyzer._get_analysis_system_prompt("zh", stock_code="002812")
 
-        self.assertIn("可操作性与稳定性约束", prompt)
+        self.assertIn("可操作性约束", prompt)
         self.assertIn("不得仅因为单日涨跌", prompt)
-        self.assertIn("支撑/压力位", prompt)
-        self.assertIn("洗盘观察", prompt)
+        self.assertIn("支撑压力", prompt)
+        self.assertIn("不得在破位初期抱有侥幸心理", prompt)
 
     def test_analysis_prompt_score_scale_splits_reduce_and_sell_bands(self) -> None:
         for legacy in (False, True):

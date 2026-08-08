@@ -14,7 +14,7 @@ import time
 from typing import Optional
 
 from src.config import Config
-from src.formatters import chunk_content_by_max_bytes
+from src.formatters import chunk_markdown_preserving_blocks, format_wechat_markdown
 
 
 logger = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 WECHAT_IMAGE_MAX_BYTES = 2 * 1024 * 1024
 
 class WechatSender:
-    
+
     def __init__(self, config: Config):
         """
         初始化企业微信配置
@@ -36,7 +36,7 @@ class WechatSender:
         self._wechat_max_bytes = getattr(config, 'wechat_max_bytes', 4000)
         self._wechat_msg_type = getattr(config, 'wechat_msg_type', 'markdown')
         self._webhook_verify_ssl = getattr(config, 'webhook_verify_ssl', True)
-        
+
     def send_to_wechat(self, content: str, *, timeout_seconds: Optional[float] = None) -> bool:
         """
         推送消息到企业微信机器人
@@ -73,19 +73,23 @@ class WechatSender:
         if not self._wechat_url:
             logger.warning("企业微信 Webhook 未配置，跳过推送")
             return False
-        
+
         # 根据消息类型动态限制上限，避免 text 类型超过企业微信 2048 字节限制
         if self._wechat_msg_type == 'text':
             max_bytes = min(self._wechat_max_bytes, 2000)  # 预留一定字节给系统/分页标记
         else:
             max_bytes = self._wechat_max_bytes  # markdown 默认 4000 字节
-        
+
+        # Format markdown for WeChat (handle tables)
+        if self._wechat_msg_type != 'text':
+            content = format_wechat_markdown(content)
+            
         # 检查字节长度，超长则分批发送
         content_bytes = len(content.encode('utf-8'))
         if content_bytes > max_bytes:
             logger.info(f"消息内容超长({content_bytes}字节/{len(content)}字符)，将分批发送")
             return self._send_wechat_chunked(content, max_bytes)
-        
+
         try:
             return self._send_wechat_message(content, timeout_seconds=timeout_seconds)
         except Exception as e:
@@ -124,18 +128,18 @@ class WechatSender:
         except Exception as e:
             logger.error("企业微信图片发送异常: %s", e)
             return False
-    
+
     def _send_wechat_message(self, content: str, *, timeout_seconds: Optional[float] = None) -> bool:
         """发送企业微信消息"""
         payload = self._gen_wechat_payload(content)
-        
+
         response = requests.post(
             self._wechat_url,
             json=payload,
             timeout=timeout_seconds or 10,
             verify=self._webhook_verify_ssl
         )
-        
+
         if response.status_code == 200:
             result = response.json()
             if result.get('errcode') == 0:
@@ -147,7 +151,7 @@ class WechatSender:
         else:
             logger.error(f"企业微信请求失败: {response.status_code}")
             return False
-        
+
     def _send_wechat_chunked(self, content: str, max_bytes: int) -> bool:
         """
         分批发送长消息到企业微信
@@ -161,16 +165,20 @@ class WechatSender:
         Returns:
             是否全部发送成功
         """
-        chunks = chunk_content_by_max_bytes(content, max_bytes, add_page_marker=True)
+        chunks = chunk_markdown_preserving_blocks(content, max_bytes)
         total_chunks = len(chunks)
         success_count = 0
         for i, chunk in enumerate(chunks):
+            # 添加分页标记，避免单调
+            if total_chunks > 1:
+                chunk = f"{chunk}\n\n*(Page {i+1}/{total_chunks})*"
             if self._send_wechat_message(chunk):
                 success_count += 1
             else:
                 logger.error(f"企业微信第 {i+1}/{total_chunks} 批发送失败")
             if i < total_chunks - 1:
-                time.sleep(1)
+                # 缩短同步sleep或通过外部队列限流，这里临时缩短防止完全占死线程池
+                time.sleep(0.2)
         return success_count == len(chunks)
 
     def _gen_wechat_payload(self, content: str) -> dict:

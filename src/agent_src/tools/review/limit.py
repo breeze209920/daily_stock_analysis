@@ -4,7 +4,7 @@
 提供涨停概况、连板天梯、涨停列表等查询功能。
 """
 
-from typing import Optional, List
+from typing import Optional
 from src.agent_src.tools.registry import tool
 
 
@@ -25,13 +25,13 @@ async def get_limit_overview(trade_date: Optional[str] = None) -> dict:
         涨停概况数据
     """
     from src.agent_core.managers import mongo_manager, data_source_manager
-    
+
     try:
         if not trade_date:
             trade_date, _ = await data_source_manager.get_latest_trade_date()
-        
+
         db = mongo_manager.db
-        
+
         result = {
             "trade_date": trade_date,
             "limit_up": 0,
@@ -41,7 +41,7 @@ async def get_limit_overview(trade_date: Optional[str] = None) -> dict:
             "first_board": 0,
             "continuous_board": 0,
         }
-        
+
         # 1. 涨跌停统计
         limit_up_count = await db["review_limit"].count_documents({
             "trade_date": trade_date,
@@ -51,38 +51,40 @@ async def get_limit_overview(trade_date: Optional[str] = None) -> dict:
             "trade_date": trade_date,
             "limit": "D"
         })
-        
+
         result["limit_up"] = limit_up_count
         result["limit_down"] = limit_down_count
-        
+
         # 2. 炸板率（需要从涨停列表中统计）
         limit_list = await db["review_limit"].find({
             "trade_date": trade_date,
             "limit": "U"
         }).to_list(None)
-        
+        limit_list = limit_list or []
+
         broken_count = sum(1 for item in limit_list if (item.get("open_times") or 0) > 0)
         if limit_up_count > 0:
             result["broken_rate"] = round(broken_count / limit_up_count * 100, 1)
-        
+
         # 3. 连板天梯分布
         step_data = await db["review_limit_step"].find({
             "trade_date": trade_date
         }).to_list(None)
-        
+        step_data = step_data or []
+
         step_dist = {}
         for item in step_data:
             step = item.get("step", 1)
             if step not in step_dist:
                 step_dist[step] = 0
             step_dist[step] += 1
-        
+
         result["step_distribution"] = step_dist
         result["first_board"] = step_dist.get(1, 0)
         result["continuous_board"] = sum(
             count for step, count in step_dist.items() if step > 1
         )
-        
+
         # 4. 最高板
         if step_data:
             max_step = max(item.get("step", 1) for item in step_data)
@@ -91,9 +93,9 @@ async def get_limit_overview(trade_date: Optional[str] = None) -> dict:
                 {"ts_code": item.get("ts_code"), "name": item.get("name")}
                 for item in step_data if item.get("step") == max_step
             ]
-        
+
         return result
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -119,46 +121,47 @@ async def get_limit_step(
         按连板数分层的股票列表
     """
     from src.agent_core.managers import mongo_manager, data_source_manager
-    
+
     try:
         if not trade_date:
             trade_date, _ = await data_source_manager.get_latest_trade_date()
-        
+
         db = mongo_manager.db
-        
+
         cursor = db["review_limit_step"].find({
             "trade_date": trade_date,
             "step": {"$gte": min_step}
         }).sort("step", -1)
-        
+
         records = await cursor.to_list(None)
-        
+        records = records or []
+
         # 按连板数分组
         step_groups = {}
         for r in records:
             step = r.get("step", 1)
             if step not in step_groups:
                 step_groups[step] = []
-            
+
             step_groups[step].append({
                 "ts_code": r.get("ts_code"),
                 "name": r.get("name"),
                 "close": r.get("close"),
                 "pct_chg": r.get("pct_chg"),
             })
-        
+
         # 转换为有序列表
         result_list = [
             {"step": step, "stocks": stocks}
             for step, stocks in sorted(step_groups.items(), reverse=True)
         ]
-        
+
         return {
             "trade_date": trade_date,
             "total": len(records),
             "steps": result_list,
         }
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -188,18 +191,18 @@ async def get_limit_list(
         涨跌停股票列表
     """
     from src.agent_core.managers import mongo_manager, data_source_manager
-    
+
     try:
         if not trade_date:
             trade_date, _ = await data_source_manager.get_latest_trade_date()
-        
+
         db = mongo_manager.db
-        
+
         query = {
             "trade_date": trade_date,
             "limit": limit_type,
         }
-        
+
         # 排序
         sort_map = {
             "first_time": ("first_time", 1),
@@ -207,10 +210,11 @@ async def get_limit_list(
             "limit_times": ("limit_times", -1),
         }
         sort_field, sort_order = sort_map.get(sort_by, ("first_time", 1))
-        
+
         cursor = db["review_limit"].find(query).sort(sort_field, sort_order).limit(limit)
         records = await cursor.to_list(limit)
-        
+        records = records or []
+
         return {
             "trade_date": trade_date,
             "limit_type": "涨停" if limit_type == "U" else "跌停",
@@ -232,7 +236,7 @@ async def get_limit_list(
                 for r in records
             ],
         }
-        
+
     except Exception as e:
         return {"error": str(e)}
 
@@ -258,19 +262,20 @@ async def get_sector_limit_ranking(
         板块涨停排名列表
     """
     from src.agent_core.managers import mongo_manager, data_source_manager
-    
+
     try:
         if not trade_date:
             trade_date, _ = await data_source_manager.get_latest_trade_date()
-        
+
         db = mongo_manager.db
-        
+
         cursor = db["review_sector_limit"].find({
             "trade_date": trade_date
         }).sort("up_num", -1).limit(limit)
-        
+
         records = await cursor.to_list(limit)
-        
+        records = records or []
+
         return {
             "trade_date": trade_date,
             "count": len(records),
@@ -285,6 +290,6 @@ async def get_sector_limit_ranking(
                 for r in records
             ],
         }
-        
+
     except Exception as e:
         return {"error": str(e)}

@@ -1000,11 +1000,24 @@ function findAvailablePort(startPort = 8000, endPort = 8100, host = DESKTOP_BACK
       }
 
       const server = net.createServer();
-      server.once('error', () => {
-        tryPort(port + 1);
+      server.once('error', (err) => {
+        if (err.code === 'EADDRINUSE') {
+          // Probe if it's our own backend
+          const req = http.get(`http://${bindHost === '0.0.0.0' ? '127.0.0.1' : bindHost}:${port}/api/health`, (res) => {
+            if (res.statusCode === 200) {
+              resolve({ port, isExisting: true });
+            } else {
+              tryPort(port + 1);
+            }
+          });
+          req.on('error', () => tryPort(port + 1));
+          req.setTimeout(1000, () => { req.destroy(); tryPort(port + 1); });
+        } else {
+          tryPort(port + 1);
+        }
       });
       server.once('listening', () => {
-        server.close(() => resolve(port));
+        server.close(() => resolve({ port, isExisting: false }));
       });
       server.listen(port, bindHost);
     };
@@ -1867,24 +1880,30 @@ async function createWindow() {
   logStartup(`Backend bind host=${backendBindHost}; desktop connect host=${backendConnectHost}`);
 
   const portFindStartedAt = Date.now();
-  const port = await findAvailablePort(8000, 8100, backendBindHost);
-  logStartup(`Using port ${port} (selected in ${Date.now() - portFindStartedAt}ms)`);
+  const portResult = await findAvailablePort(8000, 8100, backendBindHost);
+  const port = portResult.port;
+  const isExisting = portResult.isExisting;
+  logStartup(`Using port ${port} (selected in ${Date.now() - portFindStartedAt}ms, existing=${isExisting})`);
   logStartup(`App directory=${appDir}`);
 
   const dbPath = path.join(appDir, 'data', 'stock_analysis.db');
   const logDir = path.join(appDir, 'logs');
 
-  try {
-    const launchInfo = startBackend({ port, envFile: envPath, dbPath, logDir, host: backendBindHost });
-    logStartup(`Backend launch mode=${launchInfo.mode}`);
-    logStartup(`Backend launch command=${launchInfo.command}`);
-    logStartup(`Backend launch cwd=${launchInfo.cwd}`);
-    logStartup('Waiting for backend health check');
-  } catch (error) {
-    logStartup(`Backend launch failed: ${String(error)}`);
-    const errorUrl = `file://${loadingPath}?error=${encodeURIComponent(String(error))}`;
-    await mainWindow.loadURL(errorUrl);
-    return;
+  if (!isExisting) {
+    try {
+      const launchInfo = startBackend({ port, envFile: envPath, dbPath, logDir, host: backendBindHost });
+      logStartup(`Backend launch mode=${launchInfo.mode}`);
+      logStartup(`Backend launch command=${launchInfo.command}`);
+      logStartup(`Backend launch cwd=${launchInfo.cwd}`);
+      logStartup('Waiting for backend health check');
+    } catch (error) {
+      logStartup(`Backend launch failed: ${String(error)}`);
+      const errorUrl = `file://${loadingPath}?error=${encodeURIComponent(String(error))}`;
+      await mainWindow.loadURL(errorUrl);
+      return;
+    }
+  } else {
+    logStartup(`Backend is already running on port ${port}, skipping launch.`);
   }
 
   const healthUrl = buildBackendUrl(backendConnectHost, port, '/api/health');

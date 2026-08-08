@@ -103,49 +103,49 @@ class StockDaily(Base):
     支持多股票、多日期的唯一约束
     """
     __tablename__ = 'stock_daily'
-    
+
     # 主键
     id = Column(Integer, primary_key=True, autoincrement=True)
-    
+
     # 股票代码（如 600519, 000001）
     code = Column(String(10), nullable=False, index=True)
-    
+
     # 交易日期
     date = Column(Date, nullable=False, index=True)
-    
+
     # OHLC 数据
     open = Column(Float)
     high = Column(Float)
     low = Column(Float)
     close = Column(Float)
-    
+
     # 成交数据
     volume = Column(Float)  # 成交量（股）
     amount = Column(Float)  # 成交额（元）
     pct_chg = Column(Float)  # 涨跌幅（%）
-    
+
     # 技术指标
     ma5 = Column(Float)
     ma10 = Column(Float)
     ma20 = Column(Float)
     volume_ratio = Column(Float)  # 量比
-    
+
     # 数据来源
     data_source = Column(String(50))  # 记录数据来源（如 AkshareFetcher）
-    
+
     # 更新时间
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
-    
+
     # 唯一约束：同一股票同一日期只能有一条数据
     __table_args__ = (
         UniqueConstraint('code', 'date', name='uix_code_date'),
         Index('ix_code_date', 'code', 'date'),
     )
-    
+
     def __repr__(self):
         return f"<StockDaily(code={self.code}, date={self.date}, close={self.close})>"
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         return {
@@ -707,6 +707,23 @@ class PortfolioFxRate(Base):
     )
 
 
+class StockWatchlist(Base):
+    """用户股票关注列表，支持普通关注与特别关注两个级别。"""
+
+    __tablename__ = 'stock_watchlist'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    symbol = Column(String(32), nullable=False, unique=True, index=True)
+    market = Column(String(8), index=True)
+    level = Column(String(16), nullable=False, default='watch', index=True)  # 'watch' | 'special'
+    buy_price = Column(Float)          # 用户自定义买入参考价
+    n1_info = Column(String(255))      # 特别关注 N1 辅助信息（自由文本）
+    n2_info = Column(String(255))      # 特别关注 N2 辅助信息（自由文本）
+    note = Column(String(512))
+    created_at = Column(DateTime, default=utc_naive_now, index=True)
+    updated_at = Column(DateTime, default=utc_naive_now, onupdate=utc_naive_now)
+
+
 class ConversationMessage(Base):
     """
     Agent 对话历史记录表
@@ -1131,11 +1148,11 @@ class TrackedPrediction(Base):
     以便后续验证准确率（Hit Rate）。
     """
     __tablename__ = 'tracked_predictions'
-    
+
     id = Column(Integer, primary_key=True, autoincrement=True)
     code = Column(String(10), nullable=False, index=True)
     name = Column(String(50))
-    
+
     # 预测时的状态
     prediction_date = Column(DateTime, nullable=False, default=utc_naive_now)
     prediction_price = Column(Float, nullable=False)
@@ -1143,16 +1160,18 @@ class TrackedPrediction(Base):
     short_term_prediction = Column(String(255))
     mid_term_prediction = Column(String(255))
     reason = Column(Text)
-    
+    # 来源标识：选股方向标签（妖股/稳步上涨/T+0/自定义），由筛选留存时写入
+    screening_tag = Column(String(20), nullable=True)
+
     # 验证状态
     is_verified = Column(Boolean, default=False)
     verification_date = Column(DateTime, nullable=True)
     verification_price = Column(Float, nullable=True)
     hit_status = Column(String(20), nullable=True) # 'hit', 'miss', 'pending'
-    
+
     created_at = Column(DateTime, default=utc_naive_now, index=True)
     updated_at = Column(DateTime, default=utc_naive_now, onupdate=utc_naive_now, index=True)
-    
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,
@@ -1168,8 +1187,331 @@ class TrackedPrediction(Base):
             "verification_date": self.verification_date.isoformat() if self.verification_date else None,
             "verification_price": self.verification_price,
             "hit_status": self.hit_status,
+            "screening_tag": self.screening_tag,
             "created_at": self.created_at.isoformat() if self.created_at else None
         }
+
+
+class LockedStock(Base):
+    """
+    锁定股票主表 (Locked Stocks)
+    用于追踪买入锁定的股票
+    """
+    __tablename__ = 'locked_stocks'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(16), nullable=False, index=True)
+    name = Column(String(64), nullable=False)
+    locked_at = Column(DateTime, nullable=False, default=datetime.now, index=True)
+    lock_price = Column(Float, nullable=False)
+    buy_price = Column(Float, nullable=False)
+    volume = Column(Float, nullable=False)
+    status = Column(String(16), nullable=False, default='active', index=True) # active, unlocked
+    priority = Column(String(16), nullable=False, default='N1', index=True)
+    total_realized_pnl = Column(Float, nullable=False, default=0.0)
+    total_fee = Column(Float, nullable=False, default=0.0)
+    buy_fee = Column(Float, nullable=False, default=0.0)
+    value_level = Column(String(32), nullable=True)
+    is_today = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+    __table_args__ = (
+        Index('ix_locked_stocks_code_status', 'code', 'status'),
+    )
+
+    def to_dict(self):
+        data = {
+            "id": self.id,
+            "code": self.code,
+            "name": self.name,
+            "locked_at": self.locked_at.isoformat() if self.locked_at else None,
+            "lock_price": self.lock_price,
+            "buy_price": self.buy_price,
+            "volume": self.volume,
+            "status": self.status,
+            "priority": self.priority,
+            "total_realized_pnl": self.total_realized_pnl,
+            "total_fee": self.total_fee,
+            "buy_fee": self.buy_fee,
+            "value_level": self.value_level,
+            "is_today": self.is_today,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+        settlement = getattr(self, 'settlement', None)
+        if settlement:
+            data["settlement"] = settlement
+        return data
+
+class LockedStockTransaction(Base):
+    """
+    锁定股票 T0 交易流水表
+    """
+    __tablename__ = 'locked_stock_transactions'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    locked_stock_id = Column(Integer, ForeignKey('locked_stocks.id', ondelete='CASCADE'), nullable=False, index=True)
+    transaction_type = Column(String(16), nullable=False) # buy, sell
+    trade_date = Column(DateTime, nullable=False, default=datetime.now)
+    price = Column(Float, nullable=False)
+    volume = Column(Float, nullable=False)
+    fee = Column(Float, nullable=False, default=0.0)
+    realized_pnl = Column(Float, nullable=False, default=0.0)
+    notes = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=datetime.now)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "locked_stock_id": self.locked_stock_id,
+            "transaction_type": self.transaction_type,
+            "trade_date": self.trade_date.isoformat() if self.trade_date else None,
+            "price": self.price,
+            "volume": self.volume,
+            "fee": self.fee,
+            "realized_pnl": self.realized_pnl,
+            "notes": self.notes,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class LockedStockReconciliation(Base):
+    """
+    锁定股票每日对账表
+    """
+    __tablename__ = 'locked_stock_reconciliations'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    locked_stock_id = Column(Integer, ForeignKey('locked_stocks.id', ondelete='CASCADE'), nullable=False, index=True)
+    record_date = Column(Date, nullable=False, index=True)
+    close_price = Column(Float, nullable=False)
+    daily_pct_chg = Column(Float, nullable=False)
+    cumulative_pct_chg = Column(Float, nullable=False)
+    market_value = Column(Float, nullable=False)
+    pnl_value = Column(Float, nullable=False)
+    created_at = Column(DateTime, default=datetime.now)
+
+    __table_args__ = (
+        UniqueConstraint('locked_stock_id', 'record_date', name='uix_locked_stock_recon_date'),
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "locked_stock_id": self.locked_stock_id,
+            "record_date": self.record_date.isoformat() if self.record_date else None,
+            "close_price": self.close_price,
+            "daily_pct_chg": self.daily_pct_chg,
+            "cumulative_pct_chg": self.cumulative_pct_chg,
+            "market_value": self.market_value,
+            "pnl_value": self.pnl_value,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class LockedStockLog(Base):
+    """
+    锁定股票审计日志表
+    """
+    __tablename__ = 'locked_stock_logs'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    locked_stock_id = Column(Integer, ForeignKey('locked_stocks.id', ondelete='CASCADE'), nullable=False, index=True)
+    action = Column(String(32), nullable=False) # lock, unlock, auto_reconcile
+    details = Column(Text, nullable=True) # JSON string with audit details
+    created_at = Column(DateTime, default=datetime.now, index=True)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "locked_stock_id": self.locked_stock_id,
+            "action": self.action,
+            "details": self.details,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class PreMarketAnalysis(Base):
+    """
+    开盘前市场分析表 (Pre-Market Analysis)
+
+    每个交易日开盘前，汇总隔夜美股 / 韩国股市 / 全球主要指数表现，
+    并对当日 A 股行业、概念、地域板块的可能涨跌方向给出研判结论。
+    record_date 唯一：同一交易日只保留一次分析结果（并发去重）。
+    """
+    __tablename__ = 'pre_market_analyses'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    record_date = Column(Date, nullable=False, unique=True, index=True)
+    risk_posture = Column(String(16), nullable=False, default='neutral')  # risk_on / neutral / risk_off
+    global_score = Column(Float, nullable=False, default=0.0)
+    payload = Column(Text, nullable=False, default='{}')  # JSON：指数/板块/研判明细
+    created_at = Column(DateTime, default=datetime.now, index=True)
+
+    def to_dict(self):
+        payload = {}
+        try:
+            payload = json.loads(self.payload) if self.payload else {}
+        except (TypeError, ValueError):
+            payload = {}
+        result = {
+            "id": self.id,
+            "record_date": self.record_date.isoformat() if self.record_date else None,
+            "risk_posture": self.risk_posture,
+            "global_score": self.global_score,
+            "payload": payload,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+        # 顶层展开 payload 明细（index_groups / sector_groups / macro / report 等），
+        # 前端直接消费顶层字段；payload 键保留以保证向后兼容。
+        result.update(payload)
+        return result
+
+
+class MarketReviewAnalysis(Base):
+    """
+    开盘前综合研判表（市场研判 + MARKET REVIEW + 大盘复盘 + 个股分析预测）
+
+    每个交易日开盘前，在 PreMarketAnalysis 基础上补充：
+    - 大盘复盘：三大指数技术面（均线 / MACD / RSI / 支撑压力 / 量能）
+    - 个股分析预测：代表性个股的短期（1-3 交易日）与中期（1-2 周）走势研判
+    record_date 唯一：同一交易日只保留一次综合报告（并发去重）。
+    """
+    __tablename__ = 'market_review_analyses'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    record_date = Column(Date, nullable=False, unique=True, index=True)
+    risk_posture = Column(String(16), nullable=False, default='neutral')  # risk_on / neutral / risk_off
+    global_score = Column(Float, nullable=False, default=0.0)
+    payload = Column(Text, nullable=False, default='{}')  # JSON：综合报告全文
+    created_at = Column(DateTime, default=datetime.now, index=True)
+
+    def to_dict(self):
+        payload = {}
+        try:
+            payload = json.loads(self.payload) if self.payload else {}
+        except (TypeError, ValueError):
+            payload = {}
+        result = {
+            "id": self.id,
+            "record_date": self.record_date.isoformat() if self.record_date else None,
+            "risk_posture": self.risk_posture,
+            "global_score": self.global_score,
+            "payload": payload,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+        # 顶层展开 payload 明细（前端直接消费顶层字段），payload 键保留向后兼容。
+        result.update(payload)
+        return result
+
+
+class TrendEvalRecord(Base):
+    """
+    K线信号回放评估台账（每只股票每个交易日一条）
+
+    由 trend_evaluation_service 在收盘后窗口 walk-forward 回放生成：
+    - 记录当日可得的全部历史评估指标（分窗口命中率/收益 + 评分分桶校准 +
+      子信号拆解），供周汇总台账与数据驱动再校准使用；
+    - code + record_date 唯一：同一交易日每只股票只保留一次评估快照。
+    """
+    __tablename__ = 'trend_eval_records'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(10), nullable=False, index=True)
+    record_date = Column(Date, nullable=False, index=True)
+    bars = Column(Integer, nullable=False, default=0)
+    evaluations = Column(Integer, nullable=False, default=0)
+    hit_rate_1d = Column(Float, nullable=True)   # 代表指标：1日方向命中率
+    avg_return_1d = Column(Float, nullable=True)  # 代表指标：1日平均收益
+    payload = Column(Text, nullable=False, default='{}')  # JSON：全量指标
+    created_at = Column(DateTime, default=datetime.now, index=True)
+    __table_args__ = (
+        UniqueConstraint('code', 'record_date', name='uq_trend_eval_code_date'),
+    )
+
+    def to_dict(self):
+        payload = {}
+        try:
+            payload = json.loads(self.payload) if self.payload else {}
+        except (TypeError, ValueError):
+            payload = {}
+        result = {
+            "id": self.id,
+            "code": self.code,
+            "record_date": self.record_date.isoformat() if self.record_date else None,
+            "bars": self.bars,
+            "evaluations": self.evaluations,
+            "hit_rate_1d": self.hit_rate_1d,
+            "avg_return_1d": self.avg_return_1d,
+            "payload": payload,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+        result.update(payload)
+        return result
+
+
+class StockPredictionRecord(Base):
+    """
+    开盘前综合研判个股预测快照与验证台账（每只股票每个交易日一条）
+
+    由 prediction_verification_service 在收盘后窗口生成：
+    - 同步 market_review 个股分析预测（短期 1-3 日 / 中期 1-2 周方向），
+      用未来真实收盘价验证方向命中，形成「技术×资讯×价值」融合预测的
+      独立命中率台账（与 trend_eval_records 的纯技术信号回放互补）；
+    - code + record_date 唯一：同一交易日每只股票只保留一次预测快照。
+    """
+    __tablename__ = 'stock_prediction_records'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(10), nullable=False, index=True)
+    name = Column(String(64), nullable=True)
+    record_date = Column(Date, nullable=False, index=True)
+    close = Column(Float, nullable=True)              # 预测日收盘价
+    short_direction = Column(String(8), nullable=True)  # 看多 / 看空 / 震荡
+    short_score = Column(Float, nullable=True)
+    medium_direction = Column(String(8), nullable=True)
+    medium_score = Column(Float, nullable=True)
+    verify_horizons = Column(Text, nullable=True)     # JSON：{h: {fwd_return, hit, actual_close}}
+    verified_at = Column(DateTime, nullable=True, index=True)  # 验证完成时间
+    payload = Column(Text, nullable=False, default='{}')  # JSON：预测快照全量
+    created_at = Column(DateTime, default=datetime.now, index=True)
+    __table_args__ = (
+        UniqueConstraint('code', 'record_date', name='uq_stock_prediction_code_date'),
+    )
+
+    def to_dict(self):
+        payload = {}
+        try:
+            payload = json.loads(self.payload) if self.payload else {}
+        except (TypeError, ValueError):
+            payload = {}
+        verify = {}
+        try:
+            verify = json.loads(self.verify_horizons) if self.verify_horizons else {}
+        except (TypeError, ValueError):
+            verify = {}
+        result = {
+            "id": self.id,
+            "code": self.code,
+            "name": self.name,
+            "record_date": self.record_date.isoformat() if self.record_date else None,
+            "close": self.close,
+            "short_term": {
+                "direction": self.short_direction,
+                "score": self.short_score,
+            },
+            "medium_term": {
+                "direction": self.medium_direction,
+                "score": self.medium_score,
+            },
+            "verify_horizons": verify,
+            "verified_at": self.verified_at.isoformat() if self.verified_at else None,
+            "payload": payload,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+        result.update(payload)
+        return result
 
 
 class _DatabaseManagerMeta(type):
@@ -1189,18 +1531,18 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
     2. 提供 Session 上下文管理
     3. 封装数据存取操作
     """
-    
+
     _instance: Optional['DatabaseManager'] = None
     _init_lock = threading.RLock()
     _initialized: bool = False
-    
+
     def __new__(cls, *args, **kwargs):
         """单例模式实现"""
         if cls._instance is None:
             cls._instance = super().__new__(cls)
             cls._instance._initialized = False
         return cls._instance
-    
+
     def __init__(self, db_url: Optional[str] = None):
         """
         初始化数据库管理器
@@ -1256,6 +1598,9 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             self._ensure_intelligence_item_scope_values()
             self._ensure_schema_migration_record()
             self._ensure_intelligence_items_unique_index()
+            self._ensure_tracked_prediction_screening_tag()
+            self._ensure_locked_stock_buy_fee()
+            self._ensure_locked_stock_extra_columns()
 
             self._initialized = True
             logger.info(f"数据库初始化完成: {db_url}")
@@ -1458,6 +1803,99 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                         continue
                     raise
 
+    def _ensure_tracked_prediction_screening_tag(self) -> None:
+        """为既有 SQLite 库幂等补加 tracked_predictions.screening_tag 列。"""
+        if not self._is_sqlite_engine:
+            return
+        try:
+            existing = {
+                column["name"]
+                for column in inspect(self._engine).get_columns(TrackedPrediction.__tablename__)
+            }
+        except Exception as exc:
+            logger.warning(
+                "[Tracked predictions] failed to inspect columns; skipping screening_tag backfill: %s",
+                exc,
+            )
+            return
+        if "screening_tag" in existing:
+            return
+        try:
+            with self._engine.begin() as connection:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE {TrackedPrediction.__tablename__} "
+                    "ADD COLUMN screening_tag VARCHAR(20)"
+                )
+            logger.info("[Tracked predictions] added screening_tag column")
+        except OperationalError as exc:
+            if self._is_sqlite_duplicate_column_error(exc, "screening_tag"):
+                return
+            raise
+
+    def _ensure_locked_stock_buy_fee(self) -> None:
+        """为既有 SQLite 库幂等补加 locked_stocks.buy_fee 列。"""
+        if not self._is_sqlite_engine:
+            return
+        try:
+            existing = {
+                column["name"]
+                for column in inspect(self._engine).get_columns(LockedStock.__tablename__)
+            }
+        except Exception as exc:
+            logger.warning(
+                "[Locked stocks] failed to inspect columns; skipping buy_fee backfill: %s",
+                exc,
+            )
+            return
+        if "buy_fee" in existing:
+            return
+        try:
+            with self._engine.begin() as connection:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE {LockedStock.__tablename__} "
+                    "ADD COLUMN buy_fee FLOAT NOT NULL DEFAULT 0.0"
+                )
+            logger.info("[Locked stocks] added buy_fee column")
+        except OperationalError as exc:
+            if self._is_sqlite_duplicate_column_error(exc, "buy_fee"):
+                return
+            raise
+
+    def _ensure_locked_stock_extra_columns(self) -> None:
+        """为既有 SQLite 库幂等补加 locked_stocks.value_level / is_today 列。"""
+        if not self._is_sqlite_engine:
+            return
+        try:
+            existing = {
+                column["name"]
+                for column in inspect(self._engine).get_columns(LockedStock.__tablename__)
+            }
+        except Exception as exc:
+            logger.warning(
+                "[Locked stocks] failed to inspect columns; skipping extra columns backfill: %s",
+                exc,
+            )
+            return
+
+        column_sql = {
+            "value_level": "VARCHAR(32)",
+            "is_today": "BOOLEAN DEFAULT 0",
+        }
+        for column, column_type in column_sql.items():
+            if column in existing:
+                continue
+            try:
+                with self._engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {LockedStock.__tablename__} "
+                        f"ADD COLUMN {column} {column_type}"
+                    )
+                logger.info("[Locked stocks] added %s column", column)
+            except OperationalError as exc:
+                if self._is_sqlite_duplicate_column_error(exc, column):
+                    continue
+                raise
+
     def _ensure_intelligence_item_scope_values(self) -> None:
         """Backfill nullable intelligence item scopes so SQLite unique keys work."""
         if not self._is_sqlite_engine:
@@ -1490,7 +1928,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             if cls._instance is None:
                 cls()
             return cls._instance
-    
+
     @classmethod
     def reset_instance(cls) -> None:
         """重置单例（用于测试）"""
@@ -1531,6 +1969,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 cursor.execute("PRAGMA cache_size=-10000")
                 cursor.execute("PRAGMA synchronous=NORMAL")
                 cursor.execute("PRAGMA mmap_size=268435456")
+                cursor.execute("PRAGMA foreign_keys=ON")  # 强制开启外键约束，保证级联删除
                 if self._sqlite_file_db and self._sqlite_wal_enabled:
                     cursor.execute("PRAGMA journal_mode=WAL")
             except Exception as exc:
@@ -1622,25 +2061,32 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         try:
             # 延迟 10 秒执行，避免影响启动期的性能
             time.sleep(10)
-            
+
             with self.session_scope() as session:
-                # 清理 90 天前的分析历史
-                session.execute(text("DELETE FROM analysis_history WHERE created_at < datetime('now', '-90 days')"))
-                
-                # 清理 90 天前的情报数据
-                session.execute(text("DELETE FROM intelligence_items WHERE created_at < datetime('now', '-90 days')"))
-                
-                # 清理 LLM 使用统计
-                session.execute(text("DELETE FROM llm_usage WHERE created_at < datetime('now', '-90 days')"))
-                
+                # 逐表清理 90 天前的历史数据：各表时间列不同（analysis_history 用
+                # created_at、intelligence_items 用 fetched_at、llm_usage 用 called_at）。
+                # 此前统一用 created_at 导致后两张表清理永远跳过（"no such column"）。
+                for table, time_col in (
+                    ("analysis_history", "created_at"),
+                    ("intelligence_items", "fetched_at"),
+                    ("llm_usage", "called_at"),
+                ):
+                    try:
+                        session.execute(text(
+                            f"DELETE FROM {table} WHERE {time_col} < datetime('now', '-90 days')"
+                        ))
+                    except Exception as exc:
+                        logger.warning("清理 %s 过期数据失败（跳过）: %s", table, exc)
+                        session.rollback()
+
                 # 提交清理
                 session.commit()
-                
+
             logger.info("定期清理 90 天前的历史数据完成")
-            
+
         except Exception as e:
             logger.warning(f"清理过期数据失败: {e}")
-    
+
     def get_session(self) -> Session:
         """
         获取数据库 Session
@@ -1674,7 +2120,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             raise
         finally:
             session.close()
-    
+
     def has_today_data(self, code: str, target_date: Optional[date] = None) -> bool:
         """
         检查是否已有指定日期的数据
@@ -1693,7 +2139,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         # 注意：这里的 target_date 语义是“自然日”，而不是“最新交易日”。
         # 在周末/节假日/非交易日运行时，即使数据库已有最新交易日数据，这里也会返回 False。
         # 该行为目前保留（按需求不改逻辑）。
-        
+
         with self.get_session() as session:
             result = session.execute(
                 select(StockDaily).where(
@@ -1703,12 +2149,12 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     )
                 )
             ).scalar_one_or_none()
-            
+
             return result is not None
-    
+
     def get_latest_data(
-        self, 
-        code: str, 
+        self,
+        code: str,
         days: int = 2
     ) -> List[StockDaily]:
         """
@@ -1730,7 +2176,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 .order_by(desc(StockDaily.date))
                 .limit(days)
             ).scalars().all()
-            
+
             return list(results)
 
     def save_news_intel(
@@ -2253,7 +2699,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 .order_by(desc(AnalysisHistory.created_at), desc(AnalysisHistory.id))
                 .limit(1)
             ).scalar_one_or_none()
-    
+
     def get_analysis_history_paginated(
         self,
         code: Optional[Union[str, List[str]]] = None,
@@ -2278,10 +2724,10 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             Tuple[List[AnalysisHistory], int]: (记录列表, 总数)
         """
         from sqlalchemy import func
-        
+
         with self.get_session() as session:
             conditions = []
-            
+
             if code:
                 if isinstance(code, list):
                     codes = [c for c in code if c]
@@ -2297,14 +2743,14 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             if end_date:
                 # created_at < end_date+1 00:00:00 (即 <= end_date 23:59:59)
                 conditions.append(AnalysisHistory.created_at < datetime.combine(end_date + timedelta(days=1), datetime.min.time()))
-            
+
             # 构建 where 子句
             where_clause = and_(*conditions) if conditions else True
-            
+
             # 查询总数
             total_query = select(func.count(AnalysisHistory.id)).where(where_clause)
             total = session.execute(total_query).scalar() or 0
-            
+
             # 查询分页数据
             data_query = (
                 select(AnalysisHistory)
@@ -2314,9 +2760,9 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 .limit(limit)
             )
             results = session.execute(data_query).scalars().all()
-            
+
             return list(results), total
-    
+
     def get_analysis_history_by_id(self, record_id: int) -> Optional[AnalysisHistory]:
         """
         根据数据库主键 ID 查询单条分析历史记录
@@ -2492,7 +2938,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 .limit(1)
             ).scalars().first()
             return result
-            
+
     def add_tracked_prediction(
         self,
         code: str,
@@ -2501,7 +2947,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         prediction_score: float,
         short_term_prediction: str,
         mid_term_prediction: str,
-        reason: str
+        reason: str,
+        screening_tag: Optional[str] = None
     ) -> TrackedPrediction:
         """
         添加预测追踪记录
@@ -2513,10 +2960,10 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 TrackedPrediction.code == code,
                 TrackedPrediction.prediction_date >= today_start
             ).first()
-            
+
             if existing:
                 return existing
-                
+
             record = TrackedPrediction(
                 code=code,
                 name=name,
@@ -2524,7 +2971,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 prediction_score=prediction_score,
                 short_term_prediction=short_term_prediction,
                 mid_term_prediction=mid_term_prediction,
-                reason=reason
+                reason=reason,
+                screening_tag=screening_tag
             )
             session.add(record)
             session.commit()
@@ -2552,7 +3000,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 desc(TrackedPrediction.prediction_date)
             ).limit(limit).all()
             return [r.to_dict() for r in records]
-    
+
     def update_tracked_prediction_verification(self, prediction_id: int, hit_status: str, verification_price: float) -> Optional[TrackedPrediction]:
         with self.get_session() as session:
             record = session.query(TrackedPrediction).filter(TrackedPrediction.id == prediction_id).first()
@@ -2567,9 +3015,9 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             return record
 
     def get_data_range(
-        self, 
-        code: str, 
-        start_date: date, 
+        self,
+        code: str,
+        start_date: date,
         end_date: date
     ) -> List[StockDaily]:
         """
@@ -2595,12 +3043,12 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 )
                 .order_by(StockDaily.date)
             ).scalars().all()
-            
+
             return list(results)
-    
+
     def save_daily_data(
-        self, 
-        df: pd.DataFrame, 
+        self,
+        df: pd.DataFrame,
         code: str,
         data_source: str = "Unknown"
     ) -> int:
@@ -2749,9 +3197,9 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         except Exception as e:
             logger.error(f"保存 {code} 数据失败: {e}")
             raise
-    
+
     def get_analysis_context(
-        self, 
+        self,
         code: str,
         target_date: Optional[date] = None
     ) -> Optional[Dict[str, Any]]:
@@ -2773,42 +3221,42 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         # 并不会按 target_date 精确取当日/前一交易日的上下文。
         # 因此若未来需要支持“按历史某天复盘/重算”的可解释性，这里需要调整。
         # 该行为目前保留（按需求不改逻辑）。
-        
+
         # 获取最近2天数据
         recent_data = self.get_latest_data(code, days=2)
-        
+
         if not recent_data:
             logger.warning(f"未找到 {code} 的数据")
             return None
-        
+
         today_data = recent_data[0]
         yesterday_data = recent_data[1] if len(recent_data) > 1 else None
-        
+
         context = {
             'code': code,
             'date': today_data.date.isoformat(),
             'today': today_data.to_dict(),
         }
-        
+
         if yesterday_data:
             context['yesterday'] = yesterday_data.to_dict()
-            
+
             # 计算相比昨日的变化
             if yesterday_data.volume and yesterday_data.volume > 0:
                 context['volume_change_ratio'] = round(
                     today_data.volume / yesterday_data.volume, 2
                 )
-            
+
             if yesterday_data.close and yesterday_data.close > 0:
                 context['price_change_ratio'] = round(
                     (today_data.close - yesterday_data.close) / yesterday_data.close * 100, 2
                 )
-            
+
             # 均线形态判断
             context['ma_status'] = self._analyze_ma_status(today_data)
-        
+
         return context
-    
+
     def _analyze_ma_status(self, data: StockDaily) -> str:
         """
         分析均线形态
@@ -2825,7 +3273,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         ma5 = data.ma5 or 0
         ma10 = data.ma10 or 0
         ma20 = data.ma20 or 0
-        
+
         if close > ma5 > ma10 > ma20 > 0:
             return "多头排列 📈"
         elif close < ma5 < ma10 < ma20 and ma20 > 0:
@@ -3555,16 +4003,16 @@ def _coerce_llm_usage_non_negative_int(value: Any) -> Optional[int]:
 if __name__ == "__main__":
     # 测试代码
     logging.basicConfig(level=logging.DEBUG)
-    
+
     db = get_db()
-    
+
     print("=== 数据库测试 ===")
     print(f"数据库初始化成功")
-    
+
     # 测试检查今日数据
     has_data = db.has_today_data('600519')
     print(f"茅台今日是否有数据: {has_data}")
-    
+
     # 测试保存数据
     test_df = pd.DataFrame({
         'date': [date.today()],
@@ -3580,10 +4028,10 @@ if __name__ == "__main__":
         'ma20': [1790.0],
         'volume_ratio': [1.2],
     })
-    
+
     saved = db.save_daily_data(test_df, '600519', 'TestSource')
     print(f"保存测试数据: {saved} 条")
-    
+
     # 测试获取上下文
     context = db.get_analysis_context('600519')
     print(f"分析上下文: {context}")

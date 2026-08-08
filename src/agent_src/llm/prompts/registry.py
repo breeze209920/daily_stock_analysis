@@ -35,20 +35,20 @@ class PromptRegistry:
         template = registry.get("event_extract")
         rendered = template.render(title="xxx", content="yyy")
     """
-    
+
     _instance: Optional["PromptRegistry"] = None
-    
+
     def __new__(cls):
         if cls._instance is None:
             cls._instance = super().__new__(cls)
             cls._instance._templates = {}
             cls._instance._loaded = False
         return cls._instance
-    
+
     def __init__(self):
         self._templates: Dict[str, PromptTemplate] = {}
         self._loaded: bool = False
-    
+
     def load_templates(self, templates_dir: Optional[Path] = None) -> int:
         """
         加载模板目录下的所有 YAML 文件
@@ -62,7 +62,7 @@ class PromptRegistry:
             加载的模板数量
         """
         count = 0
-        
+
         # 如果指定了目录，只加载该目录
         if templates_dir is not None:
             count += self._load_from_dir(templates_dir)
@@ -70,21 +70,21 @@ class PromptRegistry:
             # 优先加载 config/prompts/
             if CONFIG_PROMPTS_DIR.exists():
                 count += self._load_from_dir(CONFIG_PROMPTS_DIR)
-            
+
             # 再加载 src/llm/prompts/templates/ (如果存在)
             if TEMPLATES_DIR.exists():
                 count += self._load_from_dir(TEMPLATES_DIR)
-        
+
         self._loaded = True
         logger.info(f"Loaded {count} prompt templates from YAML files")
         return count
-    
+
     def _load_from_dir(self, directory: Path) -> int:
         """从指定目录加载模板"""
         if not directory.exists():
             logger.warning(f"Templates directory not found: {directory}")
             return 0
-        
+
         count = 0
         for yaml_file in directory.glob("*.yaml"):
             try:
@@ -94,34 +94,34 @@ class PromptRegistry:
                 logger.debug(f"Loaded template: {template.name} v{template.version} from {yaml_file}")
             except Exception as e:
                 logger.error(f"Failed to load template {yaml_file}: {e}")
-        
+
         if count > 0:
             logger.info(f"Loaded {count} templates from {directory}")
         return count
-    
+
     def register(self, template: PromptTemplate) -> None:
         """注册模板"""
         self._templates[template.name] = template
-    
+
     def get(self, name: str) -> Optional[PromptTemplate]:
         """获取模板"""
         if not self._loaded:
             self.load_templates()
         return self._templates.get(name)
-    
+
     def get_or_raise(self, name: str) -> PromptTemplate:
         """获取模板，不存在则抛出异常"""
         template = self.get(name)
         if template is None:
             raise KeyError(f"Template not found: {name}")
         return template
-    
+
     def list_templates(self) -> List[str]:
         """列出所有模板名称"""
         if not self._loaded:
             self.load_templates()
         return list(self._templates.keys())
-    
+
     def list_by_task(self, task_prefix: str) -> List[PromptTemplate]:
         """按任务前缀列出模板"""
         if not self._loaded:

@@ -27,7 +27,7 @@ from typing import Optional, Dict, List, Any, TYPE_CHECKING, Tuple, Literal, Cal
 if TYPE_CHECKING:
     from asyncio import Queue as AsyncQueue
 
-from data_provider.base import canonical_stock_code, normalize_stock_code
+from data_provider.base import normalize_stock_code
 from src.services.run_diagnostics import (
     activate_run_diagnostic_context,
     get_current_diagnostic_context,
@@ -87,7 +87,12 @@ class TaskInfo:
     report_language: Optional[str] = None
     trace_id: Optional[str] = None
     flow_events: List[Dict[str, Any]] = field(default_factory=list)
-    
+
+    def __post_init__(self) -> None:
+        # 未显式指定 trace_id 时回退到 task_id，保证 to_dict/copy 等视图一致
+        if not self.trace_id:
+            self.trace_id = self.task_id
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert task info into an API-friendly dictionary."""
         return {
@@ -108,7 +113,7 @@ class TaskInfo:
             "selection_source": self.selection_source,
             "skills": self.skills,
         }
-    
+
     def copy(self) -> 'TaskInfo':
         """
         Create a shallow copy of the task information.
@@ -151,47 +156,47 @@ class AnalysisTaskQueue:
     3. SSE 事件广播机制
     4. 任务完成后自动持久化
     """
-    
+
     _instance: Optional['AnalysisTaskQueue'] = None
     _instance_lock = threading.Lock()
-    
+
     def __new__(cls, *args, **kwargs):
         if cls._instance is None:
             with cls._instance_lock:
                 if cls._instance is None:
                     cls._instance = super().__new__(cls)
         return cls._instance
-    
+
     def __init__(self, max_workers: int = 3):
         # 防止重复初始化
         if hasattr(self, '_initialized') and self._initialized:
             return
-        
+
         self._max_workers = max_workers
         self._executor: Optional[ThreadPoolExecutor] = None
-        
+
         # 核心数据结构
         self._tasks: Dict[str, TaskInfo] = {}           # task_id -> TaskInfo
         self._analyzing_stocks: Dict[str, str] = {}     # dedupe_key -> task_id
         self._futures: Dict[str, Future] = {}           # task_id -> Future
-        
+
         # SSE 订阅者列表（asyncio.Queue 实例）
         self._subscribers: List['AsyncQueue'] = []
         self._subscribers_lock = threading.Lock()
-        
+
         # 主事件循环引用（用于跨线程广播）
         self._main_loop: Optional[asyncio.AbstractEventLoop] = None
-        
+
         # 线程安全锁
         self._data_lock = threading.RLock()
-        
+
         # 任务历史保留数量（内存中）
         self._max_history = 100
         self._max_flow_events_per_task = 200
-        
+
         self._initialized = True
         logger.info(f"[TaskQueue] 初始化完成，最大并发: {max_workers}")
-    
+
     @property
     def executor(self) -> ThreadPoolExecutor:
         """懒加载线程池"""
@@ -263,9 +268,9 @@ class AnalysisTaskQueue:
         if log:
             logger.info("[TaskQueue] 最大并发已更新: %s -> %s", previous, target)
         return "applied"
-    
+
     # ========== 任务提交与查询 ==========
-    
+
     def is_analyzing(self, stock_code: str) -> bool:
         """
         检查股票是否正在分析中
@@ -279,7 +284,7 @@ class AnalysisTaskQueue:
         dedupe_key = _dedupe_stock_code_key(stock_code)
         with self._data_lock:
             return dedupe_key in self._analyzing_stocks
-    
+
     def get_analyzing_task_id(self, stock_code: str) -> Optional[str]:
         """
         获取正在分析该股票的任务 ID
@@ -309,7 +314,7 @@ class AnalysisTaskQueue:
                 f"Invalid selection_source: {selection_source}. "
                 f"Must be one of {SELECTION_SOURCES}"
             )
-    
+
     def submit_task(
         self,
         stock_code: str,
@@ -510,7 +515,7 @@ class AnalysisTaskQueue:
                 dedupe_key = _dedupe_stock_code_key(task.stock_code)
                 if self._analyzing_stocks.get(dedupe_key) == task_id:
                     del self._analyzing_stocks[dedupe_key]
-    
+
     def get_task(self, task_id: str) -> Optional[TaskInfo]:
         """
         获取任务信息
@@ -524,6 +529,50 @@ class AnalysisTaskQueue:
         with self._data_lock:
             task = self._tasks.get(task_id)
             return task.copy() if task else None
+
+    def cancel_task(self, task_id: str) -> bool:
+        """
+        取消指定的任务
+        
+        Args:
+            task_id: 任务 ID
+            
+        Returns:
+            bool: 是否成功触发取消
+        """
+        with self._data_lock:
+            task = self._tasks.get(task_id)
+            if not task:
+                return False
+
+            # If already finished/cancelled, cannot cancel
+            if task.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED):
+                return False
+
+            task.status = TaskStatus.CANCELLED
+            task.message = "分析已被手动取消"
+            if not task.error:
+                task.error = "User cancelled"
+            task.completed_at = datetime.now()
+
+            # Remove from deduplication map so the stock can be analyzed again immediately
+            dedupe_key = _dedupe_stock_code_key(task.stock_code)
+            if self._analyzing_stocks.get(dedupe_key) == task_id:
+                del self._analyzing_stocks[dedupe_key]
+
+            # Try to cancel the future if it exists
+            future = self._futures.pop(task_id, None)
+            if future is not None:
+                # Cancel the future (this will only work if the future hasn't started or the thread checks it)
+                future.cancel()
+
+            task_snapshot = task.copy()
+
+        # Broadcast event outside lock
+        self._broadcast_event("task_cancelled", task_snapshot.to_dict())
+        logger.info(f"[TaskQueue] 任务被手动取消: {task_id}")
+        self._cleanup_old_tasks()
+        return True
 
     def append_task_flow_event(
         self,
@@ -562,7 +611,7 @@ class AnalysisTaskQueue:
             if not task:
                 return []
             return copy.deepcopy(task.flow_events)
-    
+
     def list_pending_tasks(self) -> List[TaskInfo]:
         """
         获取所有进行中的任务（pending + processing）
@@ -575,7 +624,7 @@ class AnalysisTaskQueue:
                 task.copy() for task in self._tasks.values()
                 if task.status in (TaskStatus.PENDING, TaskStatus.PROCESSING, TaskStatus.CANCEL_REQUESTED)
             ]
-    
+
     def list_all_tasks(self, limit: int = 50) -> List[TaskInfo]:
         """
         获取所有任务（按创建时间倒序）
@@ -593,7 +642,7 @@ class AnalysisTaskQueue:
                 reverse=True
             )
             return [t.copy() for t in tasks[:limit]]
-    
+
     def get_task_stats(self) -> Dict[str, int]:
         """
         获取任务统计信息
@@ -648,9 +697,9 @@ class AnalysisTaskQueue:
 
         self._broadcast_event(event_type, task_snapshot.to_dict())
         return task_snapshot
-    
+
     # ========== 任务执行 ==========
-    
+
     def _execute_task(
         self,
         task_id: str,
@@ -686,13 +735,13 @@ class AnalysisTaskQueue:
             task.started_at = datetime.now()
             task.message = "正在分析中..."
             task.progress = 10
-        
+
         self._broadcast_event("task_started", task.to_dict())
-        
+
         try:
             # 导入分析服务（延迟导入避免循环依赖）
             from src.services.analysis_service import AnalysisService
-            
+
             # 执行分析
             service = AnalysisService()
 
@@ -725,7 +774,7 @@ class AnalysisTaskQueue:
             )
             reset_run_diagnostic_context(diag_token)
             diag_token = None
-            
+
             if result:
                 # 更新任务状态为完成
                 with self._data_lock:
@@ -737,7 +786,7 @@ class AnalysisTaskQueue:
                         task.result = result
                         task.message = "分析完成"
                         task.stock_name = result.get("stock_name", task.stock_name)
-                        
+
                         # 从分析中集合移除
                         dedupe_key = _dedupe_stock_code_key(task.stock_code)
                         if dedupe_key in self._analyzing_stocks:
@@ -745,19 +794,19 @@ class AnalysisTaskQueue:
                         task_snapshot = task.copy()
                     else:
                         task_snapshot = None
-                
+
                 if task_snapshot is not None:
                     self._broadcast_event("task_completed", task_snapshot.to_dict())
                 logger.info(f"[TaskQueue] 任务完成: {task_id} ({stock_code})")
-                
+
                 # 清理过期任务
                 self._cleanup_old_tasks()
-                
+
                 return result
             else:
                 # 分析返回空结果
                 raise Exception(service.last_error or "分析返回空结果")
-                
+
         except Exception as e:
             # diag_token 在 try 块头部已初始化为 None，直接判断是否需要重置
             if diag_token is not None:
@@ -765,7 +814,7 @@ class AnalysisTaskQueue:
                 diag_token = None
             error_msg = str(e)
             logger.error(f"[TaskQueue] 任务失败: {task_id} ({stock_code}), 错误: {error_msg}")
-            
+
             with self._data_lock:
                 task = self._tasks.get(task_id)
                 if task:
@@ -773,7 +822,7 @@ class AnalysisTaskQueue:
                     task.completed_at = datetime.now()
                     task.error = error_msg[:200]  # 限制错误信息长度
                     task.message = f"分析失败: {error_msg[:50]}"
-                    
+
                     # 从分析中集合移除
                     dedupe_key = _dedupe_stock_code_key(task.stock_code)
                     if dedupe_key in self._analyzing_stocks:
@@ -782,13 +831,13 @@ class AnalysisTaskQueue:
                     task_snapshot = task.copy()
                 else:
                     task_snapshot = None
-            
+
             if task_snapshot is not None:
                 self._broadcast_event("task_failed", task_snapshot.to_dict())
-            
+
             # 清理过期任务
             self._cleanup_old_tasks()
-            
+
             return None
 
     import os
@@ -933,30 +982,30 @@ class AnalysisTaskQueue:
         with self._data_lock:
             if len(self._tasks) <= self._max_history:
                 return 0
-            
+
             # 按时间排序，删除旧的已完成任务
             completed_tasks = sorted(
                 [t for t in self._tasks.values()
                  if t.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED)],
                 key=lambda t: t.created_at
             )
-            
+
             to_remove = len(self._tasks) - self._max_history
             removed = 0
-            
+
             for task in completed_tasks[:to_remove]:
                 del self._tasks[task.task_id]
                 if task.task_id in self._futures:
                     del self._futures[task.task_id]
                 removed += 1
-            
+
             if removed > 0:
                 logger.debug(f"[TaskQueue] 清理了 {removed} 个过期任务")
-            
+
             return removed
-    
+
     # ========== SSE 事件广播 ==========
-    
+
     def subscribe(self, queue: 'AsyncQueue') -> None:
         """
         订阅任务事件
@@ -976,7 +1025,7 @@ class AnalysisTaskQueue:
                 except RuntimeError:
                     pass
             logger.debug(f"[TaskQueue] 新订阅者加入，当前订阅者数: {len(self._subscribers)}")
-    
+
     def unsubscribe(self, queue: 'AsyncQueue') -> None:
         """
         取消订阅任务事件
@@ -988,7 +1037,7 @@ class AnalysisTaskQueue:
             if queue in self._subscribers:
                 self._subscribers.remove(queue)
                 logger.debug(f"[TaskQueue] 订阅者离开，当前订阅者数: {len(self._subscribers)}")
-    
+
     def _broadcast_event(self, event_type: str, data: Dict[str, Any]) -> None:
         """
         广播事件到所有订阅者
@@ -1000,18 +1049,18 @@ class AnalysisTaskQueue:
             data: 事件数据
         """
         event = {"type": event_type, "data": data}
-        
+
         with self._subscribers_lock:
             subscribers = self._subscribers.copy()
             loop = self._main_loop
-        
+
         if not subscribers:
             return
-        
+
         if loop is None:
             logger.warning("[TaskQueue] 无法广播事件：主事件循环未设置")
             return
-        
+
         for queue in subscribers:
             try:
                 # 使用 call_soon_threadsafe 将事件放入 asyncio 队列
@@ -1022,9 +1071,9 @@ class AnalysisTaskQueue:
                 logger.debug(f"[TaskQueue] 广播事件跳过（循环已关闭）: {e}")
             except Exception as e:
                 logger.warning(f"[TaskQueue] 广播事件失败: {e}")
-    
+
     # ========== 清理方法 ==========
-    
+
     def shutdown(self) -> None:
         """关闭任务队列"""
         if self._executor:

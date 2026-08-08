@@ -9,6 +9,7 @@ export const formatDateTime = (value?: string | null): string => {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    timeZone: 'Asia/Shanghai',
   }).format(date);
 };
 
@@ -21,6 +22,7 @@ export const formatDate = (value?: string): string => {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
+    timeZone: 'Asia/Shanghai',
   }).format(date);
 };
 

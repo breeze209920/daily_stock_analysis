@@ -5,7 +5,6 @@ Tavily 搜索工具
 """
 
 import logging
-from typing import Optional, List
 from urllib.parse import urlparse
 
 from src.agent_src.tools.registry import tool
@@ -41,14 +40,14 @@ async def _search_tavily(
         搜索结果
     """
     from src.agent_core.settings import settings
-    
+
     api_keys = getattr(settings, "tavily_api_keys", None)
     if not api_keys:
         return {"error": "Tavily API key not configured"}
-    
+
     try:
         from tavily import TavilyClient
-        
+
         client = TavilyClient(api_key=api_keys[0])
         response = client.search(
             query=query,
@@ -56,7 +55,7 @@ async def _search_tavily(
             max_results=max_results,
             days=days,
         )
-        
+
         return {
             "query": query,
             "results": [
@@ -130,13 +129,13 @@ async def search_stock_news(
         # 去掉后缀
         code = stock_code.split(".")[0] if "." in stock_code else stock_code
         search_terms.append(code)
-    
+
     query = f"{' '.join(search_terms)} 股票 最新消息"
-    
+
     result = await _search_tavily(query, max_results=max_results, days=3)
-    
+
     if "error" not in result:
         result["stock_name"] = stock_name
         result["stock_code"] = stock_code
-    
+
     return result

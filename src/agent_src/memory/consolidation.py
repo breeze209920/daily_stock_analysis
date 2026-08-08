@@ -11,8 +11,7 @@
 """
 
 import logging
-from typing import Any, Dict, List, Optional, Tuple
-from datetime import datetime
+from typing import Dict, List, Optional
 
 from .types import (
     WorkingMemoryItem,
@@ -52,7 +51,7 @@ class ConsolidationEngine:
         # 或者定时巩固
         await engine.schedule_consolidation(interval_seconds=300)
     """
-    
+
     def __init__(
         self,
         min_importance: float = 0.6,
@@ -61,21 +60,21 @@ class ConsolidationEngine:
         self.min_importance = min_importance
         self.similarity_threshold = similarity_threshold
         self.logger = logging.getLogger("src.memory.ConsolidationEngine")
-        
+
         # 存储组件
         self.working_buffer = WorkingBuffer()
         self.semantic_store = SemanticStore()
         self.episodic_store = EpisodicStore()
         self.procedural_store = ProceduralStore()
-        
+
         self._llm_manager = None
-    
+
     async def _get_llm(self):
         if self._llm_manager is None:
             from src.agent_core.managers import llm_manager
             self._llm_manager = llm_manager
         return self._llm_manager
-    
+
     async def consolidate(
         self,
         user_id: str,
@@ -94,58 +93,58 @@ class ConsolidationEngine:
             巩固结果
         """
         result = ConsolidationResult()
-        
+
         try:
             # 1. 获取待巩固的工作记忆
             candidates = await self.working_buffer.get_for_consolidation(
-                user_id, 
+                user_id,
                 min_importance=self.min_importance,
                 trace_id=trace_id,
             )
-            
+
             if not candidates:
                 self.logger.debug(f"[{trace_id}] No memories to consolidate")
                 return result
-            
+
             self.logger.info(f"[{trace_id}] Found {len(candidates)} candidates for consolidation")
-            
+
             # 2. 分类并存储
             for item in candidates:
                 memory_type = await self._classify_memory(item, trace_id)
-                
+
                 if memory_type == LongTermMemoryType.SEMANTIC:
                     success = await self._consolidate_to_semantic(user_id, item, trace_id)
                     if success:
                         result.to_semantic += 1
-                        
+
                 elif memory_type == LongTermMemoryType.EPISODIC:
                     success = await self._consolidate_to_episodic(user_id, item, trace_id)
                     if success:
                         result.to_episodic += 1
-                        
+
                 elif memory_type == LongTermMemoryType.PROCEDURAL:
                     pattern = await self._extract_pattern(user_id, item, trace_id)
                     if pattern:
                         result.to_procedural += 1
                         result.patterns_detected.append(pattern)
-                
+
                 if success:
                     result.consolidated_count += 1
                     # 从工作记忆中移除已巩固的项
                     await self.working_buffer.remove(user_id, item.id, trace_id)
-            
+
             self.logger.info(
                 f"[{trace_id}] Consolidated {result.consolidated_count} memories: "
                 f"semantic={result.to_semantic}, episodic={result.to_episodic}, "
                 f"procedural={result.to_procedural}"
             )
-            
+
             return result
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Consolidation failed: {e}")
             return result
-    
+
     async def _classify_memory(
         self,
         item: WorkingMemoryItem,
@@ -161,24 +160,24 @@ class ConsolidationEngine:
         """
         content = item.content.lower()
         category = item.metadata.category or ""
-        
+
         # 关键词匹配
         semantic_keywords = ["新闻", "公告", "研报", "行业", "概念", "政策", "财报"]
         procedural_keywords = ["买入", "卖出", "止损", "止盈", "策略", "仓位", "入场", "出场"]
-        
+
         # 检查程序性
         for kw in procedural_keywords:
             if kw in content or kw in category:
                 return LongTermMemoryType.PROCEDURAL
-        
+
         # 检查语义性
         for kw in semantic_keywords:
             if kw in content or kw in category:
                 return LongTermMemoryType.SEMANTIC
-        
+
         # 默认为情景记忆
         return LongTermMemoryType.EPISODIC
-    
+
     async def _consolidate_to_semantic(
         self,
         user_id: str,
@@ -188,16 +187,16 @@ class ConsolidationEngine:
         """巩固到语义记忆"""
         try:
             llm = await self._get_llm()
-            
+
             # 生成向量
             vectors = await llm.embedding([item.content])
             vector = vectors[0] if vectors else []
-            
+
             # 检查重复
             if vector:
                 # 这里可以添加去重逻辑
                 pass
-            
+
             # 创建长期记忆项
             long_term_item = LongTermMemoryItem(
                 id=f"ltm_sem_{item.id}",
@@ -207,18 +206,18 @@ class ConsolidationEngine:
                 vector=vector,
                 metadata=item.metadata,
             )
-            
+
             # 公共新闻/公告设为公开
             if item.metadata.source in ["新闻", "公告", "研报"]:
                 long_term_item.metadata.visibility = MemoryVisibility.PUBLIC
-            
+
             result = await self.semantic_store.insert([long_term_item], trace_id)
             return result.success and len(result.inserted_ids) > 0
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Consolidate to semantic failed: {e}")
             return False
-    
+
     async def _consolidate_to_episodic(
         self,
         user_id: str,
@@ -228,11 +227,11 @@ class ConsolidationEngine:
         """巩固到情景记忆"""
         try:
             llm = await self._get_llm()
-            
+
             # 生成向量
             vectors = await llm.embedding([item.content])
             vector = vectors[0] if vectors else []
-            
+
             # 创建长期记忆项
             long_term_item = LongTermMemoryItem(
                 id=f"ltm_epi_{item.id}",
@@ -242,17 +241,17 @@ class ConsolidationEngine:
                 vector=vector,
                 metadata=item.metadata,
             )
-            
+
             # 情景记忆始终私有
             long_term_item.metadata.visibility = MemoryVisibility.PRIVATE
-            
+
             result = await self.episodic_store.insert(user_id, [long_term_item], trace_id)
             return result.success and len(result.inserted_ids) > 0
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Consolidate to episodic failed: {e}")
             return False
-    
+
     async def _extract_pattern(
         self,
         user_id: str,
@@ -267,7 +266,7 @@ class ConsolidationEngine:
         """
         try:
             llm = await self._get_llm()
-            
+
             # 使用 LLM 分析是否包含可学习的模式
             prompt = f"""分析以下内容，判断是否包含可学习的交易模式：
 
@@ -294,23 +293,23 @@ class ConsolidationEngine:
   }}
 }}
 ```"""
-            
+
             response = await llm.chat([
                 {"role": "system", "content": "你是交易模式识别专家。"},
                 {"role": "user", "content": prompt},
             ])
-            
+
             # 解析响应
             import json
             import re
-            
+
             json_match = re.search(r'```json\s*(.*?)\s*```', response, re.DOTALL)
             if json_match:
                 data = json.loads(json_match.group(1))
-                
+
                 if data.get("has_pattern") and data.get("pattern"):
                     from .longterm.procedural import TradingPattern, PatternType
-                    
+
                     p = data["pattern"]
                     pattern = TradingPattern(
                         user_id=user_id,
@@ -321,16 +320,16 @@ class ConsolidationEngine:
                         actions=p.get("actions", []),
                         confidence=0.3,
                     )
-                    
+
                     await self.procedural_store.create_pattern(pattern, trace_id)
                     return pattern.name
-            
+
             return None
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Extract pattern failed: {e}")
             return None
-    
+
     async def consolidate_conversation(
         self,
         user_id: str,
@@ -351,19 +350,19 @@ class ConsolidationEngine:
             巩固结果
         """
         result = ConsolidationResult()
-        
+
         if not messages:
             return result
-        
+
         try:
             llm = await self._get_llm()
-            
+
             # 构建对话文本
             conversation = "\n".join([
                 f"{m['role']}: {m['content']}"
                 for m in messages
             ])
-            
+
             # 使用 LLM 提取要点
             extract_prompt = f"""请从以下对话中提取值得记住的要点：
 
@@ -385,20 +384,20 @@ class ConsolidationEngine:
   "summary": "对话摘要"
 }}
 ```"""
-            
+
             response = await llm.chat([
                 {"role": "system", "content": "你是对话分析专家，擅长提取关键信息。"},
                 {"role": "user", "content": extract_prompt},
             ])
-            
+
             # 解析并存储
             import json
             import re
-            
+
             json_match = re.search(r'```json\s*(.*?)\s*```', response, re.DOTALL)
             if json_match:
                 data = json.loads(json_match.group(1))
-                
+
                 for point in data.get("key_points", []):
                     item = LongTermMemoryItem(
                         memory_type="long_term",
@@ -412,15 +411,15 @@ class ConsolidationEngine:
                             ts_codes=data.get("related_stocks", []),
                         ),
                     )
-                    
+
                     store_result = await self.episodic_store.insert(
                         user_id, [item], trace_id
                     )
-                    
+
                     if store_result.success:
                         result.to_episodic += 1
                         result.consolidated_count += 1
-                
+
                 # 存储摘要
                 if data.get("summary"):
                     summary_item = LongTermMemoryItem(
@@ -435,13 +434,13 @@ class ConsolidationEngine:
                         ),
                     )
                     await self.episodic_store.insert(user_id, [summary_item], trace_id)
-            
+
             self.logger.info(
                 f"[{trace_id}] Consolidated conversation: {result.consolidated_count} items"
             )
-            
+
             return result
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Consolidate conversation failed: {e}")
             return result

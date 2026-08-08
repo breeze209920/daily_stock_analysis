@@ -17,15 +17,15 @@ def run_backtest_task(self, strategy_name: str, code: str, start_date: str, end_
     """
     if strategy_name not in STRATEGY_MAP:
         return {"error": f"Unknown strategy: {strategy_name}"}
-        
+
     strategy_cls = STRATEGY_MAP[strategy_name]
-    
+
     # 将参数解包传入构造函数
     if params:
         strategy_instance = strategy_cls(**params)
     else:
         strategy_instance = strategy_cls()
-        
+
     result = strategy_instance.run(code, start_date, end_date)
-    
+
     return result

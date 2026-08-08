@@ -33,28 +33,28 @@ class AnalysisTask(BaseModel):
     user_id: str = Field(..., description="用户ID")
     task_type: TaskType = Field(..., description="任务类型")
     status: TaskStatus = Field(default=TaskStatus.PENDING, description="任务状态")
-    
+
     # 任务输入
     input_params: Dict[str, Any] = Field(default_factory=dict, description="输入参数")
     ts_codes: List[str] = Field(default_factory=list, description="相关股票代码")
     query: Optional[str] = Field(None, description="用户查询（自然语言）")
-    
+
     # 任务输出
     result: Optional[Dict[str, Any]] = Field(None, description="分析结果")
     error_message: Optional[str] = Field(None, description="错误信息")
-    
+
     # 追踪信息
     trace_id: Optional[str] = Field(None, description="追踪ID")
-    
+
     # 时间信息
     created_at: datetime = Field(default_factory=datetime.utcnow)
     started_at: Optional[datetime] = Field(None, description="开始时间")
     completed_at: Optional[datetime] = Field(None, description="完成时间")
-    
+
     # 资源消耗
     llm_tokens_used: int = Field(default=0, description="LLM Token 消耗")
     execution_time_ms: int = Field(default=0, description="执行时间（毫秒）")
-    
+
     model_config = {
         "populate_by_name": True,
         "json_schema_extra": {
@@ -82,17 +82,17 @@ class StrategyResult(BaseModel):
     """策略分析结果"""
     task_id: str = Field(..., description="关联任务ID")
     ts_code: str = Field(..., description="股票代码")
-    
+
     # 分析概要
     summary: str = Field(..., description="分析摘要")
     signal: SignalType = Field(..., description="交易信号")
     confidence: float = Field(..., ge=0, le=1, description="置信度 [0-1]")
-    
+
     # 目标价位
     target_price: Optional[float] = Field(None, description="目标价")
     stop_loss_price: Optional[float] = Field(None, description="止损价")
     current_price: Optional[float] = Field(None, description="当前价")
-    
+
     # 多维度评分 (0-100)
     scores: Dict[str, float] = Field(
         default_factory=dict,
@@ -106,27 +106,27 @@ class StrategyResult(BaseModel):
             }
         }
     )
-    
+
     # 详细分析
     fundamental_analysis: Optional[str] = Field(None, description="基本面分析")
     technical_analysis: Optional[str] = Field(None, description="技术面分析")
     sentiment_analysis: Optional[str] = Field(None, description="舆情分析")
     risk_analysis: Optional[str] = Field(None, description="风险提示")
-    
+
     # 支撑观点的数据
     supporting_data: Dict[str, Any] = Field(
         default_factory=dict,
         description="支撑分析的关键数据"
     )
-    
+
     # 相关研报引用
     report_references: List[Dict[str, str]] = Field(
         default_factory=list,
         description="引用的研报列表"
     )
-    
+
     created_at: datetime = Field(default_factory=datetime.utcnow)
-    
+
     model_config = {
         "json_schema_extra": {
             "example": {
@@ -149,11 +149,11 @@ class Strategy(BaseModel):
     user_id: str = Field(..., description="用户ID")
     name: str = Field(..., min_length=1, max_length=100, description="策略名称")
     description: Optional[str] = Field(None, description="策略描述")
-    
+
     # 策略配置
     is_active: bool = Field(default=True, description="是否启用")
     is_public: bool = Field(default=False, description="是否公开")
-    
+
     # 选股条件
     stock_pool: List[str] = Field(default_factory=list, description="股票池")
     filters: Dict[str, Any] = Field(
@@ -167,7 +167,7 @@ class Strategy(BaseModel):
             }
         }
     )
-    
+
     # 分析权重
     weights: Dict[str, float] = Field(
         default_factory=lambda: {
@@ -178,22 +178,22 @@ class Strategy(BaseModel):
         },
         description="各维度权重"
     )
-    
+
     # 告警设置
     alert_enabled: bool = Field(default=False, description="是否启用告警")
     alert_conditions: Dict[str, Any] = Field(
         default_factory=dict,
         description="告警条件"
     )
-    
+
     # 元数据
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
-    
+
     # 统计信息
     run_count: int = Field(default=0, description="执行次数")
     last_run_at: Optional[datetime] = Field(None, description="最后执行时间")
-    
+
     model_config = {
         "populate_by_name": True,
         "json_schema_extra": {
@@ -213,27 +213,27 @@ class Strategy(BaseModel):
 class BacktestResult(BaseModel):
     """回测结果"""
     strategy_id: str = Field(..., description="策略ID")
-    
+
     # 时间范围
     start_date: str = Field(..., description="开始日期")
     end_date: str = Field(..., description="结束日期")
-    
+
     # 收益指标
     total_return: float = Field(..., description="总收益率 (%)")
     annual_return: float = Field(..., description="年化收益率 (%)")
     max_drawdown: float = Field(..., description="最大回撤 (%)")
     sharpe_ratio: float = Field(..., description="夏普比率")
-    
+
     # 交易统计
     trade_count: int = Field(..., description="交易次数")
     win_rate: float = Field(..., description="胜率 (%)")
     profit_factor: float = Field(..., description="盈亏比")
-    
+
     # 基准对比
     benchmark_return: float = Field(..., description="基准收益率 (%)")
     alpha: float = Field(..., description="Alpha")
     beta: float = Field(..., description="Beta")
-    
+
     # 详细数据
     equity_curve: List[Dict[str, Any]] = Field(
         default_factory=list,
@@ -243,5 +243,5 @@ class BacktestResult(BaseModel):
         default_factory=list,
         description="交易记录"
     )
-    
+
     created_at: datetime = Field(default_factory=datetime.utcnow)

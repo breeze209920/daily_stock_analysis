@@ -27,20 +27,20 @@ class MarketRegimeDetector:
         sma_long = index_prices.rolling(window=long_window).mean()
         returns = index_prices.pct_change().dropna()
         volatility = returns.rolling(window=short_window).std() * np.sqrt(252)
-        
+
         current_price = index_prices.iloc[-1]
         current_sma_s = sma_short.iloc[-1]
         current_sma_l = sma_long.iloc[-1]
         current_vol = volatility.iloc[-1]
-        
+
         # 判断趋势
         trend_up = current_price > current_sma_s > current_sma_l
         trend_down = current_price < current_sma_s < current_sma_l
-        
+
         # 近20天最大跌幅
         recent_max = index_prices.iloc[-short_window:].max()
         drawdown = (current_price - recent_max) / recent_max
-        
+
         if drawdown < -0.15 and current_vol > 0.35:
             return MarketRegime.CRASH, current_vol
         elif trend_up:
@@ -96,7 +96,7 @@ class MarketRegimeDetector:
         """
         regime, vol = cls.detect_regime(index_prices)
         weights = cls.get_factor_weights_recommendation(regime)
-        
+
         return {
             "current_regime": regime.value,
             "annualized_volatility": float(vol),

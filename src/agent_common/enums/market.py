@@ -22,7 +22,7 @@ class MarketCycle(str, Enum):
     DECLINE = "decline"            # 退潮期 - 双评分<40，双走弱
     CHAOS = "chaos"                # 混沌期 - 其他情况，轮动行情
     UNKNOWN = "unknown"            # 未知 - 数据不足
-    
+
     # 兼容旧枚举值
     INCUBATION = "incubation"      # 萌芽期 (已合并到 RECOVERY)
     ROTATION = "rotation"          # 分歧/轮动期 (已合并到 DIVERGENCE)

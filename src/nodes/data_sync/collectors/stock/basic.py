@@ -74,65 +74,65 @@ class StockBasicCollector(BaseCollector):
     - 可通过 SYNC_STOCK_BASIC_SCHEDULE 环境变量配置
     - 默认: 每个交易日 9:00
     """
-    
+
     name = "stock_basic"
     description = "采集股票基础信息和估值指标"
     default_schedule = "0 9 * * 1-5"
-    
+
     @property
     def schedule(self) -> str:
         return settings.data_sync.stock_basic_schedule or self.default_schedule
-    
+
     async def collect(self) -> Dict[str, Any]:
         """执行采集"""
         today = date.today().strftime("%Y%m%d")
-        
+
         if await mongo_manager.is_synced("stock_basic", today):
             self.logger.info(f"Stock basic {today} already synced, skipping")
             return {"count": 0, "message": f"Already synced {today}", "skipped": True}
-        
+
         # Step 1: 获取股票基础信息
         records, source = await data_source_manager.get_stock_basic()
-        
+
         if not records:
             return {"count": 0, "message": "No data"}
-        
+
         self.logger.info(f"Fetched {len(records)} stocks from {source}")
-        
+
         # Step 2: 获取最新交易日的 daily_basic 数据
         latest_trade_date, _ = await data_source_manager.get_latest_trade_date()
         daily_basic_map: Dict[str, Dict] = {}
-        
+
         if latest_trade_date:
             daily_basic, _ = await data_source_manager.get_daily_basic(trade_date=latest_trade_date)
             if daily_basic:
                 daily_basic_map = {item["ts_code"]: item for item in daily_basic if item.get("ts_code")}
                 self.logger.info(f"Fetched {len(daily_basic_map)} daily_basic for {latest_trade_date}")
-        
+
         # Step 3: 合并数据
         merged_count = 0
         for record in records:
             ts_code = record.get("ts_code")
             record["updated_at"] = datetime.utcnow()
-            
+
             if ts_code and ts_code in daily_basic_map:
                 _add_financial_metrics(record, daily_basic_map[ts_code])
                 merged_count += 1
-        
+
         # Step 4: 使用基类方法批量写入
         total_count = await self._write_buffer(
             buffer=records,
             collection="stock_basic",
             key_fields=["ts_code"],
         )
-        
+
         # 记录同步完成
         await mongo_manager.record_sync(
             sync_type="stock_basic",
             sync_date=today,
             count=total_count,
         )
-        
+
         return {
             "count": total_count,
             "merged": merged_count,

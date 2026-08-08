@@ -51,19 +51,19 @@ class CasesKnowledgeBase:
             features={"limit_up_count": 85, "sentiment_phase": "high_tide"}
         )
     """
-    
+
     COLLECTION = "kb_cases"
-    
+
     def __init__(self, db: Optional[AsyncIOMotorDatabase] = None):
         self.db = db
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-    
+
     async def _get_db(self) -> AsyncIOMotorDatabase:
         """获取数据库连接"""
         if self.db is None:
             self.db = get_mongo_manager().db()
         return self.db
-    
+
     async def save_case(
         self,
         trade_date: str,
@@ -99,7 +99,7 @@ class CasesKnowledgeBase:
             案例ID
         """
         db = await self._get_db()
-        
+
         doc = {
             "trade_date": trade_date,
             "features": features,
@@ -110,18 +110,18 @@ class CasesKnowledgeBase:
             "created_at": datetime.utcnow(),
             "updated_at": datetime.utcnow(),
         }
-        
+
         # 使用 upsert 避免重复
         result = await db[self.COLLECTION].update_one(
             {"trade_date": trade_date},
             {"$set": doc},
             upsert=True,
         )
-        
+
         self.logger.info(f"Saved case for {trade_date}")
-        
+
         return trade_date
-    
+
     async def update_outcome(
         self,
         trade_date: str,
@@ -138,7 +138,7 @@ class CasesKnowledgeBase:
             是否更新成功
         """
         db = await self._get_db()
-        
+
         result = await db[self.COLLECTION].update_one(
             {"trade_date": trade_date},
             {
@@ -148,20 +148,20 @@ class CasesKnowledgeBase:
                 },
             },
         )
-        
+
         return result.modified_count > 0
-    
+
     async def get_case(self, trade_date: str) -> Optional[Dict[str, Any]]:
         """获取指定日期的案例"""
         db = await self._get_db()
-        
+
         case = await db[self.COLLECTION].find_one({"trade_date": trade_date})
-        
+
         if case:
             case["_id"] = str(case["_id"])
-        
+
         return case
-    
+
     async def find_similar_cases(
         self,
         features: Dict[str, Any],
@@ -182,18 +182,18 @@ class CasesKnowledgeBase:
             相似案例列表
         """
         db = await self._get_db()
-        
+
         if use_vector and embedding:
             # 向量检索（需要 MongoDB Atlas 或向量数据库）
             # 这里简化处理，使用特征匹配
             pass
-        
+
         # 基于特征的相似度匹配
         query = {"features": {"$exists": True}}
-        
+
         cursor = db[self.COLLECTION].find(query).sort("trade_date", -1).limit(100)
         all_cases = await cursor.to_list(100)
-        
+
         # 计算相似度
         scored_cases = []
         for case in all_cases:
@@ -201,12 +201,12 @@ class CasesKnowledgeBase:
             case["similarity_score"] = score
             case["_id"] = str(case["_id"])
             scored_cases.append(case)
-        
+
         # 按相似度排序
         scored_cases.sort(key=lambda x: x["similarity_score"], reverse=True)
-        
+
         return scored_cases[:limit]
-    
+
     def _calculate_similarity(
         self,
         features1: Dict[str, Any],
@@ -226,14 +226,14 @@ class CasesKnowledgeBase:
             "broken_rate": 0.1,
             "index_change": 0.1,
         }
-        
+
         for key, weight in weights.items():
             v1 = features1.get(key)
             v2 = features2.get(key)
-            
+
             if v1 is None or v2 is None:
                 continue
-            
+
             if isinstance(v1, str):
                 # 字符串相等性
                 if v1 == v2:
@@ -247,9 +247,9 @@ class CasesKnowledgeBase:
                     score += weight * similarity
                 except (ValueError, TypeError):
                     pass
-        
+
         return round(score, 3)
-    
+
     async def find_by_sentiment_phase(
         self,
         phase: str,
@@ -266,18 +266,18 @@ class CasesKnowledgeBase:
             案例列表
         """
         db = await self._get_db()
-        
+
         cursor = db[self.COLLECTION].find({
             "features.sentiment_phase": phase,
         }).sort("trade_date", -1).limit(limit)
-        
+
         cases = await cursor.to_list(limit)
-        
+
         for case in cases:
             case["_id"] = str(case["_id"])
-        
+
         return cases
-    
+
     async def find_by_sector(
         self,
         sector: str,
@@ -294,18 +294,18 @@ class CasesKnowledgeBase:
             案例列表
         """
         db = await self._get_db()
-        
+
         cursor = db[self.COLLECTION].find({
             "features.main_sector": {"$regex": sector, "$options": "i"},
         }).sort("trade_date", -1).limit(limit)
-        
+
         cases = await cursor.to_list(limit)
-        
+
         for case in cases:
             case["_id"] = str(case["_id"])
-        
+
         return cases
-    
+
     async def get_recent_cases(
         self,
         days: int = 30,
@@ -320,24 +320,24 @@ class CasesKnowledgeBase:
             案例列表
         """
         db = await self._get_db()
-        
+
         cutoff_date = (datetime.now() - timedelta(days=days)).strftime("%Y%m%d")
-        
+
         cursor = db[self.COLLECTION].find({
             "trade_date": {"$gte": cutoff_date},
         }).sort("trade_date", -1)
-        
+
         cases = await cursor.to_list(None)
-        
+
         for case in cases:
             case["_id"] = str(case["_id"])
-        
+
         return cases
-    
+
     async def ensure_indexes(self):
         """创建索引"""
         db = await self._get_db()
-        
+
         await db[self.COLLECTION].create_index("trade_date", unique=True)
         await db[self.COLLECTION].create_index("features.sentiment_phase")
         await db[self.COLLECTION].create_index("features.main_sector")

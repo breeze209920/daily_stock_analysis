@@ -5,9 +5,21 @@
 对应 GET /api/v1/analysis/kline/{stock_code} 接口的数据结构。
 """
 
-from typing import List, Optional, Dict
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
+
+class ChipDistributionInfo(BaseModel):
+    """筹码分布摘要（用于 K 线图叠加显示）"""
+    avg_cost: Optional[float] = Field(None, description="平均持仓成本")
+    profit_ratio: Optional[float] = Field(None, description="获利比例(0-1)")
+    cost_90_low: Optional[float] = Field(None, description="90%筹码成本下限")
+    cost_90_high: Optional[float] = Field(None, description="90%筹码成本上限")
+    cost_70_low: Optional[float] = Field(None, description="70%筹码成本下限")
+    cost_70_high: Optional[float] = Field(None, description="70%筹码成本上限")
+    concentration_90: Optional[float] = Field(None, description="90%筹码集中度")
+    source: Optional[str] = Field(None, description="数据来源：akshare/estimated_from_kline")
+    date: Optional[str] = Field(None, description="数据日期")
 
 class KLineBar(BaseModel):
     """单根 K 线数据"""
@@ -42,7 +54,7 @@ class TechnicalScore(BaseModel):
     composite_score: Optional[float] = Field(None, description="综合得分（0-100）")
     bias_pct: Optional[float] = Field(None, description="最新收盘价相对 MA20 的乖离率 %")
     ma_alignment: Optional[str] = Field(None, description="均线排列状态：bullish/bearish/mixed")
-    macd_status: Optional[str] = Field(None, description="MACD 状态：golden_cross/death_cross/bullish_diverge/bearish_diverge/neutral")
+    macd_status: Optional[str] = Field(None, description="MACD 状态：golden_cross/death_cross/neutral（金叉/死叉以 DIF 与 DEA 相对位置判定）")
     rsi_status: Optional[str] = Field(None, description="RSI 状态：overbought/oversold/bullish/bearish/neutral")
 
 
@@ -70,6 +82,9 @@ class MultiPeriodKLineResponse(BaseModel):
     latest_sentiment_score: Optional[int] = Field(None, description="最近一次 AI 情绪分值")
     latest_action: Optional[str] = Field(None, description="最近一次操作建议")
     latest_report_id: Optional[int] = Field(None, description="最近一次历史记录 ID")
+    recommended_entry_price: Optional[float] = Field(None, description="当日建议入场点")
+    best_target_price: Optional[float] = Field(None, description="最佳入手价")
+    chip: Optional[ChipDistributionInfo] = Field(None, description="筹码分布数据（用于 K 线图叠加）")
     generated_at: str = Field(..., description="响应生成时间")
 
 
@@ -89,6 +104,8 @@ class RealtimeQuote(BaseModel):
     turnover_rate: Optional[float] = Field(None, description="换手率 %")
     volume_ratio: Optional[float] = Field(None, description="量比")
     market_phase: Optional[str] = Field(None, description="当前市场阶段：premarket/intraday/postmarket/non_trading")
+    trade_date: Optional[str] = Field(None, description="当前市场所处交易日 YYYY-MM-DD（上海时区）")
+
     is_trading: bool = Field(False, description="当前是否在交易时间内")
     updated_at: str = Field(..., description="行情更新时间")
     data_source: Optional[str] = Field(None, description="数据来源")

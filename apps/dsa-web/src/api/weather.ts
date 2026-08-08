@@ -20,7 +20,8 @@ export interface MarketWeather {
 
 export const weatherApi = {
   getCurrentWeather: async (): Promise<MarketWeather> => {
-    const { data } = await apiClient.get('/api/v1/weather/current');
+    // 天气雷达被动刷新：失败静默，保留上一次数据
+    const { data } = await apiClient.get('/api/v1/weather/current', { silent: true });
     return data;
   },
 };

@@ -9,7 +9,7 @@ import logging
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from src.storage import get_db
 
@@ -41,7 +41,7 @@ class ConversationSession:
 
 class ConversationManager:
     """Manages multiple conversation sessions with TTL."""
-    
+
     def __init__(self, ttl_minutes: int = 30):
         self._sessions: Dict[str, ConversationSession] = {}
         self.ttl = timedelta(minutes=ttl_minutes)

@@ -78,13 +78,13 @@ async def search_stocks(
             {"name": {"$regex": keyword, "$options": "i"}},
         ]
     }
-    
+
     stocks = await mongo_manager.find_many(
         "stock_basic",
         filter_query,
         limit=limit,
     )
-    
+
     return [
         StockBasic(
             ts_code=s["ts_code"],
@@ -106,10 +106,10 @@ async def get_stock_basic(ts_code: str):
         "stock_basic",
         {"ts_code": ts_code.upper()},
     )
-    
+
     if not stock:
         raise HTTPException(status_code=404, detail="股票不存在")
-    
+
     return StockBasic(
         ts_code=stock["ts_code"],
         symbol=stock.get("symbol", ""),
@@ -130,19 +130,19 @@ async def get_stock_daily(
 ):
     """获取日线数据"""
     filter_query = {"ts_code": ts_code.upper()}
-    
+
     if start_date:
         filter_query["trade_date"] = {"$gte": start_date}
     if end_date:
         filter_query.setdefault("trade_date", {})["$lte"] = end_date
-    
+
     records = await mongo_manager.find_many(
         "stock_daily",
         filter_query,
         sort=[("trade_date", -1)],
         limit=limit,
     )
-    
+
     return [
         StockDaily(
             ts_code=r["ts_code"],
@@ -166,32 +166,32 @@ async def get_realtime_quotes(body: RealtimeQuoteRequest):
     """获取实时行情（直连底层高速数据源，解决刷新延迟问题）"""
     if not body.ts_codes:
         return []
-    
+
     # 规范化股票代码
     ts_codes = [code.upper() for code in body.ts_codes]
-    
+
     # 获取股票基本信息
     stocks = await mongo_manager.find_many(
         "stock_basic",
         {"ts_code": {"$in": ts_codes}},
     )
     stock_map = {s["ts_code"]: s for s in stocks}
-    
+
     result = []
     import asyncio
     import logging
     try:
         from data_provider.base import DataFetcherManager
         manager = DataFetcherManager()
-        
+
         def fetch_sync(code):
             return manager.get_realtime_quote(code)
-            
+
         for ts_code in ts_codes:
             stock = stock_map.get(ts_code, {})
             # 使用 asyncio.to_thread 防止阻塞事件循环
             quote = await asyncio.to_thread(fetch_sync, ts_code)
-            
+
             if quote and getattr(quote, "price", 0) > 0:
                 result.append(StockQuote(
                     ts_code=ts_code,
@@ -246,7 +246,7 @@ async def get_realtime_quotes(body: RealtimeQuoteRequest):
                 low=daily.get("low") if daily else None,
                 pre_close=daily.get("pre_close") if daily else None,
             ))
-            
+
     return result
 
 
@@ -261,7 +261,7 @@ async def get_industries():
             {"$sort": {"_id": 1}},
         ],
     )
-    
+
     return [i["_id"] for i in industries if i["_id"]]
 
 
@@ -276,7 +276,7 @@ async def get_stocks_by_industry(
         {"industry": industry, "list_status": "L"},
         limit=limit,
     )
-    
+
     return [
         StockBasic(
             ts_code=s["ts_code"],

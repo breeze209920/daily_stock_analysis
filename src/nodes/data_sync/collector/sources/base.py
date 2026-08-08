@@ -35,15 +35,15 @@ class BaseSource(ABC):
                 # 抓取逻辑
                 ...
     """
-    
+
     name: NewsSource = NewsSource.OTHER
     display_name: str = "未知来源"
     default_category: NewsCategory = NewsCategory.GENERAL
-    
+
     # 新增: 源优先级配置 (子类可覆盖)
     priority: Optional[SourcePriority] = None  # None 时从 SOURCE_PRIORITY_MAP 自动获取
     policy_level: Optional[PolicyLevel] = None  # 政策类源设置
-    
+
     def __init__(self):
         self.logger = logging.getLogger(f"src.collector.sources.{self.name.value}")
         self.client = httpx.AsyncClient(
@@ -55,7 +55,7 @@ class BaseSource(ABC):
             },
             follow_redirects=True,
         )
-    
+
     @abstractmethod
     async def fetch(
         self,
@@ -75,11 +75,11 @@ class BaseSource(ABC):
             新闻项列表
         """
         raise NotImplementedError
-    
+
     async def close(self):
         """关闭 HTTP 客户端"""
         await self.client.aclose()
-    
+
     def create_news_item(
         self,
         title: str,
@@ -104,10 +104,10 @@ class BaseSource(ABC):
             priority_value = self.priority.value
         else:
             priority_value = get_source_priority(self.name)
-        
+
         # 生成快速去重键
         unique_key = f"{self.name.value}:{source_id}" if source_id else ""
-        
+
         return NewsItem(
             title=title,
             content=content,
@@ -123,7 +123,7 @@ class BaseSource(ABC):
             policy_level=self.policy_level,
             **kwargs,
         )
-    
+
     async def fetch_page(
         self,
         url: str,
@@ -140,7 +140,7 @@ class BaseSource(ABC):
         except Exception as e:
             self.logger.error(f"Fetch page error: {url} - {e}")
             return None
-    
+
     async def fetch_json(
         self,
         url: str,

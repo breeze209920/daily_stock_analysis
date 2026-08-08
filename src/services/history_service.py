@@ -33,7 +33,6 @@ from src.report_language import (
 from src.storage import DatabaseManager
 from src.services.run_diagnostics import build_run_diagnostic_summary
 from src.market_phase_summary import (
-    extract_market_phase_summary,
     rebuild_market_phase_summary_for_stock_code,
 )
 from src.schemas.decision_action import build_action_fields
@@ -67,7 +66,7 @@ class HistoryService:
     
     Encapsulates query logic for historical analysis records.
     """
-    
+
     def __init__(self, db_manager: Optional[DatabaseManager] = None):
         """
         Initialize the history query service.
@@ -152,7 +151,7 @@ class HistoryService:
                     add(f"SS{normalized}")
 
         return candidates
-    
+
     def get_history_list(
         self,
         stock_code: Optional[str] = None,
@@ -183,22 +182,22 @@ class HistoryService:
             # Parse date parameters
             start_dt = None
             end_dt = None
-            
+
             if start_date:
                 try:
                     start_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
                 except ValueError:
                     logger.warning(f"无效的 start_date 格式: {start_date}")
-            
+
             if end_date:
                 try:
                     end_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
                 except ValueError:
                     logger.warning(f"无效的 end_date 格式: {end_date}")
-            
+
             # Calculate offset
             offset = (page - 1) * limit
-            
+
             # Use new paginated query method
             records, total = self.db.get_analysis_history_paginated(
                 code=stock_code,
@@ -208,17 +207,17 @@ class HistoryService:
                 offset=offset,
                 limit=limit
             )
-            
+
             # Convert to response format
             items = []
             for record in records:
                 items.append(self._record_to_list_item_dict(record))
-            
+
             return {
                 "total": total,
                 "items": items,
             }
-            
+
         except Exception as e:
             logger.error(f"查询历史列表失败: {e}", exc_info=True)
             return {"total": 0, "items": []}
@@ -402,7 +401,7 @@ class HistoryService:
                 logger.warning(f"resolve_and_get_news: record not found for {record_id}")
                 return []
             items = self.get_news_intel(query_id=record.query_id, limit=limit)
-            
+
             # 如果数据库中没有关联新闻（例如未配置搜索API），尝试直接获取实时资讯兜底打通
             if not items and record.code:
                 try:
@@ -412,14 +411,13 @@ class HistoryService:
                     code_clean = canonical_stock_code(record.code)
                     # 东方财富接口：A股不能带后缀，港美股带后缀也可识别
                     code_clean = re.sub(r'\.(SH|SZ|BJ|SS)$', '', code_clean, flags=re.IGNORECASE)
-                    
+
                     df = None
                     try:
                         df = ak.stock_news_em(symbol=code_clean)
                     except Exception as inner_e:
                         logger.warning(f"stock_news_em failed for {code_clean}, trying general news: {inner_e}")
-                        pass
-                        
+
                     if df is not None and not df.empty:
                         for _, row in df.head(limit).iterrows():
                             snippet = str(row.get("新闻内容", "")).strip()
@@ -443,7 +441,7 @@ class HistoryService:
                                 })
                 except Exception as e:
                     logger.warning(f"Dynamic news fetch fallback failed for {record.code}: {e}")
-                    
+
             return items
         except Exception as e:
             logger.error(f"resolve_and_get_news failed for {record_id}: {e}", exc_info=True)
@@ -778,7 +776,7 @@ class HistoryService:
                 filtered.append(item)
 
         return filtered[:limit]
-    
+
     def _get_sentiment_label(self, score: int) -> str:
         """
         Get sentiment label based on score.

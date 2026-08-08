@@ -235,9 +235,15 @@ class AuthSetPasswordTestCase(unittest.TestCase):
         custom_env = self.data_dir / "custom.env"
         custom_env.write_text("ADMIN_AUTH_ENABLED=true\n", encoding="utf-8")
 
-        with patch.dict(os.environ, {"ENV_FILE": str(custom_env)}):
-            auth._auth_enabled = None
-            self.assertTrue(auth._is_auth_enabled_from_env())
+        # 系统环境变量优先于 ENV_FILE；移除可能的进程内泄漏（其他测试可能加载根 .env）
+        leaked = os.environ.pop("ADMIN_AUTH_ENABLED", None)
+        try:
+            with patch.dict(os.environ, {"ENV_FILE": str(custom_env)}):
+                auth._auth_enabled = None
+                self.assertTrue(auth._is_auth_enabled_from_env())
+        finally:
+            if leaked is not None:
+                os.environ["ADMIN_AUTH_ENABLED"] = leaked
 
     def test_refresh_auth_state_clears_session_secret_cache(self) -> None:
         def run():

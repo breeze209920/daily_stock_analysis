@@ -1076,4 +1076,108 @@ describe('StockScreeningPage', () => {
     expect(screen.getByText('DSA 增强提示')).toBeInTheDocument();
     expect(screen.getByText('stock_news_unavailable')).toBeInTheDocument();
   });
+  it('renders candidate details with formatted factors, amounts and degraded LLM hints', async () => {
+    getAlphaSiftStatus.mockResolvedValueOnce({
+      enabled: true,
+      available: true,
+      installSpecIsDefault: true,
+    });
+    screenStocks.mockResolvedValueOnce({
+      enabled: true,
+      candidates: [
+        {
+          rank: 1,
+          code: 'SH600519',
+          name: '贵州茅台',
+          score: 91.2,
+          price: 1688.5,
+          changePct: 1.25,
+          amount: 150_000_000,
+          industry: '白酒',
+          riskLevel: 'medium',
+          riskFlags: ['高估值'],
+          llmRisks: ['减持风险'],
+          reason: '',
+          postAnalysisSummaries: { analysis: '基本面稳健，回踩可关注' },
+          raw: { action: '买入' },
+          factorScores: { pe: 12.5, pb: 4.2, momentum: 99, name: '茅台' },
+          llmThesis: '长期价值可期',
+          llmSector: '白酒',
+          llmTheme: '消费复苏',
+          llmConfidence: 0.75,
+          llmWatchItems: ['资金流向', '大宗交易'],
+          llmCatalysts: ['新品发布'],
+          dsaNews: [{ title: '贵州茅台发布公告' }],
+          dsaContext: { enriched: true, warnings: ['news_unavailable'] },
+          dsaAnalysisSummary: 'DSA 行情：现价 1688.5，涨跌幅 1.25%',
+        },
+        {
+          rank: 2,
+          code: 'SZ000001',
+          name: '平安银行',
+          score: null,
+          price: null,
+          changePct: '',
+          amount: 20_000,
+          riskLevel: 'low',
+          reason: '价值修复逻辑成立',
+          raw: {},
+          factorScores: {},
+        },
+      ],
+      candidateCount: 2,
+      runId: 'run-abc',
+      snapshotCount: 120,
+      afterFilterCount: 30,
+      llmRanked: false,
+      llmCoverage: 1.5,
+      warnings: ['Snapshot source fallback: tushare: too many requests'],
+      llmParseErrors: ['LLM ranking failed: HTTP 429 rate limit'],
+      dsaEnrichment: { enabled: true, requestedCount: 2, enrichedCount: 1 },
+    });
+
+    render(<StockScreeningPage />);
+
+    expect(await screen.findByText('选股已开启')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /运行选股/ }));
+
+    // 概览元数据
+    expect(await screen.findByText('Run ID：run-abc')).toBeInTheDocument();
+    expect(screen.getByText('快照 120 · 过滤后 30 · 候选 2')).toBeInTheDocument();
+    expect(screen.getByText('LLM：未重排 · 覆盖 2%')).toBeInTheDocument();
+    expect(screen.getByText('DSA增强：1 / 2')).toBeInTheDocument();
+
+    // 降级提示 + 诊断消息
+    expect(screen.getByText('LLM 已降级')).toBeInTheDocument();
+    expect(screen.getByText('LLM 重排失败：请求过于频繁，已回退到本地因子评分。')).toBeInTheDocument();
+    expect(screen.getByText('数据源降级：tushare（请求过于频繁）')).toBeInTheDocument();
+
+    // 首条候选默认展开
+    expect(screen.getByText('91.20')).toBeInTheDocument();
+    expect(screen.getByText('1688.50')).toBeInTheDocument();
+    expect(screen.getByText('1.25%')).toBeInTheDocument();
+    expect(screen.getByText('1.50 亿')).toBeInTheDocument();
+    expect(screen.getByText('基本面稳健，回踩可关注')).toBeInTheDocument();
+    expect(screen.getByText('买入')).toBeInTheDocument();
+    expect(screen.getByText('长期价值可期')).toBeInTheDocument();
+    expect(screen.getByText('板块 白酒 · 主题 消费复苏 · 置信度 75%')).toBeInTheDocument();
+    expect(screen.getByText('资金流向，大宗交易')).toBeInTheDocument();
+    expect(screen.getByText('新品发布')).toBeInTheDocument();
+    expect(screen.getByText('高估值，减持风险')).toBeInTheDocument();
+    expect(screen.getByText('pe')).toBeInTheDocument();
+    expect(screen.getByText('12.50')).toBeInTheDocument();
+    expect(screen.getByText('4.20')).toBeInTheDocument();
+    expect(screen.getByText('贵州茅台发布公告')).toBeInTheDocument();
+    expect(screen.getByText('news_unavailable')).toBeInTheDocument();
+    // 因子明细过滤：momentum 为数字参与排序，name 字符串被过滤
+    expect(screen.queryByText('茅台')).not.toBeInTheDocument();
+
+    // 展开第二条候选，验证 万 级金额格式化与空因子回退
+    fireEvent.click(screen.getByRole('button', { name: '展开查看' }));
+    expect(await screen.findByText('2.00 万')).toBeInTheDocument();
+    expect(screen.getByText('无因子明细')).toBeInTheDocument();
+    expect(screen.getAllByText('观察').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('-').length).toBeGreaterThan(0);
+  });
+
 });

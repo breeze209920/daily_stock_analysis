@@ -34,3 +34,4 @@ export * from '../theme/ThemeToggle';
 export * from './ParticleBackground';
 export * from './GlobalAlertModal';
 export * from './GlobalTaskWatcher';
+export * from './ErrorBoundary';

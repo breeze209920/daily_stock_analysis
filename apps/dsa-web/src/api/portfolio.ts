@@ -21,6 +21,7 @@ import type {
   PortfolioSnapshotResponse,
   PortfolioTradeCreateRequest,
   PortfolioTradeListResponse,
+  PositionAdvisoryResponse,
 } from '../types/portfolio';
 
 type SnapshotQuery = {
@@ -286,4 +287,19 @@ export const portfolioApi = {
     });
     return toCamelCase<PortfolioImportCommitResponse>(response.data);
   },
+
+  async getPositionAdvisory(
+    symbol: string,
+    options: { accountId?: number; costMethod?: PortfolioCostMethod } = {},
+  ): Promise<PositionAdvisoryResponse> {
+    const params: Record<string, string | number> = {};
+    if (options.accountId != null) params.account_id = options.accountId;
+    if (options.costMethod) params.cost_method = options.costMethod;
+    const response = await apiClient.get<Record<string, unknown>>(
+      `/api/v1/portfolio/positions/${encodeURIComponent(symbol)}/advisory`,
+      { params },
+    );
+    return toCamelCase<PositionAdvisoryResponse>(response.data);
+  },
 };
+

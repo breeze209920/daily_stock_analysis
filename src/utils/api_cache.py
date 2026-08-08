@@ -31,9 +31,9 @@ def api_cache(expire: int = 60):
                 key_parts.extend([str(a) for a in args])
             if kwargs:
                 key_parts.extend([f"{k}={v}" for k, v in sorted(kwargs.items())])
-            
+
             cache_key = f"api_cache:{':'.join(key_parts)}"
-            
+
             try:
                 if hasattr(redis_manager, "redis") and redis_manager.redis:
                     cached = await redis_manager.redis.get(cache_key)

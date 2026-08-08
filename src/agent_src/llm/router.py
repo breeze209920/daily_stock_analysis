@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
-from pydantic import BaseModel
 
 
 logger = logging.getLogger(__name__)
@@ -35,7 +34,7 @@ class ModelConfig:
     max_context: int        # 最大上下文长度
     supports_json: bool = True
     supports_stream: bool = True
-    
+
     # API 配置 (可选覆盖)
     api_base: Optional[str] = None
     api_key: Optional[str] = None
@@ -58,7 +57,7 @@ PREDEFINED_MODELS: Dict[str, ModelConfig] = {
         cost_per_1k_tokens=0.002,
         max_context=64000,
     ),
-    
+
     # OpenAI
     "gpt-4o-mini": ModelConfig(
         name="gpt-4o-mini",
@@ -74,7 +73,7 @@ PREDEFINED_MODELS: Dict[str, ModelConfig] = {
         cost_per_1k_tokens=0.005,
         max_context=128000,
     ),
-    
+
     # 智谱
     "glm-4-flash": ModelConfig(
         name="glm-4-flash",
@@ -90,7 +89,7 @@ PREDEFINED_MODELS: Dict[str, ModelConfig] = {
         cost_per_1k_tokens=0.0005,
         max_context=128000,
     ),
-    
+
     # 通义千问
     "qwen-turbo": ModelConfig(
         name="qwen-turbo",
@@ -113,7 +112,7 @@ PREDEFINED_MODELS: Dict[str, ModelConfig] = {
         cost_per_1k_tokens=0.002,
         max_context=32000,
     ),
-    
+
     # Ollama (本地)
     "qwen2.5:7b": ModelConfig(
         name="qwen2.5:7b",
@@ -153,7 +152,7 @@ class ModelRouter:
         # 带降级的选择
         model, fallbacks = router.select_with_fallback(tier=ModelTier.QUALITY)
     """
-    
+
     def __init__(self):
         self.models: Dict[str, ModelConfig] = PREDEFINED_MODELS.copy()
         self._tier_priority: Dict[ModelTier, List[str]] = {
@@ -163,7 +162,7 @@ class ModelRouter:
         }
         self._default_tier = ModelTier.BALANCED
         self._configured = False
-    
+
     def configure(
         self,
         models: Optional[Dict[str, ModelConfig]] = None,
@@ -180,35 +179,35 @@ class ModelRouter:
         """
         if models:
             self.models.update(models)
-        
+
         if tier_priority:
             self._tier_priority = tier_priority
-        
+
         if default_tier:
             self._default_tier = default_tier
-        
+
         self._configured = True
         logger.info(f"ModelRouter configured with {len(self.models)} models")
-    
+
     def configure_from_env(self) -> None:
         """从环境变量配置"""
         from src.agent_core.settings import settings
-        
+
         llm_config = settings.llm
-        
+
         provider = llm_config.provider
         model_name = llm_config.model_name
-        
+
         # 读取各等级的模型配置
         fast_model = llm_config.fast_model or model_name
         balanced_model = llm_config.balanced_model or model_name
         quality_model = llm_config.quality_model or model_name
-        
+
         # 设置各等级的模型优先级
         self._tier_priority[ModelTier.FAST] = [fast_model]
         self._tier_priority[ModelTier.BALANCED] = [balanced_model]
         self._tier_priority[ModelTier.QUALITY] = [quality_model]
-        
+
         # 如果配置的模型不在预定义列表中，动态添加
         for tier_model in [fast_model, balanced_model, quality_model]:
             if tier_model and tier_model not in self.models:
@@ -220,26 +219,26 @@ class ModelRouter:
                     cost_per_1k_tokens=0.001,
                     max_context=32000,
                 )
-        
+
         # 添加同 provider 的其他模型作为 fallback
         same_provider_models = [
             name for name, config in self.models.items()
             if config.provider == provider and name not in [fast_model, balanced_model, quality_model]
         ]
-        
+
         for tier in ModelTier:
             tier_models = [
                 name for name in same_provider_models
                 if self.models[name].tier == tier
             ]
             self._tier_priority[tier].extend(tier_models)
-        
+
         self._configured = True
         logger.info(
             f"ModelRouter configured: fast={fast_model}, "
             f"balanced={balanced_model}, quality={quality_model}"
         )
-    
+
     def select(
         self,
         tier: Optional[ModelTier] = None,
@@ -259,26 +258,26 @@ class ModelRouter:
         """
         if not self._configured:
             self.configure_from_env()
-        
+
         tier = tier or self._default_tier
-        
+
         # 按优先级查找
         candidates = self._tier_priority.get(tier, [])
-        
+
         for model_name in candidates:
             if model_name not in self.models:
                 continue
-            
+
             config = self.models[model_name]
-            
+
             # 过滤条件
             if provider and config.provider != provider:
                 continue
             if max_cost and config.cost_per_1k_tokens > max_cost:
                 continue
-            
+
             return config
-        
+
         # 如果优先级列表为空，从所有模型中选择
         for name, config in self.models.items():
             if config.tier == tier:
@@ -287,9 +286,9 @@ class ModelRouter:
                 if max_cost and config.cost_per_1k_tokens > max_cost:
                     continue
                 return config
-        
+
         return None
-    
+
     def select_for_prompt(self, template: Any) -> Optional[ModelConfig]:
         """
         根据 Prompt 模板选择模型
@@ -301,7 +300,7 @@ class ModelRouter:
             匹配的模型配置
         """
         preference = getattr(template, "model_preference", None)
-        
+
         if preference:
             try:
                 tier = ModelTier(preference)
@@ -310,9 +309,9 @@ class ModelRouter:
                 # preference 不是有效的 tier，可能是具体模型名
                 if preference in self.models:
                     return self.models[preference]
-        
+
         return self.select()
-    
+
     def select_with_fallback(
         self,
         tier: Optional[ModelTier] = None,
@@ -329,37 +328,37 @@ class ModelRouter:
             (primary_model, fallback_models)
         """
         primary = self.select(tier=tier)
-        
+
         if not primary:
             return None, []
-        
+
         # 获取同等级或更低等级的模型作为降级选项
         fallbacks = []
         tier_order = [ModelTier.QUALITY, ModelTier.BALANCED, ModelTier.FAST]
-        
+
         current_tier_idx = tier_order.index(tier or self._default_tier)
-        
+
         for i in range(current_tier_idx, len(tier_order)):
             for name, config in self.models.items():
                 if config.tier == tier_order[i] and config.name != primary.name:
                     fallbacks.append(config)
                     if len(fallbacks) >= fallback_count:
                         return primary, fallbacks
-        
+
         return primary, fallbacks
-    
+
     def get_cheapest(self, tier: Optional[ModelTier] = None) -> Optional[ModelConfig]:
         """获取最便宜的模型"""
         candidates = [
             config for config in self.models.values()
             if tier is None or config.tier == tier
         ]
-        
+
         if not candidates:
             return None
-        
+
         return min(candidates, key=lambda c: c.cost_per_1k_tokens)
-    
+
     def estimate_cost(
         self,
         model_name: str,
@@ -370,7 +369,7 @@ class ModelRouter:
         config = self.models.get(model_name)
         if not config:
             return 0.0
-        
+
         total_tokens = prompt_tokens + completion_tokens
         return (total_tokens / 1000) * config.cost_per_1k_tokens
 

@@ -35,7 +35,7 @@ class RPCMethodHandler:
     is_async: bool = True
 
 
-@dataclass 
+@dataclass
 class ConnectionInfo:
     """连接信息"""
     channel: grpc_aio.Channel
@@ -54,7 +54,7 @@ class NodeServiceServicer(service_pb2_grpc.NodeServiceServicer):
     
     所有节点共用此服务实现，通过注册不同的方法处理器来扩展功能。
     """
-    
+
     def __init__(self, node_id: str, node_type: str):
         self.node_id = node_id
         self.node_type = node_type
@@ -62,16 +62,16 @@ class NodeServiceServicer(service_pb2_grpc.NodeServiceServicer):
         self._start_time = time.time()
         self._methods: Dict[str, RPCMethodHandler] = {}
         self._current_load = 0.0
-    
+
     def register_method(self, name: str, handler: Callable, is_async: bool = True) -> None:
         """注册 RPC 方法"""
         self._methods[name] = RPCMethodHandler(name=name, handler=handler, is_async=is_async)
         self.logger.debug(f"Registered RPC method: {name}")
-    
+
     def set_load(self, load: float) -> None:
         """设置当前负载"""
         self._current_load = min(1.0, max(0.0, load))
-    
+
     async def HealthCheck(
         self,
         request: service_pb2.HealthCheckRequest,
@@ -79,7 +79,7 @@ class NodeServiceServicer(service_pb2_grpc.NodeServiceServicer):
     ) -> service_pb2.HealthCheckResponse:
         """健康检查"""
         uptime = int(time.time() - self._start_time)
-        
+
         return service_pb2.HealthCheckResponse(
             node_id=self.node_id,
             node_type=self.node_type,
@@ -87,7 +87,7 @@ class NodeServiceServicer(service_pb2_grpc.NodeServiceServicer):
             uptime_seconds=uptime,
             load=self._current_load,
         )
-    
+
     async def Invoke(
         self,
         request: service_pb2.InvokeRequest,
@@ -97,9 +97,9 @@ class NodeServiceServicer(service_pb2_grpc.NodeServiceServicer):
         start_time = time.time()
         method_name = request.method
         trace_id = request.trace_id
-        
+
         self.logger.debug(f"[{trace_id}] Invoke: {method_name} from {request.source_node}")
-        
+
         # 查找方法处理器
         handler_info = self._methods.get(method_name)
         if not handler_info:
@@ -108,45 +108,45 @@ class NodeServiceServicer(service_pb2_grpc.NodeServiceServicer):
                 error=f"Method not found: {method_name}",
                 elapsed_ms=int((time.time() - start_time) * 1000),
             )
-        
+
         try:
             # 解析参数
             params = {}
             if request.payload:
                 params = json.loads(request.payload.decode("utf-8"))
-            
+
             # 添加 trace_id 到参数
             params["_trace_id"] = trace_id
             params["_source_node"] = request.source_node
-            
+
             # 调用处理器
             if handler_info.is_async:
                 result = await handler_info.handler(params)
             else:
                 result = handler_info.handler(params)
-            
+
             # 序列化结果
             result_bytes = json.dumps(result, default=str).encode("utf-8") if result else b"{}"
-            
+
             elapsed_ms = int((time.time() - start_time) * 1000)
             self.logger.debug(f"[{trace_id}] Invoke success: {method_name}, elapsed={elapsed_ms}ms")
-            
+
             return service_pb2.InvokeResponse(
                 success=True,
                 result=result_bytes,
                 elapsed_ms=elapsed_ms,
             )
-            
+
         except Exception as e:
             elapsed_ms = int((time.time() - start_time) * 1000)
             self.logger.error(f"[{trace_id}] Invoke failed: {method_name}, error={e}")
-            
+
             return service_pb2.InvokeResponse(
                 success=False,
                 error=str(e),
                 elapsed_ms=elapsed_ms,
             )
-    
+
     async def Stream(
         self,
         request_iterator,
@@ -181,7 +181,7 @@ class RPCServer:
         # 停止
         await server.stop()
     """
-    
+
     def __init__(
         self,
         node_id: str,
@@ -195,12 +195,12 @@ class RPCServer:
         self.host = host
         self.port = port
         self.max_workers = max_workers
-        
+
         self.logger = logging.getLogger(f"rpc.server.{node_id}")
-        
+
         self._server: Optional[grpc_aio.Server] = None
         self._servicer = NodeServiceServicer(node_id, node_type)
-    
+
     def register_method(self, name: str, handler: Callable, is_async: bool = True) -> None:
         """
         注册 RPC 方法
@@ -211,11 +211,11 @@ class RPCServer:
             is_async: 是否为异步函数
         """
         self._servicer.register_method(name, handler, is_async)
-    
+
     def set_load(self, load: float) -> None:
         """设置当前负载"""
         self._servicer.set_load(load)
-    
+
     async def start(self) -> None:
         """启动 gRPC 服务器"""
         self._server = grpc_aio.server(
@@ -227,15 +227,15 @@ class RPCServer:
                 ("grpc.keepalive_timeout_ms", 10000),
             ],
         )
-        
+
         service_pb2_grpc.add_NodeServiceServicer_to_server(self._servicer, self._server)
-        
+
         listen_addr = f"{self.host}:{self.port}"
         self._server.add_insecure_port(listen_addr)
-        
+
         await self._server.start()
         self.logger.info(f"gRPC server started on {listen_addr}")
-    
+
     async def stop(self, grace_period: float = 5.0) -> None:
         """
         优雅关闭 gRPC 服务器
@@ -248,7 +248,7 @@ class RPCServer:
             await self._server.stop(grace_period)
             self._server = None
             self.logger.info("gRPC server stopped")
-    
+
     @property
     def address(self) -> str:
         """获取 gRPC 地址"""
@@ -262,7 +262,7 @@ class RPCServer:
             s.close()
         except Exception:
             ip = "127.0.0.1"
-        
+
         return f"{ip}:{self.port}"
 
 
@@ -302,21 +302,21 @@ class RPCClient:
             method="refresh_strategies",
         )
     """
-    
+
     # 连接池配置
     MAX_CONNECTIONS_PER_HOST = 5
     CONNECTION_IDLE_TIMEOUT = 300  # 秒
-    
+
     # 重试配置
     DEFAULT_TIMEOUT = 10.0  # 秒
     MAX_RETRIES = 3
     RETRY_DELAY = 0.5  # 秒
-    
+
     def __init__(self):
         self.logger = logging.getLogger("rpc.client")
         self._connections: Dict[str, ConnectionInfo] = {}
         self._lock = asyncio.Lock()
-    
+
     async def _get_channel(self, address: str) -> ConnectionInfo:
         """
         获取或创建到指定地址的连接
@@ -338,7 +338,7 @@ class RPCClient:
                     # 连接不健康，关闭并重建
                     await conn.channel.close()
                     del self._connections[address]
-            
+
             # 创建新连接
             channel = grpc_aio.insecure_channel(
                 address,
@@ -350,19 +350,19 @@ class RPCClient:
                     ("grpc.enable_retries", 1),
                 ],
             )
-            
+
             stub = service_pb2_grpc.NodeServiceStub(channel)
             conn = ConnectionInfo(
                 channel=channel,
                 stub=stub,
                 address=address,
             )
-            
+
             self._connections[address] = conn
             self.logger.debug(f"Created new connection to {address}")
-            
+
             return conn
-    
+
     async def invoke(
         self,
         address: str,
@@ -389,14 +389,14 @@ class RPCClient:
             {"success": bool, "result": Any, "error": str, "elapsed_ms": int}
         """
         import uuid
-        
+
         trace_id = trace_id or uuid.uuid4().hex
         timeout = timeout or self.DEFAULT_TIMEOUT
         retries = retries if retries is not None else self.MAX_RETRIES
-        
+
         # 序列化参数
         payload = json.dumps(params or {}).encode("utf-8")
-        
+
         request = service_pb2.InvokeRequest(
             trace_id=trace_id,
             source_node=source_node or "unknown",
@@ -404,66 +404,66 @@ class RPCClient:
             payload=payload,
             timeout_ms=int(timeout * 1000),
         )
-        
+
         last_error = None
-        
+
         for attempt in range(retries + 1):
             try:
                 conn = await self._get_channel(address)
-                
+
                 response = await asyncio.wait_for(
                     conn.stub.Invoke(request),
                     timeout=timeout,
                 )
-                
+
                 # 解析结果
                 result = None
                 if response.result:
                     result = json.loads(response.result.decode("utf-8"))
-                
+
                 return {
                     "success": response.success,
                     "result": result,
                     "error": response.error if not response.success else None,
                     "elapsed_ms": response.elapsed_ms,
                 }
-                
+
             except asyncio.TimeoutError:
                 last_error = "Timeout"
                 self.logger.warning(
                     f"[{trace_id}] RPC timeout: {method} -> {address}, "
                     f"attempt={attempt + 1}/{retries + 1}"
                 )
-                
+
             except grpc.aio.AioRpcError as e:
                 last_error = f"gRPC error: {e.code().name} - {e.details()}"
                 self.logger.warning(
                     f"[{trace_id}] RPC error: {method} -> {address}, "
                     f"code={e.code().name}, attempt={attempt + 1}/{retries + 1}"
                 )
-                
+
                 # 标记连接为不健康
                 if address in self._connections:
                     self._connections[address].is_healthy = False
-                
+
             except Exception as e:
                 last_error = str(e)
                 self.logger.error(
                     f"[{trace_id}] RPC exception: {method} -> {address}, "
                     f"error={e}, attempt={attempt + 1}/{retries + 1}"
                 )
-            
+
             # 重试前等待
             if attempt < retries:
                 await asyncio.sleep(self.RETRY_DELAY * (attempt + 1))
-        
+
         return {
             "success": False,
             "result": None,
             "error": last_error,
             "elapsed_ms": 0,
         }
-    
+
     async def invoke_by_node_id(
         self,
         node_id: str,
@@ -484,10 +484,10 @@ class RPCClient:
             调用结果
         """
         from src.agent_core.managers import redis_manager
-        
+
         # 从 Redis 获取节点信息
         node_info = await redis_manager.get_node(node_id)
-        
+
         if not node_info:
             return {
                 "success": False,
@@ -495,7 +495,7 @@ class RPCClient:
                 "error": f"Node not found: {node_id}",
                 "elapsed_ms": 0,
             }
-        
+
         rpc_address = node_info.get("rpc_address")
         if not rpc_address:
             return {
@@ -504,7 +504,7 @@ class RPCClient:
                 "error": f"Node {node_id} has no RPC address",
                 "elapsed_ms": 0,
             }
-        
+
         return await self.invoke(
             address=rpc_address,
             method=method,
@@ -513,7 +513,7 @@ class RPCClient:
             source_node=source_node,
             timeout=timeout,
         )
-    
+
     async def broadcast_by_type(
         self,
         node_type: str,
@@ -534,14 +534,14 @@ class RPCClient:
             各节点的调用结果列表
         """
         from src.agent_core.managers import redis_manager
-        
+
         # 获取所有指定类型的节点
         nodes = await redis_manager.get_all_nodes(node_type=node_type)
-        
+
         if not nodes:
             self.logger.warning(f"No nodes found for type: {node_type}")
             return []
-        
+
         # 并行调用所有节点
         tasks = []
         for node in nodes:
@@ -556,7 +556,7 @@ class RPCClient:
                     timeout=timeout,
                 )
                 tasks.append((node.get("node_id", "unknown"), task))
-        
+
         # 等待所有调用完成
         results = []
         for node_id, task in tasks:
@@ -570,9 +570,9 @@ class RPCClient:
                     "success": False,
                     "error": str(e),
                 })
-        
+
         return results
-    
+
     async def health_check(self, address: str, timeout: float = 3.0) -> bool:
         """
         健康检查
@@ -586,19 +586,19 @@ class RPCClient:
         """
         try:
             conn = await self._get_channel(address)
-            
+
             request = service_pb2.HealthCheckRequest(trace_id="health-check")
             response = await asyncio.wait_for(
                 conn.stub.HealthCheck(request),
                 timeout=timeout,
             )
-            
+
             return response.status == "healthy"
-            
+
         except Exception as e:
             self.logger.debug(f"Health check failed for {address}: {e}")
             return False
-    
+
     async def close(self) -> None:
         """关闭所有连接"""
         async with self._lock:
@@ -609,7 +609,7 @@ class RPCClient:
                     pass
             self._connections.clear()
             self.logger.info("All RPC connections closed")
-    
+
     async def cleanup_idle_connections(self) -> None:
         """清理空闲连接"""
         now = time.time()
@@ -618,7 +618,7 @@ class RPCClient:
             for address, conn in self._connections.items():
                 if now - conn.last_used > self.CONNECTION_IDLE_TIMEOUT:
                     to_remove.append(address)
-            
+
             for address in to_remove:
                 try:
                     await self._connections[address].channel.close()

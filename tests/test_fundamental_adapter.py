@@ -111,6 +111,9 @@ class TestFundamentalAdapter(unittest.TestCase):
                 (dividend_df, "stock_fhps_detail_em", []),
                 (None, None, []),
                 (None, None, []),
+                (None, None, []),
+                (None, None, []),
+                (None, None, []),
             ],
         ):
             result = adapter.get_fundamental_bundle("600519")

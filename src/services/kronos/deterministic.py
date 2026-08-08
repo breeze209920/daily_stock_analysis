@@ -1,0 +1,547 @@
+# -*- coding: utf-8 -*-
+"""
+Kronos 降级预测（确定性引擎 Tier 2 + 最简兜底 Tier 3）
+=====================================================
+
+预测来源分层（AI 辅助优先，本系统引擎居中，兜底最后）：
+- Tier 1  Kronos：AI 大模型时序外推（`src/services/kronos/service.py`，需 torch）
+- Tier 2  本系统引擎：KLinePredictor v3.0（对称多空信号 + 三情景价格外推）
+- Tier 3  最简兜底：EWMA 波动率随机游走（引擎异常/历史数据不足时）
+
+当 Tier 1 不可用（依赖缺失/推理失败）时，本模块保证预测链路永不中断：
+- `engine_forecast`    → Tier 2，model_type="engine-v3"，engine_tier="engine"
+- `fallback_forecast`  → Tier 3，model_type="fallback-v1"，engine_tier="fallback"
+- `deterministic_forecast` 按 Tier 2 → Tier 3 顺序自动降级
+
+输出与 ForecastService.forecast_klines 的响应契约对齐，并新增
+engine_tier / degraded_reason 字段供前端标注预测来源。
+
+设计约束：
+- 纯 pandas/numpy 实现，不 import torch，可离线单测。
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Optional
+
+import numpy as np
+import pandas as pd
+
+logger = logging.getLogger(__name__)
+
+# Tier 2：本系统量化引擎标识
+DETERMINISTIC_MODEL_TAG = "engine-v3"
+# Tier 3：最简兜底标识
+FALLBACK_MODEL_TAG = "fallback-v1"
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return default
+    return v if v == v else default  # NaN → default
+
+
+def _load_service_helpers() -> Dict[str, Any]:
+    """加载 Kronos service 的纯 pandas 工具函数（不触发 torch 导入）。"""
+    from src.services.kronos.service import (
+        _build_confidence_bands,
+        _build_summary,
+        _detect_turn_points,
+        _ewma_volatility,
+        _make_trading_timestamps,
+        _prepare_history_df,
+        _prob_up_series,
+        resolve_market_for_timestamps,
+    )
+    from src.services.kronos.quality import analyze_prediction_quality
+    from data_provider.base import DataFetcherManager
+
+    return {
+        "bands": _build_confidence_bands,
+        "summary": _build_summary,
+        "turn_points": _detect_turn_points,
+        "ewma_vol": _ewma_volatility,
+        "timestamps": _make_trading_timestamps,
+        "history": _prepare_history_df,
+        "prob_up": _prob_up_series,
+        "market": resolve_market_for_timestamps,
+        "quality": analyze_prediction_quality,
+        "manager": DataFetcherManager,
+    }
+
+
+def _prepare_inputs(stock_code: str, lookback: int, helpers: Dict[str, Any]):
+    """拉取并清洗历史日线，返回 (df, data_source, stock_name)。"""
+    manager = helpers["manager"]()
+    df, data_source = helpers["history"](stock_code, lookback=lookback, manager=manager)
+    if df is None or df.empty:
+        return None, data_source, None
+    try:
+        stock_name: Optional[str] = manager.get_stock_name(stock_code)
+    except Exception:
+        stock_name = None
+    return df, data_source, stock_name
+
+
+def engine_signal_snapshot(stock_code: str, lookback: int = 120) -> Optional[Dict[str, Any]]:
+    """计算本系统引擎 v3.x 的当前信号快照（评分/动作/偏置/climax 旗标）。
+
+    供「引擎-大模型」组合研判：Tier 1 Kronos 成功时也把引擎信号写入提示词，
+    让 LLM 同时参考两套独立信号；并透传到响应 engine_signal 字段。
+    数据不足/拉取失败返回 None，调用方忽略即可（不阻断主链路）。
+    """
+    try:
+        from data_provider.base import DataFetcherManager
+        from src.core.kline_predictor import KLinePredictor
+
+        manager = DataFetcherManager()
+        df, _source = manager.get_daily_data(stock_code, days=lookback)
+        if df is None or len(df) < 60:
+            return None
+        res = KLinePredictor(rr_threshold=1.5).evaluate_signal(df)
+        metrics = res.get("metrics") or {}
+        flags = int(metrics.get("climax_flags") or 0)
+        flag_parts: List[str] = []
+        if metrics.get("climax_accel"):
+            flag_parts.append("MACD加速")
+        if metrics.get("climax_near_high"):
+            flag_parts.append("贴20日高点")
+        ret3 = _safe_float(metrics.get("climax_ret3_pct"))
+        if ret3 > 3.0:
+            flag_parts.append(f"3日急涨{ret3:.1f}%")
+        if metrics.get("climax_pctb"):
+            flag_parts.append("%B高位")
+        action_cn = {
+            "strong_buy": "强买",
+            "buy": "买入",
+            "hold": "持有",
+            "watch": "观望",
+            "reduce": "减仓",
+            "sell": "卖出",
+            "strong_sell": "强卖",
+        }.get(res.get("action"), "持有")
+        return {
+            "score": round(_safe_float(res.get("score"), 50.0), 1),
+            "action": res.get("action"),
+            "action_cn": action_cn,
+            "bias": res.get("bias", "中性"),
+            "confidence": round(_safe_float(res.get("confidence"), 50.0), 1),
+            "climax_flags": flags,
+            "climax_detail": "、".join(flag_parts) or "无",
+            "weekly_trend": (res.get("weekly") or {}).get("trend", ""),
+        }
+    except Exception as exc:  # noqa: BLE001 - 快照失败不阻断主链路
+        logger.debug("[engine] 信号快照计算失败 %s: %s", stock_code, exc)
+        return None
+
+
+def _format_output(
+    stock_code: str,
+    stock_name: Optional[str],
+    df: pd.DataFrame,
+    base_df: pd.DataFrame,
+    upper_df: Optional[pd.DataFrame],
+    lower_df: Optional[pd.DataFrame],
+    data_source: str,
+    model_type: str,
+    engine_tier: str,
+    degraded_reason: str,
+    ai_judgment: str,
+    helpers: Dict[str, Any],
+    pred_len: int,
+) -> Dict[str, Any]:
+    """将引擎/兜底路径格式化为与 Kronos 一致的响应结构。"""
+    last_close = float(df["close"].iloc[-1])
+
+    historical_data: List[Dict[str, Any]] = [
+        {
+            "date": row["timestamps"].strftime("%Y-%m-%d"),
+            "open": round(float(row["open"]), 4),
+            "high": round(float(row["high"]), 4),
+            "low": round(float(row["low"]), 4),
+            "close": round(float(row["close"]), 4),
+            "volume": round(float(row.get("volume") or 0), 2),
+        }
+        for _, row in df.iterrows()
+    ]
+
+    ewma_volatility = helpers["ewma_vol"](df["close"])
+    dispersion_pct = ewma_volatility * 100.0 * 0.5
+    summary = helpers["summary"](last_close, base_df, dispersion_pct=dispersion_pct)
+
+    # 预测质量校验
+    quality: Optional[Dict[str, Any]] = None
+    reliable_horizon = pred_len
+    try:
+        report = helpers["quality"](
+            df=df,
+            kronos_direction=summary.get("direction", "range"),
+            kronos_confidence=summary.get("confidence", 50),
+            pred_len=pred_len,
+            dispersion_pct=dispersion_pct,
+            ewma_vol=ewma_volatility,
+        )
+        quality = {
+            "consensus_score": report.consensus_score,
+            "consensus_detail": report.consensus_detail,
+            "market_regime": report.market_regime,
+            "regime_risk_level": report.regime_risk_level,
+            "data_anomalies": report.data_anomalies,
+            "data_quality_score": report.data_quality_score,
+            "reliable_horizon": report.reliable_horizon,
+            "adjusted_confidence": report.adjusted_confidence,
+        }
+        reliable_horizon = max(1, int(report.reliable_horizon or pred_len))
+        quality["data_source"] = data_source
+    except Exception as exc:
+        logger.warning("[deterministic] 质量校验失败: %s", exc)
+
+    # 时间戳 + 置信区间 + 路径增强
+    market = helpers["market"](stock_code)
+    timestamps = helpers["timestamps"](df["timestamps"].iloc[-1], pred_len, market=market)
+    pred_closes_arr = base_df["close"].to_numpy(dtype=float)
+    turn_points = helpers["turn_points"](pred_closes_arr, last_close)
+    prob_up_list = helpers["prob_up"](
+        None, pred_closes_arr, last_close, up_ratio=float(summary.get("up_ratio", 50.0))
+    )
+
+    predicted_data: List[Dict[str, Any]] = []
+    for idx, ts in enumerate(timestamps):
+        date_str = ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)
+        close_price = float(base_df["close"].iloc[idx])
+
+        # 置信边界：优先用乐观/悲观路径（Tier 2），否则 EWMA 理论边界
+        if upper_df is not None and lower_df is not None:
+            upper_bound = max(float(base_df["close"].iloc[idx]), float(upper_df["close"].iloc[idx]))
+            lower_bound = min(float(base_df["close"].iloc[idx]), float(lower_df["close"].iloc[idx]))
+        else:
+            upper_bound, lower_bound, _, _ = helpers["bands"](
+                point_close=close_price,
+                days_ahead=idx + 1,
+                ewma_vol=ewma_volatility,
+                sample_std_pct=dispersion_pct / 100.0,
+            )
+        _, _, upper_bound_95, lower_bound_95 = helpers["bands"](
+            point_close=close_price,
+            days_ahead=idx + 1,
+            ewma_vol=ewma_volatility,
+            sample_std_pct=dispersion_pct / 100.0,
+        )
+
+        predicted_data.append(
+            {
+                "date": date_str,
+                "open": round(float(base_df["open"].iloc[idx]), 4),
+                "high": round(float(base_df["high"].iloc[idx]), 4),
+                "low": round(float(base_df["low"].iloc[idx]), 4),
+                "close": round(close_price, 4),
+                "volume": round(float(base_df["volume"].iloc[idx]), 2),
+                "upper_bound": upper_bound,
+                "lower_bound": lower_bound,
+                "upper_bound_95": upper_bound_95,
+                "lower_bound_95": lower_bound_95,
+                "sample_std_pct": round(dispersion_pct, 3),
+                "prob_up": prob_up_list[idx] if idx < len(prob_up_list) else None,
+                "turn_point": turn_points[idx] if idx < len(turn_points) else None,
+                "reliable_horizon": idx < reliable_horizon,
+            }
+        )
+
+    summary["pred_max_idx"] = int(np.nanargmax(pred_closes_arr))
+    summary["pred_min_idx"] = int(np.nanargmin(pred_closes_arr))
+    summary["reliable_horizon"] = reliable_horizon
+    summary["data_source"] = data_source
+
+    # 预测剧本（三情景 + 关键价位 + 操作倾向）
+    scenario: Optional[Dict[str, Any]] = None
+    try:
+        from src.services.kronos.scenario import build_prediction_scenario
+
+        scenario = build_prediction_scenario(
+            df=df,
+            predicted_data=predicted_data,
+            summary=summary,
+            quality=quality,
+        )
+    except Exception as exc:
+        logger.warning("[deterministic] 预测剧本构建失败: %s", exc)
+
+    return {
+        "success": True,
+        "stock_code": stock_code,
+        "stock_name": stock_name or stock_code,
+        "model_type": model_type,
+        "engine_tier": engine_tier,
+        "degraded_reason": degraded_reason,
+        "historical_data": historical_data,
+        "predicted_data": predicted_data,
+        "summary": summary,
+        "quality": quality,
+        "next_trading_date": (
+            timestamps[0].strftime("%Y-%m-%d") if len(timestamps) > 0 else None
+        ),
+        "scenario": scenario,
+        "ai_judgment": ai_judgment,
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Tier 2：本系统量化引擎（KLinePredictor v3.0 三情景外推）
+# ─────────────────────────────────────────────────────────────────────────────
+def engine_forecast(
+    stock_code: str,
+    lookback: int = 400,
+    pred_len: int = 5,
+    apply_price_limit: bool = True,
+    fallback_reason: str = "Kronos 模型依赖缺失（未安装 requirements-ml）。",
+) -> Dict[str, Any]:
+    """
+    Tier 2 引擎预测：KLinePredictor v3.0 信号 + 基准/乐观/悲观三情景外推。
+
+    基准路径作为点预测，乐观/悲观路径作为 86% 置信边界，EWMA 理论边界作 95%。
+    """
+    try:
+        helpers = _load_service_helpers()
+        from src.core.kline_predictor import KLinePredictor
+    except Exception as exc:  # pragma: no cover - 数据层异常
+        logger.error("[engine] 依赖加载失败: %s", exc)
+        return {"success": False, "stock_code": stock_code, "error": str(exc)}
+
+    try:
+        df, data_source, stock_name = _prepare_inputs(stock_code, lookback, helpers)
+        if df is None or df.empty:
+            return {
+                "success": False,
+                "stock_code": stock_code,
+                "error": f"无法获取 {stock_code} 的历史数据（引擎预测）",
+            }
+        if len(df) < 30:
+            return {
+                "success": False,
+                "stock_code": stock_code,
+                "error": f"历史数据不足（仅 {len(df)} 条），引擎预测需要至少 30 条",
+            }
+
+        predictor = KLinePredictor(rr_threshold=1.5)
+        paths = predictor.project_paths(
+            df,
+            pred_len=pred_len,
+            apply_price_limit=apply_price_limit,
+            stock_code=stock_code,
+            stock_name=stock_name,
+        )
+        base_df = paths["base"]
+        if base_df is None or base_df.empty:
+            return {
+                "success": False,
+                "stock_code": stock_code,
+                "error": "引擎价格外推失败（指标数据不足）",
+            }
+        signal = paths["signal"]
+        drift_pct = paths.get("drift_pct", 0.0)
+        last_close = float(df["close"].iloc[-1])
+        pred_change_pct = (float(base_df["close"].iloc[-1]) / last_close - 1.0) * 100.0 if last_close > 0 else 0.0
+
+        action_cn = {
+            "strong_buy": "强买",
+            "buy": "买入",
+            "hold": "持有",
+            "watch": "观望",
+            "reduce": "减仓",
+            "sell": "卖出",
+            "strong_sell": "强卖",
+        }.get(signal.get("action"), "持有")
+        score = _safe_float(signal.get("score"), 50.0)
+        confidence = _safe_float(signal.get("confidence"), 50.0)
+        bias = signal.get("bias", "中性")
+        stop_loss = signal.get("stop_loss")
+        target_price = signal.get("target_price")
+        rr = signal.get("rr_ratio")
+        detail = "；".join(signal.get("signal_detail") or []) or "信号不足"
+
+        ai_judgment = (
+            f"**核心结论**：{fallback_reason} 本次为本系统量化引擎 v3.0 预测（非 Kronos 大模型）。"
+            f"引擎综合评分 {score}（{bias}），信号评级 {action_cn}，"
+            f"预测区间涨跌幅 {pred_change_pct:+.2f}%，方向判定 {bias}。\n\n"
+            f"**涨跌驱动力**：{detail}；日漂移 {drift_pct:+.2f}%/日，"
+            f"止损价 {stop_loss}、目标价 {target_price}、盈亏比 RR={rr}。\n\n"
+            f"**潜在风险提示**：引擎预测基于技术指标规则外推，缺少大模型时序语义；"
+            f"请安装 requirements-ml.txt 启用 Kronos 以获得更高质量预测。"
+        )
+
+        return _format_output(
+            stock_code=stock_code,
+            stock_name=stock_name,
+            df=df,
+            base_df=base_df,
+            upper_df=paths["optimistic"],
+            lower_df=paths["pessimistic"],
+            data_source=data_source,
+            model_type=DETERMINISTIC_MODEL_TAG,
+            engine_tier="engine",
+            degraded_reason=fallback_reason,
+            ai_judgment=ai_judgment,
+            helpers=helpers,
+            pred_len=pred_len,
+        )
+    except Exception as exc:
+        logger.error("[engine] 预测异常 %s: %s", stock_code, exc, exc_info=True)
+        return {
+            "success": False,
+            "stock_code": stock_code,
+            "error": str(exc),
+        }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Tier 3：最简兜底（EWMA 波动率随机游走）
+# ─────────────────────────────────────────────────────────────────────────────
+def fallback_forecast(
+    stock_code: str,
+    lookback: int = 120,
+    pred_len: int = 5,
+    apply_price_limit: bool = True,
+    fallback_reason: str = "Kronos 模型依赖缺失（未安装 requirements-ml）。",
+) -> Dict[str, Any]:
+    """
+    Tier 3 兜底预测：EWMA 波动率随机游走。
+
+    仅当 Tier 2 引擎不可用（异常/指标不足）时启用，输出最简可用预测。
+    需要至少 20 条历史数据；无漂移假设（中性），波动率来自 EWMA。
+    """
+    try:
+        helpers = _load_service_helpers()
+    except Exception as exc:  # pragma: no cover - 数据层异常
+        logger.error("[fallback] 依赖加载失败: %s", exc)
+        return {"success": False, "stock_code": stock_code, "error": str(exc)}
+
+    try:
+        df, data_source, stock_name = _prepare_inputs(stock_code, lookback, helpers)
+        if df is None or df.empty:
+            return {
+                "success": False,
+                "stock_code": stock_code,
+                "error": f"无法获取 {stock_code} 的历史数据（兜底预测）",
+            }
+        if len(df) < 20:
+            return {
+                "success": False,
+                "stock_code": stock_code,
+                "error": f"历史数据不足（仅 {len(df)} 条），兜底预测需要至少 20 条",
+            }
+
+        last_close = float(df["close"].iloc[-1])
+        ewma_volatility = helpers["ewma_vol"](df["close"])
+        noise_pct = max(ewma_volatility * 100.0, 0.3)
+        # 无方向假设：漂移取最近 5 日收益均值（clamp ±0.8%/日），避免完全静态
+        recent_ret = (last_close / float(df["close"].iloc[-6])) - 1.0 if len(df) >= 6 else 0.0
+        drift_pct = max(-0.8, min(0.8, recent_ret * 100.0 / 5.0))
+
+        import hashlib
+
+        seed = int(hashlib.md5((stock_code + ":fb").encode("utf-8")).hexdigest()[:8], 16)
+        rng = np.random.default_rng(seed)
+        last_vol = float(df["volume"].iloc[-1]) if "volume" in df.columns else 0.0
+
+        closes: List[float] = []
+        opens: List[float] = []
+        highs: List[float] = []
+        lows: List[float] = []
+        volumes: List[float] = []
+        prev_close = last_close
+        for _ in range(pred_len):
+            ret_pct = max(-10.0, min(10.0, drift_pct + float(rng.normal(0.0, noise_pct))))
+            close = prev_close * (1.0 + ret_pct / 100.0)
+            gap_pct = float(rng.normal(0.0, noise_pct * 0.3))
+            open_price = prev_close * (1.0 + gap_pct / 100.0)
+            wiggle = abs(float(rng.normal(0.0, noise_pct * 0.35)))
+            high = max(open_price, close) * (1.0 + wiggle / 100.0)
+            low = min(open_price, close) * (1.0 - wiggle / 100.0)
+            volume = last_vol * (0.85 + 0.3 * float(rng.random())) if last_vol > 0 else 0.0
+            opens.append(round(open_price, 4))
+            highs.append(round(high, 4))
+            lows.append(round(max(low, 0.01), 4))
+            closes.append(round(close, 4))
+            volumes.append(round(volume, 2))
+            prev_close = close
+
+        base_df = pd.DataFrame(
+            {"open": opens, "high": highs, "low": lows, "close": closes, "volume": volumes}
+        )
+
+        ai_judgment = (
+            f"**核心结论**：{fallback_reason} 本系统引擎亦不可用，本次为最简兜底预测"
+            f"（EWMA 波动率随机游走，非 Kronos / 非引擎信号）。方向判定中性，"
+            f"波动率 {noise_pct:.2f}%/日，结果仅供流程完整性参考。\n\n"
+            f"**涨跌驱动力**：无方向信号，按历史波动率中性外推，置信度低。\n\n"
+            f"**潜在风险提示**：兜底预测不具备方向研判能力，请勿据此操作；"
+            f"请安装 requirements-ml.txt 启用 Kronos 以获得真实预测。"
+        )
+
+        return _format_output(
+            stock_code=stock_code,
+            stock_name=stock_name,
+            df=df,
+            base_df=base_df,
+            upper_df=None,
+            lower_df=None,
+            data_source=data_source,
+            model_type=FALLBACK_MODEL_TAG,
+            engine_tier="fallback",
+            degraded_reason=fallback_reason,
+            ai_judgment=ai_judgment,
+            helpers=helpers,
+            pred_len=pred_len,
+        )
+    except Exception as exc:
+        logger.error("[fallback] 预测异常 %s: %s", stock_code, exc, exc_info=True)
+        return {
+            "success": False,
+            "stock_code": stock_code,
+            "error": str(exc),
+        }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 统一降级入口：Tier 2 → Tier 3
+# ─────────────────────────────────────────────────────────────────────────────
+def deterministic_forecast(
+    stock_code: str,
+    lookback: int = 400,
+    pred_len: int = 5,
+    apply_price_limit: bool = True,
+    fallback_reason: str = "Kronos 模型依赖缺失（未安装 requirements-ml）。",
+) -> Dict[str, Any]:
+    """
+    按 Tier 2（引擎）→ Tier 3（兜底）顺序自动降级，返回与 Kronos 对齐的 dict。
+
+    两层均失败时返回引擎层的错误信息（更明确）。
+    """
+    result = engine_forecast(
+        stock_code=stock_code,
+        lookback=lookback,
+        pred_len=pred_len,
+        apply_price_limit=apply_price_limit,
+        fallback_reason=fallback_reason,
+    )
+    if result.get("success"):
+        return result
+
+    logger.warning(
+        "[deterministic] 引擎层失败 %s，切换最简兜底: %s",
+        stock_code, result.get("error"),
+    )
+    fb = fallback_forecast(
+        stock_code=stock_code,
+        lookback=max(20, min(lookback, 120)),
+        pred_len=pred_len,
+        apply_price_limit=apply_price_limit,
+        fallback_reason=fallback_reason,
+    )
+    if fb.get("success"):
+        return fb
+    # 两层都失败：返回引擎错误（信息更具体）
+    return result

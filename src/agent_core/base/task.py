@@ -26,9 +26,9 @@ class BaseTask(ScheduledJob):
                 result = await cluster_engine.process_pending()
                 return {"count": result.new_events}
     """
-    
+
     _log_prefix = "task"
-    
+
     @abstractmethod
     async def execute(self) -> Dict[str, Any]:
         """
@@ -38,7 +38,7 @@ class BaseTask(ScheduledJob):
             执行结果，至少包含 count 字段
         """
         raise NotImplementedError
-    
+
     async def _do_work(self) -> Dict[str, Any]:
         """内部调用 execute()"""
         return await self.execute()

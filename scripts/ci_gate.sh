@@ -4,10 +4,10 @@ set -euo pipefail
 
 syntax_check() {
   echo "==> backend-gate: Python syntax check"
-  python -m py_compile main.py src/config.py src/auth.py src/analyzer.py src/notification.py
-  python -m py_compile src/storage.py src/scheduler.py src/search_service.py
-  python -m py_compile src/market_analyzer.py src/stock_analyzer.py
-  python -m py_compile data_provider/*.py
+  python3 -m py_compile main.py src/config.py src/auth.py src/analyzer.py src/notification.py
+  python3 -m py_compile src/storage.py src/scheduler.py src/search_service.py
+  python3 -m py_compile src/market_analyzer.py src/stock_analyzer.py
+  python3 -m py_compile data_provider/*.py
 }
 
 flake8_checks() {
@@ -23,7 +23,7 @@ deterministic_checks() {
 
 offline_test_suite() {
   echo "==> backend-gate: offline test suite"
-  python -m pytest -m "not network"
+  python3 -m pytest -m "not network"
 }
 
 run_all() {

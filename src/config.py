@@ -605,6 +605,26 @@ def _matches_exact_route(model: str, routes: set[str]) -> bool:
     return bool(normalized_model) and normalized_model in set(routes or set())
 
 
+def _router_entry_has_usable_key(model_list, model: str) -> bool:
+    """True when a router entry matching model carries a usable api_key.
+
+    Channel membership alone does not guarantee a usable key: the entry may
+    omit ``api_key`` or carry a short placeholder. Keys are treated as usable
+    when they are non-empty and at least 8 chars, or reference an env var.
+    """
+    for entry in model_list or []:
+        params = entry.get("litellm_params", {}) or {}
+        name = str(entry.get("model_name") or params.get("model") or "").strip()
+        if name != model:
+            continue
+        api_key = params.get("api_key")
+        if isinstance(api_key, str):
+            key = api_key.strip()
+            if len(key) >= 8 or key.startswith("os.environ/"):
+                return True
+    return False
+
+
 def normalize_agent_litellm_model(
     model: str,
     configured_models: Optional[set[str]] = None,
@@ -708,7 +728,7 @@ class Config:
     - 所有配置项从环境变量读取，支持默认值
     - 类方法 get_instance() 实现单例访问
     """
-    
+
     # === 自选股配置 ===
     stock_list: List[str] = field(default_factory=list)
 
@@ -838,15 +858,15 @@ class Config:
 
     # === Agent 模式配置 ===
     agent_generation_backend: str = AUTO_AGENT_BACKEND_ID
-    
+
     # === Kronos K线预测配置 ===
     enable_kronos_in_pipeline: bool = True
     kronos_model: str = "kronos-mini"
     kronos_lookback: int = 400
     kronos_pred_len: int = 10
-    kronos_temperature: float = 1.0
+    kronos_temperature: float = 0.5  # 集成采样默认使用中等温度，兼顾稳定性与样本多样性
     kronos_top_p: float = 0.9
-    kronos_sample_count: int = 1
+    kronos_sample_count: int = 3  # 默认多次采样取中位数，输出经验置信区间
     agent_litellm_model: str = ""  # Optional Agent-only primary model; empty inherits LITELLM_MODEL
     agent_mode: bool = False
     _agent_mode_explicit: bool = False  # True when AGENT_MODE was explicitly set in env
@@ -872,10 +892,10 @@ class Config:
     agent_event_alert_rules_json: str = ""  # JSON array of serialized EventMonitor rules
 
     # === 通知配置（可同时配置多个，全部推送）===
-    
+
     # 企业微信 Webhook
     wechat_webhook_url: Optional[str] = None
-    
+
     # 飞书 Webhook
     feishu_webhook_url: Optional[str] = None
     feishu_webhook_secret: Optional[str] = None  # 自定义机器人签名密钥（可选）
@@ -887,12 +907,12 @@ class Config:
     feishu_chat_id: Optional[str] = None  # 目标群会话 chat_id（群聊模式），或用户 open_id（P2P 模式）
     feishu_receive_id_type: str = "chat_id"  # 接收者 ID 类型: "chat_id"(群聊) / "open_id"(私聊)
     feishu_domain: str = "feishu"  # 飞书域名: "feishu"(feishu.cn) / "lark"(larksuite.com)
-    
+
     # Telegram 配置（需要同时配置 Bot Token 和 Chat ID）
     telegram_bot_token: Optional[str] = None  # Bot Token（@BotFather 获取）
     telegram_chat_id: Optional[str] = None  # Chat ID
     telegram_message_thread_id: Optional[str] = None  # Topic ID (Message Thread ID) for groups
-    
+
     # 邮件配置（只需邮箱和授权码，SMTP 自动识别）
     email_sender: Optional[str] = None  # 发件人邮箱
     email_sender_name: str = "daily_stock_analysis股票分析助手"  # 发件人显示名称
@@ -914,7 +934,7 @@ class Config:
     # Gotify 配置（server base URL；sender 会拼接 /message）
     gotify_url: Optional[str] = None
     gotify_token: Optional[str] = None
-    
+
     # 自定义 Webhook（支持多个，逗号分隔）
     # 适用于：钉钉、Discord、Slack、自建服务等任意支持 POST JSON 的 Webhook
     custom_webhook_urls: List[str] = field(default_factory=list)
@@ -1011,17 +1031,17 @@ class Config:
     backtest_min_age_days: int = 14
     backtest_engine_version: str = "v1"
     backtest_neutral_band_pct: float = 2.0
-    
+
     # === 日志配置 ===
     log_dir: str = "./logs"  # 日志文件目录
     log_level: str = "INFO"  # 日志级别
-    
+
     # === 系统配置 ===
     max_workers: int = 3  # 低并发防封禁
     debug: bool = False
     http_proxy: Optional[str] = None  # HTTP 代理 (例如: http://127.0.0.1:10809)
     https_proxy: Optional[str] = None # HTTPS 代理
-    
+
     # === 定时任务配置 ===
     schedule_enabled: bool = False            # 是否启用定时任务
     schedule_time: str = "18:00"              # 每日推送时间（HH:MM 格式）
@@ -1029,6 +1049,8 @@ class Config:
     schedule_run_immediately: bool = True     # 启动时是否立即执行一次
     run_immediately: bool = True              # 启动时是否立即执行一次（非定时模式）
     market_review_enabled: bool = True        # 是否启用大盘复盘
+    # 大盘复盘后是否自动触发智能量化选股（Agent）：仅同步等待有限时长，超时降级不阻塞报告
+    market_review_auto_screening_enabled: bool = True
     daily_market_context_enabled: bool = True   # 是否将大盘环境摘要用于个股分析 Prompt 与保守护栏
     # 大盘复盘市场区域：cn(A股)、hk(港股)、us(美股)、jp(日股)、kr(韩股)、both(全部市场)
     market_review_region: str = "cn"
@@ -1086,43 +1108,43 @@ class Config:
     # Akshare 请求间隔范围（秒）
     akshare_sleep_min: float = 2.0
     akshare_sleep_max: float = 5.0
-    
+
     # Tushare 每分钟最大请求数（免费配额）
     tushare_rate_limit_per_minute: int = 80
-    
+
     # 重试配置
     max_retries: int = 3
     retry_base_delay: float = 1.0
     retry_max_delay: float = 30.0
-    
+
     # === WebUI 配置 ===
     webui_enabled: bool = False
     webui_host: str = "127.0.0.1"
     webui_port: int = 8000
-    
+
     # === 机器人配置 ===
     bot_enabled: bool = True              # 是否启用机器人功能
     bot_command_prefix: str = "/"         # 命令前缀
     bot_rate_limit_requests: int = 10     # 频率限制：窗口内最大请求数
     bot_rate_limit_window: int = 60       # 频率限制：窗口时间（秒）
     bot_admin_users: List[str] = field(default_factory=list)  # 管理员用户 ID 列表
-    
+
     # 飞书机器人（事件订阅）- 已有 feishu_app_id, feishu_app_secret
     feishu_verification_token: Optional[str] = None  # 事件订阅验证 Token
     feishu_encrypt_key: Optional[str] = None         # 消息加密密钥（可选）
     feishu_stream_enabled: bool = False              # 是否启用 Stream 长连接模式（无需公网IP）
-    
+
     # 钉钉机器人
     dingtalk_app_key: Optional[str] = None      # 应用 AppKey
     dingtalk_app_secret: Optional[str] = None   # 应用 AppSecret
     dingtalk_stream_enabled: bool = False       # 是否启用 Stream 模式（无需公网IP）
-    
+
     # 企业微信机器人（回调模式）
     wecom_corpid: Optional[str] = None              # 企业 ID
     wecom_token: Optional[str] = None               # 回调 Token
     wecom_encoding_aes_key: Optional[str] = None    # 消息加解密密钥
     wecom_agent_id: Optional[str] = None            # 应用 AgentId
-    
+
     # Telegram 机器人 - 已有 telegram_bot_token, telegram_chat_id
     telegram_webhook_secret: Optional[str] = None   # Webhook 密钥
 
@@ -1183,7 +1205,7 @@ class Config:
 
     # 单例实例存储
     _instance: Optional['Config'] = None
-    
+
     @classmethod
     def get_instance(cls) -> 'Config':
         """
@@ -1197,7 +1219,7 @@ class Config:
         if cls._instance is None:
             cls._instance = cls._load_from_env()
         return cls._instance
-    
+
     @classmethod
     def _load_from_env(cls) -> 'Config':
         """
@@ -1255,7 +1277,7 @@ class Config:
                 os.environ['HTTPS_PROXY'] = https_proxy
                 os.environ['https_proxy'] = https_proxy
 
-        
+
         # 解析自选股列表（逗号分隔，统一为大写 Issue #355）
         stock_list_str = cls._resolve_env_value(
             'STOCK_LIST',
@@ -1267,7 +1289,7 @@ class Config:
             for c in split_stock_list(stock_list_str)
             if (c or "").strip()
         ]
-        
+
         # === LiteLLM multi-key parsing ===
         # GEMINI_API_KEYS (comma-separated) > GEMINI_API_KEY (single)
         _gemini_keys_raw = os.getenv('GEMINI_API_KEYS', '')
@@ -1452,21 +1474,21 @@ class Config:
             os.getenv('GENERATION_BACKEND', LITELLM_BACKEND_ID).strip().lower()
             or LITELLM_BACKEND_ID
         )
-        
+
         # === 解析 Kronos 预测配置 ===
         enable_kronos_in_pipeline = parse_env_bool(os.getenv('ENABLE_KRONOS_IN_PIPELINE'), default=True)
         kronos_model = os.getenv('KRONOS_MODEL', 'kronos-mini').strip()
         kronos_lookback = parse_env_int(os.getenv('KRONOS_LOOKBACK'), default=400, field_name='KRONOS_LOOKBACK', minimum=20, maximum=2048)
         kronos_pred_len = parse_env_int(os.getenv('KRONOS_PRED_LEN'), default=10, field_name='KRONOS_PRED_LEN', minimum=1, maximum=120)
         try:
-            kronos_temperature = float(os.getenv('KRONOS_TEMPERATURE', '1.0').strip())
+            kronos_temperature = float(os.getenv('KRONOS_TEMPERATURE', '0.5').strip())
         except ValueError:
-            kronos_temperature = 1.0
+            kronos_temperature = 0.5
         try:
             kronos_top_p = float(os.getenv('KRONOS_TOP_P', '0.9').strip())
         except ValueError:
             kronos_top_p = 0.9
-        kronos_sample_count = parse_env_int(os.getenv('KRONOS_SAMPLE_COUNT'), default=1, field_name='KRONOS_SAMPLE_COUNT', minimum=1, maximum=10)
+        kronos_sample_count = parse_env_int(os.getenv('KRONOS_SAMPLE_COUNT'), default=3, field_name='KRONOS_SAMPLE_COUNT', minimum=1, maximum=10)
         _generation_fallback_raw = os.getenv('GENERATION_FALLBACK_BACKEND')
         if _generation_fallback_raw is None:
             generation_fallback_backend = LITELLM_BACKEND_ID
@@ -1537,10 +1559,10 @@ class Config:
 
         minimax_keys_str = os.getenv('MINIMAX_API_KEYS', '')
         minimax_api_keys = [k.strip() for k in minimax_keys_str.split(',') if k.strip()]
-        
+
         tavily_keys_str = os.getenv('TAVILY_API_KEYS', '')
         tavily_api_keys = [k.strip() for k in tavily_keys_str.split(',') if k.strip()]
-        
+
         serpapi_keys_str = os.getenv('SERPAPI_API_KEYS', '')
         serpapi_keys = [k.strip() for k in serpapi_keys_str.split(',') if k.strip()]
 
@@ -1827,7 +1849,7 @@ class Config:
             feishu_webhook_keyword=os.getenv('FEISHU_WEBHOOK_KEYWORD'),
             dingtalk_webhook_url=os.getenv('DINGTALK_WEBHOOK_URL'),
             dingtalk_secret=os.getenv('DINGTALK_SECRET'),
-            
+
 
             feishu_chat_id=os.getenv('FEISHU_CHAT_ID'),
             feishu_receive_id_type=os.getenv('FEISHU_RECEIVE_ID_TYPE', 'chat_id'),
@@ -1976,6 +1998,7 @@ class Config:
             schedule_run_immediately=schedule_run_immediately,
             run_immediately=legacy_run_immediately,
             market_review_enabled=os.getenv('MARKET_REVIEW_ENABLED', 'true').lower() == 'true',
+            market_review_auto_screening_enabled=os.getenv('MARKET_REVIEW_AUTO_SCREENING_ENABLED', 'true').lower() == 'true',
             daily_market_context_enabled=os.getenv('DAILY_MARKET_CONTEXT_ENABLED', 'true').lower() == 'true',
             market_review_region=cls._parse_market_review_region(
                 os.getenv('MARKET_REVIEW_REGION', 'cn')
@@ -2090,7 +2113,7 @@ class Config:
                 else os.getenv('ALPHASIFT_INSTALL_SPEC', '').strip()
             ),
         )
-    
+
     @classmethod
     def _parse_litellm_yaml(cls, config_path: str) -> List[Dict[str, Any]]:
         """Parse a standard LiteLLM config YAML file into Router model_list.
@@ -2761,7 +2784,7 @@ class Config:
         ]
 
         self.stock_list = stock_list
-    
+
     def validate_structured(self) -> List[ConfigIssue]:
         """Return structured validation issues with severity levels.
 
@@ -3324,12 +3347,24 @@ class Config:
             _all_providers = {_primary_prefix} | set(_priority_providers)
 
             # Align with get_api_keys_for_model: keys must be non-empty and len >= 8
-            _has_any_key = any(
+            _has_legacy_key = any(
                 any(k and len(k) >= 8 for k in (_VISION_KEY_MAP.get(p) or []))
                 for p in _all_providers
                 if p in _VISION_KEY_MAP
             )
-            if not _has_any_key:
+
+            # If the model is defined in the LLM channels/router, it inherently has a key configured
+            # (or it wouldn't be in available_router_model_set).
+            # We must only rely on the available_router_model_set if we have router models.
+            # (Note: available_router_model_set is defined earlier in validate_structured)
+            _is_in_router = False
+            if 'available_router_model_set' in locals() and self.vision_model:
+                _is_in_router = _matches_exact_route(self.vision_model, available_router_model_set)
+                if _is_in_router:
+                    # 渠道声明仅是路由别名；条目缺 Key 或 Key 过短时仍应告警
+                    _is_in_router = _router_entry_has_usable_key(self.llm_model_list, self.vision_model)
+
+            if not _has_legacy_key and not _is_in_router:
                 _checked = sorted(_all_providers & _VISION_KEY_MAP.keys())
                 issues.append(ConfigIssue(
                     severity="warning",
@@ -3353,7 +3388,7 @@ class Config:
             List of message strings, one per ConfigIssue.
         """
         return [issue.message for issue in self.validate_structured()]
-    
+
     def get_db_url(self) -> str:
         """
         获取 SQLAlchemy 数据库连接 URL
@@ -3421,7 +3456,7 @@ if __name__ == "__main__":
     print(f"数据库路径: {config.database_path}")
     print(f"最大并发数: {config.max_workers}")
     print(f"调试模式: {config.debug}")
-    
+
     # 验证配置
     warnings = config.validate()
     if warnings:

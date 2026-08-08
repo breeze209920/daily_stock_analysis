@@ -2,7 +2,6 @@ import numpy as np
 import pandas as pd
 import torch
 from huggingface_hub import PyTorchModelHubMixin
-import sys
 
 from tqdm import trange
 
@@ -385,7 +384,7 @@ def sample_from_logits(logits, temperature=1.0, top_k=None, top_p=None, sample_l
     return x
 
 
-def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context, pred_len, clip=5, T=1.0, top_k=0, top_p=0.99, sample_count=5, verbose=False):
+def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context, pred_len, clip=5, T=1.0, top_k=0, top_p=0.99, sample_count=5, verbose=False, return_samples=False):
     with torch.no_grad():
         x = torch.clip(x, -clip, clip)
 
@@ -395,7 +394,7 @@ def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context
         y_stamp = y_stamp.unsqueeze(1).repeat(1, sample_count, 1, 1).reshape(-1, y_stamp.size(1), y_stamp.size(2)).to(device)
 
         x_token = tokenizer.encode(x, half=True)
-        
+
         initial_seq_len = x.size(1)
         batch_size = x_token[0].size(0)
         total_seq_len = initial_seq_len + pred_len
@@ -461,10 +460,12 @@ def auto_regressive_inference(tokenizer, model, x, x_stamp, y_stamp, max_context
             full_post[:, context_start:total_seq_len].contiguous()
         ]
         z = tokenizer.decode(input_tokens, half=True)
-        z = z.reshape(-1, sample_count, z.size(1), z.size(2))
-        preds = z.cpu().numpy()
-        preds = np.mean(preds, axis=1)
+        # (batch, sample_count, seq_len, feat)
+        preds = z.reshape(-1, sample_count, z.size(1), z.size(2)).cpu().numpy()
 
+        if not return_samples:
+            # 兼容旧行为：多次采样取均值作为单一路径
+            preds = np.mean(preds, axis=1)
         return preds
 
 
@@ -489,7 +490,7 @@ class KronosPredictor:
         self.vol_col = 'volume'
         self.amt_vol = 'amount'
         self.time_cols = ['minute', 'hour', 'weekday', 'day', 'month']
-        
+
         # Auto-detect device if not specified
         if device is None:
             if torch.cuda.is_available():
@@ -498,21 +499,26 @@ class KronosPredictor:
                 device = "mps"
             else:
                 device = "cpu"
-        
+
         self.device = device
 
         self.tokenizer = self.tokenizer.to(self.device)
         self.model = self.model.to(self.device)
 
-    def generate(self, x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose):
+    def generate(self, x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose, return_samples=False):
 
         x_tensor = torch.from_numpy(np.array(x).astype(np.float32)).to(self.device)
         x_stamp_tensor = torch.from_numpy(np.array(x_stamp).astype(np.float32)).to(self.device)
         y_stamp_tensor = torch.from_numpy(np.array(y_stamp).astype(np.float32)).to(self.device)
 
         preds = auto_regressive_inference(self.tokenizer, self.model, x_tensor, x_stamp_tensor, y_stamp_tensor, self.max_context, pred_len,
-                                          self.clip, T, top_k, top_p, sample_count, verbose)
-        preds = preds[:, -pred_len:, :]
+                                          self.clip, T, top_k, top_p, sample_count, verbose,
+                                          return_samples=return_samples)
+        if return_samples:
+            # (batch, sample_count, pred_len, feat)
+            preds = preds[:, :, -pred_len:, :]
+        else:
+            preds = preds[:, -pred_len:, :]
         return preds
 
     def predict(self, df, x_timestamp, y_timestamp, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True):
@@ -526,7 +532,7 @@ class KronosPredictor:
         df = df.copy()
         # Handle NaN values: Forward fill then backward fill
         df = df.ffill().bfill()
-        
+
         if self.vol_col not in df.columns:
             df[self.vol_col] = 0.0  # Fill missing volume with zeros
             df[self.amt_vol] = 0.0  # Fill missing amount with zeros
@@ -559,6 +565,84 @@ class KronosPredictor:
 
         pred_df = pd.DataFrame(preds, columns=self.price_cols + [self.vol_col, self.amt_vol], index=y_timestamp)
         return pred_df
+
+
+    def predict_with_uncertainty(self, df, x_timestamp, y_timestamp, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=5, verbose=True):
+        """
+        基于多次采样生成带不确定性量化的预测结果。
+
+        与 :meth:`predict` 的区别：
+        - 保留每次采样的完整路径（而非内部直接取均值），因此能同时给出
+          中位数路径（点预测）、均值路径和逐日样本标准差；
+        - 中位数对极端采样更稳健，适合作为低温度下的点预测；
+        - 逐日样本标准差是模型对“未来路径不确定程度”的经验估计，
+          可用于构建更贴近实际误差的置信区间。
+
+        Returns:
+            dict: {
+                "point": DataFrame,   # 中位数路径（open/high/low/close/volume/amount）
+                "mean":  DataFrame,   # 均值路径
+                "std":   DataFrame,   # 逐日样本标准差
+                "samples": np.ndarray, # (sample_count, pred_len, feat) 原始样本
+            }
+        """
+        if not isinstance(df, pd.DataFrame):
+            raise ValueError("Input must be a pandas DataFrame.")
+
+        if not all(col in df.columns for col in self.price_cols):
+            raise ValueError(f"Price columns {self.price_cols} not found in DataFrame.")
+
+        if sample_count < 2:
+            raise ValueError("predict_with_uncertainty requires sample_count >= 2")
+
+        df = df.copy()
+        # Handle NaN values: Forward fill then backward fill
+        df = df.ffill().bfill()
+
+        if self.vol_col not in df.columns:
+            df[self.vol_col] = 0.0
+            df[self.amt_vol] = 0.0
+        if self.amt_vol not in df.columns and self.vol_col in df.columns:
+            df[self.amt_vol] = df[self.vol_col] * df[self.price_cols].mean(axis=1)
+
+        if df[self.price_cols + [self.vol_col, self.amt_vol]].isnull().values.any():
+            raise ValueError("Input DataFrame contains NaN values in price or volume columns.")
+
+        x_time_df = calc_time_stamps(x_timestamp)
+        y_time_df = calc_time_stamps(y_timestamp)
+
+        x = df[self.price_cols + [self.vol_col, self.amt_vol]].values.astype(np.float32)
+        x_stamp = x_time_df.values.astype(np.float32)
+        y_stamp = y_time_df.values.astype(np.float32)
+
+        x_mean, x_std = np.mean(x, axis=0), np.std(x, axis=0)
+
+        x = (x - x_mean) / (x_std + 1e-5)
+        x = np.clip(x, -self.clip, self.clip)
+
+        x = x[np.newaxis, :]
+        x_stamp = x_stamp[np.newaxis, :]
+        y_stamp = y_stamp[np.newaxis, :]
+
+        samples = self.generate(
+            x, x_stamp, y_stamp, pred_len, T, top_k, top_p, sample_count, verbose,
+            return_samples=True,
+        )
+        # (batch=1, sample_count, pred_len, feat)
+        samples = samples[0]
+        samples = samples * (x_std + 1e-5) + x_mean
+
+        point = np.median(samples, axis=0)
+        mean = np.mean(samples, axis=0)
+        std = np.std(samples, axis=0)
+
+        columns = self.price_cols + [self.vol_col, self.amt_vol]
+        return {
+            "point": pd.DataFrame(point, columns=columns, index=y_timestamp),
+            "mean": pd.DataFrame(mean, columns=columns, index=y_timestamp),
+            "std": pd.DataFrame(std, columns=columns, index=y_timestamp),
+            "samples": samples,
+        }
 
 
     def predict_batch(self, df_list, x_timestamp_list, y_timestamp_list, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=1, verbose=True):
@@ -606,7 +690,7 @@ class KronosPredictor:
             df = df.copy()
             # Handle NaN values: Forward fill then backward fill
             df = df.ffill().bfill()
-            
+
             if self.vol_col not in df.columns:
                 df[self.vol_col] = 0.0
                 df[self.amt_vol] = 0.0

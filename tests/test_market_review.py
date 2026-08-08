@@ -49,6 +49,13 @@ run_market_review = market_review_module.run_market_review
 
 
 class MarketReviewLocalizationTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        # run_market_review 默认会触发智能量化选股（LLM 链路），
+        # 测试中必须屏蔽，避免真实调用外部模型导致挂起/慢测。
+        self._screening_patcher = patch("src.services.screening_service.ScreeningService")
+        self.screening_service_mock = self._screening_patcher.start()
+        self.addCleanup(self._screening_patcher.stop)
+
     def _make_notifier(self) -> MagicMock:
         notifier = MagicMock()
         notifier.save_report_to_file.return_value = "/tmp/market_review.md"
@@ -412,6 +419,66 @@ class MarketReviewLocalizationTestCase(unittest.TestCase):
         self.assertIn("# 港股大盘复盘\n\nHK body", result)
         self.assertNotIn("美股", result)
         self.assertNotIn("US Market", result)
+
+    def test_run_market_review_skips_auto_screening_when_disabled(self) -> None:
+        notifier = self._make_notifier()
+        market_analyzer = MagicMock()
+        market_analyzer.run_daily_review_with_snapshot.return_value = SimpleNamespace(
+            report="CN body",
+            market_light_snapshot={"region": "cn", "trade_date": "2026-03-06", "score": 60},
+        )
+
+        with patch.object(
+            market_review_module,
+            "get_config",
+            return_value=SimpleNamespace(
+                report_language="zh",
+                market_review_region="cn",
+                market_review_auto_screening_enabled=False,
+            ),
+        ), patch.object(
+            market_review_module,
+            "MarketAnalyzer",
+            return_value=market_analyzer,
+        ), patch.object(market_review_module, "_persist_market_review_history"):
+            result = run_market_review(notifier, send_notification=False, return_structured=True)
+
+        self.assertIn("CN body", result.report)
+        self.screening_service_mock.assert_not_called()
+
+    def test_run_market_review_appends_ai_picks_when_screening_completes(self) -> None:
+        notifier = self._make_notifier()
+        market_analyzer = MagicMock()
+        market_analyzer.run_daily_review_with_snapshot.return_value = SimpleNamespace(
+            report="CN body",
+            market_light_snapshot={"region": "cn", "trade_date": "2026-03-06", "score": 60},
+        )
+        screening_svc = self.screening_service_mock.return_value
+        screening_svc._run_screening_pipeline_sync.return_value = {
+            "status": "completed",
+            "final_stocks": [
+                {"code": "600519", "name": "贵州茅台", "score": 88, "reason": "稳步上涨"},
+            ],
+        }
+
+        with patch.object(
+            market_review_module,
+            "get_config",
+            return_value=SimpleNamespace(
+                report_language="zh",
+                market_review_region="cn",
+                market_review_auto_screening_enabled=True,
+            ),
+        ), patch.object(
+            market_review_module,
+            "MarketAnalyzer",
+            return_value=market_analyzer,
+        ), patch.object(market_review_module, "_persist_market_review_history"):
+            result = run_market_review(notifier, send_notification=False)
+
+        self.assertIn("AI 智能量化选股推荐", result)
+        self.assertIn("600519", result)
+        self.assertIn("贵州茅台", result)
 
     def test_run_market_review_persists_only_current_run_market_light_snapshots(self) -> None:
         notifier = self._make_notifier()

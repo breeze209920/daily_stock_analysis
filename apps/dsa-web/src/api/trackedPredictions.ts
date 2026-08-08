@@ -8,6 +8,8 @@ export interface TrackPredictionRequest {
   shortTermPrediction: string;
   midTermPrediction: string;
   reason: string;
+  /** 选股方向标签（妖股/稳步上涨/T+0/自定义），留存时贴标 */
+  screeningTag?: string;
 }
 
 export const trackedPredictionsApi = {
@@ -20,13 +22,15 @@ export const trackedPredictionsApi = {
       prediction_score: data.predictionScore,
       short_term_prediction: data.shortTermPrediction,
       mid_term_prediction: data.midTermPrediction,
-      reason: data.reason
+      reason: data.reason,
+      screening_tag: data.screeningTag
     };
     const response = await apiClient.post('/api/v1/predictions/track/', payload);
     return response.data;
   },
   getTrackedPredictions: async (limit: number = 50) => {
-    const response = await apiClient.get('/api/v1/predictions/track/', { params: { limit } });
+    // 个股栏 / 首页卡片被动同步：失败静默，各页面自行处理错误态
+    const response = await apiClient.get('/api/v1/predictions/track/', { params: { limit }, silent: true });
     return response.data;
   },
   deleteTrackedPrediction: async (id: number) => {
@@ -35,6 +39,10 @@ export const trackedPredictionsApi = {
   },
   verifyAll: async () => {
     const response = await apiClient.post('/api/v1/predictions/track/verify');
+    return response.data;
+  },
+  verifyPrediction: async (id: number) => {
+    const response = await apiClient.post(`/api/v1/predictions/track/${id}/verify`);
     return response.data;
   }
 };

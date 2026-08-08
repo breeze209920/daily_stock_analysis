@@ -8,51 +8,12 @@
  */
 
 import { api } from '../client'
-import type { 
-  Strategy, 
-  CreateStrategyRequest, 
-  CreateTaskResponse,
+import type {
   StrategySubscription,
   AddStockResponse,
   ToggleSubscriptionResponse,
   StrategyTypeInfo,
 } from '../types'
-
-export const strategyApi = {
-  /** 创建策略 */
-  createStrategy(data: CreateStrategyRequest): Promise<{
-    strategy_id: string
-    name: string
-    message: string
-  }> {
-    return api.post('/strategies', data)
-  },
-  
-  /** 获取策略列表 */
-  listStrategies(includePublic = false): Promise<{ strategies: Strategy[] }> {
-    return api.get('/strategies', { params: { include_public: includePublic } })
-  },
-  
-  /** 获取策略详情 */
-  getStrategy(strategyId: string): Promise<Strategy> {
-    return api.get(`/strategies/${strategyId}`)
-  },
-  
-  /** 更新策略 */
-  updateStrategy(strategyId: string, data: Partial<CreateStrategyRequest>): Promise<{ message: string }> {
-    return api.put(`/strategies/${strategyId}`, data)
-  },
-  
-  /** 执行策略 */
-  runStrategy(strategyId: string): Promise<CreateTaskResponse> {
-    return api.post(`/strategies/${strategyId}/run`)
-  },
-  
-  /** 删除策略 */
-  deleteStrategy(strategyId: string): Promise<{ message: string }> {
-    return api.delete(`/strategies/${strategyId}`)
-  },
-}
 
 // ==================== 策略订阅 API (Listener 节点) ====================
 // 简化架构：每种策略类型只有一条数据

@@ -2,7 +2,7 @@
 """Compliance and investor suitability service."""
 
 from enum import Enum
-from typing import Dict, Optional, Any
+from typing import Dict, Any
 
 class RiskLevel(Enum):
     LOW = "low"
@@ -11,7 +11,7 @@ class RiskLevel(Enum):
 
 class ComplianceService:
     """Service to handle strategy risk assessment and compliance checks."""
-    
+
     def __init__(self):
         # In a real database, this would track user consent and test states
         self.user_risk_profiles: Dict[str, RiskLevel] = {}

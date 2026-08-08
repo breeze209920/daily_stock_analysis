@@ -25,29 +25,29 @@ class GetStockDailyOutput(ToolResult):
 
 class GetStockDailyTool(BaseTool[GetStockDailyInput, GetStockDailyOutput]):
     """获取股票日线数据"""
-    
+
     name = "get_stock_daily"
     description = "获取股票日线行情数据，包括开高低收、成交量等"
     input_model = GetStockDailyInput
     output_model = GetStockDailyOutput
-    
+
     async def execute(self, input_data: GetStockDailyInput) -> GetStockDailyOutput:
         """执行"""
         # 先从 MongoDB 查询
         filter_query = {"ts_code": input_data.ts_code.upper()}
-        
+
         if input_data.start_date:
             filter_query["trade_date"] = {"$gte": input_data.start_date}
         if input_data.end_date:
             filter_query.setdefault("trade_date", {})["$lte"] = input_data.end_date
-        
+
         data = await mongo_manager.find_many(
             "stock_daily",
             filter_query,
             sort=[("trade_date", -1)],
             limit=input_data.limit,
         )
-        
+
         # 如果没有数据，从 Tushare 获取
         if not data:
             data = await data_source_manager.get_daily(
@@ -55,5 +55,5 @@ class GetStockDailyTool(BaseTool[GetStockDailyInput, GetStockDailyOutput]):
                 start_date=input_data.start_date,
                 end_date=input_data.end_date,
             )
-        
+
         return GetStockDailyOutput(data=data)

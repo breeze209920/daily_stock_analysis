@@ -12,6 +12,7 @@
 """
 
 import logging
+from datetime import datetime
 from typing import Optional
 import re
 
@@ -20,6 +21,7 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile, 
 from api.deps import get_system_config_service
 
 from api.v1.schemas.stocks import (
+    EngineSignalsResponse,
     ExtractFromImageResponse,
     ExtractItem,
     KLineData,
@@ -38,6 +40,7 @@ from src.services.import_parser import (
     parse_import_from_bytes,
     parse_import_from_text,
 )
+from src.services.engine_signal_service import get_instance as get_engine_signal_service
 from src.services.stock_service import StockService
 from src.services.stock_list_parser import split_stock_list
 from src.services.system_config_service import SystemConfigService
@@ -359,6 +362,11 @@ def add_to_watchlist(
         if _watchlist_match_key(validated) not in existing_keys:
             codes.append(request.stock_code.strip())
             _write_watchlist_codes(service, codes)
+
+            # Sync to Virtual Portfolio Account
+            from src.services.watchlist_sync import WatchlistSyncService
+            WatchlistSyncService().sync_upsert(request.stock_code.strip())
+
         return WatchlistResponse(stock_codes=codes, message=f"已加入 {request.stock_code.strip()}")
     except HTTPException:
         raise
@@ -394,6 +402,11 @@ def remove_from_watchlist(
             idx = existing_keys.index(requested_key)
             codes.pop(idx)
             _write_watchlist_codes(service, codes)
+
+            # Sync to Virtual Portfolio Account
+            from src.services.watchlist_sync import WatchlistSyncService
+            WatchlistSyncService().sync_delete(request.stock_code.strip())
+
         return WatchlistResponse(stock_codes=codes, message=f"已移除 {request.stock_code.strip()}")
     except HTTPException:
         raise
@@ -402,6 +415,59 @@ def remove_from_watchlist(
         raise HTTPException(
             status_code=500,
             detail={"error": "internal_error", "message": f"从自选删除失败: {str(e)}"},
+        )
+
+
+@router.get(
+    "/engine-signals",
+    response_model=EngineSignalsResponse,
+    responses={
+        200: {"description": "批量引擎评分信号"},
+        400: {"description": "参数错误", "model": ErrorResponse},
+        500: {"description": "服务器错误", "model": ErrorResponse},
+    },
+    summary="批量 K 线引擎评分信号",
+    description="对多只股票批量计算本系统 KLinePredictor v3 引擎评分（score/action/bias/支撑压力），供做T/盯盘卡片展示。支持逗号分隔代码，最多 50 只；单只失败返回 available=false 不阻断整批。",
+)
+def get_engine_signals(
+    codes: str = Query(..., description="逗号分隔的股票代码，最多 50 只"),
+) -> EngineSignalsResponse:
+    """
+    批量计算 K 线引擎评分信号（做T/盯盘卡片引擎列）。
+
+    引擎：本系统 KLinePredictor v3.x（0-100 对称评分 + 多周期共振）。
+    缓存：服务层内存 TTL 缓存（10 分钟），前端轮询不会打爆数据源。
+    """
+    try:
+        raw_codes = [c.strip() for c in codes.split(",") if c.strip()]
+        if not raw_codes:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "bad_request", "message": "codes 不能为空，请传入逗号分隔的股票代码"},
+            )
+        normalized: list = []
+        seen: set = set()
+        for c in raw_codes[:50]:
+            key = _watchlist_match_key(c)
+            if key in seen:
+                continue
+            seen.add(key)
+            normalized.append(_validate_and_normalize_stock_code(c))
+        # 模块级单例：跨请求复用 10 分钟 TTL 缓存与预测器，冷缓存才需要真实计算
+        service = get_engine_signal_service()
+        items = service.get_signals(normalized)
+        return EngineSignalsResponse(
+            items=items,
+            cached=False,
+            generated_at=datetime.now().isoformat(timespec="seconds"),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"批量引擎信号计算失败: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "internal_error", "message": f"批量引擎信号计算失败: {str(e)}"},
         )
 
 
@@ -433,10 +499,10 @@ def get_stock_quote(stock_code: str) -> StockQuote:
     """
     try:
         service = StockService()
-        
+
         # 使用 def 而非 async def，FastAPI 自动在线程池中执行
         result = service.get_realtime_quote(stock_code)
-        
+
         if result is None:
             raise HTTPException(
                 status_code=404,
@@ -445,7 +511,7 @@ def get_stock_quote(stock_code: str) -> StockQuote:
                     "message": f"未找到股票 {stock_code} 的行情数据"
                 }
             )
-        
+
         return StockQuote(
             stock_code=result.get("stock_code", stock_code),
             stock_name=result.get("stock_name"),
@@ -460,7 +526,7 @@ def get_stock_quote(stock_code: str) -> StockQuote:
             amount=result.get("amount"),
             update_time=result.get("update_time")
         )
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -505,14 +571,14 @@ def get_stock_history(
     """
     try:
         service = StockService()
-        
+
         # 使用 def 而非 async def，FastAPI 自动在线程池中执行
         result = service.get_history_data(
             stock_code=stock_code,
             period=period,
             days=days
         )
-        
+
         # 转换为响应模型
         data = [
             KLineData(
@@ -527,14 +593,14 @@ def get_stock_history(
             )
             for item in result.get("data", [])
         ]
-        
+
         return StockHistoryResponse(
             stock_code=stock_code,
             stock_name=result.get("stock_name"),
             period=period,
             data=data
         )
-    
+
     except ValueError as e:
         # period 参数不支持的错误（如 weekly/monthly）
         raise HTTPException(

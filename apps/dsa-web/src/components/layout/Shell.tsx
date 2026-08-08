@@ -6,6 +6,7 @@ import { SidebarNav } from './SidebarNav';
 import { MobileBottomNav } from './MobileBottomNav';
 import { cn } from '../../utils/cn';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import { useGlobalAlerts } from '../../hooks/useGlobalAlerts';
 
 type ShellProps = {
   children?: React.ReactNode;
@@ -13,8 +14,9 @@ type ShellProps = {
 
 export const Shell: React.FC<ShellProps> = ({ children }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const collapsed = false;
+  const collapsed = true;
   const { t } = useUiLanguage();
+  useGlobalAlerts();
 
   useEffect(() => {
     if (!mobileOpen) {
@@ -38,9 +40,9 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
       <div className="mx-auto flex h-full w-full max-w-[1680px] sm:p-4 lg:p-5 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
         <aside
           className={cn(
-            'sticky top-3 z-40 hidden shrink-0 overflow-visible rounded-[1.5rem] border border-[var(--shell-sidebar-border)] bg-card/72 p-2.5 shadow-soft-card backdrop-blur-sm transition-[width] duration-200 lg:flex',
+            'sticky top-3 z-40 hidden shrink-0 overflow-visible rounded-[1.5rem] border border-[var(--shell-sidebar-border)] bg-card/80 p-2.5 shadow-soft-card backdrop-blur-sm transition-[width] duration-300 ease-in-out lg:flex',
             'max-h-[calc(100dvh-1.5rem)] self-start sm:top-4 sm:max-h-[calc(100dvh-2rem)]',
-            collapsed ? 'w-[64px]' : 'w-[136px]'
+            collapsed ? 'w-[64px]' : 'w-[180px]'
           )}
           aria-label={t('layout.desktopSidebar')}
         >
@@ -62,7 +64,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
         zIndex={90}
         side="left"
       >
-        <SidebarNav onNavigate={() => setMobileOpen(false)} />
+        <SidebarNav collapsed={false} onNavigate={() => setMobileOpen(false)} />
       </Drawer>
     </div>
   );

@@ -87,7 +87,7 @@ def _slice_at_effective_len(s: str, effective_len: int, special_char_len: int = 
     """
     if _effective_len(s, special_char_len) <= effective_len:
         return s, ""
-    
+
     s_ = s[:effective_len]
     n_special_chars = _count_special_chars(s_)
     residual_lens = n_special_chars * (special_char_len - 1) + len(s_) - effective_len
@@ -233,32 +233,32 @@ def markdown_to_plain_text(markdown_text: str) -> str:
     移除 Markdown 格式标记，保留可读性
     """
     text = markdown_text
-    
+
     # 移除标题标记 # ## ###
     text = re.sub(r'^#{1,6}\s+', '', text, flags=re.MULTILINE)
-    
+
     # 移除加粗 **text** -> text
     text = re.sub(r'\*\*(.+?)\*\*', r'\1', text)
-    
+
     # 移除斜体 *text* -> text
     text = re.sub(r'\*(.+?)\*', r'\1', text)
-    
+
     # 移除引用 > text -> text
     text = re.sub(r'^>\s+', '', text, flags=re.MULTILINE)
-    
+
     # 移除列表标记 - item -> item
     text = re.sub(r'^[-*]\s+', '• ', text, flags=re.MULTILINE)
-    
+
     # 移除分隔线 ---
     text = re.sub(r'^---+$', '────────', text, flags=re.MULTILINE)
-    
+
     # 移除表格语法 |---|---|
     text = re.sub(r'\|[-:]+\|[-:|\s]+\|', '', text)
     text = re.sub(r'^\|(.+)\|$', r'\1', text, flags=re.MULTILINE)
-    
+
     # 清理多余空行
     text = re.sub(r'\n{3,}', '\n\n', text)
-    
+
     return text.strip()
 
 
@@ -577,14 +577,14 @@ def _chunk_by_max_bytes(content: str, max_bytes: int) -> List[str]:
         return [content]
     if max_bytes < MIN_MAX_BYTES:
         raise ValueError(f"max_bytes={max_bytes} < {MIN_MAX_BYTES}, 可能陷入无限递归。")
-    
+
     sections: List[str] = []
     suffix = TRUNCATION_SUFFIX
     effective_max_bytes = max_bytes - _bytes(suffix)
     if effective_max_bytes <= 0:
         effective_max_bytes = max_bytes
         suffix = ""
-        
+
     while True:
         chunk, content = slice_at_max_bytes(content, effective_max_bytes)
         if content.strip() != "":
@@ -612,15 +612,15 @@ def chunk_content_by_max_bytes(content: str, max_bytes: int, add_page_marker: bo
         # 优先按分隔线/标题分割，保证分页自然
         if max_bytes < MIN_MAX_BYTES:
             raise ValueError(f"max_bytes={max_bytes} < {MIN_MAX_BYTES}, 可能陷入无限递归。")
-        
+
         if _bytes(content) <= max_bytes:
             return [content]
-        
+
         sections, separator = _chunk_by_separators(content)
         if separator == "" and len(sections) == 1:
             # 无法智能分割，则强制按字数分割
             return _chunk_by_max_bytes(content, max_bytes)
-        
+
         chunks: List[str] = []
         current_chunk: List[str] = []
         current_bytes = 0
@@ -630,7 +630,7 @@ def chunk_content_by_max_bytes(content: str, max_bytes: int, add_page_marker: bo
         for section in sections:
             section += separator
             section_bytes = _bytes(section)
-            
+
             # 如果单个 section 就超长，需要强制截断
             if section_bytes > effective_max_bytes:
                 # 先保存当前积累的内容
@@ -657,23 +657,23 @@ def chunk_content_by_max_bytes(content: str, max_bytes: int, add_page_marker: bo
             else:
                 current_chunk.append(section)
                 current_bytes += section_bytes
-                
+
         # 添加最后一块
         if current_chunk:
             chunks.append("".join(current_chunk))
-            
+
         # 移除最后一个块的分割符
-        if (chunks and 
-            len(chunks[-1]) > separator_bytes and 
+        if (chunks and
+            len(chunks[-1]) > separator_bytes and
             chunks[-1][-separator_bytes:] == separator
         ):
             chunks[-1] = chunks[-1][:-separator_bytes]
-        
+
         return chunks
-    
+
     if add_page_marker:
         max_bytes = max_bytes - PAGE_MARKER_SAFE_BYTES
-    
+
     chunks = _chunk(content, max_bytes)
     if add_page_marker:
         total_chunks = len(chunks)
@@ -993,8 +993,8 @@ def _chunk_by_max_words(content: str, max_words: int, special_char_len: int = 2)
 
 
 def chunk_content_by_max_words(
-    content: str, 
-    max_words: int, 
+    content: str,
+    max_words: int,
     special_char_len: int = 2,
     add_page_marker: bool = False
     ) -> list[str]:
@@ -1016,7 +1016,7 @@ def chunk_content_by_max_words(
             # 理论上，max_words在每次递归中可以减小到无限小，但实际中不太可能发生，
             # 除非每次_chunk_by_separators都能成功返回分隔符，且max_words初始值太小。
             raise ValueError(f"max_words={max_words} < {MIN_MAX_WORDS}, 可能陷入无限递归。")
-        
+
         if _effective_len(content, special_char_len) <= max_words:
             return [content]
 
@@ -1071,11 +1071,11 @@ def chunk_content_by_max_words(
         ):
             chunks[-1] = chunks[-1][:-separator_len]
         return chunks
-    
-    
+
+
     if add_page_marker:
         max_words = max_words - PAGE_MARKER_SAFE_LEN
-    
+
     chunks = _chunk(content, max_words, special_char_len)
     if add_page_marker:
         total_chunks = len(chunks)

@@ -36,22 +36,22 @@ class ReviewReportPusher:
         pusher = ReviewReportPusher()
         await pusher.push_review_report(workflow_result)
     """
-    
+
     def __init__(self, db: Optional[AsyncIOMotorDatabase] = None):
         self.db = db
         self.formatter = ReviewReportFormatter()
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-        
+
         # 从配置读取推送设置
         report_config = config_manager.get("review.report", {})
         self.push_channels = report_config.get("push_channels", {})
-    
+
     async def _get_db(self) -> AsyncIOMotorDatabase:
         """获取数据库连接"""
         if self.db is None:
             self.db = get_mongo_manager().db()
         return self.db
-    
+
     async def push_review_report(
         self,
         result: WorkflowResult,
@@ -70,15 +70,15 @@ class ReviewReportPusher:
         state = result if isinstance(result, dict) else dict(result)
         trade_date = state.get("trade_date", "")
         self.logger.info(f"Pushing review report for {trade_date}")
-        
+
         push_result = {
             "trade_date": trade_date,
             "channels": {},
             "success": True,
         }
-        
+
         channels = channels or ["wechat", "mongodb"]
-        
+
         # 1. 保存到 MongoDB
         if "mongodb" in channels:
             try:
@@ -88,7 +88,7 @@ class ReviewReportPusher:
                 self.logger.error(f"Failed to save to MongoDB: {e}")
                 push_result["channels"]["mongodb"] = {"success": False, "error": str(e)}
                 push_result["success"] = False
-        
+
         # 2. 推送到企业微信
         if "wechat" in channels:
             wechat_config = self.push_channels.get("wechat", {})
@@ -100,9 +100,9 @@ class ReviewReportPusher:
                     self.logger.error(f"Failed to push to WeChat: {e}")
                     push_result["channels"]["wechat"] = {"success": False, "error": str(e)}
                     push_result["success"] = False
-        
+
         return push_result
-    
+
     async def _save_to_mongodb(self, result: WorkflowResult) -> str:
         """
         保存报告到 MongoDB
@@ -111,18 +111,18 @@ class ReviewReportPusher:
             报告ID
         """
         db = await self._get_db()
-        
+
         state = result if isinstance(result, dict) else dict(result)
         trade_date = state.get("trade_date", "")
-        
+
         # 生成各格式内容
         markdown_content = self.formatter.to_markdown(result)
         wechat_content = self.formatter.to_wechat(result)
-        
+
         # 检查是否有错误
         errors = state.get("errors", [])
         workflow_success = len(errors) == 0
-        
+
         doc = {
             "trade_date": trade_date,
             "type": "review",
@@ -140,22 +140,22 @@ class ReviewReportPusher:
             "report": state.get("report"),
             "created_at": datetime.utcnow(),
         }
-        
+
         # Upsert
         await db["review_reports"].update_one(
             {"trade_date": trade_date},
             {"$set": doc},
             upsert=True,
         )
-        
+
         # 创建索引
         await db["review_reports"].create_index("trade_date", unique=True)
         await db["review_reports"].create_index("created_at")
-        
+
         self.logger.info(f"Saved review report to MongoDB: {trade_date}")
-        
+
         return trade_date
-    
+
     async def _push_to_wechat(self, result: WorkflowResult) -> bool:
         """
         推送到企业微信
@@ -164,17 +164,17 @@ class ReviewReportPusher:
             是否成功
         """
         wechat_content = self.formatter.to_wechat(result)
-        
+
         # 复用现有的 notification_manager.send_markdown
         success = await notification_manager.send_markdown(content=wechat_content)
-        
+
         if success:
             self.logger.info("Pushed review report to WeChat")
         else:
             self.logger.error("Failed to push review report to WeChat")
-        
+
         return success
-    
+
     async def get_report(self, trade_date: str) -> Optional[Dict[str, Any]]:
         """
         获取已保存的报告
@@ -186,14 +186,14 @@ class ReviewReportPusher:
             报告数据
         """
         db = await self._get_db()
-        
+
         report = await db["review_reports"].find_one({"trade_date": trade_date})
-        
+
         if report:
             report["_id"] = str(report["_id"])
-        
+
         return report
-    
+
     async def get_recent_reports(self, limit: int = 10) -> list:
         """
         获取最近的报告列表
@@ -205,15 +205,15 @@ class ReviewReportPusher:
             报告列表
         """
         db = await self._get_db()
-        
+
         cursor = db["review_reports"].find(
             {},
             {"trade_date": 1, "created_at": 1, "workflow_success": 1}
         ).sort("trade_date", -1).limit(limit)
-        
+
         reports = await cursor.to_list(limit)
-        
+
         for r in reports:
             r["_id"] = str(r["_id"])
-        
+
         return reports

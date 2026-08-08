@@ -52,6 +52,11 @@ class _DummyTickFlowFetcher:
 
 
 class TestTickFlowMarketReviewFallback(unittest.TestCase):
+    def setUp(self):
+        # 本地 TTL 缓存按 region/date 共享：清空保证每次断言真实触发数据源
+        DataFetcherManager.clear_main_indices_cache_for_tests()
+        DataFetcherManager.clear_market_stats_cache_for_tests()
+
     def test_manager_prefers_tickflow_indices_when_available(self):
         manager = DataFetcherManager.__new__(DataFetcherManager)
         fallback = _DummyFetcher("AkshareFetcher", indices=[{"code": "fallback"}])

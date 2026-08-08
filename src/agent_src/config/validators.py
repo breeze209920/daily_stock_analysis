@@ -5,8 +5,7 @@
 """
 
 import logging
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Type, TypeVar
+from typing import Dict, Type, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -52,11 +51,11 @@ class ConfigValidator:
         validator = ConfigValidator(config_manager)
         output_config = validator.validate("news_filter.output", NewsFilterOutputConfig)
     """
-    
+
     def __init__(self, config_manager):
         self.config_manager = config_manager
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-    
+
     def validate(
         self,
         key: str,
@@ -78,7 +77,7 @@ class ConfigValidator:
             ValueError: 严格模式下验证失败
         """
         raw_config = self.config_manager.get(key, {})
-        
+
         try:
             if isinstance(raw_config, dict):
                 return schema(**raw_config)
@@ -90,7 +89,7 @@ class ConfigValidator:
                 raise ValueError(f"Config validation failed for {key}: {e}")
             self.logger.warning(f"Config validation failed for {key}: {e}, using defaults")
             return schema()
-    
+
     def validate_all(
         self,
         schemas: Dict[str, Type[BaseModel]],

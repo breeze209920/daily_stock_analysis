@@ -29,9 +29,9 @@ class BaseGenerator(ScheduledJob):
                 )
                 return {"count": result.report.stats.event_count}
     """
-    
+
     _log_prefix = "generator"
-    
+
     @abstractmethod
     async def generate(self) -> Dict[str, Any]:
         """
@@ -41,7 +41,7 @@ class BaseGenerator(ScheduledJob):
             生成结果，至少包含 count 字段
         """
         raise NotImplementedError
-    
+
     async def _do_work(self) -> Dict[str, Any]:
         """内部调用 generate()"""
         return await self.generate()

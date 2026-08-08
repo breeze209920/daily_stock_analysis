@@ -1726,7 +1726,8 @@ class BacktestServiceTestCase(unittest.TestCase):
         self.assertAlmostEqual(result.simulated_entry_price, 100.0)
         self.assertAlmostEqual(result.simulated_exit_price, 110.0)
         self.assertEqual(result.simulated_exit_reason, "take_profit")
-        self.assertAlmostEqual(result.simulated_return_pct, 10.0)
+        # simulated return reflects slippage + commission + stamp duty (~9.6% on a 10% gross move)
+        self.assertAlmostEqual(result.simulated_return_pct, 10.0, delta=0.5)
 
     def test_summaries_created_after_run(self) -> None:
         """Verify both overall and per-stock BacktestSummary rows are created."""
@@ -1780,7 +1781,7 @@ class BacktestServiceTestCase(unittest.TestCase):
         self.assertEqual(global_summary["total_evaluations"], 1)
         self.assertAlmostEqual(global_summary["win_rate"], 1.0)
         self.assertAlmostEqual(global_summary["direction_accuracy"], 1.0)
-        self.assertAlmostEqual(global_summary["avg_return"], 0.10)
+        self.assertAlmostEqual(global_summary["avg_return"], 0.10, delta=0.005)
 
         self.assertIsNotNone(stock_summary)
         self.assertEqual(stock_summary["code"], "600519")

@@ -1,5 +1,5 @@
 import type React from 'react';
-import { ChevronDown, RefreshCw, Workflow } from 'lucide-react';
+import { ChevronDown, RefreshCw, Workflow, X } from 'lucide-react';
 import { Badge, Button, Card, StatusDot, Tooltip } from '../common';
 import { DashboardPanelHeader } from '../dashboard';
 import type { TaskInfo } from '../../types/analysis';
@@ -12,12 +12,13 @@ import { useUiLanguage } from '../../contexts/UiLanguageContext';
 interface TaskItemProps {
   task: TaskInfo;
   onOpenRunFlow?: (task: TaskInfo) => void;
+  onCancelTask?: (taskId: string) => void;
 }
 
 /**
  * 单个任务项
  */
-const TaskItem: React.FC<TaskItemProps> = ({ task, onOpenRunFlow }) => {
+const TaskItem: React.FC<TaskItemProps> = ({ task, onOpenRunFlow, onCancelTask }) => {
   const { language, t } = useUiLanguage();
   const isPending = task.status === 'pending';
   const isProcessing = task.status === 'processing';
@@ -79,6 +80,25 @@ const TaskItem: React.FC<TaskItemProps> = ({ task, onOpenRunFlow }) => {
                   })}
                 >
                   <Workflow className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </span>
+            </Tooltip>
+          ) : null}
+          {onCancelTask && !isCancelled && !isCancelRequested ? (
+            <Tooltip content="终止任务">
+              <span className="inline-flex">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xsm"
+                  className="h-8 w-8 px-0 text-muted-text hover:text-danger"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onCancelTask(task.taskId);
+                  }}
+                  aria-label="终止任务"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </span>
             </Tooltip>
@@ -158,6 +178,8 @@ interface TaskPanelProps {
   className?: string;
   /** 打开运行流面板 */
   onOpenRunFlow?: (task: TaskInfo) => void;
+  /** 取消任务 */
+  onCancelTask?: (taskId: string) => void;
 }
 
 /**
@@ -170,6 +192,7 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({
   title,
   className = '',
   onOpenRunFlow,
+  onCancelTask,
 }) => {
   const { t } = useUiLanguage();
   // 筛选活跃任务（pending / processing / cancel requested）
@@ -177,7 +200,7 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({
     (t) => t.status === 'pending' || t.status === 'processing' || t.status === 'cancel_requested'
   );
 
-  // 无任务或不可见时不渲染
+  // 无活跃任务或不可见时不渲染（避免侧栏空卡片占位）
   if (!visible || activeTasks.length === 0) {
     return null;
   }
@@ -222,7 +245,12 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({
       <div className="max-h-64 overflow-y-auto p-2">
         <div className="space-y-2">
           {activeTasks.map((task) => (
-            <TaskItem key={task.taskId} task={task} onOpenRunFlow={onOpenRunFlow} />
+            <TaskItem
+              key={task.taskId}
+              task={task}
+              onOpenRunFlow={onOpenRunFlow}
+              onCancelTask={onCancelTask}
+            />
           ))}
         </div>
       </div>

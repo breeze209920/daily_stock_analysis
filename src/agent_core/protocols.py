@@ -24,14 +24,14 @@ class NodeInfo(BaseModel):
     port: int
     status: str = "online"  # online, busy, offline
     last_heartbeat: datetime = Field(default_factory=datetime.utcnow)
-    
+
     # 负载信息 (Inference 节点)
     current_tasks: int = 0
     max_tasks: int = 5
-    
+
     # RPC 地址 (gRPC)
     rpc_address: Optional[str] = Field(default=None, description="gRPC RPC 地址 (host:port)")
-    
+
     @property
     def load_ratio(self) -> float:
         """负载比例"""
@@ -59,18 +59,18 @@ class AgentTask(BaseModel):
     # 任务标识
     task_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
     trace_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
-    
+
     # 任务内容
     task_type: TaskType
     ts_codes: List[str] = Field(default_factory=list)
     query: Optional[str] = None
     params: Dict[str, Any] = Field(default_factory=dict)
-    
+
     # 元信息
     user_id: str
     priority: int = 0  # 优先级，数字越大越优先
     created_at: datetime = Field(default_factory=datetime.utcnow)
-    
+
     # 目标节点 (用于定向分发)
     target_node_id: Optional[str] = None
 
@@ -84,19 +84,19 @@ class AgentResponse(BaseModel):
     # 关联信息
     task_id: str
     trace_id: str
-    
+
     # 状态
     status: TaskStatus
-    
+
     # 结果
     result: Optional[Dict[str, Any]] = None
     error_message: Optional[str] = None
-    
+
     # 执行信息
     source_node: Optional[str] = None
     execution_time_ms: float = 0
     llm_tokens_used: int = 0
-    
+
     # 时间戳
     completed_at: datetime = Field(default_factory=datetime.utcnow)
 
@@ -142,16 +142,16 @@ class AnalysisResult(BaseModel):
     confidence: float  # 0-1
     scores: AnalysisScore
     summary: str
-    
+
     # 详细分析
     fundamental_analysis: Optional[str] = None
     technical_analysis: Optional[str] = None
     sentiment_analysis: Optional[str] = None
-    
+
     # 目标价
     target_price: Optional[float] = None
     stop_loss_price: Optional[float] = None
-    
+
     # 风险提示
     risks: List[str] = Field(default_factory=list)
 
@@ -207,20 +207,20 @@ class RoundSummary(BaseModel):
     用于跨轮次记忆，让 Supervisor 知道上一轮的问题和本轮的改进
     """
     round_id: int = Field(description="轮次编号 (1=初始分析, 2+=补充分析)")
-    
+
     # 该轮的分析结论
     fundamental_conclusion: str = Field(default="", description="基本面结论")
-    technical_conclusion: str = Field(default="", description="技术面结论") 
+    technical_conclusion: str = Field(default="", description="技术面结论")
     sentiment_conclusion: str = Field(default="", description="舆情结论")
-    
+
     # 该轮发现的问题
     conflicts_found: List[str] = Field(default_factory=list, description="发现的矛盾点")
     confidence_score: float = Field(default=50, description="该轮置信度")
-    
+
     # 该轮的决策
     decision: str = Field(default="", description="该轮决策")
     unresolved_issues: List[str] = Field(default_factory=list, description="未解决的问题")
-    
+
     timestamp: datetime = Field(default_factory=datetime.utcnow)
 
 
@@ -250,58 +250,58 @@ class StockAnalysisState(BaseModel):
     """
     # ====== 追踪信息 ======
     trace_id: str = Field(default_factory=lambda: uuid.uuid4().hex, description="分布式追踪ID")
-    
+
     # ====== 输入参数 ======
     ts_code: str = Field(description="股票代码")
     task_id: str = Field(description="任务ID")
-    
+
     # ====== 数据采集结果 (初始数据) ======
     stock: Optional[Dict[str, Any]] = Field(default=None, description="股票基本信息")
     stock_name: str = Field(default="", description="股票名称")
     daily_data: List[Dict[str, Any]] = Field(default_factory=list, description="日线数据")
     fina_data: List[Dict[str, Any]] = Field(default_factory=list, description="财务指标数据")
-    
+
     # ====== 补充数据 (V3.2 新增) ======
     supplementary_data: List[SupplementaryData] = Field(
-        default_factory=list, 
+        default_factory=list,
         description="MCP 搜索返回的补充数据"
     )
-    
+
     # ====== 三方分析结果 ======
     fundamental_res: str = Field(default="", description="基本面分析结果")
     technical_res: str = Field(default="", description="技术面分析结果")
     sentiment_res: str = Field(default="", description="舆情分析结果")
-    
+
     # ====== 首轮分析结果备份 (V3.2 新增) ======
     initial_fundamental_res: str = Field(default="", description="首轮基本面分析")
     initial_technical_res: str = Field(default="", description="首轮技术面分析")
     initial_sentiment_res: str = Field(default="", description="首轮舆情分析")
-    
+
     # ====== 结构化精简 (V3.1 新增) ======
     structured_summary: StructuredSummary = Field(
-        default_factory=StructuredSummary, 
+        default_factory=StructuredSummary,
         description="各维度核心结论精简"
     )
-    
+
     # ====== Supervisor 输出 ======
     analysis_conflicts: List[AnalysisConflict] = Field(default_factory=list, description="逻辑冲突列表")
     confidence_score: ConfidenceScore = Field(default_factory=ConfidenceScore, description="置信度评分")
     final_decision: str = Field(default="", description="最终决策")
     decision_reason: str = Field(default="", description="决策理由")
-    
+
     # ====== MCP 搜索结果 (V3.1 新增) ======
     mcp_tool_calls: List[MCPToolCall] = Field(default_factory=list, description="MCP 工具调用记录")
     mcp_evidence: List[Dict[str, Any]] = Field(default_factory=list, description="MCP 补充证据")
-    
+
     # ====== 决策链追踪 (V3.1 新增) ======
     reasoning_chain: List[ReasoningStep] = Field(default_factory=list, description="完整决策链")
-    
+
     # ====== 跨轮次记忆 (V3.2 新增) ======
     reasoning_steps: List[RoundSummary] = Field(
-        default_factory=list, 
+        default_factory=list,
         description="每轮分析的决策摘要，用于 Supervisor 判断矛盾是否解决"
     )
-    
+
     # ====== 最终输出 ======
     signal: str = Field(default="hold", description="投资信号")
     confidence: float = Field(default=0.5, ge=0, le=1, description="置信度")
@@ -309,13 +309,13 @@ class StockAnalysisState(BaseModel):
     scores: Dict[str, int] = Field(default_factory=dict, description="各维度评分")
     risks: List[str] = Field(default_factory=list, description="风险提示")
     risk_controls: Dict[str, str] = Field(default_factory=dict, description="风控约束(仓位,止损,止盈)")
-    
+
     # ====== 控制流 ======
     retry_count: int = Field(default=0, description="重试次数")
     needs_refinement: bool = Field(default=False, description="是否需要补充数据")
     refinement_queries: List[Dict[str, Any]] = Field(default_factory=list, description="需要补充的查询列表")
     error: Optional[str] = Field(default=None, description="错误信息")
-    
+
     def add_reasoning_step(self, node_name: str, action: str, reasoning: str, result_summary: str = "") -> None:
         """添加决策链步骤"""
         step = ReasoningStep(
@@ -326,11 +326,11 @@ class StockAnalysisState(BaseModel):
             result_summary=result_summary,
         )
         self.reasoning_chain.append(step)
-    
+
     def save_round_summary(self) -> None:
         """保存当前轮次的决策摘要"""
         round_id = len(self.reasoning_steps) + 1
-        
+
         summary = RoundSummary(
             round_id=round_id,
             fundamental_conclusion=self.structured_summary.fundamental_core,
@@ -340,23 +340,23 @@ class StockAnalysisState(BaseModel):
             confidence_score=self.confidence_score.overall if self.confidence_score else 50,
             decision=self.final_decision,
             unresolved_issues=[
-                c.description for c in self.analysis_conflicts 
+                c.description for c in self.analysis_conflicts
                 if "未解决" in c.resolution or "需进一步" in c.resolution
             ],
         )
         self.reasoning_steps.append(summary)
-    
+
     def get_previous_issues(self) -> List[str]:
         """获取上一轮未解决的问题"""
         if not self.reasoning_steps:
             return []
         last_round = self.reasoning_steps[-1]
         return last_round.unresolved_issues + last_round.conflicts_found
-    
+
     def is_refinement_round(self) -> bool:
         """是否为补充分析轮次"""
         return self.retry_count > 0
-    
+
     class Config:
         """Pydantic 配置"""
         extra = "allow"  # 允许额外字段
@@ -376,27 +376,27 @@ class StrategySubscription(BaseModel):
     strategy_id: str = Field(default_factory=lambda: uuid.uuid4().hex, description="策略唯一标识")
     strategy_name: str = Field(default="", description="策略名称")
     strategy_type: StrategyType = Field(default=StrategyType.CUSTOM, description="策略类型")
-    
+
     # 监听范围
     watch_list: List[str] = Field(
-        default_factory=list, 
+        default_factory=list,
         description="监听股票列表，必须包含 'ALL' 才表示全市场监听，空列表表示不监听任何股票"
     )
-    
+
     # 策略参数
     params: Dict[str, Any] = Field(
         default_factory=dict,
         description="策略参数，如 {'threshold': 3.0} 表示涨幅超过3%触发"
     )
-    
+
     # 状态
     is_active: bool = Field(default=True, description="是否激活")
     user_id: Optional[str] = Field(default=None, description="所属用户")
-    
+
     # 时间戳
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
-    
+
     def is_all_market(self) -> bool:
         """是否监听全市场 (必须明确包含 'ALL' 标识)"""
         return "ALL" in self.watch_list
@@ -410,21 +410,21 @@ class StrategyAlert(BaseModel):
     """
     alert_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
     trace_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
-    
+
     # 关联信息
     subscription_id: str = Field(description="订阅配置ID")
     strategy_id: str = Field(description="策略ID")
     strategy_name: str = Field(default="", description="策略名称")
-    
+
     # 触发信息
     ts_code: str = Field(description="股票代码")
     stock_name: str = Field(default="", description="股票名称")
     trigger_price: float = Field(description="触发时价格")
     trigger_reason: str = Field(description="触发原因")
-    
+
     # 附加数据
     extra_data: Dict[str, Any] = Field(default_factory=dict, description="额外数据")
-    
+
     # 时间戳
     triggered_at: datetime = Field(default_factory=datetime.utcnow)
 
@@ -437,7 +437,7 @@ class MarketSnapshot(BaseModel):
     """
     snapshot_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
     snapshot_time: datetime = Field(default_factory=datetime.utcnow)
-    
+
     # 数据
     quotes: Dict[str, Dict[str, Any]] = Field(
         default_factory=dict,
@@ -447,7 +447,7 @@ class MarketSnapshot(BaseModel):
         default_factory=dict,
         description="今日涨跌停股票，key 为 ts_code"
     )
-    
+
     # 统计
     total_stocks: int = Field(default=0, description="股票总数")
     up_count: int = Field(default=0, description="上涨家数")
@@ -522,13 +522,13 @@ class BrokerAdapterProtocol:
     """
     def submit_order(self, order: OrderRequest) -> OrderResponse:
         raise NotImplementedError
-        
+
     def cancel_order(self, order_id: str) -> bool:
         raise NotImplementedError
-        
+
     def query_position(self, ts_code: str) -> Dict[str, Any]:
         raise NotImplementedError
-        
+
     def query_balance(self) -> Dict[str, Any]:
         raise NotImplementedError
 
@@ -540,7 +540,7 @@ class OrderExecutionEngine:
     def __init__(self, broker: BrokerAdapterProtocol):
         self.broker = broker
         self.active_orders: Dict[str, OrderRequest] = {}
-        
+
     def execute_order(self, order: OrderRequest) -> OrderResponse:
         """执行订单并更新状态"""
         self.active_orders[order.order_id] = order

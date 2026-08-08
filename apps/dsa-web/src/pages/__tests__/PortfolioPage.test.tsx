@@ -572,10 +572,13 @@ describe('PortfolioPage FX refresh', () => {
     expect(hkRow).not.toBeNull();
     expect(aaplRow).not.toBeNull();
 
-    const hkRowCells = within(hkRow as HTMLTableRowElement).getAllByRole('cell');
-    const aaplRowCells = within(aaplRow as HTMLTableRowElement).getAllByRole('cell');
-    expect(hkRowCells.at(-3)).toHaveClass('text-success');
-    expect(aaplRowCells.at(-3)).toHaveClass('text-secondary');
+    const hkPnlCell = within(hkRow as HTMLTableRowElement).getByText('+5.00%').closest('td');
+    expect(hkPnlCell).not.toBeNull();
+    expect(hkPnlCell).toHaveClass('text-success');
+    const aaplDashCells = within(aaplRow as HTMLTableRowElement).getAllByText('--');
+    const aaplPnlCell = aaplDashCells[aaplDashCells.length - 1].closest('td');
+    expect(aaplPnlCell).not.toBeNull();
+    expect(aaplPnlCell).toHaveClass('text-secondary');
   });
 
   it('loads latest active signals for holdings without scanning paginated signal lists', async () => {

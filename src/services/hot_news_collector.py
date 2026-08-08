@@ -25,15 +25,14 @@
 调度时间: 每小时执行一次
 """
 
-import asyncio
 import re
 import json
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 from abc import ABC, abstractmethod
 
 import httpx
 
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 from abc import ABC, abstractmethod
 
 import httpx
@@ -44,12 +43,12 @@ import httpx
 
 class HotNewsSource(ABC):
     """热点新闻源基类"""
-    
+
     name: str  # 来源标识 (如 cls, xueqiu)
     display_name: str  # 显示名称 (如 财联社)
     color: str = "blue"  # 主题色
     column: str = "finance"  # 分类: finance / entertainment / tech
-    
+
     def __init__(self):
         self.client = httpx.AsyncClient(
             timeout=15.0,
@@ -60,7 +59,7 @@ class HotNewsSource(ABC):
             },
             follow_redirects=True,
         )
-    
+
     @abstractmethod
     async def fetch(self) -> List[Dict[str, Any]]:
         """
@@ -74,7 +73,7 @@ class HotNewsSource(ABC):
             - extra: 额外信息 (可选)
         """
         raise NotImplementedError
-    
+
     async def close(self):
         """关闭 HTTP 客户端"""
         await self.client.aclose()
@@ -89,12 +88,12 @@ class CLSSource(HotNewsSource):
     
     API: https://www.cls.cn/nodeapi/updateTelegraphList
     """
-    
+
     name = "cls"
     display_name = "财联社"
     color = "red"
     column = "finance"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取财联社电报"""
         try:
@@ -106,19 +105,19 @@ class CLSSource(HotNewsSource):
             }
             resp = await self.client.get(url, params=params)
             resp.raise_for_status()
-            
+
             data = resp.json()
             items = data.get("data", {}).get("roll_data", [])
-            
+
             result = []
             for idx, item in enumerate(items[:30]):
                 if item.get("is_ad"):
                     continue
-                
+
                 title = item.get("title") or item.get("brief", "")
                 if not title:
                     continue
-                    
+
                 result.append({
                     "title": title,
                     "url": f"https://www.cls.cn/detail/{item.get('id', '')}",
@@ -128,9 +127,9 @@ class CLSSource(HotNewsSource):
                         "time": item.get("ctime", 0) * 1000,
                     },
                 })
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[CLSSource] Fetch error: {e}")
             return []
@@ -145,37 +144,37 @@ class XueqiuSource(HotNewsSource):
     
     API: https://stock.xueqiu.com/v5/stock/hot_stock/list.json
     """
-    
+
     name = "xueqiu"
     display_name = "雪球"
     color = "blue"
     column = "finance"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取雪球热股"""
         try:
             # 先获取 cookie
             cookie_resp = await self.client.get("https://xueqiu.com/hq")
             cookies = cookie_resp.cookies
-            
+
             # 获取热股数据
             url = "https://stock.xueqiu.com/v5/stock/hot_stock/list.json?size=30&_type=10&type=10"
             resp = await self.client.get(url, cookies=cookies)
             resp.raise_for_status()
-            
+
             data = resp.json()
             items = data.get("data", {}).get("items", [])
-            
+
             result = []
             for idx, item in enumerate(items[:30]):
                 if item.get("ad"):
                     continue
-                
+
                 code = item.get("code", "")
                 name = item.get("name", "")
                 percent = item.get("percent", 0)
                 exchange = item.get("exchange", "")
-                
+
                 result.append({
                     "title": name,
                     "url": f"https://xueqiu.com/s/{code}",
@@ -187,9 +186,9 @@ class XueqiuSource(HotNewsSource):
                         "code": code,
                     },
                 })
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[XueqiuSource] Fetch error: {e}")
             return []
@@ -204,28 +203,28 @@ class WallstreetcnSource(HotNewsSource):
     
     API: https://api-one.wallstcn.com/apiv1/content/lives
     """
-    
+
     name = "wallstreetcn"
     display_name = "华尔街见闻"
     color = "blue"
     column = "finance"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取华尔街见闻快讯"""
         try:
             url = "https://api-one.wallstcn.com/apiv1/content/lives?channel=global-channel&limit=30"
             resp = await self.client.get(url)
             resp.raise_for_status()
-            
+
             data = resp.json()
             items = data.get("data", {}).get("items", [])
-            
+
             result = []
             for idx, item in enumerate(items[:30]):
                 title = item.get("title") or item.get("content_text", "")
                 if not title:
                     continue
-                    
+
                 result.append({
                     "title": title,
                     "url": item.get("uri", ""),
@@ -235,9 +234,9 @@ class WallstreetcnSource(HotNewsSource):
                         "time": item.get("display_time", 0) * 1000,
                     },
                 })
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[WallstreetcnSource] Fetch error: {e}")
             return []
@@ -253,34 +252,34 @@ class GelonghuiSource(HotNewsSource):
     通过快讯 API 获取新闻列表
     URL: https://www.gelonghui.com/live
     """
-    
+
     name = "gelonghui"
     display_name = "格隆汇"
     color = "blue"
     column = "finance"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取格隆汇快讯"""
         try:
             # 尝试快讯 API
             url = "https://www.gelonghui.com/api/v3/live/list?limit=30"
             resp = await self.client.get(url)
-            
+
             if resp.status_code == 200:
                 data = resp.json()
                 items = data.get("result", [])
-                
+
                 result = []
                 for idx, item in enumerate(items[:30]):
                     title = item.get("title") or item.get("content", "")
                     if not title:
                         continue
-                    
+
                     # 去除 HTML 标签
                     title = re.sub(r'<[^>]+>', '', title).strip()
                     if len(title) > 100:
                         title = title[:100] + "..."
-                    
+
                     live_id = item.get("id", "")
                     result.append({
                         "title": title,
@@ -289,18 +288,18 @@ class GelonghuiSource(HotNewsSource):
                         "rank": len(result) + 1,
                         "extra": {},
                     })
-                
+
                 if result:
                     return result
-            
+
             # 备用: 解析新闻页面 HTML
             html_url = "https://www.gelonghui.com/news"
             html_resp = await self.client.get(html_url)
             html_resp.raise_for_status()
-            
+
             html = html_resp.text
             result = []
-            
+
             # 匹配多种可能的文章链接格式
             patterns = [
                 # 格式1: /p/数字
@@ -310,20 +309,20 @@ class GelonghuiSource(HotNewsSource):
                 # 格式3: 直接匹配带标题的链接
                 r'<a[^>]*href="(/(?:p|news)/\d+)"[^>]*title="([^"]+)"',
             ]
-            
+
             for pattern in patterns:
                 matches = re.findall(pattern, html, re.DOTALL | re.IGNORECASE)
                 for url_path, title in matches[:30]:
                     title = title.strip()
                     if not title or len(title) < 5:
                         continue
-                    
+
                     full_url = url_path if url_path.startswith("http") else f"https://www.gelonghui.com{url_path}"
-                    
+
                     # 避免重复
                     if any(item["url"] == full_url for item in result):
                         continue
-                    
+
                     result.append({
                         "title": title,
                         "url": full_url,
@@ -331,15 +330,15 @@ class GelonghuiSource(HotNewsSource):
                         "rank": len(result) + 1,
                         "extra": {},
                     })
-                    
+
                     if len(result) >= 30:
                         break
-                
+
                 if result:
                     break
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[GelonghuiSource] Fetch error: {e}")
             return []
@@ -354,12 +353,12 @@ class Jin10Source(HotNewsSource):
     
     API: https://www.jin10.com/flash_newest.js
     """
-    
+
     name = "jin10"
     display_name = "金十数据"
     color = "blue"
     column = "finance"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取金十数据快讯"""
         try:
@@ -368,23 +367,23 @@ class Jin10Source(HotNewsSource):
             url = f"https://www.jin10.com/flash_newest.js?t={timestamp}"
             resp = await self.client.get(url)
             resp.raise_for_status()
-            
+
             # 解析 JS 格式的数据
             raw_data = resp.text
             json_str = raw_data.replace("var newest = ", "").rstrip(";").strip()
             items = json.loads(json_str)
-            
+
             result = []
             for idx, item in enumerate(items[:30]):
                 data = item.get("data", {})
                 title = data.get("title") or data.get("content", "")
-                
+
                 if not title:
                     continue
-                
+
                 # 去除 HTML 标签
                 title = re.sub(r"</?b>", "", title)
-                
+
                 # 提取【】中的标题
                 match = re.match(r"^【([^】]*)】(.*)$", title)
                 if match:
@@ -392,7 +391,7 @@ class Jin10Source(HotNewsSource):
                     desc = match.group(2)
                 else:
                     desc = ""
-                
+
                 flash_id = item.get("id", "")
                 result.append({
                     "title": title,
@@ -404,9 +403,9 @@ class Jin10Source(HotNewsSource):
                         "important": bool(item.get("important")),
                     },
                 })
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[Jin10Source] Fetch error: {e}")
             return []
@@ -422,35 +421,35 @@ class DouyinSource(HotNewsSource):
     API: https://www.douyin.com/aweme/v1/web/hot/search/list/
     需要从 login.douyin.com 获取 cookie
     """
-    
+
     name = "douyin"
     display_name = "抖音"
     color = "gray"
     column = "entertainment"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取抖音热榜"""
         try:
             # 从 login.douyin.com 获取 cookie (关键！)
             cookie_resp = await self.client.get("https://login.douyin.com/")
             cookies = cookie_resp.cookies
-            
+
             url = "https://www.douyin.com/aweme/v1/web/hot/search/list/?device_platform=webapp&aid=6383&channel=channel_pc_web&detail_list=1"
             resp = await self.client.get(url, cookies=cookies)
             resp.raise_for_status()
-            
+
             data = resp.json()
             items = data.get("data", {}).get("word_list", [])
-            
+
             result = []
             for idx, item in enumerate(items[:30]):
                 word = item.get("word", "")
                 if not word:
                     continue
-                
+
                 sentence_id = item.get("sentence_id", "")
                 hot_value = item.get("hot_value", 0)
-                
+
                 result.append({
                     "title": word,
                     "url": f"https://www.douyin.com/hot/{sentence_id}",
@@ -458,9 +457,9 @@ class DouyinSource(HotNewsSource):
                     "rank": len(result) + 1,
                     "extra": {},
                 })
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[DouyinSource] Fetch error: {e}")
             return []
@@ -475,30 +474,30 @@ class BilibiliSource(HotNewsSource):
     
     API: https://s.search.bilibili.com/main/hotword
     """
-    
+
     name = "bilibili"
     display_name = "哔哩哔哩"
     color = "blue"
     column = "entertainment"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取 B 站热搜"""
         try:
             url = "https://s.search.bilibili.com/main/hotword?limit=30"
             resp = await self.client.get(url)
             resp.raise_for_status()
-            
+
             data = resp.json()
             items = data.get("list", [])
-            
+
             result = []
             for idx, item in enumerate(items[:30]):
                 keyword = item.get("keyword", "")
                 show_name = item.get("show_name", keyword)
-                
+
                 if not keyword:
                     continue
-                
+
                 result.append({
                     "title": show_name,
                     "url": f"https://search.bilibili.com/all?keyword={keyword}",
@@ -508,9 +507,9 @@ class BilibiliSource(HotNewsSource):
                         "icon": item.get("icon", ""),
                     },
                 })
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[BilibiliSource] Fetch error: {e}")
             return []
@@ -525,37 +524,37 @@ class GithubSource(HotNewsSource):
     
     URL: https://github.com/trending
     """
-    
+
     name = "github"
     display_name = "Github"
     color = "gray"
     column = "tech"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取 Github Trending"""
         try:
             url = "https://github.com/trending?spoken_language_code="
             resp = await self.client.get(url)
             resp.raise_for_status()
-            
+
             html = resp.text
             result = []
-            
+
             # 新版 Github Trending 页面结构
             # 匹配 article 中的仓库链接
             # 格式: <article ...><h2 ...><a href="/owner/repo">...</a></h2>
             pattern = r'<article[^>]*>.*?<h2[^>]*>\s*<a[^>]*href="(/[^/]+/[^"]+)"[^>]*>([^<]*(?:<span[^>]*>[^<]*</span>[^<]*)*)</a>'
             matches = re.findall(pattern, html, re.DOTALL)
-            
+
             for idx, (url_path, raw_title) in enumerate(matches[:30]):
                 # 清理标题中的空白和换行
                 title = re.sub(r'\s+', ' ', raw_title).strip()
                 title = re.sub(r'<[^>]+>', '', title).strip()  # 去除 HTML 标签
                 title = title.replace(' / ', '/')
-                
+
                 if not title or url_path.count('/') < 2:
                     continue
-                
+
                 result.append({
                     "title": title,
                     "url": f"https://github.com{url_path.strip()}",
@@ -563,7 +562,7 @@ class GithubSource(HotNewsSource):
                     "rank": len(result) + 1,
                     "extra": {},
                 })
-            
+
             # 如果新模式匹配失败，尝试备用模式
             if not result:
                 # 备用: 匹配 <a> 标签直接包含仓库路径
@@ -584,9 +583,9 @@ class GithubSource(HotNewsSource):
                     })
                     if len(result) >= 30:
                         break
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[GithubSource] Fetch error: {e}")
             return []
@@ -601,31 +600,31 @@ class JuejinSource(HotNewsSource):
     
     API: https://api.juejin.cn/content_api/v1/content/article_rank
     """
-    
+
     name = "juejin"
     display_name = "稀土掘金"
     color = "blue"
     column = "tech"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取稀土掘金热榜"""
         try:
             url = "https://api.juejin.cn/content_api/v1/content/article_rank?category_id=1&type=hot&spider=0"
             resp = await self.client.get(url)
             resp.raise_for_status()
-            
+
             data = resp.json()
             items = data.get("data", [])
-            
+
             result = []
             for idx, item in enumerate(items[:30]):
                 content = item.get("content", {})
                 title = content.get("title", "")
                 content_id = content.get("content_id", "")
-                
+
                 if not title:
                     continue
-                
+
                 result.append({
                     "title": title,
                     "url": f"https://juejin.cn/post/{content_id}",
@@ -633,9 +632,9 @@ class JuejinSource(HotNewsSource):
                     "rank": len(result) + 1,
                     "extra": {},
                 })
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[JuejinSource] Fetch error: {e}")
             return []
@@ -650,33 +649,33 @@ class KaopuSource(HotNewsSource):
     
     API: https://kaopustorage.blob.core.windows.net/news-prod/news_list_hans_0.json
     """
-    
+
     name = "kaopu"
     display_name = "靠谱新闻"
     color = "gray"
     column = "world"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取靠谱新闻"""
         try:
             url = "https://kaopustorage.blob.core.windows.net/news-prod/news_list_hans_0.json"
             resp = await self.client.get(url)
             resp.raise_for_status()
-            
+
             items = resp.json()
-            
+
             result = []
             for idx, item in enumerate(items[:30]):
                 title = item.get("title", "")
                 publisher = item.get("publisher", "")
-                
+
                 # 过滤特定来源
                 if publisher in ["财新", "公视"]:
                     continue
-                
+
                 if not title:
                     continue
-                
+
                 result.append({
                     "title": title,
                     "url": item.get("link", ""),
@@ -687,9 +686,9 @@ class KaopuSource(HotNewsSource):
                         "desc": item.get("description", ""),
                     },
                 })
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[KaopuSource] Fetch error: {e}")
             return []
@@ -704,30 +703,30 @@ class ThePaperSource(HotNewsSource):
     
     API: https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar
     """
-    
+
     name = "thepaper"
     display_name = "澎湃新闻"
     color = "gray"
     column = "china"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取澎湃新闻热榜"""
         try:
             url = "https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar"
             resp = await self.client.get(url)
             resp.raise_for_status()
-            
+
             data = resp.json()
             items = data.get("data", {}).get("hotNews", [])
-            
+
             result = []
             for idx, item in enumerate(items[:30]):
                 title = item.get("name", "")
                 cont_id = item.get("contId", "")
-                
+
                 if not title:
                     continue
-                
+
                 result.append({
                     "title": title,
                     "url": f"https://www.thepaper.cn/newsDetail_forward_{cont_id}",
@@ -735,9 +734,9 @@ class ThePaperSource(HotNewsSource):
                     "rank": len(result) + 1,
                     "extra": {},
                 })
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[ThePaperSource] Fetch error: {e}")
             return []
@@ -752,41 +751,41 @@ class ITHomeSource(HotNewsSource):
     
     URL: https://www.ithome.com/list/
     """
-    
+
     name = "ithome"
     display_name = "IT之家"
     color = "red"
     column = "tech"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取 IT之家"""
         try:
             url = "https://www.ithome.com/list/"
             resp = await self.client.get(url)
             resp.raise_for_status()
-            
+
             html = resp.text
-            
+
             # 解析 HTML
             result = []
-            
+
             # 匹配新闻列表项
             pattern = r'<a class="t" href="([^"]+)"[^>]*>([^<]+)</a>'
             matches = re.findall(pattern, html)
-            
+
             # 过滤广告
             ad_keywords = ["神券", "优惠", "补贴", "京东", "lapin"]
-            
+
             for idx, (url, title) in enumerate(matches[:40]):
                 title = title.strip()
-                
+
                 # 过滤广告
                 if any(kw in title or kw in url for kw in ad_keywords):
                     continue
-                
+
                 if not title or not url:
                     continue
-                
+
                 result.append({
                     "title": title,
                     "url": url,
@@ -794,12 +793,12 @@ class ITHomeSource(HotNewsSource):
                     "rank": len(result) + 1,
                     "extra": {},
                 })
-                
+
                 if len(result) >= 30:
                     break
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[ITHomeSource] Fetch error: {e}")
             return []
@@ -814,36 +813,36 @@ class Kr36Source(HotNewsSource):
     
     URL: https://www.36kr.com/newsflashes
     """
-    
+
     name = "36kr"
     display_name = "36氪"
     color = "blue"
     column = "tech"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         """抓取 36氪快讯"""
         try:
             url = "https://www.36kr.com/newsflashes"
             resp = await self.client.get(url)
             resp.raise_for_status()
-            
+
             html = resp.text
-            
+
             # 解析 HTML
             result = []
-            
+
             # 匹配快讯列表项
             pattern = r'<a class="item-title"[^>]*href="([^"]+)"[^>]*>([^<]+)</a>'
             matches = re.findall(pattern, html)
-            
+
             for idx, (url_path, title) in enumerate(matches[:30]):
                 title = title.strip()
-                
+
                 if not title:
                     continue
-                
+
                 full_url = f"https://www.36kr.com{url_path}" if url_path.startswith("/") else url_path
-                
+
                 result.append({
                     "title": title,
                     "url": full_url,
@@ -851,9 +850,9 @@ class Kr36Source(HotNewsSource):
                     "rank": len(result) + 1,
                     "extra": {},
                 })
-            
+
             return result
-            
+
         except Exception as e:
             print(f"[Kr36Source] Fetch error: {e}")
             return []
@@ -871,8 +870,7 @@ class Kr36Source(HotNewsSource):
 """
 
 import re
-from typing import Any, Dict, List, Optional
-from datetime import datetime
+from typing import Any, Dict, List
 
 
 
@@ -885,7 +883,7 @@ class GovSource(HotNewsSource):
     display_name = "国务院"
     color = "red"
     column = "china"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         try:
             url = "https://sousuo.www.gov.cn/search-gov/data"
@@ -900,7 +898,7 @@ class GovSource(HotNewsSource):
             resp.raise_for_status()
             data = resp.json()
             list_vo = data.get("searchVO", {}).get("listVO", [])
-            
+
             result = []
             for idx, item in enumerate(list_vo[:30]):
                 title = item.get("title", "")
@@ -925,7 +923,7 @@ class MIITSource(HotNewsSource):
     display_name = "工信部"
     color = "red"
     column = "tech"
-    
+
     async def fetch(self) -> List[Dict[str, Any]]:
         try:
             url = "https://www.miit.gov.cn/search-api/search/interface/miit/front/search/moreNews"
@@ -939,7 +937,7 @@ class MIITSource(HotNewsSource):
             resp.raise_for_status()
             data = resp.json()
             items = data.get("data", {}).get("list", [])
-            
+
             result = []
             for idx, item in enumerate(items[:30]):
                 title = item.get("title", "")
@@ -970,7 +968,7 @@ async def fetch_all_news() -> Dict[str, List[Dict[str, Any]]]:
     ]
     results = {}
     import asyncio
-    
+
     async def fetch_source(s):
         try:
             res = await s.fetch()
@@ -980,6 +978,6 @@ async def fetch_all_news() -> Dict[str, List[Dict[str, Any]]]:
             results[s.name] = []
         finally:
             await s.close()
-            
+
     await asyncio.gather(*(fetch_source(s) for s in sources))
     return results

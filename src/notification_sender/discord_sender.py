@@ -24,7 +24,7 @@ DISCORD_CHUNK_SLEEP_SECONDS = 1
 
 
 class DiscordSender:
-    
+
     def __init__(self, config: Config):
         """
         初始化 Discord 配置
@@ -49,14 +49,14 @@ class DiscordSender:
         except (TypeError, ValueError):
             configured = DISCORD_MAX_CONTENT_LENGTH
         return max(MIN_MAX_WORDS, min(configured, DISCORD_MAX_CONTENT_LENGTH))
-    
+
     def _is_discord_configured(self) -> bool:
         """检查 Discord 配置是否完整（支持 Bot 或 Webhook）"""
         # 只要配置了 Webhook 或完整的 Bot Token+Channel，即视为可用
         bot_ok = bool(self._discord_config['bot_token'] and self._discord_config['channel_id'])
         webhook_ok = bool(self._discord_config['webhook_url'])
         return bot_ok or webhook_ok
-    
+
     def send_to_discord(self, content: str, *, timeout_seconds: Optional[float] = None) -> bool:
         """
         推送消息到 Discord（支持 Webhook 和 Bot API）
@@ -138,7 +138,7 @@ class DiscordSender:
 
         return success_count == total_chunks
 
-  
+
     def _send_discord_webhook(self, content: str, *, timeout_seconds: Optional[float] = None) -> bool:
         """
         使用 Webhook 发送消息到 Discord
@@ -165,7 +165,7 @@ class DiscordSender:
             timeout_seconds=timeout_seconds,
             channel_name="Webhook",
         )
-    
+
     def _send_discord_bot(self, content: str, *, timeout_seconds: Optional[float] = None) -> bool:
         """
         使用 Bot API 发送消息到 Discord

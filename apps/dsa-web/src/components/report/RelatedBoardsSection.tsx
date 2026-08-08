@@ -37,12 +37,15 @@ const buildRankingSignalMap = (
 ): Map<string, BoardSignal> => {
   const signalMap = new Map<string, BoardSignal>();
   if (!rankings) return signalMap;
-  (rankings.top || []).forEach((item) => {
+  // 防御畸形榜单载荷：top/bottom 可能缺失或非数组，一律按空数组处理（fails open）
+  const top = Array.isArray(rankings.top) ? rankings.top : [];
+  const bottom = Array.isArray(rankings.bottom) ? rankings.bottom : [];
+  top.forEach((item) => {
     const boardName = normalizeBoardName(item?.name);
     if (!boardName) return;
     signalMap.set(boardName, { status: 'leading', changePct: item?.changePct });
   });
-  (rankings.bottom || []).forEach((item) => {
+  bottom.forEach((item) => {
     const boardName = normalizeBoardName(item?.name);
     if (!boardName || signalMap.has(boardName)) return;
     signalMap.set(boardName, { status: 'lagging', changePct: item?.changePct });
@@ -117,9 +120,11 @@ export const RelatedBoardsSection: React.FC<RelatedBoardsSectionProps> = ({
   };
 
   const formatChangePct = (changePct: number | undefined): string => {
-    if (changePct === undefined || changePct === null) return '--';
-    const sign = changePct > 0 ? '+' : '';
-    return `${sign}${changePct.toFixed(2)}%`;
+    // 防御畸形载荷：changePct 可能是字符串（如 '-2.5%'），parseFloat 可安全解析
+    const num = typeof changePct === 'number' ? changePct : parseFloat(String(changePct));
+    if (!Number.isFinite(num)) return '--';
+    const sign = num > 0 ? '+' : '';
+    return `${sign}${num.toFixed(2)}%`;
   };
 
   const getBoardStatusLabel = (status: BoardStatus): string =>

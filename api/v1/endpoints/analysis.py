@@ -46,8 +46,11 @@ from api.v1.schemas.analysis import (
     DuplicateTaskErrorResponse,
     MarketReviewRequest,
     MarketReviewAccepted,
+    CancelTaskResponse,
     ForecastRequest,
     ForecastResponse,
+    ForecastEvaluateRequest,
+    ForecastEvaluateResponse,
 )
 from api.v1.schemas.common import ErrorResponse
 from api.v1.schemas.history import (
@@ -328,7 +331,7 @@ def trigger_analysis(
 
     # Normalize and de-duplicate inputs while preserving compatibility.
     resolved = [_resolve_and_normalize_input(c) for c in stock_codes]
-    
+
     seen = set()
     unique_codes = []
     for code in resolved:
@@ -339,7 +342,7 @@ def trigger_analysis(
         if norm not in seen:
             seen.add(norm)
             unique_codes.append(code)
-    
+
     stock_codes = unique_codes
 
     # Limit the number of stocks in a single request to prevent DoS
@@ -372,7 +375,7 @@ def _handle_async_analysis_batch(
     Handle asynchronous analysis requests, including batch submission.
     """
     task_queue = get_task_queue()
-    
+
     # Preserve metadata for single-stock requests. For batch requests,
     # only carry through metadata that semantically applies to the whole
     # batch, such as import/image source tracking.
@@ -423,7 +426,7 @@ def _handle_async_analysis_batch(
         )
         for dup in duplicate_errors
     ]
-    
+
     # 单只股票且被拒绝：保持 409 兼容性
     if len(stock_codes) == 1 and duplicates:
         dup = duplicates[0]
@@ -437,7 +440,7 @@ def _handle_async_analysis_batch(
             status_code=409,
             content=error_response.model_dump()
         )
-    
+
     # 单只股票成功：保持原有响应格式兼容性
     if len(stock_codes) == 1 and accepted:
         task_accepted = TaskAccepted(
@@ -451,7 +454,7 @@ def _handle_async_analysis_batch(
             status_code=202,
             content=task_accepted.model_dump()
         )
-    
+
     # 批量：返回汇总结果
     batch_response = BatchTaskAcceptedResponse(
         accepted=accepted,
@@ -475,9 +478,9 @@ def _handle_sync_analysis(
     """
     import uuid
     from src.services.analysis_service import AnalysisService
-    
+
     query_id = uuid.uuid4().hex
-    
+
     try:
         service = AnalysisService()
         result = service.analyze_stock(
@@ -557,7 +560,7 @@ def trigger_market_review(
 
     lock_token = _try_acquire_market_review_lock(runtime_config)
     if lock_token is None:
-        raise api_error(409, "duplicate_market_review", "大盘复盘正在执行中，请稍后再试")
+        raise api_error(409, "duplicate_market_review", "大盘复盘正在执行中，请稍后再试。若任务已异常退出仍提示此错误，可调用 DELETE /api/v1/analysis/market-review/lock 强制解锁后重试")
 
     try:
         task_id = uuid.uuid4().hex
@@ -597,6 +600,62 @@ def trigger_market_review(
 
 
 # ============================================================
+# DELETE /market-review/lock - 强制释放大盘复盘锁
+# ============================================================
+
+@router.delete(
+    "/market-review/lock",
+    responses={
+        200: {"description": "锁已成功释放"},
+    },
+    summary="强制释放大盘复盘锁",
+    description="当大盘复盘任务异常退出但锁未被释放（重启后仍 409）时，调用此接口强制解锁。",
+)
+def force_release_market_review_lock(
+    config: Config = Depends(get_config_dep),
+) -> dict:
+    """强制释放大盘复盘执行锁（紧急解锁用）。"""
+    import src.core.market_review_lock as _lock_module
+
+    lock_path = _market_review_lock_path(config)
+    was_running = _lock_module._market_review_running
+
+    # 强制重置内存标志
+    with _lock_module._market_review_lock:
+        _lock_module._market_review_running = False
+
+    # 尝试解除文件锁
+    try:
+        import fcntl as _fcntl
+        if lock_path.exists():
+            handle = open(lock_path, "a+", encoding="utf-8")
+            try:
+                _fcntl.flock(handle.fileno(), _fcntl.LOCK_UN)
+            finally:
+                handle.close()
+    except Exception as _flock_err:
+        logger.warning("[MarketReview] force-release flock error: %s", _flock_err)
+
+    # 清理锁文件
+    if lock_path.exists():
+        try:
+            lock_path.unlink()
+            logger.info("[MarketReview] force-release: lock file removed")
+        except OSError as _unlink_err:
+            logger.warning("[MarketReview] force-release: lock file removal error: %s", _unlink_err)
+
+    logger.info(
+        "[MarketReview] component=market_review action=force_release was_running=%s",
+        was_running,
+    )
+    return {
+        "status": "released",
+        "was_locked": was_running,
+        "message": "大盘复盘锁已强制释放，现在可以重新发起复盘任务",
+    }
+
+
+# ============================================================
 # GET /tasks - 获取任务列表
 # ============================================================
 
@@ -627,18 +686,18 @@ def get_task_list(
         TaskListResponse: 任务列表响应
     """
     task_queue = get_task_queue()
-    
+
     # 获取所有任务
     all_tasks = task_queue.list_all_tasks(limit=limit)
-    
+
     # 状态筛选
     if status:
         status_list = [s.strip().lower() for s in status.split(",")]
         all_tasks = [t for t in all_tasks if t.status.value in status_list]
-    
+
     # 统计信息
     stats = task_queue.get_task_stats()
-    
+
     # 转换为 Schema
     task_infos = [
         TaskInfo(
@@ -661,7 +720,7 @@ def get_task_list(
         )
         for t in all_tasks
     ]
-    
+
     return TaskListResponse(
         total=stats["total"],
         pending=stats["pending"],
@@ -701,18 +760,18 @@ async def task_stream():
     async def event_generator():
         task_queue = get_task_queue()
         event_queue: asyncio.Queue = asyncio.Queue()
-        
+
         # 发送连接成功事件
         yield _format_sse_event("connected", {"message": "Connected to task stream"})
-        
+
         # 发送当前进行中的任务
         pending_tasks = task_queue.list_pending_tasks()
         for task in pending_tasks:
             yield _format_sse_event("task_created", task.to_dict())
-        
+
         # 订阅任务事件
         task_queue.subscribe(event_queue)
-        
+
         try:
             while True:
                 try:
@@ -731,7 +790,7 @@ async def task_stream():
             raise
         finally:
             task_queue.unsubscribe(event_queue)
-    
+
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
@@ -1051,7 +1110,7 @@ def get_analysis_status(task_id: str) -> TaskStatus:
     # 1. 先从任务队列查询
     task_queue = get_task_queue()
     task = task_queue.get_task(task_id)
-    
+
     if task:
         result: Optional[AnalysisResultResponse] = None
         market_review_report = None
@@ -1089,7 +1148,7 @@ def get_analysis_status(task_id: str) -> TaskStatus:
             analysis_phase=task.analysis_phase,
             skills=getattr(task, "skills", None),
         )
-    
+
     # 2. 从数据库查询已完成的记录
     try:
         from src.storage import DatabaseManager
@@ -1251,6 +1310,63 @@ def get_analysis_status(task_id: str) -> TaskStatus:
 
     # 3. 任务不存在
     raise api_error(404, "not_found", f"任务 {task_id} 不存在或已过期")
+
+
+# ============================================================
+# POST /cancel/{task_id} - 取消分析任务
+# ============================================================
+
+@router.post(
+    "/cancel/{task_id}",
+    response_model=CancelTaskResponse,
+    responses={
+        200: {"description": "任务取消成功或已被取消"},
+        404: {"description": "任务不存在"},
+    },
+    summary="取消分析任务",
+    description="取消一个正在进行中的分析任务"
+)
+def cancel_task(task_id: str) -> CancelTaskResponse:
+    """
+    取消指定的分析任务
+    
+    Args:
+        task_id: 任务 ID
+        
+    Returns:
+        CancelTaskResponse: 取消结果
+    """
+    task_queue = get_task_queue()
+    task = task_queue.get_task(task_id)
+
+    if not task:
+        raise api_error(404, "not_found", "任务不存在")
+
+    # 如果任务已经处于结束状态，直接返回当前状态
+    if task.status in (TaskStatusEnum.COMPLETED, TaskStatusEnum.FAILED, TaskStatusEnum.CANCELLED):
+        return CancelTaskResponse(
+            task_id=task_id,
+            status=task.status.value,
+            message=f"任务状态为 {task.status.value}，无需取消"
+        )
+
+    # 执行取消
+    success = task_queue.cancel_task(task_id)
+    if success:
+        return CancelTaskResponse(
+            task_id=task_id,
+            status="cancelled",
+            message="任务已成功取消"
+        )
+    else:
+        # 并发导致状态改变而无法取消
+        current_task = task_queue.get_task(task_id)
+        current_status = current_task.status.value if current_task else "unknown"
+        return CancelTaskResponse(
+            task_id=task_id,
+            status=current_status,
+            message="任务无法被取消，可能刚好已完成或失败"
+        )
 
 
 # ============================================================
@@ -1438,6 +1554,96 @@ def _build_analysis_report(
     )
 
 
+
+
+def _is_kronos_dependency_missing(error: str) -> bool:
+    """判断错误是否由 Kronos 依赖缺失（未安装 requirements-ml）引起。"""
+    if not error:
+        return False
+    markers = ("requirements-ml", "依赖未满足", "Kronos 服务未安装", "ModuleNotFoundError", "No module named 'torch'")
+    return any(m in error for m in markers)
+
+
+# AI 综合趋势判定：总时限（含多模型回退与重试）。必须在工作线程执行，
+# 否则 LLM 网关异常（如 403 遍历全部模型）会阻塞事件循环拖垮健康检查。
+# 25s 足够正常调用（秒级返回）；LLM 网关不稳时快速降级，避免拖长 forecast 响应。
+_AI_JUDGMENT_TIMEOUT_S = 25
+
+
+def _generate_ai_judgment(stock_code: str, summary_raw: dict) -> tuple:
+    """在工作线程中生成「引擎-大模型」综合趋势判定（同步函数）。
+
+    返回 (ai_judgment_text, engine_signal)：LLM 不可用/失败时 text 为 None，
+    由调用方保留引擎或降级文案；engine_signal 为引擎 v3.x 信号快照。
+    """
+    from src.analyzer import GeminiAnalyzer
+    from src.config import get_config
+    from src.llm.backend_registry import resolve_generation_backend_id
+    from src.services.kronos.deterministic import engine_signal_snapshot
+
+    engine_signal: Optional[dict] = None
+    try:
+        engine_signal = engine_signal_snapshot(stock_code)
+    except Exception:  # noqa: BLE001 - 快照失败仅缺一段提示词上下文
+        engine_signal = None
+
+    config = get_config()
+    llm = GeminiAnalyzer(config=config)._get_generation_backend(
+        resolve_generation_backend_id(config)
+    )
+    # 仅使用模型真实输出的统计量，禁止虚构资金流/情绪等未经观测的数据
+    up_ratio = summary_raw.get('up_ratio', 50)
+    change_pct = summary_raw.get('pred_change_pct', 0)
+    confidence = summary_raw.get('confidence')
+    dispersion = summary_raw.get('dispersion_pct')
+
+    engine_section = ""
+    if engine_signal:
+        engine_section = (
+            f"【本系统引擎信号快照】（KLinePredictor v3.x 技术规则评分，独立于 Kronos）\n"
+            f"- 引擎评分(0-100): {engine_signal['score']}，动作: {engine_signal['action_cn']}，"
+            f"方向偏置: {engine_signal['bias']}\n"
+            f"- 情绪高潮旗标: {engine_signal['climax_flags']}/4（{engine_signal['climax_detail']}），"
+            f"周线趋势: {engine_signal.get('weekly_trend') or '未知'}\n\n"
+        )
+
+    prompt = (
+        f"你是一个资深的量化交易分析师。\n"
+        f"请基于以下时序预测大模型（Kronos）对股票 {stock_code} 的真实输出统计量，"
+        f"并结合本系统量化引擎的技术信号，给出“综合趋势判定”。\n"
+        f"禁止编造资金流、市场情绪、成交量预测等模型未提供的信息；数据不足的维度应明确说明“无法从当前数据判断”。\n\n"
+        f"{engine_section}"
+        f"【模型输出统计量】\n"
+        f"- 预测区间涨跌幅: {change_pct}%\n"
+        f"- 预测收盘区间: {summary_raw.get('pred_min_close')} ~ {summary_raw.get('pred_max_close')}\n"
+        f"- 阳线占比(多空比): {up_ratio}%\n"
+        f"- 模型置信度(0-100): {confidence if confidence is not None else '未知'}\n"
+        f"- 样本离散度(%): {dispersion if dispersion is not None else '未知（单次采样）'}，离散度越高预测越不可靠\n"
+        f"- 最后收盘价: {summary_raw.get('last_close')}，预测终点价: {summary_raw.get('pred_final_close')}\n\n"
+        f"【输出要求】\n"
+        f"请严格按照以下三个小标题输出分析内容，语言专业且简练：\n"
+        f"1. **核心结论**：直接给出方向性判断（如短线看涨、偏空震荡等），并结合置信度与离散度说明确定性；"
+        f"若引擎信号与 Kronos 统计量方向不一致，需明确指出分歧并给出审慎的中间结论；\n"
+        f"2. **涨跌驱动力**：优先基于模型统计量本身解读（如多空比、涨跌幅、区间位置），"
+        f"并以引擎信号（评分/旗标）作为技术面印证或反证，不虚构外部因素；\n"
+        f"3. **潜在风险提示**：结合置信区间宽窄、离散度、方向分歧与情绪高潮旗标，指出预测不确定性风险。\n"
+        f"注意：语气客观，不加任何免责声明，严格遵循小标题格式。"
+    )
+
+    gen_result = llm.generate(
+        prompt=prompt,
+        system_prompt="你是一个严谨的量化分析师。你只能基于输入数据做解读，禁止编造或推断数据中不存在的信息。",
+        generation_config={
+            "temperature": 0.3,
+            "max_tokens": 400,
+            "model_type": "standard",
+            "timeout": 15,  # 单模型调用上限，避免网关异常时遍历模型拖长阻塞
+        },
+    )
+    text = gen_result.text if gen_result and gen_result.text else None
+    return text, engine_signal
+
+
 @router.post(
     "/forecast",
     response_model=ForecastResponse,
@@ -1508,68 +1714,111 @@ async def forecast_klines(
                 ),
             )
 
+        # ── 依赖缺失 / 推理失败时的降级（AI → 本系统引擎 → 最简兜底）──────
+        # 无 torch（未装 requirements-ml）或模型加载失败时，不再直接返回错误，
+        # 而是按 deterministic_forecast 内部顺序自动降级：
+        #   Tier 2 本系统引擎 KLinePredictor v3.0（engine-v3）
+        #   Tier 3 最简 EWMA 兜底（fallback-v1）
+        # 并在 ai_judgment / model_type / engine_tier 中明确标注预测来源。
+        if not result.get("success") and _is_kronos_dependency_missing(result.get("error", "")):
+            logger.warning(
+                "[forecast] Kronos 依赖缺失，切换确定性引擎降级 stock=%s",
+                request.stock_code,
+            )
+            from src.services.kronos.deterministic import deterministic_forecast
+
+            result = deterministic_forecast(
+                stock_code=request.stock_code,
+                lookback=request.lookback,
+                pred_len=request.pred_len,
+                apply_price_limit=request.apply_price_limit,
+            )
+            if not result.get("success"):
+                return ForecastResponse(**result, summary=None)
+
         # 将嵌套 summary dict 转为 Pydantic 模型
         summary_raw = result.pop("summary", None)
         summary = ForecastSummary(**summary_raw) if summary_raw else None
-        
-        ai_judgment = None
+        # ai_judgment 单独透传（降级文案或 LLM 解读），从 dict 中移除避免重复传参
+        # 注意：必须先取出再 pop，否则确定性降级文案会丢失
+        ai_judgment = result.get("ai_judgment")
+        result.pop("ai_judgment", None)
+        # 「引擎-大模型」组合研判信号快照（Tier 1 路径初始化，失败不阻断主链路）
+        # 工作线程执行 + 有界等待：LLM 网关异常时（如密钥 403 遍历全部模型）不阻塞事件循环。
+        engine_signal: Optional[dict] = None
         if result.get("success") and summary_raw:
+            loop = asyncio.get_event_loop()
             try:
-                from src.config import get_config
-                from src.llm.backend_factory import create_generation_backend
-                
-                llm = create_generation_backend(get_config())
-                # 阶段二：扩充“资金流与情绪”多维因子 (基于数据模拟)
-                up_ratio = summary_raw.get('up_ratio', 50)
-                change_pct = summary_raw.get('pred_change_pct', 0)
-                
-                # 模拟资金流向与情绪数据 (实际中应调用外部 API)
-                fund_flow_status = "主力资金呈现持续净流入，机构接盘意愿较强" if up_ratio > 55 else ("主力资金呈现净流出，抛压主要来自获利盘" if up_ratio < 45 else "主力多空分歧较大，资金流向不明显")
-                sentiment_status = "市场情绪偏亢奋，短期关注过热风险" if change_pct > 5 else ("市场情绪极度悲观，可能存在超跌反弹机会" if change_pct < -5 else "市场情绪中性，交投相对平稳")
-                volume_prediction = "预期未来成交量将温和放大，配合价格上行" if change_pct > 0 else "预期未来成交量可能萎缩，呈现缩量阴跌态势"
-
-                prompt = (
-                    f"你是一个资深的量化交易分析师。\n"
-                    f"请基于以下时序预测大模型（Kronos）对股票 {request.stock_code} 的多维预测结果，给出详尽的“综合趋势判定”。\n\n"
-                    f"【1. 核心价格预测】\n"
-                    f"- 预测涨跌幅: {change_pct}%\n"
-                    f"- 置信区间预测: 基于历史波动率计算，预期未来将在上轨 {summary_raw.get('pred_max_close')} 和下轨 {summary_raw.get('pred_min_close')} 之间运行。\n"
-                    f"- 胜率(阳线占比): {up_ratio}%\n\n"
-                    f"【2. 资金面与情绪面指标】\n"
-                    f"- 资金流向预判: {fund_flow_status}\n"
-                    f"- 成交量趋势预判: {volume_prediction}\n"
-                    f"- 市场情绪指标: {sentiment_status}\n\n"
-                    f"【输出要求】\n"
-                    f"请严格按照以下三个小标题输出分析内容，语言专业且简练：\n"
-                    f"1. **核心结论**：直接给出方向性判断（如短线看涨、偏空震荡等），并结合胜率说明确定性。\n"
-                    f"2. **涨跌驱动力**：结合资金面、情绪面和预期涨幅，说明支撑该预测结果的主要内在动力。\n"
-                    f"3. **潜在风险提示**：基于置信区间上下轨（阻力/支撑）和情绪面，指出可能存在的风险点。\n"
-                    f"注意：语气客观，不加任何免责声明，严格遵循小标题格式。"
+                judgment_text, engine_signal = await asyncio.wait_for(
+                    loop.run_in_executor(
+                        None,
+                        functools.partial(
+                            _generate_ai_judgment,
+                            stock_code=request.stock_code,
+                            summary_raw=summary_raw,
+                        ),
+                    ),
+                    timeout=_AI_JUDGMENT_TIMEOUT_S,
                 )
-                
-                # 直接调用生成逻辑
-                gen_result = llm.generate(
-                    prompt=prompt,
-                    system_prompt="你是一个资深的股票量化分析师，擅长结合价格预测、资金流向与市场情绪进行多维度分析。你的输出必须严谨、专业、结构清晰。",
-                    generation_config={
-                        "temperature": 0.4,
-                        "max_tokens": 400,
-                        "model_type": "standard"
-                    }
+                if judgment_text:
+                    ai_judgment = judgment_text
+                logger.info(f"[forecast] AI 综合趋势判定生成成功: {str(ai_judgment)[:20]}...")
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "[forecast] AI 综合趋势判定超时（>%ds），保留引擎/降级文案", _AI_JUDGMENT_TIMEOUT_S,
                 )
-                ai_judgment = gen_result.text
-                logger.info(f"[forecast] AI 综合趋势判定生成成功: {ai_judgment[:20]}...")
             except Exception as e:
                 logger.error(f"[forecast] AI 判定生成失败: {e}")
 
-        return ForecastResponse(**result, summary=summary, ai_judgment=ai_judgment)
+        # 附加该股票最近一次自评估指标（内存缓存，命中则无需额外推理）
+        evaluation = None
+        if result.get("success"):
+            try:
+                from src.services.kronos.evaluation import get_cached_evaluation
+
+                evaluation = get_cached_evaluation(
+                    stock_code=result.get("stock_code") or request.stock_code,
+                    model_type=request.model_type,
+                    lookback=request.lookback,
+                    pred_len=request.pred_len,
+                    sample_count=request.sample_count,
+                    temperature=request.temperature,
+                )
+            except Exception as e:
+                logger.debug("[forecast] 附加自评估缓存失败: %s", e)
+
+        # 预测来源分层：Kronos 成功即 AI 大模型；降级路径自带 engine/fallback 标注
+        if result.get("success") and not result.get("engine_tier"):
+            result["engine_tier"] = "kronos"
+
+        # 组合研判信号快照透传（Tier 1 路径，供前端展示「引擎-大模型」双信号）
+        if result.get("success") and engine_signal:
+            result["engine_signal"] = engine_signal
+
+        return ForecastResponse(**result, summary=summary, ai_judgment=ai_judgment, evaluation=evaluation)
 
     except ImportError:
-        return ForecastResponse(
-            success=False,
-            stock_code=request.stock_code,
-            error="Kronos 服务未安装，请先安装 requirements-ml.txt 中的依赖。",
+        logger.warning(
+            "[forecast] Kronos 服务导入失败，切换确定性引擎降级 stock=%s",
+            request.stock_code,
         )
+        try:
+            from src.services.kronos.deterministic import deterministic_forecast
+
+            result = deterministic_forecast(
+                stock_code=request.stock_code,
+                lookback=request.lookback,
+                pred_len=request.pred_len,
+                apply_price_limit=request.apply_price_limit,
+            )
+            return ForecastResponse(**result, summary=None)
+        except Exception as exc:
+            logger.error("[forecast] 确定性降级也失败: %s", exc)
+            return ForecastResponse(
+                success=False,
+                stock_code=request.stock_code,
+                error="Kronos 服务未安装，请先安装 requirements-ml.txt 中的依赖。",
+            )
     except Exception as e:
         logger.error("[forecast] 预测失败 stock=%s: %s", request.stock_code, e, exc_info=True)
         return ForecastResponse(
@@ -1591,4 +1840,88 @@ async def forecast_status():
         return forecast_service.get_status()
     except Exception as e:
         return {"loaded": False, "error": str(e)}
+
+
+@router.post(
+    "/forecast/evaluate",
+    response_model=ForecastEvaluateResponse,
+    summary="Kronos 预测自评估",
+    description=(
+        "对单只股票做滚动走查式自评估：用模型在历史尾部逐点预测并与真实走势对比，"
+        "输出方向准确率、逐 horizon MAPE、次日命中率与置信区间覆盖率。"
+        "结果带 30 分钟内存缓存，重复请求不重复推理。"
+    ),
+)
+async def forecast_evaluate(
+    request: ForecastEvaluateRequest = Body(...),
+):
+    """
+    调用 ForecastService.evaluate_stock 完成走查式自评估：
+    - 与线上预测共用同一数据预处理与推理路径
+    - 在线程池中执行，不阻塞事件循环
+    - 结果 TTL 缓存（默认 30 分钟）
+    """
+    import functools
+
+    if (request.stock_code or "").upper() == "MARKET":
+        return ForecastEvaluateResponse(
+            success=False,
+            stock_code=request.stock_code,
+            error="大盘复盘不支持 K 线自评估，请切换到个股后使用此功能。",
+        )
+
+    _EVAL_TIMEOUT_S = 240
+    try:
+        from src.services.kronos.service import forecast_service
+
+        loop = asyncio.get_event_loop()
+        try:
+            result = await asyncio.wait_for(
+                loop.run_in_executor(
+                    None,
+                    functools.partial(
+                        forecast_service.evaluate_stock,
+                        stock_code=request.stock_code,
+                        lookback=request.lookback,
+                        pred_len=request.pred_len,
+                        model_type=request.model_type,
+                        temperature=request.temperature,
+                        top_p=request.top_p,
+                        sample_count=request.sample_count,
+                        max_steps=request.max_steps,
+                        eval_stride=request.eval_stride,
+                        use_cache=True,
+                    ),
+                ),
+                timeout=_EVAL_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError:
+            logger.error(
+                "[forecast/evaluate] 自评估超时 stock=%s timeout=%ds",
+                request.stock_code, _EVAL_TIMEOUT_S,
+            )
+            return ForecastEvaluateResponse(
+                success=False,
+                stock_code=request.stock_code,
+                error=(
+                    f"自评估超时（>{_EVAL_TIMEOUT_S}s）。"
+                    "请减小 max_steps / pred_len 或增大 eval_stride 后重试。"
+                ),
+            )
+
+        return ForecastEvaluateResponse(**result)
+
+    except ImportError:
+        return ForecastEvaluateResponse(
+            success=False,
+            stock_code=request.stock_code,
+            error="Kronos 服务未安装，请先安装 requirements-ml.txt 中的依赖。",
+        )
+    except Exception as e:
+        logger.error("[forecast/evaluate] 自评估失败 stock=%s: %s", request.stock_code, e, exc_info=True)
+        return ForecastEvaluateResponse(
+            success=False,
+            stock_code=request.stock_code,
+            error=str(e),
+        )
 

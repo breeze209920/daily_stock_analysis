@@ -23,12 +23,12 @@ class GetStockBasicOutput(ToolResult):
 
 class GetStockBasicTool(BaseTool[GetStockBasicInput, GetStockBasicOutput]):
     """获取股票基础信息"""
-    
+
     name = "get_stock_basic"
     description = "获取股票基础信息，包括代码、名称、行业、上市日期等"
     input_model = GetStockBasicInput
     output_model = GetStockBasicOutput
-    
+
     async def execute(self, input_data: GetStockBasicInput) -> GetStockBasicOutput:
         """执行"""
         if input_data.ts_code:
@@ -48,5 +48,5 @@ class GetStockBasicTool(BaseTool[GetStockBasicInput, GetStockBasicOutput]):
         else:
             # 从 Tushare 获取
             data, _ = await data_source_manager.get_stock_basic()
-        
+
         return GetStockBasicOutput(data=data)

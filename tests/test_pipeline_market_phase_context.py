@@ -87,8 +87,10 @@ def _make_pipeline(*, agent_mode: bool = False, save_context_snapshot: bool = Tr
         "coverage": {"boards": "not_supported"},
         "source_chain": [],
     }
+    pipeline.fetcher_manager.get_chip_distribution.return_value = None
 
     pipeline.db = MagicMock()
+    pipeline.db.get_latest_chip_distribution.return_value = None
     pipeline.db.get_data_range.return_value = []
     pipeline.db.get_analysis_context.return_value = {
         "code": "600519",
@@ -160,7 +162,7 @@ class PipelineMarketPhaseContextTestCase(unittest.TestCase):
         self.assertEqual(context["yesterday"]["close"], 2810.0)
         self.assertEqual(context["price_change_ratio"], -0.59)
         self.assertEqual(context["ma_status"], "短期向好")
-        pipeline.fetcher_manager.get_daily_data.assert_called_once_with("7203.T", days=60)
+        pipeline.fetcher_manager.get_daily_data.assert_called_once_with("7203.T", days=120)
         pipeline.db.save_daily_data.assert_called_once_with(daily_df, "7203.T", "YfinanceFetcher")
 
     def test_process_single_stock_propagates_current_time_to_analyze_stock(self):
@@ -189,6 +191,8 @@ class PipelineMarketPhaseContextTestCase(unittest.TestCase):
             "600519",
             ReportType.SIMPLE,
             query_id="q-frozen",
+            chip_data=None,
+            force_refresh=False,
             current_time=frozen_time,
         )
 
@@ -295,8 +299,14 @@ class PipelineMarketPhaseContextTestCase(unittest.TestCase):
             {
                 "code": "600519",
                 "stock_name": "贵州茅台",
-                "data_missing": True,
-                "today": {},
+                "data_missing": False,
+                "today": {
+                    "close": 1888.0,
+                    "change_pct": None,
+                    "volume": None,
+                    "amount": None,
+                    "turnover_rate": None,
+                },
                 "yesterday": {},
             },
         )

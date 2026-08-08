@@ -8,5 +8,28 @@ export default defineConfig({
     globals: true,
     setupFiles: './src/setupTests.ts',
     exclude: [...configDefaults.exclude, 'e2e/**', 'playwright.config.ts'],
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}'],
+      exclude: [
+        'src/**/__tests__/**',
+        'src/**/__dbg__/**',
+        'src/**/*.test.{ts,tsx}',
+        'src/main.tsx',
+        'src/App.tsx',
+        'src/i18n/**',
+        'src/locales/**',
+      ],
+      reporter: ['text', 'json-summary'],
+      // 回归保护门槛：已达成验收目标（2026-08-04 第四阶段：statements 85.43 /
+      // functions 84.23 / branches 74.16 / lines 87.26），门槛锁定目标值防止回退；
+      // 验收标准与分阶段路径见 docs/质量验收标准.md
+      thresholds: {
+        statements: 85,
+        branches: 73,
+        functions: 84,
+        lines: 85,
+      },
+    },
   },
 });

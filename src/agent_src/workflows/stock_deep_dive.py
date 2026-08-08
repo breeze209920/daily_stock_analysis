@@ -9,7 +9,7 @@
 import time
 from typing import Any, Dict
 
-from .base import BaseWorkflow, WorkflowResult, WorkflowStep
+from .base import BaseWorkflow, WorkflowResult
 
 
 class StockDeepDiveWorkflow(BaseWorkflow):
@@ -24,10 +24,10 @@ class StockDeepDiveWorkflow(BaseWorkflow):
         workflow = StockDeepDiveWorkflow(agents)
         result = await workflow.execute({"stock_code": "600519.SH"})
     """
-    
+
     name = "stock_deep_dive"
     description = "个股深度分析，包含技术面、基本面、资讯面分析，并生成完整报告"
-    
+
     def __init__(self, llm_service, config: Dict[str, Any] = None):
         """
         初始化工作流
@@ -40,16 +40,16 @@ class StockDeepDiveWorkflow(BaseWorkflow):
         from src.agent_src.agents.stock_analyzer_agent import StockAnalyzerAgent
         from src.agent_src.agents.report_writer_agent import ReportWriterAgent
         from src.agent_src.tools.registry import tool_registry
-        
+
         agents = {
             "stock_analyzer": StockAnalyzerAgent(llm_service, tool_registry),
             "report_writer": ReportWriterAgent(llm_service, tool_registry)
         }
         super().__init__(agents)
-        
+
         self.llm = llm_service
         self.config = config or {}
-    
+
     async def execute(self, input_data: Dict[str, Any]) -> WorkflowResult:
         """
         执行深度分析
@@ -62,18 +62,18 @@ class StockDeepDiveWorkflow(BaseWorkflow):
         """
         start_time = time.time()
         steps = []
-        
+
         stock_code = input_data.get("stock_code")
         stock_name = input_data.get("stock_name", stock_code)
-        
+
         if not stock_code:
             return WorkflowResult(
                 success=False,
                 error="Missing required parameter: stock_code",
             )
-        
+
         self.logger.info(f"Starting deep dive analysis for {stock_code}")
-        
+
         # ==================== Step 1: 股票分析 ====================
         step1, analysis_result = await self.run_step(
             step_name="stock_analysis",
@@ -81,7 +81,7 @@ class StockDeepDiveWorkflow(BaseWorkflow):
             task=f"详细分析股票 {stock_code} ({stock_name})",
         )
         steps.append(step1)
-        
+
         if not analysis_result or not analysis_result.success:
             return WorkflowResult(
                 success=False,
@@ -89,7 +89,7 @@ class StockDeepDiveWorkflow(BaseWorkflow):
                 error=step1.error or "股票分析失败",
                 elapsed_ms=(time.time() - start_time) * 1000,
             )
-        
+
         # ==================== Step 2: 生成报告 ====================
         step2, report_result = await self.run_step(
             step_name="report_generation",
@@ -102,7 +102,7 @@ class StockDeepDiveWorkflow(BaseWorkflow):
             },
         )
         steps.append(step2)
-        
+
         # 即使报告生成失败，也返回分析结果
         if not report_result or not report_result.success:
             return WorkflowResult(
@@ -117,7 +117,7 @@ class StockDeepDiveWorkflow(BaseWorkflow):
                 total_steps=len(steps),
                 elapsed_ms=(time.time() - start_time) * 1000,
             )
-        
+
         # 成功完成
         return WorkflowResult(
             success=True,

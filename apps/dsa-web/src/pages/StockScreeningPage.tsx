@@ -40,6 +40,9 @@ import {
 import { formatParsedApiError, getParsedApiError, toApiErrorMessage, type ParsedApiError } from '../api/error';
 import { AppPage, Button, InlineAlert } from '../components/common';
 import { AgentScreeningPanel } from './AgentScreeningPanel';
+import { executeFastLock } from '../utils/fastLock';
+import { watchlistApi } from '../api/watchlist';
+import { notification } from 'antd';
 
 const MARKETS = [{ id: 'cn', label: 'A 股' }];
 const SCREEN_TASK_STORAGE_KEY = 'dsa.alphasift.activeScreenTask.v1';
@@ -452,6 +455,34 @@ const StockScreeningPage: React.FC = () => {
   const navigate = useNavigate();
   const [restoredTask] = useState<PersistedScreenTask | null>(() => readPersistedScreenTask());
   const [activeTab, setActiveTab] = useState<'alphasift' | 'agent'>('agent');
+  
+
+  const handleAddWatchlist = async (item: AlphaSiftCandidate) => {
+    try {
+      await watchlistApi.upsert({
+        symbol: item.code,
+        level: 'special',
+      });
+      notification.success({
+        message: '已加自选',
+        description: `股票 ${item.name || item.code} 已成功加入自选。`
+      });
+    } catch (err: any) {
+      notification.error({
+        message: '添加自选失败',
+        description: err.message || '未知错误'
+      });
+    }
+  };
+
+  const handleLock = async (item: AlphaSiftCandidate) => {
+    await executeFastLock({
+      stockCode: item.code,
+      stockName: item.name || item.code,
+      currentPrice: item.price || 0,
+    });
+  };
+
   const [enabled, setEnabled] = useState(false);
   const [available, setAvailable] = useState(false);
   const [market, setMarket] = useState(restoredTask?.market || 'cn');
@@ -1475,6 +1506,27 @@ const StockScreeningPage: React.FC = () => {
                                     <p className="mt-1 text-sm text-secondary-text">{dsaWarnings.join('，')}</p>
                                   </div>
                                 ) : null}
+                              </div>
+                              <div className="mt-4 pt-4 border-t border-border/50 flex items-center justify-end gap-3 col-span-1 lg:col-span-2">
+                                <Button 
+                                  variant="outline" 
+                                  size="sm" 
+                                  className="h-8"
+                                  onClick={() => handleAddWatchlist(item)}
+                                >
+                                  <Bookmark className="w-4 h-4 mr-1" />
+                                  加入自选
+                                </Button>
+                                <Button 
+                                  variant="primary" 
+                                  size="sm" 
+                                  className="h-8 bg-cyan text-white hover:bg-cyan/90 border-0"
+                                  onClick={() => void handleLock(item)}
+                                >
+                                  <div className="flex items-center">
+                                    <span className="text-[12px] mr-1">🔒</span> 记录买入(锁定)
+                                  </div>
+                                </Button>
                               </div>
                             </div>
                           </td>

@@ -5,8 +5,8 @@ LangGraph 图构建器
 """
 
 import logging
-from typing import Callable, Dict, List, Type, Any, Union
-from langgraph.graph import StateGraph, END, START
+from typing import Callable, Dict, List, Type, Any
+from langgraph.graph import StateGraph
 
 
 logger = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ class GraphBuilder:
         # 运行
         result = await graph.ainvoke({"trade_date": "20260305"})
     """
-    
+
     def __init__(self, state_class: Type):
         """
         初始化图构建器
@@ -49,7 +49,7 @@ class GraphBuilder:
         self.state_class = state_class
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
         self._nodes: List[str] = []
-        
+
     def add_node(self, name: str, func: Callable) -> "GraphBuilder":
         """
         添加节点
@@ -65,7 +65,7 @@ class GraphBuilder:
         self._nodes.append(name)
         self.logger.debug(f"Added node: {name}")
         return self
-        
+
     def add_edge(self, source: str, target: str) -> "GraphBuilder":
         """
         添加边
@@ -80,11 +80,11 @@ class GraphBuilder:
         self.graph.add_edge(source, target)
         self.logger.debug(f"Added edge: {source} -> {target}")
         return self
-        
+
     def add_conditional(
-        self, 
-        source: str, 
-        condition: Callable, 
+        self,
+        source: str,
+        condition: Callable,
         mapping: Dict[str, str],
     ) -> "GraphBuilder":
         """
@@ -110,11 +110,11 @@ class GraphBuilder:
         self.graph.add_conditional_edges(source, condition, mapping)
         self.logger.debug(f"Added conditional edge from {source}: {list(mapping.keys())}")
         return self
-        
+
     def add_parallel(
-        self, 
-        nodes: List[str], 
-        after: str, 
+        self,
+        nodes: List[str],
+        after: str,
         before: str,
     ) -> "GraphBuilder":
         """
@@ -137,10 +137,10 @@ class GraphBuilder:
         for node in nodes:
             self.graph.add_edge(after, node)
             self.graph.add_edge(node, before)
-        
+
         self.logger.debug(f"Added parallel: {after} -> {nodes} -> {before}")
         return self
-    
+
     def set_entry_point(self, node: str) -> "GraphBuilder":
         """
         设置入口节点
@@ -154,7 +154,7 @@ class GraphBuilder:
         self.graph.set_entry_point(node)
         self.logger.debug(f"Set entry point: {node}")
         return self
-    
+
     def set_finish_point(self, node: str) -> "GraphBuilder":
         """
         设置结束节点
@@ -168,7 +168,7 @@ class GraphBuilder:
         self.graph.set_finish_point(node)
         self.logger.debug(f"Set finish point: {node}")
         return self
-        
+
     def compile(self, **kwargs):
         """
         编译图
@@ -182,7 +182,7 @@ class GraphBuilder:
         compiled = self.graph.compile(**kwargs)
         self.logger.info(f"Compiled graph with {len(self._nodes)} nodes")
         return compiled
-    
+
     def get_graph_structure(self) -> Dict[str, Any]:
         """
         获取图结构（用于调试和可视化）

@@ -12,7 +12,7 @@ import uuid
 import sys
 from datetime import datetime, timezone
 from contextvars import ContextVar
-from typing import Optional, Any
+from typing import Optional
 from functools import wraps
 
 # Trace ID 上下文变量
@@ -47,15 +47,15 @@ class TraceContext:
         with TraceContext() as trace_id:
             logger.info("Processing request", extra={"trace_id": trace_id})
     """
-    
+
     def __init__(self, trace_id: Optional[str] = None):
         self.trace_id = trace_id or generate_trace_id()
         self._token = None
-    
+
     def __enter__(self) -> str:
         self._token = _trace_id_var.set(self.trace_id)
         return self.trace_id
-    
+
     def __exit__(self, exc_type, exc_val, exc_tb):
         if self._token is not None:
             _trace_id_var.reset(self._token)
@@ -67,7 +67,7 @@ class JsonFormatter(logging.Formatter):
     JSON 格式日志格式化器
     输出格式适配 Loki/Grafana 日志查询
     """
-    
+
     def __init__(
         self,
         service_name: str = "stock-agent",
@@ -76,7 +76,7 @@ class JsonFormatter(logging.Formatter):
         super().__init__()
         self.service_name = service_name
         self.include_trace_id = include_trace_id
-    
+
     def format(self, record: logging.LogRecord) -> str:
         log_data = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -88,21 +88,21 @@ class JsonFormatter(logging.Formatter):
             "function": record.funcName,
             "line": record.lineno,
         }
-        
+
         # 添加 trace_id
         if self.include_trace_id:
             trace_id = getattr(record, "trace_id", None) or get_trace_id()
             if trace_id:
                 log_data["trace_id"] = trace_id
-        
+
         # 添加额外字段
         if hasattr(record, "extra_data") and record.extra_data:
             log_data["extra"] = record.extra_data
-        
+
         # 添加异常信息
         if record.exc_info:
             log_data["exception"] = self.formatException(record.exc_info)
-        
+
         return json.dumps(log_data, ensure_ascii=False, default=str)
 
 
@@ -111,7 +111,7 @@ class LokiHandler(logging.Handler):
     Loki 日志处理器
     异步发送日志到 Loki
     """
-    
+
     def __init__(
         self,
         url: str,
@@ -126,12 +126,12 @@ class LokiHandler(logging.Handler):
         self.flush_interval = flush_interval
         self._buffer: list = []
         self._initialized = False
-    
+
     def _lazy_init(self):
         """延迟初始化，避免导入时的循环依赖"""
         if self._initialized:
             return
-        
+
         try:
             import logging_loki
             self._loki_handler = logging_loki.LokiHandler(
@@ -144,10 +144,10 @@ class LokiHandler(logging.Handler):
             # 如果没有安装 loki 库，使用标准输出
             self._loki_handler = None
             self._initialized = True
-    
+
     def emit(self, record: logging.LogRecord):
         self._lazy_init()
-        
+
         if self._loki_handler:
             try:
                 self._loki_handler.emit(record)
@@ -168,10 +168,10 @@ class StockAgentLogger(logging.Logger):
     Stock Agent 专用 Logger
     自动注入 trace_id 和服务上下文
     """
-    
+
     def __init__(self, name: str, level: int = logging.NOTSET):
         super().__init__(name, level)
-    
+
     def _log(
         self,
         level: int,
@@ -185,15 +185,15 @@ class StockAgentLogger(logging.Logger):
         # 自动注入 trace_id
         if extra is None:
             extra = {}
-        
+
         if "trace_id" not in extra:
             extra["trace_id"] = get_trace_id()
-        
+
         # 保存额外数据
         extra_data = {k: v for k, v in extra.items() if k not in ("trace_id",)}
         if extra_data:
             extra["extra_data"] = extra_data
-        
+
         super()._log(level, msg, args, exc_info, extra, stack_info, stacklevel + 1)
 
 
@@ -222,10 +222,10 @@ def get_logger(
     """
     if name in _loggers:
         return _loggers[name]
-    
+
     logger = logging.getLogger(name)
     logger.setLevel(level)
-    
+
     # 避免重复添加 handler
     if not logger.handlers:
         # 控制台 Handler
@@ -233,7 +233,7 @@ def get_logger(
         console_handler.setLevel(level)
         console_handler.setFormatter(JsonFormatter(service_name=service_name))
         logger.addHandler(console_handler)
-    
+
     _loggers[name] = logger
     return logger
 
@@ -259,7 +259,7 @@ def setup_loki_handler(
     }
     if extra_labels:
         labels.update(extra_labels)
-    
+
     loki_handler = LokiHandler(url=loki_url, labels=labels)
     loki_handler.setFormatter(JsonFormatter(service_name=service_name))
     logger.addHandler(loki_handler)
@@ -278,7 +278,7 @@ def log_execution_time(logger: Optional[logging.Logger] = None):
         nonlocal logger
         if logger is None:
             logger = get_logger(func.__module__)
-        
+
         @wraps(func)
         async def async_wrapper(*args, **kwargs):
             import time
@@ -299,7 +299,7 @@ def log_execution_time(logger: Optional[logging.Logger] = None):
                     exc_info=True,
                 )
                 raise
-        
+
         @wraps(func)
         def sync_wrapper(*args, **kwargs):
             import time
@@ -320,10 +320,10 @@ def log_execution_time(logger: Optional[logging.Logger] = None):
                     exc_info=True,
                 )
                 raise
-        
+
         import asyncio
         if asyncio.iscoroutinefunction(func):
             return async_wrapper
         return sync_wrapper
-    
+
     return decorator

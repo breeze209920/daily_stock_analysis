@@ -61,6 +61,7 @@ class SystemConfigApiTestCase(unittest.TestCase):
         )
         self._orig_dsa_desktop_mode = os.environ.get("DSA_DESKTOP_MODE")
         self._orig_database_path = os.environ.get("DATABASE_PATH")
+        self._orig_admin_auth_enabled = os.environ.pop("ADMIN_AUTH_ENABLED", None)
         os.environ["ENV_FILE"] = str(self.env_path)
         os.environ["DATABASE_PATH"] = str(Path(self.temp_dir.name) / "system_config_api_test.db")
         Config.reset_instance()
@@ -82,6 +83,10 @@ class SystemConfigApiTestCase(unittest.TestCase):
             os.environ.pop("DATABASE_PATH", None)
         else:
             os.environ["DATABASE_PATH"] = self._orig_database_path
+        if self._orig_admin_auth_enabled is None:
+            os.environ.pop("ADMIN_AUTH_ENABLED", None)
+        else:
+            os.environ["ADMIN_AUTH_ENABLED"] = self._orig_admin_auth_enabled
         self.temp_dir.cleanup()
 
     @staticmethod

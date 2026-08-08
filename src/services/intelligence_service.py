@@ -71,6 +71,7 @@ _BUILTIN_SOURCE_TEMPLATES = [
         "source_type": "rss",
         "url": "https://news.google.com/rss/search?q=%E4%BA%BA%E5%B7%A5%E6%99%BA%E8%83%BD+OR+AI&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
         "scope_type": "sector",
+        "scope_value": "AI",
         "market": "global",
         "description": "Google News RSS for AI and artificial intelligence industry updates.",
     },
@@ -316,14 +317,14 @@ class IntelligenceService:
     def search_dynamic_news(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
         """Dynamically fetch latest news for a specific query (e.g. stock code + AI) from Google News RSS."""
         from urllib.parse import quote
-        
+
         safe_query = quote(query)
         url = f"https://news.google.com/rss/search?q={safe_query}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"
         timeout = max(1, min(float(self.config.news_intel_fetch_timeout_sec), 30.0))
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         }
-        
+
         try:
             response = self._get_with_validated_dns(url, headers=headers, timeout=timeout)
             response.raise_for_status()
@@ -331,10 +332,10 @@ class IntelligenceService:
             if len(content) > _MAX_FEED_BYTES:
                 logger.warning("Dynamic search feed response too large for query: %s", query)
                 content = content[:_MAX_FEED_BYTES]
-                
+
             entries = self._parse_feed(content, source_name=f"Dynamic: {query}", limit=limit)
             now = datetime.now()
-            
+
             items = []
             for entry in entries:
                 items.append({
@@ -613,7 +614,8 @@ class IntelligenceService:
             socket.getaddrinfo = guarded_getaddrinfo
             try:
                 request_kwargs = dict(kwargs)
-                request_kwargs.setdefault("proxies", _DISABLE_REQUEST_PROXIES)
+                # 复制代理配置，避免 requests 合并环境代理时原地改写模块级常量
+                request_kwargs.setdefault("proxies", dict(_DISABLE_REQUEST_PROXIES))
                 return requests.get(raw_url, **request_kwargs)
             finally:
                 socket.getaddrinfo = original_getaddrinfo

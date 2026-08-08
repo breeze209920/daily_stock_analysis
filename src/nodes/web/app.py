@@ -32,9 +32,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # 初始化必要的管理器 (Web 节点只需要 Redis 和 Mongo)
     await redis_manager.initialize()
     await mongo_manager.initialize()
-    
+
     yield
-    
+
     # ========== 关闭 ==========
     await mongo_manager.shutdown()
     await redis_manager.shutdown()
@@ -50,9 +50,9 @@ def create_app() -> FastAPI:
         docs_url="/docs" if settings.debug else None,
         redoc_url="/redoc" if settings.debug else None,
     )
-    
+
     # ==================== 中间件 ====================
-    
+
     # CORS
     app.add_middleware(
         CORSMiddleware,
@@ -61,35 +61,35 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    
+
     # Trace ID 中间件
     @app.middleware("http")
     async def trace_id_middleware(request: Request, call_next):
         """为每个请求注入 trace_id"""
         trace_id = request.headers.get("X-Trace-ID") or uuid.uuid4().hex
         request.state.trace_id = trace_id
-        
+
         response = await call_next(request)
         response.headers["X-Trace-ID"] = trace_id
-        
+
         return response
-    
+
     # ==================== 路由 ====================
-    
+
     # 健康检查
     @app.get("/health")
     async def health():
         """健康检查"""
         from src.agent_core.managers import health_check_all
-        
+
         manager_status = await health_check_all()
         is_healthy = all(manager_status.values())
-        
+
         return {
             "status": "healthy" if is_healthy else "unhealthy",
             "managers": manager_status,
         }
-    
+
     # API 路由
     app.include_router(auth_router, prefix="/api/v1/auth", tags=["认证"])
     app.include_router(user_router, prefix="/api/v1/users", tags=["用户"])
@@ -99,8 +99,8 @@ def create_app() -> FastAPI:
     app.include_router(subscription_router, prefix="/api/v1/strategy/subscriptions", tags=["策略订阅"])
     app.include_router(backtest_router, prefix="/api/v1", tags=["量化回测"])
     app.include_router(report_router, prefix="/api/v1/reports", tags=["报告回顾"])
-    
+
     # WebSocket 路由
     app.include_router(websocket_router)
-    
+
     return app

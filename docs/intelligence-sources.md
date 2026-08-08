@@ -1,5 +1,10 @@
 # 资讯 / 情报源 MVP
 
+> 状态说明：原 `GET/POST /api/v1/intelligence/*` 管理接口已下线（无前端消费）。
+> 底层 `intelligence_service` 仍保留，供个股分析 / Agent 分析 / 大盘复盘流水线在
+> `NEWS_INTEL_AUTO_FETCH_ENABLED=true` 时 fail-open 自动初始化并刷新本地资讯池。
+> 本页其余内容描述服务层能力与安全边界。
+
 Issue #1707 的首版能力聚焦“合规资讯源采集、本地沉淀、可查询证据”，不把 RSS/Atom 混入按需搜索语义，也不默认新增独立舆情页。
 
 ## 能力范围

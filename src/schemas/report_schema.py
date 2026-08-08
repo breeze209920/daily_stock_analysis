@@ -136,6 +136,8 @@ class SignalAttribution(BaseModel):
     news_sentiment: Optional[Union[int, float, str]] = None
     fundamentals: Optional[Union[int, float, str]] = None
     market_conditions: Optional[Union[int, float, str]] = None
+    global_market_impact: Optional[Union[int, float, str]] = None
+    macro_risk_alignment: Optional[Union[int, float, str]] = None
     strongest_bullish_signal: Optional[str] = None
     strongest_bearish_signal: Optional[str] = None
 
@@ -149,7 +151,14 @@ class SignalAttribution(BaseModel):
         - Preserve all-zero as "no effective signal"
         - Set invalid values to None
         """
-        contrib_fields = ['technical_indicators', 'news_sentiment', 'fundamentals', 'market_conditions']
+        contrib_fields = [
+            'technical_indicators',
+            'news_sentiment',
+            'fundamentals',
+            'market_conditions',
+            'global_market_impact',
+            'macro_risk_alignment'
+        ]
         values = {}
 
         for field in contrib_fields:
@@ -192,9 +201,16 @@ class SignalAttribution(BaseModel):
 
             values[field] = val
 
-        # Normalize to sum = 100 if all values are valid and non-zero
+        # Normalize to sum = 100 when the four core contribution fields are all
+        # valid numbers; optional extended fields participate when present.
+        core_fields = (
+            "technical_indicators",
+            "news_sentiment",
+            "fundamentals",
+            "market_conditions",
+        )
         valid_values = {k: v for k, v in values.items() if v is not None}
-        if len(valid_values) == 4:
+        if all(values[field] is not None for field in core_fields):
             total = sum(valid_values.values())
             if total > 0:
                 # Normalize non-zero sum to 100
@@ -203,12 +219,12 @@ class SignalAttribution(BaseModel):
                         values[field] = round(values[field] * 100 / total)
 
                 # Adjust rounding errors to keep non-zero sums at 100
-                final_sum = sum(values[f] for f in contrib_fields)
+                final_sum = sum(v for v in values.values() if v is not None)
                 if final_sum != 100:
                     # Add/subtract the difference to/from the first non-zero value
                     diff = 100 - final_sum
                     for field in contrib_fields:
-                        if values[field] > 0:
+                        if values[field] is not None and values[field] > 0:
                             values[field] += diff
                             break
 

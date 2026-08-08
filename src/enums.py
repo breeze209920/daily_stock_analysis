@@ -39,7 +39,7 @@ class ReportType(str, Enum):
             return cls(normalized)
         except (ValueError, AttributeError):
             return cls.SIMPLE
-    
+
     @property
     def display_name(self) -> str:
         """获取用于显示的名称"""

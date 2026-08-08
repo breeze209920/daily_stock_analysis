@@ -1,0 +1,51 @@
+# -*- coding: utf-8 -*-
+"""Notification center API endpoints."""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, HTTPException
+from sqlalchemy import update
+
+from src.storage import DatabaseManager, AlertNotificationRecord
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+def _internal_error(message: str, exc: Exception) -> HTTPException:
+    logger.error("%s: %s", message, exc, exc_info=True)
+    return HTTPException(
+        status_code=500,
+        detail={"error": "internal_error", "message": f"{message}: {str(exc)}"},
+    )
+
+@router.post("/notifications/{notification_id}/read", summary="Mark a notification as read")
+def mark_read(notification_id: int):
+    db = DatabaseManager.get_instance()
+    try:
+        with db.get_session() as session:
+            notif = session.query(AlertNotificationRecord).filter(AlertNotificationRecord.id == notification_id).first()
+            if notif:
+                notif.success = True # Reusing success field as is_read for web channel
+                session.commit()
+        return {"success": True}
+    except Exception as exc:
+        raise _internal_error("Mark read failed", exc)
+
+@router.post("/notifications/read_all", summary="Mark all web notifications as read")
+def mark_all_read():
+    db = DatabaseManager.get_instance()
+    try:
+        with db.get_session() as session:
+            session.execute(
+                update(AlertNotificationRecord)
+                .where(AlertNotificationRecord.channel == 'web')
+                .where(AlertNotificationRecord.success == False)
+                .values(success=True)
+            )
+            session.commit()
+        return {"success": True}
+    except Exception as exc:
+        raise _internal_error("Mark all read failed", exc)

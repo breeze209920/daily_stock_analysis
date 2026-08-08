@@ -61,6 +61,27 @@ export interface KLinePeriodData {
   error?: string;
 }
 
+export interface ChipDistributionInfo {
+  /** 平均持仓成本 */
+  avgCost?: number;
+  /** 获利比例 0-1 */
+  profitRatio?: number;
+  /** 90%筹码成本下限 */
+  cost90Low?: number;
+  /** 90%筹码成本上限 */
+  cost90High?: number;
+  /** 70%筹码成本下限 */
+  cost70Low?: number;
+  /** 70%筹码成本上限 */
+  cost70High?: number;
+  /** 90%筹码集中度 */
+  concentration90?: number;
+  /** 数据来源 akshare | estimated_from_kline */
+  source?: string;
+  /** 数据日期 */
+  date?: string;
+}
+
 export interface MultiPeriodKLineResponse {
   stockCode: string;
   stockName?: string;
@@ -71,6 +92,8 @@ export interface MultiPeriodKLineResponse {
   latestSentimentScore?: number;
   latestAction?: string;
   latestReportId?: number;
+  /** 筹码分布数据（用于 K 线图叠加显示） */
+  chip?: ChipDistributionInfo;
   generatedAt: string;
 }
 
@@ -89,6 +112,8 @@ export interface RealtimeQuote {
   turnoverRate?: number;
   volumeRatio?: number;
   marketPhase?: 'premarket' | 'intraday' | 'lunch_break' | 'postmarket' | 'non_trading' | 'unknown';
+  /** 当前市场所处交易日 YYYY-MM-DD（上海时区） */
+  tradeDate?: string;
   isTrading: boolean;
   updatedAt: string;
   dataSource?: string;
@@ -128,7 +153,6 @@ export const klineApi = {
         },
         // K 线数据量较大，设置 20s 超时
         timeout: 20_000,
-        // @ts-expect-error custom config property
         silent: true,
       },
     );
@@ -152,30 +176,35 @@ export const klineApi = {
   getRealtimeQuote: async (stockCode: string): Promise<RealtimeQuote> => {
     const response = await apiClient.get<Record<string, unknown>>(
       `/api/v1/realtime/quote/${encodeURIComponent(stockCode)}`,
-      { timeout: 15_000, 
-        // @ts-expect-error custom config property
-        silent: true 
-      },
+      { timeout: 15_000, silent: true },
     );
     return toCamelCase<RealtimeQuote>(response.data as unknown as Record<string, unknown>);
   },
 
-  /**
-   * 批量获取实时行情（最多 20 只）
-   */
   getRealtimeQuotesBatch: async (stockCodes: string[]): Promise<RealtimeQuoteResponse> => {
-    const response = await apiClient.post<Record<string, unknown>>(
-      '/api/v1/realtime/quotes',
-      stockCodes,
-      { timeout: 30_000, 
-        // @ts-expect-error custom config property
-        silent: true 
-      },
-    );
-    const data = toCamelCase<RealtimeQuoteResponse>(response.data as unknown as Record<string, unknown>);
-    if (Array.isArray(data.items)) {
-      data.items = data.items.map((item) => toCamelCase<RealtimeQuote>(item as unknown as Record<string, unknown>));
+    const chunkSize = 20;
+    const allItems: RealtimeQuote[] = [];
+    let fetchedAt = '';
+
+    for (let i = 0; i < stockCodes.length; i += chunkSize) {
+      const chunk = stockCodes.slice(i, i + chunkSize);
+      const response = await apiClient.post<Record<string, unknown>>(
+        '/api/v1/realtime/quotes',
+        chunk,
+        { timeout: 30_000, silent: true },
+      );
+      const data = toCamelCase<RealtimeQuoteResponse>(response.data as unknown as Record<string, unknown>);
+      if (Array.isArray(data.items)) {
+        const chunkItems = data.items.map((item) => toCamelCase<RealtimeQuote>(item as unknown as Record<string, unknown>));
+        allItems.push(...chunkItems);
+      }
+      fetchedAt = data.fetchedAt || fetchedAt;
     }
-    return data;
+
+    return {
+      items: allItems,
+      total: allItems.length,
+      fetchedAt: fetchedAt || new Date().toISOString(),
+    };
   },
 };

@@ -1,13 +1,17 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { trackedPredictionsApi } from '../../api/trackedPredictions';
-import { systemConfigApi } from '../../api/systemConfig';
-import { useStockPoolStore } from '../../stores';
-import { Trash2, Sparkles } from 'lucide-react';
+import { Trash2, ScanLine, Activity } from 'lucide-react';
+import { klineApi } from '../../api/kline';
 
 export const TrackedPredictionsPanel: React.FC = () => {
   const [predictions, setPredictions] = useState<any[]>([]);
+  const [sortedPredictions, setSortedPredictions] = useState<any[]>([]);
+  const [isSortLocked, setIsSortLocked] = useState(true);
+  
   const [isVerifying, setIsVerifying] = useState(false);
+  const [verifyingId, setVerifyingId] = useState<number | null>(null);
   const [winRate, setWinRate] = useState(0);
+  const [currentQuotes, setCurrentQuotes] = useState<Record<string, number>>({});
 
   const calculateWinRate = useCallback((data: any[]) => {
     const hits = data.filter(p => p.hit_status === 'hit').length;
@@ -29,6 +33,74 @@ export const TrackedPredictionsPanel: React.FC = () => {
     fetchData();
   }, [fetchData]);
 
+  // 高频轮询实时行情
+  useEffect(() => {
+    let isFetching = false;
+    let timeoutId: ReturnType<typeof setTimeout>;
+
+    const fetchQuotes = async () => {
+      if (predictions.length === 0) return;
+      if (isFetching) return;
+      isFetching = true;
+      const codes = predictions.map(p => p.code);
+      try {
+        const resp = await klineApi.getRealtimeQuotesBatch(codes);
+        if (resp && resp.items) {
+          const quotesMap: Record<string, number> = {};
+          resp.items.forEach(q => {
+            if (q.price !== undefined && q.price !== null) {
+              quotesMap[q.stockCode] = q.price;
+            }
+          });
+          setCurrentQuotes(quotesMap);
+        }
+      } catch (err) {
+        console.warn('Failed to fetch realtime quotes in TrackedPredictionsPanel', err);
+      } finally {
+        isFetching = false;
+        timeoutId = setTimeout(fetchQuotes, 10000);
+      }
+    };
+    
+    fetchQuotes();
+    return () => clearTimeout(timeoutId);
+  }, [predictions]);
+
+  // 排序核心计算器：根据当前时价或结算价的涨幅，从高到低进行降序排列
+  const getSortedData = useCallback((baseData: any[], quotes: Record<string, number>) => {
+    return [...baseData].sort((a, b) => {
+      const isVerifiedA = a.hit_status !== 'pending' && a.hit_status != null;
+      const priceA = isVerifiedA ? a.verification_price : quotes[a.code];
+      const diffA = priceA !== undefined && priceA !== null ? (priceA - a.prediction_price) : 0;
+      const pctA = a.prediction_price ? (diffA / a.prediction_price) * 100 : 0;
+
+      const isVerifiedB = b.hit_status !== 'pending' && b.hit_status != null;
+      const priceB = isVerifiedB ? b.verification_price : quotes[b.code];
+      const diffB = priceB !== undefined && priceB !== null ? (priceB - b.prediction_price) : 0;
+      const pctB = b.prediction_price ? (diffB / b.prediction_price) * 100 : 0;
+
+      return pctB - pctA;
+    });
+  }, []);
+
+  // 响应式排序触发链：平滑缓冲处理
+  useEffect(() => {
+    if (!isSortLocked) {
+      // 1. 未锁定时：任何实时行情或底册变化都将立刻触发重新排序与平滑重排
+      setSortedPredictions(getSortedData(predictions, currentQuotes));
+    } else {
+      // 2. 锁定时：只有在物理底册变化（比如删除个股、初次载入）时才重排序，实时价格 quotes 跳动仅局部更新文字而不改变物理顺序
+      setSortedPredictions(prev => {
+        const prevIds = prev.map(p => p.id).join(',');
+        const currentIds = predictions.map(p => p.id).join(',');
+        if (prevIds !== currentIds || prev.length === 0) {
+          return getSortedData(predictions, currentQuotes);
+        }
+        return prev;
+      });
+    }
+  }, [predictions, currentQuotes, isSortLocked, getSortedData]);
+
   const handleVerify = async () => {
     try {
       setIsVerifying(true);
@@ -41,6 +113,24 @@ export const TrackedPredictionsPanel: React.FC = () => {
     }
   };
 
+  const handleVerifySingle = async (id: number) => {
+    try {
+      setVerifyingId(id);
+      const res = await trackedPredictionsApi.verifyPrediction(id);
+      if (res.status === 'success') {
+        if (res.hit_status === 'pending') {
+          alert(res.message || '时间或幅度不足以判定结果');
+        }
+        await fetchData();
+      }
+    } catch (err) {
+      console.error(err);
+      alert('验证失败，请稍后重试');
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
   const handleDelete = async (id: number) => {
     try {
       await trackedPredictionsApi.deleteTrackedPrediction(id);
@@ -50,31 +140,31 @@ export const TrackedPredictionsPanel: React.FC = () => {
     }
   };
 
-  const handleAddToWatchlist = async (code: string) => {
-    try {
-      await systemConfigApi.addToWatchlist(code);
-      useStockPoolStore.getState().refreshStockBar();
-      alert('已成功添加到首页个股栏！');
-    } catch (err) {
-      console.error('Failed to add to watchlist', err);
-      alert('添加到首页失败');
-    }
-  };
-
   return (
     <div className="bg-card border border-border/50 rounded-2xl w-full flex flex-col shadow-sm mb-6 overflow-hidden">
       {/* Header */}
       <div className="flex items-center justify-between px-6 py-4 border-b border-border/30 bg-surface/30">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-blue-500/20 text-blue-400 rounded-lg">
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
+            <Activity className="w-5 h-5" />
           </div>
           <div>
             <h2 className="text-lg font-bold text-foreground">AI 历史预测胜率榜 (God's Eye) - 自动复盘</h2>
             <p className="text-xs text-muted-text mt-0.5">系统自动校验历史留存的预测是否命中</p>
           </div>
+        </div>
+        
+        {/* 锁定行位置开关 */}
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 cursor-pointer select-none text-xs text-muted-text bg-surface/80 border border-border/60 rounded-lg px-2.5 py-1.5 transition-colors hover:text-foreground">
+            <input
+              type="checkbox"
+              className="w-3.5 h-3.5 rounded border-border/60 text-blue-500 focus:ring-blue-500/50 accent-blue-500 cursor-pointer"
+              checked={isSortLocked}
+              onChange={(e) => setIsSortLocked(e.target.checked)}
+            />
+            <span>锁定行位置 (防抖)</span>
+          </label>
         </div>
       </div>
 
@@ -89,7 +179,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
           <div className="bg-surface/50 rounded-xl p-5 border border-border/50 text-center">
             <div className="text-sm text-muted-text mb-1">已验证标的</div>
             <div className="text-3xl font-bold font-mono text-blue-400">
-              {predictions.filter(p => p.is_verified).length}
+              {predictions.filter(p => p.hit_status !== 'pending' && p.hit_status != null).length}
             </div>
           </div>
           <div className="bg-surface/50 rounded-xl p-5 border border-border/50 text-center flex flex-col justify-center relative overflow-hidden">
@@ -105,15 +195,23 @@ export const TrackedPredictionsPanel: React.FC = () => {
           <button
             onClick={handleVerify}
             disabled={isVerifying}
-            className="px-4 py-2 bg-blue-500/20 hover:bg-blue-500/30 text-blue-400 border border-blue-500/30 rounded-lg text-sm font-medium transition-all flex items-center gap-2"
+            className={`px-4 py-2 border rounded-lg text-sm font-medium transition-all flex items-center gap-2 relative overflow-hidden ${
+              isVerifying 
+                ? 'bg-blue-500/30 text-blue-300 border-blue-500/50 cursor-not-allowed' 
+                : 'bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border-blue-500/30'
+            }`}
           >
             {isVerifying ? (
               <>
-                <div className="w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin"></div>
-                正在对账中...
+                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-blue-400/20 to-transparent -translate-x-full animate-[shimmer_1.5s_infinite]" />
+                <ScanLine className="w-4 h-4 animate-pulse text-blue-300" />
+                正在验算历史时空...
               </>
             ) : (
-              <>一键自动对账</>
+              <>
+                <ScanLine className="w-4 h-4" />
+                一键自动对账
+              </>
             )}
           </button>
         </div>
@@ -123,34 +221,43 @@ export const TrackedPredictionsPanel: React.FC = () => {
           <table className="w-full text-left text-sm whitespace-nowrap">
             <thead className="bg-surface/50 text-muted-text">
               <tr>
-                <th className="px-2 py-3 font-medium w-24">代码/名称</th>
+                <th className="px-4 py-3 font-medium w-32">代码/名称</th>
                 <th className="px-2 py-3 font-medium w-24">预测时间</th>
                 <th className="px-2 py-3 font-medium w-32">预测内容/时价</th>
-                <th className="px-3 py-3 font-medium">走势曲线</th>
-                <th className="px-3 py-3 font-medium">验证时价/涨跌</th>
-                <th className="px-3 py-3 font-medium">对账结果</th>
+                <th className="px-3 py-3 text-left text-xs font-medium text-muted-text uppercase tracking-wider">验证时价 / 涨跌</th>
+                <th className="px-3 py-3 font-medium w-24">对账结果</th>
                 <th className="px-3 py-3 font-medium text-right w-20">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
-              {predictions.length === 0 ? (
+              {sortedPredictions.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-muted-text">
                     暂无留存记录，请在选股结果中打勾留存
                   </td>
                 </tr>
               ) : (
-                predictions.map((p) => {
-                  const isVerified = p.is_verified;
-                  const diff = isVerified ? (p.verification_price - p.prediction_price) : 0;
-                  const changePct = isVerified && p.prediction_price ? (diff / p.prediction_price * 100).toFixed(2) : '0.00';
+                sortedPredictions.map((p) => {
+                  const isVerified = p.hit_status !== 'pending' && p.hit_status != null;
+                  // 智能映射：如果已结清，显示归档结账价；如果是未结清，从高频状态机中提取实时价
+                  const currentPrice = isVerified ? p.verification_price : currentQuotes[p.code];
+                  const hasPrice = currentPrice !== undefined && currentPrice !== null;
+                  const diff = hasPrice ? (currentPrice - p.prediction_price) : 0;
+                  const changePct = hasPrice && p.prediction_price ? ((diff / p.prediction_price) * 100).toFixed(2) : '0.00';
                   const isRise = diff > 0;
                   const isFall = diff < 0;
                   
                   return (
                     <tr key={p.id} className="hover:bg-surface/80 transition-colors">
-                      <td className="px-2 py-3">
-                        <div className="font-bold text-foreground">{p.name}</div>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-foreground">{p.name}</span>
+                          {p.screening_tag ? (
+                            <span className="rounded bg-amber-500/10 px-1 py-0.5 text-[9px] font-semibold text-amber-400 ring-1 ring-amber-500/25">
+                              {p.screening_tag}
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="text-xs text-muted-text">{p.code}</div>
                       </td>
                       <td className="px-2 py-3 text-muted-text">
@@ -158,59 +265,59 @@ export const TrackedPredictionsPanel: React.FC = () => {
                       </td>
                       <td className="px-2 py-3">
                         <div className="font-mono text-secondary-text mb-1">{p.prediction_price.toFixed(2)}</div>
-                        <div className="text-xs text-primary max-w-[120px] truncate" title={p.short_term_prediction}>
+                        <div className="text-xs text-blue-400 max-w-[120px] truncate" aria-label={p.short_term_prediction}>
                           {p.short_term_prediction || '-'}
                         </div>
                       </td>
+
                       <td className="px-3 py-3">
-                        {isVerified && (
-                          <div className="w-16 h-8 opacity-80">
-                            <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="w-full h-full overflow-visible">
-                              <path 
-                                d={`M 0,20 Q 50,${isRise ? '0' : '40'} 100,${isRise ? '5' : '35'}`} 
-                                fill="none" 
-                                stroke={isRise ? '#ef4444' : isFall ? '#22c55e' : '#9ca3af'} 
-                                strokeWidth="2" 
-                                strokeLinecap="round" 
-                              />
-                            </svg>
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3 py-3">
-                        <div className="font-mono text-secondary-text mb-1">
-                          {isVerified ? p.verification_price.toFixed(2) : '-'}
+                        <div className={`font-mono mb-1 ${isVerified ? 'text-foreground font-bold' : 'text-secondary-text'}`}>
+                          {hasPrice ? currentPrice.toFixed(2) : '-'}
                         </div>
-                        {isVerified && (
-                          <div className={`text-xs font-medium ${isRise ? 'text-red-500' : isFall ? 'text-green-500' : 'text-muted-text'}`}>
-                            {isRise ? `+涨红 ${changePct}%` : isFall ? `-跌绿 ${changePct}%` : '平盘'}
+                        {hasPrice && (
+                          <div className="flex flex-col gap-0.5">
+                            <div className={`text-xs font-semibold ${isRise ? 'text-red-500' : isFall ? 'text-green-500' : 'text-muted-text'}`}>
+                              {isRise ? `+${changePct}%` : isFall ? `${changePct}%` : '0.00%'}
+                            </div>
+                            <span className="text-[9px] text-muted-text/70 select-none">
+                              {isVerified ? '结转实益' : '实时浮动'}
+                            </span>
                           </div>
                         )}
                       </td>
                       <td className="px-3 py-3">
                         {p.hit_status === 'hit' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-medium text-xs">
-                            <span>🎯 精准命中</span>
+                          <span className="inline-flex items-center justify-center min-w-[70px] gap-1 px-2.5 py-1 rounded border bg-red-500/10 border-red-500/30 text-red-500 font-medium text-xs shadow-[0_0_8px_rgba(239,68,68,0.2)]">
+                            命中
                           </span>
                         ) : p.hit_status === 'miss' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-surface/80 border border-border/50 text-muted-text font-medium text-xs">
-                            <span>未命中</span>
+                          <span className="inline-flex items-center justify-center min-w-[70px] gap-1 px-2.5 py-1 rounded border bg-green-500/10 border-green-500/30 text-green-500 font-medium text-xs">
+                            偏离
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-400 font-medium text-xs">
-                            <span>待验证</span>
-                          </span>
+                          <button 
+                            onClick={() => handleVerifySingle(p.id)}
+                            disabled={verifyingId === p.id}
+                            className={`inline-flex items-center justify-center min-w-[70px] gap-1 px-2.5 py-1 rounded border font-medium text-xs transition-colors ${
+                              verifyingId === p.id 
+                                ? 'bg-blue-500/10 border-blue-500/30 text-blue-400 cursor-wait'
+                                : 'bg-surface/80 border-border text-muted-text hover:bg-primary/10 hover:text-primary hover:border-primary/30 cursor-pointer'
+                            }`}
+                          >
+                            {verifyingId === p.id ? (
+                              <>
+                                <ScanLine className="w-3 h-3 animate-spin" />
+                                结算中
+                              </>
+                            ) : (
+                              '待验证'
+                            )}
+                          </button>
                         )}
                       </td>
                       <td className="px-3 py-3 text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => handleAddToWatchlist(p.code)}
-                            title="加入首页个股栏"
-                            className="p-1.5 hover:bg-surface text-primary rounded transition-colors"
-                          >
-                            <Sparkles className="w-4 h-4" />
-                          </button>
+
                           <button
                             onClick={() => {
                               if(window.confirm('确定要删除这条追踪记录吗？')) {

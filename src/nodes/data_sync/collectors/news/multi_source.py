@@ -25,12 +25,7 @@ from src.nodes.data_sync.collector.types import CollectResult
 from .sources import (
     CLSSource,
     MIITSource,
-    WallstreetcnSource,
-    Jin10Source,
-    XueqiuSource,
-    EastMoneySource,
     GovSource,
-    JuejinSource,
     ThePaperSource,
 )
 
@@ -41,7 +36,7 @@ class _MultiSourceNewsCollector(BaseNewsCollector):
     
     继承 BaseNewsCollector 获得采集功能。
     """
-    
+
     SOURCE_CLASSES: Dict[str, Type[BaseSource]] = {
         # 财经快讯 (高频)
         "cls": CLSSource,
@@ -57,7 +52,7 @@ class _MultiSourceNewsCollector(BaseNewsCollector):
         # "juejin": JuejinSource,
         "thepaper": ThePaperSource,
     }
-    
+
     SOURCE_GROUPS: Dict[str, List[str]] = {
         "finance_flash": ["cls", "wallstreetcn", "jin10"],  # 财经快讯
         "finance_discuss": ["xueqiu", "eastmoney"],          # 财经讨论
@@ -118,31 +113,31 @@ class MultiSourceCollector(BaseCollector):
         # 手动采集指定源
         result = await collector.collect_source("cls")
     """
-    
+
     name = "multi_source_news"
     description = "多源新闻聚合采集"
     default_schedule = "* * * * *"  # 每分钟检查一次
-    
+
     # MongoDB 集合名称
     METADATA_COLLECTION = "collector_metadata"
-    
+
     def __init__(self):
         super().__init__()
         self._inner = _MultiSourceNewsCollector()
         # 内存缓存，启动时从 MongoDB 加载
         self._last_collect_time: Dict[str, datetime] = {}
         self._metadata_loaded = False
-    
+
     @property
     def schedule(self) -> str:
         """从配置读取调度时间"""
         return getattr(settings.data_sync, "multi_source_news_schedule", None) or self.default_schedule
-    
+
     async def _load_metadata(self) -> None:
         """从 MongoDB 加载采集元数据"""
         if self._metadata_loaded:
             return
-        
+
         try:
             docs = await mongo_manager.find_many(
                 self.METADATA_COLLECTION,
@@ -153,14 +148,14 @@ class MultiSourceCollector(BaseCollector):
                 last_time = doc.get("last_collect_time")
                 if group and last_time:
                     self._last_collect_time[group] = last_time
-            
+
             self._metadata_loaded = True
             self.logger.info(
                 f"Loaded collect metadata: {list(self._last_collect_time.keys())}"
             )
         except Exception as e:
             self.logger.warning(f"Failed to load metadata: {e}")
-    
+
     async def _save_collect_time(self, group: str, collect_time: datetime) -> None:
         """保存采集时间到 MongoDB"""
         try:
@@ -174,21 +169,21 @@ class MultiSourceCollector(BaseCollector):
             self._last_collect_time[group] = collect_time
         except Exception as e:
             self.logger.warning(f"Failed to save collect time for {group}: {e}")
-    
+
     async def _should_collect_group(self, group: str) -> bool:
         """判断分组是否需要采集"""
         # 确保元数据已加载
         await self._load_metadata()
-        
+
         interval_minutes = GROUP_INTERVALS.get(group, 10)
         last_time = self._last_collect_time.get(group)
-        
+
         if last_time is None:
             return True
-        
+
         elapsed = (datetime.utcnow() - last_time).total_seconds() / 60
         return elapsed >= interval_minutes
-    
+
     async def collect(self) -> Dict[str, Any]:
         """
         执行采集
@@ -196,21 +191,21 @@ class MultiSourceCollector(BaseCollector):
         检查每个分组是否到达采集时间，只采集需要更新的分组。
         """
         trace_id = uuid.uuid4().hex[:8]
-        
+
         # 找出需要采集的分组
         groups_to_collect = []
         for group in GROUP_INTERVALS.keys():
             if await self._should_collect_group(group):
                 groups_to_collect.append(group)
-        
+
         if not groups_to_collect:
             self.logger.debug(f"[{trace_id}] No groups need collection at this time")
             return {"count": 0, "groups_collected": []}
-        
+
         self.logger.info(
             f"[{trace_id}] Collecting groups: {groups_to_collect}"
         )
-        
+
         total_result = {
             "count": 0,
             "total_fetched": 0,
@@ -218,7 +213,7 @@ class MultiSourceCollector(BaseCollector):
             "groups_collected": [],
             "errors": [],
         }
-        
+
         for group in groups_to_collect:
             try:
                 # 优先使用上次采集时间，没有则使用固定时间范围
@@ -242,35 +237,35 @@ class MultiSourceCollector(BaseCollector):
                         save_to_db=True,
                         trace_id=trace_id,
                     )
-                
+
                 # 更新上次采集时间 (持久化到 MongoDB)
                 await self._save_collect_time(group, datetime.utcnow())
-                
+
                 total_result["count"] += result.new_count
                 total_result["total_fetched"] += result.total_fetched
                 total_result["duplicate_count"] += result.duplicate_count
                 total_result["groups_collected"].append(group)
-                
+
                 if result.errors:
                     total_result["errors"].extend(result.errors)
-                
+
                 self.logger.info(
                     f"[{trace_id}] Group '{group}' done: "
                     f"fetched={result.total_fetched}, new={result.new_count}"
                 )
-                
+
             except Exception as e:
                 self.logger.error(f"[{trace_id}] Group '{group}' failed: {e}")
                 total_result["errors"].append(f"{group}: {str(e)}")
-        
+
         self.logger.info(
             f"[{trace_id}] Collection done: "
             f"groups={total_result['groups_collected']}, "
             f"new={total_result['count']}"
         )
-        
+
         return total_result
-    
+
     async def collect_group(
         self,
         group: str,
@@ -288,7 +283,7 @@ class MultiSourceCollector(BaseCollector):
         # 更新上次采集时间 (持久化到 MongoDB)
         await self._save_collect_time(group, datetime.utcnow())
         return result
-    
+
     async def collect_source(
         self,
         source_id: str,
@@ -304,7 +299,7 @@ class MultiSourceCollector(BaseCollector):
             save_to_db=True,
             trace_id=trace_id,
         )
-    
+
     async def collect_all(
         self,
         since_hours: int = 1,
@@ -323,12 +318,12 @@ class MultiSourceCollector(BaseCollector):
         for group in GROUP_INTERVALS.keys():
             await self._save_collect_time(group, now)
         return result
-    
+
     async def get_stats(self, trace_id: Optional[str] = None) -> Dict[str, Any]:
         """获取统计信息"""
         # 确保元数据已加载
         await self._load_metadata()
-        
+
         stats = await self._inner.get_stats(trace_id=trace_id)
         stats["group_intervals"] = GROUP_INTERVALS
         stats["last_collect_time"] = {
@@ -336,17 +331,17 @@ class MultiSourceCollector(BaseCollector):
             for group, t in self._last_collect_time.items()
         }
         return stats
-    
+
     @classmethod
     def get_available_sources(cls) -> List[Dict[str, str]]:
         """获取可用的采集源列表"""
         return _MultiSourceNewsCollector.get_available_sources()
-    
+
     @classmethod
     def get_groups(cls) -> Dict[str, List[str]]:
         """获取所有分组"""
         return _MultiSourceNewsCollector.get_groups()
-    
+
     @classmethod
     def get_group_intervals(cls) -> Dict[str, int]:
         """获取分组采集间隔"""

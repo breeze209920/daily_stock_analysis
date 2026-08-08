@@ -124,7 +124,7 @@ describe('MarketWeatherRadar', () => {
 
     expect(getWeatherMock).toHaveBeenCalled();
     expect(forecastMock).toHaveBeenCalledWith(expect.objectContaining({ stockCode: 'sh000001', modelType: 'kronos-mini' }));
-    expect(screen.getByText('☀️ 晴天')).toBeInTheDocument();
+    expect(screen.getByText('☀️ 晴')).toBeInTheDocument();
     expect(screen.getByText('今日市场情绪偏暖')).toBeInTheDocument();
   });
 
@@ -202,7 +202,8 @@ describe('MarketWeatherRadar', () => {
 
   it('renders children in the control area', async () => {
     render(<MarketWeatherRadar score={75}><div>系统控制区</div></MarketWeatherRadar>);
-    expect(screen.getByText('系统控制区')).toBeInTheDocument();
+    // 桌面与手机端各渲染一份 children（系统控制区）
+    expect(screen.getAllByText('系统控制区').length).toBeGreaterThan(0);
   });
 
   it('handles weather fetch failures gracefully', async () => {
@@ -216,7 +217,7 @@ describe('MarketWeatherRadar', () => {
 
   it('renders a sparkline when history scores are provided', () => {
     render(<MarketWeatherRadar score={75} historyScores={[10, 20, 30]} />);
-    expect(screen.getByText('近期走势')).toBeInTheDocument();
+    expect(screen.getByText('近期')).toBeInTheDocument();
   });
 
   it('clears system cache before refreshing weather', async () => {

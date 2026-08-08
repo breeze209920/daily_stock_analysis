@@ -4,11 +4,10 @@ import type {
   ReportMeta,
   ReportSummary as ReportSummaryType,
 } from '../../types/analysis';
-import { Badge, Button, Card, ScoreGauge } from '../common';
+import { Badge, Card, ScoreGauge } from '../common';
 import { formatDateTime } from '../../utils/format';
 import { getMarketPhaseSummaryLabel, getPartialBarLabel } from '../../utils/marketPhase';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
-import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { useRealtimeQuote } from '../../hooks';
 import { RefreshCw } from 'lucide-react';
 
@@ -84,12 +83,6 @@ interface ReportOverviewProps {
   summary: ReportSummaryType;
   details?: ReportDetailsType;
   isHistory?: boolean;
-  watchlist?: {
-    isInWatchlist: (code: string) => boolean;
-    onToggle: (code: string) => void;
-    isActioning: boolean;
-    actionMessage: string | null;
-  };
   /**
    * Kronos 预测 / 实时行情同步过来的最新价格，优先级高于实时轮询和历史快照。
    */
@@ -105,13 +98,12 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
   meta,
   summary,
   details,
-  watchlist,
   overridePrice,
   overrideChangePct,
 }) => {
-  const { t } = useUiLanguage();
-  const reportLanguage = normalizeReportLanguage(meta.reportLanguage);
-  const text = getReportText(reportLanguage);
+  const { reportLanguage } = meta;
+  const normalizedLanguage = normalizeReportLanguage(reportLanguage);
+  const text = getReportText(normalizedLanguage);
   
   // ---- 实时行情轮询机制 ----
   const { quote: liveQuote, refresh: refreshQuote, isLoading: isQuoteLoading } = useRealtimeQuote(
@@ -249,32 +241,12 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             · 移动端：grid-cols-2 横排，紧跟股票头部之后，无需滚动到底
             · 桌面端（lg+）：flex-col 垂直堆叠，显式固定在 col 3 / row 1，跨越所有行 */}
         <div className="grid grid-cols-2 gap-4 lg:flex lg:flex-col lg:space-y-4 lg:col-start-3 lg:row-start-1 lg:row-span-3">
-          {watchlist && meta.reportType !== 'market_review' && (
-            <Card variant="glass" padding="sm" className="home-panel-card group hover:-translate-y-1 transition-transform duration-300">
-              <div className="text-center space-y-3">
-                <span className="label-uppercase">{t('report.watchlist')}</span>
-                <div className="text-xs text-muted-text font-mono">{meta.stockCode}</div>
-                <Button
-                  variant={watchlist.isInWatchlist(meta.stockCode) ? 'danger-subtle' : 'secondary'}
-                  size="sm"
-                  isLoading={watchlist.isActioning}
-                  onClick={() => watchlist.onToggle(meta.stockCode)}
-                  className="w-full text-xs"
-                >
-                  {watchlist.isInWatchlist(meta.stockCode) ? t('report.removeFromWatchlist') : t('report.addToWatchlist')}
-                </Button>
-                {watchlist.actionMessage && (
-                  <p className="text-[11px] text-secondary-text animate-in fade-in">{watchlist.actionMessage}</p>
-                )}
-              </div>
-            </Card>
-          )}
-          {/* 无自选时 col-span-2 保证仪表盘独占全行（移动端）；有自选时各占一列 */}
+          {/* 无对账按钮时 col-span-2 保证仪表盘独占全行（移动端）；有按钮时各占一列 */}
           <Card
             variant="glass"
             padding="md"
             className={`home-panel-card home-rail-card group hover:-translate-y-1 transition-transform duration-300 !overflow-visible${
-              !watchlist || meta.reportType === 'market_review' ? ' col-span-2' : ''
+              meta.reportType === 'market_review' ? ' col-span-2' : ''
             }`}
           >
             <div className="text-center">
@@ -332,11 +304,11 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 <div className="home-insight-icon w-8 h-8 rounded-lg bg-warning/10 flex items-center justify-center flex-shrink-0">
                   {/* 根据趋势预测文字动态显示方向图标 */}
                   {/上涨|看多|bullish|上行|反弹|上升/i.test(summary.trendPrediction ?? '') ? (
-                    <svg className="w-4 h-4 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" style={{ color: 'var(--home-price-up)' }}>
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M5 10l7-7m0 0l7 7m-7-7v18" />
                     </svg>
                   ) : /下跌|看空|bearish|下行|回调|下降/i.test(summary.trendPrediction ?? '') ? (
-                    <svg className="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" style={{ color: 'var(--home-price-down)' }}>
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
                     </svg>
                   ) : (

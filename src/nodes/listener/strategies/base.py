@@ -34,13 +34,13 @@ class BaseStrategy(ABC):
                 # ...
                 return alerts
     """
-    
+
     @property
     @abstractmethod
     def strategy_type(self) -> str:
         """策略类型标识"""
         raise NotImplementedError
-    
+
     @abstractmethod
     async def evaluate(
         self,
@@ -60,7 +60,7 @@ class BaseStrategy(ABC):
             触发的预警列表
         """
         raise NotImplementedError
-    
+
     def _get_watch_stocks(
         self,
         subscription: StrategySubscription,
@@ -86,7 +86,7 @@ class BaseStrategy(ABC):
                 for ts_code, quote in snapshot.quotes.items()
                 if ts_code in subscription.watch_list
             }
-        
+
         # 过滤 ST 股票
         if exclude_st:
             stocks = {
@@ -94,9 +94,9 @@ class BaseStrategy(ABC):
                 for ts_code, quote in stocks.items()
                 if not self._is_st_stock(quote)
             }
-        
+
         return stocks
-    
+
     def _is_st_stock(self, quote: Dict[str, Any]) -> bool:
         """
         判断是否为 ST 股票
@@ -106,17 +106,17 @@ class BaseStrategy(ABC):
         name = quote.get("name", "")
         if not name:
             return False
-        
+
         # ST 股票名称特征
         st_patterns = ["ST", "*ST", "S*ST", "SST", "S"]
         name_upper = name.upper()
-        
+
         for pattern in st_patterns:
             if name_upper.startswith(pattern):
                 return True
-        
+
         return False
-    
+
     def _create_alert(
         self,
         subscription: StrategySubscription,

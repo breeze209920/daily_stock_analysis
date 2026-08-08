@@ -10,10 +10,9 @@ import logging
 from typing import Optional
 import requests
 import time
-import re
 
 from src.config import Config
-
+from src.formatters import format_telegram_markdown, chunk_markdown_preserving_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +107,7 @@ class TelegramSender:
     ) -> bool:
         """Send a single Telegram message with exponential backoff retry (Fixes #287)"""
         # Convert Markdown to Telegram-compatible format
-        telegram_text = self._convert_to_telegram_markdown(text)
+        telegram_text = format_telegram_markdown(text)
 
         payload = {
             "chat_id": chat_id,
@@ -242,40 +241,14 @@ class TelegramSender:
         timeout_seconds: Optional[float] = None,
     ) -> bool:
         """分段发送长 Telegram 消息"""
-        # 按段落分割
-        sections = content.split("\n---\n")
-
-        current_chunk = []
-        current_length = 0
+        chunks = chunk_markdown_preserving_blocks(content, max_length)
         all_success = True
-        chunk_index = 1
-
-        for section in sections:
-            section_length = len(section) + 5  # +5 for "\n---\n"
-
-            if current_length + section_length > max_length:
-                # 发送当前块
-                if current_chunk:
-                    chunk_content = "\n---\n".join(current_chunk)
-                    logger.info(f"发送 Telegram 消息块 {chunk_index}...")
-                    if not self._send_telegram_message(api_url, chat_id, chunk_content, message_thread_id, timeout_seconds=timeout_seconds):
-                        all_success = False
-                    chunk_index += 1
-
-                # 重置
-                current_chunk = [section]
-                current_length = section_length
-            else:
-                current_chunk.append(section)
-                current_length += section_length
-
-        # 发送最后一块
-        if current_chunk:
-            chunk_content = "\n---\n".join(current_chunk)
-            logger.info(f"发送 Telegram 消息块 {chunk_index}...")
-            if not self._send_telegram_message(api_url, chat_id, chunk_content, message_thread_id, timeout_seconds=timeout_seconds):
+        
+        for i, chunk in enumerate(chunks):
+            logger.info(f"发送 Telegram 消息块 {i + 1}/{len(chunks)}...")
+            if not self._send_telegram_message(api_url, chat_id, chunk, message_thread_id, timeout_seconds=timeout_seconds):
                 all_success = False
-
+                
         return all_success
 
     def _send_telegram_photo(self, image_bytes: bytes) -> bool:
@@ -300,40 +273,3 @@ class TelegramSender:
         except Exception as e:
             logger.error("Telegram 图片发送异常: %s", e)
             return False
-
-    def _convert_to_telegram_markdown(self, text: str) -> str:
-        """
-        将标准 Markdown 转换为 Telegram 支持的格式
-
-        Telegram Markdown 限制：
-        - 不支持 # 标题
-        - 使用 *bold* 而非 **bold**
-        - 使用 _italic_
-        """
-        result = text
-
-        # 移除 # 标题标记（Telegram 不支持）
-        result = re.sub(r'^#{1,6}\s+', '', result, flags=re.MULTILINE)
-
-        # 转换 **bold** 为 *bold*
-        result = re.sub(r'\*\*(.+?)\*\*', r'*\1*', result)
-
-        # Escape special characters for Telegram Markdown, but preserve link syntax [text](url)
-        # Step 1: temporarily protect markdown links
-        import uuid as _uuid
-        _link_placeholder = f"__LINK_{_uuid.uuid4().hex[:8]}__"
-        _links = []
-        def _save_link(m):
-            _links.append(m.group(0))
-            return f"{_link_placeholder}{len(_links) - 1}"
-        result = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', _save_link, result)
-
-        # Step 2: escape remaining special chars
-        for char in ['[', ']', '(', ')']:
-            result = result.replace(char, f'\\{char}')
-
-        # Step 3: restore links
-        for i, link in enumerate(_links):
-            result = result.replace(f"{_link_placeholder}{i}", link)
-
-        return result

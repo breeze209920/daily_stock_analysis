@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { type AxiosRequestConfig } from 'axios';
 import { API_BASE_URL } from '../utils/constants';
 import { attachParsedApiError } from './error';
 import { useGlobalAlertStore } from '../stores/globalAlertStore';
@@ -12,44 +12,168 @@ const apiClient = axios.create({
   },
 });
 
+// ─── 网络故障韧性策略 ──────────────────────────────────────────────────────
+// 瞬时网络故障（断网抖动 / 超时 / DNS 失败等）静默自动重试：
+// 仅对幂等请求（GET/HEAD/OPTIONS/PUT/DELETE）重试，避免重复提交产生副作用；
+// 自动重试全部失败后，非 silent（后台轮询/被动刷新）请求才弹全局提示。
+const IDEMPOTENT_METHODS = new Set(['get', 'head', 'options', 'put', 'delete']);
+const MAX_NETWORK_RETRY = 2;
+const NETWORK_RETRY_DELAYS = [600, 1600];
+
+// 全局网络异常弹窗冷却：短时间多个请求同时失败只弹一次，避免频繁打断浏览。
+const NETWORK_ALERT_COOLDOWN_MS = 10_000;
+
+const NETWORK_ERROR_CODES = new Set([
+  'ECONNABORTED', // axios 超时
+  'ERR_NETWORK', // 浏览器断网 / 连接失败
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+  'ERR_CONNECTION_REFUSED',
+  'ERR_CONNECTION_TIMED_OUT',
+  'ERR_NAME_NOT_RESOLVED',
+]);
+
+let lastNetworkAlertShownAt = 0;
+
+// 静默轮询连续 401 阈值：会话失效时后台轮询静默失败不会打断用户，
+// 连续多次失败后弹一次登录提示，避免「界面可用但写操作全部静默失效」。
+const MAX_SILENT_401_BEFORE_ALERT = 3;
+let consecutiveSilent401s = 0;
+
+const sleep = (ms: number) => new Promise((resolve) => globalThis.setTimeout(resolve, ms));
+
+/** 是否为可自动恢复的瞬时网络故障（已有 HTTP 响应或用户主动取消不算） */
+function isTransientNetworkError(error: unknown): boolean {
+  const candidate = error as { response?: unknown; code?: string };
+  if (candidate.response) return false;
+  const code = candidate.code;
+  if (code === 'ERR_CANCELED') return false; // 用户主动中止，不算故障
+  if (code === undefined) return true; // 无响应且无明确 code：按连接类故障处理（兼容旧行为）
+  return NETWORK_ERROR_CODES.has(code);
+}
+
+/** 幂等方法才允许自动重试，避免重复提交产生副作用 */
+function isIdempotentMethod(config: AxiosRequestConfig | undefined): boolean {
+  const method = String(config?.method ?? 'get').toLowerCase();
+  return IDEMPOTENT_METHODS.has(method);
+}
+
+/** 网络异常重试回调：失败时重新展示弹窗（绕过冷却，供用户手动重试后仍失败反馈） */
+function buildNetworkRetryCallback(config: AxiosRequestConfig | undefined): (() => void) | undefined {
+  if (!config) return undefined;
+  const retry = () => {
+    void apiClient.request(config).catch(() => {
+      useGlobalAlertStore.getState().showAlert('network_error', retry);
+    });
+  };
+  return retry;
+}
+
+/** 根据 axios 错误码给出更精准的用户提示（超时 vs 断网 vs 连接被拒） */
+function networkAlertDetail(error: unknown): string {
+  const code = (error as { code?: string })?.code;
+  if (code === 'ECONNABORTED') {
+    return '请求超时，服务器响应较慢，系统已自动重试。请稍后再试。';
+  }
+  if (code === 'ECONNREFUSED' || code === 'ERR_CONNECTION_REFUSED') {
+    return '无法连接服务器（连接被拒绝），服务可能正在重启，请稍后重试。';
+  }
+  return '无法连接服务器，请检查网络设置后重试，或稍后再试。';
+}
+
+/** 网络异常弹窗防抖：冷却期内或已展示时不重复打断浏览 */
+function showNetworkAlertDebounced(retryCallback?: () => void, error?: unknown) {
+  const store = useGlobalAlertStore.getState();
+  const now = Date.now();
+  if (store.alertType === 'network_error') return;
+  if (now - lastNetworkAlertShownAt < NETWORK_ALERT_COOLDOWN_MS) return;
+  lastNetworkAlertShownAt = now;
+  store.showAlert('network_error', retryCallback, error ? networkAlertDetail(error) : undefined);
+}
+
+/**
+ * 测试辅助：重置全局网络弹窗冷却状态，避免用例之间互相影响。
+ * 仅供测试使用，业务代码请勿调用。
+ */
+export function resetNetworkAlertStateForTests() {
+  lastNetworkAlertShownAt = 0;
+  consecutiveSilent401s = 0;
+}
+
 apiClient.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    // 处理网络请求本身异常（如断网、被拦截器阻断等情况导致 response 不存在）或超时
-    if (!error.response || error.code === 'ECONNABORTED' || error.code === 'ERR_NETWORK') {
-      const store = useGlobalAlertStore.getState();
-      
-      // 捕获请求配置，用于重试
-      const config = error.config;
-      const retryCallback = config ? () => {
-        return apiClient.request(config);
-      } : undefined;
-      
-      if (!(error.config as Record<string, unknown>)?.silent) {
-        store.showAlert('network_error', retryCallback);
+  (response) => {
+    // 任意成功响应说明会话有效，重置静默 401 计数
+    consecutiveSilent401s = 0;
+    // 网络已恢复：自动关闭网络异常弹窗，避免用户手动操作（弱网恢复场景）
+    if (useGlobalAlertStore.getState().alertType === 'network_error') {
+      useGlobalAlertStore.getState().hideAlert();
+    }
+    return response;
+  },
+  async (error) => {
+    const config = error?.config as AxiosRequestConfig | undefined;
+    const retryCount = config?.__retryCount ?? 0;
+
+    // 瞬时网络故障自动重试：幂等请求最多 2 次、间隔递增。
+    // 重试请求若再次失败会重新进入本拦截器，由 __retryCount 标记控制总次数，
+    // 重试耗尽后落到下方统一处理（弹窗 / 静默）。
+    if (
+      config &&
+      isTransientNetworkError(error) &&
+      isIdempotentMethod(config) &&
+      retryCount < MAX_NETWORK_RETRY
+    ) {
+      const delay = NETWORK_RETRY_DELAYS[retryCount] ?? NETWORK_RETRY_DELAYS[NETWORK_RETRY_DELAYS.length - 1];
+      await sleep(delay);
+      return apiClient.request({ ...config, __retryCount: retryCount + 1 });
+    }
+
+    // 网络请求本身异常（断网 / 超时等，自动重试已耗尽）
+    if (isTransientNetworkError(error)) {
+      if (!config?.silent) {
+        showNetworkAlertDebounced(buildNetworkRetryCallback(config), error);
       }
       attachParsedApiError(error);
       return Promise.reject(error);
     }
 
-    const isSilent = (error.config as Record<string, unknown>)?.silent;
+    const isSilent = config?.silent;
 
-    if (error.response?.status === 401 && !isSilent) {
-      const store = useGlobalAlertStore.getState();
+    if (error.response?.status === 401) {
       const errType = error.response.data?.error;
-      
-      if (errType === 'no_token') {
-        store.showAlert('no_token');
+
+      if (isSilent) {
+        // 后台轮询静默 401：单次竞态（如首页预拉先于登录）不打断用户；
+        // 连续失败达到阈值说明会话已失效，弹一次登录提示。
+        consecutiveSilent401s += 1;
+        if (consecutiveSilent401s >= MAX_SILENT_401_BEFORE_ALERT) {
+          consecutiveSilent401s = 0;
+          useGlobalAlertStore
+            .getState()
+            .showAlert(errType === 'no_token' ? 'no_token' : 'token_expired');
+        }
       } else {
-        store.showAlert('token_expired');
+        consecutiveSilent401s = 0;
+        const store = useGlobalAlertStore.getState();
+
+        if (errType === 'no_token') {
+          store.showAlert('no_token');
+        } else {
+          store.showAlert('token_expired');
+        }
       }
-      
+
       // 停止自动重定向，将其交给弹窗组件内处理
     } else if (error.response?.status === 402 && !isSilent) {
       useGlobalAlertStore.getState().showAlert('payment_required');
     } else if ((error.response?.status === 502 || error.response?.status === 503) && !isSilent) {
       const config = error.config;
-      const retryCallback = config ? () => apiClient.request(config) : undefined;
+      const retryCallback = config
+        ? () => {
+            void apiClient.request(config);
+          }
+        : undefined;
       useGlobalAlertStore.getState().showAlert('gateway_error', retryCallback);
     }
     attachParsedApiError(error);

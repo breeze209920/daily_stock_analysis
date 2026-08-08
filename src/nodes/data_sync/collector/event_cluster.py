@@ -34,38 +34,38 @@ class EventFingerprint:
     action: str           # 动作 (发布/涨跌/收购)
     time_ref: str         # 时间参照 (今日/本周/Q1)
     keywords: List[str]   # 关键词
-    
+
     @property
     def fingerprint_hash(self) -> str:
         """生成指纹哈希"""
         text = f"{self.subject}:{self.action}:{self.time_ref}"
         return hashlib.md5(text.encode('utf-8')).hexdigest()
-    
+
     def similarity(self, other: "EventFingerprint") -> float:
         """计算与另一个指纹的相似度"""
         score = 0.0
-        
+
         # 主体相似度 (权重 0.4)
         if self.subject == other.subject:
             score += 0.4
         elif self._fuzzy_match(self.subject, other.subject):
             score += 0.2
-        
+
         # 动作相似度 (权重 0.3)
         if self.action == other.action:
             score += 0.3
         elif self._fuzzy_match(self.action, other.action):
             score += 0.15
-        
+
         # 关键词重叠 (权重 0.3)
         if self.keywords and other.keywords:
             overlap = len(set(self.keywords) & set(other.keywords))
             total = len(set(self.keywords) | set(other.keywords))
             if total > 0:
                 score += 0.3 * (overlap / total)
-        
+
         return score
-    
+
     def _fuzzy_match(self, s1: str, s2: str) -> bool:
         """模糊匹配"""
         return s1 in s2 or s2 in s1
@@ -74,35 +74,35 @@ class EventFingerprint:
 class NewsEvent(BaseModel):
     """新闻事件 (聚类后的事件)"""
     id: str = Field(default="")
-    
+
     # 事件信息
     title: str = Field(description="事件标题")
     summary: str = Field(default="", description="事件摘要")
     importance: EventImportance = Field(default=EventImportance.MEDIUM)
-    
+
     # 关联
     category: str = Field(default="general", description="事件分类")
     ts_codes: List[str] = Field(default_factory=list, description="关联股票")
     tags: List[str] = Field(default_factory=list, description="标签")
-    
+
     # 事件指纹
     fingerprint: Optional[Dict[str, Any]] = Field(default=None)
     fingerprint_hash: str = Field(default="")
-    
+
     # 关联新闻
     primary_news_id: str = Field(default="", description="主新闻ID")
     primary_news_priority: int = Field(default=2, description="主新闻源优先级")
     related_news_ids: List[str] = Field(default_factory=list, description="相关新闻ID")
     news_count: int = Field(default=1, description="新闻数量")
-    
+
     # 时间
     event_time: Optional[datetime] = Field(default=None, description="事件发生时间")
     first_report_time: Optional[datetime] = Field(default=None, description="首次报道时间")
     last_update_time: Optional[datetime] = Field(default=None, description="最后更新时间")
-    
+
     # 元数据
     sources: List[str] = Field(default_factory=list, description="来源列表")
-    
+
     # ========== 炒股关键信息 (LLM 批量增强) ==========
     sentiment: Optional[str] = Field(default=None, description="情绪: positive/negative/neutral")
     sentiment_score: float = Field(default=0.0, description="情绪分数 -1.0 ~ 1.0")
@@ -110,7 +110,7 @@ class NewsEvent(BaseModel):
     related_sectors: List[str] = Field(default_factory=list, description="关联板块")
     policy_level: Optional[str] = Field(default=None, description="政策级别: central/ministry/local/company")
     enriched_at: Optional[datetime] = Field(default=None, description="LLM增强时间")
-    
+
 
 @dataclass
 class ClusterResult:
@@ -150,7 +150,7 @@ class EventClusterEngine:
         # 单条新闻提取指纹
         fingerprint = await engine.extract_fingerprint(news_item)
     """
-    
+
     def __init__(
         self,
         similarity_threshold: float = 0.7,
@@ -159,11 +159,11 @@ class EventClusterEngine:
         self.similarity_threshold = similarity_threshold
         self.time_window = timedelta(hours=time_window_hours)
         self.logger = logging.getLogger("src.collector.EventClusterEngine")
-        
+
         self._llm_service = None
         self._mongo_manager = None
         self._milvus_manager = None
-    
+
     async def _get_llm_service(self):
         """获取 LLM 服务实例"""
         if self._llm_service is None:
@@ -171,7 +171,7 @@ class EventClusterEngine:
             self._llm_service = LLMService()
             await self._llm_service.initialize()
         return self._llm_service
-    
+
     async def _get_mongo(self):
         if self._mongo_manager is None:
             from src.agent_core.managers import mongo_manager
@@ -179,7 +179,7 @@ class EventClusterEngine:
                 await mongo_manager.initialize()
             self._mongo_manager = mongo_manager
         return self._mongo_manager
-    
+
     async def _get_milvus(self):
         if self._milvus_manager is None:
             from src.agent_core.managers import milvus_manager
@@ -187,7 +187,7 @@ class EventClusterEngine:
                 await milvus_manager.initialize()
             self._milvus_manager = milvus_manager
         return self._milvus_manager
-    
+
     async def extract_fingerprint(
         self,
         title: str,
@@ -200,7 +200,7 @@ class EventClusterEngine:
         使用 LLMService 的模板系统和自动解析功能
         """
         llm = await self._get_llm_service()
-        
+
         try:
             # 打印调试信息
             content_preview = content[:100] if content else "(空)"
@@ -209,29 +209,29 @@ class EventClusterEngine:
                 f"  title: {title[:50]}...\n"
                 f"  content: {content_preview}..."
             )
-            
+
             # 使用 event_extract 模板，自动解析 JSON
             result = await llm.invoke_and_parse(
                 template_name="event_extract",
                 title=title,
                 content=content[:1000] if content else "",
             )
-            
+
             if not result:
                 self.logger.warning(f"[{trace_id}] LLM returned empty or invalid response")
                 return None, None
-            
+
             return EventFingerprint(
                 subject=result.get("subject", ""),
                 action=result.get("action", ""),
                 time_ref=result.get("time_ref", ""),
                 keywords=result.get("keywords", []),
             ), result
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Extract fingerprint error: {e}")
             return None, None
-    
+
     async def find_similar_event(
         self,
         fingerprint: EventFingerprint,
@@ -241,9 +241,9 @@ class EventClusterEngine:
         查找相似的已有事件
         """
         mongo = await self._get_mongo()
-        
+
         cutoff = datetime.utcnow() - self.time_window
-        
+
         try:
             # 先按指纹哈希精确匹配
             event = await mongo.find_one(
@@ -255,7 +255,7 @@ class EventClusterEngine:
             )
             if event:
                 return NewsEvent(**event)
-            
+
             # 再按关键词模糊匹配
             events = await mongo.find_many(
                 "news_events",
@@ -265,7 +265,7 @@ class EventClusterEngine:
                 },
                 limit=20,
             )
-            
+
             for event_doc in events:
                 existing_fp = EventFingerprint(
                     subject=event_doc.get("fingerprint", {}).get("subject", ""),
@@ -273,16 +273,16 @@ class EventClusterEngine:
                     time_ref=event_doc.get("fingerprint", {}).get("time_ref", ""),
                     keywords=event_doc.get("fingerprint", {}).get("keywords", []),
                 )
-                
+
                 if fingerprint.similarity(existing_fp) >= self.similarity_threshold:
                     return NewsEvent(**event_doc)
-            
+
             return None
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Find similar event error: {e}")
             return None
-    
+
     async def create_or_merge_event(
         self,
         news_id: str,
@@ -309,17 +309,17 @@ class EventClusterEngine:
             (event, is_new)
         """
         mongo = await self._get_mongo()
-        
+
         existing = await self.find_similar_event(fingerprint, trace_id)
-        
+
         if existing:
             # 检查是否需要替换主新闻 (新新闻优先级更高)
             should_replace_primary = news_priority > existing.primary_news_priority
-            
+
             if should_replace_primary:
                 # 原主新闻降级为相关新闻
                 old_primary_id = existing.primary_news_id
-                
+
                 # 更新事件: 替换主新闻
                 existing.related_news_ids.append(old_primary_id)
                 existing.primary_news_id = news_id
@@ -329,7 +329,7 @@ class EventClusterEngine:
                 existing.last_update_time = datetime.utcnow()
                 if news_source not in existing.sources:
                     existing.sources.append(news_source)
-                
+
                 await mongo.update_one(
                     "news_events",
                     {"id": existing.id},
@@ -345,14 +345,14 @@ class EventClusterEngine:
                         "$addToSet": {"sources": news_source},
                     }
                 )
-                
+
                 # 原主新闻降级
                 await mongo.update_one(
                     "news",
                     {"id": old_primary_id},
                     {"$set": {"is_primary": False}}
                 )
-                
+
                 # 新新闻成为主新闻
                 await mongo.update_one(
                     "news",
@@ -365,12 +365,12 @@ class EventClusterEngine:
                         }
                     }
                 )
-                
+
                 self.logger.info(
                     f"[{trace_id}] Primary news replaced: {old_primary_id} -> {news_id} "
                     f"(priority {existing.primary_news_priority} -> {news_priority})"
                 )
-                
+
             else:
                 # 普通合并，不替换主新闻
                 existing.related_news_ids.append(news_id)
@@ -378,7 +378,7 @@ class EventClusterEngine:
                 existing.last_update_time = datetime.utcnow()
                 if news_source not in existing.sources:
                     existing.sources.append(news_source)
-                
+
                 await mongo.update_one(
                     "news_events",
                     {"id": existing.id},
@@ -389,7 +389,7 @@ class EventClusterEngine:
                         "$addToSet": {"sources": news_source},
                     }
                 )
-                
+
                 # 标记新闻为已聚类
                 await mongo.update_one(
                     "news",
@@ -402,9 +402,9 @@ class EventClusterEngine:
                         }
                     }
                 )
-            
+
             return existing, False
-        
+
         # 创建新事件
         event = NewsEvent(
             id=f"evt_{fingerprint.fingerprint_hash[:16]}",
@@ -427,9 +427,9 @@ class EventClusterEngine:
             last_update_time=datetime.utcnow(),
             sources=[news_source],
         )
-        
+
         await mongo.insert_one("news_events", event.model_dump())
-        
+
         # 标记新闻为主新闻
         await mongo.update_one(
             "news",
@@ -442,16 +442,16 @@ class EventClusterEngine:
                 }
             }
         )
-        
+
         # 为主新闻生成向量并入库 Milvus
         await self._generate_and_store_vector(
             news_id=news_id,
             event=event,
             trace_id=trace_id,
         )
-        
+
         return event, True
-    
+
     async def _generate_and_store_vector(
         self,
         news_id: str,
@@ -466,19 +466,19 @@ class EventClusterEngine:
         """
         mongo = await self._get_mongo()
         milvus = await self._get_milvus()
-        
+
         try:
             # 获取新闻详情
             news_doc = await mongo.find_one("news", {"id": news_id})
             if not news_doc:
                 return
-            
+
             # 使用 milvus_manager 的 insert_news 方法
             # 它会自动生成向量并存入正确的 collection
             ts_code = event.ts_codes[0] if event.ts_codes else ""
             trade_date = event.first_report_time.strftime("%Y%m%d") if event.first_report_time else datetime.utcnow().strftime("%Y%m%d")
             news_datetime = event.first_report_time.isoformat() if event.first_report_time else ""
-            
+
             vector_id = await milvus.insert_news(
                 ts_code=ts_code,
                 title=event.title,
@@ -487,15 +487,15 @@ class EventClusterEngine:
                 news_datetime=news_datetime,
                 source=event.sources[0] if event.sources else "unknown",
             )
-            
+
             if vector_id:
                 self.logger.debug(f"[{trace_id}] Vector stored for primary news: {news_id}, vector_id={vector_id}")
             else:
                 self.logger.warning(f"[{trace_id}] Failed to store vector for {news_id}")
-            
+
         except Exception as e:
             self.logger.error(f"[{trace_id}] Generate vector error: {e}")
-    
+
     async def process_pending_news(
         self,
         batch_size: int = 50,
@@ -510,10 +510,10 @@ class EventClusterEngine:
         """
         import asyncio
         import time
-        
+
         mongo = await self._get_mongo()
         result = ClusterResult()
-        
+
         # Step 1: 查找待聚类新闻
         t0 = time.time()
         pending_news = await mongo.find_many(
@@ -527,17 +527,17 @@ class EventClusterEngine:
         )
         t1 = time.time()
         self.logger.info(f"[{trace_id}] Step 1 - Query pending news: {len(pending_news)} items, {t1-t0:.2f}s")
-        
+
         result.total_processed = len(pending_news)
-        
+
         if not pending_news:
             return result
-        
+
         # Step 2: 并行提取指纹
         self.logger.info(f"[{trace_id}] Step 2 - Extracting fingerprints (concurrency={max_concurrent})...")
         semaphore = asyncio.Semaphore(max_concurrent)
         extract_count = [0]  # 用列表以便在闭包中修改
-        
+
         async def extract_with_limit(news_doc):
             async with semaphore:
                 news_id = news_doc.get("id", "")
@@ -548,37 +548,37 @@ class EventClusterEngine:
                 if extract_count[0] % 10 == 0:
                     self.logger.info(f"[{trace_id}]   Fingerprint progress: {extract_count[0]}/{len(pending_news)}")
                 return news_doc, fingerprint, llm_result
-        
+
         t2 = time.time()
         tasks = [extract_with_limit(doc) for doc in pending_news]
         fingerprint_results = await asyncio.gather(*tasks, return_exceptions=True)
         t3 = time.time()
         self.logger.info(f"[{trace_id}] Step 2 - Fingerprints extracted: {len(fingerprint_results)} items, {t3-t2:.2f}s")
-        
+
         # Step 3: 串行处理聚类
         self.logger.info(f"[{trace_id}] Step 3 - Clustering...")
         cluster_count = 0
-        
+
         for item in fingerprint_results:
             if isinstance(item, Exception):
                 result.failed += 1
                 continue
-            
+
             news_doc, fingerprint, llm_result = item
             news_id = news_doc.get("id", "")
             title = news_doc.get("title", "")
             content = news_doc.get("content", "")
             source = news_doc.get("source", "")
             source_priority = news_doc.get("source_priority", 2)  # 获取源优先级
-            
+
             cluster_count += 1
             if cluster_count % 10 == 0:
                 self.logger.info(f"[{trace_id}]   Clustering progress: {cluster_count}/{len(fingerprint_results)}")
-            
+
             if not fingerprint:
                 self.logger.warning(f"[{trace_id}] Failed to extract fingerprint: {news_id}")
                 continue
-            
+
             # 创建或合并事件 (传递源优先级)
             event, is_new = await self.create_or_merge_event(
                 news_id=news_id,
@@ -589,16 +589,16 @@ class EventClusterEngine:
                 news_priority=source_priority,
                 trace_id=trace_id,
             )
-            
+
             if is_new:
                 result.new_events += 1
                 result.events.append(event)
             else:
                 result.merged_news += 1
-        
+
         t4 = time.time()
         self.logger.info(f"[{trace_id}] Step 3 - Clustering done: {t4-t3:.2f}s")
-        
+
         # Step 4: LLM 增强（自动对新事件进行增强）
         if result.new_events > 0 or result.merged_news > 0:
             self.logger.info(f"[{trace_id}] Step 4 - LLM enrichment for new/updated events...")
@@ -606,7 +606,7 @@ class EventClusterEngine:
                 # 收集新创建的事件 ID（如果有的话）
                 new_event_ids = [e.id for e in result.events] if result.events else None
                 self.logger.info(f"[{trace_id}] New event IDs to enrich: {new_event_ids}")
-                
+
                 enrich_result = await self.enrich_events_batch(
                     event_ids=new_event_ids if new_event_ids else None,  # None 让它自己查询
                     hours=48,  # 扩大时间范围到 48 小时
@@ -621,7 +621,7 @@ class EventClusterEngine:
                 )
             except Exception as e:
                 self.logger.warning(f"[{trace_id}] Step 4 - Enrichment failed: {e}")
-        
+
         t5 = time.time()
         total_time = t5 - t0
         self.logger.info(
@@ -629,9 +629,9 @@ class EventClusterEngine:
             f"processed={result.total_processed}, new={result.new_events}, merged={result.merged_news}, "
             f"failed={result.failed}, total_time={total_time:.2f}s"
         )
-        
+
         return result
-    
+
     async def get_event_by_id(
         self,
         event_id: str,
@@ -643,7 +643,7 @@ class EventClusterEngine:
         if doc:
             return NewsEvent(**doc)
         return None
-    
+
     async def get_recent_events(
         self,
         hours: int = 24,
@@ -654,27 +654,27 @@ class EventClusterEngine:
     ) -> List[NewsEvent]:
         """获取最近的事件"""
         mongo = await self._get_mongo()
-        
+
         query = {
             "last_update_time": {"$gte": datetime.utcnow() - timedelta(hours=hours)}
         }
-        
+
         if importance:
             query["importance"] = importance.value
         if category:
             query["category"] = category
-        
+
         docs = await mongo.find_many(
             "news_events",
             query,
             limit=limit,
             sort=[("news_count", -1), ("last_update_time", -1)],
         )
-        
+
         return [NewsEvent(**doc) for doc in docs]
-    
+
     # ==================== 低价值事件过滤 ====================
-    
+
     async def filter_low_value_events(
         self,
         hours: int = 24,
@@ -699,19 +699,19 @@ class EventClusterEngine:
             FilterResult: 过滤结果
         """
         from src.agent_src.config import config_manager
-        
+
         mongo = await self._get_mongo()
         result = FilterResult()
-        
+
         # 检查是否启用过滤
         if not config_manager.get("collector.event_filter.enabled", True):
             self.logger.info(f"[{trace_id}] Event filter disabled")
             return result
-        
+
         # 获取过滤配置
         rules_config = config_manager.get("collector.event_filter.rules", {})
         log_filtered = config_manager.get("collector.event_filter.log_filtered", True)
-        
+
         # 查询未增强的事件
         events = await mongo.find_many(
             "news_events",
@@ -723,13 +723,13 @@ class EventClusterEngine:
             limit=500,
             sort=[("news_count", -1)],
         )
-        
+
         if not events:
             self.logger.info(f"[{trace_id}] No events to filter")
             return result
-        
+
         self.logger.info(f"[{trace_id}] Filtering {len(events)} events...")
-        
+
         for event in events:
             priority = event.get("primary_news_priority", 2)
             sectors = event.get("related_sectors", [])
@@ -737,11 +737,11 @@ class EventClusterEngine:
             news_count = event.get("news_count", 1)
             event_id = event.get("id", "")
             title = event.get("title", "")
-            
+
             # 检查是否应该保留（白名单规则）
             keep_config = rules_config.get("always_keep", {})
             should_keep = False
-            
+
             # 优先级 >= P3
             if priority >= keep_config.get("min_priority", 3):
                 should_keep = True
@@ -751,20 +751,20 @@ class EventClusterEngine:
             # 或热点事件（新闻数 >= 阈值）
             elif news_count >= keep_config.get("or_news_count", 3):
                 should_keep = True
-            
+
             if should_keep:
                 result.kept.append(event)
                 continue
-            
+
             # 检查过滤规则
             filter_reason = None
-            
+
             # 规则1: P4/P5 源且无关联板块
             rule1 = rules_config.get("low_priority_no_sector", {})
             if rule1.get("enabled", True):
                 if priority <= rule1.get("max_priority", 2) and not sectors:
                     filter_reason = "low_priority_no_sector"
-            
+
             # 规则2: 低优先级 + 仅影响个股 + 无热度
             if not filter_reason:
                 rule2 = rules_config.get("low_value_individual", {})
@@ -773,18 +773,18 @@ class EventClusterEngine:
                         impact_scope == rule2.get("impact_scope", "stock") and
                         news_count < rule2.get("min_news_count", 2)):
                         filter_reason = "low_value_individual"
-            
+
             if filter_reason:
                 result.filtered.append(event)
                 result.filter_reasons[filter_reason] = result.filter_reasons.get(filter_reason, 0) + 1
-                
+
                 if log_filtered:
                     self.logger.debug(
                         f"[{trace_id}] Filtered event: {title[:40]} "
                         f"(priority={priority}, sectors={len(sectors)}, "
                         f"scope={impact_scope}, news={news_count}, reason={filter_reason})"
                     )
-                
+
                 # 标记为已过滤
                 await mongo.update_one(
                     "news_events",
@@ -797,14 +797,14 @@ class EventClusterEngine:
                 )
             else:
                 result.kept.append(event)
-        
+
         self.logger.info(
             f"[{trace_id}] Event filter done: kept={len(result.kept)}, "
             f"filtered={len(result.filtered)}, reasons={result.filter_reasons}"
         )
-        
+
         return result
-    
+
     async def get_filtered_events(
         self,
         hours: int = 24,
@@ -813,7 +813,7 @@ class EventClusterEngine:
     ) -> List[NewsEvent]:
         """获取被过滤的低价值事件列表"""
         mongo = await self._get_mongo()
-        
+
         docs = await mongo.find_many(
             "news_events",
             {
@@ -823,9 +823,9 @@ class EventClusterEngine:
             limit=limit,
             sort=[("filtered_at", -1)],
         )
-        
+
         return [NewsEvent(**doc) for doc in docs]
-    
+
     async def get_valid_events_for_report(
         self,
         hours: int = 24,
@@ -838,7 +838,7 @@ class EventClusterEngine:
         过滤掉低价值事件，只返回高质量事件
         """
         mongo = await self._get_mongo()
-        
+
         docs = await mongo.find_many(
             "news_events",
             {
@@ -851,11 +851,11 @@ class EventClusterEngine:
             limit=limit,
             sort=[("news_count", -1), ("last_update_time", -1)],
         )
-        
+
         return [NewsEvent(**doc) for doc in docs]
-    
+
     # ==================== LLM 分级增强 ====================
-    
+
     async def enrich_events_batch(
         self,
         event_ids: Optional[List[str]] = None,
@@ -882,19 +882,19 @@ class EventClusterEngine:
         """
         import asyncio
         from src.agent_src.config import config_manager
-        
+
         mongo = await self._get_mongo()
         llm = await self._get_llm_service()
-        
+
         # 获取分级配置
         tiered_config = config_manager.get("collector.llm_enrichment.tiered_strategy", {})
         full_priorities = set(tiered_config.get("full_enrich_priorities", [5, 4]))
         partial_priorities = set(tiered_config.get("partial_enrich_priorities", [3]))
         rule_priorities = set(tiered_config.get("rule_fill_priorities", [2, 1]))
-        
+
         # 获取关键词规则
         keyword_rules = config_manager.get("collector.llm_enrichment.keyword_sector_rules", [])
-        
+
         # 查询未增强的事件（排除低价值事件）
         if event_ids:
             query = {"id": {"$in": event_ids}}
@@ -908,23 +908,23 @@ class EventClusterEngine:
                     {"is_low_value": False},
                 ],
             }
-        
+
         events = await mongo.find_many(
             "news_events",
             query,
             limit=limit,
             sort=[("news_count", -1)],
         )
-        
+
         if not events:
             self.logger.info(f"[{trace_id}] No events to enrich (after low-value filter)")
             return {"full": 0, "partial": 0, "rule": 0, "skip": 0}
-        
+
         self.logger.info(f"[{trace_id}] Tiered enriching {len(events)} events...")
-        
+
         stats = {"full": 0, "partial": 0, "rule": 0, "skip": 0}
         semaphore = asyncio.Semaphore(5)
-        
+
         async def enrich_single(event_doc) -> str:
             """返回增强类型: full/partial/rule/skip"""
             async with semaphore:
@@ -932,7 +932,7 @@ class EventClusterEngine:
                 event_id = event_doc.get("id", "")
                 title = event_doc.get("title", "")
                 existing_sectors = event_doc.get("related_sectors", [])
-                
+
                 try:
                     # P1/P2: 全量 LLM 增强
                     if priority in full_priorities:
@@ -943,7 +943,7 @@ class EventClusterEngine:
                             category=event_doc.get("category", ""),
                             sources=", ".join(event_doc.get("sources", [])),
                         )
-                        
+
                         if result:
                             update_fields = {
                                 "sentiment": result.get("sentiment"),
@@ -960,7 +960,7 @@ class EventClusterEngine:
                                 {"$set": update_fields}
                             )
                             return "full"
-                    
+
                     # P3: 仅未识别板块时调用简化 LLM
                     elif priority in partial_priorities:
                         if not existing_sectors:
@@ -968,7 +968,7 @@ class EventClusterEngine:
                                 template_name="event_sector_only",
                                 title=title,
                             )
-                            
+
                             if result and result.get("sectors"):
                                 # 使用规则补充其他字段
                                 rule_result = self._apply_keyword_rules(title, keyword_rules)
@@ -1002,7 +1002,7 @@ class EventClusterEngine:
                                 {"$set": update_fields}
                             )
                             return "rule"
-                    
+
                     # P4/P5: 纯规则填充
                     elif priority in rule_priorities:
                         rule_result = self._apply_keyword_rules(title, keyword_rules)
@@ -1020,26 +1020,26 @@ class EventClusterEngine:
                             {"$set": update_fields}
                         )
                         return "rule"
-                    
+
                     return "skip"
-                    
+
                 except Exception as e:
                     self.logger.warning(f"[{trace_id}] Enrich event {event_id} failed: {e}")
                     return "skip"
-        
+
         tasks = [enrich_single(doc) for doc in events]
         results = await asyncio.gather(*tasks)
-        
+
         for r in results:
             stats[r] = stats.get(r, 0) + 1
-        
+
         self.logger.info(
             f"[{trace_id}] Tiered enrichment done: "
             f"full={stats['full']}, partial={stats['partial']}, "
             f"rule={stats['rule']}, skip={stats['skip']}"
         )
         return stats
-    
+
     def _apply_keyword_rules(
         self,
         text: str,
@@ -1060,9 +1060,9 @@ class EventClusterEngine:
             "sentiment": "neutral",
             "impact_scope": "stock",
         }
-        
+
         matched_sectors = set()
-        
+
         for rule in rules:
             keywords = rule.get("keywords", [])
             for kw in keywords:
@@ -1070,24 +1070,24 @@ class EventClusterEngine:
                     # 收集板块
                     sectors = rule.get("sectors", [])
                     matched_sectors.update(sectors)
-                    
+
                     # 更新情绪（后匹配的覆盖前面的）
                     sentiment = rule.get("sentiment")
                     if sentiment and sentiment != "neutral":
                         result["sentiment"] = sentiment
-                    
+
                     break
-        
+
         result["sectors"] = list(matched_sectors)[:5]  # 最多5个板块
-        
+
         # 根据板块数量判断影响范围
         if len(result["sectors"]) >= 3:
             result["impact_scope"] = "market"
         elif len(result["sectors"]) >= 1:
             result["impact_scope"] = "sector"
-        
+
         return result
-    
+
     async def get_unenriched_events(
         self,
         hours: int = 24,
@@ -1096,7 +1096,7 @@ class EventClusterEngine:
     ) -> List[NewsEvent]:
         """获取未增强的事件列表"""
         mongo = await self._get_mongo()
-        
+
         docs = await mongo.find_many(
             "news_events",
             {
@@ -1106,5 +1106,5 @@ class EventClusterEngine:
             limit=limit,
             sort=[("news_count", -1)],
         )
-        
+
         return [NewsEvent(**doc) for doc in docs]
