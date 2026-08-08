@@ -285,7 +285,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   style={
                     quote.changePct !== undefined && quote.changePct !== 0 
                       ? { color: quote.changePct > 0 ? 'var(--home-price-up)' : 'var(--home-price-down)' }
-                      : { color: 'var(--foreground)' }
+                      : { color: 'hsl(var(--foreground))' }
                   }
                 >
                   <span className="w-[60px] text-left">{quote.price !== undefined && quote.price !== null ? quote.price.toFixed(2) : '--'}</span> 

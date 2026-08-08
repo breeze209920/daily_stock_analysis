@@ -1146,7 +1146,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                         {/* 数量角标 (类似 iOS 通知角标) */}
                         {count > 0 && (
                           <div className={`absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold tracking-tighter text-white shadow-sm ring-2 ring-background transition-transform ${active ? 'scale-110' : ''}`}
-                               style={{ backgroundColor: active ? 'var(--primary)' : 'var(--danger)' }}>
+                               style={{ backgroundColor: active ? 'hsl(var(--primary))' : 'hsl(var(--danger))' }}>
                             {count > 99 ? '99+' : count}
                           </div>
                         )}
