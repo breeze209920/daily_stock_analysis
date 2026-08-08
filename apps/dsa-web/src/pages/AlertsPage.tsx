@@ -13,6 +13,7 @@ import {
 } from '../components/alerts/AlertRuleList';
 import { AlertTriggerHistory } from '../components/alerts/AlertTriggerHistory';
 import { ApiErrorAlert, AppPage, Card, Drawer, EmptyState, InlineAlert, Loading, PageHeader } from '../components/common';
+import { KLineViewButton } from '../components/charts/KLineViewButton';
 import type {
   AlertNotificationItem,
   AlertRuleCreateRequest,
@@ -418,10 +419,17 @@ const AlertsPage: React.FC = () => {
         {notificationDrawer ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-border/50 bg-surface/40 p-3 text-xs text-secondary-text">
-              触发时间 {formatDateTime(notificationDrawer.trigger.triggeredAt)} · 状态{' '}
-              {notificationDrawer.trigger.status} · 观察值{' '}
-              {formatNullable(notificationDrawer.trigger.observedValue)}
-              {notificationDrawer.trigger.reason ? ` · ${notificationDrawer.trigger.reason}` : ''}
+              <div className="flex items-center justify-between gap-2">
+                <span>
+                  触发时间 {formatDateTime(notificationDrawer.trigger.triggeredAt)} · 状态{' '}
+                  {notificationDrawer.trigger.status} · 观察值{' '}
+                  {formatNullable(notificationDrawer.trigger.observedValue)}
+                </span>
+                <KLineViewButton code={notificationDrawer.trigger.target} showName />
+              </div>
+              {notificationDrawer.trigger.reason ? (
+                <div className="mt-1.5 text-muted-text">{notificationDrawer.trigger.reason}</div>
+              ) : null}
             </div>
             {notificationDrawer.loading ? (
               <Loading label="正在加载通知明细" />

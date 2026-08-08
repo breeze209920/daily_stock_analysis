@@ -2,6 +2,32 @@ import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { StockBarItemComponent } from '../StockBarItem';
 import type { StockBarItem } from '../../../types/analysis';
+import type { RealtimeQuote } from '../../../api/kline';
+
+vi.mock('../../charts/IntradayMiniChart', () => ({
+  IntradayMiniChart: () => <div data-testid="intraday-mini" />,
+}));
+
+const tradingQuote: RealtimeQuote = {
+  stockCode: '600519',
+  stockName: '贵州茅台',
+  price: 1500.5,
+  open: 1490,
+  high: 1510,
+  low: 1480,
+  prevClose: 1490,
+  change: 10.5,
+  changePct: 0.7,
+  volume: 1000,
+  amount: 1500000,
+  turnoverRate: 0.5,
+  volumeRatio: 1.2,
+  marketPhase: 'intraday',
+  tradeDate: '2026-08-09',
+  isTrading: true,
+  updatedAt: '2026-08-09T10:00:00+08:00',
+  dataSource: 'test',
+};
 
 const issue1600Item: StockBarItem = {
   id: 1,
@@ -19,6 +45,31 @@ const issue1600Item: StockBarItem = {
 };
 
 describe('StockBarItemComponent', () => {
+  it('shows the intraday mini chart when the market is trading', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        quote={tradingQuote}
+      />,
+    );
+    expect(screen.getByText('分时')).toBeInTheDocument();
+    expect(screen.getByTestId('intraday-mini')).toBeInTheDocument();
+  });
+
+  it('hides the intraday mini chart when the market is not trading', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText('分时')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('intraday-mini')).not.toBeInTheDocument();
+  });
+
   it('keeps market phase in the meta row instead of the action badge', () => {
     render(
       <StockBarItemComponent

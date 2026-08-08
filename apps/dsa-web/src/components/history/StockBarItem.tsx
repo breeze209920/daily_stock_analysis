@@ -13,6 +13,7 @@ import { motion } from 'framer-motion';
 import { calcCES } from '../../utils/compositeSignal';
 import { calcT0WatchlistSignal } from '../../utils/t0WatchlistSignal';
 import { isQuoteStale } from '../../utils/realtime';
+import { IntradayMiniChart } from '../charts/IntradayMiniChart';
 
 /** 五维评估因子说明：评分 = 五维加权（趋势25%/动量20%/位置20%/量能15%/市场20%） */
 const FACTOR_KEYS = ['trend', 'momentum', 'position', 'volume', 'market'] as const;
@@ -362,6 +363,16 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   <span className="font-mono">{t0Signal.stopHint}</span>
                 </span>
               )}
+            </div>
+          )}
+
+          {/* 迷你分时图：仅开市时展示（非交易时段不拉取，控制请求量） */}
+          {quote?.isTrading && (
+            <div className="mt-1 flex items-center gap-1.5">
+              <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wider text-muted-text/60 select-none">分时</span>
+              <div className="min-w-0 flex-1">
+                <IntradayMiniChart stockCode={item.stockCode} height={36} />
+              </div>
             </div>
           )}
 
