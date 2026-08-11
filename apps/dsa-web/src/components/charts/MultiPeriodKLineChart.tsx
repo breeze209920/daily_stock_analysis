@@ -417,7 +417,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             shape: SIGNAL_SHAPES[s.type] ?? 'circle',
             color: SIGNAL_COLORS[s.type] ?? '#888',
             text: idx === 0 ? ({
-              big_yang: '阳', buy_point: '买', half_sell: '减', break_ma5: '警', clear_all: '清',
+              big_yang: 'B', buy_point: 'B', half_sell: 'S', break_ma5: 'S', clear_all: 'S',
             }[s.type] ?? '') : '',
             size: s.type === 'buy_point' || s.type === 'clear_all' ? 2 : 1.5,
           });
@@ -438,7 +438,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           position: sig.type === 'taot_entry' ? 'belowBar' : 'aboveBar',
           shape: sig.type === 'taot_entry' ? 'arrowUp' : 'arrowDown',
           color: sig.type === 'taot_entry' ? TAOT_ENTRY_COLOR : TAOT_EXIT_COLOR,
-          text: sig.label,
+          text: sig.type === 'taot_entry' ? 'B' : 'S',
           size: sig.rule === 'open_up' || sig.rule === 'open_down' ? 2.2 : 1.8,
         });
       });
@@ -450,10 +450,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         let color = '#888';
         let shape: 'circle' | 'arrowUp' | 'arrowDown' = 'circle';
         let text = '';
-        if (sig.type === 'SELL_T') { color = '#ef4444'; shape = 'arrowDown'; text = '高抛'; }
-        if (sig.type === 'BUY_T') { color = '#10b981'; shape = 'arrowUp'; text = '低吸'; }
-        if (sig.type === 'WATCH_SPIKE') { color = '#f59e0b'; shape = 'circle'; text = '急冲'; }
-        if (sig.type === 'BACK_VWAP') { color = '#3b82f6'; shape = 'circle'; text = '回落'; }
+        if (sig.type === 'SELL_T') { color = '#ef4444'; shape = 'arrowDown'; text = 'S'; }
+        if (sig.type === 'BUY_T') { color = '#10b981'; shape = 'arrowUp'; text = 'B'; }
+        if (sig.type === 'WATCH_SPIKE') { color = '#f59e0b'; shape = 'circle'; text = 'S'; }
+        if (sig.type === 'BACK_VWAP') { color = '#3b82f6'; shape = 'circle'; text = 'B'; }
         
         if (text) {
           allMarkers.push({
@@ -877,6 +877,15 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       {/* 主图区域 */}
       <div className={`relative overflow-hidden rounded-xl border border-border/50 ${isFullscreen ? 'flex-1' : ''}`}>
         <div ref={containerRef} style={{ height: isFullscreen ? '100%' : height }} />
+        {/* 股票名称水印：右上角固定显示，方便随时确认当前标的 */}
+        {(stockName || stockCode) && (
+          <div className="absolute right-2 top-2 z-10 pointer-events-none select-none flex items-center gap-1.5 rounded-lg bg-card/60 backdrop-blur-sm px-2 py-1 border border-border/30">
+            {stockName && (
+              <span className="text-[13px] font-bold text-foreground/80 leading-none">{stockName}</span>
+            )}
+            <span className="text-[10px] font-mono text-muted-text/70 leading-none">{stockCode}</span>
+          </div>
+        )}
         {tooltip && (
           <div
             className="absolute left-2 top-2 z-10 rounded shadow-sm border border-border/50 bg-card/80 px-2 py-1 text-[11px] font-mono tracking-tight backdrop-blur-md cursor-pointer flex flex-wrap items-center gap-x-2.5 gap-y-0.5 max-w-[90%]"

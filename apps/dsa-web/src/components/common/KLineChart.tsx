@@ -5,6 +5,7 @@ import {
   CandlestickSeries,
   HistogramSeries,
   LineSeries,
+  AreaSeries,
 } from 'lightweight-charts';
 import type {
   IChartApi,
@@ -92,7 +93,7 @@ function buildMa5Markers(data: any[]): any[] {
         shape: SIGNAL_SHAPES[s.type] ?? ('circle' as const),
         color: SIGNAL_COLORS[s.type] ?? '#888',
         text: idx === 0 ? ({
-          big_yang: '阳', buy_point: '买', half_sell: '减', break_ma5: '警', clear_all: '清',
+          big_yang: 'B', buy_point: 'B', half_sell: 'S', break_ma5: 'S', clear_all: 'S',
         }[s.type] ?? '') : '',
         size: s.type === 'buy_point' || s.type === 'clear_all' ? 2 : 1.5,
       })),
@@ -128,6 +129,10 @@ interface KLineChartProps {
   showTaoT?: boolean;
   /** 预测天数（用于显示正确的标题，不依赖实际K线根数） */
   predLen?: number;
+  /** 当前选中的周期 */
+  selectedPeriod?: string;
+  /** 股票名称，用于水印显示 */
+  stockName?: string;
 }
 
 /** A 股配色：红 = 上涨，绿 = 下跌 */
@@ -229,6 +234,8 @@ export const KLineChart: React.FC<KLineChartProps> = ({
   showPrediction   = true,
   showTaoT         = false,
   predLen          = 0,
+  selectedPeriod   = 'day',
+  stockName,
 }: KLineChartProps) => {
   const mainRef   = useRef<HTMLDivElement>(null);
   const volumeRef = useRef<HTMLDivElement>(null);
@@ -311,6 +318,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
   const bgUncertainSeriesRef = useRef<any>(null);
   const baselineSeriesRef = useRef<any>(null);
   const maSeriesMapRef = useRef<Record<number, any>>({});
+  const vwapSeriesRef = useRef<any>(null);
   const bollMidSeriesRef = useRef<any>(null);
   const bollUpSeriesRef = useRef<any>(null);
   const bollDownSeriesRef = useRef<any>(null);
@@ -384,22 +392,64 @@ export const KLineChart: React.FC<KLineChartProps> = ({
     });
 
     // 历史 K 线
-    const histSeries = chart.addSeries(CandlestickSeries, {
-      upColor:       colors.up,
-      downColor:     colors.down,
-      borderVisible: false,
-      wickUpColor:   colors.up,
-      wickDownColor: colors.down,
-    });
-    histSeriesRef.current = histSeries;
+    let histSeries: any;
+    
+    if (selectedPeriod === '1min') {
+      histSeries = chart.addSeries(AreaSeries, {
+        lineColor: '#2196f3',
+        topColor: 'rgba(33, 150, 243, 0.4)',
+        bottomColor: 'rgba(33, 150, 243, 0.0)',
+        lineWidth: 2,
+        priceLineVisible: true,
+      });
+      histSeriesRef.current = histSeries;
 
-    if (historicalData.length > 0) {
-      histSeries.setData(historicalData as any);
-      
-      // 五大规则信号标记
-      const markers = buildMa5Markers(historicalData);
-      if (markers.length > 0) {
-        try { createSeriesMarkers(histSeries, markers); } catch { /**/ }
+      if (historicalData.length > 0) {
+        const areaData = historicalData.map(d => ({ time: d.time, value: d.close }));
+        histSeries.setData(areaData as any);
+        
+        // 均价线计算 (VWAP)
+        const vwapSeries = chart.addSeries(LineSeries, {
+          color: '#FF9800',
+          lineWidth: 2,
+          lineStyle: 1, // Solid
+          priceLineVisible: false,
+          lastValueVisible: true,
+          title: '均价',
+        });
+        vwapSeriesRef.current = vwapSeries;
+        
+        let cumVol = 0;
+        let cumAmount = 0;
+        const vwapData = historicalData.map((b: any) => {
+          const vol = b.volume || 0;
+          cumVol += vol;
+          cumAmount += (b.close || 0) * vol;
+          return {
+            time: b.time,
+            value: cumVol > 0 ? cumAmount / cumVol : b.close
+          };
+        });
+        vwapSeries.setData(vwapData);
+      }
+    } else {
+      histSeries = chart.addSeries(CandlestickSeries, {
+        upColor:       colors.up,
+        downColor:     colors.down,
+        borderVisible: false,
+        wickUpColor:   colors.up,
+        wickDownColor: colors.down,
+      });
+      histSeriesRef.current = histSeries;
+
+      if (historicalData.length > 0) {
+        histSeries.setData(historicalData as any);
+        
+        // 五大规则信号标记
+        const markers = buildMa5Markers(historicalData);
+        if (markers.length > 0) {
+          try { createSeriesMarkers(histSeries, markers); } catch { /**/ }
+        }
       }
     }
 
@@ -548,11 +598,15 @@ export const KLineChart: React.FC<KLineChartProps> = ({
 
       if (historicalData.length > 0) {
         const setInitialZoom = () => {
-          const histCount = historicalData.length;
-          chart.timeScale().setVisibleLogicalRange({
-            from: Math.max(0, histCount - 45),
-            to: histCount + Math.min(predictedData.length, 5)
-          });
+          if (selectedPeriod === '1min') {
+            chart.timeScale().fitContent();
+          } else {
+            const histCount = historicalData.length;
+            chart.timeScale().setVisibleLogicalRange({
+              from: Math.max(0, histCount - 45),
+              to: histCount + Math.min(predictedData.length, 5)
+            });
+          }
         };
         setInitialZoom();
         pushTimeout(setInitialZoom, 50);
@@ -592,7 +646,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
     const fullData = [...historicalData, ...predictedData];
     const maSeriesMap: Record<number, any> = {};
     
-    if (showMA && fullData.length > 0 && !showBOLL) {
+    if (showMA && fullData.length > 0 && !showBOLL && selectedPeriod !== '1min') {
       MA_CONFIG.forEach(({ period, color }) => {
         if (fullData.length < period) return;
         const maData = calcMA(fullData, period);
@@ -608,7 +662,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
         maSeriesMap[period] = maSeries;
       });
       maSeriesMapRef.current = maSeriesMap;
-    } else if (showBOLL && fullData.length > 0) {
+    } else if (showBOLL && fullData.length > 0 && selectedPeriod !== '1min') {
       const bollData = calcBOLL(fullData, 20);
       const bollMid = chart.addSeries(LineSeries, { color: '#F59E0B', lineWidth: 1, crosshairMarkerVisible: false });
       bollMid.setData(bollData.mid);
@@ -977,7 +1031,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       kdjJSeriesRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [height, cnColorMode, showMA, showVolume, showMACD, showRSI, showKDJ, showBOLL, showCrosshairSync, showFunnel, showPrediction, showTaoT, isDark]);
+  }, [height, cnColorMode, showMA, showVolume, showMACD, showRSI, showKDJ, showBOLL, showCrosshairSync, showFunnel, showPrediction, showTaoT, isDark, selectedPeriod]);
 
   // 2. 独立数据更新副作用：仅响应报价和预测的注入，不重建 Canvas，确保缩放、十字光标的完美高可用
   useEffect(() => {
@@ -986,10 +1040,33 @@ export const KLineChart: React.FC<KLineChartProps> = ({
     try {
       // (1) 历史 K 线与动能信号重新注入
       if (historicalData.length > 0) {
-        histSeriesRef.current.setData(historicalData as any);
+        if (selectedPeriod === '1min') {
+          const areaData = historicalData.map(d => ({ time: d.time, value: d.close }));
+          histSeriesRef.current.setData(areaData as any);
+          
+          if (vwapSeriesRef.current) {
+            let cumVol = 0;
+            let cumAmount = 0;
+            const vwapData = historicalData.map((b: any) => {
+              const vol = b.volume || 0;
+              cumVol += vol;
+              cumAmount += (b.close || 0) * vol;
+              return {
+                time: b.time,
+                value: cumVol > 0 ? cumAmount / cumVol : b.close
+              };
+            });
+            vwapSeriesRef.current.setData(vwapData);
+          }
+        } else {
+          histSeriesRef.current.setData(historicalData as any);
+        }
+        
         const allMarkers: any[] = [];
-
-        allMarkers.push(...buildMa5Markers(historicalData));
+        
+        if (selectedPeriod !== '1min') {
+          allMarkers.push(...buildMa5Markers(historicalData));
+        }
 
         if (showTaoT) {
           const taoTSigs = calcTaoTSignals(historicalData as any);
@@ -1003,7 +1080,7 @@ export const KLineChart: React.FC<KLineChartProps> = ({
               position: sig.type === 'taot_entry' ? 'belowBar' : 'aboveBar',
               shape: sig.type === 'taot_entry' ? 'arrowUp' : 'arrowDown',
               color: sig.type === 'taot_entry' ? TAOT_ENTRY_COLOR : TAOT_EXIT_COLOR,
-              text: sig.label,
+              text: sig.type === 'taot_entry' ? 'B' : 'S',
               size: sig.rule === 'open_up' || sig.rule === 'open_down' ? 2.2 : 1.8,
             });
           });
@@ -1311,8 +1388,17 @@ export const KLineChart: React.FC<KLineChartProps> = ({
       <div className="relative">
         <div ref={mainRef} style={{ width: '100%', height: mainHeight }} />
         
+        {/* 股票名称水印，位于产标 (TV Logo) 右侧 */}
+        {stockName && (
+          <div 
+            className="absolute bottom-[32px] left-[65px] pointer-events-none z-10 text-muted-text/30 font-bold text-base sm:text-lg select-none uppercase tracking-wider"
+          >
+            {stockName}
+          </div>
+        )}
+
         {/* 同花顺风格：预测区域背景色块 — 仅背景半透明，不虚化K线内容 */}
-        {predOverlay.visible && (
+        {predOverlay.visible && selectedPeriod !== '1min' && (
           <div
             style={{
               position: 'absolute',
