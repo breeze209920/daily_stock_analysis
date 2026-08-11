@@ -109,7 +109,7 @@ export default defineConfig(({ mode }) => {
         server.middlewares.use((req, res, next) => {
           if (req.url === '/api/v1/auth/status') {
             res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ auth_enabled: false }));
+            res.end(JSON.stringify({ authEnabled: true, loggedIn: false }));
             return;
           }
           if (req.url === '/api/v1/system/config/setup/status') {
@@ -169,10 +169,12 @@ export default defineConfig(({ mode }) => {
         plugins: [['babel-plugin-react-compiler']],
       },
     }),
-    VitePWA({
+    process.env.CAPACITOR_BUILD ? null : VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['vite.svg', 'stocks.index.json'],
       workbox: {
+        clientsClaim: true,
+        skipWaiting: true,
         navigateFallbackDenylist: [/^\/api/],
         // 显式告诉 workbox 不要拦截 /api 请求，避免影响 SSE 流式输出
         runtimeCaching: [
@@ -191,8 +193,8 @@ export default defineConfig(({ mode }) => {
         ]
       },
       manifest: {
-        name: 'Daily Stock Analysis',
-        short_name: 'DSA',
+        name: '甲乙每日股票',
+        short_name: '甲乙每日股票',
         description: 'AI-driven stock analysis platform',
         theme_color: '#08080c',
         background_color: '#08080c',
@@ -230,6 +232,7 @@ export default defineConfig(({ mode }) => {
     // 打包输出到项目根目录的 static 文件夹
     outDir: path.resolve(__dirname, '../../static'),
     emptyOutDir: true,
+    sourcemap: true,
     rollupOptions: {
       output: {
         manualChunks: getVendorChunkName,
