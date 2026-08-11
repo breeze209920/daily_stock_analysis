@@ -410,16 +410,14 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         signalsByDate.get(s.date)!.push(s);
       });
       Array.from(signalsByDate.entries()).forEach(([date, sigs]) => {
-        sigs.forEach((s, idx) => {
+        sigs.forEach((s) => {
           allMarkers.push({
             time: toChartTime(date, isMinute),
             position: (s.type === 'buy_point' || s.type === 'big_yang') ? 'belowBar' : 'aboveBar',
             shape: SIGNAL_SHAPES[s.type] ?? 'circle',
             color: SIGNAL_COLORS[s.type] ?? '#888',
-            text: idx === 0 ? ({
-              big_yang: 'B', buy_point: 'B', half_sell: 'S', break_ma5: 'S', clear_all: 'S',
-            }[s.type] ?? '') : '',
-            size: s.type === 'buy_point' || s.type === 'clear_all' ? 2 : 1.5,
+            text: '',
+            size: s.type === 'buy_point' || s.type === 'clear_all' ? 1.5 : 1,
           });
         });
       });
@@ -438,8 +436,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           position: sig.type === 'taot_entry' ? 'belowBar' : 'aboveBar',
           shape: sig.type === 'taot_entry' ? 'arrowUp' : 'arrowDown',
           color: sig.type === 'taot_entry' ? TAOT_ENTRY_COLOR : TAOT_EXIT_COLOR,
-          text: sig.type === 'taot_entry' ? 'B' : 'S',
-          size: sig.rule === 'open_up' || sig.rule === 'open_down' ? 2.2 : 1.8,
+          text: '',
+          size: sig.rule === 'open_up' || sig.rule === 'open_down' ? 1.5 : 1,
         });
       });
     }
@@ -449,19 +447,16 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       t0Result.signals.forEach((sig) => {
         let color = '#888';
         let shape: 'circle' | 'arrowUp' | 'arrowDown' = 'circle';
-        let text = '';
-        if (sig.type === 'SELL_T') { color = '#ef4444'; shape = 'arrowDown'; text = 'S'; }
-        if (sig.type === 'BUY_T') { color = '#10b981'; shape = 'arrowUp'; text = 'B'; }
-        if (sig.type === 'WATCH_SPIKE') { color = '#f59e0b'; shape = 'circle'; text = 'S'; }
-        if (sig.type === 'BACK_VWAP') { color = '#3b82f6'; shape = 'circle'; text = 'B'; }
+        if (sig.type === 'SELL_T') { color = '#ef4444'; shape = 'arrowDown'; }
+        if (sig.type === 'BUY_T') { color = '#10b981'; shape = 'arrowUp'; }
+        if (sig.type === 'WATCH_SPIKE') { color = '#f59e0b'; shape = 'circle'; }
+        if (sig.type === 'BACK_VWAP') { color = '#3b82f6'; shape = 'circle'; }
         
-        if (text) {
-          allMarkers.push({
-            time: toChartTime(sig.date, true),
-            position: shape === 'arrowDown' ? 'aboveBar' : 'belowBar',
-            shape, color, text, size: 2
-          });
-        }
+        allMarkers.push({
+          time: toChartTime(sig.date, true),
+          position: shape === 'arrowDown' ? 'aboveBar' : 'belowBar',
+          shape, color, text: '', size: 1.5
+        });
       });
     }
 

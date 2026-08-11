@@ -87,15 +87,13 @@ function buildMa5Markers(data: any[]): any[] {
   });
   return Array.from(signalsByDate.entries())
     .flatMap(([date, sigs]) =>
-      sigs.map((s, idx) => ({
+      sigs.map((s) => ({
         time: (timeMap.get(date) ?? date) as any,
         position: (s.type === 'buy_point' || s.type === 'big_yang') ? 'belowBar' as const : 'aboveBar' as const,
         shape: SIGNAL_SHAPES[s.type] ?? ('circle' as const),
         color: SIGNAL_COLORS[s.type] ?? '#888',
-        text: idx === 0 ? ({
-          big_yang: 'B', buy_point: 'B', half_sell: 'S', break_ma5: 'S', clear_all: 'S',
-        }[s.type] ?? '') : '',
-        size: s.type === 'buy_point' || s.type === 'clear_all' ? 2 : 1.5,
+        text: '',
+        size: s.type === 'buy_point' || s.type === 'clear_all' ? 1.5 : 1,
       })),
     )
     .sort((a, b) => (String(a.time) < String(b.time) ? -1 : 1));
@@ -1080,8 +1078,8 @@ export const KLineChart: React.FC<KLineChartProps> = ({
               position: sig.type === 'taot_entry' ? 'belowBar' : 'aboveBar',
               shape: sig.type === 'taot_entry' ? 'arrowUp' : 'arrowDown',
               color: sig.type === 'taot_entry' ? TAOT_ENTRY_COLOR : TAOT_EXIT_COLOR,
-              text: sig.type === 'taot_entry' ? 'B' : 'S',
-              size: sig.rule === 'open_up' || sig.rule === 'open_down' ? 2.2 : 1.8,
+              text: '',
+              size: sig.rule === 'open_up' || sig.rule === 'open_down' ? 1.5 : 1,
             });
           });
         }
