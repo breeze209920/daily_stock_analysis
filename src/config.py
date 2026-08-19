@@ -14,38 +14,36 @@ import json
 import logging
 import os
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import unquote, urlparse
-from dotenv import load_dotenv, dotenv_values
-from dataclasses import dataclass, field
+
+from dotenv import dotenv_values, load_dotenv
 
 from src.core.config_manager import unescape_compose_sensitive_env_value
-from src.report_language import (
-    is_supported_report_language_value,
-    normalize_report_language,
-)
-from src.notification_routing import parse_notification_route_channels
-from src.notification_noise import (
-    NOTIFICATION_SEVERITIES,
-    is_supported_notification_severity,
-    parse_notification_quiet_hours,
-    validate_notification_timezone,
-)
-from src.notification_contracts import (
-    is_feishu_app_bot_configured,
-    is_feishu_static_configured,
-)
-from src.services.stock_list_parser import split_stock_list
+from src.llm import generation_params as llm_generation_params
 from src.llm.backend_registry import (
     AUTO_AGENT_BACKEND_ID,
     GENERATION_ONLY_BACKEND_IDS,
-    LOCAL_CLI_GENERATION_BACKEND_IDS,
     LITELLM_BACKEND_ID,
+    LOCAL_CLI_GENERATION_BACKEND_IDS,
     OPENCODE_CLI_BACKEND_ID,
     SUPPORTED_AGENT_GENERATION_BACKENDS,
     SUPPORTED_AGENT_UI_BACKENDS,
     SUPPORTED_GENERATION_BACKENDS,
+)
+from src.llm.hermes import (
+    HERMES_DEFAULT_BASE_URL,
+    HERMES_DEFAULT_MODEL,
+    HERMES_DEFAULT_PROTOCOL,
+    HermesConfigIssue,
+    hermes_model_info,
+    is_reserved_hermes_name,
+    parse_hermes_channel,
+    route_deployment_origins,
+    route_has_hermes,
+    route_identity_candidates,
 )
 from src.llm.local_cli_backend import (
     DEFAULT_GENERATION_BACKEND_MAX_CONCURRENCY,
@@ -57,20 +55,24 @@ from src.llm.local_cli_backend import (
     MAX_LOCAL_CLI_OUTPUT_BYTES,
     MAX_LOCAL_CLI_TIMEOUT_SECONDS,
 )
-from src.llm import generation_params as llm_generation_params
-from src.llm.hermes import (
-    HERMES_DEFAULT_BASE_URL,
-    HERMES_DEFAULT_MODEL,
-    HERMES_DEFAULT_PROTOCOL,
-    HermesConfigIssue,
-    hermes_model_info,
-    is_reserved_hermes_name,
-    parse_hermes_channel,
-    route_identity_candidates,
-    route_deployment_origins,
-    route_has_hermes,
+from src.notification_contracts import (
+    is_feishu_app_bot_configured,
+    is_feishu_static_configured,
+)
+from src.notification_noise import (
+    NOTIFICATION_SEVERITIES,
+    is_supported_notification_severity,
+    parse_notification_quiet_hours,
+    validate_notification_timezone,
+)
+from src.notification_routing import parse_notification_route_channels
+from src.report_language import (
+    is_supported_report_language_value,
+    normalize_report_language,
 )
 from src.scheduler import normalize_schedule_times
+from src.services.stock_list_parser import split_stock_list
+from src.utils.data_processing import split_csv
 
 logger = logging.getLogger(__name__)
 
@@ -545,13 +547,6 @@ def normalize_litellm_temperature(
 
 def resolve_unified_llm_temperature(model: str) -> float:
     """Resolve the raw unified LLM temperature with backward-compatible fallbacks."""
-    llm_temperature_raw = os.getenv("LLM_TEMPERATURE")
-    if llm_temperature_raw and llm_temperature_raw.strip():
-        try:
-            return float(llm_temperature_raw)
-        except (ValueError, TypeError):
-            pass
-
     provider_temperature_env = {
         "gemini": "GEMINI_TEMPERATURE",
         "vertex_ai": "GEMINI_TEMPERATURE",
@@ -560,15 +555,12 @@ def resolve_unified_llm_temperature(model: str) -> float:
         "deepseek": "OPENAI_TEMPERATURE",
     }
     preferred_env = provider_temperature_env.get(_get_litellm_provider(model))
+    candidates = ["LLM_TEMPERATURE"]
     if preferred_env:
-        preferred_value = os.getenv(preferred_env)
-        if preferred_value and preferred_value.strip():
-            try:
-                return float(preferred_value)
-            except (ValueError, TypeError):
-                pass
+        candidates.append(preferred_env)
+    candidates.extend(("GEMINI_TEMPERATURE", "ANTHROPIC_TEMPERATURE", "OPENAI_TEMPERATURE"))
 
-    for env_name in ("GEMINI_TEMPERATURE", "ANTHROPIC_TEMPERATURE", "OPENAI_TEMPERATURE"):
+    for env_name in candidates:
         env_value = os.getenv(env_name)
         if env_value and env_value.strip():
             try:
@@ -753,8 +745,12 @@ class Config:
     stock_index_remote_update_enabled: bool = True
 
     # === AlphaSift optional stock screening integration ===
-    alphasift_enabled: bool = False
+    alphasift_enabled: bool = True
     alphasift_install_spec: str = DEFAULT_ALPHASIFT_INSTALL_SPEC
+
+    # === 本地量化引擎配置 ===
+    enable_local_engine_fallback: bool = True
+    engine_execution_mode: str = "hybrid_enhanced"  # pure_local / local_first / hybrid_enhanced
 
     # === AI 分析配置 ===
     generation_backend: str = LITELLM_BACKEND_ID
@@ -890,6 +886,13 @@ class Config:
     agent_event_monitor_enabled: bool = False  # Enable periodic event-driven alert checks in schedule mode
     agent_event_monitor_interval_minutes: int = 5  # Polling interval for event monitor background checks
     agent_event_alert_rules_json: str = ""  # JSON array of serialized EventMonitor rules
+
+    # === 分钟级动态预测执行（Intraday Quant Execution）===
+    intraday_execution_enabled: bool = False  # 是否启用盘中分钟级盯盘执行
+    intraday_execution_interval_seconds: int = 60  # 盘中轮询间隔（秒）
+    intraday_watch_codes: str = ""  # 逗号分隔附加盯盘池（code[:名称]）
+    intraday_kline_interval: str = "1m"  # 盯盘K线粒度（1m/5m；秒级需 tick 推送源）
+    intraday_horizon_bars: int = 5  # 预测未来K线根数（1m 即约5分钟）
 
     # === 通知配置（可同时配置多个，全部推送）===
 
@@ -1057,6 +1060,23 @@ class Config:
     market_review_color_scheme: str = "green_up"
     # 交易日检查：默认启用，非交易日跳过执行；设为 false 或 --force-run 可强制执行（Issue #373）
     trading_day_check_enabled: bool = True
+    # === 麻雀战法尾盘自动跑池（每日 14:45 确定性筛选并推送） ===
+    sparrow_auto_screen_enabled: bool = False     # 是否启用尾盘自动跑池
+    sparrow_auto_screen_time: str = "14:45"       # 自动跑池时间（HH:MM，A股尾盘最后15分钟）
+    sparrow_auto_screen_notify: bool = True       # 完成后是否推送通知
+
+    # === 股票推荐自动推送 ===
+    recommendation_push_enabled: bool = False
+    recommendation_push_time: str = "09:15"
+
+    # === 数据仓盘后增量刷新 ===
+    warehouse_refresh_enabled: bool = False      # 是否启用盘后自动刷新 warehouse.duckdb
+    warehouse_refresh_time: str = "15:35"        # 刷新时间（HH:MM，A股收盘后）
+    warehouse_refresh_workers: int = 8           # 并发线程数（注意数据源限流）
+    
+    # === 甲乙智能交易机器人 (JiaYi AI Robot) ===
+    jiayi_robot_enabled: bool = False
+    jiayi_robot_time: str = "14:50"
 
     # === 实时行情增强数据配置 ===
     # 实时行情开关（关闭后使用历史收盘价进行分析）
@@ -1291,19 +1311,9 @@ class Config:
         ]
 
         # === LiteLLM multi-key parsing ===
-        # GEMINI_API_KEYS (comma-separated) > GEMINI_API_KEY (single)
-        _gemini_keys_raw = os.getenv('GEMINI_API_KEYS', '')
-        gemini_api_keys = [k.strip() for k in _gemini_keys_raw.split(',') if k.strip()]
-        _single_gemini = os.getenv('GEMINI_API_KEY', '').strip()
-        if not gemini_api_keys and _single_gemini:
-            gemini_api_keys = [_single_gemini]
-
-        # ANTHROPIC_API_KEYS > ANTHROPIC_API_KEY
-        _anthropic_keys_raw = os.getenv('ANTHROPIC_API_KEYS', '')
-        anthropic_api_keys = [k.strip() for k in _anthropic_keys_raw.split(',') if k.strip()]
-        _single_anthropic = os.getenv('ANTHROPIC_API_KEY', '').strip()
-        if not anthropic_api_keys and _single_anthropic:
-            anthropic_api_keys = [_single_anthropic]
+        # <PREFIX>_API_KEYS (comma-separated) > <PREFIX>_API_KEY (single)
+        gemini_api_keys = cls._parse_api_keys('GEMINI_API_KEYS', 'GEMINI_API_KEY')
+        anthropic_api_keys = cls._parse_api_keys('ANTHROPIC_API_KEYS', 'ANTHROPIC_API_KEY')
 
         # OPENAI_API_KEYS > AIHUBMIX_KEY > OPENAI_API_KEY
         _aihubmix = os.getenv('AIHUBMIX_KEY', '').strip()
@@ -1319,12 +1329,7 @@ class Config:
         )
 
         # DEEPSEEK_API_KEYS > DEEPSEEK_API_KEY (independent from OpenAI-compatible layer)
-        _deepseek_keys_raw = os.getenv('DEEPSEEK_API_KEYS', '')
-        deepseek_api_keys = [k.strip() for k in _deepseek_keys_raw.split(',') if k.strip()]
-        if not deepseek_api_keys:
-            _single_deepseek = os.getenv('DEEPSEEK_API_KEY', '').strip()
-            if _single_deepseek:
-                deepseek_api_keys = [_single_deepseek]
+        deepseek_api_keys = cls._parse_api_keys('DEEPSEEK_API_KEYS', 'DEEPSEEK_API_KEY')
 
         # Anspire Open shares the same key as Anspire Search and exposes an
         # OpenAI-compatible LLM gateway.  When no other OpenAI-compatible key is
@@ -1443,7 +1448,8 @@ class Config:
                 elif anthropic_api_keys:
                     litellm_model = f'anthropic/{_anthropic_model_name}'
                 elif deepseek_api_keys:
-                    litellm_model = 'deepseek/deepseek-chat'
+                    _deepseek_model_name = os.getenv('DEEPSEEK_MODEL', 'deepseek-chat').strip()
+                    litellm_model = f'deepseek/{_deepseek_model_name}'
                     inferred_legacy_deepseek_model = True
                 elif openai_api_keys:
                     # For openai-compatible models, add prefix only if not already prefixed
@@ -1462,7 +1468,7 @@ class Config:
         if (
             inferred_legacy_deepseek_model
             and llm_models_source == "legacy_env"
-            and litellm_model == 'deepseek/deepseek-chat'
+            and litellm_model.startswith('deepseek/')
         ):
             logger.warning(
                 "Deprecation warning:\n"
@@ -1843,6 +1849,21 @@ class Config:
                 minimum=1,
             ),
             agent_event_alert_rules_json=os.getenv('AGENT_EVENT_ALERT_RULES_JSON', ''),
+            intraday_execution_enabled=os.getenv('INTRADAY_EXECUTION_ENABLED', 'false').lower() == 'true',
+            intraday_execution_interval_seconds=parse_env_int(
+                os.getenv('INTRADAY_POLL_INTERVAL_SECONDS'),
+                60,
+                field_name='INTRADAY_POLL_INTERVAL_SECONDS',
+                minimum=10,
+            ),
+            intraday_watch_codes=os.getenv('INTRADAY_WATCH_CODES', ''),
+            intraday_kline_interval=(os.getenv('INTRADAY_KLINE_INTERVAL', '1m') or '1m').strip() or '1m',
+            intraday_horizon_bars=parse_env_int(
+                os.getenv('INTRADAY_HORIZON_BARS'),
+                5,
+                field_name='INTRADAY_HORIZON_BARS',
+                minimum=1,
+            ),
             wechat_webhook_url=os.getenv('WECHAT_WEBHOOK_URL'),
             feishu_webhook_url=os.getenv('FEISHU_WEBHOOK_URL'),
             feishu_webhook_secret=os.getenv('FEISHU_WEBHOOK_SECRET'),
@@ -2007,6 +2028,16 @@ class Config:
                 os.getenv('MARKET_REVIEW_COLOR_SCHEME', 'green_up')
             ),
             trading_day_check_enabled=os.getenv('TRADING_DAY_CHECK_ENABLED', 'true').lower() != 'false',
+            sparrow_auto_screen_enabled=os.getenv('SPARROW_AUTO_SCREEN_ENABLED', 'false').lower() == 'true',
+            sparrow_auto_screen_time=(os.getenv('SPARROW_AUTO_SCREEN_TIME', '14:45') or '14:45').strip() or '14:45',
+            sparrow_auto_screen_notify=os.getenv('SPARROW_AUTO_SCREEN_NOTIFY', 'true').lower() != 'false',
+            recommendation_push_enabled=os.getenv('RECOMMENDATION_PUSH_ENABLED', 'false').lower() == 'true',
+            recommendation_push_time=(os.getenv('RECOMMENDATION_PUSH_TIME', '09:15') or '09:15').strip() or '09:15',
+            warehouse_refresh_enabled=os.getenv('WAREHOUSE_REFRESH_ENABLED', 'false').lower() == 'true',
+            warehouse_refresh_time=(os.getenv('WAREHOUSE_REFRESH_TIME', '15:35') or '15:35').strip() or '15:35',
+            warehouse_refresh_workers=parse_env_int(os.getenv('WAREHOUSE_REFRESH_WORKERS'), 8, field_name='WAREHOUSE_REFRESH_WORKERS', minimum=1, maximum=32),
+            jiayi_robot_enabled=os.getenv('JIAYI_ROBOT_ENABLED', 'false').lower() == 'true',
+            jiayi_robot_time=(os.getenv('JIAYI_ROBOT_TIME', '14:50') or '14:50').strip() or '14:50',
             webui_enabled=os.getenv('WEBUI_ENABLED', 'false').lower() == 'true',
             webui_host=os.getenv('WEBUI_HOST', '127.0.0.1'),
             webui_port=parse_env_int(os.getenv('WEBUI_PORT'), 8000, field_name='WEBUI_PORT', minimum=1, maximum=65535),
@@ -2106,13 +2137,24 @@ class Config:
                 minimum=1,
             ),
             portfolio_fx_update_enabled=os.getenv('PORTFOLIO_FX_UPDATE_ENABLED', 'true').lower() == 'true',
-            alphasift_enabled=parse_env_bool(os.getenv('ALPHASIFT_ENABLED'), default=False),
+            alphasift_enabled=parse_env_bool(os.getenv('ALPHASIFT_ENABLED'), default=True),
             alphasift_install_spec=(
                 DEFAULT_ALPHASIFT_INSTALL_SPEC
                 if os.getenv('ALPHASIFT_INSTALL_SPEC') is None
                 else os.getenv('ALPHASIFT_INSTALL_SPEC', '').strip()
             ),
+            enable_local_engine_fallback=parse_env_bool(os.getenv('ENABLE_LOCAL_ENGINE_FALLBACK'), default=True),
+            engine_execution_mode=os.getenv('ENGINE_EXECUTION_MODE', 'hybrid_enhanced').strip().lower(),
         )
+
+    @classmethod
+    def _parse_api_keys(cls, keys_env: str, single_env: str) -> List[str]:
+        """Parse `<PREFIX>_API_KEYS` (comma-separated) with fallback to `<PREFIX>_API_KEY`."""
+        keys = split_csv(os.getenv(keys_env, ''))
+        single = os.getenv(single_env, '').strip()
+        if not keys and single:
+            keys = [single]
+        return keys
 
     @classmethod
     def _parse_litellm_yaml(cls, config_path: str) -> List[Dict[str, Any]]:
@@ -3160,7 +3202,7 @@ class Config:
         if not has_notification:
             issues.append(ConfigIssue(
                 severity="warning",
-                message="未配置通知渠道，将不发送推送通知",
+                message="未配置外部通知渠道，通知仅推送到前端面板（webui）；如需手机/IM 告警请配置渠道",
                 field="WECHAT_WEBHOOK_URL",
             ))
 
@@ -3195,7 +3237,7 @@ class Config:
                 field=field,
             ))
 
-        for field, value in (
+        for env_key, value in (
             ("WECHAT_WEBHOOK_URL", self.wechat_webhook_url),
             ("FEISHU_WEBHOOK_URL", self.feishu_webhook_url),
             ("DINGTALK_WEBHOOK_URL", self.dingtalk_webhook_url),
@@ -3203,7 +3245,7 @@ class Config:
             ("SLACK_WEBHOOK_URL", self.slack_webhook_url),
             ("ASTRBOT_URL", self.astrbot_url),
         ):
-            _warn_if_webhook_url_invalid(field, value)
+            _warn_if_webhook_url_invalid(env_key, value)
 
         for custom_url in self.custom_webhook_urls:
             _warn_if_webhook_url_invalid("CUSTOM_WEBHOOK_URLS", custom_url)

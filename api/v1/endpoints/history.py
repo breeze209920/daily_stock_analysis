@@ -12,49 +12,49 @@
 import logging
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Depends, Body
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
 from api.deps import get_database_manager
+from api.v1.schemas.common import ErrorResponse
 from api.v1.schemas.history import (
-    HistoryListResponse,
-    HistoryItem,
+    AnalysisReport,
     DeleteHistoryRequest,
     DeleteHistoryResponse,
+    HistoryItem,
+    HistoryListResponse,
+    MarkdownReportResponse,
     NewsIntelItem,
     NewsIntelResponse,
-    AnalysisReport,
-    ReportMeta,
-    ReportSummary,
-    ReportStrategy,
     ReportDetails,
-    MarkdownReportResponse,
+    ReportMeta,
+    ReportStrategy,
+    ReportSummary,
     RunDiagnosticSummaryResponse,
     StockBarItem,
     StockBarResponse,
 )
-from api.v1.schemas.common import ErrorResponse
 from api.v1.schemas.run_flow import RunFlowSnapshot
-from src.storage import DatabaseManager
-from src.report_language import (
-    get_sentiment_label,
-    get_localized_stock_name,
-    localize_operation_advice,
-    localize_trend_prediction,
-    normalize_report_language,
-)
-from src.services.history_service import HistoryService, MarkdownReportGenerationError
-from src.schemas.decision_action import build_action_fields
-from src.utils.data_processing import (
-    normalize_model_used,
-    extract_fundamental_detail_fields,
-    extract_board_detail_fields,
-    extract_realtime_detail_fields,
-)
 from src.analysis_context_pack_overview import (
     extract_analysis_context_pack_overview,
     sanitize_context_snapshot_for_api,
 )
 from src.market_phase_summary import extract_market_phase_summary
+from src.report_language import (
+    get_localized_stock_name,
+    get_sentiment_label,
+    localize_operation_advice,
+    localize_trend_prediction,
+    normalize_report_language,
+)
+from src.schemas.decision_action import build_action_fields
+from src.services.history_service import HistoryService, MarkdownReportGenerationError
+from src.storage import DatabaseManager
+from src.utils.data_processing import (
+    extract_board_detail_fields,
+    extract_fundamental_detail_fields,
+    extract_realtime_detail_fields,
+    normalize_model_used,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -321,6 +321,7 @@ def get_stock_bar(
 ) -> StockBarResponse:
     try:
         from datetime import date as date_type
+
         from src.utils.data_processing import parse_json_field
 
         service = HistoryService(db_manager)
@@ -365,6 +366,7 @@ def get_stock_bar(
                     _raw_result_value(raw_result, "report_language")
                 ),
                 sentiment_score=sentiment_score,
+                    ui_climax=(sentiment_score >= 80) if sentiment_score else False,
                 guardrail_reason=_extract_guardrail_reason(raw_result),
                 align_with_score=True,
             )
@@ -381,6 +383,7 @@ def get_stock_bar(
                     stock_name=record.name,
                     report_type=record.report_type,
                     sentiment_score=sentiment_score,
+                    ui_climax=(sentiment_score >= 80) if sentiment_score else False,
                     operation_advice=operation_advice,
                     action=action_fields["action"],
                     action_label=action_fields["action_label"],

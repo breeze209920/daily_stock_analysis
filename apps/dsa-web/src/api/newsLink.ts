@@ -81,9 +81,9 @@ export const newsLinkApi = {
   }): Promise<NewsLinkStocksResponse> => {
     const { data } = await apiClient.get('/api/v1/news-link/stocks', {
       params: {
-        lookback_hours: params?.lookback_hours ?? 24,
-        min_abs_impact: params?.min_abs_impact ?? 5,
-        limit: params?.limit ?? 20,
+        lookback_hours: params?.lookback_hours,
+        min_abs_impact: params?.min_abs_impact,
+        limit: params?.limit,
       },
       silent: true,
     });

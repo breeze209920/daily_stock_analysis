@@ -12,51 +12,53 @@ A股自选股智能分析系统 - 存储层
 """
 
 import atexit
-from contextlib import contextmanager
 import hashlib
 import json
 import logging
 import threading
 import time
-from datetime import datetime, date, timedelta, timezone
-from typing import Optional, List, Dict, Any, TYPE_CHECKING, Tuple, Callable, TypeVar, Union
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 
 import pandas as pd
 from sqlalchemy import (
-    create_engine,
-    Column,
-    String,
-    Float,
     Boolean,
+    Column,
     Date,
     DateTime,
-    Integer,
+    Float,
     ForeignKey,
     Index,
-    UniqueConstraint,
+    Integer,
+    MetaData,
+    String,
+    Table,
     Text,
-    text,
-    select,
+    UniqueConstraint,
     and_,
-    or_,
+    create_engine,
     delete,
     desc,
     event,
     func,
     inspect,
-    MetaData,
-    Table,
+    or_,
+    select,
+    text,
 )
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.orm import (
-    declarative_base,
-    sessionmaker,
-    Session,
-)
 from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm import (
+    Session,
+    declarative_base,
+    defer,
+    sessionmaker,
+)
 
 from src.agent.provider_trace import PROVIDER_TRACE_RETENTION_LIMIT
 from src.config import get_config
+from src.utils.data_processing import safe_json_loads
 from src.utils.sniper_points import extract_sniper_points, parse_sniper_value
 
 logger = logging.getLogger(__name__)
@@ -1140,6 +1142,121 @@ class DecisionSignalFeedbackRecord(Base):
     updated_at = Column(DateTime, default=utc_naive_now, onupdate=utc_naive_now, index=True)
 
 
+
+
+class IntradayEvalRecord(Base):
+    """分钟级预测回放评估台账（每只股票每个交易日每个 horizon 一条）。
+
+    由 intraday_verification_service 在收盘后窗口对分钟级 K 线做 walk-forward
+    回放生成：记录方向命中率 / 平均收益 / 评分分桶校准 / 信号类统计，
+    用于分钟级预测引擎的持续校准（docs/intraday-quant-standard.md §六）。
+    """
+
+    __tablename__ = 'intraday_eval_records'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(16), nullable=False, index=True)
+    record_date = Column(Date, nullable=False, index=True)
+    horizon_bars = Column(Integer, nullable=False, default=5, index=True)
+    kline_interval = Column(String(8), nullable=False, default='1m')
+    bars = Column(Integer, nullable=False, default=0)          # 回放覆盖K线数
+    evaluations = Column(Integer, nullable=False, default=0)   # 评估点数量
+    hit_rate = Column(Float, nullable=True)                    # 方向命中率
+    avg_return = Column(Float, nullable=True)                  # 平均未来收益(%)
+    win_rate = Column(Float, nullable=True)                    # 未来收益>0 占比
+    bucket_calibration = Column(Text, nullable=False, default='{}')  # JSON 分桶校准
+    signal_stats = Column(Text, nullable=False, default='{}')         # JSON 动作统计
+    payload = Column(Text, nullable=False, default='{}')              # JSON 全量明细
+    created_at = Column(DateTime, default=datetime.now, index=True)
+
+    __table_args__ = (
+        UniqueConstraint('code', 'record_date', 'horizon_bars', 'kline_interval',
+                         name='uq_intraday_eval_code_date_horizon'),
+    )
+
+
+class IntradayEvalSample(Base):
+    """分钟级预测回放逐样本台账（概率校准专用）。
+
+    与 IntradayEvalRecord（聚合）配套：记录每个评估点的
+    (score, probability_up, bias, action, future_return, hit)，
+    供 isotonic/Platt 概率校准与分桶单调性检验使用。
+    (code, record_date, horizon_bars, kline_interval, ts) 唯一。
+    """
+
+    __tablename__ = 'intraday_eval_samples'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(16), nullable=False, index=True)
+    record_date = Column(Date, nullable=False, index=True)
+    horizon_bars = Column(Integer, nullable=False, default=5, index=True)
+    kline_interval = Column(String(8), nullable=False, default='1m')
+    ts = Column(Integer, nullable=False, default=0)          # 回放评估点（K线序号）
+    score = Column(Float, nullable=False, default=50.0)
+    probability_up = Column(Float, nullable=False, default=0.5)
+    bias = Column(String(8), nullable=False, default='中性')
+    action = Column(String(16), nullable=False, default='hold')
+    future_return = Column(Float, nullable=True)             # 未来 horizon 根收益(%)
+    hit = Column(Integer, nullable=True)                     # 1=方向命中 0=未中 NULL=中性
+    features = Column(Text, nullable=False, default='[]')    # JSON 特征归因列表（模板去参数）
+    bar_date = Column(Date, nullable=True)                   # 评估点所在K线的日期（regime 分层校准用）
+    regime = Column(String(16), nullable=True)               # 评估日市场 regime（trend_up/range/trend_down）
+    regime_score = Column(Float, nullable=True)              # 评估日市场 regime 连续评分（-100~100）
+    created_at = Column(DateTime, default=datetime.now, index=True)
+
+    __table_args__ = (
+        UniqueConstraint('code', 'record_date', 'horizon_bars', 'kline_interval', 'ts',
+                         name='uq_intraday_eval_sample_ts'),
+    )
+
+
+class IntradayExecutionSignalRecord(Base):
+    """分钟级动态预测执行信号台账（Intraday Quant Engine 输出）。
+
+    entry_buy / exit_signal / exit_stop / exit_take_profit / reduce / hold。
+    (code, signal_type, trade_date) 唯一键用于同源去重；
+    后续回放校验可复用 decision_signal_outcomes 的后验口径（1m/5m horizon）。
+    """
+
+    __tablename__ = 'intraday_execution_signals'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(16), nullable=False, index=True)
+    name = Column(String(64))
+    market = Column(String(8), nullable=False, default='cn', index=True)
+    signal_type = Column(String(24), nullable=False, index=True)
+    action = Column(String(16), nullable=False, default='hold', index=True)
+    score = Column(Float)
+    bias = Column(String(8))
+    confidence = Column(Float)
+    probability_up = Column(Float)
+    current_price = Column(Float)
+    entry_low = Column(Float)
+    entry_high = Column(Float)
+    stop_loss = Column(Float)
+    target_price = Column(Float)
+    rr_ratio = Column(Float)
+    expected_move_pct = Column(Float)
+    horizon_bars = Column(Integer, default=5)
+    kline_interval = Column(String(8), default='1m')
+    pattern = Column(String(32))
+    reason = Column(Text)
+    features = Column(Text)
+    session = Column(String(16), index=True)
+    regime = Column(String(16))        # 信号日市场 regime（与台账/报告共用口径）
+    regime_score = Column(Float)       # 信号日市场 regime 连续评分（-100~100）
+    sentiment_level = Column(String(16))  # 信号日市场情绪分桶（panic/cautious/neutral/optimistic）
+    vol_ratio = Column(Float)          # 末根量/前5根均量（量能验证用）
+    position_pct = Column(Float)       # 建议仓位比例（%）：入场=建仓比例，减仓=保留比例
+    turnover_cross = Column(String(64))  # 换手率×量比交叉场景（四条铁律）
+    trade_date = Column(Date, index=True)
+    created_at = Column(DateTime, default=datetime.now, index=True)
+
+    __table_args__ = (
+        Index('ix_intraday_exec_signal_dedupe', 'code', 'signal_type', 'trade_date'),
+    )
+
+
 class TrackedPrediction(Base):
     """
     AI 预测留存与追踪记录模型
@@ -1168,6 +1285,12 @@ class TrackedPrediction(Base):
     verification_date = Column(DateTime, nullable=True)
     verification_price = Column(Float, nullable=True)
     hit_status = Column(String(20), nullable=True) # 'hit', 'miss', 'pending'
+    # ------------------
+    # 后期（二次）对账状态
+    # ------------------
+    secondary_eval_date = Column(DateTime, nullable=True)
+    secondary_eval_price = Column(Float, nullable=True)
+    secondary_status = Column(String(20), nullable=True) # 'tradable' (可入手), 'abandon' (放弃)
 
     created_at = Column(DateTime, default=utc_naive_now, index=True)
     updated_at = Column(DateTime, default=utc_naive_now, onupdate=utc_naive_now, index=True)
@@ -1187,9 +1310,47 @@ class TrackedPrediction(Base):
             "verification_date": self.verification_date.isoformat() if self.verification_date else None,
             "verification_price": self.verification_price,
             "hit_status": self.hit_status,
+            "secondary_eval_date": self.secondary_eval_date.isoformat() if self.secondary_eval_date else None,
+            "secondary_eval_price": self.secondary_eval_price,
+            "secondary_status": self.secondary_status,
             "screening_tag": self.screening_tag,
             "created_at": self.created_at.isoformat() if self.created_at else None
         }
+
+
+class RecommendationRecord(Base):
+    """每日推荐-命中台账。
+
+    推荐当日落库（code+record_date 幂等去重），到期后由
+    recommendation_ledger.backfill_recommendation_outcomes() 回填实际收益与命中，
+    用于验证推荐方向与未来 3/5 个交易日真实走势是否一致（docs/system-evaluation-20260814.md §3.1）。
+    """
+
+    __tablename__ = 'recommendation_records'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(16), nullable=False, index=True)
+    name = Column(String(64))
+    record_date = Column(Date, nullable=False, index=True)
+    direction = Column(String(8), nullable=False, default='up', index=True)  # up/down
+    score = Column(Float)
+    price = Column(Float)
+    predicted_3d_up_prob = Column(Float)
+    predicted_5d_up_prob = Column(Float)
+    horizon_days = Column(Integer, default=5, index=True)
+    is_top_pick = Column(Boolean, default=False)
+    status = Column(String(12), default='pending', index=True)  # pending/hit/miss
+    actual_return_3d = Column(Float)
+    actual_return_5d = Column(Float)
+    hit_3d = Column(Boolean)
+    hit_5d = Column(Boolean)
+    payload = Column(Text, default='{}')
+    created_at = Column(DateTime, default=datetime.now, index=True)
+    evaluated_at = Column(DateTime)
+
+    __table_args__ = (
+        UniqueConstraint('code', 'record_date', name='uq_recommendation_code_date'),
+    )
 
 
 class LockedStock(Base):
@@ -1211,8 +1372,13 @@ class LockedStock(Base):
     total_realized_pnl = Column(Float, nullable=False, default=0.0)
     total_fee = Column(Float, nullable=False, default=0.0)
     buy_fee = Column(Float, nullable=False, default=0.0)
+    target_price = Column(Float, nullable=True)
+    stop_loss_price = Column(Float, nullable=True)
     value_level = Column(String(32), nullable=True)
     is_today = Column(Boolean, default=False)
+    industry = Column(String(32), nullable=True)
+    custom_stop_pct = Column(Float, nullable=True)
+    custom_take_profit_pct = Column(Float, nullable=True)
     created_at = Column(DateTime, default=datetime.now)
     updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
 
@@ -1229,6 +1395,10 @@ class LockedStock(Base):
             "lock_price": self.lock_price,
             "buy_price": self.buy_price,
             "volume": self.volume,
+            "target_price": self.target_price,
+            "stop_loss_price": self.stop_loss_price,
+            "custom_stop_pct": self.custom_stop_pct,
+            "custom_take_profit_pct": self.custom_take_profit_pct,
             "status": self.status,
             "priority": self.priority,
             "total_realized_pnl": self.total_realized_pnl,
@@ -1236,6 +1406,7 @@ class LockedStock(Base):
             "buy_fee": self.buy_fee,
             "value_level": self.value_level,
             "is_today": self.is_today,
+            "industry": self.industry,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
@@ -1332,6 +1503,21 @@ class LockedStockLog(Base):
         }
 
 
+def _review_analysis_to_dict(record: "PreMarketAnalysis") -> Dict[str, Any]:
+    payload = safe_json_loads(record.payload, {})
+    result = {
+        "id": record.id,
+        "record_date": record.record_date.isoformat() if record.record_date else None,
+        "risk_posture": record.risk_posture,
+        "global_score": record.global_score,
+        "payload": payload,
+        "created_at": record.created_at.isoformat() if record.created_at else None,
+    }
+    # 顶层展开 payload 明细（前端直接消费顶层字段），payload 键保留向后兼容。
+    result.update(payload)
+    return result
+
+
 class PreMarketAnalysis(Base):
     """
     开盘前市场分析表 (Pre-Market Analysis)
@@ -1350,23 +1536,7 @@ class PreMarketAnalysis(Base):
     created_at = Column(DateTime, default=datetime.now, index=True)
 
     def to_dict(self):
-        payload = {}
-        try:
-            payload = json.loads(self.payload) if self.payload else {}
-        except (TypeError, ValueError):
-            payload = {}
-        result = {
-            "id": self.id,
-            "record_date": self.record_date.isoformat() if self.record_date else None,
-            "risk_posture": self.risk_posture,
-            "global_score": self.global_score,
-            "payload": payload,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-        }
-        # 顶层展开 payload 明细（index_groups / sector_groups / macro / report 等），
-        # 前端直接消费顶层字段；payload 键保留以保证向后兼容。
-        result.update(payload)
-        return result
+        return _review_analysis_to_dict(self)
 
 
 class MarketReviewAnalysis(Base):
@@ -1388,22 +1558,7 @@ class MarketReviewAnalysis(Base):
     created_at = Column(DateTime, default=datetime.now, index=True)
 
     def to_dict(self):
-        payload = {}
-        try:
-            payload = json.loads(self.payload) if self.payload else {}
-        except (TypeError, ValueError):
-            payload = {}
-        result = {
-            "id": self.id,
-            "record_date": self.record_date.isoformat() if self.record_date else None,
-            "risk_posture": self.risk_posture,
-            "global_score": self.global_score,
-            "payload": payload,
-            "created_at": self.created_at.isoformat() if self.created_at else None,
-        }
-        # 顶层展开 payload 明细（前端直接消费顶层字段），payload 键保留向后兼容。
-        result.update(payload)
-        return result
+        return _review_analysis_to_dict(self)
 
 
 class TrendEvalRecord(Base):
@@ -1431,11 +1586,7 @@ class TrendEvalRecord(Base):
     )
 
     def to_dict(self):
-        payload = {}
-        try:
-            payload = json.loads(self.payload) if self.payload else {}
-        except (TypeError, ValueError):
-            payload = {}
+        payload = safe_json_loads(self.payload, {})
         result = {
             "id": self.id,
             "code": self.code,
@@ -1468,6 +1619,7 @@ class StockPredictionRecord(Base):
     name = Column(String(64), nullable=True)
     record_date = Column(Date, nullable=False, index=True)
     close = Column(Float, nullable=True)              # 预测日收盘价
+    stop_loss = Column(Float, nullable=True)          # 预测日止损价（验证止损熔断用，可空）
     short_direction = Column(String(8), nullable=True)  # 看多 / 看空 / 震荡
     short_score = Column(Float, nullable=True)
     medium_direction = Column(String(8), nullable=True)
@@ -1481,16 +1633,8 @@ class StockPredictionRecord(Base):
     )
 
     def to_dict(self):
-        payload = {}
-        try:
-            payload = json.loads(self.payload) if self.payload else {}
-        except (TypeError, ValueError):
-            payload = {}
-        verify = {}
-        try:
-            verify = json.loads(self.verify_horizons) if self.verify_horizons else {}
-        except (TypeError, ValueError):
-            verify = {}
+        payload = safe_json_loads(self.payload, {})
+        verify = safe_json_loads(self.verify_horizons, {})
         result = {
             "id": self.id,
             "code": self.code,
@@ -1512,6 +1656,114 @@ class StockPredictionRecord(Base):
         }
         result.update(payload)
         return result
+
+
+
+class StrategyParams(Base):
+    __tablename__ = 'strategy_params'
+    id = Column(Integer, primary_key=True)
+    strategy_name = Column(String(50), nullable=False, index=True)
+    param_key = Column(String(50), nullable=False)
+    param_value = Column(Float, nullable=False)
+    description = Column(String(200), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint('strategy_name', 'param_key', name='_strategy_param_uc'),
+    )
+
+class StockCategory(Base):
+    """
+    股票分类体系定义表
+
+    支持科技、农业、建筑、计算机、通信等内置与自定义扩展分类
+    """
+    __tablename__ = 'stock_categories'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(32), nullable=False, unique=True, index=True)  # 类别唯一英文Key，如 tech, agri, computer, comm
+    name = Column(String(64), nullable=False, index=True)               # 类别中文名，如 科技、农业、计算机、通信
+    color = Column(String(32), nullable=False, default="#8B5CF6")       # 专属颜色代号 (#8B5CF6, #10B981, #3B82F6 等)
+    icon = Column(String(32), nullable=True)                            # 图标标识
+    description = Column(String(255), nullable=True)                    # 类别描述
+    keywords = Column(Text, nullable=True)                              # 匹配规则关键词列表（JSON字符串）
+    priority = Column(Integer, nullable=False, default=10)              # 匹配优先级（越大越优先）
+    sort_order = Column(Integer, nullable=False, default=0)             # 展示排序
+    is_system = Column(Boolean, nullable=False, default=False)          # 是否系统内置预设
+    is_active = Column(Boolean, nullable=False, default=True)           # 是否启用
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+    def to_dict(self):
+        kw_list = []
+        if self.keywords:
+            try:
+                kw_list = json.loads(self.keywords) if isinstance(self.keywords, str) else self.keywords
+            except Exception:
+                kw_list = [k.strip() for k in str(self.keywords).split(",") if k.strip()]
+        return {
+            "id": self.id,
+            "code": self.code,
+            "name": self.name,
+            "color": self.color,
+            "icon": self.icon,
+            "description": self.description,
+            "keywords": kw_list,
+            "priority": self.priority,
+            "sort_order": self.sort_order,
+            "is_system": bool(self.is_system),
+            "is_active": bool(self.is_active),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class StockCategoryMapping(Base):
+    """
+    股票个股类别映射表
+
+    记录每只股票对应的类别标记，支持多维算法自动判定与手动指定覆盖
+    """
+    __tablename__ = 'stock_category_mappings'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    stock_code = Column(String(32), nullable=False, unique=True, index=True)  # 标准股票代码
+    category_code = Column(String(32), nullable=False, index=True)            # 关联的分类代码
+    stock_name = Column(String(64), nullable=True)                            # 股票名称缓存
+    source = Column(String(16), nullable=False, default="auto")                # 分类来源：auto（算法自动判定）/ manual（手动指定锁定）
+    confidence = Column(Float, nullable=False, default=1.0)                   # 判定置信度 (0.0 - 1.0)
+    reason = Column(String(512), nullable=True)                               # 分类依据/解释
+    industry = Column(String(64), nullable=True)                              # 原始所属行业
+    business_summary = Column(Text, nullable=True)                            # 主营业务/产品摘要
+    concept_tags = Column(Text, nullable=True)                                # 算法匹配的概念/题材标签列表 (JSON字符串)
+    custom_tags = Column(Text, nullable=True)                                 # 用户自定义标签列表 (JSON字符串)
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, index=True)
+
+    def to_dict(self):
+        def _parse_json_list(val):
+            if not val:
+                return []
+            try:
+                return json.loads(val) if isinstance(val, str) else list(val)
+            except Exception:
+                return [x.strip() for x in str(val).split(",") if x.strip()]
+
+        return {
+            "id": self.id,
+            "stock_code": self.stock_code,
+            "category_code": self.category_code,
+            "stock_name": self.stock_name,
+            "source": self.source,
+            "confidence": round(float(self.confidence), 2) if self.confidence is not None else 1.0,
+            "reason": self.reason,
+            "industry": self.industry,
+            "business_summary": self.business_summary,
+            "concept_tags": _parse_json_list(self.concept_tags),
+            "custom_tags": _parse_json_list(self.custom_tags),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
 
 
 class _DatabaseManagerMeta(type):
@@ -1598,16 +1850,20 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             self._ensure_intelligence_item_scope_values()
             self._ensure_schema_migration_record()
             self._ensure_intelligence_items_unique_index()
-            self._ensure_tracked_prediction_screening_tag()
+            self._ensure_tracked_prediction_columns()
             self._ensure_locked_stock_buy_fee()
             self._ensure_locked_stock_extra_columns()
+            self._ensure_intraday_execution_signal_columns()
+            self._ensure_default_stock_categories()
 
             self._initialized = True
             logger.info(f"数据库初始化完成: {db_url}")
 
-            # 异步清理过期数据，避免阻塞系统启动
-            import threading as _threading
-            _threading.Thread(target=self.cleanup_old_data, daemon=True, name="db_cleanup_thread").start()
+            # 异步清理过期数据，生命周期内仅启动一次避免并发锁竞争
+            if not getattr(DatabaseManager, "_cleanup_started", False):
+                DatabaseManager._cleanup_started = True
+                import threading as _threading
+                _threading.Thread(target=self.cleanup_old_data, daemon=True, name="db_cleanup_thread").start()
 
             # 注册退出钩子，确保程序退出时关闭数据库连接
             atexit.register(DatabaseManager._cleanup_engine, self._engine)
@@ -1803,8 +2059,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                         continue
                     raise
 
-    def _ensure_tracked_prediction_screening_tag(self) -> None:
-        """为既有 SQLite 库幂等补加 tracked_predictions.screening_tag 列。"""
+    def _ensure_tracked_prediction_columns(self) -> None:
+        """为既有 SQLite 库幂等补加 tracked_predictions 的新列。"""
         if not self._is_sqlite_engine:
             return
         try:
@@ -1814,23 +2070,35 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             }
         except Exception as exc:
             logger.warning(
-                "[Tracked predictions] failed to inspect columns; skipping screening_tag backfill: %s",
+                "[Tracked predictions] failed to inspect columns; skipping columns backfill: %s",
                 exc,
             )
             return
-        if "screening_tag" in existing:
+            
+        columns_to_add = []
+        if "screening_tag" not in existing:
+            columns_to_add.append("ADD COLUMN screening_tag VARCHAR(20)")
+        if "secondary_eval_date" not in existing:
+            columns_to_add.append("ADD COLUMN secondary_eval_date DATETIME")
+        if "secondary_eval_price" not in existing:
+            columns_to_add.append("ADD COLUMN secondary_eval_price FLOAT")
+        if "secondary_status" not in existing:
+            columns_to_add.append("ADD COLUMN secondary_status VARCHAR(20)")
+            
+        if not columns_to_add:
             return
-        try:
-            with self._engine.begin() as connection:
-                connection.exec_driver_sql(
-                    f"ALTER TABLE {TrackedPrediction.__tablename__} "
-                    "ADD COLUMN screening_tag VARCHAR(20)"
-                )
-            logger.info("[Tracked predictions] added screening_tag column")
-        except OperationalError as exc:
-            if self._is_sqlite_duplicate_column_error(exc, "screening_tag"):
-                return
-            raise
+            
+        for col_def in columns_to_add:
+            try:
+                with self._engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {TrackedPrediction.__tablename__} {col_def}"
+                    )
+                logger.info(f"[Tracked predictions] {col_def}")
+            except OperationalError as exc:
+                if "duplicate column name" in str(exc).lower():
+                    continue
+                raise
 
     def _ensure_locked_stock_buy_fee(self) -> None:
         """为既有 SQLite 库幂等补加 locked_stocks.buy_fee 列。"""
@@ -1862,7 +2130,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             raise
 
     def _ensure_locked_stock_extra_columns(self) -> None:
-        """为既有 SQLite 库幂等补加 locked_stocks.value_level / is_today 列。"""
+        """为既有 SQLite 库幂等补加 locked_stocks 扩展列（value_level/is_today/industry/盈亏与费用）。"""
         if not self._is_sqlite_engine:
             return
         try:
@@ -1880,6 +2148,11 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         column_sql = {
             "value_level": "VARCHAR(32)",
             "is_today": "BOOLEAN DEFAULT 0",
+            "industry": "VARCHAR(32)",
+            "total_realized_pnl": "FLOAT NOT NULL DEFAULT 0.0",
+            "total_fee": "FLOAT NOT NULL DEFAULT 0.0",
+            "target_price": "FLOAT",
+            "stop_loss_price": "FLOAT",
         }
         for column, column_type in column_sql.items():
             if column in existing:
@@ -1891,6 +2164,41 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                         f"ADD COLUMN {column} {column_type}"
                     )
                 logger.info("[Locked stocks] added %s column", column)
+            except OperationalError as exc:
+                if self._is_sqlite_duplicate_column_error(exc, column):
+                    continue
+                raise
+
+    def _ensure_intraday_execution_signal_columns(self) -> None:
+        """为既有 SQLite 库幂等补加 intraday_execution_signals 扩展列（换手率×量比交叉场景）。"""
+        if not self._is_sqlite_engine:
+            return
+        try:
+            existing = {
+                column["name"]
+                for column in inspect(self._engine).get_columns(IntradayExecutionSignalRecord.__tablename__)
+            }
+        except Exception as exc:
+            logger.warning(
+                "[Intraday execution signals] failed to inspect columns; "
+                "skipping best-effort SQLite columns backfill: %s",
+                exc,
+            )
+            return
+
+        column_sql = {
+            "turnover_cross": "VARCHAR(64)",
+        }
+        for column, column_type in column_sql.items():
+            if column in existing:
+                continue
+            try:
+                with self._engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {IntradayExecutionSignalRecord.__tablename__} "
+                        f"ADD COLUMN {column} {column_type}"
+                    )
+                logger.info("[Intraday execution signals] added %s column", column)
             except OperationalError as exc:
                 if self._is_sqlite_duplicate_column_error(exc, column):
                     continue
@@ -1920,6 +2228,170 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 )
         except Exception as exc:
             logger.warning("资讯池 scope_value 回填失败，已跳过: %s", exc)
+
+    def _ensure_default_stock_categories(self) -> None:
+        """确保内置默认股票分类（科技、农业、建筑、计算机、通信等）初始化"""
+        default_categories = [
+            {
+                "code": "tech",
+                "name": "科技",
+                "color": "#8B5CF6",  # 优雅紫
+                "icon": "Cpu",
+                "description": "电子元器件、半导体芯片、光电、新材料等硬科技产业",
+                "keywords": json.dumps([
+                    "半导体", "芯片", "集成电路", "晶圆", "封测", "电子", "元器件", "PCB", "印制电路板",
+                    "显示面板", "OLED", "LED", "新材料", "石墨烯", "光刻机", "EDA", "传感器", "被动元件"
+                ], ensure_ascii=False),
+                "priority": 10,
+                "sort_order": 1,
+                "is_system": True,
+                "is_active": True,
+            },
+            {
+                "code": "agri",
+                "name": "农业",
+                "color": "#10B981",  # 翡翠绿
+                "icon": "Sprout",
+                "description": "农林牧渔、种业、饲料养殖、农药化肥、农业机械等农牧产业",
+                "keywords": json.dumps([
+                    "农业", "种业", "种子", "育种", "林业", "畜牧", "养殖", "生猪", "水产", "渔业",
+                    "饲料", "化肥", "农药", "农机", "农产品", "种植", "粮食", "农林牧渔"
+                ], ensure_ascii=False),
+                "priority": 10,
+                "sort_order": 2,
+                "is_system": True,
+                "is_active": True,
+            },
+            {
+                "code": "construct",
+                "name": "建筑",
+                "color": "#F59E0B",  # 暖琥珀
+                "icon": "Building2",
+                "description": "房屋建筑、基础设施、路桥水利、工程总包、建材装饰等基建工程",
+                "keywords": json.dumps([
+                    "建筑", "基建", "工程", "施工", "路桥", "水利", "隧道", "勘察设计", "钢结构",
+                    "建材", "水泥", "玻璃", "陶瓷", "装饰", "园林", "土木", "房建", "基础设施"
+                ], ensure_ascii=False),
+                "priority": 10,
+                "sort_order": 3,
+                "is_system": True,
+                "is_active": True,
+            },
+            {
+                "code": "computer",
+                "name": "计算机",
+                "color": "#3B82F6",  # 科技蓝
+                "icon": "Laptop",
+                "description": "基础软件、应用软件、IT服务、云计算、人工智能、信息安全与数据中心",
+                "keywords": json.dumps([
+                    "计算机", "软件", "系统集成", "IT服务", "云计算", "云原生", "大数据", "人工智能",
+                    "AI", "大模型", "信创", "操作系统", "数据库", "网络安全", "信息安全", "SaaS", "算力", "服务器"
+                ], ensure_ascii=False),
+                "priority": 15,
+                "sort_order": 4,
+                "is_system": True,
+                "is_active": True,
+            },
+            {
+                "code": "comm",
+                "name": "通信",
+                "color": "#06B6D4",  # 青碧色
+                "icon": "Radio",
+                "description": "通信设备、5G/6G网络、光通信与光模块、卫星互联网、通信运营商与网络工程",
+                "keywords": json.dumps([
+                    "通信", "5G", "6G", "光模块", "光器件", "光纤", "光缆", "基站", "天线",
+                    "射频", "交换机", "路由器", "卫星通信", "卫星互联网", "电信运营", "移动通信", "物联网模组"
+                ], ensure_ascii=False),
+                "priority": 15,
+                "sort_order": 5,
+                "is_system": True,
+                "is_active": True,
+            },
+            {
+                "code": "finance",
+                "name": "金融",
+                "color": "#EF4444",  # 尊贵红
+                "icon": "Landmark",
+                "description": "银行、证券经纪、保险、多元金融、期货信托与金融科技",
+                "keywords": json.dumps([
+                    "银行", "证券", "券商", "保险", "信托", "期货", "多元金融", "租赁", "金融科技", "支付", "资管"
+                ], ensure_ascii=False),
+                "priority": 10,
+                "sort_order": 6,
+                "is_system": True,
+                "is_active": True,
+            },
+            {
+                "code": "medical",
+                "name": "医药生物",
+                "color": "#EC4899",  # 玫粉色
+                "icon": "HeartPulse",
+                "description": "化学制药、中药、生物制品、医疗器械、医药商业与医疗服务",
+                "keywords": json.dumps([
+                    "医药", "中药", "化学药", "生物制药", "疫苗", "血液制品", "医疗器械", "医疗服务",
+                    "CXO", "CRO", "CDMO", "基因测序", "诊疗", "药店", "医药商业", "耗材"
+                ], ensure_ascii=False),
+                "priority": 10,
+                "sort_order": 7,
+                "is_system": True,
+                "is_active": True,
+            },
+            {
+                "code": "consumer",
+                "name": "消费",
+                "color": "#F97316",  # 活力橙
+                "icon": "ShoppingBag",
+                "description": "食品饮料、白酒、家用电器、纺织服装、轻工日用、商贸零售与餐饮旅游",
+                "keywords": json.dumps([
+                    "食品", "饮料", "白酒", "啤酒", "调味品", "家电", "智能家居", "服装", "纺织",
+                    "零售", "超市", "电商", "旅游", "酒店", "餐饮", "美妆", "日化", "消费电子"
+                ], ensure_ascii=False),
+                "priority": 10,
+                "sort_order": 8,
+                "is_system": True,
+                "is_active": True,
+            },
+            {
+                "code": "energy",
+                "name": "能源化工",
+                "color": "#14B8A6",  # 松石绿
+                "icon": "Flame",
+                "description": "石油石化、煤炭开采、电力电网、新能源、光伏风电、基础化工与精细化工",
+                "keywords": json.dumps([
+                    "石油", "天然气", "煤炭", "电力", "电网", "光伏", "风电", "储能", "氢能",
+                    "锂电", "电池", "化工", "基础化工", "精细化工", "化纤", "塑料", "橡胶", "核电"
+                ], ensure_ascii=False),
+                "priority": 10,
+                "sort_order": 9,
+                "is_system": True,
+                "is_active": True,
+            },
+            {
+                "code": "manufacturing",
+                "name": "高端制造",
+                "color": "#6366F1",  # 靛青蓝
+                "icon": "Cog",
+                "description": "工业母机、机器人自动化、汽车及新能源车产业链、国防军工、航空航天与重工装备",
+                "keywords": json.dumps([
+                    "机械", "装备", "机器人", "自动化", "工业母机", "数控机床", "汽车", "新能源汽车",
+                    "零部件", "军工", "国防", "航空", "航天", "船舶", "轨道交通", "重工", "减速器", "激光"
+                ], ensure_ascii=False),
+                "priority": 10,
+                "sort_order": 10,
+                "is_system": True,
+                "is_active": True,
+            },
+        ]
+        try:
+            with self._SessionLocal() as session:
+                existing_codes = {row[0] for row in session.query(StockCategory.code).all()}
+                to_add = [StockCategory(**cat) for cat in default_categories if cat["code"] not in existing_codes]
+                if to_add:
+                    session.add_all(to_add)
+                    session.commit()
+                    logger.info(f"初始化股票分类完成，新增 {len(to_add)} 个默认分类")
+        except Exception as exc:
+            logger.warning("初始化默认股票分类失败，已跳过: %s", exc)
 
     @classmethod
     def get_instance(cls) -> 'DatabaseManager':
@@ -2443,11 +2915,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
 
             if row is None:
                 return None
-            try:
-                payload = json.loads(row.payload or "{}")
-                return payload if isinstance(payload, dict) else None
-            except Exception:
-                return None
+            payload = safe_json_loads(row.payload or "{}", None)
+            return payload if isinstance(payload, dict) else None
 
     def get_recent_news(self, code: str, days: int = 7, limit: int = 20) -> List[NewsIntel]:
         """
@@ -2584,13 +3053,9 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     return 0
 
                 context_snapshot: Dict[str, Any] = {}
-                if row.context_snapshot:
-                    try:
-                        parsed = json.loads(row.context_snapshot)
-                        if isinstance(parsed, dict):
-                            context_snapshot = parsed
-                    except Exception:
-                        context_snapshot = {}
+                parsed_snapshot = safe_json_loads(row.context_snapshot, {})
+                if isinstance(parsed_snapshot, dict):
+                    context_snapshot = parsed_snapshot
 
                 if diagnostics is not None:
                     context_snapshot["diagnostics"] = diagnostics
@@ -2752,9 +3217,15 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             total = session.execute(total_query).scalar() or 0
 
             # 查询分页数据
+            from sqlalchemy.orm import defer
             data_query = (
                 select(AnalysisHistory)
                 .where(where_clause)
+                .options(
+                    # 列表消费方在会话关闭后读取 raw_result / analysis_summary，
+                    # 这两列不能 defer（否则 DetachedInstanceError）；news_content 列表不读，保留延迟加载。
+                    defer(AnalysisHistory.news_content)
+                )
                 .order_by(desc(AnalysisHistory.created_at))
                 .offset(offset)
                 .limit(limit)
@@ -2894,6 +3365,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 session.execute(
                     select(AnalysisHistory)
                     .join(subq, AnalysisHistory.id == subq.c.max_id)
+                    .options(defer(AnalysisHistory.news_content))
                     .order_by(
                         desc(AnalysisHistory.created_at),
                     )
@@ -3010,6 +3482,18 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             record.verification_date = datetime.now()
             record.verification_price = verification_price
             record.hit_status = hit_status
+            session.commit()
+            session.refresh(record)
+            return record
+
+    def update_tracked_prediction_secondary_eval(self, prediction_id: int, secondary_status: str, eval_price: float) -> Optional[TrackedPrediction]:
+        with self.get_session() as session:
+            record = session.query(TrackedPrediction).filter(TrackedPrediction.id == prediction_id).first()
+            if not record:
+                return None
+            record.secondary_eval_date = datetime.now()
+            record.secondary_eval_price = eval_price
+            record.secondary_status = secondary_status
             session.commit()
             session.refresh(record)
             return record
@@ -4007,7 +4491,7 @@ if __name__ == "__main__":
     db = get_db()
 
     print("=== 数据库测试 ===")
-    print(f"数据库初始化成功")
+    print("数据库初始化成功")
 
     # 测试检查今日数据
     has_data = db.has_today_data('600519')

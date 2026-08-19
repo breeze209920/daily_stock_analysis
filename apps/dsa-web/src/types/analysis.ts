@@ -33,6 +33,13 @@ export interface ForecastRequest {
   topP?: number;
   sampleCount?: number;
   applyPriceLimit?: boolean;
+  /** MA5 五规则策略快照，供后端 LLM 综合趋势判定注入，保证与界面 MA5 横幅口径一致 */
+  ma5Strategy?: {
+    entryStatus?: 'allowed' | 'caution' | 'forbidden';
+    entryReason?: string;
+    ma5BiasPct?: number | null;
+    consecutiveBelowMA5?: number;
+  };
 }
 
 export interface ForecastSummary {
@@ -54,6 +61,10 @@ export interface ForecastSummary {
   reliableHorizon?: number;
   expectedProfitRatio?: number;
   dataSource?:    string;
+  /** 预测精准性专项：方向是否被技术面共识校准降级（true=原强方向已降级为观望） */
+  directionRevised?: boolean;
+  /** 方向降级原因（未降级时为 null） */
+  directionReviseReason?: string | null;
 }
 
 export interface ForecastKLineBar {
@@ -146,6 +157,7 @@ export interface ForecastScenario {
     bias: string;
     action: string;
     score: number;
+    ui_climax?: boolean;
     reason: string;
     range?: { low: number; high: number };
   };
@@ -176,6 +188,7 @@ export interface ForecastResponse {
   /** 本系统引擎 v3.x 信号快照（Tier 1 组合研判透传：评分/动作/偏置/climax 旗标） */
   engineSignal?: {
     score: number;
+    ui_climax?: boolean;
     action?: string;
     actionCn?: string;
     bias?: string;
@@ -669,6 +682,7 @@ export interface StockBarItem {
   analysisCount: number;
   lastAnalysisTime?: string;
   modelUsed?: string;
+  industry?: string;
   marketPhaseSummary?: MarketPhaseSummary | null;
 }
 

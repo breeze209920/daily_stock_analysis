@@ -14,15 +14,16 @@ Only activates for US stock codes (AAPL, TSLA, etc.).
 import logging
 import threading
 import time
+from src.services.system_config_service import SystemConfigService
 from typing import Any, Dict, List, Optional
 
 import requests
 from tenacity import (
+    before_sleep_log,
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
-    before_sleep_log,
 )
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ class SocialSentimentService:
 
     Usage::
 
-        svc = SocialSentimentService(api_key="sk_live_...", api_url="https://api.adanos.org")
+        svc = SocialSentimentService(api_key="sk_live_...", api_url=SystemConfigService.get_config().adanos_api_url)
         if svc.is_available:
             context = svc.get_social_context("TSLA")
     """
@@ -69,9 +70,9 @@ class SocialSentimentService:
     # Cache TTL for trending endpoints (seconds)
     _TRENDING_CACHE_TTL = 600  # 10 minutes
 
-    def __init__(self, api_key: Optional[str] = None, api_url: str = "https://api.adanos.org"):
+    def __init__(self, api_key: Optional[str] = None, api_url: Optional[str] = None):
         self._api_key = (api_key or "").strip() or None
-        self._api_url = (api_url or "https://api.adanos.org").rstrip("/")
+        self._api_url = (api_url or SystemConfigService.get_config().adanos_api_url).rstrip("/")
         # Simple in-memory cache: {"key": (timestamp, data)}
         self._cache: Dict[str, tuple] = {}
         self._cache_lock = threading.RLock()

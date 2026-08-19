@@ -22,8 +22,17 @@ export interface ScreeningTaskStatus {
   price_max?: number | null;
   /** 用户自定义筛选指令（自由文本，最高优先级硬约束） */
   custom_instructions?: string | null;
-  /** 筛选方向（yaogu/steady/t0/custom），与快捷方向模板对齐 */
+  /** 筛选方向（yaogu/steady/t0/custom/sparrow），与快捷方向模板对齐 */
   direction?: string | null;
+  strategy?: string;
+  strategy_name?: string;
+  market_regime?: {
+    regime?: string;
+    label?: string;
+    position?: string;
+    take_profit_pct?: number;
+    basis?: string;
+  };
   weather?: { status?: string; description?: string } | null;
   market_snapshot?: {
     up_count?: number;
@@ -41,6 +50,7 @@ export interface ScreeningTaskStatus {
     code: string;
     name: string;
     score: number;
+    ui_climax?: boolean;
     stars: number;
     reason: string;
     short_term: string;
@@ -50,6 +60,22 @@ export interface ScreeningTaskStatus {
     advice: string;
     price: number;
     change_pct: number;
+    /** 麻雀战法详情（确定性筛选输出） */
+    sparrow?: {
+      signal: string;
+      score: number;
+    ui_climax?: boolean;
+      regime?: string;
+      trade_card?: {
+        buy_price_low: number;
+        buy_price_high: number;
+        take_profit_price: number;
+        take_profit_pct: number;
+        stop_loss_price: number;
+        position_advice?: string;
+      };
+      vetoes?: { rule: string; reason: string }[];
+    };
   }[];
   error?: string;
   /** 回归评估摘要（GET /tasks/{id}/evaluate 成功后写回任务文档） */
@@ -84,7 +110,8 @@ export interface ScreeningTaskStatus {
     stock_count: number;
     hotspot_count: number;
     hotspots: { topic: string; summary: string }[];
-    top_stocks: { code: string; name: string; score: number; features?: string[] }[];
+    top_stocks: { code: string; name: string; score: number;
+    ui_climax?: boolean; features?: string[] }[];
     source?: string;
     status?: string;
     error?: string | null;
@@ -141,8 +168,8 @@ export interface ScreeningStats {
 export const screeningApi = {
   getPrompts: async (): Promise<ScreeningPrompt[]> => {
     // 被动加载：失败静默（页面有内联错误态）
-    const response = await apiClient.get<ScreeningPrompt[]>('/api/v1/screening/prompts', { silent: true });
-    return response.data;
+    const response = await apiClient.get<any>('/api/v1/screening/prompts', { silent: true });
+    return Array.isArray(response.data) ? response.data : (response.data?.items || []);
   },
 
   createPrompt: async (data: Partial<ScreeningPrompt>): Promise<ScreeningPrompt> => {
@@ -220,7 +247,7 @@ export const screeningApi = {
 
   getStats: async (): Promise<ScreeningStats> => {
     const response = await apiClient.get<ScreeningStats>('/api/v1/screening/stats', { silent: true });
-    return response.data;
+    return response.data || { status: 'no_data', total_tasks: 0, evaluated_count: 0 };
   },
 
   deleteTask: async (taskId: string): Promise<void> => {
@@ -243,6 +270,7 @@ export const SCREENING_DIRECTION_LABELS: Record<string, string> = {
   steady: '稳步上涨',
   t0: 'T+0',
   custom: '自定义',
+  sparrow: '麻雀战法',
 };
 
 export const screeningDirectionLabel = (direction?: string | null): string | undefined =>
