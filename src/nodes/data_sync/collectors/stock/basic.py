@@ -4,12 +4,12 @@
 采集股票基础信息，并合并最新交易日的指标数据（PE/PB/市值/换手率等）。
 """
 
-from typing import Dict, Any
-from datetime import datetime, date
+from datetime import date, datetime
+from typing import Any, Dict
 
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
 from src.agent_core.managers import data_source_manager, mongo_manager
+from src.agent_core.settings import settings
 
 
 def _add_financial_metrics(doc: Dict, daily_metrics: Dict) -> None:

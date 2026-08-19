@@ -31,28 +31,26 @@
     | K线数据       | ✅      | ✅      | ✅       |
 """
 
+from .akshare_adapter import AKShareAdapter
+from .baostock_adapter import BaoStockAdapter
 from .base import (
     AsyncDataSourceAdapter,
-    DataSourceType,
-    DataSourceCapability,
-    TokenBucket,
-    # 标准数据结构
-    StockBasicRecord,
-    DailyRecord,
     DailyBasicRecord,
-    RealtimeQuoteRecord,
-    MoneyflowRecord,
-    LimitListRecord,
+    DailyRecord,
+    DataSourceCapability,
+    DataSourceType,
     IndexBasicRecord,
     IndexDailyRecord,
     KlineRecord,
+    LimitListRecord,
+    MoneyflowRecord,
     NewsRecord,
+    RealtimeQuoteRecord,
+    # 标准数据结构
+    StockBasicRecord,
+    TokenBucket,
 )
-
 from .tushare_adapter import TushareAdapter
-from .akshare_adapter import AKShareAdapter
-from .baostock_adapter import BaoStockAdapter
-
 
 __all__ = [
     # 基类

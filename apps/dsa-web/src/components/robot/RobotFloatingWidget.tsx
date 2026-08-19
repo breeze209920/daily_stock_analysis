@@ -1,0 +1,226 @@
+import React, { useState, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import { useRobotStore } from '../../stores/robotStore';
+import { Bot, X, Activity, History, Zap, Search, RefreshCw, Trash2, ChevronUp } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import clsx from 'clsx';
+import { wsClient } from '../../utils/wsClient';
+import { Tooltip } from '../common';
+
+export const RobotFloatingWidget: React.FC = () => {
+  const { 
+    isWidgetVisible, 
+    widgetOpacity, 
+    setWidgetOpacity,
+    robotStatus,
+    setRobotStatus,
+    latestMessage,
+    messageHistory,
+    addMessageToHistory,
+    clearHistory,
+    marketMood,
+    activeTaskCount
+  } = useRobotStore();
+  const navigate = useNavigate();
+  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [quickInput, setQuickInput] = useState('');
+
+  useEffect(() => {
+    const unsubscribe = wsClient.subscribe((data) => {
+      if (data.type === 'system_notification') {
+        setIsCollapsed(false);
+        setRobotStatus('alert');
+        addMessageToHistory({
+          content: data.content || '收到新通知',
+          type: 'alert'
+        });
+        
+        // 可选：几秒钟后恢复 idle 状态
+        setTimeout(() => {
+          setRobotStatus('idle');
+        }, 10000);
+      }
+    });
+    return unsubscribe;
+  }, [setRobotStatus, addMessageToHistory]);
+
+  if (!isWidgetVisible) return null;
+
+  return (
+    <motion.div
+      drag
+      dragConstraints={{ left: 0, right: window.innerWidth - 80, top: 0, bottom: window.innerHeight - 80 }}
+      initial={{ opacity: 0, scale: 0.8 }}
+      animate={{ opacity: widgetOpacity, scale: 1 }}
+      className={clsx(
+        "fixed z-[100] right-6 flex flex-col gap-2 transition-all",
+        isCollapsed 
+          ? "bottom-[calc(4.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing" 
+          : "bottom-[calc(4rem+env(safe-area-inset-bottom))] w-72 rounded-2xl bg-white/95 dark:bg-slate-900/95 p-4 shadow-2xl backdrop-blur-xl border border-white/20 dark:border-slate-700/50"
+      )}
+      style={{ touchAction: 'none' }}
+    >
+      {isCollapsed ? (
+        <Tooltip content="甲乙智能助手" side="top">
+          <button
+            type="button"
+            onClick={() => setIsCollapsed(false)}
+            className="group relative flex items-center justify-center w-9 h-9 rounded-full bg-slate-900/80 dark:bg-slate-800/80 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.25)] hover:bg-slate-700/80 active:bg-slate-950/90 transition-all duration-150 text-slate-300 hover:text-white border-0 outline-none select-none cursor-pointer"
+            aria-label="打开甲乙智能助手浮窗"
+            title="甲乙智能助手"
+          >
+            <span
+              className={clsx(
+                "absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full",
+                robotStatus === 'alert' ? 'bg-rose-500 ring-2 ring-rose-500/20' :
+                robotStatus === 'scanning' ? 'bg-sky-400' :
+                'bg-emerald-400'
+              )}
+            />
+            <Bot className="w-4 h-4 text-indigo-400 group-hover:text-indigo-300 transition-colors shrink-0" />
+            {activeTaskCount > 0 && (
+              <span className="absolute -top-1 -right-1 px-1 min-w-4 h-4 flex items-center justify-center rounded-full bg-indigo-500 text-white text-[9px] font-bold leading-none shadow-sm">
+                {activeTaskCount}
+              </span>
+            )}
+          </button>
+        </Tooltip>
+      ) : (
+        <>
+          <div className="flex items-center justify-between cursor-grab active:cursor-grabbing pb-2 border-b border-white/20 dark:border-white/10">
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Bot className={clsx("w-6 h-6", 
+                  robotStatus === 'alert' ? 'text-red-500 drop-shadow-[0_0_8px_rgba(239,68,68,0.8)]' : 
+                  marketMood === 'bull' ? 'text-red-500 drop-shadow-[0_0_5px_rgba(239,68,68,0.5)]' :
+                  marketMood === 'bear' ? 'text-green-500 drop-shadow-[0_0_5px_rgba(34,197,94,0.5)]' :
+                  'text-blue-500 dark:text-blue-400 drop-shadow-[0_0_5px_rgba(59,130,246,0.5)]')} />
+                {robotStatus === 'scanning' && (
+                  <span className="absolute top-0 right-0 w-2 h-2 bg-green-400 rounded-full animate-ping" />
+                )}
+              </div>
+              <span className="font-bold text-sm text-slate-800 dark:text-slate-100 drop-shadow-sm flex items-center gap-1">
+                甲乙核心
+                {activeTaskCount > 0 && (
+                  <span className="text-[9px] bg-blue-100 dark:bg-blue-900/50 text-blue-600 dark:text-blue-300 px-1.5 py-0.5 rounded-full ml-1">
+                    {activeTaskCount} 任务
+                  </span>
+                )}
+              </span>
+            </div>
+            
+            <div 
+              className="flex items-center gap-2"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <input 
+                type="range" 
+                min="0.2" max="1" step="0.1" 
+                value={widgetOpacity}
+                onChange={(e) => setWidgetOpacity(parseFloat(e.target.value))}
+                className="w-14 accent-blue-500 opacity-60 hover:opacity-100 transition-opacity"
+                title="调整透明度"
+              />
+              <button onClick={() => setIsCollapsed(true)} className="p-0.5 hover:bg-black/5 dark:hover:bg-white/10 rounded">
+                <X className="w-4 h-4 text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100" />
+              </button>
+            </div>
+          </div>
+          
+          <div className="text-sm font-medium text-slate-700 dark:text-slate-200 py-1 relative">
+            <div className="flex items-start justify-between gap-2">
+              <p className="flex items-start gap-2 flex-1">
+                {robotStatus === 'scanning' ? <Activity className="w-4 h-4 mt-0.5 animate-spin text-green-500 shrink-0" /> : null}
+                <span className="line-clamp-3 leading-tight text-xs">{latestMessage}</span>
+              </p>
+              <button 
+                onClick={() => setShowHistory(!showHistory)}
+                className="shrink-0 p-1 bg-slate-100 dark:bg-slate-800 rounded-full hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+                title="历史通知"
+              >
+                {showHistory ? <ChevronUp className="w-3 h-3 text-slate-500" /> : <History className="w-3 h-3 text-slate-500" />}
+              </button>
+            </div>
+
+            {/* History Drawer */}
+            {showHistory && (
+              <motion.div 
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                className="mt-3 max-h-40 overflow-y-auto pr-1 border-t border-slate-200 dark:border-slate-700 pt-2 flex flex-col gap-2 scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-600"
+              >
+                {messageHistory.length === 0 ? (
+                  <div className="text-xs text-slate-400 text-center py-2">暂无历史消息</div>
+                ) : (
+                  messageHistory.map(msg => (
+                    <div key={msg.id} className="text-xs bg-slate-50 dark:bg-slate-800/50 p-2 rounded border border-slate-100 dark:border-slate-700">
+                      <div className="text-slate-400 mb-1 flex justify-between">
+                        <span className="text-[10px]">{msg.time}</span>
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-300 leading-snug whitespace-pre-wrap">{msg.content}</div>
+                    </div>
+                  ))
+                )}
+              </motion.div>
+            )}
+          </div>
+
+          {/* Quick Actions */}
+          <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
+             <button 
+               onClick={() => { setRobotStatus('scanning'); setTimeout(() => setRobotStatus('idle'), 2000); }}
+               className="flex items-center gap-1 px-2 py-1 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-600 dark:text-blue-300 rounded text-xs whitespace-nowrap transition-colors"
+             >
+               <RefreshCw className="w-3 h-3" /> 大盘复盘
+             </button>
+             <button 
+               onClick={() => { setRobotStatus('scanning'); setTimeout(() => setRobotStatus('idle'), 2000); }}
+               className="flex items-center gap-1 px-2 py-1 bg-indigo-50 dark:bg-indigo-900/30 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-600 dark:text-indigo-300 rounded text-xs whitespace-nowrap transition-colors"
+             >
+               <Zap className="w-3 h-3" /> 扫描自选
+             </button>
+             <button 
+               onClick={clearHistory}
+               className="flex items-center gap-1 px-2 py-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded text-xs whitespace-nowrap transition-colors ml-auto"
+             >
+               <Trash2 className="w-3 h-3" /> 清除
+             </button>
+          </div>
+          
+          <button 
+            onClick={() => navigate('/robot-dashboard')}
+            className="w-full py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-md text-xs font-bold rounded-lg transition-all hover:shadow-blue-500/25 hover:-translate-y-0.5"
+          >
+            进入研判大厅
+          </button>
+
+          {/* Quick Input */}
+          <div className="relative mt-1">
+            <input 
+              type="text" 
+              value={quickInput}
+              onChange={(e) => setQuickInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && quickInput.trim()) {
+                  // If it's 6 digits, it's likely a stock code
+                  const code = quickInput.trim();
+                  if (/^\d{6}$/.test(code)) {
+                    navigate(`/quote?symbol=${code}`);
+                  } else {
+                    navigate(`/quote?symbol=${code}`); // Default fallback
+                  }
+                  setQuickInput('');
+                }
+              }}
+              placeholder="输入代码极速查股..."
+              className="w-full bg-slate-100 dark:bg-slate-800 border-none rounded-md text-xs px-3 py-1.5 pr-8 focus:ring-1 focus:ring-blue-500 outline-none text-slate-700 dark:text-slate-200 transition-shadow"
+            />
+            <Search className="w-3 h-3 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer" />
+          </div>
+        </>
+      )}
+    </motion.div>
+  );
+};

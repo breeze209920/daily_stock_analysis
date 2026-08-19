@@ -10,14 +10,15 @@
 4. 标记重复新闻，保留主新闻
 """
 
-import logging
 import hashlib
-from typing import Any, Dict, List, Optional, Tuple
-from datetime import datetime, timedelta
+import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from enum import Enum
+from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
+from .backends import StorageBackendMixin
 
 
 class EventImportance(str, Enum):
@@ -131,9 +132,7 @@ class FilterResult:
     filter_reasons: Dict[str, int] = field(default_factory=dict)  # 各规则过滤数量
 
 
-
-
-class EventClusterEngine:
+class EventClusterEngine(StorageBackendMixin):
     """
     事件聚类引擎
     
@@ -161,8 +160,6 @@ class EventClusterEngine:
         self.logger = logging.getLogger("src.collector.EventClusterEngine")
 
         self._llm_service = None
-        self._mongo_manager = None
-        self._milvus_manager = None
 
     async def _get_llm_service(self):
         """获取 LLM 服务实例"""
@@ -172,21 +169,9 @@ class EventClusterEngine:
             await self._llm_service.initialize()
         return self._llm_service
 
-    async def _get_mongo(self):
-        if self._mongo_manager is None:
-            from src.agent_core.managers import mongo_manager
-            if not mongo_manager.is_initialized:
-                await mongo_manager.initialize()
-            self._mongo_manager = mongo_manager
-        return self._mongo_manager
+    
 
-    async def _get_milvus(self):
-        if self._milvus_manager is None:
-            from src.agent_core.managers import milvus_manager
-            if not milvus_manager.is_initialized:
-                await milvus_manager.initialize()
-            self._milvus_manager = milvus_manager
-        return self._milvus_manager
+    
 
     async def extract_fingerprint(
         self,
@@ -540,7 +525,6 @@ class EventClusterEngine:
 
         async def extract_with_limit(news_doc):
             async with semaphore:
-                news_id = news_doc.get("id", "")
                 title = news_doc.get("title", "")
                 content = news_doc.get("content", "")
                 fingerprint, llm_result = await self.extract_fingerprint(title, content, trace_id)
@@ -567,7 +551,6 @@ class EventClusterEngine:
             news_doc, fingerprint, llm_result = item
             news_id = news_doc.get("id", "")
             title = news_doc.get("title", "")
-            content = news_doc.get("content", "")
             source = news_doc.get("source", "")
             source_priority = news_doc.get("source_priority", 2)  # 获取源优先级
 
@@ -881,6 +864,7 @@ class EventClusterEngine:
             各类型增强数量 {"full": x, "partial": y, "rule": z, "skip": w}
         """
         import asyncio
+
         from src.agent_src.config import config_manager
 
         mongo = await self._get_mongo()

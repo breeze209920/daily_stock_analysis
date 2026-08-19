@@ -5,7 +5,7 @@ import { getParsedApiError } from '../api/error';
 import { historyApi } from '../api/history';
 import type { AnalysisReport, HistoryItem, HistoryListResponse, ReportLanguage, StockBarItem, StockHistoryFilters, StockHistoryRange, TaskInfo } from '../types/analysis';
 import { getRecentStartDate, getTodayInShanghai } from '../utils/format';
-import { normalizeStockCode } from '../utils/stockCode';
+import { normalizeStockCode, areStockCodesEquivalent } from '../utils/stockCode';
 import { isObviouslyInvalidStockQuery, looksLikeStockCode, validateStockCode } from '../utils/validation';
 
 const PAGE_SIZE = 20;
@@ -57,6 +57,15 @@ const pendingCompletedTaskSelectionKeys = g.__dsa.pendingCompletedTaskSelectionK
 // Sync back to global object when modified
 // const updateGlobal = (key: string, val: any) => { g.__dsa[key] = val; return val; };
 
+const getInitialPinnedStocks = (): string[] => {
+  try {
+    const data = localStorage.getItem('dsa_pinned_stocks');
+    return data ? JSON.parse(data) : [];
+  } catch {
+    return [];
+  }
+};
+
 export interface StockPoolState {
   query: string;
   selectionSource: SelectionSource;
@@ -94,13 +103,22 @@ export interface StockPoolState {
   markdownDrawerOpen: boolean;
   stockBarItems: StockBarItem[];
   isLoadingStockBar: boolean;
+  pinnedStocks: string[];
+  /** 用户主动点击个股导航至控制台的滚动请求计数（HomePage 消费后归零） */
+  consoleNavSeq: number;
   setQuery: (query: string) => void;
+  /** 请求点击个股后滚动定位至控制台页眉（自增计数，保证同一股票重复点击也生效） */
+  markConsoleNav: () => void;
+  /** 消费控制台滚动请求（HomePage 完成定位后调用归零） */
+  consumeConsoleNav: () => void;
   clearError: () => void;
   clearInlineMessages: () => void;
   openMarkdownDrawer: () => void;
   closeMarkdownDrawer: () => void;
   openHistoryTrend: () => Promise<void>;
   closeHistoryTrend: () => void;
+  clearHistoryTrend: () => void;
+  togglePinStock: (stockCode: string) => void;
   setStockHistoryRange: (range: StockHistoryRange) => Promise<void>;
   loadMoreStockHistory: () => Promise<void>;
   loadInitialHistory: () => Promise<void>;
@@ -170,6 +188,8 @@ const initialState = {
   markdownDrawerOpen: false,
   stockBarItems: [] as StockBarItem[],
   isLoadingStockBar: false,
+  pinnedStocks: getInitialPinnedStocks(),
+  consoleNavSeq: 0,
 };
 
 function buildHistoryParams(page: number) {
@@ -604,6 +624,9 @@ async function fetchMarketReviewHistory(
 export const useStockPoolStore = create<StockPoolState>((set, get) => ({
   ...initialState,
 
+  markConsoleNav: () => set((state) => ({ consoleNavSeq: state.consoleNavSeq + 1 })),
+  consumeConsoleNav: () => set({ consoleNavSeq: 0 }),
+
   setQuery: (query) => {
     set({
       query,
@@ -636,6 +659,17 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
     resetStockHistoryState(set);
     set({
       isHistoryTrendOpen: false,
+    });
+  },
+
+  clearHistoryTrend: () => {
+    set({
+      isHistoryTrendOpen: false,
+      stockHistoryItems: [],
+      stockHistoryPage: 1,
+      stockHistoryTotal: 0,
+      stockHistoryHasMore: false,
+      stockHistoryError: null,
     });
   },
 
@@ -902,6 +936,24 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
       normalizedStockCode = normalized;
     }
 
+    // 拦截：如果在历史列表中已存在且未强制刷新，直接选中即可
+    if (!forceRefresh) {
+      const existingItem = state.historyItems.find(
+        (i) => i.stockCode !== 'MARKET' && areStockCodesEquivalent(i.stockCode, normalizedStockCode)
+      );
+      if (existingItem && existingItem.id > 0) {
+        await state.selectHistoryItem(existingItem.id);
+        set({
+          query: '',
+          selectionSource: 'manual',
+          inputError: undefined,
+          duplicateError: null,
+          error: null,
+        });
+        return;
+      }
+    }
+
     set({
       inputError: undefined,
       duplicateError: null,
@@ -937,8 +989,16 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
       }
 
       if (error instanceof DuplicateTaskError) {
+        // 该股已有进行中的分析任务：登记「任务完成后自动打开控制台」意图，
+        // 任务完成触发的 history 刷新会消费该意图并自动选中最新报告
+        // （与正常提交路径行为一致，避免 409 后任务完成却不打开）。
+        await fetchHistory(get, set, {
+          reset: true,
+          silent: true,
+          selectLatestForStockCode: error.stockCode,
+        });
         set({
-          duplicateError: `股票 ${error.stockCode} 正在分析中，请等待完成`,
+          duplicateError: `股票 ${error.stockCode} 正在分析中，完成后将自动打开`,
         });
         return;
       }
@@ -1079,5 +1139,23 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
     } catch {
       // keep existing items on error
     }
+  },
+
+  togglePinStock: (stockCode) => {
+    set((state) => {
+      const code = normalizeStockCode(stockCode);
+      const isPinned = state.pinnedStocks.includes(code);
+      const newPinned = isPinned 
+        ? state.pinnedStocks.filter(c => c !== code) 
+        : [...state.pinnedStocks, code];
+      
+      try {
+        localStorage.setItem('dsa_pinned_stocks', JSON.stringify(newPinned));
+      } catch (e) {
+        console.error('Failed to save pinned stocks', e);
+      }
+      
+      return { pinnedStocks: newPinned };
+    });
   },
 }));

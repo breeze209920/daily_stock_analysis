@@ -11,7 +11,7 @@
 
 import logging
 from datetime import datetime
-from typing import Optional, Dict, Any
+from typing import Any, Dict, Optional
 
 from src.repositories.stock_repo import StockRepository
 

@@ -1,16 +1,33 @@
 import asyncio
-from typing import Optional, List, Dict, Any
+import threading
+from typing import Any, Dict, List, Optional
+
 import pandas as pd
+
+from data_provider.base import DataFetcherManager as DSADataFetcherManager
 
 from .base import (
     AsyncDataSourceAdapter,
-    DataSourceType,
     DataSourceCapability,
+    DataSourceType,
 )
-from data_provider.base import DataFetcherManager as DSADataFetcherManager
 
-# 全局单例
-_dsa_manager = DSADataFetcherManager()
+# 全局单例（惰性初始化）：避免在模块导入阶段就创建 DataFetcherManager。
+# DataFetcherManager 构造会触发 get_config()/setup_env() 并实例化全部默认
+# 数据源，若在导入期执行会把项目根 .env 写入 os.environ，污染测试环境并
+# 带来不必要的导入副作用。
+_dsa_manager: Optional[DSADataFetcherManager] = None
+_dsa_manager_lock = threading.Lock()
+
+
+def _get_dsa_manager() -> DSADataFetcherManager:
+    """Return the process-wide DataFetcherManager, creating it on first use."""
+    global _dsa_manager
+    if _dsa_manager is None:
+        with _dsa_manager_lock:
+            if _dsa_manager is None:
+                _dsa_manager = DSADataFetcherManager()
+    return _dsa_manager
 
 class DSAFetcherAdapter(AsyncDataSourceAdapter):
     """
@@ -20,7 +37,7 @@ class DSAFetcherAdapter(AsyncDataSourceAdapter):
 
     def __init__(self):
         super().__init__()
-        self._dsa_manager = _dsa_manager
+        self._dsa_manager = _get_dsa_manager()
 
     @property
     def name(self) -> str:

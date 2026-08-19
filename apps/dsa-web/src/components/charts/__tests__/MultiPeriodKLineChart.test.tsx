@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MultiPeriodKLineChart } from '../MultiPeriodKLineChart';
+import { MA5_MARKER_COLORS } from '../../../utils/klineChartShared';
 import type { KLineBar, KLinePeriodData } from '../../../api/kline';
 
 const { createChartMock, createSeriesMarkersMock, isT0Mock, quoteRef, rangeRef, charts, seriesList, makeChart } = vi.hoisted(() => {
@@ -12,7 +13,7 @@ const { createChartMock, createSeriesMarkersMock, isT0Mock, quoteRef, rangeRef, 
     const s = {
       setData: vi.fn(),
       update: vi.fn(),
-      createPriceLine: vi.fn(),
+      createPriceLine: vi.fn(() => ({ applyOptions: vi.fn() })),
       applyOptions: vi.fn(),
       remove: vi.fn(),
       priceScale: vi.fn(() => ({ applyOptions: vi.fn() })),
@@ -116,8 +117,10 @@ function makeDayBars(): KLineBar[] {
 
 function makeMinuteBars(): KLineBar[] {
   const bars: KLineBar[] = [];
-  const times = ['09:30', '09:31', '09:32', '09:33', '09:34', '09:35', '09:36', '09:37', '09:38', '09:39', '09:40', '09:41'];
-  const closes = [10, 10, 10, 10, 10, 10.1, 10.2, 10.35, 10.5, 10.5, 9.7, 9.75];
+  const times = ['09:30', '09:31', '09:32', '09:33', '09:34', '09:35', '09:36', '09:37', '09:38', '09:39', '09:40', '09:41',
+    '09:42', '09:43', '09:44', '09:45', '09:46', '09:47', '09:48', '09:49', '09:50', '09:51', '09:52', '09:53'];
+  const closes = [10, 10, 10, 10, 10, 10.1, 10.2, 10.35, 10.5, 10.5, 9.7, 9.75,
+    9.7, 9.6, 9.55, 9.5, 9.45, 9.4, 9.35, 9.3, 9.25, 9.2, 9.15, 9.2];
   closes.forEach((close, i) => {
     bars.push({
       date: `2026-06-01 ${times[i]}`,
@@ -147,6 +150,7 @@ describe('MultiPeriodKLineChart', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
+    localStorage.clear();
     charts.length = 0;
     seriesList.length = 0;
     quoteRef.value = null;
@@ -174,7 +178,7 @@ describe('MultiPeriodKLineChart', () => {
     expect(createSeriesMarkersMock).toHaveBeenCalled();
     const markers = createSeriesMarkersMock.mock.calls[0][1];
     expect(Array.isArray(markers)).toBe(true);
-    expect(markers.some((m: any) => m.text === '阳')).toBe(true);
+    expect(markers.some((m: any) => Object.values(MA5_MARKER_COLORS).includes(m.color))).toBe(true);
     // 可见范围收尾
     expect(mainChart.timeScale().setVisibleLogicalRange).toHaveBeenCalled();
   });
@@ -214,6 +218,31 @@ describe('MultiPeriodKLineChart', () => {
     expect(screen.getByText('T+0 监控雷达')).toBeInTheDocument();
     // T0 信号标记（至少一次 markers 注入）
     expect(createSeriesMarkersMock).toHaveBeenCalled();
+  });
+
+  it('分时T0开启时展示做T实时提醒（日内高低位置+动作+参考价）并注入日内高低价线', async () => {
+    isT0Mock.mockReturnValue(true);
+    quoteRef.value = { price: 9.22, volume: 8000, isTrading: true };
+    render(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={[{ ...DAY_PERIODS[2] }]}
+        activePeriod="1min"
+      />,
+    );
+    await flush();
+
+    // 实时提醒横幅：日内位置/日高/日低/均价/参考价
+    expect(screen.getByText('做T实时提醒')).toBeInTheDocument();
+    expect(screen.getByText(/日内位置/)).toBeInTheDocument();
+    expect(screen.getByText(/日高/)).toBeInTheDocument();
+    expect(screen.getByText(/日低/)).toBeInTheDocument();
+    expect(screen.getByText(/均价/)).toBeInTheDocument();
+
+    // 日内高低价线（title=日内高/日内低）已创建
+    const lineTitles = seriesList.flatMap((s) => s.createPriceLine.mock.calls.map((c: any) => c[0].title).filter(Boolean));
+    expect(lineTitles).toContain('日内高');
+    expect(lineTitles).toContain('日内低');
   });
 
   it('分钟周期蜡烛与MA线统一使用 +08:00 秒时间戳（不偏移8小时、不折叠到同日）', async () => {
@@ -326,6 +355,22 @@ describe('MultiPeriodKLineChart', () => {
     expect(closeBtn).toBeDefined();
     fireEvent.click(closeBtn!);
     expect(screen.queryByText('做T系统分析')).not.toBeInTheDocument();
+  });
+
+  it('做T面板开关持久化：展开后重挂载保持展开', async () => {
+    const { unmount } = render(<MultiPeriodKLineChart stockCode="600519" periods={DAY_PERIODS} />);
+    await flush();
+    expect(screen.queryByText('做T系统分析')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /做T/ }));
+    await flush();
+    expect(screen.getByText('做T系统分析')).toBeInTheDocument();
+    expect(localStorage.getItem('dsa-kline-show-t0-panel')).toBe('1');
+
+    unmount();
+    render(<MultiPeriodKLineChart stockCode="600519" periods={DAY_PERIODS} />);
+    await flush();
+    expect(screen.getByText('做T系统分析')).toBeInTheDocument();
   });
 
   it('全屏切换', async () => {

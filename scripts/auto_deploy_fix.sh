@@ -10,13 +10,13 @@ cd ../..
 
 export COPYFILE_DISABLE=1
 echo "=== Packaging backend ==="
-tar -czvf backend_update.tar.gz api/ src/ data_provider/ main.py
+tar --no-xattrs -czvf backend_update.tar.gz api/ src/ data_provider/ main.py
 
 echo "=== Deploying backend ==="
 python3 scripts/deploy_backend.py
 
 echo "=== Packaging frontend static files ==="
-tar -czvf deploy_static.tar.gz static/
+tar --no-xattrs -czvf deploy_static.tar.gz static/
 
 echo "=== Deploying frontend static files ==="
 python3 scripts/deploy_static_script.py

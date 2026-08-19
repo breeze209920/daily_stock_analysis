@@ -73,11 +73,11 @@ class SkillAggregator:
         total_weight = sum(weights) or 1.0
         weighted_score = sum(
             _SIGNAL_SCORES.get(op.signal, 3.0) * weight
-            for op, weight in zip(skill_opinions, weights)
+            for op, weight in zip(skill_opinions, weights, strict=False)
         ) / total_weight
         weighted_confidence = sum(
             op.confidence * weight
-            for op, weight in zip(skill_opinions, weights)
+            for op, weight in zip(skill_opinions, weights, strict=False)
         ) / total_weight
         total_adjustment = sum(
             op.raw_data.get("score_adjustment", 0)
@@ -96,7 +96,7 @@ class SkillAggregator:
             f"Skill consensus from {len(skill_opinions)} skills "
             f"({', '.join(skill_names)}): weighted score {weighted_score:.2f}/5.0"
         ]
-        for op, weight in zip(skill_opinions, weights):
+        for op, weight in zip(skill_opinions, weights, strict=False):
             name = extract_skill_id(op.agent_name) or op.agent_name
             reasoning_parts.append(f"  - {name}: {op.signal} ({op.confidence:.0%}) weight={weight:.2f}")
 

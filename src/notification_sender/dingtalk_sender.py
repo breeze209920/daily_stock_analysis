@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-import time
-import hmac
-import hashlib
 import base64
-import urllib.parse
-import requests
+import hashlib
+import hmac
 import logging
+import time
+import urllib.parse
+
+import requests
 
 from src.config import Config
 from src.formatters import chunk_markdown_preserving_blocks, utf8_len  # <-- 引入项目内置的切片器

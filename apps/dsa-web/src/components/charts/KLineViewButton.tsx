@@ -74,6 +74,8 @@ export const KLineViewButton: React.FC<KLineViewButtonProps> = ({
       ) : null}
       <button
         type="button"
+        onMouseEnter={() => klineApi.prefetchMultiPeriodKLine?.(normalized, { periods: ['1min', 'day'], withAnnotations: true })}
+        onTouchStart={() => klineApi.prefetchMultiPeriodKLine?.(normalized, { periods: ['1min', 'day'], withAnnotations: true })}
         onClick={(e) => {
           e.stopPropagation();
           setIsOpen(true);

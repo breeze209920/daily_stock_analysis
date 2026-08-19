@@ -2,13 +2,12 @@
 股票 API
 """
 
-from typing import Optional, List
+from typing import List, Optional
 
-from fastapi import APIRouter, Query, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from src.agent_core.managers import mongo_manager
-
 
 router = APIRouter()
 

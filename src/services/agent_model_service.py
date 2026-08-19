@@ -5,10 +5,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from src.config import get_effective_agent_models_to_try, get_effective_agent_primary_model
 from src.agent.litellm_route_resolution import resolve_agent_litellm_route
+from src.config import get_effective_agent_models_to_try, get_effective_agent_primary_model
 from src.llm.backend_registry import GENERATION_ONLY_BACKEND_IDS
-
 
 _PLACEHOLDER_TO_PROVIDER = {
     "__legacy_gemini__": "gemini",

@@ -10,19 +10,23 @@ Responsibilities:
 3. Generate detailed reports in Markdown format
 """
 from __future__ import annotations
+
 import json
 import logging
 from datetime import date, datetime, timedelta
-from typing import Optional, Dict, Any, List, Tuple, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from src.config import get_config, resolve_news_window_days
 from src.data.stock_index_loader import resolve_index_stock_code
+from src.market_phase_summary import (
+    rebuild_market_phase_summary_for_stock_code,
+)
 from src.report_language import (
     get_bias_status_emoji,
+    get_chip_unavailable_reason,
     get_localized_stock_name,
     get_report_labels,
     get_signal_level,
-    get_chip_unavailable_reason,
     is_chip_structure_unavailable,
     localize_bias_status,
     localize_chip_health,
@@ -30,20 +34,18 @@ from src.report_language import (
     localize_trend_prediction,
     normalize_report_language,
 )
-from src.storage import DatabaseManager
-from src.services.run_diagnostics import build_run_diagnostic_summary
-from src.market_phase_summary import (
-    rebuild_market_phase_summary_for_stock_code,
-)
 from src.schemas.decision_action import build_action_fields
-from src.utils.sniper_points import find_sniper_points
+from src.services.run_diagnostics import build_run_diagnostic_summary
+from src.storage import DatabaseManager
 from src.utils.data_processing import (
     extract_realtime_detail_fields,
     normalize_model_used,
     parse_json_field,
+    safe_json_loads,
     signal_attribution_has_content,
     signal_attribution_weight_items,
 )
+from src.utils.sniper_points import find_sniper_points
 
 if TYPE_CHECKING:
     from src.analyzer import AnalysisResult
@@ -405,8 +407,10 @@ class HistoryService:
             # 如果数据库中没有关联新闻（例如未配置搜索API），尝试直接获取实时资讯兜底打通
             if not items and record.code:
                 try:
-                    import akshare as ak
                     import re
+
+                    import akshare as ak
+
                     from data_provider.base import canonical_stock_code
                     code_clean = canonical_stock_code(record.code)
                     # 东方财富接口：A股不能带后缀，港美股带后缀也可识别
@@ -597,10 +601,7 @@ class HistoryService:
 
         context_snapshot = None
         if record.context_snapshot:
-            try:
-                context_snapshot = json.loads(record.context_snapshot)
-            except json.JSONDecodeError:
-                context_snapshot = record.context_snapshot
+            context_snapshot = safe_json_loads(record.context_snapshot, record.context_snapshot)
 
         market_review_content = None
         if getattr(record, "report_type", None) == "market_review":
@@ -922,6 +923,7 @@ class HistoryService:
                 current_price=raw_result.get("current_price"),
                 change_pct=raw_result.get("change_pct"),
                 model_used=raw_result.get("model_used"),
+                quant_score_result=raw_result.get("quant_score_result"),
             )
         except Exception as e:
             logger.error(f"Failed to rebuild AnalysisResult: {e}", exc_info=True)
@@ -1042,6 +1044,31 @@ class HistoryService:
                 f"| 💼 **{labels['has_position_label']}** | {pos_advice.get('has_position', labels['continue_holding'])} |",
                 "",
             ])
+
+        # ========== 企业级定量打分与回测基准 ==========
+        quant_res = getattr(result, 'quant_score_result', None)
+        if quant_res:
+            _score = quant_res.get('score', 'N/A')
+            _win_rate = quant_res.get('win_rate', 'N/A')
+            _decision = str(quant_res.get('decision', '')).upper()
+            if report_language == 'zh':
+                report_lines.extend([
+                    "### 🔬 量化打分与回测基准 (Quantitative Engine)",
+                    "",
+                    f"- **综合评分**: `{_score} / 100` (结合技术/基本面/Kronos)",
+                    f"- **历史胜率估算**: `{_win_rate}` | **基准建议**: `{_decision}`",
+                    f"- **模型打分归因**: _{quant_res.get('rationale', '')}_",
+                    "",
+                ])
+            else:
+                report_lines.extend([
+                    "### 🔬 Quantitative Scoring & Backtest Benchmark",
+                    "",
+                    f"- **Quant Score**: `{_score} / 100`",
+                    f"- **Est. Win Rate**: `{_win_rate}` | **Base Decision**: `{_decision}`",
+                    f"- **Rationale**: _{quant_res.get('rationale', '')}_",
+                    "",
+                ])
 
         # ========== 行情快照 ==========
         self._append_market_snapshot_to_report(report_lines, result, labels)

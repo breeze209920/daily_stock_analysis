@@ -12,11 +12,11 @@
 - BaseGenerator: 生成任务，实现 generate()
 """
 
-from abc import ABC, abstractmethod
-from typing import Optional, Dict, Any
-from datetime import datetime
-import time
 import logging
+import time
+from abc import ABC, abstractmethod
+from datetime import datetime
+from typing import Any, Dict, Optional
 
 
 class ScheduledJob(ABC):

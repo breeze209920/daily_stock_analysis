@@ -21,10 +21,10 @@ introducing a new store.
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
+from src.utils.data_processing import safe_json_loads
 
 logger = logging.getLogger(__name__)
 
@@ -111,12 +111,9 @@ class AgentMemory:
             for r in records:
                 raw_result: Dict[str, Any] = {}
                 if isinstance(getattr(r, "raw_result", None), str) and r.raw_result:
-                    try:
-                        parsed = json.loads(r.raw_result)
-                        if isinstance(parsed, dict):
-                            raw_result = parsed
-                    except (TypeError, ValueError):
-                        raw_result = {}
+                    parsed = safe_json_loads(r.raw_result, {})
+                    if isinstance(parsed, dict):
+                        raw_result = parsed
                 elif isinstance(getattr(r, "raw_result", None), dict):
                     raw_result = dict(r.raw_result)
 

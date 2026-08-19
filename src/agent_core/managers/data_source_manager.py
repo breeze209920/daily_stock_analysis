@@ -17,19 +17,18 @@
     await data_source_manager.shutdown()
 """
 
-from typing import Optional, List, Dict, Any, Tuple, Type
 import logging
+from typing import Any, Dict, List, Optional, Tuple, Type
 
 from src.agent_core.base import BaseManager
 from src.agent_core.settings import settings
 from src.agent_src.data_sources import (
-    AsyncDataSourceAdapter,
-    TushareAdapter,
     AKShareAdapter,
+    AsyncDataSourceAdapter,
     BaoStockAdapter,
+    TushareAdapter,
 )
 from src.agent_src.data_sources.dsa_adapter import DSAFetcherAdapter
-
 
 logger = logging.getLogger(__name__)
 

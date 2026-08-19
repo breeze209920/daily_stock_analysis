@@ -3,10 +3,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
-import json
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -23,7 +23,14 @@ except ModuleNotFoundError:
 import src.auth as auth
 from api.app import create_app
 from src.config import Config
-from src.storage import AnalysisHistory, DatabaseManager, DecisionSignalRecord, PortfolioAccount, PortfolioPosition, utc_naive_now
+from src.storage import (
+    AnalysisHistory,
+    DatabaseManager,
+    DecisionSignalRecord,
+    PortfolioAccount,
+    PortfolioPosition,
+    utc_naive_now,
+)
 
 
 @contextmanager

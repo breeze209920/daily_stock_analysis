@@ -1,22 +1,24 @@
 # -*- coding: utf-8 -*-
-import unittest
-import sys
 import os
 import sqlite3
+import sys
 import tempfile
 import threading
+import unittest
 from datetime import date
 from unittest.mock import patch
 
 import pandas as pd
-from sqlalchemy import and_, create_engine as sqlalchemy_create_engine, select
+from sqlalchemy import and_, select
+from sqlalchemy import create_engine as sqlalchemy_create_engine
 from sqlalchemy.sql import func
 
 # Ensure src module can be imported
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from src.config import Config
-from src.storage import Base, CURRENT_SCHEMA_VERSION, DatabaseManager, DatabaseSchemaMigration, StockDaily
+from src.storage import CURRENT_SCHEMA_VERSION, Base, DatabaseManager, DatabaseSchemaMigration, StockDaily
+
 
 class TestStorage(unittest.TestCase):
 
@@ -225,9 +227,6 @@ class TestStorage(unittest.TestCase):
         text_complex = "MA10为20.5，建议在30元买入"
         self.assertEqual(DatabaseManager._parse_sniper_value(text_complex), 30.0)
         
-        text_multiple = "支撑位10元，阻力位20元" # 应该提取最后一个"元"前面的数字，即20，或者更复杂的逻辑？
-        # 当前逻辑是找最后一个冒号，然后找之后的第一个"元"，提取中间的数字。
-        # 测试没有冒号的情况
         self.assertEqual(DatabaseManager._parse_sniper_value("30元"), 30.0)
         
         # 测试多个数字在"元"之前
@@ -819,6 +818,54 @@ class TestStorage(unittest.TestCase):
         finally:
             temp_dir.cleanup()
             DatabaseManager.reset_instance()
+
+    def test_legacy_locked_stocks_gains_pnl_columns(self) -> None:
+        """旧库 locked_stocks 缺 total_realized_pnl / total_fee 时，初始化自动补列且默认 0。"""
+        temp_dir = tempfile.TemporaryDirectory()
+        db_path = os.path.join(temp_dir.name, "legacy_locked.sqlite")
+        try:
+            with sqlite3.connect(db_path) as conn:
+                conn.execute(
+                    """CREATE TABLE locked_stocks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    code VARCHAR(16) NOT NULL,
+                    name VARCHAR(64) NOT NULL,
+                    locked_at DATETIME NOT NULL,
+                    lock_price FLOAT NOT NULL,
+                    buy_price FLOAT NOT NULL,
+                    volume FLOAT NOT NULL,
+                    status VARCHAR(16) NOT NULL DEFAULT 'active',
+                    priority VARCHAR(16) NOT NULL DEFAULT 'N1',
+                    buy_fee FLOAT NOT NULL DEFAULT 0.0,
+                    value_level VARCHAR(32),
+                    is_today BOOLEAN DEFAULT 0,
+                    industry VARCHAR(32),
+                    created_at DATETIME,
+                    updated_at DATETIME
+                )"""
+                )
+                conn.execute(
+                    "INSERT INTO locked_stocks (code, name, locked_at, lock_price, buy_price, volume) "
+                    "VALUES ('600519', '贵州茅台', '2026-08-01 10:00:00', 1400.0, 1400.0, 100)"
+                )
+
+            DatabaseManager.reset_instance()
+            Config.reset_instance()
+            DatabaseManager(db_url=f"sqlite:///{db_path}")
+
+            with sqlite3.connect(db_path) as conn:
+                columns = {row[1] for row in conn.execute("PRAGMA table_info(locked_stocks)").fetchall()}
+                realized_pnl, total_fee = conn.execute(
+                    "SELECT total_realized_pnl, total_fee FROM locked_stocks WHERE code='600519'"
+                ).fetchone()
+            self.assertIn("total_realized_pnl", columns)
+            self.assertIn("total_fee", columns)
+            self.assertEqual(realized_pnl, 0.0)
+            self.assertEqual(total_fee, 0.0)
+        finally:
+            DatabaseManager.reset_instance()
+            Config.reset_instance()
+            temp_dir.cleanup()
 
 if __name__ == '__main__':
     unittest.main()

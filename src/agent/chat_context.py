@@ -8,11 +8,6 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from src.config import (
-    get_agent_context_compression_preset,
-    get_effective_agent_primary_model,
-    get_effective_agent_models_to_try,
-)
 from src.agent.litellm_route_resolution import resolve_agent_litellm_route
 from src.agent.provider_trace import (
     TRACE_MODEL_KEY,
@@ -21,6 +16,11 @@ from src.agent.provider_trace import (
     resolved_provider_namespace,
     strip_trace_metadata,
     trace_model_matches,
+)
+from src.config import (
+    get_agent_context_compression_preset,
+    get_effective_agent_models_to_try,
+    get_effective_agent_primary_model,
 )
 from src.llm.usage import should_persist_usage_telemetry
 from src.storage import get_db, persist_llm_usage

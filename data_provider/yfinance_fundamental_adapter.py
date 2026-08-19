@@ -108,16 +108,6 @@ def _yoy_from_row(row: Optional[pd.Series]) -> Optional[float]:
     return round((latest - prev_year) / abs(prev_year) * 100.0, 4)
 
 
-def _epoch_to_date(value: Any) -> Optional[str]:
-    raw = _safe_float(value)
-    if raw is None:
-        return None
-    try:
-        return datetime.fromtimestamp(raw, tz=timezone.utc).date().isoformat()
-    except (OverflowError, OSError, ValueError):
-        return None
-
-
 def _convert_to_yf_symbol(stock_code: str) -> str:
     """Convert internal code to yfinance ticker. Lightweight inline reproduction
     of YFinanceFetcher._convert_stock_code to avoid pulling the full fetcher

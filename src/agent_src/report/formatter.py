@@ -16,16 +16,15 @@
 from typing import List
 
 from .types import (
+    SECTION_ORDER,
+    SECTION_TITLES,
+    SENTIMENT_LABELS,
+    EventImportance,
     Report,
+    ReportCategory,
     ReportItem,
     ReportType,
-    ReportCategory,
-    EventImportance,
-    SECTION_TITLES,
-    SECTION_ORDER,
-    SENTIMENT_LABELS,
 )
-
 
 # 重要性标记（4档位）
 IMPORTANCE_MARKS = {
@@ -98,7 +97,7 @@ class ReportFormatter:
 
         # 统计
         stats = report.stats
-        lines.append(f"---")
+        lines.append("---")
         lines.append(f"*本期共收录 {stats.event_count} 条事件，其中重磅 {stats.high_importance_count} 条*")
         lines.append("")
 

@@ -7,7 +7,6 @@ import re
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
-
 _REDACTED = "[REDACTED]"
 _SENSITIVE_KEY_PARTS = {
     "authorization",

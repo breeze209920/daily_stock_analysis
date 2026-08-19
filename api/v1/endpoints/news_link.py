@@ -5,9 +5,7 @@
 - GET /news-link/stock/{code}  单只股票的资讯关联信号与明细
 """
 
-import asyncio
 import logging
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 

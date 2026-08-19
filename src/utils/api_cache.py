@@ -1,7 +1,8 @@
 import json
 import logging
 from functools import wraps
-from typing import Callable, Any
+from typing import Any, Callable
+
 from src.agent_core.managers import redis_manager
 
 logger = logging.getLogger(__name__)

@@ -26,6 +26,40 @@ export const formatDate = (value?: string): string => {
   }).format(date);
 };
 
+/**
+ * 格式化数字：空值/非法值返回 '-'；有效值保留 2 位小数并去除尾随零。
+ * 语义快照：null/undefined/NaN/±Infinity → '-'; 10 → '10'; 10.5 → '10.5'; 10.55 → '10.55'。
+ */
+export const formatNumberTrim = (value: number | null | undefined): string => {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '-';
+  return Number(value).toFixed(2).replace(/\.?0+$/, '');
+};
+
+/**
+ * 通用数字格式化：空值/非数字返回 '-'；有效值按 digits 保留小数位（保留尾零）。
+ * 语义快照：null/''/NaN → '-'; formatNumber(10.556) → '10.56'; formatNumber(10, 0) → '10'。
+ */
+export const formatNumber = (value: unknown, digits = 2): string => {
+  if (value == null || value === '' || Number.isNaN(Number(value))) {
+    return '-';
+  }
+  return Number(value).toFixed(digits);
+};
+
+/** 百分比格式化：复用 formatNumberTrim，非空值时附加 '%'。 */
+export const formatPercent = (value: number | null | undefined): string => {
+  const number = formatNumberTrim(value);
+  return number === '-' ? number : `${number}%`;
+};
+
+/** 置信度格式化：|值|<=1 视为小数（自动 ×100），统一走 formatPercent。 */
+export const formatConfidence = (value: number | null | undefined): string => {
+  const number = formatNumberTrim(value);
+  if (number === '-') return number;
+  const normalized = Math.abs(value!) <= 1 ? value! * 100 : value!;
+  return formatPercent(normalized);
+};
+
 export const toDateInputValue = (date: Date): string => {
   const year = date.getFullYear();
   const month = `${date.getMonth() + 1}`.padStart(2, '0');

@@ -7,26 +7,26 @@ Tushare 数据源适配器
 返回数据格式遵循 base.py 中定义的标准 TypedDict 结构。
 """
 import asyncio
-from typing import Optional, List, Dict, Any
-from datetime import datetime, date, timedelta
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
 from .base import (
     AsyncDataSourceAdapter,
-    DataSourceType,
-    DataSourceCapability,
-    TokenBucket,
-    StockBasicRecord,
-    DailyRecord,
     DailyBasicRecord,
-    RealtimeQuoteRecord,
-    MoneyflowRecord,
-    LimitListRecord,
+    DailyRecord,
+    DataSourceCapability,
+    DataSourceType,
     IndexBasicRecord,
     IndexDailyRecord,
     KlineRecord,
+    LimitListRecord,
+    MoneyflowRecord,
     NewsRecord,
+    RealtimeQuoteRecord,
+    StockBasicRecord,
+    TokenBucket,
 )
 
 
@@ -379,7 +379,7 @@ class TushareAdapter(AsyncDataSourceAdapter):
                             }
 
             except asyncio.TimeoutError:
-                self.logger.warning(f"Realtime quote batch timeout")
+                self.logger.warning("Realtime quote batch timeout")
             except Exception as e:
                 self.logger.error(f"Failed to get realtime quote: {e}")
 

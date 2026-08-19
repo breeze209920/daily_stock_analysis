@@ -9,17 +9,16 @@ Covers:
 - YAML strategy loading (load_builtin_strategies)
 """
 
-import json
 import importlib
+import json
+import os
+import sys
 import types
 import unittest
-import sys
-import os
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch, PropertyMock
-from dataclasses import dataclass, field
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict
+from unittest.mock import MagicMock, patch
 
 from tests.litellm_stub import ensure_litellm_stub
 
@@ -1530,6 +1529,8 @@ class TestPipelineRouting(unittest.TestCase):
 
             # Mock _analyze_with_agent to verify it gets called
             pipeline._analyze_with_agent = MagicMock(return_value=None)
+            # 风控极值过滤需要真实基本面：MagicMock 的 float() 恒为 1.0 会误触「市值<10亿」拦截
+            pipeline.fetcher_manager.get_fundamental_context.return_value = {}
 
             pipeline.analyze_stock("600519", ReportType.SIMPLE, "q1")
 
@@ -1545,11 +1546,11 @@ class TestPipelineRouting(unittest.TestCase):
     def test_legacy_mode_does_not_call_agent(self):
         """When agent_mode=False, analyze_stock should NOT call _analyze_with_agent."""
         with patch('src.core.pipeline.get_config') as mock_config, \
-             patch('src.core.pipeline.get_db') as mock_db, \
-             patch('src.core.pipeline.DataFetcherManager') as mock_fm, \
-             patch('src.core.pipeline.GeminiAnalyzer') as mock_analyzer, \
+             patch('src.core.pipeline.get_db'), \
+             patch('src.core.pipeline.DataFetcherManager'), \
+             patch('src.core.pipeline.GeminiAnalyzer'), \
              patch('src.core.pipeline.NotificationService'), \
-             patch('src.core.pipeline.SearchService') as mock_search:
+             patch('src.core.pipeline.SearchService'):
 
             mock_cfg = MagicMock()
             mock_cfg.max_workers = 2
@@ -1577,6 +1578,8 @@ class TestPipelineRouting(unittest.TestCase):
             # Mock the fetcher_manager to return None for realtime
             pipeline.fetcher_manager.get_realtime_quote.return_value = None
             pipeline.fetcher_manager.get_chip_distribution.return_value = None
+            # 风控极值过滤需要真实基本面：避免 MagicMock 的 float()=1.0 误触「市值<10亿」拦截
+            pipeline.fetcher_manager.get_fundamental_context.return_value = {}
             # Mock search service
             pipeline.search_service.is_available = False
             # Mock DB context
@@ -1585,7 +1588,7 @@ class TestPipelineRouting(unittest.TestCase):
             # Mock analyzer
             pipeline.analyzer.analyze.return_value = None
 
-            result = pipeline.analyze_stock("600519", ReportType.SIMPLE, "q1")
+            pipeline.analyze_stock("600519", ReportType.SIMPLE, "q1")
 
             # _analyze_with_agent should NOT exist as a mock (it's the real method)
             # Instead, verify analyzer.analyze was called (legacy path)
@@ -1625,6 +1628,8 @@ class TestPipelineRouting(unittest.TestCase):
                 analysis_skills=["growth_quality"],
             )
             pipeline._analyze_with_agent = MagicMock(return_value=None)
+            # 风控极值过滤需要真实基本面：避免 MagicMock 的 float()=1.0 误触「市值<10亿」拦截
+            pipeline.fetcher_manager.get_fundamental_context.return_value = {}
 
             pipeline.analyze_stock("600519", ReportType.SIMPLE, "q1")
 
@@ -1664,8 +1669,8 @@ class TestAnalyzeWithAgentStockName(unittest.TestCase):
             mock_cfg.save_context_snapshot = False
             mock_config.return_value = mock_cfg
 
-            from src.core.pipeline import StockAnalysisPipeline
             from src.agent.executor import AgentResult
+            from src.core.pipeline import StockAnalysisPipeline
             from src.enums import ReportType
             pipeline = StockAnalysisPipeline(config=mock_cfg)
 
@@ -1743,10 +1748,10 @@ class TestAnalyzeWithAgentStockName(unittest.TestCase):
             mock_cfg.agent_orchestrator_timeout_s = 600
             mock_config.return_value = mock_cfg
 
-            from src.core.pipeline import StockAnalysisPipeline
             from src.agent.executor import AgentResult
+            from src.core.pipeline import StockAnalysisPipeline
             from src.enums import ReportType
-            from src.stock_analyzer import TrendAnalysisResult, TrendStatus, BuySignal
+            from src.stock_analyzer import BuySignal, TrendAnalysisResult, TrendStatus
             pipeline = StockAnalysisPipeline(config=mock_cfg)
 
             agent_result = AgentResult(
@@ -1941,8 +1946,8 @@ class TestAnalyzeWithAgentStockName(unittest.TestCase):
             mock_cfg.agent_orchestrator_timeout_s = 600
             mock_config.return_value = mock_cfg
 
-            from src.core.pipeline import StockAnalysisPipeline
             from src.agent.executor import AgentResult
+            from src.core.pipeline import StockAnalysisPipeline
             from src.enums import ReportType
             pipeline = StockAnalysisPipeline(config=mock_cfg)
             pipeline.search_service.is_available = False
@@ -2101,10 +2106,10 @@ class TestAgentConstructionChain(unittest.TestCase):
 
     def test_full_construction_chain(self):
         """Test ToolRegistry + SkillManager + LLMToolAdapter + AgentExecutor wiring."""
-        from src.agent.tools.registry import ToolRegistry, ToolDefinition, ToolParameter
-        from src.agent.skills.base import SkillManager, Skill
-        from src.agent.llm_adapter import LLMToolAdapter
         from src.agent.executor import AgentExecutor
+        from src.agent.llm_adapter import LLMToolAdapter
+        from src.agent.skills.base import Skill, SkillManager
+        from src.agent.tools.registry import ToolDefinition, ToolParameter, ToolRegistry
 
         # Build registry with a dummy tool
         registry = ToolRegistry()
@@ -2839,7 +2844,7 @@ class TestSkillActivation(unittest.TestCase):
 
     def test_skills_default_disabled(self):
         """After registration, skills should be disabled by default."""
-        from src.agent.skills.base import SkillManager, Skill
+        from src.agent.skills.base import Skill, SkillManager
 
         manager = SkillManager()
         # Create a fresh Skill with default enabled=False
@@ -2855,7 +2860,7 @@ class TestSkillActivation(unittest.TestCase):
 
     def test_activate_all(self):
         """activate(['all']) should enable all registered skills."""
-        from src.agent.skills.base import SkillManager, Skill
+        from src.agent.skills.base import Skill, SkillManager
 
         manager = SkillManager()
         # Create test skills instead of importing deleted Python modules
@@ -2871,7 +2876,7 @@ class TestSkillActivation(unittest.TestCase):
 
     def test_activate_specific(self):
         """activate with specific names should only enable those."""
-        from src.agent.skills.base import SkillManager, Skill
+        from src.agent.skills.base import Skill, SkillManager
 
         manager = SkillManager()
         skill1 = Skill(name="dragon_head", display_name="龙头策略",
@@ -2931,8 +2936,8 @@ class TestSkillActivation(unittest.TestCase):
             mock_cfg.save_context_snapshot = False
             mock_config.return_value = mock_cfg
 
-            from src.core.pipeline import StockAnalysisPipeline
             from src.agent.executor import AgentResult
+            from src.core.pipeline import StockAnalysisPipeline
             from src.enums import ReportType
             pipeline = StockAnalysisPipeline(config=mock_cfg)
 

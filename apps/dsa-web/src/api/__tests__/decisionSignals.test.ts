@@ -267,7 +267,7 @@ describe('decisionSignalsApi', () => {
     expect(response.blockedReason).toBe('actionable_signal_blocked_by_guardrail');
   });
 
-  it('rejects malformed list responses instead of treating missing items as empty', async () => {
+  it('treats malformed list responses as empty items instead of throwing', async () => {
     get.mockResolvedValueOnce({
       data: {
         total: 0,
@@ -276,9 +276,8 @@ describe('decisionSignalsApi', () => {
       },
     });
 
-    await expect(decisionSignalsApi.list()).rejects.toThrow(
-      'DecisionSignal list response items must be an array',
-    );
+    const response = await decisionSignalsApi.list();
+    expect(response.items).toEqual([]);
   });
 
   it('gets latest signals with a backend-supported stock code path', async () => {

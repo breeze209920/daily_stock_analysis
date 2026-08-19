@@ -25,10 +25,10 @@ YAML 配置管理模块
 
 from .manager import ConfigManager, config_manager
 from .validators import (
+    CollectorDedupConfig,
     ConfigValidator,
     NewsFilterOutputConfig,
     ReportPushConfig,
-    CollectorDedupConfig,
 )
 
 __all__ = [

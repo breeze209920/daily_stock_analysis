@@ -88,9 +88,9 @@ class ResearchCommand(BotCommand):
 
         # Run the research agent
         try:
-            from src.agent.research import ResearchAgent
             from src.agent.factory import get_tool_registry
             from src.agent.llm_adapter import LLMToolAdapter
+            from src.agent.research import ResearchAgent
 
             registry = get_tool_registry()
             llm_adapter = LLMToolAdapter(config)
@@ -120,7 +120,7 @@ class ResearchCommand(BotCommand):
 
             if result.success:
                 # Build rich response
-                header = f"🔬 **Deep Research Report**\n"
+                header = "🔬 **Deep Research Report**\n"
                 if stock_code:
                     header += f"Stock: {stock_code}\n"
                 header += f"Sub-questions: {len(result.sub_questions)} | Sources: {result.findings_count}\n"

@@ -588,10 +588,17 @@ describe('AgentScreeningPanel', () => {
     const stockCard = screen.getByText('贵州茅台').closest('div[class*="rounded-xl"]') as HTMLElement;
     fireEvent.click(within(stockCard).getByTitle('已留存'));
     await waitFor(() => expect(mutateMock).toHaveBeenCalled());
-    expect(trackedApiMock.addTrackedPrediction).not.toHaveBeenCalled();
+    // 自动留存只补录未跟踪标的（宁德时代），点击已留存按钮不应重复新增贵州茅台
+    expect(trackedApiMock.addTrackedPrediction).not.toHaveBeenCalledWith(
+      expect.objectContaining({ code: '600519' }),
+    );
+    // 本地移除已提交到 SWR 缓存：更新后的列表不再包含 600519
+    expect(mutateMock).toHaveBeenCalledWith([], false);
   });
 
   it('一键加入个股栏：批量留存未跟踪标的', async () => {
+    // 关闭自动留存，仅验证批量按钮本身对未跟踪标的的补录行为
+    window.localStorage.setItem('dsa.screening.autoTrackEnabled.v1', '0');
     trackedApiMock.addTrackedPrediction.mockImplementation(async (payload: any) => ({ code: payload.code }));
     await completeViaSSE();
     fireEvent.click(screen.getByRole('button', { name: /一键加入个股栏/ }));
@@ -730,12 +737,12 @@ describe('AgentScreeningPanel', () => {
     trackedApiMock.addTrackedPrediction.mockImplementation(async (payload: any) => ({ code: payload.code }));
     await completeViaSSE();
     expect(await screen.findByText('筛选完成')).toBeInTheDocument();
-    // 任务完成后开启自动留存，立即触发幂等补录
-    fireEvent.click(screen.getByRole('checkbox', { name: /筛选完成后自动留存精选池到/ }));
+    // 自动留存默认开启：任务完成后立即幂等补录全部未跟踪标的
     await waitFor(() => expect(trackedApiMock.addTrackedPrediction).toHaveBeenCalledTimes(2));
     expect(screen.getByText('已自动留存 2 只标的到个股栏')).toBeInTheDocument();
-    // localStorage 写入开关状态
-    expect(window.localStorage.getItem('dsa.screening.autoTrackEnabled.v1')).toBe('1');
+    // 点击开关可关闭，并写入 localStorage 持久化
+    fireEvent.click(screen.getByRole('checkbox', { name: /筛选完成后自动留存精选池到/ }));
+    expect(window.localStorage.getItem('dsa.screening.autoTrackEnabled.v1')).toBe('0');
   });
 
   it('从 localStorage 恢复上次筛选结果', () => {

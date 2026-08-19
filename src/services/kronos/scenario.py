@@ -22,19 +22,14 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from src.utils.data_processing import safe_float
+
+
 _SENTIMENT_BASE = {
     "up": 0.30,
     "down": 0.30,
     "range": 0.25,
 }
-
-
-def _num(value: Any, default: float = 0.0) -> float:
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        return default
-    return v if v == v else default  # NaN → default
 
 
 def _support_resistance(df: pd.DataFrame, last_close: float) -> Dict[str, List[float]]:
@@ -68,9 +63,9 @@ def _pred_bounds(predicted_data: List[Dict[str, Any]], last_close: float) -> Dic
     highs: List[float] = []
     lows: List[float] = []
     for bar in predicted_data:
-        up95 = _num(bar.get("upper_bound_95"), 0.0)
-        lo95 = _num(bar.get("lower_bound_95"), 0.0)
-        close = _num(bar.get("close"), 0.0)
+        up95 = safe_float(bar.get("upper_bound_95"), 0.0)
+        lo95 = safe_float(bar.get("lower_bound_95"), 0.0)
+        close = safe_float(bar.get("close"), 0.0)
         if up95 > 0:
             highs.append(up95)
         if lo95 > 0:
@@ -94,9 +89,9 @@ def _scenarios(
     last_close: float,
 ) -> List[Dict[str, Any]]:
     """三情景构建：基准（点路径）+ 乐观（上沿）+ 悲观（下沿）。"""
-    base_close = _num(summary.get("pred_final_close"), last_close)
-    pred_high = _num(summary.get("pred_max_close"), key_levels["pred_high"])
-    pred_low = _num(summary.get("pred_min_close"), key_levels["pred_low"])
+    base_close = safe_float(summary.get("pred_final_close"), last_close)
+    pred_high = safe_float(summary.get("pred_max_close"), key_levels["pred_high"])
+    pred_low = safe_float(summary.get("pred_min_close"), key_levels["pred_low"])
     direction = str(summary.get("direction") or "range")
 
     up_prob = prob_up if prob_up is not None else _SENTIMENT_BASE.get(direction, 0.25)
@@ -203,7 +198,7 @@ def build_prediction_scenario(
     Returns:
         dict: key_levels / scenarios / advice / reliability
     """
-    last_close = _num(summary.get("last_close"), 0.0)
+    last_close = safe_float(summary.get("last_close"), 0.0)
     if last_close <= 0 and df is not None and not df.empty:
         last_close = float(df["close"].iloc[-1])
 
@@ -219,7 +214,7 @@ def build_prediction_scenario(
     }
 
     # 2. 上行概率（预测段整体均值）
-    probs = [_num(b.get("prob_up"), 0.0) for b in predicted_data if b.get("prob_up") is not None]
+    probs = [safe_float(b.get("prob_up"), 0.0) for b in predicted_data if b.get("prob_up") is not None]
     prob_up = round(float(np.mean(probs)), 3) if probs else None
 
     # 3. 可靠性信息

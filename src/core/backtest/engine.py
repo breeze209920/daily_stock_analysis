@@ -1,7 +1,9 @@
 import logging
+from typing import Any, Dict
+
 import pandas as pd
 import vectorbt as vbt
-from typing import Dict, Any
+
 from src.clickhouse_client import clickhouse_manager
 
 logger = logging.getLogger(__name__)

@@ -24,8 +24,8 @@ import re
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import unquote
 from typing import List, Optional
+from urllib.parse import unquote
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -157,13 +157,21 @@ def _warn_if_open_cors_without_auth() -> None:
         "on trusted local networks or enable admin authentication."
     )
 
-from api.v1 import api_v1_router
 from api.middlewares.auth import add_auth_middleware
 from api.middlewares.error_handler import add_error_handlers
+from api.v1 import api_v1_router
 from api.v1.schemas.common import HealthResponse
+
+# --- Added for Web Node Integration ---
+from src.agent_core.managers import mongo_manager, redis_manager
 from src.auth import is_auth_enabled
 from src.data.stock_index_loader import find_existing_stock_index_path
-from src.services.system_config_service import SystemConfigService
+
+# 仅保留主前端（dsa-web）实际消费的 Web Node 路由：量化回测。
+# auth/user/task/stock/market/subscription/report 仅服务已停更的 dsa-vue 前端，
+# 且 auth 三端点与 v1 同路径（v1 先注册，sa 版不可达），不再挂载到主 API。
+from src.nodes.web.api import backtest_router as sa_backtest_router
+from src.nodes.web.websocket import websocket_router as sa_websocket_router
 from src.services.runtime_scheduler import (
     CLI_SCHEDULER_OWNER_ENV,
     RUNTIME_SCHEDULER_ARGS_ENV,
@@ -177,14 +185,8 @@ from src.services.stock_index_remote_service import (
     refresh_remote_stock_index_cache,
     settings_from_config,
 )
+from src.services.system_config_service import SystemConfigService
 
-# --- Added for Web Node Integration ---
-from src.agent_core.managers import redis_manager, mongo_manager
-# 仅保留主前端（dsa-web）实际消费的 Web Node 路由：量化回测。
-# auth/user/task/stock/market/subscription/report 仅服务已停更的 dsa-vue 前端，
-# 且 auth 三端点与 v1 同路径（v1 先注册，sa 版不可达），不再挂载到主 API。
-from src.nodes.web.api import backtest_router as sa_backtest_router
-from src.nodes.web.websocket import websocket_router as sa_websocket_router
 # --------------------------------------
 
 
@@ -391,6 +393,46 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[TrendEval] 趋势评估台账调度启动失败: %s", exc)
 
+    # --- 分钟级预测回放台账调度（交易日收盘后 15:05-23:59 生成当日台账）---
+    # walk-forward 回放分钟K线，验证引擎方向命中率与评分分桶校准，驱动阈值再校准。
+    try:
+        from src.services.intraday_verification_service import IntradayVerificationService
+
+        if IntradayVerificationService.is_enabled():
+            app.state.intraday_eval_scheduler_thread = (
+                IntradayVerificationService().start_background_scheduler()
+            )
+            logger.info("[IntradayEval] 分钟级回放台账调度已启动（交易日 15:05-23:59）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[IntradayEval] 分钟级台账调度启动失败: %s", exc)
+
+    # --- 分钟级动态预测执行调度（交易日盘中 09:30-11:30 / 13:00-15:00）---
+    # 周期轮询盯盘池（锁仓 + INTRADAY_WATCH_CODES），生成入场/离场/止损/止盈信号并推送。
+    try:
+        from src.services.intraday_execution_service import IntradayExecutionService
+
+        if IntradayExecutionService.is_enabled():
+            app.state.intraday_exec_scheduler_thread = (
+                IntradayExecutionService().start_background_scheduler()
+            )
+            logger.info("[IntradayExec] 盘中分钟级盯盘调度已启动（交易日 09:30-11:30 / 13:00-15:00）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[IntradayExec] 盘中盯盘调度启动失败: %s", exc)
+
+    # --- 盘后信号统计台账调度（交易日 15:05-23:59，每日一次）---
+    # 复用信号复盘口径聚合多日命中率，出现「建议收紧/调参草案」时推送提醒，
+    # 驱动执行门槛调优（INTRADAY_SIGNAL_STATS_ENABLED=true 开启）。
+    try:
+        from src.services.signal_stats_service import SignalStatsService
+
+        if SignalStatsService.is_enabled():
+            app.state.signal_stats_scheduler_thread = (
+                SignalStatsService().start_background_scheduler()
+            )
+            logger.info("[SignalStats] 盘后信号统计台账调度已启动（交易日 15:05-23:59）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[SignalStats] 盘后台账调度启动失败: %s", exc)
+
     # --- 融合预测验证调度（交易日收盘后 15:05-23:59）---
     # 同步开盘前综合研判个股预测并用未来真实收盘价验证方向命中，
     # 形成「技术×资讯×价值」融合预测的独立命中率台账。
@@ -405,15 +447,26 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[PredVerify] 融合预测验证调度启动失败: %s", exc)
 
+    # --- 预测漂移告警调度（交易日收盘后，默认15:10起）---
+    try:
+        from src.services.prediction_drift_alert_service import PredictionDriftAlertService
+        if os.getenv("DRIFT_ALERT_ENABLED", "true").lower() in ("true", "1", "yes", "on"):
+            app.state.drift_alert_scheduler_thread = (
+                PredictionDriftAlertService().start_scheduler()
+            )
+            logger.info("[DriftAlert] 预测漂移告警调度已启动")
+    except Exception as exc:
+        logger.warning("[DriftAlert] 预测漂移告警调度启动失败: %s", exc)
+
     # Initialize managers for Web node logic
     await redis_manager.initialize()
     await mongo_manager.initialize()
 
     # --- Start Agent Nodes ---
-    from src.nodes.listener.node import ListenerNode
+    from src.nodes.backtest_engine.node import BacktestNode
     from src.nodes.data_sync.node import DataSyncNode
     from src.nodes.inference.node import InferenceNode
-    from src.nodes.backtest_engine.node import BacktestNode
+    from src.nodes.listener.node import ListenerNode
     from src.nodes.mcp.node import MCPNode
 
     app.state.agent_nodes = [
@@ -529,6 +582,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         "http://127.0.0.1:5173",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        "capacitor://localhost",
     ]
 
     # 从环境变量添加额外的允许来源

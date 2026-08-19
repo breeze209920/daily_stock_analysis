@@ -1,6 +1,5 @@
 import subprocess
 import sys
-import time
 
 ssh_opts = ["-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=10"]
 sshpass_cmd = ["sshpass", "-p", "Ljfluojinfu99"]

@@ -1,0 +1,264 @@
+# -*- coding: utf-8 -*-
+"""
+===================================================
+个股分红红利机会与权益筛选服务 (DividendOpportunityService)
+===================================================
+
+职责：
+1. 筛选并计算当前入场即可获取红利（含未来3天内可实现红利）的个股
+2. 明确标注红利类型、派现金额、股息率以及精确获取条件
+3. 内存 TTL 缓存，支持并发批量查询与秒级响应
+4. 容错与优雅降级
+
+调用方：
+- GET /api/v1/stocks/dividend-opportunities
+- 个股栏「价值」类目红利卡片与「即刻享红利」专属筛选
+"""
+
+import concurrent.futures
+import logging
+from datetime import date, datetime, timedelta
+from threading import RLock
+from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+CACHE_TTL_SECONDS = 1800.0  # 分红信息 30 分钟缓存
+BATCH_MAX_WORKERS = 6
+
+
+class DividendOpportunityService:
+    """个股分红红利机会与权益筛选服务。"""
+
+    def __init__(self, cache_ttl: float = CACHE_TTL_SECONDS):
+        self.cache_ttl = cache_ttl
+        self._cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._lock = RLock()
+
+    @staticmethod
+    def _fetch_stock_dividend_data(code: str) -> Dict[str, Any]:
+        """拉取基本面分红与收益数据。"""
+        from data_provider.fundamental_adapter import FundamentalAdapter
+        adapter = FundamentalAdapter()
+        try:
+            fund_data = adapter.get_fundamental_data(code)
+            return fund_data or {}
+        except Exception as e:
+            logger.debug("[DividendService] 获取基本面 %s 失败: %s", code, e)
+            return {}
+
+    @staticmethod
+    def _fetch_stock_quote(code: str) -> Optional[Dict[str, Any]]:
+        """获取实时行情（用于计算当前真实股息率）。"""
+        try:
+            from data_provider.base import DataFetcherManager
+            manager = DataFetcherManager()
+            return manager.get_realtime_quote(code)
+        except Exception:
+            return None
+
+    def get_opportunity(self, code: str, stock_name: Optional[str] = None) -> Dict[str, Any]:
+        """计算单只股票的红利机会与获取条件（带缓存）。"""
+        import time
+
+        now_ts = time.time()
+        with self._lock:
+            cached = self._cache.get(code)
+            if cached and (now_ts - cached[0] < self.cache_ttl):
+                return dict(cached[1])
+
+        try:
+            fund = self._fetch_stock_dividend_data(code)
+            quote = self._fetch_stock_quote(code)
+
+            name = stock_name or (quote.get("stock_name") if quote else None) or code
+            current_price = float(quote.get("current_price") or 0.0) if quote else 0.0
+
+            earnings = fund.get("earnings") or {}
+            dividend_data = earnings.get("dividend") or {}
+            events = dividend_data.get("events") or []
+
+            ttm_cash = float(dividend_data.get("ttm_cash_dividend_per_share") or 0.0)
+            ttm_yield = float(dividend_data.get("ttm_dividend_yield_pct") or 0.0)
+
+            # 若有当前价格，重算实时股息率
+            if current_price > 0 and ttm_cash > 0:
+                ttm_yield = round((ttm_cash / current_price) * 100.0, 2)
+
+            today = date.today()
+            three_days_later = today + timedelta(days=3)
+
+            is_near_term_3d = False
+            has_opportunity = False
+            dividend_type = "现金分红"
+            dividend_amount_text = ""
+            harvest_condition = ""
+            record_date_str: Optional[str] = None
+            ex_date_str: Optional[str] = None
+            plan_text_str: Optional[str] = None
+
+            # 1. 检查最新分红事件（是否有未来 3 天内股权登记 / 除息日）
+            if events:
+                latest_event = events[0]
+                rec_date = latest_event.get("record_date")
+                ex_date = latest_event.get("ex_dividend_date")
+                event_plan = latest_event.get("plan_text") or latest_event.get("plan")
+                event_cash = float(latest_event.get("cash_dividend_per_share") or 0.0)
+
+                record_date_str = str(rec_date) if rec_date else None
+                ex_date_str = str(ex_date) if ex_date else None
+                plan_text_str = str(event_plan) if event_plan else None
+
+                # 解析日期
+                rec_dt: Optional[date] = None
+                if record_date_str:
+                    try:
+                        rec_dt = datetime.strptime(record_date_str[:10], "%Y-%m-%d").date()
+                    except Exception:
+                        pass
+
+                ex_dt: Optional[date] = None
+                if ex_date_str:
+                    try:
+                        ex_dt = datetime.strptime(ex_date_str[:10], "%Y-%m-%d").date()
+                    except Exception:
+                        pass
+
+                # 判定是否在未来 3 天内可实现
+                target_dt = rec_dt or ex_dt
+                if target_dt and today <= target_dt <= three_days_later:
+                    is_near_term_3d = True
+                    has_opportunity = True
+                    dividend_type = "实施派现 (3日内分红)"
+                    if event_cash > 0:
+                        dividend_amount_text = f"10派{event_cash * 10:.2f}元 (每股派{event_cash:.2f}元)"
+                    else:
+                        dividend_amount_text = plan_text_str or "现金分红派现"
+
+                    if rec_dt:
+                        harvest_condition = f"需在 {rec_dt.strftime('%m-%d')} 股权登记日收盘前买入并持有"
+                    else:
+                        harvest_condition = f"需在 {ex_dt.strftime('%m-%d')} 除权除息日前买入"
+
+                elif target_dt and target_dt > three_days_later:
+                    has_opportunity = True
+                    dividend_type = "近期分红预案"
+                    if event_cash > 0:
+                        dividend_amount_text = f"10派{event_cash * 10:.2f}元"
+                    else:
+                        dividend_amount_text = plan_text_str or "分红预案"
+                    harvest_condition = f"预计在 {target_dt.strftime('%m-%d')} 登记日前买入即可享红利"
+
+            # 2. 检查高股息常态红利标的（股息率 >= 3.0% 且分红稳定）
+            if not has_opportunity and ttm_yield >= 3.0:
+                has_opportunity = True
+                is_near_term_3d = False
+                dividend_type = "高股息现金红利"
+                dividend_amount_text = f"股息率 {ttm_yield:.2f}% (近12月每股派{ttm_cash:.2f}元)"
+                harvest_condition = f"当前入场持有即可享年化 {ttm_yield:.1f}% 现金红利回报"
+
+            elif not has_opportunity and ttm_cash > 0:
+                has_opportunity = True
+                dividend_type = "年度现金分红"
+                dividend_amount_text = f"近12月每股派 {ttm_cash:.2f} 元 (股息率 {ttm_yield:.1f}%)"
+                harvest_condition = "当前入场可参与后续季度/年度分红派现"
+
+            if not has_opportunity:
+                dividend_type = "暂无近期分红"
+                dividend_amount_text = "近12个月未实施现金分红"
+                harvest_condition = "暂无红利权益"
+
+            result = {
+                "stock_code": code,
+                "stock_name": name,
+                "has_dividend_opportunity": has_opportunity,
+                "is_near_term_3d": is_near_term_3d,
+                "dividend_type": dividend_type,
+                "dividend_amount_text": dividend_amount_text,
+                "dividend_yield_pct": round(ttm_yield, 2),
+                "ttm_cash_per_share": round(ttm_cash, 3),
+                "harvest_condition": harvest_condition,
+                "record_date": record_date_str,
+                "ex_dividend_date": ex_date_str,
+                "plan_text": plan_text_str,
+                "updated_at": datetime.now().isoformat(timespec="seconds"),
+            }
+
+            with self._lock:
+                self._cache[code] = (now_ts, result)
+            return result
+
+        except Exception as e:
+            logger.warning("[DividendService] 计算股票 %s 红利机会失败: %s", code, e, exc_info=True)
+            return {
+                "stock_code": code,
+                "stock_name": stock_name or code,
+                "has_dividend_opportunity": False,
+                "is_near_term_3d": False,
+                "dividend_type": "数据暂缺",
+                "dividend_amount_text": "暂无分红数据",
+                "dividend_yield_pct": 0.0,
+                "ttm_cash_per_share": 0.0,
+                "harvest_condition": "暂无分红数据",
+                "record_date": None,
+                "ex_dividend_date": None,
+                "plan_text": None,
+                "updated_at": datetime.now().isoformat(timespec="seconds"),
+            }
+
+    def get_opportunities(self, codes: List[str]) -> List[Dict[str, Any]]:
+        """并发批量获取多只股票红利机会。"""
+        if not codes:
+            return []
+
+        unique_codes = list(dict.fromkeys(c.strip() for c in codes if c.strip()))
+        results: Dict[str, Dict[str, Any]] = {}
+        missing_codes: List[str] = []
+
+        import time
+        now_ts = time.time()
+        with self._lock:
+            for c in unique_codes:
+                cached = self._cache.get(c)
+                if cached and (now_ts - cached[0] < self.cache_ttl):
+                    results[c] = dict(cached[1])
+                else:
+                    missing_codes.append(c)
+
+        if missing_codes:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=BATCH_MAX_WORKERS) as executor:
+                future_to_code = {
+                    executor.submit(self.get_opportunity, code): code
+                    for code in missing_codes
+                }
+                for future in concurrent.futures.as_completed(future_to_code):
+                    code = future_to_code[future]
+                    try:
+                        res = future.result()
+                        results[code] = res
+                    except Exception as exc:
+                        logger.error("[DividendService] 异步执行异常 %s: %s", code, exc)
+                        results[code] = {
+                            "stock_code": code,
+                            "has_dividend_opportunity": False,
+                            "is_near_term_3d": False,
+                            "dividend_type": "查询失败",
+                            "dividend_amount_text": "网络或数据源异常",
+                            "dividend_yield_pct": 0.0,
+                            "ttm_cash_per_share": 0.0,
+                            "harvest_condition": "查询失败",
+                            "updated_at": datetime.now().isoformat(timespec="seconds"),
+                        }
+
+        return [results.get(c, {"stock_code": c, "has_dividend_opportunity": False}) for c in unique_codes]
+
+
+_global_dividend_service: Optional[DividendOpportunityService] = None
+
+
+def get_dividend_opportunity_service() -> DividendOpportunityService:
+    """获取全局单例分红服务。"""
+    global _global_dividend_service
+    if _global_dividend_service is None:
+        _global_dividend_service = DividendOpportunityService()
+    return _global_dividend_service

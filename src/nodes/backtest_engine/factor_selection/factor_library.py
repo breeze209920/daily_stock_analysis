@@ -13,10 +13,11 @@
 - 技术因子: 基于技术指标
 """
 
-from typing import Callable, Dict, Optional, List
 from dataclasses import dataclass
-import pandas as pd
+from typing import Callable, Dict, List, Optional
+
 import numpy as np
+import pandas as pd
 
 from src.agent_common.enums import FactorCategory
 
@@ -283,6 +284,20 @@ FactorLibrary.register(FactorDefinition(
     required_fields=["turnover_rate"],
     lookback_days=30,
     compute_func=lambda df: df["turnover_rate"].rolling(20).mean(),
+))
+
+FactorLibrary.register(FactorDefinition(
+    name="turnover_category_factor",
+    display_name="换手率区间分类因子",
+    category=FactorCategory.LIQUIDITY,
+    description="对单日换手率进行区间评分：8-25%得高分，>25%或<1%得低分",
+    direction="asc",
+    data_source="daily_basic",
+    required_fields=["turnover_rate"],
+    lookback_days=1,
+    compute_func=lambda df: df["turnover_rate"].apply(
+        lambda x: 1.0 if 8 <= x <= 25 else (0.6 if 3 <= x < 8 else (0.2 if 1 <= x < 3 else 0.0))
+    ),
 ))
 
 FactorLibrary.register(FactorDefinition(

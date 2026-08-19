@@ -6,7 +6,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Dict, Iterable, List, Optional
 
-
 BLOCK_LABELS_ZH = {
     "quote": "行情",
     "daily_bars": "日线",
@@ -247,6 +246,8 @@ def _block_lines(payload: Dict[str, Any], *, lang: str) -> List[str]:
         if not isinstance(block, Mapping):
             continue
         status = _safe_text(block.get("status")) or "unknown"
+        warnings = _list_strings(block.get("warnings"))
+
         label = labels.get(key, _safe_text(key))
         parts = [f"{label}: {status}"]
 
@@ -257,7 +258,6 @@ def _block_lines(payload: Dict[str, Any], *, lang: str) -> List[str]:
         if source:
             parts.append(f"source={source}")
 
-        warnings = _list_strings(block.get("warnings"))
         if warnings:
             warning_label = "warnings" if lang == "en" else "告警"
             parts.append(f"{warning_label}={_join_text(warnings, lang=lang)}")
@@ -485,7 +485,7 @@ def _nested(value: Any, *keys: str) -> Any:
     return current
 
 
-def _list_strings(value: Any) -> List[str]:
+def _list_strings(value: Any, *, limit: int = 5) -> List[str]:
     if not isinstance(value, list):
         return []
     result: List[str] = []
@@ -493,7 +493,7 @@ def _list_strings(value: Any) -> List[str]:
         text = _safe_text(item)
         if text and text not in result:
             result.append(text)
-    return result[:5]
+    return result[:limit]
 
 
 def _first_non_empty(*values: Any) -> Optional[str]:

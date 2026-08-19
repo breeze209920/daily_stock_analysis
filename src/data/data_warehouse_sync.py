@@ -1,0 +1,116 @@
+# -*- coding: utf-8 -*-
+"""
+企业级数据底座重构：DuckDB 本地数据仓库同步引擎
+此模块负责将零散的数据源、SQLite 数据汇聚到高性能列式数据库 DuckDB 中，
+用于全市场极速扫描、因子计算和并行回测。
+"""
+
+import logging
+import os
+
+logger = logging.getLogger(__name__)
+
+try:
+    import duckdb
+except ImportError:
+    duckdb = None
+
+class DataWarehouseSyncEngine:
+    def __init__(self, db_path: str = "./data/warehouse.duckdb"):
+        self.db_path = db_path
+        self._conn = None
+        
+    def _get_conn(self):
+        if self._conn is None:
+            if duckdb is None:
+                raise ImportError("duckdb is not installed. Please `pip install duckdb`")
+            os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+            self._conn = duckdb.connect(self.db_path)
+            self._init_schema()
+        return self._conn
+        
+    def _init_schema(self):
+        """初始化高性能列式存储表"""
+        conn = self._get_conn()
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS daily_bars (
+                code VARCHAR,
+                trade_date DATE,
+                open DOUBLE,
+                high DOUBLE,
+                low DOUBLE,
+                close DOUBLE,
+                volume DOUBLE,
+                amount DOUBLE,
+                pct_chg DOUBLE,
+                ma5 DOUBLE,
+                ma10 DOUBLE,
+                ma20 DOUBLE,
+                volume_ratio DOUBLE,
+                PRIMARY KEY (code, trade_date)
+            )
+        """)
+        
+    def sync_from_sqlite(self, sqlite_path: str = "./data/stock_analysis.db"):
+        """将原有 SQLite 行存数据无缝迁移到 DuckDB 列存"""
+        if not os.path.exists(sqlite_path):
+            logger.warning(f"SQLite DB path {sqlite_path} does not exist, skipping sync.")
+            return False
+            
+        try:
+            conn = self._get_conn()
+            # DuckDB 原生支持直接挂载 SQLite 数据库
+            conn.execute("INSTALL sqlite;")
+            conn.execute("LOAD sqlite;")
+            conn.execute(f"ATTACH '{sqlite_path}' AS sqlite_db (TYPE SQLITE);")
+            
+            logger.info("开始从 SQLite 向 DuckDB 数据仓库同步日线行情...")
+            # 增量插入 (简化演示，实际应使用 INSERT OR IGNORE 逻辑或增量时间戳)
+            conn.execute("""
+                INSERT INTO daily_bars
+                SELECT code, date::DATE, open, high, low, close, volume, amount, pct_chg, ma5, ma10, ma20, volume_ratio
+                FROM sqlite_db.stock_daily
+                ON CONFLICT (code, trade_date) DO UPDATE SET 
+                    open=excluded.open, high=excluded.high, low=excluded.low, close=excluded.close, 
+                    volume=excluded.volume, amount=excluded.amount, pct_chg=excluded.pct_chg, 
+                    ma5=excluded.ma5, ma10=excluded.ma10, ma20=excluded.ma20, volume_ratio=excluded.volume_ratio;
+            """)
+            
+            conn.execute("DETACH sqlite_db;")
+            logger.info("数据仓库同步完成！")
+            return True
+        except Exception as e:
+            logger.error(f"DuckDB 同步失败: {e}", exc_info=True)
+            return False
+
+    def query_high_momentum_stocks(self, min_vol_ratio=1.5):
+        """利用 DuckDB 极速计算全市场高动量标的 (复杂策略过滤)"""
+        conn = self._get_conn()
+        
+        # 企业级精细筛选因子：
+        # 1. 最近一个交易日
+        # 2. 量比大于 min_vol_ratio (放量)
+        # 3. 价格站上 MA5, MA10, MA20 (多头排列)
+        # 4. 涨幅在 2% ~ 8% 之间（剔除一字板和弱势股）
+        # 5. 成交额大于 1 亿 (剔除流动性差的股票)
+        query = f"""
+            WITH latest_date AS (
+                SELECT MAX(trade_date) as max_date FROM daily_bars
+            )
+            SELECT code, close, pct_chg, volume_ratio, amount, ma5, ma20
+            FROM daily_bars, latest_date
+            WHERE trade_date = latest_date.max_date
+              AND volume_ratio >= {min_vol_ratio}
+              AND close > ma5 AND ma5 > ma10 AND ma10 > ma20
+              AND pct_chg > 2 AND pct_chg < 8
+              AND amount > 100000000
+            ORDER BY volume_ratio DESC, pct_chg DESC
+            LIMIT 50
+        """
+        try:
+            return conn.execute(query).df()
+        except Exception as e:
+            logger.error(f"DuckDB Query Failed: {e}")
+            return None
+
+dw_engine = DataWarehouseSyncEngine()

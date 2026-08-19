@@ -1,30 +1,32 @@
+import json
 import os
 import sys
-import json
 import time
 from time import gmtime, strftime
-import torch.distributed as dist
-import torch
-import torch.nn.functional as F
-from torch.utils.data import DataLoader
-from torch.utils.data.distributed import DistributedSampler
-from torch.nn.parallel import DistributedDataParallel as DDP
 
 import comet_ml
+import torch
+import torch.distributed as dist
+import torch.nn.functional as F
+from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.utils.data import DataLoader
+from torch.utils.data.distributed import DistributedSampler
 
 # Ensure project root is in path
 sys.path.append("../")
-from config import Config
 from dataset import QlibDataset
-from src.services.kronos.model.kronos import KronosTokenizer
+
 # Import shared utilities
 from utils.training_utils import (
-    setup_ddp,
     cleanup_ddp,
-    set_seed,
-    get_model_size,
     format_time,
+    get_model_size,
+    set_seed,
+    setup_ddp,
 )
+
+from config import Config
+from src.services.kronos.model.kronos import KronosTokenizer
 
 
 def create_dataloaders(config: dict, rank: int, world_size: int):
@@ -161,9 +163,9 @@ def train_model(model, device, config, save_dir, logger, rank, world_size):
             if rank == 0 and logger:
                 avg_loss = current_batch_total_loss / config['accumulation_steps']
                 logger.log_metric('train_tokenizer_loss_batch', avg_loss, step=batch_idx_global_train)
-                logger.log_metric(f'train_vqvae_vq_loss_each_batch', bsq_loss.item(), step=batch_idx_global_train)
-                logger.log_metric(f'train_recon_loss_pre_each_batch', recon_loss_pre.item(), step=batch_idx_global_train)
-                logger.log_metric(f'train_recon_loss_each_batch', recon_loss_all.item(), step=batch_idx_global_train)
+                logger.log_metric('train_vqvae_vq_loss_each_batch', bsq_loss.item(), step=batch_idx_global_train)
+                logger.log_metric('train_recon_loss_pre_each_batch', recon_loss_pre.item(), step=batch_idx_global_train)
+                logger.log_metric('train_recon_loss_each_batch', recon_loss_all.item(), step=batch_idx_global_train)
                 logger.log_metric('tokenizer_learning_rate', optimizer.param_groups[0]["lr"], step=batch_idx_global_train)
 
             batch_idx_global_train += 1

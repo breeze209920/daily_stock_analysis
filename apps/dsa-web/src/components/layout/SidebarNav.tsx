@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, BarChart3, Bell, BookOpen, BriefcaseBusiness, Gauge, Home, Lock, LogOut, MessageSquareQuote, MonitorSmartphone, Search, Settings2 } from 'lucide-react';
+import { Activity, BarChart3, Bell, BookOpen, BriefcaseBusiness, FolderTree, Gauge, Home, LogOut, MessageSquareQuote, Search, Settings2, LineChart, Layers, RotateCcw, Sparkles } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { ALPHASIFT_CONFIG_CHANGED_EVENT, SYSTEM_CONFIG_CHANGED_EVENT, alphasiftApi } from '../../api/alphasift';
 import { useAuth } from '../../contexts/AuthContext';
@@ -7,6 +7,7 @@ import { useAgentChatStore } from '../../stores/agentChatStore';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import type { UiTextKey } from '../../i18n/uiText';
 import { cn } from '../../utils/cn';
+import { clearSystemCache } from '../../utils/systemCache';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { StatusDot } from '../common/StatusDot';
 import { UiLanguageToggle } from '../i18n/UiLanguageToggle';
@@ -41,14 +42,15 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'chat', labelKey: 'layout.nav.chat', to: '/chat', icon: MessageSquareQuote, badge: 'completion' },
   { key: 'screening', labelKey: 'layout.nav.screening', to: '/screening', icon: Search },
   { key: 'playbook', labelKey: 'layout.nav.playbook', to: '/playbook', icon: BookOpen },
+  { key: 'grid', labelKey: 'layout.nav.grid', to: '/grid', icon: Layers as any },
   { key: 'workflows', labelKey: 'layout.nav.workflows', to: '/workflows', icon: Activity },
   { key: 'portfolio', labelKey: 'layout.nav.portfolio', to: '/portfolio', icon: BriefcaseBusiness },
-  { key: 'broker-ths', labelKey: 'layout.nav.brokerThs', to: '/broker/ths', icon: MonitorSmartphone },
-  { key: 'locked-stocks', labelKey: 'layout.nav.lockedStocks', to: '/locked-stocks', icon: Lock },
+  { key: 'shadow-trading', labelKey: 'layout.nav.shadowTrading', to: '/shadow-trading', icon: LineChart },
   { key: 'decision-signals', labelKey: 'layout.nav.decisionSignals', to: '/decision-signals', icon: Activity },
   { key: 'backtest', labelKey: 'layout.nav.backtest', to: '/backtest', icon: BarChart3 },
   { key: 'alerts', labelKey: 'layout.nav.alerts', to: '/alerts', icon: Bell },
   { key: 'usage', labelKey: 'layout.nav.usage', to: '/usage', icon: Gauge },
+  { key: 'server-files', labelKey: 'layout.nav.serverFiles' as UiTextKey, to: '/server-files', icon: FolderTree },
   { key: 'settings', labelKey: 'layout.nav.settings', to: '/settings', icon: Settings2 },
 ];
 
@@ -58,6 +60,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
   const completionBadge = useAgentChatStore((state) => state.completionBadge);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [showAlphaSiftNav, setShowAlphaSiftNav] = useState(false);
+  const [cacheStatus, setCacheStatus] = useState<'idle' | 'clearing' | 'success' | 'error'>('idle');
+  const isClearingCache = cacheStatus === 'clearing';
 
   useEffect(() => {
     let active = true;
@@ -110,35 +114,46 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
 
   return (
     <div className="flex h-full flex-col">
-      <div
+      <button
+        type="button"
+        onClick={() => void clearSystemCache(setCacheStatus)}
+        disabled={isClearingCache}
         className={cn(
-          'group relative flex items-center',
-          isRail ? 'mb-5 justify-center gap-2 pt-1' : 'mb-4 gap-2 px-1',
-          collapsed || isRail ? 'justify-center' : ''
+          'group relative flex items-center w-full text-left rounded-2xl p-1.5 transition-all duration-200 hover:bg-primary/10 active:scale-95 focus:outline-none',
+          isRail ? 'mb-4 justify-center pt-1' : 'mb-3 gap-2 px-1',
+          collapsed || isRail ? 'justify-center' : '',
+          isClearingCache ? 'opacity-80 cursor-wait' : 'cursor-pointer'
         )}
+        title="点击一键清系统缓存"
+        aria-label="一键清系统缓存"
       >
         <div
           className={cn(
-            'flex items-center justify-center bg-primary-gradient text-[hsl(var(--primary-foreground))] shadow-[0_12px_28px_var(--nav-brand-shadow)]',
+            'relative flex items-center justify-center bg-primary-gradient text-[hsl(var(--primary-foreground))] shadow-[0_12px_28px_var(--nav-brand-shadow)] transition-all duration-300 group-hover:scale-105 group-hover:shadow-[0_0_20px_rgba(168,85,247,0.5)] shrink-0',
             isRail ? 'h-9 w-9 rounded-[1rem]' : 'h-10 w-10 rounded-2xl'
           )}
         >
-          <BarChart3 className={cn(isRail ? 'h-[19px] w-[19px]' : 'h-5 w-5')} />
+          {isClearingCache ? (
+            <RotateCcw className={cn('animate-spin text-white', isRail ? 'h-[19px] w-[19px]' : 'h-5 w-5')} />
+          ) : cacheStatus === 'success' ? (
+            <Sparkles className={cn('text-amber-300 animate-pulse', isRail ? 'h-[19px] w-[19px]' : 'h-5 w-5')} />
+          ) : (
+            <BarChart3 className={cn(isRail ? 'h-[19px] w-[19px]' : 'h-5 w-5')} />
+          )}
         </div>
         {!collapsed ? (
-          <p
-            className={cn(
-              'min-w-0 font-bold text-foreground break-words whitespace-normal tracking-tight transition-[opacity,max-width] duration-300 ease-in-out',
-              isRail ? 'text-[13px] leading-tight' : 'text-sm leading-snug',
-              collapsed ? 'max-w-0 opacity-0' : 'max-w-[120px] opacity-100'
-            )}
-          >
-            JiaYi Daily<br/><span className="text-[11px] text-muted-foreground font-medium uppercase tracking-wider">Stock</span>
-          </p>
+          <div className="min-w-0 flex-1 leading-tight">
+            <span className="block font-bold text-foreground text-xs truncate">
+              JiaYi Daily Stock
+            </span>
+            <span className="block text-[10px] font-semibold text-primary hover:underline mt-0.5 tracking-tight truncate">
+              {isClearingCache ? '清理中...' : cacheStatus === 'success' ? '缓存已清除' : '一键清系统缓存'}
+            </span>
+          </div>
         ) : (
-          <CollapsedTooltip label="JiaYi Daily Stock" />
+          <CollapsedTooltip label={isClearingCache ? '正在清理系统缓存...' : cacheStatus === 'success' ? '缓存已清除！' : '一键清系统缓存'} />
         )}
-      </div>
+      </button>
 
       <nav className={cn('flex flex-col gap-1.5', isRail ? '' : 'flex-1')} aria-label={t('layout.mainNav')}>
         {navItems.map(({ key, labelKey, to, icon: Icon, exact, badge }) => {

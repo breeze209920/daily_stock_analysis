@@ -87,6 +87,22 @@ def test_litellm_log_level_debug_restores_litellm_debug(tmp_path, monkeypatch):
         assert f"{logger_name} debug should remain" in debug_log_text
 
 
+def test_httpcore_network_library_debug_is_quiet(tmp_path, monkeypatch):
+    monkeypatch.delenv("LITELLM_LOG_LEVEL", raising=False)
+
+    setup_logging(log_prefix="stock_analysis", log_dir=str(tmp_path), debug=False)
+
+    logging.getLogger("httpcore.http11").debug("httpcore debug should be filtered")
+    logging.getLogger("httpcore.connection").debug("httpcore conn debug should be filtered")
+    logging.getLogger("src.sample").debug("project debug should remain")
+
+    debug_log_text = _read_debug_log(tmp_path)
+
+    assert "httpcore debug should be filtered" not in debug_log_text
+    assert "httpcore conn debug should be filtered" not in debug_log_text
+    assert "project debug should remain" in debug_log_text
+
+
 def test_invalid_litellm_log_level_falls_back_to_warning(tmp_path, monkeypatch):
     monkeypatch.setenv("LITELLM_LOG_LEVEL", "verbose")
 

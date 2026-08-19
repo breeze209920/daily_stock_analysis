@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import { screeningApi, screeningDirectionLabel } from '../../api/screening';
 import { sendNotification } from '../../utils/notificationUtils';
+import { normalizeStockCode } from '../../utils/stockCode';
 
 /** 通知内「一键留存」按钮：自持状态，幂等补录未跟踪的精选池，并同步首页卡片缓存 */
 const ScreeningTrackButton: React.FC<{ finalStocks: any[]; direction?: string | null }> = ({ finalStocks, direction }) => {
@@ -18,9 +19,9 @@ const ScreeningTrackButton: React.FC<{ finalStocks: any[]; direction?: string | 
     try {
       const tracked = await trackedPredictionsApi.getTrackedPredictions();
       const trackedCodes = new Set(
-        (Array.isArray(tracked) ? tracked : []).map((item: any) => item.code).filter(Boolean),
+        (Array.isArray(tracked) ? tracked : []).map((item: any) => item.code ? normalizeStockCode(item.code) : '').filter(Boolean),
       );
-      const untracked = finalStocks.filter((s) => !trackedCodes.has(s.code));
+      const untracked = finalStocks.filter((s) => !trackedCodes.has(normalizeStockCode(s.code)));
       await Promise.all(
         untracked.map(async (stock) => {
           await trackedPredictionsApi.addTrackedPrediction({

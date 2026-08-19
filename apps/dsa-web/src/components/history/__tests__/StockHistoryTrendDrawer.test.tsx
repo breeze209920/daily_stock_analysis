@@ -46,8 +46,8 @@ const { getMultiPeriodKLine } = vi.hoisted(() => ({
 const { getLockedStocks } = vi.hoisted(() => ({
   getLockedStocks: vi.fn(),
 }));
-const { executeFastLock } = vi.hoisted(() => ({
-  executeFastLock: vi.fn().mockResolvedValue(true),
+const { lockModalPropsRef } = vi.hoisted(() => ({
+  lockModalPropsRef: { value: null as any },
 }));
 
 vi.mock('../../../api/kline', () => ({
@@ -66,8 +66,11 @@ vi.mock('../../charts/MultiPeriodKLineChart', () => ({
   MultiPeriodKLineChart: ({ stockCode }: { stockCode: string }) => <div>chart-{stockCode}</div>,
 }));
 
-vi.mock('../../../utils/fastLock', () => ({
-  executeFastLock,
+vi.mock('../../lockedStocks/StockLockActionModal', () => ({
+  StockLockActionModal: (props: any) => {
+    lockModalPropsRef.value = props;
+    return props.visible ? <div data-testid="lock-action-modal" /> : null;
+  },
 }));
 
 describe('StockHistoryTrendDrawer', () => {
@@ -376,10 +379,12 @@ describe('StockHistoryTrendDrawer', () => {
     expect(screen.getByText('PredictionPanel stub')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /标记买入/ }));
-    expect(executeFastLock).toHaveBeenCalledWith({
-      stockCode: '600519',
-      stockName: '贵州茅台',
-      currentPrice: expect.any(Number),
+    await waitFor(() => {
+      expect(lockModalPropsRef.value).toMatchObject({
+        visible: true,
+        stockCode: '600519',
+        stockName: '贵州茅台',
+      });
     });
   });
 

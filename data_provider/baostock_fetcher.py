@@ -15,28 +15,28 @@ BaostockFetcher - 备用数据源 2 (Priority 3)
 """
 
 import logging
+import os
 import re
 from contextlib import contextmanager
-from typing import Optional, Generator
+from typing import Generator, Optional
 
 import pandas as pd
 from tenacity import (
+    before_sleep_log,
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
-    before_sleep_log,
 )
 
 from .base import (
+    STANDARD_COLUMNS,
     BaseFetcher,
     DataFetchError,
-    STANDARD_COLUMNS,
+    _is_hk_market,
     is_bse_code,
     normalize_stock_code,
-    _is_hk_market,
 )
-import os
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +186,55 @@ class BaostockFetcher(BaseFetcher):
         retry=retry_if_exception_type((ConnectionError, TimeoutError)),
         before_sleep=before_sleep_log(logger, logging.WARNING),
     )
+    def _fetch_raw_minute_data(self, stock_code: str, days: int = 1, interval: str = '1m') -> pd.DataFrame:
+        """获取分钟级历史数据（Baostock，独立服务器，不受东财风控影响）。
+
+        frequency 映射：5m/15m/30m/60m；Baostock 不支持 1m → 抛错由上层切换数据源。
+        """
+        from datetime import datetime as dt
+        from datetime import timedelta
+
+        if _is_us_code(stock_code):
+            raise DataFetchError(f"BaostockFetcher 不支持美股 {stock_code}")
+        if _is_hk_market(stock_code):
+            raise DataFetchError(f"BaostockFetcher 不支持港股 {stock_code}")
+        if is_bse_code(stock_code):
+            raise DataFetchError(f"BaostockFetcher 不支持北交所 {stock_code}")
+
+        freq_map = {"5m": "5", "15m": "15", "30m": "30", "60m": "60"}
+        frequency = freq_map.get(interval)
+        if frequency is None:
+            raise DataFetchError(f"BaostockFetcher 不支持 {interval} 分钟数据（支持 5/15/30/60）")
+
+        bs_code = self._convert_stock_code(stock_code)
+        end_dt = dt.now()
+        start_dt = end_dt - timedelta(days=days)
+
+        with self._baostock_session() as bs:
+            try:
+                rs = bs.query_history_k_data_plus(
+                    code=bs_code,
+                    fields="date,open,high,low,close,volume,amount",
+                    start_date=start_dt.strftime("%Y-%m-%d"),
+                    end_date=end_dt.strftime("%Y-%m-%d"),
+                    frequency=frequency,
+                    adjustflag="2",
+                )
+                if rs.error_code != "0":
+                    raise DataFetchError(f"Baostock 分钟查询失败: {rs.error_msg}")
+                data_list = []
+                while rs.next():
+                    data_list.append(rs.get_row_data())
+                if not data_list:
+                    raise DataFetchError(f"Baostock 未查询到 {stock_code} 的分钟数据")
+                df = pd.DataFrame(data_list, columns=rs.fields)
+                df["date"] = pd.to_datetime(df["date"])
+                return df
+            except Exception as e:
+                if isinstance(e, DataFetchError):
+                    raise
+                raise DataFetchError(f"Baostock 获取分钟数据失败: {e}") from e
+
     def _fetch_raw_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
         """
         从 Baostock 获取原始数据

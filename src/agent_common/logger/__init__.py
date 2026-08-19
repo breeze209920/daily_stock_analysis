@@ -4,11 +4,11 @@
 """
 
 from src.agent_common.logger.loki_logger import (
-    get_logger,
-    setup_loki_handler,
     TraceContext,
+    get_logger,
     get_trace_id,
     set_trace_id,
+    setup_loki_handler,
 )
 
 __all__ = [

@@ -10,12 +10,13 @@
 历史数据（20多年）可能接近此限制，因此首次同步需要逐只股票获取。
 """
 
-from typing import Dict, Any, List
+from typing import Any, Dict, List
 
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
 from src.agent_core.managers import data_source_manager, mongo_manager
+from src.agent_core.settings import settings
 from src.clickhouse_client import clickhouse_manager
+
 # polars 懒加载——仅在实际执行数据操作时导入，避免启动时因缺失阻断服务
 
 

@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from datetime import datetime
 
 from src.services.kronos.quality import (
+    PredictionQualityReport,
     _check_consensus,
     _detect_data_anomalies,
     _detect_market_regime,
@@ -16,7 +16,7 @@ from src.services.kronos.quality import (
     _rsi,
     _volume_ratio,
     analyze_prediction_quality,
-    PredictionQualityReport,
+    calibrate_direction,
 )
 
 
@@ -142,3 +142,76 @@ class TestFullReport:
         df2["open"].iloc[-2] = df2["close"].iloc[-3] * 1.10  # gap
         dirty = analyze_prediction_quality(df=df2, kronos_direction="down", kronos_confidence=70, pred_len=5, dispersion_pct=2, ewma_vol=0.02)
         assert dirty.adjusted_confidence <= clean.adjusted_confidence
+
+class TestDirectionCalibration:
+    """Direction consensus calibration: divergence/low confidence -> range."""
+
+    def test_strong_signal_kept_when_consensus_high(self) -> None:
+        direction, revised, reason = calibrate_direction(
+            direction="up",
+            confidence=75.0,
+            consensus_score=80.0,
+        )
+        assert direction == "up"
+        assert revised is False
+        assert reason == ""
+
+    def test_full_divergence_downgrades_to_range(self) -> None:
+        # 技术面全面背离（共识 20 分）：强方向必须降级观望
+        direction, revised, reason = calibrate_direction(
+            direction="up",
+            confidence=70.0,
+            consensus_score=20.0,
+        )
+        assert direction == "range"
+        assert revised is True
+        assert "背离" in reason
+
+    def test_weak_signal_without_consensus_downgrades(self) -> None:
+        # 共识 45 分（不足）且模型置信 50（<60）：弱信号无共振 -> 观望
+        direction, revised, _ = calibrate_direction(
+            direction="down",
+            confidence=50.0,
+            consensus_score=45.0,
+        )
+        assert direction == "range"
+        assert revised is True
+
+    def test_low_confidence_downgrades(self) -> None:
+        direction, revised, reason = calibrate_direction(
+            direction="up",
+            confidence=40.0,
+            consensus_score=80.0,
+        )
+        assert direction == "range"
+        assert revised is True
+        assert "置信过低" in reason
+
+    def test_range_never_upgraded(self) -> None:
+        direction, revised, _ = calibrate_direction(
+            direction="range",
+            confidence=90.0,
+            consensus_score=90.0,
+        )
+        assert direction == "range"
+        assert revised is False
+
+    def test_high_risk_regime_keeps_direction_but_decays_confidence(self) -> None:
+        direction, revised, _ = calibrate_direction(
+            direction="up",
+            confidence=80.0,
+            consensus_score=80.0,
+            regime_risk_level="high",
+        )
+        assert direction == "up"
+        assert revised is False
+
+    def test_bad_data_quality_decays_confidence(self) -> None:
+        direction, revised, _ = calibrate_direction(
+            direction="up",
+            confidence=80.0,
+            consensus_score=80.0,
+            data_quality_score=40.0,
+        )
+        assert direction == "up"
+        assert revised is False

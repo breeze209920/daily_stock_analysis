@@ -7,6 +7,7 @@ import { Badge, Button, InlineAlert } from '../common';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import type { UiLanguage } from '../../i18n/uiText';
 import { parseStockListValue } from '../../utils/stockList';
+import { normalizeStockCode } from '../../utils/stockCode';
 
 const IMG_EXT = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
 const IMG_MAX = 5 * 1024 * 1024; // 5MB
@@ -61,12 +62,14 @@ function mergeItems(
   for (const it of newItems) {
     const normalizedConfidence = normalizeConfidence(it.confidence);
     if (it.code) {
-      const existing = byCode.get(it.code);
+      const code = normalizeStockCode(it.code);
+      const existing = byCode.get(code);
       if (!existing) {
-        byCode.set(it.code, {
+        byCode.set(code, {
           ...it,
+          code,
           confidence: normalizedConfidence,
-          id: `${it.code}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          id: `${code}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
           checked: normalizedConfidence === 'high',
         });
       } else {
@@ -75,7 +78,7 @@ function mergeItems(
         const shouldFillName = !existing.name && !!it.name;
 
         if (shouldUpgradeConfidence || shouldFillName) {
-          byCode.set(it.code, {
+          byCode.set(code, {
             ...existing,
             name: it.name || existing.name,
             confidence: shouldUpgradeConfidence ? normalizedConfidence : existingConfidence,
@@ -137,7 +140,7 @@ export const IntelligentImport: React.FC<IntelligentImportProps> = ({
       setIsLoading(true);
       try {
         const res = await stocksApi.extractFromImage(file);
-        addItems(res.items ?? res.codes.map((c) => ({ code: c, name: null, confidence: 'medium' })));
+        addItems(res.items ?? res.codes.map((c) => ({ code: normalizeStockCode(c), name: null, confidence: 'medium' })));
       } catch (e) {
         const parsed = getParsedApiError(e);
         const err = e && typeof e === 'object' ? (e as { response?: { status?: number }; code?: string }) : null;
@@ -162,7 +165,7 @@ export const IntelligentImport: React.FC<IntelligentImportProps> = ({
       setIsLoading(true);
       try {
         const res = await stocksApi.parseImport(file);
-        addItems(res.items ?? res.codes.map((c) => ({ code: c, name: null, confidence: 'medium' })));
+        addItems(res.items ?? res.codes.map((c) => ({ code: normalizeStockCode(c), name: null, confidence: 'medium' })));
       } catch (e) {
         const parsed = getParsedApiError(e);
         setError(parsed.message || t('settings.intelligentImportParseFailed'));
@@ -185,7 +188,7 @@ export const IntelligentImport: React.FC<IntelligentImportProps> = ({
     stocksApi
       .parseImport(undefined, trimmedText)
       .then((res) => {
-        addItems(res.items ?? res.codes.map((c) => ({ code: c, name: null, confidence: 'medium' })));
+        addItems(res.items ?? res.codes.map((c) => ({ code: normalizeStockCode(c), name: null, confidence: 'medium' })));
         setPasteText('');
       })
       .catch((e) => {

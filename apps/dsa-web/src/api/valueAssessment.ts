@@ -47,10 +47,17 @@ export interface ValueAssessmentsResponse {
   items: ValueAssessment[];
   last_updated_at?: string | null;
   session?: 'open' | 'close' | null;
+  is_running?: boolean;
+  progress?: { done: number; total: number; session: string } | null;
+}
+
+export interface AssessmentProgress {
+  is_running: boolean;
+  progress?: { done: number; total: number; session: string } | null;
 }
 
 export const valueAssessmentApi = {
-  /** 获取个股栏股票的最新价值评估（未评估的返回 pending 占位） */
+  /** 获取个股栏股票的最新价値评估（未评估的返回 pending 占位） */
   getValueAssessments: async (codes: string[]): Promise<ValueAssessmentsResponse> => {
     const response = await apiClient.get<ValueAssessmentsResponse>('/api/v1/stocks/value-assessments', {
       params: { codes: codes.join(',') },
@@ -60,11 +67,27 @@ export const valueAssessmentApi = {
     return response.data;
   },
 
-  /** 触发后台批量评估（异步执行，稍后轮询最新结果） */
-  refreshValueAssessments: async (codes?: string[]): Promise<{ status: string }> => {
+  /** 触发后台批量评估（异步执行，稍后轮询最新结果）
+   * @param codes 要评估的个股栏股票代码列表，为空时自动从数据库取全部收藏股
+   * @param force true 时强制重评（即使正在运行也覆盖）
+   */
+  refreshValueAssessments: async (
+    codes?: string[],
+    force = true,
+  ): Promise<{ status: string; force?: boolean }> => {
     const response = await apiClient.post('/api/v1/stocks/value-assessments/refresh', {
       codes: codes && codes.length ? codes : undefined,
+      force,
     });
+    return response.data;
+  },
+
+  /** 评估实时进度（手动刺激后轮询用） */
+  getAssessmentProgress: async (): Promise<AssessmentProgress> => {
+    const response = await apiClient.get<AssessmentProgress>(
+      '/api/v1/stocks/value-assessments/progress',
+      { silent: true },
+    );
     return response.data;
   },
 

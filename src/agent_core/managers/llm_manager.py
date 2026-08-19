@@ -8,12 +8,12 @@ LLM 管理器 (Integrated with DSA src.llm)
 """
 
 import asyncio
-from typing import Optional, List, Dict, Any
+from typing import Any, Dict, List, Optional
 
 from src.agent_core.base import BaseManager
 from src.agent_core.settings import settings
-
 from src.llm.litellm_backend import LiteLLMGenerationBackend
+
 
 class LLMManager(BaseManager):
     def __init__(self):
@@ -54,8 +54,8 @@ class LLMManager(BaseManager):
 
         if not target_model:
             try:
-                from src.config import get_config
                 from src.agent.litellm_route_resolution import resolve_agent_litellm_route
+                from src.config import get_config
 
                 c = get_config()
                 route_res = resolve_agent_litellm_route(c)
@@ -191,8 +191,8 @@ class LLMManager(BaseManager):
         target_model = model
         if not target_model:
             try:
-                from src.config import get_config
                 from src.agent.litellm_route_resolution import resolve_agent_litellm_route
+                from src.config import get_config
 
                 c = get_config()
                 route_res = resolve_agent_litellm_route(c)

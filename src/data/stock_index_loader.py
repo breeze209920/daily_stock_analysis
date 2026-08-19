@@ -322,23 +322,6 @@ def get_stock_code_index_map() -> Dict[str, str]:
         return _STOCK_CODE_LOOKUP_CACHE
 
 
-def _resolve_index_stock_code_uncached(query: str) -> str | None:
-    code = str(query or "").strip().upper()
-    if not code:
-        return None
-
-    remote_path = get_remote_stock_index_cache_path()
-    for index_path in _get_fresh_stock_index_candidates(get_stock_index_candidate_paths(), remote_path):
-        try:
-            raw_items = _load_stock_index_payload(index_path)
-            if _same_path(index_path, remote_path):
-                validate_stock_index_payload(raw_items)
-            resolved = _build_stock_code_lookup(raw_items).get(code)
-            if resolved:
-                return resolved
-        except (OSError, TypeError, ValueError) as exc:
-            logger.debug("[股票索引] 解析代码索引失败 %s: %s", index_path, exc)
-
     return None
 
 

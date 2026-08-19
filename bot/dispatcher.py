@@ -13,10 +13,10 @@ import re
 import threading
 import time
 from collections import defaultdict
-from typing import Dict, List, Optional, Type, Callable
+from typing import Callable, Dict, List, Optional, Type
 
-from bot.models import BotMessage, BotResponse
 from bot.commands.base import BotCommand
+from bot.models import BotMessage, BotResponse
 
 logger = logging.getLogger(__name__)
 

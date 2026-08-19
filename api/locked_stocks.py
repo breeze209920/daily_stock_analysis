@@ -1,9 +1,10 @@
-import io
 import csv
+import io
+import logging
 from datetime import date, datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -11,7 +12,6 @@ from src.repositories.locked_stock_repo import LockedStockRepository
 from src.repositories.stock_repo import StockRepository
 from src.services.locked_stock_service import LockedStockService
 from src.services.t0_signal_engine import T0SignalEngine
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ class LockStockRequest(BaseModel):
     priority: Optional[str] = "N1"
     value_level: Optional[str] = None
     is_today: Optional[bool] = False
+    industry: Optional[str] = None
 
 class UpdatePriorityRequest(BaseModel):
     priority: str
@@ -34,10 +35,16 @@ class UpdateStockRequest(BaseModel):
     buy_price: float
     lock_price: float
     volume: float
+    target_price: Optional[float] = None
+    stop_loss_price: Optional[float] = None
 
 class UnlockStockRequest(BaseModel):
     """平仓解锁请求。settle_price 为剩余持仓的结算价，缺省使用锁定价。"""
     settle_price: Optional[float] = None
+
+class UpdateThresholdsRequest(BaseModel):
+    custom_stop_pct: Optional[float] = None
+    custom_take_profit_pct: Optional[float] = None
 
 class AddTransactionRequest(BaseModel):
     transaction_type: str
@@ -67,6 +74,18 @@ async def lock_stock(
     ls_repo: LockedStockRepository = Depends(get_locked_stock_repo),
 ):
     try:
+        # 尝试自动补充行业信息
+        industry = req.industry
+        if not industry:
+            try:
+                from src.agent.tools.data_tools import _handle_get_stock_info
+                info = _handle_get_stock_info(req.code)
+                boards = info.get("belong_boards", [])
+                if boards and isinstance(boards, list) and len(boards) > 0:
+                    industry = str(boards[0])
+            except Exception as e:
+                logger.warning(f"Failed to auto-fetch industry for {req.code}: {e}")
+
         row = ls_repo.lock_stock(
             code=req.code,
             name=req.name,
@@ -76,6 +95,7 @@ async def lock_stock(
             priority=req.priority,
             value_level=req.value_level,
             is_today=req.is_today,
+            industry=industry,
         )
 
         async def _run_initial_t0():
@@ -128,7 +148,14 @@ async def update_stock(
     ls_repo: LockedStockRepository = Depends(get_locked_stock_repo),
 ):
     try:
-        row = ls_repo.update_stock(stock_id, req.buy_price, req.volume, req.lock_price)
+        row = ls_repo.update_stock(
+            stock_id,
+            req.buy_price,
+            req.volume,
+            req.lock_price,
+            target_price=req.target_price,
+            stop_loss_price=req.stop_loss_price,
+        )
         if not row:
             raise HTTPException(status_code=404, detail="Stock not found")
         return {"success": True, "data": row.to_dict()}
@@ -264,4 +291,25 @@ async def export_reconciliations(
             headers={"Content-Disposition": f"attachment; filename=locked_stocks_{date.today().isoformat()}.csv"}
         )
     except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.patch("/{code}/thresholds")
+async def update_stock_thresholds(
+    code: str,
+    req: UpdateThresholdsRequest,
+    ls_repo: LockedStockRepository = Depends(get_locked_stock_repo),
+):
+    try:
+        updated = ls_repo.update_thresholds(
+            code=code,
+            custom_stop_pct=req.custom_stop_pct,
+            custom_take_profit_pct=req.custom_take_profit_pct,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="Active locked stock not found")
+        return {"success": True, "data": updated.to_dict()}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update thresholds for {code}: {e}")
         raise HTTPException(status_code=500, detail=str(e))

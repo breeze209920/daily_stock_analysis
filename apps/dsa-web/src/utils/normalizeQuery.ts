@@ -50,16 +50,6 @@ export function removeMarketSuffix(code: string): string {
 }
 
 /**
- * Normalize stock code
- * - Convert to uppercase
- * - Remove spaces
- * - Keep market suffix
- */
-export function normalizeStockCode(code: string): string {
-  return code.trim().toUpperCase().replace(/\s+/g, '');
-}
-
-/**
  * Check if query looks like a stock code
  * By detecting if it contains numbers or letter combinations
  */

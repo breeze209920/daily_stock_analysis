@@ -9,7 +9,6 @@ from typing import Optional
 from src.schemas.decision_action import DecisionAction
 from src.services.decision_signal_data_quality import DecisionSignalDataQuality
 
-
 MIN_ACTIONABLE_CONFIDENCE = 0.5
 PROFILE_POLICY_VERSION = "decision-profile-v1"
 SIGNAL_GENERATION_VERSION = "decision-profile-reassess-v1"

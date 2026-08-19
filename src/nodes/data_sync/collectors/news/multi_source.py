@@ -13,19 +13,19 @@
 
 import uuid
 from datetime import datetime, timedelta
-from typing import Dict, List, Type, Any, Optional
+from typing import Any, Dict, List, Optional, Type
 
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
 from src.agent_core.managers import mongo_manager
+from src.agent_core.settings import settings
 from src.nodes.data_sync.collector.collector import BaseNewsCollector
 from src.nodes.data_sync.collector.sources.base import BaseSource
 from src.nodes.data_sync.collector.types import CollectResult
 
 from .sources import (
     CLSSource,
-    MIITSource,
     GovSource,
+    MIITSource,
     ThePaperSource,
 )
 

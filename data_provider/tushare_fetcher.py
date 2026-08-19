@@ -16,26 +16,37 @@ TushareFetcher - 备用数据源 1 (Priority 2)
 
 import json as _json
 import logging
+import os
 import re
 import time
 from datetime import datetime, timedelta
-from typing import Optional, Tuple, List, Dict, Any
+from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
 from tenacity import (
+    before_sleep_log,
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
-    before_sleep_log,
 )
 
-from .base import BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS,is_bse_code, is_st_stock, is_kc_cy_stock, normalize_stock_code, _is_hk_market
-from .realtime_types import UnifiedRealtimeQuote, ChipDistribution
 from src.config import get_config
-import os
-from zoneinfo import ZoneInfo
+
+from .base import (
+    STANDARD_COLUMNS,
+    BaseFetcher,
+    DataFetchError,
+    RateLimitError,
+    _is_hk_market,
+    is_bse_code,
+    is_kc_cy_stock,
+    is_st_stock,
+    normalize_stock_code,
+)
+from .realtime_types import ChipDistribution, UnifiedRealtimeQuote
 
 logger = logging.getLogger(__name__)
 
@@ -555,8 +566,8 @@ class TushareFetcher(BaseFetcher):
         # 添加股票代码列
         df['code'] = stock_code
 
-        # 只保留需要的列
-        keep_cols = ['code'] + STANDARD_COLUMNS
+        # 只保留需要的列（turnover_rate 若数据源提供则透传，缺省不影响）
+        keep_cols = ['code'] + STANDARD_COLUMNS + (['turnover_rate'] if 'turnover_rate' in df.columns else [])
         existing_cols = [col for col in keep_cols if col in df.columns]
         df = df[existing_cols]
 
@@ -690,10 +701,7 @@ class TushareFetcher(BaseFetcher):
 
         normalized_code = normalize_stock_code(stock_code)
 
-        from .realtime_types import (
-            RealtimeSource,
-            safe_float, safe_int
-        )
+        from .realtime_types import RealtimeSource, safe_float, safe_int
 
         # 速率限制检查
         self._check_rate_limit()
@@ -950,7 +958,7 @@ class TushareFetcher(BaseFetcher):
 
             for code, name, current_price, pre_close, amount in zip(
                 df[code_col], df[name_col], df[close_col], df[pre_close_col], df[amount_col]
-            ):
+            , strict=False):
 
                 # 停牌过滤 efinance 的停牌数据有时候会缺失价格显示为 '-'，em 显示为none
                 if pd.isna(current_price) or pd.isna(pre_close) or current_price in ['-'] or pre_close in ['-'] or amount == 0:

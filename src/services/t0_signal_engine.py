@@ -6,13 +6,20 @@ Analyzes active locked stocks to generate T0 support/resistance levels and actio
 
 import json
 import logging
-from typing import Dict, Any
+from typing import Any, Dict
 
-from src.agent_core.managers.llm_manager import LLMManager
+from data_provider.base import DataFetcherManager
 from src.agent_core.managers.data_source_manager import DataSourceManager
 from src.repositories.locked_stock_repo import LockedStockRepository
 from src.services.decision_signal_service import DecisionSignalService
-from src.storage import DatabaseManager, AlertNotificationRecord
+from src.services.t0_engine import (
+    DEFAULT_SIGNAL_CONFIDENCE,
+    ENTRY_BAND_PCT,
+    STOP_LOSS_PRICE_PCT,
+    TARGET_PRICE_PCT,
+    T0Engine,
+)
+from src.storage import AlertNotificationRecord, DatabaseManager
 
 logger = logging.getLogger(__name__)
 
@@ -21,15 +28,16 @@ class T0SignalEngine:
         self,
         locked_stock_repo: LockedStockRepository = None,
         data_manager: DataSourceManager = None,
-        llm_manager: LLMManager = None,
         db_manager: DatabaseManager = None,
         signal_service: DecisionSignalService = None,
     ):
         self.db = db_manager or DatabaseManager.get_instance()
         self.locked_stock_repo = locked_stock_repo or LockedStockRepository(self.db)
         self.data_manager = data_manager or DataSourceManager()
-        self.llm_manager = llm_manager or LLMManager()
         self.signal_service = signal_service or DecisionSignalService(db_manager=self.db)
+
+        self.t0_engine = T0Engine()
+        self._fetcher = None  # lazy init to avoid import-time side effects
 
     async def generate_signals_for_locked_stocks(self) -> int:
         """Scan all active locked stocks and generate T0 signals."""
@@ -38,7 +46,7 @@ class T0SignalEngine:
             logger.info("No active locked stocks to generate signals for.")
             return 0
 
-        await self.llm_manager.initialize()
+        # LLM initialization removed
 
         ts_codes = [ls.code for ls in active_stocks]
         realtime_data, _ = await self.data_manager.get_realtime_quotes(ts_codes=ts_codes)
@@ -58,42 +66,90 @@ class T0SignalEngine:
         return count
 
     async def _process_stock(self, locked_stock, quote: Dict[str, Any]):
-        prompt = f"""
-请作为专业量化分析师，对股票 {locked_stock.code} 进行盘中 T0 机会分析。
-当前价格: {quote.get('price')}
-今日涨跌幅: {quote.get('change_percent')}%
-开盘价: {quote.get('open')}
-最高价: {quote.get('high')}
-最低价: {quote.get('low')}
-成交量: {quote.get('volume')}
-
-基于上述日内数据，请输出 JSON 格式的做T建议。必须包含以下字段：
-{{
-  "action": "buy" | "sell" | "reduce" | "hold" | "add",
-  "action_label": "中文操作标签(如：逢低吸纳, 高抛做T, 观望)",
-  "entry_low": 第一支撑位(浮点数),
-  "entry_high": 第一压力位(浮点数),
-  "target_price": T0目标平仓价(浮点数),
-  "stop_loss": 日内止损价(浮点数),
-  "confidence": 0-1之间的置信度(浮点数),
-  "reason": "判断依据说明"
-}}
-仅输出合法的 JSON 字符串，不要有 markdown 标记。
-"""
-        messages = [{"role": "user", "content": prompt}]
-        response = await self.llm_manager.chat(messages=messages, temperature=0.1)
-        content = response["choices"][0]["message"]["content"]
-
         try:
-            if content.startswith("```json"):
-                content = content[7:]
-            if content.endswith("```"):
-                content = content[:-3]
-
-            result = json.loads(content.strip())
+            if self._fetcher is None:
+                self._fetcher = DataFetcherManager()
+            # 同步调用，可以使用 asyncio.to_thread 如果阻塞过长
+            df_1m = self._fetcher.get_minute_data(locked_stock.code, days=2, interval='1m')
+            df_daily = self._fetcher.get_daily_data(locked_stock.code, days=30)
         except Exception as e:
-            logger.error(f"Failed to parse LLM JSON for {locked_stock.code}: {e}")
+            logger.error(f"T0Engine: failed to fetch data for {locked_stock.code}: {e}")
             return
+            
+        if df_1m is None or df_1m.empty:
+            logger.warning(f"T0Engine: no minute data for {locked_stock.code}")
+            return
+            
+        daily_support = None
+        daily_resistance = None
+        if df_daily is not None and not df_daily.empty:
+            from src.core.kline_predictor import KLinePredictor
+            predictor = KLinePredictor()
+            signal_res = predictor.evaluate_signal(df_daily)
+            support_levels = signal_res.get("support_levels", [])
+            resistance_levels = signal_res.get("resistance_levels", [])
+            if support_levels:
+                daily_support = support_levels[-1]  # closest support
+            if resistance_levels:
+                daily_resistance = resistance_levels[0] # closest resistance
+            
+        signal, details = self.t0_engine.analyze_t0_signal(
+            df_1m, 
+            current_position_price=locked_stock.locked_price,
+            daily_support=daily_support,
+            daily_resistance=daily_resistance
+        )
+
+        # ── 融合早盘集合竞价量能五大形态与入场权重 ──
+        from src.services.call_auction_service import CallAuctionService
+        auction_service = CallAuctionService()
+        auction_eval = auction_service.evaluate_auction(locked_stock.code, quote_data=quote)
+
+        # 若竞价出现卖单暴增或高位诱多，对早盘做多信号触发一票否决风控
+        if signal == "T0_BUY" and auction_eval.get("pattern_code") in ["sell_dump_auction", "bull_trap_auction"]:
+            logger.info(f"T0Engine: {locked_stock.code} 命中竞价防守形态【{auction_eval.get('pattern_label')}】，触发早盘入场一票否决")
+            signal = "HOLD"
+            details["reason"] = f"竞价风控拦截：{auction_eval.get('pattern_label')}（{auction_eval.get('reason')}）"
+
+        if signal == "HOLD":
+            return
+            
+        # Map signal to action
+        action_map = {
+            "T0_BUY": "buy",
+            "T0_SELL": "sell",
+            "T0_STOP": "sell"
+        }
+        
+        action_label_map = {
+            "T0_BUY": "逢低吸纳",
+            "T0_SELL": "高抛做T",
+            "T0_STOP": "止损出局"
+        }
+        
+        # vwap 可能为 None（如数据不足），需安全回退
+        fallback_price = float(quote.get("price") or 0)
+        vwap_price = float(details.get("vwap") or fallback_price or 1)
+
+        # 融合竞价加权置信度与理由
+        base_confidence = DEFAULT_SIGNAL_CONFIDENCE
+        if signal == "T0_BUY" and auction_eval.get("pattern_code") in ["limit_up_auction", "steady_growth_auction"]:
+            base_confidence = min(0.98, base_confidence + 0.1)
+
+        final_reason = details.get("reason", "")
+        if auction_eval.get("pattern_label"):
+            final_reason = f"【竞价态势: {auction_eval.get('pattern_label')}】{final_reason}"
+
+        result = {
+            "action": action_map.get(signal, "hold"),
+            "action_label": action_label_map.get(signal, "观望"),
+            "entry_low": vwap_price * (1 - ENTRY_BAND_PCT),
+            "entry_high": vwap_price * (1 + ENTRY_BAND_PCT),
+            "target_price": vwap_price * (1 + TARGET_PRICE_PCT),
+            "stop_loss": vwap_price * (1 - STOP_LOSS_PRICE_PCT),
+            "confidence": base_confidence,
+            "reason": final_reason,
+        }
 
         signal_payload = {
             "stock_code": locked_stock.code,

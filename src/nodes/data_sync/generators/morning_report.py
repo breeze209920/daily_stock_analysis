@@ -4,8 +4,8 @@
 每个交易日 8:50 触发，生成并推送早报。
 """
 
-from typing import Dict, Any
 from datetime import datetime
+from typing import Any, Dict
 
 from src.agent_core.base import BaseGenerator
 from src.agent_src.report import ReportGenerator, ReportType

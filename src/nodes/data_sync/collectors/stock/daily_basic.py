@@ -25,12 +25,12 @@
 - circ_mv: 流通市值（亿元，已转换）
 """
 
-from typing import Dict, Any
 from datetime import datetime
+from typing import Any, Dict
 
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
 from src.agent_core.managers import data_source_manager, mongo_manager
+from src.agent_core.settings import settings
 
 
 def _clean_daily_basic_record(record: Dict) -> Dict:

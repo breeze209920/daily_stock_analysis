@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Tuple
 
+import requests
 
 FEISHU_WEBHOOK_ENV_GROUP: Tuple[str, ...] = ("FEISHU_WEBHOOK_URL",)
 FEISHU_APP_BOT_ENV_GROUP: Tuple[str, ...] = (
@@ -60,3 +61,14 @@ def is_feishu_app_bot_configured(config: Any) -> bool:
 def is_feishu_static_configured(config: Any) -> bool:
     """Return whether a Config-like object has any static Feishu route."""
     return any(_has_config_group(config, group) for group in _FEISHU_STATIC_CONFIG_GROUPS)
+
+
+def classify_http_exception(exc: Exception) -> Tuple[str, bool]:
+    """Classify a requests exception into (error_code, retryable)."""
+    if isinstance(exc, requests.exceptions.Timeout):
+        return "timeout", True
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return "network_error", True
+    if isinstance(exc, requests.exceptions.RequestException):
+        return "network_error", True
+    return "unexpected_error", False

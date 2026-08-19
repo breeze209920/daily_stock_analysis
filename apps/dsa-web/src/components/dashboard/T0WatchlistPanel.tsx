@@ -1,20 +1,32 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import useSWR from 'swr';
 import { useT0Store } from '../../stores/t0Store';
 import { klineApi, type RealtimeQuote } from '../../api/kline';
 import { stocksApi, type EngineSignalItem } from '../../api/stocks';
-import { calcT0WatchlistSignal, T0_GRID_PCT, type T0CardSignal } from '../../utils/t0WatchlistSignal';
+import { alertsApi } from '../../api/alerts';
+import type { AlertRuleItem } from '../../types/alerts';
+import { lockedStocksApi, type LockedStock } from '../../api/lockedStocks';
+import { calcT0WatchlistSignal, type T0CardSignal } from '../../utils/t0WatchlistSignal';
+import { T0_GRID_PCT } from '../../utils/t0Shared';
 import { isQuoteStale, pickRefreshMs } from '../../utils/realtime';
-import { X, BellRing, Activity, ArrowDownRight, ArrowUpRight, ChevronDown, Sparkles, Pin, PinOff } from 'lucide-react';
+import { areStockCodesEquivalent } from '../../utils/stockCode';
+import {
+  X, Bell, BellRing, Activity, ArrowDownRight, ArrowUpRight, ChevronDown, Sparkles, Pin, PinOff,
+  Settings2, ArrowDownAZ, ArrowUpAZ,
+} from 'lucide-react';
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { motion } from 'framer-motion';
 
-// Play a short, pleasant beep using Web Audio API
+// Play a short, pleasant beep using Web Audio API safely (respects browser autoplay policy)
 const playBeep = () => {
   try {
-    const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioContext) return;
-    const ctx = new AudioContext();
+    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioContextClass) return;
+    const ctx = new AudioContextClass();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
@@ -26,35 +38,37 @@ const playBeep = () => {
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
     osc.start();
     osc.stop(ctx.currentTime + 0.3);
-  } catch (e) {
-    console.warn('Audio play failed', e);
+  } catch {
+    // 静默忽略 Autoplay 限制与音频设备不可用异常，不产生控制台警告
   }
 };
 
-const SimpleSparkline = ({ data, color }: { data: number[], color: string }) => {
-  if (data.length < 2) return <div className="w-16 h-8 bg-surface/20 rounded opacity-50"></div>;
+const SimpleSparkline = ({ data, color, width = 48, height = 22 }: { data: number[], color: string, width?: number, height?: number }) => {
+  if (data.length < 2) return <div className="bg-surface/20 rounded opacity-50 shrink-0" style={{ width, height }}></div>;
   const min = Math.min(...data);
   const max = Math.max(...data);
   const range = max - min || 1;
-  const width = 64;
-  const height = 32;
+  const padX = 2;
+  const padY = 2;
+  const usableW = Math.max(1, width - padX * 2);
+  const usableH = Math.max(1, height - padY * 2);
   const pts = data.map((d, i) => {
-    const x = (i / (data.length - 1)) * width;
-    const y = height - ((d - min) / range) * height;
+    const x = padX + (i / (data.length - 1)) * usableW;
+    const y = height - padY - ((d - min) / range) * usableH;
     return `${x},${y}`;
   }).join(' ');
 
   // Coordinates of the last point
-  const lastX = width;
-  const lastY = height - ((data[data.length - 1] - min) / range) * height;
+  const lastX = padX + usableW;
+  const lastY = height - padY - ((data[data.length - 1] - min) / range) * usableH;
 
   return (
-    <div className="relative" style={{ width, height }}>
-      <svg width={width} height={height} className="overflow-visible opacity-90">
+    <div className="relative shrink-0" style={{ width, height }}>
+      <svg width={width} height={height} className="overflow-visible opacity-90 block">
         <polyline
           fill="none"
           stroke={color}
-          strokeWidth="2"
+          strokeWidth="1.5"
           strokeLinecap="round"
           strokeLinejoin="round"
           points={pts}
@@ -62,8 +76,8 @@ const SimpleSparkline = ({ data, color }: { data: number[], color: string }) => 
       </svg>
       {/* Last point glowing dot */}
       <div 
-        className="absolute w-2 h-2 rounded-full -ml-1 -mt-1" 
-        style={{ left: lastX, top: lastY, backgroundColor: color, boxShadow: `0 0 6px ${color}` }}
+        className="absolute w-1.5 h-1.5 rounded-full -ml-[3px] -mt-[3px]" 
+        style={{ left: lastX, top: lastY, backgroundColor: color, boxShadow: `0 0 5px ${color}` }}
       >
         <div className="w-full h-full rounded-full animate-ping opacity-75" style={{ backgroundColor: color }}></div>
       </div>
@@ -100,6 +114,19 @@ interface T0StockCardProps {
   engineSignal?: EngineSignalItem;
   /** 该代码是否已在个股栏（有分析报告） */
   tracked?: boolean;
+  /** 是否为持仓锁定股（面板排序优先展示；卡片本身不再显示锁定标记） */
+  locked?: boolean;
+  /** 换手率异常波动预警阈值（%），超过则卡片预警 */
+  turnoverAlertPct?: number | null;
+  /** 涨跌%个点离场预警阈值（%），如 2.0 代表涨跌 2 个点就离场 */
+  exitAlertPct?: number | null;
+  /** 该股票是否有生效中的预警规则（点亮 🔔 预警按钮） */
+  hasActiveAlert?: boolean;
+  /** 该股票生效中的预警规则列表 */
+  activeAlertRules?: AlertRuleItem[];
+  /** 预警规则变更（增删/禁用）回调 */
+  onAlertRuleChanged?: () => void;
+  onSetExitAlertPct?: (pct: number | null) => void;
   onSelect: (code: string) => void;
   onToggle: (code: string) => void;
   muteAlerts: boolean;
@@ -111,20 +138,127 @@ const SIGNAL_STYLE: Record<T0CardSignal['action'], { chip: string; bar: string }
   HOLD:        { chip: 'bg-muted-text/10 text-muted-text ring-muted-text/20', bar: 'border-border/40 bg-surface/40' },
   WATCH_SPIKE: { chip: 'bg-amber-500/20 text-amber-500 ring-amber-500/30',   bar: 'border-amber-500/30 bg-amber-500/10' },
   BACK_VWAP:   { chip: 'bg-sky-500/20 text-sky-500 ring-sky-500/30',         bar: 'border-sky-500/30 bg-sky-500/10' },
+  FORCE_SELL_T:{ chip: 'bg-purple-500/20 text-purple-500 ring-purple-500/30 animate-pulse', bar: 'border-purple-500/30 bg-purple-500/10' },
   NO_TRADE:    { chip: 'bg-muted-text/10 text-muted-text ring-muted-text/20', bar: 'border-border/40 bg-surface/40' },
 };
 
 // 实时行情 3s 轮询时仅目标卡片的 quote 引用变化：React.memo 让其余卡片跳过整卡重渲染，
 // 500+ 只盯盘场景下避免每次轮询全量重建 DOM 与信号计算
-const T0StockCard: React.FC<T0StockCardProps> = React.memo(({ code, quote, engineSignal, tracked = false, onSelect, onToggle, muteAlerts }) => {
+const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
+  code,
+  quote,
+  engineSignal,
+  tracked = false,
+  turnoverAlertPct = null,
+  exitAlertPct = null,
+  hasActiveAlert = false,
+  activeAlertRules = [],
+  onAlertRuleChanged,
+  onSetExitAlertPct,
+  onSelect,
+  onToggle,
+  muteAlerts,
+}) => {
   const [history, setHistory] = useState<number[]>([]);
+  const [turnoverHistory, setTurnoverHistory] = useState<number[]>([]);
   const alertedRef = useRef({ high: false, low: false });
+  const exitAlertedRef = useRef(false);
   const [isFlashing, setIsFlashing] = useState<'high' | 'low' | null>(null);
+  const [turnoverFlash, setTurnoverFlash] = useState(false);
+  const turnoverAlertedRef = useRef(false);
   const cardRef = useRef<HTMLDivElement>(null);
+
+  // 快捷价格预警（收藏→预警闭环：盯盘卡片直达建规则）
+  const [alertOpen, setAlertOpen] = useState(false);
+  const [alertAnchor, setAlertAnchor] = useState<{ top: number; right: number } | null>(null);
+  const [alertPrice, setAlertPrice] = useState('');
+  const [alertDir, setAlertDir] = useState<'above' | 'below'>('above');
+  const [alertBusy, setAlertBusy] = useState(false);
+  const [alertMsg, setAlertMsg] = useState<string | null>(null);
+  const alertBtnRef = useRef<HTMLButtonElement>(null);
+  const alertPopupRef = useRef<HTMLDivElement>(null);
+
+  // 单卡片离场%个点设置弹窗
+  const [exitOpen, setExitOpen] = useState(false);
+  const [exitAnchor, setExitAnchor] = useState<{ top: number; right: number } | null>(null);
+  const [exitInput, setExitInput] = useState('');
+  const exitBtnRef = useRef<HTMLButtonElement>(null);
+  const exitPopupRef = useRef<HTMLDivElement>(null);
+
+  const openExitPopover = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (exitBtnRef.current) {
+      const rect = exitBtnRef.current.getBoundingClientRect();
+      setExitAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
+    }
+    setExitInput(String(exitAlertPct ?? 2.0));
+    setExitOpen((v) => !v);
+  };
+
+  useEffect(() => {
+    if (!exitOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      const el = e.target as Node;
+      const inPopup = exitPopupRef.current && exitPopupRef.current.contains(el);
+      const inBtn = exitBtnRef.current && exitBtnRef.current.contains(el);
+      if (!inPopup && !inBtn) setExitOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [exitOpen]);
+
+  const openAlert = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (alertBtnRef.current) {
+      const rect = alertBtnRef.current.getBoundingClientRect();
+      setAlertAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
+    }
+    setAlertPrice(quote?.price != null ? quote.price.toFixed(2) : '');
+    setAlertDir('above');
+    setAlertMsg(null);
+    setAlertOpen((v) => !v);
+  };
+
+  // 点击弹窗与按钮外部关闭
+  useEffect(() => {
+    if (!alertOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      const el = e.target as Node;
+      const inPopup = alertPopupRef.current && alertPopupRef.current.contains(el);
+      const inBtn = alertBtnRef.current && alertBtnRef.current.contains(el);
+      if (!inPopup && !inBtn) setAlertOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [alertOpen]);
+
+  const submitAlert = async () => {
+    const v = parseFloat(alertPrice);
+    if (!Number.isFinite(v) || v <= 0) { setAlertMsg('请输入有效目标价'); return; }
+    setAlertBusy(true);
+    setAlertMsg(null);
+    try {
+      await alertsApi.createRule({
+        name: `${code} ${alertDir === 'above' ? '突破' : '跌破'} ${v.toFixed(2)}`,
+        targetScope: 'single_symbol',
+        target: code,
+        alertType: 'price_cross',
+        parameters: { direction: alertDir, price: v },
+        severity: 'warning',
+        enabled: true,
+      });
+      setAlertMsg('✅ 预警规则已创建');
+      onAlertRuleChanged?.();
+      window.setTimeout(() => { setAlertOpen(false); setAlertMsg(null); }, 900);
+    } catch {
+      setAlertMsg('创建失败，请稍后重试');
+    } finally {
+      setAlertBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (quote?.price) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setHistory(prev => {
         if (prev.length > 0 && prev[prev.length - 1] === quote.price) return prev;
         const next = [...prev, quote.price as number];
@@ -133,7 +267,50 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({ code, quote, engin
     }
   }, [quote?.price]);
 
+  useEffect(() => {
+    const rate = quote?.turnoverRate;
+    if (rate != null && rate > 0) {
+      setTurnoverHistory(prev => {
+        if (prev.length > 0 && prev[prev.length - 1] === rate) return prev;
+        const next = [...prev, rate];
+        return next.length > 60 ? next.slice(next.length - 60) : next;
+      });
+    }
+  }, [quote?.turnoverRate]);
+
   const changePct = quote?.changePct ?? 0;
+  const absChangePct = Math.abs(changePct);
+  const effectiveExitPct = exitAlertPct ?? 2.0;
+  const isExitReached = exitAlertPct != null && exitAlertPct > 0 ? absChangePct >= exitAlertPct : false;
+
+  // 涨跌%个点离场预警：超过/达到设定阈值时播放声音
+  useEffect(() => {
+    if (isExitReached) {
+      if (!exitAlertedRef.current) {
+        exitAlertedRef.current = true;
+        if (!muteAlerts) playBeep();
+      }
+    } else {
+      exitAlertedRef.current = false;
+    }
+  }, [isExitReached, muteAlerts]);
+
+  // 换手率异常波动预警：超过阈值闪烁 + 提示音，回落后可重新触发
+  useEffect(() => {
+    const rate = quote?.turnoverRate;
+    if (rate == null || turnoverAlertPct == null || rate <= 0) return;
+    if (rate >= turnoverAlertPct) {
+      if (!turnoverAlertedRef.current) {
+        turnoverAlertedRef.current = true;
+        setTurnoverFlash(true);
+        if (!muteAlerts) playBeep();
+        setTimeout(() => setTurnoverFlash(false), 3000);
+      }
+    } else {
+      turnoverAlertedRef.current = false;
+    }
+  }, [quote?.turnoverRate, turnoverAlertPct, muteAlerts]);
+
   const isUp = changePct > 0;
   const colorClass = isUp ? 'text-danger' : changePct < 0 ? 'text-success' : 'text-muted-text';
   const strokeColor = isUp ? '#ef4444' : changePct < 0 ? '#10b981' : '#6b7280';
@@ -146,7 +323,6 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({ code, quote, engin
     // T+0 Thresholds (e.g. 2.5% for 5 grids)
     if (pct >= 2.5 && !alertedRef.current.high) {
       alertedRef.current.high = true;
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setIsFlashing('high');
       if (!muteAlerts) playBeep();
       setTimeout(() => setIsFlashing(null), 3000);
@@ -175,6 +351,17 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({ code, quote, engin
   const isHot = (quote?.volumeRatio ?? 0) > 1.5;
   const isDead = amplitude > 0 && amplitude < 1.0;
 
+  // 换手率区间：>25 超高风险 / 8-25 高活跃 / 3-8 中度 / 1-3 低活跃 / <1 死寂
+  const turnoverRate = quote?.turnoverRate ?? 0;
+  const turnoverBadgeClass =
+    turnoverRate > 25 ? 'bg-danger/20 text-danger ring-danger/30'
+    : turnoverRate > 8 ? 'bg-orange-500/20 text-orange-400 ring-orange-500/30'
+    : turnoverRate > 3 ? 'bg-sky-500/20 text-sky-400 ring-sky-500/30'
+    : turnoverRate > 1 ? 'bg-muted-text/10 text-muted-text ring-muted-text/20'
+    : 'bg-muted-text/5 text-muted-text/60 ring-muted-text/15';
+  const turnoverStroke = turnoverRate > 8 ? '#f97316' : turnoverRate > 3 ? '#0ea5e9' : '#6b7280';
+  const turnoverAlert = turnoverAlertPct != null && turnoverRate > 0 && turnoverRate >= turnoverAlertPct;
+
   // 每卡确定性做T信号（基于实时行情 + 卡片内滚动价格历史）
   const signal = useMemo<T0CardSignal | null>(
     () => (quote ? calcT0WatchlistSignal(quote, history) : null),
@@ -189,11 +376,18 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({ code, quote, engin
     : '#6b7280';
 
   return (
+    <>
     <div
       ref={cardRef}
       onMouseMove={handleMouseMove}
+      onMouseEnter={() => klineApi.prefetchMultiPeriodKLine?.(code, { periods: ['1min', 'day'], withAnnotations: true })}
+      onTouchStart={() => klineApi.prefetchMultiPeriodKLine?.(code, { periods: ['1min', 'day'], withAnnotations: true })}
+      data-testid="t0-card"
+      data-code={code}
       className={`group relative flex flex-col gap-2 p-3.5 rounded-xl bg-surface/60 backdrop-blur-md border
-        ${isFlashing === 'high' ? 'border-danger shadow-[0_0_20px_rgba(239,68,68,0.4)] z-20' :
+        ${isExitReached ? 'border-danger shadow-[0_0_20px_rgba(239,68,68,0.45)] z-20' :
+          turnoverFlash ? 'border-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.45)] z-20' :
+          isFlashing === 'high' ? 'border-danger shadow-[0_0_20px_rgba(239,68,68,0.4)] z-20' :
           isFlashing === 'low' ? 'border-success shadow-[0_0_20px_rgba(16,185,129,0.4)] z-20' :
           'border-border/40 hover:border-primary/50'}
         transition-colors duration-300 shadow-sm overflow-hidden cursor-pointer`}
@@ -207,73 +401,113 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({ code, quote, engin
         }}
       ></div>
 
-      <div className="flex items-start justify-between relative z-10">
-        <div className="flex flex-col">
-          <div className="flex items-center gap-1.5 flex-nowrap overflow-hidden">
-            <span className="font-bold text-foreground text-base group-hover:text-primary transition-colors whitespace-nowrap truncate max-w-[140px]">
-              {quote?.stockName || code}
-            </span>
-            <span className="text-[10px] text-muted-text font-mono bg-black/10 dark:bg-white/10 px-1 py-0.5 rounded shadow-inner shrink-0">
-              {code}
-            </span>
-          </div>
-          
-          <div className="flex items-baseline gap-2 mt-0.5">
-            <span className={`text-xl font-mono font-bold ${colorClass}`}>
-              {quote?.price ? quote.price.toFixed(2) : '--'}
-            </span>
-            <span className={`text-sm font-mono font-medium ${colorClass} flex items-center`}>
-              {changePct > 0 && <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" />}
-              {changePct < 0 && <ArrowDownRight className="w-3.5 h-3.5 mr-0.5" />}
-              {quote?.changePct !== undefined ? `${Math.abs(changePct).toFixed(2)}%` : '--'}
-            </span>
-          </div>
+      {/* 首行：股票名称（左） + 股票代码固定在最右边 */}
+      <div className="flex items-center justify-between gap-2 min-w-0 relative z-10">
+        <span className="font-bold text-foreground text-[15px] leading-tight group-hover:text-primary transition-colors truncate min-w-0 flex-1">
+          {quote?.stockName || code}
+        </span>
+        <span className="text-[9px] text-muted-text font-mono bg-black/10 dark:bg-white/10 px-1 py-0.5 rounded shadow-inner shrink-0 ml-auto">
+          {code}
+        </span>
+      </div>
+
+      {/* 第二行：最新价格与涨跌 + 迷你走势图 */}
+      <div className="flex items-center justify-between gap-2 mt-0.5 relative z-10">
+        <div className="flex items-baseline gap-2 min-w-0">
+          <span className={`text-[22px] leading-none font-mono font-bold ${colorClass}`}>
+            {quote?.price ? quote.price.toFixed(2) : '--'}
+          </span>
+          <span className={`text-sm font-mono font-semibold ${colorClass} flex items-center shrink-0`}>
+            {changePct > 0 && <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" />}
+            {changePct < 0 && <ArrowDownRight className="w-3.5 h-3.5 mr-0.5" />}
+            {quote?.changePct !== undefined ? `${Math.abs(changePct).toFixed(2)}%` : '--'}
+          </span>
         </div>
-        
-        <div className="flex flex-col items-end gap-1.5">
-          <SimpleSparkline data={history} color={strokeColor} />
-          
-          <div className="flex gap-1.5 mt-1">
-            {isHot && (
-              <span className="flex items-center gap-0.5 text-[9px] font-medium bg-danger/10 text-danger px-1.5 py-0.5 rounded-sm">
-                <Activity className="w-2.5 h-2.5" /> 放量 {quote?.volumeRatio?.toFixed(1)}
-              </span>
-            )}
-            {isDead && !isHot && (
-              <span className="text-[9px] font-medium bg-surface text-muted-text px-1.5 py-0.5 rounded-sm">
-                空间极小
-              </span>
-            )}
-          </div>
+
+        <div className="shrink-0">
+          <SimpleSparkline data={history} color={strokeColor} width={40} height={24} />
         </div>
+      </div>
+
+      {/* 徽标行：预警 与 离场 越界也不换行 */}
+      <div className="relative z-10 flex flex-nowrap items-center gap-1.5 -mt-1 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
+          <button
+            ref={alertBtnRef}
+            type="button"
+            onClick={openAlert}
+            className={`flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded-sm ring-1 transition-all shrink-0 ${
+              hasActiveAlert
+                ? 'bg-amber-500/20 text-amber-400 ring-amber-500/40 shadow-[0_0_10px_rgba(245,158,11,0.4)] font-bold'
+                : 'bg-sky-500/10 text-sky-400 ring-sky-500/25 hover:bg-sky-500/20'
+            }`}
+            aria-label={`设置 ${code} 价格预警${hasActiveAlert ? '（预警已点亮）' : ''}`}
+          >
+            {hasActiveAlert ? (
+              <BellRing className="w-2.5 h-2.5 text-amber-400 animate-pulse" />
+            ) : (
+              <Bell className="w-2.5 h-2.5" />
+            )}
+            <span>{hasActiveAlert ? `预警 (${activeAlertRules.length})` : '预警'}</span>
+          </button>
+
+          <button
+            ref={exitBtnRef}
+            type="button"
+            onClick={openExitPopover}
+            className={`flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded-sm ring-1 transition-all shrink-0 ${
+              isExitReached
+                ? 'bg-danger/20 text-danger ring-danger/40 animate-pulse font-bold'
+                : 'bg-danger/10 text-danger/80 ring-danger/20 hover:bg-danger/20'
+            }`}
+            aria-label={`点击单独设置 ${quote?.stockName || code} 离场%个点 (当前: ±${effectiveExitPct}%)`}
+            title={`点击单独设置 ${quote?.stockName || code} 离场%个点 (当前: ±${effectiveExitPct}%)`}
+          >
+            {isExitReached ? '⚠ 离场 ' : '离场 '}{effectiveExitPct}%
+          </button>
+        </div>
+
+        {isHot && (
+          <span className="flex items-center gap-0.5 text-[9px] font-medium bg-danger/10 text-danger px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap">
+            <Activity className="w-2.5 h-2.5" /> 放量 {quote?.volumeRatio?.toFixed(1)}
+          </span>
+        )}
+        {isDead && !isHot && (
+          <span className="text-[9px] font-medium bg-surface text-muted-text px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap">
+            空间极小
+          </span>
+        )}
       </div>
 
       {quote?.prevClose && <T0Scale quote={quote} />}
 
       {/* ── 引擎评分列：本系统日线多周期信号（看多/中性/看空） ─────────── */}
       {engineSignal?.available && engineSignal.score != null && (
-        <div className="relative z-10 flex items-center gap-1.5 text-[10px] px-2 py-1 rounded-md bg-black/10 dark:bg-white/5">
-          <span className="font-bold font-mono text-xs" style={{ color: engineScoreColor }}>
-            {engineSignal.score.toFixed(0)}
-          </span>
-          <span className="text-muted-text shrink-0">引擎</span>
-          <span className="text-muted-text font-medium truncate min-w-0">
-            {engineSignal.action_label ?? '--'}
-            {engineSignal.bias ? ` · ${engineSignal.bias}` : ''}
-          </span>
-          {engineSignal.medium_score != null && (
-            <span
-              className="shrink-0 font-mono font-semibold text-[10px]"
-              style={{ color: mediumScoreColor }}
-              aria-label={`中期评分 ${engineSignal.medium_score.toFixed(0)}${engineSignal.medium_adjustments && Object.keys(engineSignal.medium_adjustments).length > 0 ? `（5日权重校准 ${Object.entries(engineSignal.medium_adjustments).map(([k, v]) => `${k}${v >= 0 ? '+' : ''}${v}`).join(' · ')}）` : ''}`}
-            >
-              中{engineSignal.medium_score.toFixed(0)}
+        <div className="relative z-10 flex items-center justify-between text-[10px] px-2 py-1 rounded-md bg-black/10 dark:bg-white/5 gap-1">
+          <div className="flex items-center gap-1 min-w-0">
+            <span className="font-bold font-mono text-xs shrink-0" style={{ color: engineScoreColor }}>
+              {engineSignal.score.toFixed(0)}
             </span>
-          )}
-          <span className="ml-auto flex items-center gap-1 shrink-0">
+            <span className="text-muted-text text-[9px] shrink-0">引擎</span>
+            <span className="text-foreground/90 font-medium text-[9px] truncate">
+              {engineSignal.action_label ?? '--'}
+              {engineSignal.bias ? ` · ${engineSignal.bias}` : ''}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0 text-[9px]">
+            {engineSignal.medium_score != null && (
+              <span
+                className="font-mono font-semibold"
+                style={{ color: mediumScoreColor }}
+                aria-label={`中期评分 ${engineSignal.medium_score.toFixed(0)}${engineSignal.medium_adjustments && Object.keys(engineSignal.medium_adjustments).length > 0 ? `（5日权重校准 ${Object.entries(engineSignal.medium_adjustments).map(([k, v]) => `${k}${v >= 0 ? '+' : ''}${v}`).join(' · ')}）` : ''}`}
+                title={`中期评分 ${engineSignal.medium_score.toFixed(0)}${engineSignal.medium_adjustments && Object.keys(engineSignal.medium_adjustments).length > 0 ? `（5日权重校准 ${Object.entries(engineSignal.medium_adjustments).map(([k, v]) => `${k}${v >= 0 ? '+' : ''}${v}`).join(' · ')}）` : ''}`}
+              >
+                中{engineSignal.medium_score.toFixed(0)}
+              </span>
+            )}
             {engineSignal.weekly_trend === 'up' && <span className="text-danger font-medium">周多</span>}
             {engineSignal.weekly_trend === 'down' && <span className="text-success font-medium">周空</span>}
-          </span>
+          </div>
         </div>
       )}
 
@@ -296,37 +530,73 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({ code, quote, engin
               </span>
             </span>
           </div>
-          <div className="text-[10px] leading-snug text-muted-text">{signal.reason}</div>
-          {(signal.entryHint || signal.exitHint || signal.stopHint) && (
-            <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] leading-snug">
-              {signal.entryHint && <span className="flex items-center gap-0.5"><span className="text-success">买</span>{signal.entryHint}</span>}
-              {signal.exitHint && <span className="flex items-center gap-0.5"><span className="text-danger">卖</span>{signal.exitHint}</span>}
-              {signal.stopHint && <span className="flex items-center gap-0.5"><span className="text-amber-400">损</span>{signal.stopHint}</span>}
+
+          <p className="text-[10px] text-muted-text leading-snug line-clamp-2">
+            {signal.reason}
+          </p>
+
+          {signal.gridsFromVwap !== 0 && (
+            <div className="flex flex-col gap-1 text-[9px] border-t border-border/20 pt-1.5 mt-0.5">
+              <div className="flex items-center justify-between font-mono">
+                <span className="text-muted-text">黄白偏离</span>
+                <span className="font-bold text-foreground bg-black/10 dark:bg-white/10 px-1.5 py-0.5 rounded text-[9px]">
+                  {signal.gridsFromVwap >= 0 ? '+' : ''}{signal.gridsFromVwap.toFixed(1)}格
+                </span>
+              </div>
+              {(signal.entryHint || signal.exitHint) && (
+                <div className="flex items-start gap-1 text-[9px] leading-tight text-foreground/90 bg-danger/5 dark:bg-danger/10 p-1.5 rounded">
+                  <span className="text-danger font-bold shrink-0">瞄</span>
+                  <span className="break-all">{signal.entryHint || signal.exitHint}</span>
+                </div>
+              )}
+              {signal.stopHint && (
+                <div className="flex items-start gap-1 text-[9px] leading-tight text-muted-text bg-amber-500/5 dark:bg-amber-500/10 p-1.5 rounded">
+                  <span className="text-amber-400 font-bold shrink-0">损</span>
+                  <span className="break-all">{signal.stopHint}</span>
+                </div>
+              )}
             </div>
           )}
           {signal.vwap != null && (
-            <div className="text-[9px] font-mono text-muted-text/80 flex items-center justify-between gap-1 mt-1 bg-black/5 dark:bg-white/5 p-1 rounded">
-              <span className="whitespace-nowrap shrink-0">黄线 {signal.vwap.toFixed(2)}</span>
-              <span className="whitespace-nowrap shrink-0">白线{signal.gridsFromVwap >= 0 ? '+' : ''}{signal.gridsFromVwap.toFixed(1)}格</span>
-              <span className="whitespace-nowrap shrink-0">振幅 {signal.amplitudePct.toFixed(2)}%</span>
+            <div className="grid grid-cols-3 gap-0.5 text-[9px] font-mono text-muted-text/80 mt-1 bg-black/5 dark:bg-white/5 p-1 rounded text-center">
+              <div className="truncate">黄线 <span className="text-foreground font-semibold">{signal.vwap.toFixed(2)}</span></div>
+              <div className="truncate">白线 <span className="text-foreground font-semibold">{signal.gridsFromVwap >= 0 ? '+' : ''}{signal.gridsFromVwap.toFixed(1)}格</span></div>
+              <div className="truncate">振幅 <span className="text-foreground font-semibold">{signal.amplitudePct.toFixed(2)}%</span></div>
             </div>
           )}
         </div>
       )}
 
-      {/* 是否已在个股栏标记 + 数据延迟提示 */}
-      <div className="relative z-10 flex items-center gap-1.5 text-[9px] bg-black/5 dark:bg-white/5 p-1.5 rounded-lg mt-auto">
-        {isQuoteStale(quote) && (
-          <span className="px-1.5 py-0.5 rounded ring-1 shrink-0 bg-yellow-500/15 text-yellow-500 ring-yellow-500/30">
-            ⚠ 数据延迟
+      {/* ── 换手率盘中趋势（轮询累积，随行情更新） ────────────────────── */}
+      {turnoverHistory.length >= 2 && (
+        <div className="relative z-10 flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 bg-black/5 dark:bg-white/5">
+          <span className="text-[9px] text-muted-text shrink-0">换手趋势</span>
+          <SimpleSparkline data={turnoverHistory} color={turnoverStroke} width={44} height={20} />
+          <span className="text-[9px] font-mono text-muted-text shrink-0 text-right truncate">
+            现 {turnoverRate.toFixed(2)}% · 峰 {Math.max(...turnoverHistory).toFixed(2)}%
           </span>
+        </div>
+      )}
+
+      {/* 底部信息栏：左侧「话题XXX」，右侧「换手XXX」（移除已在个股栏标签） */}
+      <div className="relative z-10 flex items-center justify-between gap-2 text-[9px] bg-black/5 dark:bg-white/5 p-1.5 rounded-lg mt-auto">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-medium truncate min-w-0 shrink-0">
+            话题 {engineSignal?.bias ? `${engineSignal.bias}` : engineSignal?.action_label ? `${engineSignal.action_label}` : tracked ? '跟踪股' : '日内T+0'}
+          </span>
+          {isQuoteStale(quote) && (
+            <span className="px-1.5 py-0.5 rounded ring-1 shrink-0 bg-yellow-500/15 text-yellow-500 ring-yellow-500/30">
+              ⚠ 数据延迟
+            </span>
+          )}
+        </div>
+        {turnoverRate > 0 ? (
+          <span className={`flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded-sm ring-1 shrink-0 ${turnoverBadgeClass}`}>
+            {turnoverAlert && <span className="animate-pulse">⚠</span>} 换手 {turnoverRate.toFixed(2)}%
+          </span>
+        ) : (
+          <span className="text-muted-text/60 font-mono shrink-0">换手 --</span>
         )}
-        <span className={`px-1.5 py-0.5 rounded ring-1 shrink-0 ${tracked ? 'bg-emerald-500/15 text-emerald-400 ring-emerald-500/30' : 'bg-amber-500/15 text-amber-400 ring-amber-500/30'}`}>
-          {tracked ? '✓ 已在个股栏' : '未分析'}
-        </span>
-        <span className="text-muted-text/70 truncate min-w-0">
-          {tracked ? '点击直接打开报告' : '点击将先分析再看结果'}
-        </span>
       </div>
 
       {/* Remove Button - Appears on hover */}
@@ -338,6 +608,172 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({ code, quote, engin
         <X className="w-3.5 h-3.5" />
       </button>
     </div>
+
+    {/* 快捷价格预警弹窗（portal 到 body，避免容器 overflow/层级遮挡） */}
+    {alertOpen && alertAnchor && createPortal(
+      <div
+        ref={alertPopupRef}
+        className="fixed z-[9999] w-64 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-3"
+        style={{ top: alertAnchor.top, right: alertAnchor.right }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-1">
+          <div className="text-[11px] font-bold text-foreground flex items-center gap-1">
+            <BellRing className={`w-3.5 h-3.5 ${hasActiveAlert ? 'text-amber-400' : 'text-sky-400'}`} />
+            价格预警 · {quote?.stockName || code}
+          </div>
+          {hasActiveAlert && (
+            <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 ring-1 ring-amber-500/30 font-semibold shrink-0">
+              🔔 预警已点亮
+            </span>
+          )}
+        </div>
+        <div className="text-[10px] text-muted-text mb-2">
+          当前价 {quote?.price != null ? quote.price.toFixed(2) : '--'}，达到目标价自动提醒
+        </div>
+
+        {/* 已设置生效的预警规则列表 */}
+        {activeAlertRules.length > 0 && (
+          <div className="mb-2.5 max-h-28 overflow-y-auto flex flex-col gap-1 border-b border-border/40 pb-2">
+            <div className="text-[9px] font-semibold text-muted-text">已生效规则 ({activeAlertRules.length})</div>
+            {activeAlertRules.map((rule) => (
+              <div key={rule.id} className="flex items-center justify-between text-[10px] bg-black/10 dark:bg-white/5 px-2 py-1 rounded gap-1">
+                <span className="truncate min-w-0 font-mono text-amber-400">{rule.name}</span>
+                <button
+                  type="button"
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    try {
+                      await alertsApi.deleteRule(rule.id);
+                      onAlertRuleChanged?.();
+                    } catch { /* ignore */ }
+                  }}
+                  className="text-danger hover:underline text-[9px] shrink-0 font-medium"
+                >
+                  删除
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-center gap-1.5">
+          <select
+            value={alertDir}
+            onChange={(e) => setAlertDir(e.target.value as 'above' | 'below')}
+            className="rounded-lg border border-border/50 bg-background px-1.5 py-1.5 text-xs outline-none focus:border-primary/60"
+          >
+            <option value="above">涨到 ≥</option>
+            <option value="below">跌到 ≤</option>
+          </select>
+          <input
+            type="number"
+            min={0}
+            step={0.01}
+            value={alertPrice}
+            onChange={(e) => setAlertPrice(e.target.value)}
+            placeholder="目标价"
+            className="w-full rounded-lg border border-border/50 bg-background px-2 py-1.5 text-xs font-mono focus:border-primary/60 focus:outline-none"
+          />
+          <span className="text-[10px] text-muted-text shrink-0">元</span>
+        </div>
+        {alertMsg && <div className="mt-2 text-[10px] text-foreground/90">{alertMsg}</div>}
+        <div className="flex items-center justify-between gap-1.5 mt-2.5">
+          <button
+            type="button"
+            onClick={() => setAlertOpen(false)}
+            className="px-2 py-1 rounded-md text-[10px] text-muted-text hover:bg-surface"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={() => void submitAlert()}
+            disabled={alertBusy}
+            className="px-3 py-1 rounded-md text-[10px] font-semibold bg-sky-500/20 text-sky-400 hover:bg-sky-500/30 disabled:opacity-50"
+          >
+            {alertBusy ? '创建中…' : '创建规则'}
+          </button>
+        </div>
+      </div>,
+      document.body,
+    )}
+
+    {/* 单卡片离场%个点设置弹窗 */}
+    {exitOpen && exitAnchor && createPortal(
+      <div
+        ref={exitPopupRef}
+        className="fixed z-[9999] w-64 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-3"
+        style={{ top: exitAnchor.top, right: exitAnchor.right }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-1">
+          <div className="text-[11px] font-bold text-foreground flex items-center gap-1">
+            <Settings2 className="w-3.5 h-3.5 text-danger" />
+            离场%个点 · {quote?.stockName || code}
+          </div>
+        </div>
+        <div className="text-[10px] text-muted-text mb-2 leading-snug">
+          设定该股日内涨跌幅%个点离场（当前现价 {quote?.price ? quote.price.toFixed(2) : '--'}元）。
+        </div>
+
+        <div className="flex items-center gap-1.5 mb-2">
+          <span className="text-[10px] text-muted-text shrink-0">涨跌 ≥ ±</span>
+          <input
+            type="number"
+            min={0.1}
+            max={20}
+            step={0.5}
+            value={exitInput}
+            onChange={(e) => setExitInput(e.target.value)}
+            placeholder="如 2.0"
+            autoFocus
+            className="w-full rounded-lg border border-border/50 bg-background px-2 py-1 text-xs font-mono focus:border-primary/60 focus:outline-none"
+          />
+          <span className="text-[10px] text-muted-text shrink-0">% 离场</span>
+        </div>
+
+        <div className="flex items-center gap-1 mb-2.5">
+          {[1.5, 2.0, 2.5, 3.0, 5.0].map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => setExitInput(String(v))}
+              className={`px-1.5 py-0.5 rounded text-[9px] font-mono border ${
+                parseFloat(exitInput) === v
+                  ? 'bg-danger/20 text-danger border-danger/40 font-bold'
+                  : 'bg-surface hover:bg-surface/80 border-border/40 text-muted-text'
+              }`}
+            >
+              ±{v}%
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-border/30">
+          <button
+            type="button"
+            onClick={() => setExitOpen(false)}
+            className="px-2 py-1 rounded-md text-[10px] text-muted-text hover:bg-surface"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const v = parseFloat(exitInput);
+              onSetExitAlertPct?.(Number.isFinite(v) && v > 0 ? v : 2.0);
+              setExitOpen(false);
+            }}
+            className="px-3 py-1 rounded-md text-[10px] font-semibold bg-danger/20 text-danger hover:bg-danger/30"
+          >
+            保存设置
+          </button>
+        </div>
+      </div>,
+      document.body,
+    )}
+    </>
   );
 });
 
@@ -354,8 +790,40 @@ interface T0WatchlistPanelProps {
 }
 
 export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStock, isTracked, visible = true, visibilityMode = 'auto', onToggleVisibility }) => {
-  const { t0Watchlist, toggleT0, t0Collapsed, setT0Collapsed } = useT0Store();
+  const {
+    t0Watchlist, toggleT0, t0Collapsed, setT0Collapsed,
+    turnoverAlertPct, setTurnoverAlertPct,
+    getStockExitAlertPct, setStockExitAlertPct,
+  } = useT0Store();
   const [muteAlerts, setMuteAlerts] = useState(false);
+  // 持仓锁定列表（active）：锁定卡片排序优先展示
+  const [lockedList, setLockedList] = useState<LockedStock[]>([]);
+  const [sortMode, setSortMode] = useState<'locked' | 'alert'>('locked');
+
+  useEffect(() => {
+    let mounted = true;
+    lockedStocksApi.getLockedStocks('active')
+      .then((res) => {
+        if (mounted && res?.data) setLockedList(res.data);
+      })
+      .catch(() => { /* 持仓接口异常时仅影响排序标记，不阻塞矩阵 */ });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const isLocked = useCallback(
+    (code: string) => lockedList.some((s) => areStockCodesEquivalent(s.code, code)),
+    [lockedList],
+  );
+
+  // 换手率预警设置弹窗
+  const [turnoverSettingsOpen, setTurnoverSettingsOpen] = useState(false);
+  const [turnoverAnchor, setTurnoverAnchor] = useState<{ top: number; right: number } | null>(null);
+  const [turnoverInput, setTurnoverInput] = useState('');
+  const turnoverSettingsRef = useRef<HTMLDivElement>(null);
+  const turnoverPopupRef = useRef<HTMLDivElement>(null);
+
   // 窄屏（手机）默认折叠，避免矩阵挡住下方操作区；用户手动切换后记住选择
   const [isNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   const collapsed = t0Collapsed ?? isNarrow;
@@ -363,12 +831,50 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
   // 内容折叠状态：父级隐藏（滚动/锁定）时视为折叠，同时停用行情轮询
   const effectiveCollapsed = collapsed || !visible;
 
+  // 点击面板外区域关闭换手率预警设置
+  useEffect(() => {
+    if (!turnoverSettingsOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      const el = e.target as Node;
+      const inTurnoverPopup = turnoverPopupRef.current && turnoverPopupRef.current.contains(el);
+      const inTurnoverTrigger = turnoverSettingsRef.current && turnoverSettingsRef.current.contains(el);
+      if (!inTurnoverPopup && !inTurnoverTrigger) setTurnoverSettingsOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [turnoverSettingsOpen]);
+
+  // 滚动/窗口变化时跟随触发按钮更新弹窗锚点
+  useEffect(() => {
+    if (!turnoverSettingsOpen || !turnoverSettingsRef.current) return;
+    const updateAnchor = () => {
+      if (turnoverSettingsOpen && turnoverSettingsRef.current) {
+        const rect = turnoverSettingsRef.current.getBoundingClientRect();
+        setTurnoverAnchor({ top: rect.bottom + 8, right: Math.max(8, window.innerWidth - rect.right) });
+      }
+    };
+    window.addEventListener('scroll', updateAnchor, { capture: true, passive: true });
+    window.addEventListener('resize', updateAnchor);
+    return () => {
+      window.removeEventListener('scroll', updateAnchor, { capture: true } as EventListenerOptions);
+      window.removeEventListener('resize', updateAnchor);
+    };
+  }, [turnoverSettingsOpen]);
+
+  const openTurnoverSettings = () => {
+    if (turnoverSettingsRef.current) {
+      const rect = turnoverSettingsRef.current.getBoundingClientRect();
+      setTurnoverAnchor({ top: rect.bottom + 8, right: Math.max(8, window.innerWidth - rect.right) });
+    }
+    setTurnoverInput(turnoverAlertPct != null ? String(turnoverAlertPct) : '');
+    setTurnoverSettingsOpen((prev) => !prev);
+  };
+
   // Poll real-time quotes every 5 seconds for faster T0 reaction
   const { data: quotesData } = useSWR(
     t0Watchlist.length > 0 ? ['t0-realtime-quotes', t0Watchlist.join(',')] : null,
     () => klineApi.getRealtimeQuotesBatch(t0Watchlist),
     {
-      // 自适应刷新节奏：盘中 3s / 非盘中 15s / 折叠或页面隐藏 30s（WS 推送负责盘中即时性）
       refreshInterval: (latest) =>
         pickRefreshMs({
           trading: latest?.items?.some((q) => q.isTrading) ?? false,
@@ -387,7 +893,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     return map;
   }, [quotesData]);
 
-  // 引擎评分列：本系统日线多周期信号，10 分钟随后端缓存刷新（避免打爆数据源）
+  // 引擎评分列：本系统日线多周期信号
   const { data: engineSignalsData } = useSWR(
     t0Watchlist.length > 0 ? ['t0-engine-signals', t0Watchlist.join(',')] : null,
     () => stocksApi.getEngineSignals(t0Watchlist),
@@ -406,6 +912,72 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     }
     return map;
   }, [engineSignalsData]);
+
+  // 批量拉取盯盘股票已激活的预警规则，用于在卡片上点亮 🔔 预警图标
+  const { data: alertRulesData, mutate: mutateAlertRules } = useSWR(
+    t0Watchlist.length > 0 ? ['t0-active-alert-rules', t0Watchlist.join(',')] : null,
+    () => alertsApi.listRules({ enabled: true, pageSize: 100 }),
+    {
+      refreshInterval: 30000,
+      keepPreviousData: true,
+      revalidateOnFocus: false,
+    },
+  );
+
+  const activeAlertsMap = useMemo(() => {
+    const map = new Map<string, AlertRuleItem[]>();
+    if (alertRulesData?.items) {
+      alertRulesData.items.forEach((rule) => {
+        if (rule.enabled && rule.target) {
+          const norm = rule.target.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+          const list = map.get(norm) || [];
+          list.push(rule);
+          map.set(norm, list);
+        }
+      });
+    }
+    return map;
+  }, [alertRulesData]);
+
+  // 预警强弱：触及离场阈值(+4) > 换手超阈值(+3) > 价格偏离≥5格(+2) > 放量(+1) / 引擎强信号(+1)
+  const alertLevelFor = useCallback(
+    (code: string): number => {
+      const q = quotesMap.get(code);
+      if (!q) return 0;
+      let level = 0;
+      const stockExitPct = getStockExitAlertPct(code);
+      if (stockExitPct != null && Math.abs(q.changePct ?? 0) >= stockExitPct) level += 4;
+      if (turnoverAlertPct != null && (q.turnoverRate ?? 0) >= turnoverAlertPct) level += 3;
+      if (Math.abs(q.changePct ?? 0) >= 2.5) level += 2;
+      if ((q.volumeRatio ?? 0) > 1.5) level += 1;
+      const es = engineSignalsMap.get(code);
+      if (es?.score != null && (es.score >= 62 || es.score <= 38)) level += 1;
+      return level;
+    },
+    [quotesMap, engineSignalsMap, turnoverAlertPct, getStockExitAlertPct],
+  );
+
+  // 卡片排序：锁定优先（默认）或预警强弱优先；组内按预警级别降序、涨幅绝对值降序
+  const sortedCodes = useMemo(() => {
+    const codes = [...t0Watchlist];
+    codes.sort((a, b) => {
+      const aLocked = isLocked(a) ? 1 : 0;
+      const bLocked = isLocked(b) ? 1 : 0;
+      const la = alertLevelFor(a);
+      const lb = alertLevelFor(b);
+      if (sortMode === 'locked') {
+        if (aLocked !== bLocked) return bLocked - aLocked;
+      } else if (la !== lb) {
+        return lb - la;
+      }
+      if (la !== lb) return lb - la;
+      const pa = Math.abs(quotesMap.get(a)?.changePct ?? 0);
+      const pb = Math.abs(quotesMap.get(b)?.changePct ?? 0);
+      if (pa !== pb) return pb - pa;
+      return a.localeCompare(b);
+    });
+    return codes;
+  }, [t0Watchlist, quotesMap, sortMode, isLocked, alertLevelFor]);
 
   if (t0Watchlist.length === 0) {
     return null;
@@ -464,6 +1036,83 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
             </button>
           )}
           <button
+            type="button"
+            onClick={() => setSortMode((m) => (m === 'locked' ? 'alert' : 'locked'))}
+            aria-label={`卡片排序：${sortMode === 'locked' ? '锁定优先' : '预警优先'}（点击切换）`}
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
+              sortMode === 'locked'
+                ? 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 ring-1 ring-emerald-500/25'
+                : 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 ring-1 ring-amber-500/25'
+            }`}
+          >
+            {sortMode === 'locked' ? <ArrowDownAZ className="w-3.5 h-3.5" /> : <ArrowUpAZ className="w-3.5 h-3.5" />}
+            <span className="hidden md:inline">{sortMode === 'locked' ? '锁定优先' : '预警优先'}</span>
+          </button>
+
+          {/* 换手率预警设置 */}
+          <div ref={turnoverSettingsRef} className="relative">
+            <button
+              type="button"
+              onClick={openTurnoverSettings}
+              className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
+                turnoverAlertPct != null
+                  ? 'bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 ring-1 ring-amber-500/30'
+                  : 'bg-surface/60 text-muted-text hover:text-foreground border border-border/40'
+              }`}
+              aria-label={turnoverAlertPct != null ? `换手率预警 ${turnoverAlertPct}%（点击修改）` : '设置换手率预警阈值'}
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">{turnoverAlertPct != null ? `换手预警 ${turnoverAlertPct}%` : '换手预警'}</span>
+            </button>
+            {turnoverSettingsOpen && turnoverAnchor && createPortal(
+              <div
+                ref={turnoverPopupRef}
+                className="fixed z-[9999] w-56 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-3"
+                style={{ top: turnoverAnchor.top, right: turnoverAnchor.right }}
+              >
+                <div className="text-[11px] font-bold text-foreground mb-2">换手率异常波动预警</div>
+                <div className="text-[10px] text-muted-text leading-snug mb-2.5">
+                  盯盘卡片换手率超过阈值时闪烁预警并提示音，回落后可重新触发。
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={0.5}
+                    value={turnoverInput}
+                    onChange={(e) => setTurnoverInput(e.target.value)}
+                    placeholder="如 15"
+                    autoFocus
+                    className="w-full rounded-lg border border-border/50 bg-background px-2 py-1.5 text-xs font-mono focus:border-primary/60 focus:outline-none"
+                  />
+                  <span className="text-[10px] text-muted-text shrink-0">%</span>
+                </div>
+                <div className="flex items-center justify-between gap-1.5 mt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => { setTurnoverAlertPct(null); setTurnoverSettingsOpen(false); }}
+                    className="px-2 py-1 rounded-md text-[10px] text-muted-text hover:bg-surface"
+                  >
+                    关闭
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const v = parseFloat(turnoverInput);
+                      setTurnoverAlertPct(Number.isFinite(v) && v > 0 ? v : null);
+                      setTurnoverSettingsOpen(false);
+                    }}
+                    className="px-3 py-1 rounded-md text-[10px] font-semibold bg-amber-500/20 text-amber-400 hover:bg-amber-500/30"
+                  >
+                    应用
+                  </button>
+                </div>
+              </div>,
+              document.body,
+            )}
+          </div>
+          <button
             onClick={() => setMuteAlerts(!muteAlerts)}
             className={`p-1.5 rounded-lg transition-all duration-300 ${muteAlerts ? 'text-muted-text hover:bg-surface' : 'text-primary bg-primary/10 hover:bg-primary/20 shadow-[0_0_10px_rgba(168,85,247,0.2)]'}`}
             aria-label={muteAlerts ? "开启警报声音" : "关闭警报声音"}
@@ -493,35 +1142,46 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.2 }}
                 data-t0-scroll-region 
-                className="md:max-h-[28vh] md:overflow-y-auto md:pr-1"
+                className="md:pr-1"
               >
                 <div className="flex md:grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4 overflow-x-auto snap-x snap-mandatory md:snap-none md:overflow-x-visible pb-2 md:pb-0 -mx-1 px-1 md:mx-0 md:px-0">
-                  {t0Watchlist.map((code) => (
-                    <div key={code} className="snap-start shrink-0 w-[80%] min-w-[260px] max-w-[320px] md:w-auto md:min-w-0 md:max-w-none">
-                      <T0StockCard
-                        code={code}
-                        quote={quotesMap.get(code)}
-                        engineSignal={engineSignalsMap.get(code)}
-                        tracked={isTracked?.(code)}
-                        onSelect={onSelectStock}
-                        onToggle={toggleT0}
-                        muteAlerts={muteAlerts}
-                      />
-                    </div>
-                  ))}
+                  {sortedCodes.map((code) => {
+                    const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+                    const rules = activeAlertsMap.get(normCode) || [];
+                    return (
+                      <div key={code} className="snap-start shrink-0 w-[85%] min-w-[270px] max-w-[340px] md:w-auto md:min-w-0 md:max-w-none">
+                        <T0StockCard
+                          code={code}
+                          quote={quotesMap.get(code)}
+                          engineSignal={engineSignalsMap.get(code)}
+                          tracked={isTracked?.(code)}
+                          locked={isLocked(code)}
+                          turnoverAlertPct={turnoverAlertPct}
+                          exitAlertPct={getStockExitAlertPct(code)}
+                          hasActiveAlert={rules.length > 0}
+                          activeAlertRules={rules}
+                          onAlertRuleChanged={() => mutateAlertRules()}
+                          onSetExitAlertPct={(pct) => setStockExitAlertPct(code, pct)}
+                          onSelect={onSelectStock}
+                          onToggle={toggleT0}
+                          muteAlerts={muteAlerts}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </motion.div>
             </div>
-            
+
             <div className="flex items-center gap-3 text-xs text-muted-text/90 bg-black/20 dark:bg-black/40 px-3 py-2.5 rounded-lg border border-white/5 dark:border-white/5">
               <span className="flex-shrink-0 text-primary font-medium">💡 实时做T信号：</span>
               <div className="flex flex-wrap gap-2 items-center">
                 <span>黄白 3格内管住双手；</span>
                 <span className="flex items-center gap-1">上偏 5格 (<span className="text-danger font-mono font-bold">+{T0_GRID_PCT * 5}%</span>) <span className="bg-danger/20 text-danger px-1 rounded-sm">高抛</span>；</span>
                 <span className="flex items-center gap-1">下偏 5格 (<span className="text-success font-mono font-bold">-{T0_GRID_PCT * 5}%</span>) <span className="bg-success/20 text-success px-1 rounded-sm">低吸</span>；</span>
-                <span>回落均价接回；</span>
-                <span>卡片内「引擎评分」= 本系统日线多周期信号，辅助判断当日做T方向；</span>
-                <span>点击卡片：已在个股栏直接打开报告，未分析则先分析。</span>
+                <span>设定的涨跌%个点（如±2%）达到即示离场；</span>
+                <span>卡片右上「预警」已设规则点亮 🔔；</span>
+                <span>排序：锁定持仓优先 · 预警强弱次之（点右上「锁定优先/预警优先」切换）；</span>
                 <span className="opacity-60">卡片右上角「解除监控」可移出盯盘。</span>
               </div>
             </div>

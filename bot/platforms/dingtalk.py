@@ -10,16 +10,16 @@
 https://open.dingtalk.com/document/robots/robot-overview
 """
 
+import base64
 import hashlib
 import hmac
-import base64
-import time
 import logging
+import time
 from datetime import datetime
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
+from bot.models import BotMessage, BotResponse, ChatType, WebhookResponse
 from bot.platforms.base import BotPlatform
-from bot.models import BotMessage, BotResponse, WebhookResponse, ChatType
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +90,7 @@ class DingtalkPlatform(BotPlatform):
         expected_sign = base64.b64encode(hmac_code).decode('utf-8')
 
         if sign != expected_sign:
-            logger.warning(f"[DingTalk] 签名验证失败")
+            logger.warning("[DingTalk] 签名验证失败")
             return False
 
         return True

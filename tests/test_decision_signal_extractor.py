@@ -16,7 +16,6 @@ from src.services.decision_signal_extractor import (
 from src.services.decision_signal_service import DecisionSignalService
 from src.storage import DatabaseManager
 
-
 BUILD_PROFILE_SOURCE = "legacy_unknown"
 
 

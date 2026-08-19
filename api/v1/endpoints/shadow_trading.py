@@ -87,3 +87,20 @@ def delete_dock_settlement(trade_id: int) -> Dict[str, Any]:
         return {"status": "success", "message": f"交易记录 {trade_id} 已删除"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+@router.delete("/dock/predictions/{prediction_id}")
+def delete_dock_prediction(prediction_id: int) -> Dict[str, Any]:
+    """
+    删除单条盘中预测(TrackedPrediction)
+    """
+    try:
+        from src.storage import DatabaseManager
+        db = DatabaseManager.get_instance()
+        success = db.delete_tracked_prediction(prediction_id)
+        if not success:
+            raise HTTPException(status_code=404, detail="预测记录不存在")
+        return {"status": "success", "message": f"预测记录 {prediction_id} 已删除"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

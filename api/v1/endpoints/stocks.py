@@ -12,24 +12,34 @@
 """
 
 import logging
-from datetime import datetime
-from typing import Optional
 import re
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile, Depends
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 
 from api.deps import get_system_config_service
-
+from api.v1.schemas.common import ErrorResponse
+from api.v1.schemas.history import WatchlistRequest, WatchlistResponse
 from api.v1.schemas.stocks import (
+    DividendOpportunitiesResponse,
+    DividendOpportunityItem,
+    EngineEvaluationStartRequest,
+    EngineEvaluationStatusResponse,
     EngineSignalsResponse,
     ExtractFromImageResponse,
     ExtractItem,
     KLineData,
     StockHistoryResponse,
     StockQuote,
+    TrendForecastItem,
+    TrendForecastsResponse,
 )
-from api.v1.schemas.history import WatchlistRequest, WatchlistResponse
-from api.v1.schemas.common import ErrorResponse
+from data_provider.base import normalize_stock_code
+from src.services.dividend_opportunity_service import get_dividend_opportunity_service
+from src.services.engine_signal_service import get_instance as get_engine_signal_service
+from src.services.trend_forecast_service import get_trend_forecast_service
+from src.services.unified_stock_engine_service import get_unified_stock_engine_service
 from src.services.image_stock_extractor import (
     ALLOWED_MIME,
     MAX_SIZE_BYTES,
@@ -40,11 +50,9 @@ from src.services.import_parser import (
     parse_import_from_bytes,
     parse_import_from_text,
 )
-from src.services.engine_signal_service import get_instance as get_engine_signal_service
-from src.services.stock_service import StockService
 from src.services.stock_list_parser import split_stock_list
+from src.services.stock_service import StockService
 from src.services.system_config_service import SystemConfigService
-from data_provider.base import normalize_stock_code
 
 logger = logging.getLogger(__name__)
 
@@ -469,6 +477,120 @@ def get_engine_signals(
             status_code=500,
             detail={"error": "internal_error", "message": f"批量引擎信号计算失败: {str(e)}"},
         )
+
+
+@router.get(
+    "/trend-forecasts",
+    response_model=TrendForecastsResponse,
+    summary="批量未来 3 天上涨趋势与涨幅预测",
+    description="基于 KLinePredictor 多周期价格外推与多维度形态量能共振，预测未来 3 个交易日的上涨概率、期望涨幅及依据",
+)
+def get_trend_forecasts(
+    codes: str = Query(..., description="逗号分隔的股票代码，最多 50 只"),
+) -> TrendForecastsResponse:
+    try:
+        raw_codes = [c.strip() for c in codes.split(",") if c.strip()]
+        if not raw_codes:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "bad_request", "message": "codes 不能为空"},
+            )
+        normalized: list = []
+        seen: set = set()
+        for c in raw_codes[:50]:
+            key = _watchlist_match_key(c)
+            if key in seen:
+                continue
+            seen.add(key)
+            normalized.append(_validate_and_normalize_stock_code(c))
+
+        service = get_trend_forecast_service()
+        items = service.get_forecasts(normalized)
+        return TrendForecastsResponse(
+            items=[TrendForecastItem(**item) for item in items],
+            generated_at=datetime.now().isoformat(timespec="seconds"),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"批量未来 3 天涨幅预测失败: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "internal_error", "message": f"批量未来 3 天涨幅预测失败: {str(e)}"},
+        )
+
+
+@router.get(
+    "/dividend-opportunities",
+    response_model=DividendOpportunitiesResponse,
+    summary="批量获取个股分红红利机会与获取条件",
+    description="筛选当前入场即可获取红利的个股（含未来 3 天内股权登记派现），明确标注红利类型、金额及获取条件",
+)
+def get_dividend_opportunities(
+    codes: str = Query(..., description="逗号分隔的股票代码，最多 50 只"),
+) -> DividendOpportunitiesResponse:
+    try:
+        raw_codes = [c.strip() for c in codes.split(",") if c.strip()]
+        if not raw_codes:
+            raise HTTPException(
+                status_code=400,
+                detail={"error": "bad_request", "message": "codes 不能为空"},
+            )
+        normalized: list = []
+        seen: set = set()
+        for c in raw_codes[:50]:
+            key = _watchlist_match_key(c)
+            if key in seen:
+                continue
+            seen.add(key)
+            normalized.append(_validate_and_normalize_stock_code(c))
+
+        service = get_dividend_opportunity_service()
+        items = service.get_opportunities(normalized)
+        return DividendOpportunitiesResponse(
+            items=[DividendOpportunityItem(**item) for item in items],
+            generated_at=datetime.now().isoformat(timespec="seconds"),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"批量获取分红红利机会失败: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "internal_error", "message": f"批量获取分红红利机会失败: {str(e)}"},
+        )
+
+
+@router.post(
+    "/engine-evaluation/start",
+    summary="一键触发高效并发个股智能评估",
+    description="异步高并发流水线启动个股技术引擎、3日预测、分红与时效价值评估",
+)
+def start_engine_evaluation(
+    request: Optional[EngineEvaluationStartRequest] = None,
+) -> Dict[str, Any]:
+    try:
+        codes = request.codes if request else None
+        force = request.force if request else True
+        service = get_unified_stock_engine_service()
+        return service.start_evaluation(codes=codes, force=force)
+    except Exception as e:
+        logger.error(f"启动个股智能评估失败: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "internal_error", "message": f"启动个股智能评估失败: {str(e)}"},
+        )
+
+
+@router.get(
+    "/engine-evaluation/status",
+    response_model=EngineEvaluationStatusResponse,
+    summary="查询个股智能评估任务进度与汇总",
+)
+def get_engine_evaluation_status() -> EngineEvaluationStatusResponse:
+    service = get_unified_stock_engine_service()
+    status_data = service.get_status()
+    return EngineEvaluationStatusResponse(**status_data)
 
 
 @router.get(

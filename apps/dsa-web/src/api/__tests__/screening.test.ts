@@ -172,6 +172,7 @@ describe('screening direction labels', () => {
       steady: '稳步上涨',
       t0: 'T+0',
       custom: '自定义',
+      sparrow: '麻雀战法',
     });
   });
 

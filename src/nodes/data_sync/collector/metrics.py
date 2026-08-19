@@ -15,13 +15,13 @@
 """
 
 import logging
-from typing import Any, Dict, List, Optional
-from datetime import datetime, timedelta
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from enum import Enum
+from typing import Any, Dict, List, Optional
 
 from src.agent_src.config import config_manager
-
+from .backends import StorageBackendMixin
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +158,7 @@ class EventMetrics:
         return self.report_events_used / self.filter_kept
 
 
-class MetricsCollector:
+class MetricsCollector(StorageBackendMixin):
     """
     指标收集器（全局单例）
     
@@ -208,17 +208,10 @@ class MetricsCollector:
         self._reset_interval = timedelta(minutes=5)
 
         # MongoDB 管理器
-        self._mongo_manager = None
 
         self._initialized = True
 
-    async def _get_mongo(self):
-        if self._mongo_manager is None:
-            from src.agent_core.managers import mongo_manager
-            if not mongo_manager.is_initialized:
-                await mongo_manager.initialize()
-            self._mongo_manager = mongo_manager
-        return self._mongo_manager
+    
 
     # ==================== 采集指标 ====================
 

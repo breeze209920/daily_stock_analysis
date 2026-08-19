@@ -176,35 +176,3 @@ class LimitOpenStrategy(BaseStrategy):
 
         return alerts
 
-    def _is_limit_opened(
-        self,
-        prev_price: float,
-        current_price: float,
-        limit_price: float,
-        limit_type: str,
-    ) -> bool:
-        """
-        判断是否开板
-        
-        Args:
-            prev_price: 上一次价格
-            current_price: 当前价格
-            limit_price: 涨跌停价格
-            limit_type: "up" 或 "down"
-            
-        Returns:
-            True 表示开板
-        """
-        if limit_price <= 0:
-            return False
-
-        if limit_type == "up":
-            # 涨停打开：前一帧 >= 涨停价，当前帧 < 涨停价
-            was_at_limit = prev_price >= limit_price
-            is_opened = current_price < limit_price
-        else:
-            # 跌停打开：前一帧 <= 跌停价，当前帧 > 跌停价
-            was_at_limit = prev_price <= limit_price
-            is_opened = current_price > limit_price
-
-        return was_at_limit and is_opened

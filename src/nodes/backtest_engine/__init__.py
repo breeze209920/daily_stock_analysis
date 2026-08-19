@@ -13,10 +13,10 @@
 - CustomFactorInterface: 自定义因子接口（扩展用）
 """
 
-from .factors import FactorData, CustomFactorInterface
-from .backtester import VectorizedBacktester, BacktestConfig, BacktestResult
-from .performance import PerformanceAnalyzer, PerformanceMetrics
+from .backtester import BacktestConfig, BacktestResult, VectorizedBacktester
+from .factors import CustomFactorInterface, FactorData
 from .node import BacktestNode
+from .performance import PerformanceAnalyzer, PerformanceMetrics
 
 __all__ = [
     # 节点

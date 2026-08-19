@@ -355,52 +355,7 @@ class ShadowTradingService:
         today_total_pnl = sum(item.get("today_pnl", 0.0) for item in items if item.get("is_locked_stock"))
         month_total_pnl = sum(item.get("month_pnl", 0.0) for item in items if item.get("is_locked_stock"))
 
-        # 若无数据库数据，提供兜底行情结构
-        if not items:
-            items = [
-                {
-                    "id": 1,
-                    "code": "600519",
-                    "name": "贵州茅台",
-                    "entry_signal": "低吸买入 B",
-                    "predicted_trend": "UP",
-                    "win_probability": 82.5,
-                    "price": 1800.50,
-                    "buy_price": 1800.50,
-                    "volume": 100,
-                    "target_price": 1850.00,
-                    "stop_loss_price": 1765.00,
-                    "today_pnl": 450.0,
-                    "today_pnl_pct": 2.5,
-                    "month_pnl": 1250.0,
-                    "month_pnl_pct": 6.9,
-                    "is_locked_stock": True,
-                    "signal_reason": "放量1.8x + 缩量回踩VWAP均线支持",
-                    "status": "pending",
-                    "date": "2026-08-18",
-                },
-                {
-                    "id": 2,
-                    "code": "000001",
-                    "name": "平安银行",
-                    "entry_signal": "高抛卖出 S",
-                    "predicted_trend": "DOWN",
-                    "win_probability": 74.0,
-                    "price": 11.50,
-                    "buy_price": 11.50,
-                    "volume": 1000,
-                    "target_price": 11.10,
-                    "stop_loss_price": 11.80,
-                    "today_pnl": -100.0,
-                    "today_pnl_pct": -0.87,
-                    "month_pnl": 350.0,
-                    "month_pnl_pct": 3.04,
-                    "is_locked_stock": True,
-                    "signal_reason": "偏离MA5过大 + 日内抛压增强",
-                    "status": "pending",
-                    "date": "2026-08-18",
-                },
-            ]
+        
 
         return {
             "items": items,

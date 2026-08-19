@@ -1651,4 +1651,63 @@ describe('HomePage', () => {
     expect(screen.getByTestId('pre-market-panel')).toBeInTheDocument();
   });
 
+  it('用户点击个股导航后，滚动定位至控制台页眉并消费滚动请求', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('趋势维持强势');
+
+    const scrollContainer = screen.getByTestId('home-dashboard-scroll');
+    const scrollToSpy = vi.fn();
+    scrollContainer.scrollTo = scrollToSpy;
+
+    await act(async () => {
+      useStockPoolStore.getState().markConsoleNav();
+    });
+
+    await waitFor(() => {
+      expect(scrollToSpy).toHaveBeenCalled();
+    });
+    const options = scrollToSpy.mock.calls[0][0] as ScrollToOptions;
+    expect(options.behavior).toBe('smooth');
+    // 滚动请求被消费，避免重复滚动
+    expect(useStockPoolStore.getState().consoleNavSeq).toBe(0);
+  });
+
+  it('后台自动加载报告时不触发控制台滚动定位', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('趋势维持强势');
+
+    const scrollContainer = screen.getByTestId('home-dashboard-scroll');
+    const scrollToSpy = vi.fn();
+    scrollContainer.scrollTo = scrollToSpy;
+
+    // 等待若干轮 effect/rAF，确认无用户导航请求时不发生滚动
+    await new Promise((resolve) => window.setTimeout(resolve, 80));
+    expect(scrollToSpy).not.toHaveBeenCalled();
+    expect(useStockPoolStore.getState().consoleNavSeq).toBe(0);
+  });
+
 });

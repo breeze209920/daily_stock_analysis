@@ -1,9 +1,7 @@
-import os
 import logging
-from typing import Optional, Any, TYPE_CHECKING
-
-if TYPE_CHECKING:
-    import clickhouse_connect
+import os
+import threading
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -37,17 +35,22 @@ class ClickHouseManager:
     """
 
     _instance = None
+    _lock = threading.Lock()
     _client: Optional[Any] = None  # type: ignore[assignment]  # 避免 TYPE_CHECKING 导致运行时 NameError
 
     def __new__(cls):
         if cls._instance is None:
-            cls._instance = super(ClickHouseManager, cls).__new__(cls)
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = super(ClickHouseManager, cls).__new__(cls)
         return cls._instance
 
     def __init__(self):
         if self._client is None:
-            self._init_connection()
-            self._init_tables()
+            with self._lock:
+                if self._client is None:
+                    self._init_connection()
+                    self._init_tables()
 
     def _init_connection(self):
         host = os.getenv("CLICKHOUSE_HOST", "clickhouse-server")

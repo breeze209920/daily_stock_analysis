@@ -31,8 +31,8 @@
 - /status             - 系统状态
 """
 
-from bot.models import BotMessage, BotResponse, ChatType, WebhookResponse
 from bot.dispatcher import CommandDispatcher, get_dispatcher
+from bot.models import BotMessage, BotResponse, ChatType, WebhookResponse
 
 __all__ = [
     'BotMessage',

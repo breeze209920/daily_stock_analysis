@@ -6,12 +6,15 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from src.utils.data_processing import safe_json_loads
 import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
+from data_provider.base import normalize_stock_code
+from data_provider.us_index_mapping import is_us_index_code
 from src.agent.events import (
     EventMonitor,
     PriceAlert,
@@ -20,8 +23,6 @@ from src.agent.events import (
     parse_event_alert_rules,
     validate_event_alert_rule,
 )
-from data_provider.base import normalize_stock_code
-from data_provider.us_index_mapping import is_us_index_code
 from src.analysis_context_pack_overview import (
     ANALYSIS_CONTEXT_PACK_OVERVIEW_KEY,
     extract_analysis_context_pack_overview,
@@ -39,6 +40,7 @@ from src.services.decision_signal_summary import (
 )
 from src.services.history_service import HistoryService
 from src.services.market_light_service import normalize_market_alert_region
+from src.utils.sanitize import sanitize_diagnostic_text
 
 logger = logging.getLogger(__name__)
 
@@ -164,8 +166,8 @@ class AlertWorker:
                     "threshold": self.service._threshold_for_rule(runtime_rule.rule),
                     "data_source": self.service._data_source_for_rule(runtime_rule.rule),
                     "data_timestamp": None,
-                    "reason": self.service._sanitize_text(str(exc) or "Alert evaluation failed"),
-                    "message": self.service._sanitize_text(str(exc) or "Alert evaluation failed"),
+                    "reason": sanitize_diagnostic_text(str(exc) or "Alert evaluation failed"),
+                    "message": sanitize_diagnostic_text(str(exc) or "Alert evaluation failed"),
                 }
 
             record_status = result.get("record_status")
@@ -238,7 +240,7 @@ class AlertWorker:
 
         for row in self.service.repo.list_enabled_rules(limit=ALERT_WORKER_RULE_LIMIT):
             try:
-                cooldown_policy = self.service._load_json(row.cooldown_policy, default=None)
+                cooldown_policy = safe_json_loads(row.cooldown_policy, None)
                 for payload in self.service.build_runtime_payloads(row, config=config, include_overflow_payload=False):
                     if len(runtime_rules) >= ALERT_WORKER_RULE_LIMIT:
                         logger.warning(
@@ -287,7 +289,7 @@ class AlertWorker:
                 stock_code = str(entry.get("stock_code") or "").strip()
                 alert_type = str(entry.get("alert_type") or "").strip().lower()
                 parameters = self.service._normalize_parameters(alert_type, entry)
-                key = self._semantic_key("single_symbol", stock_code, alert_type, parameters)
+                key = AlertService._semantic_key("single_symbol", stock_code, alert_type, parameters)
                 metadata = {"source": "legacy_env", "legacy_rule_index": index}
                 if alert_type == "price_cross":
                     rule = PriceAlert(
@@ -315,11 +317,6 @@ class AlertWorker:
             except Exception as exc:
                 logger.warning("[AlertWorker] Skip invalid legacy alert rule #%d: %s", index, exc)
         return legacy_rules
-
-    @staticmethod
-    def _semantic_key(target_scope: str, target: str, alert_type: str, parameters: Dict[str, Any]) -> str:
-        canonical_params = json.dumps(parameters or {}, ensure_ascii=False, sort_keys=True)
-        return f"{target_scope}:{target}:{alert_type}:{canonical_params}"
 
     def _record_trigger(self, runtime_rule: RuntimeAlertRule, result: Dict[str, Any], status: str) -> TriggerWriteResult:
         try:
@@ -358,7 +355,7 @@ class AlertWorker:
             logger.warning(
                 "[AlertWorker] Failed to record alert trigger for %s: %s",
                 self._display_target(runtime_rule),
-                self.service._sanitize_text(str(exc) or "trigger write failed"),
+                sanitize_diagnostic_text(str(exc) or "trigger write failed"),
             )
             return TriggerWriteResult()
 
@@ -397,11 +394,10 @@ class AlertWorker:
         if isinstance(value, dict):
             return dict(value)
         if isinstance(value, str) and value.strip():
-            try:
-                parsed = json.loads(value)
-            except (TypeError, ValueError, json.JSONDecodeError):
-                return {"legacy_diagnostics": value}
-            return dict(parsed) if isinstance(parsed, dict) else {"legacy_diagnostics": value}
+            parsed = safe_json_loads(value, None)
+            if isinstance(parsed, dict):
+                return dict(parsed)
+            return {"legacy_diagnostics": value}
         return {}
 
     def _attach_decision_signal_summary_safely(
@@ -420,7 +416,7 @@ class AlertWorker:
             logger.debug(
                 "[AlertWorker] decision signal summary unavailable for %s: %s",
                 self._display_target(runtime_rule),
-                self.service._sanitize_text(str(exc) or "decision signal summary failed"),
+                sanitize_diagnostic_text(str(exc) or "decision signal summary failed"),
             )
 
     def _resolve_decision_signal_summary(
@@ -597,10 +593,7 @@ class AlertWorker:
         if overview is None:
             diagnostics = result.get("diagnostics")
             if isinstance(diagnostics, str):
-                try:
-                    diagnostics = json.loads(diagnostics)
-                except (TypeError, ValueError, json.JSONDecodeError):
-                    diagnostics = None
+                diagnostics = safe_json_loads(diagnostics, None)
             if isinstance(diagnostics, dict):
                 overview = diagnostics.get("analysis_context_pack_overview")
         return extract_analysis_context_pack_overview({ANALYSIS_CONTEXT_PACK_OVERVIEW_KEY: overview})
@@ -696,7 +689,7 @@ class AlertWorker:
         except Exception as exc:
             from src.notification import ChannelAttemptResult, NotificationDispatchResult
 
-            sanitized = self.service._sanitize_text(str(exc) or "notification failed")
+            sanitized = sanitize_diagnostic_text(str(exc) or "notification failed")
             logger.warning(
                 "[AlertWorker] Failed to send alert notification for %s: %s",
                 self._display_target(runtime_rule),
@@ -728,7 +721,7 @@ class AlertWorker:
         except Exception as exc:
             logger.warning(
                 "[AlertWorker] Failed to record alert notification attempt: %s",
-                self.service._sanitize_text(str(exc) or "notification attempt write failed"),
+                sanitize_diagnostic_text(str(exc) or "notification attempt write failed"),
             )
             return 0
 
@@ -747,7 +740,7 @@ class AlertWorker:
                 "error_code": item.error_code,
                 "retryable": bool(item.retryable),
                 "latency_ms": self._optional_int(item.latency_ms),
-                "diagnostics": self.service._sanitize_text(item.diagnostics or dispatch.message),
+                "diagnostics": sanitize_diagnostic_text(item.diagnostics or dispatch.message),
             }
             self.service.repo.record_notification_attempt(fields)
             recorded += 1
@@ -818,7 +811,7 @@ class AlertWorker:
             logger.warning(
                 "[AlertWorker] Failed to read alert cooldown for %s: %s",
                 self._display_target(runtime_rule),
-                self.service._sanitize_text(str(exc) or "cooldown read failed"),
+                sanitize_diagnostic_text(str(exc) or "cooldown read failed"),
             )
             fallback_key = self._db_cooldown_fallback_key(runtime_rule.key)
             if self._should_notify(fallback_key, ttl_seconds=cooldown_seconds):
@@ -861,7 +854,7 @@ class AlertWorker:
     def _record_cooldown_read_failure_suppression(self, trigger_id: Optional[int], exc: Exception) -> None:
         from src.notification import ChannelAttemptResult, NotificationDispatchResult
 
-        sanitized = self.service._sanitize_text(str(exc) or "cooldown read failed")
+        sanitized = sanitize_diagnostic_text(str(exc) or "cooldown read failed")
         self._record_notification_attempts_safely(
             trigger_id,
             NotificationDispatchResult(
@@ -897,13 +890,13 @@ class AlertWorker:
                 severity=runtime_rule.severity,
                 last_triggered_at=now_dt,
                 cooldown_until=now_dt + timedelta(seconds=cooldown_seconds),
-                reason=self.service._sanitize_text(result.get("reason") or result.get("message")),
+                reason=sanitize_diagnostic_text(result.get("reason") or result.get("message")),
             )
         except Exception as exc:
             logger.warning(
                 "[AlertWorker] Failed to update alert cooldown for %s: %s",
                 self._display_target(runtime_rule),
-                self.service._sanitize_text(str(exc) or "cooldown write failed"),
+                sanitize_diagnostic_text(str(exc) or "cooldown write failed"),
             )
 
     @staticmethod

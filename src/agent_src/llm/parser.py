@@ -8,12 +8,11 @@
 """
 
 import json
-import re
 import logging
+import re
 from typing import Any, Dict, List, Optional, Type, TypeVar
 
 from pydantic import BaseModel, ValidationError
-
 
 logger = logging.getLogger(__name__)
 

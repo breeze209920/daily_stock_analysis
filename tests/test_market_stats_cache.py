@@ -3,18 +3,19 @@
 
 import os
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from data_provider.base import DataFetcherManager, _cn_is_trading_session
 
-
 _CN = timezone(timedelta(hours=8))
 STATS = {"up_count": 3000, "down_count": 1800, "flat_count": 500, "total_amount": 1.2e12}
-INDICES = [{"code": "000001", "name": "上证指数", "price": 3450.0}]
+INDICES = [{"code": "000001", "name": "上证指数", "current": 3450.0}]
 
 
 class _CountingFetcher:
@@ -47,6 +48,24 @@ class TestMarketStatsCache(unittest.TestCase):
     def setUp(self):
         DataFetcherManager.clear_market_stats_cache_for_tests()
         DataFetcherManager.clear_main_indices_cache_for_tests()
+        # 指数快照写入路径隔离到临时目录，避免测试写真实 data/cache 文件
+        self._snapshot_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._snapshot_dir.cleanup)
+        snapshot_patcher = patch.object(
+            DataFetcherManager,
+            "_main_indices_snapshot_path",
+            Path(self._snapshot_dir.name) / "main_indices_snapshot.json",
+        )
+        snapshot_patcher.start()
+        self.addCleanup(snapshot_patcher.stop)
+        # 口径对齐 hook 由 tests/test_market_stats_alignment.py 独立覆盖；
+        # 此处 identity 屏蔽，保证缓存/预拉断言聚焦于缓存行为。
+        self._align_patcher = patch(
+            "src.services.market_stats_alignment.align_market_stats",
+            side_effect=lambda data, **kwargs: data,
+        )
+        self._align_patcher.start()
+        self.addCleanup(self._align_patcher.stop)
 
     @patch("data_provider.base._cn_is_trading_session", return_value=False)
     def test_stats_cached_within_idle_ttl(self, _mock_session):
@@ -83,6 +102,46 @@ class TestMarketStatsCache(unittest.TestCase):
         DataFetcherManager.clear_market_stats_cache_for_tests()
         self.assertEqual(manager.get_market_stats(purpose="z"), {})
         self.assertEqual(fetcher.stats_calls, 2)
+
+    @patch("data_provider.base._cn_is_trading_session", return_value=False)
+    def test_stats_empty_fallback_to_warehouse(self, _mock_session):
+        # 实时源全挂且非交易时段：仓库兜底生效（stats_source=warehouse），
+        # 与 §10.28/10.29 设计意图一致，不再返回裸空 dict。
+        fetcher = _CountingFetcher("AkshareFetcher", stats=None)
+        manager = _manager(fetcher)
+
+        def _fallback(data, **kwargs):
+            if not data:
+                return {
+                    "up_count": 2212, "down_count": 2593, "flat_count": 149,
+                    "limit_up_count": 62, "limit_down_count": 15,
+                    "total_amount": 20913.53, "stats_source": "warehouse",
+                }
+            return data
+
+        with patch(
+            "src.services.market_stats_alignment.align_market_stats",
+            side_effect=_fallback,
+        ):
+            stats = manager.get_market_stats(purpose="warehouse_fallback")
+        self.assertEqual(stats.get("stats_source"), "warehouse")
+        self.assertEqual(stats.get("up_count"), 2212)
+
+    @patch("data_provider.base._cn_is_trading_session", return_value=False)
+    def test_stats_empty_no_warehouse_stays_empty(self, _mock_session):
+        # 实时源与仓库均无数据：保持空 {}，消费方按缺数据降级，避免误报 0 家上涨。
+        fetcher = _CountingFetcher("AkshareFetcher", stats=None)
+        manager = _manager(fetcher)
+
+        with patch(
+            "src.services.market_stats_alignment.align_market_stats",
+            side_effect=lambda data, **kwargs: {
+                "stats_source": "live",
+                "stats_consistency": "live_no_warehouse",
+            },
+        ):
+            stats = manager.get_market_stats(purpose="no_warehouse_fallback")
+        self.assertEqual(stats, {})
 
     @patch("data_provider.base._cn_is_trading_session", return_value=False)
     def test_indices_cached_per_region(self, _mock_session):

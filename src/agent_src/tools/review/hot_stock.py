@@ -5,6 +5,7 @@
 """
 
 from typing import Optional
+
 from src.agent_src.tools.registry import tool
 
 
@@ -28,7 +29,7 @@ async def get_hot_stocks(
     Returns:
         热股排行数据
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
 
     try:
         if not trade_date:
@@ -136,7 +137,7 @@ async def search_hot_stocks_by_tag(
     Returns:
         匹配的热股列表
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
 
     try:
         if not trade_date:

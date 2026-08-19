@@ -45,8 +45,8 @@ vi.mock('../../../utils/notificationUtils', () => ({
   sendNotification: sendNotificationMock,
 }));
 
-vi.mock('../KLineChart', () => ({
-  KLineChart: ({
+vi.mock('../../charts/MultiPeriodKLineChart', () => ({
+  MultiPeriodKLineChart: ({
     historicalData,
     predictedData,
     showMA,
@@ -209,7 +209,7 @@ describe('PredictionPanel', () => {
       },
     });
 
-    expect(screen.getByText('Kronos K线未来 5 个交易日预测')).toBeInTheDocument();
+    expect(screen.getByText('Kronos K线未来 3 个交易日预测')).toBeInTheDocument();
     expect(screen.getByText('当前收盘')).toBeInTheDocument();
     expect(screen.getByText('1824.50')).toBeInTheDocument();
     expect(screen.getByText('预测终值')).toBeInTheDocument();
@@ -217,8 +217,10 @@ describe('PredictionPanel', () => {
     expect(screen.getByText('+3.04%')).toBeInTheDocument();
     expect(screen.getByText('置信度')).toBeInTheDocument();
     expect(screen.getByText('72%')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('下一交易日（8月10日 周一）建议：')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('下一交易日（8月10日 周一）建议')).toBeInTheDocument());
+    // 采用直接低吸高抛：Kronos 偏多 → 逢低买入；MA5 状态不再覆盖结论
     expect(screen.getByText('逢低买入')).toBeInTheDocument();
+    expect(screen.queryByText('方向偏多')).not.toBeInTheDocument();
     // 量化信号矩阵
     expect(screen.getAllByText('MACD').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('RSI(14)')).toBeInTheDocument();
@@ -273,9 +275,93 @@ describe('PredictionPanel', () => {
     const onPriceUpdate = vi.fn();
     renderPanel({ onPriceUpdate });
 
-    await waitFor(() => expect(forecastMock).toHaveBeenCalledWith(expect.objectContaining({ stockCode: '600519', predLen: 5 }), expect.anything()));
+    await waitFor(() => expect(forecastMock).toHaveBeenCalledWith(expect.objectContaining({ stockCode: '600519', predLen: 3 }), expect.anything()));
     expect(await screen.findByText('+3.04%')).toBeInTheDocument();
     expect(onPriceUpdate).toHaveBeenCalledWith(1824.5, undefined);
+  });
+
+  it('merges the next-trading-day suggestion into the MA5 banner as one module', async () => {
+    renderPanel({
+      initialData: {
+        success: true,
+        stock_code: '600519',
+        model_type: 'kronos-mini',
+        historical_data: HISTORICAL,
+        predicted_data: PREDICTED,
+        summary: {
+          last_close: 1824.5,
+          pred_final_close: 1880,
+          pred_change_pct: 3.04,
+          pred_max_close: 1900,
+          pred_min_close: 1800,
+          up_days: 4,
+          down_days: 1,
+          up_ratio: 80,
+          confidence: 72,
+          dispersion_pct: 2.1,
+        },
+        ai_judgment: '主力资金持续净流入，建议逢低买入。',
+      },
+    });
+
+    // 单一提示模块：直接低吸高抛建议 + MA5 参数（不再展示 ✅/⚠️/🚫 状态徽章）
+    expect(await screen.findByText('逢低买入')).toBeInTheDocument();
+    expect(screen.queryByText('🚫 破线空头')).not.toBeInTheDocument();
+    expect(screen.queryByText(/均线多头|偏离过大|禁止入场/)).not.toBeInTheDocument();
+    expect(screen.getByText('下一交易日（8月10日 周一）建议')).toBeInTheDocument();
+    // MA5 参数（偏MA5 / 连续破MA5）作为中性数据并入同一卡片
+    expect(screen.getByText(/偏MA5/)).toBeInTheDocument();
+    // 副信息行（胜率/免责）随横幅展示，不再作为悬浮层遮挡 K 线
+    expect(screen.getByText('AI 仅供参考')).toBeInTheDocument();
+  });
+
+  it('passes the MA5 strategy snapshot to the backend forecast request', async () => {
+    vi.useFakeTimers();
+    try {
+      renderPanel({
+        initialData: {
+          success: true,
+          stock_code: '600519',
+          model_type: 'kronos-mini',
+          historical_data: HISTORICAL,
+          predicted_data: PREDICTED,
+          summary: { last_close: 1824.5, pred_final_close: 1880, pred_change_pct: 3.04 },
+        },
+      });
+      await act(async () => { vi.advanceTimersByTime(61000); });
+      expect(forecastMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+      const refreshCall = forecastMock.mock.calls[forecastMock.mock.calls.length - 1];
+      expect(refreshCall[0].ma5Strategy).toMatchObject({
+        entryStatus: 'forbidden',
+        entryReason: expect.stringContaining('大阳线'),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('MA5 状态不覆盖直接低吸高抛结论（谨慎状态仍显示逢低买入）', async () => {
+    const cautionBars: ForecastKLineBar[] = Array.from({ length: 40 }, (_, i) => {
+      const close = 100 + i * 0.5;
+      return {
+        date: `2026-05-${String((i % 28) + 1).padStart(2, '0')}`,
+        // 最后两根构造大阳线（主力进场），随后价格大幅偏离MA5 → caution
+        open: i >= 38 ? close * 0.9 : close - 0.5,
+        high: close + 1.5,
+        low: close - 1.5,
+        close,
+        volume: 100000 + i * 1000,
+        ma5: close * 0.8,
+      } as ForecastKLineBar & { ma5: number };
+    });
+    forecastMock.mockResolvedValue(makeResponse({
+      historicalData: cautionBars,
+      summary: { ...makeResponse().summary!, upRatio: 80, predChangePct: 3.04 },
+    }));
+    renderPanel();
+    expect(await screen.findByText('逢低买入')).toBeInTheDocument();
+    expect(screen.queryByText(/方向偏多/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/谨慎观望|禁止入场/)).not.toBeInTheDocument();
   });
 
   it('shows the empty-state hint while the first prediction is pending', () => {

@@ -10,7 +10,6 @@ from typing import Any, Dict, Optional
 
 import pandas as pd
 
-
 TECHNICAL_ALERT_TYPES = frozenset({
     "ma_price_cross",
     "rsi_threshold",

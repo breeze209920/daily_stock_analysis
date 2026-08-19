@@ -10,17 +10,18 @@ Covers:
 - File size and text size limits
 """
 
+import importlib.util
 import io
-import pytest
 from unittest.mock import patch
 
+import pytest
+
 from src.services.import_parser import (
-    parse_import_from_bytes,
-    parse_import_from_text,
     MAX_FILE_BYTES,
     MAX_TEXT_BYTES,
+    parse_import_from_bytes,
+    parse_import_from_text,
 )
-
 
 # ---------------------------------------------------------------------------
 # parse_import_from_bytes - CSV
@@ -80,9 +81,7 @@ class TestParseImportFromBytesCsv:
 
 class TestParseImportFromBytesExcel:
     def test_parses_xlsx(self):
-        try:
-            import openpyxl
-        except ImportError:
+        if importlib.util.find_spec("openpyxl") is None:
             pytest.skip("openpyxl not installed")
         from openpyxl import Workbook
         wb = Workbook()
@@ -101,9 +100,7 @@ class TestParseImportFromBytesExcel:
 
     def test_parses_xlsx_without_header(self):
         """Header-less Excel: first data row must NOT be consumed as column names."""
-        try:
-            import openpyxl
-        except ImportError:
+        if importlib.util.find_spec("openpyxl") is None:
             pytest.skip("openpyxl not installed")
         from openpyxl import Workbook
         wb = Workbook()

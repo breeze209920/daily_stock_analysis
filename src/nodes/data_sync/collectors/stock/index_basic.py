@@ -8,12 +8,12 @@
 - CSI: 中证指数
 """
 
-from typing import Dict, Any
 from datetime import date
+from typing import Any, Dict
 
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
 from src.agent_core.managers import data_source_manager, mongo_manager
+from src.agent_core.settings import settings
 
 
 class IndexBasicCollector(BaseCollector):

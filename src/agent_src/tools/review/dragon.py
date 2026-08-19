@@ -5,6 +5,7 @@
 """
 
 from typing import Optional
+
 from src.agent_src.tools.registry import tool
 
 
@@ -32,7 +33,7 @@ async def get_dragon_list(
     Returns:
         龙虎榜数据
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
 
     try:
         if not trade_date:

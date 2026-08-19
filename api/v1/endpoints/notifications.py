@@ -8,7 +8,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import update
 
-from src.storage import DatabaseManager, AlertNotificationRecord
+from src.storage import AlertNotificationRecord, DatabaseManager
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ def mark_all_read():
             session.execute(
                 update(AlertNotificationRecord)
                 .where(AlertNotificationRecord.channel == 'web')
-                .where(AlertNotificationRecord.success == False)
+                .where(AlertNotificationRecord.success.is_(False))
                 .values(success=True)
             )
             session.commit()

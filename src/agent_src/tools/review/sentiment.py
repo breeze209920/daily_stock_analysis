@@ -5,6 +5,7 @@
 """
 
 from typing import Optional
+
 from src.agent_src.tools.registry import tool
 
 
@@ -28,7 +29,7 @@ async def get_market_sentiment(
     Returns:
         市场情绪数据和周期判断
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
     from src.agent_src.config import config_manager
 
     try:
@@ -202,7 +203,7 @@ async def get_sentiment_history(
     Returns:
         历史情绪数据
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
 
     try:
         db = mongo_manager.db

@@ -24,14 +24,15 @@ can be a drop-in replacement via the factory.
 
 from __future__ import annotations
 
-import json
 import inspect
+import json
 import logging
 import re
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
+from src.agent.chat_context import build_visible_chat_history
 from src.agent.llm_adapter import LLMToolAdapter
 from src.agent.protocols import (
     AgentContext,
@@ -44,7 +45,6 @@ from src.agent.runner import parse_dashboard_json
 from src.agent.stock_scope import resolve_stock_scope
 from src.agent.stream_events import stream_event
 from src.agent.tools.registry import ToolRegistry
-from src.agent.chat_context import build_visible_chat_history
 from src.config import AGENT_MAX_STEPS_DEFAULT, get_config
 from src.report_language import normalize_report_language
 
@@ -54,8 +54,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # Valid orchestrator modes (ordered by cost/depth)
-VALID_MODES = ("quick", "standard", "full", "specialist")
-
+VALID_MODES = ("quick", "standard", "full", "specialist", "jiayi_robot")
 
 @dataclass
 class OrchestratorResult:
@@ -311,8 +310,8 @@ class AgentOrchestrator:
         ``conversation_manager``); the orchestrator focuses on multi-agent
         coordination.
         """
-        from src.agent.executor import AgentResult
         from src.agent.conversation import conversation_manager
+        from src.agent.executor import AgentResult
 
         scope_resolution = resolve_stock_scope(message, context)
         ctx = self._build_context(message, scope_resolution.effective_context)
@@ -457,7 +456,7 @@ class AgentOrchestrator:
                 )
 
             if (
-                self.mode == "specialist"
+                self.mode in ("specialist", "jiayi_robot")
                 and agent.agent_name == "decision"
                 and not specialist_agents_inserted
             ):
@@ -597,10 +596,10 @@ class AgentOrchestrator:
 
     def _build_agent_chain(self, ctx: AgentContext) -> list:
         """Instantiate the ordered agent list based on ``self.mode``."""
-        from src.agent.agents.technical_agent import TechnicalAgent
-        from src.agent.agents.intel_agent import IntelAgent
         from src.agent.agents.decision_agent import DecisionAgent
+        from src.agent.agents.intel_agent import IntelAgent
         from src.agent.agents.risk_agent import RiskAgent
+        from src.agent.agents.technical_agent import TechnicalAgent
 
         self._skill_agent_names = set()
 
@@ -622,9 +621,10 @@ class AgentOrchestrator:
             return [technical, intel, decision]
         elif self.mode == "full":
             return [technical, intel, risk, decision]
-        elif self.mode == "specialist":
+        elif self.mode in ("specialist", "jiayi_robot"):
             # Specialist agents are inserted lazily right before the decision
             # stage so the router can see the finished technical opinion.
+            # JiaYi robot uses the same deep analysis sequence (Technical -> Intel -> Risk -> Specialist -> Decision)
             return [technical, intel, risk, decision]
         else:
             return [technical, intel, decision]
@@ -661,14 +661,6 @@ class AgentOrchestrator:
             logger.warning("[Orchestrator] failed to build skill agents: %s", exc)
             return []
 
-    def _build_skill_agents(self, ctx: AgentContext) -> list:
-        """Compatibility wrapper for legacy imports."""
-        return self._build_specialist_agents(ctx)
-
-    def _build_strategy_agents(self, ctx: AgentContext) -> list:
-        """Compatibility wrapper for legacy tests/imports."""
-        return self._build_specialist_agents(ctx)
-
     # -----------------------------------------------------------------
     # Skill aggregation
     # -----------------------------------------------------------------
@@ -698,10 +690,6 @@ class AgentOrchestrator:
                 logger.info("[Orchestrator] no skill opinions to aggregate")
         except Exception as exc:
             logger.warning("[Orchestrator] skill aggregation failed: %s", exc)
-
-    def _aggregate_strategy_opinions(self, ctx: AgentContext) -> None:
-        """Compatibility wrapper for legacy tests/imports."""
-        self._aggregate_skill_opinions(ctx)
 
     # -----------------------------------------------------------------
     # Helpers
@@ -1410,8 +1398,8 @@ _COMMON_WORDS: set[str] = {
     "PE", "PB",
     # Greetings / filler words that often appear in chat messages
     "HELLO", "PLEASE", "THANKS", "CHECK", "LOOK", "THINK",
-    "MAYBE", "GUESS", "TELL", "SHOW", "WHAT", "WHATS",
-    "WHY", "WHEN", "HOWDY", "HEY", "HI",
+    "MAYBE", "GUESS", "TELL", "SHOW", "WHATS",
+    "WHY", "HOWDY", "HEY", "HI",
 }
 
 _LOWERCASE_TICKER_HINTS = re.compile(

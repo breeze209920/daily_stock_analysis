@@ -20,18 +20,18 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from src.config import get_config
 from src.agent.chat_context import build_agent_chat_context_bundle
 from src.agent.llm_adapter import LLMToolAdapter
 from src.agent.provider_trace import extract_provider_trace_turns
-from src.agent.runner import run_agent_loop, parse_dashboard_json
+from src.agent.runner import parse_dashboard_json, run_agent_loop
 from src.agent.stock_scope import StockScope, resolve_stock_scope
-from src.storage import get_db
 from src.agent.tools.registry import ToolRegistry
-from src.report_language import normalize_report_language
-from src.market_context import get_market_role, get_market_guidelines
+from src.config import get_config
+from src.market_context import get_market_guidelines, get_market_role
 from src.market_phase_prompt import format_market_phase_prompt_section
+from src.report_language import normalize_report_language
 from src.services.daily_market_context import format_daily_market_context_prompt_section
+from src.storage import get_db
 
 logger = logging.getLogger(__name__)
 

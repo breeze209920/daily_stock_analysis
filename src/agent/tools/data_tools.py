@@ -14,7 +14,7 @@ from datetime import date
 from threading import Lock
 from typing import Any, Dict, List, Optional, Tuple
 
-from src.agent.tools.registry import ToolParameter, ToolDefinition
+from src.agent.tools.registry import ToolDefinition, ToolParameter
 
 logger = logging.getLogger(__name__)
 
@@ -530,8 +530,8 @@ def _handle_get_portfolio_snapshot(
             return {"error": "as_of must be YYYY-MM-DD"}
 
     try:
-        from src.services.portfolio_service import PortfolioService
         from src.services.portfolio_risk_service import PortfolioRiskService
+        from src.services.portfolio_service import PortfolioService
     except Exception as exc:
         logger.warning("get_portfolio_snapshot unavailable: %s", exc)
         return {"status": "not_supported", "error": f"portfolio module unavailable: {exc}"}

@@ -6,8 +6,9 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import os
-import time
+import tempfile
 import threading
+import time
 from collections.abc import Awaitable, Callable
 from contextvars import copy_context
 from functools import wraps
@@ -15,13 +16,44 @@ from typing import Any, TypeVar
 from warnings import warn
 
 import anyio.to_thread
-import pytest
 import fastapi.testclient
 import httpx
+import pytest
 import starlette.testclient
 from anyio._backends import _asyncio
 
 T = TypeVar("T")
+
+# ─── 测试环境隔离 ──────────────────────────────────────────────────────────
+# 多个模块（scripts/*.py、main.py、api 导入链）会在导入期调用 setup_env()，
+# 若 ENV_FILE 未设置，它们会把项目根 .env 写入 os.environ，污染整个 pytest
+# 会话（收集期先于任何测试执行）。这里在会话开始前把 ENV_FILE 指向一个空
+# .env，使所有导入期的 setup_env() 加载空文件而不是根 .env；各测试在
+# setUp 中自行覆盖 ENV_FILE 不受影响。与下方 CLICKHOUSE 隔离 fixture 同模式。
+_ENV_ISOLATION_FILE = tempfile.NamedTemporaryFile(
+    mode="w",
+    suffix=".env",
+    prefix="dsa_test_env_",
+    delete=False,
+)
+_ENV_ISOLATION_FILE.write("\n")
+_ENV_ISOLATION_FILE.close()
+if "ENV_FILE" not in os.environ:
+    os.environ["ENV_FILE"] = _ENV_ISOLATION_FILE.name
+
+
+@pytest.fixture(autouse=True)
+def _restore_env_file_isolation() -> None:
+    """Restore the ENV_FILE isolation invariant after every test.
+
+    部分测试在 setUp 中直接写入 ENV_FILE 并在 tearDown 中
+    os.environ.pop("ENV_FILE", None) 删除。一旦 ENV_FILE 缺失，
+    后续 setup_env() 会回退加载项目根 .env，把 LLM_CHANNELS 等配置
+    永久写入 os.environ，污染其余测试（如 system_config 系列）。
+    这里在每次测试结束后强制恢复隔离文件，保证会话级不变量成立。
+    """
+    yield
+    os.environ["ENV_FILE"] = _ENV_ISOLATION_FILE.name
 
 _original_call_soon_threadsafe = asyncio.BaseEventLoop.call_soon_threadsafe
 

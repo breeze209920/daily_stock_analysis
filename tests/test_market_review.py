@@ -967,6 +967,392 @@ class MarketReviewLocalizationTestCase(unittest.TestCase):
                 else:
                     os.environ["DATABASE_PATH"] = old_db_path
 
+    def test_render_tuning_track_markdown_empty_and_rows(self) -> None:
+        """调参跟踪 Markdown：空列表返回空串，有对比渲染表格行。"""
+        self.assertEqual(market_review_module._render_tuning_track_markdown([]), "")
+        comparisons = [
+            {"side": "entry", "before": 0.60, "now": 0.75, "delta_pp": 15.0,
+             "verdict": "改善", "applied_at": "2026-08-14T09:31:00"},
+            {"side": "exit", "before": 0.50, "now": 0.45, "delta_pp": -5.0,
+             "verdict": "恶化", "applied_at": "2026-08-14T09:31:00"},
+            {"side": "unknown", "before": None, "now": 0.30, "delta_pp": None,
+             "verdict": None, "applied_at": None},
+        ]
+        md = market_review_module._render_tuning_track_markdown(comparisons)
+        self.assertIn("最近应用执行参数后的 h5 命中率对比（方向样本口径）：", md)
+        self.assertIn("| 买入 | 60.0% | 75.0% | +15.0pp | 改善 | 2026-08-14T09:31 |", md)
+        self.assertIn("| 卖出 | 50.0% | 45.0% | -5.0pp | 恶化 | 2026-08-14T09:31 |", md)
+        self.assertIn("| unknown | - | 30.0% | - | - | - |", md)
+
+    def test_load_intraday_tuning_track_missing_file_returns_empty(self) -> None:
+        """台账缺失/损坏时返回空列表，不阻断报告生成。"""
+        with tempfile.TemporaryDirectory() as td:
+            missing = os.path.join(td, "nope.json")
+            self.assertEqual(market_review_module._load_intraday_tuning_track(missing), [])
+            bad = os.path.join(td, "bad.json")
+            with open(bad, "w", encoding="utf-8") as fh:
+                fh.write("{not json")
+            self.assertEqual(market_review_module._load_intraday_tuning_track(bad), [])
+
+    def test_run_market_review_appends_tuning_track_section(self) -> None:
+        """run_market_review：台账含调参跟踪时并入报告（文件/推送/返回值全链路）。"""
+        notifier = self._make_notifier()
+        market_analyzer = MagicMock()
+        market_analyzer.run_daily_review_with_snapshot.return_value = SimpleNamespace(
+            report="## 今日大盘\n\n盘面正文。",
+            market_light_snapshot={"region": "cn", "trade_date": "2026-08-14", "score": 60},
+        )
+        comparisons = [
+            {"side": "entry", "before": 0.60, "now": 0.75, "delta_pp": 15.0,
+             "verdict": "改善", "applied_at": "2026-08-14T09:31:00"},
+        ]
+        with patch.object(
+            market_review_module,
+            "get_config",
+            return_value=SimpleNamespace(report_language="zh", market_review_region="cn"),
+        ), patch.object(
+            market_review_module,
+            "MarketAnalyzer",
+            return_value=market_analyzer,
+        ), patch.object(
+            market_review_module,
+            "_load_intraday_tuning_track",
+            return_value=comparisons,
+        ), patch.object(market_review_module, "_persist_market_review_history") as persist_history:
+            result = run_market_review(notifier, send_notification=True)
+
+        self.assertIn("## 今日大盘", result)
+        self.assertIn("## 📊 信号调参跟踪（intraday 台账）", result)
+        self.assertIn("| 买入 | 60.0% | 75.0% | +15.0pp | 改善 | 2026-08-14T09:31 |", result)
+        saved_content = notifier.save_report_to_file.call_args.args[0]
+        self.assertIn("### 📊 信号调参跟踪（intraday 台账）", saved_content)
+        self.assertIn("| 买入 | 60.0% | 75.0% | +15.0pp | 改善 | 2026-08-14T09:31 |", saved_content)
+        sent_content = notifier.send.call_args.args[0]
+        self.assertIn("### 📊 信号调参跟踪（intraday 台账）", sent_content)
+        persist_history.assert_called_once()
+
+    def test_collect_stats_alignment_conflicts_single_and_multi(self) -> None:
+        """冲突收集：单/多市场、一致/未对齐均正确处理。"""
+        conflict_breadth = {
+            "up_count": 2212, "down_count": 2593, "flat_count": 149,
+            "stats_source": "warehouse",
+            "stats_cross_check": {
+                "live_up_ratio": 0.9478, "warehouse_up_ratio": 0.4604,
+                "breadth_gap_pp": 48.7, "live_limit_diff": 109,
+                "warehouse_limit_diff": 47.0,
+            },
+        }
+        consistent_breadth = {
+            "up_count": 2212, "down_count": 2593, "flat_count": 149,
+            "stats_source": "warehouse",
+            "stats_cross_check": {
+                "live_up_ratio": 0.46, "warehouse_up_ratio": 0.46,
+                "breadth_gap_pp": 0.4, "live_limit_diff": 50,
+                "warehouse_limit_diff": 47.0,
+            },
+        }
+        single = {"region": "cn", "breadth": conflict_breadth}
+        self.assertEqual(len(market_review_module._collect_stats_alignment_conflicts(single)), 1)
+        self.assertEqual(
+            market_review_module._collect_stats_alignment_conflicts(
+                {"region": "cn", "breadth": consistent_breadth}), [])
+        self.assertEqual(
+            market_review_module._collect_stats_alignment_conflicts(
+                {"region": "cn", "breadth": {"up_count": 1}}), [])
+        live_breadth = dict(conflict_breadth, stats_source="live")
+        self.assertEqual(
+            market_review_module._collect_stats_alignment_conflicts(
+                {"region": "cn", "breadth": live_breadth}), [])
+        multi = {
+            "markets": {
+                "cn": {"breadth": conflict_breadth},
+                "hk": {"breadth": consistent_breadth},
+            }
+        }
+        self.assertEqual(len(market_review_module._collect_stats_alignment_conflicts(multi)), 1)
+
+    def test_render_stats_alignment_alert_markdown(self) -> None:
+        self.assertEqual(market_review_module._render_stats_alignment_alert_markdown([]), "")
+        md = market_review_module._render_stats_alignment_alert_markdown([{
+            "region": "cn", "live_up_ratio": 0.9478, "warehouse_up_ratio": 0.4604,
+            "breadth_gap_pp": 48.7, "live_limit_diff": 109, "warehouse_limit_diff": 47,
+        }])
+        self.assertIn("⚠️ 市场统计数据源告警", md)
+        self.assertIn("| cn | 94.8% | 46.0% | +48.7pp | +109 | +47 |", md)
+        self.assertIn("已自动修正为仓库口径", md)
+
+    def test_run_market_review_sends_market_stats_alert_on_conflict(self) -> None:
+        """对齐冲突时发送 route_type=market_stats 告警（与报告通知并行）。"""
+        notifier = self._make_notifier()
+        market_analyzer = MagicMock()
+        market_analyzer.run_daily_review_with_snapshot.return_value = SimpleNamespace(
+            report="## 今日大盘\n\n盘面正文。",
+            market_light_snapshot={"region": "cn", "trade_date": "2026-08-14", "score": 56},
+            structured_payload={
+                "kind": "market_review", "region": "cn", "language": "zh",
+                "title": "今日大盘",
+                "sections": [{"key": "overview", "title": "盘面总览",
+                              "markdown": "盘面正文。"}],
+                "breadth": {
+                    "up_count": 2212, "down_count": 2593, "flat_count": 149,
+                    "stats_source": "warehouse",
+                    "stats_cross_check": {
+                        "live_up_ratio": 0.9478, "warehouse_up_ratio": 0.4604,
+                        "breadth_gap_pp": 48.7, "live_limit_diff": 109,
+                        "warehouse_limit_diff": 47.0,
+                    },
+                },
+            },
+        )
+        with patch.object(
+            market_review_module,
+            "get_config",
+            return_value=SimpleNamespace(report_language="zh", market_review_region="cn"),
+        ), patch.object(
+            market_review_module,
+            "MarketAnalyzer",
+            return_value=market_analyzer,
+        ), patch.object(market_review_module, "_persist_market_review_history"), \
+                patch.object(market_review_module, "record_stats_health"), \
+                patch.object(market_review_module, "render_stats_health_page"), \
+                patch.object(market_review_module, "render_stats_health_summary_markdown", return_value=""):
+            run_market_review(notifier, send_notification=True)
+
+        route_types = [call.kwargs.get("route_type") for call in notifier.send.call_args_list]
+        self.assertIn("report", route_types)
+        self.assertIn("market_stats", route_types)
+        alert_call = next(call for call in notifier.send.call_args_list
+                          if call.kwargs.get("route_type") == "market_stats")
+        self.assertIn("市场统计数据源告警", alert_call.args[0])
+
+    def test_run_market_review_no_alert_when_consistent(self) -> None:
+        """无冲突时不发送 market_stats 告警。"""
+        notifier = self._make_notifier()
+        market_analyzer = MagicMock()
+        market_analyzer.run_daily_review_with_snapshot.return_value = SimpleNamespace(
+            report="## 今日大盘\n\n盘面正文。",
+            market_light_snapshot={"region": "cn", "trade_date": "2026-08-14", "score": 56},
+            structured_payload={
+                "kind": "market_review", "region": "cn", "language": "zh",
+                "title": "今日大盘",
+                "sections": [{"key": "overview", "title": "盘面总览",
+                              "markdown": "盘面正文。"}],
+                "breadth": {
+                    "up_count": 2212, "down_count": 2593, "flat_count": 149,
+                    "stats_source": "warehouse",
+                    "stats_cross_check": {
+                        "live_up_ratio": 0.46, "warehouse_up_ratio": 0.46,
+                        "breadth_gap_pp": 0.4, "live_limit_diff": 50,
+                        "warehouse_limit_diff": 47.0,
+                    },
+                },
+            },
+        )
+        with patch.object(
+            market_review_module,
+            "get_config",
+            return_value=SimpleNamespace(report_language="zh", market_review_region="cn"),
+        ), patch.object(
+            market_review_module,
+            "MarketAnalyzer",
+            return_value=market_analyzer,
+        ), patch.object(market_review_module, "_persist_market_review_history"), \
+                patch.object(market_review_module, "record_stats_health"), \
+                patch.object(market_review_module, "render_stats_health_page"), \
+                patch.object(market_review_module, "render_stats_health_summary_markdown", return_value=""):
+            run_market_review(notifier, send_notification=True)
+
+        route_types = [call.kwargs.get("route_type") for call in notifier.send.call_args_list]
+        self.assertIn("report", route_types)
+        self.assertNotIn("market_stats", route_types)
+
+    def test_run_market_review_no_alert_when_off_session(self) -> None:
+        """周末/补数据日（comparable=False）：即使 Δpp 大也不判冲突、不告警。"""
+        notifier = self._make_notifier()
+        market_analyzer = MagicMock()
+        market_analyzer.run_daily_review_with_snapshot.return_value = SimpleNamespace(
+            report="## 今日大盘\n\n盘面正文。",
+            market_light_snapshot={"region": "cn", "trade_date": "2026-08-14", "score": 56},
+            structured_payload={
+                "kind": "market_review", "region": "cn", "language": "zh",
+                "title": "今日大盘",
+                "sections": [{"key": "overview", "title": "盘面总览",
+                              "markdown": "盘面正文。"}],
+                "breadth": {
+                    "up_count": 2212, "down_count": 2593, "flat_count": 149,
+                    "stats_source": "warehouse",
+                    "stats_cross_check": {
+                        "date": "2026-08-14", "comparable": False,
+                        "live_up_ratio": 0.9478, "warehouse_up_ratio": 0.4604,
+                        "breadth_gap_pp": 48.7, "live_limit_diff": 109,
+                        "warehouse_limit_diff": 47.0,
+                    },
+                },
+            },
+        )
+        with patch.object(
+            market_review_module,
+            "get_config",
+            return_value=SimpleNamespace(report_language="zh", market_review_region="cn"),
+        ), patch.object(
+            market_review_module,
+            "MarketAnalyzer",
+            return_value=market_analyzer,
+        ), patch.object(market_review_module, "_persist_market_review_history"), \
+                patch.object(market_review_module, "record_stats_health"), \
+                patch.object(market_review_module, "render_stats_health_page"), \
+                patch.object(market_review_module, "render_stats_health_summary_markdown", return_value=""):
+            run_market_review(notifier, send_notification=True)
+
+        route_types = [call.kwargs.get("route_type") for call in notifier.send.call_args_list]
+        self.assertNotIn("market_stats", route_types)
+
+    def test_run_market_review_appends_stats_health_summary_to_push(self) -> None:
+        """单市场推送正文尾部追加数据源健康摘要（与报告通知同一 route_type=report）。"""
+        notifier = self._make_notifier()
+        market_analyzer = MagicMock()
+        market_analyzer.run_daily_review_with_snapshot.return_value = SimpleNamespace(
+            report="## 今日大盘\n\n盘面正文。",
+            market_light_snapshot={"region": "cn", "trade_date": "2026-08-14", "score": 56},
+            structured_payload={
+                "kind": "market_review", "region": "cn", "language": "zh",
+                "title": "今日大盘",
+                "sections": [{"key": "overview", "title": "盘面总览",
+                              "markdown": "盘面正文。"}],
+                "breadth": {
+                    "up_count": 2212, "down_count": 2593, "flat_count": 149,
+                    "stats_source": "warehouse",
+                    "stats_cross_check": {
+                        "date": "2026-08-14", "comparable": True,
+                        "live_up_ratio": 0.46, "warehouse_up_ratio": 0.46,
+                        "breadth_gap_pp": 0.4, "live_limit_diff": 50,
+                        "warehouse_limit_diff": 47.0,
+                    },
+                },
+            },
+        )
+        with patch.object(
+            market_review_module,
+            "get_config",
+            return_value=SimpleNamespace(report_language="zh", market_review_region="cn"),
+        ), patch.object(
+            market_review_module,
+            "MarketAnalyzer",
+            return_value=market_analyzer,
+        ), patch.object(market_review_module, "_persist_market_review_history"), \
+                patch.object(market_review_module, "record_stats_health"), \
+                patch.object(market_review_module, "render_stats_health_page"), \
+                patch.object(
+                    market_review_module,
+                    "render_stats_health_summary_markdown",
+                    return_value="> 🩺 数据源健康台账：共 1 条，最新 2026-08-14 cn",
+                ), patch.object(market_review_module, "render_pre_check_summary_markdown",
+                                return_value=""):
+            run_market_review(notifier, send_notification=True)
+
+        report_call = next(call for call in notifier.send.call_args_list
+                           if call.kwargs.get("route_type") == "report")
+        self.assertTrue(
+            report_call.args[0].rstrip().endswith("> 🩺 数据源健康台账：共 1 条，最新 2026-08-14 cn")
+        )
+
+    def test_run_market_review_appends_pre_check_summary_to_push(self) -> None:
+        """单市场推送正文尾部追加开盘前预检摘要（当日早间产物，三合一运维闭环）。"""
+        notifier = self._make_notifier()
+        market_analyzer = MagicMock()
+        market_analyzer.run_daily_review_with_snapshot.return_value = SimpleNamespace(
+            report="## 今日大盘\n\n盘面正文。",
+            market_light_snapshot={"region": "cn", "trade_date": "2026-08-14", "score": 56},
+            structured_payload={
+                "kind": "market_review", "region": "cn", "language": "zh",
+                "title": "今日大盘",
+                "sections": [{"key": "overview", "title": "盘面总览",
+                              "markdown": "盘面正文。"}],
+                "breadth": {
+                    "up_count": 2212, "down_count": 2593, "flat_count": 149,
+                    "stats_source": "warehouse",
+                    "stats_cross_check": {
+                        "date": "2026-08-14", "comparable": True,
+                        "live_up_ratio": 0.46, "warehouse_up_ratio": 0.46,
+                        "breadth_gap_pp": 0.4, "live_limit_diff": 50,
+                        "warehouse_limit_diff": 47.0,
+                    },
+                },
+            },
+        )
+        with patch.object(
+            market_review_module,
+            "get_config",
+            return_value=SimpleNamespace(report_language="zh", market_review_region="cn"),
+        ), patch.object(
+            market_review_module,
+            "MarketAnalyzer",
+            return_value=market_analyzer,
+        ), patch.object(market_review_module, "_persist_market_review_history"), \
+                patch.object(market_review_module, "record_stats_health"), \
+                patch.object(market_review_module, "render_stats_health_page"), \
+                patch.object(market_review_module, "render_stats_health_summary_markdown",
+                             return_value="> 🩺 数据源健康台账：共 1 条，最新 2026-08-14 cn"), \
+                patch.object(market_review_module, "render_pre_check_summary_markdown",
+                             return_value="> 🌅 开盘前预检：2026-08-14 7 项检查 全绿"):
+            run_market_review(notifier, send_notification=True)
+
+        report_call = next(call for call in notifier.send.call_args_list
+                           if call.kwargs.get("route_type") == "report")
+        content = report_call.args[0].rstrip()
+        self.assertTrue(content.endswith("> 🌅 开盘前预检：2026-08-14 7 项检查 全绿"))
+        # 预检摘要在健康台账摘要之后（三合一总页顺序：健康 → 预检）
+        self.assertLess(content.index("🩺 数据源健康台账"), content.index("🌅 开盘前预检"))
+
+    def test_run_market_review_merge_includes_stats_health_summary(self) -> None:
+        """合并推送模式（merge_notification）：返回值尾部含数据源健康摘要。"""
+        notifier = self._make_notifier()
+        market_analyzer = MagicMock()
+        market_analyzer.run_daily_review_with_snapshot.return_value = SimpleNamespace(
+            report="## 今日大盘\n\n盘面正文。",
+            market_light_snapshot={"region": "cn", "trade_date": "2026-08-14", "score": 56},
+            structured_payload={
+                "kind": "market_review", "region": "cn", "language": "zh",
+                "title": "今日大盘",
+                "sections": [{"key": "overview", "title": "盘面总览",
+                              "markdown": "盘面正文。"}],
+                "breadth": {
+                    "up_count": 2212, "down_count": 2593, "flat_count": 149,
+                    "stats_source": "warehouse",
+                    "stats_cross_check": {
+                        "date": "2026-08-14", "comparable": True,
+                        "live_up_ratio": 0.46, "warehouse_up_ratio": 0.46,
+                        "breadth_gap_pp": 0.4, "live_limit_diff": 50,
+                        "warehouse_limit_diff": 47.0,
+                    },
+                },
+            },
+        )
+        with patch.object(
+            market_review_module,
+            "get_config",
+            return_value=SimpleNamespace(report_language="zh", market_review_region="cn"),
+        ), patch.object(
+            market_review_module,
+            "MarketAnalyzer",
+            return_value=market_analyzer,
+        ), patch.object(market_review_module, "_persist_market_review_history"), \
+                patch.object(market_review_module, "record_stats_health"), \
+                patch.object(market_review_module, "render_stats_health_page"), \
+                patch.object(
+                    market_review_module,
+                    "render_stats_health_summary_markdown",
+                    return_value="> 🩺 数据源健康台账：共 1 条，最新 2026-08-14 cn",
+                ), patch.object(market_review_module, "render_pre_check_summary_markdown",
+                                return_value=""):
+            merged = run_market_review(
+                notifier, send_notification=True, merge_notification=True
+            )
+
+        self.assertIn("今日大盘", merged)
+        self.assertTrue(merged.rstrip().endswith("> 🩺 数据源健康台账：共 1 条，最新 2026-08-14 cn"))
+        notifier.send.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

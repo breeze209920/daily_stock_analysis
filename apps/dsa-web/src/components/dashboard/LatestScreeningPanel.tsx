@@ -20,6 +20,7 @@ import { analysisApi } from '../../api/analysis';
 import { stocksApi, type EngineSignalItem } from '../../api/stocks';
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { Tooltip } from '../common';
+import { normalizeStockCode } from '../../utils/stockCode';
 
 interface LatestScreeningPanelProps {
   /** 点击某只股票：已在个股栏则打开报告，否则触发分析 */
@@ -96,7 +97,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
     const set = new Set<string>();
     if (Array.isArray(rawTracked)) {
       rawTracked.forEach((item: any) => {
-        if (item?.code) set.add(item.code);
+        if (item?.code) set.add(normalizeStockCode(item.code));
       });
     }
     return set;
@@ -144,7 +145,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
   if (!finalStocks.length) return null;
 
   const visibleStocks = expanded ? sortedFinalStocks : sortedFinalStocks.slice(0, 5);
-  const trackedCount = finalStocks.filter((s) => trackedCodes.has(s.code)).length;
+  const trackedCount = finalStocks.filter((s) => trackedCodes.has(normalizeStockCode(s.code))).length;
   const untrackedCount = finalStocks.length - trackedCount;
   const weatherEmoji = getWeatherEmoji(task?.weather?.status);
   const weatherText =
@@ -152,7 +153,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
     (task?.weather?.status ? WEATHER_LABEL[task.weather.status] : '');
 
   const handleTrackAll = async () => {
-    const untracked = finalStocks.filter((s) => !trackedCodes.has(s.code));
+    const untracked = finalStocks.filter((s) => !trackedCodes.has(normalizeStockCode(s.code)));
     if (!untracked.length) {
       setActionMessage('精选池已全部在个股栏中');
       return;
@@ -310,7 +311,7 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
       >
         {visibleStocks.map((stock, index) => {
           const isUp = (stock.change_pct ?? 0) >= 0;
-          const tracked = trackedCodes.has(stock.code);
+          const tracked = trackedCodes.has(normalizeStockCode(stock.code));
           const engineSignal = engineSignalsByCode.get(stock.code);
           const engineScore = engineSignal?.available ? engineSignal.score : undefined;
           const engineClass = engineScore != null

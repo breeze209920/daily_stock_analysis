@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
-import os
-import json
-import sys
 import asyncio
 import inspect
+import json
+import os
+import sys
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime
@@ -16,7 +17,6 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, Dict, List
 from unittest.mock import ANY, MagicMock, patch
-import threading
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
@@ -27,9 +27,10 @@ except ModuleNotFoundError:
     sys.modules["litellm"] = MagicMock()
 
 from api.v1.endpoints import alphasift as alphasift_endpoint
-from src.config import Config, DEFAULT_ALPHASIFT_INSTALL_SPEC
+from src.config import DEFAULT_ALPHASIFT_INSTALL_SPEC, Config
 from src.services import alphasift_service
-from src.services.task_queue import TaskInfo, TaskStatus as QueueTaskStatus
+from src.services.task_queue import TaskInfo
+from src.services.task_queue import TaskStatus as QueueTaskStatus
 
 DEFAULT_ALPHASIFT_TEST_SPEC = DEFAULT_ALPHASIFT_INSTALL_SPEC
 
@@ -1912,7 +1913,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
             "dual_low",
             market="cn",
             max_results=5,
-            use_llm=True,
+            use_llm=False,
             context=ANY,
         )
         self.assertEqual(fake_module.screen.call_args.kwargs["context"]["llm"]["model"], "")
@@ -2752,7 +2753,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 403)
         self.assertEqual(caught.exception.detail["error"], "alphasift_disabled")
         runtime_env_mock.assert_not_called()
-        for key, value in baseline_env.items():
+        for key, _ in baseline_env.items():
             self.assertEqual(alphasift_service.os.environ.get(key), original_env[key])
 
     def test_screen_preserves_explicit_alphasift_snapshot_source_priority(self) -> None:
@@ -2954,7 +2955,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
         self.assertNotIn("context", second_kwargs)
         self.assertEqual(second_kwargs["market"], "cn")
         self.assertEqual(second_kwargs["max_results"], 5)
-        self.assertEqual(second_kwargs["use_llm"], True)
+        self.assertEqual(second_kwargs["use_llm"], False)
         self.assertEqual(payload["candidate_count"], 0)
 
     def test_screen_does_not_install_when_enabled_but_adapter_missing(self) -> None:
@@ -3017,7 +3018,7 @@ class AlphaSiftOpportunitiesApiTestCase(unittest.TestCase):
             "custom_alpha",
             market="cn",
             max_results=5,
-            use_llm=True,
+            use_llm=False,
             context=ANY,
         )
         self.assertEqual(payload["candidates"], [])

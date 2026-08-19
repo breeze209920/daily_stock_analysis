@@ -2,7 +2,8 @@
 """Data Quality Monitor Service."""
 
 import logging
-from typing import Dict, Any, List
+from typing import Any, Dict, List
+
 import pandas as pd
 
 logger = logging.getLogger(__name__)

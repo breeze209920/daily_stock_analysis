@@ -134,7 +134,7 @@ describe('TrackedPredictionsPanel', () => {
     render(<TrackedPredictionsPanel />);
     await screen.findByText('宁德时代');
 
-    fireEvent.click(screen.getByRole('button', { name: '待验证' }));
+    fireEvent.click(screen.getByRole('button', { name: '首验待定' }));
     await waitFor(() => expect(trackedPredictionsApi.verifyPrediction).toHaveBeenCalledWith(3));
     expect(alertSpy).toHaveBeenCalledWith('时间或幅度不足以判定结果');
   });
@@ -150,11 +150,11 @@ describe('TrackedPredictionsPanel', () => {
 
     render(<TrackedPredictionsPanel />);
     await screen.findByText('宁德时代');
-    fireEvent.click(screen.getByRole('button', { name: '待验证' }));
+    fireEvent.click(screen.getByRole('button', { name: '首验待定' }));
     await waitFor(() => expect(trackedPredictionsApi.verifyPrediction).toHaveBeenCalledWith(3));
 
     vi.mocked(trackedPredictionsApi.verifyPrediction).mockRejectedValue(new Error('verify down') as never);
-    fireEvent.click(screen.getAllByRole('button', { name: '待验证' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '首验待定' })[0]);
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('验证失败，请稍后重试'));
   });
 

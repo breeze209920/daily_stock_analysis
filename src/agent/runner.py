@@ -15,22 +15,23 @@ Design goals:
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import re
 import time
-import contextvars
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from src.agent.llm_adapter import LLMToolAdapter
+from src.agent.stock_scope import StockScope
 from src.agent.stream_events import stream_event
 from src.agent.tools.registry import ToolRegistry
-from src.agent.stock_scope import StockScope
 from src.llm.usage import should_persist_usage_telemetry
-from src.utils.data_processing import normalize_report_signal_attribution
 from src.storage import persist_llm_usage as _persist_usage
+from src.utils.data_processing import normalize_report_signal_attribution, safe_json_loads
 
 logger = logging.getLogger(__name__)
 
@@ -312,12 +313,9 @@ def try_parse_json(text: str) -> Optional[Dict[str, Any]]:
             unique_candidates.append(candidate)
 
     for candidate in unique_candidates:
-        try:
-            obj = json.loads(candidate)
-            if isinstance(obj, dict):
-                return obj
-        except (json.JSONDecodeError, ValueError):
-            continue
+        obj = safe_json_loads(candidate, None)
+        if isinstance(obj, dict):
+            return obj
 
     try:
         from json_repair import repair_json
@@ -340,10 +338,10 @@ _try_parse_json = try_parse_json
 def _try_repair_json(text: str, repair_fn: Callable) -> Optional[Dict[str, Any]]:
     try:
         repaired = repair_fn(text)
-        obj = json.loads(repaired)
-        return obj if isinstance(obj, dict) else None
     except Exception:
         return None
+    obj = safe_json_loads(repaired, None)
+    return obj if isinstance(obj, dict) else None
 
 
 def _remaining_timeout_seconds(
@@ -786,11 +784,9 @@ def _execute_tools(
             "cached": cached,
         }
         if tool_wait_timeout_seconds and tool_wait_timeout_seconds > 0 and not success:
-            try:
-                if json.loads(result_str).get("timeout") is True:
-                    log_entry["timeout"] = True
-            except (TypeError, ValueError, json.JSONDecodeError):
-                pass
+            parsed_result = safe_json_loads(result_str, None)
+            if isinstance(parsed_result, dict) and parsed_result.get("timeout") is True:
+                log_entry["timeout"] = True
         if guard_result is not None:
             log_entry.update({
                 "guarded": True,

@@ -21,10 +21,10 @@
 """
 
 from functools import lru_cache
-from typing import Optional, Literal
+from typing import Literal, Optional
+
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
 
 # ==================== 子配置类 ====================
 # 每个子配置类独立读取对应前缀的环境变量

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from src.services.prediction_verification import (
+from src.services.prediction_verification_service import (
     _as_date,
     classify_prediction_outcome,
     compute_prediction_stats,

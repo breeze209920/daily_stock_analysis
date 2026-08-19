@@ -16,10 +16,10 @@
 
 import logging
 import time
-from threading import RLock
 from dataclasses import dataclass
-from typing import Optional, Dict, Any
 from enum import Enum
+from threading import RLock
+from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +216,11 @@ class ChipDistribution:
     cost_70_high: float = 0.0     # 70%筹码成本上限
     concentration_70: float = 0.0  # 70%筹码集中度
 
+    # 主力持仓动向（由筹码历史序列差分估算：吸筹/派发/平衡）
+    main_force_trend: str = "neutral"   # accumulating / distributing / neutral
+    main_force_desc: str = ""           # 人类可读描述
+    main_force_score: float = 0.0       # -1.0（派发）~ +1.0（吸筹）
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         return {
@@ -228,6 +233,9 @@ class ChipDistribution:
             'cost_90_high': self.cost_90_high,
             'concentration_90': self.concentration_90,
             'concentration_70': self.concentration_70,
+            'main_force_trend': self.main_force_trend,
+            'main_force_desc': self.main_force_desc,
+            'main_force_score': self.main_force_score,
         }
 
     def get_chip_status(self, current_price: float) -> str:

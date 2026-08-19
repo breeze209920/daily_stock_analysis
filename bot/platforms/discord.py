@@ -13,15 +13,14 @@ Discord 平台适配器
 import logging
 import time
 from datetime import datetime
-from typing import Dict, Any, Optional, Tuple, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 from nacl.exceptions import BadSignatureError
 from nacl.signing import VerifyKey
 
+from bot.models import BotMessage, ChatType, WebhookResponse
 from bot.platforms.base import BotPlatform
-from bot.models import BotMessage, WebhookResponse, ChatType
-
 
 logger = logging.getLogger(__name__)
 

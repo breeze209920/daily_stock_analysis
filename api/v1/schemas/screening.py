@@ -1,6 +1,8 @@
-from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field
 from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field
+
 
 class ScreeningPromptBase(BaseModel):
     name: str = Field(..., description="提示词名称", max_length=50)
@@ -40,5 +42,5 @@ class ScreeningExecutionRequest(BaseModel):
     )
     direction: Optional[str] = Field(
         None, max_length=20,
-        description="筛选方向（yaogu/steady/t0/custom，与快捷方向模板对齐）；为空时按自定义指令内容自动识别",
+        description="筛选方向（yaogu/steady/t0/custom/sparrow，与快捷方向模板对齐）；sparrow 走麻雀战法确定性筛选；为空时按自定义指令内容自动识别",
     )

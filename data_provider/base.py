@@ -14,23 +14,27 @@
 3. 指数退避重试机制
 """
 
+import json
 import logging
 import random
 import time
-from threading import BoundedSemaphore, RLock, Thread
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Optional, List, Tuple, Dict, Any
+from pathlib import Path
+from threading import BoundedSemaphore, RLock, Thread
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import pandas as pd
 import numpy as np
+import pandas as pd
+
 from src.data.stock_index_loader import get_index_stock_name
 from src.data.stock_mapping import STOCK_NAME_MAP, is_meaningful_stock_name
 from src.services.market_symbol_utils import is_suffix_market_symbol
 from src.services.run_diagnostics import record_provider_run, record_provider_run_started
+
 from .fundamental_adapter import AkshareFundamentalAdapter
+from .realtime_types import ChipDistribution, CircuitBreaker
 from .yfinance_fundamental_adapter import YfinanceFundamentalAdapter
-from .realtime_types import CircuitBreaker, ChipDistribution
 
 # 配置日志
 logger = logging.getLogger(__name__)
@@ -166,7 +170,7 @@ ETF_PREFIXES = ("51", "52", "56", "58", "15", "16", "18")
 
 def _is_us_market(code: str) -> bool:
     """判断是否为美股/美股指数代码（不含中文前后缀）。"""
-    from .us_index_mapping import is_us_stock_code, is_us_index_code
+    from .us_index_mapping import is_us_index_code, is_us_stock_code
 
     normalized = (code or "").strip().upper()
     return is_us_index_code(normalized) or is_us_stock_code(normalized)
@@ -374,6 +378,31 @@ class BaseFetcher(ABC):
         ['date', 'open', 'high', 'low', 'close', 'volume', 'amount', 'pct_chg']
         """
 
+    def _fetch_raw_minute_data(self, stock_code: str, days: int = 1, interval: str = '1m') -> pd.DataFrame:
+        """
+        获取分钟级/分时级别原始数据（默认抛出 NotImplementedError）。
+        支持高频数据拉取的子类应重写此方法。
+        """
+        raise NotImplementedError(f"[{self.name}] 不支持分钟级数据拉取")
+
+    def get_minute_data(self, stock_code: str, days: int = 1, interval: str = '1m') -> pd.DataFrame:
+        """
+        获取分钟级数据。
+        """
+        logger.info(f"[{self.name}] 开始获取 {stock_code} {interval} 级别数据: days={days}")
+        
+        try:
+            raw_df = self._fetch_raw_minute_data(stock_code, days, interval)
+            if raw_df is None or raw_df.empty:
+                raise DataFetchError(f"[{self.name}] 未获取到 {stock_code} 的分钟级数据")
+                
+            df = self._normalize_data(raw_df, stock_code)
+            return df
+        except Exception as e:
+            logger.error(f"[{self.name}] 获取分钟数据失败 {stock_code}: {e}")
+            raise DataFetchError(f"[{self.name}] 分钟数据失败: {str(e)}")
+
+
     def get_main_indices(self, region: str = "cn") -> Optional[List[Dict[str, Any]]]:
         """
         获取主要指数实时行情
@@ -568,6 +597,69 @@ class BaseFetcher(ABC):
         # 按日期升序排序
         df = df.sort_values('date', ascending=True).reset_index(drop=True)
 
+        # P1: 动态复权修复 (Forward-adjustment Patch)
+        df = self._fix_forward_adjustment_gap(df)
+
+        return df
+
+    def _fix_forward_adjustment_gap(self, df: pd.DataFrame) -> pd.DataFrame:
+        """
+        P1: 修复免费 API 在除权除息日当天未及时更新前复权因子，导致 K 线出现断崖式暴跌的“数据毒药”问题。
+        
+        逻辑：通过 close 和 pct_chg 反推 implied_pre_close，若与前一天 close 的差异超过物理限制（如 A股15%），
+        判定为未复权缺口，动态除以偏差因子将历史价格对齐到今日基准。
+        """
+        if 'pct_chg' not in df.columns or df.empty or len(df) < 2:
+            return df
+            
+        stock_code = df['code'].iloc[0] if 'code' in df.columns else ""
+        if not stock_code:
+            return df
+            
+        from src.core.trading_calendar import get_market_for_stock
+        market = get_market_for_stock(stock_code)
+        
+        # A股涨跌幅最大 20%，超过 15% 的“前收盘价不连续”即为复权缺口
+        # 港美股无涨跌幅限制，设为 30% 容忍度
+        gap_threshold = 0.15 if market in ("sh", "sz", "bj") else 0.30
+        
+        for i in range(1, len(df)):
+            pct = df['pct_chg'].iloc[i]
+            if pd.isna(pct):
+                continue
+                
+            close_today = df['close'].iloc[i]
+            close_prev = df['close'].iloc[i-1]
+            
+            if close_today <= 0 or close_prev <= 0:
+                continue
+                
+            # 反推交易所给定的今日前收盘价
+            implied_pre_close = close_today / (1 + pct / 100.0)
+            if implied_pre_close <= 0:
+                continue
+                
+            discrepancy = abs(close_prev / implied_pre_close - 1.0)
+            
+            if discrepancy > gap_threshold:
+                adj_factor = close_prev / implied_pre_close
+                logger.warning(
+                    f"[{self.name}] P1 数据修复: {stock_code} 在 {df['date'].iloc[i].strftime('%Y-%m-%d')} "
+                    f"检测到异常复权缺口 (昨收={close_prev:.2f}, 反推前收={implied_pre_close:.2f}, 偏差={discrepancy:.1%})。"
+                    f"启动动态前复权修复，历史价格乘数={1/adj_factor:.4f}"
+                )
+                
+                # 修复该日之前的历史数据
+                cols_to_div = ['open', 'high', 'low', 'close']
+                for col in cols_to_div:
+                    if col in df.columns:
+                        df.loc[:i-1, col] = df.loc[:i-1, col] / adj_factor
+                        
+                if 'volume' in df.columns:
+                    # 将 volume 转为 float 以避免 pandas LossySetitemError (int64 无法原地赋 float)
+                    df['volume'] = df['volume'].astype(float)
+                    df.loc[:i-1, 'volume'] = df.loc[:i-1, 'volume'] * adj_factor
+                    
         return df
 
     def _calculate_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -659,8 +751,15 @@ class DataFetcherManager:
     _MAIN_INDICES_CACHE_TTL_TRADING_SECONDS = 30.0
     _MAIN_INDICES_CACHE_TTL_IDLE_SECONDS = 3600.0
     _MAIN_INDICES_EMPTY_CACHE_TTL_SECONDS = 30.0
+    _MAIN_INDICES_SNAPSHOT_CACHE_TTL_SECONDS = 300.0
+    _MAIN_INDICES_SNAPSHOT_MAX_AGE_HOURS = 72.0
     _main_indices_cache_lock = RLock()
     _main_indices_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+    # 指数快照兜底：live 全源失败时回退最近一次成功快照（72h 内），
+    # 避免复盘报告「暂无指数数据」；来源由 market_analyzer 标注为快照。
+    _main_indices_snapshot_path: Path = (
+        Path(__file__).resolve().parent.parent / "data" / "cache" / "main_indices_snapshot.json"
+    )
 
     def __init__(self, fetchers: Optional[List[BaseFetcher]] = None):
         """
@@ -1183,15 +1282,16 @@ class DataFetcherManager:
           4. YfinanceFetcher (Priority 4)
         """
         from src.config import get_config
-        from .efinance_fetcher import EfinanceFetcher
-        from .tencent_fetcher import TencentFetcher
+
         from .akshare_fetcher import AkshareFetcher
-        from .tushare_fetcher import TushareFetcher
-        from .tickflow_fetcher import TickFlowFetcher
-        from .pytdx_fetcher import PytdxFetcher
         from .baostock_fetcher import BaostockFetcher
-        from .yfinance_fetcher import YfinanceFetcher
+        from .efinance_fetcher import EfinanceFetcher
         from .longbridge_fetcher import LongbridgeFetcher
+        from .pytdx_fetcher import PytdxFetcher
+        from .tencent_fetcher import TencentFetcher
+        from .tickflow_fetcher import TickFlowFetcher
+        from .tushare_fetcher import TushareFetcher
+        from .yfinance_fetcher import YfinanceFetcher
         config = get_config()
         # 创建所有数据源实例（优先级在各 Fetcher 的 __init__ 中确定）
         efinance = EfinanceFetcher()
@@ -1468,6 +1568,7 @@ class DataFetcherManager:
                         rt_quote = self.get_realtime_quote(stock_code, log_final_failure=False)
                         if rt_quote and rt_quote.price and rt_quote.price > 0:
                             import datetime
+
                             import numpy as np
                             today_str = datetime.date.today().strftime("%Y-%m-%d")
                             last_ts = pd.to_datetime(df["date"].iloc[-1])
@@ -1499,12 +1600,18 @@ class DataFetcherManager:
                                 logger.info(f"[数据源对齐] {stock_code} 刷新最新收盘价: {rt_quote.price}")
                                 last_idx = df.index[-1]
                                 df.at[last_idx, 'close'] = rt_quote.price
-                                if rt_quote.open_price: df.at[last_idx, 'open'] = rt_quote.open_price
-                                if rt_quote.high: df.at[last_idx, 'high'] = rt_quote.high
-                                if rt_quote.low: df.at[last_idx, 'low'] = rt_quote.low
-                                if rt_quote.volume: df.at[last_idx, 'volume'] = rt_quote.volume
-                                if rt_quote.amount: df.at[last_idx, 'amount'] = rt_quote.amount
-                                if rt_quote.change_pct: df.at[last_idx, 'pct_chg'] = rt_quote.change_pct
+                                if rt_quote.open_price:
+                                    df.at[last_idx, 'open'] = rt_quote.open_price
+                                if rt_quote.high:
+                                    df.at[last_idx, 'high'] = rt_quote.high
+                                if rt_quote.low:
+                                    df.at[last_idx, 'low'] = rt_quote.low
+                                if rt_quote.volume:
+                                    df.at[last_idx, 'volume'] = rt_quote.volume
+                                if rt_quote.amount:
+                                    df.at[last_idx, 'amount'] = rt_quote.amount
+                                if rt_quote.change_pct:
+                                    df.at[last_idx, 'pct_chg'] = rt_quote.change_pct
                                 is_updated = True
 
                             if is_updated:
@@ -1807,6 +1914,59 @@ class DataFetcherManager:
         setattr(quote, "is_stale", stale_seconds > int(ttl))
         return quote
 
+    def get_minute_data(
+        self, 
+        stock_code: str, 
+        days: int = 1, 
+        interval: str = '1m', 
+    ) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
+        """
+        获取分钟级别高频数据（自动 fallback）
+        
+        Args:
+            stock_code: 股票代码
+            days: 获取天数，默认为1
+            interval: 级别，如 '1m', '5m', '15m'
+            
+        Returns:
+            (DataFrame, 成功的数据源名称)
+        """
+        from .us_index_mapping import is_us_index_code, is_us_stock_code
+        stock_code = normalize_stock_code(stock_code)
+        is_us_index = is_us_index_code(stock_code)
+        is_us = is_us_index or is_us_stock_code(stock_code)
+        is_hk = (not is_us) and _is_hk_market(stock_code)
+        is_jp = (not is_us) and (not is_hk) and _is_jp_market(stock_code)
+        is_kr = (not is_us) and (not is_hk) and _is_kr_market(stock_code)
+        is_tw = (not is_us) and (not is_hk) and _is_tw_market(stock_code)
+        market = "us" if is_us else "hk" if is_hk else "jp" if is_jp else "kr" if is_kr else "tw" if is_tw else "cn"
+
+        fetchers = self._fetchers
+        if not fetchers:
+            raise DataFetchError("无可用数据源")
+
+        err_logs = []
+        for fetcher in fetchers:
+            if not self._is_daily_source_available(fetcher, market):
+                continue
+                
+            try:
+                # 若 fetcher 不支持，它自己抛出 NotImplementedError
+                df = fetcher.get_minute_data(stock_code, days=days, interval=interval)
+                if df is not None and not df.empty:
+                    self._record_daily_source_success(fetcher, market)
+                    logger.debug(f"[DataFetcherManager] 通过 {fetcher.name} 获取 {stock_code} {interval} 数据成功")
+                    return df, fetcher.name
+            except NotImplementedError:
+                pass # 数据源不支持分钟级，跳过
+            except Exception as e:
+                self._record_daily_source_failure(fetcher, market, str(e))
+                err_logs.append(f"{fetcher.name}: {e}")
+
+        logger.error(f"[DataFetcherManager] {stock_code} 分钟级数据获取失败: {err_logs}")
+        return None, None
+
+
     def get_realtime_quote(self, stock_code: str, *, log_final_failure: bool = True, force_refresh: bool = False):
         """
         获取实时行情数据（自动故障切换）
@@ -1832,9 +1992,10 @@ class DataFetcherManager:
         # Normalize code (strip SH/SZ prefix etc.)
         stock_code = normalize_stock_code(stock_code)
 
+        from src.config import get_config
+
         from .akshare_fetcher import _is_us_code
         from .us_index_mapping import is_us_index_code
-        from src.config import get_config
 
         config = get_config()
 
@@ -2223,8 +2384,9 @@ class DataFetcherManager:
         # Normalize code (strip SH/SZ prefix etc.)
         stock_code = normalize_stock_code(stock_code)
 
-        from .realtime_types import get_chip_circuit_breaker
         from src.config import get_config
+
+        from .realtime_types import get_chip_circuit_breaker
 
         config = get_config()
 
@@ -2331,9 +2493,11 @@ class DataFetcherManager:
         """
         from .realtime_types import ChipDistribution
         try:
-            from src.storage import DatabaseManager
             from datetime import date, timedelta
+
             import numpy as np
+
+            from src.storage import DatabaseManager
 
             db = DatabaseManager.get_instance()
             today = date.today()
@@ -2392,6 +2556,9 @@ class DataFetcherManager:
                 cost_70_low=round(cost_70_low, 2),
                 cost_70_high=round(cost_70_high, 2),
                 concentration_70=round(concentration_70, 4),
+                main_force_trend="neutral",
+                main_force_desc="本地K线估算筹码，未含主力资金明细，动向中性",
+                main_force_score=0.0,
             )
             logger.info(
                 f"[筹码估算] {stock_code} 本地K线估算成功（{len(closes)}根K线）: "
@@ -2632,8 +2799,65 @@ class DataFetcherManager:
         logger.info(f"[股票名称] 批量获取完成，成功 {len(result)}/{len(stock_codes)}")
         return result
 
+    def _load_indices_snapshot(self, key: str) -> Optional[Tuple[str, List[Dict[str, Any]]]]:
+        """读取本地指数快照；超龄/损坏返回 None。"""
+        path = self.__class__._main_indices_snapshot_path
+        try:
+            if not path.is_file():
+                return None
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            fetched_at = payload.get("fetched_at")
+            rows = ((payload.get("regions") or {}).get(key)) or []
+            if not fetched_at or not rows:
+                return None
+            # 丢弃退化占位行（仅 code 无行情），避免污染下游 MarketIndex 组装
+            rows = [r for r in rows if self._is_valid_index_row(r)]
+            if not rows:
+                return None
+            age_hours = (datetime.now().timestamp() - datetime.fromisoformat(fetched_at).timestamp()) / 3600.0
+            if age_hours > self.__class__._MAIN_INDICES_SNAPSHOT_MAX_AGE_HOURS:
+                logger.warning(
+                    "[指数行情] 快照超龄拒绝 region=%s fetched_at=%s age=%.1fh",
+                    key, fetched_at, age_hours,
+                )
+                return None
+            return fetched_at, [dict(r) for r in rows]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[指数行情] 快照读取失败 region=%s error=%s", key, exc)
+            return None
+
+    def _save_indices_snapshot(self, key: str, rows: List[Dict[str, Any]]) -> None:
+        """把最近一次成功的指数行情写入本地快照（write-through）。"""
+        path = self.__class__._main_indices_snapshot_path
+        try:
+            payload: Dict[str, Any] = {}
+            if path.is_file():
+                try:
+                    payload = json.loads(path.read_text(encoding="utf-8")) or {}
+                except Exception:  # noqa: BLE001
+                    payload = {}
+            payload["fetched_at"] = datetime.now().isoformat(timespec="seconds")
+            valid_rows = [dict(r) for r in rows if self._is_valid_index_row(r)]
+            payload.setdefault("regions", {})[key] = valid_rows
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[指数行情] 快照写入失败 region=%s error=%s", key, exc)
+
+    @staticmethod
+    def _is_valid_index_row(row: Dict[str, Any]) -> bool:
+        """指数行情行有效性：必须含名称且最新价可解析为数值（拒绝仅 code 的退化行）。"""
+        try:
+            return bool(row.get("name")) and float(row.get("current")) is not None
+        except (TypeError, ValueError):
+            return False
+
     def get_main_indices(self, region: str = "cn", *, force_refresh: bool = False) -> List[Dict[str, Any]]:
-        """获取主要指数实时行情（自动切换数据源 + 本地 TTL 缓存缓解限流）。"""
+        """获取主要指数实时行情（自动切换数据源 + 本地 TTL 缓存缓解限流）。
+
+        数据源全部失败时回退最近一次成功快照（72h 内），并给行附加
+        source=snapshot / fetched_at 标记，供报告层标注数据滞后。
+        """
         key = str(region or "cn")
         now = time.monotonic()
         with self.__class__._main_indices_cache_lock:
@@ -2658,23 +2882,47 @@ class DataFetcherManager:
                 if region == "cn" and fetcher.name == "TickFlowFetcher":
                     continue
                 try:
-                    data = fetcher.get_main_indices(region=region)
-                    if data:
+                    fetched = fetcher.get_main_indices(region=region)
+                    if fetched:
+                        data = fetched
                         logger.info(f"[{fetcher.name}] 获取指数行情成功")
                         break
                 except Exception as e:
                     logger.warning(f"[{fetcher.name}] 获取指数行情失败: {e}")
                     continue
 
+        # 丢弃退化占位行（仅 code 无行情）；过滤后为空视为无数据，走快照兜底
+        data = [r for r in data if self._is_valid_index_row(r)]
+        fallback_from_snapshot = False
         if data:
             ttl = (
                 self.__class__._MAIN_INDICES_CACHE_TTL_TRADING_SECONDS
                 if region == "cn" and _cn_is_trading_session()
                 else self.__class__._MAIN_INDICES_CACHE_TTL_IDLE_SECONDS
             )
+            self._save_indices_snapshot(key, data)
         else:
-            ttl = self.__class__._MAIN_INDICES_EMPTY_CACHE_TTL_SECONDS
+            snapshot = self._load_indices_snapshot(key)
+            if snapshot is not None:
+                fetched_at, rows = snapshot
+                logger.warning(
+                    "[指数行情] action=snapshot_fallback region=%s fetched_at=%s",
+                    key, fetched_at,
+                )
+                for row in rows:
+                    row.setdefault("source", "snapshot")
+                    row.setdefault("fetched_at", fetched_at)
+                data = rows
+                fallback_from_snapshot = True
+                ttl = self.__class__._MAIN_INDICES_SNAPSHOT_CACHE_TTL_SECONDS
+            else:
+                ttl = self.__class__._MAIN_INDICES_EMPTY_CACHE_TTL_SECONDS
         cached_rows = [dict(r) for r in data]
+        if fallback_from_snapshot:
+            logger.info(
+                "[指数行情] action=snapshot_fallback cached region=%s rows=%d ttl=%.0fs",
+                key, len(cached_rows), ttl,
+            )
         with self.__class__._main_indices_cache_lock:
             self.__class__._main_indices_cache[key] = (time.monotonic() + ttl, cached_rows)
         return cached_rows
@@ -2766,6 +3014,29 @@ class DataFetcherManager:
         data = data or {}
         if not data:
             logger.warning("[MarketStats] component=market_stats action=complete status=empty purpose=%s", purpose)
+
+        # 口径对齐：非交易时段且日线仓库含目标日期时，以仓库（daily_bars）覆盖
+        # 宽度/涨跌停/成交额，消除大盘复盘市场统计与日线仓库的历史矛盾（§10.28/10.29）。
+        trading_session = _cn_is_trading_session()
+        if not trading_session or data:
+            try:
+                from src.services.market_stats_alignment import align_market_stats
+                aligned = align_market_stats(
+                    data,
+                    trade_date=datetime.now(_CN_TZ).strftime("%Y-%m-%d"),
+                    trading_session=trading_session,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "[MarketStats] component=market_stats action=align_failed purpose=%s error=%s",
+                    purpose,
+                    exc,
+                )
+            else:
+                # 仅当对齐后具备真实涨跌统计（live 或仓库兜底）才采用；
+                # 实时源全挂且仓库也无数据时保持空 {}，消费方按缺数据降级，避免误报 0 家上涨。
+                if aligned.get("up_count") or aligned.get("down_count") or data:
+                    data = aligned
 
         if data:
             ttl = (
@@ -2916,13 +3187,6 @@ class DataFetcherManager:
         return normalized
 
     @staticmethod
-    def _block_status(payload: Dict[str, Any], available: bool = True) -> str:
-        if not available:
-            return "not_supported"
-        if not payload:
-            return "partial"
-        return "ok"
-
     @staticmethod
     def _build_fundamental_block(
         status: str,

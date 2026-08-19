@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-
 _PHASE_LABELS_ZH = {
     "premarket": "盘前",
     "intraday": "盘中",

@@ -8,10 +8,10 @@
 4. 预编译模板提升运行时性能
 """
 
-from typing import Dict, Any, Optional
 from pathlib import Path
-import yaml
+from typing import Any, Dict, Optional
 
+import yaml
 from jinja2 import Environment, StrictUndefined, Template
 
 from src.agent_core.base import BaseManager

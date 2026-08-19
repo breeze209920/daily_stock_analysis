@@ -22,8 +22,8 @@ from sqlalchemy.exc import IntegrityError
 
 from src.config import Config, get_config
 from src.repositories.intelligence_repo import IntelligenceRepository
-from src.storage import IntelligenceSource, INTELLIGENCE_ITEM_NULL_SCOPE_VALUE
 from src.services.run_diagnostics import sanitize_diagnostic_text
+from src.storage import INTELLIGENCE_ITEM_NULL_SCOPE_VALUE, IntelligenceSource
 
 logger = logging.getLogger(__name__)
 _ALLOWED_SOURCE_TYPES = {"rss", "atom", "newsnow"}

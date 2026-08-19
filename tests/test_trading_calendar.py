@@ -2,10 +2,10 @@
 """Regression tests for effective trading date resolution."""
 
 import json
+import unittest
 from datetime import date, datetime, time, timezone
 from types import SimpleNamespace
 from typing import Optional
-import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 

@@ -8,8 +8,8 @@ import sys
 import threading
 import time
 import unittest
-from unittest.mock import MagicMock, call, patch
 from types import SimpleNamespace
+from unittest.mock import MagicMock, call, patch
 
 import pandas as pd
 

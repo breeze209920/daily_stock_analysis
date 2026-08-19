@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 from collections import defaultdict
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
@@ -16,8 +15,7 @@ from src.services.run_diagnostics import (
     sanitize_diagnostic_metadata,
     sanitize_diagnostic_text,
 )
-from src.utils.data_processing import normalize_model_used, parse_json_field
-
+from src.utils.data_processing import as_list, normalize_model_used, parse_json_field
 
 _LANES = [
     {"id": "entry", "label": "入口", "order": 1},
@@ -152,7 +150,7 @@ def build_task_run_flow_snapshot(
         nodes,
         edges,
         events,
-        _as_list(getattr(task, "flow_events", None)),
+        as_list(getattr(task, "flow_events", None)),
         flow_status=flow_status,
     )
     _prune_active_skeleton_tail(nodes, edges)
@@ -259,7 +257,7 @@ def build_history_run_flow_snapshot(
         nodes,
         edges,
         events,
-        _as_list(diagnostics.get("provider_runs")),
+        as_list(diagnostics.get("provider_runs")),
     )
 
     context_status = _context_pack_status(overview)
@@ -287,7 +285,7 @@ def build_history_run_flow_snapshot(
         nodes,
         edges,
         events,
-        _as_list(diagnostics.get("llm_runs")),
+        as_list(diagnostics.get("llm_runs")),
         raw,
     )
     if last_analysis_node is None:
@@ -308,7 +306,7 @@ def build_history_run_flow_snapshot(
         nodes,
         edges,
         events,
-        _as_list(diagnostics.get("history_runs")),
+        as_list(diagnostics.get("history_runs")),
         anchor_node_id=last_analysis_node,
         fallback_created_at=created_at,
     )
@@ -331,7 +329,7 @@ def build_history_run_flow_snapshot(
         nodes,
         edges,
         events,
-        _as_list(diagnostics.get("notification_runs")),
+        as_list(diagnostics.get("notification_runs")),
         anchor_node_id=last_artifact_node,
     )
     if notification_count == 0:
@@ -382,16 +380,16 @@ def _append_provider_runs(
     provider_success_by_block: Dict[str, str] = {}
     attempt_index_by_type: Dict[str, int] = defaultdict(int)
 
-    for index, raw_run in enumerate(provider_runs, start=1):
+    for _index, raw_run in enumerate(provider_runs, start=1):
         run = _as_mapping(raw_run)
         if not run:
             continue
-        data_type = _safe_key(run.get("data_type") or "provider")
+        data_type = safe_diagnostic_key(run.get("data_type") or "provider")
         attempt_index_by_type[data_type] += 1
         attempt_index = attempt_index_by_type[data_type]
         provider = _safe_text(run.get("provider"), max_length=80) or "unknown"
         label = _DATA_TYPE_LABELS.get(data_type, data_type)
-        node_id = f"provider_{_safe_key(data_type)}_{_safe_key(provider)}_{attempt_index}"
+        node_id = f"provider_{safe_diagnostic_key(data_type)}_{safe_diagnostic_key(provider)}_{attempt_index}"
         success = run.get("success") is True
         had_previous_failure = data_type in previous_node_by_type and previous_node_by_type[data_type][1].get("success") is False
         status = _provider_run_status(run, had_previous_failure=had_previous_failure)
@@ -482,9 +480,9 @@ def _append_context_blocks(
         return
     metadata = overview.get("metadata") if isinstance(overview.get("metadata"), Mapping) else {}
     overview_timestamp = overview.get("created_at")
-    for block in _as_list(overview.get("blocks")):
+    for block in as_list(overview.get("blocks")):
         block_map = _as_mapping(block)
-        key = _safe_key(block_map.get("key"))
+        key = safe_diagnostic_key(block_map.get("key"))
         if not key:
             continue
         status = _CONTEXT_STATUS_TO_FLOW.get(str(block_map.get("status") or ""), "unknown")
@@ -546,7 +544,7 @@ def _append_llm_runs(
         run = _as_mapping(raw_run)
         if not run:
             continue
-        call_type = _safe_key(run.get("call_type") or "analysis")
+        call_type = safe_diagnostic_key(run.get("call_type") or "analysis")
         model = normalize_model_used(run.get("model")) or normalize_model_used(raw_result.get("model_used"))
         provider = _safe_text(run.get("provider"), max_length=80)
         node_id = f"llm_{call_type}_{index}"
@@ -686,7 +684,7 @@ def _append_notification_runs(
             status = "failed"
         else:
             status = "unknown"
-        node_id = f"notification_{_safe_key(channel)}_{index}"
+        node_id = f"notification_{safe_diagnostic_key(channel)}_{index}"
         timestamp = _datetime_to_iso(run.get("created_at"))
         message = _notification_run_message(channel, run, status)
         _put_node(
@@ -746,45 +744,45 @@ def _normalize_history_diagnostics_for_record(
         return diagnostics
 
     normalized = dict(diagnostics)
-    report_type = _safe_key(getattr(record, "report_type", None))
+    report_type = safe_diagnostic_key(getattr(record, "report_type", None))
     code = _safe_text(getattr(record, "code", None), max_length=32)
-    report_kind = _safe_key(snapshot.get("report_kind")) if snapshot else ""
+    report_kind = safe_diagnostic_key(snapshot.get("report_kind")) if snapshot else ""
 
     if report_type == "market_review" or report_kind == "market_review" or (code or "").upper() == "MARKET":
         normalized["stock_code"] = "MARKET"
         normalized.setdefault("scope", "market_review")
         normalized["provider_runs"] = [
             run
-            for run in _as_list(normalized.get("provider_runs"))
-            if _safe_key(_as_mapping(run).get("data_type")) not in _STOCK_CONTEXT_PROVIDER_DATA_TYPES
+            for run in as_list(normalized.get("provider_runs"))
+            if safe_diagnostic_key(_as_mapping(run).get("data_type")) not in _STOCK_CONTEXT_PROVIDER_DATA_TYPES
         ]
         return normalized
 
-    first_llm_at = _first_timestamp(_as_list(normalized.get("llm_runs")))
+    first_llm_at = _first_timestamp(as_list(normalized.get("llm_runs")))
     if first_llm_at is not None:
         normalized["history_runs"] = [
             run
-            for run in _as_list(normalized.get("history_runs"))
+            for run in as_list(normalized.get("history_runs"))
             if not _timestamp_before(_as_mapping(run).get("created_at"), first_llm_at)
         ]
         normalized["notification_runs"] = [
             run
-            for run in _as_list(normalized.get("notification_runs"))
+            for run in as_list(normalized.get("notification_runs"))
             if not _timestamp_before(_as_mapping(run).get("created_at"), first_llm_at)
         ]
 
     first_stock_data_at = _first_timestamp(
         [
             run
-            for run in _as_list(normalized.get("provider_runs"))
-            if _safe_key(_as_mapping(run).get("data_type")) in _STOCK_CONTEXT_PROVIDER_DATA_TYPES
+            for run in as_list(normalized.get("provider_runs"))
+            if safe_diagnostic_key(_as_mapping(run).get("data_type")) in _STOCK_CONTEXT_PROVIDER_DATA_TYPES
         ]
     )
     if first_stock_data_at is not None:
         normalized["provider_runs"] = [
             run
-            for run in _as_list(normalized.get("provider_runs"))
-            if _safe_key(_as_mapping(run).get("data_type")) != "news_search"
+            for run in as_list(normalized.get("provider_runs"))
+            if safe_diagnostic_key(_as_mapping(run).get("data_type")) != "news_search"
             or not _timestamp_before(_as_mapping(run).get("created_at"), first_stock_data_at)
         ]
     return normalized
@@ -954,7 +952,7 @@ def _append_active_flow_events(
             continue
         metadata = _sanitize_metadata(event.get("metadata") or {})
         node_payload = metadata.get("node") if isinstance(metadata, Mapping) else None
-        node_id = _safe_key(event.get("node_id"))
+        node_id = safe_diagnostic_key(event.get("node_id"))
 
         if isinstance(node_payload, Mapping):
             raw_node_id = _safe_text(node_payload.get("id"), max_length=120) or node_id
@@ -981,11 +979,11 @@ def _append_active_flow_events(
                     metadata={key: value for key, value in metadata.items() if key != "node"},
                 )
 
-        event_type = _safe_key(event.get("type")) or "event"
+        event_type = safe_diagnostic_key(event.get("type")) or "event"
         provider_data_type = None
         provider_run = None
         if event_type in {"provider_run", "provider_run_started"} and node_id and node_id in nodes:
-            provider_data_type = _safe_key(metadata.get("data_type") or "provider")
+            provider_data_type = safe_diagnostic_key(metadata.get("data_type") or "provider")
             provider_run = {
                 "provider": metadata.get("provider") or nodes[node_id].get("provider"),
                 "success": event.get("severity") == "success" or nodes[node_id].get("status") in {"success", "fallback"},
@@ -1047,7 +1045,7 @@ def _append_external_event(events: List[Dict[str, Any]], event: Dict[str, Any]) 
             "id": event_id,
             "timestamp": _datetime_to_iso(event.get("timestamp")),
             "severity": event.get("severity") if event.get("severity") in {"info", "success", "warning", "danger"} else "info",
-            "type": _safe_key(event.get("type")) or "event",
+            "type": safe_diagnostic_key(event.get("type")) or "event",
             "node_id": _safe_text(event.get("node_id"), max_length=120),
             "title": _safe_text(event.get("title"), max_length=100) or "运行事件",
             "message": _safe_text(event.get("message"), max_length=220),
@@ -1061,7 +1059,7 @@ def _group_provider_runs(provider_runs: List[Any]) -> Dict[str, List[Dict[str, A
     for run in provider_runs:
         run_map = _as_mapping(run)
         if run_map:
-            grouped[_safe_key(run_map.get("data_type") or "provider")].append(run_map)
+            grouped[safe_diagnostic_key(run_map.get("data_type") or "provider")].append(run_map)
     return grouped
 
 
@@ -1114,7 +1112,7 @@ def _context_pack_status(overview: Optional[Dict[str, Any]]) -> str:
         return "unknown"
     block_statuses = [
         _CONTEXT_STATUS_TO_FLOW.get(str(_as_mapping(block).get("status") or ""), "unknown")
-        for block in _as_list(overview.get("blocks"))
+        for block in as_list(overview.get("blocks"))
     ]
     if not block_statuses:
         return "unknown"
@@ -1150,7 +1148,7 @@ def _context_block_message(block: Dict[str, Any]) -> str:
     if status == "fetch_failed":
         return "输入块抓取失败"
     if status == "missing":
-        reasons = _as_list(block.get("missing_reasons"))
+        reasons = as_list(block.get("missing_reasons"))
         reason = _safe_text(reasons[0], max_length=120) if reasons else None
         return f"未进入本次分析输入：{reason}" if reason else "未进入本次分析输入"
     if status == "not_supported":
@@ -1347,7 +1345,7 @@ def _append_event(
             "id": event_id,
             "timestamp": _datetime_to_iso(timestamp),
             "severity": severity if severity in {"info", "success", "warning", "danger"} else "info",
-            "type": _safe_key(event_type) or "event",
+            "type": safe_diagnostic_key(event_type) or "event",
             "node_id": node_id,
             "title": _safe_text(title, max_length=100) or event_type,
             "message": _safe_text(message, max_length=220),
@@ -1400,10 +1398,6 @@ def _safe_text(value: Any, *, max_length: int = 300) -> Optional[str]:
     return sanitize_diagnostic_text(value, max_length=max_length)
 
 
-def _safe_key(value: Any) -> str:
-    return safe_diagnostic_key(value)
-
-
 def _safe_int(value: Any) -> Optional[int]:
     if isinstance(value, bool) or value is None:
         return None
@@ -1420,19 +1414,7 @@ def _sanitize_metadata(value: Any, *, depth: int = 0) -> Any:
 
 def _as_mapping(value: Any) -> Dict[str, Any]:
     parsed = parse_json_field(value)
-    if isinstance(parsed, Mapping):
-        return dict(parsed)
-    if isinstance(parsed, str) and parsed.strip():
-        try:
-            loaded = json.loads(parsed)
-        except (TypeError, ValueError, json.JSONDecodeError):
-            return {}
-        return dict(loaded) if isinstance(loaded, Mapping) else {}
-    return {}
-
-
-def _as_list(value: Any) -> List[Any]:
-    return value if isinstance(value, list) else []
+    return dict(parsed) if isinstance(parsed, Mapping) else {}
 
 
 def _datetime_to_iso(value: Any) -> Optional[str]:

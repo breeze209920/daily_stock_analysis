@@ -12,7 +12,6 @@ from typing import Any, Dict, Iterable, List, Optional
 from src.services.portfolio_risk_service import PortfolioRiskService
 from src.services.portfolio_service import PortfolioService
 
-
 logger = logging.getLogger(__name__)
 
 SYMBOL_BATCH_TARGET_SCOPES = frozenset({"watchlist", "portfolio_holdings"})

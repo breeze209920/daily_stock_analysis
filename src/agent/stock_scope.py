@@ -7,7 +7,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Set
 
-
 SWITCH_CLEANUP_KEYS = {
     "stock_name",
     "previous_analysis_summary",

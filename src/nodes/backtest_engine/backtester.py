@@ -8,13 +8,14 @@
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Any
 from datetime import datetime
+from typing import Any, Dict, List
 
-import pandas as pd
 import numpy as np
+import pandas as pd
 
 from src.agent_common.enums import TradeDirection
+
 from .factors import FactorData
 
 

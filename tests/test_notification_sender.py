@@ -15,8 +15,8 @@ import unittest
 from email.header import decode_header, make_header
 from email.utils import parseaddr
 from types import SimpleNamespace
-from unittest import mock
 from typing import Optional
+from unittest import mock
 
 import requests
 
@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from src.config import Config
 from src.notification_sender import (
+    WECHAT_IMAGE_MAX_BYTES,
     AstrbotSender,
     CustomWebhookSender,
     DiscordSender,
@@ -37,7 +38,6 @@ from src.notification_sender import (
     SlackSender,
     TelegramSender,
     WechatSender,
-    WECHAT_IMAGE_MAX_BYTES,
 )
 
 

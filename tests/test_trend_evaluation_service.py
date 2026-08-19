@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """趋势信号回测评估服务测试（walk-forward 命中率 / 分桶校准 / 汇总）。"""
 
+import json
 import os
 import sys
-import json
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
@@ -12,8 +12,8 @@ import pandas as pd
 import pytest
 
 from src.config import Config
-from src.services.trend_evaluation_service import TrendEvaluationService
 from src.services.pre_market_service import _cn_now
+from src.services.trend_evaluation_service import TrendEvaluationService
 from src.storage import DatabaseManager, TrendEvalRecord
 
 
@@ -562,7 +562,7 @@ def test_should_run_now_disabled_when_env_off(eval_db) -> None:
 
 def test_maybe_auto_apply_weight_calibration_once_per_week(eval_db, monkeypatch) -> None:
     """滚动窗口权重校准自动落地：同周最多执行一次（周级游标）。"""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta, timezone
 
     service = TrendEvaluationService(db_manager=eval_db)
     calls = {"n": 0}
@@ -596,7 +596,7 @@ def test_maybe_auto_apply_weight_calibration_once_per_week(eval_db, monkeypatch)
 
 def test_maybe_auto_apply_weight_calibration_failure_fail_open(eval_db, monkeypatch) -> None:
     """自动落地失败仅告警不抛异常，且当周不重复重试。"""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta, timezone
 
     service = TrendEvaluationService(db_manager=eval_db)
     calls = {"n": 0}

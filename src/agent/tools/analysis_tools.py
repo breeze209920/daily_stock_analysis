@@ -9,7 +9,7 @@ Tools:
 import logging
 from typing import Optional
 
-from src.agent.tools.registry import ToolParameter, ToolDefinition
+from src.agent.tools.registry import ToolDefinition, ToolParameter
 
 logger = logging.getLogger(__name__)
 
@@ -196,8 +196,9 @@ calculate_ma_tool = ToolDefinition(
 
 def _handle_get_volume_analysis(stock_code: str, days: int = 30) -> dict:
     """Analyse volume-price patterns over recent trading days."""
-    from src.services.history_loader import load_history_df
     import pandas as pd
+
+    from src.services.history_loader import load_history_df
 
     df, source = load_history_df(stock_code, days=max(days + 20, 60))
 

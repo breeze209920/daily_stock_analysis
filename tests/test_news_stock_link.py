@@ -15,10 +15,10 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 import pytest
 
 from src.services.news_stock_link import (
+    DECAY_HALF_LIFE_HOURS,
+    SCOPE_WEIGHT,
     NewsEvent,
     NewsStockLinkEngine,
-    SCOPE_WEIGHT,
-    DECAY_HALF_LIFE_HOURS,
 )
 
 ENGINE = NewsStockLinkEngine
@@ -287,6 +287,7 @@ def test_load_events_fills_codes_via_tracked_names(monkeypatch):
 
 def test_news_link_api_contract(monkeypatch):
     from fastapi.testclient import TestClient
+
     from api.v1.endpoints import news_link
     from api.v1.router import router as v1_router
 
@@ -345,3 +346,33 @@ def test_news_link_api_contract(monkeypatch):
     # 空代码拒绝
     resp = client.get("/api/v1/news-link/stock/")
     assert resp.status_code == 404  # 路由未匹配，FastAPI 默认行为
+
+
+def test_get_stock_links_resolves_names_via_market_index(monkeypatch):
+    """资讯信号名称回退：个股栏查不到时，从全市场索引补全（修复「未命名」）。"""
+
+    async def fake_events(self, lookback_hours=24, limit=500):
+        return [
+            _event(
+                id="e-index-1",
+                title="深城交 扭亏为盈 利好",
+                source="格隆汇",
+                sentiment="positive",
+                sentiment_score=0.8,
+                ts_codes=["301091"],
+            )
+        ]
+
+    monkeypatch.setattr(ENGINE, "load_events", fake_events)
+    monkeypatch.setattr(ENGINE, "_load_tracked_stocks", staticmethod(lambda: []))
+    monkeypatch.setattr(ENGINE, "load_global_posture", staticmethod(lambda: ("neutral", 0.0)))
+
+    result = asyncio.run(ENGINE().get_stock_links(lookback_hours=24))
+    stocks = result["stocks"]
+    assert stocks and stocks[0]["code"] == "301091"
+    assert stocks[0]["name"] == "深城交"
+    assert stocks[0]["stance"] in ("偏多关注", "观望", "偏空警惕")
+
+    # 单股接口同样补全名称
+    signal = asyncio.run(ENGINE().get_stock_signal("301091"))
+    assert signal["name"] == "深城交"

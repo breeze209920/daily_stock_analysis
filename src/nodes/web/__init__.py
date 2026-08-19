@@ -8,7 +8,7 @@ Web 网关节点
 - 任务分发到 Redis 队列
 """
 
-from .node import WebNode
 from .app import create_app
+from .node import WebNode
 
 __all__ = ["WebNode", "create_app"]

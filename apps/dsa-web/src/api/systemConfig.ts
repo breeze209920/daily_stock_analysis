@@ -170,7 +170,11 @@ export const systemConfigApi = {
     const response = await apiClient.get<Record<string, unknown>>('/api/v1/system/config', {
       params: { include_schema: includeSchema },
     });
-    return toCamelCase<SystemConfigResponse>(response.data);
+    const data = toCamelCase<SystemConfigResponse>(response.data);
+    if (!Array.isArray(data.items)) {
+      data.items = [];
+    }
+    return data;
   },
 
   async exportEnv(): Promise<ExportSystemConfigResponse> {
@@ -189,7 +193,11 @@ export const systemConfigApi = {
 
   async getSetupStatus(): Promise<SetupStatusResponse> {
     const response = await apiClient.get<Record<string, unknown>>('/api/v1/system/config/setup/status');
-    return toCamelCase<SetupStatusResponse>(response.data);
+    const data = toCamelCase<SetupStatusResponse>(response.data);
+    if (!Array.isArray(data.checks)) {
+      data.checks = [];
+    }
+    return data;
   },
 
   async getGenerationBackendStatus(): Promise<GenerationBackendStatusResponse> {
@@ -232,7 +240,11 @@ export const systemConfigApi = {
       '/api/v1/system/config/validate',
       toSnakeValidatePayload(payload),
     );
-    return toCamelCase<ValidateSystemConfigResponse>(response.data);
+    const data = toCamelCase<ValidateSystemConfigResponse>(response.data);
+    if (!Array.isArray(data.issues)) {
+      data.issues = [];
+    }
+    return data;
   },
 
   async importEnv(payload: ImportSystemConfigRequest): Promise<UpdateSystemConfigResponse> {

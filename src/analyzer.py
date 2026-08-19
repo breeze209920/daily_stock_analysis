@@ -16,7 +16,7 @@ import math
 import re
 import time
 from dataclasses import dataclass
-from typing import Optional, Dict, Any, List, Tuple, Callable
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import litellm
 from json_repair import repair_json
@@ -24,8 +24,8 @@ from litellm import Router
 
 from src.agent.llm_adapter import (
     get_thinking_extra_body,
-    resolve_fallback_litellm_wire_models,
     register_fallback_model_pricing,
+    resolve_fallback_litellm_wire_models,
 )
 from src.agent.provider_trace import resolved_model_provider_identity
 from src.agent.skills.defaults import CORE_TRADING_SKILL_POLICY_ZH
@@ -37,6 +37,21 @@ from src.config import (
     get_configured_llm_models,
     resolve_news_window_days,
 )
+from src.data.stock_mapping import STOCK_NAME_MAP
+from src.llm.backend_factory import create_generation_backend
+from src.llm.backend_registry import (
+    LITELLM_BACKEND_ID,
+    LOCAL_CLI_GENERATION_BACKEND_IDS,
+    resolve_generation_backend_id,
+    resolve_generation_fallback_backend_id,
+)
+from src.llm.errors import call_litellm_with_param_recovery
+from src.llm.generation_backend import (
+    GenerationBackend,
+    GenerationError,
+    GenerationErrorCode,
+)
+from src.llm.generation_params import apply_litellm_generation_params
 from src.llm.hermes import (
     HERMES_CHANNEL_NAME,
     build_hermes_redaction_values,
@@ -49,19 +64,11 @@ from src.llm.hermes import (
     route_has_hermes,
     sanitize_hermes_error_text,
 )
-from src.llm.generation_params import apply_litellm_generation_params
-from src.llm.errors import call_litellm_with_param_recovery
-from src.llm.backend_registry import (
-    LOCAL_CLI_GENERATION_BACKEND_IDS,
-    LITELLM_BACKEND_ID,
-    resolve_generation_backend_id,
-    resolve_generation_fallback_backend_id,
-)
-from src.llm.backend_factory import create_generation_backend
-from src.llm.generation_backend import (
-    GenerationBackend,
-    GenerationError,
-    GenerationErrorCode,
+from src.llm.local_cli_backend import redact_diagnostic_text
+from src.llm.provider_cache import (
+    apply_prompt_cache_hints,
+    build_provider_cache_route_context,
+    filter_prompt_cache_telemetry,
 )
 from src.llm.usage import (
     attach_legacy_message_stability_audit,
@@ -70,20 +77,14 @@ from src.llm.usage import (
     normalize_litellm_usage,
     should_persist_usage_telemetry,
 )
-from src.llm.local_cli_backend import redact_diagnostic_text
-from src.llm.provider_cache import (
-    apply_prompt_cache_hints,
-    build_provider_cache_route_context,
-    filter_prompt_cache_telemetry,
-)
-from src.storage import persist_llm_usage
-from src.data.stock_mapping import STOCK_NAME_MAP
+from src.market_context import detect_market, get_market_guidelines, get_market_role
+from src.market_phase_prompt import format_market_phase_prompt_section
 from src.report_language import (
-    get_signal_level,
+    get_chip_unavailable_text,
     get_no_data_text,
     get_placeholder_text,
+    get_signal_level,
     get_unknown_text,
-    get_chip_unavailable_text,
     infer_decision_type_from_advice,
     is_chip_placeholder_value,
     localize_chip_health,
@@ -98,9 +99,8 @@ from src.schemas.decision_scale import (
     score_band_metadata,
 )
 from src.schemas.report_schema import AnalysisReportSchema
-from src.market_context import detect_market, get_market_role, get_market_guidelines
 from src.services.daily_market_context import format_daily_market_context_prompt_section
-from src.market_phase_prompt import format_market_phase_prompt_section
+from src.storage import persist_llm_usage
 
 logger = logging.getLogger(__name__)
 
@@ -290,7 +290,29 @@ class _AllModelsFailedError(Exception):
         self.last_usage = last_usage or {}
 
 
-from src.utils.data_processing import normalize_report_signal_attribution
+from src.utils.data_processing import normalize_report_signal_attribution  # noqa: E402
+
+
+def _is_blank_text(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    return True
+
+
+def _is_invalid_risk_alerts(value: Any) -> bool:
+    return not isinstance(value, list)
+
+
+def _is_invalid_stop_loss(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, (list, tuple, dict)):
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    return False
 
 
 def check_content_integrity(
@@ -307,25 +329,6 @@ def check_content_integrity(
     - Optional fields (e.g., signal_attribution): missing → pass=True and are not added to missing_fields
     """
     missing: List[str] = []
-
-    def _is_blank_text(value: Any) -> bool:
-        if value is None:
-            return True
-        if isinstance(value, str):
-            return not value.strip()
-        return True
-
-    def _is_invalid_risk_alerts(value: Any) -> bool:
-        return not isinstance(value, list)
-
-    def _is_invalid_stop_loss(value: Any) -> bool:
-        if value is None:
-            return True
-        if isinstance(value, (list, tuple, dict)):
-            return True
-        if isinstance(value, str):
-            return not value.strip()
-        return False
 
     if result.sentiment_score is None:
         missing.append("sentiment_score")
@@ -374,25 +377,6 @@ def check_content_integrity(
 
 def apply_placeholder_fill(result: "AnalysisResult", missing_fields: List[str]) -> None:
     """Fill missing mandatory fields with placeholders (in-place). Module-level for pipeline."""
-
-    def _is_blank_text(value: Any) -> bool:
-        if value is None:
-            return True
-        if isinstance(value, str):
-            return not value.strip()
-        return True
-
-    def _is_invalid_risk_alerts(value: Any) -> bool:
-        return not isinstance(value, list)
-
-    def _is_invalid_stop_loss(value: Any) -> bool:
-        if value is None:
-            return True
-        if isinstance(value, (list, tuple, dict)):
-            return True
-        if isinstance(value, str):
-            return not value.strip()
-        return False
 
     report_language = normalize_report_language(getattr(result, "report_language", "zh"))
     placeholder = get_placeholder_text(report_language)
@@ -1696,6 +1680,10 @@ class AnalysisResult:
     ma_analysis: str = ""  # 均线分析（多头/空头排列，金叉/死叉等）
     volume_analysis: str = ""  # 量能分析（放量/缩量，主力动向等）
     pattern_analysis: str = ""  # K线形态分析
+    
+    # ========== 换手率分析 (新增) ==========
+    turnover_analysis: str = ""  # 换手率实战场景及操作建议
+    turnover_category: str = ""  # 换手率区间分类（恐慌出逃/超高风险/高活跃度/中度活跃/低活跃/死寂）
 
     # ========== 基本面分析 ==========
     fundamental_analysis: str = ""  # 基本面综合分析
@@ -1734,6 +1722,9 @@ class AnalysisResult:
     # ========== 基本面上下文（仅运行时，用于通知拼装；不持久化到 to_dict）==========
     fundamental_context: Optional[Dict[str, Any]] = None
 
+    # ========== 定量打分引擎基准 ==========
+    quant_score_result: Optional[Dict[str, Any]] = None
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         return {
@@ -1755,6 +1746,8 @@ class AnalysisResult:
             'ma_analysis': self.ma_analysis,
             'volume_analysis': self.volume_analysis,
             'pattern_analysis': self.pattern_analysis,
+            'turnover_analysis': self.turnover_analysis,
+            'turnover_category': self.turnover_category,
             'fundamental_analysis': self.fundamental_analysis,
             'sector_position': self.sector_position,
             'company_highlights': self.company_highlights,
@@ -1772,6 +1765,7 @@ class AnalysisResult:
             'current_price': self.current_price,
             'change_pct': self.change_pct,
             'model_used': self.model_used,
+            'quant_score_result': self.quant_score_result,
         }
 
     def get_core_conclusion(self) -> str:
@@ -3155,6 +3149,7 @@ class GeminiAnalyzer:
                 def _attach_usage_audit(
                     usage: Dict[str, Any],
                     messages: List[Dict[str, Any]],
+                    usage_provider=usage_provider,
                 ) -> Dict[str, Any]:
                     if audit_context is None:
                         return filter_prompt_cache_telemetry(
@@ -3230,7 +3225,7 @@ class GeminiAnalyzer:
                 if model_stream:
                     try:
                         stream_response = call_litellm_with_param_recovery(
-                            lambda kwargs: self._dispatch_litellm_completion(
+                            lambda kwargs, model=model: self._dispatch_litellm_completion(
                                 model,
                                 kwargs,
                                 config=config,
@@ -3282,21 +3277,32 @@ class GeminiAnalyzer:
                         response_validator(_stream_text)
                     return _stream_text, model, _stream_usage
 
-                response = call_litellm_with_param_recovery(
-                    lambda kwargs: self._dispatch_litellm_completion(
-                        model,
-                        kwargs,
-                        config=config,
-                        use_channel_router=use_channel_router,
-                        router_model_names=router_model_names,
-                    ),
-                    model=model,
-                    call_kwargs=call_kwargs,
-                    model_list=recovery_model_list,
-                    logger=logger,
-                )
-
-                content = self._extract_completion_text(response)
+                # 部分推理模型（如 deepseek v4 系列）偶发返回 200 但 content 为空，
+                # 同模型立即重试一次比直接切下一个模型成功率更高、也更省时。
+                content = ""
+                response = None
+                for _empty_retry in range(2):
+                    response = call_litellm_with_param_recovery(
+                        lambda kwargs, model=model: self._dispatch_litellm_completion(
+                            model,
+                            kwargs,
+                            config=config,
+                            use_channel_router=use_channel_router,
+                            router_model_names=router_model_names,
+                        ),
+                        model=model,
+                        call_kwargs=call_kwargs,
+                        model_list=recovery_model_list,
+                        logger=logger,
+                    )
+                    content = self._extract_completion_text(response)
+                    if content:
+                        break
+                    if _empty_retry == 0:
+                        logger.warning(
+                            "[LiteLLM] %s returned empty content (HTTP 200), retrying same model once",
+                            model,
+                        )
                 if content:
                     usage_messages = None if audit_context is not None else call_kwargs["messages"]
                     usage = self._normalize_usage(
@@ -3365,6 +3371,106 @@ class GeminiAnalyzer:
             logger.error("[generate_text] LLM call failed: %s", exc)
             return None
 
+    def _create_local_engine_analysis_result(
+        self,
+        context: Dict[str, Any],
+        code: str,
+        name: str,
+        report_language: str,
+        reason: Optional[str] = None,
+        synergy_mode: Optional[str] = None,
+        news_context: Optional[str] = None,
+    ) -> AnalysisResult:
+        """使用纯本地确定性量化研报生成器产出完整分析结果，并支持 AIEnhancementOrchestrator 弹性协同。"""
+        from src.core.ai_enhancement_orchestrator import AIEnhancementOrchestrator, SynergyMode
+        from src.reports.local_narrative_generator import LocalNarrativeGenerator
+
+        generator = LocalNarrativeGenerator(default_language=report_language)
+        trend_result = context.get('trend_result') or context.get('trend')
+        kline_prediction = context.get('kline_prediction')
+        quant_score = context.get('quant_score_result') or context.get('quant_score')
+        chip_data = context.get('chip_data') or context.get('chip')
+        fundamental_context = context.get('fundamental') or context.get('fundamental_context')
+        realtime_quote = context.get('realtime')
+        market_phase_ctx = context.get('market_phase_context')
+        factor_metrics = context.get('factors') or {}
+
+        local_narrative = generator.generate_narrative(
+            code=code,
+            name=name,
+            trend_result=trend_result,
+            kline_prediction=kline_prediction,
+            quant_score=quant_score,
+            chip_data=chip_data,
+            fundamental_context=fundamental_context,
+            realtime_quote=realtime_quote,
+            market_phase_context=market_phase_ctx,
+            factor_metrics=factor_metrics,
+            language=report_language,
+        )
+
+        # 挂载 AI 协同增强编排
+        target_mode = SynergyMode.LOCAL_ONLY
+        if synergy_mode in ("ai_polish", SynergyMode.AI_POLISH.value):
+            target_mode = SynergyMode.AI_POLISH
+        elif synergy_mode in ("ai_deep_dive", SynergyMode.AI_DEEP_DIVE.value):
+            target_mode = SynergyMode.AI_DEEP_DIVE
+
+        orchestrator = AIEnhancementOrchestrator(default_mode=target_mode)
+        narrative = orchestrator.orchestrate(
+            code=code,
+            name=name,
+            local_narrative=local_narrative,
+            news_context=news_context,
+            fundamental_context=fundamental_context,
+            llm_caller=self.generate_text if target_mode != SynergyMode.LOCAL_ONLY else None,
+            mode=target_mode,
+        )
+
+        cur_price = None
+        change_pct = None
+        if realtime_quote and isinstance(realtime_quote, dict):
+            cur_price = realtime_quote.get('price') or realtime_quote.get('current_price')
+            change_pct = realtime_quote.get('change_pct') or realtime_quote.get('change_percent')
+        elif trend_result and hasattr(trend_result, 'current_price'):
+            cur_price = getattr(trend_result, 'current_price', None)
+            change_pct = getattr(trend_result, 'change_pct', None)
+
+        enhancement_status = narrative.get('enhancement_status', 'local_baseline')
+        if enhancement_status and enhancement_status != "local_baseline":
+            model_used_str = f"local_engine/v4.0_quant({enhancement_status})"
+        else:
+            model_used_str = "local_engine/v4.0_quant"
+
+        return AnalysisResult(
+            code=code,
+            name=name,
+            sentiment_score=narrative.get('sentiment_score', 50),
+            trend_prediction=narrative.get('trend_prediction', '震荡'),
+            operation_advice=narrative.get('operation_advice', '持有'),
+            decision_type=narrative.get('decision_type', 'hold'),
+            confidence_level=narrative.get('confidence_level', '中'),
+            report_language=report_language,
+            action=narrative.get('action'),
+            dashboard=narrative.get('dashboard'),
+            trend_analysis=narrative.get('trend_analysis', ''),
+            short_term_outlook=narrative.get('short_term_outlook', ''),
+            medium_term_outlook=narrative.get('medium_term_outlook', ''),
+            technical_analysis=narrative.get('technical_analysis', ''),
+            ma_analysis=narrative.get('ma_analysis', ''),
+            volume_analysis=narrative.get('volume_analysis', ''),
+            pattern_analysis=narrative.get('pattern_analysis', ''),
+            turnover_analysis=narrative.get('turnover_analysis', ''),
+            key_points=narrative.get('key_points', ''),
+            buy_reason=narrative.get('buy_reason', ''),
+            risk_warning=narrative.get('risk_warning', ''),
+            analysis_summary=narrative.get('analysis_summary', ''),
+            current_price=cur_price,
+            change_pct=change_pct,
+            model_used=model_used_str,
+            success=True,
+        )
+
     def analyze(
         self,
         context: Dict[str, Any],
@@ -3375,13 +3481,13 @@ class GeminiAnalyzer:
     ) -> AnalysisResult:
         """
         分析单只股票
-        
+
         流程：
         1. 格式化输入数据（技术面 + 新闻）
         2. 调用 Gemini API（带重试和模型切换）
         3. 解析 JSON 响应
         4. 返回结构化结果
-        
+
         Args:
             context: 从 storage.get_analysis_context() 获取的上下文数据
             news_context: 预先搜索的新闻内容（可选）
@@ -3403,13 +3509,6 @@ class GeminiAnalyzer:
         system_prompt = self._get_analysis_system_prompt(report_language, stock_code=code)
         skill_instructions, default_skill_policy, use_legacy_default_prompt = self._get_skill_prompt_sections()
 
-        # 请求前增加延时（防止连续请求触发限流）
-        request_delay = config.gemini_request_delay
-        if request_delay > 0:
-            logger.debug(f"[LLM] 请求前等待 {request_delay:.1f} 秒...")
-            _emit_progress(65, f"{code}：LLM 请求前等待 {request_delay:.1f} 秒")
-            time.sleep(request_delay)
-
         # 优先从上下文获取股票名称（由 main.py 传入）
         name = context.get('stock_name')
         if not name or name.startswith('股票'):
@@ -3420,8 +3519,25 @@ class GeminiAnalyzer:
                 # 最后从映射表获取
                 name = STOCK_NAME_MAP.get(code, f'股票{code}')
 
+        # 1. 检查是否开启纯本地执行模式 (Pure Local Engine Mode)
+        engine_mode = getattr(config, "engine_execution_mode", "hybrid_enhanced")
+        if engine_mode == "pure_local":
+            logger.info("[Analyzer] 纯本地模式生效，跳过外部 LLM API，直接调用本地确定性量化研报引擎: %s(%s)", name, code)
+            _emit_progress(100, f"{name}：本地量化引擎分析完成")
+            return self._create_local_engine_analysis_result(context, code, name, report_language, reason="pure_local_mode")
+
+        # 请求前增加延时（防止连续请求触发限流）
+        request_delay = config.gemini_request_delay
+        if request_delay > 0:
+            logger.debug(f"[LLM] 请求前等待 {request_delay:.1f} 秒...")
+            _emit_progress(65, f"{code}：LLM 请求前等待 {request_delay:.1f} 秒")
+            time.sleep(request_delay)
+
         backend_error = self.get_generation_backend_config_error()
         if backend_error is not None and not self._can_use_generation_fallback(backend_error):
+            if getattr(config, "enable_local_engine_fallback", True):
+                logger.warning("[Analyzer] 生成后端配置异常 (%s)，平滑降级为本地量化引擎自主计算", backend_error.error_code.value)
+                return self._create_local_engine_analysis_result(context, code, name, report_language, reason=backend_error.error_code.value)
             details = backend_error.details or {}
             field = str(details.get("field") or "GENERATION_BACKEND")
             requested_backend = str(details.get("requested_backend") or backend_error.backend)
@@ -3470,8 +3586,12 @@ class GeminiAnalyzer:
                 report_language=report_language,
             )
 
-        # 如果模型不可用，返回默认结果
+        # 如果模型不可用，检查是否平滑降级到本地量化引擎
         if not self.is_available():
+            if getattr(config, "enable_local_engine_fallback", True):
+                logger.info("[Analyzer] LLM 未配置/不可用，已自动平滑切换至本地量化引擎: %s(%s)", name, code)
+                return self._create_local_engine_analysis_result(context, code, name, report_language, reason="no_llm_api_configured")
+
             return AnalysisResult(
                 code=code,
                 name=name,
@@ -3664,6 +3784,10 @@ class GeminiAnalyzer:
         except Exception as e:
             safe_error = self._sanitize_hermes_exception_text(e)
             logger.error("AI 分析 %s(%s) 失败: %s", name, code, safe_error)
+            if getattr(config, "enable_local_engine_fallback", True):
+                logger.warning("[Analyzer] LLM 调用异常 (%s)，平滑降级为本地量化引擎自主计算: %s(%s)", safe_error[:60], name, code)
+                return self._create_local_engine_analysis_result(context, code, name, report_language, reason=f"llm_exception: {safe_error[:60]}")
+
             return AnalysisResult(
                 code=code,
                 name=name,
@@ -3787,6 +3911,20 @@ class GeminiAnalyzer:
 | 均线形态 | {context.get('ma_status', unknown_text)} | 多头/空头/缠绕 |
 """
 
+        # 注入定量打分引擎结果 (如果有)
+        quant_res = context.get('quant_score_result')
+        if quant_res:
+            prompt += f"""
+### 量化打分与回测基准 (Quantitative Benchmark)
+> 🚨 **AI 决策强制约束**：你的最终 decision_type 必须以此量化基准为核心参考。
+| 指标 | 数值/结果 | 说明 |
+|------|-----------|------|
+| **综合量化得分** | **{quant_res.get('score')} / 100** | 综合技术面、基本面与机器学习 |
+| 历史一年胜率估算 | {quant_res.get('win_rate')} | 基于该得分的回测胜率估算 |
+| 推荐基础决策 | {quant_res.get('decision').upper()} | 模型给出的买卖建议 |
+| 打分归因 | {quant_res.get('rationale')} | |
+"""
+
         # 添加 MACD 和 RSI
         trend_data = context.get('trend_analysis', {})
         macd_bar = trend_data.get('macd_bar', 'N/A')
@@ -3901,7 +4039,7 @@ class GeminiAnalyzer:
             if isinstance(_hist_bars, list) and len(_hist_bars) >= 5:
                 _recent = _hist_bars[-10:]  # 取最近10日
                 _kline_rows = []
-                for i, bar in enumerate(_recent):
+                for _i, bar in enumerate(_recent):
                     if isinstance(bar, dict):
                         _bar_date  = str(bar.get('date', bar.get('trade_date', '')))[-5:]
                         _bar_close = bar.get('close', bar.get('price', 'N/A'))
@@ -3923,7 +4061,7 @@ class GeminiAnalyzer:
                         _kline_rows.append(f"| {_bar_date} | {_bar_close} | {_arrow}{_bar_pct_s} | {_bar_vol_s} |")
 
                 if _kline_rows:
-                    prompt += f"""
+                    prompt += """
 ### 近10日K线摘要（趋势形态参考）
 | 日期 | 收盘价 | 涨跌幅 | 量比 |
 |------|--------|--------|------|
@@ -4156,7 +4294,7 @@ class GeminiAnalyzer:
                     yang_info = (
                         f"✅ 近期有大阳线 {big_yang_pct:.1f}%（{big_yang_days}日前）"
                         if has_big_yang
-                        else f"❌ 近10日无≥5%大阳线"
+                        else "❌ 近10日无≥5%大阳线"
                     )
                     break_info = (
                         f"⚠️ 已跌破MA5 连续{days_below_ma5}日"
@@ -4384,7 +4522,7 @@ class GeminiAnalyzer:
 如果上方显示的股票名称为"股票{code}"或不正确，请在分析开头**明确输出该股票的正确中文全称**。
 """
         if use_legacy_default_prompt:
-            prompt += f"""
+            prompt += """
 
 ### 重点关注（必须明确回答）：
 1. ❓ 是否满足 MA5>MA10>MA20 多头排列？
@@ -4394,7 +4532,7 @@ class GeminiAnalyzer:
 5. ❓ 消息面有无重大利空？（减持、处罚、业绩变脸等）
 """
         else:
-            prompt += f"""
+            prompt += """
 
 ### 重点关注（必须明确回答）：
 1. ❓ 当前结构是否满足激活技能的关键触发条件？

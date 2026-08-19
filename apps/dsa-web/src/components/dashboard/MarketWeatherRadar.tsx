@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { TrendingUp, TrendingDown, Minus, Sparkles, Pin, PinOff } from 'lucide-react';
+import { TrendingUp, TrendingDown, Minus, Sparkles, Pin, PinOff, Globe } from 'lucide-react';
+
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { UiLanguageToggle } from '../i18n/UiLanguageToggle';
 import { ThemeToggle } from '../theme/ThemeToggle';
@@ -232,12 +233,18 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
 
   const fetchPredictionData = React.useCallback(async () => {
     try {
+      const targetIndex = import.meta.env.VITE_MARKET_INDEX || 'sh000001';
+      const predLen = Number(import.meta.env.VITE_MARKET_PRED_LEN || 3);
+      const lookback = Number(import.meta.env.VITE_MARKET_LOOKBACK || 60);
+      const modelType = import.meta.env.VITE_FORECAST_MODEL || 'kronos-mini';
+      const sampleCount = Number(import.meta.env.VITE_FORECAST_SAMPLES || 1);
+
       const res = await analysisApi.forecast({
-        stockCode: 'sh000001',
-        predLen: 3,
-        lookback: 60,
-        modelType: 'kronos-mini',
-        sampleCount: 1,
+        stockCode: targetIndex,
+        predLen: predLen,
+        lookback: lookback,
+        modelType: modelType,
+        sampleCount: sampleCount,
       });
       if (res.success) {
         setPrediction(res);
@@ -260,7 +267,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   useEffect(() => {
     if (prevRefreshKey.current !== refreshKey) {
       prevRefreshKey.current = refreshKey;
-      void handleRefresh();
+      setTimeout(() => { void handleRefresh(); }, 0);
     }
   }, [refreshKey, handleRefresh]);
 
@@ -399,7 +406,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         {/* ── 中间内容区 ── */}
         <div className="flex-1 min-w-0 flex flex-col gap-1">
 
-          {/* 行1：天气标签 + 趋势 + 右侧控制按钮 */}
+          {/* 行1：天气标签 + 全球风向 + 趋势 + 右侧控制按钮 */}
           <div className="flex items-center gap-1.5 flex-wrap">
             {/* 大盘天气标签（桌面显示文字，手机仅图标） */}
             <span className="hidden sm:inline text-[10px] font-semibold tracking-widest uppercase text-muted-text/60 mr-0.5">
@@ -408,6 +415,25 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
             {weather && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-surface/40 border border-border/30 text-[10px] sm:text-[11px] font-semibold text-foreground backdrop-blur-sm">
                 {weather.status === 'sunny' ? '☀️ 晴' : weather.status === 'cloudy' ? '⛅ 多云' : weather.status === 'rain' ? '🌧️ 雨' : '⛈️ 暴风雨'}
+              </span>
+            )}
+            {/* 全球风向胶囊 */}
+            {weather?.global_context && (
+              <span
+                title={weather.global_context.transmission_summary}
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] sm:text-[11px] font-semibold backdrop-blur-sm ${
+                  weather.global_context.risk_posture === 'risk_on'
+                    ? 'bg-red-500/10 text-red-500 border-red-500/25'
+                    : weather.global_context.risk_posture === 'risk_off'
+                    ? 'bg-green-500/10 text-green-500 border-green-500/25'
+                    : 'bg-amber-500/10 text-amber-400 border-amber-500/25'
+                }`}
+              >
+                <Globe className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                <span>{weather.global_context.posture_label}</span>
+                <span className="font-mono text-[9px] opacity-80">
+                  {weather.global_context.global_score > 0 ? '+' : ''}{weather.global_context.global_score.toFixed(2)}
+                </span>
               </span>
             )}
             {/* 趋势 */}
@@ -471,7 +497,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
             {weather ? weather.description : getSentimentText(score)}
           </p>
 
-          {/* 行3：信号灯 横向 pill 行 */}
+          {/* 行3：信号灯 横向 pill 行 + 外围核心驱动 */}
           <div className="flex items-center gap-1.5 flex-wrap">
             {signals.map((sig) => (
               <span
@@ -490,8 +516,23 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
                 <MiniSparkline scores={historyScores} color={theme.arc} />
               </span>
             )}
+            {/* 外围核心驱动微标签 */}
+            {weather?.global_context?.drivers && weather.global_context.drivers.length > 0 && (
+              <div className="hidden md:flex items-center gap-1 flex-wrap pl-1 border-l border-border/20">
+                <span className="text-[9px] text-muted-text/70">外围:</span>
+                {weather.global_context.drivers.slice(0, 3).map((d) => (
+                  <span key={d.code} className="inline-flex items-center gap-0.5 px-1 py-px rounded bg-surface/40 border border-border/20 text-[9px] font-mono">
+                    <span className="text-muted-text">{d.name}</span>
+                    <span className={d.change_pct > 0 ? 'text-red-500 font-semibold' : d.change_pct < 0 ? 'text-green-500 font-semibold' : 'text-muted-text'}>
+                      {d.change_pct > 0 ? '+' : ''}{d.change_pct.toFixed(2)}%
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
+
 
         {/* ── 桌面右侧 children 系统控制区 ── */}
         {children && (

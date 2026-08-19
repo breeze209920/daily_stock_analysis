@@ -6,31 +6,31 @@
 """
 
 import asyncio
-from typing import Optional, List, Type
+from typing import List, Optional, Type
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from src.agent_core.base import BaseNode, ScheduledJob
+from src.agent_core.managers import data_source_manager, llm_manager, mongo_manager, redis_manager
 from src.agent_core.protocols import NodeType
-from src.agent_core.managers import redis_manager, mongo_manager, data_source_manager, llm_manager
 
 # 数据采集器 (Collectors)
 from .collectors import (
-    StockBasicCollector,
-    StockDailyCollector,
     DailyBasicCollector,
-    IndexBasicCollector,
-    IndexDailyCollector,
-    MoneyflowIndustryCollector,
-    MoneyflowConceptCollector,
-    LimitListCollector,
-    StockNewsCollector,
     FinaIndicatorCollector,
     HotNewsCollector,
+    IndexBasicCollector,
+    IndexDailyCollector,
+    LimitListCollector,
+    MoneyflowConceptCollector,
+    MoneyflowIndustryCollector,
+    ReviewDataCollector,
+    StockBasicCollector,
+    StockDailyCollector,
+    StockNewsCollector,
     # 复盘相关
     ThsSectorCollector,
-    ReviewDataCollector,
 )
 
 # 处理任务 (Tasks)

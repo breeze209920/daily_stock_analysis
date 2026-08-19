@@ -21,14 +21,13 @@
 - review_northbound: 北向资金
 """
 
-from typing import Dict, Any, List, Tuple
-from datetime import datetime, timedelta
 import asyncio
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Tuple
 
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
 from src.agent_core.managers import data_source_manager, mongo_manager
-
+from src.agent_core.settings import settings
 
 # 子采集器配置：(名称, 集合名, API方法, 索引定义)
 REVIEW_SUB_COLLECTORS: List[Tuple[str, str, str, List[Tuple]]] = [
@@ -172,7 +171,7 @@ class ReviewDataCollector(BaseCollector):
         self.logger.info("Creating review data indexes...")
         db = mongo_manager.db
 
-        for name, collection_name, _, indexes in REVIEW_SUB_COLLECTORS:
+        for _name, collection_name, _, indexes in REVIEW_SUB_COLLECTORS:
             collection = db[collection_name]
             for index_keys, index_opts in indexes:
                 try:

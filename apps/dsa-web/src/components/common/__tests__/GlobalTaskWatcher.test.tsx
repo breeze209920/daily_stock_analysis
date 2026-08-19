@@ -19,13 +19,11 @@ const {
 }));
 
 const swrData: { value: any } = { value: null };
-let swrCalls = 0;
 
 vi.mock('swr', () => ({
   default: (key: unknown, fetcher: () => unknown) => {
     void key;
     void fetcher;
-    swrCalls += 1;
     return { data: swrData.value, mutate: mutateMock };
   },
   mutate: mutateMock,
@@ -71,7 +69,6 @@ describe('GlobalTaskWatcher', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     swrData.value = null;
-    swrCalls = 0;
     vi.spyOn(notification, 'success').mockImplementation((() => {}) as never);
     vi.spyOn(notification, 'error').mockImplementation((() => {}) as never);
     vi.spyOn(notification, 'warning').mockImplementation((() => {}) as never);

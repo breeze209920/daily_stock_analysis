@@ -5,17 +5,17 @@
 职责：
 1. 发送自定义 Webhook 消息
 """
-import logging
 import json
+import logging
 import time
 from string import Template
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import requests
 
 from src.config import Config
 from src.formatters import chunk_content_by_max_bytes, slice_at_max_bytes
-
+from src.notification_contracts import classify_http_exception
 
 logger = logging.getLogger(__name__)
 
@@ -182,9 +182,9 @@ class CustomWebhookSender:
                     "success": False,
                     "message": f"自定义 Webhook {index + 1} 测试异常: {exc}",
                     "target": url,
-                    "error_code": self._classify_custom_webhook_exception(exc)[0],
+                    "error_code": classify_http_exception(exc)[0],
                     "stage": "notification_send",
-                    "retryable": self._classify_custom_webhook_exception(exc)[1],
+                    "retryable": classify_http_exception(exc)[1],
                     "latency_ms": None,
                     "http_status": None,
                 })
@@ -216,7 +216,7 @@ class CustomWebhookSender:
                 verify=self._webhook_verify_ssl,
             )
         except Exception as exc:
-            error_code, retryable = self._classify_custom_webhook_exception(exc)
+            error_code, retryable = classify_http_exception(exc)
             return {
                 "channel": "custom",
                 "success": False,
@@ -255,16 +255,6 @@ class CustomWebhookSender:
             "latency_ms": latency_ms,
             "http_status": response.status_code,
         }
-
-    @staticmethod
-    def _classify_custom_webhook_exception(exc: Exception) -> Tuple[str, bool]:
-        if isinstance(exc, requests.exceptions.Timeout):
-            return "timeout", True
-        if isinstance(exc, requests.exceptions.ConnectionError):
-            return "network_error", True
-        if isinstance(exc, requests.exceptions.RequestException):
-            return "network_error", True
-        return "unexpected_error", False
 
     def _build_custom_webhook_payload(self, url: str, content: str) -> dict:
         """

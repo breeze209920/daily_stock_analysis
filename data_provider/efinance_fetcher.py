@@ -25,18 +25,19 @@ import os
 import random
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 import requests  # 引入 requests 以捕获异常
 from tenacity import (
+    before_sleep_log,
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
-    before_sleep_log,
 )
 
 # Timeout (seconds) for efinance library calls that go through eastmoney APIs
@@ -50,24 +51,29 @@ except (ValueError, TypeError):
     )
     _EF_CALL_TIMEOUT = 5
 
-from src.patches.eastmoney_patch import eastmoney_patch
 from src.config import get_config
+from src.patches.eastmoney_patch import eastmoney_patch
+
 from .base import (
+    STANDARD_COLUMNS,
     BaseFetcher,
     DataFetchError,
     RateLimitError,
-    STANDARD_COLUMNS,
-    is_bse_code,
-    is_st_stock,
-    is_kc_cy_stock,
-    normalize_stock_code,
     _is_hk_market,
+    is_bse_code,
+    is_kc_cy_stock,
+    is_st_stock,
+    normalize_stock_code,
+)
+from .base import (
     _is_etf_code as _is_a_share_etf_code,
 )
 from .realtime_types import (
-    UnifiedRealtimeQuote, RealtimeSource,
+    RealtimeSource,
+    UnifiedRealtimeQuote,
     get_realtime_circuit_breaker,
-    safe_float, safe_int  # 使用统一的类型转换函数
+    safe_float,  # 使用统一的类型转换函数
+    safe_int,
 )
 
 
@@ -317,11 +323,18 @@ class EfinanceFetcher(BaseFetcher):
         """
         设置随机 User-Agent
 
-        通过修改 requests Session 的 headers 实现
+        efinance 每次调用都显式携带 common.config.EASTMONEY_REQUEST_HEADERS，
+        直接改写该模块级请求头字典才会生效（requests Session 头会被调用级覆盖）。
         这是关键的反爬策略之一
         """
         try:
             random_ua = random.choice(USER_AGENTS)
+            try:
+                from efinance.common.config import EASTMONEY_REQUEST_HEADERS
+                EASTMONEY_REQUEST_HEADERS["User-Agent"] = random_ua
+            except ImportError:
+                # efinance 结构变化时退化为无害 no-op，不阻断数据拉取
+                pass
             logger.debug(f"设置 User-Agent: {random_ua[:50]}...")
         except Exception as e:
             logger.debug(f"设置 User-Agent 失败: {e}")
@@ -472,6 +485,49 @@ class EfinanceFetcher(BaseFetcher):
             logger.error(failure_message)
             raise DataFetchError(f"efinance 获取数据失败: {failure_message}") from e
 
+    def _fetch_raw_minute_data(self, stock_code: str, days: int = 1, interval: str = '1m') -> pd.DataFrame:
+        """
+        获取分钟级历史数据 (Efinance)
+        klt 映射: '1m':1, '5m':5, '15m':15, '30m':30, '60m':60
+        """
+        import datetime
+
+        import efinance as ef
+        
+        klt_map = {'1m': 1, '5m': 5, '15m': 15, '30m': 30, '60m': 60}
+        klt = klt_map.get(interval, 1)
+
+        self._set_random_user_agent()
+        self._enforce_rate_limit()
+
+        # 根据 days 计算 beg
+        end_dt = datetime.datetime.now()
+        beg_dt = end_dt - datetime.timedelta(days=days*2) # 多取几天以应对非交易日
+        beg_date = beg_dt.strftime('%Y%m%d')
+        end_date_fmt = end_dt.strftime('%Y%m%d')
+
+        logger.info(f"[API调用] ef.stock.get_quote_history(stock_codes={stock_code}, "
+                   f"beg={beg_date}, end={end_date_fmt}, klt={klt}, fqt=1)")
+
+        try:
+            df = _ef_call_with_timeout(
+                ef.stock.get_quote_history,
+                stock_codes=stock_code,
+                beg=beg_date,
+                end=end_date_fmt,
+                klt=klt,
+                fqt=1,
+                timeout=30,
+            )
+
+            if df is None or df.empty:
+                return pd.DataFrame()
+            return df
+
+        except Exception as e:
+            logger.error(f"[API错误] efinance 分钟数据获取失败 {stock_code}: {e}")
+            raise DataFetchError(f"efinance 分钟数据获取失败: {e}") from e
+
     def _fetch_etf_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
         """
         获取 ETF 基金历史数据
@@ -588,6 +644,7 @@ class EfinanceFetcher(BaseFetcher):
             '成交量': 'volume',
             '成交额': 'amount',
             '涨跌幅': 'pct_chg',
+            '换手率': 'turnover_rate',
             '股票代码': 'code',
             '股票名称': 'name',
         }
@@ -612,8 +669,8 @@ class EfinanceFetcher(BaseFetcher):
         if 'code' not in df.columns:
             df['code'] = stock_code
 
-        # 只保留需要的列
-        keep_cols = ['code'] + STANDARD_COLUMNS
+        # 只保留需要的列（turnover_rate 若数据源提供则透传，缺省不影响）
+        keep_cols = ['code'] + STANDARD_COLUMNS + (['turnover_rate'] if 'turnover_rate' in df.columns else [])
         existing_cols = [col for col in keep_cols if col in df.columns]
         df = df[existing_cols]
 
@@ -995,7 +1052,7 @@ class EfinanceFetcher(BaseFetcher):
 
         for code, name, current_price, pre_close, amount in zip(
             df[code_col], df[name_col], df[close_col], df[pre_close_col], df[amount_col]
-        ):
+        , strict=False):
 
             # 停牌过滤 efinance 的停牌数据有时候会缺失价格显示为 '-'，em 显示为none
             if pd.isna(current_price) or pd.isna(pre_close) or current_price in ['-'] or pre_close in ['-'] or amount == 0:

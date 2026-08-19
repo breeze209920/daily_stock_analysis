@@ -6,7 +6,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Optional
 
-
 CANONICAL_DECISION_SCALE_VERSION = "decision-scale-v1"
 
 

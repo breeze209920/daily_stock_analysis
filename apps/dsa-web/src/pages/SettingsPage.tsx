@@ -1,14 +1,15 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ChevronDown, CircleAlert, CircleDashed, Clock, Play, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { useAuth, useSystemConfig } from '../hooks';
+import { CheckCircle2, ChevronDown, CircleAlert, CircleDashed, Clock, Play, Plus, RefreshCw, Trash2, FolderTree } from 'lucide-react';
+import { useAuth, useSystemConfig, useMobileUpdate } from '../hooks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { createParsedApiError, getParsedApiError, type ParsedApiError } from '../api/error';
 import { analysisApi } from '../api/analysis';
 import { alphasiftApi, notifyAlphaSiftConfigChanged, notifySystemConfigChanged } from '../api/alphasift';
 import { systemConfigApi } from '../api/systemConfig';
-import { systemApi } from '../api/system';
+import { clearSystemCache } from '../utils/systemCache';
 import { ApiErrorAlert, Button, ConfirmDialog, EmptyState } from '../components/common';
+import { StockCategoryManager } from '../components/category';
 import {
   AuthSettingsCard,
   ChangePasswordCard,
@@ -855,6 +856,7 @@ const SettingsPage: React.FC = () => {
   const [isImportingEnv, setIsImportingEnv] = useState(false);
   const [isUpdatingAlphaSift, setIsUpdatingAlphaSift] = useState(false);
   const [showImportConfirm, setShowImportConfirm] = useState(false);
+  const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState(false);
   const [desktopUpdateState, setDesktopUpdateState] = useState<DesktopUpdateState | null>(null);
   const [isCheckingDesktopUpdate, setIsCheckingDesktopUpdate] = useState(false);
   const [schedulerStatusRefreshToken, setSchedulerStatusRefreshToken] = useState(0);
@@ -868,7 +870,7 @@ const SettingsPage: React.FC = () => {
   const [setupSmokeSuccess, setSetupSmokeSuccess] = useState('');
   const [llmChannelDraftItems, setLlmChannelDraftItems] = useState<SystemConfigUpdateItem[]>([]);
   const [isClearingCache, setIsClearingCache] = useState(false);
-  const [clearCacheStatus, setClearCacheStatus] = useState<'idle' | 'success' | 'error'>('idle');
+  const [clearCacheStatus, setClearCacheStatus] = useState<'idle' | 'clearing' | 'success' | 'error'>('idle');
   const clearCacheTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const envBackupImportRef = useRef<HTMLInputElement | null>(null);
   const setupStatusRequestIdRef = useRef(0);
@@ -957,9 +959,10 @@ const SettingsPage: React.FC = () => {
 
   // 组件卸载时清理清缓存计时器，避免在已卸载组件上调用 setState 或 reload
   useEffect(() => {
+    const timer = clearCacheTimerRef.current;
     return () => {
-      if (clearCacheTimerRef.current) {
-        clearTimeout(clearCacheTimerRef.current);
+      if (timer) {
+        clearTimeout(timer);
       }
     };
   }, []);
@@ -1250,66 +1253,14 @@ const SettingsPage: React.FC = () => {
   const handleClearCache = async () => {
     if (isClearingCache) return;
     setIsClearingCache(true);
-    setClearCacheStatus('idle');
     if (clearCacheTimerRef.current) clearTimeout(clearCacheTimerRef.current);
 
-    try {
-      // 1. localStorage
-      try { localStorage.clear(); } catch { /* 某些 WebView 沙盒中可能受限 */ }
-
-      // 2. sessionStorage
-      try { sessionStorage.clear(); } catch { /* 同上 */ }
-
-      // 3. Service Worker Cache API（Web / PWA / Electron Renderer）
-      if (typeof caches !== 'undefined') {
-        try {
-          const keys = await caches.keys();
-          await Promise.all(keys.map((k) => caches.delete(k)));
-        } catch { /* 隐身模式或受限环境可能无权访问 */ }
-      }
-
-      // 4. IndexedDB：列出全部数据库并删除
-      if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
-        try {
-          const dbs = await indexedDB.databases();
-          await Promise.all(
-            dbs.map((db) =>
-              db.name
-                ? new Promise<void>((res, rej) => {
-                    const req = indexedDB.deleteDatabase(db.name!);
-                    req.onsuccess = () => res();
-                    req.onerror = () => rej(req.error);
-                    req.onblocked = () => res(); // 不阻塞主流程
-                  })
-                : Promise.resolve(),
-            ),
-          );
-        } catch { /* 不支持时静默跳过 */ }
-      }
-
-      // 5. 注销所有 Service Worker（确保 SW 缓存彻底失效）
-      if ('serviceWorker' in navigator) {
-        try {
-          const registrations = await navigator.serviceWorker.getRegistrations();
-          await Promise.all(registrations.map((r) => r.unregister()));
-        } catch { /* 静默跳过 */ }
-      }
-
-      // 6. 后端系统缓存（大盘天气 / 股票指数等），确保刷新后首页各模块拿到最新数据
-      try { await systemApi.clearCache(); } catch { /* 网络异常时忽略：前端缓存已清理，页面照常刷新 */ }
-
-      setClearCacheStatus('success');
-      // 1.5 秒后强制刷新页面，让所有缓存状态完全重置
-      clearCacheTimerRef.current = setTimeout(() => {
-        window.location.reload();
-      }, 1500);
-    } catch {
-      setClearCacheStatus('error');
-      clearCacheTimerRef.current = setTimeout(() => {
-        setClearCacheStatus('idle');
+    await clearSystemCache((status) => {
+      setClearCacheStatus(status);
+      if (status === 'error' || status === 'idle') {
         setIsClearingCache(false);
-      }, 3000);
-    }
+      }
+    });
   };
 
   const handleSaveConfig = async () => {
@@ -1440,6 +1391,43 @@ const SettingsPage: React.FC = () => {
   };
 
   const desktopUpdateNotice = getDesktopUpdateNotice(desktopUpdateState, t);
+  const { isNative, updateState: mobileUpdateState, checkForUpdates: checkMobileUpdate } = useMobileUpdate();
+
+  const getMobileUpdateNotice = () => {
+    if (mobileUpdateState.status === 'update-available') {
+      return {
+        title: '发现新版本',
+        message: mobileUpdateState.message,
+        variant: 'warning' as const,
+        actionLabel: '前往下载',
+        actionKind: 'release',
+      };
+    }
+    if (mobileUpdateState.status === 'checking') {
+      return {
+        title: '检查中',
+        message: mobileUpdateState.message,
+        variant: 'warning' as const,
+      };
+    }
+    if (mobileUpdateState.status === 'error') {
+      return {
+        title: '检查更新失败',
+        message: mobileUpdateState.message,
+        variant: 'error' as const,
+      };
+    }
+    if (mobileUpdateState.status === 'up-to-date') {
+      return {
+        title: '已是最新版本',
+        message: mobileUpdateState.message,
+        variant: 'success' as const,
+      };
+    }
+    return null;
+  };
+  const mobileUpdateNotice = getMobileUpdateNotice();
+
   const shouldGuardActiveConfigPanel = activeCategory === 'notification' || activeCategory === 'agent';
   const activeConfigPanelErrorTitle = activeCategory === 'agent' ? t('settings.agentSettings') : t('settings.notificationSettings');
   const settingsPanelDiagnosticHint = isDesktopRuntime
@@ -1553,6 +1541,19 @@ const SettingsPage: React.FC = () => {
                   清系统缓存
                 </>
               )}
+            </Button>
+            {/* ── 日志 ── */}
+            <Button
+              type="button"
+              variant="settings-secondary"
+              onClick={() => window.dispatchEvent(new Event('toggle-debug-console'))}
+              title="查看系统日志"
+              className="flex items-center gap-1.5 transition-colors"
+            >
+              <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+              </svg>
+              日志
             </Button>
             {/* ── 重置草稿 ── */}
             <Button
@@ -1779,6 +1780,43 @@ const SettingsPage: React.FC = () => {
                     )}
                   </div>
                 ) : null}
+                {isNative ? (
+                  <div className="mt-4 space-y-3 rounded-2xl border settings-border bg-background/30 px-4 py-4">
+                    <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                      <div>
+                        <p className="text-sm font-medium text-foreground">移动端更新</p>
+                        <p className="text-xs leading-6 text-muted-text">
+                          检查移动端是否发布了新的版本。
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="settings-secondary"
+                        onClick={() => void checkMobileUpdate(true)}
+                        disabled={mobileUpdateState.status === 'checking'}
+                        isLoading={mobileUpdateState.status === 'checking'}
+                        loadingText="检查中..."
+                      >
+                        检查移动端更新
+                      </Button>
+                    </div>
+                    {mobileUpdateNotice ? (
+                      <SettingsAlert
+                        title={mobileUpdateNotice.title}
+                        message={mobileUpdateNotice.message}
+                        variant={mobileUpdateNotice.variant}
+                        actionLabel={mobileUpdateNotice.actionLabel}
+                        onAction={mobileUpdateNotice.actionLabel ? () => {
+                          window.open(mobileUpdateState.releaseUrl, '_blank');
+                        } : undefined}
+                      />
+                    ) : (
+                      <p className="text-xs leading-6 text-muted-text">
+                        暂无更新状态
+                      </p>
+                    )}
+                  </div>
+                ) : null}
                 {WEB_BUILD_INFO.isFallbackVersion ? (
                   <p className="text-xs leading-6 text-amber-700 dark:text-amber-300">
                     {t('settings.fallbackVersionWarning')}
@@ -1848,23 +1886,50 @@ const SettingsPage: React.FC = () => {
               </SettingsSectionCard>
             ) : null}
             {activeCategory === 'base' ? (
-              <SettingsSectionCard
-                title={t('settings.intelligentImport')}
-                description={t('settings.intelligentImportDescription')}
-              >
-                <IntelligentImport
-                  stockListValue={
-                    (activeItems.find((i) => i.key === 'STOCK_LIST')?.value as string) ?? ''
-                  }
-                  configVersion={configVersion}
-                  maskToken={maskToken}
-                  onMerged={async () => {
-                    await refreshAfterExternalSave(['STOCK_LIST']);
-                    void refreshSetupStatus();
-                  }}
-                  disabled={isSaving || isLoading}
-                />
-              </SettingsSectionCard>
+              <>
+                <SettingsSectionCard
+                  title={t('settings.intelligentImport')}
+                  description={t('settings.intelligentImportDescription')}
+                >
+                  <IntelligentImport
+                    stockListValue={
+                      (activeItems.find((i) => i.key === 'STOCK_LIST')?.value as string) ?? ''
+                    }
+                    configVersion={configVersion}
+                    maskToken={maskToken}
+                    onMerged={async () => {
+                      await refreshAfterExternalSave(['STOCK_LIST']);
+                      void refreshSetupStatus();
+                    }}
+                    disabled={isSaving || isLoading}
+                  />
+                </SettingsSectionCard>
+
+                <SettingsSectionCard
+                  title="股票分类体系与规则管理"
+                  description="管理系统内置及自定义股票类别（科技、农业、建筑、计算机、通信等）、判定关键词标准与个股分类映射台账。"
+                >
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-xl border border-primary/20 bg-primary/5">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <FolderTree className="w-4 h-4 text-primary" />
+                        <span className="text-sm font-semibold text-foreground">个股类别多维判定与标记</span>
+                      </div>
+                      <p className="text-xs text-muted-text">
+                        支持多维特征判定（行业、主营业务、产品类型、概念）、单股手动覆盖、全量定时同步与 JSON/CSV 导入导出。
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => setIsCategoryManagerOpen(true)}
+                    >
+                      打开分类管理中心
+                    </Button>
+                  </div>
+                </SettingsSectionCard>
+              </>
             ) : null}
             {activeCategory === 'ai_model' ? (
               <SettingsSectionCard
@@ -1946,6 +2011,10 @@ const SettingsPage: React.FC = () => {
         onCancel={() => {
           setShowImportConfirm(false);
         }}
+      />
+      <StockCategoryManager
+        open={isCategoryManagerOpen}
+        onClose={() => setIsCategoryManagerOpen(false)}
       />
     </div>
   );

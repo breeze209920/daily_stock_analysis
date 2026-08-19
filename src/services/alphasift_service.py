@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-import importlib
 import hashlib
+import importlib
 import inspect
 import json
 import logging
@@ -15,10 +15,11 @@ import subprocess
 import sys
 import threading
 import time
-from contextvars import ContextVar
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -26,8 +27,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
 from src.auth import COOKIE_NAME, is_auth_enabled, refresh_auth_state, verify_session
-from src.config import Config, DEFAULT_ALPHASIFT_INSTALL_SPEC, get_configured_llm_models
-from functools import wraps
+from src.config import DEFAULT_ALPHASIFT_INSTALL_SPEC, Config, get_configured_llm_models
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +91,53 @@ _ALPHASIFT_LITELLM_COMPLETION_ROUTES: ContextVar[Optional[Tuple[Dict[str, Any], 
 )
 _ALPHASIFT_LITELLM_COMPLETION_ATTR = "_alphasift_litellm_completion_bridge"
 _ALPHASIFT_LITELLM_COMPLETION_LOCK = threading.Lock()
+
+# ── 热点新闻 LLM 摘要缓存（持久化 + 7天 TTL）─────────────────────────────
+_HOTSPOT_CACHE_FILE = DSA_ALPHASIFT_DATA_DIR / "llm_cache.json"
+_HOTSPOT_LLM_CACHE: Dict[str, Any] = {}
+_HOTSPOT_CACHE_TTL_SECONDS = 7 * 24 * 3600  # 7 天
+_HOTSPOT_CACHE_DIRTY = False
+_HOTSPOT_CACHE_LOCK = threading.Lock()
+
+
+def _load_hotspot_cache() -> None:
+    """服务启动时从磁盘加载缓存（自动过期清理）"""
+    global _HOTSPOT_LLM_CACHE
+    try:
+        if not _HOTSPOT_CACHE_FILE.exists():
+            return
+        with open(_HOTSPOT_CACHE_FILE, "r", encoding="utf-8") as f:
+            raw: Dict[str, Any] = json.load(f)
+        now = time.time()
+        # 过滤 TTL 过期条目
+        valid = {
+            k: v for k, v in raw.items()
+            if isinstance(v, dict) and now - v.get("ts", 0) < _HOTSPOT_CACHE_TTL_SECONDS
+        }
+        with _HOTSPOT_CACHE_LOCK:
+            _HOTSPOT_LLM_CACHE = valid
+        logger.info("AlphaSift LLM cache loaded: %d entries (filtered from %d)", len(valid), len(raw))
+    except Exception as exc:
+        logger.warning("AlphaSift LLM cache load failed: %s", exc)
+
+
+def _save_hotspot_cache() -> None:
+    """异步落盘（在后台线程中调用，不阻塞主流程）"""
+    try:
+        DSA_ALPHASIFT_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with _HOTSPOT_CACHE_LOCK:
+            snapshot = dict(_HOTSPOT_LLM_CACHE)
+        with open(_HOTSPOT_CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump(snapshot, f, ensure_ascii=False)
+    except Exception as exc:
+        logger.warning("AlphaSift LLM cache save failed: %s", exc)
+
+
+# 启动时立即加载缓存
+try:
+    _load_hotspot_cache()
+except Exception:
+    pass
 
 
 def _safe_float(value: Any) -> Optional[float]:
@@ -531,6 +578,16 @@ def _summarize_hotspot_news_event_with_llm(*, topic: str, text: str, config: Con
     model, _fallback_models = _resolve_alphasift_llm_models(config)
     if not _env_text(model) or not text:
         return ""
+
+    cache_key = hashlib.md5(f"{topic}:{text}".encode('utf-8')).hexdigest()
+    with _HOTSPOT_CACHE_LOCK:
+        cached = _HOTSPOT_LLM_CACHE.get(cache_key)
+    if isinstance(cached, dict) and time.time() - cached.get("ts", 0) < _HOTSPOT_CACHE_TTL_SECONDS:
+        return cached.get("summary", "")
+    # 旧格式兼容（字符串直接存储）
+    if isinstance(cached, str) and cached:
+        return cached
+
     try:
         import litellm
 
@@ -551,7 +608,13 @@ def _summarize_hotspot_news_event_with_llm(*, topic: str, text: str, config: Con
                 max_tokens=120,
                 timeout=8,
             )
-        return _clean_hotspot_llm_summary(_extract_litellm_message_content(response))
+        summary = _clean_hotspot_llm_summary(_extract_litellm_message_content(response))
+        if summary:
+            with _HOTSPOT_CACHE_LOCK:
+                _HOTSPOT_LLM_CACHE[cache_key] = {"summary": summary, "ts": time.time()}
+            # 异步落盘，不阻塞主流程
+            threading.Thread(target=_save_hotspot_cache, daemon=True).start()
+        return summary
     except Exception as exc:
         logger.info("AlphaSift hotspot LLM event summary skipped for %s: %s", topic, exc)
         return ""
@@ -1803,7 +1866,8 @@ def _call_alphasift_screen(screen: Any, strategy: str, market: str, max_results:
         kwargs["max_results"] = max_results
 
     if supports_use_llm:
-        kwargs["use_llm"] = True
+        # Default to False to reduce token usage and depend on local quant engine
+        kwargs["use_llm"] = False
     if supports_context:
         kwargs["context"] = _build_alphasift_context(config, max_results=max_results)
 
@@ -2175,7 +2239,7 @@ class DsaEastMoneyHotspotProvider:
         if df.empty:
             return []
         rows: List[Dict[str, Any]] = []
-        for index, row in df.head(max(1, min(top, 50))).iterrows():
+        for _index, row in df.head(max(1, min(top, 50))).iterrows():
             name = _env_text(row.get("name") or row.get("板块名称") or row.get("行业名称") or row.get("名称"))
             if not name:
                 continue

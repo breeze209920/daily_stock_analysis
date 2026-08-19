@@ -8,9 +8,10 @@ from typing import Optional
 import uvicorn
 
 from src.agent_core.base import BaseNode
+from src.agent_core.managers import redis_manager
 from src.agent_core.protocols import NodeType
 from src.agent_core.settings import settings
-from src.agent_core.managers import redis_manager
+
 from .app import create_app
 
 

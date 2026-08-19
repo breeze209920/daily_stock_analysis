@@ -4,9 +4,7 @@
 import os
 import tempfile
 import unittest
-from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
 
 from src.config import Config
 from src.storage import DatabaseManager, TrackedPrediction
@@ -87,7 +85,7 @@ class TrackedPredictionTagTestCase(unittest.TestCase):
                 """
             )
         db = DatabaseManager.get_instance()
-        with db.get_session() as session:
+        with db.get_session():
             columns = [c["name"] for c in __import__("sqlalchemy").inspect(db._engine).get_columns(TrackedPrediction.__tablename__)]
         assert "screening_tag" in columns
         record = db.add_tracked_prediction(

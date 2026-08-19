@@ -10,7 +10,6 @@ import {
   containsChinese,
   extractMarketSuffix,
   removeMarketSuffix,
-  normalizeStockCode,
   isStockCodeLike,
   isStockNameLike,
   isPinyinLike,
@@ -150,31 +149,6 @@ describe('normalizeQuery', () => {
 
     test('handles empty strings', () => {
       expect(removeMarketSuffix('')).toBe('');
-    });
-  });
-
-  describe('normalizeStockCode - Stock code normalization', () => {
-    test('converts to uppercase', () => {
-      expect(normalizeStockCode('aapl')).toBe('AAPL');
-      expect(normalizeStockCode('gzmt')).toBe('GZMT');
-    });
-
-    test('removes spaces', () => {
-      expect(normalizeStockCode('600 519')).toBe('600519');
-      expect(normalizeStockCode('AAPL US')).toBe('AAPLUS');
-    });
-
-    test('preserves market suffix', () => {
-      expect(normalizeStockCode('600519.SH')).toBe('600519.SH');
-      expect(normalizeStockCode('AAPL.US')).toBe('AAPL.US');
-    });
-
-    test('removes leading and trailing spaces', () => {
-      expect(normalizeStockCode('  600519.SH  ')).toBe('600519.SH');
-    });
-
-    test('combines operations', () => {
-      expect(normalizeStockCode('  aapl.us  ')).toBe('AAPL.US');
     });
   });
 

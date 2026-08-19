@@ -11,10 +11,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.services.market_review_service import MarketReviewService
 from src.services import news_stock_link as news_link_mod
-from src.services import stock_value_service as value_svc_mod
 from src.services import pre_market_service as pre_market_mod
+from src.services import stock_value_service as value_svc_mod
+from src.services.market_review_service import MarketReviewService
 from src.storage import DatabaseManager
 
 
@@ -162,6 +162,10 @@ def test_run_analysis_report_structure(db_manager, monkeypatch):
     """综合报告：市场研判 / 大盘复盘 / 个股预测 / 策略 各章齐全，且同日去重、force 覆盖。"""
     service = MarketReviewService(db_manager=db_manager)
     _patch_collectors(monkeypatch, service)
+    monkeypatch.setattr(
+        service, "_market_regime_for",
+        lambda d: {"regime": "range", "label": "震荡整理", "score": 0.0,
+                   "confidence": 0.0, "fallback": False, "features": {}})
 
     record_date = date(2026, 8, 5)
     result = service.run_analysis(record_date=record_date)
@@ -196,6 +200,9 @@ def test_run_analysis_report_structure(db_manager, monkeypatch):
     assert "风险" in strategy["risk_control"][0] or "止损" in strategy["risk_control"][0]
     # 六、风险提示
     assert report["risk_disclosure"]["title"] == "风险提示"
+    # 七、市场 regime（与盯盘执行/台账共用单一输出口径）
+    assert report["market_regime"]["regime"] in ("trend_up", "range", "trend_down")
+    assert report["market_regime"]["fallback"] is False
 
     # 同日再次执行：直接返回缓存
     again = service.run_analysis(record_date=record_date)
@@ -243,3 +250,25 @@ def test_run_analysis_not_degraded_when_pool_present(db_manager, monkeypatch):
     stock_section = result["report"]["stock_section"]
     assert stock_section["degraded"] is False
     assert not any("降级为蓝筹技术面初筛" in m for m in result["data_status"]["missing"])
+
+
+def test_compute_period_changes():
+    """测试日线数据按周/月重采样计算涨跌幅及边界容错。"""
+    from src.services.market_review_service import _compute_period_changes
+
+    # 1. 空数据容错
+    assert _compute_period_changes(None) == []
+    assert _compute_period_changes(pd.DataFrame()) == []
+    assert _compute_period_changes(pd.DataFrame({"date": ["2026-08-01"], "close": [100.0]})) == []
+
+    # 2. 正常多周期计算
+    df = _make_index_df(60)
+    week_changes = _compute_period_changes(df, period="W", n=8)
+    assert isinstance(week_changes, list)
+    assert len(week_changes) > 0
+    assert all(isinstance(c, (int, float)) for c in week_changes)
+
+    month_changes = _compute_period_changes(df, period="M", n=3)
+    assert isinstance(month_changes, list)
+    assert len(month_changes) > 0
+

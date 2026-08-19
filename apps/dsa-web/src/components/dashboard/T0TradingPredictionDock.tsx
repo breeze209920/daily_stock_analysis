@@ -395,7 +395,11 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                           if (typeof window !== 'undefined' && !window.confirm(`确定将 [${pred.name || pred.code}] 移出持仓预测模块并同步解除盯盘？`)) return;
                           try {
                             if (pred.id) {
-                              await lockedStocksApi.deleteStock(pred.id).catch(() => {});
+                              if (pred.is_locked_stock) {
+                                await lockedStocksApi.deleteStock(pred.id).catch(() => {});
+                              } else {
+                                await t0PredictionDockApi.deletePrediction(pred.id).catch(() => {});
+                              }
                             }
                             useT0Store.getState().removeT0(pred.code);
                             await Promise.all([mutatePred(), mutateSettle()]);

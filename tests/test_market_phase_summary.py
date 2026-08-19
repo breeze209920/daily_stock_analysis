@@ -13,7 +13,6 @@ from src.market_phase_summary import (
     render_market_phase_summary,
 )
 
-
 SUMMARY_KEYS = {
     "market",
     "phase",

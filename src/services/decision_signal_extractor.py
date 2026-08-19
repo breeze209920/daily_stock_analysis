@@ -8,7 +8,6 @@ import math
 from typing import Any, Dict, Literal, Mapping, Optional
 
 from data_provider.base import normalize_stock_code
-
 from src.analyzer import AnalysisResult
 from src.core.trading_calendar import get_market_for_stock
 from src.schemas.decision_action import build_action_fields, normalize_decision_action
@@ -21,7 +20,7 @@ from src.schemas.decision_scale import (
 from src.services.decision_signal_service import DecisionSignalService
 from src.services.portfolio_service import VALID_MARKETS
 from src.utils.sniper_points import extract_sniper_points
-
+from src.utils.data_processing import as_mapping, first_non_empty
 
 logger = logging.getLogger(__name__)
 
@@ -153,8 +152,8 @@ def build_decision_signal_payload_from_report(
     if profile_source not in _PROFILE_SOURCES:
         raise ValueError(f"invalid profile_source: {profile_source}")
 
-    dashboard = _as_mapping(getattr(result, "dashboard", None))
-    score_calibration = _as_mapping(dashboard.get("decision_score_calibration"))
+    dashboard = as_mapping(getattr(result, "dashboard", None))
+    score_calibration = as_mapping(dashboard.get("decision_score_calibration"))
     score = _effective_signal_score(
         _score_from_result(getattr(result, "sentiment_score", None)),
         score_calibration,
@@ -255,7 +254,7 @@ def build_decision_signal_payload_from_report(
         "entry_high": entry_high,
         "stop_loss": sniper_points.get("stop_loss"),
         "target_price": sniper_points.get("take_profit"),
-        "reason": _first_text(
+        "reason": first_non_empty(
             getattr(result, "analysis_summary", None),
             getattr(result, "buy_reason", None),
             getattr(result, "key_points", None),
@@ -315,10 +314,6 @@ def extract_and_persist_from_analysis_result(
         return None
 
 
-def _as_mapping(value: Any) -> Dict[str, Any]:
-    return dict(value) if isinstance(value, Mapping) else {}
-
-
 def _calibrated_or_raw_score(
     calibration: Dict[str, Any],
     *,
@@ -341,14 +336,6 @@ def _effective_signal_score(
 ) -> Optional[int]:
     adjusted = _calibrated_or_raw_score(calibration, prefer="adjusted")
     return adjusted if adjusted is not None else score
-
-
-def _first_text(*values: Any) -> Optional[str]:
-    for value in values:
-        text = str(value or "").strip()
-        if text:
-            return text
-    return None
 
 
 def _score_from_result(value: Any) -> Optional[int]:
@@ -400,10 +387,10 @@ def _extract_guardrail_reason(
     score: Optional[int],
     raw_action: Optional[str],
 ) -> Optional[str]:
-    score_calibration = _as_mapping(dashboard.get("decision_score_calibration"))
-    reason = _first_text(
+    score_calibration = as_mapping(dashboard.get("decision_score_calibration"))
+    reason = first_non_empty(
         score_calibration.get("guardrail_reason"),
-        _as_mapping(dashboard.get("decision_stability")).get("reason"),
+        as_mapping(dashboard.get("decision_stability")).get("reason"),
         getattr(result, "guardrail_reason", None),
     )
     if reason:
@@ -420,7 +407,7 @@ def _extract_guardrail_reason(
                 ]
             )
         for candidate in candidates:
-            text = _first_text(candidate)
+            text = first_non_empty(candidate)
             if not text:
                 continue
             normalized = text.lower()
@@ -456,10 +443,10 @@ def _entry_range(ideal_buy: Optional[float], secondary_buy: Optional[float]) -> 
 
 
 def _extract_market_phase(context_snapshot: Optional[Mapping[str, Any]], result: AnalysisResult) -> Optional[str]:
-    snapshot_phase = _as_mapping(_as_mapping(context_snapshot).get("market_phase_summary")).get("phase")
+    snapshot_phase = as_mapping(as_mapping(context_snapshot).get("market_phase_summary")).get("phase")
     if snapshot_phase:
         return str(snapshot_phase)
-    result_phase = _as_mapping(getattr(result, "market_phase_summary", None)).get("phase")
+    result_phase = as_mapping(getattr(result, "market_phase_summary", None)).get("phase")
     return str(result_phase) if result_phase else None
 
 
@@ -467,9 +454,9 @@ def _extract_market_phase_summary(
     context_snapshot: Optional[Mapping[str, Any]],
     result: AnalysisResult,
 ) -> Optional[Dict[str, Any]]:
-    raw_summary = _as_mapping(_as_mapping(context_snapshot).get("market_phase_summary"))
+    raw_summary = as_mapping(as_mapping(context_snapshot).get("market_phase_summary"))
     if not raw_summary:
-        raw_summary = _as_mapping(getattr(result, "market_phase_summary", None))
+        raw_summary = as_mapping(getattr(result, "market_phase_summary", None))
     allowed_fields = ("phase", "session_date", "minutes_to_open", "minutes_to_close")
     summary = {
         field_name: raw_summary.get(field_name)
@@ -480,16 +467,16 @@ def _extract_market_phase_summary(
 
 
 def _extract_data_quality(context_snapshot: Optional[Mapping[str, Any]], result: AnalysisResult) -> Optional[Any]:
-    snapshot_quality = _as_mapping(
-        _as_mapping(context_snapshot).get("analysis_context_pack_overview")
+    snapshot_quality = as_mapping(
+        as_mapping(context_snapshot).get("analysis_context_pack_overview")
     ).get("data_quality")
     if snapshot_quality:
         return snapshot_quality
-    return _as_mapping(getattr(result, "analysis_context_pack_overview", None)).get("data_quality")
+    return as_mapping(getattr(result, "analysis_context_pack_overview", None)).get("data_quality")
 
 
 def _extract_holding_state(portfolio_context: Optional[Mapping[str, Any]]) -> str:
-    context = _as_mapping(portfolio_context)
+    context = as_mapping(portfolio_context)
     quantity = context.get("quantity")
     if quantity in (None, ""):
         return "unknown"
@@ -507,7 +494,7 @@ def _risk_summary(result: AnalysisResult, dashboard: Mapping[str, Any]) -> Optio
     risk_warning = getattr(result, "risk_warning", None)
     if risk_warning:
         risks.append(str(risk_warning))
-    intelligence = _as_mapping(dashboard.get("intelligence"))
+    intelligence = as_mapping(dashboard.get("intelligence"))
     risk_alerts = intelligence.get("risk_alerts")
     if isinstance(risk_alerts, list):
         risks.extend(str(item) for item in risk_alerts if str(item or "").strip())
@@ -515,7 +502,7 @@ def _risk_summary(result: AnalysisResult, dashboard: Mapping[str, Any]) -> Optio
 
 
 def _catalyst_summary(dashboard: Mapping[str, Any]) -> Optional[Any]:
-    catalysts = _as_mapping(dashboard.get("intelligence")).get("positive_catalysts")
+    catalysts = as_mapping(dashboard.get("intelligence")).get("positive_catalysts")
     if not isinstance(catalysts, list):
         return None
     out = [str(item) for item in catalysts if str(item or "").strip()]
@@ -523,12 +510,12 @@ def _catalyst_summary(dashboard: Mapping[str, Any]) -> Optional[Any]:
 
 
 def _watch_conditions(dashboard: Mapping[str, Any]) -> Optional[Any]:
-    phase_decision = _as_mapping(dashboard.get("phase_decision"))
+    phase_decision = as_mapping(dashboard.get("phase_decision"))
     watch_conditions = phase_decision.get("watch_conditions")
     if isinstance(watch_conditions, list) and watch_conditions:
         return [str(item) for item in watch_conditions if str(item or "").strip()] or None
 
-    battle_plan = _as_mapping(dashboard.get("battle_plan"))
+    battle_plan = as_mapping(dashboard.get("battle_plan"))
     checklist = battle_plan.get("action_checklist")
     if isinstance(checklist, list) and checklist:
         return [str(item) for item in checklist if str(item or "").strip()] or None

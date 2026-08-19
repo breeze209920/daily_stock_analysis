@@ -1,5 +1,7 @@
-from typing import Dict, Any
+from typing import Any, Dict
+
 from src.core.backtest.engine import VectorBTBacktestEngine
+
 
 class KDJReboundStrategy:
     """

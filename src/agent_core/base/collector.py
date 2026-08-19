@@ -9,7 +9,7 @@ import asyncio
 import time
 from abc import abstractmethod
 from datetime import datetime, timedelta
-from typing import Dict, Any, List, Optional, Tuple, Callable, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
 
 from .scheduled_job import ScheduledJob
 
@@ -421,51 +421,6 @@ class BaseCollector(ScheduledJob):
         except Exception as e:
             self.logger.error(f"Failed to clear failure for {item_id}: {e}")
 
-    async def _clear_all_failures(self) -> int:
-        """
-        清除该采集器的所有失败记录
-        
-        Returns:
-            删除的记录数
-        """
-        from src.agent_core.managers import mongo_manager
-
-        try:
-            db = mongo_manager.db
-            result = await db["sync_failures"].delete_many({"collector": self.name})
-            return result.deleted_count
-        except Exception as e:
-            self.logger.error(f"Failed to clear all failures: {e}")
             return 0
 
-    async def _get_failure_stats(self) -> Dict[str, Any]:
-        """
-        获取该采集器的失败统计
-        
-        Returns:
-            {
-                "total": 总失败数,
-                "pending": 待重试数,
-                "exhausted": 已耗尽重试次数的数量
-            }
-        """
-        from src.agent_core.managers import mongo_manager
-
-        try:
-            db = mongo_manager.db
-            collection = db["sync_failures"]
-
-            total = await collection.count_documents({"collector": self.name})
-            pending = await collection.count_documents({
-                "collector": self.name,
-                "retry_count": {"$lt": self.MAX_RETRY_COUNT},
-            })
-
-            return {
-                "total": total,
-                "pending": pending,
-                "exhausted": total - pending,
-            }
-        except Exception as e:
-            self.logger.error(f"Failed to get failure stats: {e}")
             return {"total": 0, "pending": 0, "exhausted": 0}

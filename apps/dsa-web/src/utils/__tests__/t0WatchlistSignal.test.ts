@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { calcT0WatchlistSignal, T0_GRID_PCT } from '../t0WatchlistSignal';
+import { describe, expect, it, vi } from 'vitest';
+import { calcT0WatchlistSignal } from '../t0WatchlistSignal';
+import { T0_GRID_PCT } from '../t0Shared';
 import type { RealtimeQuote } from '../../api/kline';
+
+// 做T信号尾盘纪律（北京时间 14:40 后强制平仓）会让测试产生时间依赖，
+// 固定为非尾盘时段，保证用例在任何运行时间稳定通过
+vi.mock('../t0Shared', async () => {
+  const actual = await vi.importActual<typeof import('../t0Shared')>('../t0Shared');
+  return { ...actual, isSettlementPhaseNow: () => false };
+});
 
 const baseQuote = (overrides: Partial<RealtimeQuote>): RealtimeQuote => ({
   stockCode: '600001',

@@ -19,12 +19,12 @@ import re
 import time
 import uuid
 from datetime import datetime
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 
-from src.agent_core.managers.mongo_manager import get_mongo_manager
 from src.agent_core.managers.llm_manager import llm_manager
-from src.services.task_queue import get_task_queue
+from src.agent_core.managers.mongo_manager import get_mongo_manager
 from src.agent_core.settings import settings
+from src.services.task_queue import get_task_queue
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,7 @@ SCREENING_DIRECTION_LABELS = {
     "steady": "稳步上涨",
     "t0": "T+0",
     "custom": "自定义",
+    "sparrow": "麻雀战法",
 }
 
 _SCREENING_DIRECTION_KEYWORDS = {
@@ -42,6 +43,7 @@ _SCREENING_DIRECTION_KEYWORDS = {
     "steady": ("稳步", "稳涨", "平稳上涨"),
     "t0": ("T+0", "T0", "日内"),
     "custom": ("自定义",),
+    "sparrow": ("麻雀", "尾盘低吸", "小利复利", "次日套利"),
 }
 
 
@@ -59,6 +61,8 @@ def normalize_screening_direction(direction: Optional[str]) -> Optional[str]:
         return "t0"
     if low in ("custom", "customize"):
         return "custom"
+    if low in ("sparrow", "queque"):
+        return "sparrow"
     for key, keywords in _SCREENING_DIRECTION_KEYWORDS.items():
         if any(kw.lower() in low for kw in keywords):
             return key
@@ -460,7 +464,7 @@ class ScreeningService:
         db = client[db_name]
 
         # ── 注入 LLM API Key（核心修复：确保 litellm 能读取到凭证）──
-        _env_backup = {}
+        _env_backup = self._inject_llm_env_keys()
 
         try:
             # 更新任务状态为 processing
@@ -469,6 +473,18 @@ class ScreeningService:
                 {"$set": {"status": "processing", "weather": weather, "updated_at": datetime.utcnow()}},
                 upsert=True,
             )
+
+            # 麻雀战法方向：走确定性筛选（无需提示词与 LLM）
+            if direction == "sparrow":
+                return await self._run_sparrow_screening_async(
+                    task_id=task_id,
+                    db=db,
+                    loop=loop,
+                    weather=weather,
+                    price_min=price_min,
+                    price_max=price_max,
+                    custom_instructions=custom_instructions,
+                )
 
             # 读取提示词
             prompts = await self._load_prompts_in_loop(db, prompt_ids)
@@ -515,10 +531,10 @@ class ScreeningService:
             # 市场全景快照（涨跌家数/核心指数），持久化到任务记录用于复盘归因
             market_snapshot: Dict[str, Any] = {}
             try:
-                from src.services.alphasift_service import AlphaSiftService
-                from src.config import Config
-                from src.services.quant_engine import QuantEngineService
                 from api.v1.endpoints.kline import _fetch_daily_bars
+                from src.config import Config
+                from src.services.alphasift_service import AlphaSiftService
+                from src.services.quant.quant_data_engine import QuantDataEngine
 
                 temp_config = Config()
                 temp_config.alphasift_enabled = True
@@ -526,7 +542,7 @@ class ScreeningService:
 
                 # [NEW] Load global Quant Config
                 quant_config_doc = await db.quant_configs.find_one({"_id": "global_quant_config"}) or {}
-                quant_engine = QuantEngineService(quant_config_doc)
+                quant_engine = QuantDataEngine(quant_config_doc)
 
                 # 获取优选池（放大样本，为了硬过滤）
                 strategy = getattr(temp_config, "alphasift_default_strategy", "dual_low")
@@ -780,11 +796,11 @@ class ScreeningService:
                 logger.warning(f"[Screening] Failed to fetch base AlphaSift data: {err_msg}")
                 data_context["status"] = "error"
                 data_context["error"] = err_msg
-                self.task_queue.update_task_progress(task_id, 8, f"⚠️ 采集量化数据失败，已降级执行")
+                self.task_queue.update_task_progress(task_id, 8, "⚠️ 采集量化数据失败，已降级执行")
                 await db.screening_tasks.update_one(
                     {"_id": task_id},
                     {"$set": {
-                        "message": f"⚠️ 采集数据异常，已降级执行",
+                        "message": "⚠️ 采集数据异常，已降级执行",
                         "data_context": data_context,
                         "weather": weather,
                         "market_snapshot": market_snapshot,
@@ -846,7 +862,7 @@ class ScreeningService:
                     "1. 你必须首先分析【全市场情绪】（涨跌家数比、指数表现）。若市场情绪冰点（跌多涨少），请优先寻找抗风险标的或逆势妖股；若情绪火热，可挖掘高弹性进攻标的。\n"
                     "2. 严禁无脑推荐贵州茅台、宁德时代、比亚迪等大盘白马股，除非它们完美契合本轮极度严苛的量化筛选条件！你需要发散思维，挖掘细分行业龙头、中盘股或高弹性标的。\n"
                     "3. 在给出的理由中，必须详细说明该股票是如何严格满足用户条件，并结合今日真实热点、涨停或大盘情绪来说明其【动量逻辑】。\n"
-                    "4. 【极限指令】：即使大盘环境恶劣或用户设定的过滤条件过于苛刻，你也**严禁交白卷或回复没有符合条件的股票**！你必须从提供的数据底座中，强制挑选出至少 3-5 只“相对最符合”或“相对最抗跌”的标的返回，并在理由中指出这是相对最优解。\n"
+                    "4. 【极限指令】：即使大盘环境恶劣或用户设定的过滤条件过于苛刻，你也**严禁交白卷或回复没有符合条件的股票**！你必须从全A股数据底座中，挑选出【今日最佳买入（TOP 1）】的个股，并可辅以 1-2 只备选！并在理由中指出这是绝对最优解。\n"
                     "格式：每行一只股票，格式为「代码 名称 — 理由」。"
                 )
                 user_msg = prompt["content"]
@@ -1005,6 +1021,215 @@ class ScreeningService:
             client.close()
 
     # ──────────────────────────────────────────────
+    # 麻雀战法确定性筛选（不依赖 LLM / 提示词）
+    # ──────────────────────────────────────────────
+
+    async def _run_sparrow_screening_async(
+        self,
+        task_id: str,
+        db,
+        loop: asyncio.AbstractEventLoop = None,
+        weather: Optional[Dict[str, str]] = None,
+        price_min: Optional[float] = None,
+        price_max: Optional[float] = None,
+        custom_instructions: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """麻雀战法：大盘定仓 + 候选池逐票打分 + 操盘卡输出。
+
+        与主流水线不同，本路径完全确定性执行（无 LLM 调用），
+        可直接产出可复现的尾盘低吸候选，并落到 final_stocks 供个股栏「今日推荐」消费。
+        """
+        from data_provider.base import DataFetcherManager
+        from src.services.sparrow_service import (
+            build_sparrow_final_stocks,
+            fetch_market_regime,
+            fetch_stock_evaluation,
+        )
+
+        try:
+            await db.screening_tasks.update_one(
+                {"_id": task_id},
+                {"$set": {"message": "麻雀战法：正在采集候选池与大盘环境...", "updated_at": datetime.utcnow()}},
+            )
+            self.task_queue.update_task_progress(task_id, 10, "麻雀战法：采集候选池...")
+
+            # ── 候选池：AlphaSift 量化池优先，行情源活跃股兜底 ──
+            pool: List[Dict[str, Any]] = []
+            pool_source = "none"
+            try:
+                from src.config import Config
+                from src.services.alphasift_service import AlphaSiftService
+
+                temp_config = Config()
+                temp_config.alphasift_enabled = True
+                sift_svc = AlphaSiftService(temp_config)
+                screen_res = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        sift_svc.screen,
+                        strategy=getattr(temp_config, "alphasift_default_strategy", "dual_low"),
+                        market=getattr(temp_config, "alphasift_default_market", "cn"),
+                        max_results=100,
+                    ),
+                    timeout=120.0,
+                )
+                pool = screen_res.get("candidates") or screen_res.get("items") or []
+                pool_source = "alphasift" if pool else "none"
+            except Exception as exc:
+                logger.warning(f"[Sparrow] AlphaSift pool failed: {exc}")
+
+            if not pool:
+                try:
+                    fallback_fetcher = DataFetcherManager()
+                    hot_stocks = await asyncio.wait_for(
+                        asyncio.to_thread(fallback_fetcher.get_hot_stocks, 150),
+                        timeout=20.0,
+                    )
+                    if hot_stocks:
+                        pool = hot_stocks
+                        pool_source = "hot_stocks"
+                except Exception as exc:
+                    logger.warning(f"[Sparrow] Hot-stocks fallback failed: {exc}")
+
+            if not pool:
+                try:
+                    fallback_fetcher = DataFetcherManager()
+                    limit_up = await asyncio.wait_for(
+                        asyncio.to_thread(fallback_fetcher.get_limit_up_pool),
+                        timeout=20.0,
+                    )
+                    if limit_up is not None and not limit_up.empty:
+                        records = limit_up.to_dict('records')
+                        pool = []
+                        for r in records:
+                            pool.append({
+                                "code": r.get("代码"),
+                                "name": r.get("名称"),
+                                "price": r.get("最新价", 0)
+                            })
+                        pool_source = "limit_up"
+                except Exception as exc:
+                    logger.warning(f"[Sparrow] Limit-up fallback failed: {exc}")
+                    
+            if not pool:
+                try:
+                    import akshare as ak
+                    df = await asyncio.to_thread(ak.stock_zh_a_spot_em)
+                    if not df.empty:
+                        df = df.sort_values(by="成交额", ascending=False).head(200)
+                        records = df.to_dict('records')
+                        pool = []
+                        for r in records:
+                            pool.append({
+                                "code": r.get("代码"),
+                                "name": r.get("名称"),
+                                "price": r.get("最新价", 0)
+                            })
+                        pool_source = "akshare_spot"
+                except Exception as exc:
+                    logger.warning(f"[Sparrow] AKShare spot fallback failed: {exc}")
+
+            if not pool:
+                raise ValueError("麻雀战法筛选未获取到任何候选股票，请稍后重试")
+
+            # 价格前置过滤
+            if price_min is not None or price_max is not None:
+                pool, dropped_by_price = self._prefilter_pool_by_price(pool, price_min, price_max)
+                if dropped_by_price:
+                    logger.info(f"[Sparrow] Price pre-filter dropped {dropped_by_price} candidates")
+
+            await db.screening_tasks.update_one(
+                {"_id": task_id},
+                {"$set": {"message": f"麻雀战法：候选池 {len(pool)} 只，正在判定大盘环境...", "updated_at": datetime.utcnow()}},
+            )
+            self.task_queue.update_task_progress(task_id, 20, f"麻雀战法：候选池 {len(pool)} 只，判定大盘环境...")
+
+            if await self._should_stop(db, task_id):
+                await self._mark_stopped(db, task_id)
+                return {"status": "stopped"}
+
+            # ── 大盘定仓 ──
+            fetcher = DataFetcherManager()
+            regime_info = await asyncio.to_thread(fetch_market_regime, fetcher)
+            regime = regime_info.get("regime", "weak")
+            logger.info(f"[Sparrow] market regime: {regime} ({regime_info.get('basis')})")
+
+            if regime == "bad":
+                # 极差普跌 → 空仓观望：完成任务但不产出候选
+                result_payload = {
+                    "status": "completed",
+                    "completed_at": datetime.utcnow(),
+                    "final_stocks": [],
+                    "result": f"麻雀战法：{regime_info.get('label')}，空仓观望，不强行交易",
+                    "message": f"麻雀战法：{regime_info.get('label')}，空仓观望",
+                    "direction": "sparrow",
+                    "strategy": "sparrow_playbook",
+                    "strategy_name": "麻雀战法",
+                    "market_regime": regime_info,
+                    "pool_source": pool_source,
+                }
+                await db.screening_tasks.update_one({"_id": task_id}, {"$set": result_payload})
+                return result_payload
+
+            # ── 逐票评估（并发限流）──
+            await db.screening_tasks.update_one(
+                {"_id": task_id},
+                {"$set": {"message": f"麻雀战法：{regime_info.get('label')}，正在逐票打分 {len(pool)} 只...", "updated_at": datetime.utcnow()}},
+            )
+            self.task_queue.update_task_progress(task_id, 40, f"麻雀战法：{regime_info.get('label')}，逐票打分中...")
+
+            sem = asyncio.Semaphore(QUOTE_FETCH_CONCURRENCY)
+
+            async def _evaluate(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                code = str(item.get("code", "")).strip()
+                if not code:
+                    return None
+                async with sem:
+                    return await asyncio.to_thread(
+                        fetch_stock_evaluation,
+                        fetcher,
+                        code,
+                        regime=regime,
+                        history_days=60,
+                    )
+
+            evaluations = await asyncio.gather(*(_evaluate(item) for item in pool))
+            evaluations = [e for e in evaluations if e]
+
+            if await self._should_stop(db, task_id):
+                await self._mark_stopped(db, task_id)
+                return {"status": "stopped"}
+
+            # ── 排序与操盘卡输出（契约转换见 sparrow_service.build_sparrow_final_stocks）──
+            final_stocks = build_sparrow_final_stocks(evaluations, top_n=10)
+
+            result_payload = {
+                "status": "completed",
+                "completed_at": datetime.utcnow(),
+                "final_stocks": final_stocks,
+                "result": f"麻雀战法筛选完成，共精选 {len(final_stocks)} 只尾盘低吸候选",
+                "message": f"麻雀战法：{regime_info.get('label')}，精选 {len(final_stocks)} 只候选",
+                "direction": "sparrow",
+                "strategy": "sparrow_playbook",
+                "strategy_name": "麻雀战法",
+                "market_regime": regime_info,
+                "pool_source": pool_source,
+                "custom_instructions": custom_instructions,
+            }
+            await db.screening_tasks.update_one({"_id": task_id}, {"$set": result_payload})
+            return result_payload
+
+        except Exception as exc:
+            logger.error(f"[Sparrow] Pipeline error for task {task_id}: {exc}")
+            try:
+                await db.screening_tasks.update_one(
+                    {"_id": task_id},
+                    {"$set": {"status": "failed", "error": str(exc), "message": "麻雀战法筛选失败", "completed_at": datetime.utcnow()}},
+                )
+            except Exception as db_err:
+                logger.error(f"[Sparrow] Failed to update task status in DB: {db_err}")
+            raise
+
+    # ──────────────────────────────────────────────
     # 内部辅助方法
     # ──────────────────────────────────────────────
 
@@ -1131,7 +1356,7 @@ class ScreeningService:
             "2. 你的选股清单必须具有行业分散性，不得出现同行业或高度相似的标的堆叠。\n"
             "3. 严禁无脑使用超级大盘白马股（如贵州茅台、宁德时代等）凑数。请重点挖掘真正具备爆发潜力的中小盘或题材股。\n"
             "4. 如果用户条件与今日真实量化风口严重背离，你可以主动指出风险并挑选“相对最优”的标的，但必须在 reason 中给出充分的逻辑自洽证明。\n"
-            "5. 【红线铁律】：绝对不允许返回空数组 [] 或交白卷！哪怕所有的前置筛选结果都极为糟糕，你也必须在现有候选池中“矮子里拔将军”，强制选出至少 3-10 只股票！\n"
+            "5. 【红线铁律】：你的核心任务是从全A股的数据池中，打磨迭代出唯一一只【今日最佳入手买入（TOP 1）】的个股！该股票必须获得最高分（例如99分）及5星推荐，其 reason 必须开头注明【今日最佳买入】。你可在此基础上再精选 1-3 只作为备选。绝对不允许交白卷！\n"
             "注意：只返回 JSON，不要有任何 Markdown 标记或说明文字。"
         )
 
@@ -1298,12 +1523,6 @@ class ScreeningService:
                     logger.debug(f"[Screening] Diversity filter: skipped {s.get('code')} ({industry_tag} already has {cnt} stocks)")
             result = diversified_result[:30]
 
-            # 附加行业分布统计信息（供前端展示）
-            diversity_groups = [
-                {"industry": k, "count": v}
-                for k, v in sorted(industry_counts.items(), key=lambda x: -x[1])
-                if v > 0
-            ]
             for s in result:
                 s["_diversity_tag"] = next(
                     (kw for kw in INDUSTRY_KEYWORDS if kw in str(s.get("reason", ""))), "unknown"
@@ -1330,9 +1549,8 @@ class ScreeningService:
             return []
 
         try:
+            from api.v1.endpoints.kline import _fetch_daily_bars, _get_stock_name
             from src.services.kline_service import fetch_realtime_quote as _fetch_realtime_quote
-            from api.v1.endpoints.kline import _get_stock_name
-            from api.v1.endpoints.kline import _fetch_daily_bars
         except ImportError:  # pragma: no cover - 运行环境始终可导入
             _fetch_realtime_quote = None
             _get_stock_name = None
@@ -1388,7 +1606,11 @@ class ScreeningService:
 
         # 并发拉取行情（失败降级为空行情，不影响其他标的）
         quotes: Dict[str, Any] = dict(
-            zip(codes, await asyncio.gather(*[_get_quote(c) for c in codes]))
+            zip(
+                codes,
+                await asyncio.gather(*[_get_quote(c) for c in codes]),
+                strict=False,
+            )
         )
 
         # 需要名称补全的 code（LLM 输出缺失或占位名）
@@ -1402,7 +1624,11 @@ class ScreeningService:
             if not name_by_code.get(c) or name_by_code.get(c) in ("优选标的", "—", "-")
         ]
         resolved_names: Dict[str, Optional[str]] = dict(
-            zip(name_missing, await asyncio.gather(*[_get_name(c) for c in name_missing]))
+            zip(
+                name_missing,
+                await asyncio.gather(*[_get_name(c) for c in name_missing]),
+                strict=False,
+            )
         )
 
         # 设置了价格条件且行情缺价时，回退日K最近收盘价
@@ -1412,7 +1638,11 @@ class ScreeningService:
             and not (getattr(quotes.get(c), "price", None) or 0) > 0
         ]
         fallback_prices: Dict[str, float] = dict(
-            zip(price_fallback_codes, await asyncio.gather(*[_get_fallback_price(c) for c in price_fallback_codes]))
+            zip(
+                price_fallback_codes,
+                await asyncio.gather(*[_get_fallback_price(c) for c in price_fallback_codes]),
+                strict=False,
+            )
         )
 
         result: List[Dict[str, Any]] = []

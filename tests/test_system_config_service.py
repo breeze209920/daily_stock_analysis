@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Unit tests for system configuration service."""
 
-import os
 import json
 import logging
+import os
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -21,7 +21,12 @@ ensure_litellm_stub()
 from src.config import ANSPIRE_LLM_MODEL_DEFAULT, DEFAULT_ALPHASIFT_INSTALL_SPEC, Config
 from src.core.config_manager import ConfigManager
 from src.llm.backend_registry import GENERATION_ONLY_BACKEND_IDS
-from src.services.system_config_service import ConfigConflictError, ConfigImportError, ConfigValidationError, SystemConfigService
+from src.services.system_config_service import (
+    ConfigConflictError,
+    ConfigImportError,
+    ConfigValidationError,
+    SystemConfigService,
+)
 
 
 class SystemConfigServiceTestCase(unittest.TestCase):

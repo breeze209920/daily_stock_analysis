@@ -499,6 +499,43 @@ describe('stockPoolStore', () => {
     expect(state.isAnalyzing).toBe(false);
   });
 
+  it('409 duplicate task registers auto-open intent consumed on task completion', async () => {
+    // 409：该股已有进行中任务（个股栏无记录）
+    vi.mocked(analysisApi.analyzeAsync).mockRejectedValue(
+      new DuplicateTaskError('600519', 'task-1', '股票 600519 正在分析中'),
+    );
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 0,
+      page: 1,
+      limit: 20,
+      items: [],
+    });
+
+    useStockPoolStore.getState().setQuery('600519');
+    await useStockPoolStore.getState().submitAnalysis();
+
+    let state = useStockPoolStore.getState();
+    expect(state.duplicateError).toContain('600519');
+    expect(state.duplicateError).toContain('自动打开');
+    // 409 路径触发了静默 history 刷新（登记「完成后自动选中」意图）
+    expect(historyApi.getList).toHaveBeenCalled();
+
+    // 任务完成 → history 刷新发现该股新记录 → 自动选中并打开
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+    await useStockPoolStore
+      .getState()
+      .refreshHistoryForCompletedTask(createTask({ status: 'completed' }));
+
+    state = useStockPoolStore.getState();
+    expect(state.selectedReport?.meta.stockCode).toBe('600519');
+  });
+
   it('rejects obviously invalid mixed alphanumeric input before calling the API', async () => {
     useStockPoolStore.getState().setQuery('00aaaaa');
 
@@ -1189,5 +1226,16 @@ describe('stockPoolStore', () => {
       stockCode: '600519',
       forceRefresh: true,
     }));
+  });
+
+  it('marks and consumes the console navigation scroll request', () => {
+    expect(useStockPoolStore.getState().consoleNavSeq).toBe(0);
+
+    useStockPoolStore.getState().markConsoleNav();
+    useStockPoolStore.getState().markConsoleNav();
+    expect(useStockPoolStore.getState().consoleNavSeq).toBe(2);
+
+    useStockPoolStore.getState().consumeConsoleNav();
+    expect(useStockPoolStore.getState().consoleNavSeq).toBe(0);
   });
 });

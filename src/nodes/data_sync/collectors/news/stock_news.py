@@ -11,13 +11,13 @@
 """
 
 import asyncio
-from typing import Dict, Any, List
 from datetime import datetime
+from typing import Any, Dict, List
 
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
-from src.agent_core.managers import mongo_manager, data_source_manager
+from src.agent_core.managers import data_source_manager, mongo_manager
 from src.agent_core.managers.milvus_manager import milvus_manager
+from src.agent_core.settings import settings
 
 
 class StockNewsCollector(BaseCollector):

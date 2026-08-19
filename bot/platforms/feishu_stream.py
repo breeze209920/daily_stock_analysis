@@ -24,11 +24,11 @@ https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/server-side-sdk/python--sd
 import json
 import logging
 import threading
+import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from typing import Optional, Callable
-import time
+from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +37,11 @@ try:
     import lark_oapi as lark
     from lark_oapi import ws
     from lark_oapi.api.im.v1 import (
+        CreateMessageRequest,
+        CreateMessageRequestBody,
         P2ImMessageReceiveV1,
         ReplyMessageRequest,
         ReplyMessageRequestBody,
-        CreateMessageRequest,
-        CreateMessageRequestBody,
     )
 
     FEISHU_SDK_AVAILABLE = True
@@ -51,8 +51,8 @@ except ImportError:
     logger.warning("[Feishu Stream] 请运行: pip install lark-oapi")
 
 from bot.models import BotMessage, BotResponse, ChatType
-from src.formatters import format_feishu_markdown, chunk_content_by_max_bytes
 from src.config import get_config
+from src.formatters import chunk_content_by_max_bytes, format_feishu_markdown
 
 
 class FeishuReplyClient:

@@ -122,6 +122,7 @@ class Scheduler:
         self._task_callback: Optional[Callable] = None
         self._daily_job: Optional[Any] = None
         self._daily_jobs: List[Any] = []
+        self._additional_daily_jobs: List[Any] = []
         self._background_tasks: List[Dict[str, Any]] = []
         self._running = False
 
@@ -140,6 +141,40 @@ class Scheduler:
         if run_immediately:
             logger.info("立即执行一次任务...")
             self._safe_run_task()
+
+    def add_additional_daily_task(
+        self,
+        task: Callable,
+        times: Union[Sequence[str], str],
+        name: Optional[str] = None,
+    ) -> List[Any]:
+        """注册固定时间的附加每日任务（如麻雀战法 14:45 尾盘自动跑池）。
+
+        与 set_daily_task 的主任务互不影响，也不会被每日时间热刷新重建；
+        仅在 stop() 时统一清理，避免任务重复注册。
+
+        Args:
+            task: 无参数任务函数
+            times: HH:MM 列表或逗号分隔字符串
+            name: 任务名（仅用于日志）
+
+        Returns:
+            注册的 schedule Job 列表
+        """
+        candidates = normalize_schedule_times(times, fallback_time=self.schedule_time)
+        jobs: List[Any] = []
+        for candidate in candidates:
+            job = self.schedule.every().day.at(candidate).do(
+                lambda task=task: self._safe_run_callback(task)
+            )
+            jobs.append(job)
+        self._additional_daily_jobs.extend(jobs)
+        logger.info(
+            "已注册附加每日任务 %s: %s",
+            name or getattr(task, "__name__", "additional_task"),
+            ",".join(candidates),
+        )
+        return jobs
 
     @staticmethod
     def _is_valid_schedule_time(schedule_time: str) -> bool:
@@ -235,9 +270,9 @@ class Scheduler:
         """Public wrapper for runtime scheduler reconciliation."""
         self._refresh_daily_schedule_if_needed()
 
-    def _safe_run_task(self):
-        """安全执行任务（带异常捕获）"""
-        if self._task_callback is None:
+    def _safe_run_callback(self, callback: Callable) -> None:
+        """安全执行任意回调（带异常捕获与日志）"""
+        if callback is None:
             return
 
         try:
@@ -245,12 +280,18 @@ class Scheduler:
             logger.info(f"定时任务开始执行 - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
             logger.info("=" * 50)
 
-            self._task_callback()
+            callback()
 
             logger.info(f"定时任务执行完成 - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 
         except Exception as e:
             logger.exception(f"定时任务执行失败: {e}")
+
+    def _safe_run_task(self):
+        """安全执行主任务（带异常捕获）"""
+        if self._task_callback is None:
+            return
+        self._safe_run_callback(self._task_callback)
 
     def add_background_task(
         self,
@@ -369,6 +410,15 @@ class Scheduler:
         """停止调度器"""
         self._running = False
         self._cancel_daily_job()
+        for job in list(self._additional_daily_jobs):
+            if job is None:
+                continue
+            if hasattr(self.schedule, "cancel_job"):
+                try:
+                    self.schedule.cancel_job(job)
+                except Exception:
+                    pass
+        self._additional_daily_jobs = []
 
 
 def run_with_schedule(
@@ -376,6 +426,7 @@ def run_with_schedule(
     schedule_time: str = "18:00",
     run_immediately: bool = True,
     background_tasks: Optional[List[Dict[str, Any]]] = None,
+    additional_daily_tasks: Optional[List[Dict[str, Any]]] = None,
     schedule_time_provider: Optional[Callable[[], str]] = None,
     schedule_times: Optional[Sequence[str]] = None,
     schedule_times_provider: Optional[Callable[[], Union[Sequence[str], str]]] = None,
@@ -390,6 +441,8 @@ def run_with_schedule(
         background_tasks: 可选的后台任务定义列表。每项为一个字典，
             需包含 `task` 与 `interval_seconds`，可选包含 `name`
             和 `run_immediately`。`interval_seconds` 单位为秒。
+        additional_daily_tasks: 可选的固定时间每日任务列表。每项为一个字典，
+            需包含 `task` 与 `times`（HH:MM 或列表），可选包含 `name`。
         schedule_time_provider: 可选的时间提供器；调度器每轮检查前会读取，
             当返回值变化时自动重建 daily job。
     """
@@ -407,6 +460,12 @@ def run_with_schedule(
             task=entry["task"],
             interval_seconds=entry["interval_seconds"],
             run_immediately=entry.get("run_immediately", False),
+            name=entry.get("name"),
+        )
+    for entry in additional_daily_tasks or []:
+        scheduler.add_additional_daily_task(
+            task=entry["task"],
+            times=entry["times"],
             name=entry.get("name"),
         )
     scheduler.set_daily_task(task, run_immediately=run_immediately)

@@ -113,6 +113,31 @@ describe('apiClient interceptors', () => {
     }
   });
 
+  it('uses longer retry delays for ERR_NETWORK_CHANGED (network switch)', async () => {
+    vi.useFakeTimers();
+    try {
+      setupRetryLoop('ERR_NETWORK_CHANGED', 'network changed');
+      const err = makeError({
+        message: 'network changed',
+        code: 'ERR_NETWORK_CHANGED',
+        config: { url: '/poll', method: 'get', silent: true },
+      });
+      const rejection = onRejected(err).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      // 网络切换使用更长的重试间隔：1500ms + 3500ms
+      await vi.advanceTimersByTimeAsync(1500 + 3500);
+      const finalError = await rejection;
+      expect(finalError).toBeDefined();
+      expect(requestMock).toHaveBeenCalledTimes(2);
+      // silent 轮询重试耗尽后不弹全局提示
+      expect(showAlertMock).not.toHaveBeenCalledWith('network_error', expect.any(Function), expect.any(String));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not auto-retry non-idempotent methods (POST)', async () => {
     setupRetryLoop();
     const err = makeError({ message: 'offline', code: 'ERR_NETWORK', config: { url: '/x', method: 'post' } });

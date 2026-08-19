@@ -26,7 +26,8 @@ import logging
 import os
 import threading
 import time
-from datetime import date, datetime, time as dtime
+from datetime import date, datetime
+from datetime import time as dtime
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -156,33 +157,61 @@ def _is_in_window(now: datetime, start: dtime, end: dtime) -> bool:
 
 
 def _yf_snapshot(symbol: str, name: str) -> Optional[Dict[str, Any]]:
-    """从 Yahoo Finance 取最近两个交易日的收盘快照（fail-open）。"""
+    """从 Yahoo Finance 取最近两个有效交易日的收盘快照（fail-open，防同日 0.00% 假象）。"""
     import yfinance as yf
 
-    try:
-        hist = yf.Ticker(symbol).history(period="5d")
-        if hist is None or hist.empty:
-            return None
-        # 剔除交易日为空的最后一行（期货等非交易日快照）
-        hist = hist.dropna(subset=["Close"])
-        if hist.empty:
-            return None
-        today_row = hist.iloc[-1]
-        prev_row = hist.iloc[-2] if len(hist) > 1 else today_row
-        price = float(today_row["Close"])
-        prev_close = float(prev_row["Close"])
-        change = price - prev_close
-        change_pct = change / prev_close * 100 if prev_close else 0.0
-        return {
-            "name": name,
-            "current": round(price, 2),
-            "change": round(change, 2),
-            "change_pct": round(change_pct, 2),
-            "prev_close": round(prev_close, 2),
-        }
-    except Exception as exc:  # noqa: BLE001 - 单指标失败不阻塞整体
-        logger.warning("[PreMarket] 获取 %s(%s) 失败: %s", name, symbol, exc)
-        return None
+    symbols = [symbol] if isinstance(symbol, str) else list(symbol)
+
+    for sym in symbols:
+        try:
+            ticker = yf.Ticker(sym)
+            hist = ticker.history(period="10d")
+            if hist is None or hist.empty:
+                continue
+            # 剔除交易日为空的最后一行（期货等非交易日快照）
+            hist = hist.dropna(subset=["Close"])
+            if hist.empty:
+                continue
+
+            today_row = hist.iloc[-1]
+            price = float(today_row["Close"])
+            prev_close = None
+
+            if len(hist) >= 2:
+                prev_row = hist.iloc[-2]
+                prev_close = float(prev_row["Close"])
+            else:
+                try:
+                    fast_pc = getattr(ticker, "fast_info", None)
+                    if fast_pc and getattr(fast_pc, "previous_close", None):
+                        prev_close = float(fast_pc.previous_close)
+                except Exception:
+                    pass
+                if prev_close is None:
+                    hist_mo = ticker.history(period="1mo")
+                    if hist_mo is not None and not hist_mo.empty:
+                        hist_mo = hist_mo.dropna(subset=["Close"])
+                        if len(hist_mo) >= 2:
+                            prev_close = float(hist_mo.iloc[-2]["Close"])
+
+            if prev_close is None or prev_close <= 0:
+                prev_close = price
+
+            change = round(price - prev_close, 4)
+            change_pct = round(change / prev_close * 100, 2) if prev_close else 0.0
+            return {
+                "name": name,
+                "current": round(price, 2),
+                "change": change,
+                "change_pct": change_pct,
+                "prev_close": round(prev_close, 2),
+            }
+        except Exception as exc:  # noqa: BLE001 - 单指标失败不阻塞整体
+            logger.debug("[PreMarket] 获取 %s(%s) 失败: %s", name, sym, exc)
+            continue
+
+    logger.warning("[PreMarket] 所有符号尝试均失败: %s(%s)", name, symbol)
+    return None
 
 
 class PreMarketAnalysisService:
@@ -210,7 +239,7 @@ class PreMarketAnalysisService:
                 logger.warning("[PreMarket] 获取 %s 指数失败: %s", region, exc)
                 return []
 
-        for region, meta in INDEX_GROUPS.items():
+        for region, _meta in INDEX_GROUPS.items():
             if region == "eu":
                 collected[region] = self._fetch_european_indices()
             else:
@@ -349,6 +378,25 @@ class PreMarketAnalysisService:
         else:
             posture = "neutral"
 
+        # 构建全球指数与宏观映射供板块共振计算
+        global_map: Dict[str, float] = {}
+        for region_items in indices.values():
+            for it in region_items:
+                c = it.get("code")
+                p = it.get("change_pct")
+                if c and p is not None:
+                    global_map[c] = float(p)
+
+        macro_map: Dict[str, float] = {}
+        for it in macro.get("items", []):
+            c = it.get("code")
+            p = it.get("change_pct")
+            if c and p is not None:
+                macro_map[c] = float(p)
+
+        from src.services.sector_standardization_service import get_sector_standardization_service
+        sec_service = get_sector_standardization_service()
+
         sector_groups: List[Dict[str, Any]] = []
         for key in ("industry", "concept", "region"):
             meta = sectors.get(key) or {}
@@ -366,22 +414,40 @@ class PreMarketAnalysisService:
                 else:
                     direction = "flat"
                 in_top = idx < len(top_raw)
+
+                # 测算标准化加权综合指标（上涨综合指标/下跌综合指标/全球共振）
+                comp_indicators = sec_service.calculate_composite_indicators(
+                    board=board,
+                    global_score=global_score,
+                    global_indices_map=global_map,
+                    macro_map=macro_map,
+                )
+
+                drivers = self._build_drivers(
+                    key=key,
+                    name=board.get("name", ""),
+                    change_pct=change_pct,
+                    expected=expected,
+                    direction=direction,
+                    global_score=global_score,
+                    rank=(idx + 1) if in_top else (idx - len(top_raw) + 1),
+                    in_top=in_top,
+                )
+
                 judged.append({
                     "name": board.get("name", ""),
+                    "standard_name": comp_indicators.get("standard_name", board.get("name", "")),
+                    "style_name": comp_indicators.get("style_name", "通用"),
                     "change_pct": round(change_pct, 2),
                     "expected_score": round(expected, 2),
                     "direction": direction,
                     "direction_label": DIRECTION_LABELS[direction],
-                    "drivers": self._build_drivers(
-                        key=key,
-                        name=board.get("name", ""),
-                        change_pct=change_pct,
-                        expected=expected,
-                        direction=direction,
-                        global_score=global_score,
-                        rank=(idx + 1) if in_top else (idx - len(top_raw) + 1),
-                        in_top=in_top,
-                    ),
+                    "bullish_composite_index": comp_indicators.get("bullish_composite_index", 50.0),
+                    "bearish_composite_index": comp_indicators.get("bearish_composite_index", 50.0),
+                    "composite_grade": comp_indicators.get("composite_grade", "均衡震荡"),
+                    "volume_ratio": comp_indicators.get("volume_ratio", 1.0),
+                    "resonance_score": comp_indicators.get("resonance_score", 0.0),
+                    "drivers": drivers,
                 })
             sector_groups.append({
                 "key": key,
@@ -393,6 +459,20 @@ class PreMarketAnalysisService:
         coverage = round(weight_sum, 2)
         data_status = self._build_data_status(groups, indices, collected_at)
         summary = self._build_summary(posture, global_score, groups, data_status, macro)
+
+        # 全链路外围向 A 股传导通道与大盘开盘预期量化测算
+        transmission_channels = self._compute_transmission_channels(
+            indices=indices,
+            macro=macro,
+            global_score=global_score,
+            cross_border=cross_border,
+        )
+        open_forecast = self._compute_open_forecast(
+            global_score=global_score,
+            channels=transmission_channels,
+            posture=posture,
+        )
+
         report = self._build_report(
             posture=posture,
             global_score=global_score,
@@ -417,7 +497,181 @@ class PreMarketAnalysisService:
             "us_volume": us_volume,
             "cross_border": cross_border,
             "data_status": data_status,
+            "transmission_channels": transmission_channels,
+            "open_forecast": open_forecast,
             "report": report,
+        }
+
+    @staticmethod
+    def _compute_transmission_channels(
+        indices: Dict[str, List[Dict]],
+        macro: Dict[str, Any],
+        global_score: float,
+        cross_border: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        """量化计算外围向 A 股四大核心通道的传导效应与赛道映射。"""
+        code_pct: Dict[str, float] = {}
+        for region_items in indices.values():
+            for it in region_items:
+                c = it.get("code")
+                p = it.get("change_pct")
+                if c and p is not None:
+                    code_pct[c] = float(p)
+
+        for it in macro.get("items", []):
+            c = it.get("code")
+            p = it.get("change_pct")
+            if c and p is not None:
+                code_pct[c] = float(p)
+
+        # 1. 科技成长通道 (Tech Growth)
+        ixic_pct = code_pct.get("IXIC", 0.0)
+        hstech_pct = code_pct.get("HSTECH", 0.0)
+        kq11_pct = code_pct.get("KQ11", 0.0)
+        tech_score = round(0.5 * ixic_pct + 0.3 * hstech_pct + 0.2 * kq11_pct, 2)
+        tech_intensity = "强力提振" if tech_score >= 1.0 else "温和利好" if tech_score >= 0.3 else "承压调整" if tech_score <= -0.5 else "中性平稳"
+        tech_direction = "up" if tech_score >= 0.3 else "down" if tech_score <= -0.3 else "flat"
+
+        tech_channel = {
+            "channel_id": "tech_growth",
+            "name": "科技成长通道",
+            "icon": "🚀",
+            "score": tech_score,
+            "direction": tech_direction,
+            "intensity": tech_intensity,
+            "external_sources": [
+                {"name": "纳斯达克", "code": "IXIC", "change_pct": ixic_pct},
+                {"name": "恒生科技", "code": "HSTECH", "change_pct": hstech_pct},
+                {"name": "韩国KOSDAQ", "code": "KQ11", "change_pct": kq11_pct},
+            ],
+            "ashare_targets": ["半导体芯片", "AI算力", "消费电子", "机器人", "通信设备"],
+            "transmission_logic": "美股科技巨头与亚太科技链共振，直接映射 A 股硬科技与高贝塔成长股开盘情绪与估值预期。",
+        }
+
+        # 2. 核心蓝筹与外资通道 (Blue-Chip & Foreign Capital)
+        hsi_pct = code_pct.get("HSI", 0.0)
+        spx_pct = code_pct.get("SPX", 0.0)
+        dxy_pct = code_pct.get("DXY", 0.0)
+        usdcnh_pct = code_pct.get("USDCNH", 0.0)
+        bluechip_score = round(0.45 * hsi_pct + 0.35 * spx_pct - 0.20 * usdcnh_pct, 2)
+        bluechip_intensity = "外资共振提振" if bluechip_score >= 0.8 else "权重支撑良好" if bluechip_score >= 0.2 else "外资流出承压" if bluechip_score <= -0.5 else "中性博弈"
+        bluechip_direction = "up" if bluechip_score >= 0.2 else "down" if bluechip_score <= -0.3 else "flat"
+
+        bluechip_channel = {
+            "channel_id": "bluechip_foreign",
+            "name": "核心蓝筹与外资通道",
+            "icon": "🏛️",
+            "score": bluechip_score,
+            "direction": bluechip_direction,
+            "intensity": bluechip_intensity,
+            "external_sources": [
+                {"name": "恒生指数", "code": "HSI", "change_pct": hsi_pct},
+                {"name": "标普500", "code": "SPX", "change_pct": spx_pct},
+                {"name": "美元指数", "code": "DXY", "change_pct": dxy_pct},
+            ],
+            "ashare_targets": ["白酒食品", "银行金融", "中字头央国企", "新能源整车"],
+            "transmission_logic": "港股核心资产及人民币汇率预期引导北向资金与机构配置，决定沪深300及大盘指数托底强度。",
+        }
+
+        # 3. 大宗顺周期与通胀通道 (Commodity & Cyclicals)
+        wti_pct = code_pct.get("WTI", 0.0)
+        gold_pct = code_pct.get("GOLD", 0.0)
+        cyclical_score = round(0.5 * wti_pct + 0.5 * gold_pct, 2)
+        cyclical_intensity = "大宗商品暴涨催化" if cyclical_score >= 1.2 else "资源通胀升温" if cyclical_score >= 0.4 else "大宗承压回调" if cyclical_score <= -0.6 else "中性平衡"
+        cyclical_direction = "up" if cyclical_score >= 0.4 else "down" if cyclical_score <= -0.4 else "flat"
+
+        cyclical_channel = {
+            "channel_id": "cyclical_commodity",
+            "name": "顺周期与大宗通道",
+            "icon": "⛏️",
+            "score": cyclical_score,
+            "direction": cyclical_direction,
+            "intensity": cyclical_intensity,
+            "external_sources": [
+                {"name": "WTI原油", "code": "WTI", "change_pct": wti_pct},
+                {"name": "COMEX黄金", "code": "GOLD", "change_pct": gold_pct},
+            ],
+            "ashare_targets": ["有色金属", "贵金属", "石油石化", "煤炭开采", "基础化工"],
+            "transmission_logic": "全球大宗商品价格直接影响上游资源类上市公司现货定价与输入性通胀/避险预期。",
+        }
+
+        # 4. 流动性与避险情绪通道 (Macro & Liquidity)
+        vix_pct = code_pct.get("VIX", 0.0)
+        tnx_pct = code_pct.get("TNX", 0.0)
+        macro_score = round(-0.5 * (vix_pct / 5.0) - 0.5 * tnx_pct, 2)
+        macro_intensity = "风险偏好活跃" if macro_score >= 0.3 else "避险情绪升温" if macro_score <= -0.5 else "宏观情绪平稳"
+        macro_direction = "up" if macro_score >= 0.2 else "down" if macro_score <= -0.3 else "flat"
+
+        macro_channel = {
+            "channel_id": "macro_sentiment",
+            "name": "流动性与避险情绪通道",
+            "icon": "🛡️",
+            "score": macro_score,
+            "direction": macro_direction,
+            "intensity": macro_intensity,
+            "external_sources": [
+                {"name": "恐慌指数VIX", "code": "VIX", "change_pct": vix_pct},
+                {"name": "美债10Y收益率", "code": "TNX", "change_pct": tnx_pct},
+            ],
+            "ashare_targets": ["高股息红利", "公用事业", "电力电网", "防守避险板块"],
+            "transmission_logic": "全球波动率与无风险利率决定市场整体估值折现率与高低切换风格，高波动时资金涌入防御型红利资产。",
+        }
+
+        return [tech_channel, bluechip_channel, cyclical_channel, macro_channel]
+
+    @staticmethod
+    def _compute_open_forecast(
+        global_score: float,
+        channels: List[Dict[str, Any]],
+        posture: str,
+    ) -> Dict[str, Any]:
+        """测算 A 股大盘开盘综合研判与行动指引。"""
+        tech = next((c for c in channels if c["channel_id"] == "tech_growth"), None)
+        blue = next((c for c in channels if c["channel_id"] == "bluechip_foreign"), None)
+
+        open_bias_pct = round(
+            0.55 * global_score + (0.2 * (tech["score"] if tech else 0.0)) + (0.25 * (blue["score"] if blue else 0.0)),
+            2,
+        )
+
+        if open_bias_pct >= 0.35:
+            bias = "positive_open"
+            bias_label = f"偏多高开预期 (+{open_bias_pct:+.2f}%)"
+            bias_badge = "⚡ 偏多高开"
+            risk_level = "警惕高开脉冲后分化"
+            color_theme = "bullish"
+        elif open_bias_pct <= -0.35:
+            bias = "negative_open"
+            bias_label = f"承压低开预期 ({open_bias_pct:+.2f}%)"
+            bias_badge = "🛡️ 承压低开"
+            risk_level = "防范早盘惯性下探"
+            color_theme = "bearish"
+        else:
+            bias = "neutral_open"
+            bias_label = f"平开震荡预期 ({open_bias_pct:+.2f}%)"
+            bias_badge = "⚖️ 平开震荡"
+            risk_level = "中等，等待量能方向确认"
+            color_theme = "neutral"
+
+        sorted_channels = sorted(channels, key=lambda c: abs(c.get("score", 0.0)), reverse=True)
+        top_c = sorted_channels[0] if sorted_channels else None
+        key_channel_name = f"{top_c['name']}（{top_c['intensity']}）" if top_c else "多通道均衡传导"
+
+        playbook_points = [
+            "集合竞价 (09:15-09:25)：重点观察北向资金撮合意向与富时A50期指表现，确认开盘溢价真实性；",
+            "开盘前15分钟 (09:30-09:45)：若高开需观察科技/权重龙头量能承接，避免追买集合竞价虚高个股；",
+            "盘中防守与止损：若外围传导利好但 A 股冲高回落跌破均价线，严格启动防守纪律，保留机动现金。",
+        ]
+
+        return {
+            "bias": bias,
+            "bias_label": bias_label,
+            "bias_badge": bias_badge,
+            "expected_open_pct": open_bias_pct,
+            "key_channel": key_channel_name,
+            "risk_level": risk_level,
+            "color_theme": color_theme,
+            "playbook_points": playbook_points,
         }
 
     @staticmethod
@@ -1023,6 +1277,11 @@ class PreMarketAnalysisService:
                     logger.exception("[PreMarket] 调度检查异常")
                 time.sleep(interval_seconds)
 
-        thread = threading.Thread(target=_loop, daemon=True, name="pre-market-scheduler")
+        thread = threading.Thread(target=_loop, daemon=True, name="PreMarketScheduler")
         thread.start()
+        logger.info("[PreMarket] 后台调度线程已启动 (间隔 %d 秒)", interval_seconds)
         return thread
+
+
+# 别名导出以兼容不同命名习惯
+PreMarketService = PreMarketAnalysisService

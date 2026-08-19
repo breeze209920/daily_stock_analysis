@@ -9,20 +9,19 @@
 5. 核心影响反复述检测
 """
 
-import logging
 import json
+import logging
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
 
+from .news_filter import FilteredEvent, news_filter
 from .types import (
+    SECTION_TITLES,
+    EventImportance,
+    ReportCategory,
     ReportItem,
     ReportSection,
-    ReportCategory,
-    EventImportance,
-    SECTION_TITLES,
 )
-from .news_filter import FilteredEvent, news_filter
-
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +37,7 @@ def calculate_similarity(text1: str, text2: str) -> float:
 # 映射数据存储在 config/news_filter.yaml 中，支持热更新
 # 修改配置后调用 config_manager.reload() 即可生效
 
-from src.agent_src.config import config_manager
+from src.agent_src.config import config_manager  # noqa: E402
 
 
 def get_title_sector_map() -> Dict[str, List[str]]:
@@ -160,7 +159,7 @@ def validate_and_fix_sectors(
         # 完全错配：直接替换为预期板块
         final_sectors = list(expected_sectors)[:3]
         was_fixed = True
-        fix_reason = f"完全错配(0%)，替换为预期板块"
+        fix_reason = "完全错配(0%)，替换为预期板块"
 
     elif match_rate < 1.0:
         # 部分匹配：保留匹配的，移除错误的，补充预期板块
@@ -711,7 +710,7 @@ class EventAnalyzer:
 
     def _events_to_filtered(self, events: List[Dict[str, Any]]) -> List[FilteredEvent]:
         """将原始事件转换为 FilteredEvent（不进行筛选）"""
-        from .news_filter import score_importance, get_cluster_key, get_cluster_sectors
+        from .news_filter import get_cluster_key, get_cluster_sectors, score_importance
 
         result = []
         for event in events:
@@ -733,54 +732,6 @@ class EventAnalyzer:
             result.append(fe)
 
         return result
-
-    def _rule_based_importance(self, items: List[ReportItem]) -> List[ReportItem]:
-        """基于规则的重要性评估"""
-        for item in items:
-            # 规则1: 新闻数量多 = 重要
-            if item.news_count >= 5:
-                item.importance = EventImportance.HIGH
-            elif item.news_count >= 3:
-                item.importance = EventImportance.MEDIUM
-            else:
-                item.importance = EventImportance.LOW
-
-            # 规则2: 关键词匹配
-            keywords_high = ["央行", "降息", "加息", "降准", "涨停", "跌停", "重大", "紧急"]
-            keywords_medium = ["政策", "利好", "利空", "发布", "公告"]
-
-            title_lower = item.title.lower()
-            for kw in keywords_high:
-                if kw in title_lower:
-                    item.importance = EventImportance.HIGH
-                    break
-
-            if item.importance != EventImportance.HIGH:
-                for kw in keywords_medium:
-                    if kw in title_lower:
-                        item.importance = EventImportance.MEDIUM
-                        break
-
-        return items
-
-    def _parse_importance_results(self, results: List[Dict]) -> Dict[str, EventImportance]:
-        """解析重要性评估结果（旧版兼容）"""
-        importance_map = {}
-
-        for result in results:
-            event_id = result.get("event_id", "")
-            importance_str = result.get("importance", "medium").lower()
-
-            if importance_str == "high":
-                importance = EventImportance.HIGH
-            elif importance_str == "low":
-                importance = EventImportance.LOW
-            else:
-                importance = EventImportance.MEDIUM
-
-            importance_map[event_id] = importance
-
-        return importance_map
 
     def _parse_importance_results_v2(
         self, results: List[Dict]

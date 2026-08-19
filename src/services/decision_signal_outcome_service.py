@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
-from datetime import date, datetime
 import json
 import logging
 import math
+from collections import Counter, defaultdict
+from datetime import date, datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from src.core.backtest_engine import BacktestEngine, EvaluationConfig
@@ -28,7 +28,6 @@ from src.storage import (
     DecisionSignalRecord,
 )
 from src.utils.sanitize import sanitize_decision_signal_text
-
 
 logger = logging.getLogger(__name__)
 
@@ -387,6 +386,12 @@ class DecisionSignalOutcomeService:
             return self._unable_fields(base, reason="missing_anchor_date", direction_expected=direction)
 
         start_bar = self.stock_repo.get_daily_on_date(code=signal.stock_code, target_date=anchor_date)
+        if start_bar is None and signal.market:
+            # session_date 可能落在周末/节假日：回退到最近的有效交易日锚定
+            fallback = self.stock_repo.get_start_daily(code=signal.stock_code, analysis_date=anchor_date)
+            if fallback is not None:
+                start_bar = fallback
+                anchor_date = fallback.date
         start_price = getattr(start_bar, "close", None)
         if start_price is None:
             return self._unable_fields(

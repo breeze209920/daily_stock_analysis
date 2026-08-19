@@ -82,7 +82,6 @@ describe('KLineViewButton', () => {
   it('stops event propagation so row clicks are not swallowed', () => {
     const onRowClick = vi.fn();
     render(
-      // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
       <div onClick={onRowClick}>
         <KLineViewButton code="300750" />
       </div>,

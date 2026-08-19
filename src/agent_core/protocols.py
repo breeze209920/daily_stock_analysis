@@ -5,13 +5,13 @@
 所有消息必须包含 trace_id 用于分布式追踪。
 """
 
-from typing import Optional, List, Dict, Any
-from datetime import datetime
-from pydantic import BaseModel, Field
 import uuid
+from datetime import datetime
+from typing import Any, Dict, List, Optional
 
-from src.agent_common.enums import NodeType, TaskType, TaskStatus, SignalType, StrategyType
+from pydantic import BaseModel, Field
 
+from src.agent_common.enums import NodeType, SignalType, StrategyType, TaskStatus, TaskType
 
 # ==================== 节点信息 ====================
 

@@ -9,7 +9,7 @@
 2. 定义历史 K 线数据模型
 """
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -167,3 +167,85 @@ class EngineSignalsResponse(BaseModel):
             "generated_at": "2026-08-06T09:00:00",
         }
     })
+
+
+# ──────────────────────────────────────────────────────────
+# 未来3天上涨趋势预测与涨幅模型
+# ──────────────────────────────────────────────────────────
+
+class TrendForecastItem(BaseModel):
+    """单只股票未来 3 天上涨趋势与涨幅预测"""
+
+    stock_code: str = Field(..., description="股票代码")
+    available: bool = Field(False, description="是否成功完成预测")
+    current_price: Optional[float] = Field(None, description="当前基准价格")
+    predicted_change_pct_3d: float = Field(0.0, description="未来 3 天基准期望涨幅 (%)")
+    optimistic_change_pct_3d: Optional[float] = Field(None, description="未来 3 天乐观预测涨幅 (%)")
+    pessimistic_change_pct_3d: Optional[float] = Field(None, description="未来 3 天悲观预测涨幅 (%)")
+    up_probability: float = Field(50.0, description="未来 3 天上涨概率 (0-100%)")
+    forecast_trend: str = Field("震荡", description="预测走势：强烈看多/看多/震荡/看空/强烈看空")
+    reasons: List[str] = Field(default_factory=list, description="关键预测依据列表")
+    target_price_3d: Optional[float] = Field(None, description="未来 3 天目标预测价")
+    score: Optional[float] = Field(None, description="引擎评分")
+    action: Optional[str] = Field(None, description="操作建议")
+    bias: Optional[str] = Field(None, description="多空研判")
+    error: Optional[str] = Field(None, description="失败原因")
+    updated_at: Optional[str] = Field(None, description="预测计算时间")
+
+
+class TrendForecastsResponse(BaseModel):
+    """批量未来 3 天上涨趋势与涨幅预测响应"""
+
+    items: List[TrendForecastItem] = Field(default_factory=list, description="预测项列表")
+    generated_at: str = Field(..., description="响应生成时间")
+
+
+# ──────────────────────────────────────────────────────────
+# 分红红利机会与权益模型
+# ──────────────────────────────────────────────────────────
+
+class DividendOpportunityItem(BaseModel):
+    """单只股票红利机会与权益详情"""
+
+    stock_code: str = Field(..., description="股票代码")
+    stock_name: Optional[str] = Field(None, description="股票名称")
+    has_dividend_opportunity: bool = Field(False, description="当前入场是否有可获取红利")
+    is_near_term_3d: bool = Field(False, description="是否在未来 3 天内可实现红利派现")
+    dividend_type: str = Field("暂无近期分红", description="红利类型：现金分红/高股息回报/实施派现/送转股")
+    dividend_amount_text: str = Field("", description="红利金额说明（如 10派5.20元 / 每股派0.52元）")
+    dividend_yield_pct: float = Field(0.0, description="TTM 股息率 (%)")
+    ttm_cash_per_share: float = Field(0.0, description="近12个月每股分红 (元)")
+    harvest_condition: str = Field("", description="精确获取条件（如 股权登记日前买入可享）")
+    record_date: Optional[str] = Field(None, description="股权登记日")
+    ex_dividend_date: Optional[str] = Field(None, description="除权除息日")
+    plan_text: Optional[str] = Field(None, description="分红方案原始说明")
+    updated_at: Optional[str] = Field(None, description="数据更新时间")
+
+
+class DividendOpportunitiesResponse(BaseModel):
+    """批量红利机会响应"""
+
+    items: List[DividendOpportunityItem] = Field(default_factory=list, description="红利机会列表")
+    generated_at: str = Field(..., description="响应生成时间")
+
+
+# ──────────────────────────────────────────────────────────
+# 个股评估预测系统 (Engine Evaluation) 模型
+# ──────────────────────────────────────────────────────────
+
+class EngineEvaluationStartRequest(BaseModel):
+    """开始个股评估请求"""
+
+    codes: Optional[List[str]] = Field(default=None, description="指定待评估股票代码列表（为空时自动取全部自选与分析池股票）")
+    force: bool = Field(True, description="是否强制重新评估")
+
+
+class EngineEvaluationStatusResponse(BaseModel):
+    """个股评估任务状态与进度响应"""
+
+    is_running: bool = Field(False, description="当前是否正在评估")
+    progress: Dict[str, Any] = Field(default_factory=dict, description="评估进度：done/total/current_stock")
+    started_at: Optional[str] = Field(None, description="任务开始时间")
+    finished_at: Optional[str] = Field(None, description="任务结束时间")
+    summary: Optional[Dict[str, Any]] = Field(None, description="评估结果汇总统计")
+

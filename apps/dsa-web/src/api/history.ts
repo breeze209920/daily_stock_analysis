@@ -42,7 +42,7 @@ export const historyApi = {
       total: data.total,
       page: data.page,
       limit: data.limit,
-      items: data.items.map(item => toCamelCase<HistoryItem>(item)),
+      items: (data.items || []).map(item => toCamelCase<HistoryItem>(item)),
     };
   },
 
@@ -142,7 +142,7 @@ export const historyApi = {
     const data = toCamelCase<{ total: number; items: unknown[] }>(response.data);
     return {
       total: data.total,
-      items: data.items.map(item => toCamelCase<Record<string, unknown>>(item) as unknown as typeof data.items[0]),
+      items: (data.items || []).map(item => toCamelCase<Record<string, unknown>>(item) as unknown as typeof data.items[0]),
     } as StockBarResponse;
   },
 };

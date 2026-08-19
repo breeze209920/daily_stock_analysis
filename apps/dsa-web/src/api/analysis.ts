@@ -34,6 +34,14 @@ export const analysisApi = {
       top_p:             data.topP              ?? 0.9,
       sample_count:      data.sampleCount       ?? 3,
       apply_price_limit: data.applyPriceLimit   ?? true,
+      ...(data.ma5Strategy ? {
+        ma5_strategy: {
+          entry_status:          data.ma5Strategy.entryStatus,
+          entry_reason:          data.ma5Strategy.entryReason,
+          ma5_bias_pct:          data.ma5Strategy.ma5BiasPct,
+          consecutive_below_ma5: data.ma5Strategy.consecutiveBelowMA5,
+        },
+      } : {}),
     };
 
     // Kronos 推理（含首次模型加载）耗时较长，使用独立的超时而非全局 30s。

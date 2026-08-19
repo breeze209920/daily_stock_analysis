@@ -9,12 +9,9 @@ model output; the Codex CLI preset reads its final answer from
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
-from contextlib import ExitStack, contextmanager
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -22,6 +19,9 @@ import subprocess
 import tempfile
 import threading
 import time
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, Mapping, Optional, Sequence
 from urllib.parse import parse_qsl, urlsplit
 
@@ -37,7 +37,6 @@ from src.llm.generation_backend import (
     GenerationErrorCode,
     GenerationResult,
 )
-
 
 DEFAULT_LOCAL_CLI_TIMEOUT_SECONDS = 300
 DEFAULT_LOCAL_CLI_MAX_OUTPUT_BYTES = 1024 * 1024

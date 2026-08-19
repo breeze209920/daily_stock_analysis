@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field
 from api.v1.schemas.history import AnalysisContextPackOverview
 from api.v1.schemas.market_phase import MarketPhaseSummary
 
-
 TargetScopeValue = Literal["single_symbol", "watchlist", "portfolio_holdings", "portfolio_account", "market"]
 SeverityValue = Literal["info", "warning", "critical"]
 DryRunStatusValue = Literal["triggered", "not_triggered", "evaluation_error"]

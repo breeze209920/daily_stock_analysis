@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Literal, Optional, TypedDict, get_args
 
-from src.report_language import normalize_report_language
+from src.report_language import _normalize_lookup_key, normalize_report_language
 from src.schemas.decision_scale import action_for_score, score_action_conflicts_without_guardrail
 
 DecisionAction = Literal["buy", "add", "hold", "reduce", "sell", "watch", "avoid", "alert"]
@@ -231,10 +231,6 @@ _ENGLISH_DEFERRED_ACTION_TERMS = ("buy", "add", "accumulate", "sell", "reduce", 
 _FINANCIAL_COMPOUND_SENTINEL = "financialcompound"
 
 
-def _normalize_key(value: Any) -> str:
-    return str(value or "").strip().lower().replace("_", " ").replace("-", " ")
-
-
 def _mask_english_financial_compounds(text: str) -> str:
     text = re.sub(
         r"(?<![a-z0-9_])buy\s*back(?![a-z0-9_])",
@@ -251,7 +247,7 @@ def _mask_english_financial_compounds(text: str) -> str:
 def _word_or_substring_match(text: str, phrase: str) -> bool:
     if not text or not phrase:
         return False
-    normalized_phrase = _normalize_key(phrase)
+    normalized_phrase = _normalize_lookup_key(phrase)
     if re.search(r"[a-z]", normalized_phrase):
         return bool(re.search(rf"(?<![a-z0-9_]){re.escape(normalized_phrase)}(?![a-z0-9_])", text))
     return normalized_phrase in text
@@ -291,7 +287,7 @@ def _has_english_deferred_action(text: str) -> bool:
 
 
 def _explicit_action(value: Any) -> Optional[DecisionAction]:
-    normalized = _normalize_key(value)
+    normalized = _normalize_lookup_key(value)
     if not normalized:
         return None
     if normalized in _ACTION_VALUES:
@@ -310,7 +306,7 @@ def normalize_decision_action(value: Any) -> Optional[DecisionAction]:
     if explicit:
         return explicit
 
-    text = _mask_english_financial_compounds(_normalize_key(value))
+    text = _mask_english_financial_compounds(_normalize_lookup_key(value))
     if not text:
         return None
 

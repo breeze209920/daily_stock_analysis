@@ -3,20 +3,24 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Mapping
 from typing import Any, Dict, List, Optional
 
 from src.analysis_context_pack_prompt import (
-    SENSITIVE_MARKERS,
+    _first_item_field,
+    _first_non_empty,
+    _item_missing_reasons,
+    _list_strings,
+    _nested,
+    _safe_score,
+    _safe_text,
     analysis_context_pack_to_dict,
     get_analysis_context_pack_block_labels,
     iter_analysis_context_pack_block_keys,
 )
-from src.market_phase_summary import MARKET_PHASE_SUMMARY_KEY
+from src.market_phase_summary import MARKET_PHASE_SUMMARY_KEY, _as_mapping, _safe_int
 from src.schemas.analysis_context_pack import ContextFieldStatus
-
 
 ANALYSIS_CONTEXT_PACK_OVERVIEW_KEY = "analysis_context_pack_overview"
 _ALL_STATUSES = tuple(status.value for status in ContextFieldStatus)
@@ -120,18 +124,6 @@ def sanitize_context_snapshot_for_api(context_snapshot: Any) -> Any:
     return context_snapshot
 
 
-def _as_mapping(value: Any) -> Optional[Mapping[str, Any]]:
-    if isinstance(value, Mapping):
-        return value
-    if isinstance(value, str) and value.strip():
-        try:
-            parsed = json.loads(value)
-        except (json.JSONDecodeError, TypeError, ValueError):
-            return None
-        return parsed if isinstance(parsed, Mapping) else None
-    return None
-
-
 def _sanitize_persisted_overview(overview: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     subject = overview.get("subject")
     blocks = overview.get("blocks")
@@ -211,14 +203,6 @@ def _safe_quality_level(value: Any) -> Optional[str]:
     return text if text in {"good", "usable", "limited", "poor"} else None
 
 
-def _safe_score(value: Any) -> Optional[int]:
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    if 0 <= value <= 100:
-        return value
-    return None
-
-
 def _safe_block_scores(value: Any) -> Dict[str, int]:
     if not isinstance(value, Mapping):
         return {}
@@ -229,76 +213,3 @@ def _safe_block_scores(value: Any) -> Dict[str, int]:
         if text_key in _DATA_QUALITY_BLOCK_KEYS and safe_score is not None:
             result[text_key] = safe_score
     return result
-
-
-def _safe_text(value: Any) -> str:
-    if value is None:
-        return ""
-    text = str(value).strip()
-    if not text:
-        return ""
-    lowered = text.lower()
-    if any(marker in lowered for marker in SENSITIVE_MARKERS):
-        return "[REDACTED]"
-    return text
-
-
-def _list_strings(value: Any, *, limit: int = 5) -> List[str]:
-    if not isinstance(value, list):
-        return []
-    result: List[str] = []
-    for item in value:
-        text = _safe_text(item)
-        if text and text not in result:
-            result.append(text)
-    return result[:limit]
-
-
-def _first_non_empty(*values: Any) -> Optional[str]:
-    for value in values:
-        text = _safe_text(value)
-        if text:
-            return text
-    return None
-
-
-def _first_item_field(items: Any, field: str) -> Optional[str]:
-    if not isinstance(items, Mapping):
-        return None
-    for item in items.values():
-        if not isinstance(item, Mapping):
-            continue
-        value = _safe_text(item.get(field))
-        if value:
-            return value
-    return None
-
-
-def _item_missing_reasons(items: Any) -> List[str]:
-    if not isinstance(items, Mapping):
-        return []
-    reasons: List[str] = []
-    for item in items.values():
-        if not isinstance(item, Mapping):
-            continue
-        reason = _safe_text(item.get("missing_reason"))
-        if reason and reason not in reasons:
-            reasons.append(reason)
-    return reasons[:3]
-
-
-def _nested(value: Any, *keys: str) -> Any:
-    current = value
-    for key in keys:
-        if not isinstance(current, Mapping):
-            return None
-        current = current.get(key)
-    return current
-
-
-def _safe_int(value: Any) -> Optional[int]:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    return None

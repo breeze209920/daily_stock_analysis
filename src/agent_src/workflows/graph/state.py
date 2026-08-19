@@ -4,8 +4,8 @@ LangGraph 状态定义
 定义各种工作流的状态类型。
 """
 
-from typing import TypedDict, Optional, List, Annotated
 from operator import add
+from typing import Annotated, List, Optional, TypedDict
 
 
 class BaseWorkflowState(TypedDict, total=False):

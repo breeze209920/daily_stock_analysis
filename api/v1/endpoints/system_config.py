@@ -7,7 +7,11 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from api.deps import get_runtime_scheduler_service, get_system_config_service
+from api.deps import (
+    get_runtime_scheduler_service,
+    get_system_config_service,
+    require_admin,
+)
 from api.v1.schemas.common import ErrorResponse
 from api.v1.schemas.system_config import (
     DiscoverLLMChannelModelsRequest,
@@ -16,13 +20,13 @@ from api.v1.schemas.system_config import (
     GenerationBackendStatusPreviewRequest,
     GenerationBackendStatusResponse,
     ImportSystemConfigRequest,
+    SetupStatusResponse,
     SystemConfigConflictResponse,
     SystemConfigResponse,
     SystemConfigSchemaResponse,
-    SetupStatusResponse,
+    SystemConfigValidationErrorResponse,
     TestGenerationBackendRequest,
     TestGenerationBackendResponse,
-    SystemConfigValidationErrorResponse,
     TestLLMChannelRequest,
     TestLLMChannelResponse,
     TestNotificationChannelRequest,
@@ -33,13 +37,13 @@ from api.v1.schemas.system_config import (
     ValidateSystemConfigResponse,
 )
 from src.auth import COOKIE_NAME, is_auth_enabled, refresh_auth_state, verify_session
+from src.services.runtime_scheduler import RuntimeSchedulerService
 from src.services.system_config_service import (
     ConfigConflictError,
     ConfigImportError,
     ConfigValidationError,
     SystemConfigService,
 )
-from src.services.runtime_scheduler import RuntimeSchedulerService
 
 logger = logging.getLogger(__name__)
 
@@ -265,6 +269,7 @@ def preview_generation_backend_status(
 @router.post(
     "/config/generation-backends/smoke-test",
     response_model=TestGenerationBackendResponse,
+    dependencies=[Depends(require_admin)],
     responses={
         200: {"description": "Generation backend smoke test completed"},
         400: {"description": "Validation failed", "model": SystemConfigValidationErrorResponse},
@@ -319,6 +324,7 @@ def test_generation_backend(
 @router.put(
     "/config",
     response_model=UpdateSystemConfigResponse,
+    dependencies=[Depends(require_admin)],
     responses={
         200: {"description": "Configuration updated"},
         400: {"description": "Validation failed", "model": SystemConfigValidationErrorResponse},
@@ -493,6 +499,7 @@ def import_system_config(
 @router.post(
     "/config/validate",
     response_model=ValidateSystemConfigResponse,
+    dependencies=[Depends(require_admin)],
     responses={
         200: {"description": "Validation completed"},
         500: {"description": "Internal server error", "model": ErrorResponse},
@@ -522,6 +529,7 @@ def validate_system_config(
 @router.post(
     "/config/llm/test-channel",
     response_model=TestLLMChannelResponse,
+    dependencies=[Depends(require_admin)],
     responses={
         200: {"description": "Channel test completed"},
         500: {"description": "Internal server error", "model": ErrorResponse},
@@ -569,6 +577,7 @@ def test_llm_channel(
 @router.post(
     "/config/notification/test-channel",
     response_model=TestNotificationChannelResponse,
+    dependencies=[Depends(require_admin)],
     responses={
         200: {"description": "Notification channel test completed"},
         500: {"description": "Internal server error", "model": ErrorResponse},
@@ -613,6 +622,7 @@ def test_notification_channel(
 @router.post(
     "/config/llm/discover-models",
     response_model=DiscoverLLMChannelModelsResponse,
+    dependencies=[Depends(require_admin)],
     responses={
         200: {"description": "Model discovery completed"},
         500: {"description": "Internal server error", "model": ErrorResponse},

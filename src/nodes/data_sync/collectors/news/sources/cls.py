@@ -8,11 +8,11 @@
 """
 
 import re
-from typing import Any, Dict, List, Optional
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 from src.nodes.data_sync.collector.sources.base import BaseSource
-from src.nodes.data_sync.collector.types import NewsItem, NewsSource, NewsCategory, SourcePriority
+from src.nodes.data_sync.collector.types import NewsCategory, NewsItem, NewsSource, SourcePriority
 
 
 class CLSSource(BaseSource):

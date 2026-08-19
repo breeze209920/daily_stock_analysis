@@ -26,21 +26,18 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
-import sys
-import subprocess
+
 try:
-    import apscheduler
-except ImportError:
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "apscheduler"])
-    import site
-    import importlib
-    importlib.invalidate_caches()
-    site.main()
     import apscheduler  # noqa: F401
+except ImportError:
+    pass
 
 from dotenv import dotenv_values
+
 from src.config import setup_env
 
 _INITIAL_PROCESS_ENV = dict(os.environ)
@@ -74,14 +71,13 @@ import logging
 import sys
 import time
 import uuid
-from datetime import date, datetime, timezone, timedelta
+from datetime import date, datetime, timedelta, timezone
 
-from src.webui_frontend import prepare_webui_frontend_assets
-from src.config import get_config, Config
+from src.config import Config, get_config
 from src.logging_config import setup_logging
-from src.services.stock_list_parser import split_stock_list
 from src.services.stock_code_utils import resolve_index_stock_code_for_analysis
-
+from src.services.stock_list_parser import split_stock_list
+from src.webui_frontend import prepare_webui_frontend_assets
 
 logger = logging.getLogger(__name__)
 _RUNTIME_ENV_FILE_KEYS = set()
@@ -288,9 +284,9 @@ def _compute_trading_day_filter(
         return (stock_codes, None, False)
 
     from src.core.trading_calendar import (
+        compute_effective_region,
         get_market_for_stock,
         get_open_markets_today,
-        compute_effective_region,
     )
 
     open_markets = get_open_markets_today()
@@ -835,19 +831,29 @@ def run_full_analysis(
 
             def _do_verifications():
                 import asyncio
-                from api.v1.endpoints.tracked_prediction import verify_tracked_predictions
+
                 from api.locked_stocks import get_locked_stock_repo, get_stock_repo
+                from api.v1.endpoints.tracked_prediction import verify_tracked_predictions
                 from src.services.locked_stock_service import LockedStockService
 
                 async def run_verifications():
                     # 1. 验证预测榜单 (Tracked Predictions)
                     try:
-                        pred_res = await verify_tracked_predictions()
+                        pred_res = verify_tracked_predictions()
                         logger.info(f"预测榜单自动验证完成: 结算了 {pred_res.get('verified_count', 0)} 条记录")
                     except Exception as e:
                         logger.warning(f"预测榜单自动验证异常: {e}")
 
-                    # 2. 验证锁定对账 (Locked Stocks)
+                    # 2. 暗盘模拟建仓 (P2: Shadow Trading)
+                    try:
+                        from src.services.shadow_trading_service import ShadowTradingService
+                        shadow_svc = ShadowTradingService()
+                        shadow_svc.sync_shadow_trades_from_predictions()
+                        shadow_svc.sync_shadow_sells_from_predictions()
+                    except Exception as e:
+                        logger.warning(f"暗盘模拟建仓/平仓异常: {e}")
+
+                    # 3. 验证锁定对账 (Locked Stocks, including SHADOW)
                     try:
                         ls_repo = get_locked_stock_repo()
                         stock_repo = get_stock_repo()
@@ -911,6 +917,7 @@ def start_api_server(host: str, port: int, config: Config) -> None:
     """
     import socket
     import threading
+
     import uvicorn
 
     probe = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
@@ -1010,7 +1017,7 @@ def start_bot_stream_clients(config: Config) -> None:
     # 启动钉钉 Stream 客户端
     if config.dingtalk_stream_enabled:
         try:
-            from bot.platforms import start_dingtalk_stream_background, DINGTALK_STREAM_AVAILABLE
+            from bot.platforms import DINGTALK_STREAM_AVAILABLE, start_dingtalk_stream_background
             if DINGTALK_STREAM_AVAILABLE:
                 if start_dingtalk_stream_background():
                     logger.info("[Main] Dingtalk Stream client started in background.")
@@ -1025,7 +1032,7 @@ def start_bot_stream_clients(config: Config) -> None:
     # 启动飞书 Stream 客户端
     if getattr(config, 'feishu_stream_enabled', False):
         try:
-            from bot.platforms import start_feishu_stream_background, FEISHU_SDK_AVAILABLE
+            from bot.platforms import FEISHU_SDK_AVAILABLE, start_feishu_stream_background
             if FEISHU_SDK_AVAILABLE:
                 if start_feishu_stream_background():
                     logger.info("[Main] Feishu Stream client started in background.")
@@ -1175,6 +1182,19 @@ def main() -> int:
             if (c or "").strip()
         ]
         logger.info(f"使用命令行指定的股票列表: {stock_codes}")
+    elif getattr(args, 'screener', False):
+        try:
+            from src.services.quant_screening_service import QuantScreeningService
+            logger.info("============== 启动企业级 DuckDB 量化全市场选股 ==============")
+            qs_service = QuantScreeningService()
+            screened_codes = qs_service.run_daily_screening()
+            if screened_codes:
+                stock_codes = screened_codes
+                logger.info(f"DuckDB Screener 选股完成，最终入选标的: {stock_codes}")
+            else:
+                logger.warning("DuckDB Screener 未能选出股票，回退到系统默认池")
+        except Exception as e:
+            logger.exception(f"DuckDB Screener 执行失败: {e}")
 
     # === 处理 --webui / --webui-only 参数，映射到 --serve / --serve-only ===
     if args.webui:
@@ -1274,10 +1294,57 @@ def main() -> int:
             from src.cli.runner import run_backtest_mode
             return run_backtest_mode(args)
 
+        # 模式0.5: 价值评估（盘前/收盘批量评估）
+        if getattr(args, 'value_assess', False):
+            # 交易日门控检查（--check-trading-day）
+            if getattr(args, 'check_trading_day', False):
+                import datetime as _dt
+
+                from src.core.trading_calendar import is_market_open
+                today = _dt.date.today()
+                if not is_market_open('cn', check_date=today):
+                    logger.info("[价值评估] 今日（%s）为非交易日，跳过评估。", today)
+                    return 2  # exit code 2：非交易日跳过，与工作流约定一致
+            session = getattr(args, 'session', None)
+            logger.info("[价值评估] 启动批量评估，session=%s", session or "auto")
+            import asyncio as _asyncio
+
+            from src.services.stock_value_service import StockValueService as _SVS
+            _svc = _SVS()
+            result = _asyncio.run(_svc.assess_bar_stocks(session=session, force=True))
+            logger.info("[价值评估] 完成：%s", result)
+            # 标记本次 session 已运行
+            _asyncio.run(_svc.mark_session_run(session or "close"))
+            return 0
+
+        # 模式0.6: 生成收盘日报
+        if getattr(args, 'generate_daily_review', False):
+            logger.info("[价值评估] 生成收盘日报...")
+            import asyncio as _asyncio
+
+            from src.reports import render_daily_review
+            from src.services.stock_value_service import StockValueService as _SVS
+            _svc = _SVS()
+            data = _asyncio.run(_svc.generate_daily_review_report())
+            md = render_daily_review(data)
+            trade_date = data.get("trade_date", "")
+            # 打印到日志
+            logger.info("\n%s", md)
+            # 尝试推送到通知渠道（如有配置）
+            try:
+                from src.notification import NotificationService
+                ns = NotificationService(config)
+                ns.send_text(f"📊 {trade_date} 价值评估日报\n\n" + md[:2000])
+                logger.info("[价值评估] 日报已推送至通知渠道")
+            except Exception as _e:
+                logger.debug("[价值评估] 通知推送跳过：%s", _e)
+            return 0
+
         # 模式1: 仅大盘复盘
         if args.market_review:
             from src.cli.runner import run_market_review_mode
             return run_market_review_mode(config, args, _run_market_review_with_shared_lock)
+
 
         # 模式2: 定时任务模式
         if args.schedule or config.schedule_enabled:
@@ -1313,16 +1380,20 @@ def main() -> int:
             def scheduled_task():
                 runtime_config = _reload_runtime_config()
                 
-                # 执行每日量化选股
-                try:
-                    from src.services.quant_screening_service import QuantScreeningService
-                    logger.info("执行每日量化选股...")
-                    qs_service = QuantScreeningService()
-                    qs_service.run_daily_screening()
-                except Exception as e:
-                    logger.exception(f"量化选股执行失败: {e}")
+                final_stock_codes = scheduled_stock_codes
+                if getattr(args, 'screener', False):
+                    try:
+                        from src.services.quant_screening_service import QuantScreeningService
+                        logger.info("============== 启动企业级 DuckDB 量化全市场选股 (定时任务) ==============")
+                        qs_service = QuantScreeningService()
+                        screened_codes = qs_service.run_daily_screening()
+                        if screened_codes:
+                            final_stock_codes = screened_codes
+                            logger.info(f"DuckDB Screener 选股完成，最终入选标的: {final_stock_codes}")
+                    except Exception as e:
+                        logger.exception(f"量化选股执行失败: {e}")
                 
-                run_full_analysis(runtime_config, args, scheduled_stock_codes)
+                run_full_analysis(runtime_config, args, final_stock_codes)
 
             background_tasks = []
             if getattr(config, 'agent_event_monitor_enabled', False):
@@ -1344,11 +1415,45 @@ def main() -> int:
                     "name": "agent_event_monitor",
                 })
 
+            if getattr(config, "intraday_execution_enabled", False):
+                from src.services.intraday_execution_service import IntradayExecutionService
+
+                intraday_executor = IntradayExecutionService()
+                interval_seconds = getattr(config, "intraday_execution_interval_seconds", 60)
+
+                def intraday_monitor_task():
+                    stats = intraday_executor.run_once()
+                    if stats.get("signals"):
+                        logger.info("[IntradayExec] 本轮盯盘产生 %d 条执行信号", stats.get("signals"))
+
+                background_tasks.append({
+                    "task": intraday_monitor_task,
+                    "interval_seconds": interval_seconds,
+                    "run_immediately": False,
+                    "name": "intraday_execution_monitor",
+                })
+
+            additional_daily_tasks = []
+            if getattr(config, "sparrow_auto_screen_enabled", False):
+                from src.services.sparrow_schedule import run_sparrow_screen_scheduled
+
+                def sparrow_screen_task():
+                    run_sparrow_screen_scheduled(
+                        notify=getattr(config, "sparrow_auto_screen_notify", True),
+                    )
+
+                additional_daily_tasks.append({
+                    "task": sparrow_screen_task,
+                    "times": [getattr(config, "sparrow_auto_screen_time", "14:45") or "14:45"],
+                    "name": "sparrow_auto_screen",
+                })
+
             schedule_kwargs = {
                 "task": scheduled_task,
                 "schedule_time": config.schedule_time,
                 "run_immediately": should_run_immediately,
                 "background_tasks": background_tasks,
+                "additional_daily_tasks": additional_daily_tasks,
                 "schedule_time_provider": schedule_time_provider,
             }
             if hasattr(config, "schedule_times"):

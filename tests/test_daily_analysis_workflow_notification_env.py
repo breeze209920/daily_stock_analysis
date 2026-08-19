@@ -17,7 +17,6 @@ from src.services.notification_diagnostics import (
     P6_CHANNEL_ACTIONS_ENV_KEYS,
 )
 
-
 ROOT_DIR = Path(__file__).resolve().parent.parent
 WORKFLOW_PATH = ROOT_DIR / ".github/workflows/00-daily-analysis.yml"
 NOTIFICATIONS_DOC_PATH = ROOT_DIR / "docs/notifications.md"

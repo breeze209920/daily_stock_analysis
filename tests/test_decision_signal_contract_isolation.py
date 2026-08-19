@@ -17,7 +17,6 @@ from api.v1.schemas.history import (
     StockBarItem,
 )
 
-
 # Only check top-level Pydantic fields on the primary history/report/stock
 # bar/backtest contracts listed below. These names are not globally reserved:
 # nested schemas such as MarketPhaseSummary and AnalysisContextPackOverview,

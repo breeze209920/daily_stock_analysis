@@ -1,5 +1,6 @@
 import argparse
 
+
 def parse_arguments() -> argparse.Namespace:
     """解析命令行参数"""
     parser = argparse.ArgumentParser(
@@ -161,6 +162,40 @@ def parse_arguments() -> argparse.Namespace:
         '--backtest-force',
         action='store_true',
         help='强制回测（即使已有回测结果也重新计算）'
+    )
+    
+    # === Screener ===
+    parser.add_argument(
+        '--screener',
+        action='store_true',
+        help='先运行 DuckDB 数据集市进行量化全市场选股，再对选出的股票进行 AI 深度分析'
+    )
+
+    # === 价值评估 ===
+    parser.add_argument(
+        '--value-assess',
+        action='store_true',
+        help='批量执行个股价值评估（盘前或收盘窗口，由 --session 指定）'
+    )
+
+    parser.add_argument(
+        '--session',
+        type=str,
+        default=None,
+        choices=['open', 'close'],
+        help='价值评估窗口：open=盘前(09:00-09:55) / close=收盘(15:00-15:30)，默认自动判断'
+    )
+
+    parser.add_argument(
+        '--check-trading-day',
+        action='store_true',
+        help='执行前先检查今日是否为 A 股交易日，非交易日以 exit code 2 退出（用于 CI 跳过）'
+    )
+
+    parser.add_argument(
+        '--generate-daily-review',
+        action='store_true',
+        help='生成当日收盘价值评估日报（含统计摘要、评级变化 Top5、持仓股概览）'
     )
 
     return parser.parse_args()

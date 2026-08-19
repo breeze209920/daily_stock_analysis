@@ -19,6 +19,7 @@ import {
 } from '../../utils/decisionAction';
 import { cn } from '../../utils/cn';
 import { parseDecisionSignalDate } from '../../utils/decisionSignalTime';
+import { formatConfidence, formatNumberTrim, formatPercent } from '../../utils/format';
 import {
   getDecisionSignalHorizonLabel,
   getDecisionSignalMarketLabel,
@@ -73,32 +74,16 @@ function formatDateTime(value: string | null | undefined, language: UiLanguage):
   }).format(date);
 }
 
-function formatNumber(value: number | null | undefined): string {
-  if (value === null || value === undefined || Number.isNaN(value)) return '-';
-  return Number(value).toFixed(2).replace(/\.?0+$/, '');
-}
-
-function formatPercent(value: number | null | undefined): string {
-  const number = formatNumber(value);
-  return number === '-' ? number : `${number}%`;
-}
-
-function formatConfidence(value: number | null | undefined): string {
-  if (value === null || value === undefined || Number.isNaN(value)) return '-';
-  const normalized = Math.abs(value) <= 1 ? value * 100 : value;
-  return `${formatNumber(normalized)}%`;
-}
-
 function formatEntryRange(item: DecisionSignalItem): string {
   const hasLow = item.entryLow !== null && item.entryLow !== undefined;
   const hasHigh = item.entryHigh !== null && item.entryHigh !== undefined;
   if (hasLow && hasHigh) {
     return item.entryLow === item.entryHigh
-      ? formatNumber(item.entryLow)
-      : `${formatNumber(item.entryLow)} - ${formatNumber(item.entryHigh)}`;
+      ? formatNumberTrim(item.entryLow)
+      : `${formatNumberTrim(item.entryLow)} - ${formatNumberTrim(item.entryHigh)}`;
   }
-  if (hasLow) return formatNumber(item.entryLow);
-  if (hasHigh) return formatNumber(item.entryHigh);
+  if (hasLow) return formatNumberTrim(item.entryLow);
+  if (hasHigh) return formatNumberTrim(item.entryHigh);
   return '-';
 }
 
@@ -222,8 +207,8 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
 
   const pricePlanItems = [
     { label: t('decisionSignals.entryRange'), value: entryRange, tone: 'default' as const },
-    { label: t('decisionSignals.stopLoss'), value: formatNumber(item.stopLoss), tone: 'danger' as const },
-    { label: t('decisionSignals.targetPrice'), value: formatNumber(item.targetPrice), tone: 'success' as const },
+    { label: t('decisionSignals.stopLoss'), value: formatNumberTrim(item.stopLoss), tone: 'danger' as const },
+    { label: t('decisionSignals.targetPrice'), value: formatNumberTrim(item.targetPrice), tone: 'success' as const },
   ].filter((entry) => hasDisplayValue(entry.value));
 
   // 计算风险收益比 RR = (目标价 - 入场价) / (入场价 - 止损价)
@@ -275,7 +260,7 @@ export const DecisionSignalCard: React.FC<DecisionSignalCardProps> = ({ item, on
 
 
       <div className="mt-4 grid grid-cols-3 gap-2">
-        <SignalMetric label={t('decisionSignals.score')} value={formatNumber(item.score)} />
+        <SignalMetric label={t('decisionSignals.score')} value={formatNumberTrim(item.score)} />
         <SignalMetric label={t('decisionSignals.confidence')} value={formatConfidence(item.confidence)} />
         <SignalMetric label={t('decisionSignals.horizon')} value={getDecisionSignalHorizonLabel(item.horizon, t)} />
       </div>
@@ -415,7 +400,7 @@ export const DecisionSignalDetails: React.FC<DecisionSignalDetailsProps> = ({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <DetailRow label={t('decisionSignals.score')} value={formatNumber(item.score)} />
+        <DetailRow label={t('decisionSignals.score')} value={formatNumberTrim(item.score)} />
         <DetailRow label={t('decisionSignals.confidence')} value={formatConfidence(item.confidence)} />
         <DetailRow label={t('decisionSignals.horizon')} value={getDecisionSignalHorizonLabel(item.horizon, t)} />
         <DetailRow label={t('decisionSignals.planQuality')} value={getDecisionSignalPlanQualityLabel(item.planQuality, t)} />
@@ -428,8 +413,8 @@ export const DecisionSignalDetails: React.FC<DecisionSignalDetailsProps> = ({
       <Card title={t('decisionSignals.pricePlan')} padding="sm" className="rounded-xl">
         <div className="grid gap-3 sm:grid-cols-3">
           <DetailRow label={t('decisionSignals.entryRange')} value={entryRange} />
-          <DetailRow label={t('decisionSignals.stopLoss')} value={formatNumber(item.stopLoss)} />
-          <DetailRow label={t('decisionSignals.targetPrice')} value={formatNumber(item.targetPrice)} />
+          <DetailRow label={t('decisionSignals.stopLoss')} value={formatNumberTrim(item.stopLoss)} />
+          <DetailRow label={t('decisionSignals.targetPrice')} value={formatNumberTrim(item.targetPrice)} />
         </div>
       </Card>
 
@@ -608,4 +593,3 @@ export const PortfolioSignalSummary: React.FC<PortfolioSignalSummaryProps> = ({ 
   );
 
 };
-

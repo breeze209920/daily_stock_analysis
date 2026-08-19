@@ -1,10 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, useDragControls } from 'framer-motion';
-import { LineChart, Zap, TrendingUp, RefreshCw, ChevronDown, ChevronUp, AlertCircle, ExternalLink } from 'lucide-react';
+import { LineChart, Zap, TrendingUp, RefreshCw, ChevronDown, ChevronUp, AlertCircle, ExternalLink, Sparkles } from 'lucide-react';
 import clsx from 'clsx';
 import api from '../../api/index';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
+import { normalizeStockCode } from '../../utils/stockCode';
+import { resolveStockCategoryTag, cleanCategoryOrIndustryName } from '../../utils/stockCategoryHelper';
+import { Tooltip } from '../common';
 
 
 /* ─────────────────────────── types ─────────────────────────── */
@@ -21,6 +24,7 @@ interface RecommendStock {
   confidence_interval: string;
   accuracy_rate: number;
   reason: string;
+  is_holding?: boolean;   // 是否为用户当前持仓股
 }
 
 interface RecommendationResponse {
@@ -28,6 +32,7 @@ interface RecommendationResponse {
   source: string;
   stocks: RecommendStock[];
   risk_warning: string;
+  candidate_pool_size?: number;
 }
 
 /* ─────────────────────────── helpers ───────────────────────── */
@@ -81,6 +86,10 @@ interface StockCardProps {
 
 const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }) => {
   const [reasonOpen, setReasonOpen] = useState(stock.is_top_pick); // 最佳股默认展开推荐逻辑
+  const resolvedCat = resolveStockCategoryTag({
+    stockCode: stock.code,
+    stockName: stock.name,
+  });
 
   return (
     <button
@@ -94,30 +103,49 @@ const StockCard: React.FC<StockCardProps> = ({ stock, isPinned, onPin, onClick }
           : 'border-border/40 bg-surface/20 hover:border-amber-500/30 hover:bg-surface/40',
       )}
     >
-      {/* 标签行 */}
-      {stock.is_top_pick && (
-        <div className="mb-2">
-          <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-600 px-2.5 py-0.5 text-[10px] font-bold text-black shadow-sm">
-            👑 最佳可入手股
-          </span>
+      {/* 标签行：最佳可入手股 + 持仓标 */}
+      {(stock.is_top_pick || stock.is_holding) && (
+        <div className="mb-2 flex items-center gap-1.5">
+          {stock.is_top_pick && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-600 px-2.5 py-0.5 text-[10px] font-bold text-black shadow-sm">
+              👑 最佳可入手股
+            </span>
+          )}
+          {stock.is_holding && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-500">
+              🏠 持仓
+            </span>
+          )}
         </div>
       )}
 
-      {/* 名称行 */}
+      {/* 名称行 + 板块类别 */}
       <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="flex items-baseline gap-1.5 min-w-0">
-          <span className="font-bold text-foreground truncate">{stock.name}</span>
-          <span className="shrink-0 font-mono text-[11px] text-muted-text">{stock.code}</span>
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          <span className="font-bold text-foreground truncate">{cleanCategoryOrIndustryName(stock.name, stock.code)}</span>
+          <span
+            className="shrink-0 text-[9px] font-semibold px-1.5 py-0.5 rounded border leading-none"
+            style={{
+              color: resolvedCat.category_color,
+              backgroundColor: `${resolvedCat.category_color}18`,
+              borderColor: `${resolvedCat.category_color}35`,
+            }}
+          >
+            {resolvedCat.category_name}
+          </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <span className="font-mono text-sm font-bold text-danger">
-            ¥{stock.current_price > 0 ? stock.current_price.toFixed(2) : '--'}
-          </span>
+          <div className="flex flex-col items-end">
+            <span className="font-mono text-[11px] text-muted-text">{stock.code}</span>
+            <span className="font-mono text-sm font-bold text-danger">
+              ¥{stock.current_price > 0 ? stock.current_price.toFixed(2) : '--'}
+            </span>
+          </div>
           {/* 留存按钮 */}
           <button
             type="button"
             onClick={onPin}
-            title={isPinned ? '取消留存' : '留存到左侧个股栏'}
+            aria-label={isPinned ? '取消留存' : '留存到左侧个股栏'}
             className={clsx(
               'p-1.5 rounded-full transition-colors shrink-0',
               isPinned
@@ -258,8 +286,10 @@ export const TodayRecommendWidget: React.FC = () => {
     );
 
     if (existingItem && existingItem.id > 0) {
+      useStockPoolStore.getState().markConsoleNav();
       void store.selectHistoryItem(existingItem.id);
     } else {
+      useStockPoolStore.getState().markConsoleNav();
       void store.submitAnalysis({
         stockCode: stock.code,
         stockName: stock.name,
@@ -291,24 +321,29 @@ export const TodayRecommendWidget: React.FC = () => {
       className={clsx(
         'fixed z-[90] right-6 transition-all duration-300',
         isMinimized
-          ? 'bottom-[calc(8.5rem+env(safe-area-inset-bottom))] w-12 h-12 cursor-grab active:cursor-grabbing flex items-center justify-center'
+          ? 'bottom-[calc(7.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing'
           : 'bottom-[calc(4rem+env(safe-area-inset-bottom))] w-[400px] rounded-2xl bg-white/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-amber-500/25 shadow-[0_8px_32px_rgba(0,0,0,0.18)] overflow-hidden flex flex-col max-h-[82vh]',
       )}
       style={{ opacity, touchAction: isMinimized ? 'none' : 'auto' }}
     >
-      {/* ── 收起态：图标按钮 ── */}
+      {/* ── 收起态：胶囊按钮 ── */}
       {isMinimized ? (
-        <button
-          type="button"
-          onClick={() => setIsMinimized(false)}
-          className="w-full h-full flex items-center justify-center relative rounded-xl bg-gradient-to-br from-amber-400/20 to-amber-600/10 border border-amber-400/30 shadow-lg hover:scale-110 active:scale-95 transition-transform"
-          title="打开今日最佳买入推荐"
-        >
-          <span className="text-2xl drop-shadow-md">👑</span>
-          {data?.stocks?.length ? (
-            <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white dark:border-slate-900 animate-pulse" />
-          ) : null}
-        </button>
+        <Tooltip content="今日优选标的" side="top">
+          <button
+            type="button"
+            onClick={() => setIsMinimized(false)}
+            className="group relative flex items-center justify-center w-9 h-9 rounded-full bg-slate-900/80 dark:bg-slate-800/80 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.25)] hover:bg-slate-700/80 active:bg-slate-950/90 transition-all duration-150 text-slate-300 hover:text-white border-0 outline-none select-none cursor-pointer"
+            aria-label="打开今日最佳买入推荐"
+            title="今日优选标的"
+          >
+            <Sparkles className="w-4 h-4 text-amber-400 group-hover:text-amber-300 transition-colors shrink-0" />
+            {data?.stocks?.length ? (
+              <span className="absolute -top-1 -right-1 px-1 min-w-4 h-4 flex items-center justify-center rounded-full bg-amber-500 text-slate-950 text-[9px] font-bold leading-none shadow-sm">
+                {data.stocks.length}
+              </span>
+            ) : null}
+          </button>
+        </Tooltip>
       ) : (
         <>
           {/* ── Header ── */}
@@ -339,7 +374,7 @@ export const TodayRecommendWidget: React.FC = () => {
                 value={opacity}
                 onChange={(e) => setOpacity(Number(e.target.value))}
                 className="w-14 accent-amber-500 opacity-60 hover:opacity-100 transition-opacity"
-                title="调整透明度"
+                aria-label="调整透明度"
               />
               {/* 刷新 */}
               <button
@@ -347,7 +382,7 @@ export const TodayRecommendWidget: React.FC = () => {
                 onClick={() => void fetchData(useCache)}
                 disabled={loading}
                 className="p-1 rounded-full text-muted-text hover:text-amber-500 transition-colors disabled:opacity-40"
-                title="刷新数据"
+                aria-label="刷新数据"
               >
                 <RefreshCw className={clsx('w-3.5 h-3.5', loading && 'animate-spin')} />
               </button>
@@ -356,7 +391,7 @@ export const TodayRecommendWidget: React.FC = () => {
                 type="button"
                 onClick={() => setIsMinimized(true)}
                 className="p-1 rounded-full text-muted-text hover:text-foreground hover:bg-surface/60 transition-colors text-base leading-none"
-                title="收起"
+                aria-label="收起"
               >
                 −
               </button>
@@ -437,7 +472,7 @@ export const TodayRecommendWidget: React.FC = () => {
                     <StockCard
                       key={stock.code}
                       stock={stock}
-                      isPinned={pinnedStocks.includes(stock.code)}
+                      isPinned={pinnedStocks.includes(normalizeStockCode(stock.code))}
                       onPin={(e) => {
                         e.stopPropagation();
                         useStockPoolStore.getState().togglePinStock(stock.code);

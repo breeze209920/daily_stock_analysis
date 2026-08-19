@@ -37,8 +37,8 @@ class StockDeepDiveWorkflow(BaseWorkflow):
             config: 工作流配置
         """
         # 不再依赖外部传入的 agents 字典，而是内部自行组装（对齐 ReviewWorkflow）
-        from src.agent_src.agents.stock_analyzer_agent import StockAnalyzerAgent
         from src.agent_src.agents.report_writer_agent import ReportWriterAgent
+        from src.agent_src.agents.stock_analyzer_agent import StockAnalyzerAgent
         from src.agent_src.tools.registry import tool_registry
 
         agents = {

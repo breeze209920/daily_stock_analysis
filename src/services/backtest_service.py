@@ -17,9 +17,9 @@ from src.market_phase_summary import extract_market_phase_summary, normalize_ana
 from src.repositories.backtest_repo import BacktestRepository
 from src.repositories.stock_repo import StockRepository
 from src.schemas.decision_action import build_action_fields
-from src.storage import BacktestResult, BacktestSummary, DatabaseManager
-from src.utils.data_processing import parse_json_field
 from src.services.stock_code_utils import normalize_code as normalize_backtest_code
+from src.storage import BacktestResult, BacktestSummary, DatabaseManager
+from src.utils.data_processing import parse_json_field, safe_json_loads
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ class BacktestService:
             raise ValueError("analysis_date_from cannot be after analysis_date_to")
 
         query_code = self._normalize_code(code)
-        diagnostic_code = self._normalize_code_for_display(code)
+        diagnostic_code = self._normalize_code(code)
 
         if eval_window_days is None:
             eval_window_days = getattr(config, "backtest_eval_window_days", 10)
@@ -467,16 +467,6 @@ class BacktestService:
         if raw_code.upper().startswith("SS") and backtest_normalized and backtest_normalized != normalized:
             normalized = backtest_normalized
         return canonical_stock_code(normalized or raw_code)
-
-    @staticmethod
-    def _normalize_code_for_display(code: Optional[str]) -> Optional[str]:
-        if not code:
-            return None
-
-        normalized = normalize_backtest_code(str(code).strip())
-        if normalized is None:
-            raise ValueError(f"非法股票代码格式: {code}")
-        return normalized
 
     @staticmethod
     def _ordered_candidate_codes(
@@ -1127,8 +1117,8 @@ class BacktestService:
             "take_profit_trigger_rate": row.take_profit_trigger_rate,
             "ambiguous_rate": row.ambiguous_rate,
             "avg_days_to_first_hit": row.avg_days_to_first_hit,
-            "advice_breakdown": json.loads(row.advice_breakdown_json) if row.advice_breakdown_json else {},
-            "diagnostics": json.loads(row.diagnostics_json) if row.diagnostics_json else {},
+            "advice_breakdown": safe_json_loads(row.advice_breakdown_json, {}),
+            "diagnostics": safe_json_loads(row.diagnostics_json, {}),
         }
 
     @staticmethod

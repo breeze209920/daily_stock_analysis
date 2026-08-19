@@ -13,10 +13,13 @@ export interface LockedStock {
   lock_price: number;
   buy_price: number;
   volume: number;
+  target_price?: number;
+  stop_loss_price?: number;
   status: 'active' | 'unlocked';
   priority: string;
   value_level?: 'high' | 'medium' | 'low';
   is_today?: boolean;
+  industry?: string;
   total_realized_pnl: number;
   total_fee: number;
   buy_fee: number;
@@ -60,12 +63,15 @@ export interface LockStockRequest {
   priority?: string;
   value_level?: 'high' | 'medium' | 'low';
   is_today?: boolean;
+  industry?: string;
 }
 
 export interface UpdateStockRequest {
   buy_price: number;
   lock_price: number;
   volume: number;
+  target_price?: number;
+  stop_loss_price?: number;
 }
 
 export interface LockStockResponse extends BaseResponse {
@@ -138,6 +144,9 @@ export const lockedStocksApi = {
 
   updateStock: (id: number, req: UpdateStockRequest) =>
     apiClient.put<LockStockResponse>(`/api/v1/locked-stocks/${id}`, req).then(res => res.data),
+
+  updateThresholds: (code: string, custom_stop_pct?: number, custom_take_profit_pct?: number) =>
+    apiClient.patch<LockStockResponse>(`/api/v1/locked-stocks/${code}/thresholds`, { custom_stop_pct, custom_take_profit_pct }).then(res => res.data),
 
   deleteStock: (id: number) =>
     apiClient.delete<BaseResponse>(`/api/v1/locked-stocks/${id}`).then(res => res.data),

@@ -25,39 +25,39 @@ Example:
 """
 
 # 类型定义
-from .types import (
-    NewsItem,
-    NewsCategory,
-    NewsSource,
-    CollectResult,
-)
-from .dedup import DeduplicationEngine
-from .storage import NewsStorage
 from .collector import BaseNewsCollector
-from .sources import BaseSource
+from .dedup import DeduplicationEngine
 from .event_cluster import (
     EventClusterEngine,
     EventFingerprint,
-    NewsEvent,
     EventImportance,
+    NewsEvent,
 )
 from .lifecycle import (
+    RETENTION_POLICIES,
+    DataTier,
     NewsLifecycleManager,
     RetentionConfig,
-    DataTier,
-    RETENTION_POLICIES,
 )
 from .metrics import (
+    CollectorMetrics,
+    EventMetrics,
+    LLMMetrics,
     MetricsCollector,
     metrics_collector,
-    CollectorMetrics,
-    LLMMetrics,
-    EventMetrics,
 )
+from .sources import BaseSource
+from .storage import NewsStorage
 from .strategy_stats import (
+    StrategyRecommendation,
     StrategyStatsManager,
     WeeklyStats,
-    StrategyRecommendation,
+)
+from .types import (
+    CollectResult,
+    NewsCategory,
+    NewsItem,
+    NewsSource,
 )
 
 __all__ = [

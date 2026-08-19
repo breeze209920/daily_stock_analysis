@@ -7,14 +7,15 @@
 - 综合打分
 """
 
-from typing import List, Dict, Set
-import pandas as pd
-import numpy as np
 import logging
+from typing import Dict, List, Set
+
+import numpy as np
+import pandas as pd
 
 from src.agent_core.managers import mongo_manager
-from .factor_library import FactorLibrary, FactorDefinition
 
+from .factor_library import FactorDefinition, FactorLibrary
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ class FactorEngine:
 
         # 2. 加载数据
         data = await self._load_all_data(stocks_list, trade_date, factor_defs, lookback_days)
-        logger.debug(f"Data loaded, computing factor values...")
+        logger.debug("Data loaded, computing factor values...")
 
         # 3. 计算每个因子
         factor_values = {}

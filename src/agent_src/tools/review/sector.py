@@ -4,7 +4,8 @@
 提供板块涨跌、板块成分、个股-板块映射等查询功能。
 """
 
-from typing import Optional, List
+from typing import List, Optional
+
 from src.agent_src.tools.registry import tool
 
 
@@ -32,7 +33,7 @@ async def get_top_sectors(
     Returns:
         板块排名列表
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
 
     try:
         if not trade_date:
@@ -101,7 +102,7 @@ async def get_sector_detail(
     Returns:
         板块详细数据
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
 
     try:
         if not trade_date:

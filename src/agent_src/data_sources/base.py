@@ -9,16 +9,13 @@
 - 字段命名统一使用 Tushare 风格 (ts_code, trade_date, etc.)
 - 数值字段统一使用 float，日期字段统一使用 str (YYYYMMDD)
 """
+import logging
 from abc import ABC, abstractmethod
-from typing import Optional, List, Dict, Any, TypedDict
 from dataclasses import dataclass
 from enum import Enum
-import asyncio
-import time
-import logging
+from typing import Any, Dict, List, Optional, TypedDict
 
 import pandas as pd
-
 
 logger = logging.getLogger(__name__)
 
@@ -207,44 +204,8 @@ class DataSourceCapability:
     kline: bool = False                # K线数据
 
 
-class TokenBucket:
-    """
-    令牌桶算法实现，用于 API 频率控制
-    """
-
-    def __init__(self, rate: float, capacity: int):
-        """
-        Args:
-            rate: 每秒产生的令牌数
-            capacity: 令牌桶最大容量
-        """
-        self.rate = rate
-        self.capacity = capacity
-        self.tokens = capacity
-        self.last_time = time.monotonic()
-        self._lock = asyncio.Lock()
-
-    async def acquire(self, tokens: int = 1) -> float:
-        """获取令牌，返回需要等待的时间"""
-        async with self._lock:
-            now = time.monotonic()
-            elapsed = now - self.last_time
-
-            self.tokens = min(self.capacity, self.tokens + elapsed * self.rate)
-            self.last_time = now
-
-            if self.tokens >= tokens:
-                self.tokens -= tokens
-                return 0.0
-
-            return (tokens - self.tokens) / self.rate
-
-    async def wait_and_acquire(self, tokens: int = 1) -> None:
-        """等待并获取令牌"""
-        wait_time = await self.acquire(tokens)
-        if wait_time > 0:
-            await asyncio.sleep(wait_time)
-            await self.acquire(tokens)
+# 令牌桶限流器：与活栈共用 src/utils/rate_limit 实现，避免双轨分叉
+from src.utils.rate_limit import TokenBucket  # noqa: F401
 
 
 class AsyncDataSourceAdapter(ABC):

@@ -27,16 +27,15 @@
 
 import asyncio
 import re
-import json
-from typing import Dict, Any, List, Optional
 from abc import ABC, abstractmethod
+from typing import Any, Dict, List, Optional
 
 import httpx
 
+from src.utils.data_processing import safe_json_loads
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
 from src.agent_core.managers import redis_manager
-
+from src.agent_core.settings import settings
 
 # ==================== 数据源基类 ====================
 
@@ -110,7 +109,7 @@ class CLSSource(HotNewsSource):
             items = data.get("data", {}).get("roll_data", [])
 
             result = []
-            for idx, item in enumerate(items[:30]):
+            for _idx, item in enumerate(items[:30]):
                 if item.get("is_ad"):
                     continue
 
@@ -166,7 +165,7 @@ class XueqiuSource(HotNewsSource):
             items = data.get("data", {}).get("items", [])
 
             result = []
-            for idx, item in enumerate(items[:30]):
+            for _idx, item in enumerate(items[:30]):
                 if item.get("ad"):
                     continue
 
@@ -220,7 +219,7 @@ class WallstreetcnSource(HotNewsSource):
             items = data.get("data", {}).get("items", [])
 
             result = []
-            for idx, item in enumerate(items[:30]):
+            for _idx, item in enumerate(items[:30]):
                 title = item.get("title") or item.get("content_text", "")
                 if not title:
                     continue
@@ -270,7 +269,7 @@ class GelonghuiSource(HotNewsSource):
                 items = data.get("result", [])
 
                 result = []
-                for idx, item in enumerate(items[:30]):
+                for _idx, item in enumerate(items[:30]):
                     title = item.get("title") or item.get("content", "")
                     if not title:
                         continue
@@ -371,10 +370,10 @@ class Jin10Source(HotNewsSource):
             # 解析 JS 格式的数据
             raw_data = resp.text
             json_str = raw_data.replace("var newest = ", "").rstrip(";").strip()
-            items = json.loads(json_str)
+            items = safe_json_loads(json_str, [])
 
             result = []
-            for idx, item in enumerate(items[:30]):
+            for _idx, item in enumerate(items[:30]):
                 data = item.get("data", {})
                 title = data.get("title") or data.get("content", "")
 
@@ -546,7 +545,7 @@ class GithubSource(HotNewsSource):
             pattern = r'<article[^>]*>.*?<h2[^>]*>\s*<a[^>]*href="(/[^/]+/[^"]+)"[^>]*>([^<]*(?:<span[^>]*>[^<]*</span>[^<]*)*)</a>'
             matches = re.findall(pattern, html, re.DOTALL)
 
-            for idx, (url_path, raw_title) in enumerate(matches[:30]):
+            for _idx, (url_path, raw_title) in enumerate(matches[:30]):
                 # 清理标题中的空白和换行
                 title = re.sub(r'\s+', ' ', raw_title).strip()
                 title = re.sub(r'<[^>]+>', '', title).strip()  # 去除 HTML 标签
@@ -665,7 +664,7 @@ class KaopuSource(HotNewsSource):
             items = resp.json()
 
             result = []
-            for idx, item in enumerate(items[:30]):
+            for _idx, item in enumerate(items[:30]):
                 title = item.get("title", "")
                 publisher = item.get("publisher", "")
 
@@ -776,7 +775,7 @@ class ITHomeSource(HotNewsSource):
             # 过滤广告
             ad_keywords = ["神券", "优惠", "补贴", "京东", "lapin"]
 
-            for idx, (url, title) in enumerate(matches[:40]):
+            for _idx, (url, title) in enumerate(matches[:40]):
                 title = title.strip()
 
                 # 过滤广告
@@ -943,7 +942,7 @@ class HotNewsCollector(BaseCollector):
         fail_count = 0
         total_news = 0
 
-        for source, result in zip(sources, results):
+        for source, result in zip(sources, results, strict=False):
             if isinstance(result, Exception):
                 self.logger.error(f"[{source.name}] Fetch failed: {result}")
                 fail_count += 1

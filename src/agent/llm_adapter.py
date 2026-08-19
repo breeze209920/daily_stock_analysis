@@ -16,13 +16,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import litellm
 from litellm import Router
 
-from src.config import (
-    extra_litellm_params,
-    get_api_keys_for_model,
-    get_config,
-    get_configured_llm_models,
-    get_effective_agent_primary_model,
-)
+from src.utils.data_processing import safe_json_loads
 from src.agent.litellm_route_resolution import (
     AgentLiteLLMRouteResolution,
     resolve_agent_litellm_route,
@@ -34,22 +28,29 @@ from src.agent.provider_trace import (
     resolved_provider_namespace,
     trace_model_matches,
 )
-from src.llm.errors import call_litellm_with_param_recovery
+from src.config import (
+    extra_litellm_params,
+    get_api_keys_for_model,
+    get_config,
+    get_configured_llm_models,
+    get_effective_agent_primary_model,
+)
 from src.llm.backend_registry import (
     AUTO_AGENT_BACKEND_ID,
     GENERATION_ONLY_BACKEND_IDS,
     LITELLM_BACKEND_ID,
     resolve_agent_generation_backend_id,
 )
+from src.llm.errors import call_litellm_with_param_recovery
 from src.llm.generation_backend import GenerationError, GenerationErrorCode
 from src.llm.generation_params import apply_litellm_generation_params, resolve_litellm_wire_model
-from src.llm.usage import attach_message_hmacs, extract_usage_payload, normalize_litellm_usage
 from src.llm.provider_cache import (
     build_provider_cache_route_context,
     filter_prompt_cache_telemetry,
     normalize_prompt_cache_diagnostics_level,
     resolve_provider_cache_caps,
 )
+from src.llm.usage import attach_message_hmacs, extract_usage_payload, normalize_litellm_usage
 
 logger = logging.getLogger(__name__)
 
@@ -895,10 +896,7 @@ class LLMToolAdapter:
             for tc in choice.message.tool_calls:
                 args: Dict[str, Any] = {}
                 if tc.function.arguments:
-                    try:
-                        args = json.loads(tc.function.arguments)
-                    except json.JSONDecodeError:
-                        args = {"raw": tc.function.arguments}
+                    args = safe_json_loads(tc.function.arguments, {"raw": tc.function.arguments})
 
                 provider_specific_fields = _provider_specific_fields_from(
                     getattr(tc, "provider_specific_fields", None)

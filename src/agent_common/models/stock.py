@@ -2,10 +2,11 @@
 股票相关模型定义
 """
 
-from datetime import datetime, date
-from typing import Optional, List
-from pydantic import BaseModel, Field
+from datetime import date, datetime
 from enum import Enum
+from typing import List, Optional
+
+from pydantic import BaseModel, Field
 
 
 class MarketType(str, Enum):

@@ -9,11 +9,11 @@
 """
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Any
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 
-import pandas as pd
 import numpy as np
+import pandas as pd
 
 from .backtester import BacktestResult, Trade, TradeDirection
 

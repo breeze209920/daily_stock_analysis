@@ -225,7 +225,7 @@ export const TrackedPredictionsPanel: React.FC = () => {
                 <th className="px-2 py-3 font-medium w-24">预测时间</th>
                 <th className="px-2 py-3 font-medium w-32">预测内容/时价</th>
                 <th className="px-3 py-3 text-left text-xs font-medium text-muted-text uppercase tracking-wider">验证时价 / 涨跌</th>
-                <th className="px-3 py-3 font-medium w-24">对账结果</th>
+                <th className="px-3 py-3 font-medium w-48">对账结果 (首次/后期)</th>
                 <th className="px-3 py-3 font-medium text-right w-20">操作</th>
               </tr>
             </thead>
@@ -286,34 +286,66 @@ export const TrackedPredictionsPanel: React.FC = () => {
                         )}
                       </td>
                       <td className="px-3 py-3">
-                        {p.hit_status === 'hit' ? (
-                          <span className="inline-flex items-center justify-center min-w-[70px] gap-1 px-2.5 py-1 rounded border bg-red-500/10 border-red-500/30 text-red-500 font-medium text-xs shadow-[0_0_8px_rgba(239,68,68,0.2)]">
-                            命中
-                          </span>
-                        ) : p.hit_status === 'miss' ? (
-                          <span className="inline-flex items-center justify-center min-w-[70px] gap-1 px-2.5 py-1 rounded border bg-green-500/10 border-green-500/30 text-green-500 font-medium text-xs">
-                            偏离
-                          </span>
-                        ) : (
-                          <button 
-                            onClick={() => handleVerifySingle(p.id)}
-                            disabled={verifyingId === p.id}
-                            className={`inline-flex items-center justify-center min-w-[70px] gap-1 px-2.5 py-1 rounded border font-medium text-xs transition-colors ${
-                              verifyingId === p.id 
-                                ? 'bg-blue-500/10 border-blue-500/30 text-blue-400 cursor-wait'
-                                : 'bg-surface/80 border-border text-muted-text hover:bg-primary/10 hover:text-primary hover:border-primary/30 cursor-pointer'
-                            }`}
-                          >
-                            {verifyingId === p.id ? (
-                              <>
-                                <ScanLine className="w-3 h-3 animate-spin" />
-                                结算中
-                              </>
-                            ) : (
-                              '待验证'
-                            )}
-                          </button>
-                        )}
+                        <div className="flex flex-col gap-1.5">
+                          {p.hit_status === 'hit' ? (
+                            <span className="inline-flex items-center justify-center w-fit gap-1 px-2.5 py-1 rounded border bg-red-500/10 border-red-500/30 text-red-500 font-medium text-xs shadow-[0_0_8px_rgba(239,68,68,0.2)]">
+                              命中
+                            </span>
+                          ) : p.hit_status === 'miss' ? (
+                            <span className="inline-flex items-center justify-center w-fit gap-1 px-2.5 py-1 rounded border bg-green-500/10 border-green-500/30 text-green-500 font-medium text-xs">
+                              偏离
+                            </span>
+                          ) : (
+                            <button 
+                              onClick={() => handleVerifySingle(p.id)}
+                              disabled={verifyingId === p.id}
+                              className={`inline-flex items-center justify-center w-fit gap-1 px-2.5 py-1 rounded border font-medium text-xs transition-colors ${
+                                verifyingId === p.id 
+                                  ? 'bg-blue-500/10 border-blue-500/30 text-blue-400 cursor-wait'
+                                  : 'bg-surface/80 border-border text-muted-text hover:bg-primary/10 hover:text-primary hover:border-primary/30 cursor-pointer'
+                              }`}
+                            >
+                              {verifyingId === p.id ? (
+                                <>
+                                  <ScanLine className="w-3 h-3 animate-spin" />
+                                  结算中
+                                </>
+                              ) : (
+                                '首验待定'
+                              )}
+                            </button>
+                          )}
+                          
+                          {/* 后期对账结果展示 */}
+                          {p.secondary_status === 'tradable' && (
+                            <span className="inline-flex items-center w-fit text-[10px] text-amber-500 font-medium px-1.5 py-0.5 rounded bg-amber-500/10">
+                              可入手范围内
+                            </span>
+                          )}
+                          {p.secondary_status === 'abandon' && (
+                            <div className="flex items-center gap-1 mt-0.5">
+                              <span className="inline-flex items-center w-fit text-[10px] text-muted-text/80 line-through decoration-muted-text/50">
+                                建议放弃收藏
+                              </span>
+                              {!isVerifying && p.hit_status !== 'pending' && (
+                                <button
+                                  onClick={() => handleVerifySingle(p.id)}
+                                  className="text-[10px] text-blue-400 hover:text-blue-300 underline underline-offset-2"
+                                >
+                                  重验
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          {p.secondary_status == null && p.hit_status !== 'pending' && p.hit_status != null && (
+                            <button
+                               onClick={() => handleVerifySingle(p.id)}
+                               className="text-[10px] text-blue-400 hover:text-blue-300 underline underline-offset-2"
+                            >
+                              补充后期对账
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-3 text-right">
                         <div className="flex items-center justify-end gap-1">

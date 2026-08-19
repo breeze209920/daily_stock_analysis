@@ -131,7 +131,7 @@ def _is_single_char_typo(input_name: str, candidate_name: str) -> bool:
     # Keep typo fallback conservative: only for names with enough signal.
     if len(input_name) < 3:
         return False
-    diff = sum(1 for a, b in zip(input_name, candidate_name) if a != b)
+    diff = sum(1 for a, b in zip(input_name, candidate_name, strict=False) if a != b)
     return diff == 1
 
 

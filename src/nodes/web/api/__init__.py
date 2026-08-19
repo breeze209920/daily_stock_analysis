@@ -3,13 +3,13 @@ Web API 路由
 """
 
 from .auth import router as auth_router
-from .user import router as user_router
-from .task import router as task_router
-from .stock import router as stock_router
-from .market import router as market_router
-from .subscription import router as subscription_router
 from .backtest import router as backtest_router
+from .market import router as market_router
 from .report import router as report_router
+from .stock import router as stock_router
+from .subscription import router as subscription_router
+from .task import router as task_router
+from .user import router as user_router
 
 __all__ = [
     "auth_router",

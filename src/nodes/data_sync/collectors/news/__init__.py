@@ -8,9 +8,9 @@
 - 生命周期管理已迁移到 tasks/news_lifecycle.py
 """
 
-from .stock_news import StockNewsCollector
 from .hot_news import HotNewsCollector
 from .multi_source import MultiSourceCollector, multi_source_collector
+from .stock_news import StockNewsCollector
 
 __all__ = [
     # 新闻采集

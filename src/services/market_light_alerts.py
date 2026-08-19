@@ -17,7 +17,6 @@ from src.services.market_light_service import (
 )
 from src.services.portfolio_alerts import RuntimeAlertPayload
 
-
 MARKET_ALERT_TYPES = frozenset({"market_light_status", "market_light_score_drop"})
 MARKET_STATUS_VALUES = frozenset({"red", "yellow"})
 MARKET_REGION_LABELS = {

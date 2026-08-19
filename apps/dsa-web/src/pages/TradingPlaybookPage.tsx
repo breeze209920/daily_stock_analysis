@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
-import { BookOpen, TrendingUp, Radio, CheckSquare, Clock, AlertTriangle, Info, CheckCircle2, XCircle, ArrowUpRight, ArrowDownRight, Activity } from 'lucide-react';
+import { BookOpen, TrendingUp, Radio, CheckSquare, Clock, AlertTriangle, Info, CheckCircle2, XCircle, ArrowUpRight, ArrowDownRight, Activity, Wallet, Target, ShieldAlert, BarChart3, Compass } from 'lucide-react';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { cn } from '../utils/cn';
+import { useCapitalStrategy } from '../hooks/useCapitalStrategy';
+import type { CapitalScale } from '../hooks/useCapitalStrategy';
+import { TurnoverMonitorTab } from '../components/playbook/TurnoverMonitorTab';
+import { PreMarketPlaybookConsole } from '../components/playbook/PreMarketPlaybookConsole';
 
-type TabId = 'trend' | 'signal' | 'rules' | 't0';
+type TabId = 'premarket' | 'trend' | 'signal' | 'rules' | 't0' | 'capital' | 'turnover';
 
 interface TabConfig {
   id: TabId;
@@ -243,15 +247,117 @@ const T0Content = () => (
   </div>
 );
 
+const CapitalContent = () => {
+  const { strategy, saveStrategy, DEFAULT_STRATEGIES } = useCapitalStrategy();
+
+  return (
+    <div className="space-y-8 animate-in fade-in zoom-in-95 duration-500 fill-mode-forwards">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+        <div>
+          <h2 className="text-xl font-bold text-[hsl(var(--foreground))]">定制您的资金管理方案</h2>
+          <p className="text-sm text-[hsl(var(--muted-foreground))] mt-1">系统将根据您选择的资金体量，动态调整自动盯盘与做 T 的风控参数及仓位建议。</p>
+        </div>
+        <div className="flex items-center gap-2 px-3 py-1.5 bg-[hsl(var(--primary))]/10 rounded-lg text-[hsl(var(--primary))] font-medium text-sm">
+          <Wallet className="h-4 w-4" /> 当前生效: {strategy.label}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
+        {(Object.keys(DEFAULT_STRATEGIES) as CapitalScale[]).map((scale) => {
+          const config = DEFAULT_STRATEGIES[scale];
+          const isActive = strategy.scale === scale;
+          
+          return (
+            <div 
+              key={scale}
+              onClick={() => saveStrategy(config)}
+              className={cn(
+                "group relative p-6 rounded-2xl border cursor-pointer transition-all duration-300",
+                isActive 
+                  ? "bg-[hsl(var(--card))] border-[hsl(var(--primary))] shadow-md shadow-[hsl(var(--primary))]/10 ring-1 ring-[hsl(var(--primary))]" 
+                  : "bg-[hsl(var(--card))]/60 border-[hsl(var(--border))]/50 hover:border-[hsl(var(--primary))]/50 hover:shadow-sm"
+              )}
+            >
+              {isActive && (
+                <div className="absolute top-4 right-4">
+                  <CheckCircle2 className="h-5 w-5 text-[hsl(var(--primary))]" />
+                </div>
+              )}
+              
+              <div className={cn(
+                "w-12 h-12 rounded-xl flex items-center justify-center mb-4 transition-colors",
+                isActive ? "bg-[hsl(var(--primary))]/10 text-[hsl(var(--primary))]" : "bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] group-hover:text-[hsl(var(--primary))] group-hover:bg-[hsl(var(--primary))]/5"
+              )}>
+                {scale === 'SMALL' && <Target className="h-6 w-6" />}
+                {scale === 'MEDIUM' && <Activity className="h-6 w-6" />}
+                {scale === 'LARGE' && <ShieldAlert className="h-6 w-6" />}
+                {scale === 'WHALE' && <BarChart3 className="h-6 w-6" />}
+              </div>
+              
+              <h3 className={cn("text-lg font-bold mb-2", isActive ? "text-[hsl(var(--foreground))]" : "text-[hsl(var(--muted-foreground))] group-hover:text-[hsl(var(--foreground))]")}>
+                {config.label.split(' ')[0]}
+              </h3>
+              <div className="text-sm text-[hsl(var(--muted-foreground))] mb-4 font-mono bg-[hsl(var(--muted))]/50 px-2 py-1 rounded inline-block">
+                {config.label.split(' ')[1]} {config.label.split(' ')[2]} {config.label.split(' ')[3]}
+              </div>
+              
+              <ul className="space-y-3 text-sm">
+                <li className="flex items-start gap-2">
+                  <div className="mt-0.5 w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0" />
+                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">单票仓位上限:</span> {config.maxPositionPct}%</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <div className="mt-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">建议做T比例:</span> 占仓位 {config.t0BatchPct}%</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <div className="mt-0.5 w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0" />
+                  <span className="text-[hsl(var(--secondary-foreground))]"><span className="font-medium">动态止损乘数:</span> {config.stopLossAtrMultiplier.toFixed(1)} 倍</span>
+                </li>
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="p-6 bg-gradient-to-br from-[hsl(var(--card))] to-[hsl(var(--background))] rounded-2xl border border-[hsl(var(--border))]/60 shadow-sm">
+        <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
+          <div className="p-1.5 rounded-lg bg-[hsl(var(--primary))]/10">
+            <Info className="h-5 w-5 text-[hsl(var(--primary))]" />
+          </div>
+          不同市场环境的适配指引
+        </h3>
+        <div className="grid md:grid-cols-3 gap-6">
+          <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/10">
+            <h4 className="font-bold text-emerald-600 dark:text-emerald-400 mb-2 flex items-center gap-2"><TrendingUp className="h-4 w-4" /> 牛市环境</h4>
+            <p className="text-sm text-[hsl(var(--muted-foreground))]">各类资金均可适度放宽最大仓位限制。小资金可专注核心领涨龙头满仓做T；大资金可将底仓比例由 50% 提升至 70% 减少做 T 频率以免卖飞。</p>
+          </div>
+          <div className="p-4 rounded-xl bg-amber-500/5 border border-amber-500/10">
+            <h4 className="font-bold text-amber-600 dark:text-amber-400 mb-2 flex items-center gap-2"><Activity className="h-4 w-4" /> 震荡市环境</h4>
+            <p className="text-sm text-[hsl(var(--muted-foreground))]">做 T (波段与日内) 的黄金期。中等资金可发挥最大效用，通过 3-5 只股票的动态网格反复收割；严格执行网格区间，不要追高突破。</p>
+          </div>
+          <div className="p-4 rounded-xl bg-rose-500/5 border border-rose-500/10">
+            <h4 className="font-bold text-rose-600 dark:text-rose-400 mb-2 flex items-center gap-2"><ArrowDownRight className="h-4 w-4" /> 熊市环境</h4>
+            <p className="text-sm text-[hsl(var(--muted-foreground))]">防守第一。大资金需强制降低股票类资产配置至 30% 以下，停止网格补仓；小资金只做高频超跌反弹 T，收盘必须平掉 T 仓，不过夜。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const TradingPlaybookPage: React.FC = () => {
   const { t } = useUiLanguage();
-  const [activeTab, setActiveTab] = useState<TabId>('trend');
+  const [activeTab, setActiveTab] = useState<TabId>('premarket');
 
   const tabs: TabConfig[] = [
+    { id: 'premarket', label: '开盘作战指引 (Playbook)', icon: Compass },
     { id: 'trend', label: '趋势框架', icon: TrendingUp },
     { id: 'signal', label: '信号系统', icon: Radio },
     { id: 'rules', label: '五大规则', icon: CheckSquare },
     { id: 't0', label: 'T0规则', icon: Clock },
+    { id: 'capital', label: '资金策略', icon: Wallet },
+    { id: 'turnover', label: '换手率', icon: Activity },
   ];
 
   return (
@@ -266,14 +372,14 @@ export const TradingPlaybookPage: React.FC = () => {
               {t('layout.nav.playbook')}
             </h1>
             <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))] max-w-2xl">
-              三线走势与趋势判定框架及规则总结，作为日常分析与量化回测的理论基础。
+              开盘前 30 分钟作战指引、集合竞价真实性评估、早盘龙头量能承接监控与盘中均价线防守纪律。
             </p>
           </div>
         </header>
 
         <div className="w-full">
           <div className="border-b border-[hsl(var(--border))] mb-6">
-            <nav className="-mb-px flex space-x-8" aria-label="Tabs">
+            <nav className="-mb-px flex space-x-8 overflow-x-auto" aria-label="Tabs">
               {tabs.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
@@ -282,7 +388,7 @@ export const TradingPlaybookPage: React.FC = () => {
                     key={tab.id}
                     onClick={() => setActiveTab(tab.id)}
                     className={cn(
-                      'group inline-flex items-center gap-2 border-b-2 py-4 px-1 text-sm font-medium transition-colors',
+                      'group inline-flex items-center gap-2 border-b-2 py-4 px-1 text-sm font-medium transition-colors whitespace-nowrap cursor-pointer',
                       isActive
                         ? 'border-[hsl(var(--primary))] text-[hsl(var(--primary))]'
                         : 'border-transparent text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--border))] hover:text-[hsl(var(--foreground))]'
@@ -300,10 +406,13 @@ export const TradingPlaybookPage: React.FC = () => {
           </div>
 
           <div className="bg-[hsl(var(--base))] rounded-2xl border border-[hsl(var(--border))] p-6 sm:p-8 shadow-sm min-h-[500px]">
+            {activeTab === 'premarket' && <PreMarketPlaybookConsole />}
             {activeTab === 'trend' && <TrendContent />}
             {activeTab === 'signal' && <SignalContent />}
             {activeTab === 'rules' && <RulesContent />}
             {activeTab === 't0' && <T0Content />}
+            {activeTab === 'capital' && <CapitalContent />}
+            {activeTab === 'turnover' && <TurnoverMonitorTab />}
           </div>
         </div>
       </div>

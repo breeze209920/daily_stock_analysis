@@ -10,7 +10,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from src.agent_src.agents.base import BaseAgent, AgentResult
+from src.agent_src.agents.base import AgentResult, BaseAgent
 
 
 @dataclass

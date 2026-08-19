@@ -1,4 +1,4 @@
-from .kronos import KronosTokenizer, Kronos, KronosPredictor
+from .kronos import Kronos, KronosPredictor, KronosTokenizer
 
 model_dict = {
     'kronos_tokenizer': KronosTokenizer,

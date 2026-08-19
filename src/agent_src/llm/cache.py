@@ -12,9 +12,8 @@ import json
 import logging
 import time
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional, Tuple
 from dataclasses import dataclass
-
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -119,8 +118,6 @@ class MemoryCache(CacheBackend):
 
     def _evict(self) -> None:
         """驱逐过期和最少使用的条目"""
-        now = time.time()
-
         # 先删除过期的
         expired = [k for k, v in self._cache.items() if v.is_expired]
         for key in expired:
@@ -388,7 +385,7 @@ class LLMCache:
         ttl: Optional[int] = None,
     ) -> None:
         """批量设置 Embedding 缓存"""
-        for text, embedding in zip(texts, embeddings):
+        for text, embedding in zip(texts, embeddings, strict=False):
             await self.set_embedding(text, model, embedding, ttl)
 
     # ==================== 管理 ====================

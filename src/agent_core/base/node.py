@@ -11,20 +11,20 @@
 - gRPC RPC 服务 (节点间通信)
 """
 
-from abc import ABC, abstractmethod
-from typing import Optional, Dict, Any, Callable
 import asyncio
 import logging
-import signal
-import uuid
-import socket
 import os
+import signal
+import socket
+import uuid
+from abc import ABC, abstractmethod
 from datetime import datetime
+from typing import Any, Callable, Dict, Optional
 
-from src.agent_core.settings import settings
 from src.agent_core.managers import redis_manager
 from src.agent_core.protocols import NodeInfo, NodeType
 from src.agent_core.rpc import RPCServer
+from src.agent_core.settings import settings
 
 
 class TraceContextFilter(logging.Filter):

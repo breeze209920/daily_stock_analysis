@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from threading import RLock
 from time import monotonic
@@ -30,16 +31,15 @@ except Exception:  # pragma: no cover - defensive fallback for old runtimes.
     ZoneInfo = None  # type: ignore
 
 from .base import (
+    STANDARD_COLUMNS,
     BaseFetcher,
     DataFetchError,
-    STANDARD_COLUMNS,
     is_bse_code,
     is_kc_cy_stock,
     is_st_stock,
     normalize_stock_code,
 )
 from .realtime_types import RealtimeSource, UnifiedRealtimeQuote, safe_int
-
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,9 @@ class TickFlowFetcher(BaseFetcher):
         self._client = None
         self._client_lock = RLock()
 
-        self._daily_cache: Dict[Tuple[str, str, str, str], pd.DataFrame] = {}
+        # Issue #Phase4: 加入容量限制，避免大量股票并发分析时内存无限制增长
+        self._daily_cache_max_size = 1000
+        self._daily_cache: OrderedDict[Tuple[str, str, str, str], pd.DataFrame] = OrderedDict()
         self._daily_cache_lock = RLock()
         self._quote_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self._quote_cache_lock = RLock()
@@ -541,12 +543,18 @@ class TickFlowFetcher(BaseFetcher):
         with self._daily_cache_lock:
             cached = self._daily_cache.get(cache_key)
             if cached is not None:
+                # LRU: 命中缓存时将其移到最后
+                self._daily_cache.move_to_end(cache_key)
                 return cached.copy()
         return None
 
     def _set_daily_cache(self, cache_key: Tuple[str, str, str, str], df: pd.DataFrame) -> None:
         with self._daily_cache_lock:
             self._daily_cache[cache_key] = self._coerce_frame(df)
+            self._daily_cache.move_to_end(cache_key)
+            # 超过容量则清理最早的数据
+            while len(self._daily_cache) > self._daily_cache_max_size:
+                self._daily_cache.popitem(last=False)
 
     def _capability_available(self, capability: str) -> bool:
         now = monotonic()
@@ -973,10 +981,6 @@ class TickFlowFetcher(BaseFetcher):
             if symbol:
                 entries.append({"symbol": symbol, "name": str(name).strip() if name else ""})
         return entries
-
-    @staticmethod
-    def _extract_universe_symbols(universe: Any) -> List[str]:
-        return [entry["symbol"] for entry in TickFlowFetcher._extract_universe_entries(universe)]
 
     def get_main_indices(self, region: str = "cn") -> Optional[List[Dict[str, Any]]]:
         """Fetch main A-share indices via TickFlow quotes."""

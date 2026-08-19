@@ -31,6 +31,7 @@ TOOL_DISPLAY_NAMES: Dict[str, str] = {
     "analyze_pattern":            "识别K线形态",
     "get_market_indices":         "获取市场指数",
     "get_sector_rankings":        "分析行业板块",
+    "run_sparrow_screen":         "麻雀战法尾盘筛选",
     "get_skill_backtest_summary": "获取技能回测概览",
     "get_strategy_backtest_summary": "获取策略回测概览",
     "get_stock_backtest_summary": "获取个股回测数据",
@@ -325,9 +326,9 @@ async def agent_research(request: ResearchRequest):
         context = {"stock_code": request.stock_code}
 
     try:
-        from src.agent.research import ResearchAgent
         from src.agent.factory import get_tool_registry
         from src.agent.llm_adapter import LLMToolAdapter
+        from src.agent.research import ResearchAgent
 
         registry = get_tool_registry()
         llm_adapter = LLMToolAdapter(config)

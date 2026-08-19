@@ -23,36 +23,47 @@ export interface IndexLoadResult {
  *
  * @returns Index load result
  */
-export async function loadStockIndex(): Promise<IndexLoadResult> {
-  try {
-    // Add time parameter to bypass cache (in case the backend doesn't handle ETag/Cache-Control)
-    const response = await fetch(`/stocks.index.json?_t=${Math.floor(Date.now() / 3600000)}`);
+export async function loadStockIndex(retries = 2): Promise<IndexLoadResult> {
+  let lastError: Error | undefined;
 
-    if (!response.ok) {
-      throw new Error(`Failed to load index: ${response.status} ${response.statusText}`);
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      // Add time parameter to bypass cache (in case the backend doesn't handle ETag/Cache-Control)
+      const response = await fetch(`/stocks.index.json?_t=${Math.floor(Date.now() / 3600000)}`);
+
+      if (!response.ok) {
+        throw new Error(`Failed to load index: ${response.status} ${response.statusText}`);
+      }
+
+      const data: StockIndexData = await response.json();
+
+      // Uncompress format (if array format)
+      const items = isCompressedFormat(data)
+        ? unpackTuples(data as StockIndexTuple[])
+        : data as StockIndexItem[];
+
+      return {
+        data: items,
+        loaded: true,
+        fallback: false,
+      };
+    } catch (error) {
+      console.warn(`[StockIndexLoader] Attempt ${attempt + 1} failed:`, error);
+      lastError = error as Error;
+      if (attempt < retries) {
+        // Wait before retrying (exponential backoff: 1s, 2s)
+        await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+      }
     }
-
-    const data: StockIndexData = await response.json();
-
-    // Uncompress format (if array format)
-    const items = isCompressedFormat(data)
-      ? unpackTuples(data as StockIndexTuple[])
-      : data as StockIndexItem[];
-
-    return {
-      data: items,
-      loaded: true,
-      fallback: false,
-    };
-  } catch (error) {
-    console.error('[StockIndexLoader] Failed to load stock index:', error);
-    return {
-      data: [],
-      loaded: false,
-      error: error as Error,
-      fallback: true,  // Load failed, fallback to old mode
-    };
   }
+
+  console.error('[StockIndexLoader] All attempts failed to load stock index:', lastError);
+  return {
+    data: [],
+    loaded: false,
+    error: lastError,
+    fallback: true,  // Load failed, fallback to old mode
+  };
 }
 
 /**

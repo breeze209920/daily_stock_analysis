@@ -10,20 +10,20 @@
 3. 保存分析结果到数据库
 """
 
-import logging
 import copy
+import logging
 import uuid
-from typing import Optional, Dict, Any, Callable, List
+from typing import Any, Callable, Dict, List, Optional
 
-from src.repositories.analysis_repo import AnalysisRepository
+from src.market_phase_summary import extract_market_phase_summary
 from src.report_language import (
-    get_sentiment_label,
     get_localized_stock_name,
+    get_sentiment_label,
     localize_operation_advice,
     localize_trend_prediction,
     normalize_report_language,
 )
-from src.market_phase_summary import extract_market_phase_summary
+from src.repositories.analysis_repo import AnalysisRepository
 from src.schemas.decision_action import build_action_fields
 from src.services.run_diagnostics import (
     activate_run_diagnostic_context,

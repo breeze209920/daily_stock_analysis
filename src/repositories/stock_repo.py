@@ -10,15 +10,15 @@
 """
 
 import logging
-from datetime import date, datetime
-from typing import Optional, List, Dict, Any
 from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, select
 
 from src.clickhouse_client import clickhouse_manager
-from src.storage import DatabaseManager, StockDaily as StockDailyModel
-
+from src.storage import DatabaseManager
+from src.storage import StockDaily as StockDailyModel
 
 logger = logging.getLogger(__name__)
 
@@ -163,9 +163,9 @@ class StockRepository:
                 ORDER BY date DESC LIMIT 1
             """
             df = self.ch_manager.query_df(query)
-            if df.is_empty():
-                return None
-            return StockDaily.from_dict(df.to_dicts()[0])
+            if not df.is_empty():
+                return StockDaily.from_dict(df.to_dicts()[0])
+            return self._get_start_daily_from_sqlite(code=code, analysis_date=analysis_date)
         except Exception as e:
             logger.error(f"Error get_start_daily: {e}")
             return self._get_start_daily_from_sqlite(code=code, analysis_date=analysis_date)
@@ -194,9 +194,9 @@ class StockRepository:
                 LIMIT 1
             """
             df = self.ch_manager.query_df(query)
-            if df.is_empty():
-                return None
-            return StockDaily.from_dict(df.to_dicts()[0])
+            if not df.is_empty():
+                return StockDaily.from_dict(df.to_dicts()[0])
+            return self._get_daily_on_date_from_sqlite(code=code, target_date=target_date)
         except Exception as e:
             logger.error(f"Error get_daily_on_date: {e}")
             return self._get_daily_on_date_from_sqlite(code=code, target_date=target_date)
@@ -224,9 +224,11 @@ class StockRepository:
                 ORDER BY date ASC LIMIT {eval_window_days}
             """
             df = self.ch_manager.query_df(query)
-            if df.is_empty():
-                return []
-            return [StockDaily.from_dict(d) for d in df.to_dicts()]
+            if not df.is_empty():
+                return [StockDaily.from_dict(d) for d in df.to_dicts()]
+            return self._get_forward_bars_from_sqlite(
+                code=code, analysis_date=analysis_date, eval_window_days=eval_window_days
+            )
         except Exception as e:
             logger.error(f"Error get_forward_bars: {e}")
             return self._get_forward_bars_from_sqlite(

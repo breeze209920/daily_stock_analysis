@@ -20,6 +20,7 @@ A股自选股智能分析系统 - 环境验证测试
 
 """
 import os
+
 # Proxy config - controlled by USE_PROXY env var, off by default.
 # Set USE_PROXY=true in .env if you need a local proxy (e.g. mainland China).
 # GitHub Actions always skips this regardless of USE_PROXY.
@@ -33,9 +34,8 @@ if os.getenv("GITHUB_ACTIONS") != "true" and os.getenv("USE_PROXY", "false").low
 import argparse
 import logging
 import sys
-from datetime import datetime, date, timedelta
+from datetime import date, datetime
 from pathlib import Path
-from typing import Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -126,13 +126,14 @@ def view_database():
     """查看数据库内容"""
     print_header("2. 数据库内容查看")
     
-    from src.storage import get_db
     from sqlalchemy import text
+
+    from src.storage import get_db
     
     db = get_db()
     
     print_section("数据库连接")
-    print(f"  ✓ 连接成功")
+    print("  ✓ 连接成功")
     
     # 使用独立的 session 查询
     session = db.get_session()
@@ -216,12 +217,12 @@ def check_data_fetch(stock_code: str = "600519"):
         print(f"  {i}. {name}")
     
     print_section(f"获取 {stock_code} 数据")
-    print(f"  正在获取（可能需要几秒钟）...")
+    print("  正在获取（可能需要几秒钟）...")
     
     try:
         df, source = manager.get_daily_data(stock_code, days=5)
         
-        print(f"  ✓ 获取成功")
+        print("  ✓ 获取成功")
         print(f"    数据源: {source}")
         print(f"    记录数: {len(df)}")
         
@@ -242,9 +243,10 @@ def check_llm():
     """测试 LLM 调用"""
     print_header("4. LLM (Gemini) 调用测试")
     
+    import time
+
     from src.analyzer import GeminiAnalyzer
     from src.config import get_config
-    import time
     
     config = get_config()
     
@@ -258,20 +260,20 @@ def check_llm():
         import socket
         socket.setdefaulttimeout(10)
         socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect(("generativelanguage.googleapis.com", 443))
-        print(f"  ✓ 可以连接到 Google API 服务器")
+        print("  ✓ 可以连接到 Google API 服务器")
     except Exception as e:
         print(f"  ✗ 无法连接到 Google API 服务器: {e}")
-        print(f"  提示: 请检查网络连接或配置代理")
-        print(f"  提示: 可以设置环境变量 HTTPS_PROXY=http://your-proxy:port")
+        print("  提示: 请检查网络连接或配置代理")
+        print("  提示: 可以设置环境变量 HTTPS_PROXY=http://your-proxy:port")
         return False
     
     analyzer = GeminiAnalyzer()
     
     print_section("模型初始化")
     if analyzer.is_available():
-        print(f"  ✓ 模型初始化成功")
+        print("  ✓ 模型初始化成功")
     else:
-        print(f"  ✗ 模型初始化失败（请检查 API Key）")
+        print("  ✗ 模型初始化失败（请检查 API Key）")
         return False
     
     # 构造测试上下文
@@ -297,8 +299,8 @@ def check_llm():
     }
     
     print_section("发送测试请求")
-    print(f"  测试股票: 贵州茅台 (600519)")
-    print(f"  正在调用 Gemini API（超时: 60秒）...")
+    print("  测试股票: 贵州茅台 (600519)")
+    print("  正在调用 Gemini API（超时: 60秒）...")
     
     start_time = time.time()
     
@@ -329,14 +331,14 @@ def check_llm():
         # 提供更详细的错误提示
         error_str = str(e).lower()
         if 'timeout' in error_str or 'unavailable' in error_str:
-            print(f"\n  诊断: 网络超时，可能原因:")
-            print(f"    1. 网络不通（需要代理访问 Google）")
-            print(f"    2. API 服务暂时不可用")
-            print(f"    3. 请求量过大被限流")
+            print("\n  诊断: 网络超时，可能原因:")
+            print("    1. 网络不通（需要代理访问 Google）")
+            print("    2. API 服务暂时不可用")
+            print("    3. 请求量过大被限流")
         elif 'invalid' in error_str or 'api key' in error_str:
-            print(f"\n  诊断: API Key 可能无效")
+            print("\n  诊断: API Key 可能无效")
         elif 'model' in error_str:
-            print(f"\n  诊断: 模型名称可能不正确，尝试修改 .env 中的 GEMINI_MODEL")
+            print("\n  诊断: 模型名称可能不正确，尝试修改 .env 中的 GEMINI_MODEL")
         
         return False
 
@@ -345,19 +347,19 @@ def check_notification():
     """测试通知推送"""
     print_header("5. 通知推送测试")
     
-    from src.notification import NotificationService
     from src.config import get_config
+    from src.notification import NotificationService
     
     config = get_config()
     service = NotificationService()
     
     print_section("配置检查")
     if service.is_available():
-        print(f"  ✓ 企业微信 Webhook 已配置")
+        print("  ✓ 企业微信 Webhook 已配置")
         webhook_preview = config.wechat_webhook_url[:50] + "..." if len(config.wechat_webhook_url) > 50 else config.wechat_webhook_url
         print(f"    URL: {webhook_preview}")
     else:
-        print(f"  ✗ 企业微信 Webhook 未配置")
+        print("  ✗ 企业微信 Webhook 未配置")
         return False
     
     print_section("发送测试消息")
@@ -371,15 +373,15 @@ def check_notification():
 
 如果您收到此消息，说明通知功能配置正确 ✓"""
     
-    print(f"  正在发送...")
+    print("  正在发送...")
     
     try:
         success = service.send_to_wechat(test_message)
         
         if success:
-            print(f"  ✓ 消息发送成功，请检查企业微信")
+            print("  ✓ 消息发送成功，请检查企业微信")
         else:
-            print(f"  ✗ 消息发送失败")
+            print("  ✗ 消息发送失败")
         
         return success
         
@@ -423,17 +425,18 @@ def run_all_tests():
         status = "✓ 通过" if passed else "✗ 失败"
         print(f"  {status}: {name}")
     
-    print(f"\n提示: 使用 --llm 参数单独测试 LLM 调用")
-    print(f"提示: 使用 --fetch 参数单独测试数据获取")
-    print(f"提示: 使用 --notify 参数单独测试通知推送")
+    print("\n提示: 使用 --llm 参数单独测试 LLM 调用")
+    print("提示: 使用 --fetch 参数单独测试数据获取")
+    print("提示: 使用 --notify 参数单独测试通知推送")
 
 
 def query_stock_data(stock_code: str, days: int = 10):
     """查询指定股票的数据"""
     print_header(f"查询股票数据: {stock_code}")
     
-    from src.storage import get_db
     from sqlalchemy import text
+
+    from src.storage import get_db
     
     db = get_db()
     

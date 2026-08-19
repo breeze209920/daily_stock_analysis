@@ -10,11 +10,12 @@
 """
 
 from src.agent_core.base import BaseNode
-from .web.node import WebNode
+
 from .data_sync.node import DataSyncNode
-from .mcp.node import MCPNode
 from .inference.node import InferenceNode
 from .listener.node import ListenerNode
+from .mcp.node import MCPNode
+from .web.node import WebNode
 
 __all__ = [
     "BaseNode",

@@ -2,7 +2,8 @@
 """Market watching API endpoints for T0 signals."""
 
 import logging
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from src.services.t0_signal_engine import T0SignalEngine
 

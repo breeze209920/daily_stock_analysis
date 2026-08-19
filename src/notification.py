@@ -20,17 +20,14 @@ import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import List, Dict, Any, Optional, Tuple, TYPE_CHECKING
 from enum import Enum
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
+from bot.models import BotMessage
 from src.config import Config, get_config
 from src.enums import ReportType
+from src.formatters import utf8_len
 from src.market_phase_summary import format_public_market_status_line, format_public_phase_pack_excerpt
-from src.services.decision_signal_summary import format_decision_signal_excerpt
-from src.notification_routing import (
-    get_notification_route_config,
-    split_notification_route_channels,
-)
 from src.notification_contracts import is_feishu_static_configured
 from src.notification_noise import (
     NotificationNoiseDecision,
@@ -38,25 +35,12 @@ from src.notification_noise import (
     record_notification_noise,
     release_notification_noise,
 )
-from src.report_language import (
-    get_localized_stock_name,
-    get_report_labels,
-    get_signal_level,
-    get_chip_unavailable_reason,
-    is_chip_structure_unavailable,
-    localize_chip_health,
-    localize_operation_advice,
-    localize_trend_prediction,
-    normalize_report_language,
-)
-from bot.models import BotMessage
-from src.utils.sanitize import sanitize_diagnostic_text
-from src.utils.data_processing import (
-    signal_attribution_has_content,
-    signal_attribution_weight_items,
-    normalize_model_used,
+from src.notification_routing import (
+    get_notification_route_config,
+    split_notification_route_channels,
 )
 from src.notification_sender import (
+    WECHAT_IMAGE_MAX_BYTES,
     AstrbotSender,
     CustomWebhookSender,
     DingtalkSender,
@@ -70,11 +54,29 @@ from src.notification_sender import (
     Serverchan3Sender,
     SlackSender,
     TelegramSender,
+    WebUISender,
     WechatSender,
-    WECHAT_IMAGE_MAX_BYTES,
     resolve_gotify_message_endpoint,
     resolve_ntfy_endpoint,
 )
+from src.report_language import (
+    get_chip_unavailable_reason,
+    get_localized_stock_name,
+    get_report_labels,
+    get_signal_level,
+    is_chip_structure_unavailable,
+    localize_chip_health,
+    localize_operation_advice,
+    localize_trend_prediction,
+    normalize_report_language,
+)
+from src.services.decision_signal_summary import format_decision_signal_excerpt
+from src.utils.data_processing import (
+    normalize_model_used,
+    signal_attribution_has_content,
+    signal_attribution_weight_items,
+)
+from src.utils.sanitize import sanitize_diagnostic_text
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +120,7 @@ class NotificationChannel(Enum):
     DISCORD = "discord"    # Discord 机器人 (Bot)
     SLACK = "slack"        # Slack
     ASTRBOT = "astrbot"
+    WEBUI = "webui"        # 前端 Web UI (WebSocket)
     UNKNOWN = "unknown"    # 未知
 
 
@@ -169,6 +172,7 @@ class ChannelDetector:
             NotificationChannel.DISCORD: "Discord机器人",
             NotificationChannel.SLACK: "Slack",
             NotificationChannel.ASTRBOT: "ASTRBOT机器人",
+            NotificationChannel.WEBUI: "前端 Web UI",
             NotificationChannel.UNKNOWN: "未知渠道",
         }
         return names.get(channel, "未知渠道")
@@ -188,7 +192,8 @@ class NotificationService(
     Serverchan3Sender,
     SlackSender,
     TelegramSender,
-    WechatSender
+    WechatSender,
+    WebUISender
 ):
     """
     通知服务
@@ -247,6 +252,7 @@ class NotificationService(
         TelegramSender.__init__(self, config)
         WechatSender.__init__(self, config)
         DingtalkSender.__init__(self, config)
+        WebUISender.__init__(self, config)
 
         # 检测所有已配置的渠道
         self._available_channels = self._detect_all_channels()
@@ -281,9 +287,6 @@ class NotificationService(
                 return normalize_report_language(language)
 
         return normalize_report_language(getattr(get_config(), "report_language", "zh"))
-
-    def _get_labels(self, payload: Optional[Any] = None) -> Dict[str, str]:
-        return get_report_labels(self._get_report_language(payload))
 
     def _get_display_name(self, result: AnalysisResult, language: Optional[str] = None) -> str:
         report_language = normalize_report_language(language or self._get_report_language(result))
@@ -458,6 +461,9 @@ class NotificationService(
 
         if getattr(config, "astrbot_url", None):
             channels.append(NotificationChannel.ASTRBOT)
+
+        # 默认始终开启 Web UI 渠道，用于向前台推送系统通知
+        channels.append(NotificationChannel.WEBUI)
 
         return channels
 
@@ -690,7 +696,7 @@ class NotificationService(
             是否发送成功
         """
         try:
-            from bot.platforms.feishu_stream import FeishuReplyClient, FEISHU_SDK_AVAILABLE
+            from bot.platforms.feishu_stream import FEISHU_SDK_AVAILABLE, FeishuReplyClient
             if not FEISHU_SDK_AVAILABLE:
                 logger.warning("飞书 SDK 不可用，无法发送 Stream 回复")
                 return False
@@ -745,9 +751,6 @@ class NotificationService(
         """
         import time
 
-        def get_bytes(s: str) -> int:
-            return len(s.encode('utf-8'))
-
         # 按段落或分隔线分割
         if "\n---\n" in content:
             sections = content.split("\n---\n")
@@ -764,10 +767,10 @@ class NotificationService(
         chunks = []
         current_chunk = []
         current_bytes = 0
-        separator_bytes = get_bytes(separator)
+        separator_bytes = utf8_len(separator)
 
         for section in sections:
-            section_bytes = get_bytes(section) + separator_bytes
+            section_bytes = utf8_len(section) + separator_bytes
 
             if current_bytes + section_bytes > max_bytes:
                 if current_chunk:
@@ -1209,6 +1212,31 @@ class NotificationService(
                 signal_excerpt = self._decision_signal_excerpt(result, report_language)
                 if signal_excerpt:
                     report_lines.extend([signal_excerpt, ""])
+
+                # ========== 企业级定量打分与回测基准 ==========
+                quant_res = getattr(result, 'quant_score_result', None)
+                if quant_res:
+                    _score = quant_res.get('score', 'N/A')
+                    _win_rate = quant_res.get('win_rate', 'N/A')
+                    _decision = str(quant_res.get('decision', '')).upper()
+                    if report_language == 'zh':
+                        report_lines.extend([
+                            "### 🔬 量化打分与回测基准 (Quantitative Engine)",
+                            "",
+                            f"- **综合评分**: `{_score} / 100` (结合技术/基本面/Kronos)",
+                            f"- **历史胜率估算**: `{_win_rate}` | **基准建议**: `{_decision}`",
+                            f"- **模型打分归因**: _{quant_res.get('rationale', '')}_",
+                            "",
+                        ])
+                    else:
+                        report_lines.extend([
+                            "### 🔬 Quantitative Scoring & Backtest Benchmark",
+                            "",
+                            f"- **Quant Score**: `{_score} / 100`",
+                            f"- **Est. Win Rate**: `{_win_rate}` | **Base Decision**: `{_decision}`",
+                            f"- **Rationale**: _{quant_res.get('rationale', '')}_",
+                            "",
+                        ])
 
                 # ========== 舆情与基本面概览（放在最前面）==========
                 intel = dashboard.get('intelligence', {}) if dashboard else {}
@@ -2383,10 +2411,6 @@ class NotificationService(
             return False
         return True
 
-    @staticmethod
-    def _sanitize_notification_diagnostics(text: Any) -> str:
-        return sanitize_diagnostic_text(text)
-
     def _send_to_static_channel(
         self,
         channel: NotificationChannel,
@@ -2440,6 +2464,8 @@ class NotificationService(
             return self.send_to_slack(content)
         if channel == NotificationChannel.ASTRBOT:
             return self.send_to_astrbot(content)
+        if channel == NotificationChannel.WEBUI:
+            return self.send_to_webui(content)
         logger.warning(f"不支持的通知渠道: {channel}")
         return False
 
@@ -2631,7 +2657,7 @@ class NotificationService(
                         error_code="exception",
                         retryable=True,
                         latency_ms=int((time.monotonic() - started_at) * 1000),
-                        diagnostics=self._sanitize_notification_diagnostics(str(e)),
+                        diagnostics=sanitize_diagnostic_text(str(e)),
                     )
                 )
 

@@ -27,6 +27,13 @@ _MAIN_IMPORT_ENV_OVERRIDES = {
     if os.environ.get(key) != value
 }
 
+# 立即还原 import main 期间被 setup_env() 写入 os.environ 的根 .env 值，
+# 避免污染整个 pytest 会话（收集期导入即执行，其他测试文件会读到这些变量）。
+for _key in _MAIN_IMPORT_ENV_ADDITIONS:
+    os.environ.pop(_key, None)
+for _key, _value in _MAIN_IMPORT_ENV_OVERRIDES.items():
+    os.environ[_key] = _value
+
 
 def _api_app_stub_modules():
     """sys.modules entries so ``start_api_server`` can ``from api.app import app``
@@ -220,7 +227,15 @@ class MainScheduleModeTestCase(unittest.TestCase):
 
         socket_factory.assert_called_once_with(socket.AF_INET, socket.SOCK_STREAM)
         self.assertIn("127.0.0.1:8000", str(caught.exception))
-        thread_cls.assert_not_called()
+        # 只断言没有启动 uvicorn 服务线程：其他子系统（如 DatabaseManager 的
+        # db_cleanup_thread）也可能在测试期间创建线程，宽泛的 assert_not_called
+        # 会被并发后台线程污染而间歇性失败。
+        uvicorn_thread_calls = [
+            call
+            for call in thread_cls.call_args_list
+            if "run_server" in getattr(call.kwargs.get("target"), "__qualname__", "")
+        ]
+        self.assertEqual(uvicorn_thread_calls, [])
 
     def test_start_api_server_fails_when_uvicorn_background_startup_fails(self) -> None:
         config = self._make_config(log_level="INFO")
@@ -314,6 +329,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             schedule_time,
             run_immediately,
             background_tasks=None,
+            additional_daily_tasks=None,
             schedule_time_provider=None,
         ):
             scheduled_call["schedule_time"] = schedule_time
@@ -375,6 +391,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             schedule_time,
             run_immediately,
             background_tasks=None,
+            additional_daily_tasks=None,
             schedule_time_provider=None,
         ):
             scheduled_call["schedule_time"] = schedule_time
@@ -415,11 +432,13 @@ class MainScheduleModeTestCase(unittest.TestCase):
             schedule_time,
             run_immediately,
             background_tasks=None,
+            additional_daily_tasks=None,
             schedule_time_provider=None,
         ):
             scheduled_call["schedule_time"] = schedule_time
             scheduled_call["run_immediately"] = run_immediately
             scheduled_call["background_tasks"] = background_tasks or []
+            scheduled_call["additional_daily_tasks"] = additional_daily_tasks or []
             scheduled_call["resolved_schedule_time"] = (
                 schedule_time_provider() if schedule_time_provider is not None else None
             )
@@ -446,6 +465,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
         self.assertEqual(background_task["name"], "agent_event_monitor")
         self.assertEqual(background_task["interval_seconds"], 7 * 60)
         self.assertEqual(background_task["run_immediately"], True)
+        self.assertEqual(scheduled_call["additional_daily_tasks"], [])
 
         with patch("main.logger.info") as info_log:
             background_task["task"]()
@@ -469,6 +489,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             schedule_time,
             run_immediately,
             background_tasks=None,
+            additional_daily_tasks=None,
             schedule_time_provider=None,
         ):
             scheduled_call["background_tasks"] = background_tasks or []
@@ -583,6 +604,7 @@ class MainScheduleModeTestCase(unittest.TestCase):
             schedule_time,
             run_immediately,
             background_tasks=None,
+            additional_daily_tasks=None,
             schedule_time_provider=None,
         ):
             scheduled_call["schedule_time"] = schedule_time

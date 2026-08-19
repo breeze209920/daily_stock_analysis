@@ -13,8 +13,8 @@ from .index_daily import IndexDailyCollector
 from .limit_list import LimitListCollector
 from .moneyflow_concept import MoneyflowConceptCollector
 from .moneyflow_industry import MoneyflowIndustryCollector
-from .ths_sector import ThsSectorCollector
 from .review_data import ReviewDataCollector
+from .ths_sector import ThsSectorCollector
 
 __all__ = [
     "StockBasicCollector",

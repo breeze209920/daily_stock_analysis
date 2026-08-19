@@ -8,11 +8,11 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import Dict, List, Optional
 from dataclasses import dataclass, field
+from typing import Dict, List, Optional
 
-import pandas as pd
 import numpy as np
+import pandas as pd
 
 
 @dataclass

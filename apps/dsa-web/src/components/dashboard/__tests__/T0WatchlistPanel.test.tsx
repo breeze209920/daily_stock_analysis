@@ -6,22 +6,42 @@ const {
   toggleT0Mock,
   setT0CollapsedMock,
   getRealtimeQuotesBatchMock,
+  setTurnoverAlertPctMock,
+  setExitAlertPctMock,
+  setStockExitAlertPctMock,
+  createRuleMock,
+  deleteRuleMock,
+  listRulesMock,
+  getLockedStocksMock,
 } = vi.hoisted(() => ({
   toggleT0Mock: vi.fn(),
   setT0CollapsedMock: vi.fn(),
   getRealtimeQuotesBatchMock: vi.fn(),
+  setTurnoverAlertPctMock: vi.fn(),
+  setExitAlertPctMock: vi.fn(),
+  setStockExitAlertPctMock: vi.fn(),
+  createRuleMock: vi.fn(),
+  deleteRuleMock: vi.fn(),
+  listRulesMock: vi.fn().mockResolvedValue({ items: [] }),
+  getLockedStocksMock: vi.fn().mockResolvedValue({ data: [] }),
 }));
 
 const quotesData: { value: any } = { value: null };
 const engineSignalsData: { value: any } = { value: null };
+const alertRulesData: { value: any } = { value: null };
 
 vi.mock('swr', () => ({
   default: (key: unknown) => {
     const k = Array.isArray(key) ? key[0] : key;
     if (k === 't0-engine-signals') return { data: engineSignalsData.value };
+    if (k === 't0-active-alert-rules') return { data: alertRulesData.value, mutate: vi.fn() };
     return { data: quotesData.value };
   },
 }));
+
+const turnoverAlertPctValue: { value: number | null } = { value: null };
+const exitAlertPctValue: { value: number | null } = { value: null };
+const stockExitAlertMapValue: Record<string, number | null> = {};
 
 vi.mock('../../../stores/t0Store', () => ({
   useT0Store: () => ({
@@ -29,6 +49,13 @@ vi.mock('../../../stores/t0Store', () => ({
     toggleT0: toggleT0Mock,
     t0Collapsed: t0CollapsedValue,
     setT0Collapsed: setT0CollapsedMock,
+    turnoverAlertPct: turnoverAlertPctValue.value,
+    setTurnoverAlertPct: setTurnoverAlertPctMock,
+    exitAlertPct: exitAlertPctValue.value,
+    setExitAlertPct: setExitAlertPctMock,
+    stockExitAlertMap: stockExitAlertMapValue,
+    setStockExitAlertPct: setStockExitAlertPctMock,
+    getStockExitAlertPct: (code: string) => stockExitAlertMapValue[code] ?? exitAlertPctValue.value,
   }),
 }));
 
@@ -39,6 +66,19 @@ vi.mock('../../../api/kline', () => ({
 vi.mock('../../../api/stocks', () => ({
   stocksApi: { getEngineSignals: vi.fn() },
 }));
+
+vi.mock('../../../api/alerts', () => ({
+  alertsApi: {
+    createRule: createRuleMock,
+    deleteRule: deleteRuleMock,
+    listRules: listRulesMock,
+  },
+}));
+
+vi.mock('../../../api/lockedStocks', () => ({
+  lockedStocksApi: { getLockedStocks: getLockedStocksMock },
+}));
+
 
 const t0WatchlistValue: string[] = [];
 let t0CollapsedValue: boolean | null = null;
@@ -62,6 +102,8 @@ describe('T0WatchlistPanel', () => {
     t0CollapsedValue = null;
     quotesData.value = null;
     engineSignalsData.value = null;
+    turnoverAlertPctValue.value = null;
+    getLockedStocksMock.mockResolvedValue({ data: [] });
   });
 
   it('renders nothing when the watchlist is empty', () => {
@@ -81,8 +123,8 @@ describe('T0WatchlistPanel', () => {
     expect(screen.getByText('贵州茅台')).toBeInTheDocument();
     expect(screen.getByText('平安银行')).toBeInTheDocument();
     expect(screen.getByText('1800.50')).toBeInTheDocument();
-    expect(screen.getByText('✓ 已在个股栏')).toBeInTheDocument();
-    expect(screen.getByText('未分析')).toBeInTheDocument();
+    expect(screen.getByText('话题 跟踪股')).toBeInTheDocument();
+    expect(screen.getByText('话题 日内T+0')).toBeInTheDocument();
     expect(screen.getAllByText(/放量 1.8/)).toHaveLength(2);
   });
 
@@ -311,5 +353,186 @@ describe('T0WatchlistPanel', () => {
     };
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
     expect(screen.queryByText('⚠ 数据延迟')).not.toBeInTheDocument();
+  });
+
+
+  it('shows the realtime turnover rate badge on cards', () => {
+    t0WatchlistValue.push('600519');
+    quotesData.value = { items: [quote({ turnoverRate: 12.34 })] };
+    render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    expect(screen.getByText('换手 12.34%')).toBeInTheDocument();
+  });
+
+  it('renders the turnover sparkline once history accumulates', async () => {
+    t0WatchlistValue.push('600519');
+    quotesData.value = { items: [quote({ turnoverRate: 5 })] };
+    const { rerender } = render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    quotesData.value = { items: [quote({ turnoverRate: 5.5 })] };
+    rerender(<T0WatchlistPanel onSelectStock={() => {}} />);
+    quotesData.value = { items: [quote({ turnoverRate: 6 })] };
+    rerender(<T0WatchlistPanel onSelectStock={() => {}} />);
+    expect(await screen.findByText('换手趋势')).toBeInTheDocument();
+    expect(screen.getByText(/现 6.00% · 峰 6.00%/)).toBeInTheDocument();
+  });
+
+  it('opens the turnover alert settings and applies a threshold', () => {
+    t0WatchlistValue.push('600519');
+    quotesData.value = { items: [quote()] };
+    render(<T0WatchlistPanel onSelectStock={() => {}} />);
+
+    fireEvent.click(screen.getByLabelText('设置换手率预警阈值'));
+    fireEvent.change(screen.getByPlaceholderText('如 15'), { target: { value: '12' } });
+    fireEvent.click(screen.getByText('应用'));
+    expect(setTurnoverAlertPctMock).toHaveBeenCalledWith(12);
+  });
+
+  it('marks cards above the alert threshold', () => {
+    t0WatchlistValue.push('600519');
+    turnoverAlertPctValue.value = 10;
+    quotesData.value = { items: [quote({ turnoverRate: 15 })] };
+    render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    expect(screen.getByText('换手 15.00%')).toBeInTheDocument();
+    expect(screen.getByText('⚠')).toBeInTheDocument();
+  });
+
+  it('卡片预警按钮打开弹窗并创建价格预警规则', () => {
+    createRuleMock.mockResolvedValue({ id: 1 });
+    t0WatchlistValue.push('600519');
+    quotesData.value = { items: [quote()] };
+    render(<T0WatchlistPanel onSelectStock={() => {}} />);
+
+    fireEvent.click(screen.getByLabelText('设置 600519 价格预警'));
+    expect(screen.getByText(/价格预警 · 贵州茅台/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('目标价'), { target: { value: '1850' } });
+    fireEvent.click(screen.getByText('创建规则'));
+    expect(createRuleMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: '600519',
+        alertType: 'price_cross',
+        parameters: { direction: 'above', price: 1850 },
+        severity: 'warning',
+        enabled: true,
+      }),
+    );
+  });
+
+  it('锁定持仓卡片置顶展示，首行名称+代码、次行价格+涨跌，无锁定图标与金额', async () => {
+    getLockedStocksMock.mockResolvedValue({
+      data: [{ id: 1, code: '000001', name: '平安银行', buy_price: 12.1, volume: 100, status: 'active', priority: 'N1' }],
+    });
+    t0WatchlistValue.push('600519', '000001');
+    quotesData.value = {
+      items: [
+        quote({ stockCode: '600519', changePct: 0.1, volumeRatio: 1.0 }),
+        quote({ stockCode: '000001', stockName: '平安银行', price: 12.3, changePct: 0.2, volumeRatio: 1.0 }),
+      ],
+    };
+    const { container } = render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    await screen.findByText('贵州茅台');
+    await screen.findByText('平安银行');
+    const codes = Array.from(container.querySelectorAll('[data-testid="t0-card"]')).map((el) => el.getAttribute('data-code'));
+    expect(codes[0]).toBe('000001');
+    expect(codes[1]).toBe('600519');
+    // 锁定持仓卡片不再展示锁定图标与持仓金额
+    expect(container.querySelector('[aria-label="持仓锁定"]')).toBeNull();
+    expect(screen.queryByText(/¥/)).toBeNull();
+    // 首行：股票名称 + 股票代码；次行：最新价格 + 涨跌
+    expect(screen.getByText('平安银行')).toBeTruthy();
+    expect(screen.getByText('000001')).toBeTruthy();
+    expect(screen.getByText('12.30')).toBeTruthy();
+    expect(screen.getByText('0.20%')).toBeTruthy();
+    // 名称单行完整显示：truncate 仅为极窄兜底（防止换行导致竖排列显），代码徽标靠右固定
+    const nameSpan = screen.getByText('平安银行');
+    expect(nameSpan.className).toContain('truncate');
+    // 不再展示冗余的「点击直接打开」提示文本
+    expect(screen.queryByText(/点击直接打开|点击将先分析/)).toBeNull();
+  });
+
+  it('预警优先模式按预警强弱排序，换手超阈值的卡片置顶', async () => {
+    getLockedStocksMock.mockResolvedValue({
+      data: [{ id: 1, code: '000001', name: '平安银行', buy_price: 12.1, volume: 100, status: 'active', priority: 'N1' }],
+    });
+    turnoverAlertPctValue.value = 10;
+    t0WatchlistValue.push('000001', '600519');
+    quotesData.value = {
+      items: [
+        quote({ stockCode: '000001', stockName: '平安银行', changePct: 0.2, volumeRatio: 1.0 }),
+        quote({ stockCode: '600519', changePct: 0.1, volumeRatio: 1.0, turnoverRate: 15 }),
+      ],
+    };
+    const { container } = render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    await screen.findByText('贵州茅台');
+    await screen.findByText('平安银行');
+
+    // 默认锁定优先：000001（锁定）在前
+    let codes = Array.from(container.querySelectorAll('[data-testid="t0-card"]')).map((el) => el.getAttribute('data-code'));
+    expect(codes[0]).toBe('000001');
+
+    // 切换预警优先：600519（换手超阈值）置顶
+    fireEvent.click(screen.getByLabelText(/卡片排序：锁定优先（点击切换）/));
+    codes = Array.from(container.querySelectorAll('[data-testid="t0-card"]')).map((el) => el.getAttribute('data-code'));
+    expect(codes[0]).toBe('600519');
+    expect(codes[1]).toBe('000001');
+  });
+
+  it('打开单只个股涨跌离场%个点设置弹窗并提交设定值', async () => {
+    t0WatchlistValue.push('600519');
+    quotesData.value = { items: [quote()] };
+    render(<T0WatchlistPanel onSelectStock={() => {}} />);
+
+    const exitBtn = await screen.findByTitle(/点击单独设置 贵州茅台 离场%个点/);
+    fireEvent.click(exitBtn);
+    expect(screen.getByText('离场%个点 · 贵州茅台')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText('如 2.0'), { target: { value: '2.5' } });
+    fireEvent.click(screen.getByText('保存设置'));
+    expect(setStockExitAlertPctMock).toHaveBeenCalledWith('600519', 2.5);
+  });
+
+  it('在卡片上显示设定的离场值，达到设定值时高亮离场风控提醒', async () => {
+    t0WatchlistValue.push('600519');
+    exitAlertPctValue.value = 2.0;
+    // 涨跌 2.1% 达到设定的 2.0% 离场点
+    quotesData.value = { items: [quote({ changePct: 2.1 })] };
+
+    render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    expect(await screen.findByText('贵州茅台')).toBeInTheDocument();
+    expect(screen.getByText('⚠ 离场 2%')).toBeInTheDocument();
+  });
+
+  it('当股票存在生效预警规则时，卡片 🔔 预警按钮点亮并展示已生效规则列表与删除选项', async () => {
+    deleteRuleMock.mockResolvedValue({ deleted: 1 });
+    t0WatchlistValue.push('600519');
+    quotesData.value = { items: [quote()] };
+    alertRulesData.value = {
+      items: [
+        {
+          id: 88,
+          name: '600519 突破 1850.00',
+          target: '600519',
+          targetScope: 'single_symbol',
+          alertType: 'price_cross',
+          enabled: true,
+        },
+      ],
+    };
+
+    render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    expect(await screen.findByText('贵州茅台')).toBeInTheDocument();
+
+    // 预警按钮已点亮，显示「预警 (1)」
+    const alertBtn = screen.getByLabelText(/设置 600519 价格预警（预警已点亮）/);
+    expect(alertBtn).toBeInTheDocument();
+    expect(screen.getByText('预警 (1)')).toBeInTheDocument();
+
+    // 点击弹窗展示已生效规则列表
+    fireEvent.click(alertBtn);
+    expect(screen.getByText('🔔 预警已点亮')).toBeInTheDocument();
+    expect(screen.getByText('600519 突破 1850.00')).toBeInTheDocument();
+
+    // 点击删除规则
+    fireEvent.click(screen.getByText('删除'));
+    expect(deleteRuleMock).toHaveBeenCalledWith(88);
   });
 });

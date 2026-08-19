@@ -9,22 +9,22 @@ BaoStock 数据源适配器
 返回数据格式遵循 base.py 中定义的标准 TypedDict 结构。
 """
 import asyncio
-from typing import Optional, List, Dict
-from datetime import datetime, timedelta
 import re
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional
 
 import pandas as pd
 
 from .base import (
     AsyncDataSourceAdapter,
-    DataSourceType,
-    DataSourceCapability,
-    StockBasicRecord,
-    DailyRecord,
     DailyBasicRecord,
-    RealtimeQuoteRecord,
+    DailyRecord,
+    DataSourceCapability,
+    DataSourceType,
     IndexDailyRecord,
     KlineRecord,
+    RealtimeQuoteRecord,
+    StockBasicRecord,
 )
 
 
@@ -249,7 +249,7 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
 
             df['industry_clean'] = df['industry'].apply(clean_industry)
 
-            return dict(zip(df['code'], df['industry_clean']))
+            return dict(zip(df['code'], df['industry_clean'], strict=False))
         except Exception:
             return {}
 

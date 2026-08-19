@@ -7,13 +7,13 @@ PushPlus 发送提醒服务
 """
 import logging
 import time
-from typing import Optional
 from datetime import datetime
+from typing import Optional
+
 import requests
 
 from src.config import Config
 from src.formatters import chunk_content_by_max_bytes
-
 
 logger = logging.getLogger(__name__)
 

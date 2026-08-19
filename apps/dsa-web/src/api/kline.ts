@@ -28,6 +28,12 @@ export interface KLineBar {
   macdSignal?: number;
   macdHist?: number;
   rsi?: number;
+  /** KDJ K 值 */
+  kdjK?: number;
+  /** KDJ D 值 */
+  kdjD?: number;
+  /** KDJ J 值 */
+  kdjJ?: number;
   volumeRatio?: number;
   /** AI 情绪分值（0-100），仅有历史分析记录时填充 */
   sentimentScore?: number;
@@ -46,6 +52,8 @@ export interface TechnicalScore {
   maAlignment?: 'bullish' | 'bearish' | 'mixed';
   macdStatus?: 'golden_cross' | 'death_cross' | 'bullish_diverge' | 'bearish_diverge' | 'neutral';
   rsiStatus?: 'overbought' | 'oversold' | 'bullish' | 'bearish' | 'neutral';
+  /** KDJ 状态 */
+  kdjStatus?: 'golden_cross' | 'death_cross' | 'overbought' | 'oversold' | 'neutral';
 }
 
 export type KLinePeriod = 'day' | 'week' | 'month' | '60min' | '30min' | '15min' | '5min' | '1min';
@@ -80,6 +88,12 @@ export interface ChipDistributionInfo {
   source?: string;
   /** 数据日期 */
   date?: string;
+  /** 主力持仓动向：accumulating/distributing/neutral */
+  mainForceTrend?: 'accumulating' | 'distributing' | 'neutral';
+  /** 主力持仓动向描述 */
+  mainForceDesc?: string;
+  /** 主力动向评分：-1（派发）~ +1（吸筹） */
+  mainForceScore?: number;
 }
 
 export interface MultiPeriodKLineResponse {
@@ -132,17 +146,42 @@ export interface GetKLineParams {
   withAnnotations?: boolean;
 }
 
+const klineMemoryCache = new Map<string, { timestamp: number; data: MultiPeriodKLineResponse }>();
+const CLIENT_CACHE_TTL = 10_000; // 10s 内存极速缓存
+
 // ─── API 函数 ──────────────────────────────────────────────────────────────
 
 export const klineApi = {
+  /**
+   * 同步获取当前内存中的 K 线缓存数据（若存在且未过期，可实现首帧 0ms 渲染秒开）
+   */
+  getCachedMultiPeriodKLine: (stockCode: string, params: GetKLineParams = {}): MultiPeriodKLineResponse | null => {
+    const { periods = ['day', 'week'], withAnnotations = true } = params;
+    const cacheKey = `${stockCode}:${[...periods].sort().join(',')}:${withAnnotations}`;
+    const cached = klineMemoryCache.get(cacheKey);
+    if (cached && Date.now() - cached.timestamp < CLIENT_CACHE_TTL) {
+      return cached.data;
+    }
+    return null;
+  },
+
   /**
    * 获取个股多周期 K 线数据（含技术指标与历史 AI 分析分值节点）
    */
   getMultiPeriodKLine: async (
     stockCode: string,
     params: GetKLineParams = {},
+    options: { skipCache?: boolean } = {},
   ): Promise<MultiPeriodKLineResponse> => {
     const { periods = ['day', 'week'], withAnnotations = true } = params;
+    const cacheKey = `${stockCode}:${[...periods].sort().join(',')}:${withAnnotations}`;
+
+    if (!options.skipCache) {
+      const cached = klineMemoryCache.get(cacheKey);
+      if (cached && Date.now() - cached.timestamp < CLIENT_CACHE_TTL) {
+        return cached.data;
+      }
+    }
 
     const response = await apiClient.get<Record<string, unknown>>(
       `/api/v1/kline/${encodeURIComponent(stockCode)}`,
@@ -167,7 +206,17 @@ export const klineApi = {
           : [],
       }));
     }
+
+    klineMemoryCache.set(cacheKey, { timestamp: Date.now(), data });
     return data;
+  },
+
+  /**
+   * 静默预加载 K 线数据（悬停卡片/加载列表时提前触发，实现"秒点秒看"）
+   */
+  prefetchMultiPeriodKLine: (stockCode: string, params: GetKLineParams = {}): void => {
+    if (!stockCode) return;
+    klineApi.getMultiPeriodKLine(stockCode, params).catch(() => { /* 静默忽略预加载失败 */ });
   },
 
   /**

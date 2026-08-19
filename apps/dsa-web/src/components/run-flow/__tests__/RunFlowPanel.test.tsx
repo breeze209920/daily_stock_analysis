@@ -18,6 +18,16 @@ vi.mock('../../../api/history', () => ({
   },
 }));
 
+// 组件经 useRunFlowSnapshot 挂接真实 SSE 流；测试环境无服务端，真实连接会触发
+// onError → refetch 循环导致面板反复回到加载态，这里用无操作桩隔离流式订阅。
+vi.mock('../../../hooks/useTaskStream', () => ({
+  useTaskStream: () => ({
+    isConnected: false,
+    reconnect: vi.fn(),
+    disconnect: vi.fn(),
+  }),
+}));
+
 const snapshot: RunFlowSnapshot = {
   taskId: 'task-1',
   traceId: 'trace-1',

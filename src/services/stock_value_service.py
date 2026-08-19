@@ -14,6 +14,7 @@
 
 import asyncio
 import logging
+import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
@@ -24,10 +25,13 @@ logger = logging.getLogger(__name__)
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
+_ASSESS_OPEN = os.getenv("VALUE_ASSESS_OPEN_WINDOW", "09:30-09:55")
+_ASSESS_CLOSE = os.getenv("VALUE_ASSESS_CLOSE_WINDOW", "15:00-15:30")
+
 # 评估窗口（北京时间，开盘后 / 收盘后）
 ASSESSMENT_WINDOWS: Dict[str, tuple] = {
-    "open": ("09:30", "09:55"),
-    "close": ("15:00", "15:30"),
+    "open": tuple(_ASSESS_OPEN.split("-")),
+    "close": tuple(_ASSESS_CLOSE.split("-")),
 }
 SESSION_LABELS = {"open": "开盘后", "close": "收盘后"}
 SESSION_ORDER = {"open": 1, "close": 2}
@@ -151,69 +155,124 @@ def _build_dataframe(bars: List[Dict[str, Any]]) -> pd.DataFrame:
     return df
 
 
-def compute_trend_score(price: float, ma5: float, ma10: float, ma20: float, ma60: float) -> float:
-    """趋势结构：均线多头排列 + 价格站上关键均线。"""
+def compute_trend_score(
+    price: float,
+    ma5: float,
+    ma10: float,
+    ma20: float,
+    ma60: float,
+    change_pct: Optional[float] = None,
+) -> float:
+    """趋势结构：均线多头排列 + 价格站上关键均线 + 下行破位严厉扣分（涨跌评判真实依据）。"""
     score = 0.0
+    # 1. 均线多头形态
     if ma5 > ma10 > ma20 and ma20 > 0:
-        score += 40.0
+        score += 35.0
     elif ma5 > ma10 or ma10 > ma20:
+        score += 15.0
+    elif ma5 < ma10 < ma20 and ma20 > 0:
+        score -= 20.0  # 均线空头排列严厉惩罚
+
+    # 2. 价格站上关键均线
+    if ma5 > 0 and price >= ma5:
         score += 20.0
-    if ma5 > 0 and price > ma5:
+    elif ma5 > 0 and price < ma5:
+        score -= 10.0  # 跌破 MA5 短期拐头
+
+    if ma20 > 0 and price >= ma20:
+        score += 25.0
+    elif ma20 > 0 and price < ma20:
+        score -= 20.0  # 跌破 MA20 趋势破位
+
+    if ma60 > 0 and price >= ma60:
         score += 20.0
-    if ma20 > 0 and price > ma20:
-        score += 20.0
-    if ma60 > 0 and price > ma60:
-        score += 20.0
+    elif ma60 > 0 and price < ma60:
+        score -= 15.0  # 跌破 MA60 中长期走熊
+
+    # 3. 当日大幅下挫与破位下杀惩罚（防范盲目给满分）
+    chg = change_pct or 0.0
+    if chg <= -5.0:
+        score -= 40.0  # 单日跌超 5%，短期多头形态严重瓦解
+    elif chg <= -3.0:
+        score -= 25.0  # 单日跌超 3%，中阴线破坏短期节奏
+    elif chg <= -1.5:
+        score -= 10.0
+
     return _clamp(score, 0.0, 100.0)
 
 
-def compute_momentum_score(ret5: float, ret20: float, ret60: float) -> float:
-    """短期动量：5/20/60 日收益分段映射。"""
+def compute_momentum_score(ret5: float, ret20: float, ret60: float, change_pct: Optional[float] = None) -> float:
+    """短期动量：5/20/60 日收益分段映射 + 当日动量修正。"""
     s5 = _map_band(ret5, -0.08, 0.15)
     s20 = _map_band(ret20, -0.15, 0.30)
     s60 = _map_band(ret60, -0.30, 0.80)
-    return _clamp(0.3 * s5 + 0.5 * s20 + 0.2 * s60, 0.0, 100.0)
+    base = 0.3 * s5 + 0.5 * s20 + 0.2 * s60
+
+    chg = change_pct or 0.0
+    if chg <= -5.0:
+        base -= 30.0
+    elif chg <= -3.0:
+        base -= 15.0
+    elif chg >= 4.0:
+        base += 10.0
+
+    return _clamp(base, 0.0, 100.0)
 
 
 def compute_position_score(rsi: float, dist_high20: float, drawdown60: float) -> float:
-    """位置与回调：RSI 健康区、贴近短期高位、距 60 日高点回撤可控。"""
-    if rsi <= 20 or rsi >= 85:
-        rsi_score = 15.0
+    """位置与回调：RSI 健康区、贴近短期高位、距 60 日高点回撤可控（超买风险扣分）。"""
+    if rsi <= 20:
+        rsi_score = 30.0  # 严重超卖但有惯性下杀风险
     elif rsi < 35:
         rsi_score = 50.0
     elif rsi <= 65:
-        rsi_score = 100.0
-    elif rsi <= 80:
-        rsi_score = 70.0
+        rsi_score = 100.0  # 黄金平衡健康区
+    elif rsi <= 75:
+        rsi_score = 60.0  # 偏高偏强
+    elif rsi <= 85:
+        rsi_score = 25.0  # 严重超买诱多风险
     else:
-        rsi_score = 30.0
+        rsi_score = 10.0  # 极度超买，见顶概率极高
+
     proximity = _map_band(1.0 - dist_high20, 0.0, 1.0)  # 越贴近20日高点分越高
     drawdown_score = _map_band(1.0 - drawdown60, 0.0, 1.0)
     return _clamp(0.4 * rsi_score + 0.4 * proximity + 0.2 * drawdown_score, 0.0, 100.0)
 
 
-def compute_volume_score(volume_ratio: Optional[float], turnover_rate: Optional[float], up_vol_ratio: Optional[float]) -> float:
-    """量能健康度：量比温和放量、换手适中、上涨放量。"""
+def compute_volume_score(volume_ratio: Optional[float], turnover_rate: Optional[float], up_vol_ratio: Optional[float], change_pct: Optional[float] = None) -> float:
+    """量能健康度：量比温和放量、换手适中、上涨放量（放量大跌为派发抛压扣分）。"""
     score = 50.0
+    chg = change_pct or 0.0
     if volume_ratio is not None:
         if 1.0 <= volume_ratio <= 2.5:
-            score = max(score, 80.0)
+            score = max(score, 75.0)
         elif 0.6 <= volume_ratio < 1.0:
             score = max(score, 55.0)
-        elif volume_ratio > 4.0:
-            score = max(score, 45.0)
+        elif volume_ratio > 3.0:
+            # 放量暴跌说明主力大举出逃，扣分
+            if chg < -2.0:
+                score = 25.0
+            else:
+                score = max(score, 60.0)
         else:
             score = max(score, 60.0)
+
     if turnover_rate is not None:
         if 1.0 <= turnover_rate <= 10.0:
             score += 10.0
         elif turnover_rate > 25.0:
-            score -= 10.0
+            score -= 15.0
+
     if up_vol_ratio is not None:
         if up_vol_ratio >= 1.2:
             score += 10.0
         elif up_vol_ratio <= 0.7:
             score -= 10.0
+
+    # 放量下杀惩罚
+    if chg <= -4.0 and volume_ratio is not None and volume_ratio >= 1.2:
+        score -= 25.0
+
     return _clamp(score, 0.0, 100.0)
 
 
@@ -231,22 +290,27 @@ def build_signals(
     support: float,
     stop: float,
     rating: Optional[str],
+    change_pct: Optional[float] = None,
 ) -> Dict[str, str]:
-    """根据价格位置与指标生成「何时持有 / 何时卖出」依据文本。"""
-    if rating == "low" or (stop > 0 and price <= stop):
+    """根据价格位置与指标生成「何时持有 / 何时卖出」依据文本（真实涨跌依据）。"""
+    chg = change_pct or 0.0
+    if chg <= -4.0:
+        hold_signal = f"单日大幅重挫({chg:.2f}%)，短期破位严禁盲目抄底"
+        sell_signal = "放量破位下杀，触及风控线应坚决离场"
+    elif rating == "low" or (stop > 0 and price <= stop):
         hold_signal = "跌破止损位，不宜持有，等待企稳信号"
         sell_signal = "触发止损/破位，建议清仓离场或完全远离"
     elif ma20 > 0 and price < ma20:
         hold_signal = "跌破 MA20 转弱，仅适合超跌反抽，不宜中线持有"
         sell_signal = "弱势破位，反弹至 MA20 附近应减仓"
-    elif rsi >= 80:
-        hold_signal = "处于超买区，短线冲高不追，持有者逢高减仓"
-        sell_signal = "RSI 超买，建议高抛锁定利润"
-    elif ma5 > ma10 > ma20 and price > ma5:
+    elif rsi >= 75:
+        hold_signal = f"RSI({rsi:.0f})处于高危超买区，冲高不追，防范见顶回撤"
+        sell_signal = "严重超买，建议分批高抛锁定利润"
+    elif ma5 > ma10 > ma20 and price >= ma5:
         hold_signal = "多头排列，回踩 MA10/支撑价不破可继续持有"
         sell_signal = "跌破 MA10 或止损价时再考虑离场"
     elif ret20 >= 0.25:
-        hold_signal = "短期涨幅较大，注意兑现节奏，不追高"
+        hold_signal = "短期涨幅过大，注意兑现节奏，不追高"
         sell_signal = "累计涨幅过大，分批止盈"
     else:
         hold_signal = "支撑价上方震荡，可持有观察，企稳后可低吸"
@@ -271,7 +335,7 @@ def assess_stock_timing(
     返回：评分、评级、决策、五维因子明细、关键价位与持有/卖出信号。
     """
     df = _build_dataframe(bars)
-    if df.empty:
+    if df.empty and not quote:
         return {
             "code": code,
             "name": name or code,
@@ -283,8 +347,35 @@ def assess_stock_timing(
             "sell_signal": "等待数据恢复后重新评估",
         }
 
+    # 动态将今日实时盘口合并入日K序列（彻底消除脱节与滞后）
+    quote_price = _safe_float(quote.get("price") if quote else None)
+    quote_chg = _safe_float(quote.get("change_pct") if quote else None)
+    if quote_price is not None and quote_price > 0:
+        if not df.empty:
+            last_close = float(df["close"].iloc[-1])
+            # 若实时盘口与历史最新K线价格不同，动态合成今日最新盘口 Bar
+            if abs(quote_price - last_close) > 1e-3 or (quote_chg is not None and abs(quote_chg) > 0.01):
+                new_bar = {
+                    "date": "today_realtime",
+                    "close": quote_price,
+                    "high": max(float(df["high"].iloc[-1]), quote_price),
+                    "low": min(float(df["low"].iloc[-1]), quote_price),
+                    "volume": _safe_float(quote.get("volume"), float(df["volume"].iloc[-1])) or float(df["volume"].iloc[-1]),
+                    "pct_chg": quote_chg if quote_chg is not None else 0.0,
+                }
+                df = pd.concat([df, pd.DataFrame([new_bar])], ignore_index=True)
+        else:
+            df = pd.DataFrame([{
+                "date": "today_realtime",
+                "close": quote_price,
+                "high": quote_price,
+                "low": quote_price,
+                "volume": 10000.0,
+                "pct_chg": quote_chg if quote_chg is not None else 0.0,
+            }])
+
     closes = df["close"]
-    price = float(closes.iloc[-1])
+    price = quote_price if quote_price is not None and quote_price > 0 else float(closes.iloc[-1])
     ma5 = _sma(closes, 5)
     ma10 = _sma(closes, 10)
     ma20 = _sma(closes, 20)
@@ -316,10 +407,10 @@ def assess_stock_timing(
     turnover_rate = _safe_float(quote.get("turnover_rate") if quote else None)
 
     factors = {
-        "trend": round(compute_trend_score(price, ma5, ma10, ma20, ma60), 1),
-        "momentum": round(compute_momentum_score(ret5, ret20, ret60), 1),
+        "trend": round(compute_trend_score(price, ma5, ma10, ma20, ma60, quote_chg), 1),
+        "momentum": round(compute_momentum_score(ret5, ret20, ret60, quote_chg), 1),
         "position": round(compute_position_score(rsi, dist_high20, drawdown60), 1),
-        "volume": round(compute_volume_score(volume_ratio, turnover_rate, up_vol_ratio), 1),
+        "volume": round(compute_volume_score(volume_ratio, turnover_rate, up_vol_ratio, quote_chg), 1),
         "market": round(_clamp(market_score, 0.0, 100.0), 1),
     }
     score = round(
@@ -333,7 +424,7 @@ def assess_stock_timing(
     resistance = round(high20, 2) if high20 > 0 else round(price, 2)
     stop = round(min(ma20, low20) * 0.98, 2) if ma20 > 0 and low20 > 0 else round(low20 * 0.97, 2)
 
-    signals = build_signals(price, ma5, ma10, ma20, rsi, ret20, support, stop, rating)
+    signals = build_signals(price, ma5, ma10, ma20, rsi, ret20, support, stop, rating, quote_chg)
 
     changed = prev_rating is not None and prev_rating != rating
     rank = {"high": 3, "medium": 2, "low": 1}
@@ -351,7 +442,7 @@ def assess_stock_timing(
         "decision_label": DECISION_LABELS[decision],
         "data_status": "ok",
         "price": round(price, 2),
-        "change_pct": round(_safe_float(quote.get("change_pct") if quote else None, 0.0) or 0.0, 2),
+        "change_pct": round(quote_chg or 0.0, 2),
         "factors": factors,
         "ma5": round(ma5, 2),
         "ma10": round(ma10, 2),
@@ -374,11 +465,25 @@ def assess_stock_timing(
 # 服务类：数据采集 / 持久化 / 批量评估 / 时效
 # ──────────────────────────────────────────────
 
+# 模块级单例锁：所有 StockValueService 实例共享，避免 new 实例绕过锁
+_GLOBAL_RUNNING: bool = False
+_GLOBAL_PROGRESS: Dict[str, Any] = {}   # {"done": int, "total": int, "session": str}
+
+
 class StockValueService:
     """个股价值时效评估服务。"""
 
     def __init__(self) -> None:
-        self._running = False
+        pass  # _running 已提升到模块级
+
+    @property
+    def _running(self) -> bool:
+        return _GLOBAL_RUNNING
+
+    @_running.setter
+    def _running(self, val: bool) -> None:
+        global _GLOBAL_RUNNING
+        _GLOBAL_RUNNING = val
 
     # ── 数据采集 ──
 
@@ -539,34 +644,65 @@ class StockValueService:
         codes: Optional[List[str]] = None,
         limit: int = 200,
         concurrency: int = 5,
+        force: bool = False,
     ) -> Dict[str, Any]:
-        if self._running:
-            return {"status": "already_running", "assessed": 0, "total": 0}
+        """批量评估个股栏股票。
+
+        Args:
+            force: True 时跳过 already_running 检查，适用于手动触发的全量评估。
+        """
+        global _GLOBAL_PROGRESS
+        if self._running and not force:
+            return {"status": "already_running", "assessed": 0, "total": 0,
+                    "progress": _GLOBAL_PROGRESS}
+        # 手动触发时：无论当前是否在评估窗口，都按最近一次合法 session 执行
         session = session or current_assessment_session() or "close"
+
         if codes:
-            stocks = [{"code": c, "name": c} for c in codes]
+            # 前端传入的代码可能含前缀（sh/sz/hk），统一剥离为纯数字/字母代码
+            cleaned: List[str] = []
+            for c in codes:
+                c = c.strip().upper()
+                # 剥离 sh./sz./hk. 等前缀
+                for prefix in ("SH.", "SZ.", "HK.", "SH", "SZ"):
+                    if c.startswith(prefix) and c[len(prefix):].startswith("0") is not False:
+                        c = c[len(prefix):]
+                        break
+                if c:
+                    cleaned.append(c)
+            # 用传入 codes 时同时尝试从 DB 补全 name
+            bar_stocks = {s["code"]: s["name"] for s in self.get_bar_stock_codes(limit=500)}
+            stocks = [{"code": c, "name": bar_stocks.get(c, c)} for c in cleaned]
         else:
             stocks = self.get_bar_stock_codes(limit=limit)
+
         if not stocks:
             return {"status": "done", "assessed": 0, "total": 0}
 
         self._running = True
+        _GLOBAL_PROGRESS = {"done": 0, "total": len(stocks), "session": session}
         sem = asyncio.Semaphore(concurrency)
+        done_count = 0
 
         async def _one(stock: Dict[str, str]) -> Dict[str, Any]:
+            nonlocal done_count
             async with sem:
-                return await self.assess_one(stock["code"], stock.get("name"), session=session)
+                result = await self.assess_one(stock["code"], stock.get("name"), session=session)
+                done_count += 1
+                _GLOBAL_PROGRESS["done"] = done_count
+                return result
 
         try:
             results = await asyncio.gather(*(_one(s) for s in stocks), return_exceptions=True)
             ok = [r for r in results if isinstance(r, dict) and r.get("rating")]
             logger.info(
-                "[StockValue] session=%s assessed=%d/%d",
-                session, len(ok), len(stocks),
+                "[StockValue] session=%s assessed=%d/%d force=%s",
+                session, len(ok), len(stocks), force,
             )
             return {"status": "done", "assessed": len(ok), "total": len(stocks)}
         finally:
             self._running = False
+            _GLOBAL_PROGRESS = {}
 
     # ── 查询 ──
 
@@ -575,30 +711,34 @@ class StockValueService:
         if db is None:
             return []
         today = get_beijing_now().date().isoformat()
-        sem = asyncio.Semaphore(20)
+        if not codes:
+            return []
 
-        async def _read_one(code: str) -> Optional[Dict[str, Any]]:
-            async with sem:
-                try:
-                    doc = await db.stock_value_assessments.find_one(
-                        {"code": code},
-                        sort=[("trade_date", -1), ("session_order", -1)],
-                    )
-                except Exception as exc:
-                    logger.warning("[StockValue] read latest failed %s: %s", code, exc)
-                    return None
-                if not doc:
-                    return None
+        try:
+            # 聚合查询：一次查出所有指定代码的最新评估
+            pipeline = [
+                {"$match": {"code": {"$in": codes}}},
+                {"$sort": {"trade_date": -1, "session_order": -1}},
+                {"$group": {
+                    "_id": "$code",
+                    "doc": {"$first": "$$ROOT"}
+                }},
+                {"$replaceRoot": {"newRoot": "$doc"}}
+            ]
+            cursor = db.stock_value_assessments.aggregate(pipeline)
+            results = []
+            async for doc in cursor:
                 doc["_id"] = str(doc.get("_id"))
                 rating = doc.get("rating")
                 doc["rating_label"] = RATING_LABELS.get(rating) if rating else None
                 doc["decision_label"] = DECISION_LABELS.get(doc.get("decision")) if doc.get("decision") else None
                 doc["stale"] = doc.get("trade_date") != today
                 doc["session_label"] = SESSION_LABELS.get(doc.get("session"))
-                return doc
-
-        results = await asyncio.gather(*(_read_one(code) for code in codes), return_exceptions=True)
-        return [r for r in results if isinstance(r, dict)]
+                results.append(doc)
+            return results
+        except Exception as exc:
+            logger.error("[StockValue] aggregate get_latest_assessments failed: %s", exc)
+            return []
 
     async def get_assessment_history(self, code: str, days: int = 10) -> List[Dict[str, Any]]:
         db = await self._mongo_db()
@@ -650,3 +790,292 @@ class StockValueService:
             )
         except Exception as exc:
             logger.warning("[StockValue] meta write failed: %s", exc)
+
+    # ── 收盘日报 ──
+
+    async def generate_daily_review_report(self, trade_date: Optional[str] = None) -> Dict[str, Any]:
+        """生成指定交易日的收盘价值评估日报数据。
+
+        返回结构供 src/reports/daily_review_report.py 的 render_daily_review() 使用。
+        trade_date 默认取今日北京时间日期。
+        """
+        today = trade_date or get_beijing_now().date().isoformat()
+        db = await self._mongo_db()
+        if db is None:
+            return {"trade_date": today, "total": 0, "error": "MongoDB 不可用"}
+
+        try:
+            # 当日所有评估快照
+            cursor = db.stock_value_assessments.find({"trade_date": today})
+            docs = [d async for d in cursor]
+        except Exception as exc:
+            logger.error("[StockValue] daily_review query failed: %s", exc)
+            return {"trade_date": today, "total": 0, "error": str(exc)}
+
+        if not docs:
+            return {"trade_date": today, "total": 0, "high_count": 0, "medium_count": 0, "low_count": 0}
+
+        # 每只股取最新一条（按 session_order 最大值）
+        latest_by_code: Dict[str, Any] = {}
+        for doc in docs:
+            code = doc.get("code", "")
+            existing = latest_by_code.get(code)
+            if existing is None or (doc.get("session_order", 0) > existing.get("session_order", 0)):
+                latest_by_code[code] = doc
+
+        latest_docs = list(latest_by_code.values())
+        scores = [float(d.get("score") or 0) for d in latest_docs if d.get("score") is not None]
+        avg_score = sum(scores) / len(scores) if scores else None
+
+        high_count = sum(1 for d in latest_docs if d.get("rating") == "high")
+        medium_count = sum(1 for d in latest_docs if d.get("rating") == "medium")
+        low_count = sum(1 for d in latest_docs if d.get("rating") == "low")
+
+        # 昨日均分：查前一次 trade_date 的数据
+        avg_score_prev = None
+        try:
+            prev_cursor = db.stock_value_assessments.find(
+                {"trade_date": {"$lt": today}},
+                sort=[("trade_date", -1)],
+                limit=500,
+            )
+            prev_docs = [d async for d in prev_cursor]
+            if prev_docs:
+                prev_date = prev_docs[0].get("trade_date")
+                prev_same_day = [d for d in prev_docs if d.get("trade_date") == prev_date]
+                prev_scores = [float(d.get("score") or 0) for d in prev_same_day if d.get("score") is not None]
+                avg_score_prev = sum(prev_scores) / len(prev_scores) if prev_scores else None
+        except Exception:
+            pass
+
+        # 评分变化排行（需要与前一日最新评估对比）
+        # 构建 prev_score_map: code -> prev_score
+        prev_score_map: Dict[str, float] = {}
+        try:
+            pipeline = [
+                {"$match": {"trade_date": {"$lt": today}}},
+                {"$sort": {"trade_date": -1, "session_order": -1}},
+                {"$group": {"_id": "$code", "doc": {"$first": "$$ROOT"}}},
+                {"$replaceRoot": {"newRoot": "$doc"}},
+            ]
+            async for doc in db.stock_value_assessments.aggregate(pipeline):
+                if doc.get("score") is not None:
+                    prev_score_map[doc["code"]] = float(doc["score"])
+        except Exception:
+            pass
+
+        changes = []
+        for d in latest_docs:
+            code = d.get("code", "")
+            cur = d.get("score")
+            prev = prev_score_map.get(code)
+            if cur is not None and prev is not None:
+                changes.append({
+                    "code": code,
+                    "name": d.get("name", code),
+                    "score": float(cur),
+                    "prev_score": float(prev),
+                    "change": float(cur) - float(prev),
+                })
+
+        changes_sorted = sorted(changes, key=lambda x: x["change"], reverse=True)
+        top_upgrades = [c for c in changes_sorted if c["change"] > 0][:5]
+        top_downgrades = list(reversed([c for c in changes_sorted if c["change"] < 0]))[:5]
+
+        # 持仓股摘要
+        holdings_summary = await self._build_holdings_summary(latest_by_code)
+
+        # 周期完成情况
+        cycle = await self.get_cycle_summary(today)
+
+        pre_count = sum(1 for d in docs if d.get("session") == "open")
+        close_count = sum(1 for d in docs if d.get("session") == "close")
+
+        return {
+            "trade_date": today,
+            "total": len(latest_docs),
+            "high_count": high_count,
+            "medium_count": medium_count,
+            "low_count": low_count,
+            "avg_score": round(avg_score, 1) if avg_score is not None else None,
+            "avg_score_prev": round(avg_score_prev, 1) if avg_score_prev is not None else None,
+            "top_upgrades": top_upgrades,
+            "top_downgrades": top_downgrades,
+            "holdings_summary": holdings_summary,
+            "pre_count": pre_count,
+            "close_count": close_count,
+            "cycle_complete": cycle.get("cycle_complete", False),
+        }
+
+    # ── 持仓专项报告 ──
+
+    async def generate_holdings_report(self, trade_date: Optional[str] = None) -> Dict[str, Any]:
+        """生成持仓个股的专项评估报告数据。
+
+        返回结构供 src/reports/holdings_report.py 的 render_holdings_report() 使用。
+        """
+        today = trade_date or get_beijing_now().date().isoformat()
+
+        # 读取 LockedStocks（持仓）
+        holdings_raw = []
+        try:
+            from src.storage import get_db
+            db_sql = get_db()
+            holdings_raw = db_sql.get_locked_stocks(status="active") or []
+        except Exception as exc:
+            logger.warning("[StockValue] holdings query failed: %s", exc)
+
+        if not holdings_raw:
+            return {
+                "trade_date": today,
+                "total_holdings": 0,
+                "stocks": [],
+                "avg_score": None,
+                "high_count": 0,
+                "medium_count": 0,
+                "low_count": 0,
+                "stop_alert_count": 0,
+            }
+
+        codes = [str(getattr(h, "code", "") or "").strip() for h in holdings_raw]
+        codes = [c for c in codes if c]
+
+        # 获取最新评估快照
+        assessments = await self.get_latest_assessments(codes)
+        assess_map = {a.get("code", ""): a for a in assessments}
+
+        stocks_out = []
+        for h in holdings_raw:
+            code = str(getattr(h, "code", "") or "").strip()
+            if not code:
+                continue
+            a = assess_map.get(code, {})
+            price = a.get("price") or getattr(h, "current_price", None)
+            buy_price = getattr(h, "buy_price", None) or getattr(h, "lock_price", None)
+            stop = a.get("stop_price")
+
+            # 盈亏 %
+            pnl_pct = None
+            if price is not None and buy_price is not None:
+                try:
+                    pnl_pct = (float(price) - float(buy_price)) / float(buy_price) * 100
+                except (ZeroDivisionError, TypeError):
+                    pass
+
+            # 距止损 %
+            risk_pct = None
+            if price is not None and stop is not None:
+                try:
+                    risk_pct = (float(price) - float(stop)) / float(price) * 100
+                except (ZeroDivisionError, TypeError):
+                    pass
+
+            # 评分变化（与昨日最新对比，简化：直接取评估历史第2条）
+            score_change = None
+            try:
+                hist = await self.get_assessment_history(code, days=5)
+                if len(hist) >= 2:
+                    score_change = (float(a.get("score") or 0)) - (float(hist[-2].get("score") or 0))
+            except Exception:
+                pass
+
+            stocks_out.append({
+                "code": code,
+                "name": a.get("name") or getattr(h, "name", code),
+                "score": a.get("score"),
+                "rating": a.get("rating"),
+                "decision": a.get("decision"),
+                "price": price,
+                "buy_price": buy_price,
+                "pnl_pct": round(pnl_pct, 2) if pnl_pct is not None else None,
+                "stop_price": stop,
+                "risk_pct": round(risk_pct, 2) if risk_pct is not None else None,
+                "support_price": a.get("support_price"),
+                "resistance_price": a.get("resistance_price"),
+                "hold_signal": a.get("hold_signal", ""),
+                "sell_signal": a.get("sell_signal", ""),
+                "score_change": round(score_change, 1) if score_change is not None else None,
+            })
+
+        scores = [float(s["score"]) for s in stocks_out if s.get("score") is not None]
+        avg_score = sum(scores) / len(scores) if scores else None
+
+        return {
+            "trade_date": today,
+            "total_holdings": len(stocks_out),
+            "avg_score": round(avg_score, 1) if avg_score is not None else None,
+            "high_count": sum(1 for s in stocks_out if s.get("rating") == "high"),
+            "medium_count": sum(1 for s in stocks_out if s.get("rating") == "medium"),
+            "low_count": sum(1 for s in stocks_out if s.get("rating") == "low"),
+            "stop_alert_count": sum(1 for s in stocks_out if s.get("risk_pct") is not None and s["risk_pct"] <= 3.0),
+            "stocks": stocks_out,
+        }
+
+    # ── 评估周期摘要 ──
+
+    async def get_cycle_summary(self, trade_date: Optional[str] = None) -> Dict[str, Any]:
+        """返回指定交易日的评估周期完成情况。"""
+        today = trade_date or get_beijing_now().date().isoformat()
+        db = await self._mongo_db()
+        if db is None:
+            return {"trade_date": today, "cycle_complete": False, "error": "MongoDB 不可用"}
+
+        try:
+            pre_meta = await db.stock_value_assessment_meta.find_one({"_id": f"{today}:open"})
+            close_meta = await db.stock_value_assessment_meta.find_one({"_id": f"{today}:close"})
+
+            pre_count_cur = await db.stock_value_assessments.count_documents(
+                {"trade_date": today, "session": "open"}
+            )
+            close_count_cur = await db.stock_value_assessments.count_documents(
+                {"trade_date": today, "session": "close"}
+            )
+
+            return {
+                "trade_date": today,
+                "pre_open_assessed": pre_meta is not None,
+                "close_assessed": close_meta is not None,
+                "pre_open_count": pre_count_cur,
+                "close_count": close_count_cur,
+                "cycle_complete": pre_meta is not None and close_meta is not None,
+                "pre_open_ran_at": pre_meta.get("ran_at") if pre_meta else None,
+                "close_ran_at": close_meta.get("ran_at") if close_meta else None,
+            }
+        except Exception as exc:
+            logger.error("[StockValue] cycle_summary failed: %s", exc)
+            return {"trade_date": today, "cycle_complete": False, "error": str(exc)}
+
+    # ── 内部辅助 ──
+
+    async def _build_holdings_summary(self, assess_map: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """从 LockedStocks 和评估快照构建持仓摘要列表（供日报用）。"""
+        try:
+            from src.storage import get_db
+            db_sql = get_db()
+            holdings_raw = db_sql.get_locked_stocks(status="active") or []
+        except Exception:
+            return []
+
+        result = []
+        for h in holdings_raw:
+            code = str(getattr(h, "code", "") or "").strip()
+            if not code:
+                continue
+            a = assess_map.get(code, {})
+            price = a.get("price") or getattr(h, "current_price", None)
+            stop = a.get("stop_price")
+            risk_pct = None
+            if price is not None and stop is not None:
+                try:
+                    risk_pct = (float(price) - float(stop)) / float(price) * 100
+                except (ZeroDivisionError, TypeError):
+                    pass
+            result.append({
+                "code": code,
+                "name": a.get("name") or getattr(h, "name", code),
+                "score": a.get("score"),
+                "rating": a.get("rating"),
+                "decision": a.get("decision"),
+                "risk_pct": round(risk_pct, 2) if risk_pct is not None else None,
+            })
+        return result

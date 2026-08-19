@@ -7,10 +7,10 @@
 3. 轮动分析：跟踪板块位次变化趋势
 """
 
-from typing import Dict, Any, List
+from typing import Any, Dict, List
 
-from src.agent_core.base import BaseManager
 from src.agent_common.enums import ThemeStatus
+from src.agent_core.base import BaseManager
 
 
 class ThemeManager(BaseManager):
@@ -193,7 +193,7 @@ class ThemeManager(BaseManager):
                 sector_stats[name]["ranks_by_date"][dt] = r.get("rank", 20)
 
         # 计算连续天数和平均排名
-        for name, stats in sector_stats.items():
+        for _, stats in sector_stats.items():
             stats["avg_rank"] = stats["total_rank"] / max(1, stats["appearances"])
 
             # 计算连续天数（从最近日期开始）
@@ -585,7 +585,7 @@ class ThemeManager(BaseManager):
         elif category == "PULSE":
             return f"今涨{today_pct:.1f}%，低位脉冲轮动"
         elif category == "FADE":
-            return f"共识度下滑，主线退潮中"
+            return "共识度下滑，主线退潮中"
         elif category == "ACTIVE":
             if max_board >= 3:
                 return f"{max_board}板龙头领涨，活跃板块"

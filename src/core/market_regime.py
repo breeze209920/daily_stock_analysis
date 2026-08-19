@@ -1,7 +1,9 @@
-import pandas as pd
-import numpy as np
 from enum import Enum
-from typing import Dict, Any, Tuple
+from typing import Any, Dict, Tuple
+
+import numpy as np
+import pandas as pd
+
 
 class MarketRegime(str, Enum):
     BULL = "bull"          # 单边牛市 (趋势向上，波动率低/中)

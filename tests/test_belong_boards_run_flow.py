@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """Regression tests for belong-board run-flow diagnostics."""
 
+from data_provider.base import DataFetcherManager
 from src.services.run_diagnostics import (
     activate_run_diagnostic_context,
     current_diagnostic_snapshot,
     reset_run_diagnostic_context,
 )
-from data_provider.base import DataFetcherManager
 
 
 class _BoardFetcher:

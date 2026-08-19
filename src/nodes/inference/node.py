@@ -3,23 +3,23 @@
 """
 
 import asyncio
-from typing import Optional
-from datetime import datetime
 import json
+from datetime import datetime
+from typing import Optional
 
 from src.agent_core.base import BaseNode
-from src.agent_core.protocols import (
-    NodeType,
-    AgentTask,
-    AgentResponse,
-    TaskProgress,
-    TaskStatus,
-)
 from src.agent_core.managers import (
-    redis_manager,
-    mongo_manager,
     llm_manager,
     milvus_manager,
+    mongo_manager,
+    redis_manager,
+)
+from src.agent_core.protocols import (
+    AgentResponse,
+    AgentTask,
+    NodeType,
+    TaskProgress,
+    TaskStatus,
 )
 
 from .graph import StockAnalysisGraph

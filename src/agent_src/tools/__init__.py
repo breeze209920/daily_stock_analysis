@@ -8,14 +8,14 @@
 - 复盘工具 (review): 大盘、板块、涨停、龙虎榜、情绪
 """
 
-from .registry import (
-    ToolParameter,
-    ToolDefinition,
-    ToolRegistry,
-    tool_registry,
-    tool,
-)
 from .base import BaseTool, ToolResult
+from .registry import (
+    ToolDefinition,
+    ToolParameter,
+    ToolRegistry,
+    tool,
+    tool_registry,
+)
 
 __all__ = [
     "ToolParameter",
@@ -26,12 +26,3 @@ __all__ = [
     "BaseTool",
     "ToolResult",
 ]
-
-
-def register_all_tools():
-    """注册所有工具"""
-    from .data import register_all_data_tools
-    from .review import register_all_review_tools
-
-    register_all_data_tools()
-    register_all_review_tools()

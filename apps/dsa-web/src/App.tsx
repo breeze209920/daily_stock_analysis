@@ -10,6 +10,10 @@ import {
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { UiLanguageProvider, useUiLanguage } from './contexts/UiLanguageContext';
 import { useAgentChatStore } from './stores/agentChatStore';
+import { DebugConsole } from './components/common/DebugConsole';
+import { TodayRecommendWidget } from './components/dashboard/TodayRecommendWidget';
+import { RobotFloatingWidget } from './components/robot/RobotFloatingWidget';
+import { WeightTrendLogFloatingWidget } from './components/floating/WeightTrendLogFloatingWidget';
 import './App.css';
 
 const HomePage = lazy(() => import('./pages/HomePage'));
@@ -25,8 +29,24 @@ const TokenUsagePage = lazy(() => import('./pages/TokenUsagePage'));
 const StockScreeningPage = lazy(() => import('./pages/StockScreeningPage'));
 const AgentWorkflowsPage = lazy(() => import('./pages/AgentWorkflowsPage').then(m => ({ default: m.AgentWorkflowsPage })));
 const TradingPlaybookPage = lazy(() => import('./pages/TradingPlaybookPage'));
-const LockedStocksPage = lazy(() => import('./pages/LockedStocksPage'));
-const ThsWatchCenter = lazy(() => import('./pages/ThsWatchCenter').then(module => ({ default: module.ThsWatchCenter })));
+const ShadowTradingPage = lazy(() => import('./pages/ShadowTradingPage'));
+const RobotDashboardPage = lazy(() => import('./pages/RobotDashboardPage').then(module => ({ default: module.RobotDashboardPage })));
+const GridStrategyPage = lazy(() => import('./pages/GridStrategyPage').then(module => ({ default: module.GridStrategyPage })));
+const ServerFilesPage = lazy(() => import('./pages/ServerFilesPage').then(module => ({ default: module.ServerFilesPage })));
+
+/** 全局筛选任务监听：仅登录后挂载，避免未登录时每 5s 轮询触发 401 风暴 */
+const AuthAwareTaskWatcher: React.FC = () => {
+  const { authEnabled, loggedIn, isLoading } = useAuth();
+  if (isLoading || (authEnabled && !loggedIn)) return null;
+  return <GlobalTaskWatcher />;
+};
+
+const AuthAwareTodayRecommend: React.FC = () => {
+  const { authEnabled, loggedIn, isLoading } = useAuth();
+  if (isLoading || (authEnabled && !loggedIn)) return null;
+  return <TodayRecommendWidget />;
+};
+
 const AppContent: React.FC = () => {
   const location = useLocation();
   const { authEnabled, loggedIn, isLoading, loadError, refreshStatus } = useAuth();
@@ -92,8 +112,10 @@ const AppContent: React.FC = () => {
         <Route path="/alerts" element={<AlertsPage />} />
         <Route path="/usage" element={<TokenUsagePage />} />
         <Route path="/playbook" element={<TradingPlaybookPage />} />
-        <Route path="/locked-stocks" element={<LockedStocksPage />} />
-        <Route path="/broker/ths" element={<ThsWatchCenter />} />
+        <Route path="/grid" element={<GridStrategyPage />} />
+        <Route path="/shadow-trading" element={<ShadowTradingPage />} />
+        <Route path="/robot-dashboard" element={<RobotDashboardPage />} />
+        <Route path="/server-files" element={<ServerFilesPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
@@ -105,9 +127,13 @@ const App: React.FC = () => {
   return (
     <UiLanguageProvider>
       <Router>
+        <DebugConsole />
         <AuthProvider>
           <GlobalAlertModal />
-          <GlobalTaskWatcher />
+          <AuthAwareTaskWatcher />
+          <AuthAwareTodayRecommend />
+          <RobotFloatingWidget />
+          <WeightTrendLogFloatingWidget />
           <AppContent />
         </AuthProvider>
       </Router>

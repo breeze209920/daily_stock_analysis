@@ -143,7 +143,7 @@ def test_stats_default_statuses_exclude_archived(isolated_db) -> None:
         _add_signal(isolated_db, code="000003", status="closed", horizon="1d"),
         _add_signal(isolated_db, code="000004", status="archived", horizon="1d"),
     ]
-    for signal_id, code in zip(signal_ids, ["600519", "000001", "000002", "000003", "000004"]):
+    for signal_id, code in zip(signal_ids, ["600519", "000001", "000002", "000003", "000004"], strict=False):
         _seed_bars(isolated_db, code=code, closes=[103.0])
         service.run_outcomes(signal_id=signal_id, horizons=["1d"])
 
@@ -213,7 +213,8 @@ def test_unable_reasons_are_persisted_for_non_directional_and_unsupported_horizo
 
 
 def test_missing_anchor_price_is_retried_after_data_arrives(isolated_db) -> None:
-    signal_id = _add_signal(isolated_db, action="buy", horizon="3d", session_date="2024-01-03")
+    # session_date 早于全部已播种 K 线，锚定日及其回退（最近交易日）均无数据 → unable
+    signal_id = _add_signal(isolated_db, action="buy", horizon="3d", session_date="2023-12-29")
     with isolated_db.session_scope() as session:
         session.add(StockDaily(code="600519", date=date(2024, 1, 2), close=100.0, high=101.0, low=99.0))
         session.add(StockDaily(code="600519", date=date(2024, 1, 4), close=105.0, high=106.0, low=104.0))
@@ -225,10 +226,10 @@ def test_missing_anchor_price_is_retried_after_data_arrives(isolated_db) -> None
 
     assert item["eval_status"] == "unable"
     assert item["unable_reason"] == "missing_anchor_price"
-    assert item["anchor_date"] == "2024-01-03"
+    assert item["anchor_date"] == "2023-12-29"
 
     with isolated_db.session_scope() as session:
-        session.add(StockDaily(code="600519", date=date(2024, 1, 3), close=100.0, high=101.0, low=99.0))
+        session.add(StockDaily(code="600519", date=date(2023, 12, 29), close=100.0, high=101.0, low=99.0))
     retried = service.run_outcomes(signal_id=signal_id)
 
     assert retried["evaluated"] == 1

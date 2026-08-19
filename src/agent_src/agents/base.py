@@ -11,6 +11,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from src.utils.data_processing import safe_json_loads
+
 logger = logging.getLogger(__name__)
 
 
@@ -336,11 +338,15 @@ class BaseAgent(ABC):
             # 匹配 ```json ... ``` 或 { ... }
             json_match = re.search(r'```json\s*([\s\S]*?)\s*```', content)
             if json_match:
-                return json.loads(json_match.group(1))
+                parsed = safe_json_loads(json_match.group(1), None)
+                if parsed is not None:
+                    return parsed
 
             # 尝试直接解析
             if content.strip().startswith("{"):
-                return json.loads(content)
+                parsed = safe_json_loads(content, None)
+                if parsed is not None:
+                    return parsed
         except Exception:
             pass
 

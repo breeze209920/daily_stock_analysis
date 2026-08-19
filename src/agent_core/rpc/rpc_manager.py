@@ -13,16 +13,14 @@ import asyncio
 import json
 import logging
 import time
-from typing import Optional, Dict, Any, Callable, List
 from concurrent import futures
 from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional
 
 import grpc
 from grpc import aio as grpc_aio
 
-from . import service_pb2
-from . import service_pb2_grpc
-
+from . import service_pb2, service_pb2_grpc
 
 # ==================== 数据类型 ====================
 
@@ -602,7 +600,7 @@ class RPCClient:
     async def close(self) -> None:
         """关闭所有连接"""
         async with self._lock:
-            for address, conn in self._connections.items():
+            for _address, conn in self._connections.items():
                 try:
                     await conn.channel.close()
                 except Exception:

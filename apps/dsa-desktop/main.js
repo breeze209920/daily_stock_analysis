@@ -2037,6 +2037,13 @@ app.whenReady().then(() => {
   } catch (e) {
     console.error('Tray initialization failed:', e);
   }
+
+  // Auto-check for updates after 5 seconds
+  setTimeout(() => {
+    performDesktopUpdateCheck({ manual: false }).catch((err) => {
+      console.error('[update] Initial auto-update check failed:', err);
+    });
+  }, 5000);
 });
 
 app.on('activate', () => {

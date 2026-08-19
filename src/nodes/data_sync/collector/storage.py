@@ -5,13 +5,14 @@
 """
 
 import logging
-from typing import Any, Dict, List, Optional
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 
-from .types import NewsItem, CollectResult
+from .types import CollectResult, NewsItem
+from .backends import StorageBackendMixin
 
 
-class NewsStorage:
+class NewsStorage(StorageBackendMixin):
     """
     新闻存储
     
@@ -38,25 +39,11 @@ class NewsStorage:
         self.milvus_collection = milvus_collection
         self.logger = logging.getLogger("src.collector.NewsStorage")
 
-        self._mongo_manager = None
-        self._milvus_manager = None
         self._llm_manager = None
 
-    async def _get_mongo(self):
-        if self._mongo_manager is None:
-            from src.agent_core.managers import mongo_manager
-            if not mongo_manager.is_initialized:
-                await mongo_manager.initialize()
-            self._mongo_manager = mongo_manager
-        return self._mongo_manager
+    
 
-    async def _get_milvus(self):
-        if self._milvus_manager is None:
-            from src.agent_core.managers import milvus_manager
-            if not milvus_manager.is_initialized:
-                await milvus_manager.initialize()
-            self._milvus_manager = milvus_manager
-        return self._milvus_manager
+    
 
     async def _get_llm(self):
         if self._llm_manager is None:
@@ -207,7 +194,7 @@ class NewsStorage:
                     vectors = await llm.embedding(texts)
 
                     if vectors:
-                        for item, vector in zip(batch, vectors):
+                        for item, vector in zip(batch, vectors, strict=False):
                             item.vector = vector
 
             # 批量存入 MongoDB
@@ -383,11 +370,11 @@ class NewsStorage:
     def _doc_to_item(self, doc: Dict[str, Any]) -> NewsItem:
         """将 MongoDB 文档转换为 NewsItem"""
         from .types import (
-            NewsSource,
-            NewsCategory,
-            Sentiment,
             ImpactScope,
+            NewsCategory,
+            NewsSource,
             PolicyLevel,
+            Sentiment,
         )
 
         # 解析枚举字段

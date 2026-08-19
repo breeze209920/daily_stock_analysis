@@ -5,6 +5,7 @@
 """
 
 from typing import Optional
+
 from src.agent_src.tools.registry import tool
 
 
@@ -24,7 +25,7 @@ async def get_limit_overview(trade_date: Optional[str] = None) -> dict:
     Returns:
         涨停概况数据
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
 
     try:
         if not trade_date:
@@ -120,7 +121,7 @@ async def get_limit_step(
     Returns:
         按连板数分层的股票列表
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
 
     try:
         if not trade_date:
@@ -190,7 +191,7 @@ async def get_limit_list(
     Returns:
         涨跌停股票列表
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
 
     try:
         if not trade_date:
@@ -261,7 +262,7 @@ async def get_sector_limit_ranking(
     Returns:
         板块涨停排名列表
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
 
     try:
         if not trade_date:

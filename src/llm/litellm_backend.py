@@ -11,7 +11,6 @@ from src.llm.generation_backend import (
     GenerationResult,
 )
 
-
 LiteLLMCallable = Callable[..., Tuple[str, str, Dict[str, Any]]]
 
 

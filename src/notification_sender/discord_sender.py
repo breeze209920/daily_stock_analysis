@@ -14,7 +14,6 @@ import requests
 from src.config import Config
 from src.formatters import MIN_MAX_WORDS, chunk_content_by_max_words
 
-
 logger = logging.getLogger(__name__)
 
 

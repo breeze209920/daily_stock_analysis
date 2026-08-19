@@ -15,30 +15,30 @@ PytdxFetcher - 通达信数据源 (Priority 2)
 """
 
 import logging
+import os
 import re
 import time
 from contextlib import contextmanager
-from typing import Optional, Generator, List, Tuple
+from typing import Any, Dict, Generator, List, Optional, Tuple
 
 import pandas as pd
 from tenacity import (
+    before_sleep_log,
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
-    before_sleep_log,
 )
 
 from .base import (
+    STANDARD_COLUMNS,
     BaseFetcher,
     DataFetchError,
     DataSourceUnavailableError,
-    STANDARD_COLUMNS,
+    _is_hk_market,
     is_bse_code,
     normalize_stock_code,
-    _is_hk_market,
 )
-import os
 
 logger = logging.getLogger(__name__)
 
@@ -214,7 +214,15 @@ class PytdxFetcher(BaseFetcher):
                 host, port = self._hosts[host_idx]
 
                 try:
-                    if api.connect(host, port, time_out=5):
+                    # 关闭上一次失败尝试残留的 socket（pytdx connect 失败不会自关，
+                    # 直接覆盖 api.client 会造成 FD 泄漏）
+                    client = getattr(api, "client", None)
+                    if client is not None:
+                        try:
+                            client.close()
+                        except Exception:
+                            pass
+                    if api.connect(host, port, time_out=2):
                         connected = True
                         self._current_host_idx = host_idx
                         logger.debug(f"Pytdx 连接成功: {host}:{port}")
@@ -236,6 +244,13 @@ class PytdxFetcher(BaseFetcher):
                 logger.debug("Pytdx 连接已断开")
             except Exception as e:
                 logger.warning(f"Pytdx 断开连接时出错: {e}")
+            # 兜底：connect 失败路径下 api.client 可能残留未关闭 socket
+            client = getattr(api, "client", None)
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
 
     def _get_market_code(self, stock_code: str) -> Tuple[int, str]:
         """
@@ -307,6 +322,59 @@ class PytdxFetcher(BaseFetcher):
         retry=retry_if_exception_type((ConnectionError, TimeoutError)),
         before_sleep=before_sleep_log(logger, logging.WARNING),
     )
+    def _fetch_raw_minute_data(self, stock_code: str, days: int = 1, interval: str = '1m') -> pd.DataFrame:
+        """获取分钟级历史数据（Pytdx Level-1）。
+
+        category 映射：8=1分钟、0=5分钟、1=15分钟、2=30分钟、3=60分钟。
+        单页最多 800 根，多页向前翻（start 偏移）后合并；服务器端通常仅保留
+        最近数个交易日的分钟数据，拿多少算多少，按日期窗口过滤。
+        """
+        from datetime import datetime as dt
+        from datetime import timedelta
+
+        if _is_us_code(stock_code):
+            raise DataFetchError(f"PytdxFetcher 不支持美股 {stock_code}")
+        if _is_hk_market(stock_code):
+            raise DataFetchError(f"PytdxFetcher 不支持港股 {stock_code}")
+        if is_bse_code(stock_code):
+            raise DataFetchError(f"PytdxFetcher 不支持北交所 {stock_code}")
+
+        klt_map = {"1m": 8, "5m": 0, "15m": 1, "30m": 2, "60m": 3}
+        category = klt_map.get(interval, 8)
+        bars_per_day = {"1m": 240, "5m": 48, "15m": 16, "30m": 8, "60m": 4}.get(interval, 240)
+        market, code = self._get_market_code(stock_code)
+
+        total_needed = max(days * bars_per_day, bars_per_day)
+        pages = total_needed // 800 + 1
+        logger.debug("调用 Pytdx get_security_bars(minute, market=%s, code=%s, pages=%d, interval=%s)",
+                     market, code, pages, interval)
+
+        with self._pytdx_session() as api:
+            try:
+                all_rows: List[Dict[str, Any]] = []
+                start = 0
+                for _ in range(pages):
+                    data = api.get_security_bars(
+                        category=category, market=market, code=code, start=start, count=800
+                    )
+                    if not data:
+                        break
+                    all_rows.extend(data)
+                    if len(data) < 800:
+                        break
+                    start += 800
+                if not all_rows:
+                    raise DataFetchError(f"Pytdx 未查询到 {stock_code} 的分钟数据")
+                df = api.to_df(all_rows)
+                df["datetime"] = pd.to_datetime(df["datetime"])
+                cutoff = dt.now() - timedelta(days=days)
+                df = df[df["datetime"] >= cutoff].reset_index(drop=True)
+                return df
+            except Exception as e:
+                if isinstance(e, DataFetchError):
+                    raise
+                raise DataFetchError(f"Pytdx 获取分钟数据失败: {e}") from e
+
     def _fetch_raw_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
         """
         从通达信获取原始数据

@@ -17,8 +17,8 @@ TODO:
 import os
 import sys
 import unittest
-from unittest import mock
 from typing import Optional
+from unittest import mock
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
@@ -29,12 +29,13 @@ for optional_module in ("litellm", "json_repair"):
     except ModuleNotFoundError:
         sys.modules[optional_module] = mock.MagicMock()
 
-from src.config import Config
-from src.notification import NotificationService, NotificationChannel
-from src.notification_noise import reset_notification_noise_state
-from src.analyzer import AnalysisResult
-from bot.models import BotMessage, ChatType
 import requests
+
+from bot.models import BotMessage, ChatType
+from src.analyzer import AnalysisResult
+from src.config import Config
+from src.notification import NotificationChannel, NotificationService
+from src.notification_noise import reset_notification_noise_state
 
 
 def _make_config(**overrides) -> Config:
@@ -133,14 +134,18 @@ class TestNotificationServiceSendToMethods(unittest.TestCase):
         reset_notification_noise_state()
 
     @mock.patch("src.notification.get_config")
-    def test_no_channels_service_unavailable_and_send_returns_false(self, mock_get_config):
+    def test_webui_fallback_channel_keeps_service_available(self, mock_get_config):
         mock_get_config.return_value = _make_config()
 
         service = NotificationService()
 
-        self.assertFalse(service.is_available())
-        result = service.send("test content")
-        self.assertFalse(result)
+        # Web UI 渠道默认始终开启：无外部渠道时服务仍可用，通知兜底落到前端面板
+        self.assertTrue(service.is_available())
+        self.assertIn(NotificationChannel.WEBUI, service.get_available_channels())
+        with mock.patch.object(service, "send_to_webui", return_value=True) as mock_webui:
+            result = service.send("test content")
+        self.assertTrue(result)
+        mock_webui.assert_called_once_with("test content")
 
     @mock.patch("src.notification.get_config")
     @mock.patch("requests.post")
@@ -418,13 +423,16 @@ class TestNotificationServiceSendToMethods(unittest.TestCase):
         mock_get_config.return_value = cfg
         service = NotificationService()
 
-        with mock.patch.object(service, "send_to_feishu", return_value=True) as mock_webhook:
+        with mock.patch.object(service, "send_to_feishu", return_value=True) as mock_webhook, mock.patch.object(
+            service, "send_to_webui", return_value=True
+        ) as mock_webui:
             result = service.send_with_results("content", route_type="report")
 
         self.assertTrue(result.dispatched)
         self.assertTrue(result.success)
-        self.assertEqual([item.channel for item in result.channel_results], ["feishu"])
+        self.assertEqual([item.channel for item in result.channel_results], ["feishu", "webui"])
         mock_webhook.assert_called_once_with("content")
+        mock_webui.assert_called_once_with("content")
 
     @mock.patch("src.notification.get_config")
     def test_send_dedup_suppresses_static_channels_after_success(self, mock_get_config: mock.MagicMock):
@@ -452,7 +460,9 @@ class TestNotificationServiceSendToMethods(unittest.TestCase):
 
         service = NotificationService()
 
-        with mock.patch.object(service, "send_to_custom", side_effect=[False, True]) as mock_custom:
+        with mock.patch.object(service, "send_to_custom", side_effect=[False, True]) as mock_custom, mock.patch.object(
+            service, "send_to_webui", return_value=False
+        ) as mock_webui:
             self.assertFalse(
                 service.send(
                     "content at 12:00",
@@ -469,6 +479,7 @@ class TestNotificationServiceSendToMethods(unittest.TestCase):
             )
 
         self.assertEqual(mock_custom.call_count, 2)
+        self.assertEqual(mock_webui.call_count, 2)
 
     @mock.patch("src.notification.get_config")
     def test_send_to_context_is_not_limited_by_noise_controls(self, mock_get_config: mock.MagicMock):
@@ -1739,7 +1750,7 @@ class TestNotificationServiceReportGeneration(unittest.TestCase):
         service = NotificationService()
 
         self.assertNotIn(NotificationChannel.GOTIFY, service.get_available_channels())
-        self.assertFalse(service.is_available())
+        self.assertIn(NotificationChannel.WEBUI, service.get_available_channels())
 
     @mock.patch("src.notification.get_config")
     def test_gotify_blank_token_is_not_available(self, mock_get_config: mock.MagicMock):
@@ -1751,7 +1762,7 @@ class TestNotificationServiceReportGeneration(unittest.TestCase):
         service = NotificationService()
 
         self.assertNotIn(NotificationChannel.GOTIFY, service.get_available_channels())
-        self.assertFalse(service.is_available())
+        self.assertIn(NotificationChannel.WEBUI, service.get_available_channels())
 
     @mock.patch("src.notification.get_config")
     def test_gotify_message_endpoint_is_not_available(self, mock_get_config: mock.MagicMock):
@@ -1763,7 +1774,7 @@ class TestNotificationServiceReportGeneration(unittest.TestCase):
         service = NotificationService()
 
         self.assertNotIn(NotificationChannel.GOTIFY, service.get_available_channels())
-        self.assertFalse(service.is_available())
+        self.assertIn(NotificationChannel.WEBUI, service.get_available_channels())
 
     @mock.patch("src.notification.get_config")
     @mock.patch("requests.post")
@@ -1812,7 +1823,7 @@ class TestNotificationServiceReportGeneration(unittest.TestCase):
         service = NotificationService()
 
         self.assertNotIn(NotificationChannel.NTFY, service.get_available_channels())
-        self.assertFalse(service.is_available())
+        self.assertIn(NotificationChannel.WEBUI, service.get_available_channels())
 
     @mock.patch("src.notification.get_config")
     def test_ntfy_url_with_unsupported_scheme_is_not_available(
@@ -1823,7 +1834,7 @@ class TestNotificationServiceReportGeneration(unittest.TestCase):
         service = NotificationService()
 
         self.assertNotIn(NotificationChannel.NTFY, service.get_available_channels())
-        self.assertFalse(service.is_available())
+        self.assertIn(NotificationChannel.WEBUI, service.get_available_channels())
 
     @mock.patch("src.notification.get_config")
     @mock.patch("requests.post")

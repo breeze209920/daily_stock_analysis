@@ -198,6 +198,46 @@ class TestMarketAnalyzerStrategyPrompt(unittest.TestCase):
         )
         self.assertEqual(overview.up_count, 3)
 
+    def test_market_stats_alignment_propagates_cross_check(self):
+        """对齐后的 stats_source/交叉核验透传到 MarketOverview，并触发冲突告警日志。"""
+        analyzer = MarketAnalyzer.__new__(MarketAnalyzer)
+        analyzer.region = "cn"
+        analyzer.data_manager = MagicMock()
+        analyzer.data_manager.get_market_stats.return_value = {
+            "up_count": 2212, "down_count": 2593, "flat_count": 149,
+            "limit_up_count": 62, "limit_down_count": 15, "total_amount": 20913.5,
+            "stats_source": "warehouse",
+            "stats_cross_check": {
+                "date": "2026-08-14", "n": 4954.0,
+                "live_up_ratio": 0.9478, "warehouse_up_ratio": 0.4604,
+                "breadth_gap_pp": 48.7, "live_limit_diff": 109,
+                "warehouse_limit_diff": 47.0,
+            },
+        }
+        overview = MarketOverview(date="2026-08-14")
+        with self.assertLogs("src.market_analyzer", level="WARNING"):
+            analyzer._get_market_statistics(overview)
+        self.assertEqual(overview.stats_source, "warehouse")
+        self.assertEqual(overview.stats_cross_check["breadth_gap_pp"], 48.7)
+
+    def test_build_stats_block_shows_alignment_evidence(self):
+        """仓库对齐时报告追加「统计口径/数据核验」证据行。"""
+        analyzer = MarketAnalyzer.__new__(MarketAnalyzer)
+        analyzer.region = "cn"
+        analyzer.profile = SimpleNamespace(has_market_stats=True)
+        overview = MarketOverview(
+            date="2026-08-14", up_count=2212, down_count=2593, flat_count=149,
+            limit_up_count=62, limit_down_count=15, total_amount=20913.5,
+            stats_source="warehouse",
+            stats_cross_check={
+                "live_up_ratio": 0.9478, "warehouse_up_ratio": 0.4604,
+                "breadth_gap_pp": 48.7, "warehouse_limit_diff": 47.0,
+            },
+        )
+        block = analyzer._build_stats_block(overview)
+        self.assertIn("| 统计口径 | 日线仓库对齐 |", block)
+        self.assertIn("| 数据核验 | live 宽度 94.8% vs 仓库 46.0%（Δ +48.7pp，异常已修正）", block)
+
 
 if __name__ == "__main__":
     unittest.main()

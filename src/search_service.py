@@ -19,16 +19,17 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qsl, unquote, urlparse
+
 import requests
 from newspaper import Article, Config
 from tenacity import (
+    before_sleep_log,
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
-    before_sleep_log,
 )
 
 from data_provider.us_index_mapping import is_us_index_code
@@ -218,6 +219,15 @@ class BaseSearchProvider(ABC):
             self._key_errors[key] = self._key_errors.get(key, 0) + 1
             error_count = self._key_errors[key]
         logger.warning(f"[{self._name}] API Key {key[:8]}... 错误计数: {error_count}")
+
+    @staticmethod
+    def _extract_domain(url: str) -> str:
+        """从 URL 提取域名作为来源"""
+        try:
+            domain = urlparse(url).netloc.replace("www.", "")
+            return domain or "未知来源"
+        except Exception:
+            return "未知来源"
 
     @abstractmethod
     def _do_search(self, query: str, api_key: str, max_results: int, days: int = 7) -> SearchResponse:
@@ -420,18 +430,6 @@ class TavilySearchProvider(BaseSearchProvider):
                 error_message=str(e),
                 search_time=elapsed
             )
-
-    @staticmethod
-    def _extract_domain(url: str) -> str:
-        """从 URL 提取域名作为来源"""
-        try:
-            from urllib.parse import urlparse
-            parsed = urlparse(url)
-            domain = parsed.netloc.replace('www.', '')
-            return domain or '未知来源'
-        except Exception:
-            return '未知来源'
-
 
 class SerpAPISearchProvider(BaseSearchProvider):
     """
@@ -670,15 +668,6 @@ class SerpAPISearchProvider(BaseSearchProvider):
                 success=False,
                 error_message=error_msg
             )
-
-    @staticmethod
-    def _extract_domain(url: str) -> str:
-        """从 URL 提取域名"""
-        try:
-            parsed = urlparse(url)
-            return parsed.netloc.replace('www.', '') or '未知来源'
-        except Exception:
-            return '未知来源'
 
     @classmethod
     def _normalize_organic_text(cls, value: Any) -> str:
@@ -1058,18 +1047,6 @@ class BochaSearchProvider(BaseSearchProvider):
                 error_message=error_msg
             )
 
-    @staticmethod
-    def _extract_domain(url: str) -> str:
-        """从 URL 提取域名作为来源"""
-        try:
-            from urllib.parse import urlparse
-            parsed = urlparse(url)
-            domain = parsed.netloc.replace('www.', '')
-            return domain or '未知来源'
-        except Exception:
-            return '未知来源'
-
-
 class AnspireSearchProvider(BaseSearchProvider):
     """
     Anspire Search 搜索引擎
@@ -1245,18 +1222,6 @@ class AnspireSearchProvider(BaseSearchProvider):
                 success=False,
                 error_message=error_msg
             )
-
-    @staticmethod
-    def _extract_domain(url: str) -> str:
-        """从 URL 提取域名作为来源"""
-        try:
-            from urllib.parse import urlparse
-            parsed = urlparse(url)
-            domain = parsed.netloc.replace('www.', '')
-            return domain or '未知来源'
-        except Exception:
-            return '未知来源'
-
 
 class MiniMaxSearchProvider(BaseSearchProvider):
     """
@@ -1478,18 +1443,6 @@ class MiniMaxSearchProvider(BaseSearchProvider):
         except Exception:
             return f"HTTP {response.status_code}: {response.text[:200]}"
 
-    @staticmethod
-    def _extract_domain(url: str) -> str:
-        """Extract domain from URL as source label."""
-        try:
-            from urllib.parse import urlparse
-            parsed = urlparse(url)
-            domain = parsed.netloc.replace('www.', '')
-            return domain or '未知来源'
-        except Exception:
-            return '未知来源'
-
-
 class BraveSearchProvider(BaseSearchProvider):
     """
     Brave Search 搜索引擎
@@ -1663,17 +1616,6 @@ class BraveSearchProvider(BaseSearchProvider):
             return response.text[:200]
         except Exception:
             return f"HTTP {response.status_code}: {response.text[:200]}"
-
-    @staticmethod
-    def _extract_domain(url: str) -> str:
-        """从 URL 提取域名作为来源"""
-        try:
-            from urllib.parse import urlparse
-            parsed = urlparse(url)
-            domain = parsed.netloc.replace('www.', '')
-            return domain or '未知来源'
-        except Exception:
-            return '未知来源'
 
     def search(
         self,
@@ -2009,18 +1951,6 @@ class SearXNGSearchProvider(BaseSearchProvider):
                 success=False,
                 error_message=f"未知错误: {e}",
             )
-
-    @staticmethod
-    def _extract_domain(url: str) -> str:
-        """Extract domain from URL as source label."""
-        try:
-            from urllib.parse import urlparse
-
-            parsed = urlparse(url)
-            domain = parsed.netloc.replace("www.", "")
-            return domain or "未知来源"
-        except Exception:
-            return "未知来源"
 
     def search(self, query: str, max_results: int = 5, days: int = 7) -> SearchResponse:
         """Execute SearXNG search with instance rotation and per-request failover."""
@@ -2443,22 +2373,6 @@ class SearchService:
             ),
             len(chinese_results),
         )
-
-    @classmethod
-    def _is_better_preferred_news_response(
-        cls,
-        candidate: SearchResponse,
-        *,
-        candidate_preferred_count: int,
-        best_response: Optional[SearchResponse],
-        best_preferred_count: int,
-    ) -> bool:
-        """Prefer responses with more Chinese items, then more total items."""
-        if best_response is None:
-            return True
-        if candidate_preferred_count != best_preferred_count:
-            return candidate_preferred_count > best_preferred_count
-        return len(candidate.results) > len(best_response.results)
 
     @classmethod
     def _brave_search_locale(
@@ -4203,12 +4117,12 @@ class SearchService:
 
             lines.append(f"\n{dim_desc} (来源: {resp.provider}):")
             if resp.success and resp.results:
-                # 增加显示条数
-                for i, r in enumerate(resp.results[:4], 1):
+                # 增加显示条数（限制为 3 条以节省 LLM Token）
+                for i, r in enumerate(resp.results[:3], 1):
                     date_str = f" [{r.published_date}]" if r.published_date else ""
                     lines.append(f"  {i}. {r.title}{date_str}")
-                    # 如果摘要太短，可能信息量不足
-                    snippet = r.snippet[:150] if len(r.snippet) > 20 else r.snippet
+                    # 限制摘要长度以节省 Token，避免冗长描述
+                    snippet = r.snippet[:80] if len(r.snippet) > 80 else r.snippet
                     lines.append(f"     {snippet}...")
                     if r.relevance_category or r.relevance_reasons:
                         relevance_parts = []
@@ -4352,7 +4266,7 @@ class SearchService:
                 success=True,
             )
         else:
-            logger.warning(f"[增强搜索] 所有搜索均未返回结果")
+            logger.warning("[增强搜索] 所有搜索均未返回结果")
             return SearchResponse(
                 query=f"{stock_name}({stock_code}) 股价走势",
                 results=[],

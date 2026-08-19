@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any, Dict, Optional
 
@@ -13,7 +12,7 @@ from src.core.market_review import MARKET_REVIEW_HISTORY_CODE, MARKET_REVIEW_REP
 from src.market_analyzer import MarketAnalyzer
 from src.schemas.market_light import MarketLightSnapshot
 from src.storage import AnalysisHistory, DatabaseManager
-
+from src.utils.data_processing import safe_json_loads
 
 logger = logging.getLogger(__name__)
 
@@ -120,14 +119,11 @@ def load_previous_snapshot(
 def _extract_region_snapshot(raw_context_snapshot: Any, region: str) -> Optional[Dict[str, Any]]:
     if not raw_context_snapshot:
         return None
-    try:
-        payload = (
-            json.loads(raw_context_snapshot)
-            if isinstance(raw_context_snapshot, str)
-            else raw_context_snapshot
-        )
-    except (TypeError, json.JSONDecodeError):
-        return None
+    payload = (
+        safe_json_loads(raw_context_snapshot, None)
+        if isinstance(raw_context_snapshot, str)
+        else raw_context_snapshot
+    )
     if not isinstance(payload, dict):
         return None
     snapshots = payload.get("market_light_snapshots")

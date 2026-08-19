@@ -24,14 +24,9 @@ python -m pytest tests/test_anspire_search.py -v
 import os
 import sys
 import unittest
-from datetime import datetime, timedelta
-from pathlib import Path
-from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
-from dotenv import load_dotenv
-load_dotenv()
 
 # 添加项目根目录到 Python 路径，解决模块导入问题
 project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,7 +40,7 @@ if "newspaper" not in sys.modules:
     mock_np.Config = MagicMock()
     sys.modules["newspaper"] = mock_np
 
-from src.config import Config, get_config
+from src.config import Config
 from src.search_service import (
     AnspireSearchProvider,
     SearchService,
@@ -374,15 +369,7 @@ class TestAnspireSearchProvider(unittest.TestCase):
         # 测试 7 天范围
         self.provider.search("测试", max_results=3, days=7)
         
-        # 验证时间参数
-        call_args = mock_requests.get.call_args
-        if call_args and len(call_args) > 1 and 'params' in call_args[1]:
-            params = call_args[1]["params"]
-                
-            # 验证时间参数存在 (具体字段名取决于实现)
-            # 这里假设使用了 FromTime/ToTime 或类似字段，若无则跳过具体字段检查
-            # self.assertIn("FromTime", params)
-            # self.assertIn("ToTime", params)
+        # 验证时间参数（具体字段名取决于实现，暂跳过具体字段检查）
 
 
 class TestAnspireSearchService(unittest.TestCase):
@@ -476,7 +463,7 @@ class TestAnspireIntegration(unittest.TestCase):
         # 测试 A 股搜索
         response = service.search_stock_news("600519", "贵州茅台", max_results=3)
         
-        print(f"\n=== Anspire 真实 API 测试结果 ===")
+        print("\n=== Anspire 真实 API 测试结果 ===")
         print(f"搜索状态：{'成功' if response.success else '失败'}")
         print(f"搜索引擎：{response.provider}")
         print(f"结果数量：{len(response.results)}")
@@ -516,7 +503,7 @@ class TestAnspireIntegration(unittest.TestCase):
         # 测试通用搜索
         response = anspire_provider.search("人工智能最新发展", max_results=5, days=7)
         
-        print(f"\n=== Anspire 通用搜索结果 ===")
+        print("\n=== Anspire 通用搜索结果 ===")
         print(f"搜索状态：{'成功' if response.success else '失败'}")
         print(f"结果数量：{len(response.results)}")
         
@@ -527,6 +514,7 @@ class TestAnspireIntegration(unittest.TestCase):
 def run_manual_test():
     """手动测试函数（用于快速验证）"""
     import logging
+
     from src.config import get_config
     
     # 配置日志
@@ -566,7 +554,7 @@ def run_manual_test():
         print("\n❌ Anspire Provider 未正确初始化")
         return False
     
-    print(f"✅ Anspire Provider 初始化成功")
+    print("✅ Anspire Provider 初始化成功")
     print(f"   Provider 名称：{anspire_provider.name}")
     if hasattr(anspire_provider, 'api_keys'):
         print(f"   API Keys 数量：{len(anspire_provider.api_keys)}")
@@ -580,7 +568,7 @@ def run_manual_test():
     
     response = service.search_stock_news("600519", "贵州茅台", max_results=3)
     
-    print(f"\n搜索结果:")
+    print("\n搜索结果:")
     print(f"  状态：{'✅ 成功' if response.success else '❌ 失败'}")
     print(f"  搜索引擎：{response.provider}")
     print(f"  结果数量：{len(response.results)}")

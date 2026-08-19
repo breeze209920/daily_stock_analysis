@@ -3,6 +3,7 @@ import { analysisApi } from '../api/analysis';
 import { toCamelCase } from '../api/utils';
 import type { TaskInfo } from '../types/analysis';
 import type { RunFlowEvent } from '../types/runFlow';
+import { fetchEventSource } from '@microsoft/fetch-event-source';
 
 /**
  * SSE event types.
@@ -93,7 +94,7 @@ type TaskStreamSubscriber = {
   reconnectDelay: number;
 };
 
-let sharedEventSource: EventSource | null = null;
+let sharedAbortController: AbortController | null = null;
 let sharedReconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 let sharedConnected = false;
 let sharedAuthRejected = false;
@@ -106,8 +107,7 @@ const subscribers = new Map<number, TaskStreamSubscriber>();
 const MAX_RECONNECT_ATTEMPTS = 5;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const SLOW_PROBE_DELAY_MS = 60_000;
-// 探测超时：5s 内无响应视为网络故障，按退避策略重连。
-const PROBE_TIMEOUT_MS = 5_000;
+
 
 // Convert snake_case payloads into camelCase TaskInfo objects.
 const toTaskInfo = (data: Record<string, unknown>): TaskInfo => {
@@ -168,9 +168,9 @@ const clearSharedReconnect = () => {
 
 const closeSharedConnection = () => {
   clearSharedReconnect();
-  if (sharedEventSource) {
-    sharedEventSource.close();
-    sharedEventSource = null;
+  if (sharedAbortController) {
+    sharedAbortController.abort();
+    sharedAbortController = null;
   }
   notifyConnectionState(false);
 };
@@ -205,34 +205,6 @@ const scheduleSharedReconnect = () => {
   }, delay);
 };
 
-/**
- * 探测 SSE 端点是否可及及是否因未登录被拒。
- * EventSource 的 onerror 不携带 HTTP 状态码，需要一次轻量 fetch 判断：
- * 401/403 → 会话问题（停止重连）；其余网络错误 → 按退避策略重连。
- */
-const probeStreamStatus = async (url: string): Promise<number | null> => {
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
-  try {
-    const res = await fetch(url, {
-      credentials: 'include',
-      headers: { Accept: 'text/event-stream' },
-      signal: controller.signal,
-    });
-    window.clearTimeout(timeoutId);
-    // 立即取消响应体，避免长期占用连接（成功后 body 是常驻 SSE 流）
-    try {
-      await res.body?.cancel();
-    } catch {
-      // 忽略取消异常
-    }
-    return res.status;
-  } catch {
-    // 网络不可达/超时/被中止：无法判断，视为网络故障
-    return null;
-  }
-};
-
 const notifyAuthRequired = () => {
   clearSharedReconnect();
   sharedAuthRejected = true;
@@ -251,96 +223,86 @@ export function resetTaskStreamAuth(): void {
 }
 
 function connectSharedStream() {
-  if (sharedEventSource || subscribers.size === 0 || sharedAuthRejected) {
-    return;
-  }
-
-  if (typeof window.EventSource !== 'function') {
-    notifyConnectionState(false);
+  if (sharedAbortController || subscribers.size === 0 || sharedAuthRejected) {
     return;
   }
 
   const url = analysisApi.getTaskStreamUrl();
-  const eventSource = new window.EventSource(url, { withCredentials: true });
-  sharedEventSource = eventSource;
+  sharedAbortController = new AbortController();
 
-  eventSource.addEventListener('connected', () => {
-    sharedReconnectAttempts = 0;
-    notifyConnectionState(true);
-    forEachSubscriber((callbacks) => callbacks.onConnected?.());
-  });
-
-  // 服务端以 text/event-stream 返回 auth_required（未登录/会话过期）：
-  // 停止自动重连并通知订阅方引导登录，避免 EventSource MIME 中止后的重连循环。
-  eventSource.addEventListener('auth_required', () => {
-    if (sharedEventSource === eventSource) {
-      eventSource.close();
-      sharedEventSource = null;
-    }
-    notifyAuthRequired();
-  });
-
-  eventSource.addEventListener('task_created', (e) => {
-    const payload = parseEventData((e as MessageEvent<string>).data);
-    if (payload) {
-      forEachSubscriber((callbacks) => callbacks.onTaskCreated?.(payload.task));
-    }
-  });
-
-  eventSource.addEventListener('task_started', (e) => {
-    const payload = parseEventData((e as MessageEvent<string>).data);
-    if (payload) {
-      forEachSubscriber((callbacks) => callbacks.onTaskStarted?.(payload.task));
-    }
-  });
-
-  eventSource.addEventListener('task_progress', (e) => {
-    const payload = parseEventData((e as MessageEvent<string>).data);
-    if (payload) {
-      forEachSubscriber((callbacks) => {
-        callbacks.onTaskProgress?.(payload.task);
-        if (payload.flowEvent) {
-          callbacks.onTaskFlowEvent?.(payload.task, payload.flowEvent);
+  void fetchEventSource(url, {
+    method: 'GET',
+    headers: {
+      Accept: 'text/event-stream',
+    },
+    signal: sharedAbortController.signal,
+    openWhenHidden: true,
+    async onopen(response) {
+      if (response.ok && response.headers.get('content-type')?.includes('text/event-stream')) {
+        // Success
+      } else if (response.status === 401 || response.status === 403) {
+        if (sharedAbortController) {
+          sharedAbortController.abort();
+          sharedAbortController = null;
         }
-      });
-    }
-  });
-
-  eventSource.addEventListener('task_completed', (e) => {
-    const payload = parseEventData((e as MessageEvent<string>).data);
-    if (payload) {
-      forEachSubscriber((callbacks) => callbacks.onTaskCompleted?.(payload.task));
-    }
-  });
-
-  eventSource.addEventListener('task_failed', (e) => {
-    const payload = parseEventData((e as MessageEvent<string>).data);
-    if (payload) {
-      forEachSubscriber((callbacks) => callbacks.onTaskFailed?.(payload.task));
-    }
-  });
-
-  eventSource.addEventListener('heartbeat', () => {
-    // Optional place to record the latest heartbeat timestamp.
-  });
-
-  eventSource.onerror = (error) => {
-    notifyConnectionState(false);
-    forEachSubscriber((callbacks) => callbacks.onError?.(error));
-    if (sharedEventSource === eventSource) {
-      eventSource.close();
-      sharedEventSource = null;
-    }
-    // 区分「未登录被拒」与「网络故障」：被拒时停止重连并引导登录；
-    // 网络故障按指数退避重连，避免弱网下高频请求拖垮页面。
-    void probeStreamStatus(url).then((status) => {
-      if (status === 401 || status === 403) {
         notifyAuthRequired();
-        return;
+        throw new Error('Auth required');
+      } else {
+        throw new Error(`Connection failed: ${response.status}`);
+      }
+    },
+    onmessage(msg) {
+      if (msg.event === 'connected') {
+        sharedReconnectAttempts = 0;
+        notifyConnectionState(true);
+        forEachSubscriber((callbacks) => callbacks.onConnected?.());
+      } else if (msg.event === 'auth_required') {
+        if (sharedAbortController) {
+          sharedAbortController.abort();
+          sharedAbortController = null;
+        }
+        notifyAuthRequired();
+      } else if (msg.event === 'task_created') {
+        const payload = parseEventData(msg.data);
+        if (payload) forEachSubscriber((callbacks) => callbacks.onTaskCreated?.(payload.task));
+      } else if (msg.event === 'task_started') {
+        const payload = parseEventData(msg.data);
+        if (payload) forEachSubscriber((callbacks) => callbacks.onTaskStarted?.(payload.task));
+      } else if (msg.event === 'task_progress') {
+        const payload = parseEventData(msg.data);
+        if (payload) {
+          forEachSubscriber((callbacks) => {
+            callbacks.onTaskProgress?.(payload.task);
+            if (payload.flowEvent) callbacks.onTaskFlowEvent?.(payload.task, payload.flowEvent);
+          });
+        }
+      } else if (msg.event === 'task_completed') {
+        const payload = parseEventData(msg.data);
+        if (payload) forEachSubscriber((callbacks) => callbacks.onTaskCompleted?.(payload.task));
+      } else if (msg.event === 'task_failed') {
+        const payload = parseEventData(msg.data);
+        if (payload) forEachSubscriber((callbacks) => callbacks.onTaskFailed?.(payload.task));
+      }
+    },
+    onclose() {
+      notifyConnectionState(false);
+      if (sharedAbortController) {
+        sharedAbortController.abort();
+        sharedAbortController = null;
       }
       scheduleSharedReconnect();
-    });
-  };
+    },
+    onerror(error) {
+      notifyConnectionState(false);
+      forEachSubscriber((callbacks) => callbacks.onError?.(error as Event));
+      if (sharedAbortController) {
+        sharedAbortController.abort();
+        sharedAbortController = null;
+      }
+      scheduleSharedReconnect();
+      throw error;
+    }
+  }).catch(() => {});
 }
 
 const reconnectSharedStream = () => {

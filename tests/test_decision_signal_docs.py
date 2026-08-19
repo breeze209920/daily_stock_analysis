@@ -8,7 +8,6 @@ from pathlib import Path
 
 from src.services.system_config_service import SystemConfigService
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 

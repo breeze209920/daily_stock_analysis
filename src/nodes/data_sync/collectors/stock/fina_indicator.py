@@ -11,13 +11,12 @@
 增量模式：同步最近8个季度数据
 """
 
-from typing import Dict, Any
-from datetime import datetime, date
+from datetime import date, datetime
+from typing import Any, Dict
 
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
 from src.agent_core.managers import data_source_manager, mongo_manager
-
+from src.agent_core.settings import settings
 
 # 财务数据集合配置
 FINA_COLLECTIONS = [
@@ -133,7 +132,6 @@ class FinaIndicatorCollector(BaseCollector):
                     total += len(records)
 
                     # 更新统计
-                    short_name = data_key.split("_")[0][:7]
                     if "income" in data_key:
                         record_counts["income"] += len(records)
                     elif "balance" in data_key:

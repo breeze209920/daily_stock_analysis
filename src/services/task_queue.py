@@ -18,11 +18,11 @@ import copy
 import logging
 import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor, Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Optional, Dict, List, Any, TYPE_CHECKING, Tuple, Literal, Callable
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple
 
 if TYPE_CHECKING:
     from asyncio import Queue as AsyncQueue
@@ -33,8 +33,8 @@ from src.services.run_diagnostics import (
     get_current_diagnostic_context,
     reset_run_diagnostic_context,
 )
-from src.utils.analysis_metadata import SELECTION_SOURCES
 from src.services.stock_code_utils import resolve_index_stock_code_for_analysis
+from src.utils.analysis_metadata import SELECTION_SOURCES
 
 logger = logging.getLogger(__name__)
 
@@ -121,8 +121,8 @@ class TaskInfo:
         使用 dataclasses.replace 而非手写字段列表，新增字段自动继承，
         不可变的引用类型（portfolio_context / skills / flow_events）做浅复制。
         """
-        import dataclasses as _dc
         import copy as _copy
+        import dataclasses as _dc
         return _dc.replace(
             self,
             portfolio_context=dict(self.portfolio_context) if isinstance(self.portfolio_context, dict) else None,
@@ -799,6 +799,15 @@ class AnalysisTaskQueue:
                     self._broadcast_event("task_completed", task_snapshot.to_dict())
                 logger.info(f"[TaskQueue] 任务完成: {task_id} ({stock_code})")
 
+                # 自动触发个股价值评估刷新，以确保前端重新加载时能显示最新结果（解决“分析成功但仍然待评估”的问题）
+                try:
+                    from src.services.market_review_service import _run_async_safe
+                    from src.services.stock_value_service import StockValueService
+                    _run_async_safe(StockValueService().assess_bar_stocks(codes=[stock_code]))
+                    logger.info(f"[TaskQueue] 已触发个股价值评估刷新: {stock_code}")
+                except Exception as eval_exc:
+                    logger.warning(f"[TaskQueue] 自动触发价值评估刷新失败: {stock_code}, {eval_exc}")
+
                 # 清理过期任务
                 self._cleanup_old_tasks()
 
@@ -1061,16 +1070,26 @@ class AnalysisTaskQueue:
             logger.warning("[TaskQueue] 无法广播事件：主事件循环未设置")
             return
 
+        dead_queues: List['AsyncQueue'] = []
         for queue in subscribers:
             try:
                 # 使用 call_soon_threadsafe 将事件放入 asyncio 队列
                 # 这是从工作线程向主事件循环发送消息的安全方式
                 loop.call_soon_threadsafe(queue.put_nowait, event)
             except RuntimeError as e:
-                # 事件循环已关闭
+                # 事件循环已关闭或队列失效
+                dead_queues.append(queue)
                 logger.debug(f"[TaskQueue] 广播事件跳过（循环已关闭）: {e}")
             except Exception as e:
+                dead_queues.append(queue)
                 logger.warning(f"[TaskQueue] 广播事件失败: {e}")
+
+        if dead_queues:
+            with self._subscribers_lock:
+                for dead_q in dead_queues:
+                    if dead_q in self._subscribers:
+                        self._subscribers.remove(dead_q)
+                        logger.debug("[TaskQueue] 已自动回收失效的 SSE 订阅队列")
 
     # ========== 清理方法 ==========
 

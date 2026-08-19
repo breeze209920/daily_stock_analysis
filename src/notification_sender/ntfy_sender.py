@@ -12,7 +12,6 @@ import requests
 
 from src.config import Config
 
-
 logger = logging.getLogger(__name__)
 
 

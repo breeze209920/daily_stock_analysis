@@ -20,7 +20,7 @@ import re
 import sys
 import unicodedata
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import Any, Dict, List
 
 # Add the project root to sys.path.
 sys.path.insert(0, str(Path(__file__).parent.parent))

@@ -13,16 +13,17 @@ TTL 差异化策略:
 - P4/P5 (综合/社区): 1-6h
 """
 
-import logging
 import hashlib
+import logging
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
-from datetime import datetime, timedelta
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from difflib import SequenceMatcher
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from src.agent_src.config import config_manager
 from src.nodes.data_sync.collector.types import NewsItem
+from .backends import StorageBackendMixin
 
 
 @dataclass
@@ -46,7 +47,7 @@ class DeduplicationResult:
         return len(self.similar_items)
 
 
-class DeduplicationEngine:
+class DeduplicationEngine(StorageBackendMixin):
     """
     去重引擎
     
@@ -93,24 +94,10 @@ class DeduplicationEngine:
         self.time_window = timedelta(hours=time_window_hours)
 
         self.logger = logging.getLogger("src.collector.DeduplicationEngine")
-        self._mongo_manager = None
-        self._milvus_manager = None
 
-    async def _get_mongo(self):
-        if self._mongo_manager is None:
-            from src.agent_core.managers import mongo_manager
-            if not mongo_manager.is_initialized:
-                await mongo_manager.initialize()
-            self._mongo_manager = mongo_manager
-        return self._mongo_manager
+    
 
-    async def _get_milvus(self):
-        if self._milvus_manager is None:
-            from src.agent_core.managers import milvus_manager
-            if not milvus_manager.is_initialized:
-                await milvus_manager.initialize()
-            self._milvus_manager = milvus_manager
-        return self._milvus_manager
+    
 
     # ==================== 精确去重 ====================
 

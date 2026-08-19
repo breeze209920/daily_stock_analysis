@@ -6,13 +6,13 @@
 - 快讯 (滚动新闻)
 """
 
-import json
 import re
-from typing import List, Optional
 from datetime import datetime
+from typing import List, Optional
 
+from src.utils.data_processing import safe_json_loads
 from src.nodes.data_sync.collector.sources.base import BaseSource
-from src.nodes.data_sync.collector.types import NewsItem, NewsSource, NewsCategory
+from src.nodes.data_sync.collector.types import NewsCategory, NewsItem, NewsSource
 
 
 class EastMoneySource(BaseSource):
@@ -82,9 +82,9 @@ class EastMoneySource(BaseSource):
             # 解析 JSONP 格式: var ajaxResult={...}
             if text.startswith("var ajaxResult="):
                 json_str = text[len("var ajaxResult="):]
-                data = json.loads(json_str)
+                data = safe_json_loads(json_str, {})
             else:
-                data = json.loads(text)
+                data = safe_json_loads(text, {})
 
             lives_list = data.get("LivesList", [])
 
@@ -189,9 +189,4 @@ class EastMoneySource(BaseSource):
 
         return items
 
-    def _clean_text(self, text: str) -> str:
-        if not text:
-            return ""
-        text = re.sub(r'<[^>]+>', '', text)
-        text = re.sub(r'\s+', ' ', text)
-        return text.strip()
+

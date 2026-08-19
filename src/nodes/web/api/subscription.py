@@ -10,17 +10,17 @@
 import asyncio
 import logging
 import uuid
-from typing import Optional, List
 from datetime import datetime
+from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, Path, Body, Depends
+from fastapi import APIRouter, Body, Depends, HTTPException, Path
 from pydantic import BaseModel, Field
 
 from src.agent_core.managers import mongo_manager
 from src.agent_core.protocols import StrategyType
 from src.agent_core.rpc import rpc_manager
-from .auth import require_admin, CurrentUser
 
+from .auth import CurrentUser, require_admin
 
 logger = logging.getLogger("api.subscription")
 
@@ -332,7 +332,7 @@ async def update_strategy_params(
         )
 
     # 确保策略存在
-    record = await _ensure_strategy_exists(strategy_type)
+    await _ensure_strategy_exists(strategy_type)
 
     # 更新参数
     await mongo_manager.update_one(

@@ -19,9 +19,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
-import numpy as np
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -188,8 +187,70 @@ def _check_consensus(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 市场状态感知
+# 方向共识校准（预测精准性专项 2026-08-16）
 # ─────────────────────────────────────────────────────────────────────────────
+
+def calibrate_direction(
+    *,
+    direction: str,
+    confidence: float,
+    consensus_score: float,
+    regime_risk_level: str = "normal",
+    data_quality_score: float = 100.0,
+) -> tuple[str, bool, str]:
+    """
+    方向共识校准：当 Kronos 强方向与技术面共识严重背离、或模型自身置信过低时，
+    将 up/down 降级为 range（观望），避免「预测稳涨 → 实际大跌」式的反向偏离。
+
+    背景：`_check_consensus` 此前只把共识度用于降低置信度，方向标签仍原样输出；
+    单次采样噪声导致 change_pct 恰好越阈时，弱信号也会被前端渲染成「逢低买入/
+    逢高抛出」强结论。本函数把方向输出与多因子技术面共振绑定，杜绝无共振强方向。
+
+    规则（按优先级）：
+    1. 共识 < 40（技术面全面背离）→ 降级 range；
+    2. 共识 40-55 且模型置信 < 60 → 降级 range（弱信号无共振）；
+    3. 模型置信 < 45 → 降级 range（模型自身置信过低）；
+    4. 市场高/崩溃风险 → 置信度再打 9 折（不改方向，仅降权）；
+    5. 数据质量 < 60 → 置信度再打 9 折。
+    range 方向保持保守观望，不做升级。
+
+    Returns:
+        (direction, revised, reason)
+        direction: 校准后的方向标签
+        revised:   是否发生了降级
+        reason:    降级原因（未降级时为空字符串）
+    """
+    if direction not in ("up", "down"):
+        return direction, False, ""
+
+    revised = False
+    reasons: list[str] = []
+    adjusted = max(0.0, min(100.0, float(confidence)))
+
+    if consensus_score < 40.0:
+        revised = True
+        reasons.append(f"技术面共识背离（{consensus_score:.0f}分）")
+        adjusted = min(adjusted, 45.0)
+    elif consensus_score < 55.0 and confidence < 60.0:
+        revised = True
+        reasons.append(f"技术面共识不足（{consensus_score:.0f}分）且模型置信偏低（{confidence:.0f}分）")
+        adjusted = min(adjusted, 45.0)
+
+    if confidence < 45.0:
+        revised = True
+        reasons.append(f"模型自身置信过低（{confidence:.0f}分）")
+
+    if regime_risk_level in ("high", "crash"):
+        adjusted *= 0.9
+    if data_quality_score < 60.0:
+        adjusted *= 0.9
+
+    if revised:
+        return "range", True, "；".join(reasons) or "方向信号不可信，降级观望"
+
+    return direction, False, ""
+
+
 
 def _detect_market_regime(closes: pd.Series) -> Tuple[Optional[str], str]:
     """检测单只股票所处的市场状态模式。"""

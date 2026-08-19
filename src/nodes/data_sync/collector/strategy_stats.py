@@ -11,11 +11,10 @@
 """
 
 import logging
-from typing import Any, Dict, List, Optional
-from datetime import datetime, timedelta
 from dataclasses import dataclass, field
-
-
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
+from .backends import StorageBackendMixin
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +104,7 @@ class StrategyRecommendation:
     action: str
 
 
-class StrategyStatsManager:
+class StrategyStatsManager(StorageBackendMixin):
     """
     策略迭代统计管理器
     
@@ -132,15 +131,8 @@ class StrategyStatsManager:
 
     def __init__(self):
         self.logger = logging.getLogger(f"{__name__}.StrategyStatsManager")
-        self._mongo_manager = None
 
-    async def _get_mongo(self):
-        if self._mongo_manager is None:
-            from src.agent_core.managers import mongo_manager
-            if not mongo_manager.is_initialized:
-                await mongo_manager.initialize()
-            self._mongo_manager = mongo_manager
-        return self._mongo_manager
+    
 
     async def generate_weekly_stats(
         self,

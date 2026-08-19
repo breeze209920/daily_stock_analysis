@@ -19,10 +19,10 @@ from api.v1.schemas.portfolio import (
     PortfolioAccountItem,
     PortfolioAccountListResponse,
     PortfolioAccountUpdateRequest,
-    PortfolioCashLedgerListResponse,
     PortfolioCashLedgerCreateRequest,
-    PortfolioCorporateActionListResponse,
+    PortfolioCashLedgerListResponse,
     PortfolioCorporateActionCreateRequest,
+    PortfolioCorporateActionListResponse,
     PortfolioDeleteResponse,
     PortfolioEventCreatedResponse,
     PortfolioFxRefreshResponse,
@@ -33,11 +33,10 @@ from api.v1.schemas.portfolio import (
     PortfolioPositionAnalysisRequest,
     PortfolioRiskResponse,
     PortfolioSnapshotResponse,
-    PortfolioTradeListResponse,
     PortfolioTradeCreateRequest,
+    PortfolioTradeListResponse,
     PositionAdvisoryResponse,
 )
-from src.services.task_queue import get_task_queue
 from src.services.portfolio_import_service import PortfolioImportService
 from src.services.portfolio_risk_service import PortfolioRiskService
 from src.services.portfolio_service import (
@@ -46,6 +45,7 @@ from src.services.portfolio_service import (
     PortfolioOversellError,
     PortfolioService,
 )
+from src.services.task_queue import get_task_queue
 
 logger = logging.getLogger(__name__)
 

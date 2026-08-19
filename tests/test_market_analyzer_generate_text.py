@@ -1249,8 +1249,8 @@ class TestAnalyzerGenerateText:
         assert error.details["code"] == "mixed_hermes_route_unsupported"
 
     def test_invalid_hermes_with_valid_sibling_keeps_analyzer_available(self):
-        from src.config import Config
         from src.analyzer import GeminiAnalyzer
+        from src.config import Config
 
         env = {
             "LLM_CHANNELS": "hermes,primary",
@@ -1274,8 +1274,8 @@ class TestAnalyzerGenerateText:
         assert analyzer.get_generation_backend_config_error() is None
 
     def test_explicit_invalid_hermes_primary_with_valid_sibling_is_blocked_before_completion(self):
-        from src.config import Config
         from src.analyzer import GeminiAnalyzer
+        from src.config import Config
         from src.llm.generation_backend import GenerationError, GenerationErrorCode
 
         env = {
@@ -1312,8 +1312,8 @@ class TestAnalyzerGenerateText:
         completion.assert_not_called()
 
     def test_explicit_invalid_hermes_fallback_with_valid_sibling_is_blocked_before_loop(self):
-        from src.config import Config
         from src.analyzer import GeminiAnalyzer
+        from src.config import Config
         from src.llm.generation_backend import GenerationError, GenerationErrorCode
 
         env = {
@@ -1349,8 +1349,8 @@ class TestAnalyzerGenerateText:
 
     @pytest.mark.parametrize("selected_model", ["anthropic/foo bad", "openai/anthropic/foo bad"])
     def test_provider_looking_malformed_hermes_model_is_not_reinterpreted_as_direct_provider(self, selected_model):
-        from src.config import Config
         from src.analyzer import GeminiAnalyzer
+        from src.config import Config
         from src.llm.generation_backend import GenerationError
 
         env = {
@@ -1461,6 +1461,39 @@ class TestAnalyzerGenerateText:
         _assert_no_provider_usage_hmac_only(usage)
         assert "message_count" not in usage
         assert "known_dynamic_marker_positions" not in usage
+
+    def test_call_litellm_retries_same_model_once_on_empty_content(self):
+        """推理模型（如 deepseek v4）偶发返回 HTTP 200 但 content 为空时，
+        应同模型立即重试一次，而不是直接切下一个模型或整体失败。"""
+        analyzer = self._make_analyzer()
+        analyzer._config_override = SimpleNamespace(
+            litellm_model="deepseek/deepseek-v4-flash",
+            litellm_fallback_models=[],
+            llm_model_list=[],
+        )
+        empty_response = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=""))],
+            usage=None,
+        )
+        ok_response = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="重试成功文本"))],
+            usage=None,
+        )
+        calls = {"count": 0}
+
+        def fake_dispatch(model, call_kwargs, **kwargs):
+            calls["count"] += 1
+            return empty_response if calls["count"] == 1 else ok_response
+
+        with patch.object(analyzer, "_dispatch_litellm_completion", side_effect=fake_dispatch):
+            text, model_used, usage = analyzer._call_litellm(
+                "prompt",
+                {"max_tokens": 128, "temperature": 0.3},
+            )
+
+        assert text == "重试成功文本"
+        assert model_used == "deepseek/deepseek-v4-flash"
+        assert calls["count"] == 2
 
     def test_call_litellm_normalizes_kimi_k26_temperature(self):
         analyzer = self._make_analyzer()
@@ -2238,8 +2271,9 @@ class TestAnalyzerGenerateText:
         analyzer = self._make_analyzer()
         analyzer._config_override = SimpleNamespace(report_language="zh")
 
-        from src.analyzer import GeminiAnalyzer
         import json
+
+        from src.analyzer import GeminiAnalyzer
 
         valid_response = json.dumps({
             "sentiment_score": 75,
@@ -2461,7 +2495,7 @@ class TestMarketAnalyzerBypassFix:
 
     def test_generate_text_none_falls_back_to_template(self):
         """generate_market_review() falls back to template when generate_text returns None."""
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value=None)
         overview = MarketOverview(
@@ -2482,7 +2516,7 @@ class TestMarketAnalyzerBypassFix:
 
     def test_generation_backend_config_error_does_not_template_fallback(self):
         from src.llm.generation_backend import GenerationError
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value=None)
         ma.analyzer._config_override.generation_backend = "codex"
@@ -2517,7 +2551,7 @@ class TestMarketAnalyzerBypassFix:
 
     def test_local_backend_execution_error_does_not_template_fallback(self):
         from src.llm.generation_backend import GenerationError, GenerationErrorCode
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value=None)
         ma.analyzer.generate_text.side_effect = GenerationError(
@@ -2551,7 +2585,7 @@ class TestMarketAnalyzerBypassFix:
 
     def test_generation_backend_config_error_without_analyzer_does_not_template_fallback(self):
         from src.llm.generation_backend import GenerationError
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         overview = MarketOverview(
             date="2026-03-05",
@@ -2589,7 +2623,7 @@ class TestMarketAnalyzerBypassFix:
 
     def test_market_review_uses_8192_max_tokens(self):
         """generate_market_review() should request a larger output budget to avoid truncation."""
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value="复盘结果")
         overview = MarketOverview(
@@ -2614,7 +2648,7 @@ class TestMarketAnalyzerBypassFix:
         assert kwargs["temperature"] == 0.7
 
     def test_generate_template_review_uses_english_shell_for_cn_when_report_language_is_en(self):
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value=None)
         ma.config.report_language = "en"
@@ -2651,7 +2685,7 @@ class TestMarketAnalyzerBypassFix:
     def test_generate_template_review_uses_jp_title_for_english_fallback(self):
         from src.core.market_profile import JP_PROFILE
         from src.core.market_strategy import get_market_strategy_blueprint
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value=None)
         ma.region = "jp"
@@ -2680,7 +2714,7 @@ class TestMarketAnalyzerBypassFix:
     def test_generate_template_review_keeps_chinese_shell_for_us_when_report_language_is_default(self):
         from src.core.market_profile import US_PROFILE
         from src.core.market_strategy import get_market_strategy_blueprint
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value=None)
         ma.region = "us"
@@ -2721,7 +2755,7 @@ class TestMarketAnalyzerBypassFix:
     ):
         import src.core.market_profile as market_profile
         from src.core.market_strategy import get_market_strategy_blueprint
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value=None)
         ma.region = region
@@ -2751,7 +2785,7 @@ class TestMarketAnalyzerBypassFix:
         assert "今日A股市场整体呈现" not in zh_result
 
     def test_inject_data_into_review_matches_english_headings(self):
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value="review")
         ma.config.report_language = "en"
@@ -2800,7 +2834,7 @@ Sector text.
         assert "| 1 | 煤炭 | -1.12% |" in result
 
     def test_inject_data_into_review_matches_reference_style_chinese_headings(self):
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value="review")
         overview = MarketOverview(
@@ -3232,7 +3266,7 @@ Sector text.
     def test_us_english_indices_do_not_label_turnover_as_cny(self):
         from src.core.market_profile import US_PROFILE
         from src.core.market_strategy import get_market_strategy_blueprint
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value=None)
         ma.config.report_language = "en"
@@ -3260,7 +3294,7 @@ Sector text.
         assert "| S&P 500 | 5200.00 |" in result
 
     def test_indices_block_uses_configured_red_up_color_scheme(self):
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value=None)
         ma.config.market_review_color_scheme = "red_up"
@@ -3280,7 +3314,7 @@ Sector text.
         assert "| 创业板指 | 2100.00 | ⚪ +0.00% |" in result
 
     def test_indices_block_keeps_green_up_default_color_scheme(self):
-        from src.market_analyzer import MarketOverview, MarketIndex
+        from src.market_analyzer import MarketIndex, MarketOverview
 
         ma = self._make_market_analyzer_with_mock_generate_text(return_value=None)
         overview = MarketOverview(

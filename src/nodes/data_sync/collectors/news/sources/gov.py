@@ -7,11 +7,11 @@
 """
 
 import re
-from typing import List, Optional
 from datetime import datetime
+from typing import List, Optional
 
 from src.nodes.data_sync.collector.sources.base import BaseSource
-from src.nodes.data_sync.collector.types import NewsItem, NewsSource, NewsCategory, SourcePriority, PolicyLevel
+from src.nodes.data_sync.collector.types import NewsCategory, NewsItem, NewsSource, PolicyLevel, SourcePriority
 
 
 class GovSource(BaseSource):
@@ -211,9 +211,4 @@ class GovSource(BaseSource):
             self.logger.debug(f"[{trace_id}] Fetch detail error: {e}")
             return None
 
-    def _clean_text(self, text: str) -> str:
-        if not text:
-            return ""
-        text = re.sub(r'<[^>]+>', '', text)
-        text = re.sub(r'\s+', ' ', text)
-        return text.strip()
+

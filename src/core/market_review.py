@@ -10,27 +10,35 @@
 3. 保存和发送复盘报告
 """
 
+import json
 import logging
 import re
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, Optional
-import uuid
 
-from src.config import get_config
-from src.notification import NotificationService
-from src.market_analyzer import MarketAnalyzer
-from src.report_language import normalize_report_language
-from src.search_service import SearchService
 from src.analyzer import AnalysisResult, GeminiAnalyzer
+from src.config import get_config
 from src.llm.generation_backend import GenerationError
+from src.market_analyzer import MarketAnalyzer
+from src.notification import NotificationService
+from src.report_language import normalize_report_language
+from src.schemas.market_light import MARKET_LIGHT_REGIONS
+from src.search_service import SearchService
+from src.services.market_stats_health import (
+    collect_stats_health_records,
+    record_stats_health,
+    render_pre_check_summary_markdown,
+    render_stats_health_page,
+    render_stats_health_summary_markdown,
+)
 from src.services.run_diagnostics import (
     current_diagnostic_snapshot,
     record_history_run,
     record_notification_run,
 )
-from src.schemas.market_light import MARKET_LIGHT_REGIONS
-
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +60,11 @@ _VALID_MARKET_REVIEW_REGIONS = frozenset(_MARKET_REVIEW_REGION_ORDER)
 # - 避免大盘复盘（定时任务 / API / CLI / bot 触发）被 LLM 选股链路拖死（504 / 超时）。
 _SCREENING_JOIN_TIMEOUT_SECONDS = 60.0
 
+# intraday 信号台账路径（tuning_track 对比数据来源，data/intraday_signal_stats.json）
+_INTRADAY_SIGNAL_STATS_PATH = (
+    Path(__file__).resolve().parent.parent.parent / "data" / "intraday_signal_stats.json"
+)
+
 
 @dataclass
 class MarketReviewRunResult:
@@ -59,6 +72,121 @@ class MarketReviewRunResult:
 
     report: str
     market_review_payload: Dict[str, Any] = field(default_factory=dict)
+
+
+_TUNING_TRACK_SECTION_TITLE = "📊 信号调参跟踪（intraday 台账）"
+
+
+def _load_intraday_tuning_track(stats_path: Optional[str] = None) -> list:
+    """读取 intraday 信号台账的调参跟踪对比列表（缺失/损坏时返回空列表）。"""
+    path = Path(stats_path) if stats_path else _INTRADAY_SIGNAL_STATS_PATH
+    try:
+        stats = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    comparisons = (stats.get("tuning_track") or {}).get("comparisons") or []
+    return [c for c in comparisons if isinstance(c, dict) and c.get("side")]
+
+
+def _render_tuning_track_markdown(comparisons: list) -> str:
+    """把调参跟踪对比渲染为 Markdown 正文（无样本返回空串，不含标题行）。"""
+    if not comparisons:
+        return ""
+    lines = [
+        "最近应用执行参数后的 h5 命中率对比（方向样本口径）：",
+        "",
+        "| 方向 | 基线命中率 | 当前命中率 | Δpp | 判定 | 应用时间 |",
+        "|:---|:---|:---|:---|:---|:---|",
+    ]
+    for c in comparisons:
+        side = "买入" if c.get("side") == "entry" else (
+            "卖出" if c.get("side") == "exit" else str(c.get("side")))
+        before = c.get("before")
+        now = c.get("now")
+        before_s = f"{before * 100:.1f}%" if isinstance(before, (int, float)) else "-"
+        now_s = f"{now * 100:.1f}%" if isinstance(now, (int, float)) else "-"
+        delta = c.get("delta_pp")
+        delta_s = f"{delta:+.1f}pp" if isinstance(delta, (int, float)) else "-"
+        verdict = c.get("verdict") or "-"
+        applied = (c.get("applied_at") or "")[:16] or "-"
+        lines.append(f"| {side} | {before_s} | {now_s} | {delta_s} | {verdict} | {applied} |")
+    return "\n".join(lines)
+
+
+def _collect_stats_alignment_conflicts(payload: Dict[str, Any]) -> list:
+    """从复盘 payload 提取市场统计对齐冲突（live vs 仓库）。
+
+    冲突判定：仓库对齐生效（stats_source=warehouse）且 宽度 Δpp ≥15，
+    或 涨跌停差符号相反（双方均非零）。单市场与多市场 payload 均支持。
+    """
+    conflicts: list = []
+
+    def _check(breadth: Any, region: str) -> None:
+        if not isinstance(breadth, dict):
+            return
+        if breadth.get("stats_source") != "warehouse":
+            return
+        cc = breadth.get("stats_cross_check") or {}
+        if cc.get("comparable", True) is False:
+            # 周末/补数据日 live 快照与仓库最后交易日不对应，不判定为数据源冲突
+            return
+        gap_pp = cc.get("breadth_gap_pp")
+        live_diff = cc.get("live_limit_diff")
+        wh_diff = cc.get("warehouse_limit_diff")
+        limit_conflict = (
+            live_diff is not None and wh_diff is not None
+            and live_diff != 0 and wh_diff != 0
+            and (live_diff > 0) != (wh_diff > 0)
+        )
+        if (gap_pp is not None and abs(gap_pp) >= 15) or limit_conflict:
+            conflicts.append({
+                "region": region,
+                "live_up_ratio": cc.get("live_up_ratio"),
+                "warehouse_up_ratio": cc.get("warehouse_up_ratio"),
+                "breadth_gap_pp": gap_pp,
+                "live_limit_diff": live_diff,
+                "warehouse_limit_diff": wh_diff,
+            })
+
+    markets = payload.get("markets")
+    if isinstance(markets, dict):
+        for mkt, market_payload in markets.items():
+            if isinstance(market_payload, dict):
+                _check(market_payload.get("breadth"), mkt)
+    else:
+        _check(payload.get("breadth"), payload.get("region") or "cn")
+    return conflicts
+
+
+def _render_stats_alignment_alert_markdown(conflicts: list) -> str:
+    """渲染数据源冲突告警正文（无冲突返回空串）。"""
+    if not conflicts:
+        return ""
+    lines = [
+        "# ⚠️ 市场统计数据源告警",
+        "",
+        "大盘复盘统计已与日线仓库对齐，发现实时数据源冲突，已自动修正为仓库口径：",
+        "",
+        "| 市场 | live 宽度 | 仓库宽度 | Δpp | live 涨跌停差 | 仓库涨跌停差 |",
+        "|:---|:---|:---|:---|:---|:---|",
+    ]
+    for c in conflicts:
+        live_ratio = c.get("live_up_ratio")
+        wh_ratio = c.get("warehouse_up_ratio")
+        live_s = f"{live_ratio * 100:.1f}%" if live_ratio is not None else "-"
+        wh_s = f"{wh_ratio * 100:.1f}%" if wh_ratio is not None else "-"
+        gap_s = f"{c['breadth_gap_pp']:+.1f}pp" if c.get("breadth_gap_pp") is not None else "-"
+        ldiff = c.get("live_limit_diff")
+        wdiff = c.get("warehouse_limit_diff")
+        ldiff_s = f"{int(ldiff):+d}" if ldiff is not None else "-"
+        wdiff_s = f"{int(wdiff):+d}" if wdiff is not None else "-"
+        lines.append(f"| {c.get('region') or '-'} | {live_s} | {wh_s} | {gap_s} | {ldiff_s} | {wdiff_s} |")
+    lines.extend([
+        "",
+        "影响：盘面信号/宽度已按日线仓库（warehouse.duckdb daily_bars）重算，报告含「数据核验」证据行。",
+        "请检查实时数据源（TickFlow / tushare / akshare）状态与口径，避免盘中决策继续依赖失真统计。",
+    ])
+    return "\n".join(lines)
 
 
 def _refresh_market_review_history_diagnostics(*, query_id: str) -> None:
@@ -329,7 +457,7 @@ def run_market_review(
                             self.result = screening_svc._run_screening_pipeline_sync(
                                 task_id=dummy_task_id,
                                 prompt_ids=None,
-                                model_type="kronos-mini"
+                                model_type=getattr(runtime_config, "kronos_model", "kronos-mini")
                             )
                         except Exception as e:  # noqa: BLE001
                             self.error = e
@@ -367,6 +495,22 @@ def run_market_review(
                 logger.error(f"[MarketReview] Auto screening failed during market review: {e}")
             # === [END NEW] ===
 
+        # intraday 台账调参跟踪并入报告（文件/历史/推送全链路生效）
+        if review_report:
+            try:
+                tuning_track_md = _render_tuning_track_markdown(
+                    _load_intraday_tuning_track(
+                        getattr(runtime_config, "intraday_signal_stats_path", None)
+                    )
+                )
+            except Exception:
+                logger.exception(
+                    "[MarketReview] component=market_review action=append_tuning_track failed"
+                )
+                tuning_track_md = ""
+            if tuning_track_md:
+                review_report = f"{review_report}\n\n## {_TUNING_TRACK_SECTION_TITLE}\n\n{tuning_track_md}"
+
         if review_report:
             market_review_payload = _build_combined_market_review_payload(
                 review_report=review_report,
@@ -375,6 +519,15 @@ def run_market_review(
                 language=getattr(runtime_config, "report_language", "zh"),
                 root_title=review_text["root_title"],
             )
+            if tuning_track_md:
+                # 单市场结构化 payload：渲染走 sections，需同步追加（多市场走 markdown_report 已含）
+                sections = market_review_payload.get("sections")
+                if isinstance(sections, list):
+                    sections.append({
+                        "key": "tuning_track",
+                        "title": _TUNING_TRACK_SECTION_TITLE,
+                        "markdown": tuning_track_md,
+                    })
             markdown_report = _render_market_review_payload_markdown(
                 market_review_payload,
                 wrapper_title=review_text["root_title"],
@@ -383,6 +536,60 @@ def run_market_review(
                 market_review_payload,
                 review_report=review_report,
             )
+
+            # 数据源健康台账：每日复盘把对齐结果持久化（告警渠道未配置也不丢记录；
+            # 与报告文件同开关 save_report_file，路径可由 runtime_config 注入），
+            # 并把摘要追加到推送正文尾部（单市场推送与合并推送均生效）。
+            stats_health_note = ""
+            if save_report_file:
+                try:
+                    health_records = collect_stats_health_records(market_review_payload)
+                    if health_records:
+                        record_stats_health(
+                            health_records,
+                            path=getattr(runtime_config, "market_stats_alignment_history_path", None),
+                        )
+                        render_stats_health_page(
+                            path=getattr(runtime_config, "market_stats_health_page_path", None),
+                        )
+                        logger.info(
+                            "[MarketReview] component=market_review action=record_stats_health "
+                            "trigger_source=%s query_id=%s region=%s records=%d",
+                            trigger_source,
+                            history_query_id,
+                            persist_region,
+                            len(health_records),
+                        )
+                    stats_health_note = render_stats_health_summary_markdown(
+                        history_path=getattr(runtime_config, "market_stats_alignment_history_path", None),
+                    )
+                except Exception:
+                    logger.exception(
+                        "[MarketReview] component=market_review action=record_stats_health "
+                        "failed trigger_source=%s query_id=%s region=%s",
+                        trigger_source,
+                        history_query_id,
+                        persist_region,
+                    )
+            if stats_health_note:
+                merge_markdown_report = f"{merge_markdown_report}\n\n{stats_health_note}"
+            # 开盘前预检摘要并入推送尾部（当日早间产物；无记录/损坏时为空串不打扰）
+            try:
+                pre_check_note = render_pre_check_summary_markdown(
+                    getattr(runtime_config, "pre_market_check_latest_path", None),
+                )
+            except Exception:
+                logger.exception(
+                    "[MarketReview] component=market_review action=append_pre_check_summary failed "
+                    "trigger_source=%s query_id=%s region=%s",
+                    trigger_source,
+                    history_query_id,
+                    persist_region,
+                )
+                pre_check_note = ""
+            if pre_check_note:
+                merge_markdown_report = f"{merge_markdown_report}\n\n{pre_check_note}"
+
             if save_report_file:
                 # 保存报告到文件
                 date_str = datetime.now().strftime('%Y%m%d')
@@ -428,11 +635,29 @@ def run_market_review(
                     attempts=0,
                 )
             elif send_notification and notifier.is_available():
-                # 添加标题
+                # 添加标题（尾部追加数据源健康摘要）
                 report_content = _render_market_review_payload_markdown(
                     market_review_payload,
                     wrapper_title=review_text["push_title"],
                 )
+                if stats_health_note:
+                    report_content = f"{report_content}\n\n{stats_health_note}"
+                # 开盘前预检摘要并入单市场推送尾部（当日早间产物；无记录/损坏时为空串）
+                try:
+                    pre_check_note = render_pre_check_summary_markdown(
+                        getattr(runtime_config, "pre_market_check_latest_path", None),
+                    )
+                except Exception:
+                    logger.exception(
+                        "[MarketReview] component=market_review action=append_pre_check_summary failed "
+                        "trigger_source=%s query_id=%s region=%s",
+                        trigger_source,
+                        history_query_id,
+                        persist_region,
+                    )
+                    pre_check_note = ""
+                if pre_check_note:
+                    report_content = f"{report_content}\n\n{pre_check_note}"
 
                 success = notifier.send(report_content, email_send_to_all=True, route_type="report")
                 _record_market_review_notification_run(
@@ -486,6 +711,50 @@ def run_market_review(
                     status="not_configured",
                     success=False,
                     attempts=0,
+                )
+
+            # 市场统计对齐冲突告警（live vs 仓库，route_type=market_stats）
+            try:
+                conflicts = _collect_stats_alignment_conflicts(market_review_payload)
+                if conflicts:
+                    alert_md = _render_stats_alignment_alert_markdown(conflicts)
+                    if send_notification and notifier.is_available():
+                        success = notifier.send(
+                            alert_md,
+                            email_send_to_all=True,
+                            route_type="market_stats",
+                        )
+                        _record_market_review_notification_run(
+                            query_id=history_query_id,
+                            channel="market_stats",
+                            status="success" if success else "failed",
+                            success=success,
+                        )
+                        logger.info(
+                            "[MarketReview] component=market_review action=send_market_stats_alert "
+                            "status=%s trigger_source=%s query_id=%s region=%s conflicts=%d",
+                            "success" if success else "failed",
+                            trigger_source,
+                            history_query_id,
+                            persist_region,
+                            len(conflicts),
+                        )
+                    else:
+                        logger.warning(
+                            "[MarketReview] component=market_review action=skip_market_stats_alert "
+                            "reason=not_configured trigger_source=%s query_id=%s region=%s conflicts=%d",
+                            trigger_source,
+                            history_query_id,
+                            persist_region,
+                            len(conflicts),
+                        )
+            except Exception:
+                logger.exception(
+                    "[MarketReview] component=market_review action=send_market_stats_alert "
+                    "failed trigger_source=%s query_id=%s region=%s",
+                    trigger_source,
+                    history_query_id,
+                    persist_region,
                 )
 
             if return_structured:

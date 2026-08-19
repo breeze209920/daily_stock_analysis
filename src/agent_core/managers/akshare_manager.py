@@ -7,8 +7,8 @@ AKShare 官方文档: https://akshare.akfamily.xyz/
 """
 
 import asyncio
-from typing import List, Dict, Any
 from datetime import datetime
+from typing import Any, Dict, List
 
 from .base import BaseManager
 

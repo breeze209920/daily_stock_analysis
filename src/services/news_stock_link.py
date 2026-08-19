@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.data.stock_index_loader import get_index_stock_name
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -242,6 +244,7 @@ class NewsStockLinkEngine:
             db = DatabaseManager.get_instance()
             with db.get_session() as session:
                 from sqlalchemy import select
+
                 from src.storage import TrackedPrediction
 
                 rows = session.execute(
@@ -460,7 +463,7 @@ class NewsStockLinkEngine:
         posture, score = self.load_global_posture()
         names = {s["code"]: s["name"] for s in self._load_tracked_stocks()}
         for stock in stocks:
-            stock["name"] = names.get(stock["code"], "")
+            stock["name"] = names.get(stock["code"], "") or get_index_stock_name(stock["code"]) or ""
             fused = self.build_fused_signal(stock["code"], stock["impact"], posture, score)
             stock["fused_score"] = fused["fused_score"]
             stock["stance"] = fused["stance"]
@@ -487,6 +490,7 @@ class NewsStockLinkEngine:
         fused = self.build_fused_signal(code, impact, posture, score)
         return {
             "code": code,
+            "name": get_index_stock_name(code) or "",
             "news_count": len(related),
             "news_impact": impact,
             **fused,

@@ -15,12 +15,11 @@
 """
 
 import math
-from typing import Dict, Any, Optional, Tuple, List
 from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
 
-from src.agent_core.base import BaseManager
 from src.agent_common.enums import MarketCycle
-
+from src.agent_core.base import BaseManager
 
 # 周期中文描述 (V2)
 CYCLE_DESCRIPTIONS = {
@@ -363,7 +362,6 @@ class AnalysisManager(BaseManager):
         """
         # 提取当日数据
         max_height = self._safe_float(stats.get("max_limit_height"))
-        limit_up = self._safe_float(stats.get("limit_up_count"))
         seal_rate = self._safe_float(stats.get("seal_rate"))
         cont_board = self._safe_float(stats.get("cont_board_count"))
         promo_rate = self._safe_float(stats.get("promotion_rate"))
@@ -482,8 +480,6 @@ class AnalysisManager(BaseManager):
         pct_median = self._safe_float(stats.get("pct_chg_median"))  # 百分比
         up_5pct = self._safe_float(stats.get("up_5pct_count"))
         down_5pct = self._safe_float(stats.get("down_5pct_count"))
-        index_chg = self._safe_float(stats.get("index_pct_chg"))
-
         # 提取MA基准
         avg_amount = baseline.get("avg_amount")
         avg_up_ratio = baseline.get("avg_up_ratio")
@@ -1029,9 +1025,6 @@ class AnalysisManager(BaseManager):
         else:
             broken_rate = 0
 
-        # 成交额 (亿元)
-        amount_yi = total_amount / 1e8
-
         # 昨日数据
         prev_height = 0.0
         prev_amount = 0.0
@@ -1136,6 +1129,7 @@ class AnalysisManager(BaseManager):
         broken = self._safe_float(stats.get("broken_limit_count"))
         limit_up = self._safe_float(stats.get("limit_up_count"))
         total_amount = self._safe_float(stats.get("total_amount"))
+        amount_yi = total_amount / 1e8
 
         sentiment, strength = self.calculate_scores(stats)
 
@@ -1148,12 +1142,6 @@ class AnalysisManager(BaseManager):
             broken_rate = broken / limit_up * 100
         else:
             broken_rate = 0
-
-        amount_yi = total_amount / 1e8
-
-        prev_height = 0.0
-        if prev_stats:
-            prev_height = self._safe_float(prev_stats.get("max_limit_height"))
 
         # 简化的周期判定
         if max_height <= 2 and sentiment < 30 and limit_down > 15:

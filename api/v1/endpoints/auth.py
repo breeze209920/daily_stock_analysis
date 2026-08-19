@@ -28,8 +28,8 @@ from src.auth import (
     rotate_session_secret,
     set_initial_password,
     verify_password,
-    verify_stored_password,
     verify_session,
+    verify_stored_password,
 )
 from src.config import Config, setup_env
 from src.core.config_manager import ConfigManager

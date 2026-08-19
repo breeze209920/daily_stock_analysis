@@ -7,7 +7,6 @@
 from .morning_report import MorningReportGenerator
 from .noon_report import NoonReportGenerator
 
-
 __all__ = [
     "MorningReportGenerator",
     "NoonReportGenerator",

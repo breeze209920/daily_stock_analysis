@@ -5,14 +5,14 @@
 """
 
 from .cls import CLSSource
-from .miit import MIITSource
-from .wallstreetcn import WallstreetcnSource
-from .jin10 import Jin10Source
-from .xueqiu import XueqiuSource
 from .eastmoney import EastMoneySource
 from .gov import GovSource
+from .jin10 import Jin10Source
 from .juejin import JuejinSource
+from .miit import MIITSource
 from .thepaper import ThePaperSource
+from .wallstreetcn import WallstreetcnSource
+from .xueqiu import XueqiuSource
 
 __all__ = [
     # 财经快讯

@@ -1,6 +1,9 @@
+from typing import Any, Dict
+
 import vectorbt as vbt
-from typing import Dict, Any
+
 from src.core.backtest.engine import VectorBTBacktestEngine
+
 
 class BOLLReversionStrategy:
     """

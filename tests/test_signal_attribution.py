@@ -4,8 +4,9 @@
 import math
 
 import pytest
-from src.schemas.report_schema import SignalAttribution, Dashboard
+
 from src.report_language import _REPORT_LABELS
+from src.schemas.report_schema import Dashboard, SignalAttribution
 
 
 class TestSignalAttributionSchema:

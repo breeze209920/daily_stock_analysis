@@ -17,12 +17,13 @@ import {
 import { marketReviewApi, preMarketApi, type MarketReviewAnalysis, type PreMarketAnalysis } from '../../api/preMarket';
 import {
   trendEvalApi,
+  type PredVerifyMetric,
   type TrendEvalSummary,
   type TrendEvalWeightDim,
   type TrendEvalWeightSummary,
   type TrendEvalWeightTerm,
 } from '../../api/trendEval';
-import { summarizeIndexReview } from '../../utils/marketIndexAnalysis';
+import { MarketReviewDashboard } from './MarketReviewDashboard';
 
 interface PreMarketAnalysisPanelProps {
   /** 显隐模式（auto/pinned-open/pinned-closed），与首页智能显隐拼接区联动 */
@@ -55,21 +56,8 @@ const STOCK_DIRECTION_META: Record<string, { label: string; className: string }>
   震荡: { label: '震荡', className: 'bg-gray-500/10 text-gray-500 border-gray-500/25' },
 };
 
-/** MACD 状态：后端输出英文机器枚举，此处映射中文展示；兼容历史中文枚举值 */
-const MACD_STATUS_META: Record<string, { label: string; className: string }> = {
-  golden_cross_zero: { label: '零轴上金叉', className: 'bg-red-500/10 text-red-500 border-red-500/25' },
-  golden_cross: { label: '金叉', className: 'bg-red-500/10 text-red-500 border-red-500/25' },
-  bullish: { label: '多头', className: 'bg-red-500/10 text-red-500 border-red-500/25' },
-  crossing_up: { label: '上穿零轴', className: 'bg-amber-500/10 text-amber-500 border-amber-500/25' },
-  crossing_down: { label: '下穿零轴', className: 'bg-amber-500/10 text-amber-500 border-amber-500/25' },
-  bearish: { label: '空头', className: 'bg-green-500/10 text-green-500 border-green-500/25' },
-  death_cross: { label: '死叉', className: 'bg-green-500/10 text-green-500 border-green-500/25' },
-  neutral: { label: '中性', className: 'bg-gray-500/10 text-gray-500 border-gray-500/25' },
-};
-
-const scoreColor = (score: number) => (score >= 60 ? 'bg-red-500/70' : score <= 40 ? 'bg-green-500/70' : 'bg-amber-500/70');
-
 const SECTOR_TABS: { key: 'industry' | 'concept' | 'region'; label: string }[] = [
+
   { key: 'industry', label: '行业板块' },
   { key: 'concept', label: '概念板块' },
   { key: 'region', label: '地域板块' },
@@ -285,36 +273,62 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
       ) : analysis ? (
         <div
           data-smart-scroll-region
-          className="flex flex-col gap-3 md:max-h-[34vh] md:overflow-y-auto pr-0.5"
+          className="flex flex-col gap-3 pr-0.5"
         >
-          {/* 风险姿态 + 全球综合评分 */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 rounded-xl border border-border/40 bg-background/40 p-3">
-            <div className="flex items-center gap-2">
-              <span className={`inline-flex items-center whitespace-nowrap gap-1 px-2.5 py-1 rounded-full border text-sm font-bold shrink-0 ${posture?.className}`}>
-                <span>{posture?.icon}</span>
-                整体姿态：{posture?.label}
-              </span>
-              <span className={`text-lg font-bold ${pctColor(analysis.global_score)}`}>
-                {analysis.global_score > 0 ? '+' : ''}{analysis.global_score.toFixed(2)}
-              </span>
-              <span className="text-xs text-muted-text">全球综合评分</span>
+          {/* 风险姿态 + 全球综合评分 + A股开盘预期综合看板 */}
+          <div className="flex flex-col gap-2 rounded-xl border border-border/50 bg-surface/60 p-3 shadow-sm">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`inline-flex items-center whitespace-nowrap gap-1 px-2.5 py-1 rounded-full border text-xs font-bold shrink-0 ${posture?.className}`}>
+                  <span>{posture?.icon}</span>
+                  整体姿态：{posture?.label}
+                </span>
+                <span className={`text-base font-mono font-bold ${pctColor(analysis.global_score)}`}>
+                  {analysis.global_score > 0 ? '+' : ''}{analysis.global_score.toFixed(2)}
+                </span>
+                <span className="text-[11px] text-muted-text">全球综合评分</span>
+
+                {/* A股大盘开盘预期 */}
+                {analysis.open_forecast && (
+                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
+                    analysis.open_forecast.color_theme === 'bullish'
+                      ? 'bg-red-500/10 text-red-500 border-red-500/25'
+                      : analysis.open_forecast.color_theme === 'bearish'
+                        ? 'bg-green-500/10 text-green-500 border-green-500/25'
+                        : 'bg-amber-500/10 text-amber-500 border-amber-500/25'
+                  }`}>
+                    {analysis.open_forecast.bias_badge}
+                    <span className="opacity-80 font-normal">({analysis.open_forecast.key_channel})</span>
+                  </span>
+                )}
+              </div>
+
+              {analysis.open_forecast?.risk_level && (
+                <span className="text-[10px] text-muted-text/80 bg-background/50 px-2 py-0.5 rounded border border-border/40 shrink-0">
+                  风险预警：{analysis.open_forecast.risk_level}
+                </span>
+              )}
             </div>
-            <p className="text-xs text-muted-text sm:ml-auto leading-relaxed">{analysis.summary}</p>
+
+            <p className="text-xs text-muted-text leading-relaxed border-t border-border/20 pt-2">{analysis.summary}</p>
           </div>
 
           {/* 风险偏好代理指标（宏观/资金流向观测） */}
           {macroItems.length > 0 ? (
             <div>
-              <div className="flex items-center gap-1.5 mb-2">
-                <Activity className="w-3.5 h-3.5 text-muted-text" />
-                <span className="text-xs font-semibold text-muted-text">风险偏好指标（宏观 / 资金流向观测）</span>
+              <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5 text-muted-text" />
+                  <span className="text-xs font-semibold text-muted-text">宏观风向标与资金流向观测</span>
+                </div>
+                <span className="text-[10px] text-muted-text">VIX · 美债 · 美元 · 原油 · 黄金 · 北向/南向</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {macroItems.map((item) => (
-                  <span key={item.code} className="inline-flex items-center gap-1.5 rounded-lg border border-border/40 bg-background/40 px-2 py-1 text-[11px]">
+                  <span key={item.code} className="inline-flex items-center gap-1.5 rounded-lg border border-border/40 bg-surface/40 px-2 py-1 text-[11px] hover:border-border/70 transition-colors">
                     <span className="text-muted-text">{item.label}</span>
-                    <span className="font-mono text-foreground">{item.current}</span>
-                    <span className={`font-mono ${item.direction === 'up' ? 'text-red-500' : item.direction === 'down' ? 'text-green-500' : 'text-muted-text'}`}>
+                    <span className="font-mono text-foreground font-medium">{item.current}</span>
+                    <span className={`font-mono font-semibold ${item.direction === 'up' ? 'text-red-500' : item.direction === 'down' ? 'text-green-500' : 'text-muted-text'}`}>
                       {item.change_pct}
                     </span>
                   </span>
@@ -322,6 +336,172 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               </div>
             </div>
           ) : null}
+
+          {/* 全球主要市场（隔夜表现与外围传导） */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-1.5">
+                <Globe2 className="w-3.5 h-3.5 text-primary" />
+                <span className="text-xs font-bold text-foreground">全球主要市场（隔夜表现与外围传导）</span>
+              </div>
+              <span className="text-[10px] text-muted-text">加权测算 · 数据维度与A股板块全链路对齐</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              {(analysis.index_groups || []).map((group) => {
+                const status = (analysis.data_status?.groups ?? []).find((g) => g.region === group.region);
+                const regionMeta: Record<string, { flag: string; badge: string }> = {
+                  us: { flag: '🇺🇸', badge: '权重 35%' },
+                  a50_fx: { flag: '🇨🇳', badge: '权重 20%' },
+                  kr: { flag: '🇰🇷', badge: '权重 15%' },
+                  hk: { flag: '🇭🇰', badge: '权重 15%' },
+                  jp: { flag: '🇯🇵', badge: '权重 10%' },
+                  eu: { flag: '🇪🇺', badge: '权重 5%' },
+                };
+                const rMeta = regionMeta[group.region] || { flag: '🌐', badge: `权重 ${(group.weight * 100).toFixed(0)}%` };
+
+                return (
+                  <div
+                    key={group.region}
+                    className="flex flex-col justify-between rounded-xl border border-border/40 bg-surface/50 p-2.5 transition-all duration-200 hover:border-border/70 hover:shadow-md hover:bg-surface/80"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-border/20">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-sm">{rMeta.flag}</span>
+                          <span className="text-xs font-bold text-foreground truncate">{group.label}</span>
+                          <span className="text-[9px] px-1 py-0.2 rounded bg-muted/40 text-muted-text border border-border/40 shrink-0">
+                            {rMeta.badge}
+                          </span>
+                        </div>
+                        <span className={`text-xs font-mono font-bold shrink-0 ${pctColor(group.avg_change_pct)}`}>
+                          {signed(group.avg_change_pct)}
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        {(group.indices || []).map((item) => (
+                          <div
+                            key={item.code}
+                            className="flex items-center justify-between gap-1 text-[11px] px-1.5 py-1 rounded bg-background/50 border border-border/20"
+                          >
+                            <span className="text-muted-text truncate">{item.name}</span>
+                            <div className="flex items-center gap-1.5 shrink-0 font-mono">
+                              {item.current !== undefined && item.current !== null && (
+                                <span className="text-foreground text-[10px]">
+                                  {typeof item.current === 'number' ? item.current.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 2 }) : item.current}
+                                </span>
+                              )}
+                              <span className={`font-semibold ${pctColor(item.change_pct ?? 0)}`}>
+                                {signed(item.change_pct ?? 0)}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {status && status.missing.length > 0 ? (
+                      <div className="mt-2 pt-1 border-t border-border/20">
+                        <span className={`inline-flex items-center gap-0.5 text-[9px] rounded px-1 py-0.5 border ${STATUS_META[status.status]?.className ?? ''}`}>
+                          {STATUS_META[status.status]?.label ?? '缺失'}: {status.missing.join('/')}
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+              {(!analysis.index_groups || analysis.index_groups.length === 0) ? (
+                <div className="col-span-full text-xs text-muted-text/70 italic p-3 text-center rounded-xl border border-dashed border-border/40">
+                  暂无指数数据（数据源不可用，已按缺失处理并给出替代分析）
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {/* 🔥 全链路 A 股传导通道看板 (Transmission Channels Matrix) */}
+          {analysis.transmission_channels && analysis.transmission_channels.length > 0 && (
+            <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-primary" />
+                  <span className="text-xs font-bold text-foreground">外围向 A 股传导矩阵与赛道映射 (Transmission Matrix)</span>
+                </div>
+                <span className="text-[10px] text-primary/80">4大传导通道 · 定量测算映射赛道</span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2">
+                {analysis.transmission_channels.map((channel) => {
+                  const isUp = channel.direction === 'up';
+                  const isDown = channel.direction === 'down';
+                  const badgeColor = isUp
+                    ? 'bg-red-500/10 text-red-500 border-red-500/25'
+                    : isDown
+                      ? 'bg-green-500/10 text-green-500 border-green-500/25'
+                      : 'bg-slate-500/10 text-slate-400 border-slate-500/25';
+
+                  return (
+                    <div
+                      key={channel.channel_id}
+                      className="flex flex-col justify-between rounded-lg border border-border/40 bg-surface/70 p-2.5 space-y-2 transition-all hover:border-primary/40 hover:bg-surface"
+                    >
+                      <div>
+                        {/* 头部：名称 + 得分 + 强度 */}
+                        <div className="flex items-center justify-between mb-1 pb-1 border-b border-border/20">
+                          <div className="flex items-center gap-1 font-semibold text-xs text-foreground">
+                            <span>{channel.icon}</span>
+                            <span>{channel.name}</span>
+                          </div>
+                          <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold border ${badgeColor}`}>
+                            {channel.intensity} ({channel.score > 0 ? '+' : ''}{channel.score.toFixed(2)})
+                          </span>
+                        </div>
+
+                        {/* 外围驱动源 */}
+                        <div className="text-[10px] text-muted-text flex flex-wrap gap-1 mb-1.5">
+                          <span className="text-secondary-text">外围源:</span>
+                          {channel.external_sources.map((s) => (
+                            <span key={s.code} className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-background/50 border border-border/30">
+                              {s.name} <span className={pctColor(s.change_pct)}>{signed(s.change_pct)}</span>
+                            </span>
+                          ))}
+                        </div>
+
+                        {/* A 股受影响赛道 */}
+                        <div className="flex flex-wrap gap-1 mb-1.5">
+                          {channel.ashare_targets.map((t) => (
+                            <span key={t} className="text-[10px] px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 font-medium">
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* 传导逻辑 */}
+                      <p className="text-[10px] text-muted-text/90 leading-relaxed border-t border-border/20 pt-1.5">
+                        {channel.transmission_logic}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* 开盘前 30 分钟盯盘指引 */}
+              {analysis.open_forecast?.playbook_points && analysis.open_forecast.playbook_points.length > 0 && (
+                <div className="pt-1 border-t border-primary/15 text-[11px] text-muted-text space-y-1">
+                  <div className="font-semibold text-foreground text-xs flex items-center gap-1">
+                    <span>📋</span>
+                    <span>开盘前 30 分钟操盘作战指引 (Pre-Market Playbook)</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-0.5">
+                    {analysis.open_forecast.playbook_points.map((point, idx) => (
+                      <div key={idx} className="p-1.5 rounded bg-background/40 border border-border/30 text-[10px] leading-relaxed">
+                        {point}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 市场态势分析（折叠） */}
           {report?.market_assessment?.text ? (
@@ -344,263 +524,242 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
             </div>
           ) : null}
 
-          {/* 全球主要市场 */}
-          <div>
-            <div className="flex items-center gap-1.5 mb-2">
-              <TrendingUp className="w-3.5 h-3.5 text-muted-text" />
-              <span className="text-xs font-semibold text-muted-text">全球主要市场（隔夜表现）</span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-              {(analysis.index_groups || []).map((group) => {
-                const status = (analysis.data_status?.groups ?? []).find((g) => g.region === group.region);
-                return (
-                  <div key={group.region} className="rounded-xl border border-border/40 bg-background/40 p-2.5">
-                    <div className="flex items-center justify-between mb-1 gap-1">
-                      <span className="text-xs text-muted-text truncate">{group.label}</span>
-                      <span className={`text-sm font-bold ${pctColor(group.avg_change_pct)}`}>
-                        {signed(group.avg_change_pct)}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {(group.indices || []).slice(0, 3).map((item) => (
-                        <span key={item.code} className="inline-flex items-center gap-0.5 text-[10px] rounded px-1 py-0.5 bg-muted/30 text-muted-text">
-                          {item.name}
-                          <span className={`font-medium ${pctColor(item.change_pct ?? 0)}`}>{signed(item.change_pct ?? 0)}</span>
-                        </span>
-                      ))}
-                      {status && status.missing.length > 0 ? (
-                        <span className={`inline-flex items-center gap-0.5 text-[10px] rounded px-1 py-0.5 border ${STATUS_META[status.status]?.className ?? ''}`}>
-                          {STATUS_META[status.status]?.label ?? '缺失'}: {status.missing.join('/')}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
-              {(!analysis.index_groups || analysis.index_groups.length === 0) ? (
-                <div className="col-span-full text-xs text-muted-text/70 italic">暂无指数数据（数据源不可用，已按缺失处理并给出替代分析）</div>
-              ) : null}
-            </div>
-          </div>
-
           {/* A股板块方向研判 */}
           <div>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
               <div className="flex items-center gap-1.5">
-                <TrendingDown className="w-3.5 h-3.5 text-muted-text" />
-                <span className="text-xs font-semibold text-muted-text">A股板块方向研判（预期分 = 自身涨跌×0.6 + 全球评分×0.4）</span>
+                <TrendingDown className="w-3.5 h-3.5 text-primary" />
+                <span className="text-xs font-bold text-foreground">A股板块方向研判（多维加权综合指标）</span>
               </div>
+              {/* 多空统计概览胶囊 */}
+              {sectorGroup ? (
+                <div className="flex items-center gap-2 text-[10px] text-muted-text">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-500/10 text-red-500 border border-red-500/20 font-medium">
+                    🔥 强势领涨 {sectorGroup.top.filter(b => b.direction === 'up').length}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-green-500/10 text-green-500 border border-green-500/20 font-medium">
+                    🛡️ 承压调整 {sectorGroup.bottom.filter(b => b.direction === 'down').length}
+                  </span>
+                </div>
+              ) : null}
             </div>
+
             <div className="flex gap-1.5 mb-2">
               {SECTOR_TABS.map((tab) => (
                 <button
                   key={tab.key}
                   type="button"
                   onClick={() => setActiveTab(tab.key)}
-                  className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                  className={`px-3 py-1 rounded-full text-xs font-medium border transition-all ${
                     activeTab === tab.key
-                      ? 'bg-violet-500/15 text-violet-500 border-violet-500/30'
-                      : 'bg-transparent text-muted-text border-border/50 hover:text-foreground hover:border-border'
+                      ? 'bg-primary text-primary-foreground border-primary shadow-sm'
+                      : 'bg-surface/50 text-muted-text border-border/40 hover:text-foreground hover:border-border/70'
                   }`}
                 >
                   {tab.label}
                 </button>
               ))}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {sectorGroup?.top?.length ? (
                 <>
-                  <div className="rounded-xl border border-border/40 bg-background/40 overflow-hidden">
-                    <div className="px-2.5 py-1.5 text-[11px] font-semibold text-red-500/80 bg-red-500/5 border-b border-border/40">领涨方向</div>
-                    {sectorGroup.top.map((board) => (
-                      <div key={board.name} className="px-2.5 py-1.5 border-b border-border/20 last:border-b-0">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs truncate">{board.name}</span>
-                          <span className="flex items-center gap-1.5 shrink-0">
-                            <span className={`text-xs font-mono ${pctColor(board.change_pct)}`}>{signed(board.change_pct)}</span>
-                            <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${DIRECTION_META[board.direction].className}`}>
-                              {board.direction_label}
-                            </span>
-                          </span>
-                        </div>
-                        {board.drivers?.length ? (
-                          <ul className="mt-1 flex flex-col gap-0.5">
-                            {board.drivers.map((driver) => (
-                              <li key={driver} className="text-[10px] text-muted-text/80 leading-snug">· {driver}</li>
-                            ))}
-                          </ul>
-                        ) : null}
+                  {/* 领涨方向 */}
+                  <div className="rounded-xl border border-border/40 bg-surface/40 overflow-hidden flex flex-col max-h-[380px] shadow-sm">
+                    <div className="px-3 py-2 text-[11px] font-bold text-red-500 bg-red-500/8 border-b border-border/30 shrink-0 flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <TrendingUp className="w-3.5 h-3.5" />
+                        <span>领涨方向（综合指标排序）</span>
                       </div>
-                    ))}
+                      <span className="text-[10px] text-muted-text font-mono font-normal">多/空能量 · 量比 · 共振</span>
+                    </div>
+                    <div className="overflow-y-auto flex-1 divide-y divide-border/20">
+                      {sectorGroup.top.map((board) => (
+                        <div key={board.name} className="px-3 py-2.5 hover:bg-surface/60 transition-colors">
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-xs font-bold text-foreground truncate">{board.name}</span>
+                              {board.style_name && (
+                                <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary border border-primary/20 shrink-0 font-medium">
+                                  {board.style_name}
+                                </span>
+                              )}
+                              {board.composite_grade && (
+                                <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0 font-medium">
+                                  {board.composite_grade}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className={`text-xs font-mono font-bold ${pctColor(board.change_pct)}`}>{signed(board.change_pct)}</span>
+                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${DIRECTION_META[board.direction].className}`}>
+                                {board.direction_label}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* 上涨与下跌综合指标双向能量条 */}
+                          {(board.bullish_composite_index !== undefined || board.bearish_composite_index !== undefined) && (
+                            <div className="flex items-center gap-2 my-1.5 text-[9px] font-mono text-muted-text bg-background/50 px-2 py-1 rounded border border-border/20">
+                              <span className="text-red-400 font-semibold shrink-0">多 {board.bullish_composite_index?.toFixed(0) ?? '—'}</span>
+                              <div className="flex-1 h-1.5 rounded-full bg-muted/40 overflow-hidden flex">
+                                <div
+                                  className="h-full bg-gradient-to-r from-red-500 to-rose-400 rounded-l"
+                                  style={{ width: `${board.bullish_composite_index ?? 50}%` }}
+                                />
+                                <div
+                                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-r"
+                                  style={{ width: `${board.bearish_composite_index ?? 50}%` }}
+                                />
+                              </div>
+                              <span className="text-emerald-400 font-semibold shrink-0">空 {board.bearish_composite_index?.toFixed(0) ?? '—'}</span>
+                            </div>
+                          )}
+
+                          {/* 动能与驱动明细 */}
+                          {board.drivers?.length ? (
+                            <ul className="mt-1 flex flex-col gap-0.5">
+                              {board.drivers.map((driver) => (
+                                <li key={driver} className="text-[10px] text-muted-text leading-snug">· {driver}</li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                  <div className="rounded-xl border border-border/40 bg-background/40 overflow-hidden">
-                    <div className="px-2.5 py-1.5 text-[11px] font-semibold text-green-500/80 bg-green-500/5 border-b border-border/40">领跌方向</div>
-                    {sectorGroup.bottom.map((board) => (
-                      <div key={board.name} className="px-2.5 py-1.5 border-b border-border/20 last:border-b-0">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs truncate">{board.name}</span>
-                          <span className="flex items-center gap-1.5 shrink-0">
-                            <span className={`text-xs font-mono ${pctColor(board.change_pct)}`}>{signed(board.change_pct)}</span>
-                            <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${DIRECTION_META[board.direction].className}`}>
-                              {board.direction_label}
-                            </span>
-                          </span>
-                        </div>
-                        {board.drivers?.length ? (
-                          <ul className="mt-1 flex flex-col gap-0.5">
-                            {board.drivers.map((driver) => (
-                              <li key={driver} className="text-[10px] text-muted-text/80 leading-snug">· {driver}</li>
-                            ))}
-                          </ul>
-                        ) : null}
+
+                  {/* 领跌方向 */}
+                  <div className="rounded-xl border border-border/40 bg-surface/40 overflow-hidden flex flex-col max-h-[380px] shadow-sm">
+                    <div className="px-3 py-2 text-[11px] font-bold text-green-500 bg-green-500/8 border-b border-border/30 shrink-0 flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <TrendingDown className="w-3.5 h-3.5" />
+                        <span>领跌方向（综合指标排序）</span>
                       </div>
-                    ))}
+                      <span className="text-[10px] text-muted-text font-mono font-normal">多/空能量 · 量比 · 共振</span>
+                    </div>
+                    <div className="overflow-y-auto flex-1 divide-y divide-border/20">
+                      {sectorGroup.bottom.map((board) => (
+                        <div key={board.name} className="px-3 py-2.5 hover:bg-surface/60 transition-colors">
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-xs font-bold text-foreground truncate">{board.name}</span>
+                              {board.style_name && (
+                                <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary border border-primary/20 shrink-0 font-medium">
+                                  {board.style_name}
+                                </span>
+                              )}
+                              {board.composite_grade && (
+                                <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-slate-500/10 text-slate-400 border border-slate-500/20 shrink-0 font-medium">
+                                  {board.composite_grade}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className={`text-xs font-mono font-bold ${pctColor(board.change_pct)}`}>{signed(board.change_pct)}</span>
+                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${DIRECTION_META[board.direction].className}`}>
+                                {board.direction_label}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* 上涨与下跌综合指标双向能量条 */}
+                          {(board.bullish_composite_index !== undefined || board.bearish_composite_index !== undefined) && (
+                            <div className="flex items-center gap-2 my-1.5 text-[9px] font-mono text-muted-text bg-background/50 px-2 py-1 rounded border border-border/20">
+                              <span className="text-red-400 font-semibold shrink-0">多 {board.bullish_composite_index?.toFixed(0) ?? '—'}</span>
+                              <div className="flex-1 h-1.5 rounded-full bg-muted/40 overflow-hidden flex">
+                                <div
+                                  className="h-full bg-gradient-to-r from-red-500 to-rose-400 rounded-l"
+                                  style={{ width: `${board.bullish_composite_index ?? 50}%` }}
+                                />
+                                <div
+                                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-r"
+                                  style={{ width: `${board.bearish_composite_index ?? 50}%` }}
+                                />
+                              </div>
+                              <span className="text-emerald-400 font-semibold shrink-0">空 {board.bearish_composite_index?.toFixed(0) ?? '—'}</span>
+                            </div>
+                          )}
+
+                          {/* 动能与驱动明细 */}
+                          {board.drivers?.length ? (
+                            <ul className="mt-1 flex flex-col gap-0.5">
+                              {board.drivers.map((driver) => (
+                                <li key={driver} className="text-[10px] text-muted-text leading-snug">· {driver}</li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </>
               ) : (
-                <div className="col-span-full text-xs text-muted-text/70 italic">暂无板块数据</div>
+                <div className="col-span-full text-xs text-muted-text/70 italic p-4 text-center rounded-xl border border-dashed border-border/40">
+                  暂无板块数据
+                </div>
               )}
             </div>
           </div>
 
-          {/* 大盘复盘（三大指数技术面 + 板块轮动）（折叠） */}
-          {indexReview ? (
-            <div className="rounded-xl border border-border/40 bg-background/40 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setShowIndexReview((v) => !v)}
-                aria-expanded={showIndexReview}
-                className="flex w-full items-center justify-between px-3 py-2 text-left"
-              >
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
-                  <BarChart3 className="w-3.5 h-3.5" />
-                  大盘复盘（三大指数技术面）
-                </span>
-                <span className="flex items-center gap-1.5">
-                  {marketReviewLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">加载中...</span> : null}
-                  <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showIndexReview ? 'rotate-180' : ''}`} />
-                </span>
-              </button>
-              {showIndexReview ? (
-                <div className="px-3 pb-3 flex flex-col gap-2.5">
-                  {indexReview.indices.length > 0 && (() => {
-                    const summary = summarizeIndexReview(indexReview.indices, indexReview.sector_rotation);
-                    return (
-                      <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 flex flex-col gap-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-bold text-foreground">大盘研判</span>
-                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${summary.colorClass}`}>
-                            {summary.label}（温度 {summary.avgScore}）
-                          </span>
-                          <span className="text-[10px] text-muted-text">多 {summary.bullishCount} · 空 {summary.bearishCount} · 平 {summary.neutralCount}</span>
-                        </div>
-                        <p className="text-[11px] text-muted-text leading-relaxed">{summary.conclusion}</p>
-                        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-text/80">
-                          <span>量能：{summary.volumeTrend}</span>
-                          <span>板块轮动详见下方「板块轮动」明细</span>
-                        </div>
-                        <p className="text-[11px] leading-relaxed bg-background/40 rounded-lg px-2 py-1.5 border border-border/30">
-                          <span className="font-semibold text-violet-500">操作剧本：</span>{summary.playbook}
-                        </p>
-                      </div>
-                    );
-                  })()}
-                  <p className="text-xs text-muted-text leading-relaxed">{indexReview.summary}</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {indexReview.indices.map((idx) => (
-                      <div key={idx.code} className="rounded-xl border border-border/30 bg-muted/20 p-2.5 flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-semibold text-foreground truncate">{idx.name}</span>
-                          <span className={`text-xs font-bold ${pctColor(idx.change_pct)}`}>{signed(idx.change_pct)}</span>
-                        </div>
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-sm font-mono font-bold text-foreground">{idx.close.toFixed(2)}</span>
-                          <span className="inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold bg-violet-500/10 text-violet-500 border-violet-500/30 whitespace-nowrap">{idx.trend_label}</span>
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          <span className="text-[10px] rounded px-1 py-0.5 bg-muted/40 text-muted-text">MA5 {idx.ma5.toFixed(0)}</span>
-                          <span className="text-[10px] rounded px-1 py-0.5 bg-muted/40 text-muted-text">MA10 {idx.ma10.toFixed(0)}</span>
-                          <span className="text-[10px] rounded px-1 py-0.5 bg-muted/40 text-muted-text">MA20 {idx.ma20.toFixed(0)}</span>
-                          {idx.ma60 ? <span className="text-[10px] rounded px-1 py-0.5 bg-muted/40 text-muted-text">MA60 {idx.ma60.toFixed(0)}</span> : null}
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          <span className="text-[10px] rounded px-1 py-0.5 bg-green-500/10 text-green-500 border border-green-500/25">支撑 {(idx.support_levels || []).join('/') || '—'}</span>
-                          <span className="text-[10px] rounded px-1 py-0.5 bg-red-500/10 text-red-500 border border-red-500/25">压力 {(idx.resistance_levels || []).join('/') || '—'}</span>
-                        </div>
-                        <div className="flex flex-col gap-0.5 text-[10px] text-muted-text">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="shrink-0 flex items-center gap-1">
-                              MACD
-                              {idx.macd_status ? (
-                                <span className={`inline-flex px-1 py-px rounded border text-[9px] font-bold ${
-                                  MACD_STATUS_META[idx.macd_status]?.className ?? 'bg-muted/40 text-muted-text border-border/30'
-                                }`}>
-                                  {MACD_STATUS_META[idx.macd_status]?.label ?? idx.macd_status}
-                                </span>
-                              ) : null}
-                            </span>
-                            <span className="font-mono truncate">DIF {idx.macd_dif} / DEA {idx.macd_dea} / 柱 {idx.macd_bar}</span>
-                          </div>
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="shrink-0">RSI</span>
-                            <span className="font-mono truncate">6日 {idx.rsi_6 ?? '—'} / 12日 {idx.rsi_12 ?? '—'} / 24日 {idx.rsi_24 ?? '—'}</span>
-                          </div>
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="shrink-0">量能</span>
-                            <span className="truncate">{idx.volume_trend || '—'}{idx.volume_ratio_5d ? `（5日量比 ${Number(idx.volume_ratio_5d).toFixed(2)}）` : ''}</span>
-                          </div>
-                          {idx.macd_signal || idx.rsi_signal ? (
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="shrink-0">信号</span>
-                              <span className="truncate text-muted-text/80">{[idx.macd_signal, idx.rsi_signal].filter(Boolean).join('；')}</span>
-                            </div>
-                          ) : null}
-                        </div>
-                        <div className="mt-auto">
-                          <div className="flex items-center justify-between text-[10px] text-muted-text mb-0.5">
-                            <span>技术评分</span>
-                            <span className={`font-bold ${pctColor(idx.signal_score - 50)}`}>{idx.signal_score}</span>
-                          </div>
-                          <div className="h-1.5 rounded-full bg-muted/30 overflow-hidden">
-                            <div className={`h-full rounded-full ${scoreColor(idx.signal_score)}`} style={{ width: `${Math.max(2, Math.min(100, idx.signal_score))}%` }} />
-                          </div>
-                          {idx.kline ? (
-                            <p className="mt-1 text-[10px] text-muted-text/80">近{idx.kline.days}日：{idx.kline.up_days}涨 {idx.kline.down_days}跌，区间 {idx.kline.range_low.toFixed(0)}-{idx.kline.range_high.toFixed(0)}</p>
-                          ) : null}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  {Object.keys(indexReview.sector_rotation || {}).length > 0 ? (
-                    <div className="flex flex-col gap-1.5">
-                      {Object.entries(indexReview.sector_rotation).map(([key, rot]) => (
-                        <div key={key} className="rounded-lg border border-border/30 bg-muted/20 px-2 py-1.5">
-                          <span className="text-[11px] font-semibold text-muted-text">{rot.label}</span>
-                          <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-1 text-[10px]">
-                            <span className="text-red-500/90">领涨：{rot.top.map((t) => t.name).join('、') || '—'}</span>
-                            <span className="text-green-500/90">领跌：{rot.bottom.map((t) => t.name).join('、') || '—'}</span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-          ) : (
-            <div className="rounded-xl border border-dashed border-border/40 bg-background/40 px-3 py-2.5 flex items-center justify-between gap-2">
-              <span className="text-[11px] text-muted-text">大盘复盘（三大指数技术面）尚未生成</span>
-              <button
-                type="button"
-                onClick={() => void handleRunMarketReview()}
-                disabled={marketReviewRunning}
-                className="flex h-6 items-center gap-1 rounded-full bg-elevated border border-border/50 px-2.5 text-[10px] font-medium text-muted-text hover:text-violet-500 hover:border-violet-500/40 transition-all disabled:opacity-50"
-              >
-                <Zap className={`w-3 h-3 ${marketReviewRunning ? 'animate-pulse' : ''}`} />
-                {marketReviewRunning ? '生成中...' : '立即生成'}
-              </button>
-            </div>
-          )}
+
+          {/* 大盘复盘（MarketReviewDashboard：全球联动+情绪仪表盘+指数卡+板块热力表）*/}
+          <div className="rounded-xl border border-border/40 bg-background/40 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowIndexReview((v) => !v)}
+              aria-expanded={showIndexReview}
+              className="flex w-full items-center justify-between px-3 py-2 text-left"
+            >
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
+                <BarChart3 className="w-3.5 h-3.5" />
+                大盘复盘
+                {indexReview ? (
+                  <span className="inline-flex px-1.5 py-0.5 rounded border text-[9px] font-bold bg-violet-500/10 text-violet-500 border-violet-500/30">
+                    全球联动 · 板块热力 · 多周期
+                  </span>
+                ) : null}
+              </span>
+              <span className="flex items-center gap-1.5">
+                {marketReviewLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">加载中...</span> : null}
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); void handleRunMarketReview(); }}
+                  disabled={marketReviewRunning}
+                  aria-label="立即生成大盘复盘"
+                  className="flex h-5 items-center gap-1 rounded-full bg-elevated border border-border/50 px-2 text-[10px] font-medium text-muted-text hover:text-violet-500 hover:border-violet-500/40 transition-all disabled:opacity-50"
+                >
+                  <Zap className={`w-2.5 h-2.5 ${marketReviewRunning ? 'animate-pulse' : ''}`} />
+                  {marketReviewRunning ? '生成中...' : indexReview ? '刷新' : '生成'}
+                </button>
+                <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showIndexReview ? 'rotate-180' : ''}`} />
+              </span>
+            </button>
+            {showIndexReview ? (
+              <div className="px-3 pb-3">
+                <MarketReviewDashboard
+                  indexReview={indexReview ?? undefined}
+                  indexGroups={analysis?.index_groups}
+                  sectorGroups={analysis?.sector_groups}
+                  sentiment={marketReview?.report?.market_assessment?.sentiment}
+                  sentimentScore={
+                    marketReview?.report?.market_assessment?.sentiment?.market_stats
+                      ? (() => {
+                          const stats = marketReview.report.market_assessment.sentiment.market_stats as Record<string, number>;
+                          const up = stats.up_count ?? 0;
+                          const down = stats.down_count ?? 0;
+                          const total = up + down;
+                          return total > 0 ? Math.round((up / total) * 100) : undefined;
+                        })()
+                      : undefined
+                  }
+                  collectedAt={marketReview?.collected_at}
+                />
+              </div>
+            ) : null}
+          </div>
+
+
 
           {/* 个股分析预测（短期 1-3 日 · 中期 1-2 周）（折叠） */}
           {stockSection ? (
@@ -740,6 +899,35 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                                 </span>{' '}
                                 <span className="text-muted-text/60">(样本 {medium.samples})</span>
                               </span>
+                            </div>
+                          );
+                        })()}
+                        {(() => {
+                          const byDir = trustSummary.prediction_verification.cumulative.by_direction ?? null;
+                          if (!byDir) return null;
+                          const rows: Array<[string, PredVerifyMetric | null | undefined, PredVerifyMetric | null | undefined]> = [
+                            ['看多', byDir.short_term?.['看多'], byDir.medium_term?.['看多']],
+                            ['看空', byDir.short_term?.['看空'], byDir.medium_term?.['看空']],
+                            ['震荡', byDir.short_term?.['震荡'] ?? byDir.short_term?.['看震荡'], byDir.medium_term?.['震荡'] ?? byDir.medium_term?.['看震荡']],
+                          ].filter(
+                            (row): row is [string, PredVerifyMetric | null | undefined, PredVerifyMetric | null | undefined] =>
+                              Boolean(row[1] || row[2])
+                          );
+                          if (!rows.length) return null;
+                          return (
+                            <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-1 text-[10px] text-muted-text">
+                              <span className="text-muted-text/70">方向命中率:</span>
+                              {rows.map(([dir, s, m]) => {
+                                const fmt = (g?: PredVerifyMetric | null) =>
+                                  g && typeof g === 'object' && g.hit_rate != null ? `${g.hit_rate}%(${g.samples})` : '—';
+                                return (
+                                  <span key={String(dir)} className="inline-flex items-center gap-1">
+                                    <span className="text-foreground">{String(dir)}</span>
+                                    <span className="font-mono">短{fmt(s)}</span>
+                                    <span className="font-mono">中{fmt(m)}</span>
+                                  </span>
+                                );
+                              })}
                             </div>
                           );
                         })()}

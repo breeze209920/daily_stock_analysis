@@ -4,8 +4,9 @@
 汇总各维度分析结果，生成完整的复盘报告。
 """
 
-from typing import List, Dict
-from src.agent_src.agents.base import BaseAgent, AgentResult
+from typing import Dict, List
+
+from src.agent_src.agents.base import AgentResult, BaseAgent
 
 
 class ReviewReportAgent(BaseAgent):

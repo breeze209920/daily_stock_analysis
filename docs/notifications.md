@@ -101,6 +101,8 @@ Discord 长报告发送复用现有分片链路：单条 `content` 运行时不�
 | `NOTIFICATION_REPORT_CHANNELS` | advanced | routing | Variable or Secret | - |
 | `NOTIFICATION_ALERT_CHANNELS` | advanced | routing | Variable or Secret | - |
 | `NOTIFICATION_SYSTEM_ERROR_CHANNELS` | advanced | routing | Variable or Secret | - |
+| `NOTIFICATION_MARKET_STATS_CHANNELS` | advanced | routing | Variable or Secret | - |
+| `NOTIFICATION_PRE_MARKET_CHECK_CHANNELS` | advanced | routing | Variable or Secret | - |
 | `NOTIFICATION_DEDUP_TTL_SECONDS` | advanced | noise | Variable or Secret | `0` |
 | `NOTIFICATION_COOLDOWN_SECONDS` | advanced | noise | Variable or Secret | `0` |
 | `NOTIFICATION_QUIET_HOURS` | advanced | noise | Variable or Secret | - |

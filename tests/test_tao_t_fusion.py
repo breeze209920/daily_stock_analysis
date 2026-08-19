@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from src.core.tao_t_fusion import fuse_taot_signals, _ma_alignment
+from src.core.tao_t_fusion import _ma_alignment, fuse_taot_signals
 
 
 def _kronos(**overrides):

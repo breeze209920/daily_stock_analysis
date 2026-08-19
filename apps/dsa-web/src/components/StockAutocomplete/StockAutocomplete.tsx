@@ -154,14 +154,19 @@ function StockAutocompleteInner({
       return;
     }
 
-    const frameId = window.requestAnimationFrame(updateDropdownPosition);
-    window.addEventListener('resize', updateDropdownPosition);
-    window.addEventListener('scroll', updateDropdownPosition, true);
+    let frameId = window.requestAnimationFrame(updateDropdownPosition);
+    const handleScrollOrResize = () => {
+      window.cancelAnimationFrame(frameId);
+      frameId = window.requestAnimationFrame(updateDropdownPosition);
+    };
+
+    window.addEventListener('resize', handleScrollOrResize);
+    window.addEventListener('scroll', handleScrollOrResize, true);
 
     return () => {
       window.cancelAnimationFrame(frameId);
-      window.removeEventListener('resize', updateDropdownPosition);
-      window.removeEventListener('scroll', updateDropdownPosition, true);
+      window.removeEventListener('resize', handleScrollOrResize);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
     };
   }, [isOpen]);
 

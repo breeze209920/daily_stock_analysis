@@ -13,7 +13,7 @@ from typing import Callable, List, Optional
 import markdown2
 
 TRUNCATION_SUFFIX = "\n\n...(本段内容过长已截断)"
-PAGE_MARKER_PREFIX = f"\n\n📄"
+PAGE_MARKER_PREFIX = "\n\n📄"
 PAGE_MARKER_SAFE_BYTES = 16 # "\n\n📄 9999/9999"
 PAGE_MARKER_SAFE_LEN = 13   # "\n\n📄 9999/9999"
 MIN_MAX_WORDS = 10
@@ -260,10 +260,6 @@ def markdown_to_plain_text(markdown_text: str) -> str:
     text = re.sub(r'\n{3,}', '\n\n', text)
 
     return text.strip()
-
-
-def _bytes(s: str) -> int:
-    return len(s.encode('utf-8'))
 
 
 def utf8_len(s: str) -> int:
@@ -573,14 +569,14 @@ def markdown_tables_to_key_value_rows(content: str, *, bullet: str = "•") -> s
 
 
 def _chunk_by_max_bytes(content: str, max_bytes: int) -> List[str]:
-    if _bytes(content) <= max_bytes:
+    if utf8_len(content) <= max_bytes:
         return [content]
     if max_bytes < MIN_MAX_BYTES:
         raise ValueError(f"max_bytes={max_bytes} < {MIN_MAX_BYTES}, 可能陷入无限递归。")
 
     sections: List[str] = []
     suffix = TRUNCATION_SUFFIX
-    effective_max_bytes = max_bytes - _bytes(suffix)
+    effective_max_bytes = max_bytes - utf8_len(suffix)
     if effective_max_bytes <= 0:
         effective_max_bytes = max_bytes
         suffix = ""
@@ -613,7 +609,7 @@ def chunk_content_by_max_bytes(content: str, max_bytes: int, add_page_marker: bo
         if max_bytes < MIN_MAX_BYTES:
             raise ValueError(f"max_bytes={max_bytes} < {MIN_MAX_BYTES}, 可能陷入无限递归。")
 
-        if _bytes(content) <= max_bytes:
+        if utf8_len(content) <= max_bytes:
             return [content]
 
         sections, separator = _chunk_by_separators(content)
@@ -624,12 +620,12 @@ def chunk_content_by_max_bytes(content: str, max_bytes: int, add_page_marker: bo
         chunks: List[str] = []
         current_chunk: List[str] = []
         current_bytes = 0
-        separator_bytes = _bytes(separator) if separator else 0
+        separator_bytes = utf8_len(separator) if separator else 0
         effective_max_bytes = max_bytes - separator_bytes
 
         for section in sections:
             section += separator
-            section_bytes = _bytes(section)
+            section_bytes = utf8_len(section)
 
             # 如果单个 section 就超长，需要强制截断
             if section_bytes > effective_max_bytes:
@@ -705,46 +701,6 @@ def slice_at_max_bytes(text: str, max_bytes: int) -> tuple[str, str]:
     truncated = truncated.decode('utf-8', errors='ignore')
     return truncated, text[len(truncated):]
 
-
-def _format_feishu_markdown_unprotected(content: str) -> str:
-    lines = []
-    table_buffer: List[str] = []
-
-    for raw_line in content.splitlines():
-        line = raw_line.rstrip()
-
-        # 处理表格行
-        if line.strip().startswith('|'):
-            table_buffer.append(line)
-            continue
-
-        # 刷新表格缓冲区
-        if table_buffer:
-            _flush_table_as_key_value_rows(table_buffer, lines, bullet="•")
-            table_buffer = []
-
-        # 转换标题（# ## ### 等）
-        if re.match(r'^#{1,6}\s+', line):
-            title = re.sub(r'^#{1,6}\s+', '', line).strip()
-            line = f"**{title}**" if title else ""
-        # 转换引用块
-        elif line.startswith('> '):
-            quote = line[2:].strip()
-            line = quote
-        # 转换分隔线
-        elif line.strip() == '---':
-            line = '────────'
-        # 转换列表项
-        elif line.startswith('- '):
-            line = f"• {line[2:].strip()}"
-
-        lines.append(line)
-
-    # 处理末尾的表格
-    if table_buffer:
-        _flush_table_as_key_value_rows(table_buffer, lines, bullet="•")
-
-    return "\n".join(lines).strip()
 
 
 def format_feishu_markdown(content: str) -> str:

@@ -135,6 +135,10 @@ export interface PredVerifySummary {
   cumulative: {
     short_term: PredVerifyMetric;
     medium_term: PredVerifyMetric;
+    by_direction?: {
+      short_term?: Record<string, PredVerifyMetric | null>;
+      medium_term?: Record<string, PredVerifyMetric | null>;
+    };
   };
   verified: number;
   pending: number;

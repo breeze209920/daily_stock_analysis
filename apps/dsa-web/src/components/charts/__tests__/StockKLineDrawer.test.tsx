@@ -2,13 +2,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StockKLineDrawer } from '../StockKLineDrawer';
 
-const { getMultiPeriodKLineMock, getLockedStocksMock, toggleT0Mock, executeFastLockMock, chartPropsRef } = vi.hoisted(() => {
+const { getMultiPeriodKLineMock, getLockedStocksMock, toggleT0Mock, lockModalPropsRef, chartPropsRef } = vi.hoisted(() => {
   const getMultiPeriodKLineMock = vi.fn();
   const getLockedStocksMock = vi.fn();
   const toggleT0Mock = vi.fn();
-  const executeFastLockMock = vi.fn().mockResolvedValue(true);
+  const lockModalPropsRef: { value: any } = { value: null };
   const chartPropsRef: { value: any } = { value: null };
-  return { getMultiPeriodKLineMock, getLockedStocksMock, toggleT0Mock, executeFastLockMock, chartPropsRef };
+  return { getMultiPeriodKLineMock, getLockedStocksMock, toggleT0Mock, lockModalPropsRef, chartPropsRef };
 });
 
 vi.mock('../../common', () => ({
@@ -32,8 +32,11 @@ vi.mock('../../common/PredictionPanel', () => ({
   PredictionPanel: () => <div>PredictionPanel</div>,
 }));
 
-vi.mock('../../../utils/fastLock', () => ({
-  executeFastLock: executeFastLockMock,
+vi.mock('../../lockedStocks/StockLockActionModal', () => ({
+  StockLockActionModal: (props: any) => {
+    lockModalPropsRef.value = props;
+    return props.visible ? <div data-testid="lock-action-modal" /> : null;
+  },
 }));
 
 vi.mock('../../../api/kline', () => ({
@@ -60,6 +63,7 @@ describe('StockKLineDrawer', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     chartPropsRef.value = null;
+    lockModalPropsRef.value = null;
     getMultiPeriodKLineMock.mockResolvedValue({ periods: PERIODS });
     getLockedStocksMock.mockResolvedValue({ data: [] });
   });
@@ -128,17 +132,18 @@ describe('StockKLineDrawer', () => {
     expect(toggleT0Mock).toHaveBeenCalledWith('600519');
   });
 
-  it('标记买入触发静默锁定', async () => {
+  it('标记买入打开锁定弹窗（先读取锁定数据区分状态）', async () => {
     render(<StockKLineDrawer {...baseProps} />);
     await waitFor(() => expect(screen.getByTestId('kline-chart')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: /标记买入/ }));
     await waitFor(() => {
-      expect(executeFastLockMock).toHaveBeenCalledWith({
-        stockCode: '600519',
-        stockName: '贵州茅台',
-        currentPrice: 0,
-      });
+      expect(screen.getByTestId('lock-action-modal')).toBeInTheDocument();
+    });
+    expect(lockModalPropsRef.value).toMatchObject({
+      visible: true,
+      stockCode: '600519',
+      stockName: '贵州茅台',
     });
   });
 

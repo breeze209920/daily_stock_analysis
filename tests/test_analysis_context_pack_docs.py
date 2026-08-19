@@ -3,7 +3,6 @@
 
 from pathlib import Path
 
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DOC_PATH = PROJECT_ROOT / "docs" / "analysis-context-pack.md"
 FULL_GUIDE_PATH = PROJECT_ROOT / "docs" / "full-guide.md"

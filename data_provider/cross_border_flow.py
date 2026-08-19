@@ -8,7 +8,8 @@ Cross Border Flow Fetcher
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
+
 import akshare as ak
 
 logger = logging.getLogger(__name__)

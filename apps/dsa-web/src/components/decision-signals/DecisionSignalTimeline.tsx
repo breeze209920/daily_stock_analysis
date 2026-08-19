@@ -18,6 +18,7 @@ import { getDecisionProfile } from '../../utils/decisionSignalProfile';
 import {
   getDecisionSignalHorizonLabel,
 } from '../../utils/decisionSignalLabels';
+import { formatConfidence, formatNumberTrim } from '../../utils/format';
 import { parseDecisionSignalDate } from '../../utils/decisionSignalTime';
 import { buildTimelineData, type TimelineDatum } from '../../utils/decisionSignalTimeline';
 
@@ -62,23 +63,6 @@ function formatDateTime(value: string | null | undefined, language: UiLanguage):
     hour: '2-digit',
     minute: '2-digit',
   }).format(date);
-}
-
-function formatNumber(value: number | null | undefined): string {
-  const number = finiteNumber(value);
-  if (number === null) return '-';
-  return number.toFixed(2).replace(/\.?0+$/, '');
-}
-
-function finiteNumber(value: number | null | undefined): number | null {
-  if (value === null || value === undefined || Number.isNaN(value) || !Number.isFinite(value)) return null;
-  return value;
-}
-
-function formatConfidence(value: number | null | undefined): string {
-  const number = finiteNumber(value);
-  if (number === null) return '-';
-  return `${formatNumber(Math.abs(number) <= 1 ? number * 100 : number)}%`;
 }
 
 type TimelineShapeProps = {
@@ -173,7 +157,7 @@ const TimelineTooltip: React.FC<TimelineTooltipProps> = ({ active, payload }) =>
       <div className="mt-2 grid gap-1 text-secondary-text">
         <span>{t('decisionSignals.createdAt')}: {formatDateTime(item.createdAt, language)}</span>
         <span>{t('decisionSignals.action')}: {actionLabel}</span>
-        <span>{t('decisionSignals.score')}: {formatNumber(item.score)}</span>
+        <span>{t('decisionSignals.score')}: {formatNumberTrim(item.score)}</span>
         <span>{t('decisionSignals.confidence')}: {formatConfidence(item.confidence)}</span>
         <span>{t('decisionSignals.horizon')}: {getDecisionSignalHorizonLabel(item.horizon, t)}</span>
         <span>{t('decisionSignals.status')}: {t(STATUS_LABEL_KEYS[item.status])}</span>

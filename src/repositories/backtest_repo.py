@@ -6,18 +6,17 @@ Provides database access helpers for backtest tables.
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import date, datetime, timedelta
 from typing import List, Optional, Tuple
 
 from sqlalchemy import and_, delete, desc, func, or_, select
 
+from src.utils.data_processing import safe_json_loads
 from data_provider.base import is_bse_code
 from src.core.backtest_engine import OVERALL_SENTINEL_CODE
 from src.services.stock_code_utils import normalize_code as normalize_backtest_code
-
-from src.storage import BacktestResult, BacktestSummary, DatabaseManager, AnalysisHistory
+from src.storage import AnalysisHistory, BacktestResult, BacktestSummary, DatabaseManager
 
 logger = logging.getLogger(__name__)
 
@@ -431,11 +430,7 @@ class BacktestRepository:
         if not context_snapshot:
             return None
 
-        try:
-            payload = json.loads(context_snapshot)
-        except Exception:
-            return None
-
+        payload = safe_json_loads(context_snapshot, None)
         if not isinstance(payload, dict):
             return None
 

@@ -19,8 +19,10 @@ try:
 except ModuleNotFoundError:
     sys.modules["litellm"] = MagicMock()
 
+from pydantic import ValidationError
+
+from src.analyzer import AnalysisResult, GeminiAnalyzer
 from src.schemas.report_schema import AnalysisReportSchema
-from src.analyzer import GeminiAnalyzer, AnalysisResult
 
 
 class TestAnalysisReportSchema(unittest.TestCase):
@@ -120,7 +122,7 @@ class TestAnalysisReportSchema(unittest.TestCase):
             "trend_prediction": "看多",
             "operation_advice": "买入",
         }
-        with self.assertRaises(Exception):
+        with self.assertRaises(ValidationError):
             AnalysisReportSchema.model_validate(data)
 
 

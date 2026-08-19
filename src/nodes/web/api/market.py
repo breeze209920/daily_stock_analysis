@@ -10,27 +10,20 @@
 - 涨跌统计从 daily_stats 表获取
 """
 
-from fastapi import APIRouter, HTTPException, Query, Depends
-from typing import Optional, List, Dict, Any
-from datetime import datetime, date
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional
 
-from src.agent_core.managers import mongo_manager, theme_manager, redis_manager
-from .auth import require_admin, CurrentUser
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from src.agent_core.managers import mongo_manager, redis_manager, theme_manager
+from src.utils.data_processing import safe_float
+
+from .auth import CurrentUser, require_admin
 
 router = APIRouter(prefix="/market", tags=["Market Analysis"])
 
 # 数据源切换时间点 (18:00)
 DATA_SOURCE_SWITCH_HOUR = 18
-
-
-def _safe_float(val, default: float = 0.0) -> float:
-    """安全转换为浮点数"""
-    if val is None:
-        return default
-    try:
-        return float(val)
-    except (ValueError, TypeError):
-        return default
 
 
 def _should_use_realtime_data() -> bool:
@@ -79,8 +72,8 @@ async def _get_index_data_from_mongodb(trade_date: Optional[str] = None) -> Dict
         )
 
         if index_data:
-            result[index_key] = _safe_float(index_data.get("close", 0))
-            result[change_key] = _safe_float(index_data.get("pct_chg", 0))
+            result[index_key] = safe_float(index_data.get("close", 0))
+            result[change_key] = safe_float(index_data.get("pct_chg", 0))
 
     return result
 
@@ -117,12 +110,12 @@ async def get_market_overview(
 
             return {
                 "trade_date": today_str,
-                "sh_index": _safe_float(realtime_data.get("sh_index", 0)),
-                "sh_change": _safe_float(realtime_data.get("sh_change", 0)),
-                "sz_index": _safe_float(realtime_data.get("sz_index", 0)),
-                "sz_change": _safe_float(realtime_data.get("sz_change", 0)),
-                "cyb_index": _safe_float(realtime_data.get("cyb_index", 0)),
-                "cyb_change": _safe_float(realtime_data.get("cyb_change", 0)),
+                "sh_index": safe_float(realtime_data.get("sh_index", 0)),
+                "sh_change": safe_float(realtime_data.get("sh_change", 0)),
+                "sz_index": safe_float(realtime_data.get("sz_index", 0)),
+                "sz_change": safe_float(realtime_data.get("sz_change", 0)),
+                "cyb_index": safe_float(realtime_data.get("cyb_index", 0)),
+                "cyb_change": safe_float(realtime_data.get("cyb_change", 0)),
                 "up_count": realtime_data.get("up_count", 0),
                 "down_count": realtime_data.get("down_count", 0),
                 "flat_count": realtime_data.get("flat_count", 0),
@@ -204,8 +197,8 @@ async def _get_market_overview_from_mongodb(trade_date: Optional[str] = None) ->
         "flat_count": stats.get("flat_count", 0),
         "limit_up": stats.get("limit_up_count", 0),
         "limit_down": stats.get("limit_down_count", 0),
-        "total_amount": _safe_float(stats.get("total_amount", 0)),
-        "north_money": _safe_float(stats.get("north_money", 0)),
+        "total_amount": safe_float(stats.get("total_amount", 0)),
+        "north_money": safe_float(stats.get("north_money", 0)),
         "hot_sectors": hot_sectors,
         "data_source": "mongodb",
     }
@@ -243,7 +236,7 @@ async def get_latest_market_data() -> Dict[str, Any]:
     sentiment = sentiment_ema if sentiment_ema is not None else sentiment_raw
 
     # total_amount 存储单位是千元
-    total_amount = _safe_float(latest_stats.get("total_amount", 0))
+    total_amount = safe_float(latest_stats.get("total_amount", 0))
 
     response = {
         "trade_date": trade_date,
@@ -273,9 +266,9 @@ async def get_latest_market_data() -> Dict[str, Any]:
             "limit_6_plus": latest_stats.get("limit_6_plus", 0),
             "total_limit_up": latest_stats.get("total_limit_up", 0),
             "total_amount": total_amount,  # 保持千元单位，前端处理显示
-            "sh_amount": _safe_float(latest_stats.get("sh_amount", 0)),
-            "sz_amount": _safe_float(latest_stats.get("sz_amount", 0)),
-            "north_money": _safe_float(latest_stats.get("north_money", 0)),  # 保持原单位
+            "sh_amount": safe_float(latest_stats.get("sh_amount", 0)),
+            "sz_amount": safe_float(latest_stats.get("sz_amount", 0)),
+            "north_money": safe_float(latest_stats.get("north_money", 0)),  # 保持原单位
             "hgt": latest_stats.get("hgt"),
             "sgt": latest_stats.get("sgt"),
         },
@@ -346,8 +339,8 @@ async def get_market_history(
             "limit_4": stats.get("limit_4", 0),
             "limit_5": stats.get("limit_5", 0),
             "limit_6_plus": stats.get("limit_6_plus", 0),
-            "total_amount": _safe_float(stats.get("total_amount", 0)),  # 保持千元单位
-            "north_money": _safe_float(stats.get("north_money", 0)),  # 保持百万元单位
+            "total_amount": safe_float(stats.get("total_amount", 0)),  # 保持千元单位
+            "north_money": safe_float(stats.get("north_money", 0)),  # 保持百万元单位
         })
 
     # 按日期正序排列 (图表需要从早到晚)
@@ -401,8 +394,8 @@ async def get_sector_ranking(
             "rank": item.get("rank"),
             "ts_code": item.get("ts_code"),
             "name": item.get("name") or item.get("ts_code", "未知"),
-            "pct_change": _safe_float(item.get("pct_change")),
-            "net_amount": _safe_float(item.get("net_amount")),
+            "pct_change": safe_float(item.get("pct_change")),
+            "net_amount": safe_float(item.get("net_amount")),
             "lead_stock": item.get("lead_stock", ""),
         })
 
@@ -432,7 +425,7 @@ async def get_sector_ranking(
                     "rank": r.get("rank"),
                     "ts_code": r.get("ts_code"),
                     "name": r.get("name") or r.get("ts_code", "未知"),
-                    "pct_change": _safe_float(r.get("pct_change")),
+                    "pct_change": safe_float(r.get("pct_change")),
                     "lead_stock": r.get("lead_stock", ""),
                 } for r in dt_data]
             })
@@ -604,12 +597,12 @@ async def get_sector_timeline(
             }
         sector_data[name]["ranks"][r.get("trade_date")] = {
             "rank": r.get("rank"),
-            "pct_change": _safe_float(r.get("pct_change")),
+            "pct_change": safe_float(r.get("pct_change")),
             "lead_stock": r.get("lead_stock", ""),
         }
 
     # 计算每个板块的出现次数和平均排名
-    for name, data in sector_data.items():
+    for _, data in sector_data.items():
         appearances = len(data["ranks"])
         avg_rank = sum(r["rank"] for r in data["ranks"].values()) / max(1, appearances)
         data["appearances"] = appearances
@@ -745,7 +738,7 @@ async def get_hot_news(
         all_data = await redis_manager.get_all_hot_news()
 
         result = []
-        for source_id, data in all_data.items():
+        for _source_id, data in all_data.items():
             news = data.get("news", [])
             for item in news:
                 item["updated_at"] = data.get("updated_at", "")
@@ -819,6 +812,7 @@ async def refresh_hot_news(
     """
     import logging
     import uuid
+
     from src.agent_core.rpc import RPCClient
 
     logger = logging.getLogger("api.market.hot_news")

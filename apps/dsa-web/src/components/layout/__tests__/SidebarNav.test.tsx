@@ -71,7 +71,7 @@ describe('SidebarNav', () => {
 
     await screen.findByRole('link', { name: '选股' });
     const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
-    expect(hrefs.slice(0, 5)).toEqual(['/', '/chat', '/screening', '/playbook', '/workflows']);
+    expect(hrefs.slice(0, 5)).toEqual(['/', '/chat', '/screening', '/playbook', '/grid']);
   });
 
   it('refreshes the screening navigation item after any config save event', async () => {

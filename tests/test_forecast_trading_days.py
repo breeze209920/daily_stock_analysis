@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """预测未来分析：交易日语义（跳过周末/节假日）测试。"""
 
-from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd

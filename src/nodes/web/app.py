@@ -4,20 +4,29 @@ FastAPI 应用工厂
 创建 Web 网关的 FastAPI 应用。
 """
 
+import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
-import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from src.agent_core.settings import settings
 from src.agent_core.managers import (
-    redis_manager,
     mongo_manager,
+    redis_manager,
 )
+from src.agent_core.settings import settings
 
-from .api import auth_router, user_router, task_router, stock_router, market_router, subscription_router, backtest_router, report_router
+from .api import (
+    auth_router,
+    backtest_router,
+    market_router,
+    report_router,
+    stock_router,
+    subscription_router,
+    task_router,
+    user_router,
+)
 from .websocket import websocket_router
 
 

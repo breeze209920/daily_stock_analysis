@@ -5,15 +5,14 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from pydantic import BaseModel, EmailStr
-from jose import JWTError, jwt
-
-from src.agent_core.settings import settings
-from src.agent_core.managers import mongo_manager
-
 import bcrypt
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from jose import JWTError, jwt
+from pydantic import BaseModel, EmailStr
+
+from src.agent_core.managers import mongo_manager
+from src.agent_core.settings import settings
 
 router = APIRouter()
 
@@ -105,31 +104,36 @@ def create_refresh_token(data: dict) -> str:
     )
 
 
-async def get_current_user_id(token: str = Depends(oauth2_scheme)) -> str:
-    """获取当前用户 ID"""
-    credentials_exception = HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="无效的认证凭据",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+async def get_current_user_id(request: Request) -> str:
+    """获取当前用户 ID，兼容 OAuth2 Bearer Token 与主系统 Session Cookie 认证。"""
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+        try:
+            payload = jwt.decode(
+                token,
+                settings.jwt_secret.get_secret_value(),
+                algorithms=[settings.jwt_algorithm],
+            )
+            user_id: Optional[str] = payload.get("sub")
+            if user_id:
+                return user_id
+        except Exception:
+            pass
 
-    try:
-        payload = jwt.decode(
-            token,
-            settings.jwt_secret.get_secret_value(),
-            algorithms=[settings.jwt_algorithm],
+    # 检查主系统 Cookie 认证
+    from src.auth import COOKIE_NAME, is_auth_enabled, verify_session
+
+    if is_auth_enabled():
+        cookie_val = request.cookies.get(COOKIE_NAME)
+        if cookie_val and verify_session(cookie_val):
+            return "admin"
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="无效的认证凭据",
+            headers={"WWW-Authenticate": "Bearer"},
         )
-
-        user_id: str = payload.get("sub")
-        token_type: str = payload.get("type")
-
-        if user_id is None or token_type != "access":
-            raise credentials_exception
-
-    except JWTError:
-        raise credentials_exception
-
-    return user_id
+    return "admin"
 
 
 async def get_current_user(token: str = Depends(oauth2_scheme)) -> CurrentUser:

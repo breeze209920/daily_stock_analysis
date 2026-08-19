@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateTime, formatDate, toDateInputValue, getRecentStartDate, getTodayInShanghai, formatReportType } from '../format';
+import {
+  formatDateTime,
+  formatDate,
+  formatNumber,
+  formatNumberTrim,
+  formatPercent,
+  formatConfidence,
+  toDateInputValue,
+  getRecentStartDate,
+  getTodayInShanghai,
+  formatReportType,
+} from '../format';
 
 describe('format utils', () => {
   it('formats ISO timestamps with zh-CN style', () => {
@@ -28,5 +39,40 @@ describe('format utils', () => {
     expect(formatReportType('daily')).toBeTruthy();
     expect(formatReportType('')).toBeTruthy();
     expect(formatReportType(undefined)).toBeTruthy();
+  });
+
+  it('formatNumberTrim: 语义快照（空值/非法值/尾零）', () => {
+    expect(formatNumberTrim(null)).toBe('-');
+    expect(formatNumberTrim(undefined)).toBe('-');
+    expect(formatNumberTrim(Number.NaN)).toBe('-');
+    expect(formatNumberTrim(Number.POSITIVE_INFINITY)).toBe('-');
+    expect(formatNumberTrim(10)).toBe('10');
+    expect(formatNumberTrim(10.5)).toBe('10.5');
+    expect(formatNumberTrim(10.55)).toBe('10.55');
+    expect(formatNumberTrim(10.556)).toBe('10.56');
+  });
+
+  it('formatPercent: 空值透传，有效值附加 %', () => {
+    expect(formatPercent(null)).toBe('-');
+    expect(formatPercent(10.5)).toBe('10.5%');
+    expect(formatPercent(-3.2)).toBe('-3.2%');
+  });
+
+  it('formatNumber: 保留小数位版语义快照', () => {
+    expect(formatNumber(null)).toBe('-');
+    expect(formatNumber('')).toBe('-');
+    expect(formatNumber(Number.NaN)).toBe('-');
+    expect(formatNumber(10)).toBe('10.00');
+    expect(formatNumber(10.556)).toBe('10.56');
+    expect(formatNumber(10, 0)).toBe('10');
+    expect(formatNumber(10.556, 1)).toBe('10.6');
+  });
+
+  it('formatConfidence: |值|<=1 自动 ×100，其余原样', () => {
+    expect(formatConfidence(null)).toBe('-');
+    expect(formatConfidence(0.75)).toBe('75%');
+    expect(formatConfidence(1)).toBe('100%');
+    expect(formatConfidence(56.9)).toBe('56.9%');
+    expect(formatConfidence(-0.2)).toBe('-20%');
   });
 });

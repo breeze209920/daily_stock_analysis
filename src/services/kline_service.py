@@ -38,10 +38,26 @@ logger = logging.getLogger(__name__)
 
 # 实时行情短 TTL 缓存（与端点历史 TTL 保持一致）
 _REALTIME_CACHE_TTL = 10.0
-_MAX_WORKERS = 10
+_MAX_WORKERS = 100
+_MAX_CACHE_SIZE = 1000  # 最大缓存条目数
 
 _realtime_cache: Dict[str, Tuple[float, RealtimeQuote]] = {}
 _realtime_cache_lock = RLock()
+_global_executor: Optional[ThreadPoolExecutor] = None
+_executor_lock = RLock()
+
+
+def _get_executor() -> ThreadPoolExecutor:
+    """获取全局共享的实时行情专用线程池。"""
+    global _global_executor
+    if _global_executor is None:
+        with _executor_lock:
+            if _global_executor is None:
+                _global_executor = ThreadPoolExecutor(
+                    max_workers=_MAX_WORKERS,
+                    thread_name_prefix="KlineRealtime"
+                )
+    return _global_executor
 
 
 def _get_trade_date() -> str:
@@ -163,6 +179,12 @@ def fetch_realtime_quote(code: str) -> RealtimeQuote:
 
     with _realtime_cache_lock:
         _realtime_cache[cache_key] = (time.monotonic(), quote)
+        # 控制缓存上限，防止长期驻留的冷门代码挤占内存
+        if len(_realtime_cache) > _MAX_CACHE_SIZE:
+            # 简单截断：清除最早加入的 20%
+            keys_to_remove = list(_realtime_cache.keys())[: _MAX_CACHE_SIZE // 5]
+            for k in keys_to_remove:
+                _realtime_cache.pop(k, None)
     return quote
 
 
@@ -182,10 +204,10 @@ def get_multi_realtime_quotes(codes: List[str]) -> Dict[str, RealtimeQuote]:
             return code, None
 
     results: Dict[str, RealtimeQuote] = {}
-    with ThreadPoolExecutor(max_workers=_MAX_WORKERS) as executor:
-        for code, quote in executor.map(fetch_one, codes):
-            if quote is not None:
-                results[code] = quote
+    executor = _get_executor()
+    for code, quote in executor.map(fetch_one, codes):
+        if quote is not None:
+            results[code] = quote
     return results
 
 

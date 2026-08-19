@@ -15,8 +15,8 @@ from typing import Optional
 import pandas as pd
 import requests
 
-from .base import BaseFetcher, DataFetchError, STANDARD_COLUMNS
-from .realtime_types import UnifiedRealtimeQuote, RealtimeSource
+from .base import STANDARD_COLUMNS, BaseFetcher, DataFetchError
+from .realtime_types import RealtimeSource, UnifiedRealtimeQuote
 from .us_index_mapping import is_us_stock_code
 
 logger = logging.getLogger(__name__)

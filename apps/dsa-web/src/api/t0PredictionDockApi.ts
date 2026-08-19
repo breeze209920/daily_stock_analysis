@@ -84,4 +84,8 @@ export const t0PredictionDockApi = {
     const res = await apiClient.delete(`/api/v1/shadow-trading/dock/settlements/${id}`);
     return res.data;
   },
+  deletePrediction: async (id: number): Promise<{ status: string }> => {
+    const res = await apiClient.delete(`/api/v1/shadow-trading/dock/predictions/${id}`);
+    return res.data;
+  },
 };

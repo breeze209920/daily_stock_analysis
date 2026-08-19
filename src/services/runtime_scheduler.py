@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
+import _thread
 import logging
 import os
 import threading
-import _thread
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Set
 
@@ -205,13 +205,225 @@ class RuntimeSchedulerService:
             fallback_time=getattr(config, "schedule_time", "18:00"),
         )
 
+    def _current_sparrow_times(self, config: Config) -> List[str]:
+        """返回麻雀战法尾盘自动跑池的每日触发时间（未启用时为空）。"""
+        if not getattr(config, "sparrow_auto_screen_enabled", False):
+            return []
+        raw_time = str(getattr(config, "sparrow_auto_screen_time", "14:45") or "14:45").strip()
+        return normalize_schedule_times([raw_time], fallback_time="14:45")
+
+    def _current_recommendation_times(self, config: Config) -> List[str]:
+        """返回股票推荐自动推送的每日触发时间（未启用时为空）。"""
+        if not getattr(config, "recommendation_push_enabled", False):
+            return []
+        raw_time = str(getattr(config, "recommendation_push_time", "09:15") or "09:15").strip()
+        return normalize_schedule_times([raw_time], fallback_time="09:15")
+
+    def _run_sparrow_screen_once(self) -> None:
+        """执行一次麻雀战法尾盘自动跑池（含通知推送）。"""
+        try:
+            from src.services.sparrow_schedule import run_sparrow_screen_scheduled
+
+            config = self._config_provider()
+            notify = bool(getattr(config, "sparrow_auto_screen_notify", True))
+            result = run_sparrow_screen_scheduled(notify=notify)
+            logger.info(
+                "[RuntimeScheduler] 麻雀战法自动跑池完成: status=%s candidates=%s",
+                result.get("status"),
+                result.get("final_stock_count"),
+            )
+        except Exception as exc:  # noqa: BLE001 - 单次失败不影响调度循环
+            logger.exception("[RuntimeScheduler] 麻雀战法自动跑池失败: %s", exc)
+
+    def _run_recommendation_push_once(self) -> None:
+        """执行一次股票推荐自动推送。"""
+        try:
+            from src.services.recommendation_service import run_recommendation_push_scheduled
+
+            run_recommendation_push_scheduled(notify=True)
+            logger.info("[RuntimeScheduler] 股票推荐自动推送完成")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("[RuntimeScheduler] 股票推荐自动推送失败: %s", exc)
+
+    def _current_warehouse_refresh_times(self, config: Config) -> List[str]:
+        """返回数据仓盘后增量刷新的每日触发时间（未启用时为空）。"""
+        if not getattr(config, "warehouse_refresh_enabled", False):
+            return []
+        raw_time = str(getattr(config, "warehouse_refresh_time", "15:35") or "15:35").strip()
+        return normalize_schedule_times([raw_time], fallback_time="15:35")
+
+    def _run_warehouse_refresh_once(self) -> None:
+        """盘后自动刷新 warehouse.duckdb（增量短窗口 + Baostock 换手率覆盖）。
+
+        非交易日直接跳过；任务较重，放入后台线程执行，避免阻塞调度循环。
+        """
+        try:
+            from src.core.trading_calendar import is_market_open
+
+            try:
+                if not is_market_open("cn", date.today()):
+                    logger.info("[RuntimeScheduler] 非交易日，跳过数据仓盘后刷新")
+                    return
+            except Exception as exc:  # noqa: BLE001 - 交易日历异常时 fail-open 继续
+                logger.warning("[RuntimeScheduler] 交易日判断失败，按交易日处理: %s", exc)
+
+            def _job() -> None:
+                try:
+                    from scripts.build_daily_warehouse import run_incremental_refresh
+
+                    cfg = self._config_provider()
+                    workers = int(getattr(cfg, "warehouse_refresh_workers", 8) or 8)
+                    result = run_incremental_refresh(workers=workers)
+                    logger.info(
+                        "[RuntimeScheduler] 数据仓盘后刷新完成: ok=%s fail=%s bars=%s",
+                        result.get("ok"), result.get("fail"), result.get("bars"),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.exception("[RuntimeScheduler] 数据仓盘后刷新失败: %s", exc)
+
+            self._run_in_background_thread(_job)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("[RuntimeScheduler] 数据仓盘后刷新启动失败: %s", exc)
+
+    def _current_jiayi_robot_times(self, config: Config) -> List[str]:
+        """返回甲乙机器人每日触发时间（未启用时为空）。"""
+        if not getattr(config, "jiayi_robot_enabled", False):
+            return []
+        raw_time = str(getattr(config, "jiayi_robot_time", "14:50") or "14:50").strip()
+        return normalize_schedule_times([raw_time], fallback_time="14:50")
+        
+    def _run_jiayi_robot_once(self) -> None:
+        """执行一次甲乙机器人完整流水线。"""
+        try:
+            from src.services.jiayi_robot import run_jiayi_robot_scheduled
+            
+            run_jiayi_robot_scheduled(notify=True)
+            logger.info("[RuntimeScheduler] 甲乙机器人流水线完成")
+        except Exception as exc: # noqa: BLE001
+            logger.exception("[RuntimeScheduler] 甲乙机器人流水线失败: %s", exc)
+
+    def _current_playbook_pre_market_times(self, config: Config) -> List[str]:
+        """返回每日开盘前 30 分钟作战指引触发时间（默认 09:00）。"""
+        if not getattr(config, "playbook_enabled", True):
+            return []
+        raw_time = str(getattr(config, "playbook_pre_market_time", "09:00") or "09:00").strip()
+        return normalize_schedule_times([raw_time], fallback_time="09:00")
+
+    def _run_playbook_pre_market_once(self) -> None:
+        """09:00 自动生成并推送开盘前 30 分钟作战指引。"""
+        try:
+            from src.core.trading_calendar import is_market_open
+            from src.services.pre_market_playbook_service import PreMarketPlaybookService
+
+            if not is_market_open("cn", date.today()):
+                logger.info("[RuntimeScheduler] 非交易日，跳过开盘前作战指引生成")
+                return
+
+            def _job() -> None:
+                service = PreMarketPlaybookService()
+                data = service.generate_pre_market_playbook()
+                service.push_playbook_notification(data)
+                logger.info("[RuntimeScheduler] 09:00 操盘作战指引自动生成并推送完成")
+
+            self._run_in_background_thread(_job)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("[RuntimeScheduler] 09:00 操盘作战指引生成失败: %s", exc)
+
+    def _current_playbook_auction_times(self, config: Config) -> List[str]:
+        """返回每日集合竞价真实性评估触发时间（默认 09:26）。"""
+        if not getattr(config, "playbook_enabled", True):
+            return []
+        raw_time = str(getattr(config, "playbook_auction_time", "09:26") or "09:26").strip()
+        return normalize_schedule_times([raw_time], fallback_time="09:26")
+
+    def _run_playbook_auction_once(self) -> None:
+        """09:26 自动评估集合竞价溢价真实性。"""
+        try:
+            from src.core.trading_calendar import is_market_open
+            from src.services.pre_market_playbook_service import PreMarketPlaybookService
+
+            if not is_market_open("cn", date.today()):
+                return
+
+            def _job() -> None:
+                service = PreMarketPlaybookService()
+                service.evaluate_call_auction_authenticity()
+                logger.info("[RuntimeScheduler] 09:26 集合竞价溢价真实性评估完成")
+
+            self._run_in_background_thread(_job)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("[RuntimeScheduler] 集合竞价真实性评估失败: %s", exc)
+
+    def _current_playbook_momentum_times(self, config: Config) -> List[str]:
+        """返回每日开盘 15 分钟龙头承接评估触发时间（默认 09:45）。"""
+        if not getattr(config, "playbook_enabled", True):
+            return []
+        raw_time = str(getattr(config, "playbook_momentum_time", "09:45") or "09:45").strip()
+        return normalize_schedule_times([raw_time], fallback_time="09:45")
+
+    def _run_playbook_momentum_once(self) -> None:
+        """09:45 自动评估开盘初期龙头量能承接与虚高个股。"""
+        try:
+            from src.core.trading_calendar import is_market_open
+            from src.services.pre_market_playbook_service import PreMarketPlaybookService
+
+            if not is_market_open("cn", date.today()):
+                return
+
+            def _job() -> None:
+                service = PreMarketPlaybookService()
+                service.evaluate_opening_momentum()
+                logger.info("[RuntimeScheduler] 09:45 开盘初期龙头量能承接评估完成")
+
+            self._run_in_background_thread(_job)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("[RuntimeScheduler] 开盘初期量能评估失败: %s", exc)
+
     def _is_schedule_enabled(self, config: Config) -> bool:
         return self._force_enabled or bool(getattr(config, "schedule_enabled", False))
 
     def _current_background_tasks(self, config: Config) -> List[Dict[str, Any]]:
         if self._background_tasks_provider is not None:
             return self._background_tasks_provider(config)
-        return self._current_agent_event_monitor_background_tasks(config)
+        tasks: List[Dict[str, Any]] = []
+        tasks.extend(self._current_agent_event_monitor_background_tasks(config))
+        tasks.extend(self._current_pre_market_check_background_tasks(config))
+        tasks.extend(self._current_stock_category_sync_background_tasks(config))
+        return tasks
+
+    def _current_stock_category_sync_background_tasks(self, config: Config) -> List[Dict[str, Any]]:
+        if not bool(getattr(config, "stock_category_sync_enabled", False)):
+            return []
+        name = "stock_category_sync"
+        cached = self._background_task_cache.get(name)
+        if cached is None:
+            def sync_task() -> None:
+                try:
+                    from src.services.stock_category_service import StockCategoryService
+                    res = StockCategoryService().auto_sync_all_stocks(overwrite_manual=False)
+                    logger.info(f"[CategorySync] 自动定期同步股票分类完成: {res.get('message')}")
+                except Exception as exc:
+                    logger.warning(f"[CategorySync] 自动定期同步股票分类失败: {exc}")
+
+            # 默认每 6 小时自动同步一次分类信息
+            interval_seconds = 6 * 3600
+            cached = {
+                "task": sync_task,
+                "interval_seconds": interval_seconds,
+                "run_immediately": False,
+                "name": name,
+            }
+            self._background_task_cache[name] = cached
+        return [cached]
+
+    def _current_pre_market_check_background_tasks(self, config: Config) -> List[Dict[str, Any]]:
+        from src.services.pre_market_check_runner import (
+            build_pre_market_check_background_tasks,
+        )
+        return build_pre_market_check_background_tasks(
+            config,
+            config_provider=self._reload_config,
+        )
 
     def _current_agent_event_monitor_background_tasks(self, config: Config) -> List[Dict[str, Any]]:
         name = "agent_event_monitor"
@@ -286,6 +498,55 @@ class RuntimeSchedulerService:
                 scheduler.set_daily_task(self._run_analysis_once, run_immediately=False)
             else:
                 scheduler.set_daily_task(self._run_analysis_once, run_immediately=run_immediately)
+            sparrow_times = self._current_sparrow_times(config)
+            if sparrow_times:
+                scheduler.add_additional_daily_task(
+                    self._run_sparrow_screen_once,
+                    times=sparrow_times,
+                    name="sparrow_auto_screen",
+                )
+            recommendation_times = self._current_recommendation_times(config)
+            if recommendation_times:
+                scheduler.add_additional_daily_task(
+                    self._run_recommendation_push_once,
+                    times=recommendation_times,
+                    name="recommendation_push",
+                )
+            jiayi_times = self._current_jiayi_robot_times(config)
+            if jiayi_times:
+                scheduler.add_additional_daily_task(
+                    self._run_jiayi_robot_once,
+                    times=jiayi_times,
+                    name="jiayi_robot",
+                )
+            warehouse_refresh_times = self._current_warehouse_refresh_times(config)
+            if warehouse_refresh_times:
+                scheduler.add_additional_daily_task(
+                    self._run_warehouse_refresh_once,
+                    times=warehouse_refresh_times,
+                    name="warehouse_refresh",
+                )
+            playbook_pre_market_times = self._current_playbook_pre_market_times(config)
+            if playbook_pre_market_times:
+                scheduler.add_additional_daily_task(
+                    self._run_playbook_pre_market_once,
+                    times=playbook_pre_market_times,
+                    name="playbook_pre_market",
+                )
+            playbook_auction_times = self._current_playbook_auction_times(config)
+            if playbook_auction_times:
+                scheduler.add_additional_daily_task(
+                    self._run_playbook_auction_once,
+                    times=playbook_auction_times,
+                    name="playbook_auction",
+                )
+            playbook_momentum_times = self._current_playbook_momentum_times(config)
+            if playbook_momentum_times:
+                scheduler.add_additional_daily_task(
+                    self._run_playbook_momentum_once,
+                    times=playbook_momentum_times,
+                    name="playbook_momentum",
+                )
             for entry in background_tasks:
                 scheduler.add_background_task(
                     entry["task"],

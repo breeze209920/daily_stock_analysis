@@ -1,10 +1,10 @@
 import math
 
-from einops import rearrange, reduce
 import torch
 import torch.nn as nn
-from torch.autograd import Function
 import torch.nn.functional as F
+from einops import rearrange, reduce
+from torch.autograd import Function
 
 
 class DifferentiableEntropyFunction(Function):

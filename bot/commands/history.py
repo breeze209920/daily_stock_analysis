@@ -142,7 +142,7 @@ class HistoryCommand(BotCommand):
                 lines.append(f"   ID: `{sid}`")
                 lines.append("")
 
-            lines.append(f"💡 使用 `/history <session_id>` 查看具体会话内容")
+            lines.append("💡 使用 `/history <session_id>` 查看具体会话内容")
             return BotResponse.markdown_response("\n".join(lines))
 
         except Exception as e:

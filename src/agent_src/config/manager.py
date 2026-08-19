@@ -10,7 +10,6 @@ from typing import Any, Dict, List, Optional, TypeVar, Union
 
 import yaml
 
-
 logger = logging.getLogger(__name__)
 
 

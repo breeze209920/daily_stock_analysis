@@ -20,6 +20,15 @@ export function getTodayIso(): string {
   return getTodayInShanghai();
 }
 
+export function calcTradeFee(transactionType: 'buy' | 'sell', price: number, volume: number): number {
+  const amount = price * volume;
+  // 佣金：万分之2.5，最低 5 元；过户费：十万分之一；印花税：仅卖出，万分之5
+  const commission = Math.max(5, amount * 0.00025);
+  const transferFee = amount * 0.00001;
+  const stampDuty = transactionType === 'sell' ? amount * 0.0005 : 0;
+  return commission + transferFee + stampDuty;
+}
+
 export function formatMoney(value: number | undefined | null, currency = 'CNY'): string {
   if (value == null || Number.isNaN(value)) return '--';
   return `${currency} ${Number(value).toLocaleString('zh-CN', {

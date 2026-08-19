@@ -17,15 +17,16 @@ Example:
 """
 
 from src.agent_core.base import BaseManager
-from .redis_manager import RedisManager, redis_manager
-from .mongo_manager import MongoManager, mongo_manager
+
+from .analysis_manager import AnalysisManager, MarketCycle, analysis_manager
+from .data_source_manager import DataSourceManager, data_source_manager
 from .llm_manager import LLMManager, llm_manager
 from .milvus_manager import MilvusManager, milvus_manager
-from .analysis_manager import AnalysisManager, analysis_manager, MarketCycle
-from .theme_manager import ThemeManager, theme_manager, ThemeStatus
-from .prompt_manager import PromptManager, prompt_manager
+from .mongo_manager import MongoManager, mongo_manager
 from .notification_manager import NotificationManager, notification_manager
-from .data_source_manager import DataSourceManager, data_source_manager
+from .prompt_manager import PromptManager, prompt_manager
+from .redis_manager import RedisManager, redis_manager
+from .theme_manager import ThemeManager, ThemeStatus, theme_manager
 
 __all__ = [
     # 基类

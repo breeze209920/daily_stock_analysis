@@ -18,24 +18,23 @@ Example:
     )
 """
 
-from .types import (
-    ReportType,
-    ReportCategory,
-    EventImportance,
-    ReportItem,
-    ReportSection,
-    ReportStats,
-    Report,
-    ReportGenerateResult,
-    EVENT_CATEGORY_MAP,
-    SECTION_TITLES,
-    SECTION_ORDER,
-)
 from .analyzer import EventAnalyzer
 from .formatter import ReportFormatter, create_report_id, create_report_title
 from .generator import ReportGenerator
-from .news_filter import NewsFilter, news_filter, FilteredEvent
-
+from .news_filter import FilteredEvent, NewsFilter, news_filter
+from .types import (
+    EVENT_CATEGORY_MAP,
+    SECTION_ORDER,
+    SECTION_TITLES,
+    EventImportance,
+    Report,
+    ReportCategory,
+    ReportGenerateResult,
+    ReportItem,
+    ReportSection,
+    ReportStats,
+    ReportType,
+)
 
 __all__ = [
     # Types

@@ -2,18 +2,18 @@
 """
 data_provider/us_index_mapping.py 的单元测试
 """
-import unittest
-import sys
 import os
+import sys
+import unittest
 
 # 确保能导入 data_provider 模块（直接导入避免加载重量级依赖）
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'data_provider')))
 
 from us_index_mapping import (
+    US_INDEX_MAPPING,
+    get_us_index_yf_symbol,
     is_us_index_code,
     is_us_stock_code,
-    get_us_index_yf_symbol,
-    US_INDEX_MAPPING,
 )
 
 
@@ -193,7 +193,7 @@ class TestUsMappingCompleteness(unittest.TestCase):
 
     def test_all_indices_have_chinese_names(self):
         """All indices in mapping should have non-empty Chinese names"""
-        for code, (symbol, name) in US_INDEX_MAPPING.items():
+        for code, (_, name) in US_INDEX_MAPPING.items():
             with self.subTest(code=code):
                 self.assertIsNotNone(name)
                 self.assertIsInstance(name, str)
@@ -201,7 +201,7 @@ class TestUsMappingCompleteness(unittest.TestCase):
 
     def test_all_indices_have_yf_symbols(self):
         """All entries in mapping should have valid YF symbols (^ index or =X forex pair)"""
-        for code, (symbol, name) in US_INDEX_MAPPING.items():
+        for code, (symbol, _) in US_INDEX_MAPPING.items():
             with self.subTest(code=code):
                 self.assertIsNotNone(symbol)
                 self.assertTrue(

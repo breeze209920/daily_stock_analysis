@@ -7,12 +7,11 @@ objects that look like daily OHLC bars.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date
 import math
 import re
+from dataclasses import dataclass
+from datetime import date
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Sequence
-
 
 OVERALL_SENTINEL_CODE = "__overall__"
 

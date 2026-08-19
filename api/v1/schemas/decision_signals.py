@@ -11,7 +11,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.v1.schemas.market_phase import MarketPhaseValue
 from src.schemas.decision_action import DecisionAction
 
-
 DecisionSignalSourceType = Literal["analysis", "agent", "alert", "market_review", "manual"]
 DecisionSignalStatus = Literal["active", "expired", "invalidated", "closed", "archived"]
 DecisionSignalPlanQuality = Literal["complete", "partial", "minimal", "unknown"]

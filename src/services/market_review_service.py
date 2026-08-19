@@ -34,15 +34,16 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from src.core.kline_predictor import KLinePredictor
 from src.services.pre_market_service import (
     _cn_now,
     _is_in_window,
     _normalize_window,
     today_cn,
 )
-from src.storage import DatabaseManager, MarketReviewAnalysis
 from src.stock_analyzer import StockTrendAnalyzer
-from src.core.kline_predictor import KLinePredictor
+from src.storage import DatabaseManager, MarketReviewAnalysis
+from src.utils.data_processing import json_default, safe_float
 
 logger = logging.getLogger(__name__)
 
@@ -96,33 +97,6 @@ DIRECTION_THRESHOLD = 0.15
 # 工具函数
 # ---------------------------------------------------------------------------
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
-    try:
-        if value is None:
-            return default
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def _json_default(obj: Any) -> Any:
-    """JSON 序列化兜底：日期/时间戳/数值类型转可序列化对象。"""
-    if isinstance(obj, (datetime, date)):
-        return obj.isoformat()
-    try:
-        import numpy as np
-
-        if isinstance(obj, np.integer):
-            return int(obj)
-        if isinstance(obj, np.floating):
-            return float(obj)
-        if isinstance(obj, np.bool_):
-            return bool(obj)
-    except Exception:  # noqa: BLE001 - numpy 不可用时忽略
-        pass
-    return str(obj)
-
-
 def _run_async_safe(coro: Any) -> Any:
     """安全地运行协程：有现有事件循环时用 run_until_complete，否则用 asyncio.run()。
 
@@ -144,13 +118,13 @@ def _run_async_safe(coro: Any) -> Any:
 
 def _tech_norm(signal_score: float) -> float:
     """技术评分（0-100）归一化到 -1~1。"""
-    return max(-1.0, min(1.0, (_safe_float(signal_score, 50.0) - 50.0) / 50.0))
+    return max(-1.0, min(1.0, (safe_float(signal_score, 50.0) - 50.0) / 50.0))
 
 
 def _news_norm(news: Optional[Dict[str, Any]]) -> float:
     if not news:
         return 0.0
-    return max(-1.0, min(1.0, _safe_float(news.get("news_impact"), 0.0) / 100.0))
+    return max(-1.0, min(1.0, safe_float(news.get("news_impact"), 0.0) / 100.0))
 
 
 def _value_norm(value: Optional[Dict[str, Any]]) -> float:
@@ -169,7 +143,7 @@ def _value_norm(value: Optional[Dict[str, Any]]) -> float:
     # 优先使用数值化的时效评分（stock_value_service 写入的 score 字段）
     raw_score = value.get("score")
     if raw_score is not None:
-        s = _safe_float(raw_score, 53.5)  # 默认中间值
+        s = safe_float(raw_score, 53.5)  # 默认中间值
         if s >= 62.0:
             norm = 0.3 + (s - 62.0) / 38.0 * 0.3
         elif s >= 45.0:
@@ -202,8 +176,8 @@ def _fuse_score(tech_score: float, news: Optional[Dict], value: Optional[Dict], 
 def _compute_change_pct(df: pd.DataFrame) -> float:
     if df is None or len(df) < 2:
         return 0.0
-    prev = _safe_float(df.iloc[-2]["close"])
-    last = _safe_float(df.iloc[-1]["close"])
+    prev = safe_float(df.iloc[-2]["close"])
+    last = safe_float(df.iloc[-1]["close"])
     if prev <= 0:
         return 0.0
     return round((last / prev - 1.0) * 100.0, 2)
@@ -214,7 +188,7 @@ def _kline_pattern(df: pd.DataFrame, days: int = 3) -> Dict[str, Any]:
     if df is None or df.empty:
         return {}
     tail = df.tail(days)
-    closes = [_safe_float(v) for v in tail["close"]]
+    closes = [safe_float(v) for v in tail["close"]]
     changes = []
     for i in range(1, len(closes)):
         prev = closes[i - 1]
@@ -222,8 +196,8 @@ def _kline_pattern(df: pd.DataFrame, days: int = 3) -> Dict[str, Any]:
             changes.append(round((closes[i] / prev - 1.0) * 100.0, 2))
     up_days = sum(1 for c in changes if c > 0)
     down_days = sum(1 for c in changes if c < 0)
-    high = max(_safe_float(v) for v in tail["high"]) if "high" in tail.columns else closes[-1]
-    low = min(_safe_float(v) for v in tail["low"]) if "low" in tail.columns else closes[-1]
+    high = max(safe_float(v) for v in tail["high"]) if "high" in tail.columns else closes[-1]
+    low = min(safe_float(v) for v in tail["low"]) if "low" in tail.columns else closes[-1]
     return {
         "days": len(tail),
         "up_days": up_days,
@@ -232,6 +206,39 @@ def _kline_pattern(df: pd.DataFrame, days: int = 3) -> Dict[str, Any]:
         "range_high": round(high, 2),
         "range_low": round(low, 2),
     }
+
+
+def _compute_period_changes(df: pd.DataFrame, period: str = "W", n: int = 8) -> List[float]:
+    """将日线数据按周/月聚合，返回最近 n 个周期的环比涨跌幅（fail-open，数据不足时返回空列表）。
+
+    Args:
+        df: 日线 DataFrame，必须包含 'date'（str）和 'close'（float）列。
+        period: 周期类型，'W' = 周，'M' = 月。
+        n: 返回最近 n 个周期的涨跌幅。
+
+    Returns:
+        长度 ≤ n 的涨跌幅列表（百分比，保留2位小数），最新周期在末尾。
+    """
+    try:
+        if df is None or len(df) < 2:
+            return []
+        tmp = df.copy()
+        tmp["date"] = pd.to_datetime(tmp["date"])
+        freq = "M" if period.upper().startswith("M") else "W"
+        grouped = tmp.groupby(tmp["date"].dt.to_period(freq))["close"].last().dropna()
+        if len(grouped) < 2:
+            return []
+        closes = grouped.values[-(n + 1):]
+        changes = []
+        for i in range(1, len(closes)):
+            prev = safe_float(closes[i - 1])
+            cur = safe_float(closes[i])
+            if prev > 0:
+                changes.append(round((cur / prev - 1.0) * 100.0, 2))
+        return changes[-n:]
+    except Exception:  # noqa: BLE001 - fail-open，多周期聚合失败不影响主流程
+        return []
+
 
 
 def _short_summary(index: Dict[str, Any]) -> str:
@@ -299,10 +306,10 @@ class MarketReviewService:
             logger.warning("[MarketReview] 指数 %s K线引擎预测失败: %s", spec["name"], exc)
             pred_result = {}
             
-        close = _safe_float(detail.get("current_price"))
-        ma5 = _safe_float(detail.get("ma5"))
-        ma10 = _safe_float(detail.get("ma10"))
-        ma20 = _safe_float(detail.get("ma20"))
+        close = safe_float(detail.get("current_price"))
+        ma5 = safe_float(detail.get("ma5"))
+        ma10 = safe_float(detail.get("ma10"))
+        ma20 = safe_float(detail.get("ma20"))
         # 支撑 / 压力：MA 与自动识别档位合并去重排序
         support = sorted({round(v, 2) for v in [ma5, ma10, ma20] if v > 0} | set(detail.get("support_levels") or []))
         resistance = sorted({round(v, 2) for v in [ma5, ma10, ma20] if v > 0} | set(detail.get("resistance_levels") or []))
@@ -323,18 +330,18 @@ class MarketReviewService:
             "ma5": ma5,
             "ma10": ma10,
             "ma20": ma20,
-            "ma60": _safe_float(detail.get("ma60")),
-            "bias_ma5": _safe_float(detail.get("bias_ma5")),
-            "volume_ratio_5d": _safe_float(detail.get("volume_ratio_5d"), 1.0),
+            "ma60": safe_float(detail.get("ma60")),
+            "bias_ma5": safe_float(detail.get("bias_ma5")),
+            "volume_ratio_5d": safe_float(detail.get("volume_ratio_5d"), 1.0),
             "volume_trend": detail.get("volume_trend", ""),
-            "macd_dif": round(_safe_float(detail.get("macd_dif")), 3),
-            "macd_dea": round(_safe_float(detail.get("macd_dea")), 3),
-            "macd_bar": round(_safe_float(detail.get("macd_bar")), 3),
+            "macd_dif": round(safe_float(detail.get("macd_dif")), 3),
+            "macd_dea": round(safe_float(detail.get("macd_dea")), 3),
+            "macd_bar": round(safe_float(detail.get("macd_bar")), 3),
             "macd_status": _MACD_STATUS_EN.get(detail.get("macd_status", ""), "neutral"),
             "macd_signal": detail.get("macd_signal", ""),
-            "rsi_6": _safe_float(detail.get("rsi_6")),
-            "rsi_12": _safe_float(detail.get("rsi_12")),
-            "rsi_24": _safe_float(detail.get("rsi_24")),
+            "rsi_6": safe_float(detail.get("rsi_6")),
+            "rsi_12": safe_float(detail.get("rsi_12")),
+            "rsi_24": safe_float(detail.get("rsi_24")),
             "rsi_status": detail.get("rsi_status", ""),
             "rsi_signal": detail.get("rsi_signal", ""),
             "support_levels": support[-4:],
@@ -347,10 +354,14 @@ class MarketReviewService:
             "kline_stop_loss": pred_result.get("stop_loss"),
             "kline_target_price": pred_result.get("target_price"),
             "kline_rr_ratio": pred_result.get("rr_ratio"),
+            # 多周期聚合（周/月涨跌幅列表，供前端多周期视图使用；基于已有日线数据，无额外网络请求）
+            "week_changes": _compute_period_changes(df, period="W", n=8),
+            "month_changes": _compute_period_changes(df, period="M", n=3),
             "summary": "",
         }
         item["summary"] = _short_summary(item)
         return item
+
 
     def _collect_index_technicals(self) -> List[Dict[str, Any]]:
         results = []
@@ -380,12 +391,12 @@ class MarketReviewService:
             if not stats:
                 return None
             return {
-                "up_count": int(_safe_float(stats.get("up_count"))),
-                "down_count": int(_safe_float(stats.get("down_count"))),
-                "flat_count": int(_safe_float(stats.get("flat_count"))),
-                "limit_up_count": int(_safe_float(stats.get("limit_up_count"))),
-                "limit_down_count": int(_safe_float(stats.get("limit_down_count"))),
-                "total_amount": round(_safe_float(stats.get("total_amount")), 2),
+                "up_count": int(safe_float(stats.get("up_count"))),
+                "down_count": int(safe_float(stats.get("down_count"))),
+                "flat_count": int(safe_float(stats.get("flat_count"))),
+                "limit_up_count": int(safe_float(stats.get("limit_up_count"))),
+                "limit_down_count": int(safe_float(stats.get("limit_down_count"))),
+                "total_amount": round(safe_float(stats.get("total_amount")), 2),
             }
         except Exception as exc:  # noqa: BLE001 - fail-open
             logger.warning("[MarketReview] 市场统计采集失败: %s", exc)
@@ -408,9 +419,9 @@ class MarketReviewService:
             row = df.iloc[-1]
             return {
                 "trade_date": str(row.get("信用交易日期", "")),
-                "margin_balance": round(_safe_float(row.get("融资融券余额")), 2),  # 元
-                "financing_balance": round(_safe_float(row.get("融资余额")), 2),
-                "financing_buy": round(_safe_float(row.get("融资买入额")), 2),
+                "margin_balance": round(safe_float(row.get("融资融券余额")), 2),  # 元
+                "financing_balance": round(safe_float(row.get("融资余额")), 2),
+                "financing_buy": round(safe_float(row.get("融资买入额")), 2),
             }
         except Exception as exc:  # noqa: BLE001 - fail-open
             logger.warning("[MarketReview] 融资融券采集失败: %s", exc)
@@ -436,7 +447,7 @@ class MarketReviewService:
                 return {
                     "source": name,
                     "rows": len(df),
-                    "latest": {k: _json_default(v) for k, v in latest_row.items()},
+                    "latest": {k: json_default(v) for k, v in latest_row.items()},
                 }
         except Exception as exc:  # noqa: BLE001 - fail-open
             logger.warning("[MarketReview] 北向资金采集失败: %s", exc)
@@ -480,10 +491,13 @@ class MarketReviewService:
 
         # 3) 资讯高影响个股（全球资讯 → 个股关联）
         try:
-            from src.services.news_stock_link import NewsStockLinkEngine
+            import os
 
+            from src.services.news_stock_link import NewsStockLinkEngine
             linked = _run_async_safe(NewsStockLinkEngine().get_stock_links(
-                lookback_hours=24, min_abs_impact=5, limit=15,
+                lookback_hours=int(os.getenv("MARKET_REVIEW_NEWS_LOOKBACK", "24")),
+                min_abs_impact=int(os.getenv("MARKET_REVIEW_NEWS_MIN_IMPACT", "5")),
+                limit=int(os.getenv("MARKET_REVIEW_NEWS_LIMIT", "15")),
             ))
             for stock in linked.get("stocks", []):
                 _add(stock.get("code", ""), stock.get("name", ""))
@@ -503,22 +517,22 @@ class MarketReviewService:
                 return None
             result = StockTrendAnalyzer().analyze(df, code)
             detail = result.to_dict()
-            close = _safe_float(detail.get("current_price"))
-            support = sorted({round(v, 2) for v in detail.get("support_levels") or []} | {round(_safe_float(detail.get("ma20")), 2)} if _safe_float(detail.get("ma20")) > 0 else set(detail.get("support_levels") or []))
-            resistance = sorted({round(v, 2) for v in detail.get("resistance_levels") or []} | {round(_safe_float(detail.get("ma20")), 2)} if _safe_float(detail.get("ma20")) > 0 else set(detail.get("resistance_levels") or []))
+            close = safe_float(detail.get("current_price"))
+            support = sorted({round(v, 2) for v in detail.get("support_levels") or []} | {round(safe_float(detail.get("ma20")), 2)} if safe_float(detail.get("ma20")) > 0 else set(detail.get("support_levels") or []))
+            resistance = sorted({round(v, 2) for v in detail.get("resistance_levels") or []} | {round(safe_float(detail.get("ma20")), 2)} if safe_float(detail.get("ma20")) > 0 else set(detail.get("resistance_levels") or []))
             return {
                 "close": close,
                 "change_pct": _compute_change_pct(df),
                 "trend": detail.get("trend_status", "CONSOLIDATION"),
                 "ma_alignment": detail.get("ma_alignment", ""),
-                "ma5": _safe_float(detail.get("ma5")),
-                "ma10": _safe_float(detail.get("ma10")),
-                "ma20": _safe_float(detail.get("ma20")),
-                "volume_ratio_5d": _safe_float(detail.get("volume_ratio_5d"), 1.0),
+                "ma5": safe_float(detail.get("ma5")),
+                "ma10": safe_float(detail.get("ma10")),
+                "ma20": safe_float(detail.get("ma20")),
+                "volume_ratio_5d": safe_float(detail.get("volume_ratio_5d"), 1.0),
                 "volume_trend": detail.get("volume_trend", ""),
                 "macd_signal": detail.get("macd_signal", ""),
-                "rsi_6": _safe_float(detail.get("rsi_6")),
-                "rsi_12": _safe_float(detail.get("rsi_12")),
+                "rsi_6": safe_float(detail.get("rsi_6")),
+                "rsi_12": safe_float(detail.get("rsi_12")),
                 "rsi_status": detail.get("rsi_status", ""),
                 "support_levels": support[-3:],
                 "resistance_levels": resistance[:3],
@@ -541,7 +555,7 @@ class MarketReviewService:
         value: Optional[Dict[str, Any]],
     ) -> Dict[str, Any]:
         """融合技术面 × 资讯面 × 价值面，输出短期/中期预测与关键价位。"""
-        tech_score = _safe_float((tech or {}).get("signal_score"), 50.0)
+        tech_score = safe_float((tech or {}).get("signal_score"), 50.0)
         short_score = _fuse_score(tech_score, news, value, SHORT_TERM_WEIGHTS)
         medium_score = _fuse_score(tech_score, news, value, MEDIUM_TERM_WEIGHTS)
         short_dir = _direction_label(short_score)
@@ -550,9 +564,9 @@ class MarketReviewService:
         # 关键价位：支撑 / 压力 / 参考止损
         support = (tech or {}).get("support_levels") or []
         resistance = (tech or {}).get("resistance_levels") or []
-        close = _safe_float((tech or {}).get("close"))
+        close = safe_float((tech or {}).get("close"))
         # 止损口径：ATR 波动率感知（2×ATR），至少保留 5% 缓冲，避免低波动标的被噪声扫损
-        atr = _safe_float((tech or {}).get("atr"))
+        atr = safe_float((tech or {}).get("atr"))
         if close > 0:
             if atr > 0:
                 stop = round(close - max(2 * atr, close * 0.05), 2)
@@ -567,7 +581,7 @@ class MarketReviewService:
             if f not in risks:
                 risks.append(f)
         if news and news.get("stance") == "偏空警惕":
-            risks.append("全球资讯面偏空（资讯影响 %.1f）" % _safe_float(news.get("news_impact")))
+            risks.append("全球资讯面偏空（资讯影响 %.1f）" % safe_float(news.get("news_impact")))
         if value and value.get("rating") == "low":
             risks.append("价值评级为低价值（不宜持有）")
         risks = risks[:4]
@@ -580,7 +594,7 @@ class MarketReviewService:
                 reasons.append(tech["volume_trend"])
         if news and news.get("news_count", 0) > 0:
             reasons.append("全球资讯关联 %d 条，影响 %+.1f" % (
-                news.get("news_count", 0), _safe_float(news.get("news_impact")),
+                news.get("news_count", 0), safe_float(news.get("news_impact")),
             ))
         if value and value.get("rating"):
             reasons.append("价值评级 %s" % value.get("rating_label", value["rating"]))
@@ -592,7 +606,7 @@ class MarketReviewService:
             "close": close,
             "tech_score": round(tech_score, 1),
             "news_count": (news or {}).get("news_count", 0),
-            "news_impact": round(_safe_float((news or {}).get("news_impact")), 2),
+            "news_impact": round(safe_float((news or {}).get("news_impact")), 2),
             "value_rating": (value or {}).get("rating"),
             "value_rating_label": (value or {}).get("rating_label"),
             "short_term": {"direction": short_dir, "score": round(short_score, 3)},
@@ -703,7 +717,7 @@ class MarketReviewService:
         # 五、投资策略建议（整合）
         strategy = self._build_strategy(
             (pre_market or {}).get("risk_posture", "neutral"),
-            _safe_float((pre_market or {}).get("global_score")),
+            safe_float((pre_market or {}).get("global_score")),
             index_technicals,
             stock_forecasts,
             sentiment,
@@ -758,7 +772,7 @@ class MarketReviewService:
         if not indices:
             return "指数技术面数据暂不可用。"
         lines = [_short_summary(i) for i in indices]
-        avg_score = sum(_safe_float(i.get("signal_score"), 50) for i in indices) / len(indices)
+        avg_score = sum(safe_float(i.get("signal_score"), 50) for i in indices) / len(indices)
         tone = "整体偏强" if avg_score >= 60 else "整体偏弱" if avg_score <= 40 else "整体中性"
         return " ".join(lines) + f" 综合技术评分 {avg_score:.0f}，{tone}。"
 
@@ -800,7 +814,7 @@ class MarketReviewService:
         """整合投资策略：仓位 / 配置比例 / 重点方向 / 风险控制。"""
         posture_cn = {"risk_on": "偏多", "risk_off": "偏空", "neutral": "中性"}.get(posture, "中性")
         tech_avg = (
-            sum(_safe_float(i.get("signal_score"), 50) for i in indices) / len(indices)
+            sum(safe_float(i.get("signal_score"), 50) for i in indices) / len(indices)
             if indices else 50.0
         )
         bullish_count = sum(1 for f in forecasts if f["short_term"]["direction"] == "看多")
@@ -840,6 +854,17 @@ class MarketReviewService:
     # ------------------------------------------------------------------
     # 持久化与对外接口
     # ------------------------------------------------------------------
+    def _market_regime_for(self, record_date: date) -> Dict[str, Any]:
+        """市场 regime 单一输出（与盯盘执行/台账共用口径，失败 fail-open）。"""
+        try:
+            from src.services.quant.market_regime import MarketRegimeService
+
+            return MarketRegimeService().get_regime(record_date)
+        except Exception as exc:  # noqa: BLE001 - regime 缺失不影响报告主体
+            logger.warning("[MarketReview] regime 标注失败 %s: %s", record_date, exc)
+            return {"regime": None, "label": "数据不足", "score": 0.0,
+                    "confidence": 0.0, "fallback": True, "features": {}}
+
     def _get_by_date(self, record_date: date) -> Optional[MarketReviewAnalysis]:
         try:
             with self.db.get_session() as session:
@@ -905,11 +930,12 @@ class MarketReviewService:
         stock_forecasts = self._analyze_stocks(candidates)
 
         posture = (pre_market or {}).get("risk_posture", "neutral")
-        global_score = _safe_float((pre_market or {}).get("global_score"))
+        global_score = safe_float((pre_market or {}).get("global_score"))
         report = self._build_report(
             pre_market, index_technicals, sentiment, stock_forecasts, collected_at,
             degraded_stock_pool=degraded_stock_pool,
         )
+        report["market_regime"] = self._market_regime_for(target_date)
 
         payload = {
             "record_date": target_date.isoformat(),
@@ -932,7 +958,7 @@ class MarketReviewService:
                     if existing is not None:
                         existing.risk_posture = posture
                         existing.global_score = global_score
-                        existing.payload = json.dumps(payload, ensure_ascii=False, default=_json_default)
+                        existing.payload = json.dumps(payload, ensure_ascii=False, default=json_default)
                         session.commit()
                         session.refresh(existing)
                         result = existing.to_dict()
@@ -942,7 +968,7 @@ class MarketReviewService:
                     record_date=target_date,
                     risk_posture=posture,
                     global_score=global_score,
-                    payload=json.dumps(payload, ensure_ascii=False, default=_json_default),
+                    payload=json.dumps(payload, ensure_ascii=False, default=json_default),
                 )
                 session.add(row)
                 session.commit()

@@ -16,25 +16,25 @@
 - 技术指标在后端计算（MACD/RSI/MA），减少前端计算压力
 """
 
+import concurrent.futures
 import logging
 import math
 from datetime import datetime, timedelta
 from threading import RLock
 from typing import Any, Dict, List, Optional, Tuple
-import concurrent.futures
 
 import pandas as pd
-from fastapi import APIRouter, HTTPException, Query, Body, Path
+from fastapi import APIRouter, Body, HTTPException, Path, Query
 from starlette.concurrency import run_in_threadpool
 
 from api.v1.schemas.kline import (
+    ChipDistributionInfo,
     KLineBar,
     KLinePeriodData,
     MultiPeriodKLineResponse,
     RealtimeQuote,
     RealtimeQuoteResponse,
     TechnicalScore,
-    ChipDistributionInfo,
 )
 
 logger = logging.getLogger(__name__)
@@ -83,10 +83,13 @@ def _get_cache_ttl(period: str) -> float:
 def _get_cache_ttl_for_key(key: str) -> float:
     """根据 key 前缀或 period 段确定 TTL。
     - realtime:XXX       → 10 秒
+    - chip:XXX           → 600 秒（10分钟）
     - kline:CODE:period  → 由 period 决定
     """
     if key.startswith("realtime:"):
         return _REALTIME_CACHE_TTL
+    if key.startswith("chip:"):
+        return 600.0
     parts = key.split(":")
     period = parts[2] if len(parts) >= 3 else "day"
     return _get_cache_ttl(period)
@@ -149,14 +152,36 @@ def _calc_rsi(close: pd.Series, period: int = 14) -> pd.Series:
     return rsi.round(2)
 
 
+def _calc_kdj(
+    high: pd.Series,
+    low: pd.Series,
+    close: pd.Series,
+    n: int = 9,
+    k_smooth: int = 3,
+    d_smooth: int = 3,
+) -> Tuple[pd.Series, pd.Series, pd.Series]:
+    """标准 KDJ(9,3,3)：RSV → K(SMA) → D(SMA) → J = 3K - 2D"""
+    low_n = low.rolling(n, min_periods=1).min()
+    high_n = high.rolling(n, min_periods=1).max()
+    rng = (high_n - low_n).replace(0, float("nan"))
+    rsv = ((close - low_n) / rng * 100).fillna(50.0)
+    k = rsv.ewm(alpha=1 / k_smooth, adjust=False).mean()
+    d = k.ewm(alpha=1 / d_smooth, adjust=False).mean()
+    j = 3 * k - 2 * d
+    return k.round(2), d.round(2), j.round(2)
+
+
 def _enrich_df_with_indicators(df: pd.DataFrame) -> pd.DataFrame:
-    """为标准日线 DataFrame 补充 MACD / RSI 指标列"""
-    if df.empty or "close" not in df.columns:
+    """为标准 K 线 DataFrame 补充 MACD / RSI / KDJ / MA 指标列"""
+    if df.empty or "close" not in df.columns or "high" not in df.columns or "low" not in df.columns:
         return df
     df = df.copy()
     close = df["close"].astype(float)
     df["macd"], df["macd_signal"], df["macd_hist"] = _calc_macd(close)
     df["rsi"] = _calc_rsi(close)
+    high = df["high"].astype(float)
+    low = df["low"].astype(float)
+    df["kdj_k"], df["kdj_d"], df["kdj_j"] = _calc_kdj(high, low, close)
     # MA 系列
     for n in (5, 10, 20):
         col = f"ma{n}"
@@ -185,6 +210,9 @@ def _compute_technical_score(df: pd.DataFrame) -> TechnicalScore:
     macd_v = _safe(last.get("macd"))
     macd_sig = _safe(last.get("macd_signal"))
     rsi_v = _safe(last.get("rsi"))
+    kdj_k_v = _safe(last.get("kdj_k"))
+    kdj_d_v = _safe(last.get("kdj_d"))
+    kdj_j_v = _safe(last.get("kdj_j"))
 
     # MA 排列
     ma_alignment = "mixed"
@@ -204,7 +232,7 @@ def _compute_technical_score(df: pd.DataFrame) -> TechnicalScore:
         elif macd_v < macd_sig:
             macd_status = "death_cross"
 
-    # RSI 状态
+    # RSI 状态（rsi_v 可能因数据量不足/NaN 为 None，须显式判空避免比较崩溃）
     rsi_status = "neutral"
     if rsi_v is not None:
         if rsi_v >= 70:
@@ -215,6 +243,19 @@ def _compute_technical_score(df: pd.DataFrame) -> TechnicalScore:
             rsi_status = "bullish"
         elif rsi_v <= 45:
             rsi_status = "bearish"
+
+    # KDJ 状态（K/D 相对位置 = 金叉/死叉；K/D 高低位 = 超买/超卖）
+    kdj_status = "neutral"
+    if kdj_k_v is not None and kdj_d_v is not None:
+        if kdj_k_v > kdj_d_v:
+            kdj_status = "golden_cross"
+        elif kdj_k_v < kdj_d_v:
+            kdj_status = "death_cross"
+        if kdj_j_v is not None:
+            if kdj_j_v >= 100 or kdj_k_v >= 80:
+                kdj_status = "overbought"
+            elif kdj_j_v <= 0 or kdj_k_v <= 20:
+                kdj_status = "oversold"
 
     # 乖离率
     bias_pct: Optional[float] = None
@@ -238,6 +279,10 @@ def _compute_technical_score(df: pd.DataFrame) -> TechnicalScore:
         momentum_score += 10
     elif rsi_status == "bearish":
         momentum_score -= 10
+    if kdj_status == "golden_cross":
+        momentum_score += 5
+    elif kdj_status == "death_cross":
+        momentum_score -= 5
     momentum_score = max(0.0, min(100.0, momentum_score))
 
     composite = round((trend_score * 0.6 + momentum_score * 0.4), 1)
@@ -250,6 +295,7 @@ def _compute_technical_score(df: pd.DataFrame) -> TechnicalScore:
         ma_alignment=ma_alignment,
         macd_status=macd_status,
         rsi_status=rsi_status,
+        kdj_status=kdj_status,
     )
 
 
@@ -328,6 +374,9 @@ def _df_to_bars(
             macd_signal=_safe_float(_col("macd_signal", i)),
             macd_hist=_safe_float(_col("macd_hist", i)),
             rsi=_safe_float(_col("rsi", i)),
+            kdj_k=_safe_float(_col("kdj_k", i)),
+            kdj_d=_safe_float(_col("kdj_d", i)),
+            kdj_j=_safe_float(_col("kdj_j", i)),
             volume_ratio=_safe_float(_col("volume_ratio", i)),
             sentiment_score=report_info.get("sentiment_score"),
             action=report_info.get("action"),
@@ -368,11 +417,20 @@ def _fetch_daily_bars(stock_code: str, days: int) -> Tuple[Optional[pd.DataFrame
 
 
 def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
-    """获取分钟线数据（引入 efinance 与 akshare 双通道 Fallback 及后缀剥离）"""
+    """获取分钟线数据（对 1min 分时优先使用腾讯极速 API，其余按 efinance / akshare 依次 Fallback）"""
     from data_provider.base import normalize_stock_code
     clean_code = normalize_stock_code(stock_code)
 
-    # 1. 优先尝试使用 efinance 获取分钟 K 线
+    # 0. 对 1min 分时图优先使用腾讯极速接口（耗时仅 30-50ms，远快于 efinance 的 2.5s）
+    if period == "1min":
+        try:
+            df, tsrc = _fetch_tencent_minute_bars(clean_code, period)
+            if df is not None and not df.empty:
+                return df, tsrc
+        except Exception as ten_err:
+            logger.debug("[KLine] 腾讯 1min 分时极速通道未命中 %s: %s", clean_code, ten_err)
+
+    # 1. 尝试使用 efinance 获取分钟 K 线
     try:
         import efinance as ef
         ef_period_map = {"60min": 60, "30min": 30, "15min": 15, "5min": 5, "1min": 1}
@@ -386,7 +444,7 @@ def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optiona
                 klt=klt,
                 fqt=1  # 前复权
             ),
-            timeout=8.0
+            timeout=5.0
         )
         if df is not None and not df.empty:
             df = df.rename(columns={
@@ -432,13 +490,14 @@ def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optiona
     except Exception as ak_err:
         logger.warning("[KLine] akshare 获取分钟线失败 %s %s: %s", clean_code, period, ak_err)
 
-    # 3. 兜底通道：腾讯（东财接口被风控断连时仍可用）
-    try:
-        df, tsrc = _fetch_tencent_minute_bars(clean_code, period)
-        if df is not None and not df.empty:
-            return df, tsrc
-    except Exception as ten_err:
-        logger.warning("[KLine] tencent 获取分钟线失败 %s %s: %s", clean_code, period, ten_err)
+    # 3. 兜底通道：腾讯（非 1min 的其它分钟线）
+    if period != "1min":
+        try:
+            df, tsrc = _fetch_tencent_minute_bars(clean_code, period)
+            if df is not None and not df.empty:
+                return df, tsrc
+        except Exception as ten_err:
+            logger.warning("[KLine] tencent 获取分钟线失败 %s %s: %s", clean_code, period, ten_err)
 
     return None, "error"
 
@@ -563,8 +622,8 @@ def _fetch_week_month_bars(stock_code: str, period: str, days: int) -> Tuple[Opt
 def _load_report_annotations(stock_code: str) -> Dict[str, Dict]:
     """从数据库加载该股票的历史 AI 分析记录，按日期索引"""
     try:
-        from src.storage import DatabaseManager
         from src.services.history_service import HistoryService
+        from src.storage import DatabaseManager
         db = DatabaseManager.get_instance()
         svc = HistoryService(db)
         items = svc.get_stock_history(stock_code, limit=500)
@@ -594,7 +653,12 @@ def _get_stock_name(stock_code: str) -> Optional[str]:
 
 
 def _fetch_chip_data(stock_code: str) -> Optional[ChipDistributionInfo]:
-    """并发获取筹码分布数据，4 秒内没有结果则返回 None（不阻塞 K 线主流程）"""
+    """并发获取筹码分布数据（带 10 分钟缓存与 0.8 秒超时，防主接口阻塞）"""
+    cache_key = f"chip:{stock_code}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     import concurrent.futures
     def _do_fetch():
         try:
@@ -613,20 +677,28 @@ def _fetch_chip_data(stock_code: str) -> Optional[ChipDistributionInfo]:
                 concentration_90=chip.concentration_90 or None,
                 source=chip.source,
                 date=chip.date or None,
+                main_force_trend=chip.main_force_trend or None,
+                main_force_desc=chip.main_force_desc or None,
+                main_force_score=chip.main_force_score,
             )
         except Exception as exc:
             logger.debug("[KLine] 筹码数据获取失败 %s: %s", stock_code, exc)
             return None
 
+    res: Optional[ChipDistributionInfo] = None
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
             future = executor.submit(_do_fetch)
-            return future.result(timeout=4)
+            res = future.result(timeout=0.8)
     except concurrent.futures.TimeoutError:
         logger.debug("[KLine] 筹码数据超时 %s", stock_code)
-        return None
+        res = None
     except Exception:
-        return None
+        res = None
+
+    if res is not None:
+        _cache_set(cache_key, res)
+    return res
 
 # ────────────────────────────────────────────────────────────────────────────
 # GET /api/v1/analysis/kline/{stock_code}

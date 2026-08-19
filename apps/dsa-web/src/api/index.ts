@@ -19,6 +19,9 @@ const apiClient = axios.create({
 const IDEMPOTENT_METHODS = new Set(['get', 'head', 'options', 'put', 'delete']);
 const MAX_NETWORK_RETRY = 2;
 const NETWORK_RETRY_DELAYS = [600, 1600];
+// 网络切换（ERR_NETWORK_CHANGED）后链路恢复通常需要 2-5s，
+// 用更长重试间隔提高切换场景恢复率，避免切换瞬间重试必败刷屏。
+const NETWORK_CHANGED_RETRY_DELAYS = [1500, 3500];
 
 // 全局网络异常弹窗冷却：短时间多个请求同时失败只弹一次，避免频繁打断浏览。
 const NETWORK_ALERT_COOLDOWN_MS = 10_000;
@@ -32,6 +35,7 @@ const NETWORK_ERROR_CODES = new Set([
   'ERR_CONNECTION_REFUSED',
   'ERR_CONNECTION_TIMED_OUT',
   'ERR_NAME_NOT_RESOLVED',
+  'ERR_NETWORK_CHANGED', // 移动网络/Wi-Fi 切换时浏览器中止请求，属可自动恢复的瞬时故障
 ]);
 
 let lastNetworkAlertShownAt = 0;
@@ -124,7 +128,9 @@ apiClient.interceptors.response.use(
       isIdempotentMethod(config) &&
       retryCount < MAX_NETWORK_RETRY
     ) {
-      const delay = NETWORK_RETRY_DELAYS[retryCount] ?? NETWORK_RETRY_DELAYS[NETWORK_RETRY_DELAYS.length - 1];
+      const errorCode = (error as { code?: string })?.code;
+      const delays = errorCode === 'ERR_NETWORK_CHANGED' ? NETWORK_CHANGED_RETRY_DELAYS : NETWORK_RETRY_DELAYS;
+      const delay = delays[retryCount] ?? delays[delays.length - 1];
       await sleep(delay);
       return apiClient.request({ ...config, __retryCount: retryCount + 1 });
     }

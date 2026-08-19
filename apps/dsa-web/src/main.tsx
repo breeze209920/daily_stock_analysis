@@ -13,7 +13,9 @@ if (typeof window !== 'undefined') {
     const msg = (event.reason?.message ?? String(event.reason ?? '')).toLowerCase();
     if (
       msg.includes('message channel closed') ||
-      msg.includes('listener indicated an asynchronous response')
+      msg.includes('listener indicated an asynchronous response') ||
+      msg.includes('only the active worker can claim clients') ||
+      msg.includes('invalidstateerror')
     ) {
       event.preventDefault();
       // 在一些浏览器中，即使 preventDefault 也可能会抛出到控制台
@@ -27,7 +29,9 @@ if (typeof window !== 'undefined') {
                 (args[0] instanceof Error ? args[0].message.toLowerCase() : '');
     if (
       msg.includes('message channel closed') ||
-      msg.includes('listener indicated an asynchronous response')
+      msg.includes('listener indicated an asynchronous response') ||
+      msg.includes('only the active worker can claim clients') ||
+      msg.includes('invalidstateerror')
     ) {
       return;
     }

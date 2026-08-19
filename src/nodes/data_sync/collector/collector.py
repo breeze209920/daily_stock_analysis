@@ -11,13 +11,13 @@
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional, Type
 from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Type
 
-from .types import NewsItem, CollectResult
 from .dedup import DeduplicationEngine, QuickDeduplicator
-from .storage import NewsStorage
 from .sources.base import BaseSource
+from .storage import NewsStorage
+from .types import CollectResult, NewsItem
 
 
 class BaseNewsCollector:

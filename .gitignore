@@ -98,3 +98,6 @@ apps/dsa-web/coverage/
 apps/dsa-web/check_local.mjs
 apps/dsa-web/numin_tmp.js
 node_modules/
+
+# 部署指纹（打包时由 scripts/generate_deploy_info.py 生成，不提交）
+/src/deploy_info.json

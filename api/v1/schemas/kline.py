@@ -6,6 +6,7 @@
 """
 
 from typing import List, Optional
+
 from pydantic import BaseModel, Field
 
 
@@ -20,6 +21,9 @@ class ChipDistributionInfo(BaseModel):
     concentration_90: Optional[float] = Field(None, description="90%筹码集中度")
     source: Optional[str] = Field(None, description="数据来源：akshare/estimated_from_kline")
     date: Optional[str] = Field(None, description="数据日期")
+    main_force_trend: Optional[str] = Field(None, description="主力持仓动向：accumulating/distributing/neutral")
+    main_force_desc: Optional[str] = Field(None, description="主力持仓动向描述")
+    main_force_score: Optional[float] = Field(None, description="主力动向评分：-1（派发）~ +1（吸筹）")
 
 class KLineBar(BaseModel):
     """单根 K 线数据"""
@@ -39,6 +43,9 @@ class KLineBar(BaseModel):
     macd_signal: Optional[float] = Field(None, description="MACD DEA 信号线")
     macd_hist: Optional[float] = Field(None, description="MACD 柱（MACD Bar）")
     rsi: Optional[float] = Field(None, description="RSI(14)")
+    kdj_k: Optional[float] = Field(None, description="KDJ K 值")
+    kdj_d: Optional[float] = Field(None, description="KDJ D 值")
+    kdj_j: Optional[float] = Field(None, description="KDJ J 值")
     volume_ratio: Optional[float] = Field(None, description="量比")
     # 分析结果标注（可选，有历史分析记录时填充）
     sentiment_score: Optional[int] = Field(None, description="AI 情绪分值（0-100）")
@@ -56,6 +63,7 @@ class TechnicalScore(BaseModel):
     ma_alignment: Optional[str] = Field(None, description="均线排列状态：bullish/bearish/mixed")
     macd_status: Optional[str] = Field(None, description="MACD 状态：golden_cross/death_cross/neutral（金叉/死叉以 DIF 与 DEA 相对位置判定）")
     rsi_status: Optional[str] = Field(None, description="RSI 状态：overbought/oversold/bullish/bearish/neutral")
+    kdj_status: Optional[str] = Field(None, description="KDJ 状态：golden_cross/death_cross/overbought/oversold/neutral")
 
 
 class KLinePeriodData(BaseModel):

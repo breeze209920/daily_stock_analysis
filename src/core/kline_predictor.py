@@ -1,9 +1,11 @@
 import hashlib
 import logging
-import os
 from typing import Any, Dict, List, Optional, Tuple
-import pandas as pd
+
 import numpy as np
+import pandas as pd
+
+from src.utils.data_processing import env_float
 
 logger = logging.getLogger(__name__)
 
@@ -17,22 +19,15 @@ DEFAULT_CLIMAX_PCTB_THRESHOLD = 0.9
 DEFAULT_CLIMAX_NEAR_HIGH_PCT = 0.98
 
 
-def _env_float(name: str, default: float) -> float:
-    try:
-        return float(os.environ.get(name, ""))
-    except (TypeError, ValueError):
-        return default
-
-
-# 操作信号 → 方向漂移锚定（%/日）：引擎价格外推的方向基准
+# 操作信号 → 方向漂移锚定（%/日）：引擎价格外推的方向基准 (v3.6 实盘校准)
 _ACTION_DRIFT_PCT = {
-    "strong_buy": 0.45,
-    "buy": 0.28,
-    "hold": 0.08,
-    "watch": -0.18,
-    "reduce": -0.35,
-    "sell": -0.45,
-    "strong_sell": -0.60,
+    "strong_buy": 1.10,
+    "buy": 0.70,
+    "hold": 0.15,
+    "watch": -0.45,
+    "reduce": -0.80,
+    "sell": -1.20,
+    "strong_sell": -1.60,
 }
 
 # 动作中文名（用于可解释文案）
@@ -95,17 +90,17 @@ class KLinePredictor:
         self.climax_ret3_threshold = (
             climax_ret3_threshold
             if climax_ret3_threshold is not None
-            else _env_float("KLINE_CLIMAX_RET3_THRESHOLD", DEFAULT_CLIMAX_RET3_THRESHOLD)
+            else env_float("KLINE_CLIMAX_RET3_THRESHOLD", DEFAULT_CLIMAX_RET3_THRESHOLD)
         )
         self.climax_pctb_threshold = (
             climax_pctb_threshold
             if climax_pctb_threshold is not None
-            else _env_float("KLINE_CLIMAX_PCTB_THRESHOLD", DEFAULT_CLIMAX_PCTB_THRESHOLD)
+            else env_float("KLINE_CLIMAX_PCTB_THRESHOLD", DEFAULT_CLIMAX_PCTB_THRESHOLD)
         )
         self.climax_near_high_pct = (
             climax_near_high_pct
             if climax_near_high_pct is not None
-            else _env_float("KLINE_CLIMAX_NEAR_HIGH_PCT", DEFAULT_CLIMAX_NEAR_HIGH_PCT)
+            else env_float("KLINE_CLIMAX_NEAR_HIGH_PCT", DEFAULT_CLIMAX_NEAR_HIGH_PCT)
         )
 
     @staticmethod
@@ -164,19 +159,19 @@ class KLinePredictor:
         detail: List[str],
     ) -> float:
         """强共振档（score>=80）情绪高潮降级：
-        1 旗标 -8 分；2 旗标降级中性（50）；3+ 旗标转偏空（32）。
+        1 旗标 -6 分；2 旗标降级中性（52）；3+ 旗标降级中性防守（48，提示等回踩不追高）。
         非强共振档（<80）不受影响，避免误伤 60-79 正常买点。
         """
         if score < 80 or climax_flags <= 0:
             return score
         if climax_flags == 1:
             detail.append("强共振但情绪升温(1旗标)，评分略降")
-            return score - 8.0
+            return score - 6.0
         if climax_flags == 2:
             detail.append("强共振遇情绪高潮(2旗标)，降级中性等回踩")
-            return 50.0
-        detail.append(f"强共振深度情绪高潮({climax_flags}旗标)，转偏空防回调")
-        return 32.0
+            return 52.0
+        detail.append(f"强共振深度情绪高潮({climax_flags}旗标)，不宜追高，中性防守等回踩")
+        return 48.0
 
     # ────────────────────────────────────────────────────────────────────────
     # 指标计算（与 v2.0 一致）
@@ -188,8 +183,11 @@ class KLinePredictor:
 
         close, high, low, vol = df['close'], df['high'], df['low'], df['volume']
 
-        # 1. MA20 & Slope
+        # 1. MA 均线系统 (MA5, MA10, MA20, MA60) & Slope
+        df['ma5'] = close.rolling(5).mean()
+        df['ma10'] = close.rolling(10).mean()
         df['ma20'] = close.rolling(20).mean()
+        df['ma60'] = close.rolling(60, min_periods=20).mean()
         df['ma20_slope'] = df['ma20'].diff(3)
 
         # 2. Bollinger Bands
@@ -224,9 +222,11 @@ class KLinePredictor:
         df['kdj_d'] = df['kdj_k'].ewm(com=2, adjust=False).mean()
         df['kdj_j'] = 3 * df['kdj_k'] - 2 * df['kdj_d']
 
-        # 6. Vol Ratio
+        # 6. Vol Ratio and Volume MAs (for Volume-Price Divergence check)
         vol_ma5_prev = vol.shift(1).rolling(5).mean()
         df['vol_ratio'] = np.where(vol_ma5_prev == 0, 1.0, vol / vol_ma5_prev)
+        df['vol_ma5'] = vol.rolling(5).mean()
+        df['vol_ma20'] = vol.rolling(20, min_periods=10).mean()
 
         return df
 
@@ -237,37 +237,95 @@ class KLinePredictor:
         if len(df) < 3:
             return "", "中性"
 
-        o, h, l, c = df['open'].iloc[-1], df['high'].iloc[-1], df['low'].iloc[-1], df['close'].iloc[-1]
-        o1, c1 = df['open'].iloc[-2], df['close'].iloc[-2]
+        o, h, low, c = df['open'].iloc[-1], df['high'].iloc[-1], df['low'].iloc[-1], df['close'].iloc[-1]
+        o1, h1, low1, c1 = df['open'].iloc[-2], df['high'].iloc[-2], df['low'].iloc[-2], df['close'].iloc[-2]
         o2, c2 = df['open'].iloc[-3], df['close'].iloc[-3]
 
         body = abs(c - o)
         body1 = abs(c1 - o1)
         body2 = abs(c2 - o2)
-        rng = h - l
+        rng = h - low
+
+        # Position sensing
+        ma20 = df['ma20'].iloc[-1]
+        boll_lower = df['boll_lower'].iloc[-1]
+        boll_upper = df['boll_upper'].iloc[-1]
+
+        is_near_support = (low <= boll_lower * 1.01 or low <= ma20 * 1.01) and c > boll_lower
+        is_near_resistance = (h >= boll_upper * 0.99 or h >= ma20 * 0.99) and c < boll_upper
 
         if rng <= 0:
             return "", "中性"
 
         upper_shadow = h - max(o, c)
-        lower_shadow = min(o, c) - l
+        lower_shadow = min(o, c) - low
 
-        if c > o and c2 < o2 and body1 <= 0.5 * max(body2, 1e-9) and c > (o2 + c2) / 2:
-            return "早晨之星", "看涨"
-        if c < o and c2 > o2 and body1 <= 0.5 * max(body2, 1e-9) and c < (o2 + c2) / 2:
-            return "黄昏之星", "看跌"
-        if c > o and c1 < o1 and c >= max(o1, c1) and o <= min(o1, c1) and body > body1:
-            return "看涨吞没", "看涨"
-        if c < o and c1 > o1 and c <= min(o1, c1) and o >= max(o1, c1) and body > body1:
-            return "看跌吞没", "看跌"
-        if body > 0:
-            if lower_shadow >= 2 * body and upper_shadow <= body:
-                return "锤头线", "看涨"
-            if upper_shadow >= 2 * body and lower_shadow <= body:
-                return "射击之星", "看跌"
-        if body <= 0.1 * rng:
-            return "十字星", "中性"
-        return "", "中性"
+        pattern = ""
+        bias = "中性"
+
+        # 1. 早晨之星 / 黄昏之星
+        if c > o and c2 < o2 and body1 <= 0.3 * max(body2, 1e-9) and c > (o2 + c2) / 2:
+            pattern, bias = "早晨之星", "看涨"
+        elif c < o and c2 > o2 and body1 <= 0.3 * max(body2, 1e-9) and c < (o2 + c2) / 2:
+            pattern, bias = "黄昏之星", "看跌"
+        # 2. 吞没形态
+        elif c > o and c1 < o1 and c >= max(o1, c1) and o <= min(o1, c1) and body > body1:
+            pattern, bias = "看涨吞没", "看涨"
+        elif c < o and c1 > o1 and c <= min(o1, c1) and o >= max(o1, c1) and body > body1:
+            pattern, bias = "看跌吞没", "看跌"
+        # 3. 曙光初现 / 乌云盖顶
+        elif c > o and c1 < o1 and o < c1 and c > (o1 + c1) / 2 and c < o1:
+            pattern, bias = "曙光初现", "看涨"
+        elif c < o and c1 > o1 and o > c1 and c < (o1 + c1) / 2 and c > o1:
+            pattern, bias = "乌云盖顶", "看跌"
+        # 4. 孕线
+        elif c > o and c1 < o1 and c < o1 and o > c1 and body < body1:
+            pattern, bias = "看涨孕线", "看涨"
+        elif c < o and c1 > o1 and c > o1 and o < c1 and body < body1:
+            pattern, bias = "看跌孕线", "看跌"
+        # 5. 平底 / 平顶
+        elif abs(low - low1) / low < 0.002 and is_near_support:
+            pattern, bias = "平底", "看涨"
+        elif abs(h - h1) / h < 0.002 and is_near_resistance:
+            pattern, bias = "平顶", "看跌"
+        # 6. 红三兵 / 三只乌鸦
+        elif c > o and c1 > o1 and c2 > o2 and c > c1 and c1 > c2 and o > o1 and o1 > o2:
+            pattern, bias = "红三兵", "看涨"
+        elif c < o and c1 < o1 and c2 < o2 and c < c1 and c1 < c2 and o < o1 and o1 < o2:
+            pattern, bias = "三只乌鸦", "看跌"
+        # 7. 锤头 / 吊颈 / 射击之星 / 倒锤头
+        elif body > 0:
+            if lower_shadow >= 2 * body and upper_shadow <= 0.2 * body:
+                if is_near_support:
+                    pattern, bias = "锤头线", "看涨"
+                elif is_near_resistance:
+                    pattern, bias = "吊颈线", "看跌"
+            elif upper_shadow >= 2 * body and lower_shadow <= 0.2 * body:
+                if is_near_resistance:
+                    pattern, bias = "射击之星", "看跌"
+                elif is_near_support:
+                    pattern, bias = "倒锤头线", "看涨"
+        # 8. 十字星族
+        if body <= 0.05 * rng and rng > 0.01 * c:
+            if lower_shadow > 3 * upper_shadow and is_near_support:
+                pattern, bias = "蜻蜓十字", "看涨"
+            elif upper_shadow > 3 * lower_shadow and is_near_resistance:
+                pattern, bias = "墓碑十字", "看跌"
+            elif lower_shadow > body and upper_shadow > body:
+                if is_near_support:
+                    pattern, bias = "低位十字星", "看涨"
+                elif is_near_resistance:
+                    pattern, bias = "高位十字星", "看跌"
+                else:
+                    pattern, bias = "十字星", "中性"
+
+        # Position reinforcement
+        if bias == "看涨" and is_near_support:
+            pattern = f"{pattern}(底)"
+        elif bias == "看跌" and is_near_resistance:
+            pattern = f"{pattern}(顶)"
+
+        return pattern, bias
 
     # ────────────────────────────────────────────────────────────────────────
     # 多周期共振：日线 → 周线（W-FRI）指标
@@ -334,9 +392,72 @@ class KLinePredictor:
             return None
 
     # ────────────────────────────────────────────────────────────────────────
-    # 信号评估 v3.1（对称多空 + 多日确认 + 评分/置信度 + 多周期共振）
+    # 量价背离与交易范式识别（v3.4 新增：解决概念性缺陷与左/右侧混淆）
     # ────────────────────────────────────────────────────────────────────────
-    def evaluate_signal(self, df: pd.DataFrame) -> Dict[str, Any]:
+    def _detect_divergence(self, df_ind: pd.DataFrame) -> Tuple[str, str]:
+        """检测近 20 根 K 线的 MACD 与价格顶底背离。"""
+        if len(df_ind) < 15:
+            return "none", ""
+
+        closes = df_ind["close"].tail(20).values
+        hist = df_ind["macd_hist"].tail(20).values
+        if len(closes) < 10:
+            return "none", ""
+
+        # 1. 底背离检测：价格创新低（近5日低点 < 前15日低点），但 MACD Hist 未创新低且明显抬升
+        recent_low_idx = int(np.argmin(closes[-5:]) + 15)
+        prev_low_idx = int(np.argmin(closes[:15]))
+        if closes[recent_low_idx] < closes[prev_low_idx] * 0.985:
+            if hist[recent_low_idx] > hist[prev_low_idx] + 0.02:
+                return "bullish_divergence", "MACD底背离（价格破低但动能抬升，潜伏反抽）"
+
+        # 2. 顶背离检测：价格创新高（近5日高点 > 前15日高点），但 MACD Hist 走低
+        recent_high_idx = int(np.argmax(closes[-5:]) + 15)
+        prev_high_idx = int(np.argmax(closes[:15]))
+        if closes[recent_high_idx] > closes[prev_high_idx] * 1.015:
+            if hist[recent_high_idx] < hist[prev_high_idx] - 0.02:
+                return "bearish_divergence", "MACD顶背离（价格冲高但动能衰竭，警惕见顶）"
+
+        return "none", ""
+
+    def _determine_trade_mode(
+        self,
+        close: float,
+        ma5: float,
+        ma10: float,
+        ma20: float,
+        ma20_slope: float,
+        pct_b: float,
+        pattern_bias: str,
+        divergence: str,
+        big_bear: bool,
+    ) -> Tuple[str, str]:
+        """交易范式分类引擎：
+        - right_trend: 右侧顺势（多头排列，顺势突破，高胜率）
+        - left_reversal: 左侧反抽（超跌超卖/底背离，博反弹，折减防守）
+        - breakdown_bear: 破位走熊（均线空头/大阴线下杀，一票否决）
+        - range_bound: 区间震荡（均线缠绕，均值回归）
+        """
+        if big_bear or (close < ma20 and ma20_slope < 0 and ma5 < ma10 < ma20):
+            return "breakdown_bear", "破位走熊"
+
+        if close >= ma20 and ma5 >= ma10 >= ma20 and close >= ma5:
+            return "right_trend", "右侧顺势"
+
+        if close < ma20:
+            if pct_b <= 0.20 or divergence == "bullish_divergence" or pattern_bias == "看涨":
+                return "left_reversal", "左侧反抽"
+            return "breakdown_bear", "空头偏弱"
+
+        if 0.35 <= pct_b <= 0.65 or abs(ma20_slope) < 0.05:
+            return "range_bound", "区间震荡"
+
+        return "right_trend", "多头整理"
+
+    # ────────────────────────────────────────────────────────────────────────
+    # 信号评估 v3.4（对称多空 + 多周期共振 + 背离检测 + 交易范式划分）
+    # ────────────────────────────────────────────────────────────────────────
+    def evaluate_signal(self, df: pd.DataFrame, market_sentiment: Optional[float] = None, stock_code: Optional[str] = None) -> Dict[str, Any]:
         result: Dict[str, Any] = {
             "action": "hold",
             "reason": "数据不足或无明显信号",
@@ -388,15 +509,33 @@ class KLinePredictor:
         above_ma20_days = int((close_vs_ma20.tail(3) > 0).sum())
         below_ma20_days = int((close_vs_ma20.tail(3) < 0).sum())
 
-        # ── 支撑 / 压力位（局部极值 + MA20 + 布林轨道）─────────────────────
+        # ── 支撑 / 压力位（局部极值 + 分形顶底 + MA20/MA60 + 布林轨道）─────────────
+        ma60 = float(df_ind['ma60'].iloc[-1]) if 'ma60' in df_ind and not pd.isna(df_ind['ma60'].iloc[-1]) else ma20
         support_set: set = {round(ma20, 2)} if ma20 > 0 else set()
         resistance_set: set = {round(ma20, 2)} if ma20 > 0 else set()
+        if ma60 > 0:
+            if close >= ma60:
+                support_set.add(round(ma60, 2))
+            else:
+                resistance_set.add(round(ma60, 2))
         if boll_lower > 0:
             support_set.add(round(boll_lower, 2))
         if boll_upper > 0:
             resistance_set.add(round(boll_upper, 2))
         support_set.add(round(float(df_ind['low'].tail(20).min()), 2))
         resistance_set.add(round(float(df_ind['high'].tail(20).max()), 2))
+
+        # 威廉 5-Bar 分形顶底转折点提取 (Williams Fractal Pivots, 窗口60)
+        if len(df_ind) >= 10:
+            lows_s = df_ind['low'].values
+            highs_s = df_ind['high'].values
+            lookback_f = min(len(df_ind) - 2, 60)
+            for i in range(len(df_ind) - lookback_f, len(df_ind) - 2):
+                if highs_s[i] > highs_s[i-1] and highs_s[i] > highs_s[i-2] and highs_s[i] > highs_s[i+1] and highs_s[i] > highs_s[i+2]:
+                    resistance_set.add(round(float(highs_s[i]), 2))
+                if lows_s[i] < lows_s[i-1] and lows_s[i] < lows_s[i-2] and lows_s[i] < lows_s[i+1] and lows_s[i] < lows_s[i+2]:
+                    support_set.add(round(float(lows_s[i]), 2))
+
         support_levels = sorted(support_set)
         resistance_levels = sorted(resistance_set)
 
@@ -412,14 +551,11 @@ class KLinePredictor:
             "weekly_macd_bullish": bool(weekly_state.get("macd_bullish")),
             "weekly_macd_bearish": bool(weekly_state.get("macd_bearish")),
         }
-        result["support_levels"] = support_levels[-3:]
-        result["resistance_levels"] = resistance_levels[:3]
         result["weekly"] = weekly_state
 
         if pd.isna(ma20) or pd.isna(atr14) or atr14 <= 0 or close <= 0:
             return result
 
-        # ── 复合止损：局部极小值 与 ATR（与 v2.0 一致）────────────────────
         local_min_20 = float(df_ind['low'].tail(20).min())
         abs_stop = close - 2 * atr14
         morph_stop = local_min_20 - 0.5 * atr14
@@ -427,14 +563,74 @@ class KLinePredictor:
         if close - stop_loss < atr14:
             stop_loss = abs_stop
         target_price = close + 3 * atr14
-
         risk = close - stop_loss
         reward = target_price - close
         rr = reward / risk if risk > 0 else 0
-
         result["stop_loss"] = round(stop_loss, 2)
         result["target_price"] = round(target_price, 2)
         result["rr_ratio"] = round(rr, 2)
+
+        big_bear_pct = 0.0
+        last_chg_pct = 0.0
+        recent_pct = df_ind["close"].pct_change().tail(5) * 100.0
+        recent_pct = recent_pct.dropna()
+        if len(recent_pct):
+            big_bear_pct = float(recent_pct.min())
+            last_chg_pct = float(recent_pct.iloc[-1])
+        deep_bear_20cm = big_bear_pct <= -15.0
+        big_bear = big_bear_pct <= -10.0
+        # 高位放量杀跌或单日重挫大阴线（v3.5 实证强化）：
+        # 1) 最新一根K线跌幅 <= -3.5% 且量比 >= 1.3 (放量出逃)
+        # 2) 最新一根K线跌幅 <= -5.0% (重挫大阴线)
+        # 3) 近3日累计跌幅 <= -7.0%
+        ret3_close_pct = (close / float(df_ind['close'].iloc[-4]) - 1.0) * 100.0 if len(df_ind) >= 4 else 0.0
+        heavy_bear_dump = bool(
+            (last_chg_pct <= -3.5 and vol_ratio >= 1.3)
+            or (last_chg_pct <= -5.0)
+            or (ret3_close_pct <= -7.0 and last_chg_pct < 0)
+        )
+
+        # ── 量价背离与交易范式检测（v3.4）───────────────────────────────────
+        divergence, divergence_desc = self._detect_divergence(df_ind)
+        # 计算 5 日与 10 日均线
+        ma5_series = df_ind['close'].rolling(5).mean()
+        ma10_series = df_ind['close'].rolling(10).mean()
+        ma5 = float(ma5_series.iloc[-1]) if len(ma5_series) else close
+        ma10 = float(ma10_series.iloc[-1]) if len(ma10_series) else close
+
+        trade_mode, trade_mode_cn = self._determine_trade_mode(
+            close=close,
+            ma5=ma5,
+            ma10=ma10,
+            ma20=ma20,
+            ma20_slope=ma20_slope,
+            pct_b=pct_b,
+            pattern_bias=pattern_bias,
+            divergence=divergence,
+            big_bear=bool(big_bear or deep_bear_20cm),
+        )
+
+        result["metrics"] = {
+            "close": close, "ma20": ma20, "atr14": atr14,
+            "ma20_slope": round(ma20_slope, 4),
+            "macd_dif": round(macd_dif, 4), "macd_dea": round(macd_dea, 4), "macd_hist": round(macd_hist, 4),
+            "kdj_j": round(kdj_j, 2), "kdj_k": round(kdj_k, 2),
+            "vol_ratio": round(vol_ratio, 2),
+            "boll_pct_b": round(pct_b, 3), "boll_upper": round(boll_upper, 2), "boll_lower": round(boll_lower, 2),
+            "pattern_name": pattern_name, "pattern_bias": pattern_bias,
+            "weekly_trend": weekly_trend,
+            "above_ma20_days": above_ma20_days,
+            "below_ma20_days": below_ma20_days,
+            "trade_mode": trade_mode,
+            "trade_mode_cn": trade_mode_cn,
+            "divergence": divergence,
+        }
+        result["trade_mode"] = trade_mode
+        result["trade_mode_cn"] = trade_mode_cn
+        result["divergence"] = divergence
+        result["divergence_desc"] = divergence_desc
+        result["support_levels"] = support_levels
+        result["resistance_levels"] = resistance_levels
 
         # ── 综合评分（0-100，50 中性）─────────────────────────────────────
         score = 50.0
@@ -486,8 +682,8 @@ class KLinePredictor:
         if rr >= self.rr_threshold:
             score += 4
             detail.append("盈亏比达标")
-        # 乖离修正（v3.2，数据驱动校准）：价格远离 MA20 过大时扣分，
-        # 避免「高位追涨 → 80+ 高分但实际收益为负」的过度自信（分桶校准发现）
+
+        # 乖离修正（v3.2，数据驱动校准）：价格远离 MA20 过大时扣分
         bias_pct = (close - ma20) / ma20 * 100.0 if ma20 > 0 else 0.0
         if bias_pct > 8.0:
             score -= 6
@@ -512,48 +708,90 @@ class KLinePredictor:
             detail.append("周线MACD空头")
 
         # ── 情绪高潮(climax)修正（v3.3，分桶校准驱动）──────────────────
-        # 数据依据：80-100 强共振档内 0/1 个高潮旗标的样本 3 日上涨概率
-        # 50.0%/52.4%（有效多头），2/3/4 个旗标骤降至 42.1%/41.3%/25.7%，
-        # 即「全因子共振 + 情绪升温 = 阶段顶部」（蓝筹均值回归特征）。
         macd_hist_prev3 = float(df_ind['macd_hist'].iloc[-4]) if len(df_ind) >= 4 else macd_hist
         accel = bool(macd_hist > macd_hist_prev3)
-        near_hi = bool(close >= float(df_ind['high'].tail(20).max()) * self.climax_near_high_pct)
+        high_20_val = float(df_ind['high'].tail(20).max())
+        near_hi = bool(high_20_val > 0 and close >= high_20_val * self.climax_near_high_pct)
         ret3_pct = (close / float(df_ind['close'].iloc[-4]) - 1.0) * 100.0 if len(df_ind) >= 4 else 0.0
         climax_flags = self.compute_climax_flags(
             macd_hist=macd_hist,
             macd_hist_prev3=macd_hist_prev3,
             close=close,
-            high_20=float(df_ind['high'].tail(20).max()),
+            high_20=high_20_val,
             ret3_pct=ret3_pct,
             pct_b=pct_b,
             ret3_threshold=self.climax_ret3_threshold,
             pctb_threshold=self.climax_pctb_threshold,
             near_high_pct=self.climax_near_high_pct,
         )
+
         result["metrics"]["climax_flags"] = climax_flags
         result["metrics"]["climax_accel"] = accel
         result["metrics"]["climax_near_high"] = near_hi
         result["metrics"]["climax_ret3_pct"] = round(ret3_pct, 2)
         result["metrics"]["climax_ret3"] = bool(ret3_pct > self.climax_ret3_threshold)
-        # 当前生效阈值透传：台账记录可追溯本次样本用哪套阈值，避免混合口径
         result["metrics"]["climax_ret3_threshold"] = self.climax_ret3_threshold
         result["metrics"]["climax_pctb_threshold"] = self.climax_pctb_threshold
         result["metrics"]["climax_near_high_pct"] = self.climax_near_high_pct
         result["metrics"]["climax_pctb"] = bool(pct_b > self.climax_pctb_threshold)
         result["metrics"]["climax_pctb_val"] = round(float(pct_b), 3)
-        # 修正前评分：供台账区分「强共振人群（>=80 触发修正）」与修正后档位，
-        # 支撑 climax:N 台账按旗标/阈值做滚动再校准
         result["metrics"]["climax_pre_score"] = round(float(np.clip(score, 0.0, 100.0)), 1)
         result["metrics"]["weight_adjustments"] = dict(self.weight_adjustments)
+
         score = self.apply_climax_correction(score, climax_flags, detail)
+
+        # 近期大阴线与放量杀跌一票否决拦截
+        if deep_bear_20cm:
+            score = min(score, 35.0)
+            detail.append(f"20cm深度大阴线({big_bear_pct:.1f}%)，主力出逃，强制防守")
+        elif heavy_bear_dump:
+            score = min(score, 38.0)
+            detail.append(f"单日放量杀跌大阴线({last_chg_pct:+.1f}%, 量比{vol_ratio:.1f})，主力资金撤离，一票否决买入")
+        elif big_bear:
+            score = min(score, 50.0)
+            detail.append(f"近期大阴线({big_bear_pct:.1f}%)，趋势破坏，禁止看多")
 
         score = round(float(np.clip(score, 0.0, 100.0)), 1)
         result["score"] = score
         result["signal_detail"] = detail
 
-        # ── 置信度：基于信号共振度（越一致越高）───────────────────────────
+        # 置信度
+        # 真实胜率置信度映射 (v3.8)
         confidence = 40.0 + min(abs(score - 50.0) * 1.2, 60.0)
+        conf_label = "medium_confidence"
+        try:
+            if stock_code:
+                from src.services.prediction_verification_service import PredictionVerificationService
+                # TODO: 可以加入TTL缓存提升性能
+                if not hasattr(self, "_hit_rate_cache"):
+                    self._hit_rate_cache = {}
+                    self._hit_rate_ts = 0
+                import time
+                now_ts = time.time()
+                if now_ts - self._hit_rate_ts > 3600:
+                    self._hit_rate_cache.clear()
+                    self._hit_rate_ts = now_ts
+                
+                hit_rate = self._hit_rate_cache.get(stock_code)
+                if hit_rate is None:
+                    # 假定验证服务单次调用极快，若慢则需移至预热阶段
+                    svc = PredictionVerificationService()
+                    # 获取该股票的近期实测胜率
+                    hit_rate = svc.get_stock_hit_rate(stock_code, window_days=60)
+                    self._hit_rate_cache[stock_code] = hit_rate if hit_rate is not None else -1.0
+                
+                if hit_rate and hit_rate > 0:
+                    confidence = hit_rate * 100.0
+                    if confidence >= 60.0:
+                        conf_label = "high_confidence"
+                    elif confidence < 40.0:
+                        conf_label = "low_confidence"
+                        detail.append(f"【⚠️失效预警】该标的近期预测胜率仅 {confidence:.1f}%，建议降级操作或观望")
+        except Exception:
+            pass
+            
         result["confidence"] = round(confidence, 1)
+        result["confidence_label"] = conf_label
         if score >= 62:
             result["bias"] = "看多"
         elif score <= 38:
@@ -561,47 +799,32 @@ class KLinePredictor:
         else:
             result["bias"] = "中性"
 
-        # ── 动作判定（对称多空）────────────────────────────────────────────
-        # 1) 空头区间：跌破 MA20 或均线向下
-        if (close < ma20) or (ma20_slope < 0):
-            if macd_bear_2d and below_ma20_days >= 2:
-                if pattern_bias == "看跌":
-                    result["action"] = "strong_sell"
-                    result["reason"] = (
-                        f"空头确认：连续{below_ma20_days}日跌破MA20 + MACD连续翻绿，"
-                        f"且形态({pattern_name})看跌(RR={rr:.1f})"
-                    )
-                else:
-                    result["action"] = "sell"
-                    result["reason"] = (
-                        f"空头确认：连续{below_ma20_days}日跌破MA20 + MACD连续翻绿(RR={rr:.1f})"
-                    )
-            else:
-                result["action"] = "watch"
-                if weekly_trend == "up":
-                    result["reason"] = "跌破MA20或均线向下，左侧观望（周线仍多头，关注回踩支撑）"
-                else:
-                    result["reason"] = "跌破MA20或均线向下，左侧观望"
+        # 动作判定（结合交易范式与背离）
+        if trade_mode == "breakdown_bear" or deep_bear_20cm or heavy_bear_dump or big_bear:
+            result["action"] = "sell" if (macd_bear_2d or deep_bear_20cm or (heavy_bear_dump and last_chg_pct <= -5.0)) else "watch"
+            result["reason"] = f"触发放量杀跌或空头防守区间({last_chg_pct:+.1f}%)，一票否决买入，严控风险(RR={rr:.1f})"
             return result
 
-        # 2) 布林带超买拦截
-        if pct_b > 0.95:
+        if pct_b > 0.95 or divergence == "bearish_divergence":
             result["action"] = "reduce"
-            result["reason"] = f"布林带极度超买(%B={pct_b:.2f})，警惕回落"
+            result["reason"] = "布林带超买或顶背离动能衰竭，逢高减仓"
             return result
 
-        # 3) 形态警告拦截
         if pattern_bias == "看跌":
             result["action"] = "reduce"
             result["reason"] = f"上升趋势中出现看跌形态({pattern_name})，建议减仓或观望"
             return result
 
-        # 4) 多头动能（与 v2.0 一致）
+        ma60 = float(df_ind['ma60'].iloc[-1]) if 'ma60' in df_ind and not pd.isna(df_ind['ma60'].iloc[-1]) else ma20
+        # 逆势走强资金加分 (v3.6)
+        if last_chg_pct >= 0.5 and vol_ratio >= 1.0:
+            score += 8
+            detail.append(f"逆势走强(+{last_chg_pct:.1f}%, 量比{vol_ratio:.1f})，主力资金逆势流入(+8)")
+
         is_macd_bullish = (macd_dif > macd_dea) and (macd_hist > 0)
         is_ma20_support = bool((df_ind['low'].iloc[-3:].min() <= ma20 * 1.02))
         is_kdj_reversal = (kdj_j > kdj_k) and bool((df_ind['kdj_j'].iloc[-3:].min() < 20))
-        is_vol_valid = (vol_ratio > 1.5) or (vol_ratio < 0.8 and is_ma20_support)
-
+        is_vol_valid = bool(vol_ratio >= 0.6)
         if is_macd_bullish and (is_ma20_support or is_kdj_reversal) and is_vol_valid:
             if rr < self.rr_threshold:
                 result["action"] = "hold"
@@ -627,11 +850,15 @@ class KLinePredictor:
                     result["reason"] = (
                         f"买点成立但情绪高潮({climax_flags}旗标)，避免追高，回踩再介入(RR={rr:.1f})"
                     )
+                elif close < ma60:
+                    # 长期均线下方属于超跌反弹，禁止 strong_buy
+                    result["action"] = "buy"
+                    result["reason"] = f"短期指标共振但仍受MA60压制，轻仓试探参与超跌反弹(RR={rr:.1f})"
                 else:
                     result["action"] = "strong_buy"
                     result["reason"] = (
                         f"K线形态({pattern_name})与指标共振" if pattern_bias == "看涨"
-                        else f"日线买点 + 周线多头共振"
+                        else "日线买点 + 周线多头共振"
                     ) + f"，强力看多(RR={rr:.1f})"
             else:
                 result["action"] = "buy"
@@ -639,6 +866,28 @@ class KLinePredictor:
         else:
             result["action"] = "hold"
             result["reason"] = "处于多头区间但缺乏共振买点"
+
+        # 大盘极端情绪下的个股推荐动作降级 (v3.7)
+        if market_sentiment is None:
+            try:
+                from src.services.stock_value_service import StockValueService
+                market_sentiment = StockValueService.get_latest_market_sentiment()
+            except Exception:
+                pass
+                
+        if market_sentiment is not None:
+            bear_gate = float(__import__("os").getenv("MARKET_GATE_BEAR_THRESHOLD", "35.0"))
+            if market_sentiment < bear_gate:
+                if result["action"] == "strong_buy":
+                    result["action"] = "buy"
+                    result["reason"] += " [极熊市降级: strong_buy -> buy]"
+                elif result["action"] == "buy":
+                    result["action"] = "hold"
+                    result["reason"] += " [极熊市降级: buy -> hold]"
+            elif market_sentiment < 45.0:
+                if result["action"] == "strong_buy":
+                    result["action"] = "buy"
+                    result["reason"] += " [弱势环境降级: strong_buy -> buy]"
 
         return result
 
@@ -665,12 +914,29 @@ class KLinePredictor:
         返回 {"base": DataFrame, "optimistic": DataFrame, "pessimistic": DataFrame,
               "signal": evaluate_signal 结果, "drift_pct": 日漂移%}
         """
-        signal = self.evaluate_signal(df)
+        if df is None or df.empty or len(df) < 30:
+            return {
+                "base": pd.DataFrame(),
+                "optimistic": pd.DataFrame(),
+                "pessimistic": pd.DataFrame(),
+                "signal": self.evaluate_signal(df, stock_code=stock_code) if df is not None else {"action": "hold", "reason": "数据不足"},
+                "drift_pct": 0.0,
+            }
+
+        signal = self.evaluate_signal(df, stock_code=stock_code)
         ind = self._compute_indicators(df)
+        if ind.empty or len(ind) < 20:
+            return {
+                "base": pd.DataFrame(),
+                "optimistic": pd.DataFrame(),
+                "pessimistic": pd.DataFrame(),
+                "signal": signal,
+                "drift_pct": 0.0,
+            }
         last = ind.iloc[-1]
 
         last_close = float(df["close"].iloc[-1]) if len(df) and not pd.isna(df["close"].iloc[-1]) else 0.0
-        if last_close <= 0 or len(df) < 30:
+        if last_close <= 0:
             return {
                 "base": pd.DataFrame(),
                 "optimistic": pd.DataFrame(),
@@ -684,21 +950,43 @@ class KLinePredictor:
         atr14 = float(last.get("atr14", last_close * 0.02) or last_close * 0.02)
         pct_b = float(last.get("boll_pct_b", 0.5) or 0.5)
 
-        # 日漂移：MA20 斜率（3 日差分折单日）与动作锚定 1:1 加权
+        # 日漂移：结合 MA20 斜率、操作动作锚定与综合量化评分 (v3.6)
+        score_val = float(signal.get("score", 50.0))
+        score_drift = (score_val - 50.0) / 50.0 * 0.5  # 评分贡献 (-0.5% ~ +0.5%)
         slope_pct = (ma20_slope / ma20 * 100.0) / 3.0 if ma20 > 0 else 0.0
-        action_anchor = _ACTION_DRIFT_PCT.get(signal.get("action") or "hold", 0.08)
-        daily_drift = 0.5 * slope_pct + 0.5 * action_anchor
-        daily_drift = max(-1.2, min(1.2, daily_drift))
+        action_anchor = _ACTION_DRIFT_PCT.get(signal.get("action") or "hold", 0.15)
+
+        daily_drift = 0.4 * slope_pct + 0.4 * action_anchor + 0.2 * score_drift
+        daily_drift = max(-2.0, min(2.0, daily_drift))
 
         # 多周期共振（v3.1）：周线多头抬升漂移下限，周线空头压低漂移上限
         weekly_trend = (signal.get("weekly") or {}).get("trend")
         if weekly_trend == "up":
-            daily_drift = max(daily_drift, 0.05)
+            daily_drift = max(daily_drift, 0.10)
         elif weekly_trend == "down":
-            daily_drift = min(daily_drift, -0.05)
+            daily_drift = min(daily_drift, -0.10)
 
-        # 均值回归：%B 偏离 0.5 越远回归越强（超买回落 / 超卖反弹）
-        mr_strength = (0.5 - pct_b) * 0.9
+        # ── 大盘 Regime 折减（v3.7）────────────────────────────────────────
+        # 熊市环境下对正向漂移乘以折减系数，避免乐观路径误导操作。
+        # 仅在漂移为正时折减（空头漂移不受影响，防止空头信号被压制）。
+        try:
+            from src.services.stock_value_service import StockValueService
+            _mkt_sent = StockValueService.get_latest_market_sentiment()
+        except Exception:  # noqa: BLE001 - 大盘情绪获取失败不阻断预测
+            _mkt_sent = None
+        _bear_gate = float(__import__("os").getenv("MARKET_GATE_BEAR_THRESHOLD", "35.0"))
+        if _mkt_sent is not None and daily_drift > 0:
+            if _mkt_sent < _bear_gate:
+                # 极熊市：正向漂移折减至 60%
+                daily_drift *= 0.60
+            elif _mkt_sent < 45:
+                # 弱势市：正向漂移折减至 80%
+                daily_drift *= 0.80
+
+        # 均值回归：%B 偏离 0.5 越远回归越强（趋势明确时弱化回归阻力，震荡中性时生效）
+        is_trending = signal.get("action") in ["strong_buy", "buy", "sell", "strong_sell", "reduce"]
+        mr_decay = 0.10 if is_trending else 0.35
+        mr_strength = (0.5 - pct_b) * mr_decay
 
         # 支撑/压力锚定：距最近支撑/压力小于 2.5% 时附加反向偏置
         supports = [s for s in signal.get("support_levels") or [] if s < last_close]
@@ -709,13 +997,22 @@ class KLinePredictor:
         if nearest_support is not None:
             dist_support = (last_close - nearest_support) / last_close * 100.0
             if dist_support < 2.5:
-                anchor_bias += 0.25 * (1.0 - dist_support / 2.5)
+                anchor_bias += 0.15 * (1.0 - dist_support / 2.5)
         if nearest_resistance is not None:
             dist_resistance = (nearest_resistance - last_close) / last_close * 100.0
             if dist_resistance < 2.5:
-                anchor_bias -= 0.25 * (1.0 - dist_resistance / 2.5)
+                anchor_bias -= 0.15 * (1.0 - dist_resistance / 2.5)
 
-        # 涨跌停限制
+        # 信号主导硬约束 (v3.7 Guardrail)：保证 Base 预测路径与信号方向绝对一致
+        action_type = signal.get("action") or "hold"
+        if action_type in ["sell", "strong_sell", "reduce"]:
+            daily_drift = min(daily_drift, -0.25)
+            anchor_bias = min(anchor_bias, 0.0)
+        elif action_type in ["strong_buy", "buy"]:
+            daily_drift = max(daily_drift, 0.25)
+            anchor_bias = max(anchor_bias, 0.0)
+
+        # 涨跌停限制（波动率自适应：板块上限 vs EWMA 3σ 取较小者）
         limit_rate = None
         if apply_price_limit:
             try:
@@ -724,33 +1021,80 @@ class KLinePredictor:
             except Exception:
                 limit_rate = None
         daily_max_pct = limit_rate if limit_rate is not None else 30.0
+        try:
+            ewma_vol = float(df["close"].pct_change().ewm(span=20, min_periods=3).std().iloc[-1])
+            if np.isfinite(ewma_vol) and ewma_vol > 0:
+                dynamic_limit = max(ewma_vol * 300.0, 3.0)  # % 单位
+                daily_max_pct = min(daily_max_pct, dynamic_limit)
+        except Exception:
+            pass  # 波动率不可用时维持板块固定上限
 
-        noise_pct = max(atr14 / last_close * 50.0, 0.3)
+        noise_pct = max(atr14 / last_close * 30.0, 0.20)
         if seed is None:
             seed = _seed_for(stock_code)
         rng = np.random.default_rng(seed)
         last_vol = float(df["volume"].iloc[-1]) if "volume" in df.columns and not pd.isna(df["volume"].iloc[-1]) else 0.0
 
+        # 量价背离检测：缩量假突破/假横盘惩罚（v3.8）
+        # 当连续5日成交量较前20日均值下降超过30%时，对乐观路径进行20%折减
+        vol_divergence_penalty = 1.0
+        try:
+            v_ma5 = float(last.get("vol_ma5", 0.0))
+            v_ma20 = float(last.get("vol_ma20", 0.0))
+            if v_ma20 > 0 and v_ma5 < 0.7 * v_ma20:
+                vol_divergence_penalty = 0.8
+        except Exception:
+            pass
+
         paths: Dict[str, pd.DataFrame] = {}
-        for key, scale in (("base", 1.0), ("optimistic", 1.4), ("pessimistic", 0.6)):
+        for key, scale in (("base", 1.0), ("optimistic", 1.5), ("pessimistic", 0.5)):
+            is_base = (key == "base")
+            
+            # 对乐观路径且为正向漂移时应用量价背离折减
+            eff_drift = daily_drift * scale if not is_base else daily_drift
+            if key == "optimistic" and eff_drift > 0:
+                eff_drift *= vol_divergence_penalty
+                
             paths[key] = self._project_single_path(
                 last_close=last_close,
                 pred_len=pred_len,
-                daily_drift=daily_drift * scale,
-                mr_strength=mr_strength * (0.6 + 0.4 * scale),
+                daily_drift=eff_drift,
+                mr_strength=mr_strength * (0.5 + 0.5 * scale) if not is_base else mr_strength * 0.1,
                 anchor_bias=anchor_bias * scale,
-                noise_pct=noise_pct,
+                noise_pct=noise_pct if not is_base else noise_pct * 0.1,
                 daily_max_pct=daily_max_pct,
                 last_vol=last_vol,
                 rng=rng,
             )
+
+        # 多周期置信度衰减率 (Multi-Horizon Confidence Decay)
+        base_conf = float(signal.get("confidence", 60.0))
+        confidence_decay = [round(base_conf * (0.95 ** step), 1) for step in range(1, pred_len + 1)]
+
+        # 标准波动扩散包络锥 (Square-Root of Time Diffusion Cone 95% CI)
+        base_df = paths["base"]
+        diffusion_cone_95 = []
+        if base_df is not None and not base_df.empty:
+            atr_pct_val = (atr14 / last_close) if last_close > 0 else 0.02
+            for step_idx, (_, row) in enumerate(base_df.iterrows(), start=1):
+                bp = float(row.get("close", last_close))
+                cone_radius = 1.96 * atr_pct_val * np.sqrt(step_idx) * bp
+                diffusion_cone_95.append({
+                    "step": step_idx,
+                    "date": str(row.get("date", "")),
+                    "base": round(bp, 2),
+                    "upper_95": round(bp + cone_radius, 2),
+                    "lower_95": round(max(0.01, bp - cone_radius), 2),
+                })
 
         return {
             "base": paths["base"],
             "optimistic": paths["optimistic"],
             "pessimistic": paths["pessimistic"],
             "signal": signal,
-            "drift_pct": round(daily_drift, 4),
+            "drift_pct": round(daily_drift, 3),
+            "confidence_decay": confidence_decay,
+            "diffusion_cone_95": diffusion_cone_95,
         }
 
     @staticmethod
@@ -774,7 +1118,6 @@ class KLinePredictor:
 
         prev_close = last_close
         for i in range(pred_len):
-            # 均值回归随距离衰减：越远回归修正越强
             mr = mr_strength * (0.5 + 0.5 * (i / max(pred_len, 1)))
             ret_pct = daily_drift + mr + anchor_bias + float(rng.normal(0.0, noise_pct))
             ret_pct = max(-daily_max_pct, min(daily_max_pct, ret_pct))

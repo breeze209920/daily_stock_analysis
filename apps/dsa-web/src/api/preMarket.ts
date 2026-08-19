@@ -19,10 +19,17 @@ export interface PreMarketIndexGroup {
 
 export interface PreMarketSectorBoard {
   name: string;
+  standard_name?: string;
+  style_name?: string;
   change_pct: number;
   expected_score: number;
   direction: 'up' | 'down' | 'flat';
   direction_label: string;
+  bullish_composite_index?: number;
+  bearish_composite_index?: number;
+  composite_grade?: string;
+  volume_ratio?: number;
+  resonance_score?: number;
   drivers?: string[];
 }
 
@@ -88,6 +95,35 @@ export interface PreMarketReport {
   };
 }
 
+export interface TransmissionSourceItem {
+  name: string;
+  code: string;
+  change_pct: number;
+}
+
+export interface TransmissionChannelItem {
+  channel_id: 'tech_growth' | 'bluechip_foreign' | 'cyclical_commodity' | 'macro_sentiment' | string;
+  name: string;
+  icon: string;
+  score: number;
+  direction: 'up' | 'down' | 'flat';
+  intensity: string;
+  external_sources: TransmissionSourceItem[];
+  ashare_targets: string[];
+  transmission_logic: string;
+}
+
+export interface OpenForecastItem {
+  bias: 'positive_open' | 'neutral_open' | 'negative_open' | string;
+  bias_label: string;
+  bias_badge: string;
+  expected_open_pct: number;
+  key_channel: string;
+  risk_level: string;
+  color_theme: 'bullish' | 'bearish' | 'neutral' | string;
+  playbook_points: string[];
+}
+
 export interface PreMarketAnalysis {
   id: number;
   record_date: string;
@@ -102,6 +138,8 @@ export interface PreMarketAnalysis {
   macro?: PreMarketMacro;
   us_volume?: PreMarketUsVolume;
   data_status?: PreMarketDataStatus;
+  transmission_channels?: TransmissionChannelItem[];
+  open_forecast?: OpenForecastItem;
   report?: PreMarketReport;
   created_at: string;
 }
@@ -171,6 +209,10 @@ export interface MarketReviewIndexItem {
     range_low: number;
   };
   summary: string;
+  /** 最近8周环比涨跌幅列表（后端聚合，供多周期视图使用，老数据为空数组） */
+  week_changes?: number[];
+  /** 最近3月环比涨跌幅列表（后端聚合，供多周期视图使用，老数据为空数组） */
+  month_changes?: number[];
 }
 
 export interface MarketReviewStockForecast {

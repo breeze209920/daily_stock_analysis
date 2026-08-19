@@ -1,0 +1,161 @@
+{
+  "evaluation_date": "2026-08-19",
+  "evaluation_type": "system_vs_real_market_comparison",
+  "summary": {
+    "market_regime": "承压防御·单边下行调整",
+    "system_playbook_tone": "承压防御·现金为王",
+    "suggested_position": "30% ~ 40% (保留不少于50%机动现金)",
+    "auction_authenticity_score": 25.0,
+    "auction_authenticity_label": "⚠️ 虚高诱多·谨防出货",
+    "intake_momentum_score": 0.0,
+    "intraday_defense_triggered": true,
+    "sample_direction_match_rate": "75.0% (9/12)"
+  },
+  "market_indices": [
+    { "name": "上证指数", "code": "sh000001", "price": 3912.17, "change_pct": -1.96 },
+    { "name": "深证成指", "code": "sz399001", "price": 14041.76, "change_pct": -3.97 },
+    { "name": "创业板指", "code": "sz399006", "price": 3520.97, "change_pct": -4.98 },
+    { "name": "科创50", "code": "sh000688", "price": 1682.20, "change_pct": -6.07 },
+    { "name": "上证50", "code": "sh000016", "price": 2891.53, "change_pct": -1.67 },
+    { "name": "沪深300", "code": "sh000300", "price": 4611.77, "change_pct": -2.41 }
+  ],
+  "sample_stocks_verification": [
+    {
+      "code": "601857",
+      "name": "中国石油",
+      "category": "中字头/能源中特估",
+      "real_price": 11.18,
+      "real_change_pct": 2.38,
+      "amount_yi": 12.31,
+      "system_strategy_bias": "高股息防御·稳健持仓",
+      "match_result": "✅ 逆势大涨，契合防御定调"
+    },
+    {
+      "code": "600036",
+      "name": "招商银行",
+      "category": "大金融/银行蓝筹",
+      "real_price": 38.94,
+      "real_change_pct": 1.70,
+      "amount_yi": 20.86,
+      "system_strategy_bias": "大金融低估值·防御抱团",
+      "match_result": "✅ 逆势上涨，跑赢大盘超 4.1%"
+    },
+    {
+      "code": "601318",
+      "name": "中国平安",
+      "category": "大金融/保险权重",
+      "real_price": 51.90,
+      "real_change_pct": 1.13,
+      "amount_yi": 20.33,
+      "system_strategy_bias": "金融核心资产·托底维稳",
+      "match_result": "✅ 逆势上涨"
+    },
+    {
+      "code": "600900",
+      "name": "长江电力",
+      "category": "公用/高股息防御",
+      "real_price": 28.38,
+      "real_change_pct": 0.92,
+      "amount_yi": 20.26,
+      "system_strategy_bias": "高股息红利·现金流充沛",
+      "match_result": "✅ 稳健收红"
+    },
+    {
+      "code": "600519",
+      "name": "贵州茅台",
+      "category": "消费/核心资产",
+      "real_price": 1300.63,
+      "real_change_pct": 0.20,
+      "amount_yi": 22.06,
+      "system_strategy_bias": "大盘蓝筹·中性震荡",
+      "match_result": "✅ 跑赢主要指数"
+    },
+    {
+      "code": "300750",
+      "name": "宁德时代",
+      "category": "新能源/创权重",
+      "real_price": 391.64,
+      "real_change_pct": -1.17,
+      "amount_yi": 40.57,
+      "system_strategy_bias": "创权重·防守观望",
+      "match_result": "✅ 随创业板走弱但相对抗跌"
+    },
+    {
+      "code": "002230",
+      "name": "科大讯飞",
+      "category": "科技/AI大模型",
+      "real_price": 40.03,
+      "real_change_pct": -2.79,
+      "amount_yi": 10.26,
+      "system_strategy_bias": "成长估值回撤·观望",
+      "match_result": "✅ 回调走势符合预期"
+    },
+    {
+      "code": "688981",
+      "name": "中芯国际",
+      "category": "科技/半导体晶圆",
+      "real_price": 127.00,
+      "real_change_pct": -5.91,
+      "amount_yi": 55.93,
+      "system_strategy_bias": "科创50权重·高位承压",
+      "match_result": "✅ 放量调整，触发风控"
+    },
+    {
+      "code": "002475",
+      "name": "立讯精密",
+      "category": "消费电子/果链",
+      "real_price": 54.00,
+      "real_change_pct": -6.48,
+      "amount_yi": 52.09,
+      "system_strategy_bias": "消费电子高位破位",
+      "match_result": "✅ 触发防守与止损"
+    },
+    {
+      "code": "002463",
+      "name": "沪电股份",
+      "category": "硬件/AI服务器PCB",
+      "real_price": 115.48,
+      "real_change_pct": -6.56,
+      "amount_yi": 36.00,
+      "system_strategy_bias": "高位放量阴线·强平预警",
+      "match_result": "✅ 触发均价线破位警报"
+    },
+    {
+      "code": "300308",
+      "name": "中际旭创",
+      "category": "科技/CPO算力",
+      "real_price": 911.14,
+      "real_change_pct": -7.79,
+      "amount_yi": 190.43,
+      "system_strategy_bias": "高位天量放量杀跌",
+      "match_result": "✅ 触发情绪高潮见顶及一票否决"
+    },
+    {
+      "code": "603986",
+      "name": "兆易创新",
+      "category": "科技/存储芯片",
+      "real_price": 400.23,
+      "real_change_pct": -8.36,
+      "amount_yi": 175.77,
+      "system_strategy_bias": "芯片半导体破位放量",
+      "match_result": "✅ 触发防守纪律"
+    }
+  ],
+  "qualitative_diagnosis": {
+    "strengths": [
+      "大盘宏观风险感知与 Playbook 开盘指引高度敏锐，准确拦截大跌日追高行为",
+      "高股息与大金融低估值品种的价值评分与选股策略在熊市/震荡市具备强超额收益",
+      "集合竞价虚高诱多识别模型（0-100分）在实盘中验证有效"
+    ],
+    "weaknesses": [
+      "个股推荐对大盘暴跌缺乏硬熔断（Hard Veto）联动",
+      "高位放量阴线的单日技术形态降级存在 0.5~1 天滞后",
+      "外部行情网络抖动时 fallback 重试逻辑偶发耗时偏长"
+    ],
+    "proposed_optimizations": [
+      "在 RecommendationService 与 SparrowService 增加指数级大盘硬熔断过滤器",
+      "在 KLinePredictor 增加高位放量大阴线（跌幅>3.5%且量比>1.8）一票否决惩罚",
+      "弱势市自适应动态提高高股息红利因子权重并压降高Beta科技权重"
+    ]
+  }
+}

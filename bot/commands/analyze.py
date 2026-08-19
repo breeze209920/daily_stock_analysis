@@ -7,8 +7,8 @@
 分析指定股票，调用 AI 生成分析报告。
 """
 
-import re
 import logging
+import re
 from typing import List, Optional
 
 from bot.commands.base import BotCommand
@@ -77,8 +77,8 @@ class AnalyzeCommand(BotCommand):
 
         try:
             # 调用分析服务
-            from src.services.task_service import get_task_service
             from src.enums import ReportType
+            from src.services.task_service import get_task_service
 
             service = get_task_service()
 

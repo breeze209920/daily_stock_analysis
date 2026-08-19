@@ -181,6 +181,13 @@ CHANNEL_SPECS: Tuple[NotificationChannelSpec, ...] = (
         advanced_keys=("ASTRBOT_TOKEN", "WEBHOOK_VERIFY_SSL"),
     ),
     NotificationChannelSpec(
+        channel=NotificationChannel.WEBUI.value,
+        display_name=ChannelDetector.get_channel_name(NotificationChannel.WEBUI),
+        kind="fallback",
+        minimal_keys=(),
+        note="Web UI 面板渠道默认始终开启（WebSocket 广播），无需环境变量；不计入外部渠道诊断。",
+    ),
+    NotificationChannelSpec(
         channel=NotificationChannel.UNKNOWN.value,
         display_name=ChannelDetector.get_channel_name(NotificationChannel.UNKNOWN),
         kind="fallback",
@@ -314,10 +321,19 @@ def _require_pair(
 def run_notification_diagnostics(config: Config) -> NotificationDiagnosticResult:
     """Run read-only diagnostics for notification configuration."""
 
-    configured = tuple(channel.value for channel in NotificationService.detect_configured_channels(config))
+    configured = tuple(
+        channel.value
+        for channel in NotificationService.detect_configured_channels(config)
+        if channel is not NotificationChannel.WEBUI
+    )
     errors: List[NotificationDiagnosticIssue] = []
     warnings: List[NotificationDiagnosticIssue] = []
     info: List[NotificationDiagnosticIssue] = [
+        _issue(
+            "info",
+            "webui_panel_fallback",
+            "Web UI 面板渠道默认始终开启（通知兜底到前端面板），不参与外部渠道诊断；如需手机/IM 告警请配置外部渠道。",
+        ),
         _issue(
             "info",
             "context_channels_runtime_only",

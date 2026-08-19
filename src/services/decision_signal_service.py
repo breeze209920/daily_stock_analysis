@@ -11,9 +11,9 @@ from typing import Any, Dict, List, Optional, Tuple, get_args
 
 from data_provider.base import canonical_stock_code, normalize_stock_code
 from src.core.trading_calendar import MarketPhase
+from src.report_language import normalize_report_language
 from src.repositories.decision_signal_repo import DecisionSignalRepository
 from src.repositories.portfolio_repo import PortfolioRepository
-from src.report_language import normalize_report_language
 from src.schemas.decision_action import (
     DecisionAction,
     build_action_fields,
@@ -31,7 +31,6 @@ from src.storage import (
 )
 from src.utils.data_processing import parse_json_field
 from src.utils.sanitize import sanitize_decision_signal_payload, sanitize_decision_signal_text
-
 
 SOURCE_TYPES = frozenset({"analysis", "agent", "alert", "market_review", "manual"})
 SIGNAL_STATUSES = frozenset({"active", "expired", "invalidated", "closed", "archived"})
@@ -418,10 +417,6 @@ class DecisionSignalService:
             )
 
     @staticmethod
-    def _history_has_decision_source(*, raw: Dict[str, Any], record: AnalysisHistory) -> bool:
-        action, _ = DecisionSignalService._history_action_fields(raw=raw, record=record)
-        return action is not None
-
     @staticmethod
     def _history_action_fields(
         *,

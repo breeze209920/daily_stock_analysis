@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
+from src.utils.data_processing import as_list
+
 logger = logging.getLogger(__name__)
 
 _CURRENT_CONTEXT: ContextVar[Optional["RunDiagnosticContext"]] = ContextVar(
@@ -337,7 +339,7 @@ class RunDiagnosticContext:
 
     def record_provider_run(self, provider_run: ProviderRun) -> None:
         self.provider_runs.append(provider_run)
-        data_type_key = _safe_event_key(provider_run.data_type) or "provider"
+        data_type_key = safe_diagnostic_key(provider_run.data_type) or "provider"
         pending_key = _provider_pending_key(
             provider_run.data_type,
             provider_run.provider,
@@ -362,7 +364,7 @@ class RunDiagnosticContext:
         provider: str,
         operation: str,
     ) -> None:
-        data_type_key = _safe_event_key(data_type) or "provider"
+        data_type_key = safe_diagnostic_key(data_type) or "provider"
         attempt_index = self.provider_attempt_index_by_type.get(data_type_key, 0) + 1
         self.provider_attempt_index_by_type[data_type_key] = attempt_index
         pending_key = _provider_pending_key(data_type, provider, operation)
@@ -381,7 +383,7 @@ class RunDiagnosticContext:
 
     def record_llm_run(self, llm_run: LLMRun) -> None:
         self.llm_runs.append(llm_run)
-        call_type_key = _safe_event_key(llm_run.call_type) or "analysis"
+        call_type_key = safe_diagnostic_key(llm_run.call_type) or "analysis"
         pending_key = _llm_pending_key(llm_run.call_type, llm_run.provider, llm_run.model)
         pending_indexes = self.llm_pending_attempt_index_by_key.get(pending_key) or []
         if pending_indexes:
@@ -432,7 +434,7 @@ class RunDiagnosticContext:
         provider: Optional[str] = None,
         model: Optional[str] = None,
     ) -> None:
-        call_type_key = _safe_event_key(call_type) or "analysis"
+        call_type_key = safe_diagnostic_key(call_type) or "analysis"
         attempt_index = self.llm_attempt_index_by_type.get(call_type_key, 0) + 1
         self.llm_attempt_index_by_type[call_type_key] = attempt_index
         pending_key = _llm_pending_key(call_type, provider, model)
@@ -548,10 +550,6 @@ _DATA_TYPE_LABELS = {
 }
 
 
-def _safe_event_key(value: Any) -> str:
-    return safe_diagnostic_key(value)
-
-
 def _clean_metadata(value: Dict[str, Any]) -> Dict[str, Any]:
     return {
         str(key): item
@@ -563,16 +561,16 @@ def _clean_metadata(value: Dict[str, Any]) -> Dict[str, Any]:
 def _provider_pending_key(data_type: Any, provider: Any, operation: Any) -> str:
     return "|".join(
         (
-            _safe_event_key(data_type) or "provider",
-            _safe_event_key(provider) or "unknown",
-            _safe_event_key(operation) or "operation",
+            safe_diagnostic_key(data_type) or "provider",
+            safe_diagnostic_key(provider) or "unknown",
+            safe_diagnostic_key(operation) or "operation",
         )
     )
 
 
 def _llm_pending_key(call_type: Any, provider: Any, model: Any) -> str:
     _ = (provider, model)
-    return _safe_event_key(call_type) or "analysis"
+    return safe_diagnostic_key(call_type) or "analysis"
 
 
 def _flow_status_for_success(success: bool, *, fallback: bool = False, skipped: bool = False) -> str:
@@ -607,8 +605,8 @@ def _provider_started_flow_event(
     operation: str,
     index: int,
 ) -> Dict[str, Any]:
-    data_type_key = _safe_event_key(data_type) or "provider"
-    provider_key = _safe_event_key(provider) or "unknown"
+    data_type_key = safe_diagnostic_key(data_type) or "provider"
+    provider_key = safe_diagnostic_key(provider) or "unknown"
     label = _DATA_TYPE_LABELS.get(data_type_key, data_type_key)
     node_id = f"provider_{data_type_key}_{provider_key}_{index}"
     timestamp = datetime.now().isoformat()
@@ -647,8 +645,8 @@ def _provider_flow_event(
     run: ProviderRun,
     index: int,
 ) -> Dict[str, Any]:
-    data_type = _safe_event_key(run.data_type) or "provider"
-    provider_key = _safe_event_key(run.provider) or "unknown"
+    data_type = safe_diagnostic_key(run.data_type) or "provider"
+    provider_key = safe_diagnostic_key(run.provider) or "unknown"
     label = _DATA_TYPE_LABELS.get(data_type, data_type)
     fallback = bool(run.fallback_from or run.fallback_to)
     status = _flow_status_for_success(run.success, fallback=fallback)
@@ -703,7 +701,7 @@ def _llm_started_flow_event(
     model: Optional[str],
     index: int,
 ) -> Dict[str, Any]:
-    call_type_key = _safe_event_key(call_type) or "analysis"
+    call_type_key = safe_diagnostic_key(call_type) or "analysis"
     display_model = model or provider or "unknown"
     node_id = f"llm_{call_type_key}_{index}"
     timestamp = datetime.now().isoformat()
@@ -742,7 +740,7 @@ def _llm_flow_event(
     run: LLMRun,
     index: int,
 ) -> Dict[str, Any]:
-    call_type = _safe_event_key(run.call_type) or "analysis"
+    call_type = safe_diagnostic_key(run.call_type) or "analysis"
     model = run.model or run.provider or "unknown"
     status = _flow_status_for_success(run.success, fallback=bool(run.fallback_model or index > 1))
     node_id = f"llm_{call_type}_{index}"
@@ -824,7 +822,7 @@ def _notification_flow_event(
     index: int,
 ) -> Dict[str, Any]:
     channel = run.channel or "unknown"
-    channel_key = _safe_event_key(channel) or "unknown"
+    channel_key = safe_diagnostic_key(channel) or "unknown"
     skipped = run.status in {"skipped", "not_configured"}
     status = _flow_status_for_success(run.success, skipped=skipped)
     node_id = f"notification_{channel_key}_{index}"
@@ -1060,10 +1058,6 @@ def _as_dict(value: Any) -> Dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> List[Any]:
-    return value if isinstance(value, list) else []
-
-
 def _component(
     key: str,
     label: str,
@@ -1279,7 +1273,7 @@ def _news_component(context_snapshot: Dict[str, Any], raw_result: Dict[str, Any]
 def _llm_component(diagnostics: Dict[str, Any], raw_result: Dict[str, Any]) -> RunDiagnosticComponent:
     label = "LLM"
     runs = [
-        run for run in _as_list(diagnostics.get("llm_runs"))
+        run for run in as_list(diagnostics.get("llm_runs"))
         if isinstance(run, dict)
     ]
     if runs:
@@ -1332,7 +1326,7 @@ def _llm_component(diagnostics: Dict[str, Any], raw_result: Dict[str, Any]) -> R
 def _notification_component(diagnostics: Dict[str, Any]) -> RunDiagnosticComponent:
     label = "通知"
     runs = [
-        run for run in _as_list(diagnostics.get("notification_runs"))
+        run for run in as_list(diagnostics.get("notification_runs"))
         if isinstance(run, dict)
     ]
     if not runs:
@@ -1383,7 +1377,7 @@ def _history_component(
 ) -> RunDiagnosticComponent:
     label = "历史保存"
     runs = [
-        run for run in _as_list(diagnostics.get("history_runs"))
+        run for run in as_list(diagnostics.get("history_runs"))
         if isinstance(run, dict)
     ]
     if runs:
@@ -1422,11 +1416,11 @@ def build_run_diagnostic_summary(
     raw = _as_dict(raw_result)
     diagnostics = _as_dict(snapshot.get("diagnostics"))
     provider_runs = [
-        run for run in _as_list(diagnostics.get("provider_runs"))
+        run for run in as_list(diagnostics.get("provider_runs"))
         if isinstance(run, dict)
     ]
     llm_runs = [
-        run for run in _as_list(diagnostics.get("llm_runs"))
+        run for run in as_list(diagnostics.get("llm_runs"))
         if isinstance(run, dict)
     ]
 

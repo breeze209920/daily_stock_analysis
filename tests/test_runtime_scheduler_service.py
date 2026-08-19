@@ -396,11 +396,15 @@ class RuntimeSchedulerServiceTestCase(unittest.TestCase):
 
         scheduler = service._scheduler
         self.assertIsNotNone(scheduler)
-        self.assertEqual(len(scheduler.background_tasks), 1)  # type: ignore[attr-defined]
-        self.assertEqual(scheduler.background_tasks[0]["name"], "agent_event_monitor")  # type: ignore[index]
-        self.assertEqual(scheduler.background_tasks[0]["interval_seconds"], 7 * 60)  # type: ignore[index]
-        self.assertEqual(scheduler.background_tasks[0]["run_immediately"], True)  # type: ignore[index]
-        scheduler.background_tasks[0]["task"]()  # type: ignore[index]
+        # 默认后台任务 = agent_event_monitor + pre_market_check（开盘前预检，2026-08-15 接入）
+        self.assertEqual(len(scheduler.background_tasks), 2)  # type: ignore[attr-defined]
+        names = [b["name"] for b in scheduler.background_tasks]  # type: ignore[index]
+        self.assertEqual(names[0], "agent_event_monitor")
+        self.assertIn("pre_market_check", names)
+        monitor = scheduler.background_tasks[0]  # type: ignore[index]
+        self.assertEqual(monitor["interval_seconds"], 7 * 60)  # type: ignore[index]
+        self.assertEqual(monitor["run_immediately"], True)  # type: ignore[index]
+        monitor["task"]()  # type: ignore[index]
         fake_worker.run_once.assert_called_once()
 
     def test_rebuild_reuses_event_monitor_without_immediate_rerun(self) -> None:

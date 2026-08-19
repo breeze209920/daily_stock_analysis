@@ -112,11 +112,12 @@ class AuthSessionTestCase(unittest.TestCase):
 
     def test_verify_session_expired(self) -> None:
         def run():
-            past = time.time() - 48 * 3600
+            # 默认会话有效期 168h（7 天），构造远超有效期的时间戳验证过期逻辑
+            past = time.time() - 240 * 3600
             with patch.object(auth, "time") as mock_time:
                 mock_time.time.return_value = past
                 tok = auth.create_session()
-            self.assertFalse(auth.verify_session(tok), "48h-old token should be expired")
+            self.assertFalse(auth.verify_session(tok), "240h-old token should be expired")
 
         self._patch_env_and_run(test_fn=run)
 

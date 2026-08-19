@@ -9,11 +9,11 @@
 """
 
 import re
-from typing import Any, Dict, List, Optional
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 from src.nodes.data_sync.collector.sources.base import BaseSource
-from src.nodes.data_sync.collector.types import NewsItem, NewsSource, NewsCategory, SourcePriority, PolicyLevel
+from src.nodes.data_sync.collector.types import NewsCategory, NewsItem, NewsSource, PolicyLevel, SourcePriority
 
 
 class MIITSource(BaseSource):

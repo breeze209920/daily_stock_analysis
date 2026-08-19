@@ -42,7 +42,7 @@
   --border: 217 28% 84%;
   --input: 217 28% 84%;
   --ring: 193 100% 43%;
-  --radius: 1rem;
+  --radius: 0.75rem;
   --elevated: 0 0% 100%;
   --hover: 214 29% 90%;
   --secondary-text: 224 18% 28%;
@@ -60,11 +60,14 @@
   --color-danger-alert-text: 349 82% 35%; /* Darker red for light mode */
   --color-danger-alert-border: 349 82% 56%;
   --color-danger-alert-bg: 349 82% 56%;
-  /* Tailwind-compatible accent colors (Light theme) */
-  --color-cyan-400: 188 78% 41%;
-  --color-emerald-400: 152 69% 40%;
-  --color-red-400: 0 90% 55%;
-  --color-amber-400: 37 92% 50%;
+  /* Tailwind-compatible accent colors (Light theme)
+     浅色背景上加深 400/500 档色值，保证小字号（9-11px）徽章/角标文字对比度 ≥ 4.5:1；
+     dark 主题保持高亮原值（见 .dark 段）。 */
+  --color-cyan-400: 188 78% 35%;
+  --color-emerald-400: 152 66% 32%;
+  --color-red-400: 0 78% 45%;
+  --color-amber-400: 32 90% 38%;
+  --color-amber-500: 30 88% 33%;
   /* Tailwind aliases (for hsl(var(--success))) */
   --success: var(--color-success);
   --warning: var(--color-warning);
@@ -188,16 +191,16 @@
   --home-prose-border-strong: hsl(var(--foreground) / 0.16);
   --home-prose-blockquote-border: hsl(247 84% 66% / 0.28);
   --home-prose-blockquote-bg: hsl(247 84% 66% / 0.08);
-  --home-panel-shadow: 0 14px 32px hsl(220 22% 34% / 0.08), 0 4px 10px hsl(220 18% 28% / 0.04);
-  --home-panel-shadow-hover: 0 18px 40px hsl(220 24% 32% / 0.12), 0 6px 16px hsl(220 20% 28% / 0.06);
+  --home-panel-shadow: 0 8px 24px hsl(220 22% 34% / 0.06), 0 2px 8px hsl(220 18% 28% / 0.03);
+  --home-panel-shadow-hover: 0 12px 32px hsl(220 24% 32% / 0.08), 0 4px 12px hsl(220 20% 28% / 0.04);
   --home-hero-border: hsl(193 100% 43% / 0.32);
   --home-hero-gradient-start: hsl(193 100% 43% / 0.24);
   --home-hero-gradient-mid: hsl(247 84% 66% / 0.14);
   --home-hero-gradient-end: hsl(218 22% 82% / 0.14);
-  --home-hero-shadow: 0 18px 44px hsl(220 24% 34% / 0.12), 0 8px 18px hsl(220 20% 30% / 0.06);
+  --home-hero-shadow: 0 12px 32px hsl(220 24% 34% / 0.08), 0 4px 12px hsl(220 20% 30% / 0.04);
   --home-rail-border: hsl(218 24% 82% / 0.9);
   --home-rail-bg: linear-gradient(180deg, hsl(0 0% 100% / 0.98), hsl(214 36% 97% / 0.98));
-  --home-rail-shadow: 0 14px 30px hsl(220 22% 34% / 0.09), 0 4px 10px hsl(220 18% 28% / 0.05);
+  --home-rail-shadow: 0 8px 20px hsl(220 22% 34% / 0.06), 0 2px 6px hsl(220 18% 28% / 0.03);
   --home-history-glow: hsl(193 100% 43% / 0.14);
   --autocomplete-hover-bg: #04d1f6;
 
@@ -346,6 +349,7 @@
   --color-emerald-400: 152 69% 40%;
   --color-red-400: 0 90% 55%;
   --color-amber-400: 37 92% 50%;
+  --color-amber-500: 38 92% 50%;
   /* Tailwind aliases (for hsl(var(--success))) */
   --success: var(--color-success);
   --warning: var(--color-warning);
@@ -467,8 +471,8 @@
   --home-prose-blockquote-bg: hsl(247 84% 72% / 0.1);
 
   /* Shadows (Dark theme) */
-  --shadow-soft-card: 0 18px 48px hsl(215 25% 10% / 0.4);
-  --shadow-soft-card-strong: 0 24px 56px hsl(215 25% 10% / 0.5);
+  --shadow-soft-card: 0 8px 24px hsl(215 25% 10% / 0.4);
+  --shadow-soft-card-strong: 0 12px 32px hsl(215 25% 10% / 0.5);
   --settings-surface: hsl(0 0% 100% / 0.02);
   --settings-surface-hover: hsl(0 0% 100% / 0.05);
   --settings-surface-strong: hsl(var(--card) / 0.92);
@@ -646,7 +650,6 @@ body {
     overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
 }
 
@@ -1107,6 +1110,9 @@ body {
 }
 .text-amber-400 {
   color: hsl(var(--color-amber-400));
+}
+.text-amber-500 {
+  color: hsl(var(--color-amber-500));
 }
 .text-purple {
   color: hsl(var(--color-purple));
@@ -3233,4 +3239,3 @@ textarea {
   --ma20-color: #8B5CF6; /* 紫色 */
   --ma60-color: #EC4899; /* 粉色 */
 }
-

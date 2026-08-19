@@ -80,12 +80,12 @@ describe('trackedPredictionsApi', () => {
   });
 
   it('lists tracked predictions with limit param', async () => {
-    get.mockResolvedValueOnce({ data: { items: [{ id: 1 }], total: 1 } });
+    get.mockResolvedValueOnce({ data: [{ id: 1 }] });
 
     const result = await trackedPredictionsApi.getTrackedPredictions(20);
 
     expect(get).toHaveBeenCalledWith('/api/v1/predictions/track/', { params: { limit: 20 }, silent: true });
-    expect(result.total).toBe(1);
+    expect(result).toEqual([{ id: 1 }]);
   });
 
   it('defaults list limit to 50', async () => {

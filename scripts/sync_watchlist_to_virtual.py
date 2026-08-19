@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
 """One-time script to retroactively sync all Watchlist items to the Virtual Portfolio Account."""
 
-import sys
 import os
+import sys
 
 # Add parent directory to path so we can import src
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from src.services.watchlist_service import WatchlistService
 from src.services.watchlist_sync import WatchlistSyncService
+
 
 def main():
     print("Starting Watchlist synchronization...")

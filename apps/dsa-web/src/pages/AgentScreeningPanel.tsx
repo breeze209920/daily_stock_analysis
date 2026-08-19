@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { API_BASE_URL } from '../utils/constants';
 import type { ScreeningPrompt, ScreeningTaskStatus, ScreeningTaskSummary } from '../api/screening';
 import { screeningApi, screeningDirectionLabel } from '../api/screening';
 import { TrackedPredictionsPanel } from '../components/dashboard/TrackedPredictionsPanel';
@@ -39,7 +40,15 @@ const SCREENING_DIRECTION_TEMPLATES = [
     prefix: '稳步上涨方向',
     emoji: '📈',
     template:
-      '稳步上涨方向。目标：未来5个交易日上涨≥5%；「稳步」波动范围：单日涨跌幅≤6%、区间最大回撤≤3%、收盘必须站稳MA5、单日跌幅≥-2%的天数累计≤1；技术面：MA5/MA10/MA20多头排列且MA5上行角度≥15°、上涨放量缩量回调、MACD金叉或DIF在零轴上方、RSI 45~70；风控：跌破MA10或回撤超3%即剔除、高位放巨量滞涨剔除，单票仓位≤20%。',
+      '稳步上涨方向。上涨空间：未来3~5个交易日预期上涨空间3%~5%（空间不足3%或超过6%防追高均剔除），确定性/稳定性优先于弹性；「稳步」波动范围：单日涨跌幅≤6%、区间最大回撤≤3%、收盘必须站稳MA5、单日跌幅≥-2%的天数累计≤1；技术面：MA5/MA10/MA20多头排列且MA5上行角度≥15°、上涨放量缩量回调、MACD金叉或DIF在零轴上方、RSI 45~70；可靠性：近20日无连续大阴线破位、主力资金无明显净流出；风控：跌破MA10或回撤超3%即剔除、高位放巨量滞涨剔除，单票仓位≤20%。',
+  },
+  {
+    key: 'dragon_catch',
+    label: '绝密三招擒龙',
+    prefix: '首板定龙头·绝密三招擒龙方向',
+    emoji: '🐲',
+    template:
+      '首板定龙头·绝密三招擒龙方向。基础五步严格筛选：①价格≤35元（保证弹性剔除高价股）；②流通市值≤200亿（偏好游资合力剔除大盘机构股）；③股性近半年涨停≥3次（必须具备涨停基因）；④排除一年内≥4连板（防范前期涨幅透支与上方套牢盘）；⑤所属板块必须有梯队共振支撑（剔除孤立板）。精选绝密三招：①涨停时间：排除一字板，优先早盘9:30~10:30快速放量大阳线首封；②封板质量：剔除反复炸板（炸板次数>1一票否决），选一次封死且抛压小标的；③盘口强度：首板封单金额/成交额≥10%，精选最强Top 3。次日策略：竞价换手达前日10%~15%抢筹，开盘高开放量试仓1成，即将封死涨停板加仓（总仓位≤3成），炸板未回封次日坚决止损。',
   },
   {
     key: 't0',
@@ -86,9 +95,10 @@ export const AgentScreeningPanel: React.FC = () => {
   const AUTO_TRACK_KEY = 'dsa.screening.autoTrackEnabled.v1';
   const [autoTrackEnabled, setAutoTrackEnabled] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem(AUTO_TRACK_KEY) === '1';
+      const val = window.localStorage.getItem(AUTO_TRACK_KEY);
+      return val === null ? true : val === '1';
     } catch {
-      return false;
+      return true;
     }
   });
   const autoTrackTriggeredRef = useRef<string | null>(null);
@@ -462,7 +472,8 @@ export const AgentScreeningPanel: React.FC = () => {
     let eventSource: EventSource | null = null;
 
     const connect = () => {
-      eventSource = new EventSource(`/api/v1/screening/tasks/${activeTaskId}/stream`);
+      const baseUrl = API_BASE_URL || '';
+      eventSource = new EventSource(`${baseUrl}/api/v1/screening/tasks/${activeTaskId}/stream`);
 
       eventSource.onmessage = (event) => {
         try {
@@ -1008,6 +1019,61 @@ export const AgentScreeningPanel: React.FC = () => {
               placeholder="例：选择妖股方向，只保留连板高度≥3且流通市值<80亿的标的，剔除ST与地产板块…"
               className="mt-2 w-full h-[3.4rem] rounded-lg bg-surface border border-border/60 px-3 py-2 text-xs text-foreground resize-y focus:outline-none focus:border-primary/60 disabled:opacity-40"
             />
+
+            {/* 首板定龙头 · 绝密三招擒龙战法可选条件组件 */}
+            <div className="mt-2.5 p-2.5 rounded-lg bg-card/60 border border-amber-500/25 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 font-bold text-xs text-amber-500">
+                  <span>🐲 首板定龙头 · 绝密三招擒龙过滤项</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={polling}
+                  onClick={() => {
+                    const tpl = SCREENING_DIRECTION_TEMPLATES.find((t) => t.key === 'dragon_catch')?.template || '';
+                    setCustomInstructions(tpl);
+                  }}
+                  className="text-[10.5px] font-medium text-amber-400 hover:text-amber-300 underline transition-colors"
+                >
+                  一键应用擒龙战法全套条件
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-secondary-text">
+                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
+                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
+                  <span>股价 ≤ 35元</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
+                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
+                  <span>流通市值 ≤ 200亿</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
+                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
+                  <span>近半年涨停 ≥ 3次</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
+                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
+                  <span>排除一年内 ≥4连板</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
+                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
+                  <span>板块梯队共振支撑</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
+                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
+                  <span>排除一字板(10:30前首封)</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
+                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
+                  <span>封单金额/成交额 ≥ 10%</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
+                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
+                  <span>次日竞价换手 10%~15%</span>
+                </label>
+              </div>
+            </div>
           </div>
 
           {/* 自动留存开关 */}

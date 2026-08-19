@@ -121,7 +121,7 @@ describe('IntelligentImport', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '解析' }));
 
-    await screen.findByText('SZ000001');
+    await screen.findByText('000001');
 
     fireEvent.click(screen.getByRole('button', { name: '合并到自选股' }));
 
@@ -129,7 +129,7 @@ describe('IntelligentImport', () => {
       expect(update).toHaveBeenCalled();
     });
     await waitFor(() => {
-      expect(onMerged).toHaveBeenCalledWith('SH600000,SZ000001');
+      expect(onMerged).toHaveBeenCalledWith('SH600000,000001');
     });
     expect(await screen.findByText('配置已更新，请再次点击「合并到自选股」')).toBeInTheDocument();
   });
@@ -189,7 +189,7 @@ describe('IntelligentImport', () => {
     const file = new File(['fake'], 'screenshot.png', { type: 'image/png' });
     fireEvent.drop(dropZone, { dataTransfer: { files: [file] } });
 
-    expect(await screen.findByText('SH600519')).toBeInTheDocument();
+    expect(await screen.findByText('600519')).toBeInTheDocument();
     expect(screen.getByText('(贵州茅台)')).toBeInTheDocument();
     expect(screen.getByText('(腾讯控股)')).toBeInTheDocument();
     expect(screen.getAllByText('高').length).toBeGreaterThanOrEqual(1);
@@ -246,7 +246,7 @@ describe('IntelligentImport', () => {
     );
     const dropZone = container.querySelector('[class*="min-h-[96px]"]')!;
     fireEvent.drop(dropZone, { dataTransfer: { files: [new File(['a,b,c'], 'list.csv', { type: 'text/csv' })] } });
-    expect(await screen.findByText('SH601318')).toBeInTheDocument();
+    expect(await screen.findByText('601318')).toBeInTheDocument();
 
     fireEvent.drop(dropZone, { dataTransfer: { files: [new File([new ArrayBuffer(2 * 1024 * 1024 + 1)], 'big.csv', { type: 'text/csv' })] } });
     expect(await screen.findByText('文件不超过 2MB')).toBeInTheDocument();
@@ -260,7 +260,7 @@ describe('IntelligentImport', () => {
     fireEvent.change(textarea, { target: { value: '600036 招商银行' } });
     fireEvent.click(screen.getByRole('button', { name: '解析' }));
 
-    expect(await screen.findByText('SH600036')).toBeInTheDocument();
+    expect(await screen.findByText('600036')).toBeInTheDocument();
     expect(textarea).toHaveValue('');
     expect(parseImport).toHaveBeenCalledWith(undefined, '600036 招商银行');
 
@@ -304,7 +304,7 @@ describe('IntelligentImport', () => {
     render(<IntelligentImport stockListValue="" configVersion="v1" maskToken="******" onMerged={onMerged} />);
     fireEvent.change(screen.getByPlaceholderText('或粘贴 CSV/Excel 复制的文本...'), { target: { value: '600519,000001' } });
     fireEvent.click(screen.getByRole('button', { name: '解析' }));
-    await screen.findByText('SH600519');
+    await screen.findByText('600519');
 
     // 全选 → 合并按钮可用
     fireEvent.click(screen.getByRole('button', { name: '全选当前' }));
@@ -312,10 +312,10 @@ describe('IntelligentImport', () => {
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     // 移除单条
     fireEvent.click(screen.getAllByRole('button', { name: '×' })[0]);
-    expect(screen.queryByText('SH600519')).not.toBeInTheDocument();
+    expect(screen.queryByText('600519')).not.toBeInTheDocument();
     // 清空
     fireEvent.click(screen.getByRole('button', { name: '清空' }));
-    expect(screen.queryByText('SZ000001')).not.toBeInTheDocument();
+    expect(screen.queryByText('000001')).not.toBeInTheDocument();
   });
 
   it('requires a loaded config before merging', async () => {
@@ -323,7 +323,7 @@ describe('IntelligentImport', () => {
     render(<IntelligentImport stockListValue="" configVersion="" maskToken="******" onMerged={onMerged} />);
     fireEvent.change(screen.getByPlaceholderText('或粘贴 CSV/Excel 复制的文本...'), { target: { value: '600519' } });
     fireEvent.click(screen.getByRole('button', { name: '解析' }));
-    await screen.findByText('SH600519');
+    await screen.findByText('600519');
     fireEvent.click(screen.getByRole('button', { name: '合并到自选股' }));
     expect(await screen.findByText('请先加载配置后再合并')).toBeInTheDocument();
     expect(update).not.toHaveBeenCalled();
@@ -335,7 +335,7 @@ describe('IntelligentImport', () => {
     render(<IntelligentImport stockListValue="" configVersion="v1" maskToken="******" onMerged={onMerged} />);
     fireEvent.change(screen.getByPlaceholderText('或粘贴 CSV/Excel 复制的文本...'), { target: { value: '600519' } });
     fireEvent.click(screen.getByRole('button', { name: '解析' }));
-    await screen.findByText('SH600519');
+    await screen.findByText('600519');
     fireEvent.click(screen.getByRole('button', { name: '合并到自选股' }));
     expect(await screen.findByText('backend down')).toBeInTheDocument();
   });

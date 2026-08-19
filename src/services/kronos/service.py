@@ -12,7 +12,7 @@ Kronos K 线预测服务
 
 import logging
 import threading
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -81,19 +81,35 @@ def _ewma_volatility(closes: pd.Series, span: int = 20) -> float:
         return 0.02
 
 
-def _apply_price_limit(pred_df: pd.DataFrame, last_close: float, limit_rate: float = 0.1) -> pd.DataFrame:
+def _apply_price_limit(
+    pred_df: pd.DataFrame,
+    last_close: float,
+    limit_rate: float = 0.1,
+    ewma_vol: Optional[float] = None,
+) -> pd.DataFrame:
     """
-    对预测结果逐行应用 ±limit_rate 涨跌停限制（默认 ±10%，符合 A 股规则）。
-    超出范围的价格会被裁剪到上/下限，并将本行收盘价作为下一行的参考基准。
+    对预测结果逐行应用涨跌停限制。
+
+    - limit_rate: 板块固定上限（默认 ±10%，符合 A 股规则；ST 5% / 创业板 20% / 北交所 30%）
+    - ewma_vol: 可选历史 EWMA 日波动率。传入时采用「波动率自适应」单日上限：
+      dynamic = max(ewma_vol * 3.0, 0.03)（约 3σ 正常波动范围），
+      实际生效上限 = min(板块固定上限, dynamic)。
+      目的：高波动标的（20cm 板）路径发散时不再直接冲到板块极值，
+      低波动标的也不会给出不现实的大阳/大阴线；3σ 之外视为噪声裁剪。
     """
     pred_df = pred_df.reset_index(drop=False)  # 保留原有 DatetimeIndex 成一列
     price_cols = ["open", "high", "low", "close"]
     pred_df[price_cols] = pred_df[price_cols].astype("float64")
 
+    effective_limit = limit_rate
+    if ewma_vol is not None and np.isfinite(ewma_vol) and ewma_vol > 0:
+        dynamic_limit = max(float(ewma_vol) * 3.0, 0.03)
+        effective_limit = min(limit_rate, dynamic_limit)
+
     ref_close = last_close
     for i in range(len(pred_df)):
-        upper = ref_close * (1 + limit_rate)
-        lower = ref_close * (1 - limit_rate)
+        upper = ref_close * (1 + effective_limit)
+        lower = ref_close * (1 - effective_limit)
         for col in price_cols:
             val = pred_df.at[i, col]
             if pd.notna(val):
@@ -102,9 +118,9 @@ def _apply_price_limit(pred_df: pd.DataFrame, last_close: float, limit_rate: flo
         o = pred_df.at[i, "open"]
         c = pred_df.at[i, "close"]
         h = pred_df.at[i, "high"]
-        l = pred_df.at[i, "low"]
+        low_v = pred_df.at[i, "low"]
         pred_df.at[i, "high"]  = float(max(h, o, c))
-        pred_df.at[i, "low"]   = float(min(l, o, c))
+        pred_df.at[i, "low"]   = float(min(low_v, o, c))
         ref_close = float(pred_df.at[i, "close"])
 
     # 还原 index
@@ -129,10 +145,18 @@ def _infer_prediction_direction(
                 幅度越大、方向越一致时置信度越高；
                 传入样本离散度（dispersion_pct）时按离散度衰减，
                 样本越发散（分歧越大）置信度越低，避免过度自信。
+
+    方向判定校准（2026-08-16）：
+    1. 强方向阈值由 ±0.5% 上调至 ±1%，过滤噪声波动误判；
+    2. 样本离散度 >= 10% 时强方向降级为 range（分歧过大，方向不可信），
+       避免高波动标的（如 20cm 板）在路径发散时给出误导性看多看空。
     """
-    if change_pct >= 0.5:
+    # 分歧过大：不再给出强方向，避免「稳涨变暴跌」式的反向偏离
+    if dispersion_pct is not None and dispersion_pct >= 10.0:
+        direction = "range"
+    elif change_pct >= 1.0:
         direction = "up"
-    elif change_pct <= -0.5:
+    elif change_pct <= -1.0:
         direction = "down"
     else:
         direction = "range"
@@ -464,7 +488,7 @@ class ForecastService:
             logger.info("[Kronos] 加载模型 %s | tokenizer=%s model=%s", model_type, tokenizer_id, model_id)
 
             try:
-                from .model.kronos import Kronos, KronosTokenizer, KronosPredictor  # noqa: PLC0415
+                from .model.kronos import Kronos, KronosPredictor, KronosTokenizer  # noqa: PLC0415
 
                 tokenizer = KronosTokenizer.from_pretrained(tokenizer_id)
                 model     = Kronos.from_pretrained(model_id)
@@ -627,10 +651,13 @@ class ForecastService:
                 stock_name: Optional[str] = manager.get_stock_name(stock_code)
             except Exception:
                 stock_name = None
+            ewma_volatility = _ewma_volatility(df["close"])
             if apply_price_limit:
                 limit_rate = resolve_price_limit_rate(stock_code, stock_name)
                 if limit_rate is not None:
-                    pred_df = _apply_price_limit(pred_df, last_close, limit_rate=limit_rate)
+                    pred_df = _apply_price_limit(
+                        pred_df, last_close, limit_rate=limit_rate, ewma_vol=ewma_volatility
+                    )
 
             # 7. 格式化历史数据 ──────────────────────────────────────────────
             historical_data: List[Dict[str, Any]] = [
@@ -644,9 +671,6 @@ class ForecastService:
                 }
                 for _, row in df.iterrows()
             ]
-
-            # 历史波动率（EWMA 对近期波动更敏感，作为理论置信边界的兜底来源）
-            ewma_volatility = _ewma_volatility(df["close"])
 
             # 8. 样本离散度与预测质量校验（提前执行，供 K 线标注可靠期限）───
             dispersion_pct = None
@@ -684,6 +708,32 @@ class ForecastService:
                 quality["data_source"] = data_source
             except Exception as e:
                 logger.warning("[Kronos] 预测质量校验失败: %s", e)
+
+            # 8.5 方向共识校准（预测精准性专项）：技术面背离 / 低置信 → 降级观望 ──
+            # 将「方向标签」与多因子技术面共振绑定：强方向必须获得技术面支持，
+            # 否则降级 range，从源头消除「预测稳涨 → 实际大跌」式的反向偏离。
+            direction_revised = False
+            direction_revise_reason: Optional[str] = None
+            if quality is not None:
+                try:
+                    from src.services.kronos.quality import calibrate_direction
+
+                    calibrated_dir, calibrated_revised, calibrated_reason = calibrate_direction(
+                        direction=summary.get("direction", "range"),
+                        confidence=float(quality.get("adjusted_confidence") or summary.get("confidence", 50)),
+                        consensus_score=float(quality.get("consensus_score") or 50),
+                        regime_risk_level=str(quality.get("regime_risk_level") or "normal"),
+                        data_quality_score=float(quality.get("data_quality_score") or 100),
+                    )
+                    if calibrated_revised:
+                        summary["direction"] = calibrated_dir
+                        summary["confidence"] = round(float(quality["adjusted_confidence"]), 1)
+                        direction_revised = True
+                        direction_revise_reason = calibrated_reason
+                except Exception as e:
+                    logger.warning("[Kronos] 方向共识校准失败（忽略，沿用原方向）: %s", e)
+            summary["direction_revised"] = direction_revised
+            summary["direction_revise_reason"] = direction_revise_reason
 
             # 9. 格式化预测数据并生成置信区间 + 路径增强（拐点/概率/可靠期限）
             # 置信区间优先使用“模型样本经验分位数”（sample_count >= 3 时），

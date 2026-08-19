@@ -6,7 +6,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Iterable, Literal
 
-
 DecisionSignalDataQuality = Literal["high", "medium", "low", "poor", "unknown"]
 
 

@@ -6,13 +6,13 @@
 """
 
 import re
-import json
 import time
-from typing import List, Optional
 from datetime import datetime
+from typing import List, Optional
 
+from src.utils.data_processing import safe_json_loads
 from src.nodes.data_sync.collector.sources.base import BaseSource
-from src.nodes.data_sync.collector.types import NewsItem, NewsSource, NewsCategory
+from src.nodes.data_sync.collector.types import NewsCategory, NewsItem, NewsSource
 
 
 class Jin10Source(BaseSource):
@@ -48,7 +48,7 @@ class Jin10Source(BaseSource):
             # 解析 JS 格式
             raw_data = resp.text
             json_str = raw_data.replace("var newest = ", "").rstrip(";").strip()
-            data_list = json.loads(json_str)
+            data_list = safe_json_loads(json_str, [])
 
             for item in data_list[:limit]:
                 data = item.get("data", {})

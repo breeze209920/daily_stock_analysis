@@ -44,6 +44,16 @@ NOTIFICATION_ROUTE_CONFIGS: Dict[str, Dict[str, str]] = {
         "config_attr": "notification_system_error_channels",
         "description": "Routes future system error notifications.",
     },
+    "market_stats": {
+        "env_key": "NOTIFICATION_MARKET_STATS_CHANNELS",
+        "config_attr": "notification_market_stats_channels",
+        "description": "Routes market-stats alignment conflict alerts (live vs warehouse).",
+    },
+    "pre_market_check": {
+        "env_key": "NOTIFICATION_PRE_MARKET_CHECK_CHANNELS",
+        "config_attr": "notification_pre_market_check_channels",
+        "description": "Routes pre-market readiness check alerts (开盘前预检，异常才推送；未配置回落全部渠道).",
+    },
 }
 
 

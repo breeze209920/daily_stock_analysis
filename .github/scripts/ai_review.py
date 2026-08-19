@@ -7,7 +7,6 @@ import os
 import subprocess
 import traceback
 
-
 MAX_DIFF_LENGTH = 18000
 REVIEW_PATHS = [
     '*.py',

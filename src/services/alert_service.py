@@ -18,6 +18,11 @@ from src.agent.events import (
     _read_quote_float,
     validate_event_alert_rule,
 )
+from src.analysis_context_pack_overview import (
+    ANALYSIS_CONTEXT_PACK_OVERVIEW_KEY,
+    extract_analysis_context_pack_overview,
+)
+from src.market_phase_summary import MARKET_PHASE_SUMMARY_KEY, extract_market_phase_summary
 from src.repositories.alert_repo import AlertRepository
 from src.services.alert_indicators import (
     TECHNICAL_ALERT_TYPES,
@@ -27,6 +32,16 @@ from src.services.alert_indicators import (
     normalize_indicator_parameters,
     threshold_for_indicator,
 )
+from src.services.decision_signal_summary import summarize_decision_signal
+from src.services.market_light_alerts import (
+    MARKET_ALERT_TYPES,
+    MARKET_LIGHT_DATA_SOURCE,
+    MarketLightAlert,
+    evaluate_market_light_alert,
+    make_market_light_payload,
+    normalize_market_alert_parameters,
+)
+from src.services.market_light_service import normalize_market_alert_region
 from src.services.portfolio_alerts import (
     DRY_RUN_TARGET_TIMEOUT_SECONDS,
     DRY_RUN_TOTAL_TIMEOUT_SECONDS,
@@ -47,21 +62,6 @@ from src.services.portfolio_alerts import (
     portfolio_effective_target,
     result_to_target_result,
 )
-from src.services.market_light_alerts import (
-    MARKET_ALERT_TYPES,
-    MARKET_LIGHT_DATA_SOURCE,
-    MarketLightAlert,
-    evaluate_market_light_alert,
-    make_market_light_payload,
-    normalize_market_alert_parameters,
-)
-from src.services.market_light_service import normalize_market_alert_region
-from src.services.decision_signal_summary import summarize_decision_signal
-from src.analysis_context_pack_overview import (
-    ANALYSIS_CONTEXT_PACK_OVERVIEW_KEY,
-    extract_analysis_context_pack_overview,
-)
-from src.market_phase_summary import MARKET_PHASE_SUMMARY_KEY, extract_market_phase_summary
 from src.storage import (
     AlertCooldownRecord,
     AlertNotificationRecord,
@@ -69,8 +69,8 @@ from src.storage import (
     AlertTriggerRecord,
     DatabaseManager,
 )
+from src.utils.data_processing import safe_json_loads
 from src.utils.sanitize import sanitize_diagnostic_text
-
 
 LEGACY_RUNTIME_ALERT_TYPES = frozenset({"price_cross", "price_change_percent", "volume_spike"})
 SYMBOL_ALERT_TYPES = LEGACY_RUNTIME_ALERT_TYPES | TECHNICAL_ALERT_TYPES
@@ -183,7 +183,7 @@ class AlertService:
             results = asyncio.run(self._evaluate_runtime_payloads(payloads, monitor))
             return aggregate_dry_run_results(rule_id, row.target_scope, results)
         except Exception as exc:
-            sanitized_message = self._sanitize_text(str(exc) or "Alert evaluation failed")
+            sanitized_message = sanitize_diagnostic_text(str(exc) or "Alert evaluation failed")
             return {
                 "rule_id": rule_id,
                 "target_scope": row.target_scope,
@@ -254,7 +254,7 @@ class AlertService:
                         "message": "dry-run evaluation timed out",
                     }
                 except Exception as exc:
-                    sanitized_message = self._sanitize_text(str(exc) or "Alert evaluation failed")
+                    sanitized_message = sanitize_diagnostic_text(str(exc) or "Alert evaluation failed")
                     result = {
                         "rule_id": self._runtime_rule_id(payload.rule),
                         "status": "evaluation_error",
@@ -276,7 +276,7 @@ class AlertService:
         output: List[Dict[str, Any]] = []
         for task in done:
             output.append(task.result())
-        for task, payload in zip(tasks, payloads):
+        for task, payload in zip(tasks, payloads, strict=False):
             if task in pending:
                 output.append({
                     "target": payload.effective_target,
@@ -621,7 +621,7 @@ class AlertService:
         data_source: Optional[str] = None,
         data_timestamp: Optional[datetime] = None,
     ) -> Dict[str, Any]:
-        sanitized_message = self._sanitize_text(message)
+        sanitized_message = sanitize_diagnostic_text(message)
         return {
             "rule_id": self._runtime_rule_id(rule),
             "status": "triggered",
@@ -646,7 +646,7 @@ class AlertService:
         data_source: Optional[str] = None,
         data_timestamp: Optional[datetime] = None,
     ) -> Dict[str, Any]:
-        sanitized_message = self._sanitize_text(message)
+        sanitized_message = sanitize_diagnostic_text(message)
         return {
             "rule_id": self._runtime_rule_id(rule),
             "status": "not_triggered",
@@ -669,7 +669,7 @@ class AlertService:
         data_source: Optional[str] = None,
         data_timestamp: Optional[datetime] = None,
     ) -> Dict[str, Any]:
-        sanitized_message = self._sanitize_text(str(exc) or "Alert evaluation failed")
+        sanitized_message = sanitize_diagnostic_text(str(exc) or "Alert evaluation failed")
         return {
             "rule_id": self._runtime_rule_id(rule),
             "status": "evaluation_error",
@@ -1041,7 +1041,7 @@ class AlertService:
                         alert_type=data["alert_type"],
                         effective_target=f"{data['target_scope']}:{data['target']}",
                         display_target=f"{data['target_scope']} {data['target']}",
-                        message=self._sanitize_text(str(exc) or "target expansion failed"),
+                        message=sanitize_diagnostic_text(str(exc) or "target expansion failed"),
                         record_status="failed",
                     )
                 ]
@@ -1164,12 +1164,12 @@ class AlertService:
             "target_scope": row.target_scope,
             "target": row.target,
             "alert_type": row.alert_type,
-            "parameters": self._load_json(row.parameters, default={}),
+            "parameters": safe_json_loads(row.parameters, {}),
             "severity": row.severity,
             "enabled": bool(row.enabled),
             "source": row.source,
-            "cooldown_policy": self._load_json(row.cooldown_policy, default=None),
-            "notification_policy": self._load_json(row.notification_policy, default=None),
+            "cooldown_policy": safe_json_loads(row.cooldown_policy, None),
+            "notification_policy": safe_json_loads(row.notification_policy, None),
             "created_at": row.created_at.isoformat() if row.created_at else None,
             "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         }
@@ -1190,7 +1190,7 @@ class AlertService:
             logger.warning(
                 "[AlertService] Failed to load alert cooldown summary for rule %s: %s",
                 getattr(row, "id", "?"),
-                self._sanitize_text(str(exc) or "cooldown summary read failed"),
+                sanitize_diagnostic_text(str(exc) or "cooldown summary read failed"),
             )
             return {"last_triggered_at": None, "cooldown_until": None, "cooldown_active": False}
         return self._serialize_cooldown_summary(cooldown)
@@ -1223,7 +1223,7 @@ class AlertService:
             "data_timestamp": row.data_timestamp.isoformat() if row.data_timestamp else None,
             "triggered_at": row.triggered_at.isoformat() if row.triggered_at else None,
             "status": row.status,
-            "diagnostics": self._sanitize_text(row.diagnostics) if row.diagnostics else None,
+            "diagnostics": sanitize_diagnostic_text(row.diagnostics) if row.diagnostics else None,
             "market_phase_summary": visibility.get("market_phase_summary"),
             "analysis_context_pack_overview": visibility.get("analysis_context_pack_overview"),
             "analysis_visibility_source": visibility.get("analysis_visibility_source"),
@@ -1240,11 +1240,7 @@ class AlertService:
         }
         if not diagnostics:
             return result
-        try:
-            parsed = json.loads(diagnostics)
-        except (TypeError, ValueError, json.JSONDecodeError):
-            result["analysis_visibility_source"] = "legacy_text"
-            return result
+        parsed = safe_json_loads(diagnostics, None)
         if not isinstance(parsed, dict):
             result["analysis_visibility_source"] = "legacy_text"
             return result
@@ -1271,7 +1267,7 @@ class AlertService:
             "error_code": row.error_code,
             "retryable": bool(row.retryable),
             "latency_ms": row.latency_ms,
-            "diagnostics": self._sanitize_text(row.diagnostics) if row.diagnostics else None,
+            "diagnostics": sanitize_diagnostic_text(row.diagnostics) if row.diagnostics else None,
             "created_at": row.created_at.isoformat() if row.created_at else None,
         }
 
@@ -1318,16 +1314,3 @@ class AlertService:
         if not isinstance(value, dict):
             raise AlertServiceError("policy fields must be objects")
         return self._dump_json(value)
-
-    @staticmethod
-    def _load_json(raw: Optional[str], *, default: Any) -> Any:
-        if raw is None or raw == "":
-            return default
-        try:
-            return json.loads(raw)
-        except (TypeError, json.JSONDecodeError):
-            return default
-
-    @staticmethod
-    def _sanitize_text(text: Any) -> str:
-        return sanitize_diagnostic_text(text)

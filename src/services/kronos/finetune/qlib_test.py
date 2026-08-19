@@ -1,28 +1,26 @@
-import os
-import sys
 import argparse
+import os
 import pickle
+import sys
 from collections import defaultdict
 
 import numpy as np
 import pandas as pd
-import torch
-from torch.utils.data import Dataset, DataLoader
-from tqdm import tqdm
-from matplotlib import pyplot as plt
-
 import qlib
-from qlib.config import REG_CN
+import torch
+from matplotlib import pyplot as plt
 from qlib.backtest import backtest, executor
+from qlib.config import REG_CN
 from qlib.contrib.evaluate import risk_analysis
 from qlib.contrib.strategy import TopkDropoutStrategy
 from qlib.utils.time import Freq
+from torch.utils.data import DataLoader, Dataset
+from tqdm import tqdm
 
 # Ensure project root is in the Python path
 sys.path.append("../")
 from config import Config
 from src.services.kronos.model.kronos import Kronos, KronosTokenizer, auto_regressive_inference
-
 
 # =================================================================================
 # 1. Data Loading and Processing for Inference
@@ -224,7 +222,7 @@ def collate_fn_for_inference(batch):
         A single tuple containing the batched data.
     """
     # Unzip the list of samples into separate lists for each data type
-    x, x_stamp, y_stamp, symbols, timestamps = zip(*batch)
+    x, x_stamp, y_stamp, symbols, timestamps = zip(*batch, strict=False)
 
     # Stack the tensors to create a batch
     x_batch = torch.stack(x, dim=0)

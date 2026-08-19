@@ -4,9 +4,9 @@
 所有资源管理器必须继承此类。
 """
 
+import logging
 from abc import ABC, abstractmethod
 from typing import Optional
-import logging
 
 
 class BaseManager(ABC):

@@ -6,13 +6,13 @@ Pushover 发送提醒服务
 1. 通过 Pushover API 发送 Pushover 消息
 """
 import logging
-from typing import Optional
 from datetime import datetime
+from typing import Optional
+
 import requests
 
 from src.config import Config
 from src.formatters import markdown_to_plain_text
-
 
 logger = logging.getLogger(__name__)
 

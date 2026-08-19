@@ -11,8 +11,7 @@ import logging
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from .template import PromptTemplate, OutputFormat
-
+from .template import OutputFormat, PromptTemplate
 
 logger = logging.getLogger(__name__)
 

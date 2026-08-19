@@ -30,8 +30,8 @@ export const trackedPredictionsApi = {
   },
   getTrackedPredictions: async (limit: number = 50) => {
     // 个股栏 / 首页卡片被动同步：失败静默，各页面自行处理错误态
-    const response = await apiClient.get('/api/v1/predictions/track/', { params: { limit }, silent: true });
-    return response.data;
+    const response = await apiClient.get<any>('/api/v1/predictions/track/', { params: { limit }, silent: true });
+    return Array.isArray(response.data) ? response.data : (response.data?.items || []);
   },
   deleteTrackedPrediction: async (id: number) => {
     const response = await apiClient.delete(`/api/v1/predictions/track/${id}`);

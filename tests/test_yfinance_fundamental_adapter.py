@@ -9,7 +9,7 @@ graceful degradation when yfinance is unavailable.
 from __future__ import annotations
 
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
@@ -32,6 +32,23 @@ def _build_mock_ticker(
     ticker.quarterly_cashflow = cashflow if cashflow is not None else pd.DataFrame()
     ticker.dividends = dividends if dividends is not None else pd.Series(dtype="float64")
     return ticker
+
+
+def _recent_quarterly_dividend_dates(tz: str) -> list[pd.Timestamp]:
+    """Return 4 quarterly ex-dividend dates inside the trailing-365-day TTM window.
+
+    The adapter computes the TTM window relative to ``now``; fixed historical
+    dates silently drop out of the window as time passes. Building the fixture
+    relative to the current date keeps the test deterministic at any point in
+    the future.
+    """
+    now = pd.Timestamp.now(tz=tz)
+    return [
+        now - pd.Timedelta(days=330),
+        now - pd.Timedelta(days=240),
+        now - pd.Timedelta(days=150),
+        now - pd.Timedelta(days=60),
+    ]
 
 
 class TestYfinanceSymbolConversion(unittest.TestCase):
@@ -69,14 +86,6 @@ class TestYfinanceFundamentalAdapter(unittest.TestCase):
             "trailingAnnualDividendRate": 1.04,
             "dividendYield": 0.36,
         }
-        income_df = pd.DataFrame(
-            {
-                pd.Timestamp("2026-03-31"): {"Total Revenue": 1.11e11, "Net Income": 2.95e10},
-                pd.Timestamp("2025-12-31"): {"Total Revenue": 1.24e11, "Net Income": 3.62e10},
-                pd.Timestamp("2025-09-30"): {"Total Revenue": 9.49e10, "Net Income": 2.49e10},
-                pd.Timestamp("2025-06-30"): {"Total Revenue": 9.40e10, "Net Income": 2.34e10},
-            }
-        )
         # Need at least 5 columns to trigger statement-derived YoY.
         income_df_with_yoy = pd.DataFrame(
             {
@@ -93,12 +102,10 @@ class TestYfinanceFundamentalAdapter(unittest.TestCase):
                 pd.Timestamp("2025-12-31"): {"Operating Cash Flow": 3.5e10},
             }
         )
+        dividend_dates = _recent_quarterly_dividend_dates("America/New_York")
         dividends = pd.Series(
             [0.26, 0.26, 0.26, 0.27],
-            index=pd.DatetimeIndex(
-                ["2025-08-11", "2025-11-10", "2026-02-09", "2026-05-11"],
-                tz="America/New_York",
-            ),
+            index=pd.DatetimeIndex(dividend_dates, tz="America/New_York"),
             name="Dividends",
         )
         ticker = _build_mock_ticker(info, income_df_with_yoy, cashflow_df, dividends)
@@ -126,7 +133,10 @@ class TestYfinanceFundamentalAdapter(unittest.TestCase):
         # info.dividendYield (0.36) is intentionally ignored when TTM cash exists.
         self.assertAlmostEqual(div["ttm_dividend_yield_pct"], 0.5, places=2)
         self.assertEqual(div["currency"], "USD")
-        self.assertEqual(div["events"][0]["ex_dividend_date"], "2026-05-11")
+        self.assertEqual(
+            div["events"][0]["ex_dividend_date"],
+            dividend_dates[-1].date().isoformat(),
+        )
 
         self.assertEqual(
             bundle["belong_boards"],
@@ -142,7 +152,7 @@ class TestYfinanceFundamentalAdapter(unittest.TestCase):
         # is dropped, and TTM silently falls back to the annual-rate estimate — the real
         # bug seen on live US/HK/JP/KR/TW reports (24.0 / "0 次" instead of the true sum).
         idx = pd.DatetimeIndex(
-            ["2025-08-11", "2025-11-10", "2026-02-09", "2026-05-11"],
+            _recent_quarterly_dividend_dates("America/New_York"),
             tz="America/New_York",
         )
         dividends_df = pd.DataFrame({"Dividends": [0.26, 0.26, 0.26, 0.27]}, index=idx)

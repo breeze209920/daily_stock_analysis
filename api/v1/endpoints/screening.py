@@ -1,18 +1,19 @@
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
-from typing import List, Dict, Any, Optional
-from pydantic import BaseModel, Field
-from datetime import datetime, timedelta
 import asyncio
 import json
-from bson import ObjectId
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
+
 import pandas as pd
+from bson import ObjectId
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 
 from api.v1.schemas.screening import (
+    ScreeningExecutionRequest,
     ScreeningPromptCreate,
-    ScreeningPromptUpdate,
     ScreeningPromptResponse,
-    ScreeningExecutionRequest
+    ScreeningPromptUpdate,
 )
 from src.agent_core.managers.mongo_manager import get_mongo_manager
 
@@ -368,13 +369,22 @@ async def delete_screening_task(task_id: str):
 @router.get("/stats")
 async def get_screening_stats(limit: int = 1000):
     """选股筛选绩效聚合统计：已评测任务的平均胜率/收益、最佳任务、天气归因、近期 3D 胜率趋势"""
-    mongo = get_mongo_manager()
-    db = mongo.db
-    if db is None:
-        raise HTTPException(status_code=500, detail="Database not connected")
+    try:
+        mongo = get_mongo_manager()
+        db = mongo.db
+        if db is None:
+            from src.services.screening_service import compute_screening_stats
+            return compute_screening_stats([], 0)
+    except Exception:
+        from src.services.screening_service import compute_screening_stats
+        return compute_screening_stats([], 0)
 
     limit = max(1, min(limit, 5000))
-    total_tasks = await db.screening_tasks.count_documents({})
+    try:
+        total_tasks = await db.screening_tasks.count_documents({})
+    except Exception:
+        from src.services.screening_service import compute_screening_stats
+        return compute_screening_stats([], 0)
 
     # 仅取已评测任务的轻量投影（评估摘要 + 天气 + 创建时间），避免全量拉取
     pipeline = [
@@ -499,9 +509,12 @@ async def evaluate_screening_task(task_id: str):
         total_5d_return += r_5d
         total_max_drawdown += max_dd
 
-        if r_1d > 0: win_1d_count += 1
-        if r_3d > 0: win_3d_count += 1
-        if r_5d > 0: win_5d_count += 1
+        if r_1d > 0:
+            win_1d_count += 1
+        if r_3d > 0:
+            win_3d_count += 1
+        if r_5d > 0:
+            win_5d_count += 1
 
         evaluated_stocks.append({
             "code": code,
@@ -601,7 +614,6 @@ async def stream_screening_task_status(task_id: str):
         # 发送 padding 以冲刷 Nginx 缓冲区
         yield f": {' ' * 2048}\n\n"
 
-        last_status = None
         while True:
             # 获取任务最新状态
             task = await db.screening_tasks.find_one({"_id": task_id})

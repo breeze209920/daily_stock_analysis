@@ -3,9 +3,10 @@
 """
 
 from datetime import datetime
-from typing import Optional, List
-from pydantic import BaseModel, Field, EmailStr
+from typing import List, Optional
+
 from bson import ObjectId
+from pydantic import BaseModel, EmailStr, Field
 
 
 class PyObjectId(str):

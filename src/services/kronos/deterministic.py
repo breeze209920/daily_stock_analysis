@@ -28,6 +28,8 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from src.utils.data_processing import safe_float
+
 logger = logging.getLogger(__name__)
 
 # Tier 2：本系统量化引擎标识
@@ -36,16 +38,10 @@ DETERMINISTIC_MODEL_TAG = "engine-v3"
 FALLBACK_MODEL_TAG = "fallback-v1"
 
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        return default
-    return v if v == v else default  # NaN → default
-
-
 def _load_service_helpers() -> Dict[str, Any]:
     """加载 Kronos service 的纯 pandas 工具函数（不触发 torch 导入）。"""
+    from data_provider.base import DataFetcherManager
+    from src.services.kronos.quality import analyze_prediction_quality
     from src.services.kronos.service import (
         _build_confidence_bands,
         _build_summary,
@@ -56,8 +52,6 @@ def _load_service_helpers() -> Dict[str, Any]:
         _prob_up_series,
         resolve_market_for_timestamps,
     )
-    from src.services.kronos.quality import analyze_prediction_quality
-    from data_provider.base import DataFetcherManager
 
     return {
         "bands": _build_confidence_bands,
@@ -109,7 +103,7 @@ def engine_signal_snapshot(stock_code: str, lookback: int = 120) -> Optional[Dic
             flag_parts.append("MACD加速")
         if metrics.get("climax_near_high"):
             flag_parts.append("贴20日高点")
-        ret3 = _safe_float(metrics.get("climax_ret3_pct"))
+        ret3 = safe_float(metrics.get("climax_ret3_pct"))
         if ret3 > 3.0:
             flag_parts.append(f"3日急涨{ret3:.1f}%")
         if metrics.get("climax_pctb"):
@@ -124,11 +118,11 @@ def engine_signal_snapshot(stock_code: str, lookback: int = 120) -> Optional[Dic
             "strong_sell": "强卖",
         }.get(res.get("action"), "持有")
         return {
-            "score": round(_safe_float(res.get("score"), 50.0), 1),
+            "score": round(safe_float(res.get("score"), 50.0), 1),
             "action": res.get("action"),
             "action_cn": action_cn,
             "bias": res.get("bias", "中性"),
-            "confidence": round(_safe_float(res.get("confidence"), 50.0), 1),
+            "confidence": round(safe_float(res.get("confidence"), 50.0), 1),
             "climax_flags": flags,
             "climax_detail": "、".join(flag_parts) or "无",
             "weekly_trend": (res.get("weekly") or {}).get("trend", ""),
@@ -354,8 +348,7 @@ def engine_forecast(
             "sell": "卖出",
             "strong_sell": "强卖",
         }.get(signal.get("action"), "持有")
-        score = _safe_float(signal.get("score"), 50.0)
-        confidence = _safe_float(signal.get("confidence"), 50.0)
+        score = safe_float(signal.get("score"), 50.0)
         bias = signal.get("bias", "中性")
         stop_loss = signal.get("stop_loss")
         target_price = signal.get("target_price")

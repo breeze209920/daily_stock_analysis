@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 import logging
-from datetime import timezone, datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import select
 
-from src.storage import DatabaseManager, StockWatchlist
 from src.services.watchlist_sync import WatchlistSyncService
+from src.storage import DatabaseManager, StockWatchlist
 
 logger = logging.getLogger(__name__)
 

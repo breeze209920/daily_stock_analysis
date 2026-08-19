@@ -15,7 +15,7 @@ try:
 except ImportError:  # pragma: no cover - dependency is present in supported installs
     xcals = None
 
-from .base import BaseFetcher, DataFetchError, STANDARD_COLUMNS, normalize_stock_code, is_bse_code
+from .base import STANDARD_COLUMNS, BaseFetcher, DataFetchError, is_bse_code, normalize_stock_code
 
 logger = logging.getLogger(__name__)
 

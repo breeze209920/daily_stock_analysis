@@ -39,23 +39,24 @@
                                          supervisor (重评 + 对比上轮)
 """
 
-from typing import Optional, Callable, Dict, Any, List, Literal
-from datetime import datetime
-import logging
-import json
-import re
 import asyncio
+import json
+import logging
+import re
+from datetime import datetime
+from typing import Any, Callable, Dict, List, Literal, Optional
 
-from src.agent_core.managers import llm_manager, mongo_manager, milvus_manager, prompt_manager
+from src.utils.data_processing import safe_json_loads
+from src.agent_core.managers import llm_manager, milvus_manager, mongo_manager, prompt_manager
 from src.agent_core.protocols import (
-    SignalType,
-    StockAnalysisState,
     AnalysisConflict,
     ConfidenceScore,
-    StructuredSummary,
     MCPToolCall,
     ReasoningStep,
     RoundSummary,
+    SignalType,
+    StockAnalysisState,
+    StructuredSummary,
     SupplementaryData,
 )
 
@@ -68,13 +69,11 @@ MAX_RETRY_COUNT = 2
 
 def _parse_json_response(response: str) -> Dict[str, Any]:
     """解析 JSON 响应"""
-    try:
-        json_match = re.search(r'\{[\s\S]*\}', response)
-        if json_match:
-            return json.loads(json_match.group())
-    except Exception:
-        pass
-    return {}
+    json_match = re.search(r'\{[\s\S]*\}', response)
+    if not json_match:
+        return {}
+    parsed = safe_json_loads(json_match.group(), None)
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _extract_core_conclusion(analysis: str, max_len: int = 50) -> str:

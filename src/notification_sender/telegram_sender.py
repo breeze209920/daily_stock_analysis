@@ -7,12 +7,13 @@ Telegram 发送提醒服务
 2. 通过 Telegram Bot API 发送 图片消息
 """
 import logging
-from typing import Optional
-import requests
 import time
+from typing import Optional
+
+import requests
 
 from src.config import Config
-from src.formatters import format_telegram_markdown, chunk_markdown_preserving_blocks
+from src.formatters import chunk_markdown_preserving_blocks, format_telegram_markdown
 
 logger = logging.getLogger(__name__)
 

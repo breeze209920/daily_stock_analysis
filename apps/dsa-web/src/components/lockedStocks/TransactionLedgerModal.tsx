@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Modal, Form, Input, Button, Table, notification, Tag, Typography, Space } from 'antd';
 import { lockedStocksApi, type LockedStock, type LockedStockTransaction } from '../../api/lockedStocks';
-import { formatMoney } from '../../utils/portfolioFormat';
+import { calcTradeFee, formatMoney } from '../../utils/portfolioFormat';
 import { addPriceAlert, getStockPriceAlerts, removePriceAlert, type PriceAlertConfig } from '../../hooks/usePriceAlert';
+import { useT0Store } from '../../stores/t0Store';
 
 const { Text } = Typography;
 
@@ -37,41 +38,7 @@ export const TransactionLedgerModal: React.FC<TransactionLedgerModalProps> = ({ 
     }
   }, [visible, stock, refreshPriceAlerts]);
 
-  useEffect(() => {
-    if (visible && stock) {
-      fetchTransactions();
-      form.resetFields();
-    }
-  }, [visible, stock]);
-
-  const type = Form.useWatch('transaction_type', form);
-  const price = Form.useWatch('price', form);
-  const volume = Form.useWatch('volume', form);
-
-  useEffect(() => {
-    if (type && price && volume) {
-      const p = Number(price);
-      const v = Number(volume);
-      if (p > 0 && v > 0) {
-        const amount = p * v;
-        // 佣金：万分之2.5，最低 5 元
-        const commission = Math.max(5, amount * 0.00025);
-        // 过户费：十万分之一 (0.001%)
-        const transferFee = amount * 0.00001;
-        let totalFee = commission + transferFee;
-        
-        // 印花税：仅卖出收取，万分之5 (0.05%)
-        if (type === 'sell') {
-          const stampDuty = amount * 0.0005;
-          totalFee += stampDuty;
-        }
-        
-        form.setFieldValue('fee', totalFee.toFixed(2));
-      }
-    }
-  }, [type, price, volume, form]);
-
-  const fetchTransactions = async () => {
+  const fetchTransactions = useCallback(async () => {
     if (!stock) return;
     setLoading(true);
     try {
@@ -84,7 +51,28 @@ export const TransactionLedgerModal: React.FC<TransactionLedgerModalProps> = ({ 
     } finally {
       setLoading(false);
     }
-  };
+  }, [stock]);
+
+  useEffect(() => {
+    if (visible && stock) {
+      fetchTransactions();
+      form.resetFields();
+    }
+  }, [visible, stock, fetchTransactions, form]);
+
+  const type = Form.useWatch('transaction_type', form);
+  const price = Form.useWatch('price', form);
+  const volume = Form.useWatch('volume', form);
+
+  useEffect(() => {
+    if (type && price && volume) {
+      const p = Number(price);
+      const v = Number(volume);
+      if (p > 0 && v > 0) {
+        form.setFieldValue('fee', calcTradeFee(type as 'buy' | 'sell', p, v).toFixed(2));
+      }
+    }
+  }, [type, price, volume, form]);
 
   /** 清仓卖出了结：以当前价卖出剩余全部数量（后端自动解锁） */
   const handleClosePosition = async () => {
@@ -109,6 +97,7 @@ export const TransactionLedgerModal: React.FC<TransactionLedgerModalProps> = ({ 
             notes: '清仓卖出了结',
           });
           if (resp.success) {
+            useT0Store.getState().removeT0(stock.code);
             notification.success({ message: '已清仓了结', description: `${stock.name} 持仓已全部卖出并解锁。` });
             fetchTransactions();
             onSuccess();

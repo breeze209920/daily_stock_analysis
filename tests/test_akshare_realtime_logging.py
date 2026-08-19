@@ -7,9 +7,9 @@ import pytest
 import requests
 
 from data_provider.akshare_fetcher import (
-    AkshareFetcher,
     SINA_REALTIME_ENDPOINT,
     TENCENT_REALTIME_ENDPOINT,
+    AkshareFetcher,
 )
 
 

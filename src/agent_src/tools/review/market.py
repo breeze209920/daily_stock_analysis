@@ -5,6 +5,7 @@
 """
 
 from typing import Optional
+
 from src.agent_src.tools.registry import tool
 
 
@@ -24,7 +25,7 @@ async def get_market_overview(trade_date: Optional[str] = None) -> dict:
     Returns:
         大盘概况数据
     """
-    from src.agent_core.managers import mongo_manager, data_source_manager
+    from src.agent_core.managers import data_source_manager, mongo_manager
 
     try:
         # 获取交易日期

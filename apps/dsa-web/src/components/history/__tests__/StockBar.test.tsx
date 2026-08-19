@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
+import { notification } from 'antd';
 import { StockBar } from '../StockBar';
 import type { StockBarItem as StockBarItemType } from '../../../types/analysis';
 import { valueAssessmentApi } from '../../../api/valueAssessment';
@@ -53,6 +54,13 @@ vi.mock('../../../api/lockedStocks', () => ({
 vi.mock('../../../stores/t0Store', () => ({
   useT0Store: { getState: () => ({ ensureT0: vi.fn() }) },
 }));
+
+// 做T信号尾盘纪律（北京时间 14:40 后强制平仓）会让全天任意时段跑测试产生时间依赖，
+// 固定为非尾盘时段，保证用例在任何运行时间稳定通过
+vi.mock('../../../utils/t0Shared', async () => {
+  const actual = await vi.importActual<typeof import('../../../utils/t0Shared')>('../../../utils/t0Shared');
+  return { ...actual, isSettlementPhaseNow: () => false };
+});
 
 const baseItem = (id: number, code: string, name: string): StockBarItemType => ({
   id,
@@ -195,6 +203,41 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
     expect(screen.getByText('421.87')).toBeInTheDocument();
   });
 
+  it('今日推荐精选池展示股票信息、短期观点与推荐理由', async () => {
+    vi.mocked(screeningApi.getLatestTask).mockResolvedValue({
+      _id: 't3',
+      status: 'completed',
+      model_type: 'auto',
+      completed_at: '2026-08-08T02:30:00Z',
+      direction: 'sparrow',
+      strategy: 'sparrow_playbook',
+      strategy_name: '麻雀战法',
+      market_regime: { regime: 'weak', label: '震荡偏弱', position: '轻仓操作', take_profit_pct: 2.0 },
+      final_stocks: [
+        {
+          code: '600000', name: '测试股', score: 95, stars: 5, reason: '买入区间 10.99~11.11；止盈 11.31（+2.0%）；止损 11.05（破成本离场）。多头排列', short_term: '次日冲高+2%~3%止盈', mid_term: '小利即走', long_term: '复利制胜', risk: 'r', advice: 'a', price: 11.05, change_pct: 1.5,
+          sparrow: {
+            signal: 'buy', score: 55, regime: '震荡偏弱',
+            trade_card: { buy_price_low: 10.99, buy_price_high: 11.11, take_profit_price: 11.31, take_profit_pct: 2.0, stop_loss_price: 11.05 },
+            vetoes: [],
+          },
+        },
+      ],
+    } as never);
+
+    renderBar();
+    await waitFor(() => {
+      expect(screen.getByText(/今日精选（1 只）/)).toBeInTheDocument();
+    });
+    // 精选池卡片：评分徽章 + 现价 + 涨跌幅 + 短期观点 + 推荐理由
+    expect(screen.getByText('测试股')).toBeInTheDocument();
+    expect(screen.getByText(/95分/)).toBeInTheDocument();
+    expect(screen.getByText('11.05')).toBeInTheDocument();
+    expect(screen.getByText('+1.50%')).toBeInTheDocument();
+    expect(screen.getByText(/短期 次日冲高\+2%~3%止盈/)).toBeInTheDocument();
+    expect(screen.getByText(/买入区间 10.99~11.11；止盈 11.31/)).toBeInTheDocument();
+  });
+
   it('今日推荐点击：未跟踪标的提交深度分析，已跟踪打开报告', async () => {
     vi.mocked(screeningApi.getLatestTask).mockResolvedValue({
       _id: 't2',
@@ -262,6 +305,24 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
     expect(screen.getByText(/128 条资讯/)).toBeInTheDocument();
     // 关键影响因素标签
     expect(screen.getByText('白酒')).toBeInTheDocument();
+  });
+
+  it('资讯信号个股点击直达个股控制台详情', async () => {
+    const onOpenStockConsole = vi.fn();
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockBar
+          items={items}
+          isLoading={false}
+          onItemClick={vi.fn()}
+          onOpenStockConsole={onOpenStockConsole}
+        />
+      </SWRConfig>,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: /资讯信号/ }));
+    const card = await screen.findByRole('button', { name: /贵州茅台/ });
+    fireEvent.click(card);
+    await waitFor(() => expect(onOpenStockConsole).toHaveBeenCalledWith('600519'));
   });
 
   it('groups stocks into their value tabs', async () => {
@@ -610,5 +671,53 @@ describe('StockBar 引擎评分排序', () => {
     fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
     expect(await screen.findByText(/高价值 \(1\)/)).toBeInTheDocument();
     expect(screen.queryByText(/⚙ 引擎评分视图/)).not.toBeInTheDocument();
+  });
+});
+
+describe('StockBar 预警浮窗直达个股控制台', () => {
+  beforeEach(() => {
+    mockQuotes = new Map();
+    mockLockedStocks = [];
+    vi.mocked(screeningApi.getLatestTask).mockReset();
+    vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
+    mockedGetAssessments.mockReset();
+    getEngineSignalsMock.mockReset();
+    getEngineSignalsMock.mockResolvedValue({ items: [], cached: false });
+    mockedGetAssessments.mockResolvedValue({ items: [], last_updated_at: null, session: 'close' });
+  });
+
+  it('「最佳击球点」预警浮窗点击直达个股控制台详情', async () => {
+    // 清掉此前测试遗留的 antd 通知（15s 未消失，避免文本多匹配）
+    notification.destroy();
+    const onOpenStockConsole = vi.fn();
+    // 构造与真实预警一致的入场场景：AI建议买入(40) + 无技术数据(15) + 强势上涨量比1.7(20) + 筹码暂缺(5) = 80 → prime_entry
+    const entryItems: StockBarItemType[] = items.map((i) =>
+      i.stockCode === '600519' ? { ...i, action: 'buy' as const, lastAnalysisTime: new Date().toISOString() } : i,
+    );
+    mockQuotes = new Map([
+      ['600519', {
+        stockCode: '600519', price: 34.75, open: 33.5, high: 35.0, low: 33.4,
+        prevClose: 33.51, changePct: 3.7, volumeRatio: 1.7,
+        isTrading: true, marketPhase: 'intraday', tradeDate: '2026-08-05',
+      }],
+    ]);
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockBar
+          items={entryItems}
+          isLoading={false}
+          onItemClick={vi.fn()}
+          onOpenStockConsole={onOpenStockConsole}
+        />
+      </SWRConfig>,
+    );
+
+    // 浮窗出现：包含股票与「点击直达」提示
+    const notice = await screen.findByText('🚀 发现个股最佳击球点，赶紧可入场');
+    expect(screen.getAllByText(/点击浮窗直达「贵州茅台」控制台详情/).length).toBeGreaterThanOrEqual(1);
+
+    // 点击浮窗 → 触发 onOpenStockConsole(code)
+    fireEvent.click(notice);
+    await waitFor(() => expect(onOpenStockConsole).toHaveBeenCalledWith('600519'));
   });
 });

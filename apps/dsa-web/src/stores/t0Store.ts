@@ -5,11 +5,23 @@ interface T0State {
   t0Watchlist: string[]; // 存储股票代码，如 '600519', 'hk00700'
   /** 矩阵折叠状态：null=未设置（窄屏默认折叠，宽屏默认展开），true=折叠，false=展开 */
   t0Collapsed: boolean | null;
+  /** 换手率异常波动预警阈值（%），null=关闭预警 */
+  turnoverAlertPct: number | null;
+  /** 全局涨跌%个点离场预警阈值（%），保留兼容 */
+  exitAlertPct: number | null;
+  /** 单只个股离场预警阈值映射表（代码 -> %） */
+  stockExitAlertMap: Record<string, number | null>;
   toggleT0: (code: string) => void;
   /** 幂等加入做T盯盘（持仓股标记买入时自动启用） */
   ensureT0: (code: string) => void;
+  /** 幂等移除做T盯盘（持仓股平仓解锁/删除时自动退出盯盘） */
+  removeT0: (code: string) => void;
   isT0: (code: string) => boolean;
   setT0Collapsed: (collapsed: boolean | null) => void;
+  setTurnoverAlertPct: (pct: number | null) => void;
+  setExitAlertPct: (pct: number | null) => void;
+  setStockExitAlertPct: (code: string, pct: number | null) => void;
+  getStockExitAlertPct: (code: string) => number;
 }
 
 export const useT0Store = create<T0State>()(
@@ -17,6 +29,9 @@ export const useT0Store = create<T0State>()(
     (set, get) => ({
       t0Watchlist: [],
       t0Collapsed: null,
+      turnoverAlertPct: null,
+      exitAlertPct: null,
+      stockExitAlertMap: {},
       toggleT0: (code) => {
         const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
         set((state) => {
@@ -34,12 +49,47 @@ export const useT0Store = create<T0State>()(
           return { t0Watchlist: [...state.t0Watchlist, normCode] };
         });
       },
+      removeT0: (code) => {
+        const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+        set((state) => {
+          if (!state.t0Watchlist.includes(normCode)) return state;
+          return { t0Watchlist: state.t0Watchlist.filter((c) => c !== normCode) };
+        });
+      },
       isT0: (code) => {
         const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
         return get().t0Watchlist.includes(normCode);
       },
       setT0Collapsed: (collapsed) => {
         set({ t0Collapsed: collapsed });
+      },
+      setTurnoverAlertPct: (pct) => {
+        set({ turnoverAlertPct: pct });
+      },
+      setExitAlertPct: (pct) => {
+        set({ exitAlertPct: pct });
+      },
+      setStockExitAlertPct: (code, pct) => {
+        const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+        set((state) => ({
+          stockExitAlertMap: {
+            ...state.stockExitAlertMap,
+            [normCode]: pct,
+          },
+        }));
+        // 同步到后端进行打通（若是未持仓股则API可能返回404，静默忽略）
+        import('../api/lockedStocks').then(({ lockedStocksApi }) => {
+          lockedStocksApi.updateThresholds(normCode, pct ?? undefined).catch(() => {});
+        });
+      },
+      getStockExitAlertPct: (code) => {
+        const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+        const map = get().stockExitAlertMap || {};
+        const val = map[normCode];
+        if (typeof val === 'number' && val > 0) {
+          return val;
+        }
+        return get().exitAlertPct ?? 2.0;
       },
     }),
     {

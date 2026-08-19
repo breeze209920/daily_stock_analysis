@@ -6,8 +6,9 @@
 - 支持分页查询全部报告
 """
 
+from typing import Any, Dict, Optional
+
 from fastapi import APIRouter, HTTPException, Query
-from typing import Optional, Dict, Any
 
 from src.agent_core.managers import mongo_manager
 

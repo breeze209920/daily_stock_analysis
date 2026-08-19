@@ -1,18 +1,12 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Drawer, Loading } from '../common';
-import { MultiPeriodKLineChart } from './MultiPeriodKLineChart';
-import { PredictionPanel } from '../common/PredictionPanel';
-import { executeFastLock } from '../../utils/fastLock';
-import { useT0Store } from '../../stores/t0Store';
+import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, Sparkles, Target } from 'lucide-react';
-import { klineApi, type KLinePeriodData, type KLinePeriod, type ChipDistributionInfo } from '../../api/kline';
-import { lockedStocksApi } from '../../api/lockedStocks';
-import { areStockCodesEquivalent } from '../../utils/stockCode';
-
-const ALL_PERIODS: KLinePeriod[] = ['1min', 'day', 'week', 'month'];
-const PERIOD_LABEL: Record<string, string> = {
-  '1min': '分时', day: '日K', week: '周K', month: '月K',
-};
+import { useKLineExplore } from '../../hooks/useKLineExplore';
+import { useT0Store } from '../../stores/t0Store';
+import { StockLockActionModal } from '../lockedStocks/StockLockActionModal';
+import { ALL_KLINE_PERIODS, KLINE_PERIOD_LABELS } from '../../utils/klineChartShared';
+import { Drawer, Loading } from '../common';
+import { PredictionPanel } from '../common/PredictionPanel';
+import { MultiPeriodKLineChart } from './MultiPeriodKLineChart';
 
 interface StockKLineDrawerProps {
   isOpen: boolean;
@@ -27,83 +21,14 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
   stockCode,
   stockName,
 }) => {
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [periods, setPeriods] = useState<KLinePeriodData[]>([]);
-  const [chip, setChip] = useState<ChipDistributionInfo | undefined>(undefined);
-  const [latestAction, setLatestAction] = useState<string | undefined>(undefined);
-  const [activePeriod, setActivePeriod] = useState<KLinePeriod>('1min');
-  const loadedPeriodsRef = useRef<Set<KLinePeriod>>(new Set());
+  const {
+    periods, chip, latestAction, activePeriod, loading, error, costPrice, stockName: resolvedName, loadPeriod,
+  } = useKLineExplore({ stockCode, enabled: isOpen });
   const [showForecast, setShowForecast] = useState(false);
-  // 响应回填的股票名称（调用方未传名称时，K 线接口返回 stockName 用于标题展示）
-  const [resolvedName, setResolvedName] = useState<string | null>(null);
+  const [lockModalVisible, setLockModalVisible] = useState(false);
 
-  const [costPrice, setCostPrice] = useState<number | null>(null);
   const isT0Enabled = useT0Store((s) => (stockCode ? s.isT0(stockCode) : false));
   const toggleT0 = useT0Store((s) => s.toggleT0);
-
-  // 拉取当前股票持仓买入价（用于 K 线买入成本线）
-  useEffect(() => {
-    if (!stockCode) return;
-    let mounted = true;
-    lockedStocksApi.getLockedStocks('active')
-      .then((res) => {
-        if (!mounted || !res?.data) return;
-        const item = res.data.find((s) => areStockCodesEquivalent(s.code, stockCode));
-        setCostPrice(item && item.buy_price > 0 ? item.buy_price : null);
-      })
-      .catch(() => { /* 未持仓/接口异常时忽略，不显示成本线 */ });
-    return () => { mounted = false; };
-  }, [stockCode]);
-
-  // 首次打开加载分时 + 日K
-  useEffect(() => {
-    if (!isOpen || !stockCode) {
-      loadedPeriodsRef.current = new Set();
-      return;
-    }
-    let isMounted = true;
-    const fetchData = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await klineApi.getMultiPeriodKLine(stockCode, {
-          periods: ['1min', 'day'],
-          withAnnotations: true,
-        });
-        if (isMounted) {
-          setPeriods(res.periods || []);
-          setChip(res.chip ?? undefined);
-          setLatestAction(res.latestAction ?? undefined);
-          if (!stockName && res.stockName) {
-            setResolvedName(res.stockName);
-          }
-          loadedPeriodsRef.current = new Set(['1min', 'day']);
-        }
-      } catch (err) {
-        if (isMounted) setError(err instanceof Error ? err.message : '获取 K 线数据失败');
-      } finally {
-        if (isMounted) setLoading(false);
-      }
-    };
-    fetchData();
-    return () => { isMounted = false; };
-  }, [isOpen, stockCode]);
-
-  // 切换周期时按需加载
-  const handlePeriodChange = async (p: KLinePeriod) => {
-    setActivePeriod(p);
-    if (!stockCode || loadedPeriodsRef.current.has(p)) return;
-    setLoading(true);
-    try {
-      const loaded = Array.from(loadedPeriodsRef.current) as KLinePeriod[];
-      const toFetch = [...loaded, p] as KLinePeriod[];
-      const res = await klineApi.getMultiPeriodKLine(stockCode, { periods: toFetch, withAnnotations: true });
-      loadedPeriodsRef.current.add(p);
-      setPeriods(res.periods || []);
-    } catch {/**/}
-    finally { setLoading(false); }
-  };
 
   return (
     <Drawer
@@ -131,24 +56,24 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
           {stockCode && (
             <button
               type="button"
-              onClick={() => void executeFastLock({ stockCode: stockCode || '', stockName: stockName || stockCode || '', currentPrice: 0 })}
+              onClick={() => setLockModalVisible(true)}
               className="flex items-center gap-1 rounded-lg bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/40 px-2.5 py-1 text-xs font-medium transition-all hover:bg-amber-500/25"
             >
               💼 标记买入
             </button>
           )}
           <span className="mx-1 h-4 w-px bg-border/50" />
-          {ALL_PERIODS.map((p) => (
+          {ALL_KLINE_PERIODS.map((p) => (
             <button
               key={p} type="button"
-              onClick={() => handlePeriodChange(p)}
+              onClick={() => loadPeriod(p)}
               className={`rounded-lg px-3 py-1 text-xs font-medium transition-all ${
                 activePeriod === p
                   ? 'bg-primary/15 text-primary ring-1 ring-primary/40'
                   : 'text-secondary-text hover:bg-hover hover:text-foreground'
               }`}
             >
-              {PERIOD_LABEL[p] ?? p}
+              {KLINE_PERIOD_LABELS[p] ?? p}
             </button>
           ))}
           {loading && (
@@ -207,6 +132,14 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
         )}
       </div>
 
+      <StockLockActionModal
+        visible={lockModalVisible && !!stockCode}
+        stockCode={stockCode || ''}
+        stockName={stockName || resolvedName || stockCode || ''}
+        currentPrice={null}
+        onClose={() => setLockModalVisible(false)}
+        onChanged={() => undefined}
+      />
     </Drawer>
   );
 };

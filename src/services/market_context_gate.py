@@ -24,6 +24,7 @@ context_snapshot 写入字段：
 from __future__ import annotations
 
 import logging
+from src.utils.data_processing import safe_float
 from dataclasses import dataclass, field
 from typing import Any, Dict, Literal, Optional
 
@@ -76,10 +77,10 @@ def evaluate_market_gate(
             reason="无大盘摘要数据，默认中性门禁",
         )
 
-    idx_chg = _safe_float(market_summary.get("index_change_pct"), 0.0)
+    idx_chg = safe_float(market_summary.get("index_change_pct"), 0.0)
     consec_down = _safe_int(market_summary.get("consecutive_down_days"), 0)
-    ad_ratio = _safe_float(market_summary.get("advance_decline_ratio"), 1.0)
-    sentiment = _safe_float(market_summary.get("sentiment_index"), 50.0)
+    ad_ratio = safe_float(market_summary.get("advance_decline_ratio"), 1.0)
+    sentiment = safe_float(market_summary.get("sentiment_index"), 50.0)
 
     raw = {
         "index_change_pct": idx_chg,
@@ -175,13 +176,6 @@ def inject_gate_into_context(
         )
 
     return context_snapshot
-
-
-def _safe_float(value: Any, default: float) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _safe_int(value: Any, default: int) -> int:

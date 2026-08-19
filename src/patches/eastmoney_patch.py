@@ -1,12 +1,13 @@
 import hashlib
+import json
+import logging
 import random
 import secrets
 import threading
 import time
-import requests
-import json
 import uuid
-import logging
+
+import requests
 from fake_useragent import UserAgent
 
 logger = logging.getLogger(__name__)
@@ -152,6 +153,10 @@ def eastmoney_patch():
         return
 
     def patched_request(self, method, url, **kwargs):
+        # 强制增加超时，防止 akshare/baostock 底层无 timeout 导致线程永久挂起（6s 超时快速 fallback）
+        if "timeout" not in kwargs or kwargs["timeout"] is None:
+            kwargs["timeout"] = 6
+
         # 排除非目标域名
         is_target = any(
             d in (url or "")
@@ -165,6 +170,7 @@ def eastmoney_patch():
         )
         if not is_target:
             return original_request(self, method, url, **kwargs)
+
         USER_AGENTS = [
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
             'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -185,6 +191,7 @@ def eastmoney_patch():
         # 随机休眠，降低被封风险
         sleep_time = random.uniform(1, 4)
         time.sleep(sleep_time)
+
         return original_request(self, method, url, **kwargs)
 
     # 全局替换 Session 的 request 入口

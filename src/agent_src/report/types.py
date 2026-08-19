@@ -4,9 +4,10 @@
 定义报告相关的数据结构，用于早报/午报生成。
 """
 
+from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional
-from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 

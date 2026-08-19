@@ -6,7 +6,8 @@ Analysis Metadata Utility Unit Tests
 """
 
 import pytest
-from src.utils.analysis_metadata import SELECTION_SOURCES, SELECTION_SOURCE_PATTERN
+
+from src.utils.analysis_metadata import SELECTION_SOURCE_PATTERN, SELECTION_SOURCES
 
 
 class TestSelectionSourceConstants:
@@ -168,8 +169,9 @@ class TestSelectionSourceIntegration:
 
     def test_optional_selection_source(self):
         """Test optional selection source field"""
-        from pydantic import BaseModel, Field
         from typing import Optional
+
+        from pydantic import BaseModel, Field
 
         class TestModel(BaseModel):
             source: Optional[str] = Field(None, pattern=SELECTION_SOURCE_PATTERN)

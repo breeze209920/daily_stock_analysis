@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """Tests for Agent get_daily_history DB cache reuse."""
 
+import unittest
 from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Optional
-import unittest
 from unittest.mock import MagicMock, patch
 
 import pandas as pd

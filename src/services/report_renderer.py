@@ -16,18 +16,18 @@ from typing import Any, Dict, List, Optional
 from src.analyzer import AnalysisResult
 from src.config import get_config
 from src.market_phase_summary import format_public_market_status_line, format_public_phase_pack_excerpt
-from src.services.decision_signal_summary import format_decision_signal_excerpt
 from src.report_language import (
+    get_chip_unavailable_reason,
     get_localized_stock_name,
     get_report_labels,
     get_signal_level,
-    get_chip_unavailable_reason,
     is_chip_structure_unavailable,
     localize_chip_health,
     localize_operation_advice,
     localize_trend_prediction,
     normalize_report_language,
 )
+from src.services.decision_signal_summary import format_decision_signal_excerpt
 from src.utils.data_processing import (
     normalize_model_used,
     signal_attribution_has_content,

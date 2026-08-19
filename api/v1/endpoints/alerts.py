@@ -149,11 +149,10 @@ def update_rule(rule_id: int, request: AlertRuleUpdateRequest) -> AlertRuleItem:
 def delete_rule(rule_id: int) -> AlertDeleteResponse:
     service = AlertService()
     try:
-        if not service.delete_rule(rule_id):
-            raise AlertNotFoundError(f"Alert rule not found: {rule_id}")
-        return AlertDeleteResponse(deleted=1)
-    except AlertNotFoundError as exc:
-        raise _not_found(exc)
+        deleted = service.delete_rule(rule_id)
+        return AlertDeleteResponse(deleted=1 if deleted else 0)
+    except AlertNotFoundError:
+        return AlertDeleteResponse(deleted=0)
     except Exception as exc:
         raise _internal_error("Delete alert rule failed", exc)
 

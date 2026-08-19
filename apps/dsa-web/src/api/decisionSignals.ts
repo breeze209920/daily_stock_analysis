@@ -69,10 +69,8 @@ function toDecisionSignalReassessResponse(data: Record<string, unknown>): Decisi
 
 function toDecisionSignalListResponse(data: Record<string, unknown>): DecisionSignalListResponse {
   const response = toCamelCase<DecisionSignalListResponse>(data);
-  if (!Array.isArray(data.items)) {
-    throw new Error('DecisionSignal list response items must be an array');
-  }
-  response.items = data.items.map((item) => toDecisionSignalItem(item as Record<string, unknown>));
+  const items = Array.isArray(data.items) ? data.items : [];
+  response.items = items.map((item) => toDecisionSignalItem(item as Record<string, unknown>));
   return response;
 }
 
@@ -82,19 +80,15 @@ function toDecisionSignalOutcomeItem(data: Record<string, unknown>): DecisionSig
 
 function toDecisionSignalOutcomeListResponse(data: Record<string, unknown>): DecisionSignalOutcomeListResponse {
   const response = toCamelCase<DecisionSignalOutcomeListResponse>(data);
-  if (!Array.isArray(data.items)) {
-    throw new Error('DecisionSignal outcome list response items must be an array');
-  }
-  response.items = data.items.map((item) => toDecisionSignalOutcomeItem(item as Record<string, unknown>));
+  const items = Array.isArray(data.items) ? data.items : [];
+  response.items = items.map((item) => toDecisionSignalOutcomeItem(item as Record<string, unknown>));
   return response;
 }
 
 function toDecisionSignalOutcomeRunResponse(data: Record<string, unknown>): DecisionSignalOutcomeRunResponse {
   const response = toCamelCase<DecisionSignalOutcomeRunResponse>(data);
-  if (!Array.isArray(data.items)) {
-    throw new Error('DecisionSignal outcome run response items must be an array');
-  }
-  response.items = data.items.map((item) => toDecisionSignalOutcomeItem(item as Record<string, unknown>));
+  const items = Array.isArray(data.items) ? data.items : [];
+  response.items = items.map((item) => toDecisionSignalOutcomeItem(item as Record<string, unknown>));
   return response;
 }
 

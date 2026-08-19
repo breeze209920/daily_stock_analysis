@@ -181,6 +181,13 @@ CHANNEL_PROFILES: Dict[str, ChannelProfile] = {
         default_mode="plain_fallback",
         supports_link=True,
     ),
+    "webui": ChannelProfile(
+        channel="webui",
+        markdown="plain_text",
+        default_mode="plain_fallback",
+        supports_link=False,
+        notes="Web UI 面板渠道默认始终开启：WebSocket 广播摘要，作为无外部渠道时的兜底推送。",
+    ),
     "unknown": ChannelProfile(
         channel="unknown",
         markdown="plain_text",

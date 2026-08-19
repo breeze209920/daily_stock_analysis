@@ -16,7 +16,6 @@ from jose import JWTError, jwt
 from src.agent_core.settings import settings
 from src.auth import COOKIE_NAME, is_auth_enabled, verify_session
 
-
 router = APIRouter()
 
 
@@ -104,6 +103,17 @@ class ConnectionManager:
             message = {"type": "quote", "code": stock_code, "data": quote_data}
             for user_id in list(self._stock_subscribers[stock_code]):
                 await self.send_to_user(user_id, message)
+
+    async def broadcast_system_notification(self, message_content: str, source: str = "JIAYI_ROBOT") -> None:
+        """广播系统通知到所有已连接的客户端"""
+        message = {
+            "type": "system_notification",
+            "content": message_content,
+            "source": source
+        }
+        # 向所有有连接的 user_id 发送
+        for user_id in list(self._connections.keys()):
+            await self.send_to_user(user_id, message)
 
 
 manager = ConnectionManager()

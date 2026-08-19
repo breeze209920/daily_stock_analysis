@@ -2,15 +2,15 @@
 """Regression tests for analysis API/report-type contracts."""
 
 import asyncio
-from concurrent.futures import Future
-from datetime import datetime
 import json
 import os
 import tempfile
 import unittest
+from concurrent.futures import Future
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 _ORIGINAL_ENVIRON = dict(os.environ)
 _MODULE_TEMP_DIR = tempfile.TemporaryDirectory()
@@ -26,13 +26,13 @@ try:
     from api.app import create_app
     from api.v1.endpoints import analysis as analysis_endpoint_module
     from api.v1.endpoints.analysis import (
-        trigger_analysis,
-        trigger_market_review,
-        _handle_sync_analysis,
         _build_analysis_report,
+        _handle_sync_analysis,
         _load_sync_fundamental_sources,
         get_analysis_status,
         get_task_list,
+        trigger_analysis,
+        trigger_market_review,
     )
 except Exception:  # pragma: no cover - optional dependency environments
     create_app = None

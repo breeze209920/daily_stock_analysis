@@ -9,16 +9,16 @@ from typing import Any, Callable, Dict, List, Optional
 
 import litellm
 from tenacity import (
+    before_sleep_log,
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
-    before_sleep_log,
 )
 
 logger = logging.getLogger(__name__)
 
-from src.llm.generation_params import (
+from src.llm.generation_params import (  # noqa: E402
     GenerationParamRecovery,
     apply_litellm_param_recovery,
     remember_litellm_generation_param_recovery,

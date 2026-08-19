@@ -10,12 +10,13 @@
 """
 
 import logging
-from typing import Any, Dict, List, Optional
-from datetime import datetime, timedelta
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from enum import Enum
+from typing import Any, Dict, List, Optional
 
 from .types import NewsCategory
+from .backends import StorageBackendMixin
 
 
 class DataTier(str, Enum):
@@ -210,7 +211,7 @@ class LifecycleResult:
             self.errors = []
 
 
-class NewsLifecycleManager:
+class NewsLifecycleManager(StorageBackendMixin):
     """
     新闻生命周期管理器
     
@@ -226,28 +227,10 @@ class NewsLifecycleManager:
 
     def __init__(self):
         self.logger = logging.getLogger("src.collector.NewsLifecycleManager")
-        self._mongo_manager = None
-        self._milvus_manager = None
 
-    async def _get_mongo(self):
-        if self._mongo_manager is None:
-            from src.agent_core.managers import mongo_manager
-            if not mongo_manager.is_initialized:
-                await mongo_manager.initialize()
-            self._mongo_manager = mongo_manager
-        return self._mongo_manager
+    
 
-    async def _get_milvus(self):
-        if self._milvus_manager is None:
-            from src.agent_core.managers import milvus_manager
-            if not milvus_manager.is_initialized:
-                await milvus_manager.initialize()
-            self._milvus_manager = milvus_manager
-        return self._milvus_manager
-
-    def _get_retention(self, category: str) -> RetentionConfig:
-        """获取保留策略"""
-        return RETENTION_POLICIES.get(category, DEFAULT_RETENTION)
+    
 
     async def process_lifecycle(
         self,
@@ -357,69 +340,6 @@ class NewsLifecycleManager:
                 self.logger.error(f"[{trace_id}] Compress error for {category}: {e}")
 
         return compressed_count
-
-    async def _process_delete(
-        self,
-        batch_size: int,
-        trace_id: Optional[str] = None,
-    ) -> int:
-        """
-        删除 Cold 数据
-        """
-        mongo = await self._get_mongo()
-        deleted_count = 0
-
-        for category, config in RETENTION_POLICIES.items():
-            if config.cold_days == 0:
-                # cold_days=0 表示 warm 之后直接删除
-                total_days = config.hot_days + config.warm_days
-            else:
-                total_days = config.hot_days + config.warm_days + config.cold_days
-
-            cutoff = datetime.utcnow() - timedelta(days=total_days)
-
-            query = {
-                "category": category,
-                "collect_time": {"$lt": cutoff},
-            }
-
-            try:
-                # 先获取要删除的 ID (用于清理 Milvus)
-                to_delete = await mongo.find_many(
-                    "news",
-                    query,
-                    projection={"_id": 1},
-                    limit=batch_size,
-                )
-
-                ids_to_delete = [doc["_id"] for doc in to_delete]
-
-                if ids_to_delete:
-                    # 删除 MongoDB
-                    count = await mongo.delete_many(
-                        "news",
-                        {"_id": {"$in": ids_to_delete}}
-                    )
-
-                    deleted_count += count
-
-                    # 删除 Milvus 中对应的向量
-                    await self._delete_milvus_vectors(ids_to_delete, trace_id)
-
-                    self.logger.debug(
-                        f"[{trace_id}] Deleted {count} "
-                        f"news in category '{category}'"
-                    )
-
-            except Exception as e:
-                self.logger.error(f"[{trace_id}] Delete error for {category}: {e}")
-
-        # 同步删除过期的 news_events
-        events_deleted = await self._delete_old_events(trace_id)
-        if events_deleted > 0:
-            self.logger.debug(f"[{trace_id}] Deleted {events_deleted} old events")
-
-        return deleted_count
 
     async def _delete_milvus_vectors(
         self,

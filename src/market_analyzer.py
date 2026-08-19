@@ -16,23 +16,22 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from inspect import getattr_static
-from typing import Optional, Dict, Any, List
+from typing import Any, Dict, List, Optional
 
-
+from data_provider.base import DataFetcherManager
 from src.config import get_config
-from src.report_language import normalize_report_language
-from src.search_service import SearchService
-from src.core.market_profile import get_profile, MarketProfile
+from src.core.market_profile import MarketProfile, get_profile
 from src.core.market_strategy import get_market_strategy_blueprint
 from src.llm.backend_registry import (
     resolve_generation_backend_id,
     resolve_generation_fallback_backend_id,
 )
 from src.llm.generation_backend import GenerationError
+from src.report_language import normalize_report_language
 from src.schemas.market_light import MARKET_LIGHT_REGIONS, MarketLightSnapshot
-from src.services.run_diagnostics import record_llm_run, record_llm_run_started
+from src.search_service import SearchService
 from src.services.intelligence_service import IntelligenceService
-from data_provider.base import DataFetcherManager
+from src.services.run_diagnostics import record_llm_run, record_llm_run_started
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +94,10 @@ class MarketOverview:
     limit_up_count: int = 0             # 涨停家数
     limit_down_count: int = 0           # 跌停家数
     total_amount: float = 0.0           # 两市成交额（亿元）
+    stats_source: str = "live"          # 市场统计来源：live=实时provider / warehouse=日线仓库对齐
+    stats_cross_check: Optional[Dict[str, Any]] = None  # 对齐交叉核验（live vs 仓库）
+    index_source: str = "live"          # 指数来源：live=实时provider / snapshot=本地快照兜底
+    index_fetched_at: Optional[str] = None  # 指数快照获取时间（source=snapshot 时用于标注）
     # north_flow: float = 0.0           # 北向资金净流入（亿元）- 已废弃，接口不可用
 
     # 板块涨幅榜
@@ -475,6 +478,8 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                     self._log_context()
                 )
 
+        overview.index_source = getattr(self, "_last_indices_source", "live")
+        overview.index_fetched_at = getattr(self, "_last_indices_fetched_at", None)
         return overview
 
 
@@ -490,20 +495,25 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             data_list = self.data_manager.get_main_indices(region=self.region)
 
             if data_list:
+                first = data_list[0]
+                self._last_indices_source = first.get("source", "live")
+                self._last_indices_fetched_at = first.get("fetched_at")
                 for item in data_list:
+                    if not isinstance(item, dict) or not item.get("name"):
+                        continue
                     index = MarketIndex(
-                        code=item['code'],
-                        name=item['name'],
-                        current=item['current'],
-                        change=item['change'],
-                        change_pct=item['change_pct'],
-                        open=item['open'],
-                        high=item['high'],
-                        low=item['low'],
-                        prev_close=item['prev_close'],
-                        volume=item['volume'],
-                        amount=item['amount'],
-                        amplitude=item['amplitude']
+                        code=item.get('code', ''),
+                        name=item.get('name', ''),
+                        current=item.get('current', 0.0) or 0.0,
+                        change=item.get('change', 0.0) or 0.0,
+                        change_pct=item.get('change_pct', 0.0) or 0.0,
+                        open=item.get('open', 0.0) or 0.0,
+                        high=item.get('high', 0.0) or 0.0,
+                        low=item.get('low', 0.0) or 0.0,
+                        prev_close=item.get('prev_close', 0.0) or 0.0,
+                        volume=item.get('volume', 0.0) or 0.0,
+                        amount=item.get('amount', 0.0) or 0.0,
+                        amplitude=item.get('amplitude', 0.0) or 0.0,
                     )
                     indices.append(index)
 
@@ -535,6 +545,23 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                 overview.limit_up_count = stats.get('limit_up_count', 0)
                 overview.limit_down_count = stats.get('limit_down_count', 0)
                 overview.total_amount = stats.get('total_amount', 0.0)
+                overview.stats_source = stats.get('stats_source', 'live')
+                overview.stats_cross_check = stats.get('stats_cross_check')
+
+                cross_check = overview.stats_cross_check or {}
+                gap_pp = cross_check.get("breadth_gap_pp")
+                if overview.stats_source == "warehouse" and gap_pp is not None and abs(gap_pp) >= 15:
+                    logger.warning(
+                        "[大盘] %s action=market_stats_aligned conflict_detected "
+                        "live_up_ratio=%s warehouse_up_ratio=%s breadth_gap_pp=%s "
+                        "limit_diff=%s→%s（已以日线仓库口径修正）",
+                        self._log_context(),
+                        cross_check.get("live_up_ratio"),
+                        cross_check.get("warehouse_up_ratio"),
+                        gap_pp,
+                        cross_check.get("live_limit_diff"),
+                        cross_check.get("warehouse_limit_diff"),
+                    )
 
                 logger.info(
                     "[大盘] %s action=get_market_stats status=success up=%s down=%s flat=%s "
@@ -893,6 +920,8 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                 "limit_down_count": overview.limit_down_count,
                 "total_amount": overview.total_amount,
                 "turnover_unit": self._get_turnover_unit_label(),
+                "stats_source": overview.stats_source,
+                "stats_cross_check": overview.stats_cross_check or {},
             }
 
         return payload
@@ -1059,6 +1088,22 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             f"| 涨停/跌停 | {overview.limit_up_count} / {overview.limit_down_count} | 涨跌停差 {limit_spread:+d} |",
             f"| 两市成交额 | {overview.total_amount:.0f} 亿 | {self._describe_turnover(overview.total_amount)} |",
         ]
+        if getattr(overview, "stats_source", "live") == "warehouse":
+            lines.append("| 统计口径 | 日线仓库对齐 | 与 warehouse.duckdb daily_bars 同源 |")
+            cross_check = overview.stats_cross_check or {}
+            if cross_check.get("breadth_gap_pp") is not None:
+                live_ratio = cross_check.get("live_up_ratio")
+                wh_ratio = cross_check.get("warehouse_up_ratio")
+                live_ratio_s = f"{live_ratio * 100:.1f}%" if live_ratio is not None else "-"
+                wh_ratio_s = f"{wh_ratio * 100:.1f}%" if wh_ratio is not None else "-"
+                gap_pp = cross_check.get("breadth_gap_pp")
+                tag = "异常已修正" if abs(gap_pp) >= 15 else "同源校验通过"
+                limit_diff = cross_check.get("warehouse_limit_diff")
+                limit_s = f"{int(limit_diff):+d}" if limit_diff is not None else "-"
+                lines.append(
+                    f"| 数据核验 | live 宽度 {live_ratio_s} vs 仓库 {wh_ratio_s}"
+                    f"（Δ {gap_pp:+.1f}pp，{tag}） | 仓库涨跌停差 {limit_s} |"
+                )
         return "\n".join(lines)
 
     def build_market_light_snapshot(self, overview: MarketOverview) -> Dict[str, Any]:
@@ -1181,7 +1226,14 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                 f"{self._format_optional_number(idx.open)} | {self._format_optional_number(idx.high)} | "
                 f"{self._format_optional_number(idx.low)} | {self._format_optional_pct(idx.amplitude)} | {amount_str} |"
             )
-        return "\n".join(lines)
+        block = "\n".join(lines)
+        if getattr(overview, "index_source", "live") == "snapshot":
+            fetched_at = getattr(overview, "index_fetched_at", None) or "-"
+            block += (
+                "\n\n> ⚠️ 指数来自本地快照（实时指数源本次不可用，获取时间 "
+                f"{fetched_at}），数值可能滞后于最新交易日。"
+            )
+        return block
 
     def _build_sector_block(self, overview: MarketOverview) -> str:
         """Build industry and concept ranking blocks."""
@@ -1391,10 +1443,6 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             "data_quality": data_quality,
         }
 
-    def _build_market_temperature(self, overview: MarketOverview) -> tuple[int, str]:
-        scores = self._build_market_light_scores(overview)
-        score = int(scores["score"])
-        label = str(scores["temperature_label"])
         return score, label
 
     def _build_output_template_sections(self, review_language: str) -> str:
@@ -1969,7 +2017,7 @@ if __name__ == "__main__":
 
     # 测试获取市场概览
     overview = analyzer.get_market_overview()
-    print(f"\n=== 市场概览 ===")
+    print("\n=== 市场概览 ===")
     print(f"日期: {overview.date}")
     print(f"指数数量: {len(overview.indices)}")
     for idx in overview.indices:
@@ -1979,5 +2027,5 @@ if __name__ == "__main__":
 
     # 测试生成模板报告
     report = analyzer._generate_template_review(overview, [])
-    print(f"\n=== 复盘报告 ===")
+    print("\n=== 复盘报告 ===")
     print(report)

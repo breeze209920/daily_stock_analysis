@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """News aggregation API routes."""
 
-from fastapi import APIRouter
-from src.services.hot_news_collector import fetch_all_news
-from typing import Dict, List, Any
 import logging
+from typing import Any, Dict, List
+
+from fastapi import APIRouter
+
+from src.services.hot_news_collector import fetch_all_news
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

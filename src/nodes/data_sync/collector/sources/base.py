@@ -3,18 +3,19 @@
 """
 
 import logging
+import re
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 
 import httpx
 
 from ..types import (
+    NewsCategory,
     NewsItem,
     NewsSource,
-    NewsCategory,
-    SourcePriority,
     PolicyLevel,
+    SourcePriority,
     get_source_priority,
 )
 
@@ -75,6 +76,16 @@ class BaseSource(ABC):
             新闻项列表
         """
         raise NotImplementedError
+
+
+
+    def _clean_text(self, text: str) -> str:
+        """Strip HTML tags and collapse whitespace from news text."""
+        if not text:
+            return ""
+        text = re.sub(r"<[^>]+>", "", text)
+        text = re.sub(r"\s+", " ", text)
+        return text.strip()
 
     async def close(self):
         """关闭 HTTP 客户端"""

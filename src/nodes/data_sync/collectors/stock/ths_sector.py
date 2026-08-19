@@ -14,13 +14,13 @@
 - sector_stocks: 板块 -> 成分股列表
 """
 
-from typing import Dict, Any, List
-from datetime import datetime
 import asyncio
+from datetime import datetime
+from typing import Any, Dict, List
 
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
 from src.agent_core.managers import data_source_manager, mongo_manager
+from src.agent_core.settings import settings
 
 
 class ThsSectorCollector(BaseCollector):
@@ -161,8 +161,6 @@ class ThsSectorCollector(BaseCollector):
 
             if not members:
                 return 0
-
-            stocks_list = []
 
             async with lock:
                 sector_to_stocks[sector_code] = []

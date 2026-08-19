@@ -8,6 +8,10 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
+import src.auth as auth
+
 _ORIGINAL_ENVIRON = dict(os.environ)
 _MODULE_TEMP_DIR = tempfile.TemporaryDirectory()
 _MODULE_ENV_FILE = Path(_MODULE_TEMP_DIR.name) / ".env"
@@ -22,6 +26,29 @@ except Exception:  # pragma: no cover
 from fastapi.testclient import TestClient
 
 from api.v1.endpoints.analysis import _is_kronos_dependency_missing
+
+
+def _reset_auth_globals() -> None:
+    """重置 auth 模块全局缓存，使 is_auth_enabled() 重新读取 ENV_FILE。"""
+    auth._auth_enabled = None
+    auth._session_secret = None
+    auth._password_hash_salt = None
+    auth._password_hash_stored = None
+    auth._rate_limit = {}
+
+
+@pytest.fixture(autouse=True)
+def _isolate_auth_state() -> None:
+    """保持 ADMIN_AUTH_ENABLED=false，消除与其它测试文件的执行顺序依赖。
+
+    src.auth.is_auth_enabled() 缓存模块级结果，而 conftest 的 autouse fixture
+    会在每个测试后把 ENV_FILE 恢复为空隔离文件（默认开启鉴权）。这里在每个
+    测试前重新指向本模块的 .env 并清空缓存，避免 /forecast 返回 401 no_token。
+    """
+    os.environ["ENV_FILE"] = str(_MODULE_ENV_FILE)
+    _reset_auth_globals()
+    yield
+    _reset_auth_globals()
 
 
 def _sample_deterministic_result() -> dict:
@@ -150,11 +177,13 @@ def test_forecast_fallback_failure_preserves_error() -> None:
     assert "无法获取历史数据" in body["error"]
 
 
+@pytest.mark.network
 def test_forecast_ai_judgment_generated_via_analyzer_backend() -> None:
     """回归：AI 综合趋势判定通过 GeminiAnalyzer 后端生成（修复 create_generation_backend 缺 config 参数）。
 
     此前 `create_generation_backend(get_config())` 参数错位（config 传入 backend_id，
     且缺 litellm_completion_callable），生产环境每次预测的 AI 判定都静默失败。
+    依赖真实行情接口获取 K 线数据，纳入 network 标记，离线套件跳过。
     """
     if create_app is None:  # pragma: no cover
         return
@@ -193,3 +222,58 @@ def test_forecast_ai_judgment_generated_via_analyzer_backend() -> None:
         })
     assert resp.status_code == 200, resp.text
     assert "短线看涨" in resp.json()["ai_judgment"]
+
+
+def test_forecast_ma5_strategy_referenced_with_direct_action_requirement() -> None:
+    """回归：前端 MA5 参数快照注入 LLM 综合趋势判定，作为辅助参考；
+    结论必须直接给出『逢低买入（低吸）/逢高抛出（高抛）/观望』，禁止『方向偏多』等模糊表述。
+    """
+    if create_app is None:  # pragma: no cover
+        return
+    app = create_app()
+    client = TestClient(app)
+
+    captured: dict = {}
+
+    class _FakeGenResult:
+        text = "**核心结论**：逢低买入（低吸）。"
+
+    class _FakeBackend:
+        def generate(self, prompt, generation_config, **kwargs):
+            captured["prompt"] = prompt
+            return _FakeGenResult()
+
+    class _FakeAnalyzer:
+        def __init__(self, config=None):
+            pass
+
+        def _get_generation_backend(self, backend_id):
+            return _FakeBackend()
+
+    with (
+        patch(
+            "src.services.kronos.service.forecast_service.forecast_klines",
+            return_value=_sample_deterministic_result(),
+        ),
+        patch("src.analyzer.GeminiAnalyzer", _FakeAnalyzer),
+    ):
+        resp = client.post("/api/v1/analysis/forecast", json={
+            "stock_code": "600519",
+            "lookback": 120,
+            "pred_len": 5,
+            "ma5_strategy": {
+                "entry_status": "forbidden",
+                "entry_reason": "近期无大阳线，主力未进场，建议短线回避",
+                "ma5_bias_pct": -2.5,
+                "consecutive_below_ma5": 1,
+            },
+        })
+    assert resp.status_code == 200, resp.text
+    assert "逢低买入" in resp.json()["ai_judgment"]
+    prompt = captured["prompt"]
+    assert "MA5 参数参考" in prompt
+    assert "近期无大阳线，主力未进场，建议短线回避" in prompt
+    assert "逢低买入（低吸）" in prompt
+    assert "不得使用『方向偏多" in prompt
+    assert "强制协调约束" not in prompt
+    assert "禁止入场（破线空头）" not in prompt

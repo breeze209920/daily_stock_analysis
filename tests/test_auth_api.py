@@ -39,6 +39,7 @@ class AuthApiTestCase(unittest.TestCase):
 
     def setUp(self) -> None:
         _reset_auth_globals()
+        self._original_env_file = os.environ.get("ENV_FILE")
         self.temp_dir = tempfile.TemporaryDirectory()
         self.data_dir = Path(self.temp_dir.name)
         self.env_path = self.data_dir / ".env"
@@ -59,7 +60,10 @@ class AuthApiTestCase(unittest.TestCase):
         self.auth_patcher.stop()
         self.data_dir_patcher.stop()
         Config.reset_instance()
-        os.environ.pop("ENV_FILE", None)
+        if self._original_env_file is None:
+            os.environ.pop("ENV_FILE", None)
+        else:
+            os.environ["ENV_FILE"] = self._original_env_file
         os.environ.pop("DATABASE_PATH", None)
         # 防止临时 .env（ADMIN_AUTH_ENABLED=true）经 setup_env 写入 os.environ 后
         # 泄漏到后续测试文件，导致全局中间件/路由认证意外拦截其它 API 测试

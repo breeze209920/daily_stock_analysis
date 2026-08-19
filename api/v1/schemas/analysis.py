@@ -10,10 +10,11 @@
 3. 定义异步任务队列相关模型
 """
 
-from typing import Optional, List, Any, Literal, Dict
 from enum import Enum
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
 from src.utils.analysis_metadata import SELECTION_SOURCE_PATTERN
 
 
@@ -231,6 +232,15 @@ class ForecastRequest(BaseModel):
     top_p: float = Field(0.9, ge=0.1, le=1.0, description="核采样概率阈值", json_schema_extra={"example": 0.9})
     sample_count: int = Field(3, ge=1, le=10, description="多次采样数（>=3 时启用集成中位数与经验置信区间；越多越稳定）", json_schema_extra={"example": 3})
     apply_price_limit: bool = Field(True, description="是否对A股预测结果应用±10%涨跌停限制")
+    ma5_strategy: Optional[Dict[str, Any]] = Field(
+        None,
+        description=(
+            "前端 MA5 五规则策略状态快照（entry_status: allowed/caution/forbidden，entry_reason，"
+            "ma5_bias_pct，consecutive_below_ma5 等）。供 LLM 综合趋势判定注入该规则，"
+            "确保『下一交易日建议』与 MA5 入场信号同一界面口径一致，不出现对立结论。"
+        ),
+        json_schema_extra={"example": {"entry_status": "forbidden", "entry_reason": "近期无大阳线，主力未进场，建议短线回避"}},
+    )
 
 
 class ForecastSummary(BaseModel):

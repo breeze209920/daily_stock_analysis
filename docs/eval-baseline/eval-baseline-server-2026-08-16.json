@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "source": "prediction_verification",
+  "generated_at": "2026-08-16T13:22:12+08:00",
+  "window_weeks": 4,
+  "summary": {
+    "until": "2026-08-16",
+    "weeks": 4,
+    "weekly": [],
+    "cumulative": {
+      "short_term": {
+        "samples": 0,
+        "directional": 0,
+        "hit_rate": null,
+        "reverse_deviation_rate": null,
+        "avg_return": null
+      },
+      "medium_term": {
+        "samples": 0,
+        "directional": 0,
+        "hit_rate": null,
+        "reverse_deviation_rate": null,
+        "avg_return": null
+      },
+      "by_direction": {
+        "short_term": {},
+        "medium_term": {}
+      }
+    },
+    "verified": 0,
+    "pending": 80
+  }
+}

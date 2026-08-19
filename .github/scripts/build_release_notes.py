@@ -12,7 +12,6 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[2]
 CHANGELOG = ROOT / "docs" / "CHANGELOG.md"
 LOGGER = logging.getLogger(__name__)
@@ -60,7 +59,7 @@ def _highlights(section: str) -> list[str]:
 def _previous_tag(tag: str) -> str:
     tags = _run_git("tag", "--sort=-v:refname").splitlines()
     semver_tags = [t for t in tags if re.fullmatch(r"v\d+\.\d+\.\d+", t)]
-    for current, previous in zip(semver_tags, semver_tags[1:]):
+    for current, previous in zip(semver_tags, semver_tags[1:], strict=False):
         if current == tag:
             return previous
     return semver_tags[1] if len(semver_tags) > 1 else ""

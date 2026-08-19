@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 import io
-import logging
 import json
+from src.utils.data_processing import safe_json_loads, split_csv
+import logging
 import os
 import re
 import shutil
@@ -23,31 +24,20 @@ from src.config import (
     SUPPORTED_LLM_CHANNEL_PROTOCOLS,
     Config,
     _get_litellm_provider,
+    _matches_exact_route,
+    _matches_route_set,
     _uses_direct_env_provider,
     canonicalize_llm_channel_protocol,
     channel_allows_empty_api_key,
     get_configured_llm_models,
     normalize_agent_litellm_model,
-    normalize_news_strategy_profile,
     normalize_llm_channel_model,
+    normalize_news_strategy_profile,
     parse_env_bool,
     parse_env_int,
-    resolve_news_window_days,
     resolve_llm_channel_protocol,
+    resolve_news_window_days,
     setup_env,
-)
-from src.llm.hermes import (
-    HERMES_DEFAULT_BASE_URL,
-    HERMES_DEFAULT_MODEL,
-    HERMES_DEFAULT_PROTOCOL,
-    build_hermes_redaction_values,
-    canonicalize_hermes_model_ref,
-    canonicalize_hermes_base_url,
-    is_masked_secret_placeholder,
-    is_reserved_hermes_name,
-    open_hermes_no_proxy_client,
-    parse_hermes_channel,
-    route_identity_candidates,
 )
 from src.core.config_manager import ConfigManager
 from src.core.config_registry import (
@@ -56,28 +46,42 @@ from src.core.config_registry import (
     get_field_definition,
     get_registered_field_keys,
 )
-from src.llm.errors import call_litellm_with_param_recovery
 from src.llm.backend_registry import (
     AUTO_AGENT_BACKEND_ID,
     CODEX_CLI_BACKEND_ID,
     GENERATION_ONLY_BACKEND_IDS,
-    LOCAL_CLI_GENERATION_BACKEND_IDS,
     LITELLM_BACKEND_ID,
+    LOCAL_CLI_GENERATION_BACKEND_IDS,
     normalize_backend_id,
 )
+from src.llm.errors import call_litellm_with_param_recovery
 from src.llm.generation_params import apply_litellm_generation_params
+from src.llm.hermes import (
+    HERMES_DEFAULT_BASE_URL,
+    HERMES_DEFAULT_MODEL,
+    HERMES_DEFAULT_PROTOCOL,
+    build_hermes_redaction_values,
+    canonicalize_hermes_base_url,
+    canonicalize_hermes_model_ref,
+    is_masked_secret_placeholder,
+    is_reserved_hermes_name,
+    open_hermes_no_proxy_client,
+    parse_hermes_channel,
+    _comma_flexible_secret_pattern,
+)
 from src.llm.local_cli_backend import resolve_local_cli_preset
 from src.notification_contracts import (
     FEISHU_APP_BOT_ENV_GROUP,
     FEISHU_WEBHOOK_ENV_GROUP,
+    classify_http_exception,
     is_feishu_app_bot_env_configured,
     is_feishu_static_env_configured,
 )
 from src.notification_noise import validate_notification_timezone
 from src.notification_sender.gotify_sender import resolve_gotify_message_endpoint
 from src.notification_sender.ntfy_sender import resolve_ntfy_endpoint
-from src.services.stock_list_parser import split_stock_list
 from src.services.generation_backend_status_service import GenerationBackendStatusService
+from src.services.stock_list_parser import split_stock_list
 
 logger = logging.getLogger(__name__)
 
@@ -551,7 +555,7 @@ class SystemConfigService:
             )
         except Exception as exc:
             logger.warning("Notification channel test failed for %s: %s", normalized_channel, exc)
-            error_code, retryable = self._classify_notification_exception(exc)
+            error_code, retryable = classify_http_exception(exc)
             return self._build_notification_test_result(
                 success=False,
                 message=f"通知测试异常: {exc}",
@@ -662,6 +666,8 @@ class SystemConfigService:
             mode=mode,
             timeout_seconds=timeout_seconds,
         )
+
+
 
     def export_env(self) -> Dict[str, Any]:
         """Return the raw active `.env` content for backup."""
@@ -1293,9 +1299,10 @@ class SystemConfigService:
 
         try:
             import litellm
+
             from src.agent.llm_adapter import (
-                resolve_fallback_litellm_wire_models,
                 register_fallback_model_pricing,
+                resolve_fallback_litellm_wire_models,
             )
 
             # Register fallback pricing for OpenAI-compatible models to prevent cost calculation errors
@@ -1510,10 +1517,7 @@ class SystemConfigService:
                         redaction_values=redaction_values,
                     )
                     continue
-                try:
-                    payload = json.loads(content)
-                except ValueError:
-                    payload = None
+                payload = safe_json_loads(content, None)
                 if not isinstance(payload, dict) or payload.get("status") != "ok":
                     results[capability] = cls._build_llm_capability_result(
                         capability="json",
@@ -2569,7 +2573,7 @@ class SystemConfigService:
                         from src.agent.events import parse_event_alert_rules, validate_event_alert_rule
 
                         rule_index = 0
-                        for rule_index, rule in enumerate(parse_event_alert_rules(parsed), start=1):
+                        for rule_index, rule in enumerate(parse_event_alert_rules(parsed), start=1):  # noqa: B007 - 索引供 except 分支错误上报
                             validate_event_alert_rule(rule)
                     except ValueError as exc:
                         issues.append(
@@ -2815,9 +2819,6 @@ class SystemConfigService:
 
         return True
 
-    @staticmethod
-    def _split_csv(value: str) -> List[str]:
-        return [item.strip() for item in (value or "").split(",") if item.strip()]
 
     def _build_notification_test_effective_map(
         self,
@@ -2869,7 +2870,7 @@ class SystemConfigService:
         if not missing_by_group:
             return []
         ranked_groups = []
-        for group, missing in zip(groups, missing_by_group):
+        for group, missing in zip(groups, missing_by_group, strict=False):
             present_count = len(group) - len(missing)
             ranked_groups.append((len(missing), -present_count, missing))
         ranked_groups.sort(key=lambda item: (item[0], item[1]))
@@ -2911,7 +2912,7 @@ class SystemConfigService:
 
     def _parse_notification_test_value(self, key: str, value: str, value_type: str) -> Any:
         if value_type == "csv":
-            return self._split_csv(value)
+            return split_csv(value)
         if value_type == "bool":
             return parse_env_bool(value, default=True)
         if value_type == "int":
@@ -2937,6 +2938,7 @@ class SystemConfigService:
         from src.notification_sender import (
             AstrbotSender,
             CustomWebhookSender,
+            DingtalkSender,
             DiscordSender,
             EmailSender,
             FeishuSender,
@@ -2948,7 +2950,6 @@ class SystemConfigService:
             SlackSender,
             TelegramSender,
             WechatSender,
-            DingtalkSender,
         )
 
         started_at = time.perf_counter()
@@ -3030,7 +3031,7 @@ class SystemConfigService:
             if not raw_value:
                 continue
             if key == "CUSTOM_WEBHOOK_URLS":
-                first_url = self._split_csv(raw_value)[0] if self._split_csv(raw_value) else ""
+                first_url = split_csv(raw_value)[0] if split_csv(raw_value) else ""
                 return self._mask_notification_target(first_url, source_key=key)
             return self._mask_notification_target(raw_value, source_key=key)
         return channel
@@ -3134,16 +3135,6 @@ class SystemConfigService:
                 if part
             )
         return urlunparse(parsed._replace(netloc=safe_netloc, path="/".join(safe_segments), query=query, fragment=""))
-
-    @staticmethod
-    def _classify_notification_exception(exc: Exception) -> Tuple[str, bool]:
-        if isinstance(exc, requests.exceptions.Timeout):
-            return "timeout", True
-        if isinstance(exc, requests.exceptions.ConnectionError):
-            return "network_error", True
-        if isinstance(exc, requests.exceptions.RequestException):
-            return "network_error", True
-        return "unexpected_error", False
 
     @staticmethod
     def _setup_check(
@@ -3278,7 +3269,7 @@ class SystemConfigService:
     def _anspire_legacy_llm_enabled(cls, effective_map: Dict[str, str]) -> bool:
         if not parse_env_bool(effective_map.get("ANSPIRE_LLM_ENABLED"), default=True):
             return False
-        for name in cls._split_csv(effective_map.get("LLM_CHANNELS") or ""):
+        for name in split_csv(effective_map.get("LLM_CHANNELS") or ""):
             if name.strip().lower() != "anspire":
                 continue
             enabled_raw = effective_map.get("LLM_ANSPIRE_ENABLED")
@@ -3327,7 +3318,7 @@ class SystemConfigService:
     def _collect_setup_channel_models(cls, effective_map: Dict[str, str]) -> List[str]:
         models: List[str] = []
         seen: Set[str] = set()
-        for raw_name in cls._split_csv(effective_map.get("LLM_CHANNELS") or ""):
+        for raw_name in split_csv(effective_map.get("LLM_CHANNELS") or ""):
             name = raw_name.strip()
             if not name:
                 continue
@@ -3354,7 +3345,7 @@ class SystemConfigService:
             )
             if name.lower() == "anspire" and not api_key:
                 api_key = (effective_map.get("ANSPIRE_API_KEYS") or "").strip()
-            raw_models = cls._split_csv(effective_map.get(f"{prefix}_MODELS") or "")
+            raw_models = split_csv(effective_map.get(f"{prefix}_MODELS") or "")
             if name.lower() == "anspire" and not raw_models:
                 raw_models = [
                     (
@@ -3925,18 +3916,6 @@ class SystemConfigService:
     def _build_redaction_values(*values: Any) -> Set[str]:
         return build_hermes_redaction_values(*values)
 
-    @staticmethod
-    def _comma_flexible_secret_pattern(secret: str) -> Optional[re.Pattern[str]]:
-        normalized = re.sub(r"(?i)^\s*authorization\s*[:=]\s*", "", str(secret or "").strip())
-        normalized = re.sub(r"(?i)^\s*bearer\s+", "", normalized)
-        parts = [part.strip() for part in normalized.split(",") if part.strip()]
-        if len(parts) <= 1:
-            return None
-        return re.compile(
-            r"(?i)(?:authorization\s*[:=]\s*)?(?:bearer\s+)?"
-            + r"\s*,\s*".join(re.escape(part) for part in parts)
-        )
-
     @classmethod
     def _sanitize_llm_error_text(cls, text: Any, *, redaction_values: Optional[Set[str]] = None) -> str:
         if text is None:
@@ -3945,7 +3924,7 @@ class SystemConfigService:
         if not sanitized:
             return ""
         for secret in sorted((redaction_values or set()), key=len, reverse=True):
-            pattern = cls._comma_flexible_secret_pattern(secret)
+            pattern = _comma_flexible_secret_pattern(secret)
             if pattern is not None:
                 sanitized = pattern.sub("[REDACTED]", sanitized)
         for secret in sorted((redaction_values or set()), key=len, reverse=True):
@@ -4638,7 +4617,7 @@ class SystemConfigService:
             if not enabled:
                 continue
 
-            raw_models = SystemConfigService._split_csv(effective_map.get(f"{prefix}_MODELS") or "")
+            raw_models = split_csv(effective_map.get(f"{prefix}_MODELS") or "")
             result = parse_hermes_channel(
                 enabled=True,
                 protocol=(effective_map.get(f"{prefix}_PROTOCOL") or HERMES_DEFAULT_PROTOCOL).strip(),
@@ -4682,7 +4661,7 @@ class SystemConfigService:
             protocol_value = (effective_map.get(f"{prefix}_PROTOCOL") or "").strip()
             if name.lower() == "anspire" and not protocol_value:
                 protocol_value = "openai"
-            raw_models = SystemConfigService._split_csv(effective_map.get(f"{prefix}_MODELS") or "")
+            raw_models = split_csv(effective_map.get(f"{prefix}_MODELS") or "")
             if name.lower() == "anspire" and not raw_models:
                 raw_models = [
                     (
@@ -4708,17 +4687,6 @@ class SystemConfigService:
         hermes_routes = set(SystemConfigService._collect_hermes_channel_models_from_map(effective_map))
         non_hermes_routes = set(SystemConfigService._collect_non_hermes_channel_models_from_map(effective_map))
         return hermes_routes & non_hermes_routes
-
-    @staticmethod
-    def _matches_route_set(model: str, routes: Set[str]) -> bool:
-        """Loose safety match for Hermes/provenance checks, not normal route availability."""
-        return bool(route_identity_candidates(model) & set(routes or set()))
-
-    @staticmethod
-    def _matches_exact_route(model: str, routes: Set[str]) -> bool:
-        """Match the Router's top-level model_name exactly for normal availability checks."""
-        normalized_model = str(model or "").strip()
-        return bool(normalized_model) and normalized_model in set(routes or set())
 
     @staticmethod
     def _uses_litellm_yaml(effective_map: Dict[str, str]) -> bool:
@@ -4839,8 +4807,8 @@ class SystemConfigService:
             elif (
                 configured_agent_model_raw
                 and configured_agent_model
-                and SystemConfigService._matches_route_set(configured_agent_model, hermes_route_set)
-                and not SystemConfigService._matches_route_set(configured_agent_model, mixed_hermes_routes)
+                and _matches_route_set(configured_agent_model, hermes_route_set)
+                and not _matches_route_set(configured_agent_model, mixed_hermes_routes)
             ):
                 issues.append(
                     {
@@ -4881,7 +4849,7 @@ class SystemConfigService:
                 )
 
             vision_model = (effective_map.get("VISION_MODEL") or "").strip()
-            if vision_model and SystemConfigService._matches_route_set(vision_model, hermes_route_set):
+            if vision_model and _matches_route_set(vision_model, hermes_route_set):
                 issues.append(
                     {
                         "key": "VISION_MODEL",
@@ -4913,7 +4881,7 @@ class SystemConfigService:
             return issues
 
         primary_model = (effective_map.get("LITELLM_MODEL") or "").strip()
-        if SystemConfigService._matches_route_set(primary_model, mixed_hermes_routes):
+        if _matches_route_set(primary_model, mixed_hermes_routes):
             issues.append(
                 {
                     "key": "LITELLM_MODEL",
@@ -4929,7 +4897,7 @@ class SystemConfigService:
             )
         if (
             primary_model
-            and not SystemConfigService._matches_exact_route(primary_model, available_model_set)
+            and not _matches_exact_route(primary_model, available_model_set)
             and not _uses_direct_env_provider(primary_model)
         ):
             issues.append(
@@ -4955,7 +4923,7 @@ class SystemConfigService:
         if (
             configured_agent_model_raw
             and configured_agent_model
-            and not SystemConfigService._matches_exact_route(configured_agent_model, available_model_set)
+            and not _matches_exact_route(configured_agent_model, available_model_set)
             and not _uses_direct_env_provider(configured_agent_model)
         ):
             issues.append(
@@ -4975,8 +4943,8 @@ class SystemConfigService:
         elif (
                 configured_agent_model_raw
                 and configured_agent_model
-                and SystemConfigService._matches_route_set(configured_agent_model, hermes_route_set)
-                and not SystemConfigService._matches_route_set(configured_agent_model, mixed_hermes_routes)
+                and _matches_route_set(configured_agent_model, hermes_route_set)
+                and not _matches_route_set(configured_agent_model, mixed_hermes_routes)
             ):
             issues.append(
                 {
@@ -4999,7 +4967,7 @@ class SystemConfigService:
         ]
         mixed_fallbacks = [
             model for model in fallback_models
-            if SystemConfigService._matches_route_set(model, mixed_hermes_routes)
+            if _matches_route_set(model, mixed_hermes_routes)
         ]
         if mixed_fallbacks:
             issues.append(
@@ -5016,7 +4984,7 @@ class SystemConfigService:
             )
         invalid_fallbacks = [
             model for model in fallback_models
-            if not SystemConfigService._matches_exact_route(model, available_model_set)
+            if not _matches_exact_route(model, available_model_set)
             and not _uses_direct_env_provider(model)
         ]
         if invalid_fallbacks:
@@ -5035,7 +5003,7 @@ class SystemConfigService:
             )
 
         vision_model = (effective_map.get("VISION_MODEL") or "").strip()
-        if vision_model and SystemConfigService._matches_route_set(vision_model, hermes_route_set):
+        if vision_model and _matches_route_set(vision_model, hermes_route_set):
             issues.append(
                 {
                     "key": "VISION_MODEL",
@@ -5051,7 +5019,7 @@ class SystemConfigService:
             )
         elif (
             vision_model
-            and not SystemConfigService._matches_exact_route(vision_model, available_model_set)
+            and not _matches_exact_route(vision_model, available_model_set)
             and not _uses_direct_env_provider(vision_model)
         ):
             issues.append(

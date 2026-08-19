@@ -5,6 +5,7 @@ import { KLineViewButton } from '../charts/KLineViewButton';
 import type { AlertTriggerItem } from '../../types/alerts';
 import { formatDateTime } from '../../utils/format';
 import { getMarketPhaseSummaryLabel } from '../../utils/marketPhase';
+import { buildAlertAdvice, ADVICE_TONE_CLASS } from '../../utils/alertAdvice';
 
 const statusLabel: Record<string, string> = {
   triggered: '已触发',
@@ -67,7 +68,7 @@ export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({
       ) : null}
       {!isLoading && triggers.length > 0 ? (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-left text-sm">
+          <table className="w-full min-w-[980px] text-left text-sm">
             <thead className="border-b border-border/60 text-xs uppercase text-muted-text">
               <tr>
                 <th className="px-3 py-2 font-medium">状态</th>
@@ -78,6 +79,7 @@ export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({
                 <th className="px-3 py-2 font-medium">数据源</th>
                 <th className="px-3 py-2 font-medium">数据时间</th>
                 <th className="px-3 py-2 font-medium">原因</th>
+                <th className="px-3 py-2 font-medium">应对建议</th>
                 <th className="px-3 py-2 font-medium">通知</th>
               </tr>
             </thead>
@@ -104,6 +106,20 @@ export const AlertTriggerHistory: React.FC<AlertTriggerHistoryProps> = ({
                   </td>
                   <td className="px-3 py-3 text-secondary-text">
                     {trigger.reason || trigger.diagnostics || '--'}
+                  </td>
+                  <td className="px-3 py-3">
+                    {trigger.status === 'triggered' ? (() => {
+                      const advice = buildAlertAdvice(trigger);
+                      if (!advice) return <span className="text-xs text-muted-text">--</span>;
+                      return (
+                        <div className={`max-w-[260px] rounded-lg border px-2 py-1.5 text-xs leading-snug ${ADVICE_TONE_CLASS[advice.tone]}`}>
+                          <span className="font-bold">{advice.action}</span>
+                          <span className="opacity-90">：{advice.advice}</span>
+                        </div>
+                      );
+                    })() : (
+                      <span className="text-xs text-muted-text">--</span>
+                    )}
                   </td>
                   <td className="px-3 py-3">
                     {onViewNotifications ? (

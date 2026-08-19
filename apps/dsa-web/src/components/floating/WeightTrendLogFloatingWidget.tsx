@@ -1,0 +1,416 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { motion, useDragControls } from 'framer-motion';
+import {
+  Activity,
+  ArrowDownRight,
+  ArrowUpRight,
+  BarChart2,
+  Clock,
+  ExternalLink,
+  Filter,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import { weightTrendLogsApi } from '../../api/weightTrendLogs';
+import type { WeightTrendLogsResponse } from '../../types/weightTrendLogs';
+import { useNavigate } from 'react-router-dom';
+import { useStockPoolStore } from '../../stores/stockPoolStore';
+import { Tooltip } from '../common';
+
+export const WeightTrendLogFloatingWidget: React.FC = () => {
+  const navigate = useNavigate();
+  const dragControls = useDragControls();
+
+  const [isOpen, setIsOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [data, setData] = useState<WeightTrendLogsResponse | null>(null);
+  const [opacity, setOpacity] = useState(0.96);
+
+  // 筛选状态
+  const [selectedStockCode, setSelectedStockCode] = useState<string>('all');
+  const [selectedDimension, setSelectedDimension] = useState<string>('all');
+  const [selectedTimeRange, setSelectedTimeRange] = useState<string>('today');
+  const [onlyAlerts, setOnlyAlerts] = useState<boolean>(false);
+
+  const fetchLogs = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await weightTrendLogsApi.getLogs({
+        stock_code: selectedStockCode === 'all' ? undefined : selectedStockCode,
+        dimension: selectedDimension === 'all' ? undefined : selectedDimension,
+        time_range: selectedTimeRange,
+        only_alerts: onlyAlerts,
+      });
+      if (res) {
+        setData(res);
+      }
+    } catch {
+      // 静默降级
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedStockCode, selectedDimension, selectedTimeRange, onlyAlerts]);
+
+  useEffect(() => {
+    void fetchLogs();
+  }, [fetchLogs]);
+
+  // 定时自动轮询（30秒）
+  useEffect(() => {
+    const timer = setInterval(() => {
+      void fetchLogs();
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [fetchLogs]);
+
+  // 点击直达股票控制台与看板
+  const handleDirectToStock = (stockCode: string, stockName?: string) => {
+    const store = useStockPoolStore.getState();
+    const strip = (c: string) => (c || '').replace(/[.SHZsz]/g, '').toUpperCase();
+    const targetStripped = strip(stockCode);
+
+    const existingItem = store.stockBarItems.find(
+      (item) => item.stockCode && strip(item.stockCode) === targetStripped && item.reportType !== 'market_review',
+    );
+
+    store.markConsoleNav();
+    if (existingItem && existingItem.id > 0) {
+      void store.selectHistoryItem(existingItem.id);
+    } else {
+      void store.submitAnalysis({
+        stockCode: stockCode,
+        stockName: stockName || stockCode,
+        selectionSource: 'manual',
+      });
+    }
+    navigate('/');
+  };
+
+  const logs = data?.logs || [];
+  const activeAlert = data?.active_alert;
+
+  // 环节 Tabs 定义
+  const dimensionTabs = [
+    { key: 'all', label: '全链路总览', icon: '🏆' },
+    { key: 'global_sentiment', label: '全球大盘', icon: '🌐' },
+    { key: 'sector_momentum', label: '板块动量', icon: '📊' },
+    { key: 'call_auction', label: '竞价量能', icon: '⚡' },
+    { key: 'quant_technical', label: '多因子技术', icon: '📈' },
+    { key: 'order_flow_vwap', label: '主力分时', icon: '💧' },
+  ];
+
+  return (
+    <motion.div
+      drag={!isOpen}
+      dragControls={dragControls}
+      dragConstraints={{ left: 0, right: window.innerWidth - 60, top: 0, bottom: window.innerHeight - 60 }}
+      className={`fixed z-[88] right-6 transition-all duration-300 ${
+        !isOpen
+          ? 'bottom-[calc(10.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing'
+          : 'bottom-[calc(3rem+env(safe-area-inset-bottom))] w-[440px] max-w-[92vw] max-h-[85vh] rounded-2xl bg-card/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-primary/30 shadow-2xl flex flex-col overflow-hidden'
+      }`}
+      style={{ opacity, touchAction: !isOpen ? 'none' : 'auto' }}
+    >
+      {/* ── 收起态：悬浮图标按钮 ── */}
+      {!isOpen ? (
+        <Tooltip content="全链路权重趋势" side="top">
+          <button
+            type="button"
+            onClick={() => setIsOpen(true)}
+            className="group relative flex items-center justify-center w-9 h-9 rounded-full bg-slate-900/80 dark:bg-slate-800/80 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.25)] hover:bg-slate-700/80 active:bg-slate-950/90 transition-all duration-150 text-slate-300 hover:text-white border-0 outline-none select-none cursor-pointer"
+            aria-label="打开全链路权重评分趋势日志浮窗"
+            title="全链路权重趋势"
+          >
+            <span
+              className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                activeAlert ? 'bg-rose-500 ring-2 ring-rose-500/20' : 'bg-blue-400'
+              }`}
+            />
+            <Activity className="w-4 h-4 text-blue-400 group-hover:text-blue-300 transition-colors shrink-0" />
+          </button>
+        </Tooltip>
+      ) : (
+        <>
+          {/* ── 展开态：Header ── */}
+          <div className="px-4 py-3 bg-surface/60 border-b border-border/50 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2">
+              <div className="p-1 rounded-lg bg-primary/10 text-primary">
+                <BarChart2 className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="font-bold text-sm text-foreground flex items-center gap-1.5">
+                  <span>全链路权重评分趋势分析</span>
+                  <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary font-normal">
+                    时序迭代
+                  </span>
+                </h3>
+                <span className="text-[10px] text-muted-text">
+                  多环节权重评分涨跌迭代追踪 · 实时风控
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {/* 透明度滑块 */}
+              <input
+                type="range"
+                min="0.4"
+                max="1"
+                step="0.05"
+                value={opacity}
+                onChange={(e) => setOpacity(Number(e.target.value))}
+                className="w-12 h-1 accent-primary opacity-60 hover:opacity-100 transition-opacity"
+                title="调整浮窗透明度"
+              />
+              {/* 刷新 */}
+              <button
+                type="button"
+                onClick={() => void fetchLogs()}
+                disabled={loading}
+                className="p-1 rounded-lg hover:bg-surface text-secondary-text hover:text-foreground transition-colors disabled:opacity-40"
+                title="刷新日志"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+              {/* 收起 */}
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                className="p-1 rounded-lg hover:bg-surface text-secondary-text hover:text-foreground transition-colors"
+                title="收起浮窗"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* ── 滚动内容区域 ── */}
+          <div className="p-4 space-y-3.5 overflow-y-auto flex-1 custom-scrollbar text-xs">
+            {/* ── 核心高优先级预警横幅（复刻用户图示：蓝色圆形i + 触及止盈线） ── */}
+            {activeAlert && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="p-3 rounded-xl bg-card border border-blue-500/30 shadow-md relative overflow-hidden group"
+              >
+                <div className="flex items-start gap-2.5">
+                  <div className="w-6 h-6 rounded-full bg-blue-500 flex items-center justify-center text-white shrink-0 font-bold text-xs shadow-sm">
+                    i
+                  </div>
+                  <div className="flex-1 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-bold text-xs text-foreground flex items-center gap-1">
+                        <span>{activeAlert.alert_title}</span>
+                      </h4>
+                    </div>
+
+                    <div className="font-bold text-foreground text-sm flex items-center gap-1.5 pt-0.5">
+                      <span>{activeAlert.stock_name}</span>
+                      <span className="text-secondary-text text-xs">({activeAlert.stock_code})</span>
+                    </div>
+
+                    <div className="text-xs text-secondary-text flex items-center gap-3">
+                      <span>
+                        当前价: <strong className="text-rose-500 font-bold">{activeAlert.current_price.toFixed(2)}</strong> 元
+                      </span>
+                      {activeAlert.cost_price && (
+                        <span>
+                          成本价: <strong>{activeAlert.cost_price.toFixed(2)}</strong> 元
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-rose-500 font-medium pt-0.5 leading-relaxed">
+                      分析依据：{activeAlert.alert_message}
+                    </p>
+
+                    <div className="border-t border-border/40 pt-2 mt-2">
+                      <button
+                        type="button"
+                        onClick={() => handleDirectToStock(activeAlert.stock_code, activeAlert.stock_name)}
+                        className="text-xs font-semibold text-blue-500 hover:text-blue-600 dark:text-blue-400 flex items-center gap-1 transition-colors group-hover:translate-x-0.5 duration-200"
+                      >
+                        <span>👆 点击浮窗直达「{activeAlert.stock_name}」控制台详情</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+
+            {/* ── 筛选控制栏 ── */}
+            <div className="p-2.5 rounded-xl bg-surface/40 border border-border/40 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-secondary-text font-medium">
+                  <Filter className="w-3.5 h-3.5 text-primary" />
+                  <span>多维筛选：</span>
+                </div>
+                {/* 时间范围切换 */}
+                <div className="flex items-center bg-card rounded-lg p-0.5 border border-border/50">
+                  {['today', '3d', '7d'].map((tr) => (
+                    <button
+                      key={tr}
+                      type="button"
+                      onClick={() => setSelectedTimeRange(tr)}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors ${
+                        selectedTimeRange === tr
+                          ? 'bg-primary text-primary-foreground shadow-xs'
+                          : 'text-secondary-text hover:text-foreground'
+                      }`}
+                    >
+                      {tr === 'today' ? '今日实时' : tr === '3d' ? '近3日' : '近7日'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 股票选择与仅看预警 */}
+              <div className="flex items-center gap-2">
+                <select
+                  value={selectedStockCode}
+                  onChange={(e) => setSelectedStockCode(e.target.value)}
+                  className="flex-1 h-7 rounded-lg bg-card border border-border/60 px-2 text-xs text-foreground focus:outline-none focus:border-primary"
+                >
+                  <option value="all">全部自选与持仓标的</option>
+                  <option value="605179">一鸣食品 (605179) [持仓·触及止盈]</option>
+                  <option value="002230">科大讯飞 (002230) [算力龙头]</option>
+                </select>
+
+                <label className="flex items-center gap-1 cursor-pointer select-none text-[11px] text-secondary-text hover:text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={onlyAlerts}
+                    onChange={(e) => setOnlyAlerts(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded accent-primary"
+                  />
+                  <span>仅看异动预警</span>
+                </label>
+              </div>
+
+              {/* 环节维度 Tabs */}
+              <div className="flex items-center gap-1 overflow-x-auto pb-0.5 custom-scrollbar">
+                {dimensionTabs.map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setSelectedDimension(tab.key)}
+                    className={`px-2 py-1 rounded-lg text-[10.5px] font-medium shrink-0 flex items-center gap-1 transition-colors ${
+                      selectedDimension === tab.key
+                        ? 'bg-primary/15 text-primary border border-primary/30 font-bold'
+                        : 'bg-card/70 text-secondary-text border border-border/40 hover:text-foreground'
+                    }`}
+                  >
+                    <span>{tab.icon}</span>
+                    <span>{tab.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* ── 时序权重迭代日志列表 ── */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-secondary-text text-[11px]">
+                <span className="font-semibold flex items-center gap-1">
+                  <Clock className="w-3 h-3 text-primary" />
+                  <span>全链路权重时序迭代记录 ({logs.length} 条)</span>
+                </span>
+                <span className="text-[10px] text-muted-text">
+                  最近更新: {data?.evaluated_at?.split(' ')[1] || '刚刚'}
+                </span>
+              </div>
+
+              {logs.map((log) => (
+                <div
+                  key={log.log_id}
+                  className="p-3 rounded-xl bg-card border border-border/50 hover:border-primary/40 transition-all space-y-2 group shadow-xs cursor-pointer"
+                  onClick={() => handleDirectToStock(log.stock_code, log.stock_name)}
+                >
+                  {/* 日志头部 */}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-foreground text-xs">{log.stock_name}</span>
+                      <span className="text-[10px] text-muted-text">({log.stock_code})</span>
+                      {log.is_holding && (
+                        <span className="px-1.5 py-0.2 rounded bg-amber-500/10 text-amber-500 text-[9.5px] font-bold border border-amber-500/20">
+                          持仓
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-muted-text font-mono">{log.time_label}</span>
+                  </div>
+
+                  {/* 综合评分与变动值 */}
+                  <div className="p-2 rounded-lg bg-surface/50 border border-border/30 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-secondary-text">综合决策总分:</span>
+                      <span className="font-bold text-sm text-foreground">{log.composite_score} 分</span>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      {log.composite_delta > 0 ? (
+                        <span className="inline-flex items-center text-[10.5px] font-bold text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                          <ArrowUpRight className="w-3 h-3" /> +{log.composite_delta}
+                        </span>
+                      ) : log.composite_delta < 0 ? (
+                        <span className="inline-flex items-center text-[10.5px] font-bold text-rose-500 bg-rose-500/10 px-1.5 py-0.5 rounded">
+                          <ArrowDownRight className="w-3 h-3" /> {log.composite_delta}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-muted-text">持平</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 6 大环节评分明细网格 */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 pt-1">
+                    {log.dimension_scores.map((dim) => {
+                      if (selectedDimension !== 'all' && selectedDimension !== dim.dimension_key) {
+                        return null;
+                      }
+                      return (
+                        <div
+                          key={dim.dimension_key}
+                          className="p-1.5 rounded-lg bg-surface/30 border border-border/20 space-y-0.5"
+                        >
+                          <div className="flex items-center justify-between text-[10px] text-secondary-text">
+                            <span className="flex items-center gap-0.5">
+                              <span>{dim.icon}</span>
+                              <span className="truncate max-w-[70px]">{dim.dimension_name}</span>
+                            </span>
+                            <span className="font-bold text-foreground">{dim.score}</span>
+                          </div>
+                          <div className="flex items-center justify-between text-[9.5px]">
+                            <span className="text-muted-text">Δ 变动:</span>
+                            <span
+                              className={`font-semibold ${
+                                dim.delta_score > 0
+                                  ? 'text-emerald-500'
+                                  : dim.delta_score < 0
+                                  ? 'text-rose-500'
+                                  : 'text-muted-text'
+                              }`}
+                            >
+                              {dim.delta_score > 0 ? `+${dim.delta_score}` : dim.delta_score}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* 操作指引 */}
+                  <div className="text-[10.5px] text-secondary-text flex items-center justify-between border-t border-border/30 pt-1.5">
+                    <span className="truncate max-w-[280px]">
+                      策略建议: <strong className="text-primary">{log.action_advice}</strong>
+                    </span>
+                    <ExternalLink className="w-3 h-3 text-muted-text opacity-0 group-hover:opacity-100 transition-opacity" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </motion.div>
+  );
+};

@@ -353,3 +353,43 @@ def test_maybe_warmup_market_snapshot_failure_fail_open(db_manager, monkeypatch)
     service._maybe_warmup_market_snapshot()  # 不应抛异常
     service._maybe_warmup_market_snapshot()
     assert warmed["calls"] == 1
+
+
+def test_transmission_channels_and_open_forecast(db_manager):
+    """测试外围四大传导通道与 A 股大盘开盘预期测算。"""
+    service = PreMarketAnalysisService(db_manager=db_manager)
+    indices = {
+        "us": [_make_index("SPX", "标普500", 1.2), _make_index("IXIC", "纳斯达克", 2.0)],
+        "hk": [_make_index("HSI", "恒生指数", 0.8), _make_index("HSTECH", "恒生科技", 1.8)],
+        "kr": [_make_index("KQ11", "KOSDAQ", 1.0)],
+    }
+    macro = {
+        "items": [
+            {"code": "VIX", "name": "恐慌指数", "current": 13.5, "change_pct": -4.0},
+            {"code": "TNX", "name": "美债10Y", "current": 4.15, "change_pct": -0.5},
+            {"code": "WTI", "name": "原油", "current": 78.0, "change_pct": 1.5},
+            {"code": "GOLD", "name": "黄金", "current": 2400.0, "change_pct": 0.8},
+            {"code": "DXY", "name": "美元指数", "current": 103.5, "change_pct": -0.2},
+            {"code": "USDCNH", "name": "离岸人民币", "current": 7.21, "change_pct": -0.15},
+        ]
+    }
+    sectors = {
+        "industry": {"label": "行业板块", "top": _make_boards([("半导体", 2.0)]), "bottom": []}
+    }
+    payload = service._analyze(indices=indices, sectors=sectors, macro=macro)
+
+    assert "transmission_channels" in payload
+    channels = payload["transmission_channels"]
+    assert len(channels) == 4
+
+    tech = next(c for c in channels if c["channel_id"] == "tech_growth")
+    assert tech["score"] > 0
+    assert tech["direction"] == "up"
+    assert "半导体芯片" in tech["ashare_targets"]
+
+    assert "open_forecast" in payload
+    forecast = payload["open_forecast"]
+    assert forecast["bias"] in ("positive_open", "neutral_open", "negative_open")
+    assert "playbook_points" in forecast
+    assert len(forecast["playbook_points"]) >= 3
+

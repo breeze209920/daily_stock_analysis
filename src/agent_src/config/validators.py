@@ -9,7 +9,6 @@ from typing import Dict, Type, TypeVar
 
 from pydantic import BaseModel, Field
 
-
 logger = logging.getLogger(__name__)
 
 

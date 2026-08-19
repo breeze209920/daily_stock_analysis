@@ -15,7 +15,7 @@
 4. 所有关键价位均为确定性计算（VWAP ± 比例），可直接落地执行，不依赖大模型自由发挥。
 """
 
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
 
 def _f(x: Any, default: float = 0.0) -> float:
@@ -81,7 +81,6 @@ def fuse_taot_signals(
     rsi = _f(realtime_technical.get("rsi"), 50.0)
     volume_ratio = _f(realtime_technical.get("volume_ratio"), 0.0)
     actual_amp = _f(realtime_technical.get("intraday_amplitude_pct"), 0.0)
-    change_pct = _f(realtime_technical.get("change_pct"), 0.0)
     ma5 = _f(realtime_technical.get("ma5"), 0.0)
     ma10 = _f(realtime_technical.get("ma10"), 0.0)
     ma20 = _f(realtime_technical.get("ma20"), 0.0)

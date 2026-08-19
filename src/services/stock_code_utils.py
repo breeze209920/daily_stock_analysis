@@ -11,7 +11,6 @@ from typing import Optional
 from data_provider.base import canonical_stock_code, is_bse_code
 from src.services.market_symbol_utils import normalize_suffix_market_symbol
 
-
 # Known exchange prefixes (case-insensitive) and the digit lengths they accept.
 # e.g. SH600519 -> 600519, HK00700 -> 00700
 _PREFIX_DIGIT_LENS: dict = {

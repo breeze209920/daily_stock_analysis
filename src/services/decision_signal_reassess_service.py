@@ -17,10 +17,10 @@ from src.services.decision_profile_policy import (
     apply_decision_profile_policy,
 )
 from src.services.decision_signal_data_quality import normalize_decision_signal_data_quality
+from src.services.decision_signal_extractor import _score_from_result
 from src.storage import AnalysisHistory, DatabaseManager
-from src.utils.data_processing import parse_json_field
+from src.utils.data_processing import as_mapping, parse_json_field
 from src.utils.sniper_points import find_sniper_points, parse_sniper_value
-
 
 UNSUPPORTED_PERSIST_MESSAGE = (
     "Persisting reassessed decision_profile signals requires decision_profile "
@@ -129,9 +129,9 @@ def _build_candidate(
     if not raw_code or not market:
         raise DecisionSignalUnsupportedReportSnapshotError("source report has no supported stock identity")
 
-    dashboard = _as_mapping(raw_result.get("dashboard"))
+    dashboard = as_mapping(raw_result.get("dashboard"))
     score = _effective_signal_score(
-        _score_from_value(_first_present(raw_result.get("sentiment_score"), getattr(record, "sentiment_score", None))),
+        _score_from_result(_first_present(raw_result.get("sentiment_score"), getattr(record, "sentiment_score", None))),
         dashboard=dashboard,
     )
     raw_action = normalize_decision_action(raw_result.get("action")) or normalize_decision_action(
@@ -180,10 +180,6 @@ def _build_candidate(
         watch_conditions=_extract_watch_conditions(raw_result),
         market_phase=market_phase,
     )
-
-
-def _as_mapping(value: Any) -> dict[str, Any]:
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _parse_mapping(value: Any) -> Mapping[str, Any]:
@@ -243,21 +239,13 @@ def _infer_market(code: str) -> Optional[str]:
     return None
 
 
-def _score_from_value(value: Any) -> Optional[int]:
-    try:
-        score = int(float(value))
-    except (TypeError, ValueError):
-        return None
-    return score if 0 <= score <= 100 else None
-
-
 def _effective_signal_score(
     score: Optional[int],
     *,
     dashboard: Mapping[str, Any],
 ) -> Optional[int]:
-    calibration = _as_mapping(dashboard.get("decision_score_calibration"))
-    adjusted = _score_from_value(calibration.get("adjusted_score"))
+    calibration = as_mapping(dashboard.get("decision_score_calibration"))
+    adjusted = _score_from_result(calibration.get("adjusted_score"))
     return adjusted if adjusted is not None else score
 
 

@@ -9,9 +9,9 @@ from dataclasses import dataclass
 
 import pytest
 
+import src.services.analysis_context_builder as builder_module
 from data_provider.realtime_types import RealtimeSource, UnifiedRealtimeQuote
 from src.schemas.analysis_context_pack import ContextFieldStatus
-import src.services.analysis_context_builder as builder_module
 from src.services.analysis_context_builder import (
     AnalysisContextBuilder,
     PipelineAnalysisArtifacts,

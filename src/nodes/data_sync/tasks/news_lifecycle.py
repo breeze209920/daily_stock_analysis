@@ -11,7 +11,7 @@
 """
 
 import uuid
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
 
 from src.agent_core.base import BaseTask
 from src.agent_core.settings import settings

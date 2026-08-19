@@ -19,24 +19,38 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import List, Dict, Any, Optional, Tuple, Callable
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 
-from src.config import FUNDAMENTAL_STAGE_TIMEOUT_SECONDS_DEFAULT, get_config, Config
-from src.storage import get_db
+from bot.models import BotMessage
 from data_provider import DataFetcherManager
 from data_provider.base import is_bse_code, normalize_stock_code
 from data_provider.realtime_types import ChipDistribution
+from data_provider.us_index_mapping import is_us_stock_code
+from src.analysis_context_pack_overview import render_analysis_context_pack_overview
+from src.analysis_context_pack_prompt import format_analysis_context_pack_prompt_section
 from src.analyzer import (
-    GeminiAnalyzer,
     AnalysisResult,
+    GeminiAnalyzer,
     fill_price_position_if_needed,
     normalize_chip_structure_availability,
     populate_decision_action_fields,
     stabilize_decision_with_structure,
 )
-from src.notification import NotificationService, NotificationChannel
+from src.config import FUNDAMENTAL_STAGE_TIMEOUT_SECONDS_DEFAULT, Config, get_config
+from src.core.trading_calendar import (
+    build_market_phase_context,
+    get_effective_trading_date,
+    get_market_for_stock,
+    get_market_now,
+    is_market_open,
+)
+from src.daily_market_context_guardrail import apply_daily_market_context_guardrail
+from src.enums import ReportType
+from src.market_phase_summary import MARKET_PHASE_SUMMARY_KEY, render_market_phase_summary
+from src.notification import NotificationChannel, NotificationService
+from src.phase_decision_guardrail import apply_phase_decision_guardrails
 from src.report_language import (
     get_placeholder_text,
     get_unknown_text,
@@ -47,23 +61,21 @@ from src.report_language import (
     normalize_report_language,
 )
 from src.search_service import SearchService
-from src.analysis_context_pack_prompt import format_analysis_context_pack_prompt_section
-from src.analysis_context_pack_overview import render_analysis_context_pack_overview
-from src.market_phase_summary import MARKET_PHASE_SUMMARY_KEY, render_market_phase_summary
-from src.daily_market_context_guardrail import apply_daily_market_context_guardrail
-from src.phase_decision_guardrail import apply_phase_decision_guardrails
+from src.services.analysis_context_builder import (
+    AnalysisContextBuilder,
+    PipelineAnalysisArtifacts,
+)
 from src.services.daily_market_context import (
     DailyMarketContext,
     DailyMarketContextService,
     format_daily_market_context_prompt_section,
 )
-from src.services.news_matcher import NewsAnalysisMatcher
-from src.services.social_sentiment_service import SocialSentimentService
+from src.services.decision_signal_extractor import extract_and_persist_from_analysis_result
+from src.services.decision_signal_summary import summarize_decision_signal
 from src.services.intelligence_service import IntelligenceService
-from src.services.analysis_context_builder import (
-    AnalysisContextBuilder,
-    PipelineAnalysisArtifacts,
-)
+from src.services.news_matcher import NewsAnalysisMatcher
+from src.services.quant.quant_scoring_aggregator import quant_aggregator
+from src.services.risk_control_service import risk_control_service
 from src.services.run_diagnostics import (
     activate_run_diagnostic_context,
     current_diagnostic_snapshot,
@@ -75,20 +87,9 @@ from src.services.run_diagnostics import (
     reset_run_diagnostic_context,
     sanitize_diagnostic_text,
 )
-from src.services.decision_signal_extractor import extract_and_persist_from_analysis_result
-from src.services.decision_signal_summary import summarize_decision_signal
-from src.enums import ReportType
+from src.services.social_sentiment_service import SocialSentimentService
 from src.stock_analyzer import StockTrendAnalyzer, TrendAnalysisResult
-from src.core.trading_calendar import (
-    build_market_phase_context,
-    get_effective_trading_date,
-    get_market_for_stock,
-    get_market_now,
-    is_market_open,
-)
-from data_provider.us_index_mapping import is_us_stock_code
-from bot.models import BotMessage
-
+from src.storage import get_db
 
 logger = logging.getLogger(__name__)
 
@@ -510,6 +511,25 @@ class StockAnalysisPipeline:
                 fundamental_context,
             )
 
+            # 企业级增强：前置风控与黑名单拦截 (如果命中黑名单或风控，直接终止分析，节省大模型 Token)
+            risk_result = risk_control_service.check_stock(
+                code=code,
+                stock_name=stock_name,
+                realtime_quote=realtime_quote,
+                fundamental_context=fundamental_context
+            )
+            if not risk_result.passed and risk_result.risk_level == 'REJECT':
+                logger.warning(f"{stock_name}({code}) 被风控系统拦截，放弃分析: {risk_result.reason}")
+                return AnalysisResult(
+                    code=code,
+                    name=stock_name,
+                    sentiment_score=0,
+                    trend_prediction="看空",
+                    operation_advice="观望",
+                    success=False,
+                    error_message=f"触发风控拦截: {risk_result.reason}"
+                )
+
             # P0: write-only snapshot, fail-open, no read dependency on this table.
             try:
                 self.db.save_fundamental_snapshot(
@@ -536,7 +556,11 @@ class StockAnalysisPipeline:
                     # Issue #234: Augment with realtime for intraday MA calculation
                     if self.config.enable_realtime_quote and realtime_quote:
                         df = self._augment_historical_with_realtime(df, realtime_quote, code)
-                    trend_result = self.trend_analyzer.analyze(df, code)
+                    current_turnover = getattr(realtime_quote, 'turnover_rate', None) if realtime_quote else None
+                    volume_ratio = getattr(realtime_quote, 'volume_ratio', None) if realtime_quote else None
+                    trend_result = self.trend_analyzer.analyze(
+                        df, code, current_turnover=current_turnover, volume_ratio=volume_ratio
+                    )
                     logger.info(f"{stock_name}({code}) 趋势分析: {trend_result.trend_status.value}, "
                               f"买入信号={trend_result.buy_signal.value}, 评分={trend_result.signal_score}")
             except Exception as e:
@@ -691,6 +715,21 @@ class StockAnalysisPipeline:
             if kronos_prediction is not None:
                 enhanced_context["kronos_prediction"] = kronos_prediction
 
+            # 插入定量打分引擎 (Quantitative Scoring)
+            quant_result = quant_aggregator.calculate_score(
+                code=code,
+                trend_result=trend_result,
+                fundamental_context=fundamental_context,
+                kronos_prediction=kronos_prediction,
+                realtime_quote=realtime_quote
+            )
+            enhanced_context["quant_score_result"] = {
+                "score": quant_result.quant_score,
+                "win_rate": quant_result.win_rate_1y,
+                "decision": quant_result.decision_type,
+                "rationale": quant_result.rationale
+            }
+
             # Step 7: 调用 AI 分析（传入增强的上下文和新闻）
             (
                 analysis_context_pack_summary,
@@ -742,6 +781,11 @@ class StockAnalysisPipeline:
                     stream_progress_callback=_on_llm_stream,
                     analysis_context_pack_summary=analysis_context_pack_summary,
                 )
+                
+                # 手动挂载定量打分引擎的结果到 AnalysisResult，以便渲染
+                if result and hasattr(result, 'quant_score_result'):
+                    result.quant_score_result = enhanced_context.get("quant_score_result")
+
                 llm_duration_ms = int((time.monotonic() - llm_started_at) * 1000)
                 record_llm_run(
                     success=bool(result and getattr(result, "success", True)),
@@ -861,6 +905,8 @@ class StockAnalysisPipeline:
                             context_snapshot=context_snapshot,
                             portfolio_context=portfolio_context,
                         )
+                        # P0: Auto-track prediction ledger for strong signals
+                        self._auto_track_prediction(result, report_type.value)
                 except Exception as e:
                     record_history_run(
                         report_saved=False,
@@ -1435,7 +1481,7 @@ class StockAnalysisPipeline:
                 result.query_id = query_id
             # Agent weak integrity: placeholder fill only, no LLM retry
             if result and getattr(self.config, "report_integrity_enabled", False):
-                from src.analyzer import check_content_integrity, apply_placeholder_fill
+                from src.analyzer import apply_placeholder_fill, check_content_integrity
 
                 pass_integrity, missing = check_content_integrity(
                     result,
@@ -1947,6 +1993,11 @@ class StockAnalysisPipeline:
         explicit_action = dash.get("action") if isinstance(dash, dict) else None
         if explicit_action is None and isinstance(getattr(result, "dashboard", None), dict):
             explicit_action = result.dashboard.get("action")
+            
+        if trend_result and getattr(trend_result, "turnover_result", None):
+            result.turnover_analysis = f"{trend_result.turnover_result.scenario} - {trend_result.turnover_result.action_advice}"
+            result.turnover_category = trend_result.turnover_result.status.value
+            
         return populate_decision_action_fields(result, explicit_action=explicit_action)
 
     @staticmethod
@@ -2532,6 +2583,51 @@ class StockAnalysisPipeline:
                 exc_info=True,
             )
 
+    def _auto_track_prediction(self, result: AnalysisResult, report_type: str) -> None:
+        """P0: 自动向预测追踪账本 (TrackedPrediction) 写入高分看多标的，以便验证闭环。"""
+        try:
+            action = str(getattr(result, "action", "") or "").lower()
+            if action not in ("buy", "strong_buy"):
+                return
+            
+            # 提取信息
+            code = getattr(result, "code", "")
+            name = getattr(result, "name", "")
+            if not code:
+                return
+
+            price = getattr(result, "current_price", 0.0)
+            if not price or price <= 0:
+                price = getattr(result, "price", 0.0)
+            
+            score = 0.0
+            try:
+                score = float(getattr(result, "sentiment_score", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                pass
+                
+            short_term = getattr(result, "trend_prediction", "看多")
+            mid_term = "看多" # 默认随短期
+            
+            reason = getattr(result, "buy_reason", "")
+            if not reason:
+                reason = getattr(result, "analysis_summary", "")
+
+            # 存入追踪
+            self.db.add_tracked_prediction(
+                code=code,
+                name=name,
+                prediction_price=float(price),
+                prediction_score=score,
+                short_term_prediction=short_term,
+                mid_term_prediction=mid_term,
+                reason=reason,
+                screening_tag=f"auto_{report_type}"
+            )
+            logger.info(f"P0: 已将 {name}({code}) 的买入预测写入跟踪账本，供后续验证。")
+        except Exception as exc:
+            logger.warning(f"P0: 自动写入预测账本失败 {getattr(result, 'code', '')}: {exc}")
+
     @staticmethod
     def _build_notification_run_snapshot(
         *,
@@ -2966,7 +3062,7 @@ class StockAnalysisPipeline:
         """
         logger.info(f"========== 开始处理 {code} ==========")
 
-        from src.services.history_loader import set_frozen_target_date, reset_frozen_target_date
+        from src.services.history_loader import reset_frozen_target_date, set_frozen_target_date
         frozen_td = self._resolve_resume_target_date(code, current_time=current_time)
         token = set_frozen_target_date(frozen_td)
         effective_query_id = analysis_query_id or getattr(self, "query_id", None) or uuid.uuid4().hex
@@ -3029,6 +3125,11 @@ class StockAnalysisPipeline:
                 logger.warning(
                     f"[{code}] 分析未成功: {result.error_message or '未知错误'}"
                 )
+
+            if result:
+                # Issue #Phase4: 主动清空用于诊断的超大字符串载荷，避免结果列表驻留导致内存爆炸
+                result.prompt_payload = ""
+                result.raw_response = ""
 
             return result
 
@@ -3174,6 +3275,10 @@ class StockAnalysisPipeline:
 
                 except Exception as e:
                     logger.error(f"[{code}] 任务执行失败: {e}")
+                finally:
+                    # Issue #Phase3: 每次处理完一个任务，主动释放内存
+                    import gc
+                    gc.collect()
 
         # 统计
         elapsed_time = time.time() - start_time
@@ -3558,7 +3663,7 @@ class StockAnalysisPipeline:
                             channel_error,
                         )
                     elif channel == NotificationChannel.TELEGRAM:
-                        def _send_telegram_report() -> bool:
+                        def _send_telegram_report(channel=channel) -> bool:
                             use_image = self.notifier._should_use_image_for_channel(
                                 channel, image_bytes
                             )
@@ -3598,6 +3703,7 @@ class StockAnalysisPipeline:
                                 def _send_email_group(
                                     group_results=group_results,
                                     receivers=receivers,
+                                    channel=channel,
                                 ) -> bool:
                                     grp_report = self._generate_aggregate_report(group_results, report_type)
                                     grp_image_bytes = None
@@ -3633,7 +3739,7 @@ class StockAnalysisPipeline:
                                     target_results=group_results,
                                 )
                         else:
-                            def _send_email_report() -> bool:
+                            def _send_email_report(channel=channel) -> bool:
                                 use_image = self.notifier._should_use_image_for_channel(
                                     channel, image_bytes
                                 )
@@ -3652,7 +3758,7 @@ class StockAnalysisPipeline:
                                 channel_error,
                             )
                     elif channel == NotificationChannel.CUSTOM:
-                        def _send_custom_report() -> bool:
+                        def _send_custom_report(channel=channel) -> bool:
                             use_image = self.notifier._should_use_image_for_channel(
                                 channel, image_bytes
                             )
@@ -3750,7 +3856,7 @@ class StockAnalysisPipeline:
                             channel_error,
                         )
                     elif channel == NotificationChannel.SLACK:
-                        def _send_slack_report() -> bool:
+                        def _send_slack_report(channel=channel) -> bool:
                             use_image = self.notifier._should_use_image_for_channel(
                                 channel, image_bytes
                             )

@@ -5,10 +5,10 @@
 src/ 模块的枚举留在 src/ 内部，保持 src/ 可独立迁移。
 """
 
-from .node import NodeType, TaskType, TaskStatus, SignalType
+from .backtest import ExcludeRule, FactorCategory, UniverseType
 from .market import MarketCycle, ThemeStatus
-from .trade import TradeDirection, StrategyType
-from .backtest import UniverseType, ExcludeRule, FactorCategory
+from .node import NodeType, SignalType, TaskStatus, TaskType
+from .trade import StrategyType, TradeDirection
 
 __all__ = [
     # 节点/任务

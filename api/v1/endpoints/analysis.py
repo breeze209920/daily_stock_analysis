@@ -24,75 +24,82 @@ import re
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, Union, Dict, Any
+from typing import Any, Dict, Optional, Union
 
-from src.market_phase_summary import rebuild_market_phase_summary_for_stock_code
-
-from fastapi import APIRouter, HTTPException, Depends, Query, Body
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from api.deps import get_config_dep
 from api.v1.errors import api_error
 from api.v1.schemas.analysis import (
-    AnalyzeRequest,
     AnalysisResultResponse,
-    TaskAccepted,
-    BatchTaskAcceptedResponse,
-    BatchTaskAcceptedItem,
+    AnalyzeRequest,
     BatchDuplicateTaskItem,
-    TaskStatus,
-    TaskInfo,
-    TaskListResponse,
-    DuplicateTaskErrorResponse,
-    MarketReviewRequest,
-    MarketReviewAccepted,
+    BatchTaskAcceptedItem,
+    BatchTaskAcceptedResponse,
     CancelTaskResponse,
-    ForecastRequest,
-    ForecastResponse,
+    DuplicateTaskErrorResponse,
     ForecastEvaluateRequest,
     ForecastEvaluateResponse,
+    ForecastRequest,
+    ForecastResponse,
+    MarketReviewAccepted,
+    MarketReviewRequest,
+    TaskAccepted,
+    TaskInfo,
+    TaskListResponse,
+    TaskStatus,
 )
 from api.v1.schemas.common import ErrorResponse
 from api.v1.schemas.history import (
     AnalysisReport,
-    ReportMeta,
-    ReportSummary,
-    ReportStrategy,
     ReportDetails,
+    ReportMeta,
+    ReportStrategy,
+    ReportSummary,
 )
 from api.v1.schemas.run_flow import RunFlowSnapshot
 from data_provider.base import canonical_stock_code, normalize_stock_code
-from src.data.stock_index_loader import resolve_index_stock_code
+from src.analysis_context_pack_overview import (
+    extract_analysis_context_pack_overview,
+    sanitize_context_snapshot_for_api,
+)
 from src.config import Config
 from src.core.market_review_lock import (
     MarketReviewExecutionLock as _MarketReviewExecutionLock,
+)
+from src.core.market_review_lock import (
     market_review_lock_path,
+)
+from src.core.market_review_lock import (
     release_market_review_lock as _release_market_review_lock,
+)
+from src.core.market_review_lock import (
     try_acquire_market_review_lock as _try_acquire_market_review_lock,
 )
 from src.core.market_review_runtime import (
     build_market_review_runtime as _runtime_build_market_review_runtime,
 )
-from src.analysis_context_pack_overview import (
-    extract_analysis_context_pack_overview,
-    sanitize_context_snapshot_for_api,
-)
-from src.services.stock_code_utils import is_code_like, resolve_index_stock_code_for_analysis
+from src.data.stock_index_loader import resolve_index_stock_code
+from src.market_phase_summary import rebuild_market_phase_summary_for_stock_code
 from src.report_language import get_localized_stock_name, normalize_report_language
 from src.schemas.decision_action import build_action_fields
 from src.services.name_to_code_resolver import resolve_name_to_code
-from src.services.task_queue import (
-    get_task_queue,
-    TaskStatus as TaskStatusEnum,
-)
 from src.services.run_diagnostics import build_run_diagnostic_summary
 from src.services.run_flow import build_task_run_flow_snapshot
+from src.services.stock_code_utils import is_code_like, resolve_index_stock_code_for_analysis
+from src.services.task_queue import (
+    TaskStatus as TaskStatusEnum,
+)
+from src.services.task_queue import (
+    get_task_queue,
+)
 from src.utils.data_processing import (
+    extract_board_detail_fields,
+    extract_fundamental_detail_fields,
+    extract_realtime_detail_fields,
     normalize_model_used,
     parse_json_field,
-    extract_fundamental_detail_fields,
-    extract_board_detail_fields,
-    extract_realtime_detail_fields,
 )
 
 logger = logging.getLogger(__name__)
@@ -477,6 +484,7 @@ def _handle_sync_analysis(
     直接执行分析，等待完成后返回结果
     """
     import uuid
+
     from src.services.analysis_service import AnalysisService
 
     query_id = uuid.uuid4().hex
@@ -813,6 +821,8 @@ def _format_sse_event(event_type: str, data: Dict[str, Any]) -> str:
     Returns:
         SSE 格式字符串
     """
+    if event_type == "heartbeat":
+        return ": heartbeat\n\n"
     return f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
@@ -824,8 +834,8 @@ def _load_history_run_flow_by_query_id(
     fail_open: bool = False,
 ) -> Optional[RunFlowSnapshot]:
     try:
-        from src.storage import DatabaseManager
         from src.services.history_service import HistoryService
+        from src.storage import DatabaseManager
 
         service = HistoryService(DatabaseManager.get_instance())
         return service.resolve_and_get_run_flow(
@@ -1570,7 +1580,7 @@ def _is_kronos_dependency_missing(error: str) -> bool:
 _AI_JUDGMENT_TIMEOUT_S = 25
 
 
-def _generate_ai_judgment(stock_code: str, summary_raw: dict) -> tuple:
+def _generate_ai_judgment(stock_code: str, summary_raw: dict, ma5_strategy: Optional[dict] = None) -> tuple:
     """在工作线程中生成「引擎-大模型」综合趋势判定（同步函数）。
 
     返回 (ai_judgment_text, engine_signal)：LLM 不可用/失败时 text 为 None，
@@ -1607,12 +1617,31 @@ def _generate_ai_judgment(stock_code: str, summary_raw: dict) -> tuple:
             f"周线趋势: {engine_signal.get('weekly_trend') or '未知'}\n\n"
         )
 
+    ma5_section = ""
+    if ma5_strategy:
+        reason = ma5_strategy.get("entry_reason") or ""
+        bias = ma5_strategy.get("ma5_bias_pct")
+        consecutive = ma5_strategy.get("consecutive_below_ma5")
+        bias_text = f"{bias:+.1f}%" if isinstance(bias, (int, float)) else "未知"
+        consecutive_text = f"{consecutive}天" if isinstance(consecutive, (int, float)) else "未知"
+        ma5_section = (
+            f"【MA5 参数参考（前端实时计算，随预测请求透传）】\n"
+            f"- 当前价偏离MA5: {bias_text}，连续跌破MA5: {consecutive_text}\n"
+            f"- 规则理由: {reason}\n\n"
+            f"【结论要求】\n"
+            f"你的『核心结论』必须直接给出下一交易日可执行的明确动作：『逢低买入（低吸）』/『逢高抛出（高抛）』/『观望』三者之一，"
+            f"不得使用『方向偏多/方向偏空/多空分歧』等模糊表述替代动作。\n"
+            f"MA5 参数仅作辅助参考：价格明显偏离MA5 或连续跌破时，在『潜在风险提示』中补充"
+            f"『等待回踩/站回MA5』的风控说明即可，不得因 MA5 状态而否定模型统计量的方向结论。\n\n"
+        )
+
     prompt = (
         f"你是一个资深的量化交易分析师。\n"
         f"请基于以下时序预测大模型（Kronos）对股票 {stock_code} 的真实输出统计量，"
         f"并结合本系统量化引擎的技术信号，给出“综合趋势判定”。\n"
         f"禁止编造资金流、市场情绪、成交量预测等模型未提供的信息；数据不足的维度应明确说明“无法从当前数据判断”。\n\n"
         f"{engine_section}"
+        f"{ma5_section}"
         f"【模型输出统计量】\n"
         f"- 预测区间涨跌幅: {change_pct}%\n"
         f"- 预测收盘区间: {summary_raw.get('pred_min_close')} ~ {summary_raw.get('pred_max_close')}\n"
@@ -1622,7 +1651,8 @@ def _generate_ai_judgment(stock_code: str, summary_raw: dict) -> tuple:
         f"- 最后收盘价: {summary_raw.get('last_close')}，预测终点价: {summary_raw.get('pred_final_close')}\n\n"
         f"【输出要求】\n"
         f"请严格按照以下三个小标题输出分析内容，语言专业且简练：\n"
-        f"1. **核心结论**：直接给出方向性判断（如短线看涨、偏空震荡等），并结合置信度与离散度说明确定性；"
+        f"1. **核心结论**：直接给出『逢低买入（低吸）/逢高抛出（高抛）/观望』的明确动作"
+        f"（依据模型统计量方向：偏多→低吸、偏空→高抛、分歧→观望），并结合置信度与离散度说明确定性；"
         f"若引擎信号与 Kronos 统计量方向不一致，需明确指出分歧并给出审慎的中间结论；\n"
         f"2. **涨跌驱动力**：优先基于模型统计量本身解读（如多空比、涨跌幅、区间位置），"
         f"并以引擎信号（评分/旗标）作为技术面印证或反证，不虚构外部因素；\n"
@@ -1635,7 +1665,7 @@ def _generate_ai_judgment(stock_code: str, summary_raw: dict) -> tuple:
         system_prompt="你是一个严谨的量化分析师。你只能基于输入数据做解读，禁止编造或推断数据中不存在的信息。",
         generation_config={
             "temperature": 0.3,
-            "max_tokens": 400,
+            "max_tokens": 600,
             "model_type": "standard",
             "timeout": 15,  # 单模型调用上限，避免网关异常时遍历模型拖长阻塞
         },
@@ -1677,8 +1707,8 @@ async def forecast_klines(
     # 后端设 240s 硬上限，前端 axios 设 180s，保证后端先超时并返回友好报错。
     _FORECAST_TIMEOUT_S = 240
     try:
-        from src.services.kronos.service import forecast_service
         from api.v1.schemas.analysis import ForecastSummary
+        from src.services.kronos.service import forecast_service
 
         loop = asyncio.get_event_loop()
         try:
@@ -1756,6 +1786,7 @@ async def forecast_klines(
                             _generate_ai_judgment,
                             stock_code=request.stock_code,
                             summary_raw=summary_raw,
+                            ma5_strategy=request.ma5_strategy,
                         ),
                     ),
                     timeout=_AI_JUDGMENT_TIMEOUT_S,
@@ -1768,7 +1799,7 @@ async def forecast_klines(
                     "[forecast] AI 综合趋势判定超时（>%ds），保留引擎/降级文案", _AI_JUDGMENT_TIMEOUT_S,
                 )
             except Exception as e:
-                logger.error(f"[forecast] AI 判定生成失败: {e}")
+                logger.error("[forecast] AI 判定生成失败: stock=%s, %s", request.stock_code, e)
 
         # 附加该股票最近一次自评估指标（内存缓存，命中则无需额外推理）
         evaluation = None
@@ -1924,4 +1955,3 @@ async def forecast_evaluate(
             stock_code=request.stock_code,
             error=str(e),
         )
-

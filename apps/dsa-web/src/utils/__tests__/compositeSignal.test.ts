@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { calcCES, calcTradingAgeHours } from '../compositeSignal';
+import { calcCES, calcTradingAgeHours, describeIndicators } from '../compositeSignal';
 import type { MA5StrategyResult } from '../ma5Strategy';
 
 const positiveMa5: MA5StrategyResult = {
@@ -117,5 +117,105 @@ describe('calcCES', () => {
       volumeRatio: 1.0,
     });
     expect(res.isAligned).toBe(false);
+  });
+});
+
+describe('技术维度降级（MACD/RSI/KDJ）', () => {
+  it('MA5 策略缺失时用真实技术指标降级，不再显示无技术数据', () => {
+    const res = calcCES({
+      action: 'buy',
+      reportTime: '2026-08-04T09:30:00+08:00',
+      strategy: null,
+      indicators: { macdDIF: 0.12, macdDEA: 0.05, rsi: 62, kdjK: 68, kdjD: 55, kdjJ: 94 },
+      currentPrice: 10.0,
+      changePct: 3.7,
+      volumeRatio: 1.7,
+    });
+    const tech = res.signals[1];
+    expect(tech.label).not.toContain('无技术数据');
+    expect(tech.label).toContain('MACD金叉');
+    expect(tech.label).toContain('RSI62');
+    expect(tech.score).toBeGreaterThan(15);
+  });
+
+  it('指标与行情完全缺失时仍降级为无技术数据', () => {
+    const res = calcCES({
+      action: 'buy',
+      reportTime: '2026-08-04T09:30:00+08:00',
+      strategy: null,
+      indicators: null,
+      currentPrice: 10.0,
+      changePct: 1.0,
+      volumeRatio: 1.0,
+    });
+    expect(res.signals[1].label).toBe('无技术数据');
+  });
+
+  it('describeIndicators 标记超买/超卖状态', () => {
+    const overbought = describeIndicators({ macdDIF: 0.1, macdDEA: 0.05, rsi: 72, kdjK: 88, kdjD: 70, kdjJ: 110 });
+    expect(overbought?.desc).toContain('超买');
+    expect(overbought?.status).toBe('positive');
+    const oversold = describeIndicators({ macdDIF: -0.1, macdDEA: -0.05, rsi: 28, kdjK: 15, kdjD: 20, kdjJ: 5 });
+    expect(oversold?.desc).toContain('超卖');
+  });
+});
+
+describe('筹码维度丰富化', () => {
+  it('展示集中度/获利比例/主力动向', () => {
+    const res = calcCES({
+      action: 'buy',
+      reportTime: '2026-08-04T09:30:00+08:00',
+      strategy: positiveMa5,
+      currentPrice: 34.75,
+      changePct: 3.7,
+      volumeRatio: 1.7,
+      chip: { avgCost: 32.5, profitRatio: 0.92, concentration90: 0.085, mainForceTrend: 'accumulating' },
+    });
+    const chipSignal = res.signals[3];
+    expect(chipSignal.label).toContain('均成本上方');
+    expect(chipSignal.desc).toContain('集中度8.5%');
+    expect(chipSignal.desc).toContain('获利92%');
+    expect(chipSignal.desc).toContain('主力吸筹');
+  });
+});
+
+describe('关联性分析 coherenceNotes', () => {
+  it('放量上攻量价关系与技术共振（量比1.7 × 涨幅3.7%）', () => {
+    const res = calcCES({
+      action: 'buy',
+      reportTime: '2026-08-04T09:30:00+08:00',
+      strategy: positiveMa5,
+      indicators: { macdDIF: 0.12, macdDEA: 0.05, rsi: 62, kdjK: 68, kdjD: 55 },
+      currentPrice: 34.75,
+      changePct: 3.7,
+      volumeRatio: 1.7,
+    });
+    expect(res.coherenceNotes.some((n) => n.includes('放量上攻'))).toBe(true);
+    expect(res.coherenceNotes.some((n) => n.includes('共振'))).toBe(true);
+  });
+
+  it('AI 建议与技术面一致性评估', () => {
+    const res = calcCES({
+      action: 'buy',
+      reportTime: '2026-08-04T09:30:00+08:00',
+      strategy: positiveMa5,
+      currentPrice: 10.0,
+      changePct: 1.0,
+      volumeRatio: 1.0,
+    });
+    expect(res.coherenceNotes.some((n) => n.includes('AI 建议') && n.includes('一致'))).toBe(true);
+  });
+
+  it('上涨中主力派发给出拉高出货提示', () => {
+    const res = calcCES({
+      action: 'buy',
+      reportTime: '2026-08-04T09:30:00+08:00',
+      strategy: positiveMa5,
+      chip: { avgCost: 32.5, mainForceTrend: 'distributing' },
+      currentPrice: 34.75,
+      changePct: 3.7,
+      volumeRatio: 1.7,
+    });
+    expect(res.coherenceNotes.some((n) => n.includes('主力派发'))).toBe(true);
   });
 });

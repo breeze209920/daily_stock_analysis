@@ -8,22 +8,22 @@
 - 任务删除
 """
 
-from typing import Optional, List, Dict
-from datetime import datetime
-import uuid
 import logging
+import uuid
+from datetime import datetime
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from src.agent_core.managers import mongo_manager, redis_manager
 from src.agent_core.protocols import (
     AgentTask,
-    TaskType,
     TaskStatus,
+    TaskType,
 )
-from src.agent_core.managers import redis_manager, mongo_manager
-from .auth import get_current_user_id
 
+from .auth import get_current_user_id
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

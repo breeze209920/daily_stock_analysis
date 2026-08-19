@@ -2,14 +2,14 @@
 用户 API
 """
 
-from typing import Optional, List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from src.agent_core.managers import mongo_manager
-from .auth import get_current_user_id
 
+from .auth import get_current_user_id
 
 router = APIRouter()
 

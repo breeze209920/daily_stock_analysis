@@ -12,8 +12,6 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
-
-
 logger = logging.getLogger(__name__)
 
 
@@ -279,7 +277,7 @@ class ModelRouter:
             return config
 
         # 如果优先级列表为空，从所有模型中选择
-        for name, config in self.models.items():
+        for _name, config in self.models.items():
             if config.tier == tier:
                 if provider and config.provider != provider:
                     continue
@@ -339,7 +337,7 @@ class ModelRouter:
         current_tier_idx = tier_order.index(tier or self._default_tier)
 
         for i in range(current_tier_idx, len(tier_order)):
-            for name, config in self.models.items():
+            for _name, config in self.models.items():
                 if config.tier == tier_order[i] and config.name != primary.name:
                     fallbacks.append(config)
                     if len(fallbacks) >= fallback_count:

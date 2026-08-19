@@ -13,15 +13,16 @@ Milvus 管理器 (V2.0 - RAG 增强版)
 3. Disabled (Windows 无远程服务时，禁用向量功能)
 """
 
-from typing import Optional, List, Dict, Any
-from pathlib import Path
-from datetime import datetime
+import hashlib
 import os
 import platform
-import hashlib
 import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 from src.agent_core.base import BaseManager
+
 from ..settings import settings
 
 
@@ -239,7 +240,7 @@ class MilvusManager(BaseManager):
             return []
 
         data = []
-        for i, (vector, meta) in enumerate(zip(vectors, metadata)):
+        for _i, (vector, meta) in enumerate(zip(vectors, metadata, strict=False)):
             # 生成唯一 ID（int64 类型，如果没有提供）
             item_id = meta.pop("id", None)
             if item_id is None:
@@ -324,7 +325,7 @@ class MilvusManager(BaseManager):
         if self._is_disabled:
             return 0
 
-        result = self._client.delete(
+        self._client.delete(
             collection_name=collection,
             ids=ids,
         )

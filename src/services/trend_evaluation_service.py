@@ -32,6 +32,7 @@ from sqlalchemy.exc import IntegrityError
 from src.services.pre_market_service import _cn_now, _is_in_window, _normalize_window
 from src.stock_analyzer import StockTrendAnalyzer
 from src.storage import DatabaseManager, TrendEvalRecord
+from src.utils.data_processing import json_default
 
 logger = logging.getLogger(__name__)
 
@@ -62,22 +63,6 @@ DEFAULT_EVAL_START_TIME = "15:05"
 DEFAULT_EVAL_END_TIME = "23:59"
 # 单日台账个股池上限（个股栏 + 持仓），控制收盘后批处理耗时
 MAX_EVAL_CANDIDATES = 30
-
-
-def _json_default(obj: Any) -> Any:
-    """JSON 序列化兜底：日期/时间戳/数值类型转可序列化对象。"""
-    if isinstance(obj, (datetime, date)):
-        return obj.isoformat()
-    try:
-        import numpy as np
-
-        if isinstance(obj, np.integer):
-            return int(obj)
-        if isinstance(obj, np.floating):
-            return float(obj)
-    except ImportError:  # pragma: no cover - numpy 必选依赖
-        pass
-    return str(obj)
 
 
 class TrendEvaluationService:
@@ -249,8 +234,6 @@ class TrendEvaluationService:
         wins = [s for s in directional if (s["signal"] == "up" and s[f"fwd_{h}"] > 0) or (s["signal"] == "down" and s[f"fwd_{h}"] < 0)]
         losses = [s for s in directional if s not in wins]
         up_returns = [s[f"fwd_{h}"] for s in samples if s[f"fwd_{h}"] > 0]
-        down_returns = [s[f"fwd_{h}"] for s in samples if s[f"fwd_{h}"] < 0]
-
         gross_win = sum(abs(s[f"fwd_{h}"]) for s in wins)
         gross_loss = sum(abs(s[f"fwd_{h}"]) for s in losses)
         avg_win = gross_win / len(wins) if wins else 0.0
@@ -390,7 +373,8 @@ class TrendEvaluationService:
         days: int = 250,
     ) -> Dict[str, Any]:
         """拉取真实历史 K 线并批量评估（DataFetcherManager 多源故障切换）。"""
-        from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import TimeoutError as FuturesTimeoutError
 
         from data_provider.base import DataFetcherManager
 
@@ -517,7 +501,7 @@ class TrendEvaluationService:
                     if not code:
                         continue
                     h1 = (r.get("horizons") or {}).get("1") or {}
-                    payload = json.dumps(r, ensure_ascii=False, default=_json_default)
+                    payload = json.dumps(r, ensure_ascii=False, default=json_default)
                     existing = session.execute(
                         select(TrendEvalRecord).where(
                             TrendEvalRecord.code == code,
@@ -570,7 +554,8 @@ class TrendEvaluationService:
 
         同日去重：非 force 且当日已有台账时直接返回缓存汇总。
         """
-        from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import TimeoutError as FuturesTimeoutError
 
         from data_provider.base import DataFetcherManager
         from src.services.pre_market_service import today_cn
@@ -1167,7 +1152,6 @@ class TrendEvaluationService:
             key=lambda x: int(x),
         )
         for key in horizon_keys:
-            h = int(key)
             metric_rows = [r["horizons"].get(key) for r in results if r["horizons"].get(key)]
             directional = sum(m["directional"] for m in metric_rows)
             hit = sum(m["hit"] for m in metric_rows)

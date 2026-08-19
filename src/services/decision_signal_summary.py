@@ -7,7 +7,6 @@ from typing import Any, Dict, Optional
 
 from src.utils.sanitize import sanitize_decision_signal_payload, sanitize_decision_signal_text
 
-
 SUMMARY_FIELDS = (
     "id",
     "stock_code",

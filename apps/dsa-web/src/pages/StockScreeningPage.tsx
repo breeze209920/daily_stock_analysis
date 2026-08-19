@@ -38,9 +38,11 @@ import {
   type AlphaSiftStrategy,
 } from '../api/alphasift';
 import { formatParsedApiError, getParsedApiError, toApiErrorMessage, type ParsedApiError } from '../api/error';
+import { resolveStockCategoryTag, cleanCategoryOrIndustryName } from '../utils/stockCategoryHelper';
 import { AppPage, Button, InlineAlert } from '../components/common';
 import { AgentScreeningPanel } from './AgentScreeningPanel';
-import { executeFastLock } from '../utils/fastLock';
+import { StockLockActionModal } from '../components/lockedStocks/StockLockActionModal';
+import { formatNumber } from '../utils/format';
 import { watchlistApi } from '../api/watchlist';
 import { notification } from 'antd';
 
@@ -114,13 +116,6 @@ const formatScore = (score: AlphaSiftCandidate['score']) => {
     return '-';
   }
   return Number(score).toFixed(2);
-};
-
-const formatNumber = (value: unknown, digits = 2) => {
-  if (value == null || value === '' || Number.isNaN(Number(value))) {
-    return '-';
-  }
-  return Number(value).toFixed(digits);
 };
 
 const formatAmount = (value: unknown) => {
@@ -475,12 +470,10 @@ const StockScreeningPage: React.FC = () => {
     }
   };
 
-  const handleLock = async (item: AlphaSiftCandidate) => {
-    await executeFastLock({
-      stockCode: item.code,
-      stockName: item.name || item.code,
-      currentPrice: item.price || 0,
-    });
+  const [lockTarget, setLockTarget] = useState<{ code: string; name: string; price: number | null } | null>(null);
+
+  const handleLock = (item: AlphaSiftCandidate) => {
+    setLockTarget({ code: item.code, name: item.name || item.code, price: item.price || null });
   };
 
   const [enabled, setEnabled] = useState(false);
@@ -1387,13 +1380,29 @@ const StockScreeningPage: React.FC = () => {
                       : '暂无 LLM 判断';
                   const dsaWarnings = item.dsaContext?.warnings || [];
                   const dsaNews = item.dsaNews || [];
+                  const itemCategory = resolveStockCategoryTag({
+                    stockCode: item.code,
+                    stockName: item.name,
+                    industry: item.industry,
+                  });
                   return (
                     <Fragment key={`${item.rank}-${item.code}`}>
                       <tr className="border-t border-border align-top transition-colors hover:bg-hover/50">
                         <td className="px-4 py-3 text-secondary-text">{item.rank}</td>
                         <td className="px-4 py-3 font-mono font-semibold text-foreground">{item.code}</td>
-                        <td className="px-4 py-3 font-semibold text-foreground">{item.name || '-'}</td>
-                        <td className="px-4 py-3 text-secondary-text">{item.industry || '-'}</td>
+                        <td className="px-4 py-3 font-semibold text-foreground">{cleanCategoryOrIndustryName(item.name, item.code)}</td>
+                        <td className="px-4 py-3">
+                          <span
+                            className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium border"
+                            style={{
+                              color: itemCategory.category_color,
+                              backgroundColor: `${itemCategory.category_color}18`,
+                              borderColor: `${itemCategory.category_color}35`,
+                            }}
+                          >
+                            {itemCategory.category_name}
+                          </span>
+                        </td>
                         <td className="px-4 py-3 text-secondary-text">{formatNumber(item.price)}</td>
                         <td className="px-4 py-3 text-secondary-text">{formatNumber(item.changePct)}%</td>
                         <td className="px-4 py-3 font-bold text-cyan">{formatScore(item.score)}</td>
@@ -1541,6 +1550,17 @@ const StockScreeningPage: React.FC = () => {
         )}
       </section>
       </div>
+
+      {lockTarget && (
+        <StockLockActionModal
+          visible={!!lockTarget}
+          stockCode={lockTarget.code}
+          stockName={lockTarget.name}
+          currentPrice={lockTarget.price}
+          onClose={() => setLockTarget(null)}
+          onChanged={() => undefined}
+        />
+      )}
     </AppPage>
   );
 };

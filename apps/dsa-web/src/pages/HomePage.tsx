@@ -14,9 +14,11 @@ import {
   LatestScreeningPanel,
   MarketWeatherRadar,
   PreMarketAnalysisPanel,
-  SectorHeatmap,
+  SystemControlCenter,
   T0WatchlistPanel,
+  T0TradingPredictionDock,
 } from '../components/dashboard';
+
 import { SetupWizard } from '../components/layout/SetupWizard';
 import { StockAutocomplete } from '../components/StockAutocomplete';
 import { StockHistoryTrendDrawer, StockBar } from '../components/history';
@@ -25,10 +27,12 @@ import { ReportMarkdownDrawer } from '../components/report/ReportMarkdownDrawer'
 import { MarketReviewReportView } from '../components/report/MarketReviewReportView';
 import { ReportSummary } from '../components/report/ReportSummary';
 import { RunFlowPanel } from '../components/run-flow';
-import { TaskPanel } from '../components/tasks';
-import { useDashboardLifecycle, useHomeDashboardState } from '../hooks';
+import { TaskPanel, TaskDrawer } from '../components/tasks';
+
+import { useDashboardLifecycle, useHomeDashboardState, useScreenMode } from '../hooks';
 import { useSmartVisibility } from '../hooks/useSmartVisibility';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
+import { useStockPoolStore } from '../stores/stockPoolStore';
 import { useUIStore } from '../stores/uiStore';
 import { requestNotificationPermission, sendNotification } from '../utils/notificationUtils';
 import { areStockCodesEquivalent } from '../utils/stockCode';
@@ -80,6 +84,7 @@ const HomePage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { language: uiLanguage, t } = useUiLanguage();
+  const { isFullscreenOrMaximized } = useScreenMode();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // 个股栏独立显示/隐藏开关（持久化；桌面端隐藏时保留恢复条）
   const [stockBarVisible, setStockBarVisible] = useState(() => {
@@ -97,7 +102,7 @@ const HomePage: React.FC = () => {
       /* localStorage 不可用时忽略 */
     }
   }, [stockBarVisible]);
-  
+
   useEffect(() => {
     if (sidebarOpen) {
       document.body.style.overflow = 'hidden';
@@ -222,6 +227,31 @@ const HomePage: React.FC = () => {
     loadStockBar,
     refreshStockBar,
   } = useHomeDashboardState();
+
+  // 控制台（个股详情）滚动定位：用户点击个股后，待报告渲染完成自动滚动至控制台页眉
+  const consoleNavSeq = useStockPoolStore((state) => state.consoleNavSeq);
+  const consumeConsoleNav = useStockPoolStore((state) => state.consumeConsoleNav);
+  const consoleSectionRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (consoleNavSeq <= 0 || !selectedReport || selectedReport.meta.reportType === 'market_review') {
+      return;
+    }
+    const scrollContainer = dashboardScrollRef.current;
+    const target = consoleSectionRef.current;
+    if (!scrollContainer || !target) {
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const top = target.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top + scrollContainer.scrollTop;
+      if (typeof scrollContainer.scrollTo === 'function') {
+        scrollContainer.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      } else {
+        scrollContainer.scrollTop = Math.max(0, top);
+      }
+      consumeConsoleNav();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [consoleNavSeq, selectedReport, consumeConsoleNav]);
 
   // ---- 定时刷新大盘天气 (Market Weather) ----
   useEffect(() => {
@@ -825,12 +855,13 @@ const HomePage: React.FC = () => {
 
   const handleHistoryItemClick = useCallback((recordId: number) => {
     clearMarketReviewState();
-    
+
     // 大盘复盘历史（MARKET）与个股一致：直接极速加载历史报告快照。
     // 如需重新复盘，使用顶部「大盘复盘」按钮或报告内的「重新复盘」按钮，避免误触发新任务。
     // 实时的行情数据将在 ReportOverview 中通过自动轮询获取更新
+    useStockPoolStore.getState().markConsoleNav();
     void selectHistoryItem(recordId);
-    
+
     setSidebarOpen(false);
   }, [clearMarketReviewState, selectHistoryItem]);
 
@@ -846,10 +877,13 @@ const HomePage: React.FC = () => {
       );
       if (item) {
         clearMarketReviewState();
+        useStockPoolStore.getState().markConsoleNav();
         void selectHistoryItem(item.id);
         setSidebarOpen(false);
         return;
       }
+      // 未分析股票：先触发分析，报告生成后自动选中并定位控制台页眉
+      useStockPoolStore.getState().markConsoleNav();
       handleSubmitAnalysis(code, '', 'manual');
     },
     [clearMarketReviewState, handleSubmitAnalysis, mergedStockBarItems, selectHistoryItem],
@@ -886,6 +920,8 @@ const HomePage: React.FC = () => {
             onDeleteStock={handleDeleteStock}
             onReanalyzeStock={handleReanalyzeStockBarItem}
             onAddStock={(code, name, source) => handleSubmitAnalysis(code, name ?? '', source ?? 'manual')}
+            onSelectAlertLog={(log) => handleT0SelectStock(log.code)}
+            onOpenStockConsole={(code) => handleT0SelectStock(code)}
             isDeleting={isDeletingStock}
             className="flex-1 overflow-hidden min-h-0"
           />
@@ -906,10 +942,21 @@ const HomePage: React.FC = () => {
       selectedReport?.meta.stockCode,
       selectedReport?.meta.id,
       deleteStockError,
+      handleT0SelectStock,
     ],
   );
 
-  // 已在个股栏的股票代码集合（供精选股票池标注"已追踪"状态）
+  const [isTaskDrawerOpen, setIsTaskDrawerOpen] = useState(false);
+
+  const handleSystemControlRefreshAll = useCallback(async () => {
+    setWeatherRefreshKey((k) => k + 1);
+    await Promise.all([
+      refreshMarketReviewHistory(true),
+      refreshStockBar(),
+      refreshActiveTasks(),
+    ]);
+  }, [refreshMarketReviewHistory, refreshStockBar, refreshActiveTasks]);
+
   const stockBarCodesSet = useMemo(
     () => new Set(mergedStockBarItems.map((item) => item.stockCode).filter(Boolean)),
     [mergedStockBarItems],
@@ -930,80 +977,30 @@ const HomePage: React.FC = () => {
           handleSubmitAnalysis(code, name, 'manual');
         }}
       >
-        <div className="flex flex-col gap-2 w-full sm:min-w-[240px] sm:pl-2">
-          {/* 系统控制中心标题行 */}
-          <div className="flex items-center justify-between text-xs font-medium text-muted-text">
-            <span className="hidden sm:inline">系统控制中心</span>
-            <div className="flex items-center gap-1.5">
-              <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-600 border border-green-500/20 text-xs">
-                <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
-                正常
-              </span>
-              {/* 刷新按钮：静默刷新大盘天气 + 个股栏 + 任务状态 */}
-              <button
-                id="ctrl-center-refresh-btn"
-                onClick={() => {
-                  const btn = document.getElementById('ctrl-center-refresh-btn');
-                  if (btn) {
-                    const icon = btn.querySelector('svg');
-                    if (icon) {
-                      icon.classList.add('animate-spin');
-                      setTimeout(() => icon.classList.remove('animate-spin'), 800);
-                    }
-                  }
-                  setWeatherRefreshKey((k) => k + 1); // 触发天气雷达清缓存并刷新
-                  void Promise.all([
-                    refreshMarketReviewHistory(true),
-                    refreshStockBar(),
-                    refreshActiveTasks(),
-                  ]);
-                }}
-                aria-label="刷新大盘天气与任务状态"
-                className="group flex items-center justify-center w-6 h-6 rounded-full bg-elevated border border-border/50 text-muted-text hover:text-primary hover:border-primary/40 hover:bg-primary/8 transition-all duration-200 active:scale-90"
-              >
-                <svg
-                  className="w-3.5 h-3.5 transition-transform duration-500 group-active:rotate-180"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                </svg>
-              </button>
-            </div>
-          </div>
-          {/* 操作按钮：移动端一行两列，更紧凑 */}
-          <div className="flex gap-2">
-            <button
-              onClick={() => navigate('/workflows')}
-              className="flex-1 py-1.5 px-2 rounded bg-elevated border border-border/50 text-foreground hover:bg-hover hover:border-border transition-all text-center flex items-center justify-center gap-1.5 text-xs font-medium group"
-            >
-              <svg className="w-3.5 h-3.5 text-primary group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-              运行配置
-            </button>
-            <button
-              onClick={() => {
-                const dashboard = document.querySelector('.task-panel-container');
-                if (dashboard) {
-                  dashboard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }
-              }}
-              className="flex-1 py-1.5 px-2 rounded bg-elevated border border-border/50 text-foreground hover:bg-hover hover:border-border transition-all text-center flex items-center justify-center gap-1.5 text-xs font-medium group"
-            >
-              <svg className="w-3.5 h-3.5 text-purple-500 group-hover:scale-110 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
-              任务面板
-            </button>
-          </div>
-          {/* 板块热力图：仅桌面显示，移动端省空间 */}
-          {marketSectors && (marketSectors.top?.length || marketSectors.bottom?.length) ? (
-            <div className="hidden sm:block mt-1 transform scale-90 origin-top">
-              <SectorHeatmap sectors={marketSectors} />
-            </div>
-          ) : null}
-        </div>
+        <SystemControlCenter
+          activeTaskCount={activeTasks.length}
+          onOpenTaskDrawer={() => setIsTaskDrawerOpen(true)}
+          onRefreshAll={handleSystemControlRefreshAll}
+          onNavigateWorkflows={() => navigate('/workflows')}
+          marketSectors={marketSectors}
+        />
       </MarketWeatherRadar>
     </ErrorBoundary>
-  ), [marketScore, marketTrend, marketHistoryScores, stockBarCodesSet, handleSubmitAnalysis, refreshMarketReviewHistory, refreshStockBar, navigate, marketSectors, weatherRefreshKey, weatherVis.mode, weatherVis.togglePin, weatherVis.backToAuto]);
+  ), [
+    marketScore,
+    marketTrend,
+    marketHistoryScores,
+    stockBarCodesSet,
+    handleSubmitAnalysis,
+    handleSystemControlRefreshAll,
+    navigate,
+    marketSectors,
+    weatherRefreshKey,
+    weatherVis.mode,
+    weatherVis.togglePin,
+    activeTasks.length,
+  ]);
+
 
   return (
     <div
@@ -1022,7 +1019,13 @@ const HomePage: React.FC = () => {
           }} 
         />
 
-        <header className="sticky top-0 z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible px-2 py-2 md:px-4 md:py-4 bg-background/95 backdrop-blur-sm transform-gpu">
+        <header
+          className={`sticky top-0 z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible bg-background/95 backdrop-blur-sm transform-gpu transition-all duration-300 ease-in-out ${
+            isFullscreenOrMaximized
+              ? "px-3 py-2.5 md:px-5 md:py-3.5"
+              : "px-2 py-1.5 md:px-2.5 md:py-2"
+          }`}
+        >
           <div className="flex min-w-0 flex-1 flex-col gap-2.5 md:flex-row md:items-center">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <button
@@ -1245,7 +1248,13 @@ const HomePage: React.FC = () => {
 
         <div className="flex-1 flex min-h-0 overflow-hidden">
           {stockBarVisible && (
-            <div className="hidden min-h-0 w-64 shrink-0 flex-col overflow-hidden pl-4 pb-4 lg:flex lg:w-72">
+            <div
+              className={`hidden min-h-0 shrink-0 flex-col overflow-hidden transition-all duration-300 ease-in-out lg:flex ${
+                isFullscreenOrMaximized
+                  ? "w-84 pl-3 pb-3"
+                  : "w-80 pl-2 pb-2.5"
+              }`}
+            >
               {sidebarContent}
             </div>
           )}
@@ -1268,7 +1277,11 @@ const HomePage: React.FC = () => {
             transition={{ duration: 0.5, delay: 0.1 }}
             ref={dashboardScrollRef}
             data-testid="home-dashboard-scroll"
-            className="flex-1 min-w-0 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain px-3 pb-4 md:px-6 touch-pan-y"
+            className={`flex-1 min-w-0 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y transition-all duration-300 ease-in-out ${
+              isFullscreenOrMaximized
+                ? "px-3 pb-4 md:px-5"
+                : "px-1.5 pb-2.5 md:px-2"
+            }`}
             onScroll={(e) => {
               const currentScrollY = e.currentTarget.scrollTop;
               weatherVis.handleScroll(currentScrollY);
@@ -1279,14 +1292,14 @@ const HomePage: React.FC = () => {
           >
             {/* 功能模块区：并入主滚动流（连续页面），收起模块 CSS 折叠、保持挂载；
                 滚动到子页面顶部时，固定隐藏模块自动展开。 */}
-            <div className="shrink-0 pt-2 md:pt-3">
+            <div className="shrink-0 pt-1.5 md:pt-2">
               <ModuleCollapse name="weather" visible={weatherVis.visible}>
-                <div className="mb-2 md:mb-3 px-2 md:px-4">
+                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-1 md:px-1.5"}`}>
                   {marketWeatherRadarWidget}
                 </div>
               </ModuleCollapse>
               <ModuleCollapse name="pre-market" visible={preMarketVis.visible}>
-                <div className="mb-2 md:mb-3 px-2 md:px-4">
+                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-1 md:px-1.5"}`}>
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">开盘前市场研判加载失败</div>}>
                     <PreMarketAnalysisPanel
                       visibilityMode={preMarketVis.mode}
@@ -1296,7 +1309,7 @@ const HomePage: React.FC = () => {
                 </div>
               </ModuleCollapse>
               <ModuleCollapse name="screening" visible={screeningVis.visible}>
-                <div className="mb-2 md:mb-3 px-2 md:px-4">
+                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-1 md:px-1.5"}`}>
                   <LatestScreeningPanel
                     onSelectStock={handleT0SelectStock}
                     visibilityMode={screeningVis.mode}
@@ -1305,13 +1318,17 @@ const HomePage: React.FC = () => {
                 </div>
               </ModuleCollapse>
               <ModuleCollapse name="t0" visible={t0Vis.visible}>
-                <div className="px-2 md:px-4 pb-2 md:pb-3">
+                <div className={`pb-2 md:pb-3 flex flex-col gap-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-1 md:px-1.5"}`}>
                   <T0WatchlistPanel
                     onSelectStock={handleT0SelectStock}
                     isTracked={isStockTracked}
                     visible={t0Vis.visible}
                     visibilityMode={t0Vis.mode}
                     onToggleVisibility={t0Vis.togglePin}
+                  />
+                  <T0TradingPredictionDock
+                    onSelectStock={handleT0SelectStock}
+                    visible={t0Vis.visible}
                   />
                 </div>
               </ModuleCollapse>
@@ -1450,7 +1467,10 @@ const HomePage: React.FC = () => {
                 <DashboardStateBlock title={t('home.loadingReport')} loading />
               </div>
             ) : !marketReviewReport && selectedReport ? (
-              <div className={isHistoryTrendOpen ? 'max-w-6xl space-y-4 pb-8' : 'max-w-4xl space-y-4 pb-8'}>
+              <div
+                ref={consoleSectionRef}
+                className={isHistoryTrendOpen ? 'max-w-6xl space-y-4 pb-8' : 'max-w-4xl space-y-4 pb-8'}
+              >
                 <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2">
                   {!isMarketReviewHistoryReport ? (
                     <>
@@ -1593,6 +1613,16 @@ const HomePage: React.FC = () => {
           />
         </Drawer>
       ) : null}
+
+      <TaskDrawer
+        isOpen={isTaskDrawerOpen}
+        onClose={() => setIsTaskDrawerOpen(false)}
+        tasks={activeTasks}
+        onOpenRunFlow={openTaskRunFlow}
+        onCancelTask={handleCancelTask}
+        onRefreshTasks={refreshActiveTasks}
+      />
+
 
     </div>
   );

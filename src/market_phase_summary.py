@@ -3,13 +3,12 @@
 
 from __future__ import annotations
 
-import json
-from datetime import datetime
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from src.core.trading_calendar import MarketPhase, build_market_phase_context, get_market_for_stock
-
+from src.utils.data_processing import parse_json_mapping
 
 MARKET_PHASE_SUMMARY_KEY = "market_phase_summary"
 
@@ -267,11 +266,7 @@ def _as_mapping(value: Any) -> Optional[Mapping[str, Any]]:
     if isinstance(value, Mapping):
         return value
     if isinstance(value, str) and value.strip():
-        try:
-            parsed = json.loads(value)
-        except (json.JSONDecodeError, TypeError, ValueError):
-            return None
-        return parsed if isinstance(parsed, Mapping) else None
+        return parse_json_mapping(value)
     return None
 
 

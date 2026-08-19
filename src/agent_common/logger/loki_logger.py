@@ -6,14 +6,14 @@ Loki Logger - 统一日志格式与 Loki 集成
 - 异步 Loki 推送
 """
 
-import logging
 import json
-import uuid
+import logging
 import sys
-from datetime import datetime, timezone
+import uuid
 from contextvars import ContextVar
-from typing import Optional
+from datetime import datetime, timezone
 from functools import wraps
+from typing import Optional
 
 # Trace ID 上下文变量
 _trace_id_var: ContextVar[Optional[str]] = ContextVar("trace_id", default=None)

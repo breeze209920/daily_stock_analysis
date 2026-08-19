@@ -6,16 +6,16 @@ Wechat 发送提醒服务
 1. 通过企业微信 Webhook 发送文本消息
 2. 通过企业微信 Webhook 发送图片消息
 """
-import logging
 import base64
 import hashlib
-import requests
+import logging
 import time
 from typing import Optional
 
+import requests
+
 from src.config import Config
 from src.formatters import chunk_markdown_preserving_blocks, format_wechat_markdown
-
 
 logger = logging.getLogger(__name__)
 

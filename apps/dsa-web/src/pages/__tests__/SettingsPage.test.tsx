@@ -80,6 +80,11 @@ const mockedAnchorClick = vi.fn();
 vi.mock('../../hooks', () => ({
   useAuth: () => useAuthMock(),
   useSystemConfig: () => useSystemConfigMock(),
+  useMobileUpdate: () => ({
+    isNative: false,
+    updateState: { status: 'idle', currentVersion: '', latestVersion: '', releaseUrl: '', message: '' },
+    checkForUpdates: vi.fn(),
+  }),
 }));
 
 vi.mock('../../api/systemConfig', () => ({

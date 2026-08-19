@@ -12,8 +12,8 @@ Covers:
 """
 
 import json
-import sys
 import os
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -26,7 +26,7 @@ try:
 except ModuleNotFoundError:
     sys.modules["litellm"] = MagicMock()
 
-from src.agent.orchestrator import _extract_stock_code, _COMMON_WORDS
+from src.agent.orchestrator import _COMMON_WORDS, _extract_stock_code
 from src.agent.protocols import (
     AgentContext,
     AgentOpinion,
@@ -38,7 +38,6 @@ from src.agent.protocols import (
 from src.agent.stock_scope import StockScope, resolve_stock_scope
 from src.config import AGENT_MAX_STEPS_DEFAULT, Config
 from src.storage import DatabaseManager
-
 
 # ============================================================
 # _extract_stock_code
@@ -1613,6 +1612,7 @@ class TestEventMonitor(unittest.TestCase):
 
     def test_remove_expired(self):
         import time
+
         from src.agent.events import EventMonitor, PriceAlert
         monitor = EventMonitor()
         alert = PriceAlert(stock_code="600519", direction="above", price=1800.0, ttl_hours=0.0)
@@ -2328,6 +2328,7 @@ class TestResearchAgentFilteredRegistry(unittest.TestCase):
 
     def test_research_returns_timeout_result_when_overall_deadline_is_exceeded(self):
         import time as _time
+
         from src.agent.research import ResearchAgent
 
         agent = ResearchAgent(tool_registry=MagicMock(), llm_adapter=MagicMock())

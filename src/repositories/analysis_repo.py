@@ -10,9 +10,9 @@
 """
 
 import logging
-from typing import Optional, List, Dict, Any
+from typing import Any, Dict, List, Optional
 
-from src.storage import DatabaseManager, AnalysisHistory
+from src.storage import AnalysisHistory, DatabaseManager
 
 logger = logging.getLogger(__name__)
 

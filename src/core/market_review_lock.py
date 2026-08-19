@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Shared execution lock for market review runs."""
 
-import logging
 import errno
+import logging
 import os
 import threading
 from dataclasses import dataclass

@@ -5,12 +5,12 @@
 数据来源: 同花顺行业资金流向 (moneyflow_ind_ths)
 """
 
-from typing import Dict, Any
 import asyncio
+from typing import Any, Dict
 
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
 from src.agent_core.managers import data_source_manager, mongo_manager
+from src.agent_core.settings import settings
 
 
 class MoneyflowIndustryCollector(BaseCollector):

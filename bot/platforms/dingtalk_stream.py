@@ -19,11 +19,11 @@ pip install dingtalk-stream
 https://github.com/open-dingtalk/dingtalk-stream-sdk-python
 """
 
-import logging
 import inspect
+import logging
 import threading
 from datetime import datetime
-from typing import Optional, Callable, Any
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 

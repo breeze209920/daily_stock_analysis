@@ -5,8 +5,10 @@ Shared data parsing and normalization helpers.
 
 import json
 import math
+import os
+from collections.abc import Mapping
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Tuple
-
 
 _MODEL_PLACEHOLDER_VALUES = {"unknown", "error", "none", "null", "n/a"}
 SIGNAL_ATTRIBUTION_WEIGHT_KEYS: Tuple[str, ...] = (
@@ -43,6 +45,94 @@ def parse_json_field(value: Any) -> Any:
         except (json.JSONDecodeError, TypeError, ValueError):
             return value
     return value
+
+
+def safe_json_loads(value: Any, default: Any = None) -> Any:
+    """Parse JSON text, returning ``default`` on blank/invalid input.
+
+    统一散落的 ``try/except json.loads`` 容错样板：None/空串/解析失败一律回退
+    ``default``（默认 None），调用方按业务语义传入 ``{}`` / ``[]`` 等兜底值。
+    """
+    if value is None:
+        return default
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def json_default(obj: Any) -> Any:
+    """JSON 序列化兜底：日期/数值/布尔类型转可序列化对象（供 ``json.dumps(default=...)`` 使用）。"""
+    if isinstance(obj, (datetime, date)):
+        return obj.isoformat()
+    try:
+        import numpy as np
+
+        if isinstance(obj, np.integer):
+            return int(obj)
+        if isinstance(obj, np.floating):
+            return float(obj)
+        if isinstance(obj, np.bool_):
+            return bool(obj)
+    except ImportError:  # pragma: no cover
+        pass
+    return str(obj)
+
+
+def safe_float(value: Any, default: float = 0.0) -> float:
+    """Convert to a finite float, returning ``default`` on None/invalid/non-finite input."""
+    try:
+        v = float(value) if value is not None else default
+    except (TypeError, ValueError):
+        return default
+    return v if math.isfinite(v) else default
+
+
+def split_csv(value: str) -> List[str]:
+    """Split a CSV string into stripped, non-empty items."""
+    return [item.strip() for item in (value or "").split(",") if item.strip()]
+
+
+def env_float(name: str, default: float) -> float:
+    """Parse a finite float env var; return default on missing/invalid/non-finite values."""
+    try:
+        v = float(os.environ.get(name, ""))
+    except (TypeError, ValueError):
+        return default
+    return v if math.isfinite(v) else default
+
+
+def env_int(name: str, default: int) -> int:
+    """Parse an int env var; return default on missing/invalid values."""
+    try:
+        return int(os.environ.get(name, ""))
+    except (TypeError, ValueError):
+        return default
+
+
+def first_non_empty(*values: Any) -> Optional[str]:
+    """Return the first value whose stripped text is non-empty; else None."""
+    for value in values:
+        text = str(value or "").strip()
+        if text:
+            return text
+    return None
+
+
+def as_mapping(value: Any) -> Dict[str, Any]:
+    """Coerce a Mapping into a plain dict; non-mapping values become {}."""
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def as_list(value: Any) -> List[Any]:
+    """Return ``value`` when it is a list; otherwise return []."""
+    return value if isinstance(value, list) else []
+
+
+def parse_json_mapping(value: str) -> Optional[Dict[str, Any]]:
+    """Parse a JSON object string into a mapping; return None for invalid/non-object input."""
+    parsed = safe_json_loads(value, None)
+    return parsed if isinstance(parsed, Mapping) else None
 
 
 def _non_empty_dict(value: Any) -> Optional[Dict[str, Any]]:

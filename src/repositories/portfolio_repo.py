@@ -14,6 +14,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from sqlalchemy import and_, delete, desc, func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
+from src.clickhouse_client import clickhouse_manager
 from src.storage import (
     DatabaseManager,
     PortfolioAccount,
@@ -26,7 +27,6 @@ from src.storage import (
     PortfolioTrade,
     StockDaily,
 )
-from src.clickhouse_client import clickhouse_manager
 
 logger = logging.getLogger(__name__)
 
@@ -141,7 +141,7 @@ class PortfolioRepository:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
         except OperationalError as exc:
             session.close()
-            if self._is_sqlite_locked_error(exc):
+            if DatabaseManager._is_sqlite_locked_error(exc):
                 raise PortfolioBusyError("Portfolio ledger is busy; please retry shortly.") from exc
             raise
 
@@ -150,7 +150,7 @@ class PortfolioRepository:
             session.commit()
         except OperationalError as exc:
             session.rollback()
-            if self._is_sqlite_locked_error(exc):
+            if DatabaseManager._is_sqlite_locked_error(exc):
                 raise PortfolioBusyError("Portfolio ledger is busy; please retry shortly.") from exc
             raise
         except Exception:
@@ -959,18 +959,6 @@ class PortfolioRepository:
                     PortfolioDailySnapshot.account_id == account_id,
                     PortfolioDailySnapshot.snapshot_date >= from_date,
                 )
-            )
-        )
-
-    @staticmethod
-    def _is_sqlite_locked_error(exc: OperationalError) -> bool:
-        err_text = str(getattr(exc, "orig", exc)).lower()
-        return any(
-            token in err_text
-            for token in (
-                "database is locked",
-                "database schema is locked",
-                "database table is locked",
             )
         )
 

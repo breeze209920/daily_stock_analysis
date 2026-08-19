@@ -2,7 +2,7 @@
 """Market strategy blueprints for CN/HK/US daily market recap."""
 
 from dataclasses import dataclass, field
-from typing import List, Dict
+from typing import Dict, List
 
 
 @dataclass(frozen=True)

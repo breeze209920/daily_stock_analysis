@@ -8,7 +8,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-
 # Kimi K2.6 is consumed through Moonshot's OpenAI-compatible API in this
 # repository. Official references:
 # - https://platform.kimi.ai/docs/guide/kimi-k2-6-quickstart

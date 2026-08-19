@@ -18,11 +18,11 @@
 
 import logging
 from dataclasses import dataclass, field
-from typing import Dict, Any, List
 from enum import Enum
+from typing import Any, Dict, List, Optional, Tuple
 
-import pandas as pd
 import numpy as np
+import pandas as pd
 
 from src.config import get_config
 from src.schemas.decision_scale import signal_key_for_score
@@ -48,6 +48,35 @@ class VolumeStatus(Enum):
     SHRINK_VOLUME_UP = "缩量上涨"      # 无量上涨
     SHRINK_VOLUME_DOWN = "缩量回调"    # 缩量回调（好）
     NORMAL = "量能正常"
+
+
+class TurnoverStatus(Enum):
+    """换手率区间枚举"""
+    PANIC = "恐慌出逃区间"        # > 50%
+    ULTRA_HIGH = "超高风险区间"   # 25% ~ 50%
+    HIGH = "高活跃度区间"         # 8% ~ 25%
+    MEDIUM = "中度活跃区间"       # 3% ~ 8%
+    LOW = "低活跃区间"            # 1% ~ 3%
+    DEAD = "死寂区间"             # < 1%
+
+
+@dataclass
+class TurnoverAnalysisResult:
+    """换手率分析结果"""
+    turnover_rate: float
+    status: TurnoverStatus
+    scenario: str = ""       # 实战应用场景判定
+    action_advice: str = ""  # 操作策略
+    description: str = ""    # 市场含义描述
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            'turnover_rate': self.turnover_rate,
+            'status': self.status.value,
+            'scenario': self.scenario,
+            'action_advice': self.action_advice,
+            'description': self.description,
+        }
 
 
 class BuySignal(Enum):
@@ -158,7 +187,11 @@ class TrendAnalysisResult:
     momentum_10: float = 0.0       # 近10日涨跌幅（%）
     momentum_20: float = 0.0       # 近20日涨跌幅（%）
     price_position_20: float = 0.0 # 现价在近20日高低区间的位置 0-1
+    price_position_120: float = 0.5 # 现价在近120日高低区间的位置 0-1
     volume_trend_3d: float = 0.0   # 近3日均量 / 近20日均量
+
+    # 换手率分析
+    turnover_result: Optional['TurnoverAnalysisResult'] = None
 
     # K线形态识别
     candle_pattern: str = ""       # 形态名称（如：看涨吞没 / 锤头线）
@@ -228,6 +261,8 @@ class TrendAnalysisResult:
             'days_below_ma5': self.days_below_ma5,
             'playbook_action': self.playbook_action,
             'playbook_reason': self.playbook_reason,
+            'price_position_120': self.price_position_120,
+            'turnover_result': self.turnover_result.to_dict() if self.turnover_result else None,
         }
 
 
@@ -276,13 +311,21 @@ class StockTrendAnalyzer:
     def __init__(self):
         """初始化分析器"""
 
-    def analyze(self, df: pd.DataFrame, code: str) -> TrendAnalysisResult:
+    def analyze(
+        self,
+        df: pd.DataFrame,
+        code: str,
+        current_turnover: Optional[float] = None,
+        volume_ratio: Optional[float] = None,
+    ) -> TrendAnalysisResult:
         """
         分析股票趋势
         
         Args:
             df: 包含 OHLCV 数据的 DataFrame
             code: 股票代码
+            current_turnover: 实时换手率（从 realtime_quote 传入）
+            volume_ratio: 实时量比（从 realtime_quote 传入，用于换手×量比交叉判定）
             
         Returns:
             TrendAnalysisResult 分析结果
@@ -347,6 +390,10 @@ class StockTrendAnalyzer:
 
         # 10. 操盘五大规则评估（MA5 Playbook）
         self._evaluate_playbook(df, result)
+
+        # 11. 换手率及实战场景分析
+        if current_turnover is not None:
+            self._analyze_turnover(df, result, current_turnover, volume_ratio)
 
         return result
 
@@ -700,11 +747,158 @@ class StockTrendAnalyzer:
             hi20 = float(df['high'].iloc[-20:].max())
             if hi20 > lo20:
                 result.price_position_20 = round((float(close.iloc[-1]) - lo20) / (hi20 - lo20), 4)
+        
+        # 120日价格位置（如果不足120日则用全部天数）
+        lookback_120 = min(len(df), 120)
+        if lookback_120 >= 20:
+            lo120 = float(df['low'].iloc[-lookback_120:].min())
+            hi120 = float(df['high'].iloc[-lookback_120:].max())
+            if hi120 > lo120:
+                result.price_position_120 = round((float(close.iloc[-1]) - lo120) / (hi120 - lo120), 4)
+
         if len(df) >= 20:
             v3 = float(df['volume'].iloc[-3:].mean())
             v20 = float(df['volume'].iloc[-20:].mean())
             if v20 > 0:
                 result.volume_trend_3d = round(v3 / v20, 3)
+
+    def _analyze_turnover(
+        self,
+        df: pd.DataFrame,
+        result: TrendAnalysisResult,
+        current_turnover: float,
+        volume_ratio: Optional[float] = None,
+    ) -> None:
+        """
+        分析换手率及实战场景
+
+        覆盖五类实战情形：
+        1. 3-5%：低位温和换手（主力吸筹初期）
+        2. 8-15%：主力大举进场（持有/轻仓跟进，不宜重仓追高）
+        3. >25%：高位高换手（出货信号，大阴线强化为见顶）
+        4. >50%：主力出逃（果断卖出，不存侥幸）
+        5. 次新开板：换手 50%→20% 衰减，热度消退及时离场
+        """
+        if current_turnover is None or current_turnover <= 0:
+            return
+
+        # 换手率分类（>50% 单独划为恐慌出逃档）
+        if current_turnover > 50.0:
+            status = TurnoverStatus.PANIC
+            desc = "超高换手，主力疯狂出逃信号"
+        elif current_turnover > 25.0:
+            status = TurnoverStatus.ULTRA_HIGH
+            desc = "主力出货信号明确"
+        elif current_turnover >= 8.0:
+            status = TurnoverStatus.HIGH
+            desc = "主力资金深度介入"
+        elif current_turnover >= 3.0:
+            status = TurnoverStatus.MEDIUM
+            desc = "主力试盘信号显现"
+        elif current_turnover >= 1.0:
+            status = TurnoverStatus.LOW
+            desc = "处于正常交易范围"
+        else:
+            status = TurnoverStatus.DEAD
+            desc = "无资金关注，缺乏行情基础"
+
+        # 判定实战场景（按信息量优先级：次新开板 > 出逃 > 量比交叉 > 位置场景链）
+        scenario = ""
+        action_advice = ""
+
+        # 情形⑤：次新开板（上市不足约60个交易日 + 换手≥20%）
+        if self._is_recently_listed(df) and current_turnover >= 20.0:
+            scenario = "次新开板高换手（博弈期）"
+            action_advice = "开板初期可轻仓博弈；一旦换手率快速萎缩（回落至20%以下），视为热度消退，及时离场"
+
+        # 情形④：超高换手出逃（>50%）
+        elif current_turnover > 50.0:
+            scenario = "超高换手（主力出逃）"
+            action_advice = "果断卖出，不存侥幸，警惕恐慌性抛售引发股价快速崩塌"
+
+        # 量比×换手交叉判定（四条铁律）
+        if not action_advice and volume_ratio is not None:
+            cross_scenario, cross_advice = self._judge_turnover_volume_cross(
+                current_turnover, volume_ratio, result.price_position_120
+            )
+            if cross_scenario:
+                scenario, action_advice = cross_scenario, cross_advice
+
+        # 位置实战场景链（含大阴线强化）
+        if not action_advice:
+            # 底部低换手：低位盘整 + 换手率<1%
+            if result.price_position_120 < 0.3 and status == TurnoverStatus.DEAD:
+                scenario = "底部低换手（死股）"
+                action_advice = "禁止抄底，避免时间成本浪费"
+
+            # 情形③：高位高换手（>25%）：大阴线强化为见顶信号
+            elif result.price_position_120 > 0.8 and status == TurnoverStatus.ULTRA_HIGH:
+                if result.candle_pattern == "大阴线":
+                    scenario = "高位大阴线高换手（见顶信号）"
+                    action_advice = "果断卖出，宁可错过不可做错"
+                elif result.volume_status == VolumeStatus.HEAVY_VOLUME_DOWN:
+                    scenario = "高位放量高换手（出货确认）"
+                    action_advice = "坚决离场，避免成为接盘侠"
+                else:
+                    scenario = "高位高换手（多空博弈）"
+                    action_advice = "保持观望，立即卖出或待明确方向后再入场，避免高位套牢风险"
+
+            # 高位无承接识别：历史高位 + 换手率放大但无新资金（放量滞涨或下跌）
+            elif result.price_position_120 > 0.8 and result.volume_status == VolumeStatus.HEAVY_VOLUME_DOWN:
+                scenario = "高位无承接（动能衰竭）"
+                action_advice = "坚决离场，避免成为接盘侠"
+
+            # 情形①/②：低位高换手吸筹：相对低位 + 换手率3-25%
+            elif result.price_position_120 < 0.4 and status in (
+                TurnoverStatus.MEDIUM,
+                TurnoverStatus.HIGH,
+            ):
+                if status == TurnoverStatus.MEDIUM:
+                    scenario = "低位温和换手（主力吸筹初期）"
+                    action_advice = "交易活跃度适中，主力悄悄布局，纳入观察池分批低吸，等待放量确认"
+                elif current_turnover <= 15.0:
+                    scenario = "低位高换手（主力吸筹）"
+                    action_advice = "主力资金大举进场，可持有或轻仓跟进，不宜重仓追高"
+                else:
+                    scenario = "低位高换手（主力吸筹）"
+                    action_advice = "换手率过热，短线核心标的可中线低吸，注意控制节奏"
+
+        # 默认操作策略
+        if not action_advice:
+            if status == TurnoverStatus.PANIC:
+                action_advice = "果断卖出，不存侥幸，警惕恐慌性抛售"
+            elif status == TurnoverStatus.ULTRA_HIGH:
+                action_advice = "立即卖出，避免高位套牢风险"
+            elif status == TurnoverStatus.HIGH:
+                action_advice = "把握高赚钱效率机会，密切关注资金动向"
+            elif status == TurnoverStatus.MEDIUM:
+                action_advice = "纳入观察池，密切关注后续资金动向"
+            elif status == TurnoverStatus.LOW:
+                action_advice = "无需重点关注，节省盯盘精力"
+            elif status == TurnoverStatus.DEAD:
+                action_advice = "坚决规避，不参与任何交易"
+
+        result.turnover_result = TurnoverAnalysisResult(
+            turnover_rate=current_turnover,
+            status=status,
+            scenario=scenario,
+            action_advice=action_advice,
+            description=desc
+        )
+
+    def _is_recently_listed(self, df: pd.DataFrame) -> bool:
+        """次新代理判定：上市至今不足约60个交易日（K线数量小于60）。"""
+        return df is not None and 0 < len(df) < 60
+
+    def _judge_turnover_volume_cross(
+        self,
+        turnover: float,
+        volume_ratio: float,
+        price_position: float,
+    ) -> Tuple[str, str]:
+        """换手率×量比交叉判定（四条铁律），口径统一见 turnover_volume_rules。"""
+        from src.services.quant.turnover_volume_rules import judge_turnover_volume_cross
+        return judge_turnover_volume_cross(turnover, volume_ratio, price_position)
 
     def _analyze_candlestick(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
         """K线形态识别。
@@ -716,14 +910,14 @@ class StockTrendAnalyzer:
         if df is None or len(df) < 3:
             return
         df = df.reset_index(drop=True)
-        o, h, l, c = (float(df[col].iloc[-1]) for col in ('open', 'high', 'low', 'close'))
+        o, h, low, c = (float(df[col].iloc[-1]) for col in ('open', 'high', 'low', 'close'))
         body = abs(c - o)
-        rng = h - l
+        rng = h - low
         if rng <= 0 or o <= 0:
             return
         body_pct = (c - o) / o * 100
         upper_shadow = h - max(o, c)
-        lower_shadow = min(o, c) - l
+        lower_shadow = min(o, c) - low
 
         pattern, bias = "", "中性"
 
@@ -1147,33 +1341,33 @@ class StockTrendAnalyzer:
         """
         lines = [
             f"=== {result.code} 趋势分析 ===",
-            f"",
+            "",
             f"📊 趋势判断: {result.trend_status.value}",
             f"   均线排列: {result.ma_alignment}",
             f"   趋势强度: {result.trend_strength}/100",
-            f"",
-            f"📈 均线数据:",
+            "",
+            "📈 均线数据:",
             f"   现价: {result.current_price:.2f}",
             f"   MA5:  {result.ma5:.2f} (乖离 {result.bias_ma5:+.2f}%)",
             f"   MA10: {result.ma10:.2f} (乖离 {result.bias_ma10:+.2f}%)",
             f"   MA20: {result.ma20:.2f} (乖离 {result.bias_ma20:+.2f}%)",
-            f"",
+            "",
             f"📊 量能分析: {result.volume_status.value}",
             f"   量比(vs5日): {result.volume_ratio_5d:.2f}",
             f"   量能趋势: {result.volume_trend}",
-            f"",
+            "",
             f"📈 MACD指标: {result.macd_status.value}",
             f"   DIF: {result.macd_dif:.4f}",
             f"   DEA: {result.macd_dea:.4f}",
             f"   MACD: {result.macd_bar:.4f}",
             f"   信号: {result.macd_signal}",
-            f"",
+            "",
             f"📊 RSI指标: {result.rsi_status.value}",
             f"   RSI(6): {result.rsi_6:.1f}",
             f"   RSI(12): {result.rsi_12:.1f}",
             f"   RSI(24): {result.rsi_24:.1f}",
             f"   信号: {result.rsi_signal}",
-            f"",
+            "",
             f"🎯 操作建议: {result.buy_signal.value}",
             f"   综合评分: {result.signal_score}/100",
         ]
@@ -1186,14 +1380,14 @@ class StockTrendAnalyzer:
             lines.append(f"🌊 波动率: ATR {result.atr:.2f}（{result.atr_pct:.1f}%）")
 
         if result.signal_reasons:
-            lines.append(f"")
-            lines.append(f"✅ 买入理由:")
+            lines.append("")
+            lines.append("✅ 买入理由:")
             for reason in result.signal_reasons:
                 lines.append(f"   {reason}")
 
         if result.risk_factors:
-            lines.append(f"")
-            lines.append(f"⚠️ 风险因素:")
+            lines.append("")
+            lines.append("⚠️ 风险因素:")
             for risk in result.risk_factors:
                 lines.append(f"   {risk}")
 
@@ -1228,7 +1422,7 @@ if __name__ == "__main__":
     # 模拟多头排列的数据
     base_price = 10.0
     prices = [base_price]
-    for i in range(59):
+    for _i in range(59):
         change = np.random.randn() * 0.02 + 0.003  # 轻微上涨趋势
         prices.append(prices[-1] * (1 + change))
 

@@ -10,6 +10,7 @@ from tests.litellm_stub import ensure_litellm_stub
 
 ensure_litellm_stub()
 
+from src.llm.backend_factory import create_generation_backend  # noqa: E402
 from src.llm.backend_registry import (  # noqa: E402
     AGENT_CAPABLE_BACKEND_IDS,
     GENERATION_ONLY_BACKEND_IDS,
@@ -19,7 +20,6 @@ from src.llm.backend_registry import (  # noqa: E402
     resolve_generation_backend_id,
     resolve_generation_fallback_backend_id,
 )
-from src.llm.backend_factory import create_generation_backend  # noqa: E402
 from src.llm.generation_backend import (  # noqa: E402
     GenerationCapabilities,
     GenerationError,

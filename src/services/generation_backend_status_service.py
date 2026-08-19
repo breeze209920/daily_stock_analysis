@@ -22,8 +22,8 @@ from src.config import (
     resolve_llm_channel_protocol,
 )
 from src.llm.backend_registry import (
-    LOCAL_CLI_GENERATION_BACKEND_IDS,
     LITELLM_BACKEND_ID,
+    LOCAL_CLI_GENERATION_BACKEND_IDS,
     SUPPORTED_GENERATION_BACKENDS,
     normalize_backend_id,
     resolve_generation_backend_id,
@@ -51,6 +51,7 @@ from src.llm.local_cli_backend import (
     redact_diagnostic_text,
     resolve_local_cli_preset,
 )
+from src.utils.data_processing import safe_json_loads, split_csv
 
 HealthStatus = str
 
@@ -533,7 +534,7 @@ class GenerationBackendStatusService:
         model_list = getattr(config, "llm_model_list", []) or []
         route_models = set(get_configured_llm_models(model_list))
         uses_legacy_router = any(str(route).startswith("__legacy_") for route in route_models)
-        fallback_models = self._split_csv(self._effective_map.get("LITELLM_FALLBACK_MODELS") or "")
+        fallback_models = split_csv(self._effective_map.get("LITELLM_FALLBACK_MODELS") or "")
 
         if route_models and not uses_legacy_router:
             invalid_primary = model and model not in route_models and not _uses_direct_env_provider(model)
@@ -574,7 +575,7 @@ class GenerationBackendStatusService:
         provider = _get_litellm_provider(model)
         if provider in {"gemini", "vertex_ai"}:
             return bool(
-                self._split_csv(
+                split_csv(
                     self._effective_map.get("GEMINI_API_KEYS")
                     or self._effective_map.get("GEMINI_API_KEY")
                     or ""
@@ -582,7 +583,7 @@ class GenerationBackendStatusService:
             )
         if provider == "anthropic":
             return bool(
-                self._split_csv(
+                split_csv(
                     self._effective_map.get("ANTHROPIC_API_KEYS")
                     or self._effective_map.get("ANTHROPIC_API_KEY")
                     or ""
@@ -590,7 +591,7 @@ class GenerationBackendStatusService:
             )
         if provider == "deepseek":
             return bool(
-                self._split_csv(
+                split_csv(
                     self._effective_map.get("DEEPSEEK_API_KEYS")
                     or self._effective_map.get("DEEPSEEK_API_KEY")
                     or ""
@@ -736,20 +737,20 @@ class GenerationBackendStatusService:
             local_cli_backend_max_concurrency=config.local_cli_backend_max_concurrency,
             opencode_cli_model=config.opencode_cli_model,
             litellm_model=config.litellm_model,
-            litellm_fallback_models=self._split_csv(effective_map.get("LITELLM_FALLBACK_MODELS") or ""),
+            litellm_fallback_models=split_csv(effective_map.get("LITELLM_FALLBACK_MODELS") or ""),
             llm_model_list=config.llm_model_list,
-            gemini_api_keys=self._split_csv(
+            gemini_api_keys=split_csv(
                 effective_map.get("GEMINI_API_KEYS")
                 or effective_map.get("GEMINI_API_KEY")
                 or ""
             ),
-            anthropic_api_keys=self._split_csv(
+            anthropic_api_keys=split_csv(
                 effective_map.get("ANTHROPIC_API_KEYS")
                 or effective_map.get("ANTHROPIC_API_KEY")
                 or ""
             ),
             openai_api_keys=openai_keys,
-            deepseek_api_keys=self._split_csv(
+            deepseek_api_keys=split_csv(
                 effective_map.get("DEEPSEEK_API_KEYS")
                 or effective_map.get("DEEPSEEK_API_KEY")
                 or ""
@@ -771,22 +772,22 @@ class GenerationBackendStatusService:
             return Config._channels_to_model_list(channels)
 
         return Config._legacy_keys_to_model_list(
-            cls._split_csv(effective_map.get("GEMINI_API_KEYS") or effective_map.get("GEMINI_API_KEY") or ""),
-            cls._split_csv(effective_map.get("ANTHROPIC_API_KEYS") or effective_map.get("ANTHROPIC_API_KEY") or ""),
+            split_csv(effective_map.get("GEMINI_API_KEYS") or effective_map.get("GEMINI_API_KEY") or ""),
+            split_csv(effective_map.get("ANTHROPIC_API_KEYS") or effective_map.get("ANTHROPIC_API_KEY") or ""),
             cls._openai_keys_from_map(effective_map),
             cls._openai_base_url_from_map(effective_map),
-            cls._split_csv(effective_map.get("DEEPSEEK_API_KEYS") or effective_map.get("DEEPSEEK_API_KEY") or ""),
+            split_csv(effective_map.get("DEEPSEEK_API_KEYS") or effective_map.get("DEEPSEEK_API_KEY") or ""),
         )
 
     @classmethod
     def _openai_keys_from_map(cls, effective_map: Dict[str, str]) -> List[str]:
-        openai_keys = cls._split_csv(effective_map.get("OPENAI_API_KEYS") or "")
+        openai_keys = split_csv(effective_map.get("OPENAI_API_KEYS") or "")
         if openai_keys:
             return openai_keys
         aihubmix_key = (effective_map.get("AIHUBMIX_KEY") or "").strip()
         if aihubmix_key:
             return [aihubmix_key]
-        return cls._split_csv(effective_map.get("OPENAI_API_KEY") or "")
+        return split_csv(effective_map.get("OPENAI_API_KEY") or "")
 
     @staticmethod
     def _openai_base_url_from_map(effective_map: Dict[str, str]) -> Optional[str]:
@@ -797,12 +798,12 @@ class GenerationBackendStatusService:
 
     @classmethod
     def _infer_legacy_litellm_model(cls, effective_map: Dict[str, str]) -> str:
-        gemini_keys = cls._split_csv(effective_map.get("GEMINI_API_KEYS") or effective_map.get("GEMINI_API_KEY") or "")
+        gemini_keys = split_csv(effective_map.get("GEMINI_API_KEYS") or effective_map.get("GEMINI_API_KEY") or "")
         if gemini_keys:
             model = (effective_map.get("GEMINI_MODEL") or "gemini-3.1-pro-preview").strip()
             return model if "/" in model else f"gemini/{model}"
 
-        anthropic_keys = cls._split_csv(
+        anthropic_keys = split_csv(
             effective_map.get("ANTHROPIC_API_KEYS")
             or effective_map.get("ANTHROPIC_API_KEY")
             or ""
@@ -811,7 +812,7 @@ class GenerationBackendStatusService:
             model = (effective_map.get("ANTHROPIC_MODEL") or "claude-sonnet-4-6").strip()
             return model if "/" in model else f"anthropic/{model}"
 
-        deepseek_keys = cls._split_csv(
+        deepseek_keys = split_csv(
             effective_map.get("DEEPSEEK_API_KEYS")
             or effective_map.get("DEEPSEEK_API_KEY")
             or ""
@@ -828,7 +829,7 @@ class GenerationBackendStatusService:
     @classmethod
     def _parse_llm_channels_from_map(cls, effective_map: Dict[str, str]) -> List[Dict[str, Any]]:
         channels: List[Dict[str, Any]] = []
-        for raw_name in cls._split_csv(effective_map.get("LLM_CHANNELS") or ""):
+        for raw_name in split_csv(effective_map.get("LLM_CHANNELS") or ""):
             name = raw_name.strip()
             if not name:
                 continue
@@ -847,14 +848,14 @@ class GenerationBackendStatusService:
             if lower == "anspire" and not protocol_raw:
                 protocol_raw = "openai"
 
-            api_keys = cls._split_csv(effective_map.get(f"{prefix}_API_KEYS") or "")
+            api_keys = split_csv(effective_map.get(f"{prefix}_API_KEYS") or "")
             single_key = (effective_map.get(f"{prefix}_API_KEY") or "").strip()
             if not api_keys and single_key:
                 api_keys = [single_key]
             if lower == "anspire" and not api_keys:
-                api_keys = cls._split_csv(effective_map.get("ANSPIRE_API_KEYS") or "")
+                api_keys = split_csv(effective_map.get("ANSPIRE_API_KEYS") or "")
 
-            raw_models = cls._split_csv(effective_map.get(f"{prefix}_MODELS") or "")
+            raw_models = split_csv(effective_map.get(f"{prefix}_MODELS") or "")
             if lower == "anspire" and not raw_models:
                 raw_models = [(effective_map.get("ANSPIRE_LLM_MODEL") or ANSPIRE_LLM_MODEL_DEFAULT).strip()]
 
@@ -895,15 +896,7 @@ class GenerationBackendStatusService:
 
     @staticmethod
     def _parse_json_object(value: str) -> Optional[Dict[str, Any]]:
-        raw = (value or "").strip()
-        if not raw:
-            return None
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError:
-            return None
+        payload = safe_json_loads((value or "").strip(), None)
         return payload if isinstance(payload, dict) else None
 
-    @staticmethod
-    def _split_csv(value: str) -> List[str]:
         return [item.strip() for item in (value or "").split(",") if item.strip()]

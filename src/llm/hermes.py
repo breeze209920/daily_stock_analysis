@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 from urllib.parse import quote, unquote, urlparse, urlunparse
 
-
 HERMES_CHANNEL_NAME = "hermes"
 HERMES_DEPLOYMENT_MARKER_KEY = "dsa_channel"
 HERMES_DEPLOYMENT_MARKER_VALUE = "hermes"

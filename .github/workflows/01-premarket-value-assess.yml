@@ -1,0 +1,130 @@
+name: 每日价值评估（盘前 + 收盘）
+
+on:
+  # 盘前评估：北京时间 09:00 触发（UTC 01:00）
+  schedule:
+    - cron: '0 1 * * 1-5'   # 盘前评估 - 周一至周五 UTC 01:00 = 北京 09:00
+    - cron: '30 7 * * 1-5'  # 收盘评估 - 周一至周五 UTC 07:30 = 北京 15:30
+
+  # 手动触发
+  workflow_dispatch:
+    inputs:
+      session:
+        description: '评估窗口'
+        required: true
+        default: 'open'
+        type: choice
+        options:
+          - open          # 盘前评估
+          - close         # 收盘评估
+      generate_review:
+        description: '收盘后是否生成日报（仅 close 窗口有效）'
+        required: false
+        default: true
+        type: boolean
+      force_run:
+        description: '强制运行（跳过交易日检查）'
+        required: false
+        default: false
+        type: boolean
+
+# 并发控制：价值评估任务串行，不与每日分析冲突
+concurrency:
+  group: value-assessment
+  cancel-in-progress: false
+
+jobs:
+  value-assess:
+    runs-on: ubuntu-latest
+    environment: STOCK_LIST
+    timeout-minutes: 20
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v5
+
+      - name: 设置 Python 环境
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: 安装依赖
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 创建必要目录
+        run: mkdir -p data logs reports
+
+      - name: 确定评估窗口
+        id: session
+        run: |
+          # 手动触发时使用传入的 session，定时触发时根据 UTC 小时判断
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "session=${{ github.event.inputs.session }}" >> $GITHUB_OUTPUT
+            echo "generate_review=${{ github.event.inputs.generate_review }}" >> $GITHUB_OUTPUT
+            echo "force_run=${{ github.event.inputs.force_run }}" >> $GITHUB_OUTPUT
+          else
+            HOUR=$(date -u +%H)
+            if [ "$HOUR" = "01" ]; then
+              echo "session=open" >> $GITHUB_OUTPUT
+              echo "generate_review=false" >> $GITHUB_OUTPUT
+            else
+              echo "session=close" >> $GITHUB_OUTPUT
+              echo "generate_review=true" >> $GITHUB_OUTPUT
+            fi
+            echo "force_run=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: 执行盘前/收盘价值评估
+        env:
+          # MongoDB（存储评估结果）
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          MONGODB_DB: ${{ vars.MONGODB_DB || secrets.MONGODB_DB || 'stock_analysis' }}
+          # 数据源
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          AKSHARE_TIMEOUT: ${{ vars.AKSHARE_TIMEOUT || '30' }}
+          # 通知（可选，收盘日报推送）
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_BOT_APP_ID: ${{ secrets.FEISHU_BOT_APP_ID }}
+          FEISHU_BOT_APP_SECRET: ${{ secrets.FEISHU_BOT_APP_SECRET }}
+          WECHAT_WEBHOOK_URL: ${{ secrets.WECHAT_WEBHOOK_URL }}
+          # SQLite 路径
+          DATABASE_URL: ${{ vars.DATABASE_URL || secrets.DATABASE_URL }}
+        run: |
+          SESSION="${{ steps.session.outputs.session }}"
+          FORCE="${{ steps.session.outputs.force_run }}"
+          FORCE_FLAG=""
+          if [ "$FORCE" = "true" ]; then
+            FORCE_FLAG="--force-run"
+          fi
+
+          echo "=== 执行价值评估（session=${SESSION}）==="
+          python main.py --value-assess --session "${SESSION}" --check-trading-day ${FORCE_FLAG}
+          EXIT_CODE=$?
+
+          if [ $EXIT_CODE -eq 2 ]; then
+            echo "今日为非交易日，跳过评估。"
+            exit 0
+          elif [ $EXIT_CODE -ne 0 ]; then
+            echo "价值评估失败，exit code: $EXIT_CODE"
+            exit $EXIT_CODE
+          fi
+
+          echo "=== 价值评估完成 ==="
+
+      - name: 生成收盘日报
+        if: steps.session.outputs.generate_review == 'true' && steps.session.outputs.session == 'close'
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          MONGODB_DB: ${{ vars.MONGODB_DB || secrets.MONGODB_DB || 'stock_analysis' }}
+          DATABASE_URL: ${{ vars.DATABASE_URL || secrets.DATABASE_URL }}
+          FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          FEISHU_BOT_APP_ID: ${{ secrets.FEISHU_BOT_APP_ID }}
+          FEISHU_BOT_APP_SECRET: ${{ secrets.FEISHU_BOT_APP_SECRET }}
+          WECHAT_WEBHOOK_URL: ${{ secrets.WECHAT_WEBHOOK_URL }}
+        run: |
+          echo "=== 生成收盘日报 ==="
+          python main.py --generate-daily-review
+          echo "=== 日报生成完成 ==="

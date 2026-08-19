@@ -25,13 +25,13 @@ Tushare 股票列表获取脚本
 
 import argparse
 import os
-import sys
-import time
 import random
 import re
-from pathlib import Path
+import sys
+import time
 from datetime import datetime
-from typing import Optional, List, Dict
+from pathlib import Path
+from typing import Dict, List, Optional
 
 import pandas as pd
 from dotenv import load_dotenv
@@ -47,10 +47,6 @@ except ImportError:
     sys.exit(1)
 
 
-# 配置
-load_dotenv()
-
-TUSHARE_TOKEN = os.getenv('TUSHARE_TOKEN')
 OUTPUT_DIR = Path(__file__).parent.parent / "data"
 PAGE_SIZE = 5000  # 美股每页读取数量（API 最大6000，设置5000留余量）
 SLEEP_MIN = 5     # 最小睡眠时间（秒）
@@ -67,13 +63,16 @@ def get_tushare_api() -> Optional[ts.pro_api]:
     Returns:
         Tushare API 实例，失败返回 None
     """
-    if not TUSHARE_TOKEN:
+    # 惰性读取 token：模块级 load_dotenv() 会把项目 .env 写入 os.environ，
+    # 被测试导入时污染会话；改为在 main() 里加载 env、此处读取环境变量。
+    tushare_token = os.getenv('TUSHARE_TOKEN')
+    if not tushare_token:
         print("[错误] 未找到 TUSHARE_TOKEN")
         print("请在 .env 文件中配置: TUSHARE_TOKEN=你的token")
         return None
 
     try:
-        api = ts.pro_api(TUSHARE_TOKEN)
+        api = ts.pro_api(tushare_token)
         # 测试连接
         api.trade_cal(exchange='SSE', start_date='20240101', end_date='20240101')
         print("✓ Tushare API 连接成功")
@@ -598,6 +597,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None):
     """主函数"""
+    # 仅脚本执行时加载 .env（TUSHARE_TOKEN 在 get_tushare_api 惰性读取）。
+    # 无参 load_dotenv() 会忽略 ENV_FILE 直接加载最近的 .env，被测试调用
+    # main() 时会把根 .env 写入 os.environ 污染整个会话；这里显式尊重
+    # ENV_FILE 覆盖，未设置时回退到项目根 .env。
+    env_file = os.getenv("ENV_FILE") or (Path(__file__).resolve().parent.parent / ".env")
+    load_dotenv(dotenv_path=env_file)
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 

@@ -29,28 +29,40 @@ import os
 import random
 import time
 from datetime import datetime
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 import requests
 from tenacity import (
+    before_sleep_log,
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
-    before_sleep_log,
 )
 
-from src.patches.eastmoney_patch import eastmoney_patch
 from src.config import get_config
-from .base import BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS, is_bse_code, is_st_stock, is_kc_cy_stock, normalize_stock_code
+from src.patches.eastmoney_patch import eastmoney_patch
+
+from .base import (
+    STANDARD_COLUMNS,
+    BaseFetcher,
+    DataFetchError,
+    RateLimitError,
+    is_bse_code,
+    is_kc_cy_stock,
+    is_st_stock,
+    normalize_stock_code,
+)
 from .realtime_types import (
-    UnifiedRealtimeQuote, ChipDistribution, RealtimeSource,
+    ChipDistribution,
+    RealtimeSource,
+    UnifiedRealtimeQuote,
     get_realtime_circuit_breaker,
-    safe_float, safe_int  # 使用统一的类型转换函数
+    safe_float,  # 使用统一的类型转换函数
+    safe_int,
 )
 from .us_index_mapping import is_us_stock_code
-
 
 # 保留旧的 RealtimeQuote 别名，用于向后兼容
 RealtimeQuote = UnifiedRealtimeQuote
@@ -702,80 +714,6 @@ class AkshareFetcher(BaseFetcher):
 
             raise DataFetchError(f"Akshare 获取 ETF 数据失败: {e}") from e
 
-    def _fetch_us_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
-        """
-        获取美股历史数据
-
-        数据来源：ak.stock_us_daily()（新浪财经接口）
-
-        Args:
-            stock_code: 美股代码，如 'AMD', 'AAPL', 'TSLA'
-            start_date: 开始日期，格式 'YYYY-MM-DD'
-            end_date: 结束日期，格式 'YYYY-MM-DD'
-
-        Returns:
-            美股历史数据 DataFrame
-        """
-        import akshare as ak
-
-        # 防封禁策略 1: 随机 User-Agent
-        self._set_random_user_agent()
-
-        # 防封禁策略 2: 强制休眠
-        self._enforce_rate_limit()
-
-        # 美股代码直接使用大写
-        symbol = stock_code.strip().upper()
-
-        logger.info(f"[API调用] ak.stock_us_daily(symbol={symbol}, adjust=qfq)")
-
-        try:
-            import time as _time
-            api_start = _time.time()
-
-            # 调用 akshare 获取美股日线数据
-            # stock_us_daily 返回全部历史数据，后续需要按日期过滤
-            df = ak.stock_us_daily(
-                symbol=symbol,
-                adjust="qfq"  # 前复权
-            )
-
-            api_elapsed = _time.time() - api_start
-
-            # 记录返回数据摘要
-            if df is not None and not df.empty:
-                logger.info(f"[API返回] ak.stock_us_daily 成功: 返回 {len(df)} 行数据, 耗时 {api_elapsed:.2f}s")
-                logger.info(f"[API返回] 列名: {list(df.columns)}")
-
-                # 按日期过滤
-                df['date'] = pd.to_datetime(df['date'])
-                start_dt = pd.to_datetime(start_date)
-                end_dt = pd.to_datetime(end_date)
-                df = df[(df['date'] >= start_dt) & (df['date'] <= end_dt)]
-
-                if not df.empty:
-                    logger.info(f"[API返回] 过滤后日期范围: {df['date'].iloc[0].strftime('%Y-%m-%d')} ~ {df['date'].iloc[-1].strftime('%Y-%m-%d')}")
-                    logger.debug(f"[API返回] 最新3条数据:\n{df.tail(3).to_string()}")
-                else:
-                    logger.warning(f"[API返回] 过滤后数据为空，日期范围 {start_date} ~ {end_date} 无数据")
-
-                rename_map = {
-                    'date': '日期', 'open': '开盘', 'high': '最高',
-                    'low': '最低', 'close': '收盘', 'volume': '成交量',
-                }
-                return self._standardize_df(df, rename_map, calculate_pct=True, calculate_amount=True)
-            else:
-                logger.warning(f"[API返回] ak.stock_us_daily 返回空数据, 耗时 {api_elapsed:.2f}s")
-                return pd.DataFrame()
-
-        except Exception as e:
-            error_msg = str(e).lower()
-
-            # 检测反爬封禁
-            if any(keyword in error_msg for keyword in ['banned', 'blocked', '频率', 'rate', '限制']):
-                logger.warning(f"检测到可能被封禁: {e}")
-                raise RateLimitError(f"Akshare 可能被限流: {e}") from e
-
             raise DataFetchError(f"Akshare 获取美股数据失败: {e}") from e
 
     def _fetch_hk_data(self, stock_code: str, start_date: str, end_date: str) -> pd.DataFrame:
@@ -864,6 +802,7 @@ class AkshareFetcher(BaseFetcher):
             '成交量': 'volume',
             '成交额': 'amount',
             '涨跌幅': 'pct_chg',
+            '换手率': 'turnover_rate',
         }
 
         # 重命名列
@@ -872,8 +811,8 @@ class AkshareFetcher(BaseFetcher):
         # 添加股票代码列
         df['code'] = stock_code
 
-        # 只保留需要的列
-        keep_cols = ['code'] + STANDARD_COLUMNS
+        # 只保留需要的列（turnover_rate 若数据源提供则透传，缺省不影响）
+        keep_cols = ['code'] + STANDARD_COLUMNS + (['turnover_rate'] if 'turnover_rate' in df.columns else [])
         existing_cols = [col for col in keep_cols if col in df.columns]
         df = df[existing_cols]
 
@@ -1592,8 +1531,8 @@ class AkshareFetcher(BaseFetcher):
             self._enforce_rate_limit()
 
             logger.info(f"[API调用] ak.stock_cyq_em(symbol={stock_code}) 获取筹码分布...")
-            import time as _time
             import concurrent.futures as _cf
+            import time as _time
             api_start = _time.time()
 
             from .base import normalize_stock_code
@@ -1629,8 +1568,37 @@ class AkshareFetcher(BaseFetcher):
             logger.info(f"[API返回] ak.stock_cyq_em 成功: 返回 {len(df)} 天数据, 耗时 {api_elapsed:.2f}s")
             logger.debug(f"[API返回] 筹码数据列名: {list(df.columns)}")
 
-            # 取最新一天的数据
+            # 取最近两天数据，用于差分估算主力持仓动向（成本下移+获利扩大=吸筹）
             latest = df.iloc[-1]
+            prev = df.iloc[-2] if len(df) >= 2 else None
+
+            def _safe_ratio(val) -> Optional[float]:
+                v = safe_float(val)
+                return v / 100.0 if (v is not None and 0 < abs(v) < 100) else v
+
+            # 主力动向：平均成本与获利比例的相对变化
+            main_force_trend = "neutral"
+            main_force_desc = ""
+            main_force_score = 0.0
+            if prev is not None:
+                cost_prev = safe_float(prev.get('平均成本'))
+                cost_now = safe_float(latest.get('平均成本'))
+                profit_prev = _safe_ratio(prev.get('获利比例'))
+                profit_now = _safe_ratio(latest.get('获利比例'))
+                if cost_prev and cost_now and profit_prev is not None and profit_now is not None:
+                    cost_chg = (cost_now - cost_prev) / cost_prev
+                    profit_chg = profit_now - profit_prev
+                    # 成本下移 + 获利扩大 → 吸筹；成本上移 + 获利收窄 → 派发
+                    if cost_chg <= -0.005 and profit_chg >= 0.02:
+                        main_force_trend = "accumulating"
+                        main_force_score = min(1.0, 0.4 + abs(cost_chg) * 10 + profit_chg * 2)
+                        main_force_desc = f"筹码成本下移 {abs(cost_chg)*100:.1f}% 且获利比例扩大，主力吸筹迹象"
+                    elif cost_chg >= 0.005 and profit_chg <= -0.02:
+                        main_force_trend = "distributing"
+                        main_force_score = max(-1.0, -0.4 - cost_chg * 10 - abs(profit_chg) * 2)
+                        main_force_desc = f"筹码成本上移 {cost_chg*100:.1f}% 且获利比例收窄，主力派发迹象"
+                    else:
+                        main_force_desc = "筹码成本与获利比例变化平稳，主力动向中性"
 
             # 使用 realtime_types.py 中的统一转换函数
             chip = ChipDistribution(
@@ -1644,6 +1612,9 @@ class AkshareFetcher(BaseFetcher):
                 cost_70_low=safe_float(latest.get('70成本-低')),
                 cost_70_high=safe_float(latest.get('70成本-高')),
                 concentration_70=safe_float(latest.get('70集中度')),
+                main_force_trend=main_force_trend,
+                main_force_desc=main_force_desc,
+                main_force_score=round(main_force_score, 3),
             )
 
             logger.info(f"[筹码分布] {stock_code} 日期={chip.date}: 获利比例={chip.profit_ratio:.1%}, "
@@ -1887,7 +1858,7 @@ class AkshareFetcher(BaseFetcher):
 
         for code, name, current_price, pre_close, amount in zip(
             df[code_col], df[name_col], df[close_col], df[pre_close_col], df[amount_col]
-        ):
+        , strict=False):
 
             # 停牌过滤 efinance 的停牌数据有时候会缺失价格显示为 '-'，em 显示为none
             if pd.isna(current_price) or pd.isna(pre_close) or current_price in ['-'] or pre_close in ['-'] or amount == 0:

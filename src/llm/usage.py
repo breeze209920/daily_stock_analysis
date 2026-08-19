@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable as IterableABC
 import hashlib
 import hmac
 import json
@@ -12,9 +11,12 @@ import math
 import os
 import re
 import secrets
+from collections.abc import Iterable as IterableABC
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence
+
+from src.utils.data_processing import safe_json_loads
 
 logger = logging.getLogger(__name__)
 
@@ -245,9 +247,8 @@ def _provider_usage_json_has_count_signal(provider_usage_json: Any) -> bool:
         payload_text = provider_usage_json.strip()
         if not payload_text:
             return False
-        try:
-            payload = json.loads(payload_text)
-        except (TypeError, ValueError):
+        payload = safe_json_loads(payload_text, None)
+        if payload is None:
             return False
     elif isinstance(provider_usage_json, Mapping):
         payload = provider_usage_json
@@ -858,8 +859,7 @@ def _plain_value(value: Any) -> Any:
 
 
 def _usage_value_is_nonzero(value: Any) -> bool:
-    parsed = _as_non_negative_int(value)
-    return parsed is not None and parsed != 0
+    return _usage_count_is_nonzero(value)
 
 
 def _usage_count_is_nonzero(value: Any) -> bool:

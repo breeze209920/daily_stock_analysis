@@ -8,95 +8,6 @@ API v1 Schemas 模块初始化
 1. 导出所有 Pydantic 模型
 """
 
-from api.v1.schemas.common import (
-    RootResponse,
-    HealthResponse,
-    ErrorResponse,
-    SuccessResponse,
-)
-from api.v1.schemas.market_phase import MarketPhaseSummary
-from api.v1.schemas.analysis import (
-    AnalyzeRequest,
-    AnalysisResultResponse,
-    TaskAccepted,
-    BatchTaskAcceptedResponse,
-    TaskStatus,
-)
-from api.v1.schemas.history import (
-    HistoryItem,
-    HistoryListResponse,
-    DeleteHistoryRequest,
-    DeleteHistoryResponse,
-    NewsIntelItem,
-    NewsIntelResponse,
-    AnalysisReport,
-    ReportMeta,
-    ReportSummary,
-    ReportStrategy,
-    ReportDetails,
-)
-from api.v1.schemas.stocks import (
-    StockQuote,
-    StockHistoryResponse,
-    KLineData,
-)
-from api.v1.schemas.backtest import (
-    BacktestRunRequest,
-    BacktestRunResponse,
-    BacktestResultItem,
-    BacktestResultsResponse,
-    PerformanceMetrics,
-)
-from api.v1.schemas.system_config import (
-    SystemConfigFieldSchema,
-    SystemConfigCategorySchema,
-    SystemConfigSchemaResponse,
-    SystemConfigItem,
-    SystemConfigResponse,
-    ExportSystemConfigResponse,
-    SystemConfigUpdateItem,
-    UpdateSystemConfigRequest,
-    UpdateSystemConfigResponse,
-    ValidateSystemConfigRequest,
-    ImportSystemConfigRequest,
-    ConfigValidationIssue,
-    ValidateSystemConfigResponse,
-    LLMCapabilityCheck,
-    LLMCapabilityCheckResult,
-    TestLLMChannelRequest,
-    TestLLMChannelResponse,
-    SystemConfigValidationErrorResponse,
-    SystemConfigConflictResponse,
-)
-from api.v1.schemas.portfolio import (
-    PortfolioAccountCreateRequest,
-    PortfolioAccountUpdateRequest,
-    PortfolioAccountItem,
-    PortfolioAccountListResponse,
-    PortfolioTradeCreateRequest,
-    PortfolioCashLedgerCreateRequest,
-    PortfolioCorporateActionCreateRequest,
-    PortfolioEventCreatedResponse,
-    PortfolioTradeListItem,
-    PortfolioTradeListResponse,
-    PortfolioCashLedgerListItem,
-    PortfolioCashLedgerListResponse,
-    PortfolioCorporateActionListItem,
-    PortfolioCorporateActionListResponse,
-    PortfolioPositionAnalysisRequest,
-    PortfolioPositionItem,
-    PortfolioAccountSnapshot,
-    PortfolioSnapshotResponse,
-    PortfolioImportTradeItem,
-    PortfolioImportParseResponse,
-    PortfolioImportCommitResponse,
-    PortfolioImportBrokerItem,
-    PortfolioImportBrokerListResponse,
-    PortfolioFxRefreshResponse,
-    PortfolioDecisionSignalRiskBlock,
-    PortfolioDecisionSignalRiskItem,
-    PortfolioRiskResponse,
-)
 from api.v1.schemas.alerts import (
     AlertDeleteResponse,
     AlertNotificationItem,
@@ -108,6 +19,26 @@ from api.v1.schemas.alerts import (
     AlertRuleUpdateRequest,
     AlertTriggerItem,
     AlertTriggerListResponse,
+)
+from api.v1.schemas.analysis import (
+    AnalysisResultResponse,
+    AnalyzeRequest,
+    BatchTaskAcceptedResponse,
+    TaskAccepted,
+    TaskStatus,
+)
+from api.v1.schemas.backtest import (
+    BacktestResultItem,
+    BacktestResultsResponse,
+    BacktestRunRequest,
+    BacktestRunResponse,
+    PerformanceMetrics,
+)
+from api.v1.schemas.common import (
+    ErrorResponse,
+    HealthResponse,
+    RootResponse,
+    SuccessResponse,
 )
 from api.v1.schemas.decision_signals import (
     DecisionSignalCreateRequest,
@@ -123,6 +54,75 @@ from api.v1.schemas.decision_signals import (
     DecisionSignalOutcomeStatsBucket,
     DecisionSignalOutcomeStatsResponse,
     DecisionSignalStatusUpdateRequest,
+)
+from api.v1.schemas.history import (
+    AnalysisReport,
+    DeleteHistoryRequest,
+    DeleteHistoryResponse,
+    HistoryItem,
+    HistoryListResponse,
+    NewsIntelItem,
+    NewsIntelResponse,
+    ReportDetails,
+    ReportMeta,
+    ReportStrategy,
+    ReportSummary,
+)
+from api.v1.schemas.market_phase import MarketPhaseSummary
+from api.v1.schemas.portfolio import (
+    PortfolioAccountCreateRequest,
+    PortfolioAccountItem,
+    PortfolioAccountListResponse,
+    PortfolioAccountSnapshot,
+    PortfolioAccountUpdateRequest,
+    PortfolioCashLedgerCreateRequest,
+    PortfolioCashLedgerListItem,
+    PortfolioCashLedgerListResponse,
+    PortfolioCorporateActionCreateRequest,
+    PortfolioCorporateActionListItem,
+    PortfolioCorporateActionListResponse,
+    PortfolioDecisionSignalRiskBlock,
+    PortfolioDecisionSignalRiskItem,
+    PortfolioEventCreatedResponse,
+    PortfolioFxRefreshResponse,
+    PortfolioImportBrokerItem,
+    PortfolioImportBrokerListResponse,
+    PortfolioImportCommitResponse,
+    PortfolioImportParseResponse,
+    PortfolioImportTradeItem,
+    PortfolioPositionAnalysisRequest,
+    PortfolioPositionItem,
+    PortfolioRiskResponse,
+    PortfolioSnapshotResponse,
+    PortfolioTradeCreateRequest,
+    PortfolioTradeListItem,
+    PortfolioTradeListResponse,
+)
+from api.v1.schemas.stocks import (
+    KLineData,
+    StockHistoryResponse,
+    StockQuote,
+)
+from api.v1.schemas.system_config import (
+    ConfigValidationIssue,
+    ExportSystemConfigResponse,
+    ImportSystemConfigRequest,
+    LLMCapabilityCheck,
+    LLMCapabilityCheckResult,
+    SystemConfigCategorySchema,
+    SystemConfigConflictResponse,
+    SystemConfigFieldSchema,
+    SystemConfigItem,
+    SystemConfigResponse,
+    SystemConfigSchemaResponse,
+    SystemConfigUpdateItem,
+    SystemConfigValidationErrorResponse,
+    TestLLMChannelRequest,
+    TestLLMChannelResponse,
+    UpdateSystemConfigRequest,
+    UpdateSystemConfigResponse,
+    ValidateSystemConfigRequest,
+    ValidateSystemConfigResponse,
 )
 
 __all__ = [

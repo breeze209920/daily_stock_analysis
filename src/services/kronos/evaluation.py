@@ -316,11 +316,28 @@ def evaluate_forecast_history(
     direction_pool = [st["direction_correct"] for st in steps if st["direction_correct"] is not None]
     next_day_hits = [st for st in steps if st["error_pct"] is not None and abs(st["error_pct"]) <= 1.0]
 
+    # 反向偏离率（预测精准性专项 2026-08-16）：
+    # 「预测看多但整段实际大幅下跌」或「预测看空但整段实际大幅上涨」的比例，
+    # 用于量化方向信号的系统性反向风险（预测稳涨 → 实际大跌即属此类）。
+    # 阈值取 2%（超过摩擦成本 + 噪声区间的显著反向），仅统计预测方向明确的样本。
+    pred_up_pool = [st for st in steps if st["pred_return_pct"] is not None and st["pred_return_pct"] > 0.5]
+    pred_down_pool = [st for st in steps if st["pred_return_pct"] is not None and st["pred_return_pct"] < -0.5]
+    reverse_big = [
+        st for st in pred_up_pool
+        if st["actual_return_pct"] is not None and st["actual_return_pct"] < -2.0
+    ] + [
+        st for st in pred_down_pool
+        if st["actual_return_pct"] is not None and st["actual_return_pct"] > 2.0
+    ]
+    reverse_pool = len(pred_up_pool) + len(pred_down_pool)
+
     metrics = {
         "direction_accuracy": round(float(np.mean(direction_pool)) * 100, 1) if direction_pool else None,
         "next_day_hit_rate": round(len(next_day_hits) / evaluated * 100, 1) if evaluated else None,
         "next_day_mape": horizon_metrics[0]["mape"] if horizon_metrics else None,
         "next_day_mae": horizon_metrics[0]["mae"] if horizon_metrics else None,
+        "reverse_deviation_rate": round(len(reverse_big) / reverse_pool * 100, 1) if reverse_pool else None,
+        "reverse_deviation_count": len(reverse_big),
         "overall_mape": _mape(
             np.concatenate([np.asarray(horizons[h]["pred"]) for h in horizons]),
             np.concatenate([np.asarray(horizons[h]["actual"]) for h in horizons]),
@@ -419,7 +436,7 @@ def _build_real_predictor(
                 except Exception:  # noqa: BLE001
                     ewma_vol = 0.02
                 bands = []
-                for idx, (ts, row) in enumerate(pred_df.iterrows()):
+                for idx, (_ts, row) in enumerate(pred_df.iterrows()):
                     sc = samples[:, idx, 3] if idx < samples.shape[1] else None
                     upper, lower, upper95, lower95 = _build_confidence_bands(
                         point_close=float(row["close"]),

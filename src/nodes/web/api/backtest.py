@@ -11,16 +11,17 @@
 - 取消任务
 """
 
-import uuid
 import logging
+import uuid
 from datetime import datetime
-from typing import Dict, List, Any, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Depends, Request
-from pydantic import BaseModel, Field, ValidationError
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from src.agent_core.managers import mongo_manager
 from src.agent_core.rpc import RPCClient
+
 from .auth import get_current_user_id
 
 router = APIRouter(prefix="/backtest", tags=["Backtest"])
@@ -55,6 +56,30 @@ class BacktestRequest(BaseModel):
 
     # 是否自动计算技术指标
     auto_technical: bool = Field(default=True, description="自动计算技术指标")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            # 兼容 code 字段作为 ts_code
+            if "ts_code" not in data and "code" in data:
+                raw_code = str(data.get("code") or "").strip()
+                if raw_code and "." not in raw_code:
+                    if raw_code.startswith("6"):
+                        data["ts_code"] = f"{raw_code}.SH"
+                    elif raw_code.startswith(("0", "3")):
+                        data["ts_code"] = f"{raw_code}.SZ"
+                    elif raw_code.startswith(("4", "8", "9")):
+                        data["ts_code"] = f"{raw_code}.BJ"
+                    else:
+                        data["ts_code"] = raw_code
+                else:
+                    data["ts_code"] = raw_code
+            # 兼容 YYYY-MM-DD 或 YYYY/MM/DD 日期转换为 YYYYMMDD
+            for field in ("start_date", "end_date"):
+                if field in data and isinstance(data[field], str):
+                    data[field] = data[field].replace("-", "").replace("/", "")
+        return data
 
     class Config:
         json_schema_extra = {
@@ -322,7 +347,6 @@ async def get_backtest_history(
     items = []
     for r in records:
         result = r.get("result", {})
-        summary = result.get("summary", {})
         metrics = result.get("metrics", {})
         params = r.get("params", {})
         task_type_val = params.get("task_type", "single")

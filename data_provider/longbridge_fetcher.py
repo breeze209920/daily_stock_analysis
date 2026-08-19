@@ -25,17 +25,17 @@ import binascii
 import json
 import logging
 import os
-import time
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Any, Dict, Optional
 
 import pandas as pd
 
-from .base import BaseFetcher, STANDARD_COLUMNS
-from .realtime_types import UnifiedRealtimeQuote, RealtimeSource, safe_float
-from .us_index_mapping import is_us_stock_code, is_us_index_code
+from .base import STANDARD_COLUMNS, BaseFetcher
+from .realtime_types import RealtimeSource, UnifiedRealtimeQuote, safe_float
+from .us_index_mapping import is_us_index_code, is_us_stock_code
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +146,7 @@ def _longbridge_config_kwargs() -> Dict[str, Any]:
     """Optional kwargs for ``Config.from_apikey`` (Longbridge OpenAPI SDK)."""
     try:
         import inspect
+
         from longbridge.openapi import Config, Language, PushCandlestickMode
     except Exception:
         return {}
@@ -496,7 +497,7 @@ class LongbridgeFetcher(BaseFetcher):
             if not self._is_available():
                 return None
             try:
-                from longbridge.openapi import QuoteContext, Config
+                from longbridge.openapi import Config, QuoteContext
 
                 # ── 1. Clean up empty URL env vars & apply REGION mapping ──
                 _sanitize_longbridge_env()
@@ -691,7 +692,7 @@ class LongbridgeFetcher(BaseFetcher):
         if ctx is None:
             return None
         try:
-            from longbridge.openapi import Period, AdjustType
+            from longbridge.openapi import AdjustType, Period
 
             candles = ctx.history_candlesticks_by_offset(
                 symbol,
@@ -867,7 +868,7 @@ class LongbridgeFetcher(BaseFetcher):
         if ctx is None:
             raise RuntimeError("Longbridge QuoteContext not available")
 
-        from longbridge.openapi import Period, AdjustType
+        from longbridge.openapi import AdjustType, Period
 
         start_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
         end_dt = datetime.strptime(end_date, "%Y-%m-%d").date()

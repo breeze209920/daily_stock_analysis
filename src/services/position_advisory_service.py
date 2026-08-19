@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -296,8 +296,6 @@ class PositionAdvisoryService:
     ) -> List[Dict[str, Any]]:
         """根据冲突紧迫度 + 持仓状态生成分阶段操作建议。"""
         urgency = conflict.get("urgency_level", "low")
-        pnl_pct = float(conflict.get("pnl_pct") or 0)
-        is_full = bool(conflict.get("is_full_position"))
         current_price = float(
             quote.get("price") or position.get("current_price") or 0
         )

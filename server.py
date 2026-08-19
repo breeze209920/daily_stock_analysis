@@ -20,7 +20,7 @@ Daily Stock Analysis - FastAPI 后端服务入口
 
 import logging
 
-from src.config import setup_env, get_config
+from src.config import get_config, setup_env
 from src.logging_config import setup_logging
 
 # 初始化环境变量与日志

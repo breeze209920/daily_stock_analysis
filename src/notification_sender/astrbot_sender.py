@@ -5,17 +5,16 @@ AstrBot 发送提醒服务
 职责：
 1. 通过 Astrbot API 发送 AstrBot 消息
 """
-import logging
-import json
-import hmac
 import hashlib
+import hmac
+import json
+import logging
 from typing import Optional
 
 import requests
 
 from src.config import Config
 from src.formatters import markdown_to_html_document
-
 
 logger = logging.getLogger(__name__)
 
@@ -34,12 +33,6 @@ class AstrbotSender:
             'astrbot_token': getattr(config, 'astrbot_token', None),
         }
         self._webhook_verify_ssl = getattr(config, 'webhook_verify_ssl', True)
-
-    def _is_astrbot_configured(self) -> bool:
-        """检查 AstrBot 配置是否完整（支持 Bot 或 Webhook）"""
-        # 只要配置了 URL，即视为可用
-        url_ok = bool(self._astrbot_config['astrbot_url'])
-        return url_ok
 
     def send_to_astrbot(self, content: str, *, timeout_seconds: Optional[float] = None) -> bool:
         """

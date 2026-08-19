@@ -4,13 +4,12 @@ Tracked Predictions API Endpoints
 """
 
 import logging
-from datetime import date
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from src.services.prediction_verification import (
+from src.services.prediction_verification_service import (
     _as_date,
     classify_prediction_outcome,
     compute_prediction_stats,
@@ -36,34 +35,43 @@ class TrackPredictionRequest(BaseModel):
 def _verify_price_for_codes(codes: List[str]) -> Dict[str, float]:
     """
     获取验证基准价（收盘价优先，实时价兜底）。
-
-    统一通过 StockService 获取，优先使用最近一个交易日收盘价，
-    避免盘中实时价造成验证噪声；取不到收盘价时退回实时价。
+    并发获取以降低耗时。
     """
+    import concurrent.futures
+
     from src.services.stock_service import StockService
 
-    stock_service = StockService()
     prices: Dict[str, float] = {}
-    for code in codes:
+    
+    def _fetch_price(code: str) -> Tuple[str, float]:
+        stock_service = StockService()
         try:
             history = stock_service.get_history_data(code, period="daily", days=5)
             bars = history.get("data") or []
             if bars:
                 last_close = float(bars[-1].get("close") or 0)
                 if last_close > 0:
-                    prices[code] = last_close
-                    continue
+                    return code, last_close
         except Exception as e:
             logger.warning("Failed to fetch history for %s: %s", code, e)
 
-        # 兜底：实时行情
         try:
             quote = stock_service.get_realtime_quote(code)
             price = float(quote.get("current_price", 0.0)) if quote else 0.0
             if price > 0:
-                prices[code] = price
+                return code, price
         except Exception as e:
             logger.warning("Failed to fetch quote for %s: %s", code, e)
+            
+        return code, 0.0
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+        future_to_code = {executor.submit(_fetch_price, code): code for code in codes}
+        for future in concurrent.futures.as_completed(future_to_code):
+            c, p = future.result()
+            if p > 0:
+                prices[c] = p
+
     return prices
 
 
@@ -117,8 +125,36 @@ def _evaluate_prediction(p: Dict[str, Any], verify_price: float) -> Dict[str, An
     }
 
 
+def _evaluate_secondary_prediction(p: Dict[str, Any], current_price: float) -> str:
+    """后期二次对账：判断是否在可入手范围内。
+    返回: "tradable" (可入手) 或 "abandon" (放弃)
+    看多：如果当前价相比预测价下跌超过 5%，放弃；否则可入手。
+    看空：如果当前价相比预测价上涨超过 5%，放弃；否则可入手。
+    震荡：偏离上下 5% 放弃。
+    """
+    direction = infer_prediction_direction(p.get("short_term_prediction"))
+    anchor = float(p.get("prediction_price") or 0)
+    
+    if anchor <= 0:
+        return "abandon"
+        
+    change_pct = (current_price - anchor) / anchor
+    
+    if direction == "up":
+        if change_pct < -0.05:
+            return "abandon"
+    elif direction == "down":
+        if change_pct > 0.05:
+            return "abandon"
+    elif direction == "range":
+        if abs(change_pct) > 0.05:
+            return "abandon"
+            
+    return "tradable"
+
+
 @router.post("/")
-async def add_tracked_prediction(req: TrackPredictionRequest) -> Dict[str, Any]:
+def add_tracked_prediction(req: TrackPredictionRequest) -> Dict[str, Any]:
     try:
         db = get_db()
         record = db.add_tracked_prediction(
@@ -138,7 +174,7 @@ async def add_tracked_prediction(req: TrackPredictionRequest) -> Dict[str, Any]:
 
 
 @router.get("/")
-async def get_tracked_predictions(limit: int = 50) -> List[Dict[str, Any]]:
+def get_tracked_predictions(limit: int = 50) -> List[Dict[str, Any]]:
     try:
         db = get_db()
         return db.get_tracked_predictions(limit=limit)
@@ -148,7 +184,7 @@ async def get_tracked_predictions(limit: int = 50) -> List[Dict[str, Any]]:
 
 
 @router.delete("/{prediction_id}")
-async def delete_tracked_prediction(prediction_id: int) -> Dict[str, Any]:
+def delete_tracked_prediction(prediction_id: int) -> Dict[str, Any]:
     try:
         db = get_db()
         success = db.delete_tracked_prediction(prediction_id)
@@ -163,20 +199,24 @@ async def delete_tracked_prediction(prediction_id: int) -> Dict[str, Any]:
 
 
 @router.post("/verify")
-async def verify_tracked_predictions() -> Dict[str, Any]:
+def verify_tracked_predictions() -> Dict[str, Any]:
     try:
         db = get_db()
         predictions = db.get_tracked_predictions(limit=500)
-        unverified = [p for p in predictions if not p.get("is_verified", False)]
+        unverified = [p for p in predictions if not p.get("is_verified", False) or p.get("hit_status") == "pending"]
+        already_verified = [p for p in predictions if p.get("is_verified", False) and p.get("hit_status") != "pending"]
 
-        if not unverified:
-            return {"status": "success", "verified_count": 0, "stats": compute_prediction_stats([])}
+        unique_codes = list({p["code"] for p in predictions})
+        if not unique_codes:
+            return {"status": "success", "verified_count": 0, "secondary_count": 0, "stats": compute_prediction_stats([])}
 
-        unique_codes = list({p["code"] for p in unverified})
         prices = _verify_price_for_codes(unique_codes)
 
         verified_count = 0
+        secondary_count = 0
         evaluated: List[Dict[str, Any]] = []
+        
+        # 1. 首次对账
         for p in unverified:
             code = p["code"]
             verify_price = prices.get(code, 0.0)
@@ -191,11 +231,26 @@ async def verify_tracked_predictions() -> Dict[str, Any]:
                 )
                 verified_count += 1
             evaluated.append(result)
+            
+        # 2. 二次对账（后期跟踪可入手性）
+        for p in already_verified:
+            code = p["code"]
+            verify_price = prices.get(code, 0.0)
+            if verify_price <= 0:
+                continue
+            secondary_status = _evaluate_secondary_prediction(p, verify_price)
+            db.update_tracked_prediction_secondary_eval(
+                prediction_id=p["id"],
+                secondary_status=secondary_status,
+                eval_price=verify_price,
+            )
+            secondary_count += 1
 
         stats = compute_prediction_stats(evaluated)
         return {
             "status": "success",
             "verified_count": verified_count,
+            "secondary_count": secondary_count,
             "stats": stats,
         }
     except Exception as e:
@@ -204,7 +259,7 @@ async def verify_tracked_predictions() -> Dict[str, Any]:
 
 
 @router.post("/{prediction_id}/verify")
-async def verify_single_tracked_prediction(prediction_id: int) -> Dict[str, Any]:
+def verify_single_tracked_prediction(prediction_id: int) -> Dict[str, Any]:
     try:
         db = get_db()
         predictions = db.get_tracked_predictions(limit=500)
@@ -222,6 +277,25 @@ async def verify_single_tracked_prediction(prediction_id: int) -> Dict[str, Any]
         if pred_price <= 0:
             raise HTTPException(status_code=400, detail="预测时的价格无效，无法计算涨跌")
 
+        # 如果已经是验证完成的，则走二次验证
+        if p.get("is_verified", False) and p.get("hit_status") != "pending":
+            secondary_status = _evaluate_secondary_prediction(p, verify_price)
+            db.update_tracked_prediction_secondary_eval(
+                prediction_id=p["id"],
+                secondary_status=secondary_status,
+                eval_price=verify_price,
+            )
+            change_pct = (verify_price - float(p["prediction_price"])) / float(p["prediction_price"]) * 100
+            return {
+                "status": "success",
+                "hit_status": p["hit_status"],
+                "secondary_status": secondary_status,
+                "verification_price": verify_price,
+                "change_pct": round(change_pct, 2),
+                "direction": infer_prediction_direction(p.get("short_term_prediction")),
+                "message": f"已完成后期对账: {'仍在可入手范围' if secondary_status == 'tradable' else '已超出可入手范围，建议放弃收藏'}"
+            }
+
         result = _evaluate_prediction(p, verify_price)
         hit_status = result["hit_status"]
 
@@ -231,9 +305,15 @@ async def verify_single_tracked_prediction(prediction_id: int) -> Dict[str, Any]
                 hit_status=hit_status,
                 verification_price=verify_price,
             )
+            
+            # 首验完成后顺带更新一下二次验证状态
+            sec_status = _evaluate_secondary_prediction(p, verify_price)
+            db.update_tracked_prediction_secondary_eval(p["id"], sec_status, verify_price)
+            
             return {
                 "status": "success",
                 "hit_status": hit_status,
+                "secondary_status": sec_status,
                 "verification_price": verify_price,
                 "change_pct": result["change_pct"],
                 "direction": result["direction"],
@@ -246,7 +326,7 @@ async def verify_single_tracked_prediction(prediction_id: int) -> Dict[str, Any]
             "verification_price": verify_price,
             "change_pct": result["change_pct"],
             "direction": result["direction"],
-            "message": "时间或幅度不足以判定结果",
+            "message": "时间或幅度不足以判定首验结果",
         }
     except HTTPException:
         raise

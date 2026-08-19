@@ -8,6 +8,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
+
+from src.utils.data_processing import first_non_empty
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -387,7 +389,7 @@ def build_provider_cache_route_context(
     call_type: Optional[str] = None,
 ) -> ProviderCacheRouteContext:
     kwargs = call_kwargs or {}
-    api_base = _first_non_empty(
+    api_base = first_non_empty(
         kwargs.get("api_base"),
         kwargs.get("base_url"),
         _model_list_api_base(model, model_list),
@@ -723,15 +725,7 @@ def _model_list_api_base(model: str, model_list: Optional[List[Dict[str, Any]]])
         }
         if normalized_model not in names:
             continue
-        return _first_non_empty(params.get("api_base"), params.get("base_url"))
-    return None
-
-
-def _first_non_empty(*values: Any) -> Optional[str]:
-    for value in values:
-        text = str(value or "").strip()
-        if text:
-            return text
+        return first_non_empty(params.get("api_base"), params.get("base_url"))
     return None
 
 

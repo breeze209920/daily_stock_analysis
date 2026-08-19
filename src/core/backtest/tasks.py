@@ -1,8 +1,9 @@
-from typing import Dict, Any
-from src.core.celery_app import celery_app
-from src.core.backtest.factors.macd_cross import MACDCrossStrategy
+from typing import Any, Dict
+
 from src.core.backtest.factors.boll_reversion import BOLLReversionStrategy
 from src.core.backtest.factors.kdj_rebound import KDJReboundStrategy
+from src.core.backtest.factors.macd_cross import MACDCrossStrategy
+from src.core.celery_app import celery_app
 
 STRATEGY_MAP = {
     "macd": MACDCrossStrategy,

@@ -18,23 +18,24 @@ import csv
 import logging
 from datetime import datetime
 from io import StringIO
-from typing import Optional, List, Dict, Any
+from typing import Any, Dict, List, Optional, Union
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 import pandas as pd
 from tenacity import (
+    before_sleep_log,
     retry,
+    retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
-    retry_if_exception_type,
-    before_sleep_log,
 )
 
-from .base import BaseFetcher, DataFetchError, STANDARD_COLUMNS, is_bse_code
-from .realtime_types import UnifiedRealtimeQuote, RealtimeSource
-from .us_index_mapping import get_us_index_yf_symbol, is_us_stock_code
 from src.services.market_symbol_utils import get_suffix_market, is_suffix_market_symbol
+
+from .base import STANDARD_COLUMNS, BaseFetcher, DataFetchError, is_bse_code
+from .realtime_types import RealtimeSource, UnifiedRealtimeQuote
+from .us_index_mapping import get_us_index_yf_symbol, is_us_stock_code
 
 # 可选导入本地股票映射补丁，若缺失则使用空字典兜底
 try:
@@ -293,48 +294,85 @@ class YfinanceFetcher(BaseFetcher):
 
         return df
 
-    def _fetch_yf_ticker_data(self, yf, yf_code: str, name: str, return_code: str) -> Optional[Dict[str, Any]]:
+    def _fetch_yf_ticker_data(
+        self, yf, yf_code: Union[str, List[str]], name: str, return_code: str
+    ) -> Optional[Dict[str, Any]]:
         """
         通过 yfinance 拉取单个指数/股票的行情数据。
 
         Args:
             yf: yfinance 模块引用
-            yf_code: yfinance 使用的代码（如 '000001.SS'、'^GSPC'）
+            yf_code: yfinance 使用的代码或备选代码列表（如 '^TOPX' 或 ['^TOPX', '^TPX', '1306.T']）
             name: 指数显示名称
-            return_code: 写入结果 dict 的 code 字段（如 'sh000001'、'SPX'）
+            return_code: 写入结果 dict 的 code 字段（如 'sh000001'、'SPX'、'TOPX'）
 
         Returns:
             行情字典，失败时返回 None
         """
-        ticker = yf.Ticker(yf_code)
-        # 取近两日数据以计算涨跌幅
-        hist = ticker.history(period='2d')
-        if hist.empty:
-            return None
-        today_row = hist.iloc[-1]
-        prev_row = hist.iloc[-2] if len(hist) > 1 else today_row
-        price = float(today_row['Close'])
-        prev_close = float(prev_row['Close'])
-        change = price - prev_close
-        change_pct = (change / prev_close) * 100 if prev_close else 0
-        high = float(today_row['High'])
-        low = float(today_row['Low'])
-        # 振幅 = (最高 - 最低) / 昨收 * 100
-        amplitude = ((high - low) / prev_close * 100) if prev_close else 0
-        return {
-            'code': return_code,
-            'name': name,
-            'current': price,
-            'change': change,
-            'change_pct': change_pct,
-            'open': float(today_row['Open']),
-            'high': high,
-            'low': low,
-            'prev_close': prev_close,
-            'volume': float(today_row['Volume']),
-            'amount': 0.0,  # Yahoo Finance 不提供准确成交额
-            'amplitude': amplitude,
-        }
+        symbols = [yf_code] if isinstance(yf_code, str) else list(yf_code)
+
+        for sym in symbols:
+            try:
+                ticker = yf.Ticker(sym)
+                # 拉取 10 天数据以确保跨周末与节假日时至少有 2 个有效交易日
+                hist = ticker.history(period='10d')
+                if hist is None or hist.empty:
+                    continue
+                hist = hist.dropna(subset=['Close'])
+                if hist.empty:
+                    continue
+
+                today_row = hist.iloc[-1]
+                price = float(today_row['Close'])
+                prev_close = None
+
+                if len(hist) >= 2:
+                    prev_row = hist.iloc[-2]
+                    prev_close = float(prev_row['Close'])
+                else:
+                    # 只有 1 根日线时，尝试 fast_info 或拉取 1mo
+                    try:
+                        fast_pc = getattr(ticker, 'fast_info', None)
+                        if fast_pc and getattr(fast_pc, 'previous_close', None):
+                            prev_close = float(fast_pc.previous_close)
+                    except Exception:
+                        pass
+                    if prev_close is None:
+                        # 尝试更长周期取昨收
+                        hist_mo = ticker.history(period='1mo')
+                        if hist_mo is not None and not hist_mo.empty:
+                            hist_mo = hist_mo.dropna(subset=['Close'])
+                            if len(hist_mo) >= 2:
+                                prev_close = float(hist_mo.iloc[-2]['Close'])
+
+                if prev_close is None or prev_close <= 0:
+                    prev_close = price
+
+                change = round(price - prev_close, 4)
+                change_pct = round((change / prev_close) * 100, 2) if prev_close else 0.0
+                high = float(today_row.get('High', price))
+                low = float(today_row.get('Low', price))
+                amplitude = round(((high - low) / prev_close * 100), 2) if prev_close else 0.0
+
+                return {
+                    'code': return_code,
+                    'name': name,
+                    'current': round(price, 2),
+                    'change': change,
+                    'change_pct': change_pct,
+                    'open': float(today_row.get('Open', price)),
+                    'high': round(high, 2),
+                    'low': round(low, 2),
+                    'prev_close': round(prev_close, 2),
+                    'volume': float(today_row.get('Volume', 0.0)),
+                    'amount': 0.0,  # Yahoo Finance 不提供准确成交额
+                    'amplitude': amplitude,
+                }
+            except Exception as e:
+                logger.debug(f"[Yfinance] 尝试符号 {sym} 获取 {name} 失败: {e}")
+                continue
+
+        return None
 
     def get_main_indices(self, region: str = "cn") -> Optional[List[Dict[str, Any]]]:
         """
@@ -415,15 +453,10 @@ class YfinanceFetcher(BaseFetcher):
 
     def _get_hk_main_indices(self, yf) -> Optional[List[Dict[str, Any]]]:
         """获取港股主要指数行情（HSI、HSTECH、HSCEI），复用 _fetch_yf_ticker_data"""
-        # Yahoo Finance 港股指数符号映射：
-        # - HSI -> ^HSI
-        # - HSTECH -> HSTECH.HK（不是 ^HSTECH）
-        # - HSCEI -> ^HSCE（不是 ^HSCEI）
-        # 该映射由离线单测 tests/test_yfinance_hk_indices.py 固化，避免在线依赖导致非确定性失败。
         hk_indices = {
-            'HSI': ('^HSI', '恒生指数'),
-            'HSTECH': ('HSTECH.HK', '恒生科技指数'),
-            'HSCEI': ('^HSCE', '国企指数'),
+            'HSI': (['^HSI', '2800.HK'], '恒生指数'),
+            'HSTECH': (['HSTECH.HK', '^HSTECH', '3033.HK'], '恒生科技指数'),
+            'HSCEI': (['^HSCE', '^HSCEI', '2828.HK'], '国企指数'),
         }
         results = []
         try:
@@ -448,8 +481,8 @@ class YfinanceFetcher(BaseFetcher):
     def _get_jp_main_indices(self, yf) -> Optional[List[Dict[str, Any]]]:
         """获取日本主要指数行情（日经225、TOPIX），复用 _fetch_yf_ticker_data。"""
         jp_indices = {
-            'N225': ('^N225', '日经225'),
-            'TOPX': ('^TOPX', '东证指数'),
+            'N225': (['^N225', '1321.T'], '日经225'),
+            'TOPX': (['^TOPX', '^TPX', '1306.T', '998405.T'], '东证指数'),
         }
         results = []
         try:
@@ -471,8 +504,8 @@ class YfinanceFetcher(BaseFetcher):
     def _get_kr_main_indices(self, yf) -> Optional[List[Dict[str, Any]]]:
         """获取韩国主要指数行情（KOSPI、KOSDAQ），复用 _fetch_yf_ticker_data。"""
         kr_indices = {
-            'KS11': ('^KS11', 'KOSPI'),
-            'KQ11': ('^KQ11', 'KOSDAQ'),
+            'KS11': (['^KS11', '069500.KS'], 'KOSPI'),
+            'KQ11': (['^KQ11', '229200.KQ'], 'KOSDAQ'),
         }
         results = []
         try:

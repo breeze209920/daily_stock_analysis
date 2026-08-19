@@ -11,10 +11,10 @@ import asyncio
 import json
 import logging
 import threading
-from typing import Dict, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Dict, Optional
 
-from bot.models import WebhookResponse
 from bot.dispatcher import get_dispatcher
+from bot.models import WebhookResponse
 from bot.platforms import ALL_PLATFORMS
 
 if TYPE_CHECKING:

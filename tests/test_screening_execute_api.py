@@ -8,11 +8,15 @@ import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 _ORIGINAL_ENVIRON = dict(os.environ)
 _MODULE_TEMP_DIR = tempfile.TemporaryDirectory()
 _MODULE_ENV_FILE = Path(_MODULE_TEMP_DIR.name) / ".env"
 _MODULE_ENV_FILE.write_text("STOCK_LIST=600519\nADMIN_AUTH_ENABLED=false\n", encoding="utf-8")
 os.environ["ENV_FILE"] = str(_MODULE_ENV_FILE)
+
+import src.auth as auth
 
 try:
     from api.app import create_app
@@ -20,6 +24,30 @@ except Exception:  # pragma: no cover
     create_app = None
 
 from fastapi.testclient import TestClient
+
+
+def _reset_auth_globals() -> None:
+    """Reset auth module globals so is_auth_enabled() re-reads ENV_FILE."""
+    auth._auth_enabled = None
+    auth._session_secret = None
+    auth._password_hash_salt = None
+    auth._password_hash_stored = None
+    auth._rate_limit = {}
+
+
+@pytest.fixture(autouse=True)
+def _isolate_auth_state() -> None:
+    """Keep ADMIN_AUTH_ENABLED=false for this module.
+
+    src.auth.is_auth_enabled() 缓存模块级结果，而 conftest 的 autouse fixture
+    会在每个测试后把 ENV_FILE 恢复为空隔离文件（默认开启鉴权）。这里在
+    每个测试前重新指向本模块的 .env 并清空缓存，避免与先执行的文件产生
+    顺序依赖（否则 /api/v1/screening/execute 会返回 401 no_token）。
+    """
+    os.environ["ENV_FILE"] = str(_MODULE_ENV_FILE)
+    _reset_auth_globals()
+    yield
+    _reset_auth_globals()
 
 
 def _make_mongo(healthy: bool):

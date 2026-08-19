@@ -9,22 +9,21 @@ import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
-from .types import (
-    Report,
-    ReportType,
-    ReportSection,
-    ReportItem,
-    ReportStats,
-    ReportCategory,
-    ReportGenerateResult,
-    EventImportance,
-    EVENT_CATEGORY_MAP,
-    SECTION_TITLES,
-    SECTION_ORDER,
-)
 from .analyzer import EventAnalyzer
 from .formatter import ReportFormatter, create_report_id, create_report_title
-
+from .types import (
+    EVENT_CATEGORY_MAP,
+    SECTION_ORDER,
+    SECTION_TITLES,
+    EventImportance,
+    Report,
+    ReportCategory,
+    ReportGenerateResult,
+    ReportItem,
+    ReportSection,
+    ReportStats,
+    ReportType,
+)
 
 logger = logging.getLogger(__name__)
 

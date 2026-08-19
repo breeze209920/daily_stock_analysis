@@ -186,6 +186,7 @@ def test_engine_signals_endpoint_normalizes_and_limits(monkeypatch):
 
 def test_engine_signals_endpoint_rejects_empty(monkeypatch):
     from fastapi import HTTPException
+
     from api.v1.endpoints import stocks as stocks_mod
 
     class FakeService:

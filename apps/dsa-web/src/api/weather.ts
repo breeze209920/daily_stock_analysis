@@ -1,5 +1,19 @@
 import apiClient from './index';
 
+export interface GlobalWeatherDriver {
+  name: string;
+  code: string;
+  change_pct: number;
+}
+
+export interface GlobalWeatherContext {
+  global_score: number;
+  risk_posture: 'risk_on' | 'neutral' | 'risk_off' | string;
+  posture_label: string;
+  drivers: GlobalWeatherDriver[];
+  transmission_summary: string;
+}
+
 export interface MarketWeather {
   status: 'sunny' | 'cloudy' | 'rain' | 'storm';
   description: string;
@@ -8,6 +22,7 @@ export interface MarketWeather {
     up_down_ratio: number;
     net_inflow: string;
   };
+  global_context?: GlobalWeatherContext | null;
   selected_stocks: Array<{
     code: string;
     name: string;
@@ -17,6 +32,7 @@ export interface MarketWeather {
     type: 'top' | 'favorite';
   }>;
 }
+
 
 export const weatherApi = {
   getCurrentWeather: async (): Promise<MarketWeather> => {

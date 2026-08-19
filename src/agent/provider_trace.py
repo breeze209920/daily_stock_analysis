@@ -20,7 +20,6 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from src.llm.generation_params import resolve_litellm_wire_model
 
-
 PROVIDER_TRACE_RETENTION_LIMIT = 3
 TRACE_PROVIDER_KEY = "_trace_provider"
 TRACE_MODEL_KEY = "_trace_model"

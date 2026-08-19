@@ -8,14 +8,14 @@
 """
 
 import asyncio
-from typing import Optional, Dict, List
 from datetime import datetime
+from typing import Dict, List, Optional
 
 from src.agent_core.base import BaseManager
-from src.agent_core.settings import settings
 from src.agent_core.protocols import StrategyAlert
-
+from src.agent_core.settings import settings
 from src.notification import get_notification_service
+
 
 class NotificationManager(BaseManager):
     def __init__(self):
@@ -90,16 +90,8 @@ class NotificationManager(BaseManager):
         if not self._dsa_notifier:
             return False
 
-        # DSA notification service handles its own routing
-        def sync_send():
-            return self._dsa_notifier.send(
-                content=content,
-                route_type="alert",
-                severity="info"
-            )
-
         try:
-            return await asyncio.to_thread(sync_send)
+            return await asyncio.to_thread(self._send_via_dsa, content)
         except Exception as e:
             self.logger.error(f"Error sending markdown via DSA: {e}")
             return False
@@ -109,18 +101,19 @@ class NotificationManager(BaseManager):
         if not self._dsa_notifier:
             return False
 
-        def sync_send():
-            return self._dsa_notifier.send(
-                content=content,
-                route_type="alert",
-                severity="info"
-            )
-
         try:
-            return await asyncio.to_thread(sync_send)
+            return await asyncio.to_thread(self._send_via_dsa, content)
         except Exception as e:
             self.logger.error(f"Error sending text via DSA: {e}")
             return False
+
+    def _send_via_dsa(self, content: str) -> bool:
+        """DSA notification service handles its own routing."""
+        return self._dsa_notifier.send(
+            content=content,
+            route_type="alert",
+            severity="info",
+        )
 
     def _build_alert_text(self, alert: StrategyAlert) -> str:
         limit_type = alert.extra_data.get("limit_type", "")

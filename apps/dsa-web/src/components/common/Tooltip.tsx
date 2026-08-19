@@ -87,11 +87,18 @@ export const Tooltip: React.FC<TooltipProps> = ({
       return;
     }
 
-    const handleViewportChange = () => updatePosition();
+    let frameId: number;
+    const handleViewportChange = () => {
+      cancelAnimationFrame(frameId);
+      frameId = requestAnimationFrame(() => {
+        updatePosition();
+      });
+    };
     window.addEventListener('resize', handleViewportChange);
     window.addEventListener('scroll', handleViewportChange, true);
 
     return () => {
+      cancelAnimationFrame(frameId);
       window.removeEventListener('resize', handleViewportChange);
       window.removeEventListener('scroll', handleViewportChange, true);
     };

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import threading
@@ -17,6 +16,7 @@ from src.core.market_review_lock import (
     release_market_review_lock,
     try_acquire_market_review_lock,
 )
+from src.utils.data_processing import safe_json_loads
 from src.report_language import normalize_report_language
 from src.services.run_diagnostics import (
     activate_run_diagnostic_context,
@@ -725,10 +725,7 @@ def _loads_mapping(value: Any) -> Dict[str, Any]:
         return dict(value)
     if not isinstance(value, str) or not value.strip():
         return {}
-    try:
-        parsed = json.loads(value)
-    except Exception:
-        return {}
+    parsed = safe_json_loads(value, None)
     return dict(parsed) if isinstance(parsed, Mapping) else {}
 
 

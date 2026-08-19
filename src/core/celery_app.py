@@ -1,4 +1,5 @@
 import os
+
 from celery import Celery
 
 # 默认使用本地 Redis，实际生产环境应通过 .env 配置

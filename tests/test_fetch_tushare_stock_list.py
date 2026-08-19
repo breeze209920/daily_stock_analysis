@@ -16,11 +16,6 @@ SCRIPTS_DIR = ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-if "dotenv" not in sys.modules:
-    dotenv_stub = types.ModuleType("dotenv")
-    dotenv_stub.load_dotenv = lambda *args, **kwargs: None
-    sys.modules["dotenv"] = dotenv_stub
-
 if "tushare" not in sys.modules:
     tushare_stub = types.ModuleType("tushare")
     tushare_stub.pro_api = lambda *args, **kwargs: MagicMock()

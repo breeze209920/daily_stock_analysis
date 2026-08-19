@@ -7,7 +7,6 @@ import re
 from collections.abc import Mapping
 from typing import Any, Dict, Optional
 
-
 SNIPER_KEYS = ("ideal_buy", "secondary_buy", "stop_loss", "take_profit")
 
 

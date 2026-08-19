@@ -10,9 +10,13 @@ data_sync 数据采集器
 """
 
 # 股票数据采集
+# 新闻采集
+from .news import (
+    HotNewsCollector,
+    MultiSourceCollector,
+    StockNewsCollector,
+)
 from .stock import (
-    StockBasicCollector,
-    StockDailyCollector,
     DailyBasicCollector,
     FinaIndicatorCollector,
     IndexBasicCollector,
@@ -20,16 +24,11 @@ from .stock import (
     LimitListCollector,
     MoneyflowConceptCollector,
     MoneyflowIndustryCollector,
+    ReviewDataCollector,
+    StockBasicCollector,
+    StockDailyCollector,
     # 复盘相关
     ThsSectorCollector,
-    ReviewDataCollector,
-)
-
-# 新闻采集
-from .news import (
-    StockNewsCollector,
-    HotNewsCollector,
-    MultiSourceCollector,
 )
 
 __all__ = [

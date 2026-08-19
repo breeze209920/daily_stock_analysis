@@ -2,12 +2,12 @@
 RAG 检索工具
 """
 
-from typing import Optional, List, Dict, Any
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
 from src.agent_core.base import BaseTool, ToolResult
-from src.agent_core.managers import milvus_manager, llm_manager
+from src.agent_core.managers import llm_manager, milvus_manager
 
 
 class SearchSimilarReportsInput(BaseModel):

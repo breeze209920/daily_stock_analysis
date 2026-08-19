@@ -265,7 +265,8 @@ class AskCommand(BotCommand):
         skill_text: str,
     ) -> BotResponse:
         """Analyze multiple stocks in parallel and produce a comparison summary."""
-        from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError, as_completed
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from concurrent.futures import TimeoutError as FutureTimeoutError
 
         skill_name = self._resolve_skill_name(skill_id)
         results: Dict[str, Dict[str, Any]] = {}
@@ -659,7 +660,8 @@ class AskCommand(BotCommand):
                 logger.warning("[AskCommand] Portfolio overlay failed: %s", exc)
                 return ""
 
-        from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import TimeoutError as FutureTimeoutError
 
         pool = ThreadPoolExecutor(max_workers=1)
         future = pool.submit(_render_overlay)

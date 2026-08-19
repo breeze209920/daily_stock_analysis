@@ -44,6 +44,7 @@ class LockedStockRepository:
         priority: str = 'N1',
         value_level: Optional[str] = None,
         is_today: bool = False,
+        industry: Optional[str] = None,
     ) -> LockedStock:
         """Lock a new stock."""
         with self.db.get_session() as session:
@@ -57,6 +58,7 @@ class LockedStockRepository:
                 priority=priority,
                 value_level=value_level,
                 is_today=is_today,
+                industry=industry,
                 locked_at=datetime.now(),
             )
             session.add(row)
@@ -149,6 +151,21 @@ class LockedStockRepository:
                 select(LockedStock).where(LockedStock.id == locked_stock_id)
             ).scalar_one_or_none()
 
+    def update_thresholds(self, code: str, custom_stop_pct: Optional[float], custom_take_profit_pct: Optional[float] = None) -> Optional[LockedStock]:
+        """更新个股的离场预警比例（用于打通前端T+0面板与后端自动离场）。"""
+        with self.db.get_session() as session:
+            row = session.execute(
+                select(LockedStock).where(LockedStock.code == code, LockedStock.status == 'active')
+            ).scalar_one_or_none()
+            if not row:
+                return None
+            if custom_stop_pct is not None:
+                row.custom_stop_pct = custom_stop_pct
+            if custom_take_profit_pct is not None:
+                row.custom_take_profit_pct = custom_take_profit_pct
+            session.commit()
+            session.refresh(row)
+            return row
     def update_priority(self, locked_stock_id: int, priority: str) -> Optional[LockedStock]:
         with self.db.get_session() as session:
             row = session.execute(
@@ -169,7 +186,15 @@ class LockedStockRepository:
             session.refresh(row)
             return row
 
-    def update_stock(self, locked_stock_id: int, buy_price: float, volume: float, lock_price: float) -> Optional[LockedStock]:
+    def update_stock(
+        self,
+        locked_stock_id: int,
+        buy_price: float,
+        volume: float,
+        lock_price: float,
+        target_price: Optional[float] = None,
+        stop_loss_price: Optional[float] = None,
+    ) -> Optional[LockedStock]:
         with self.db.get_session() as session:
             row = session.execute(
                 select(LockedStock).where(LockedStock.id == locked_stock_id)
@@ -180,6 +205,10 @@ class LockedStockRepository:
             row.buy_price = buy_price
             row.volume = volume
             row.lock_price = lock_price
+            if target_price is not None:
+                row.target_price = target_price
+            if stop_loss_price is not None:
+                row.stop_loss_price = stop_loss_price
 
             log = LockedStockLog(
                 locked_stock_id=row.id,
@@ -188,6 +217,8 @@ class LockedStockRepository:
                     'buy_price': buy_price,
                     'volume': volume,
                     'lock_price': lock_price,
+                    'target_price': target_price,
+                    'stop_loss_price': stop_loss_price,
                 })
             )
             session.add(log)

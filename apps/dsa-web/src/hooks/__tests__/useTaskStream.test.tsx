@@ -2,8 +2,9 @@ import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetTaskStreamAuth, useTaskStream } from '../useTaskStream';
 
-const { getTaskStreamUrl } = vi.hoisted(() => ({
+const { getTaskStreamUrl, fetchEventSourceMock } = vi.hoisted(() => ({
   getTaskStreamUrl: vi.fn(() => 'http://localhost/api/v1/analysis/tasks/stream'),
+  fetchEventSourceMock: vi.fn((_url: string, _options: any) => Promise.resolve()),
 }));
 
 vi.mock('../../api/analysis', () => ({
@@ -12,89 +13,56 @@ vi.mock('../../api/analysis', () => ({
   },
 }));
 
-type MockEventSourceInstance = {
-  listeners: Record<string, ((event: MessageEvent<string>) => void) | undefined>;
-  addEventListener: ReturnType<typeof vi.fn>;
-  close: ReturnType<typeof vi.fn>;
-  onerror: ((event: Event) => void) | null;
+vi.mock('@microsoft/fetch-event-source', () => ({
+  fetchEventSource: fetchEventSourceMock,
+}));
+
+type MockSSEOptions = {
+  onopen?: (response: {
+    ok: boolean;
+    status: number;
+    headers: { get: (name: string) => string | null };
+  }) => void | Promise<void>;
+  onmessage?: (msg: { event: string; data: string }) => void;
+  onclose?: () => void;
+  onerror?: (error: unknown) => void;
+  signal?: AbortSignal;
 };
 
-describe('useTaskStream', () => {
-  let eventSourceInstance: MockEventSourceInstance;
-  let eventSourceInstances: MockEventSourceInstance[];
+function getSSEOptions(callIndex = 0): MockSSEOptions {
+  const call = fetchEventSourceMock.mock.calls[callIndex];
+  if (!call) throw new Error(`fetchEventSource was not called (call ${callIndex})`);
+  return (call[1] ?? {}) as MockSSEOptions;
+}
 
+function emitMessage(event: string, data: string, callIndex = 0): void {
+  const onmessage = getSSEOptions(callIndex).onmessage;
+  expect(onmessage).toBeDefined();
+  onmessage?.({ event, data });
+}
+
+
+describe('useTaskStream', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    eventSourceInstances = [];
-    // SSE onerror 后会用轻量 fetch 探测端点状态：默认模拟「网络可及（200）」，
-    // 使重连逻辑可确定性地按退避策略执行。
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() =>
-        Promise.resolve({
-          status: 200,
-          body: { cancel: vi.fn(() => Promise.resolve()) },
-        }),
-      ),
-    );
-    eventSourceInstance = createEventSourceInstance();
-
-    function createEventSourceInstance(): MockEventSourceInstance {
-      const instance: MockEventSourceInstance = {
-        listeners: {},
-        addEventListener: vi.fn((type: string, listener: (event: MessageEvent<string>) => void) => {
-          instance.listeners[type] = listener;
-        }),
-        close: vi.fn(),
-        onerror: null,
-      };
-      return instance;
-    }
-
-    class MockEventSource {
-      addEventListener: MockEventSourceInstance['addEventListener'];
-      close: MockEventSourceInstance['close'];
-
-      constructor(...args: unknown[]) {
-        void args;
-        const instance = createEventSourceInstance();
-        eventSourceInstance = instance;
-        eventSourceInstances.push(instance);
-        this.addEventListener = instance.addEventListener;
-        this.close = instance.close;
-        Object.defineProperty(this, 'onerror', {
-          configurable: true,
-          get: () => instance.onerror,
-          set: (handler: ((event: Event) => void) | null) => {
-            instance.onerror = handler;
-          },
-        });
-      }
-    }
-
-    Object.defineProperty(window, 'EventSource', {
-      writable: true,
-      configurable: true,
-      value: MockEventSource,
-    });
   });
 
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
-    vi.unstubAllGlobals();
     // 复位模块级单例状态（认证拒绝标志/重连次数），避免影响后续用例
     resetTaskStreamAuth();
+    fetchEventSourceMock.mockReset();
   });
 
   it('closes the SSE connection when the hook unmounts', async () => {
     const { unmount } = renderHook(() => useTaskStream({ enabled: true }));
 
-    await waitFor(() => expect(getTaskStreamUrl).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(fetchEventSourceMock).toHaveBeenCalledTimes(1));
 
     unmount();
 
-    expect(eventSourceInstance.close).toHaveBeenCalled();
+    expect(getSSEOptions().signal?.aborted).toBe(true);
   });
 
   it('parses task_progress events and forwards the updated task payload', async () => {
@@ -102,40 +70,39 @@ describe('useTaskStream', () => {
     const onTaskFlowEvent = vi.fn();
 
     renderHook(() => useTaskStream({ enabled: true, onTaskProgress, onTaskFlowEvent }));
-    await waitFor(() => expect(eventSourceInstance.listeners.task_progress).toBeDefined());
+    await waitFor(() => expect(fetchEventSourceMock).toHaveBeenCalledTimes(1));
 
-    eventSourceInstance.listeners.task_progress?.(
-      new MessageEvent('task_progress', {
-        data: JSON.stringify({
-          task_id: 'task-1',
-          trace_id: 'trace-task-1',
-          stock_code: '600519',
-          stock_name: '贵州茅台',
-          status: 'processing',
-          progress: 72,
-          message: 'LLM 正在生成分析结果',
-          report_type: 'detailed',
-          analysis_phase: 'intraday',
-          created_at: '2026-03-29T08:00:00Z',
-          skills: ['growth_quality'],
-          flow_event: {
-            id: 'flow-1',
-            timestamp: '2026-03-29T08:00:01Z',
-            severity: 'success',
-            type: 'provider_run',
-            node_id: 'provider_daily_1',
-            title: '日线K线成功',
-            metadata: {
-              node: {
-                id: 'provider_daily_1',
-                lane: 'data_source',
-                kind: 'data_source',
-                label: '日线K线',
-                status: 'success',
-              },
+    emitMessage(
+      'task_progress',
+      JSON.stringify({
+        task_id: 'task-1',
+        trace_id: 'trace-task-1',
+        stock_code: '600519',
+        stock_name: '贵州茅台',
+        status: 'processing',
+        progress: 72,
+        message: 'LLM 正在生成分析结果',
+        report_type: 'detailed',
+        analysis_phase: 'intraday',
+        created_at: '2026-03-29T08:00:00Z',
+        skills: ['growth_quality'],
+        flow_event: {
+          id: 'flow-1',
+          timestamp: '2026-03-29T08:00:01Z',
+          severity: 'success',
+          type: 'provider_run',
+          node_id: 'provider_daily_1',
+          title: '日线K线成功',
+          metadata: {
+            node: {
+              id: 'provider_daily_1',
+              lane: 'data_source',
+              kind: 'data_source',
+              label: '日线K线',
+              status: 'success',
             },
           },
-        }),
+        },
       }),
     );
 
@@ -186,26 +153,25 @@ describe('useTaskStream', () => {
       onTaskProgress: secondProgress,
     }));
 
-    await waitFor(() => expect(eventSourceInstances).toHaveLength(1));
+    await waitFor(() => expect(fetchEventSourceMock).toHaveBeenCalledTimes(1));
     expect(getTaskStreamUrl).toHaveBeenCalledTimes(1);
 
-    eventSourceInstance.listeners.connected?.(new MessageEvent('connected'));
+    emitMessage('connected', '');
 
     await waitFor(() => expect(first.result.current.isConnected).toBe(true));
     expect(second.result.current.isConnected).toBe(true);
     expect(firstConnected).toHaveBeenCalledTimes(1);
     expect(secondConnected).toHaveBeenCalledTimes(1);
 
-    eventSourceInstance.listeners.task_progress?.(
-      new MessageEvent('task_progress', {
-        data: JSON.stringify({
-          task_id: 'task-1',
-          stock_code: '600519',
-          status: 'processing',
-          progress: 50,
-          report_type: 'detailed',
-          created_at: '2026-03-29T08:00:00Z',
-        }),
+    emitMessage(
+      'task_progress',
+      JSON.stringify({
+        task_id: 'task-1',
+        stock_code: '600519',
+        status: 'processing',
+        progress: 50,
+        report_type: 'detailed',
+        created_at: '2026-03-29T08:00:00Z',
       }),
     );
 
@@ -213,10 +179,10 @@ describe('useTaskStream', () => {
     expect(secondProgress).toHaveBeenCalledTimes(1);
 
     first.unmount();
-    expect(eventSourceInstance.close).not.toHaveBeenCalled();
+    expect(getSSEOptions().signal?.aborted).toBe(false);
 
     second.unmount();
-    expect(eventSourceInstance.close).toHaveBeenCalledTimes(1);
+    expect(getSSEOptions().signal?.aborted).toBe(true);
   });
 
   it('reconnects the shared stream once after errors', async () => {
@@ -228,17 +194,23 @@ describe('useTaskStream', () => {
     renderHook(() => useTaskStream({ enabled: true, onError: secondError }));
 
     await vi.runOnlyPendingTimersAsync();
-    expect(eventSourceInstances).toHaveLength(1);
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(1);
 
-    eventSourceInstance.onerror?.(new Event('error'));
+    // 实现内 onerror 末尾会 throw 以中止流（真实库将其并入返回的 Promise，由调用方 catch），
+    // 测试中手动触发需捕获该异常。
+    try {
+      getSSEOptions().onerror?.(new Event('error'));
+    } catch {
+      // 预期：异常仅用于中止流，不影响断言
+    }
 
     expect(firstError).toHaveBeenCalledTimes(1);
     expect(secondError).toHaveBeenCalledTimes(1);
-    expect(eventSourceInstances[0].close).toHaveBeenCalledTimes(1);
+    expect(getSSEOptions().signal?.aborted).toBe(true);
 
     await vi.advanceTimersByTimeAsync(3000);
 
-    expect(eventSourceInstances).toHaveLength(2);
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(2);
     expect(getTaskStreamUrl).toHaveBeenCalledTimes(2);
   });
 
@@ -247,40 +219,35 @@ describe('useTaskStream', () => {
     const onError = vi.fn();
 
     renderHook(() => useTaskStream({ enabled: true, onAuthRequired, onError }));
-    await waitFor(() => expect(eventSourceInstance.listeners.auth_required).toBeDefined());
+    await waitFor(() => expect(fetchEventSourceMock).toHaveBeenCalledTimes(1));
 
-    eventSourceInstance.listeners.auth_required?.(
-      new MessageEvent('auth_required', { data: '{}' }),
-    );
+    emitMessage('auth_required', '{}');
 
     expect(onAuthRequired).toHaveBeenCalledTimes(1);
     expect(onError).not.toHaveBeenCalled();
-    expect(eventSourceInstance.close).toHaveBeenCalledTimes(1);
+    expect(getSSEOptions().signal?.aborted).toBe(true);
   });
 
   it('treats a 401 probe as auth rejection and does not reconnect', async () => {
     vi.useFakeTimers();
     const onAuthRequired = vi.fn();
-    const fetchMock = vi.fn(() =>
-      Promise.resolve({
-        status: 401,
-        body: { cancel: vi.fn(() => Promise.resolve()) },
-      }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
 
     renderHook(() => useTaskStream({ enabled: true, onAuthRequired }));
 
     await vi.runOnlyPendingTimersAsync();
-    expect(eventSourceInstances).toHaveLength(1);
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(1);
 
-    eventSourceInstance.onerror?.(new Event('error'));
-
-    await vi.advanceTimersByTimeAsync(10_000);
+    const onopen = getSSEOptions().onopen;
+    expect(onopen).toBeDefined();
+    await expect(
+      onopen?.({ ok: false, status: 401, headers: { get: () => 'text/event-stream' } }),
+    ).rejects.toThrow('Auth required');
 
     expect(onAuthRequired).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+
     // 认证被拒后不再发起新的连接
-    expect(eventSourceInstances).toHaveLength(1);
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(1);
     expect(getTaskStreamUrl).toHaveBeenCalledTimes(1);
   });
 
@@ -290,19 +257,17 @@ describe('useTaskStream', () => {
 
     renderHook(() => useTaskStream({ enabled: true, onAuthRequired }));
     await vi.runOnlyPendingTimersAsync();
-    expect(eventSourceInstances).toHaveLength(1);
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(1);
 
     // 服务端流式返回 auth_required → 停止重连
-    eventSourceInstance.listeners.auth_required?.(
-      new MessageEvent('auth_required', { data: '{}' }),
-    );
-    expect(eventSourceInstance.close).toHaveBeenCalledTimes(1);
+    emitMessage('auth_required', '{}');
+    expect(onAuthRequired).toHaveBeenCalledTimes(1);
 
     // 登录成功后解除拒绝状态并恢复连接
     resetTaskStreamAuth();
 
     await vi.runOnlyPendingTimersAsync();
-    expect(eventSourceInstances).toHaveLength(2);
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(2);
     expect(getTaskStreamUrl).toHaveBeenCalledTimes(2);
   });
 });

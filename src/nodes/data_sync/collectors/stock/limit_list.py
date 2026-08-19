@@ -10,12 +10,12 @@
 数据来源: 每日涨跌停统计 (limit_list_d)
 """
 
-from typing import Dict, Any
 import asyncio
+from typing import Any, Dict
 
 from src.agent_core.base import BaseCollector
-from src.agent_core.settings import settings
 from src.agent_core.managers import data_source_manager, mongo_manager
+from src.agent_core.settings import settings
 
 
 class LimitListCollector(BaseCollector):

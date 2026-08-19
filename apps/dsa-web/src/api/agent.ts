@@ -63,8 +63,12 @@ export const agentApi = {
     return response.data;
   },
   async getSkills(): Promise<SkillsResponse> {
-    const response = await apiClient.get<SkillsResponse>('/api/v1/agent/skills');
-    return response.data;
+    const response = await apiClient.get<Record<string, unknown>>('/api/v1/agent/skills');
+    const data = response.data || {};
+    return {
+      skills: Array.isArray(data.skills) ? (data.skills as SkillInfo[]) : [],
+      default_skill_id: (data.default_skill_id as string) || ''
+    };
   },
   async getChatSessions(limit = 50): Promise<ChatSessionItem[]> {
     const response = await apiClient.get<{ sessions: ChatSessionItem[] }>('/api/v1/agent/chat/sessions', { params: { limit } });

@@ -3,12 +3,12 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 from src.config import Config, get_config
 from src.core.pipeline import StockAnalysisPipeline

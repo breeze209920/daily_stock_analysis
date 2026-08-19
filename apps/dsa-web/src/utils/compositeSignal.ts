@@ -11,6 +11,17 @@
 import type { MA5StrategyResult } from './ma5Strategy';
 import type { ChipDistributionInfo } from '../api/kline';
 
+/** 最新日线技术指标快照（MACD/RSI/KDJ），用于 MA5 策略缺失时的技术维度降级与关联性分析 */
+export interface TechIndicatorInput {
+  macdDIF?: number;
+  macdDEA?: number;
+  macdHist?: number;
+  rsi?: number;
+  kdjK?: number;
+  kdjD?: number;
+  kdjJ?: number;
+}
+
 export type CESRiskLevel = 'low' | 'medium' | 'high';
 export type CESVerdict = 'prime_entry' | 'entry_ok' | 'conditional' | 'standby' | 'avoid';
 
@@ -31,6 +42,8 @@ export interface CESResult {
   timingAdvice: string;
   signals: CESSignalDetail[];
   isAligned: boolean;
+  /** 关联性分析结论（技术×行情匹配、量价关系、AI 一致性、筹码配合） */
+  coherenceNotes: string[];
   confidenceLabel: string;
   color: string;
   haloColor: string;
@@ -81,8 +94,9 @@ export function calcTradingAgeHours(reportTime: string): number {
 }
 
 function calcAIScore(action: string | undefined, reportAgeHours: number) {
+  // 静态历史 AI 建议权重调优（最高 25 分，防止历史报告主导日内实时决策）
   const base: Record<string, number> = {
-    buy: 40, add: 35, hold: 20, watch: 5, reduce: 0, sell: -20, avoid: -20, alert: 5,
+    buy: 25, add: 20, hold: 12, watch: 5, reduce: 0, sell: -25, avoid: -25, alert: 0,
   };
   const normalizedAction = (action || '').toLowerCase();
   const rawBase = base[normalizedAction] ?? 0;
@@ -91,13 +105,13 @@ function calcAIScore(action: string | undefined, reportAgeHours: number) {
   let ageLabel = '最新';
   
   if (reportAgeHours <= 24) { decay = 1.0; ageLabel = '1天内'; }
-  else if (reportAgeHours <= 72) { decay = 0.88; ageLabel = `${Math.floor(reportAgeHours / 24)}天前`; }
-  else if (reportAgeHours <= 168) { decay = 0.75; ageLabel = `${Math.floor(reportAgeHours / 24)}天前`; }
-  else { decay = 0.50; ageLabel = `${Math.floor(reportAgeHours / 24)}天前(过期)`; }
+  else if (reportAgeHours <= 72) { decay = 0.85; ageLabel = `${Math.floor(reportAgeHours / 24)}天前`; }
+  else if (reportAgeHours <= 168) { decay = 0.65; ageLabel = `${Math.floor(reportAgeHours / 24)}天前`; }
+  else { decay = 0.35; ageLabel = `${Math.floor(reportAgeHours / 24)}天前(过期)`; }
 
   const decayed = rawBase >= 0
     ? Math.round(rawClamped * decay)
-    : Math.max(-20, Math.round(rawBase * decay));
+    : Math.max(-25, Math.round(rawBase * decay));
   const statusLabels: Record<string, string> = {
     buy: 'AI建议买入', add: 'AI建议加仓', hold: 'AI建议持有',
     watch: 'AI建议观望', reduce: 'AI建议减仓', sell: 'AI建议卖出', avoid: 'AI建议回避',
@@ -112,105 +126,193 @@ function calcAIScore(action: string | undefined, reportAgeHours: number) {
   };
 }
 
-function calcMA5Score(strategy: MA5StrategyResult | null) {
-  if (!strategy) return { score: 15, label: '无技术数据', status: 'neutral' as const, reason: '' };
+/**
+ * 基于最新日线技术指标（MACD/RSI/KDJ）生成技术状态描述与强弱评分
+ * 修复：RSI >= 70 为超买风险区（扣分并提示冲高诱多），严禁当作利好加分
+ */
+export function describeIndicators(ind: TechIndicatorInput | null | undefined) {
+  if (!ind) return null;
+  const parts: string[] = [];
+  let positive = 0;
+  let negative = 0;
+
+  // 1. MACD
+  if (ind.macdDIF != null && ind.macdDEA != null) {
+    if (ind.macdDIF > ind.macdDEA) {
+      positive += 1;
+      parts.push(`MACD金叉 DIF${ind.macdDIF.toFixed(2)}`);
+    } else {
+      negative += 1;
+      parts.push(`MACD死叉 DIF${ind.macdDIF.toFixed(2)}`);
+    }
+  }
+
+  // 2. RSI：科学评判依据（黄金健康区 48~65 加分，>70 极度超买扣分，<30 弱势超卖防惯性杀跌）
+  if (ind.rsi != null) {
+    if (ind.rsi >= 78) {
+      negative += 2; // 极度超买，严禁盲目买入
+      parts.push(`RSI${ind.rsi.toFixed(0)}高危超买`);
+    } else if (ind.rsi >= 68) {
+      negative += 1; // 超买警戒区
+      parts.push(`RSI${ind.rsi.toFixed(0)}超买预警`);
+    } else if (ind.rsi >= 48 && ind.rsi <= 65) {
+      positive += 1; // 黄金健康上升通道
+      parts.push(`RSI${ind.rsi.toFixed(0)}健康多头`);
+    } else if (ind.rsi <= 28) {
+      negative += 1;
+      parts.push(`RSI${ind.rsi.toFixed(0)}极度超卖`);
+    } else if (ind.rsi < 45) {
+      negative += 1;
+      parts.push(`RSI${ind.rsi.toFixed(0)}空头弱势`);
+    } else {
+      parts.push(`RSI${ind.rsi.toFixed(0)}中性`);
+    }
+  }
+
+  // 3. KDJ
+  if (ind.kdjK != null && ind.kdjD != null) {
+    if (ind.kdjK > ind.kdjD) {
+      positive += 1;
+      parts.push(`KDJ金叉 K${ind.kdjK.toFixed(0)}`);
+    } else {
+      negative += 1;
+      parts.push(`KDJ死叉 K${ind.kdjK.toFixed(0)}`);
+    }
+    if (ind.kdjJ != null && ind.kdjJ >= 100) {
+      negative += 1;
+      parts.push('KDJ高位钝化');
+    }
+  }
+
+  if (parts.length === 0) return null;
+  const score = Math.max(5, Math.min(30, 15 + positive * 5 - negative * 4));
+  const status: 'positive' | 'neutral' | 'negative' =
+    score >= 22 ? 'positive' : score <= 12 ? 'negative' : 'neutral';
+  return {
+    score,
+    label: parts.slice(0, 2).join(' · '),
+    fullLabel: parts.join(' · '),
+    status,
+    desc: parts.join(' · '),
+  };
+}
+
+function calcTechnicalScore(strategy: MA5StrategyResult | null, indicators?: TechIndicatorInput | null) {
+  if (!strategy) {
+    const ind = describeIndicators(indicators);
+    if (ind) {
+      return { score: ind.score, label: ind.fullLabel, status: ind.status as 'positive' | 'neutral' | 'negative', reason: ind.desc };
+    }
+    return { score: 15, label: '无技术数据', status: 'neutral' as const, reason: '' };
+  }
   const map = {
-    allowed:   { score: 30, label: 'MA5多头形态', status: 'positive' as const },
-    caution:   { score: 10, label: 'MA5谨慎形态', status: 'neutral' as const },
-    forbidden: { score: 5,  label: 'MA5空头形态', status: 'negative' as const },
+    allowed:   { score: 35, label: 'MA5多头多均线支撑', status: 'positive' as const },
+    caution:   { score: 12, label: 'MA5谨慎整理形态', status: 'neutral' as const },
+    forbidden: { score: 2,  label: 'MA5破位空头形态', status: 'negative' as const },
   };
   return { ...map[strategy.entryStatus], reason: strategy.entryReason };
 }
 
 /**
- * 精细化日内动能评分：监测放量滞涨与冲高大幅回落等异常主力抛售信号
+ * 精细化日内动能评分：监测放量滞涨、冲高大幅回落、放量破位等异常主力抛售信号
  */
 function calcMomentumScore(
   changePct: number | undefined,
   volumeRatio: number | undefined,
   high?: number,
-  low?: number,
-
+  _low?: number,
   price?: number
 ) {
   const pct = changePct ?? 0;
   const vr = volumeRatio ?? 1.0;
-
-  // 计算昨收价以供振幅与涨跌停精确计算
   const prevClose = price && pct !== -100 ? price / (1 + pct / 100) : 0;
 
-  // 1. 智能识别涨停板封板：
-  // 针对不同板块识别涨停（主板约 10%，科创板/创业板约 20%）
-  // 即使缩量封板也是多头极强信号，直接给予满分 20 分
+  // 1. 涨停封板
   const isLimitUp = pct >= 9.9 || pct >= 19.9;
   if (isLimitUp && price && prevClose && price >= prevClose * 1.098) {
-    return { score: 20, label: `强势涨停封板 +${pct.toFixed(2)}%`, status: 'positive' as const };
+    return { score: 25, label: `强势涨停封板 +${pct.toFixed(2)}%`, status: 'positive' as const };
   }
 
-  // 2. 智能识别跌停板封板：
-  // 跌停封死直接 0 分
+  // 2. 跌停封死
   const isLimitDown = pct <= -9.9 || pct <= -19.9;
   if (isLimitDown && price && prevClose && price <= prevClose * 0.902) {
     return { score: 0, label: `跌停封死锁仓 ${pct.toFixed(2)}%`, status: 'negative' as const };
   }
 
-  // 3. 监测放量滞涨：股价微幅震荡 (涨跌幅在 0.5% 内)，但量比却大于 2.0，说明分歧巨大或主力放量出逃
-  if (Math.abs(pct) <= 0.5 && vr >= 2.0) {
-    return { score: 2, label: `放量滞涨(抛压重) 量比${vr.toFixed(1)}`, status: 'negative' as const };
+  // 3. 暴跌破位（单日跌超 4%）
+  if (pct <= -4.0) {
+    return { score: 0, label: `大幅破位下杀 ${pct.toFixed(2)}%`, status: 'negative' as const };
   }
 
-  // 4. 监测冲高回落：日内大涨但相比于最高点大幅撤退 3.5% 以上，说明上方压制明显
+  // 4. 监测放量滞涨
+  if (Math.abs(pct) <= 0.5 && vr >= 2.0) {
+    return { score: 3, label: `放量滞涨(抛压沉重) 量比${vr.toFixed(1)}`, status: 'negative' as const };
+  }
+
+  // 5. 监测冲高回落
   if (high && price && price > 0) {
     const pullback = ((high - price) / price) * 100;
-    if (pullback >= 3.5 && pct > 0) {
-      return { score: 5, label: `冲高回落 -${pullback.toFixed(1)}%`, status: 'negative' as const };
+    if (pullback >= 3.0 && pct > 0) {
+      return { score: 5, label: `冲高大幅回落 -${pullback.toFixed(1)}%`, status: 'negative' as const };
     }
   }
 
-  // 5. 监测天地板或超高波动（以昨收计算的日内振幅大于 15%），属于高风险主力对倒/洗盘
-  if (high && low && prevClose > 0) {
-    const amp = ((high - low) / prevClose) * 100;
-    if (amp >= 15.0) {
-      return { score: 3, label: `异常宽幅震荡 振幅${amp.toFixed(1)}%`, status: 'negative' as const };
-    }
+  // 6. 强势右侧上攻
+  if (pct >= 2.0 && vr >= 1.1) {
+    return { score: 25, label: `强势上攻 +${pct.toFixed(2)}% 量比${vr.toFixed(1)}`, status: 'positive' as const };
   }
 
-  // 6. 强势上攻形态
-  if (pct >= 2.5 && vr >= 1.2) {
-    return { score: 20, label: `强势上涨 +${pct.toFixed(2)}% 量比${vr.toFixed(1)}`, status: 'positive' as const };
+  // 7. 稳健上行
+  if (pct >= 0.6 && vr >= 0.8) {
+    return { score: 18, label: `稳健上涨 +${pct.toFixed(2)}%`, status: 'positive' as const };
   }
 
-  // 7. 锁筹上涨
-  if (pct >= 0.8 && vr >= 0.8) {
-    return { score: 15, label: `锁筹稳健上涨 +${pct.toFixed(2)}%`, status: 'positive' as const };
+  // 8. 窄幅震荡
+  if (pct > -1.0 && pct < 0.6) {
+    return { score: 12, label: `区间震荡整理 ${pct.toFixed(2)}%`, status: 'neutral' as const };
   }
 
-  // 8. 震荡整理
-  if (pct > -1.0 && pct < 0.8) {
-    return { score: 10, label: `区间震荡整理 ${pct.toFixed(2)}%`, status: 'neutral' as const };
+  // 9. 缩量微跌
+  if (pct <= -1.0 && pct > -3.0 && vr < 1.0) {
+    return { score: 6, label: `缩量回调 ${pct.toFixed(2)}%`, status: 'neutral' as const };
   }
 
-  // 9. 缩量阴跌
-  if (pct <= -1.0 && vr < 1.0) {
-    return { score: 5, label: `缩量阴跌 ${pct.toFixed(2)}%`, status: 'neutral' as const };
-  }
-
-  // 10. 放量暴跌
-  return { score: 0, label: `放量下挫 ${pct.toFixed(2)}% 量比${vr.toFixed(1)}`, status: 'negative' as const };
+  // 10. 放量下挫
+  return { score: 2, label: `放量下挫 ${pct.toFixed(2)}% 量比${vr.toFixed(1)}`, status: 'negative' as const };
 }
 
 function calcChipScore(chip: ChipDistributionInfo | undefined, currentPrice: number | undefined) {
-  if (!chip?.avgCost || !currentPrice) return { score: 5, label: '筹码数据暂缺', status: 'neutral' as const };
+  if (!chip?.avgCost || !currentPrice) return { score: 7, label: '筹码数据暂缺', status: 'neutral' as const };
   const ratio = currentPrice / chip.avgCost;
-  if (ratio >= 1.05) return { score: 10, label: `价在均成本上方 +${((ratio - 1) * 100).toFixed(1)}%`, status: 'positive' as const };
-  if (ratio >= 0.95) return { score: 7,  label: '价在均成本附近', status: 'neutral' as const };
-  return { score: 3, label: `价在套牢区 -${((1 - ratio) * 100).toFixed(1)}%`, status: 'negative' as const };
+  let label: string;
+  let score: number;
+  let status: 'positive' | 'neutral' | 'negative';
+  if (ratio >= 1.03) {
+    label = `价在均成本上方 +${((ratio - 1) * 100).toFixed(1)}%`;
+    score = 15;
+    status = 'positive';
+  } else if (ratio >= 0.96) {
+    label = '价在均成本密集区';
+    score = 10;
+    status = 'neutral';
+  } else {
+    label = `价在套牢受压区 -${((1 - ratio) * 100).toFixed(1)}%`;
+    score = 3;
+    status = 'negative';
+  }
+  return {
+    score,
+    label,
+    status,
+    reason: chip.avgCost ? `均成本 ${chip.avgCost.toFixed(2)}` : '',
+  };
 }
 
 export interface CESInputs {
   action?: string;
   reportTime?: string;
   strategy?: MA5StrategyResult | null;
+  indicators?: TechIndicatorInput | null;
   currentPrice?: number;
   changePct?: number;
   volumeRatio?: number;
@@ -225,65 +327,87 @@ export interface CESInputs {
 }
 
 export function calcCES(inputs: CESInputs): CESResult {
-  const { action, reportTime, strategy, currentPrice, changePct, volumeRatio, chip, prediction, high, low } = inputs;
+  const { action, reportTime, strategy, indicators, currentPrice, changePct, volumeRatio, chip, prediction, high, low } = inputs;
+  const pct = changePct ?? 0;
+  const vr = volumeRatio ?? 1.0;
   
-  // 采用经过交易周末休市修正的有效天数/小时数
-  const reportAgeHours = reportTime
-    ? calcTradingAgeHours(reportTime)
-    : 999;
-
+  const reportAgeHours = reportTime ? calcTradingAgeHours(reportTime) : 999;
   const aiResult       = calcAIScore(action, reportAgeHours);
-  const ma5Result      = calcMA5Score(strategy ?? null);
+  const ma5Result      = calcTechnicalScore(strategy ?? null, indicators);
   const momentumResult = calcMomentumScore(changePct, volumeRatio, high, low, currentPrice);
   const chipResult     = calcChipScore(chip, currentPrice);
 
   let rawTotal = aiResult.decayed + ma5Result.score + momentumResult.score + chipResult.score + aiResult.penalty;
 
-  // 融合预测模型的置信度和回撤风险
   if (prediction) {
-    if (prediction.model_confidence && prediction.model_confidence >= 0.8) {
-      rawTotal += 10;
-    } else if (prediction.model_confidence && prediction.model_confidence < 0.5) {
-      rawTotal -= 5;
-    }
-    
-    if (prediction.drawdown && prediction.drawdown >= 15.0) {
-      rawTotal -= 15;
-    }
+    if (prediction.model_confidence && prediction.model_confidence >= 0.8) rawTotal += 5;
+    else if (prediction.model_confidence && prediction.model_confidence < 0.5) rawTotal -= 8;
+    if (prediction.drawdown && prediction.drawdown >= 12.0) rawTotal -= 15;
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // ⚡ 核心一票否决权（Hard Veto Guardrail，彻底杜绝下行市场接飞刀与高位诱多）
+  // ══════════════════════════════════════════════════════════════════════════════
+  let isVetoed = false;
+  let vetoReason = '';
+
+  // 1. 暴跌与破位一票否决：单日跌幅 <= -3.0%，或跌破 -2.0% 且放量（vr >= 1.2）
+  if (pct <= -3.0 || (pct <= -2.0 && vr >= 1.2)) {
+    isVetoed = true;
+    vetoReason = `单日大幅破位下杀(${pct.toFixed(2)}%)，触发风控一票否决`;
+    rawTotal = Math.min(rawTotal, 35); // 强制限分，绝不允许给出买入评级
+  }
+
+  // 2. 均线空头破位一票否决：MA5 策略明确 forbidden 且当天处于下跌中
+  if (strategy?.entryStatus === 'forbidden' && pct < -0.5) {
+    isVetoed = true;
+    vetoReason = 'MA5均线空头破位，触发下行风控拦截';
+    rawTotal = Math.min(rawTotal, 40);
+  }
+
+  // 3. 高位极度超买 + 顶部死叉一票否决：RSI >= 75 且 KDJ 死叉（防高位追高站岗）
+  const indRsi = indicators?.rsi ?? 50;
+  const isKdjDead = indicators?.kdjK != null && indicators?.kdjD != null && indicators.kdjK < indicators.kdjD;
+  if (indRsi >= 75 && isKdjDead) {
+    isVetoed = true;
+    vetoReason = `RSI(${indRsi.toFixed(0)})严重超买叠加KDJ死叉，触发见顶防追高拦截`;
+    rawTotal = Math.min(rawTotal, 45); // 降级为条件/暂缓
   }
 
   const score = Math.max(0, Math.min(100, rawTotal));
+  let verdict = scoreToVerdict(score);
+
+  // 一票否决硬约束：触发否决时，严禁输出 prime_entry 与 entry_ok
+  if (isVetoed) {
+    if (pct <= -3.0 || strategy?.entryStatus === 'forbidden') {
+      verdict = 'avoid';
+    } else if (verdict === 'prime_entry' || verdict === 'entry_ok') {
+      verdict = 'standby';
+    }
+  }
 
   const normalizedAction = (action || '').toLowerCase();
   const aiPositive = ['buy', 'add', 'hold'].includes(normalizedAction);
   const aiNegative = ['sell', 'reduce', 'avoid'].includes(normalizedAction);
-  const ma5Positive = ma5Result.status === 'positive';
-  const ma5Negative = ma5Result.status === 'negative';
-  const isAligned = (aiPositive && ma5Positive) || (aiNegative && ma5Negative) || !action;
+  const isAligned = !isVetoed && ((aiPositive && ma5Result.status === 'positive') || (aiNegative && ma5Result.status === 'negative') || !action);
 
   let riskLevel: CESRiskLevel;
-  // 时效优先：报告超过 3 个交易日（72h）未更新，无论信号是否共振一律高风险
-  if (reportAgeHours > 72) riskLevel = 'high';
-  else if (isAligned && score >= 60) riskLevel = 'low';
-  else if (!isAligned) riskLevel = 'high';
+  if (isVetoed || reportAgeHours > 72 || pct <= -3.0) riskLevel = 'high';
+  else if (isAligned && score >= 65) riskLevel = 'low';
   else riskLevel = 'medium';
 
   const riskLabel = { low: '低风险', medium: '中风险', high: '高风险' }[riskLevel];
-  const verdict = scoreToVerdict(score);
   const timingMap: Record<CESVerdict, string> = {
-    prime_entry:  '当前价可考虑分批建仓，设好止损位',
-    entry_ok:     '可轻仓试探，回踩MA5支撑再加仓',
-    conditional:  '等待回踩MA5支撑或放量大阳线确认',
-    standby:      '暂缓入场，持续跟踪信号变化',
-    avoid:        '建议回避，等待趋势明朗后重新评估',
+    prime_entry:  '多维共振·右侧确认，当前价可考虑分批建仓',
+    entry_ok:     '右侧温和上攻，可轻仓试探并以MA5为止损位',
+    conditional:  '形态未完全明朗，等待放量突破或回踩企稳确认',
+    standby:      vetoReason || '存在超买或分歧信号，暂缓入场，持续跟踪',
+    avoid:        vetoReason || '下行破位风险显著，建议坚决回避，严禁抄底',
   };
-  let confidenceLabel = isAligned
-    ? (reportAgeHours <= 24 ? '多维共振·高置信' : '多维共振·数据较新')
-    : (reportAgeHours > 72  ? '信号分歧·AI数据过旧' : '信号分歧·谨慎参考');
 
-  if (prediction?.model_confidence && prediction.model_confidence >= 0.85 && isAligned) {
-      confidenceLabel = '趋势共振·极高置信';
-  }
+  const confidenceLabel = isVetoed
+    ? '🚨 触发风控一票否决'
+    : (isAligned ? (reportAgeHours <= 24 ? '多维共振·高置信' : '多维共振·数据较新') : '信号分歧·谨慎参考');
 
   const cfg = VERDICT_CONFIG[verdict];
 
@@ -291,28 +415,86 @@ export function calcCES(inputs: CESInputs): CESResult {
     {
       label: aiResult.statusLabel, desc: aiResult.ageLabel,
       status: aiPositive ? 'positive' : aiNegative ? 'negative' : 'neutral',
-      score: aiResult.decayed, maxScore: 40,
+      score: aiResult.decayed, maxScore: 25,
     },
     {
       label: ma5Result.label, desc: ma5Result.reason,
-      status: ma5Result.status, score: ma5Result.score, maxScore: 30,
+      status: ma5Result.status, score: ma5Result.score, maxScore: 35,
     },
     {
-      label: momentumResult.label, desc: '实时行情动能',
-      status: momentumResult.status, score: momentumResult.score, maxScore: 20,
+      label: momentumResult.label, desc: '实时盘口动能',
+      status: momentumResult.status, score: momentumResult.score, maxScore: 25,
     },
     {
-      label: chipResult.label,
-      desc: chip?.avgCost ? `均成本 ${chip.avgCost.toFixed(2)}` : '暂无筹码数据',
-      status: chipResult.status, score: chipResult.score, maxScore: 10,
+      label: chipResult.label, desc: chipResult.reason || '',
+      status: chipResult.status, score: chipResult.score, maxScore: 15,
     },
   ];
+
+  // ── 关联性分析：技术×行情匹配、量价关系、AI 一致性、筹码配合 ──
+  const coherenceNotes: string[] = [];
+  const indDesc = describeIndicators(indicators);
+  const techPositive = ma5Result.status === 'positive';
+  const techNegative = ma5Result.status === 'negative';
+  const strongMove = Math.abs(pct) >= 2;
+
+  // 1) 技术指标与当前行情的匹配度
+  if (strongMove) {
+    if (pct > 0 && techPositive) {
+      coherenceNotes.push(`强势上涨 +${pct.toFixed(2)}% 与 ${ma5Result.label} 共振，技术面确认行情`);
+    } else if (pct > 0 && techNegative) {
+      coherenceNotes.push(`强势上涨 +${pct.toFixed(2)}% 但技术指标偏空（${ma5Result.label}），警惕冲高回落`);
+    } else if (pct < 0 && techNegative) {
+      coherenceNotes.push(`弱势下跌 ${pct.toFixed(2)}% 与技术面偏空一致，规避为宜`);
+    } else {
+      coherenceNotes.push(`行情${pct > 0 ? '上涨' : '下跌'} ${Math.abs(pct).toFixed(2)}%，技术面中性，等待方向确认`);
+    }
+  } else if (indDesc) {
+    coherenceNotes.push(`行情波动较小，技术面呈 ${indDesc.status === 'positive' ? '偏多' : indDesc.status === 'negative' ? '偏空' : '中性'}（${indDesc.fullLabel}）`);
+  }
+
+  // 2) 量价关系
+  if (pct > 0 && vr >= 1.2) {
+    coherenceNotes.push(`量比 ${vr.toFixed(1)} × 涨幅 +${pct.toFixed(2)}%：放量上攻，量价齐升，上涨具备量能支撑`);
+  } else if (pct > 0 && vr < 1.0) {
+    coherenceNotes.push(`涨幅 +${pct.toFixed(2)}% 但量比仅 ${vr.toFixed(1)}：缩量上涨，持续性存疑`);
+  } else if (pct < 0 && vr >= 1.2) {
+    coherenceNotes.push(`量比 ${vr.toFixed(1)} × 跌幅 ${pct.toFixed(2)}%：放量下挫，抛压沉重，回避`);
+  } else {
+    coherenceNotes.push(`量比 ${vr.toFixed(1)} 与涨跌 ${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% 量价关系平稳`);
+  }
+
+  // 3) AI 建议与补充数据的多维度一致性
+  const aiBuyLike = ['buy', 'add', 'hold'].includes(normalizedAction);
+  const aiSellLike = ['sell', 'reduce', 'avoid'].includes(normalizedAction);
+  if (aiBuyLike) {
+    if (techPositive && chipResult.status !== 'negative') {
+      coherenceNotes.push('AI 建议与技术面、筹码面方向一致，多维共振增强买入可信度');
+    } else if (techNegative || chipResult.status === 'negative') {
+      coherenceNotes.push('AI 建议偏多但技术/筹码面存在分歧，建议控制仓位、等待信号收敛');
+    } else {
+      coherenceNotes.push('AI 建议偏多，技术面中性，可作为轻仓试探依据');
+    }
+  } else if (aiSellLike) {
+    if (techNegative) {
+      coherenceNotes.push('AI 建议与技术面共同偏空，风险信号一致，回避为宜');
+    } else {
+      coherenceNotes.push('AI 建议偏空但技术面未同步走弱，需结合筹码变化确认');
+    }
+  }
+
+  // 4) 筹码配合（主力动向）
+  if (chip?.mainForceTrend === 'accumulating' && pct > 0) {
+    coherenceNotes.push('主力筹码吸筹迹象与上涨行情配合，筹码结构支持继续持有');
+  } else if (chip?.mainForceTrend === 'distributing' && pct > 0) {
+    coherenceNotes.push('上涨过程中出现主力派发迹象，谨防拉高出货');
+  }
 
   return {
     score, verdict, verdictLabel: cfg.label,
     riskLevel, riskLabel,
     timingAdvice: timingMap[verdict],
-    signals, isAligned, confidenceLabel,
+    signals, isAligned, coherenceNotes, confidenceLabel,
     color: cfg.color, haloColor: cfg.haloColor,
   };
 }

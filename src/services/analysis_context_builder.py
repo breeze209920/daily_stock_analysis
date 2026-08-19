@@ -17,7 +17,6 @@ from src.schemas.analysis_context_pack import (
     DataQuality,
 )
 
-
 _REALTIME_OVERLAY_WARNING = "intraday_realtime_overlay"
 _REALTIME_FALLBACK_WARNING = "realtime_provider_fallback"
 _FUNDAMENTAL_FAILED_REASON = "fundamental_pipeline_failed"

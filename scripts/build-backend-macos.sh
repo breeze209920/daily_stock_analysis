@@ -38,8 +38,8 @@ if ! "${PYTHON_BIN}" -m PyInstaller --version >/dev/null 2>&1; then
   "${PYTHON_BIN}" -m pip install --break-system-packages --resume-retries 100 -i https://pypi.tuna.tsinghua.edu.cn/simple pyinstaller
 fi
 
-log "Installing backend dependencies..."
-"${PYTHON_BIN}" -m pip install --break-system-packages --resume-retries 100 -i https://pypi.tuna.tsinghua.edu.cn/simple -r "${ROOT_DIR}/requirements.txt"
+log "Installing backend dependencies (skipped to avoid brew numpy conflict)..."
+# "${PYTHON_BIN}" -m pip install --break-system-packages --resume-retries 100 -i https://pypi.tuna.tsinghua.edu.cn/simple -r "${ROOT_DIR}/requirements.txt"
 
 log "Checking python-multipart availability..."
 "${PYTHON_BIN}" -c "import multipart, multipart.multipart"

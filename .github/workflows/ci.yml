@@ -76,6 +76,62 @@ jobs:
       - name: ✅ Offline test suite
         run: ./scripts/ci_gate.sh offline-tests
 
+  evaluation-baseline:
+    name: evaluation-baseline
+    runs-on: ubuntu-latest
+    needs: [ai-governance]
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v5
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: 📏 Evaluation baseline schema check
+        run: |
+          python3 scripts/eval_baseline.py --dry-run --out /tmp/baseline.json
+          python3 -c "
+          import json
+          d = json.load(open('/tmp/baseline.json'))
+          assert d['schema_version'] == 1, d
+          assert 'summary' in d and 'cumulative' in d['summary'], d
+          for h in ('short_term', 'medium_term'):
+              assert 'reverse_deviation_rate' in d['summary']['cumulative'][h], d
+          print('✅ evaluation baseline schema OK')
+          "
+      - name: 🚨 Evaluation gate thresholds self-test (3pp hit drop / 2pp reverse rise)
+        run: |
+          python3 - <<'PY'
+          import json
+          import sys
+          sys.path.insert(0, '.')
+          from scripts.eval_baseline import compare_metrics
+
+          def payload(hit, reverse):
+              return {"summary": {"cumulative": {"short_term": {
+                  "samples": 30, "directional": 30, "hit_rate": hit,
+                  "reverse_deviation_rate": reverse, "avg_return": 0.01}}}}
+
+          base = payload(60.0, 10.0)
+          assert compare_metrics(payload(56.0, 10.0), base), "命中率降 >3pp 未触发门禁"
+          assert compare_metrics(payload(60.0, 13.0), base), "反向偏离率升 >2pp 未触发门禁"
+          assert not compare_metrics(payload(59.0, 11.0), base), "小幅波动误报门禁"
+          assert not compare_metrics(payload(60.0, 10.0), base), "基线持平误报门禁"
+          print('✅ evaluation gate thresholds OK')
+          PY
+      - name: 📦 Committed evaluation baseline check
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          p = pathlib.Path('docs/eval-baseline/eval-baseline-latest.json')
+          assert p.exists(), '缺少 docs/eval-baseline/eval-baseline-latest.json'
+          d = json.load(open(p))
+          assert d['schema_version'] == 1, d
+          assert 'summary' in d and 'cumulative' in d['summary'], d
+          print('✅ committed evaluation baseline OK')
+          PY
+
   docker-build:
     name: docker-build
     runs-on: ubuntu-latest

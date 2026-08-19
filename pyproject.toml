@@ -26,3 +26,31 @@ skip = [".git", "__pycache__", ".env", "venv", ".venv"]
 [tool.bandit]
 exclude_dirs = ["tests", "test_*.py"]
 skips = ["B101"]  # assert 语句在测试中是允许的
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = [
+    ".git", "__pycache__", "build", "dist", "static", "data", "logs", "reports",
+    "node_modules", "venv", ".venv", "apps", "docs", "templates", "agent_config",
+    "strategies", "longbridge_tokens",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+ignore = ["B008", "B009", "B010", "B011", "B024", "B027", "B028", "B904"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/__init__.py" = ["F401"]  # 包 __init__ 再导出模式（re-export）为有意设计
+"tests/**" = ["E402"]  # 测试普遍使用 sys.path.insert 后导入的模式，为有意设计
+"main.py" = ["E402"]  # 启动前环境守卫（AlphaSift 适配器探活）后的导入为有意设计
+"api/app.py" = ["E402"]  # 中部导入块为有意设计（见文件内注释）
+"src/agent_src/memory/__init__.py" = ["E402"]  # 包内按存储后端分组的 re-export 导入
+"bot/platforms/feishu_stream.py" = ["E402"]  # 可选 SDK 守卫后的导入为有意设计
+"bot/platforms/dingtalk_stream.py" = ["E402"]  # 可选 SDK 守卫后的导入为有意设计
+"src/services/portfolio_service.py" = ["E402"]  # 避免与 data_provider 循环导入的延迟导入
+"src/feishu_doc.py" = ["F403", "F405"]  # lark SDK 无类型化 __all__，星号导入为官方推荐用法
+"src/services/kronos/model/kronos.py" = ["F403", "F405"]  # torch 模块星号 re-export 为有意设计
+
+# 说明：UP（pyupgrade 类型注解迁移，如 List->list / Optional->|None）违规约 1.1 万处，
+# 属独立专项（P2-后续），不纳入当前门禁，避免一次产生万行 diff 难以审查。

@@ -99,8 +99,8 @@ class MarketCommand(BotCommand):
 
         try:
             from src.core.trading_calendar import (
-                get_open_markets_today,
                 compute_effective_region,
+                get_open_markets_today,
             )
 
             open_markets = get_open_markets_today()
@@ -133,8 +133,8 @@ class MarketCommand(BotCommand):
                     )
                 return
 
-            from src.core.market_review_runtime import build_market_review_runtime
             from src.core.market_review import run_market_review
+            from src.core.market_review_runtime import build_market_review_runtime
 
             notifier, analyzer, search_service = build_market_review_runtime(
                 config,

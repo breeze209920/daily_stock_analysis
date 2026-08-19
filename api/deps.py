@@ -12,15 +12,14 @@ API 依赖注入模块
 
 from typing import Generator
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from sqlalchemy.orm import Session
 
-from src.storage import DatabaseManager
-from src.config import get_config, Config
-from src.services.system_config_service import SystemConfigService
-from src.services.runtime_scheduler import RuntimeSchedulerService
-from fastapi import HTTPException
 from src.auth import COOKIE_NAME, is_auth_enabled, verify_session
+from src.config import Config, get_config
+from src.services.runtime_scheduler import RuntimeSchedulerService
+from src.services.system_config_service import SystemConfigService
+from src.storage import DatabaseManager
 
 
 def require_admin(request: Request) -> None:

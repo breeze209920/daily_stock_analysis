@@ -36,15 +36,16 @@ logger = logging.getLogger(__name__)
 
 # 滚动窗口与保守门槛（样本不足 / 差异不足时不提案）
 DEFAULT_WINDOW_DAYS = 60
-MIN_SAMPLES = 40
-MIN_DELTA_PP = 5.0
+MIN_SAMPLES = int(os.getenv("WEIGHT_CAL_MIN_SAMPLES", "40"))
+MIN_DELTA_PP = float(os.getenv("WEIGHT_CAL_MIN_DELTA_PP", "3.5"))  # 原值5.0，降低灵敏度门槛
 STEP_LARGE_PP = 8.0
 DIMENSION_CAP = 2
 TOTAL_CAP = 6
 # 自动落地（env 开关 + 样本门槛）：WEIGHT_CALIBRATION_AUTO_APPLY=1 时，
 # 方向样本 >= MIN_TOTAL_SAMPLES 且存在非零提案才原子写入状态文件
 AUTO_APPLY_ENV = "WEIGHT_CALIBRATION_AUTO_APPLY"
-MIN_TOTAL_SAMPLES = 200
+# 原值200（约1个月），降至80（约2周）加速响应短期市场风格切换
+MIN_TOTAL_SAMPLES = int(os.getenv("WEIGHT_CAL_MIN_TOTAL_SAMPLES", "80"))
 # 参与权重微调的信号维度（climax 相关维度仅监控、不进权重提案）
 DIMENSIONS: Tuple[str, ...] = ("trend", "pattern", "divergence", "weekly", "macd2d", "candle_bias")
 # 短期（1 日）与中期（5 日）口径
@@ -299,7 +300,7 @@ class WeightCalibrationService:
 
     def _proposal_lines(self, report: Dict[str, Any]) -> list:
         lines: list = []
-        for horizon, term_key, name in ((HORIZON_1D, "short_term", "短期(1日)"), (HORIZON_5D, "medium_term", "中期(5日)")):
+        for _horizon, term_key, name in ((HORIZON_1D, "short_term", "短期(1日)"), (HORIZON_5D, "medium_term", "中期(5日)")):
             summary = report[term_key]["_summary"]
             if summary["proposal"]:
                 parts = "、".join(f"{DIMENSION_LABELS.get(k, k)}{v:+d}" for k, v in summary["proposal"].items())

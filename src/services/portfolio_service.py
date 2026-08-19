@@ -10,7 +10,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 _SNAPSHOT_CACHE_TTL_SEC = 5
@@ -21,8 +21,10 @@ from src.config import get_config
 from src.repositories.portfolio_repo import (
     DuplicateTradeDedupHashError,
     DuplicateTradeUidError,
-    PortfolioBusyError as RepoPortfolioBusyError,
     PortfolioRepository,
+)
+from src.repositories.portfolio_repo import (
+    PortfolioBusyError as RepoPortfolioBusyError,
 )
 
 logger = logging.getLogger(__name__)

@@ -73,7 +73,6 @@ vi.mock('../StockBarItem', () => ({
   StockBarItemComponent: (props: any) => <div>item:{props.item.stockName}</div>,
 }));
 
-vi.mock('../../screening/FastLockModal', () => ({ FastLockModal: () => null }));
 vi.mock('../../lockedStocks/TransactionLedgerModal', () => ({ TransactionLedgerModal: () => null }));
 
 const LOCKED = {
@@ -95,8 +94,8 @@ function baseItem(code: string, name: string, extra: Record<string, unknown> = {
   } as StockBarItemType;
 }
 
-const renderBar = (items: StockBarItemType[]) =>
-  render(<StockBar items={items} isLoading={false} onItemClick={vi.fn()} />);
+const renderBar = (items: StockBarItemType[], extraProps: Record<string, unknown> = {}) =>
+  render(<StockBar items={items} isLoading={false} onItemClick={vi.fn()} {...extraProps} />);
 
 describe('StockBar 实时风控预警', () => {
   beforeEach(() => {
@@ -231,10 +230,27 @@ describe('StockBar 实时风控预警', () => {
     await waitFor(() => {
       expect(screen.getAllByText((_, el) => el?.textContent?.includes('今日风控预警日志 (1)') ?? false).length).toBeGreaterThan(0);
     });
-    const clearBtn = screen.getByRole('button', { name: /清空/ });
+
+    const clearBtn = screen.getByText('清空');
     fireEvent.click(clearBtn);
+
     await waitFor(() => {
       expect(screen.queryByText(/今日风控预警日志/)).not.toBeInTheDocument();
     });
+  });
+
+  it('点击预警日志个股条目可打开该股控制台详情', async () => {
+    const onSelectAlertLog = vi.fn();
+    quotesRef.value = new Map([['600519', { price: 88, changePct: -3, volumeRatio: 1 }]]);
+    renderBar([baseItem('600519', '贵州茅台')], { onSelectAlertLog });
+
+    await waitFor(() => {
+      expect(notification.error).toHaveBeenCalledWith(expect.objectContaining({
+        message: expect.stringContaining('铁律止损'),
+      }));
+    });
+    const logEntry = await screen.findByRole('button', { name: /贵州茅台 \(600519\)/ });
+    fireEvent.click(logEntry);
+    expect(onSelectAlertLog).toHaveBeenCalledWith(expect.objectContaining({ code: '600519', name: '贵州茅台' }));
   });
 });

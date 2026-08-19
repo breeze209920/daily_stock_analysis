@@ -289,7 +289,11 @@ def load_skills_from_directory(directory: Union[str, Path]) -> List[Skill]:
         return []
 
     skills: List[Skill] = []
-    yaml_files = sorted(directory.glob("*.yaml")) + sorted(directory.glob("*.yml"))
+    yaml_files = [
+        fp
+        for fp in sorted(directory.glob("*.yaml")) + sorted(directory.glob("*.yml"))
+        if not fp.name.startswith(".")
+    ]
     markdown_files = sorted(directory.rglob("SKILL.md"))
 
     for filepath in yaml_files:

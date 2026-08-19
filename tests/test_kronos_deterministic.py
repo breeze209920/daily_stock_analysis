@@ -11,10 +11,7 @@ from src.core.kline_predictor import KLinePredictor, _seed_for
 from src.services.kronos.deterministic import (
     DETERMINISTIC_MODEL_TAG,
     FALLBACK_MODEL_TAG,
-    deterministic_forecast,
-    engine_forecast,
     engine_signal_snapshot,
-    fallback_forecast,
 )
 
 
@@ -92,8 +89,8 @@ class TestProjectPaths:
 
 
 def _monkeypatch_history(monkeypatch: pytest.MonkeyPatch, df: pd.DataFrame):
-    import src.services.kronos.service as kronos_service
     import src.services.kronos.deterministic as det
+    import src.services.kronos.service as kronos_service
 
     monkeypatch.setattr(kronos_service, "_prepare_history_df", lambda *a, **k: (df, "mock"))
     monkeypatch.setattr(

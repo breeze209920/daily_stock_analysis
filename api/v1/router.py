@@ -11,40 +11,60 @@ API v1 路由聚合
 
 from fastapi import APIRouter
 
+from api import locked_stocks
 from api.v1.endpoints import (
     agent,
     alerts,
     alphasift,
-    news,
-    news_link,
     analysis,
     auth,
+    call_auction,
     decision_signals,
+    dragon_catch,
+    evaluation_metrics,
+    grid,
     health,
     history,
     kline,
-    portfolio,
-    stocks,
-    value_assessment,
-    system_config,
-    usage,
-    screening,
-    weather,
-    pre_market,
     market_review,
-    trend_eval,
-    tracked_prediction,
-    watchlist,
-    notifications,
     market_watch,
-    broker_ths,
+    news,
+    news_link,
+    notifications,
+    portfolio,
+    portfolio_exposure,
+    playbook,
+    pre_market,
+    recommendation,
+    reconciliation,
+    risk,
+    robot,
+    screening,
+    shadow_trading,
+    stock_categories,
+    stocks,
     system_cache,
+    system_config,
+    system_tree,
+    system_version,
+    tracked_prediction,
+    trend_eval,
+    usage,
+    value_assessment,
+    watchlist,
+    weather,
+    weight_trend_logs,
 )
-from api import locked_stocks
 
 # 创建 v1 版本主路由。
 # /api/v1 前缀在 api.app 挂载，避免新版 FastAPI 误判子路由 "" 为 empty path。
 router = APIRouter()
+
+router.include_router(
+    stock_categories.router,
+    prefix="/stock-categories",
+    tags=["Stock Categories"],
+)
 
 router.include_router(
     auth.router,
@@ -57,6 +77,20 @@ router.include_router(
 )
 router.include_router(
     system_cache.router, prefix="/system/cache", tags=["System-Cache"]
+)
+router.include_router(
+    system_version.router, prefix="/system/version", tags=["System"]
+)
+
+router.include_router(
+    system_tree.router, prefix="/system/tree", tags=["System"]
+)
+router.include_router(
+    evaluation_metrics.router, prefix="/evaluation", tags=["Evaluation"]
+)
+router.include_router(
+    playbook.router,
+    tags=["操盘作战指引 (Playbook)"],
 )
 router.include_router(
     pre_market.router,
@@ -194,7 +228,57 @@ router.include_router(
 )
 
 router.include_router(
-    broker_ths.router,
-    prefix="/broker/ths",
-    tags=["Broker"],
+    risk.router,
+    tags=["Risk"],
 )
+
+router.include_router(
+    shadow_trading.router,
+    prefix="/shadow-trading",
+    tags=["Shadow Trading"],
+)
+
+router.include_router(
+    portfolio_exposure.router,
+    prefix="/portfolio-exposure",
+    tags=["Portfolio Exposure"],
+)
+
+router.include_router(
+    recommendation.router,
+    prefix="/recommendation",
+    tags=["Recommendation"],
+)
+
+router.include_router(
+    robot.router,
+    prefix="/robot",
+    tags=["Robot"],
+)
+
+router.include_router(
+    grid.router,
+    tags=["Grid & Unwinding"],
+)
+
+router.include_router(
+    call_auction.router,
+    tags=["Call Auction"],
+)
+
+router.include_router(
+    dragon_catch.router,
+    tags=["Dragon Catch"],
+)
+
+router.include_router(
+    weight_trend_logs.router,
+    tags=["Weight Trend Logs"],
+)
+
+router.include_router(
+    reconciliation.router,
+    prefix="/reconciliation",
+    tags=["Reconciliation"],
+)
+

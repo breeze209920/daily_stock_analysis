@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import json
-from datetime import date, datetime
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -149,7 +149,7 @@ def test_save_records_force_overrides(pv_db) -> None:
 
 def test_is_hit_direction_mapping(pv_db) -> None:
     service = PredictionVerificationService(db_manager=pv_db)
-    with pv_db.get_session() as session:
+    with pv_db.get_session():
         up = StockPredictionRecord(code="A", record_date=date(2026, 8, 5), close=10.0,
                                    short_direction="看多", medium_direction="看多")
         down = StockPredictionRecord(code="B", record_date=date(2026, 8, 5), close=10.0,

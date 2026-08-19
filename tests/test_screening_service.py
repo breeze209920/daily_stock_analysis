@@ -103,7 +103,7 @@ class TestAggregatePriceFilter:
         ]
         chat = AsyncMock(return_value=str(payload).replace("'", '"'))
         # 并发拉取行情：按 code 查 dict，避免列表 side_effect 的顺序依赖
-        quotes_map = {p["code"]: _fake_quote(p["code"], price=price) for p, price in zip(payload, prices)}
+        quotes_map = {p["code"]: _fake_quote(p["code"], price=price) for p, price in zip(payload, prices, strict=False)}
         with patch("src.services.screening_service.llm_manager.chat", chat), \
              patch("src.services.kline_service.fetch_realtime_quote", side_effect=lambda code: quotes_map[code]):
             return _run(service._aggregate_results(
@@ -408,20 +408,23 @@ class TestEvaluationAgeGate:
 
     def test_fresh_task_below_gate(self):
         from datetime import datetime, timedelta
-        from api.v1.endpoints.screening import _screening_task_age_days, MIN_EVALUATION_AGE_DAYS
+
+        from api.v1.endpoints.screening import MIN_EVALUATION_AGE_DAYS, _screening_task_age_days
         now = datetime.utcnow()
         age = _screening_task_age_days(now - timedelta(days=2), now_utc=now)
         assert age is not None and age < MIN_EVALUATION_AGE_DAYS
 
     def test_mature_task_above_gate(self):
         from datetime import datetime, timedelta
-        from api.v1.endpoints.screening import _screening_task_age_days, MIN_EVALUATION_AGE_DAYS
+
+        from api.v1.endpoints.screening import MIN_EVALUATION_AGE_DAYS, _screening_task_age_days
         now = datetime.utcnow()
         age = _screening_task_age_days(now - timedelta(days=5), now_utc=now)
         assert age is not None and age >= MIN_EVALUATION_AGE_DAYS
 
     def test_string_created_at_parsed(self):
         from datetime import datetime, timedelta
+
         from api.v1.endpoints.screening import _screening_task_age_days
         now = datetime.utcnow()
         created_str = (now - timedelta(days=4)).isoformat()
@@ -430,6 +433,7 @@ class TestEvaluationAgeGate:
 
     def test_tz_aware_created_at_normalized(self):
         from datetime import datetime, timedelta, timezone
+
         from api.v1.endpoints.screening import _screening_task_age_days
         now = datetime.utcnow()
         created = (now - timedelta(days=4)).replace(tzinfo=timezone.utc)

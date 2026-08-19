@@ -12,14 +12,14 @@
 支持历史数据回补。
 """
 
-from typing import Dict, Any, Optional
-from datetime import datetime, timedelta
-import time
 import statistics
+import time
+from datetime import datetime, timedelta
+from typing import Any, Dict, Optional
 
 from src.agent_core.base import BaseTask
+from src.agent_core.managers import analysis_manager, data_source_manager, mongo_manager
 from src.agent_core.settings import settings
-from src.agent_core.managers import data_source_manager, mongo_manager, analysis_manager
 
 
 class DailyStatsTask(BaseTask):
@@ -188,7 +188,6 @@ class DailyStatsTask(BaseTask):
         self.logger.debug(f"Daily stats computed: {time.time()-t2:.2f}s")
 
         # 5. 情绪周期分析
-        t3 = time.time()
         prev_stats = await mongo_manager.find_one(
             "daily_stats",
             {"trade_date": {"$lt": trade_date}},

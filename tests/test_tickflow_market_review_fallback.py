@@ -3,7 +3,9 @@
 
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -56,23 +58,43 @@ class TestTickFlowMarketReviewFallback(unittest.TestCase):
         # 本地 TTL 缓存按 region/date 共享：清空保证每次断言真实触发数据源
         DataFetcherManager.clear_main_indices_cache_for_tests()
         DataFetcherManager.clear_market_stats_cache_for_tests()
+        # 指数快照写入路径隔离到临时目录，避免测试行污染真实 data/cache 快照
+        # （2026-08-15 排查 08-14 指数段缺失根因：code-only 退化行曾由旧测试写入生产快照）
+        self._snapshot_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._snapshot_dir.cleanup)
+        snapshot_patcher = patch.object(
+            DataFetcherManager,
+            "_main_indices_snapshot_path",
+            Path(self._snapshot_dir.name) / "main_indices_snapshot.json",
+        )
+        snapshot_patcher.start()
+        self.addCleanup(snapshot_patcher.stop)
+        # 口径对齐 hook 由独立单测覆盖；此处屏蔽避免真实仓库影响 fallback 断言
+        self._align_patcher = patch(
+            "src.services.market_stats_alignment.align_market_stats",
+            side_effect=lambda data, **kwargs: data,
+        )
+        self._align_patcher.start()
+        self.addCleanup(self._align_patcher.stop)
 
     def test_manager_prefers_tickflow_indices_when_available(self):
         manager = DataFetcherManager.__new__(DataFetcherManager)
-        fallback = _DummyFetcher("AkshareFetcher", indices=[{"code": "fallback"}])
+        fallback = _DummyFetcher("AkshareFetcher", indices=[
+            {"code": "fallback", "name": "上证指数", "current": 3927.17}])
         manager._fetchers = [fallback]
         manager._get_tickflow_fetcher = lambda: _DummyTickFlowFetcher(
-            indices=[{"code": "000001"}]
+            indices=[{"code": "000001", "name": "上证指数", "current": 3927.17}]
         )
 
         data = DataFetcherManager.get_main_indices(manager, region="cn")
 
-        self.assertEqual(data, [{"code": "000001"}])
+        self.assertEqual(data, [{"code": "000001", "name": "上证指数", "current": 3927.17}])
         self.assertEqual(fallback.index_calls, 0)
 
     def test_manager_falls_back_when_tickflow_indices_fail(self):
         manager = DataFetcherManager.__new__(DataFetcherManager)
-        fallback = _DummyFetcher("AkshareFetcher", indices=[{"code": "fallback"}])
+        fallback = _DummyFetcher("AkshareFetcher", indices=[
+            {"code": "fallback", "name": "上证指数", "current": 3927.17}])
         manager._fetchers = [fallback]
         manager._get_tickflow_fetcher = lambda: _DummyTickFlowFetcher(
             error=RuntimeError("tickflow down")
@@ -80,12 +102,13 @@ class TestTickFlowMarketReviewFallback(unittest.TestCase):
 
         data = DataFetcherManager.get_main_indices(manager, region="cn")
 
-        self.assertEqual(data, [{"code": "fallback"}])
+        self.assertEqual(data, [{"code": "fallback", "name": "上证指数", "current": 3927.17}])
         self.assertEqual(fallback.index_calls, 1)
 
     def test_manager_falls_back_when_tickflow_indices_missing(self):
         manager = DataFetcherManager.__new__(DataFetcherManager)
-        fallback = _DummyFetcher("AkshareFetcher", indices=[{"code": "fallback"}])
+        fallback = _DummyFetcher("AkshareFetcher", indices=[
+            {"code": "fallback", "name": "上证指数", "current": 3927.17}])
         manager._fetchers = [fallback]
         manager._get_tickflow_fetcher = lambda: _DummyTickFlowFetcher(
             indices=None
@@ -93,12 +116,13 @@ class TestTickFlowMarketReviewFallback(unittest.TestCase):
 
         data = DataFetcherManager.get_main_indices(manager, region="cn")
 
-        self.assertEqual(data, [{"code": "fallback"}])
+        self.assertEqual(data, [{"code": "fallback", "name": "上证指数", "current": 3927.17}])
         self.assertEqual(fallback.index_calls, 1)
 
     def test_manager_skips_tickflow_for_non_cn_indices(self):
         manager = DataFetcherManager.__new__(DataFetcherManager)
-        fallback = _DummyFetcher("YfinanceFetcher", indices=[{"code": "^GSPC"}])
+        fallback = _DummyFetcher("YfinanceFetcher", indices=[
+            {"code": "^GSPC", "name": "标普500", "current": 5500.0}])
         manager._fetchers = [fallback]
         manager._get_tickflow_fetcher = lambda: self.fail(
             "TickFlow should not be called for non-CN indices"
@@ -106,7 +130,7 @@ class TestTickFlowMarketReviewFallback(unittest.TestCase):
 
         data = DataFetcherManager.get_main_indices(manager, region="us")
 
-        self.assertEqual(data, [{"code": "^GSPC"}])
+        self.assertEqual(data, [{"code": "^GSPC", "name": "标普500", "current": 5500.0}])
         self.assertEqual(fallback.index_calls, 1)
 
     def test_manager_falls_back_when_tickflow_market_stats_fails(self):

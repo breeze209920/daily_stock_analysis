@@ -1,5 +1,4 @@
-import type React from 'react';
-import { useEffect, useMemo, useState, lazy, Suspense, useRef } from 'react';
+import React, { useMemo, useState, useEffect, lazy, Suspense } from 'react';
 import type { AnalysisReport, HistoryItem, StockHistoryFilters, StockHistoryRange } from '../../types/analysis';
 import { getSentimentColor } from '../../types/analysis';
 import {
@@ -13,14 +12,20 @@ import { Badge, Button, Card } from '../common';
 import { DashboardStateBlock } from '../dashboard';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import type { UiTextKey } from '../../i18n/uiText';
-import { klineApi } from '../../api/kline';
-import type { KLinePeriod, KLinePeriodData, ChipDistributionInfo } from '../../api/kline';
-import { lockedStocksApi } from '../../api/lockedStocks';
-import { areStockCodesEquivalent } from '../../utils/stockCode';
+import type { KLinePeriod } from '../../api/kline';
+import { useKLineExplore } from '../../hooks/useKLineExplore';
+import { KLINE_PERIOD_LABELS } from '../../utils/klineChartShared';
 import { PredictionPanel } from '../common/PredictionPanel';
-import { executeFastLock } from '../../utils/fastLock';
+import { StockLockActionModal } from '../lockedStocks/StockLockActionModal';
 import { useT0Store } from '../../stores/t0Store';
 import { ChevronDown, ChevronUp, Sparkles, Target } from 'lucide-react';
+import { stockCategoryApi } from '../../api/stockCategory';
+import type { StockCategoryItem, StockCategoryTag as StockCategoryTagType } from '../../types/stockCategory';
+import { StockCategoryTag } from '../category/StockCategoryTag';
+import { resolveStockCategoryTag } from '../../utils/stockCategoryHelper';
+import { CallAuctionBadge } from '../auction/CallAuctionBadge';
+import { callAuctionApi } from '../../api/callAuction';
+import type { CallAuctionEvaluation } from '../../types/callAuction';
 
 // K 线图表懒加载，避免影响首屏渲染
 const MultiPeriodKLineChart = lazy(() =>
@@ -202,22 +207,20 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
   const { t } = useUiLanguage();
   const currentRecordId = report.meta.id;
   const [selectedRecordId, setSelectedRecordId] = useState(currentRecordId);
+  const [lockModalVisible, setLockModalVisible] = useState(false);
   const actionLabels = useMemo(() => buildDecisionActionLabelMap(t), [t]);
   const summary = useMemo(
     () => summarizeView(items, report, t, actionLabels, currentRecordId),
     [actionLabels, currentRecordId, items, report, t],
   );
 
-  // ── K 线数据状态 ──────────────────────────────────────────────────────
+  // ── K 线数据（共享数据层 useKLineExplore，与 K 线抽屉同口径）──────────
   const stockCode = report.meta.stockCode;
-  const [klinePeriods, setKlinePeriods] = useState<KLinePeriodData[]>([]);
-  const [costPrice, setCostPrice] = useState<number | null>(null);
-  const [klineChip, setKlineChip] = useState<ChipDistributionInfo | undefined>(undefined);
-  const [klineLatestAction, setKlineLatestAction] = useState<string | undefined>(undefined);
-  const [klineActivePeriod, setKlineActivePeriod] = useState<KLinePeriod>('1min');
-  const [klineLoading, setKlineLoading] = useState(false);
-  const [klineError, setKlineError] = useState<string | null>(null);
-  const klineLoadedRef = useRef<Set<KLinePeriod>>(new Set());
+  const {
+    periods: klinePeriods, chip: klineChip, latestAction: klineLatestAction,
+    activePeriod: klineActivePeriod, loading: klineLoading, error: klineError,
+    costPrice, loadPeriod: handleKlinePeriodChange,
+  } = useKLineExplore({ stockCode, skipMarket: true });
   const [showForecast, setShowForecast] = useState(false);
 
   const isT0Enabled = useT0Store((s) => (stockCode ? s.isT0(stockCode) : false));
@@ -231,55 +234,34 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
     return bars.length > 0 ? Number(bars[bars.length - 1].close ?? 0) : 0;
   }, [klinePeriods]);
 
-  // 拉取当前股票持仓买入价（用于 K 线买入成本线）
+  // ── 股票分类标签与早盘竞价形态 ──
+  const [categoryTag, setCategoryTag] = useState<StockCategoryTagType | null>(null);
+  const [categories, setCategories] = useState<StockCategoryItem[]>([]);
+  const [auctionEval, setAuctionEval] = useState<CallAuctionEvaluation | null>(null);
+
   useEffect(() => {
     if (!stockCode || stockCode === 'MARKET') return;
-    let mounted = true;
-    lockedStocksApi.getLockedStocks('active')
-      .then((res) => {
-        if (!mounted || !res?.data) return;
-        const item = res.data.find((s) => areStockCodesEquivalent(s.code, stockCode));
-        setCostPrice(item && item.buy_price > 0 ? item.buy_price : null);
-      })
-      .catch(() => { /* 未持仓/接口异常时忽略，不显示成本线 */ });
-    return () => { mounted = false; };
+    stockCategoryApi.getCategories(true).then(setCategories).catch(() => {});
+    stockCategoryApi.getBatchTags([stockCode]).then((tags) => {
+      if (tags[stockCode]) setCategoryTag(tags[stockCode]);
+    }).catch(() => {});
+    callAuctionApi.getEvaluation(stockCode).then((res) => {
+      if (res) setAuctionEval(res);
+    }).catch(() => {});
   }, [stockCode]);
 
-  // 挂载后默认加载分时 + 日线
-  useEffect(() => {
-    if (!stockCode) return;
-    
-    const timeoutId = window.setTimeout(() => {
-      setKlineLoading(true);
-      setKlineError(null);
-    }, 0);
+  const reportStockName = report.meta.stockName;
+  const reportIndustry = (report.meta as Record<string, any>)?.industry;
 
-    klineApi
-      .getMultiPeriodKLine(stockCode, { periods: ['1min', 'day'], withAnnotations: true })
-      .then((resp) => {
-        setKlinePeriods(resp.periods);
-        setKlineChip(resp.chip ?? undefined);
-        setKlineLatestAction(resp.latestAction ?? undefined);
-        klineLoadedRef.current = new Set(['1min', 'day']);
-      })
-      .catch((err) => setKlineError(err instanceof Error ? err.message : 'K 线数据获取失败'))
-      .finally(() => setKlineLoading(false));
-
-    return () => window.clearTimeout(timeoutId);
-  }, [stockCode]);
-
-  const handleKlinePeriodChange = (p: KLinePeriod) => {
-    setKlineActivePeriod(p);
-    if (!stockCode || klineLoadedRef.current.has(p)) return;
-    setKlineLoading(true);
-    const loaded = Array.from(klineLoadedRef.current) as KLinePeriod[];
-    klineApi
-      .getMultiPeriodKLine(stockCode, { periods: [...loaded, p], withAnnotations: true })
-      .then((resp) => { setKlinePeriods(resp.periods); klineLoadedRef.current.add(p); })
-      .catch((err: unknown) => { setKlineError(err instanceof Error ? err.message : 'K 线数据加载失败'); })
-      .finally(() => setKlineLoading(false));
-  };
-
+  const resolvedCategoryTag = useMemo(() => {
+    return resolveStockCategoryTag({
+      stockCode: stockCode,
+      stockName: reportStockName,
+      industry: reportIndustry,
+      categoryTag: categoryTag,
+      categories: categories,
+    });
+  }, [stockCode, reportStockName, reportIndustry, categoryTag, categories]);
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -292,7 +274,27 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
               </svg>
             </div>
             <div>
-              <h2 className="text-2xl font-bold text-foreground">{t('stockTrend.title')}</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-2xl font-bold text-foreground">{t('stockTrend.title')}</h2>
+                {resolvedCategoryTag && (
+                  <StockCategoryTag
+                    tag={resolvedCategoryTag}
+                    stockCode={stockCode}
+                    stockName={report.meta.stockName}
+                    editable={true}
+                    categories={categories}
+                    onCategoryChanged={setCategoryTag}
+                    size="md"
+                  />
+                )}
+                {auctionEval && (
+                  <CallAuctionBadge
+                    evaluation={auctionEval}
+                    stockCode={stockCode}
+                    size="sm"
+                  />
+                )}
+              </div>
               <p className="mt-1 text-sm text-secondary-text">
                 {report.meta.stockName || report.meta.stockCode} · {report.meta.stockCode}
               </p>
@@ -371,7 +373,7 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
                   </button>
                   <button
                     type="button"
-                    onClick={() => void executeFastLock({ stockCode, stockName: report.meta.stockName || stockCode, currentPrice: latestClose })}
+                    onClick={() => setLockModalVisible(true)}
                     className="flex items-center gap-1 rounded-lg bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/40 px-2 py-1 text-[11px] font-medium transition-all hover:bg-amber-500/25"
                   >
                     💼 标记买入
@@ -379,14 +381,7 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
                 </div>
               </div>
               <div className="flex flex-wrap gap-1 text-xs">
-                {([
-                  { p: '1min' as KLinePeriod, label: '分时' },
-                  { p: '5min' as KLinePeriod, label: '5分' },
-                  { p: '15min' as KLinePeriod, label: '15分' },
-                  { p: 'day' as KLinePeriod, label: '日K' },
-                  { p: 'week' as KLinePeriod, label: '周K' },
-                  { p: 'month' as KLinePeriod, label: '月K' },
-                ]).map(({ p, label }) => (
+                {(['1min', '5min', '15min', 'day', 'week', 'month'] as KLinePeriod[]).map((p) => (
                   <button
                     key={p} type="button"
                     onClick={() => handleKlinePeriodChange(p)}
@@ -396,7 +391,7 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
                         : 'text-secondary-text hover:bg-hover hover:text-foreground'
                     }`}
                   >
-                    {label}
+                    {KLINE_PERIOD_LABELS[p]}
                   </button>
                 ))}
                 {klineLoading && (
@@ -593,6 +588,14 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
         </>
       )}
 
+      <StockLockActionModal
+        visible={lockModalVisible && !!stockCode}
+        stockCode={stockCode || ''}
+        stockName={report.meta.stockName || stockCode || ''}
+        currentPrice={latestClose}
+        onClose={() => setLockModalVisible(false)}
+        onChanged={() => undefined}
+      />
     </div>
   );
 };

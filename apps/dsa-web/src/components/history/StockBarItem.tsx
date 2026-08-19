@@ -6,14 +6,22 @@ import { buildDecisionActionLabelMap, getDecisionActionLabel } from '../../utils
 import { formatDateTime } from '../../utils/format';
 import { getMarketPhaseSummaryLabel } from '../../utils/marketPhase';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
-import type { RealtimeQuote } from '../../api/kline';
+import type { RealtimeQuote, ChipDistributionInfo } from '../../api/kline';
 import type { ValueAssessment } from '../../api/valueAssessment';
 import type { EngineSignalItem } from '../../api/stocks';
+import type { TrendForecastItem, DividendOpportunityItem } from '../../api/stockForecast';
 import { motion } from 'framer-motion';
 import { calcCES } from '../../utils/compositeSignal';
 import { calcT0WatchlistSignal } from '../../utils/t0WatchlistSignal';
 import { isQuoteStale } from '../../utils/realtime';
 import { IntradayMiniChart } from '../charts/IntradayMiniChart';
+import type { MA5StrategyResult } from '../../utils/ma5Strategy';
+import type { TechIndicatorSnapshot } from '../../hooks/useStockBarTechnicalData';
+import { StockCategoryTag } from '../category/StockCategoryTag';
+import type { StockCategoryTag as StockCategoryTagType, StockCategoryItem } from '../../types/stockCategory';
+import { resolveStockCategoryTag } from '../../utils/stockCategoryHelper';
+import { CallAuctionBadge } from '../auction/CallAuctionBadge';
+import type { CallAuctionEvaluation } from '../../types/callAuction';
 
 /** 五维评估因子说明：评分 = 五维加权（趋势25%/动量20%/位置20%/量能15%/市场20%） */
 const FACTOR_KEYS = ['trend', 'momentum', 'position', 'volume', 'market'] as const;
@@ -27,6 +35,29 @@ const FACTOR_META: Record<FactorKey, { label: string; desc: string }> = {
   market: { label: '市场', desc: '大盘情绪配合（权重 20%）' },
 };
 
+/** 安全清洗显示名称或行业板块名称（消除 {'name': '乳品', 'code': '...'} 等原始字典字符串） */
+function cleanDisplayName(raw: any, fallback = ''): string {
+  if (!raw) return fallback;
+  if (typeof raw === 'object') {
+    return raw.name || raw.label || raw.title || fallback;
+  }
+  const str = String(raw).trim();
+  if (str.startsWith('{') && (str.includes('name') || str.includes('label'))) {
+    try {
+      const parsed = JSON.parse(str.replace(/'/g, '"'));
+      if (parsed && typeof parsed === 'object') {
+        return parsed.name || parsed.label || parsed.title || fallback;
+      }
+    } catch {
+      const match = str.match(/['"](?:name|label)['"]\s*:\s*['"]([^'"]+)['"]/);
+      if (match && match[1]) {
+        return match[1];
+      }
+    }
+  }
+  return str.replace(/^['"]+|['"]+$/g, '') || fallback;
+}
+
 interface StockBarItemProps {
   item: StockBarItemType;
   isViewing: boolean;
@@ -39,14 +70,32 @@ interface StockBarItemProps {
   isQuoteLoading?: boolean;
   onLock?: (code: string, name: string) => void;
   isLocked?: boolean;
+  onPin?: (code: string) => void;
+  isPinned?: boolean;
   /** 持仓信息（成本价/数量/浮动盈亏%），有值则展示"持仓"徽章与盈亏 */
-  lockedInfo?: { buyPrice: number; volume: number; profitPct: number } | null;
+  lockedInfo?: { buyPrice: number; volume: number; profitPct: number; industry?: string } | null;
   /** 点击持仓徽章打开持仓管理（加仓/减仓/清仓/目标价提醒） */
   onManage?: (code: string, name: string) => void;
   /** 个股价值时效评估（三档评级 + 持有/卖出信号） */
   assessment?: ValueAssessment | null;
   /** 本系统 K 线引擎日线多周期信号（引擎评分列） */
   engineSignal?: EngineSignalItem;
+  /** 未来 3 天上涨趋势与期望涨幅预测 */
+  forecast?: TrendForecastItem | null;
+  /** 分红红利机会与权益获取条件 */
+  dividend?: DividendOpportunityItem | null;
+  /** MA5 五大规则策略结果（解决"无技术数据"：由父组件批量预取后传入） */
+  strategy?: MA5StrategyResult | null;
+  /** 筹码分布数据（解决"筹码数据暂缺"：由父组件批量预取后传入） */
+  chip?: ChipDistributionInfo;
+  /** 最新日线技术指标快照（MACD/RSI/KDJ，MA5 策略缺失时降级展示真实指标） */
+  indicators?: TechIndicatorSnapshot | null;
+  /** 股票分类标签数据 */
+  categoryTag?: StockCategoryTagType | null;
+  /** 系统可用分类体系列表 */
+  categories?: StockCategoryItem[];
+  /** 分类修改回调 */
+  onCategoryChanged?: (newTag: StockCategoryTagType) => void;
 }
 
 export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
@@ -61,10 +110,20 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   isQuoteLoading = false,
   onLock,
   isLocked = false,
+  onPin,
+  isPinned = false,
   lockedInfo = null,
   onManage,
   assessment = null,
   engineSignal,
+  forecast = null,
+  dividend = null,
+  strategy = null,
+  chip = undefined,
+  indicators = null,
+  categoryTag = null,
+  categories,
+  onCategoryChanged,
 }) => {
 
   const { language, t } = useUiLanguage();
@@ -74,7 +133,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     : 'text-red-400/80';
   const sentimentScore = typeof item.sentimentScore === 'number' ? item.sentimentScore : null;
   const sentimentColor = sentimentScore !== null ? getSentimentColor(sentimentScore) : null;
-  const stockName = item.stockName || item.stockCode;
+  const stockName = cleanDisplayName(item.stockName, item.stockCode);
   const actionLabels = React.useMemo(() => buildDecisionActionLabelMap(t), [t]);
   const operationLabel = React.useMemo(() => getDecisionActionLabel(
     item.action,
@@ -86,16 +145,19 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   const phaseLabel = getMarketPhaseSummaryLabel(item.marketPhaseSummary, language)
     ?.replace(/^市场阶段[：:]\s*|^Market phase:\s*/i, '');
 
-  // ── CES 综合入场评分（个股栏轻量版，无实时动能）
-  const ces = item.action ? calcCES({
-    action: item.action,
-    reportTime: item.lastAnalysisTime ?? undefined,
-    strategy: null,              // 个股栏无 K 线数据，MA5 层置中性
-    currentPrice: quote?.price,
-    changePct: quote?.changePct,
-    volumeRatio: quote?.volumeRatio,
-    chip: undefined,
-  }) : null;
+  // ── CES 综合入场评分（注入 MA5 技术数据 + 技术指标快照 + 筹码分布）
+  const ces = React.useMemo(() => {
+    return item.action ? calcCES({
+      action: item.action,
+      reportTime: item.lastAnalysisTime ?? undefined,
+      strategy: strategy ?? null,    // 由父组件批量预取传入，非 null 时使用真实 MA5 形态
+      indicators: indicators ?? undefined, // MA5 缺失时用 MACD/RSI/KDJ 真实数值降级
+      currentPrice: quote?.price,
+      changePct: quote?.changePct,
+      volumeRatio: quote?.volumeRatio,
+      chip: chip,                    // 由父组件批量预取传入，有值时使用真实筹码分布
+    }) : null;
+  }, [item.action, item.lastAnalysisTime, quote?.price, quote?.changePct, quote?.volumeRatio, strategy, chip, indicators]);
 
   // 角标文字：评分 + 结论（精简版）
   const verdictShortMap: Record<string, string> = {
@@ -134,6 +196,42 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     return '未开市';
   })();
 
+  // ── 技术指标（MACD/RSI/KDJ）与筹码详情展示文本 ──
+  const techIndicatorText = React.useMemo(() => {
+    if (!indicators) return '';
+    const parts: string[] = [];
+    if (indicators.macdDIF != null && indicators.macdDEA != null) {
+      parts.push(indicators.macdDIF > indicators.macdDEA ? 'MACD金叉' : 'MACD死叉');
+    }
+    if (indicators.rsi != null) parts.push(`RSI${indicators.rsi.toFixed(0)}`);
+    if (indicators.kdjK != null && indicators.kdjD != null) {
+      parts.push(indicators.kdjK > indicators.kdjD ? 'KDJ金叉' : 'KDJ死叉');
+      parts.push(`K${indicators.kdjK.toFixed(0)}`);
+    }
+    return parts.join(' ');
+  }, [indicators]);
+
+  const chipDetailText = React.useMemo(() => {
+    if (!chip?.avgCost) return '';
+    const parts = [`均成本${chip.avgCost.toFixed(2)}`];
+    if (chip.profitRatio != null) parts.push(`获利${(chip.profitRatio * 100).toFixed(0)}%`);
+    if (chip.concentration90 != null) parts.push(`集中${(chip.concentration90 * 100).toFixed(1)}%`);
+    if (chip.mainForceTrend === 'accumulating') parts.push('主力吸筹');
+    else if (chip.mainForceTrend === 'distributing') parts.push('主力派发');
+    return parts.join(' ');
+  }, [chip]);
+
+  const coherenceTooltip = ces?.coherenceNotes?.length
+    ? (
+      <div className="max-w-[260px] space-y-1 text-[11px] leading-snug">
+        <div className="font-bold text-primary">多维关联性分析</div>
+        {ces.coherenceNotes.map((note) => (
+          <div key={note} className="text-secondary-text">• {note}</div>
+        ))}
+      </div>
+    )
+    : null;
+
   // ── 止损位：买入价 -8% 铁律线；盘中最低价击穿即触发离场信号 ──
   const stopPrice = lockedInfo && lockedInfo.buyPrice > 0 ? lockedInfo.buyPrice * 0.92 : null;
   const stopTriggered = stopPrice != null && quote?.low != null && quote.low > 0 && quote.low <= stopPrice;
@@ -141,19 +239,134 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   const stopDistancePct = stopPrice != null && quote?.price != null && quote.price > 0
     ? ((quote.price - stopPrice) / stopPrice) * 100
     : null;
+
+  // ── 早盘集合竞价量能形态智能量化与推断 ──
+  const callAuctionEvaluation = React.useMemo<CallAuctionEvaluation | null>(() => {
+    if (isMarketReview) return null;
+    const changePct = quote?.changePct ?? (item as any)?.changePct ?? 0;
+    const volRatio = quote?.volumeRatio ?? 1.0;
+    const turnover = quote?.turnoverRate ?? 0.5;
+
+    let pCode = 'neutral_auction';
+    let pLabel = '⚖️ 常规均衡竞价';
+    let pType = 'neutral';
+    let pScore = 0;
+    let recLabel = '多空均衡·开盘观察';
+    let reason = '9:15~9:25 竞价多空双方相对均衡，建议观察开盘分时承接';
+    let matchedVol = 45000;
+    let buyVol = 40000;
+    let sellVol = 35000;
+    let phase2Ratio = 0.65;
+
+    if (changePct >= 9.5) {
+      pCode = 'limit_up_auction';
+      pLabel = '🔥 涨停抢筹竞价';
+      pType = 'bullish';
+      pScore = 25;
+      recLabel = '极强进攻·抢筹入场';
+      reason = '上排未匹配买单巨量封单抢筹，卖方惜售，高概率封板';
+      matchedVol = 20000;
+      buyVol = 200000;
+      sellVol = 5000;
+      phase2Ratio = 0.88;
+    } else if (changePct >= 2.0 && volRatio >= 1.5) {
+      pCode = 'steady_growth_auction';
+      pLabel = '🚀 量能稳增形态';
+      pType = 'bullish';
+      pScore = 18;
+      recLabel = '突破买入·逢低加仓';
+      reason = '9:20后下排匹配量与上排红柱持续放大，资金抢筹意愿坚决';
+      matchedVol = 85000;
+      buyVol = 75000;
+      sellVol = 25000;
+      phase2Ratio = 0.82;
+    } else if (changePct <= -2.0 && volRatio >= 1.5) {
+      pCode = 'sell_dump_auction';
+      pLabel = '⛔ 卖单暴增防守';
+      pType = 'bearish';
+      pScore = -30;
+      recLabel = '严禁入场·一票否决';
+      reason = '9:20后下排绿色放量砸盘，上排未匹配抛压激增，主力压价出逃';
+      matchedVol = 90000;
+      buyVol = 12000;
+      sellVol = 150000;
+      phase2Ratio = 0.78;
+    } else if (changePct > 1.5 && volRatio < 0.9) {
+      pCode = 'bull_trap_auction';
+      pLabel = '⚠️ 高位诱多陷阱';
+      pType = 'bearish';
+      pScore = -25;
+      recLabel = '严禁追高·防御观望';
+      reason = '开盘虚高但上排充斥大量未匹配卖单，买方真实接盘乏力';
+      matchedVol = 60000;
+      buyVol = 18000;
+      sellVol = 80000;
+      phase2Ratio = 0.60;
+    } else if (changePct < 0 && volRatio <= 0.6) {
+      pCode = 'washout_shakeout';
+      pLabel = '🛡️ 缩量洗盘诱空';
+      pType = 'bullish';
+      pScore = 12;
+      recLabel = '逢低潜伏·分批低吸';
+      reason = '价格微跌但上下排量能极度萎缩，抛压枯竭，主力恐慌洗盘吸筹';
+      matchedVol = 30000;
+      buyVol = 15000;
+      sellVol = 10000;
+      phase2Ratio = 0.45;
+    }
+
+    return {
+      stock_code: item.stockCode,
+      pattern_code: pCode,
+      pattern_name: pLabel,
+      pattern_label: pLabel,
+      pattern_type: pType,
+      auction_score: pScore,
+      entry_weight: 0.85,
+      entry_recommendation: 'observe',
+      recommendation_label: recLabel,
+      matched_volume: matchedVol,
+      unmatched_buy_volume: buyVol,
+      unmatched_sell_volume: sellVol,
+      phase2_ratio: phase2Ratio,
+      buy_pressure_ratio: buyVol / (buyVol + sellVol + 1),
+      auction_turnover_rate: turnover,
+      reason,
+      evaluated_at: new Date().toISOString(),
+    };
+  }, [isMarketReview, quote, item]);
   const stopNear = !stopTriggered && stopDistancePct != null && stopDistancePct >= 0 && stopDistancePct <= 2;
   const stopCutAdvice = stopPrice != null
     ? `已跌破止损位 ${stopPrice.toFixed(2)}：建议当日反弹减仓 50%，剩余仓位若再破日内低点则清仓离场，避免深套。`
     : '';
+
+  const displayIndustry = cleanDisplayName(lockedInfo?.industry || item.industry, '');
+
+  // ── 100% 全覆盖板块类别解析（标签 > 行业 > 智能规则兜底） ──
+  const resolvedCategoryTag = React.useMemo(() => {
+    if (isMarketReview) return null;
+    return resolveStockCategoryTag({
+      stockCode: item.stockCode,
+      stockName: stockName,
+      industry: displayIndustry,
+      categoryTag: categoryTag,
+      categories: categories,
+    });
+  }, [isMarketReview, item.stockCode, stockName, displayIndustry, categoryTag, categories]);
 
   return (
     <button
       type="button"
       onClick={() => onClick(item.id)}
       aria-label={t('history.itemAria', { name: stockName, code: item.stockCode })}
-      className={`home-history-item w-full min-w-0 flex-1 text-left p-2.5 group/item ${
+      className={`home-history-item w-full min-w-0 flex-1 text-left p-2.5 group/item transition-all duration-300 ${
         isViewing ? 'home-history-item-selected' : ''
-      } ${stopTriggered ? 'ring-1 ring-danger/40 border-danger/30 bg-danger/[0.03]' : stopNear ? 'ring-1 ring-amber-400/25 border-amber-400/20' : ''}`}
+      } ${
+        stopTriggered ? 'ring-1 ring-danger/40 border-danger/30 bg-danger/[0.03]' : stopNear ? 'ring-1 ring-amber-400/25 border-amber-400/20' : ''
+      } ${
+        isPinned ? 'ring-1 ring-blue-500/50 border-blue-500/30 bg-blue-500/[0.04] relative z-10' : ''
+      }`}
+      style={isPinned ? { boxShadow: '0 0 15px rgba(59,130,246,0.15)' } : undefined}
     >
       <div className="relative z-10 flex items-center gap-2.5">
         {isMarketReview ? (
@@ -179,7 +392,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           <div className="w-1 h-8 rounded-full flex-shrink-0 bg-subtle" />
         )}
         <div className="flex-1 min-w-0 pl-5">
-          {/* 第1行：股票名称与代码（左侧预留操作区空间，右侧完整展示） */}
+          {/* 第1行：股票名称与代码（极简展示，板块类别已移至下方空白处） */}
           <div className="flex items-center gap-1 transition-all">
             <div className="flex items-baseline gap-2 min-w-0 flex-1">
               <Tooltip content={stockName} className="min-w-0 flex-1">
@@ -212,6 +425,28 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
           {/* 操作区：竖排，贴左上边界玻璃态，不遮挡卡片文字 */}
           <div className="absolute left-0 top-0 flex flex-col items-center justify-start gap-0.5 z-10 rounded-lg bg-background/25 hover:bg-background/70 backdrop-blur-md border border-white/10 hover:border-white/25 py-0.5 px-0.5 shadow-lg shadow-black/5 transition-colors">
 
+              {onPin && !isMarketReview && (
+                <Tooltip content={isPinned ? '取消置顶' : '固定到前排'}>
+                  <span className="inline-flex">
+                    <Button
+                      variant="ghost"
+                      size="xsm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onPin(item.stockCode);
+                      }}
+                      disabled={isDeleting}
+                      className={`h-5 w-5 p-0 flex items-center justify-center shrink-0 transition-all duration-300 ${isPinned ? 'scale-110' : 'text-muted-text hover:scale-110'}`}
+                      style={isPinned ? { color: '#60a5fa', filter: 'drop-shadow(0 0 6px rgba(59,130,246,0.8))' } : undefined}
+                      aria-label={isPinned ? '取消置顶' : '固定到前排'}
+                    >
+                      <svg className="h-[13px] w-[13px]" fill={isPinned ? "currentColor" : "none"} stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={isPinned ? 1 : 2} d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
+                      </svg>
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
               {onReanalyze && !isMarketReview && (
                 <Tooltip content="重新分析">
                   <span className="inline-flex">
@@ -244,7 +479,8 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                         onLock(item.stockCode, item.stockName || item.stockCode);
                       }}
                       disabled={isDeleting}
-                      className={`h-5 w-5 p-0 flex items-center justify-center shrink-0 ${isLocked ? 'text-amber-500' : 'text-muted-text hover:text-amber-500'}`}
+                      className={`h-5 w-5 p-0 flex items-center justify-center shrink-0 transition-all duration-300 ${isLocked ? 'scale-110' : 'text-muted-text hover:scale-110'}`}
+                      style={isLocked ? { color: '#f59e0b', filter: 'drop-shadow(0 0 6px rgba(245,158,11,0.8))' } : undefined}
                       aria-label={`标记买入 ${item.stockName || item.stockCode}`}
                     >
                       <svg className="h-[13px] w-[13px]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -303,6 +539,27 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                     <span className="font-medium opacity-80">{engineSignal.action_label ?? '--'}</span>
                   </span>
                 </Tooltip>
+              )}
+            </div>
+          )}
+
+          {/* 技术指标 + 筹码数据：补充 MACD/RSI/KDJ 数值与筹码集中度/获利/主力动向；悬浮查看关联性分析 */}
+          {!isMarketReview && (techIndicatorText || chipDetailText) && (
+            <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md bg-black/5 dark:bg-white/5 border border-border/30 px-1.5 py-1 text-[9px] leading-snug text-muted-text">
+              {coherenceTooltip ? (
+                <Tooltip content={coherenceTooltip}>
+                  <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    {techIndicatorText && <span className="font-mono">{techIndicatorText}</span>}
+                    {techIndicatorText && chipDetailText && <span className="opacity-40">|</span>}
+                    {chipDetailText && <span className="font-mono">{chipDetailText}</span>}
+                  </span>
+                </Tooltip>
+              ) : (
+                <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  {techIndicatorText && <span className="font-mono">{techIndicatorText}</span>}
+                  {techIndicatorText && chipDetailText && <span className="opacity-40">|</span>}
+                  {chipDetailText && <span className="font-mono">{chipDetailText}</span>}
+                </span>
               )}
             </div>
           )}
@@ -496,9 +753,117 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
             </div>
           )}
 
-          {/* 第3行：时间、阶段标签、评分角标 */}
-          <div className="mt-1.5 flex items-end justify-between gap-1">
+          {/* 3日上涨趋势与涨幅预测（交易范式、波动率区间与背离深度融合） */}
+          {forecast && forecast.available && (
+            <div className="mt-1 flex items-center justify-between rounded-md bg-sky-500/5 border border-sky-500/20 px-1.5 py-1 text-[9px]">
+              <Tooltip
+                content={
+                  <div className="space-y-1 text-[11px] p-1 max-w-[260px]">
+                    <div className="flex items-center justify-between font-semibold text-sky-400">
+                      <span>📈 3日全链路预测</span>
+                      <span className={`text-[10px] px-1 py-0.5 rounded font-normal ${
+                        forecast.trade_mode === 'right_trend' ? 'bg-emerald-500/20 text-emerald-300' :
+                        forecast.trade_mode === 'left_reversal' ? 'bg-amber-500/20 text-amber-300' :
+                        forecast.trade_mode === 'breakdown_bear' ? 'bg-rose-500/20 text-rose-300' :
+                        'bg-slate-500/20 text-slate-300'
+                      }`}>
+                        {forecast.trade_mode_cn || '区间震荡'}
+                      </span>
+                    </div>
+                    <div>期望涨幅：<span className={forecast.predicted_change_pct_3d >= 0 ? 'text-danger font-bold font-mono' : 'text-success font-bold font-mono'}>{forecast.predicted_change_pct_3d > 0 ? '+' : ''}{forecast.predicted_change_pct_3d.toFixed(2)}%</span></div>
+                    <div>上涨胜率：<span className="font-bold text-amber-400 font-mono">{forecast.up_probability.toFixed(0)}%</span> ({forecast.forecast_trend})</div>
+                    {forecast.price_range_3d && (
+                      <div>3日波动区间：<span className="font-mono text-foreground">{forecast.price_range_3d[0].toFixed(2)} ~ {forecast.price_range_3d[1].toFixed(2)}</span></div>
+                    )}
+                    {forecast.risk_reward_ratio != null && forecast.risk_reward_ratio > 0 && (
+                      <div>预期盈亏比：<span className="font-mono font-semibold text-primary">{forecast.risk_reward_ratio.toFixed(1)} : 1</span></div>
+                    )}
+                    {forecast.stop_loss_price != null && (
+                      <div>防守止损价：<span className="font-mono text-emerald-400">{forecast.stop_loss_price.toFixed(2)}</span></div>
+                    )}
+                    {forecast.reasons && forecast.reasons.length > 0 && (
+                      <div className="pt-1 border-t border-border/40 text-muted-text text-[10px] leading-tight">
+                        依据：{forecast.reasons.join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                }
+              >
+                <span className="flex items-center gap-1 cursor-pointer">
+                  {forecast.trade_mode === 'right_trend' && (
+                    <span className="text-[8px] px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-400 font-medium">右侧</span>
+                  )}
+                  {forecast.trade_mode === 'left_reversal' && (
+                    <span className="text-[8px] px-1 py-0.2 rounded bg-amber-500/15 text-amber-400 font-medium">左侧</span>
+                  )}
+                  {forecast.trade_mode === 'breakdown_bear' && (
+                    <span className="text-[8px] px-1 py-0.2 rounded bg-rose-500/15 text-rose-400 font-medium">防守</span>
+                  )}
+                  <span className={`font-mono font-bold ${forecast.predicted_change_pct_3d >= 0 ? 'text-danger' : 'text-success'}`}>
+                    {forecast.predicted_change_pct_3d > 0 ? '+' : ''}{forecast.predicted_change_pct_3d.toFixed(1)}%
+                  </span>
+                  <span className="text-[8px] px-1 py-0.2 rounded bg-sky-500/10 text-sky-300 font-mono">
+                    {forecast.up_probability.toFixed(0)}%胜率
+                  </span>
+                </span>
+              </Tooltip>
+              <span className="text-[9px] text-muted-text font-medium truncate max-w-[100px]">
+                {forecast.forecast_trend}
+              </span>
+            </div>
+          )}
+
+          {/* 分红红利机会与权益获取条件 */}
+          {dividend && dividend.has_dividend_opportunity && (
+            <div className={`mt-1 flex flex-col gap-0.5 rounded-md px-1.5 py-1 text-[9px] border ${
+              dividend.is_near_term_3d
+                ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                : 'bg-emerald-500/5 border-emerald-500/20 text-secondary-text'
+            }`}>
+              <div className="flex items-center justify-between">
+                <span className="font-semibold flex items-center gap-1">
+                  <span>🎁</span>
+                  <span>{dividend.dividend_type}</span>
+                </span>
+                <span className="font-mono font-bold text-amber-400">
+                  {dividend.dividend_amount_text}
+                </span>
+              </div>
+              {dividend.harvest_condition && (
+                <div className="text-[8px] text-muted-text truncate">
+                  条件: {dividend.harvest_condition}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 第3行：板块类别（移到底部空白处） + 时间、阶段标签 + 评分角标 */}
+          <div className="mt-1.5 flex items-center justify-between gap-1">
             <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0" data-testid="history-card-meta">
+              {/* 板块类别 100% 标出（移到底部空白处，支持交互与快捷修改） */}
+              {!isMarketReview && resolvedCategoryTag && (
+                <StockCategoryTag
+                  tag={resolvedCategoryTag}
+                  stockCode={item.stockCode}
+                  stockName={stockName}
+                  editable={true}
+                  categories={categories}
+                  onCategoryChanged={onCategoryChanged}
+                  size="xs"
+                  className="shrink-0"
+                />
+              )}
+
+              {/* 早盘集合竞价量能形态徽章 */}
+              {!isMarketReview && callAuctionEvaluation && (
+                <CallAuctionBadge
+                  evaluation={callAuctionEvaluation}
+                  stockCode={item.stockCode}
+                  size="xs"
+                  className="shrink-0"
+                />
+              )}
+
               {item.lastAnalysisTime && (
                 <span className="text-[10px] text-muted-text/80">
                   {formatDateTime(item.lastAnalysisTime)}

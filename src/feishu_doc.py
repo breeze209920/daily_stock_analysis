@@ -1,9 +1,11 @@
 # feishu_doc.py
 # -*- coding: utf-8 -*-
 import logging
+from typing import List, Optional
+
 import lark_oapi as lark
 from lark_oapi.api.docx.v1 import *
-from typing import List, Optional
+
 from src.config import get_config
 
 logger = logging.getLogger(__name__)
@@ -88,7 +90,7 @@ class FeishuDocManager:
                 if not write_resp.success():
                     logger.error(f"写入文档内容失败(批次{i}): {write_resp.code} - {write_resp.msg}")
 
-            logger.info(f"文档内容写入完成")
+            logger.info("文档内容写入完成")
             return doc_url
 
         except Exception as e:

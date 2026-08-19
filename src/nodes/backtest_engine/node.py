@@ -6,21 +6,21 @@
 """
 
 import asyncio
-from typing import Optional, Dict
-from datetime import datetime
 import traceback
+from datetime import datetime
+from typing import Dict, Optional
 
 import pandas as pd
 
-from src.agent_core.base import BaseNode
 from src.agent_common.utils import convert_numpy_types
+from src.agent_core.base import BaseNode
+from src.agent_core.managers import data_source_manager, mongo_manager, redis_manager
 from src.agent_core.protocols import NodeType
-from src.agent_core.managers import redis_manager, mongo_manager, data_source_manager
 
-from .factors import FactorData
-from .backtester import VectorizedBacktester, BacktestConfig
-from .performance import PerformanceAnalyzer
+from .backtester import BacktestConfig, VectorizedBacktester
 from .factor_selection import PortfolioBacktester
+from .factors import FactorData
+from .performance import PerformanceAnalyzer
 
 
 class BacktestNode(BaseNode):
@@ -504,6 +504,7 @@ class BacktestNode(BaseNode):
 async def main():
     """回测节点启动入口"""
     import logging
+
     from src.agent_core.logging import setup_logging
 
     setup_logging()

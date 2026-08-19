@@ -58,6 +58,7 @@ describe('valueAssessmentApi', () => {
 
     expect(post).toHaveBeenCalledWith('/api/v1/stocks/value-assessments/refresh', {
       codes: ['600519'],
+      force: true,
     });
     expect(result.status).toBe('started');
   });
@@ -69,6 +70,7 @@ describe('valueAssessmentApi', () => {
 
     expect(post).toHaveBeenCalledWith('/api/v1/stocks/value-assessments/refresh', {
       codes: undefined,
+      force: true,
     });
   });
 
