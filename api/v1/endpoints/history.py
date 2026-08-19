@@ -366,7 +366,6 @@ def get_stock_bar(
                     _raw_result_value(raw_result, "report_language")
                 ),
                 sentiment_score=sentiment_score,
-                    ui_climax=(sentiment_score >= 80) if sentiment_score else False,
                 guardrail_reason=_extract_guardrail_reason(raw_result),
                 align_with_score=True,
             )
