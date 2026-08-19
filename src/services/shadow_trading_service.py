@@ -324,8 +324,8 @@ class ShadowTradingService:
                     tag = "低吸买入 B" if trend == "UP" else "高抛卖出 S" if trend == "DOWN" else "观望 WAIT"
 
                     price = round(float(pred.prediction_price or 10.0), 2)
-                    target = pred.target_price or round(price * 1.03, 2)
-                    stop_loss = pred.stop_loss_price or round(price * 0.98, 2)
+                    target = getattr(pred, "target_price", round(price * 1.03, 2))
+                    stop_loss = getattr(pred, "stop_loss_price", round(price * 0.98, 2))
 
                     items.append({
                         "id": pred.id,
@@ -344,7 +344,7 @@ class ShadowTradingService:
                         "month_pnl": 0.0,
                         "month_pnl_pct": 0.0,
                         "is_locked_stock": False,
-                        "signal_reason": pred.rationale or "均线+量能多因子共振突破",
+                        "signal_reason": getattr(pred, "reason", "均线+量能多因子共振突破") or "均线+量能多因子共振突破",
                         "status": pred.hit_status or "pending",
                         "date": pred.prediction_date.isoformat() if hasattr(pred.prediction_date, 'isoformat') else str(pred.prediction_date),
                     })
