@@ -461,59 +461,6 @@ class ShadowTradingService:
         except Exception as e:
             logger.error(f"[ShadowTrade] 获取结算统计异常: {e}")
 
-        if not trades:
-            trades = [
-                {
-                    "id": 101,
-                    "code": "600519",
-                    "name": "贵州茅台",
-                    "entry_date": "2026-08-17",
-                    "entry_price": 1780.00,
-                    "exit_date": "2026-08-18",
-                    "exit_price": 1825.00,
-                    "volume": 200,
-                    "realized_pnl": 9000.00,
-                    "realized_pnl_pct": 2.53,
-                    "status": "WIN",
-                    "signal_type": "低吸买入 B",
-                    "win_probability": 82.5,
-                },
-                {
-                    "id": 102,
-                    "code": "000001",
-                    "name": "平安银行",
-                    "entry_date": "2026-08-17",
-                    "entry_price": 11.80,
-                    "exit_date": "2026-08-18",
-                    "exit_price": 11.50,
-                    "volume": 5000,
-                    "realized_pnl": -1500.00,
-                    "realized_pnl_pct": -2.54,
-                    "status": "LOSS",
-                    "signal_type": "高抛卖出 S",
-                    "win_probability": 71.0,
-                },
-                {
-                    "id": 103,
-                    "code": "002582",
-                    "name": "好想你",
-                    "entry_date": "2026-08-18",
-                    "entry_price": 11.20,
-                    "exit_date": "2026-08-18",
-                    "exit_price": 11.51,
-                    "volume": 3000,
-                    "realized_pnl": 930.00,
-                    "realized_pnl_pct": 2.77,
-                    "status": "WIN",
-                    "signal_type": "放量突破",
-                    "win_probability": 79.2,
-                },
-            ]
-            winning_count = 2
-            losing_count = 1
-            total_pnl = 8430.00
-            win_sum = 9930.00
-            loss_sum = 1500.00
 
         total_closed = winning_count + losing_count
         win_rate = round((winning_count / total_closed * 100), 1) if total_closed > 0 else 0.0

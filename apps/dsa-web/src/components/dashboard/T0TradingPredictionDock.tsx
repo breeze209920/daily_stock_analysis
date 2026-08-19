@@ -102,16 +102,16 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
   const predictions = predData?.items || [];
   const isCompact = predictions.length >= 3;
   const summary: DockSettlementSummary = settleData?.summary || {
-    total_pnl: 8430.00,
-    total_pnl_pct: 8.43,
-    win_rate: 73.8,
-    win_loss_ratio: 2.41,
-    total_trades: 45,
-    winning_trades: 33,
-    losing_trades: 12,
-    avg_win: 300.91,
-    avg_loss: 125.00,
-    max_drawdown: 3.42,
+    total_pnl: 0.00,
+    total_pnl_pct: 0.00,
+    win_rate: 0.0,
+    win_loss_ratio: 0.00,
+    total_trades: 0,
+    winning_trades: 0,
+    losing_trades: 0,
+    avg_win: 0.00,
+    avg_loss: 0.00,
+    max_drawdown: 0.00,
   };
 
   const todayTotalPnl = predData?.today_total_pnl ?? 0.0;
