@@ -164,7 +164,7 @@ class EventClusterEngine(StorageBackendMixin):
     async def _get_llm_service(self):
         """获取 LLM 服务实例"""
         if self._llm_service is None:
-            from src.agent_src.llm import LLMService
+            from src.agent_core.legacy_llm import LLMService
             self._llm_service = LLMService()
             await self._llm_service.initialize()
         return self._llm_service
@@ -681,7 +681,7 @@ class EventClusterEngine(StorageBackendMixin):
         Returns:
             FilterResult: 过滤结果
         """
-        from src.agent_src.config import config_manager
+        from src.agent_core.legacy_config import config_manager
 
         mongo = await self._get_mongo()
         result = FilterResult()
@@ -865,7 +865,7 @@ class EventClusterEngine(StorageBackendMixin):
         """
         import asyncio
 
-        from src.agent_src.config import config_manager
+        from src.agent_core.legacy_config import config_manager
 
         mongo = await self._get_mongo()
         llm = await self._get_llm_service()

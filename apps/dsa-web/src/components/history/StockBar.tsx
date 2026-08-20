@@ -96,7 +96,7 @@ const STOCK_BAR_SORTS: { key: StockBarSortMode; label: string; title: string; ba
   { key: 'pct', label: '涨幅', title: '预测未来3天上涨趋势与涨幅降序（展示预测数据与依据）' },
 ];
 
-const FALLBACK_TAB_ORDER: StockBarTab[] = ['today', 'high', 'medium', 'low', 'pending', 'holdings', 'all'];
+const FALLBACK_TAB_ORDER: StockBarTab[] = ['today', 'high', 'low', 'pending', 'holdings', 'all'];
 
 import { StockBarAlertLogs, type AlertLogItem } from './StockBarAlertLogs';
 import { StockBarLiveFilters } from './StockBarLiveFilters';
@@ -1431,15 +1431,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                             </div>
                           )}
                           {/* 中等价值分组 */}
-                          {tierSegments.groups.medium.length > 0 && (
-                            <div className="space-y-1.5">
-                              <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold text-amber-400/80">
-                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400/60" />中等价值 ({tierSegments.groups.medium.length})
-                                {groupSignalSummary.medium.t0Signals > 0 && <span className="text-amber-400 ml-1">· 🔄 {groupSignalSummary.medium.t0Signals} 做T</span>}
-                              </div>
-                              {tierSegments.groups.medium.map(renderBarItem)}
-                            </div>
-                          )}
+                          
                           {/* 低价值分组 */}
                           {tierSegments.groups.low.length > 0 && (
                             <div className="space-y-1.5">

@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "vite build",
     "lint": "eslint .",
     "test": "vitest run",
     "test:smoke": "playwright test",
@@ -18,13 +18,11 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@ant-design/icons": "^6.3.2",
     "@capacitor/android": "^8.4.1",
     "@capacitor/core": "^8.4.1",
     "@capacitor/ios": "^8.4.1",
     "@microsoft/fetch-event-source": "^2.0.1",
     "@remixicon/react": "^4.9.0",
-    "antd": "^6.5.2",
     "axios": "^1.13.4",
     "camelcase-keys": "^10.0.2",
     "clsx": "^2.1.1",

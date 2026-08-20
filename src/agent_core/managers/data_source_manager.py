@@ -22,13 +22,13 @@ from typing import Any, Dict, List, Optional, Tuple, Type
 
 from src.agent_core.base import BaseManager
 from src.agent_core.settings import settings
-from src.agent_src.data_sources import (
+from src.agent_core.adapters import (
     AKShareAdapter,
     AsyncDataSourceAdapter,
     BaoStockAdapter,
     TushareAdapter,
 )
-from src.agent_src.data_sources.dsa_adapter import DSAFetcherAdapter
+from src.agent_core.adapters.dsa_adapter import DSAFetcherAdapter
 
 logger = logging.getLogger(__name__)
 

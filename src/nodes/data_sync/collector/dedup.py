@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from src.agent_src.config import config_manager
+from src.agent_core.legacy_config import config_manager
 from src.nodes.data_sync.collector.types import NewsItem
 from .backends import StorageBackendMixin
 

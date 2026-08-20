@@ -365,7 +365,7 @@ class NewsLifecycleManager(StorageBackendMixin):
         trace_id: Optional[str] = None,
     ) -> int:
         """删除过期的事件"""
-        from src.agent_src.config import config_manager
+        from src.agent_core.legacy_config import config_manager
 
         mongo = await self._get_mongo()
         deleted_count = 0
@@ -421,7 +421,7 @@ class NewsLifecycleManager(StorageBackendMixin):
         P4: 14天
         P5: 7天
         """
-        from src.agent_src.config import config_manager
+        from src.agent_core.legacy_config import config_manager
 
         mongo = await self._get_mongo()
         deleted_count = 0
@@ -500,7 +500,7 @@ class NewsLifecycleManager(StorageBackendMixin):
         公司类: 30-60天
         行业类: 14-60天
         """
-        from src.agent_src.config import config_manager
+        from src.agent_core.legacy_config import config_manager
 
         mongo = await self._get_mongo()
         deleted_count = 0

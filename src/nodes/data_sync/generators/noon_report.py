@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, Dict
 
 from src.agent_core.base import BaseGenerator
-from src.agent_src.report import ReportGenerator, ReportType
+from src.agent_core.report_generator import ReportGenerator, ReportType
 
 
 class NoonReportGenerator(BaseGenerator):

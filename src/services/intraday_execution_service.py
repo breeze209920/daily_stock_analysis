@@ -128,8 +128,8 @@ class IntradayExecutionService:
     # ------------------------------------------------------------------
     @staticmethod
     def _get_db_manager():
-        from src.storage import
-from src.repositories.strategy_params_repo import StrategyParamsRepo DatabaseManager
+        from src.storage import DatabaseManager
+        from src.storage import StrategyParamsRepo  # noqa: F401
         return DatabaseManager.get_instance()
 
     @staticmethod
@@ -636,8 +636,7 @@ from src.repositories.strategy_params_repo import StrategyParamsRepo DatabaseMan
     def _ensure_signal_columns() -> None:
         """轻量迁移：intraday_execution_signals 缺列时 ALTER 补齐（regime/regime_score/vol_ratio）。"""
         try:
-            from src.storage import
-from src.repositories.strategy_params_repo import StrategyParamsRepo DatabaseManager
+            from src.storage import DatabaseManager
 
             db = DatabaseManager.get_instance()
             with db.get_session() as session:
@@ -660,8 +659,8 @@ from src.repositories.strategy_params_repo import StrategyParamsRepo DatabaseMan
             logger.debug("[IntradayExec] 信号列迁移跳过: %s", exc)
 
     def _record_signal(self, sig: Dict[str, Any], now: datetime) -> Optional[int]:
-        from src.storage import
-from src.repositories.strategy_params_repo import StrategyParamsRepo IntradayExecutionSignalRecord
+        from src.storage import DatabaseManager
+        from src.storage import IntradayExecutionSignalRecord
 
         trade_date = now.date()
         try:

@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
-from src.agent_src.config import config_manager
+from src.agent_core.legacy_config import config_manager
 from .backends import StorageBackendMixin
 
 logger = logging.getLogger(__name__)
