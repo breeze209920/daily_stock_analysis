@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
-import { notification } from 'antd';
+import { notification } from '../../common/Message';
 import { StockBar } from '../StockBar';
 import type { StockBarItem as StockBarItemType } from '../../../types/analysis';
 import { valueAssessmentApi } from '../../../api/valueAssessment';

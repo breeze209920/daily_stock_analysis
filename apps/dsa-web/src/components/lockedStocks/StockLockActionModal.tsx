@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Form, InputNumber, Modal, notification, Radio, Spin, Tag, Typography } from 'antd';
+import { Button, Form, InputNumber, Modal, notification, Radio, Spin, Tag, Typography } from '../common';
 import { lockedStocksApi, type LockedStock } from '../../api/lockedStocks';
 import { watchlistApi } from '../../api/watchlist';
 import { useT0Store } from '../../stores/t0Store';
@@ -165,7 +165,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
     }
     const remainingPnl = (settlePrice - lockedStock.buy_price) * lockedStock.volume;
     const estimatedTotal = remainingPnl + (lockedStock.total_realized_pnl || 0) - (lockedStock.buy_fee || 0);
-    Modal.confirm({
+    Modal.confirm?.({
       title: `确认清仓 ${stockName} (${stockCode})？`,
       content: `将以 ${settlePrice.toFixed(2)} 元结算剩余 ${lockedStock.volume} 股，预计结算总盈亏 ${formatMoney(estimatedTotal)}（已含费用）。清仓后该持仓了结并退出盯盘。`,
       okText: '确认清仓',
@@ -238,7 +238,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
           )}
           <div className="flex justify-end gap-2">
             <Button onClick={onClose}>取消</Button>
-            <Button type="primary" htmlType="submit" loading={submitting}>确认锁定买入</Button>
+            <Button variant="primary" type="submit" isLoading={submitting}>确认锁定买入</Button>
           </div>
         </Form>
       )}
@@ -251,7 +251,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
           </div>
           <div className="flex justify-end gap-2">
             <Button onClick={onClose}>取消</Button>
-            <Button type="primary" htmlType="submit" loading={submitting} onClick={() => void handleWatchSubmit()}>
+            <Button variant="primary" type="submit" isLoading={submitting} onClick={() => void handleWatchSubmit()}>
               确认加入 T+0 窗
             </Button>
           </div>
@@ -314,7 +314,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
               <Form.Item name="volume" label="补仓股数" rules={[{ required: true, message: '请输入补仓股数' }]}>
                 <InputNumber min={1} precision={0} placeholder="真实股数" style={{ width: 110 }} />
               </Form.Item>
-              <Button type="primary" htmlType="submit" loading={submitting} className="bg-amber-500 border-amber-500">
+              <Button variant="primary" type="submit" isLoading={submitting} className="bg-amber-500 border-amber-500">
                 确认补仓
               </Button>
             </Form>
@@ -325,7 +325,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
               <Form.Item name="price" label="清仓价格" rules={[{ required: true, message: '请输入清仓价格' }]}>
                 <InputNumber min={0.01} precision={2} placeholder="真实成交价" style={{ width: 130 }} />
               </Form.Item>
-              <Button danger type="primary" htmlType="submit" loading={submitting}>
+              <Button variant="danger" type="submit" isLoading={submitting}>
                 确认清仓
               </Button>
             </Form>

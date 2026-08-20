@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Bell, CheckCircle2 } from 'lucide-react';
-import { Popover, Badge, Button, Spin, Empty } from 'antd';
+import { Popover, Spin } from '../common';
+import { Button } from '../common/Button';
+import { EmptyState } from '../common/EmptyState';
 import useSWR from 'swr';
 import { notificationsApi } from '../../api/notifications';
 import type { NotificationItem } from '../../api/notifications';
@@ -34,8 +36,8 @@ export const NotificationCenter: React.FC = () => {
         <span className="font-semibold text-foreground">消息通知</span>
         {unreadCount > 0 && (
           <Button
-            type="text"
-            size="small"
+            
+            size="sm"
             className="text-xs text-primary hover:text-primary-hover"
             onClick={handleMarkAllAsRead}
           >
@@ -46,10 +48,10 @@ export const NotificationCenter: React.FC = () => {
       <div className="flex-1 overflow-y-auto p-2 space-y-2">
         {isLoading ? (
           <div className="p-4 text-center">
-            <Spin size="small" />
+            <Spin size="sm" />
           </div>
         ) : notifications.length === 0 ? (
-          <Empty description="暂无通知" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          <EmptyState title="暂无通知" icon={<Bell className="w-8 h-8 opacity-20" />} />
         ) : (
           notifications.map((notif: NotificationItem) => {
             let title = '通知';
@@ -120,9 +122,14 @@ export const NotificationCenter: React.FC = () => {
         type="button"
         className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border/70 bg-card/70 text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
       >
-        <Badge count={unreadCount} size="small" offset={[-2, 2]}>
+        <div className="relative">
           <Bell className="h-5 w-5" />
-        </Badge>
+          {unreadCount > 0 && (
+            <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white shadow-sm ring-2 ring-background">
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
+        </div>
       </button>
     </Popover>
   );

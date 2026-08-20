@@ -9,7 +9,7 @@ import { TransactionLedgerModal } from '../lockedStocks/TransactionLedgerModal';
 import { T0SignalInsights } from '../lockedStocks/T0SignalInsights';
 import { formatMoney } from '../../utils/portfolioFormat';
 import { useT0Store } from '../../stores/t0Store';
-import { Modal, notification } from 'antd';
+import { Modal, notification } from '../common';
 import { ChevronRight, ChevronDown } from 'lucide-react';
 
 export const LockedStocksPanel: React.FC = () => {
@@ -173,7 +173,7 @@ export const LockedStocksPanel: React.FC = () => {
     const settlePrice = currentQuotes[stock.code] ?? stock.lock_price;
     const remainingPnl = (settlePrice - stock.buy_price) * stock.volume;
     const estimatedTotal = (stock.total_realized_pnl || 0) + remainingPnl - (stock.buy_fee || 0);
-    Modal.confirm({
+    Modal.confirm?.({
       title: `确认平仓解锁 ${stock.name} (${stock.code})？`,
       content: `将以 ${settlePrice.toFixed(2)} 元结算剩余 ${stock.volume} 股（结算盈亏 ${formatMoney(remainingPnl)}），预计结算总盈亏 ${formatMoney(estimatedTotal)}（已含全部费用）。解锁后该持仓了结并退出盯盘，可在审计日志中追溯。`,
       okText: '确认平仓',

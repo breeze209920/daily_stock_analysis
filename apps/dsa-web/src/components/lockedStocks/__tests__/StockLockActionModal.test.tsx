@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Modal } from 'antd';
+import { Modal } from '../../common';
 import { StockLockActionModal } from '../StockLockActionModal';
 import type { LockedStock } from '../../../api/lockedStocks';
 

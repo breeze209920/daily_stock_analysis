@@ -1,5 +1,5 @@
 import React from 'react';
-import { Popover } from 'antd';
+import { Popover } from '../common';
 import { TrendingUp, ShieldAlert, Zap, Layers, Info } from 'lucide-react';
 import type { CallAuctionEvaluation } from '../../types/callAuction';
 

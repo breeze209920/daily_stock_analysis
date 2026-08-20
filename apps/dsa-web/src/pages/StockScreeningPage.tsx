@@ -44,7 +44,7 @@ import { AgentScreeningPanel } from './AgentScreeningPanel';
 import { StockLockActionModal } from '../components/lockedStocks/StockLockActionModal';
 import { formatNumber } from '../utils/format';
 import { watchlistApi } from '../api/watchlist';
-import { notification } from 'antd';
+import { notification } from '../components/common';
 
 const MARKETS = [{ id: 'cn', label: 'A 股' }];
 const SCREEN_TASK_STORAGE_KEY = 'dsa.alphasift.activeScreenTask.v1';

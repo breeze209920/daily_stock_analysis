@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Modal, Form, Input, Button, Table, notification, Tag, Typography, Space } from 'antd';
+import { Modal, Form, Input, Button, Table, notification, Tag, Typography, Space } from '../common';
 import { lockedStocksApi, type LockedStock, type LockedStockTransaction } from '../../api/lockedStocks';
 import { calcTradeFee, formatMoney } from '../../utils/portfolioFormat';
 import { addPriceAlert, getStockPriceAlerts, removePriceAlert, type PriceAlertConfig } from '../../hooks/usePriceAlert';
@@ -79,7 +79,7 @@ export const TransactionLedgerModal: React.FC<TransactionLedgerModalProps> = ({ 
     if (!stock || stock.volume <= 0) return;
     const sellPrice = Number((currentPrice ?? stock.lock_price).toFixed(2));
     const settledEstimate = (sellPrice - stock.buy_price) * stock.volume + (stock.total_realized_pnl || 0) - (stock.buy_fee || 0);
-    Modal.confirm({
+    Modal.confirm?.({
       title: `确认清仓卖出 ${stock.name} (${stock.code})？`,
       content: `将以当前价 ${sellPrice.toFixed(2)} 卖出剩余 ${stock.volume} 股，预计结算总盈亏 ${formatMoney(settledEstimate)}（已含全部费用）。卖出后该持仓自动了结并移除盯盘。`,
       okText: '确认清仓',
@@ -226,7 +226,7 @@ export const TransactionLedgerModal: React.FC<TransactionLedgerModalProps> = ({ 
           return null;
         })()}
         <div className="ml-auto">
-          <Button danger onClick={handleClosePosition} loading={closing} disabled={!stock || stock.volume <= 0}>
+          <Button variant="danger" onClick={handleClosePosition} isLoading={closing} disabled={!stock || stock.volume <= 0}>
             清仓卖出了结
           </Button>
         </div>
@@ -252,7 +252,7 @@ export const TransactionLedgerModal: React.FC<TransactionLedgerModalProps> = ({ 
             <Input placeholder="备注（可选）" className="w-40" />
           </Form.Item>
           <Form.Item>
-            <Button type="primary" htmlType="submit" size="small">添加提醒</Button>
+            <Button variant="primary" type="submit" size="sm">添加提醒</Button>
           </Form.Item>
         </Form>
         {priceAlerts.length > 0 ? (
@@ -304,7 +304,7 @@ export const TransactionLedgerModal: React.FC<TransactionLedgerModalProps> = ({ 
             <Input placeholder="选填" className="w-full h-8" />
           </Form.Item>
           <Form.Item className="mb-0">
-            <Button type="primary" htmlType="submit" loading={submitting} className="w-full h-8">
+            <Button variant="primary" type="submit" isLoading={submitting} className="w-full h-8">
               记录流水
             </Button>
           </Form.Item>
@@ -317,7 +317,7 @@ export const TransactionLedgerModal: React.FC<TransactionLedgerModalProps> = ({ 
         rowKey="id" 
         loading={loading}
         pagination={{ pageSize: 10 }}
-        size="small"
+        size="sm"
       />
     </Modal>
   );

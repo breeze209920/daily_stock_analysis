@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Spin } from 'antd';
+import { Spin } from '../common';
 import { decisionSignalsApi } from '../../api/decisionSignals';
 import type { DecisionSignalItem } from '../../types/decisionSignals';
 import { Lightbulb, Target, ShieldAlert, Crosshair } from 'lucide-react';

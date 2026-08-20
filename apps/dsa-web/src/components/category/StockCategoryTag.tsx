@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Dropdown, type MenuProps, message, Popover } from 'antd';
+import { Dropdown, message, Popover } from '../common';
+type MenuProps = any;
 import { User, HelpCircle, Check, ChevronDown, X, Tag as TagIcon, Sparkles } from 'lucide-react';
 import type { StockCategoryTag as StockCategoryTagType, StockCategoryItem } from '../../types/stockCategory';
 import { stockCategoryApi } from '../../api/stockCategory';

@@ -134,7 +134,7 @@ function renderFieldControl(
       return (
         <form className="contents" onSubmit={(event) => event.preventDefault()}>
         {/* Hidden username field for accessibility / password managers */}
-        <input type="text" name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
+        <input  name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
         <div className="space-y-2">
           {values.map((entry, index) => (
             <div className="flex items-center gap-2" key={`${item.key}-${index}`}>
@@ -192,7 +192,7 @@ function renderFieldControl(
     return (
       <form className="contents" onSubmit={(event) => event.preventDefault()}>
         {/* Hidden username field for accessibility / password managers */}
-        <input type="text" name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
+        <input  name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
         <Input
           type="password"
           autoComplete="new-password"

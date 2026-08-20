@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { notification } from 'antd';
+import { notification } from '../../common/Message';
 import { StockBar } from '../StockBar';
 import type { StockBarItem as StockBarItemType } from '../../../types/analysis';
 

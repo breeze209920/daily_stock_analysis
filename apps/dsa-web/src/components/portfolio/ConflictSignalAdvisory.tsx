@@ -148,8 +148,8 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
       </div>
 
       {/* 内容 */}
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+      <div className="flex-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 mb-1.5">
           <span
             style={{
               fontSize: 14,
@@ -203,7 +203,7 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
             gap: 4,
           }}
         >
-          <span style={{ flexShrink: 0, marginTop: 1 }}>⚡</span>
+          <span className="shrink-0 mt-0.5">⚡</span>
           <span>触发条件：{phase.condition}</span>
         </div>
 
@@ -350,8 +350,8 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
         }}
       >
         <span style={{ fontSize: 20 }}>{cfg.icon}</span>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
             <span style={{ fontSize: 15, fontWeight: 700, color: '#f1f5f9' }}>
               {data.stockName || stockName || symbol} 操盘建议
             </span>
@@ -395,7 +395,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+        <div className="flex gap-2 shrink-0">
           <button
             id={`advisory-refresh-${symbol}`}
             onClick={load}
@@ -497,7 +497,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               <div style={{ fontSize: 12, color: '#64748b', fontWeight: 600, marginBottom: 10, letterSpacing: 1 }}>
                 📊 当前持仓
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 16px' }}>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2">
                 {[
                   { label: '成本价', value: `¥${pos.avgCost.toFixed(3)}` },
                   { label: '现价', value: `¥${pos.currentPrice.toFixed(3)}` },
@@ -510,7 +510,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                   </div>
                 ))}
               </div>
-              <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="mt-2.5 flex items-center gap-2">
                 <span style={{ fontSize: 12, color: '#64748b' }}>浮动盈亏：</span>
                 <PnlBadge pct={pos.unrealizedPnlPct} />
                 {pos.isFullPosition && (
@@ -543,7 +543,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
 
               {conflict.hasCrisis ? (
                 <>
-                  <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+                  <div className="flex flex-wrap gap-2 mb-2.5">
                     <div style={{ flex: 1 }}>
                       <div style={{ fontSize: 10, color: '#475569', marginBottom: 4 }}>中期信号</div>
                       <SignalTag
@@ -586,7 +586,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               </div>
 
               {/* 冲突评分条 */}
-              <div style={{ marginTop: 10 }}>
+              <div className="mt-2.5">
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#475569', marginBottom: 4 }}>
                   <span>冲突紧迫度</span>
                   <span style={{ color: cfg.dot }}>{conflict.conflictScore}/100</span>
@@ -607,7 +607,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
           </div>
 
           {/* ── 分阶段操盘方案 ── */}
-          <div style={{ padding: '20px' }}>
+          <div className="p-5">
             <div
               style={{
                 fontSize: 13,
@@ -626,7 +626,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
               </span>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="flex flex-col gap-2">
               {plan.phases.map((phase, idx) => (
                 <PhaseCard key={phase.phase} phase={phase} index={idx} />
               ))}
@@ -642,7 +642,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
             }}
           >
             {/* 关键价位 */}
-            <div style={{ display: 'flex', gap: 24, marginBottom: 14, flexWrap: 'wrap' }}>
+            <div className="flex flex-wrap gap-6 mb-3.5">
               {plan.stopLoss != null && (
                 <div>
                   <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>🛑 止损价</div>
@@ -683,7 +683,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                   </div>
                 </div>
               )}
-              <div style={{ marginLeft: 'auto' }}>
+              <div className="ml-auto">
                 <div style={{ fontSize: 11, color: '#475569', marginBottom: 3 }}>T+0操作</div>
                 <div
                   style={{
@@ -699,7 +699,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
 
             {/* 风险提示 */}
             {plan.riskWarnings.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div className="flex flex-col gap-1">
                 {plan.riskWarnings.map((w, i) => (
                   <div
                     key={i}

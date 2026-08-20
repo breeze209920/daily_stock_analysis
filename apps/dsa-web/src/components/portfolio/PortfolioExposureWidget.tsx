@@ -3,7 +3,7 @@ import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis
 import { portfolioExposureApi } from '../../api/portfolioExposure';
 import type { PortfolioExposureData } from '../../api/portfolioExposure';
 import { PieChart as ChartPieIcon } from 'lucide-react';
-import { notification } from 'antd';
+import { notification } from '../common/Message';
 
 const COLORS = ['#4F46E5', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#3B82F6', '#EC4899', '#14B8A6', '#F97316', '#6366F1'];
 

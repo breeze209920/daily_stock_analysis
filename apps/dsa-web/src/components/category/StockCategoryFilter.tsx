@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Layers, SlidersHorizontal, Sparkles, Tag as TagIcon, TrendingUp, TrendingDown } from 'lucide-react';
-import { Popover } from 'antd';
+import { Popover } from '../common';
 import type { CategoryInsightItem, StockCategoryItem, CategoryTrendItem } from '../../types/stockCategory';
 import { DEFAULT_CATEGORY_TRENDS } from '../../utils/stockCategoryHelper';
 import { Tooltip } from '../common';

@@ -645,7 +645,7 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
               examples={['LLM_DEEPSEEK_API_KEY=sk-xxxx', 'LLM_OPENAI_API_KEYS=sk-key-1,sk-key-2']}
             />
           <form className="contents" onSubmit={(event) => event.preventDefault()}>
-            <input type="text" name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
+            <input  name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
             <Input
               id={apiKeyInputId}
               type="password"

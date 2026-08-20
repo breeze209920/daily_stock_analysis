@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Modal, notification } from 'antd';
+import { Modal, notification } from '../../common';
 import { TransactionLedgerModal } from '../TransactionLedgerModal';
 import type { LockedStock } from '../../../api/lockedStocks';
 import { addPriceAlert, getStockPriceAlerts, removePriceAlert } from '../../../hooks/usePriceAlert';

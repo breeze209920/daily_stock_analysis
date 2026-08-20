@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { notification } from 'antd';
+import { notification } from '../../components/common';
 import { useGlobalAlerts } from '../useGlobalAlerts';
 
 const {

@@ -11,6 +11,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { UiLanguageProvider, useUiLanguage } from './contexts/UiLanguageContext';
 import { useAgentChatStore } from './stores/agentChatStore';
 import { DebugConsole } from './components/common/DebugConsole';
+import { MessageContainer } from './components/common/Message';
 import { TodayRecommendWidget } from './components/dashboard/TodayRecommendWidget';
 import { RobotFloatingWidget } from './components/robot/RobotFloatingWidget';
 import { WeightTrendLogFloatingWidget } from './components/floating/WeightTrendLogFloatingWidget';
@@ -130,6 +131,7 @@ const App: React.FC = () => {
         <DebugConsole />
         <AuthProvider>
           <GlobalAlertModal />
+          <MessageContainer />
           <AuthAwareTaskWatcher />
           <AuthAwareTodayRecommend />
           <RobotFloatingWidget />

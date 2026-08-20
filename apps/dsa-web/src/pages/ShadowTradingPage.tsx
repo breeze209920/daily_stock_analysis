@@ -3,7 +3,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianG
 import { shadowTradingApi } from '../api/shadowTrading';
 import type { ShadowTradingData } from '../api/shadowTrading';
 import { BarChart3 as ChartBarIcon, RefreshCw as ArrowPathIcon } from 'lucide-react';
-import { notification } from 'antd';
+import { notification } from '../components/common';
 import { PortfolioExposureWidget } from '../components/portfolio/PortfolioExposureWidget';
 
 const ShadowTradingPage: React.FC = () => {

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import useSWR, { mutate } from 'swr';
-import { notification } from 'antd';
+import { notification } from './Message';
 import { useNavigate } from 'react-router-dom';
 import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import { screeningApi, screeningDirectionLabel } from '../../api/screening';

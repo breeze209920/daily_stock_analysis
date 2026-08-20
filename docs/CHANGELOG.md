@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 > For user-friendly release highlights, see the [GitHub Releases](https://github.com/ZhuLinsen/daily_stock_analysis/releases) page.
 
 ## [Unreleased]
+- [改进] 大盘复盘AI分析Prompt升级为七步复盘框架：_build_short_term_sentiment_block 自动拉取超短线情绪数据（炸板率/连板梯队/涨停潮板块/龙虎榜/亏钱效应）注入 Prompt 数据区；A股复盘输出模板强制替换为七步结构（整体情绪→连板梯队→板块结构→资金流向→亏钱效应→重点标的→次日观察计划），fail-open 设计不影响其他市场；
+- [新功能] 短线复盘七步数据层扩展：新增 data_provider/short_term_sentiment_fetcher.py（涨停板池/跌停板池/昨日涨停今日表现/强势股池/龙虎榜五类 akshare 接口封装，全部 fail-open 设计）与 src/services/short_term_review_service.py（计算炸板率、昨涨停今平均收益率、连板梯队、板块涨停潮识别、赚钱效应评分 1-10 分、大面股统计、龙头股/新高股重点标的筛选）；新增 API 端点 /api/v1/short-term-review/sentiment、/limit-up-ladder、/dragon-tiger，支持按交易日查询与 30 分钟缓存；
 - [新功能] 系统控制中心与任务管理抽屉深度集成：新建 SystemControlCenter 与 TaskDrawer 组件，实现系统运行在线状态监测、并发任务负载指示、一键全量联动静默刷新（清理系统级缓存并同步刷新天气/大盘复盘/个股栏/任务列表）；支持在天气雷达中随时平滑呼出任务管理抽屉查看实时进度、终止任务与打开工作流诊断，无需中断当前看盘视图；
 - [改进] 天气预报界面 UI 视觉层次打磨与移动端响应式重构：优化 MarketWeatherRadar 毛玻璃质感、情绪仪表盘与全球风向驱动排版；精选股票池在移动端自适应为 2 列平铺网格，提升触控热区与加入分析动效反馈，彻底消除窄屏拥挤与文字溢出；
 - [新功能] 大盘天气预测打通全球市场方向：后端 /api/v1/weather/current 接入 PreMarketAnalysisService 全球宏观与外围研判数据，采用「国内股票池60% + 全球综合分40%」复合加权算法计算综合天气温度与状态，并输出 global_context（全球得分、外围偏多/偏空姿态与核心驱动指数）；前端 MarketWeatherRadar 天气雷达顶部增加全球风向胶囊与外围核心指数驱动微标签，全面打通跨市场宏观视野；

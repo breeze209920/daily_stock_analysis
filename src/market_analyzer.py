@@ -1445,7 +1445,112 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
 
         return score, label
 
+    def _build_short_term_sentiment_block(self, date_str: str) -> str:
+        """
+        拉取七步复盘超短线情绪数据，格式化为可注入 Prompt 的文本块。
+        仅对 A 股（cn）区域启用，fail-open：任何异常返回空字符串。
+        """
+        if self.region != "cn":
+            return ""
+        try:
+            from src.services.short_term_review_service import ShortTermReviewService
+            # 将 overview.date（YYYY-MM-DD 或 YYYYMMDD）统一转为 YYYYMMDD
+            date_key = date_str.replace("-", "")
+            svc = ShortTermReviewService()
+            data = svc.get_daily_sentiment_data(date=date_key)
+
+            s1 = data.get("step1_sentiment", {})
+            s2 = data.get("step2_limit_up_ladder", {})
+            s3 = data.get("step3_sector_structure", {})
+            s4 = data.get("step4_capital_flow", {})
+            s5 = data.get("step5_loss_effect", {})
+            s6 = data.get("step6_key_stocks", {})
+            status = data.get("data_status", {})
+
+            if not status.get("limit_up_available"):
+                return ""  # 数据尚未就绪，跳过注入
+
+            # ── 步骤1：情绪指标 ──
+            zt = s1.get("limit_up_count", "?")
+            dt = s1.get("limit_down_count", "?")
+            fry = s1.get("fry_board_rate_pct")
+            fry_str = f"{fry:.1f}%" if fry is not None else "暂无"
+            prev_ret = s1.get("prev_limit_up_avg_return_pct")
+            prev_str = f"{prev_ret:+.2f}%" if prev_ret is not None else "暂无"
+            score = s1.get("profit_effect_score", "?")
+            score_label = s1.get("profit_effect_label", "")
+
+            # ── 步骤2：连板梯队 ──
+            max_board = s2.get("max_continuous_limit", 0)
+            ladder = s2.get("ladder", {})
+            ladder_str = "  ".join(f"{k}板×{v}家" for k, v in sorted(ladder.items(), key=lambda x: int(x[0])))
+            gaps = s2.get("gaps", [])
+            gap_str = f"（⚠️ {gaps}板层级断层）" if gaps else "（梯队连续，接力意愿强）"
+            top_stocks = s2.get("top_stocks", [])
+            top_str = "、".join(f"{s.get('名称','?')}({s.get('代码','?')})" for s in top_stocks[:3]) or "暂无"
+
+            # ── 步骤3：板块结构 ──
+            hot_sectors = s3.get("hot_sectors", [])
+            sec_str = ""
+            for sec in hot_sectors[:5]:
+                leader = sec.get("leader")
+                lead_name = leader.get("名称", "") if leader else "无明确龙头"
+                sec_str += f"\n  - {sec['sector']}：{sec['limit_up_count']}只涨停，龙头={lead_name}"
+
+            # ── 步骤4：资金流向 ──
+            inst = s4.get("institution_buy_count", 0)
+            trader = s4.get("trader_buy_count", 0)
+            top_buy = s4.get("top_net_buy", [])
+            buy_str = "、".join(
+                f"{b.get('名称','?')}(净买{float(b.get('龙虎榜净买额', 0))/1e6:.0f}万)" for b in top_buy[:3]
+            ) if top_buy else "龙虎榜数据更新中"
+            dt_available = status.get("dragon_tiger_available", False)
+
+            # ── 步骤5：亏钱效应 ──
+            loss_label = s5.get("loss_effect_label", "暂无")
+            big_drop = s5.get("big_drop_count", 0)
+            consec_dt = s5.get("consecutive_limit_down", [])
+            consec_str = "、".join(f"{s.get('名称','?')}" for s in consec_dt[:3]) if consec_dt else "无"
+
+            # ── 步骤6：重点标的 ──
+            leaders = s6.get("leaders", [])
+            leader_str = "、".join(f"{s.get('名称','?')}({s.get('连板数','?')}板)" for s in leaders[:2]) or "暂无"
+            new_high = s6.get("new_high_stocks", [])
+            nh_str = "、".join(f"{s.get('名称','?')}(+{float(s.get('涨跌幅',0)):.1f}%)" for s in new_high[:3]) or "暂无"
+
+            block = f"""
+## 📊 超短线情绪数据（七步复盘框架）
+
+### 步骤1：整体情绪
+- 今日涨停：**{zt}家** | 跌停：**{dt}家** | 炸板率：**{fry_str}**
+- 昨日涨停今日平均收益：**{prev_str}**（正值=接力意愿强，负值=高位风险大）
+- 赚钱效应评分：**{score}/10 [{score_label}]**
+
+### 步骤2：连板梯队
+- 最高连板：**{max_board}板** — 龙头：{top_str}
+- 梯队分布：{ladder_str} {gap_str}
+
+### 步骤3：板块结构（涨停潮板块 ≥3只）{sec_str if sec_str else "（暂无明显涨停潮板块）"}
+
+### 步骤4：资金流向{"（龙虎榜数据更新中，约19:00后可用）" if not dt_available else ""}
+- 机构买入：{inst}家 | 游资买入：{trader}家
+- 净买额TOP：{buy_str}
+
+### 步骤5：亏钱效应
+- 评估：**{loss_label}** | 大面股（跌幅≥10%）：{big_drop}只
+- 连续跌停：{consec_str}
+
+### 步骤6：重点标的
+- 连板龙头：{leader_str}
+- 强势新高：{nh_str}
+"""
+            return block.strip()
+        except Exception as exc:
+            logger.warning("market_analyzer: 七步情绪数据注入失败（不影响报告生成）: %s", exc)
+            return ""
+
     def _build_output_template_sections(self, review_language: str) -> str:
+
         """Build LLM output sections according to market data capabilities."""
         if review_language == "en":
             if self.profile.has_market_stats and self.profile.has_sector_rankings:
@@ -1487,20 +1592,32 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             return "\n\n".join(sections)
 
         if self.profile.has_market_stats and self.profile.has_sector_rankings:
-            return """### 三、板块主线
-（区分行业板块与概念题材，分析领涨/领跌背后的逻辑、持续性和是否形成主线）
+            return """### 一、整体情绪（步骤1）
+（对照上方【超短线情绪数据】，解读今日赚钱效应强弱：涨停数量、炸板率、昨日涨停今日平均收益，给出"强赚钱效应/偏强/中性/弱赚钱效应"明确判断及对明日操作容错率的影响）
 
-### 四、资金与情绪
-（解读成交额、涨跌停结构、市场宽度和风险偏好）
+### 二、连板梯队（步骤2）
+（分析连板梯队完整性：最高连板高度、各层级数量、是否存在断层；追踪昨日高位股今日表现：继续晋级/断板震荡/跌停，判断当前高位股的风险收益比）
 
-### 五、消息催化
-（结合近三日新闻，提炼真正影响明日交易的催化或扰动）
+### 三、板块结构（步骤3）
+（识别当日涨停潮板块，分析每个热点板块是否有明确龙头+跟风+补涨的完整结构；判断属于首次启动还是轮动炒作，对持续性的影响；结合行业/概念榜单和市场新闻）
 
-### 六、明日交易计划
-（给出进攻/均衡/防守结论、仓位区间、关注方向、回避方向和一个触发失效条件）
+### 四、资金流向（步骤4）
+（结合龙虎榜净买额、机构vs游资占比，判断主力资金态度；成交额排名靠前个股涨跌幅情况，大资金是进攻还是撤退）
 
-### 七、风险提示
-（列出需要关注的风险点；最后补充“建议仅供参考，不构成投资建议”。）"""
+### 五、亏钱效应（步骤5）
+（分析跌停个股共性：高位股补跌/板块退潮/系统性风险；统计大面股数量；判断亏钱效应是扩散还是收敛，给出风险警示）
+
+### 六、重点标的标记（步骤6）
+（从板块龙头、逆势抗跌、断板修复、强势新高四类中各筛选1-2只，说明其入选理由及作为次日风向标的意义）
+
+### 七、次日观察计划（步骤7）
+基于今日七步复盘结论，给出：
+- **持续跟踪板块**：明日重点盯盘的板块和标的
+- **开盘信号**：高开/低开幅度预期、竞价量能预判
+- **买入信号**：板块联动确认、龙头溢价封板等
+- **风险信号**：竞价不及预期、资金出逃迹象
+- **仓位建议**：进攻/均衡/防守，给出仓位区间（最后注明：建议仅供参考，不构成投资建议）"""
+
 
         numerals = ["一", "二", "三", "四", "五", "六", "七", "八"]
         section_number = 3
@@ -1648,10 +1765,31 @@ Concept lagging: {bottom_concepts_text if bottom_concepts_text else "N/A"}"""
         if self.region in ("jp", "kr"):
             zh_report_title = f"{overview.date} {zh_market_scope_name}大盘复盘"
         workflow_hint = (
-            "报告要像交易员盘后工作台：先给结论，再按数据表、主线、催化、计划展开"
-            if self.profile.has_market_stats or self.profile.has_sector_rankings
-            else "报告要像交易员盘后工作台：先给结论，再按指数、新闻催化和计划展开"
+            "报告严格按照七步复盘框架输出，每步对应上方【超短线情绪数据】，先给出量化判断，再展开分析逻辑"
+            if (self.profile.has_market_stats and self.profile.has_sector_rankings and self.region == "cn")
+            else (
+                "报告要像交易员盘后工作台：先给结论，再按数据表、主线、催化、计划展开"
+                if self.profile.has_market_stats or self.profile.has_sector_rankings
+                else "报告要像交易员盘后工作台：先给结论，再按指数、新闻催化和计划展开"
+            )
         )
+
+        # A 股专属：注入七步复盘超短线情绪数据块
+        short_term_block = self._build_short_term_sentiment_block(overview.date)
+
+        # 前导章节：A股七步模式下由框架自带"一、整体情绪"起头，不重复"一、盘面总览"
+        is_cn_seven_step = (
+            self.region == "cn"
+            and self.profile.has_market_stats
+            and self.profile.has_sector_rankings
+        )
+        if is_cn_seven_step:
+            preamble_sections = ""
+        else:
+            preamble_sections = (
+                f"### 一、盘面总览\n（{market_summary_hint}）\n\n"
+                f"### 二、指数结构\n（{self._get_index_hint()}，说明谁在护盘、谁在拖累，以及关键支撑/压力）"
+            )
 
         if review_language == "en":
             report_title = self._get_review_title(overview.date).removeprefix("## ").strip()
@@ -1733,6 +1871,9 @@ Output the report content directly, no extra commentary.
 
 {sector_block}
 
+
+{short_term_block}
+
 {data_limits_block}
 
 ## 市场新闻
@@ -1750,11 +1891,7 @@ Output the report content directly, no extra commentary.
 
 > 一句话给出今日市场状态、核心矛盾和明日优先观察方向。
 
-### 一、盘面总览
-（{market_summary_hint}）
-
-### 二、指数结构
-（{self._get_index_hint()}，说明谁在护盘、谁在拖累，以及关键支撑/压力）
+{preamble_sections}
 
 {output_template_sections}
 

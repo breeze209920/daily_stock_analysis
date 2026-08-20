@@ -7,7 +7,7 @@ import type { StockBarItem as StockBarItemType } from '../../types/analysis';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { useRealtimeQuotesBatch, useStockBarTechnicalData } from '../../hooks';
 import { lockedStocksApi, type LockedStock } from '../../api/lockedStocks';
-import { notification } from 'antd';
+import { notification } from '../common';
 import { calcCES } from '../../utils/compositeSignal';
 import type { CESVerdict } from '../../utils/compositeSignal';
 import { useT0Store } from '../../stores/t0Store';

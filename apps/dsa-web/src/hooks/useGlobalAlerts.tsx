@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import useSWR from 'swr';
 import { notificationsApi, type NotificationItem } from '../api/notifications';
-import { notification } from 'antd';
+import { notification } from '../components/common/Message';
 import { useNavigate } from 'react-router-dom';
 
 export function useGlobalAlerts() {

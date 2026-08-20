@@ -18,7 +18,7 @@ import { LockedStocksPanel } from '../components/portfolio/LockedStocksPanel';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { formatUiText } from '../i18n/uiText';
 import { PORTFOLIO_TEXT } from '../locales/featureText';
-import { notification } from 'antd';
+import { notification } from '../components/common';
 import type { FxRefreshFeedback } from '../utils/portfolioFormat';
 import type { WatchlistItem } from '../types/watchlist';
 import {
@@ -1364,7 +1364,7 @@ const PortfolioPage: React.FC = () => {
 
         {/* ── 操盘建议面板（矛盾信号 + 全仓亏损场景）── */}
         {advisorySymbol && (
-          <div style={{ marginTop: -8 }}>
+          <div className="-mt-2">
             <ConflictSignalAdvisory
               symbol={advisorySymbol}
               accountId={advisoryAccountId}

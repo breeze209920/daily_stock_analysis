@@ -28,6 +28,7 @@ from api.v1.endpoints import (
     kline,
     market_review,
     market_watch,
+    short_term_review,
     news,
     news_link,
     notifications,
@@ -101,6 +102,11 @@ router.include_router(
     market_review.router,
     prefix="/market-review",
     tags=["Market Review"],
+)
+router.include_router(
+    short_term_review.router,
+    prefix="/short-term-review",
+    tags=["Short Term Review"],
 )
 router.include_router(
     trend_eval.router,
