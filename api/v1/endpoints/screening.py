@@ -741,3 +741,16 @@ async def save_quant_config(payload: Dict[str, Any]):
         upsert=True
     )
     return {"status": "success", "message": "Quant config saved globally."}
+
+@router.get("/custom_screen")
+async def get_custom_screen():
+    import json
+    import os
+    file_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))), 'data', 'custom_screen.json')
+    if os.path.exists(file_path):
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            return {"stocks": []}
+    return {"stocks": []}

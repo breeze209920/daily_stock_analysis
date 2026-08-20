@@ -220,8 +220,8 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
       )}
 
       {reasonText && (
-        <div className="text-[11px] leading-relaxed text-secondary-text bg-muted/30 p-1.5 rounded">
-          <span className="text-muted-text font-medium">依据：</span>
+        <div className="text-[11px] leading-relaxed text-gray-700 dark:text-gray-300 bg-gray-100/80 dark:bg-gray-800 p-1.5 rounded border border-gray-200 dark:border-gray-700 shadow-sm">
+          <span className="text-gray-900 dark:text-gray-100 font-semibold">依据：</span>
           {reasonText}
         </div>
       )}

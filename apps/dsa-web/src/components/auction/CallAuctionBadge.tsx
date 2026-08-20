@@ -128,8 +128,8 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
 
       {/* 研判依据 */}
       {reason && (
-        <div className="text-[11px] leading-relaxed text-secondary-text bg-muted/30 p-2 rounded-lg">
-          <span className="text-muted-text font-medium">量化依据：</span>
+        <div className="text-[11px] leading-relaxed text-gray-700 dark:text-gray-300 bg-gray-100/80 dark:bg-gray-800 p-2 rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm">
+          <span className="text-gray-900 dark:text-gray-100 font-semibold">量化依据：</span>
           {reason}
         </div>
       )}
