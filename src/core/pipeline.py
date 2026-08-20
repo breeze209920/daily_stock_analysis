@@ -906,7 +906,7 @@ class StockAnalysisPipeline:
                             portfolio_context=portfolio_context,
                         )
                         # P0: Auto-track prediction ledger for strong signals
-                        self._auto_track_prediction(result, report_type.value)
+                        # self._auto_track_prediction(result, report_type.value)
                 except Exception as e:
                     record_history_run(
                         report_saved=False,
