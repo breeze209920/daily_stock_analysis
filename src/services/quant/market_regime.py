@@ -102,7 +102,11 @@ class MarketRegimeService:
         ret20 = float((close.iloc[-1] / close.iloc[-21] - 1.0) * 100.0) if len(df) >= 22 else 0.0
         high = pd.to_numeric(df["high"], errors="coerce")
         low = pd.to_numeric(df["low"], errors="coerce")
-        atr_pct = float(((high - low) / close.replace(0, np.nan)).rolling(20).mean().iloc[-1] * 100.0)
+        # 命名取「振幅」而非 ATR：这里只取 (high-low)，不含真实波幅的 prev_close 两项，
+        # 与 src/utils/indicators.atr 不是同一个量（此前误名为 atr_pct）。
+        amplitude_pct20 = float(
+            ((high - low) / close.replace(0, np.nan)).rolling(20).mean().iloc[-1] * 100.0
+        )
 
         pos_ma20 = (c / m20 - 1.0) * 100.0 if m20 > 0 else 0.0
         align = (m20 / m60 - 1.0) * 100.0 if m60 > 0 else 0.0
@@ -128,7 +132,7 @@ class MarketRegimeService:
                 "ma20_ma60_align_pct": round(align, 3),
                 "ma20_slope5_pct": round(slope20, 3),
                 "ret20_pct": round(ret20, 3),
-                "atr_pct20": round(atr_pct, 3),
+                "amplitude_pct20": round(amplitude_pct20, 3),
                 "ma20": round(m20, 2),
                 "ma60": round(m60, 2),
             },

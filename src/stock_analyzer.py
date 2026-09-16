@@ -26,6 +26,7 @@ import pandas as pd
 
 from src.config import get_config
 from src.schemas.decision_scale import signal_key_for_score
+from src.utils.indicators import atr, macd, wilder_rsi
 
 logger = logging.getLogger(__name__)
 
@@ -422,18 +423,13 @@ class StockTrendAnalyzer:
         """
         df = df.copy()
 
-        # 计算快慢线 EMA
-        ema_fast = df['close'].ewm(span=self.MACD_FAST, adjust=False).mean()
-        ema_slow = df['close'].ewm(span=self.MACD_SLOW, adjust=False).mean()
-
-        # 计算快线 DIF
-        df['MACD_DIF'] = ema_fast - ema_slow
-
-        # 计算信号线 DEA
-        df['MACD_DEA'] = df['MACD_DIF'].ewm(span=self.MACD_SIGNAL, adjust=False).mean()
-
-        # 计算柱状图
-        df['MACD_BAR'] = (df['MACD_DIF'] - df['MACD_DEA']) * 2
+        # 计算口径见 src.utils.indicators.macd（柱为 ×2 的国内行情软件口径）
+        dif, dea, hist = macd(
+            df['close'], fast=self.MACD_FAST, slow=self.MACD_SLOW, signal=self.MACD_SIGNAL
+        )
+        df['MACD_DIF'] = dif
+        df['MACD_DEA'] = dea
+        df['MACD_BAR'] = hist
 
         return df
 
@@ -441,35 +437,14 @@ class StockTrendAnalyzer:
         """
         计算 RSI 指标（Wilder's EMA / SMMA 口径）
 
-        公式：
-        - avg_gain / avg_loss 使用 ewm(alpha=1/period, adjust=False)
-        - RS = avg_gain / avg_loss
-        - RSI = 100 - (100 / (1 + RS))
+        实现委托到 ``src.utils.indicators.wilder_rsi``：报告链路与告警链路
+        必须共用同一份公式，此前两份实现逐行重复，任一处改动都会让两边悄悄分叉。
+        周期取 RSI_SHORT / RSI_MID / RSI_LONG（6 / 12 / 24），列名为 ``RSI_{period}``。
         """
         df = df.copy()
 
         for period in [self.RSI_SHORT, self.RSI_MID, self.RSI_LONG]:
-            # 计算价格变化
-            delta = df['close'].diff()
-
-            # 分离上涨和下跌
-            gain = delta.where(delta > 0, 0)
-            loss = -delta.where(delta < 0, 0)
-
-            # 使用 Wilder's EMA / SMMA 口径，与常见 RSI 图表工具保持一致。
-            avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
-            avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
-
-            # 计算 RS 和 RSI
-            rs = avg_gain / avg_loss
-            rsi = 100 - (100 / (1 + rs))
-
-            # 填充 NaN 值
-            rsi = rsi.fillna(50)  # 默认中性值
-
-            # 添加到 DataFrame
-            col_name = f'RSI_{period}'
-            df[col_name] = rsi
+            df[f'RSI_{period}'] = wilder_rsi(df['close'], period)
 
         return df
 
@@ -718,19 +693,13 @@ class StockTrendAnalyzer:
             result.rsi_signal = f"⭐ RSI超卖({rsi_mid:.1f}<30)，反弹机会大"
 
     def _calculate_atr(self, df: pd.DataFrame) -> pd.DataFrame:
-        """计算 ATR(14)（Wilder 平滑口径）。
+        """计算 ATR（Wilder 平滑口径），实现委托到 ``src.utils.indicators.atr``。
 
         TR = max(high-low, |high-prev_close|, |low-prev_close|)
-        ATR = TR 的 Wilder EMA（alpha=1/period）
+        ATR = TR 的 Wilder EMA（alpha=1/period），period 取 ``self.ATR_PERIOD``
         """
         df = df.copy()
-        prev_close = df['close'].shift(1)
-        tr = pd.concat([
-            df['high'] - df['low'],
-            (df['high'] - prev_close).abs(),
-            (df['low'] - prev_close).abs(),
-        ], axis=1).max(axis=1)
-        df['ATR'] = tr.ewm(alpha=1 / self.ATR_PERIOD, adjust=False).mean()
+        df['ATR'] = atr(df['high'], df['low'], df['close'], self.ATR_PERIOD)
         return df
 
     def _calculate_momentum_features(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:

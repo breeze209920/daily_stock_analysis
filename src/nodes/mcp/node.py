@@ -16,10 +16,13 @@ from src.agent_core.managers import (
 from src.agent_core.protocols import NodeType, ToolRequest, ToolResponse
 
 from .tools import (
+    GetBacktestExperimentBestParamsTool,
     GetFinancialIndicatorTool,
     GetNewsSentimentTool,
     GetStockBasicTool,
     GetStockDailyTool,
+    ListBacktestExperimentsTool,
+    ListBacktestExperimentTargetsTool,
     SearchSimilarReportsTool,
 )
 
@@ -106,6 +109,9 @@ class MCPNode(BaseNode):
             GetFinancialIndicatorTool,
             GetNewsSentimentTool,
             SearchSimilarReportsTool,
+            ListBacktestExperimentTargetsTool,
+            GetBacktestExperimentBestParamsTool,
+            ListBacktestExperimentsTool,
         ]
 
         for cls in tool_classes:

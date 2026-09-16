@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 
 from src.core.kline_predictor import KLinePredictor
+from src.utils.indicators import atr, macd, wilder_rsi
 
 from .local_ml_engine import LocalMLEngine
 
@@ -73,12 +74,8 @@ class QuantDataEngine:
         for ma_period in [5, 10, 20, 60]:
             df[f"MA{ma_period}"] = close.rolling(window=ma_period).mean()
 
-        # 2. MACD (12, 26, 9)
-        exp1 = close.ewm(span=12, adjust=False).mean()
-        exp2 = close.ewm(span=26, adjust=False).mean()
-        df["MACD_line"] = exp1 - exp2
-        df["MACD_signal"] = df["MACD_line"].ewm(span=9, adjust=False).mean()
-        df["MACD_hist"] = (df["MACD_line"] - df["MACD_signal"]) * 2
+        # 2. MACD (12, 26, 9)，口径见 src.utils.indicators.macd（柱为 ×2 的国内软件口径）
+        df["MACD_line"], df["MACD_signal"], df["MACD_hist"] = macd(close)
 
         # 3. KDJ (9, 3, 3)
         low_min = low.rolling(window=9).min()
@@ -89,13 +86,7 @@ class QuantDataEngine:
         df["J"] = 3 * df["K"] - 2 * df["D"]
 
         # 4. RSI (14)
-        delta = close.diff()
-        gain = delta.clip(lower=0)
-        loss = -delta.clip(upper=0)
-        avg_gain = gain.rolling(window=14).mean()
-        avg_loss = loss.rolling(window=14).mean()
-        rs = avg_gain / (avg_loss + 1e-8)
-        df["RSI14"] = 100 - (100 / (1 + rs))
+        df["RSI14"] = wilder_rsi(close, 14)
 
         # 5. 动量 (Momentum 20 & 60)
         df["Momentum20"] = close.pct_change(periods=20) * 100
@@ -398,15 +389,15 @@ class QuantDataEngine:
             # ---- RSI分（非对称评分：目标55，超买>70重度惩罚，适配A股动量特征）----
             rsi = latest.get("RSI14", 50)
             if pd.notna(rsi):
-                if 45 <= rsi <= 65:
+                if 46.38 <= rsi <= 60.11:
                     # 最佳区间：宽容评分，目标55
-                    s_rsi = int(100 - abs(rsi - 55) * 1.5)
-                elif rsi > 65:
+                    s_rsi = int(100 - abs(rsi - 52.92) * 2.12)
+                elif rsi > 60.11:
                     # 超买区：距离55越远惩罚越重（RSI=70得70分，RSI=80得40分）
-                    s_rsi = int(max(0, 100 - (rsi - 55) * 3.0))
+                    s_rsi = int(max(0, 100 - (rsi - 52.92) * 4.23))
                 else:
                     # 超卖区（<45）：温和惩罚
-                    s_rsi = int(max(0, 100 - (55 - rsi) * 2.0))
+                    s_rsi = int(max(0, 100 - (52.92 - rsi) * 2.82))
                 s_rsi = max(0, min(100, s_rsi))
             else:
                 s_rsi = 50
@@ -444,9 +435,12 @@ class QuantDataEngine:
             if "ATR14" in df.columns:
                 atr14 = float(df["ATR14"].iloc[-1]) if pd.notna(df["ATR14"].iloc[-1]) else None
             if atr14 is None:
-                # 简单估算 ATR14：最近14日 (high-low) 均值
-                if "high" in df.columns and "low" in df.columns:
-                    atr14 = float((df["high"] - df["low"]).tail(14).mean())
+                # 兜底：真实波幅的 Wilder ATR。此前只取 (high-low) 均值，缺 prev_close
+                # 两项，跳空/涨跌停日会系统性低估真实波幅。
+                if {"high", "low", "close"}.issubset(df.columns):
+                    _atr_series = atr(df["high"], df["low"], df["close"], 14).dropna()
+                    if not _atr_series.empty:
+                        atr14 = float(_atr_series.iloc[-1])
             ma20_val = float(latest["MA20"]) if pd.notna(latest.get("MA20")) else None
             ma5_val  = float(latest["MA5"])  if pd.notna(latest.get("MA5"))  else None
             bias_pct_anchor = (

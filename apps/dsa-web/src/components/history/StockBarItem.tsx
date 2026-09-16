@@ -724,7 +724,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               className="mt-1 flex items-center gap-1.5 rounded-md bg-surface/40 border border-border/30 px-1.5 py-1"
             >
               <Tooltip
-                content={`时效价值分 ${assessment.score.toFixed(1)}：≥62 高价值（值得入手）/ 45~62 中等价值（不建议入手）/ <45 低价值（完全远离）；每日开盘后/收盘后自动更新`}
+                content={`时效价值分 ${assessment.score.toFixed(1)}：≥62 高价值（值得入手）/ <62 低价值（完全远离）；每日开盘后/收盘后自动更新`}
               >
                 <span className="flex items-baseline gap-0.5 shrink-0">
                   <span className="text-[9px] font-semibold text-secondary-text">时效</span>

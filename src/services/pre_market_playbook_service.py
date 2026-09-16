@@ -38,6 +38,10 @@ logger = logging.getLogger(__name__)
 CN_TZ = ZoneInfo("Asia/Shanghai")
 PLAYBOOK_STORAGE_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "playbook"
 
+# 科技龙头面与权重龙头面的融合权重：阶段三的「龙头协同」与「承接健康度」
+# 两处打分此前各写一遍 0.6/0.4，收敛为同一常量，避免任一处单独改动后分叉。
+TECH_WEIGHT_BLEND: Dict[str, float] = {"tech": 0.6, "weight": 0.4}
+
 
 def _cn_today() -> date:
     """获取当前东八区日期"""
@@ -207,7 +211,10 @@ class PreMarketPlaybookService:
         score += north_contrib
 
         # 3. 龙头股协同与虚假试盘撤单检测 (-15 ~ +15)
-        leader_avg = (tech_avg_pct * 0.6 + weight_avg_pct * 0.4)
+        leader_avg = (
+            tech_avg_pct * TECH_WEIGHT_BLEND["tech"]
+            + weight_avg_pct * TECH_WEIGHT_BLEND["weight"]
+        )
         leader_contrib = max(min(leader_avg * 10.0, 15.0), -15.0)
         score += leader_contrib
 
@@ -331,7 +338,11 @@ class PreMarketPlaybookService:
                     "risk_level": "HIGH",
                 })
 
-        overall_intake_score = round((tech_health_pct * 0.6 + weight_health_pct * 0.4), 1)
+        overall_intake_score = round(
+            tech_health_pct * TECH_WEIGHT_BLEND["tech"]
+            + weight_health_pct * TECH_WEIGHT_BLEND["weight"],
+            1,
+        )
         if overall_intake_score >= 70.0:
             intake_status = "strong_absorption"
             intake_label = "💪 承接强劲·龙头领涨"

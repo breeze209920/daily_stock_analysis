@@ -147,21 +147,22 @@ export function describeIndicators(ind: TechIndicatorInput | null | undefined) {
     }
   }
 
-  // 2. RSI：科学评判依据（黄金健康区 48~65 加分，>70 极度超买扣分，<30 弱势超卖防惯性杀跌）
+  // 2. RSI：科学评判依据（黄金健康区 48.29~60.11 加分，>=62.43 超买预警，<=35.2 弱势超卖防惯性杀跌）
+  // 阈值为 RSI 统一到 Wilder 口径后的分位数等值映射值（原 48~65 / 68 / 78 / 28 / 45），越界比例与统一前一致
   if (ind.rsi != null) {
-    if (ind.rsi >= 78) {
+    if (ind.rsi >= 71.07) {
       negative += 2; // 极度超买，严禁盲目买入
       parts.push(`RSI${ind.rsi.toFixed(0)}高危超买`);
-    } else if (ind.rsi >= 68) {
+    } else if (ind.rsi >= 62.43) {
       negative += 1; // 超买警戒区
       parts.push(`RSI${ind.rsi.toFixed(0)}超买预警`);
-    } else if (ind.rsi >= 48 && ind.rsi <= 65) {
+    } else if (ind.rsi >= 48.29 && ind.rsi <= 60.11) {
       positive += 1; // 黄金健康上升通道
       parts.push(`RSI${ind.rsi.toFixed(0)}健康多头`);
-    } else if (ind.rsi <= 28) {
+    } else if (ind.rsi <= 35.2) {
       negative += 1;
       parts.push(`RSI${ind.rsi.toFixed(0)}极度超卖`);
-    } else if (ind.rsi < 45) {
+    } else if (ind.rsi < 46.38) {
       negative += 1;
       parts.push(`RSI${ind.rsi.toFixed(0)}空头弱势`);
     } else {
@@ -365,10 +366,10 @@ export function calcCES(inputs: CESInputs): CESResult {
     rawTotal = Math.min(rawTotal, 40);
   }
 
-  // 3. 高位极度超买 + 顶部死叉一票否决：RSI >= 75 且 KDJ 死叉（防高位追高站岗）
+  // 3. 高位极度超买 + 顶部死叉一票否决：RSI >= 68.33（原 75）且 KDJ 死叉（防高位追高站岗）
   const indRsi = indicators?.rsi ?? 50;
   const isKdjDead = indicators?.kdjK != null && indicators?.kdjD != null && indicators.kdjK < indicators.kdjD;
-  if (indRsi >= 75 && isKdjDead) {
+  if (indRsi >= 68.33 && isKdjDead) {
     isVetoed = true;
     vetoReason = `RSI(${indRsi.toFixed(0)})严重超买叠加KDJ死叉，触发见顶防追高拦截`;
     rawTotal = Math.min(rawTotal, 45); // 降级为条件/暂缓

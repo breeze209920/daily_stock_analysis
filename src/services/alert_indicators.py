@@ -10,6 +10,8 @@ from typing import Any, Dict, Optional
 
 import pandas as pd
 
+from src.utils.indicators import wilder_rsi
+
 TECHNICAL_ALERT_TYPES = frozenset({
     "ma_price_cross",
     "rsi_threshold",
@@ -408,14 +410,11 @@ def _float_in_range(
 
 
 def _calculate_rsi(close: pd.Series, period: int) -> pd.Series:
-    delta = close.diff()
-    gain = delta.where(delta > 0, 0)
-    loss = -delta.where(delta < 0, 0)
-    # 使用 Wilder's EMA / SMMA 口径，不使用 rolling SMA。
-    avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
-    avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
-    rs = avg_gain / avg_loss
-    return (100 - (100 / (1 + rs))).fillna(50)
+    """Wilder's EMA / SMMA 口径 RSI，委托到 ``src.utils.indicators.wilder_rsi``。
+
+    保留本函数名以兼容既有调用方与测试；实现已收敛为单点，避免与报告链路分叉。
+    """
+    return wilder_rsi(close, period)
 
 
 def _crossed_threshold(prev_value: float, curr_value: float, threshold: float, direction: str) -> bool:

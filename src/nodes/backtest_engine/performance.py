@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from src.utils.indicators import ANNUALIZATION_DAYS, RISK_FREE_RATE_ANNUAL, sharpe_ratio
+
 from .backtester import BacktestResult, Trade, TradeDirection
 
 
@@ -157,9 +159,10 @@ class PerformanceAnalyzer:
     """
 
     # 交易日数 (A股约 244 天/年)
-    TRADING_DAYS_PER_YEAR = 244
+    # 交易日数：统一取自 src/utils/indicators.py 的 ANNUALIZATION_DAYS（252）
+    TRADING_DAYS_PER_YEAR = ANNUALIZATION_DAYS
 
-    def __init__(self, risk_free_rate: float = 0.03):
+    def __init__(self, risk_free_rate: float = RISK_FREE_RATE_ANNUAL):
         """
         Args:
             risk_free_rate: 年化无风险利率 (默认 3%)
@@ -218,10 +221,12 @@ class PerformanceAnalyzer:
 
         # ==================== 风险调整收益 ====================
 
-        # 夏普比率
-        excess_returns = daily_returns - self.daily_rf
-        if metrics.daily_volatility > 0:
-            metrics.sharpe_ratio = (excess_returns.mean() / excess_returns.std()) * np.sqrt(self.TRADING_DAYS_PER_YEAR)
+        # 夏普比率（标准定义：逐期超额均值/标准差 × sqrt(252)，见 src.utils.indicators.sharpe_ratio）
+        metrics.sharpe_ratio = sharpe_ratio(
+            daily_returns,
+            risk_free_rate=self.risk_free_rate,
+            periods=self.TRADING_DAYS_PER_YEAR,
+        )
 
         # 索提诺比率 (只考虑下行波动)
         downside_returns = daily_returns[daily_returns < 0]

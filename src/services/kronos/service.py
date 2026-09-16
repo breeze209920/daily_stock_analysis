@@ -11,6 +11,7 @@ Kronos K 线预测服务
 """
 
 import logging
+import os
 import threading
 from typing import Any, Dict, List, Optional
 
@@ -28,6 +29,29 @@ MODEL_REGISTRY: Dict[str, tuple] = {
     "kronos-small": ("NeoQuasar/Kronos-Tokenizer-base", "NeoQuasar/Kronos-small", 512),
     "kronos-base":  ("NeoQuasar/Kronos-Tokenizer-base", "NeoQuasar/Kronos-base",  512),
 }
+
+
+def _local_model_root() -> str:
+    """项目内 models/kronos 目录（离线权重优先于此加载）。
+
+    目录布局：<project>/models/kronos/<ModelName>/{config.json, model.safetensors}
+    存在即返回其绝对路径；否则返回空串表示回退到 HuggingFace Hub 在线下载。
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidate = os.path.abspath(os.path.join(here, "..", "..", "..", "models", "kronos"))
+    if os.path.isdir(candidate):
+        return candidate
+    return ""
+
+
+def _resolve_model_ref(repo_or_dir: str) -> str:
+    """优先返回本地已下载的模型目录，其次回退到原始 HF repo id。"""
+    root = os.environ.get("KRONOS_MODEL_DIR", "").strip() or _local_model_root()
+    if root:
+        local = os.path.join(root, repo_or_dir.split("/")[-1])
+        if os.path.isfile(os.path.join(local, "model.safetensors")):
+            return local
+    return repo_or_dir
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -490,8 +514,8 @@ class ForecastService:
             try:
                 from .model.kronos import Kronos, KronosPredictor, KronosTokenizer  # noqa: PLC0415
 
-                tokenizer = KronosTokenizer.from_pretrained(tokenizer_id)
-                model     = Kronos.from_pretrained(model_id)
+                tokenizer = KronosTokenizer.from_pretrained(_resolve_model_ref(tokenizer_id))
+                model     = Kronos.from_pretrained(_resolve_model_ref(model_id))
                 # KronosPredictor 内部会自动检测 CUDA / MPS / CPU
                 predictor = KronosPredictor(model, tokenizer, max_context=max_context)
 

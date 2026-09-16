@@ -77,7 +77,11 @@ class IntradayVerificationServiceTestCase(unittest.TestCase):
         self.assertGreaterEqual(result["hit_rate"], 0.6)
         self.assertGreater(result["avg_return"], 0)
         self.assertGreater(result["win_rate"], 0.5)
-        self.assertIn("strong_buy", result["buckets"])
+        # 上涨段不应出现看空分档。RSI 统一到 Wilder 后，「无下跌窗口」的 RSI6 按定义为 100
+        # （旧实现用 loss→NaN→fillna(50) 把它当中性），超买/见顶扣分会把满分档 strong_buy
+        # 下压到 buy，故这里断言「无看空分档」而不钉死具体档位。
+        self.assertFalse({"sell", "strong_sell"} & set(result["buckets"]))
+        self.assertTrue(set(result["buckets"]) <= {"strong_buy", "buy", "hold_up"})
 
     def test_walk_forward_replay_downtrend_bearish_hits(self) -> None:
         service = self._service()

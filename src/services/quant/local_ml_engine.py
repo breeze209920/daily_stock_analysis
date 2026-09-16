@@ -122,67 +122,82 @@ class LocalMLEngine:
     # 机构资金流向 Online Fit
     # ------------------------------------------------------------------
 
-    def online_fit_fund_flow(self, df: pd.DataFrame) -> Dict[str, Any]:
-        """
-        机构主力资金近似模型（Online Fit）
+    # 资金流拟合的唯一实现（LocalMLEngine 与 EnhancedMLEngine 共用）。
+    # 历史上两处各有一份 OLS：窗口 60/80、信号定义与 dominance 系数均不同，
+    # 输出键也不一致（predicted_3d_return vs predicted_3d_return_pct），
+    # 导致 QuantScoringAggregator 的白名单静默丢弃 LocalMLEngine 的预测收益。
+    FLOW_FIT_WINDOW = 80
+    FLOW_MIN_SAMPLES = 20
 
-        通过滑动窗口 OLS 将"资金流代理信号"回归到"未来3日收益"，
+    def online_fit_fund_flow(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """机构主力资金近似模型（Online Fit）。
+
+        以滑动窗口 OLS 把「资金流代理信号」回归到「未来 3 日收益」，
         动态更新拟合系数，反映当前市场主力行为模式。
+
+        返回键统一为 inst_dominance / smart_money_flow /
+        predicted_3d_return_pct（百分数量纲）/ flow_trend。
         """
+        neutral: Dict[str, Any] = {
+            "inst_dominance": 0.5,
+            "smart_money_flow": 0.0,
+            "predicted_3d_return_pct": 0.0,
+            "flow_trend": "neutral",
+        }
         try:
             close = pd.to_numeric(df['close'], errors='coerce')
             volume = pd.to_numeric(df.get('volume', pd.Series(1.0, index=df.index)), errors='coerce')
 
-            vol_ma5 = volume.rolling(5).mean()
-            vol_ratio = (volume / vol_ma5.replace(0, np.nan)).fillna(1.0)
+            vol_ratio = (volume / volume.rolling(5).mean().replace(0, np.nan)).fillna(1.0)
             price_chg = close.pct_change().fillna(0)
 
-            # 资金流代理信号（正=流入，负=流出）
+            # 资金流代理信号（正=流入，负=流出）：
+            # 放量上攻 / 高位放量滞涨 / 缩量整理 / 缩量下跌
             flow_signal = pd.Series(np.where(
-                (vol_ratio > 1.5) & (price_chg > 0.02), vol_ratio * price_chg * 10,
-                np.where((vol_ratio < 0.7) & (price_chg < -0.01), vol_ratio * price_chg * 10, 0.0)
-            ), index=df.index)
+                (vol_ratio > 2.0) & (price_chg > 0.03), vol_ratio * price_chg * 5,
+                np.where(
+                    (vol_ratio > 1.8) & (close > close.rolling(20).mean()) & (price_chg.abs() < 0.005),
+                    -vol_ratio * 0.3,
+                    np.where((vol_ratio < 0.7) & (price_chg > -0.01), 0.4,
+                             np.where((vol_ratio < 0.8) & (price_chg < -0.015), -0.3, 0.0))
+                )
+            ), index=df.index).rolling(5).mean().fillna(0)
 
-            # 未来3日收益
             future_ret = close.pct_change(3).shift(-3).fillna(0)
 
-            # 取最近60天做 OLS 拟合
-            window = 60
-            X = flow_signal.iloc[-window:].values
-            y = future_ret.iloc[-window:].values
-
-            valid = ~(np.isnan(X) | np.isnan(y))
-            if valid.sum() < 20:
-                return {"inst_dominance": 0.5, "smart_money_flow": 0.0, "flow_trend": "neutral"}
-
-            X_v, y_v = X[valid], y[valid]
+            X = flow_signal.iloc[-self.FLOW_FIT_WINDOW:].values
+            y = future_ret.iloc[-self.FLOW_FIT_WINDOW:].values
+            valid = ~(np.isnan(X) | np.isnan(y) | np.isinf(X) | np.isinf(y))
 
             # 数值守卫：资金流信号退化（全同值/近常数）时 polyfit 的 SVD 不收敛，
-            # 产出 NaN 系数会污染下游判断，直接按中性处理。
-            if np.ptp(X_v) < 1e-9 or not np.all(np.isfinite(X_v)) or not np.all(np.isfinite(y_v)):
-                return {"inst_dominance": 0.5, "smart_money_flow": 0.0, "flow_trend": "neutral"}
+            # 产出 NaN 系数会污染下游判断；此时保持零斜率（等价中性）。
+            coef = np.array([0.0, 0.0])
+            if valid.sum() >= self.FLOW_MIN_SAMPLES and np.ptp(X[valid]) >= 1e-9:
+                try:
+                    coef = np.polyfit(X[valid], y[valid], 1)
+                except Exception:  # noqa: BLE001 - 数值退化时按无斜率处理
+                    coef = np.array([0.0, 0.0])
+                if not np.all(np.isfinite(coef)):
+                    coef = np.array([0.0, 0.0])
 
-            self.flow_coef = np.polyfit(X_v, y_v, deg=1)
-            if self.flow_coef is None or not np.all(np.isfinite(self.flow_coef)):
-                return {"inst_dominance": 0.5, "smart_money_flow": 0.0, "flow_trend": "neutral"}
+            self.flow_coef = coef
 
-            # 当前资金流向判断
             latest_flow = float(flow_signal.iloc[-1])
-            predicted_return = float(np.polyval(self.flow_coef, latest_flow))
+            predicted_return = float(np.polyval(coef, latest_flow))
             if not np.isfinite(predicted_return):
                 predicted_return = 0.0
-            inst_dominance = min(1.0, max(0.0, 0.5 + latest_flow * 0.3))
+            inst_dominance = min(1.0, max(0.0, 0.5 + latest_flow * 0.5))
             flow_trend = "inflow" if latest_flow > 0.05 else "outflow" if latest_flow < -0.05 else "neutral"
 
             return {
                 "inst_dominance": round(inst_dominance, 3),
                 "smart_money_flow": round(latest_flow, 4),
-                "predicted_3d_return": round(predicted_return * 100, 2),
-                "flow_trend": flow_trend
+                "predicted_3d_return_pct": round(predicted_return * 100, 2),
+                "flow_trend": flow_trend,
             }
         except Exception as e:
             logger.warning(f"[LocalMLEngine] 资金流拟合失败: {e}")
-            return {"inst_dominance": 0.5, "smart_money_flow": 0.0, "flow_trend": "neutral"}
+            return neutral
 
     # ------------------------------------------------------------------
     # 模型持久化
@@ -325,12 +340,10 @@ class LocalMLEngine:
             ensemble_prob = (rf_prob * 0.6) + (svm_prob * 0.4)
             win_rate = float(ensemble_prob * 100)
 
-            # 获取资金流信息
-            flow_info = self.online_fit_fund_flow(df) if self.flow_coef is None else {
-                "inst_dominance": 0.5,
-                "smart_money_flow": float(latest_feature.get('inst_buying_proxy', pd.Series([0])).iloc[0]),
-                "flow_trend": "neutral"
-            }
+            # 资金流信息：始终按当前 df 重新拟合，保证 details 与最新数据一致。
+            # 旧实现在 self.flow_coef 已有值（即训练之后的常态）时返回中性占位字典，
+            # 该占位字典还缺少 predicted_3d_return_pct，导致资金流结论永远到不了下游。
+            flow_info = self.online_fit_fund_flow(df)
 
             details = {
                 "svm_prob": round(float(svm_prob), 4),

@@ -12,7 +12,7 @@
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 import numpy as np
 import pandas as pd
 from src.core.factors.base import BaseFactorProvider
@@ -25,6 +25,10 @@ class VolumePriceFactorProvider(BaseFactorProvider):
 
     name: str = "volume_price_factors"
     category: str = "volume_price"
+    display_name: str = "量价资金因子"
+    description: str = "OBV 与均线交叉、VWAP 偏离度、MFI 资金流量、量比与量均比率"
+    required_fields: Tuple[str, ...] = ("close", "high", "low", "volume")
+    lookback_days: int = 20
 
     def compute(self, df: pd.DataFrame, **kwargs: Any) -> Dict[str, Any]:
         if df is None or len(df) < 10:

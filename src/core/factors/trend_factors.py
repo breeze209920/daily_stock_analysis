@@ -12,10 +12,11 @@
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 import numpy as np
 import pandas as pd
 from src.core.factors.base import BaseFactorProvider
+from src.utils.indicators import atr
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +26,10 @@ class TrendFactorProvider(BaseFactorProvider):
 
     name: str = "trend_factors"
     category: str = "trend"
+    display_name: str = "趋势因子"
+    description: str = "MA5/10/20/60 排列与斜率、SuperTrend 方向、DPO 去趋势摆动"
+    required_fields: Tuple[str, ...] = ("close", "high", "low")
+    lookback_days: int = 60
 
     def compute(self, df: pd.DataFrame, **kwargs: Any) -> Dict[str, Any]:
         if df is None or len(df) < 5:
@@ -98,16 +103,12 @@ class TrendFactorProvider(BaseFactorProvider):
         if len(close) < period + 2:
             return "neutral", float(close.iloc[-1])
 
-        # ATR 计算
-        tr1 = high - low
-        tr2 = (high - close.shift(1)).abs()
-        tr3 = (low - close.shift(1)).abs()
-        tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-        atr = tr.rolling(period).mean()
+        # ATR（Wilder 口径，见 src.utils.indicators.atr）
+        atr_series = atr(high, low, close, period)
 
         hl2 = (high + low) / 2.0
-        upper_band = hl2 + multiplier * atr
-        lower_band = hl2 - multiplier * atr
+        upper_band = hl2 + multiplier * atr_series
+        lower_band = hl2 - multiplier * atr_series
 
         direction = "bullish"
         st_line = lower_band.iloc[-1]

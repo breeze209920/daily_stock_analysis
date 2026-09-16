@@ -181,7 +181,9 @@ class PositionAdvisoryService:
             rows = db.session.execute(
                 "SELECT * FROM alert_trigger_records "
                 "WHERE stock_code = :code AND triggered_at > :cutoff "
-                "ORDER BY triggered_at DESC LIMIT 1",
+                # 同一轮告警轮询会批量写入同刻记录，需 id 兜底，
+                # 否则引用的「最近告警」可能不是最近那条。
+                "ORDER BY triggered_at DESC, id DESC LIMIT 1",
                 {"code": symbol.strip().upper(), "cutoff": cutoff},
             ).fetchall()
             if rows:

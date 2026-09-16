@@ -28,6 +28,7 @@ import multiprocessing
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
@@ -922,6 +923,8 @@ def start_api_server(host: str, port: int, config: Config) -> None:
 
     probe = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
     try:
+        # 允许复用 TIME_WAIT 端口，避免 kill 旧进程后立即重启报 Address already in use
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind((host, port))
     except OSError as exc:
         raise RuntimeError(f"FastAPI port is not available: {host}:{port}") from exc
@@ -1281,6 +1284,22 @@ def main() -> int:
         logger.info("通过 /api/v1/analysis/analyze 接口触发分析")
         logger.info(f"API 文档: http://{args.host}:{args.port}/docs")
         logger.info("按 Ctrl+C 退出...")
+
+        # Kronos 模型后台预热：首次预测请求无需再等待 30-60s 的模型加载。
+        # 可用环境变量控制：KRONOS_PRELOAD=0 关闭；KRONOS_MODEL_TYPE=kronos-mini 选择规格。
+        if os.environ.get("KRONOS_PRELOAD", "1") != "0":
+            def _preload_kronos() -> None:
+                try:
+                    from src.services.kronos.service import forecast_service
+                    model_type = os.environ.get("KRONOS_MODEL_TYPE", "kronos-mini")
+                    logger.info("[Kronos] 后台预热模型: %s", model_type)
+                    ok = forecast_service._lazy_load(model_type)
+                    logger.info("[Kronos] 预热%s: %s", "成功" if ok else "失败(降级规则引擎)", model_type)
+                except Exception:
+                    logger.exception("[Kronos] 预热异常（已忽略，首次预测时仍会重试加载）")
+
+            threading.Thread(target=_preload_kronos, daemon=True, name="kronos-preload").start()
+
         try:
             while True:
                 time.sleep(1)

@@ -510,6 +510,134 @@ class BacktestSummary(Base):
     )
 
 
+class BacktestExperiment(Base):
+    """策略参数扫描实验（参数网格 + 目标指标）。
+
+    与 ``backtest_results`` 的分工：
+    - ``backtest_results`` 记录「单条分析建议的历史对错」，服务汇总报表；
+    - ``backtest_experiments`` 记录「同一策略在参数网格下的绩效对照」，服务参数寻优
+      与策略级绩效回传（``BacktestService.get_skill_summary``）。
+    两者互不写入对方，扫描不会污染生产回测台账。
+    """
+
+    __tablename__ = 'backtest_experiments'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+
+    name = Column(String(128), nullable=False, index=True)
+    strategy_name = Column(String(64), nullable=False, index=True)
+    description = Column(Text)
+    created_by = Column(String(64))
+
+    # 回测区间：非策略参数，直通策略的 config_builder
+    start_date = Column(String(8), nullable=False)
+    end_date = Column(String(8), nullable=False)
+
+    # 参数：base 为固定基准，grid 为各维度候选值（JSON 字符串）
+    base_params_json = Column(Text, nullable=False, default='{}')
+    grid_json = Column(Text, nullable=False, default='{}')
+    # 策略级非参数上下文（如因子集），直通扫描执行器，不参与组合展开
+    context_json = Column(Text, nullable=False, default='{}')
+
+    # 寻优目标
+    objective_metric = Column(String(48), nullable=False, default='sharpe_ratio')
+    objective_direction = Column(String(4), nullable=False, default='max')  # max/min
+
+    # pending=未开始 / partial=部分完成可续跑 / running=正在执行 / completed / failed
+    status = Column(String(16), nullable=False, default='pending', index=True)
+    total_runs = Column(Integer, default=0)
+    completed_runs = Column(Integer, default=0)
+    failed_runs = Column(Integer, default=0)
+
+    best_run_id = Column(Integer)
+    best_objective_value = Column(Float)
+    best_params_json = Column(Text)
+
+    error = Column(Text)
+    created_at = Column(DateTime, default=datetime.now, index=True)
+    started_at = Column(DateTime)
+    finished_at = Column(DateTime)
+
+    __table_args__ = (
+        Index('ix_backtest_experiment_strategy_created', 'strategy_name', 'created_at'),
+    )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            'id': self.id,
+            'name': self.name,
+            'strategy_name': self.strategy_name,
+            'description': self.description,
+            'created_by': self.created_by,
+            'start_date': self.start_date,
+            'end_date': self.end_date,
+            'base_params': json.loads(self.base_params_json or '{}'),
+            'grid': json.loads(self.grid_json or '{}'),
+            'context': json.loads(self.context_json or '{}'),
+            'objective_metric': self.objective_metric,
+            'objective_direction': self.objective_direction,
+            'status': self.status,
+            'total_runs': self.total_runs or 0,
+            'completed_runs': self.completed_runs or 0,
+            'failed_runs': self.failed_runs or 0,
+            'best_run_id': self.best_run_id,
+            'best_objective_value': self.best_objective_value,
+            'best_params': json.loads(self.best_params_json) if self.best_params_json else None,
+            'error': self.error,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+            'started_at': self.started_at.isoformat() if self.started_at else None,
+            'finished_at': self.finished_at.isoformat() if self.finished_at else None,
+        }
+
+
+class BacktestExperimentRun(Base):
+    """实验下的单次参数组合运行（一行 = 一个参数组合）。"""
+
+    __tablename__ = 'backtest_experiment_runs'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    experiment_id = Column(
+        Integer,
+        ForeignKey('backtest_experiments.id'),
+        nullable=False,
+        index=True,
+    )
+
+    run_index = Column(Integer, nullable=False, default=0)
+    params_json = Column(Text, nullable=False, default='{}')
+    # 参数指纹：同一实验内唯一，保证重复创建/重跑幂等
+    params_hash = Column(String(32), nullable=False)
+
+    status = Column(String(16), nullable=False, default='pending')  # pending/running/completed/failed
+    metrics_json = Column(Text)
+    objective_value = Column(Float)
+    error = Column(Text)
+
+    created_at = Column(DateTime, default=datetime.now)
+    started_at = Column(DateTime)
+    finished_at = Column(DateTime)
+
+    __table_args__ = (
+        UniqueConstraint('experiment_id', 'params_hash', name='uix_backtest_experiment_run_params'),
+    )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            'id': self.id,
+            'experiment_id': self.experiment_id,
+            'run_index': self.run_index,
+            'params': json.loads(self.params_json or '{}'),
+            'params_hash': self.params_hash,
+            'status': self.status,
+            'metrics': json.loads(self.metrics_json) if self.metrics_json else None,
+            'objective_value': self.objective_value,
+            'error': self.error,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+            'started_at': self.started_at.isoformat() if self.started_at else None,
+            'finished_at': self.finished_at.isoformat() if self.finished_at else None,
+        }
+
+
 class PortfolioAccount(Base):
     """Portfolio account metadata."""
 
@@ -1854,6 +1982,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             self._ensure_locked_stock_buy_fee()
             self._ensure_locked_stock_extra_columns()
             self._ensure_intraday_execution_signal_columns()
+            self._ensure_backtest_experiment_columns()
             self._ensure_default_stock_categories()
 
             self._initialized = True
@@ -2203,6 +2332,42 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 if self._is_sqlite_duplicate_column_error(exc, column):
                     continue
                 raise
+
+    def _ensure_backtest_experiment_columns(self) -> None:
+        """为既有 SQLite 库幂等补加 backtest_experiments 扩展列（context_json）。
+
+        ``Base.metadata.create_all()`` 只创建缺失的**表**，不会给已存在的表补列；
+        因此本表后续新增的列必须显式迁移，否则老库上创建实验会直接报
+        ``table backtest_experiments has no column named context_json``。
+        """
+        if not self._is_sqlite_engine:
+            return
+        try:
+            existing = {
+                column["name"]
+                for column in inspect(self._engine).get_columns(
+                    BacktestExperiment.__tablename__
+                )
+            }
+        except Exception as exc:
+            logger.warning(
+                "[Backtest experiments] failed to inspect columns; skipping backfill: %s", exc
+            )
+            return
+
+        if "context_json" in existing:
+            return
+        try:
+            with self._engine.begin() as connection:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE {BacktestExperiment.__tablename__} "
+                    "ADD COLUMN context_json TEXT NOT NULL DEFAULT '{}'"
+                )
+            logger.info("[Backtest experiments] added context_json column")
+        except OperationalError as exc:
+            if self._is_sqlite_duplicate_column_error(exc, "context_json"):
+                return
+            raise
 
     def _ensure_intelligence_item_scope_values(self) -> None:
         """Backfill nullable intelligence item scopes so SQLite unique keys work."""
@@ -3043,10 +3208,14 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 if code:
                     conditions.append(AnalysisHistory.code == code)
 
+                # 排序键必须带 id 兜底：批量分析会在同一微秒写入多条 AnalysisHistory，
+                # 仅按 created_at 排序时 limit(1) 取到哪一行未定义。而读侧
+                # get_latest_analysis_history_id 已按 (created_at, id) 取最大 id 的行，
+                # 两处序不一致会出现「写进去的 diagnostics」与「读出来的行」不是同一条。
                 row = session.execute(
                     select(AnalysisHistory)
                     .where(and_(*conditions))
-                    .order_by(desc(AnalysisHistory.created_at))
+                    .order_by(desc(AnalysisHistory.created_at), desc(AnalysisHistory.id))
                     .limit(1)
                 ).scalars().first()
                 if row is None:
@@ -3128,10 +3297,12 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             if exclude_query_id and not query_id:
                 conditions.append(AnalysisHistory.query_id != exclude_query_id)
 
+            # 调用方普遍以 limit=1 取「最新一条」；并列时取到哪条未定义，
+            # 而该结果被用于任务结果回退、告警可见性判断、兜底新闻选码。
             results = session.execute(
                 select(AnalysisHistory)
                 .where(and_(*conditions))
-                .order_by(desc(AnalysisHistory.created_at))
+                .order_by(desc(AnalysisHistory.created_at), desc(AnalysisHistory.id))
                 .limit(limit)
             ).scalars().all()
 
@@ -3226,7 +3397,9 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     # 这两列不能 defer（否则 DetachedInstanceError）；news_content 列表不读，保留延迟加载。
                     defer(AnalysisHistory.news_content)
                 )
-                .order_by(desc(AnalysisHistory.created_at))
+                # offset 分页必须配全序排序键：created_at 并列组跨越页边界时，
+                # 相邻页会重复返回同一条、或某条记录从未出现（翻页重复/漏行）。
+                .order_by(desc(AnalysisHistory.created_at), desc(AnalysisHistory.id))
                 .offset(offset)
                 .limit(limit)
             )
@@ -3403,10 +3576,12 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             if report_type:
                 conditions.append(AnalysisHistory.report_type == report_type)
 
+            # 本方法 docstring 已写明 query_id 在批量分析时可能重复，
+            # 正是 created_at 并列的高发场景，必须补 id 兜底才确定取到「最近创建」的那条。
             result = session.execute(
                 select(AnalysisHistory)
                 .where(and_(*conditions))
-                .order_by(desc(AnalysisHistory.created_at))
+                .order_by(desc(AnalysisHistory.created_at), desc(AnalysisHistory.id))
                 .limit(1)
             ).scalars().first()
             return result
@@ -3468,8 +3643,12 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         获取预测追踪记录列表
         """
         with self.get_session() as session:
+            # prediction_date 是**日期**粒度，同一天的预测天然共享同值，不补 id 兜底时
+            # LIMIT 截断的成员不确定：批量对账用 limit=500，边界外的同日预测永远不会被
+            # 验证（状态长期停在 pending）；单条接口用同一列表查找，落在边界外会误报 404。
             records = session.query(TrackedPrediction).order_by(
-                desc(TrackedPrediction.prediction_date)
+                desc(TrackedPrediction.prediction_date),
+                desc(TrackedPrediction.id),
             ).limit(limit).all()
             return [r.to_dict() for r in records]
 
@@ -3872,10 +4051,15 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         with self.session_scope() as session:
             stmt = select(ConversationMessage).filter(
                 ConversationMessage.session_id == session_id
-            ).order_by(ConversationMessage.created_at.desc()).limit(limit)
+            ).order_by(
+                ConversationMessage.created_at.desc(), ConversationMessage.id.desc()
+            ).limit(limit)
             messages = session.execute(stmt).scalars().all()
 
-            # 倒序返回，保证时间顺序
+            # 倒序返回，保证时间顺序。
+            # 排序键必须带 id 兜底：连续写入的两条消息可能落在**同一微秒**（实测 created_at
+            # 完全相同），此时仅按 created_at 排序，SQLite 对并列行的返回顺序未定义，
+            # reversed() 之后顺序会随机颠倒。
             return [{"role": msg.role, "content": msg.content} for msg in reversed(messages)]
 
     def get_visible_conversation_messages(self, session_id: str, limit: Optional[int] = None) -> List[Dict[str, Any]]:
@@ -4144,7 +4328,14 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             stmt = (
                 base
                 .group_by(ConversationMessage.session_id)
-                .order_by(desc(func.max(ConversationMessage.created_at)))
+                # last_active 并列时需兜底：多个会话的最后一条消息可能落在**同一微秒**，
+                # 仅按 created_at 排序时并列会话的顺序由数据库自行决定（实测 SQLite 返回
+                # 升序、即并非「最近活跃在前」的语义）。补 max(id) 作为次级键——id 全局唯一，
+                # 因此 (max(created_at), max(id)) 构成全序，既确定又能表达「最近活跃在前」。
+                .order_by(
+                    desc(func.max(ConversationMessage.created_at)),
+                    desc(func.max(ConversationMessage.id)),
+                )
                 .limit(limit)
             )
             rows = session.execute(stmt).all()
@@ -4152,7 +4343,10 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             results = []
             for row in rows:
                 sid = row.session_id
-                # 取该会话第一条 user 消息作为标题
+                # 取该会话第一条 user 消息作为标题。
+                # 排序键必须带 id 兜底：同一微秒内连续写入的两条 user 消息 created_at 完全相同，
+                # 而 SQL 对并列行的顺序未定义，仅按 created_at 排序时 limit(1) 取到哪一条不受保证
+                # （SQLite 当前执行计划恰好按 rowid 返回、结果正确，但换执行计划/索引/后端都可能翻转）。
                 first_user_msg = session.execute(
                     select(ConversationMessage.content)
                     .where(
@@ -4161,7 +4355,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                             ConversationMessage.role == "user",
                         )
                     )
-                    .order_by(ConversationMessage.created_at)
+                    .order_by(ConversationMessage.created_at, ConversationMessage.id)
                     .limit(1)
                 ).scalar()
                 title = (first_user_msg or "新对话")[:60]
@@ -4183,7 +4377,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             stmt = (
                 select(ConversationMessage)
                 .where(ConversationMessage.session_id == session_id)
-                .order_by(ConversationMessage.created_at)
+                .order_by(ConversationMessage.created_at, ConversationMessage.id)
                 .limit(limit)
             )
             messages = session.execute(stmt).scalars().all()

@@ -228,7 +228,7 @@ export const StockBar: React.FC<StockBarProps> = ({
   );
   
   // ── 指定筛选：从问财获取最新的结果 ──
-  const { data: customScreenData } = useSWR<{ stocks: any[] }>(
+  const { data: customScreenData, mutate: mutateCustomScreen, isValidating: isScreening } = useSWR<{ stocks: any[] }>(
     '/api/v1/screening/custom_screen',
     async (url) => {
       const res = await fetch(url);
@@ -237,6 +237,78 @@ export const StockBar: React.FC<StockBarProps> = ({
     },
     { refreshInterval: 60_000 }
   );
+  
+  
+  const handleAnalyzeAll = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (customScreenStocks.length === 0) return;
+    try {
+      const codes = customScreenStocks.map(s => s.code);
+      // 后端限制单词批量最大 50 只
+      if (codes.length > 50) {
+        notification.warning({
+          message: '超出门槛',
+          description: `单次最多支持一键分析 50 只股票，当前共 ${codes.length} 只。建议缩紧筛选条件后重试。`,
+          placement: 'topRight',
+          duration: 4,
+        });
+        return;
+      }
+      
+      const res = await fetch('/api/v1/analysis/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stock_codes: codes,
+          async_mode: true,
+          report_type: 'detailed',
+          force_refresh: false
+        })
+      });
+      
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.message || '请求失败');
+      }
+
+      notification.success({
+        message: '分析任务已提交',
+        description: `已成功向后台提交 ${codes.length} 只股票的智能分析任务！您可以在仪表盘查看进度。`,
+        placement: 'topRight',
+        duration: 4,
+      });
+    } catch (err: any) {
+      console.error(err);
+      notification.error({
+        message: '提交失败',
+        description: err.message || '提交失败，请检查网络或日志。',
+        placement: 'topRight',
+        duration: 4,
+      });
+    }
+  };
+
+  const handleRefreshCustomScreen = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isScreening) return;
+    try {
+      await fetch('/api/v1/screening/custom_screen?force=true', { 
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: customQuery })
+      });
+      await mutateCustomScreen();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    if (customScreenData?.query) {
+      setCustomQuery(customScreenData.query);
+    }
+  }, [customScreenData]);
+
   const customScreenStocks = useMemo(() => {
     return customScreenData?.stocks || [];
   }, [customScreenData]);
@@ -259,9 +331,10 @@ export const StockBar: React.FC<StockBarProps> = ({
       ...new Set([
         ...items.map((item) => item.stockCode),
         ...todayRecommendStocks.map((stock) => stock.code),
+        ...customScreenStocks.map((stock) => stock.code),
       ]),
     ].filter((code) => code && !isMarketReview(code)),
-    [items, todayRecommendStocks, isMarketReview],
+    [items, todayRecommendStocks, customScreenStocks, isMarketReview],
   );
   const { quotes, isLoading: isQuotesLoading } = useRealtimeQuotesBatch(realTimeCodes);
 
@@ -848,6 +921,7 @@ export const StockBar: React.FC<StockBarProps> = ({
   }, [categoryFilteredItems, assessmentsByCode, isMarketReview]);
 
   // ── 选项卡：默认进入首个非空档位；显式点击后精确停留在所点档位 ──
+  const [customQuery, setCustomQuery] = useState('市盈率(pe)大于0小于等于20,近1年的销售毛利率大于20%,近1年的每股现金流量净额大于0元,近1年的资产负债率小于等于70%,股息率(股票获利率)大于4%');
   const [activeTab, setActiveTab] = useState<StockBarTab>('all');
   const [tabChosen, setTabChosen] = useState(false);
   // 新增：实时盯盘快捷信号过滤器
@@ -1465,33 +1539,71 @@ export const StockBar: React.FC<StockBarProps> = ({
               {effectiveTab === 'custom_screen' && (
                 <div role="tabpanel" className="space-y-1.5">
                   <div className="rounded-xl border border-purple-500/25 bg-purple-500/5 p-2.5">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-purple-400 uppercase tracking-wider select-none mb-1.5">
-                      <Filter className="w-3.5 h-3.5" />
-                      指定筛选结果 ({customScreenStocks.length} 只)
+                    <div className="flex flex-col gap-2 mb-2">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 text-[11px] font-bold text-purple-400 uppercase tracking-wider select-none">
+                          <Filter className="w-3.5 h-3.5" />
+                          指定筛选 ({customScreenStocks.length})
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 w-full">
+                        <button
+                          type="button"
+                          onClick={handleAnalyzeAll}
+                          disabled={isScreening || customScreenStocks.length === 0}
+                          className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-blue-500/10 border border-blue-500/20 px-2 py-1.5 text-[11px] font-medium text-blue-400 hover:bg-blue-500/20 hover:border-blue-500/30 transition-all disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Activity className="w-3.5 h-3.5" />
+                          一键全分析
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleRefreshCustomScreen}
+                          disabled={isScreening}
+                          className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-purple-500/10 border border-purple-500/20 px-2 py-1.5 text-[11px] font-medium text-purple-400 hover:bg-purple-500/20 hover:border-purple-500/30 transition-all disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isScreening ? 'animate-spin' : ''}`} />
+                          {isScreening ? '筛选中...' : '重新执行'}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="mb-2 w-full">
+                      <input
+                        type="text"
+                        value={customQuery}
+                        onChange={(e) => setCustomQuery(e.target.value)}
+                        placeholder="请输入问财选股条件"
+                        className="w-full bg-surface/50 border border-border/50 rounded-lg px-2.5 py-1.5 text-[11px] text-foreground focus:outline-none focus:border-purple-400 focus:ring-1 focus:ring-purple-400/30 transition-all"
+                      />
                     </div>
                     {customScreenStocks.length > 0 ? (
-                      <div className="mt-1.5 flex flex-wrap gap-1">
+                      <div className="mt-2 grid grid-cols-2 gap-1.5">
                         {customScreenStocks.map((stock) => {
+                          const quote = quotes.get(stock.code);
+                          const changePct = Number(quote?.changePct ?? stock.change_pct ?? 0);
+                          const isUp = changePct > 0.005; // Use 0.005 to avoid floating point issues rendering 0.00 as red
+                          const isDown = changePct < -0.005;
+                          const colorClass = isUp ? 'text-danger' : isDown ? 'text-success' : 'text-muted-text';
+                          const bgClass = isUp ? 'bg-danger/10 border-danger/20' : isDown ? 'bg-success/10 border-success/20' : 'bg-surface/60 border-border/40';
+                          
                           return (
                             <div
                               key={stock.code}
                               onClick={() => handleRecommendSelect(stock.code)}
-                              className="group relative cursor-pointer overflow-hidden rounded-md border border-purple-500/20 bg-surface/40 px-2 py-1.5 hover:border-purple-400 hover:bg-purple-500/10 transition-all"
+                              className={`group cursor-pointer overflow-hidden rounded-lg border ${bgClass} px-2 py-1.5 hover:border-purple-400 hover:shadow-[0_0_8px_rgba(168,85,247,0.15)] transition-all flex items-center justify-between`}
                             >
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm font-bold text-foreground">
-                                  {stock.name || stock.code}
-                                </span>
-                                <span className={`text-[10px] font-mono font-bold ${stock.change_pct >= 0 ? 'text-danger' : 'text-success'}`}>
-                                  {stock.change_pct > 0 ? '+' : ''}{stock.change_pct?.toFixed(2)}%
-                                </span>
-                              </div>
+                              <span className="text-[11px] font-semibold text-foreground truncate pr-1">
+                                {stock.name || stock.code}
+                              </span>
+                              <span className={`text-[10px] font-mono font-bold shrink-0 ${colorClass}`}>
+                                {isUp ? '+' : ''}{changePct.toFixed(2)}%
+                              </span>
                             </div>
                           );
                         })}
                       </div>
                     ) : (
-                      <div className="text-[10px] text-muted-text">暂无数据。请检查选股脚本是否成功执行。</div>
+                      <div className="text-[10px] text-muted-text mt-2 text-center py-2 bg-surface/30 rounded-lg border border-border/20">暂无数据。请检查选股脚本是否成功执行。</div>
                     )}
                   </div>
                 </div>

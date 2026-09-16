@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 from src.utils.data_processing import env_float, env_int
+from src.utils.indicators import atr, wilder_rsi
 
 logger = logging.getLogger(__name__)
 
@@ -96,22 +97,10 @@ class StockHistoryPatternEngine:
             out[name] = (close - ma_v) / ma_v.replace(0, np.nan) * 100.0
         vol_ma5_prev = volume.shift(1).rolling(5).mean()
         out["vol_ratio"] = volume / vol_ma5_prev.replace(0, np.nan)
-        delta = close.diff()
-        gain = delta.clip(lower=0)
-        loss = -delta.clip(upper=0)
-        avg_gain = gain.ewm(alpha=1 / 6, adjust=False).mean()
-        avg_loss = loss.ewm(alpha=1 / 6, adjust=False).mean()
-        rs = avg_gain / avg_loss.replace(0, np.nan)
-        rsi = 100 - 100 / (1 + rs)
-        # 除零兜底：只有上涨无下跌 → RSI=100；无涨无跌（横盘）→ RSI=50
-        rsi = rsi.fillna(100.0)
-        rsi = rsi.mask((avg_gain == 0) & (avg_loss == 0), 50.0)
-        out["rsi6"] = rsi
-        tr1 = high - low
-        tr2 = (high - close.shift(1)).abs()
-        tr3 = (low - close.shift(1)).abs()
-        tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-        out["atr_pct"] = tr.ewm(alpha=1 / 14, adjust=False).mean() / close.replace(0, np.nan) * 100.0
+        # Wilder 口径，除零兜底由 canonical 实现承担（上涨无下跌→100，横盘→50）
+        out["rsi6"] = wilder_rsi(close, 6)
+        # ATR(14)，口径见 src.utils.indicators.atr（Wilder 平滑）
+        out["atr_pct"] = atr(high, low, close, 14) / close.replace(0, np.nan) * 100.0
         rng_20 = close.rolling(20).max() - close.rolling(20).min()
         out["pos_20"] = (close - close.rolling(20).min()) / rng_20.replace(0, np.nan)
         body = (close - df["open"]).abs()

@@ -13,7 +13,7 @@
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 from src.core.factors.base import BaseFactorProvider
@@ -26,6 +26,10 @@ class PatternRecognizer(BaseFactorProvider):
 
     name: str = "pattern_recognizer"
     category: str = "pattern"
+    display_name: str = "形态识别"
+    description: str = "双底/双顶与颈线突破、红三兵/三只乌鸦、吞没、晨暮星、箱体突破"
+    required_fields: Tuple[str, ...] = ("open", "high", "low", "close")
+    lookback_days: int = 20
 
     def compute(self, df: pd.DataFrame, **kwargs: Any) -> Dict[str, Any]:
         if df is None or len(df) < 15:

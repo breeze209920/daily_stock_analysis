@@ -8,7 +8,7 @@
 """
 
 import logging
-from typing import Dict, List, Set
+from typing import Dict, List, Optional, Set
 
 import numpy as np
 import pandas as pd
@@ -107,10 +107,14 @@ class FactorEngine:
         # 确定需要的数据源
         data_sources = set(f.data_source for f in factor_defs)
 
+        # 回溯窗口取「调用方入参」与「各因子声明的 lookback_days」的较大值。
+        # 因子定义里的 lookback_days 此前从未被读取，窗口不足时只会静默算出 NaN。
+        effective_lookback_days = max([lookback_days] + [f.lookback_days for f in factor_defs])
+
         # 计算开始日期 (简单估算)
         from datetime import datetime, timedelta
         end_dt = datetime.strptime(end_date, "%Y%m%d")
-        start_dt = end_dt - timedelta(days=lookback_days * 2)  # 预留空间
+        start_dt = end_dt - timedelta(days=effective_lookback_days * 2)  # 预留空间
         start_date = start_dt.strftime("%Y%m%d")
 
         data = {}
@@ -123,9 +127,9 @@ class FactorEngine:
         if "daily_basic" in data_sources:
             data["daily_basic"] = await self._load_daily_basic_data(stocks, start_date, end_date)
 
-        # 加载财务数据
+        # 加载财务数据（必须按调仓日截断，否则会用到未来财报）
         if "fina" in data_sources:
-            data["fina"] = await self._load_fina_data(stocks)
+            data["fina"] = await self._load_fina_data(stocks, as_of_date=end_date)
 
         return data
 
@@ -201,29 +205,48 @@ class FactorEngine:
     async def _load_fina_data(
         self,
         stocks: List[str],
+        as_of_date: Optional[str] = None,
     ) -> Dict[str, pd.DataFrame]:
-        """加载最新财务数据"""
-        # 从 fina_indicator 获取最新的财务数据
+        """加载财务数据（point-in-time）。
+
+        ``as_of_date``（调仓日）用于截断财报：只允许使用**报告期不晚于调仓日**的记录。
+        此前本方法不接收日期，只取「每只股票最新的一条」，导致任何 ``fina`` 来源因子
+        都会用到调仓日之后才披露的财报（前视偏差），回测结果不可信。
+
+        截断规则：优先按**披露日** ``pub_date`` 截断——建模披露滞后（报告期 3/31 的
+        一季报实际约 4/30 才披露，4 月初的调仓不应看到它）；老数据缺少 ``pub_date``
+        时回退按**报告期** ``end_date`` 截断以保持兼容。两个分支取并集，
+        任何情况下都不会返回晚于调仓日的记录。
+        """
+        query: Dict = {"ts_code": {"$in": stocks}}
+        if as_of_date:
+            query["$or"] = [
+                {"pub_date": {"$lte": as_of_date, "$ne": None}},
+                {"pub_date": None, "end_date": {"$lte": as_of_date}},
+            ]
+
         result = await mongo_manager.find_many(
             "fina_indicator",
-            {"ts_code": {"$in": stocks}},
+            query,
             projection={
-                "ts_code": 1, "end_date": 1,
+                "ts_code": 1, "end_date": 1, "pub_date": 1,
                 "roe": 1, "roa": 1,
                 "grossprofit_margin": 1,
                 "revenue_yoy": 1, "netprofit_yoy": 1,
             },
         )
 
-        # 每只股票取最新的一条
+        # 每只股票取「不晚于调仓日」中最近一次披露的那份报告
+        def _recency(doc: Dict) -> tuple:
+            return (
+                doc.get("pub_date") or doc.get("end_date") or "",
+                doc.get("end_date") or "",
+            )
+
         stock_data = {}
         for doc in result:
             ts_code = doc["ts_code"]
-            end_date = doc.get("end_date", "")
-
-            if ts_code not in stock_data:
-                stock_data[ts_code] = doc
-            elif end_date > stock_data[ts_code].get("end_date", ""):
+            if ts_code not in stock_data or _recency(doc) > _recency(stock_data[ts_code]):
                 stock_data[ts_code] = doc
 
         return {
@@ -244,6 +267,15 @@ class FactorEngine:
         for ts_code, df in source_data.items():
             try:
                 if df.empty:
+                    continue
+
+                # 声明式元数据生效：缺少必需字段直接跳过，不再依赖 KeyError 静默兜底
+                missing_fields = [f for f in factor_def.required_fields if f not in df.columns]
+                if missing_fields:
+                    logger.debug(
+                        "Skip factor %s for %s: missing fields %s",
+                        factor_def.name, ts_code, missing_fields,
+                    )
                     continue
 
                 # 计算因子值

@@ -13,6 +13,15 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Sequence
 
+from src.core.trading_costs import (
+    COMMISSION_RATE,
+    DEFAULT_INITIAL_CASH,
+    DEFAULT_SLIPPAGE,
+    MIN_COMMISSION,
+    ROUND_TRIP_FEE_RATE,
+    STAMP_DUTY_RATE,
+)
+
 OVERALL_SENTINEL_CODE = "__overall__"
 
 
@@ -52,14 +61,15 @@ class BacktestResultLike(Protocol):
 
 @dataclass(frozen=True)
 class TransactionCostModel:
-    commission_rate: float = 0.0003  # 0.03% per trade
-    stamp_duty: float = 0.001        # 0.1% on sell
-    min_commission: float = 5.0      # minimum 5 RMB
-    capital_assumed: float = 100000.0 # assumed capital per trade to calculate min commission impact
+    # 费率真源：src/core/trading_costs.py
+    commission_rate: float = COMMISSION_RATE  # 0.03% per trade
+    stamp_duty: float = STAMP_DUTY_RATE       # 0.1% on sell
+    min_commission: float = MIN_COMMISSION    # minimum 5 RMB
+    capital_assumed: float = DEFAULT_INITIAL_CASH  # assumed capital per trade to calculate min commission impact
 
 @dataclass(frozen=True)
 class SlippageModel:
-    slippage_pct: float = 0.001      # 0.1% default slippage
+    slippage_pct: float = DEFAULT_SLIPPAGE   # 0.1% default slippage
 
 @dataclass(frozen=True)
 class EvaluationConfig:
@@ -894,7 +904,11 @@ class Position:
 class PortfolioBacktestEngine:
     """Event-driven portfolio backtest engine supporting capital sizing and risk limits."""
 
-    def __init__(self, initial_capital: float = 100000.0, commission_rate: float = 0.0016):
+    def __init__(
+        self,
+        initial_capital: float = DEFAULT_INITIAL_CASH,
+        commission_rate: float = ROUND_TRIP_FEE_RATE,
+    ):
         self.initial_capital = initial_capital
         self.cash = initial_capital
         self.positions: Dict[str, Position] = {}

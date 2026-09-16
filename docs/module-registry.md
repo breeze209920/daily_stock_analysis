@@ -2,7 +2,7 @@
 
 > 目的：防重复新增——每个服务/工具的单点职责与引用方边界在此登记；新增功能前先查本表，职责已存在则复用，不另起平行实现。
 > 维护规则：新增/合并模块时同步更新本表；与代码扫描不一致时以代码为准并修正本表。
-> 更新日期：2026-08-16（P1-5 decisionSignal 族梳理 + P1-2 agent_src 退役后）
+> 更新日期：2026-09-16（新增 1.1 平台与基础设施单点职责；上一条为 2026-08-16 P1-5 decisionSignal 族梳理 + P1-2 agent_src 退役后）
 
 ---
 
@@ -22,6 +22,25 @@
 | 通知 | `alert_service` + `alert_indicators` + `portfolio_alerts` + `market_light_alerts` | 单一入口 + 子评估器 |
 | 配置/系统 | `system_config_service`（配置校验/热更新）、`system_cache_service`、`runtime_scheduler` | — |
 | 数据对齐 | `market_stats_alignment`、`market_stats_health`、`stock_index_remote_service` | — |
+
+### 1.1 平台与基础设施单点职责（防重复新增）
+
+| 域 | 单点职责模块 | 边界约定 |
+|---|---|---|
+| 交易成本 | `src/core/trading_costs.py` | A 股佣金/印花税/最低佣金/滑点/往返合计费率的唯一真源；回测与模拟执行一律引用，不得再写字面量；只能配置单一费率的引擎用 `ROUND_TRIP_FEE_RATE` |
+| 请求上下文 | `api/middlewares/request_context.py` | `X-Request-ID` 生成/透传/回写与访问日志的唯一入口；**必须保持纯 ASGI 实现**，改为 `BaseHTTPMiddleware` 会包裹响应体并影响 SSE 流式接口 |
+| 日志格式 | `src/logging_config.py` | `RequestIdFilter` 与日志行 `rid=` 字段的唯一实现；`LOG_FORMAT` 变更只在此处，新增 handler 必须挂该过滤器 |
+| 因子载荷合并 | `src/core/factors/base.merge_factor_payloads` | 多 Provider 因子字典合并的唯一入口（显式处理 `available=False` 与同名键冲突），禁止再用 `{**a, **b}` 平铺 |
+| 资金流拟合 | `src/services/quant/local_ml_engine.online_fit_fund_flow` | 机构资金流 OLS 的唯一实现，输出键统一为 `predicted_3d_return_pct`；`EnhancedMLEngine.fit_institutional_flow` 只做委托，不得再写第二份拟合 |
+| 依赖健康检查 | `api/v1/endpoints/health.py` | `/health`（进程存活，恒定 200）与 `/health/dependencies`（依赖真实状态，200 + `status=degraded`）职责分离，勿把依赖探测并入存活探针 |
+| 因子/指标注册表 | `src/core/factors/registry.py` | 特征型（`src/core/factors`）与横截面型（`FactorLibrary`）两套因子目录的**唯一统一索引**；只做投影不做第二次定义，禁止在别处再建「因子名 → 实现」映射表；因子元数据（required_fields/lookback_days）在此被消费 |
+| 策略注册表 | `src/core/strategy/` | 量化执行级策略的唯一契约（`StrategySpec` + `IStrategyEvaluator` 强制校验）；与 `src/agent/strategies/`（Prompt 级问股策略）职责不重叠，两者勿混用 |
+| 包级惰性导出 | `src/nodes/__init__.py`、`src/nodes/backtest_engine/__init__.py`、`src/nodes/backtest_engine/factor_selection/__init__.py`、`src/services/quant/__init__.py`、`src/core/strategy/__init__.py` | 约定：**包的 `__init__` 不得急切 re-export 会拉起重依赖（Redis/Mongo/Milvus/LLM）的子模块**，改用 PEP 562 `__getattr__` 惰性导出。新增节点/服务包时遵循同一约定，避免「只想用包内一个轻量模块却被迫加载整条运行栈」 |
+| 回测实验台账 | `src/services/backtest_experiment_service.py` + `src/repositories/backtest_experiment_repo.py` | 参数扫描的唯一编排入口。**扫描只写 `backtest_experiments` / `backtest_experiment_runs` 两张表，禁止写 `backtest_results`**（后者是「单条分析建议历史对错」的生产台账，被扫描覆写会污染汇总报表） |
+| 扫描执行器 | `src/services/backtest_experiment_runners.py` | 「参数 → 既有引擎 → 指标」的唯一适配层，不得新增回测数学。新增扫描目标时：在 `_RUNNER_FACTORIES` 注册执行器 + 在 `StrategyRegistry` 声明该策略的参数面，两处分别负责「怎么跑」与「能调什么」 |
+| 策略级绩效回传 | `BacktestService.get_skill_summary` → `BacktestExperimentService.get_learning_summary` | 只回传实验台账中真实存在的指标；该策略不存在的字段（方向命中率、单笔平均收益）必须留空由下游取中性值，不得用等价指标顶替 |
+| 实验工具面（只读） | `src/agent/tools/experiment_tools.py` + `src/nodes/mcp/tools/experiment.py` | 参数扫描台账对外暴露的**唯一**只读投影。两侧只共享 `BacktestExperimentService` 的能力、不共享响应形状（Agent 侧裁剪字段省上下文，MCP 侧直出 `to_dict()` 记录），禁止在工具层复算指标或编造缺失字段；创建/执行/删除实验只能走 `/backtest-experiments` REST，工具面不得触发扫描。`src/nodes` 不反向依赖 `src.agent`，新增 MCP 侧工具时保持该方向 |
+| 指标数学 | `src/utils/indicators.py` | **口径已统一**的指标在此保留唯一实现（当前收录 `wilder_rsi`、`macd`、`annualized_volatility`、`atr`、`sharpe_ratio`）。只做纯数学：不取数、不读配置、不做业务判定。**凡依赖指标绝对幅度的阈值必须写成 `基准值 * 缩放因子`**（如 MACD 背离阈值取 `0.02 * MACD_HIST_SCALE`），这样调整缩放因子时判定结果会一并保持，不会悄悄改变触发率。**当某指标的口径发生变更（如 RSI 由 rolling SMA 统一到 Wilder）时，按旧口径调出的阈值必须一并迁移**——两者通常不存在线性换算，此时用**分位数等值映射**（取新口径下越界比例相同的值）保持触发率，并把映射表与实测依据写进测试文件（`tests/test_metric_convergence.py` 的 `RSI14_SMA_TO_WILDER` 即此约定的样板）。仅当某指标在全仓收敛为单一口径后才可收录——此前审计出的 5 组「同名却算出不同数」的分叉（RSI / MACD 柱 / ATR / 年化波动率 / 夏普）已全部收敛，7 处内联 MACD 与 3 处内联 ATR 也已清理；有意不动的只有 `alert_indicators` 的 DIF−DEA 差值（非柱）与 `core/backtest/engine.py` 的 vectorbt 第三方口径。**除本行声明的口径外，禁止在别处新起第二种口径**，以免造成「看起来已统一」的假象 |
 
 ## 2. 前端工具族矩阵（apps/dsa-web/src/utils，43 文件）
 

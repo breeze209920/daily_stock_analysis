@@ -1,0 +1,11 @@
+# =============================================================
+# ML 推理依赖（可选）— 启用 Kronos 时间序列大模型预测
+# 安装：pip install -r requirements-ml.txt
+# 未安装时系统自动降级为确定性规则引擎（quant v3.0），不影响主功能。
+# 注意：Kronos 模型权重通过 huggingface_hub 从 HuggingFace 下载，
+#       国内网络建议先 export HF_ENDPOINT=https://hf-mirror.com
+# =============================================================
+torch>=2.0.0
+einops>=0.7.0
+huggingface_hub>=0.23.0
+tqdm>=4.60.0

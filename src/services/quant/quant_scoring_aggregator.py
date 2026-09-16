@@ -11,6 +11,12 @@ logger = logging.getLogger(__name__)
 from data_provider.base import DataFetcherManager  # noqa: E402
 from src.services.quant.enhanced_ml_engine import EnhancedMLEngine  # noqa: E402
 
+# 综合量化得分权重：两条通道分别用于「带 ML 校准」与「纯本地极速」。
+# 二者刻意不同——ML 通道把 0.2 的份额从技术面/基本面让给 ML 预测，
+# 因此必须分别命名，不能合并成一套。
+SCORE_WEIGHTS_WITH_ML: Dict[str, float] = {"tech": 0.4, "fundamental": 0.3, "ml": 0.3}
+SCORE_WEIGHTS_FASTPATH: Dict[str, float] = {"tech": 0.6, "fundamental": 0.4}
+
 
 @dataclass
 class QuantScoreResult:
@@ -112,10 +118,17 @@ class QuantScoringAggregator:
             except Exception as e:
                 logger.warning(f"ML打分失败: {e}")
                 rationale_parts.append("ML预测(异常)")
-            final_score = int(tech_score * 0.4 + fund_score * 0.3 + ml_score * 0.3)
+            final_score = int(
+                tech_score * SCORE_WEIGHTS_WITH_ML["tech"]
+                + fund_score * SCORE_WEIGHTS_WITH_ML["fundamental"]
+                + ml_score * SCORE_WEIGHTS_WITH_ML["ml"]
+            )
         else:
             # 纯本地极速计算通道 (FastPath)
-            final_score = int(tech_score * 0.6 + fund_score * 0.4)
+            final_score = int(
+                tech_score * SCORE_WEIGHTS_FASTPATH["tech"]
+                + fund_score * SCORE_WEIGHTS_FASTPATH["fundamental"]
+            )
             rationale_parts.append("本地量化多因子快速聚合")
 
         # 4. 放量大阴线一票否决协同 (Veto Synergy)

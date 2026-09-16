@@ -98,6 +98,36 @@ class DataSyncNode(BaseNode):
         """停止节点"""
         if self._scheduler:
             self._scheduler.shutdown()
+        # Best-effort 关闭各采集任务持有的常驻 HTTP 连接，
+        # 避免停机后遗留 CLOSE_WAIT 连接。
+        await self._close_job_resources()
+
+    async def _close_job_resources(self) -> None:
+        """遍历采集任务，关闭其 client / sources 上的常驻长连接。"""
+        closed = 0
+        for job in list(getattr(self, "_jobs", []) or []):
+            candidates: List[Any] = []
+            client = getattr(job, "client", None)
+            if client is not None:
+                candidates.append(client)
+            sources = getattr(job, "sources", None)
+            if sources:
+                candidates.extend(
+                    sources if isinstance(sources, (list, tuple, set)) else [sources]
+                )
+            for obj in candidates:
+                closer = getattr(obj, "close", None) or getattr(obj, "aclose", None)
+                if not callable(closer):
+                    continue
+                try:
+                    result = closer()
+                    if asyncio.iscoroutine(result):
+                        await result
+                    closed += 1
+                except Exception:
+                    pass
+        if closed:
+            self.logger.info("Data sync node closed %d persistent connection(s)", closed)
 
     async def run(self) -> None:
         """节点主循环"""

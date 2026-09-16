@@ -75,6 +75,8 @@ TENCENT_REALTIME_ENDPOINT = "qt.gtimg.cn/q"
 _AKSHARE_HISTORY_CALL_TIMEOUT = 30.0
 _AKSHARE_TIMEOUT_PROCESS_JOIN_GRACE = 1.0
 _AKSHARE_TIMEOUT_PROCESS_START_METHOD = "spawn"
+# 筹码分布（ak.stock_cyq_em）单次调用的硬超时，超时后立即放弃并触发本地K线估算兜底
+_AKSHARE_CHIP_CALL_TIMEOUT = 8.0
 
 
 # User-Agent 池，用于随机轮换
@@ -1531,7 +1533,7 @@ class AkshareFetcher(BaseFetcher):
             self._enforce_rate_limit()
 
             logger.info(f"[API调用] ak.stock_cyq_em(symbol={stock_code}) 获取筹码分布...")
-            import concurrent.futures as _cf
+            import threading as _threading
             import time as _time
             api_start = _time.time()
 
@@ -1540,23 +1542,37 @@ class AkshareFetcher(BaseFetcher):
 
             df = None
             last_error = None
+            chip_call_result: Dict[str, Any] = {}
 
             def _fetch_cyq():
-                return ak.stock_cyq_em(symbol=ak_code)
+                try:
+                    chip_call_result["df"] = ak.stock_cyq_em(symbol=ak_code)
+                except BaseException as exc:  # noqa: BLE001 - 线程内异常需回传主线程处理
+                    chip_call_result["error"] = exc
 
-            # 用线程池包装，单次最多等待 8 秒，避免无限挂起
-            try:
-                with _cf.ThreadPoolExecutor(max_workers=1) as _executor:
-                    future = _executor.submit(_fetch_cyq)
-                    df = future.result(timeout=8)
-            except _cf.TimeoutError:
-                last_error = "stock_cyq_em 超时(>8s)，放弃重试，触发本地估算兜底"
-                logger.warning(f"[API超时] {ak_code} stock_cyq_em 超过 8s 无响应，快速失败")
+            # daemon 线程 + join 硬超时：避免 akshare 底层请求无 timeout 时挂死整条分析链路。
+            # 这里不能用 ThreadPoolExecutor 的 with 语句，其退出时会 shutdown(wait=True) 阻塞等待
+            # 卡死的线程，导致超时保护完全失效（历史故障：单次调用阻塞 2758s）。
+            worker = _threading.Thread(
+                target=_fetch_cyq,
+                name=f"akshare-chip-{ak_code}",
+                daemon=True,
+            )
+            worker.start()
+            worker.join(_AKSHARE_CHIP_CALL_TIMEOUT)
+
+            if worker.is_alive():
+                last_error = f"stock_cyq_em 超时(>{_AKSHARE_CHIP_CALL_TIMEOUT:g}s)，放弃重试，触发本地估算兜底"
+                logger.warning(
+                    f"[API超时] {ak_code} stock_cyq_em 超过 {_AKSHARE_CHIP_CALL_TIMEOUT:g}s 无响应，快速失败"
+                )
                 df = None
-            except Exception as e:
-                last_error = e
-                logger.warning(f"[API错误] ak.stock_cyq_em(symbol={ak_code}) 获取失败: {e}")
+            elif "error" in chip_call_result:
+                last_error = chip_call_result["error"]
+                logger.warning(f"[API错误] ak.stock_cyq_em(symbol={ak_code}) 获取失败: {last_error}")
                 df = None
+            else:
+                df = chip_call_result.get("df")
 
             api_elapsed = _time.time() - api_start
 
@@ -1574,7 +1590,10 @@ class AkshareFetcher(BaseFetcher):
 
             def _safe_ratio(val) -> Optional[float]:
                 v = safe_float(val)
-                return v / 100.0 if (v is not None and 0 < abs(v) < 100) else v
+                if v is None:
+                    return None
+                # ak.stock_cyq_em 的获利比例本身是 0~1 占比；仅兼容历史上返回百分数(>1)的口径
+                return v / 100.0 if abs(v) > 1 else v
 
             # 主力动向：平均成本与获利比例的相对变化
             main_force_trend = "neutral"

@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from '../../utils/cn';
 
 interface PopoverProps {
@@ -6,7 +7,7 @@ interface PopoverProps {
   title?: React.ReactNode;
   children: React.ReactNode;
   trigger?: 'hover' | 'click';
-  placement?: 'bottomRight' | 'bottom' | 'bottomLeft';
+  placement?: 'top' | 'bottom' | 'bottomRight' | 'bottomLeft';
   className?: string;
 }
 
@@ -20,7 +21,9 @@ export const Popover: React.FC<PopoverProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [coords, setCoords] = useState({ top: 0, left: 0 });
 
   const handleMouseEnter = () => {
     if (trigger !== 'hover') return;
@@ -33,15 +36,62 @@ export const Popover: React.FC<PopoverProps> = ({
     timeoutRef.current = setTimeout(() => setOpen(false), 150);
   };
 
-  const handleClick = () => {
+  const handleClick = (e: React.MouseEvent) => {
     if (trigger !== 'click') return;
-    setOpen(!open);
+    // e.stopPropagation(); // let it bubble or not? we just toggle
+    setOpen((prev) => !prev);
   };
+
+  const updatePosition = () => {
+    if (!containerRef.current || !popoverRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const popRect = popoverRef.current.getBoundingClientRect();
+    
+    let top = 0;
+    let left = 0;
+    
+    if (placement === 'top') {
+      top = rect.top - popRect.height - 8;
+      left = rect.left + rect.width / 2 - popRect.width / 2;
+    } else if (placement === 'bottom') {
+      top = rect.bottom + 8;
+      left = rect.left + rect.width / 2 - popRect.width / 2;
+    } else if (placement === 'bottomLeft') {
+      top = rect.bottom + 8;
+      left = rect.left;
+    } else if (placement === 'bottomRight') {
+      top = rect.bottom + 8;
+      left = rect.right - popRect.width;
+    }
+    
+    // Boundary checks (basic)
+    if (left < 10) left = 10;
+    if (left + popRect.width > window.innerWidth - 10) {
+      left = window.innerWidth - popRect.width - 10;
+    }
+    
+    setCoords({ top, left });
+  };
+
+  useLayoutEffect(() => {
+    if (open) {
+      updatePosition();
+      window.addEventListener('resize', updatePosition);
+      window.addEventListener('scroll', updatePosition, true);
+      return () => {
+        window.removeEventListener('resize', updatePosition);
+        window.removeEventListener('scroll', updatePosition, true);
+      };
+    }
+  }, [open, placement]);
 
   useEffect(() => {
     if (trigger !== 'click') return;
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      if (
+        containerRef.current && !containerRef.current.contains(e.target as Node) &&
+        popoverRef.current && !popoverRef.current.contains(e.target as Node)
+      ) {
         setOpen(false);
       }
     };
@@ -49,38 +99,44 @@ export const Popover: React.FC<PopoverProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [trigger]);
 
-  const placementClasses = {
-    bottom: "top-full left-1/2 -translate-x-1/2 mt-2",
-    bottomRight: "top-full right-0 mt-2",
-    bottomLeft: "top-full left-0 mt-2",
-  };
-
-  return (
+  const popoverContent = open ? createPortal(
     <div
-      ref={containerRef}
-      className="relative inline-block"
+      ref={popoverRef}
+      className={cn(
+        "fixed z-[9999] min-w-[240px] max-w-[320px] bg-slate-800 border border-slate-700/50 rounded-lg shadow-xl shadow-black/50 animate-in fade-in zoom-in-95 duration-150",
+        className
+      )}
+      style={{
+        top: `${coords.top}px`,
+        left: `${coords.left}px`,
+        opacity: coords.top === 0 ? 0 : 1 // hide until positioned
+      }}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      onClick={handleClick}
+      onClick={(e) => e.stopPropagation()}
     >
-      {children}
-      {open && (
-        <div
-          className={cn(
-            "absolute z-50 min-w-[240px] bg-slate-800 border border-slate-700/50 rounded-lg shadow-xl shadow-black/50 animate-in fade-in zoom-in-95 duration-150",
-            placementClasses[placement],
-            className
-          )}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {title && (
-            <div className="px-4 py-2 border-b border-slate-700/50 font-medium text-slate-200">
-              {title}
-            </div>
-          )}
-          <div className="p-4 text-sm text-slate-300">{content}</div>
+      {title && (
+        <div className="px-4 py-2 border-b border-slate-700/50 font-medium text-slate-200">
+          {title}
         </div>
       )}
-    </div>
+      <div className="p-4 text-sm text-slate-300">{content}</div>
+    </div>,
+    document.body
+  ) : null;
+
+  return (
+    <>
+      <div
+        ref={containerRef}
+        className="relative inline-block"
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        onClick={handleClick}
+      >
+        {children}
+      </div>
+      {popoverContent}
+    </>
   );
 };

@@ -12,9 +12,10 @@
 """
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 import pandas as pd
 from src.core.factors.base import BaseFactorProvider
+from src.utils.indicators import atr
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,10 @@ class VolatilityFactorProvider(BaseFactorProvider):
 
     name: str = "volatility_factors"
     category: str = "volatility"
+    display_name: str = "波动率因子"
+    description: str = "ATR 与波动率百分比、布林带宽与 %B、布林挤压、肯特纳通道位置"
+    required_fields: Tuple[str, ...] = ("close", "high", "low")
+    lookback_days: int = 20
 
     def compute(self, df: pd.DataFrame, **kwargs: Any) -> Dict[str, Any]:
         if df is None or len(df) < 20:
@@ -35,12 +40,8 @@ class VolatilityFactorProvider(BaseFactorProvider):
 
         c_val = float(close.iloc[-1])
 
-        # 1. ATR 14
-        tr1 = high - low
-        tr2 = (high - close.shift(1)).abs()
-        tr3 = (low - close.shift(1)).abs()
-        tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-        atr14 = float(tr.rolling(14).mean().iloc[-1])
+        # 1. ATR 14（Wilder 口径，见 src.utils.indicators.atr）
+        atr14 = float(atr(high, low, close, 14).iloc[-1])
         atr_pct = (atr14 / c_val * 100.0) if c_val > 0 else 0.0
 
         # 2. 布林带 20, 2
@@ -58,7 +59,7 @@ class VolatilityFactorProvider(BaseFactorProvider):
 
         # 3. 肯特纳通道 (EMA 20 + 1.5 * ATR 10)
         ema20 = close.ewm(span=20, adjust=False).mean()
-        atr10 = tr.rolling(10).mean()
+        atr10 = atr(high, low, close, 10)
         keltner_upper = ema20 + 1.5 * atr10
         keltner_lower = ema20 - 1.5 * atr10
 

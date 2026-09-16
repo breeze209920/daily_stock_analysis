@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import pandas as pd
 
 from data_provider.base import DataFetcherManager
+from src.core.factors.base import merge_factor_payloads
 from src.core.factors.factor_cache import default_factor_cache
 from src.core.factors.pattern_recognizer import PatternRecognizer
 from src.core.factors.trend_factors import TrendFactorProvider
@@ -94,12 +95,9 @@ class BatchEngineScheduler:
                 "pattern", df, self.pattern_recognizer.compute, stock_code=code
             )
 
-            factor_metrics = {
-                **trend_factors,
-                **vol_factors,
-                **vp_factors,
-                **pattern_factors,
-            }
+            factor_metrics = merge_factor_payloads(
+                trend_factors, vol_factors, vp_factors, pattern_factors
+            )
 
             # Level 3: KLinePredictor 预测与三情景外推
             kline_result = self.kline_predictor.evaluate_signal(df)

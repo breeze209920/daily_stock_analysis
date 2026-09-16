@@ -75,7 +75,11 @@ class BacktestRepository:
                 )
                 query = query.where(AnalysisHistory.id.not_in(existing_ids))
 
-            query = query.order_by(desc(AnalysisHistory.created_at)).offset(offset).limit(limit)
+            # offset 分页需全序排序键：一次回测会按批遍历大量同 created_at 的历史记录，
+            # 并列组跨越页边界时同一分析会被处理两次、或从未被取到 → 回测样本重复/缺失。
+            query = query.order_by(
+                desc(AnalysisHistory.created_at), desc(AnalysisHistory.id)
+            ).offset(offset).limit(limit)
             rows = session.execute(query).scalars().all()
             return list(rows)
 

@@ -27,6 +27,13 @@ logger = logging.getLogger(__name__)
 
 BATCH_WORKERS = 8
 
+# 三引擎融合综合分权重：技术多周期引擎 45% + 3 日趋势预测 35% + 红利价值 20%
+COMPREHENSIVE_SCORE_WEIGHTS: Dict[str, float] = {
+    "kline": 0.45,
+    "up_probability": 0.35,
+    "dividend": 0.20,
+}
+
 
 class UnifiedStockEngineService:
     """统一高效个股评估预测系统服务。"""
@@ -125,10 +132,14 @@ class UnifiedStockEngineService:
         yield_pct = float(dividend_item.get("dividend_yield_pct") or 0.0)
         pred_3d_pct = float(forecast_item.get("predicted_change_pct_3d") or 0.0)
 
-        # 融合综合评估得分（0-100）：
-        # 技术面权重 45% + 3日趋势预测 35% + 红利价值 20%
+        # 融合综合评估得分（0-100）：权重见模块级 COMPREHENSIVE_SCORE_WEIGHTS
         dividend_score_part = min(yield_pct * 10.0, 100.0) if yield_pct > 0 else 50.0
-        comprehensive_score = round(kline_score * 0.45 + up_prob * 0.35 + dividend_score_part * 0.20, 1)
+        comprehensive_score = round(
+            kline_score * COMPREHENSIVE_SCORE_WEIGHTS["kline"]
+            + up_prob * COMPREHENSIVE_SCORE_WEIGHTS["up_probability"]
+            + dividend_score_part * COMPREHENSIVE_SCORE_WEIGHTS["dividend"],
+            1,
+        )
 
         # 决策建议
         if comprehensive_score >= 70.0 and pred_3d_pct > 0:

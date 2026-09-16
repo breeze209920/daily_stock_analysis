@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, select
 
-from src.clickhouse_client import clickhouse_manager
+from src.clickhouse_client import clickhouse_manager, is_clickhouse_enabled
 from src.storage import DatabaseManager
 from src.storage import StockDaily as StockDailyModel
 
@@ -83,7 +83,7 @@ class StockRepository:
     def get_latest(self, code: str, days: int = 2) -> List[StockDaily]:
         try:
             query = f"""
-                SELECT * FROM stock_daily 
+                SELECT * FROM stock_daily FINAL 
                 WHERE code = '{code}' 
                 ORDER BY date DESC LIMIT {days}
             """
@@ -98,7 +98,7 @@ class StockRepository:
     def get_range(self, code: str, start_date: date, end_date: date) -> List[StockDaily]:
         try:
             query = f"""
-                SELECT * FROM stock_daily 
+                SELECT * FROM stock_daily FINAL 
                 WHERE code = '{code}' AND date >= '{start_date}' AND date <= '{end_date}'
                 ORDER BY date ASC
             """
@@ -111,6 +111,9 @@ class StockRepository:
             return []
 
     def save_dataframe(self, df, code: str, data_source: str = "Unknown") -> int:
+        if not is_clickhouse_enabled():
+            # 显式关闭 ClickHouse 时按未落库处理，保持与连接失败一致的返回值
+            return 0
         try:
             # 懒加载 polars，仅在实际调用时导入
             try:
@@ -145,6 +148,8 @@ class StockRepository:
             dt = target_date or date.today()
             query = f"SELECT count() as c FROM stock_daily WHERE code = '{code}' AND date = '{dt}'"
             df = self.ch_manager.query_df(query)
+            if df.is_empty():
+                return False
             return df["c"][0] > 0
         except Exception as e:
             logger.error(f"检查数据存在失败: {e}")
@@ -158,7 +163,7 @@ class StockRepository:
     def get_start_daily(self, *, code: str, analysis_date: date) -> Optional[StockDaily]:
         try:
             query = f"""
-                SELECT * FROM stock_daily 
+                SELECT * FROM stock_daily FINAL 
                 WHERE code = '{code}' AND date <= '{analysis_date}'
                 ORDER BY date DESC LIMIT 1
             """
@@ -189,7 +194,7 @@ class StockRepository:
     def get_daily_on_date(self, *, code: str, target_date: date) -> Optional[StockDaily]:
         try:
             query = f"""
-                SELECT * FROM stock_daily 
+                SELECT * FROM stock_daily FINAL 
                 WHERE code = '{code}' AND date = '{target_date}'
                 LIMIT 1
             """
@@ -219,7 +224,7 @@ class StockRepository:
     def get_forward_bars(self, *, code: str, analysis_date: date, eval_window_days: int) -> List[StockDaily]:
         try:
             query = f"""
-                SELECT * FROM stock_daily 
+                SELECT * FROM stock_daily FINAL 
                 WHERE code = '{code}' AND date > '{analysis_date}'
                 ORDER BY date ASC LIMIT {eval_window_days}
             """

@@ -17,6 +17,7 @@ from src.market_phase_summary import extract_market_phase_summary, normalize_ana
 from src.repositories.backtest_repo import BacktestRepository
 from src.repositories.stock_repo import StockRepository
 from src.schemas.decision_action import build_action_fields
+from src.services.backtest_experiment_service import BacktestExperimentService
 from src.services.stock_code_utils import normalize_code as normalize_backtest_code
 from src.storage import BacktestResult, BacktestSummary, DatabaseManager
 from src.utils.data_processing import parse_json_field, safe_json_loads
@@ -768,12 +769,25 @@ class BacktestService:
     def get_skill_summary(self, skill_id: str, *, eval_window_days: Optional[int] = None) -> Optional[Dict[str, Any]]:
         """Return skill-like summary metrics for Agent memory consumers.
 
-        The current backtest storage layer only persists overall / per-stock rollups.
-        Re-using the overall rollup here would fabricate skill-specific performance
-        and mislead auto-weighting. Until real skill-tagged summaries exist, return
-        ``None`` so downstream callers fall back to neutral weighting.
+        Data source is the parameter-sweep experiment ledger
+        (``BacktestExperimentService.get_learning_summary``): the best completed
+        parameter combination of the latest finished experiment for this strategy.
+        That is a real, strategy-scoped measurement, so it is safe to surface here —
+        unlike re-using the overall rollup, which would fabricate skill-specific
+        performance and mislead auto-weighting.
+
+        Metrics a portfolio-style strategy genuinely does not have (direction
+        accuracy, per-trade average return) are left unset and therefore normalize to
+        neutral defaults downstream; portfolio-level metrics are exposed under their
+        own keys (``total_return_pct`` / ``sharpe_ratio`` / ``max_drawdown_pct`` ...).
+
+        Returns ``None`` when no completed experiment exists yet, preserving the
+        previous fail-safe behaviour so callers fall back to neutral weighting.
         """
-        return None
+        summary = BacktestExperimentService().get_learning_summary(skill_id)
+        if summary is None:
+            return None
+        return self._normalize_learning_summary(summary)
 
     def get_strategy_summary(self, strategy_id: str, *, eval_window_days: Optional[int] = None) -> Optional[Dict[str, Any]]:
         """Compatibility wrapper for legacy strategy-based callers."""

@@ -40,7 +40,7 @@ else:
 print("[Deploy] 远程解压并重启 stock-server 容器...", flush=True)
 ssh_cmd = sshpass_cmd + ["ssh"] + ssh_opts + [
     host,
-    f"cd {dir_path} && tar -xzf full_release.tar.gz && docker restart stock-server"
+    f"cd {dir_path} && tar -xzf full_release.tar.gz && docker restart stock-server && docker exec stock-server pip install pywencai || true"
 ]
 for attempt in range(max_retries):
     result = subprocess.run(ssh_cmd, capture_output=True, text=True)

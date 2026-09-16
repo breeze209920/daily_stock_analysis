@@ -15,6 +15,7 @@ import logging
 import math
 import re
 import time
+import weakref
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -103,6 +104,24 @@ from src.services.daily_market_context import format_daily_market_context_prompt
 from src.storage import persist_llm_usage
 
 logger = logging.getLogger(__name__)
+
+
+def _close_router_holder(holder: List[Any]) -> None:
+    """weakref.finalize 回调：Analyzer 实例回收后关闭其遗留的 litellm Router。
+
+    holder 以可变列表保存 router 引用（finalize 不能强引用实例本身），
+    回调在实例 GC 时执行一次 close，随后清空引用。
+    """
+    router = holder[0] if holder else None
+    if router is not None:
+        close = getattr(router, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
+    if holder:
+        holder[0] = None
 
 
 def _localized_text(language: Any, *, en: str, zh: str, ko: str) -> str:
@@ -2458,8 +2477,40 @@ class GeminiAnalyzer:
 
         return legacy_entries
 
+    def _shutdown_litellm_router(self) -> None:
+        """关闭当前 LiteLLM Router 的长连接（幂等，供配置重载复用）。
+
+        litellm Router 内部持有 httpx 客户端与回调线程，若只丢弃引用而不
+        显式 close，会造成到 LLM 网关的 CLOSE_WAIT 连接与线程持续累积。
+        """
+        router = getattr(self, "_router", None)
+        if router is None:
+            return
+        close = getattr(router, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                logger.debug("Analyzer LLM: Router.close() 失败（忽略）", exc_info=True)
+        self._router = None
+
+    def _install_router_finalizer(self) -> None:
+        """Analyzer 实例被回收时兜底关闭 Router。
+
+        通过 weakref.finalize 绑定实例生命周期：实例 GC 时关闭其 Router 的
+        长连接，避免每次分析 pipeline 新建 analyzer 都遗留一条到 LLM 网关
+        的 CLOSE_WAIT 连接。
+        """
+        router = getattr(self, "_router", None)
+        if router is None:
+            return
+        holder: List[Any] = [router]
+        weakref.finalize(self, _close_router_holder, holder)
+
     def _init_litellm(self) -> None:
         """Initialize litellm Router from channels / YAML / legacy keys."""
+        # 配置热更新/同实例重复初始化时，先释放旧 Router 的连接
+        self._shutdown_litellm_router()
         config = self._get_runtime_config()
         if self._get_hermes_config_error(config) is not None:
             logger.error("Analyzer LLM: Hermes channel configuration blocks legacy fallback")
@@ -2516,6 +2567,7 @@ class GeminiAnalyzer:
                     f"Analyzer LLM: Router initialized from channels/YAML — "
                     f"{len(router_model_list)} deployment(s), models: {unique_models}"
                 )
+                self._install_router_finalizer()
                 return
 
         # --- Legacy path: build Router for multi-key, or use single key ---
@@ -2558,6 +2610,7 @@ class GeminiAnalyzer:
                     f"Analyzer LLM: Legacy Router initialized with {len(legacy_model_list)} keys "
                     f"for {litellm_model}"
                 )
+                self._install_router_finalizer()
                 return
 
         if keys:

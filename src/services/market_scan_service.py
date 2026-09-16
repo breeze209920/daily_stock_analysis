@@ -46,6 +46,12 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
+from src.utils.indicators import annualized_volatility, wilder_rsi
+from src.utils.indicators import macd as calc_macd
+
+# 数据不足时的哨兵值：等价于原「99.9%」，高到足以被所有波动率上限拒绝
+_VOL_INSUFFICIENT = 0.999
+
 logger = logging.getLogger(__name__)
 
 # ── 缓存路径 ──
@@ -69,13 +75,14 @@ YAOGU_MOMENTUM5_MIN = float(os.getenv("SCAN_YAOGU_MOMENTUM5_MIN", "15.0"))    # 
 YAOGU_TURNOVER_AVG_MIN = float(os.getenv("SCAN_YAOGU_TURNOVER_AVG_MIN", "8.0"))  # 近5日均换手率 ≥ 8%（活跃度高）
 YAOGU_TURNOVER_SINGLE_MIN = float(os.getenv("SCAN_YAOGU_TURNOVER_SINGLE_MIN", "15.0"))  # 或单日换手率 ≥ 15%
 YAOGU_VOL_RATIO_MIN = float(os.getenv("SCAN_YAOGU_VOL_RATIO_MIN", "1.8"))     # 量比 ≥ 1.8（放量确认）
-YAOGU_RSI_MIN = float(os.getenv("SCAN_YAOGU_RSI_MIN", "50"))            # RSI ≥ 50（正动能区）
-YAOGU_RSI_MAX = float(os.getenv("SCAN_YAOGU_RSI_MAX", "85"))            # RSI ≤ 85（非严重超买）
+YAOGU_RSI_MIN = float(os.getenv("SCAN_YAOGU_RSI_MIN", "49.65"))            # RSI ≥ 50（正动能区）
+YAOGU_RSI_MAX = float(os.getenv("SCAN_YAOGU_RSI_MAX", "78.06"))            # RSI ≤ 85（非严重超买）
 YAOGU_SCORE_MIN = float(os.getenv("SCAN_YAOGU_SCORE_MIN", "70.0"))        # 精品技术面评分
 YAOGU_TOP_N = int(os.getenv("SCAN_YAOGU_TOP_N", "6"))               # 精品精选，宁缺毋滥
 
 # ── 稳涨股阈值（精品标准） ──
-STEADY_VOLATILITY30_MAX = float(os.getenv("SCAN_STEADY_VOLATILITY30_MAX", "15.0"))    # 近30日波动率 ≤ 15%
+# 近30日年化波动率上限（**比率**：0.15 表示 15%）；env 覆盖时也必须给比率
+STEADY_VOLATILITY30_MAX = float(os.getenv("SCAN_STEADY_VOLATILITY30_MAX", "0.15"))
 STEADY_GOLDEN_CROSS_MIN = int(os.getenv("SCAN_STEADY_GOLDEN_CROSS_MIN", "3"))       # 技术金叉信号 ≥ 3 个
 STEADY_MAX_DRAWDOWN_LIMIT = float(os.getenv("SCAN_STEADY_MAX_DRAWDOWN_LIMIT", "12.0"))  # 近20日最大回撤 ≤ 12%
 STEADY_SCORE_MIN = float(os.getenv("SCAN_STEADY_SCORE_MIN", "68.0"))           # 稳涨精品评分
@@ -114,14 +121,11 @@ def _load_a_share_codes(index_path: str = "static/stocks.index.json") -> List[Di
 
 
 def _calc_volatility(close_series: pd.Series, days: int = 30) -> float:
-    """计算近N日年化波动率（%），用日收益率标准差×sqrt(252)×100。"""
+    """近 N 日年化波动率（**比率**，0.15 表示 15%）。口径见 src/utils/indicators.py。"""
     tail = close_series.tail(days)
-    if len(tail) < 10:
-        return 99.9
-    daily_ret = tail.pct_change().dropna()
-    if len(daily_ret) < 5:
-        return 99.9
-    return float(daily_ret.std() * (252 ** 0.5) * 100)
+    if len(tail) < 10 or len(tail.pct_change().dropna()) < 5:
+        return _VOL_INSUFFICIENT
+    return annualized_volatility(tail)
 
 
 def _count_golden_crosses(df: pd.DataFrame) -> int:
@@ -157,12 +161,9 @@ def _count_golden_crosses(df: pd.DataFrame) -> int:
                 score += 1
                 break
 
-        # MACD Hist 金叉（最近5日 Hist 从负转正）
-        exp1 = close.ewm(span=12, adjust=False).mean()
-        exp2 = close.ewm(span=26, adjust=False).mean()
-        macd = exp1 - exp2
-        signal = macd.ewm(span=9, adjust=False).mean()
-        hist = (macd - signal) * 2
+        # MACD Hist 金叉（最近5日 Hist 从负转正），口径见 src.utils.indicators.macd
+        # 该函数内 `macd` / `signal` 是既有局部变量名，故导入取别名 calc_macd 以免遮蔽
+        _, _, hist = calc_macd(close)
         for i in range(max(1, len(hist) - 5), len(hist)):
             if hist.iloc[i - 1] <= 0 < hist.iloc[i]:
                 score += 1
@@ -181,12 +182,9 @@ def _count_golden_crosses(df: pd.DataFrame) -> int:
                 break
 
         # RSI 金叉（从 ≤45 穿越 ≥50，最近5日内）
-        delta = close.diff()
-        gain = delta.clip(lower=0).rolling(14).mean()
-        loss = (-delta.clip(upper=0)).rolling(14).mean()
-        rsi = 100 - 100 / (1 + gain / (loss + 1e-8))
+        rsi = wilder_rsi(close, 14)
         for i in range(max(1, len(rsi) - 5), len(rsi)):
-            if rsi.iloc[i - 1] <= 45 and rsi.iloc[i] >= 50:
+            if rsi.iloc[i - 1] <= 46.38 and rsi.iloc[i] >= 49.65:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
                 score += 1
                 break
 
@@ -249,10 +247,7 @@ def _score_single_df(code: str, name: str, df: pd.DataFrame) -> Optional[Dict[st
         ma20 = float(close_s.rolling(20).mean().iloc[-1]) if len(df) >= 20 else latest_close
         ma60 = float(close_s.rolling(60).mean().iloc[-1]) if len(df) >= 60 else latest_close
 
-        delta = close_s.diff()
-        gain = delta.clip(lower=0).rolling(14).mean()
-        loss = (-delta.clip(upper=0)).rolling(14).mean()
-        rsi14 = float(100 - 100 / (1 + gain.iloc[-1] / (loss.iloc[-1] + 1e-8)))
+        rsi14 = float(wilder_rsi(close_s, 14).iloc[-1])
 
         tail20 = close_s.tail(20)
         peak20 = float(tail20.max())
@@ -503,9 +498,9 @@ def _steady_filter(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
         labels.append(f"金叉{c['golden_crosses']}个")
 
-        if c["volatility30"] <= 8:
+        if c["volatility30"] <= 0.08:  # 原 8（%）
             labels.append("🛡️ 超低波动")
-        elif c["volatility30"] <= 12:
+        elif c["volatility30"] <= 0.12:  # 原 12（%）
             labels.append("🛡️ 低波动")
 
         if c["consecutive_up"] >= 3:
@@ -523,7 +518,7 @@ def _steady_filter(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     steady.sort(
         key=lambda x: (
             x["score"] * 0.5
-            + max(0, 15 - x["volatility30"]) * 2
+            + max(0, 0.15 - x["volatility30"]) * 200  # 系数 ×100，排序贡献与百分比口径等值
             + max(0, 12 - x["max_drawdown_20"]) * 1.5
         ),
         reverse=True
@@ -548,7 +543,7 @@ def _dividend_filter(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if "资金撤退" in cross or "出货风险" in cross:
             continue
         # 波动率与回撤要求
-        if c["volatility30"] > 16.0 or c["max_drawdown_20"] > 10.0:
+        if c["volatility30"] > 0.16 or c["max_drawdown_20"] > 10.0:  # 波动率原 16.0（%）
             continue
         # 均线支撑要求（收盘价在 MA20 或 MA60 附近）
         p = c["price"]
@@ -558,7 +553,7 @@ def _dividend_filter(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         labels = ["🛡️ 红利防御"]
         if c["max_drawdown_20"] <= 6.0:
             labels.append("🔒 极低回撤")
-        if c["volatility30"] <= 10.0:
+        if c["volatility30"] <= 0.10:  # 原 10.0（%）
             labels.append("💎 稳如磐石")
         if c["vol_ratio"] >= 1.2:
             labels.append("💰 逆势承接")
@@ -570,7 +565,7 @@ def _dividend_filter(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         key=lambda x: (
             x["score"] * 0.4
             + max(0, 10 - x["max_drawdown_20"]) * 3.0
-            + max(0, 16 - x["volatility30"]) * 2.0
+            + max(0, 0.16 - x["volatility30"]) * 200.0  # 系数 ×100，排序贡献与百分比口径等值
             + (min(x["vol_ratio"], 3.0) * 5.0)
         ),
         reverse=True

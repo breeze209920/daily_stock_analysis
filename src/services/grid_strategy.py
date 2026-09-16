@@ -3,6 +3,8 @@ from typing import Any, Dict, List
 
 import pandas as pd
 
+from src.utils.indicators import atr
+
 logger = logging.getLogger(__name__)
 
 class GridStrategyService:
@@ -18,7 +20,7 @@ class GridStrategyService:
         
     def _calculate_atr(self, df: pd.DataFrame, period: int = 14) -> float:
         """
-        计算 ATR (Average True Range) 以反映近期真实波动率
+        ATR (Average True Range)，Wilder 口径，见 ``src.utils.indicators.atr``。
         """
         if df.empty or len(df) < period:
             return 0.0
@@ -27,17 +29,7 @@ class GridStrategyService:
         low = pd.to_numeric(df['low'], errors='coerce')
         close = pd.to_numeric(df['close'], errors='coerce')
         
-        prev_close = close.shift(1)
-        
-        tr1 = high - low
-        tr2 = (high - prev_close).abs()
-        tr3 = (low - prev_close).abs()
-        
-        tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-        atr = tr.rolling(window=period).mean()
-        
-        latest_atr = atr.iloc[-1]
-        return float(latest_atr)
+        return float(atr(high, low, close, period).iloc[-1])
         
     def generate_grid_strategy(self, stock_code: str, df: pd.DataFrame, current_price: float, total_investment: float) -> Dict[str, Any]:
         """

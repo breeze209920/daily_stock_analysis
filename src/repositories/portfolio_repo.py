@@ -721,7 +721,7 @@ class PortfolioRepository:
         """
         try:
             query = f"""
-                SELECT close, date FROM stock_daily
+                SELECT close, date FROM stock_daily FINAL
                 WHERE code = '{symbol}' AND date <= '{as_of}'
                 ORDER BY date DESC LIMIT 1
             """

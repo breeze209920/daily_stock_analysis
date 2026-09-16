@@ -169,7 +169,7 @@ export default defineConfig(({ mode }) => {
         plugins: [['babel-plugin-react-compiler']],
       },
     }),
-    process.env.CAPACITOR_BUILD ? null : VitePWA({
+    process.env.CAPACITOR_BUILD ? null : VitePWA({ disable: true, 
       registerType: 'autoUpdate',
       includeAssets: ['vite.svg', 'stocks.index.json'],
       workbox: {

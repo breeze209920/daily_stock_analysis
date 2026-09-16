@@ -91,3 +91,4 @@ git+https://github.com/ZhuLinsen/alphasift.git@9f522747caafd3c0b1ddb7e14d5cf44c8
 scikit-learn>=1.3.0
 xgboost>=1.7.6,<2.0.0
 lightgbm>=4.0.0
+pywencai

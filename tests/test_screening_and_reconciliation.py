@@ -21,7 +21,7 @@ def test_dividend_filter_picks_low_drawdown_and_low_vol():
             "name": "中国神华",
             "price": 46.0,
             "ma60": 44.0,
-            "volatility30": 8.5,
+            "volatility30": 0.085,
             "max_drawdown_20": 4.2,
             "score": 75.0,
             "vol_ratio": 1.5,
@@ -33,7 +33,7 @@ def test_dividend_filter_picks_low_drawdown_and_low_vol():
             "name": "高回撤标的",
             "price": 10.0,
             "ma60": 12.0,
-            "volatility30": 25.0,
+            "volatility30": 0.25,
             "max_drawdown_20": 18.0,  # 回撤过大
             "score": 50.0,
             "vol_ratio": 0.8,

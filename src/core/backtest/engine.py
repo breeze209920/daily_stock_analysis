@@ -23,7 +23,7 @@ class VectorBTBacktestEngine:
         """
         query = f"""
             SELECT date, open, high, low, close, volume 
-            FROM stock_daily 
+            FROM stock_daily FINAL 
             WHERE code = '{code}' AND date >= '{start_date}' AND date <= '{end_date}'
             ORDER BY date ASC
         """

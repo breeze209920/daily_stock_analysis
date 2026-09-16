@@ -45,7 +45,8 @@ class TestIndicatorHelpers:
     def test_rsi(self) -> None:
         closes = pd.Series(list(range(100, 120)))
         r = _rsi(closes)
-        assert 50 < r < 100  # pure uptrend → high RSI
+        # 单调上涨序列没有下跌，RSI 按定义为上限 100（旧实现用 loss+1e-9 才使它略小于 100）
+        assert r == 100.0
 
     def test_ma_trend_up(self) -> None:
         close = pd.Series(100 + np.arange(50) * 0.5)

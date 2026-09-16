@@ -1,0 +1,61 @@
+{
+  "audit_time": "2026-09-16T21:29:52.476029",
+  "market_tone": "neutral_oscillation",
+  "tone_label": "震荡博弈·控制节奏",
+  "suggested_position": "40% ~ 50%（保留不少于30%机动现金）",
+  "total_samples": 2,
+  "aligned_count": 1,
+  "alignment_rate_pct": 50.0,
+  "results": [
+    {
+      "code": "601088",
+      "name": "中国神华",
+      "sector": "煤炭高股息",
+      "real_price": 47.1,
+      "real_chg": 0.26,
+      "score": 46.0,
+      "bias": "中性",
+      "action": "sell",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": false,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.3%"
+        },
+        {
+          "rule": "逆势红利正期望或买入持有",
+          "passed": false,
+          "detail": "real_chg=0.26%, action=sell, pred_3d=-0.3%"
+        }
+      ],
+      "aligned": false
+    },
+    {
+      "code": "600030",
+      "name": "中信证券",
+      "sector": "头部券商",
+      "real_price": 26.45,
+      "real_chg": 0.38,
+      "score": 14.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.3%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=26.45 < ma60=27.93, action=sell"
+        }
+      ],
+      "aligned": true
+    }
+  ]
+}

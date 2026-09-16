@@ -18,6 +18,7 @@ from api.v1.endpoints import (
     alphasift,
     analysis,
     auth,
+    backtest_experiments,
     call_auction,
     decision_signals,
     dragon_catch,
@@ -71,6 +72,11 @@ router.include_router(
     auth.router,
     prefix="/auth",
     tags=["Auth"]
+)
+
+router.include_router(
+    backtest_experiments.router,
+    tags=["量化回测实验"],
 )
 
 router.include_router(

@@ -17,6 +17,14 @@ import numpy as np
 import pandas as pd
 
 from src.agent_core.managers import mongo_manager
+from src.core.trading_costs import (
+    COMMISSION_RATE,
+    STAMP_DUTY_RATE,
+)
+from src.core.trading_costs import (
+    MIN_COMMISSION as MIN_COMMISSION_RMB,
+)
+from src.utils.indicators import ANNUALIZATION_DAYS, RISK_FREE_RATE_ANNUAL, sharpe_ratio
 
 from .factor_engine import FactorEngine
 from .universe import ExcludeRule, UniverseManager, UniverseType
@@ -58,11 +66,12 @@ class PortfolioBacktester:
     - 基准对比
     """
 
-    # 交易成本
-    BUY_COMMISSION = 0.0002     # 买入佣金 万2
-    SELL_COMMISSION = 0.0002   # 卖出佣金 万2
-    STAMP_TAX = 0.001          # 印花税 千1 (卖出)
-    MIN_COMMISSION = 5         # 最低佣金 5元
+    # 交易成本：统一引用 src/core/trading_costs.py 的真源。
+    # 此前本文件独立写死万2佣金，与 A 股默认万3 口径分叉，已收敛。
+    BUY_COMMISSION = COMMISSION_RATE
+    SELL_COMMISSION = COMMISSION_RATE
+    STAMP_TAX = STAMP_DUTY_RATE
+    MIN_COMMISSION = MIN_COMMISSION_RMB
 
     def __init__(self):
         self.universe_mgr = UniverseManager()
@@ -453,7 +462,7 @@ class PortfolioBacktester:
 
         # 年化收益
         days = len(daily_values)
-        annual_return = ((1 + total_return/100) ** (252/days) - 1) * 100 if days > 0 else 0
+        annual_return = ((1 + total_return/100) ** (ANNUALIZATION_DAYS/days) - 1) * 100 if days > 0 else 0
 
         # 最大回撤
         peak = values.expanding().max()
@@ -467,11 +476,11 @@ class PortfolioBacktester:
 
         # 波动率
         daily_returns = values.pct_change().dropna()
-        volatility = daily_returns.std() * np.sqrt(252) * 100
+        volatility = daily_returns.std() * np.sqrt(ANNUALIZATION_DAYS)
 
-        # 夏普比率 (假设无风险利率 3%)
-        risk_free_rate = 0.03
-        sharpe = (annual_return/100 - risk_free_rate) / (volatility/100) if volatility > 0 else 0
+        # 夏普比率（标准定义：逐期超额均值/标准差 × sqrt(252)，见 src.utils.indicators.sharpe_ratio）
+        # 此前分子用「几何年化收益 − rf」，与 performance.py 的算术年化口径分叉，已统一。
+        sharpe = sharpe_ratio(daily_returns, risk_free_rate=RISK_FREE_RATE_ANNUAL)
 
         # 胜率 (正收益天数比例)
         win_rate = (daily_returns > 0).sum() / len(daily_returns) * 100 if len(daily_returns) > 0 else 0
@@ -483,7 +492,7 @@ class PortfolioBacktester:
             "annual_return": round(annual_return, 2),
             "max_drawdown": round(max_drawdown, 2),
             "max_drawdown_days": int(max_dd_days),
-            "volatility": round(volatility, 2),
+            "volatility": round(volatility, 4),  # 比率口径，保留 4 位小数
             "sharpe_ratio": round(sharpe, 2),
             "win_rate": round(win_rate, 2),
             "trade_days": days,

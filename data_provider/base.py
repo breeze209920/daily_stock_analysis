@@ -2478,7 +2478,22 @@ class DataFetcherManager:
                 continue
 
         logger.warning(f"[筹码分布] {stock_code} 所有数据源均失败，尝试本地K线估算兜底")
-        return self._estimate_chip_from_local_kline(stock_code)
+        last_attempted_provider = candidate_fetchers[-1][1] if candidate_fetchers else None
+        estimate_start = time.time()
+        estimated = self._estimate_chip_from_local_kline(stock_code)
+        if _is_meaningful_chip_distribution(estimated):
+            # 兜底成功同样要上报诊断，否则界面只显示远端源“失败”，与实际已拿到估算筹码不一致
+            record_provider_run(
+                data_type="chip",
+                provider="LocalKlineEstimate",
+                operation="estimate_chip_from_kline",
+                success=True,
+                latency_ms=int((time.time() - estimate_start) * 1000),
+                fallback_from=last_attempted_provider,
+                record_count=1,
+            )
+            logger.info(f"[筹码分布] {stock_code} 已使用本地K线估算结果兜底")
+        return estimated
 
     def _estimate_chip_from_local_kline(self, stock_code: str) -> "Optional[ChipDistribution]":
         """

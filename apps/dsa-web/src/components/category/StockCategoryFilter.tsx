@@ -152,20 +152,20 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
           type="button"
           data-testid="category-filter-all"
           onClick={() => onSelectCategory('all')}
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all duration-200 shrink-0 border ${
+          className={`relative flex items-center gap-1.5 pl-2 pr-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 shrink-0 border ${
             selectedCategory === 'all'
-              ? 'bg-primary text-primary-foreground border-primary shadow-sm'
-              : 'bg-surface/60 hover:bg-surface border-border/60 text-secondary-text hover:text-foreground'
+              ? 'bg-primary text-primary-foreground border-primary shadow-md scale-[1.02]'
+              : 'bg-surface/80 hover:bg-surface border-border/60 text-secondary-text hover:text-foreground'
           }`}
         >
-          <Layers className="w-3 h-3" />
-          <span>全部</span>
+          <Layers className="w-3.5 h-3.5 opacity-80" />
+          <span className="tracking-wide">全部</span>
           {typeof totalCount === 'number' && (
             <span
-              className={`text-[10px] px-1 py-0.2 rounded-full ${
+              className={`absolute -top-1.5 -right-1.5 text-[9px] min-w-[16px] h-[16px] px-1 flex items-center justify-center rounded-full font-bold shadow-sm border ${
                 selectedCategory === 'all'
-                  ? 'bg-primary-foreground/20 text-primary-foreground'
-                  : 'bg-muted/70 text-muted-text'
+                  ? 'bg-white text-primary border-transparent'
+                  : 'bg-primary text-primary-foreground border-primary'
               }`}
             >
               {totalCount}
@@ -185,36 +185,37 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
               type="button"
               data-testid={`category-filter-${cat.code}`}
               onClick={() => onSelectCategory(cat.code)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all duration-200 shrink-0 border ${
+              className={`relative flex items-center gap-1.5 pl-2 pr-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 shrink-0 border ${
                 isSelected
-                  ? 'border-transparent text-white shadow-sm font-semibold'
-                  : 'bg-surface/60 hover:bg-surface border-border/60 text-secondary-text hover:text-foreground'
+                  ? 'border-transparent text-white shadow-md font-semibold scale-[1.02]'
+                  : 'bg-surface/80 hover:bg-surface border-border/60 text-secondary-text hover:text-foreground'
               }`}
               style={{
                 backgroundColor: isSelected ? cat.color : undefined,
-                borderColor: !isSelected ? `${cat.color}35` : undefined,
+                borderColor: !isSelected ? `${cat.color}40` : undefined,
               }}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${isSelected ? 'bg-white' : ''}`}
                 style={{ backgroundColor: isSelected ? '#ffffff' : cat.color }}
               />
-              <span>{cat.name}</span>
+              <span className="tracking-wide">{cat.name}</span>
               {trend && (
                 <span
-                  className={`text-[9px] font-bold px-1 py-0.2 rounded leading-none shrink-0 ${
-                    isSelected ? 'bg-white/20 text-white' : 'bg-surface text-foreground border border-border/50 shadow-xs'
-                  }`}
-                  title={trend.trend_reason}
+                  className="text-[14px] leading-none shrink-0 opacity-90"
+                  title={`${trend.trend_label}：${trend.trend_reason}`}
                 >
-                  {trend.trend_label}
+                  {Array.from(trend.trend_label)[0]}
                 </span>
               )}
               {count > 0 && (
                 <span
-                  className={`text-[10px] px-1 py-0.2 rounded-full ${
-                    isSelected ? 'bg-white/25 text-white' : 'bg-muted/70 text-muted-text'
+                  className={`absolute -top-1.5 -right-1.5 text-[9px] min-w-[16px] h-[16px] px-1 flex items-center justify-center rounded-full font-bold shadow-sm border ${
+                    isSelected 
+                      ? 'bg-white border-transparent' 
+                      : 'bg-primary text-primary-foreground border-primary'
                   }`}
+                  style={isSelected ? { color: cat.color } : {}}
                 >
                   {count}
                 </span>

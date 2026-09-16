@@ -23,6 +23,17 @@ from src.services.quant.quant_data_engine import QuantDataEngine
 
 logger = logging.getLogger(__name__)
 
+# 五维综合分权重（tech 35% / fundamental 20% / sentiment 10% / risk 15% / market_env 20%）。
+# 与仓内其它"综合分"不同：此处按 coverage 归一化（见 composite_score 计算），
+# 缺失维度会同时退出分子与分母，不会只因"没数据"就把名次压低。
+COMPOSITE_WEIGHTS: Dict[str, float] = {
+    "tech": 0.35,
+    "fundamental": 0.20,
+    "sentiment": 0.10,
+    "risk": 0.15,
+    "market_env": 0.20,
+}
+
 
 class QuantScreeningService:
     def __init__(self):
@@ -105,22 +116,52 @@ class QuantScreeningService:
         return [res['code'] for res in top]
 
     def _evaluate_stock_4d(self, code: str) -> Dict[str, Any]:
-        """四维度打分（真值化 v3）。
+        """四维度打分（真值化 v4）。
 
-        修复：v2 增加了真实数据计算；v3 进一步增加市场环境维度（大盘情绪），
-        并将入池阈值从 55 提升至 68，减少弱势股混入推荐池。
+        v4 修复：技术面改为按 QuantDataEngine 的真实契约调用
+        ``evaluate_stock(code, name, df) -> (是否通过, 分数, 特征, 淘汰原因)``。
+        旧实现按 dict 取值（``tech_result.get('score')``）且漏传 name/df 两个必填参数，
+        抛出的 TypeError 被同函数 except 吞掉，导致本方法恒返回 None，每日选股候选清单恒为空。
+
         权重：tech 35% / fundamental 20% / sentiment 10% / risk 15% / market_env 20%
         """
         try:
-            # 技术面（真实）
-            tech_result = self.quant_engine.evaluate_stock(code)
-            tech_score = tech_result.get('score', 50.0)
-
-            # 日K（风险面/价格/短线均线修正）
+            # 日K（技术面/风险面/价格共用同一份数据，避免重复取数）
             klines, _ = self.data_manager.get_daily_data(code, days=130)
+            has_bars = klines is not None and not klines.empty
+
+            name = code
+            try:
+                name = self.data_manager.get_stock_name(code) or code
+            except Exception:  # noqa: BLE001 - 名称缺失不影响打分
+                pass
+
+            # 技术面（真实）：契约 = (是否通过, 分数, 特征列表, 淘汰原因)
+            # 引擎不通过时分数为 0，即便其它维度满分也无法达到入池阈值，硬过滤语义得以保留。
+            tech_score = 50.0
+            tech_features: List[str] = []
+            fail_reason = ""
+            tech_coverage = 0.0
+            if has_bars and len(klines) >= 60:
+                is_passed, engine_score, engine_features, fail_reason = self.quant_engine.evaluate_stock(
+                    code, name, klines
+                )
+                # quant_anchor 是给下游 pipeline 解析的元信息，不作为人类可读理由
+                tech_features = [
+                    f for f in (engine_features or []) if not str(f).startswith("quant_anchor:")
+                ]
+                tech_score = float(engine_score or 0.0)
+                tech_coverage = 1.0
+                if not is_passed:
+                    logger.debug("技术面未通过 %s: %s", code, fail_reason)
+            else:
+                fail_reason = "FAIL_DATA_INCOMPLETE"
+
+            # 价格 + 短线均线修正 / 断头铡刀防守（防接飞刀）
             price = 0.0
-            if klines is not None and not klines.empty and len(klines) >= 10:
+            if has_bars:
                 price = float(klines.iloc[-1]['close'])
+            if has_bars and len(klines) >= 10:
                 c_last = price
                 ma5 = float(klines['close'].tail(5).mean())
                 ma10 = float(klines['close'].tail(10).mean())
@@ -137,9 +178,7 @@ class QuantScreeningService:
                     ma20 = float(klines['close'].tail(20).mean())
                     if (c_last / c_3d_ago < 0.86) or (c_last / c_1d_ago < 0.92 and c_last < ma20):
                         tech_score = max(0.0, tech_score - 25.0)  # 暴跌重罚
-                        tech_result['reason'] = "⚠️ 破位暴跌趋势，防守规避飞刀. " + tech_result.get('reason', '')
-            elif klines is not None and not klines.empty:
-                price = float(klines.iloc[-1]['close'])
+                        tech_features.insert(0, "⚠️ 破位暴跌趋势，防守规避飞刀")
 
             # 实时行情（基本面/情绪面数据源）
             quote = None
@@ -178,14 +217,11 @@ class QuantScreeningService:
                 market_env_score = 50.0
                 mkt_coverage = 0.0
 
-            # 权重：tech 35% / fundamental 20% / sentiment 10% / risk 15% / market_env 20%
-            # 按 coverage 归一化，避免缺失维度影响排名
-            weights = {
-                "tech": 0.35, "fundamental": 0.20,
-                "sentiment": 0.10, "risk": 0.15, "market_env": 0.20,
-            }
+            # 权重见模块级 COMPOSITE_WEIGHTS；此处按 coverage 归一化，避免缺失维度影响排名
+            # （该常量只读使用，后续计算只做取值与求和，不会写回）
+            weights = COMPOSITE_WEIGHTS
             coverage = {
-                "tech": 1.0, "fundamental": fund_coverage,
+                "tech": tech_coverage, "fundamental": fund_coverage,
                 "sentiment": senti_coverage, "risk": risk_coverage,
                 "market_env": mkt_coverage,
             }
@@ -196,14 +232,17 @@ class QuantScreeningService:
             }
             total_w = sum(weights[k] * coverage[k] for k in weights)
             if total_w <= 0:
-                total_w = 1.0
-            composite_score = sum(dims[k] * weights[k] * coverage[k] for k in weights) / total_w
+                # 全维度都没有有效数据：没有可用于排序的信息，给中性分而不是 0 分
+                composite_score = 50.0
+            else:
+                composite_score = sum(dims[k] * weights[k] * coverage[k] for k in weights) / total_w
 
-            name = code
-            try:
-                name = self.data_manager.get_stock_name(code) or code
-            except Exception:  # noqa: BLE001
-                pass
+            if tech_features:
+                reason_text = "、".join(str(f) for f in tech_features[:3])
+            elif fail_reason and fail_reason != "PASS":
+                reason_text = fail_reason
+            else:
+                reason_text = "量化综合评分优异"
 
             return {
                 'code': code,
@@ -216,7 +255,7 @@ class QuantScreeningService:
                 'composite_score': round(composite_score, 1),
                 'coverage': coverage,
                 'price': price,
-                'reason': tech_result.get('reason', ''),
+                'reason': reason_text,
             }
         except Exception as e:
             logger.debug(f"Evaluation failed for {code}: {e}")

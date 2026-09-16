@@ -5,6 +5,11 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 from bson import ObjectId
+from pydantic import BaseModel
+
+class CustomScreenRequest(BaseModel):
+    query: str = None
+
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -742,7 +747,23 @@ async def save_quant_config(payload: Dict[str, Any]):
     )
     return {"status": "success", "message": "Quant config saved globally."}
 
+
+@router.post("/custom_screen")
+async def trigger_custom_screen(req: CustomScreenRequest = None):
+    import subprocess
+    import os
+    script_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))), 'src', 'services', 'daily_wencai_screen.py')
+    try:
+        cmd = ["python3", script_path]
+        if req and req.query:
+            cmd.append(req.query)
+        subprocess.run(cmd, check=True)
+        return {"status": "success"}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
 @router.get("/custom_screen")
+
 async def get_custom_screen():
     import json
     import os

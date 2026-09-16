@@ -62,14 +62,25 @@ async def _shutdown_default_executor_inline(
     self: asyncio.BaseEventLoop,
     timeout: float | None = None,
 ) -> None:
-    """Avoid lost wakeups while asyncio.run() tears down test-only executors."""
+    """Avoid lost wakeups while asyncio.run() tears down test-only executors.
+
+    在守护线程中执行 executor.shutdown(wait=True)，避免事件循环线程被
+    挂起的网络任务（如未超时的 httpx 调用）阻塞而死锁。守护线程不会
+    阻止进程退出，挂起任务会在进程退出时随之终止。timeout 参数保持与
+    asyncio 原生签名兼容，但不再依赖其语义。
+    """
     del timeout
     executor = getattr(self, "_default_executor", None)
     if executor is None:
         return
     self._executor_shutdown_called = True
     self._default_executor = None
-    executor.shutdown(wait=True)
+    threading.Thread(
+        target=executor.shutdown,
+        kwargs={"wait": True},
+        daemon=True,
+        name="pytest-executor-shutdown",
+    ).start()
 
 
 def _call_soon_threadsafe_with_extra_wakeup(

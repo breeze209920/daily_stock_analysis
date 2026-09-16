@@ -159,6 +159,7 @@ def _warn_if_open_cors_without_auth() -> None:
 
 from api.middlewares.auth import add_auth_middleware
 from api.middlewares.error_handler import add_error_handlers
+from api.middlewares.request_context import add_request_context_middleware
 from api.v1 import api_v1_router
 from api.v1.schemas.common import HealthResponse
 
@@ -625,6 +626,11 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     app.add_middleware(SSECompatibleGZipMiddleware, minimum_size=500)
 
     add_auth_middleware(app)
+
+    # 请求上下文中间件最后注册 => 位于调用栈最外层，
+    # 保证鉴权 401 / CORS 预检等响应同样带上 X-Request-ID。
+    add_request_context_middleware(app)
+
     # 注册路由
     # ============================================================
 

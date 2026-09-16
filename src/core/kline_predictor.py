@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from src.utils.data_processing import env_float
+from src.utils.indicators import MACD_HIST_SCALE, atr, macd
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,11 @@ logger = logging.getLogger(__name__)
 DEFAULT_CLIMAX_RET3_THRESHOLD = 3.0
 DEFAULT_CLIMAX_PCTB_THRESHOLD = 0.9
 DEFAULT_CLIMAX_NEAR_HIGH_PCT = 0.98
+
+# MACD 柱背离判定要求的最小动能抬升/下降幅度。
+# 柱自统一口径起按 MACD_HIST_SCALE 放大（此前本文件未放大），阈值必须同乘该因子，
+# 否则背离触发率会成倍变化并直接改变 action=reduce 等判定；0.02 是放大前的经验值。
+_MACD_DIVERGENCE_MIN_DELTA = 0.02 * MACD_HIST_SCALE
 
 
 # 操作信号 → 方向漂移锚定（%/日）：引擎价格外推的方向基准 (v3.6 实盘校准)
@@ -197,21 +203,14 @@ class KLinePredictor:
         boll_range = df['boll_upper'] - df['boll_lower']
         df['boll_pct_b'] = np.where(boll_range == 0, 0.5, (close - df['boll_lower']) / boll_range)
 
-        # 3. ATR (14)
-        tr1 = high - low
-        tr2 = (high - df['close'].shift(1)).abs()
-        tr3 = (low - df['close'].shift(1)).abs()
-        tr = pd.DataFrame({'tr1': tr1, 'tr2': tr2, 'tr3': tr3}).max(axis=1)
-        df['atr14'] = tr.rolling(14).mean()
+        # 3. ATR (14)：Wilder 口径，见 src/utils/indicators.py 的 atr
+        df['atr14'] = atr(high, low, close, 14)
 
-        # 4. MACD
-        exp1 = close.ewm(span=12, adjust=False).mean()
-        exp2 = close.ewm(span=26, adjust=False).mean()
-        macd = exp1 - exp2
-        macd_signal = macd.ewm(span=9, adjust=False).mean()
-        df['macd_dif'] = macd
-        df['macd_dea'] = macd_signal
-        df['macd_hist'] = macd - macd_signal
+        # 4. MACD（柱按国内行情软件口径，见 src/utils/indicators.py 的 MACD_HIST_SCALE）
+        macd_dif, macd_dea, macd_hist = macd(close)
+        df['macd_dif'] = macd_dif
+        df['macd_dea'] = macd_dea
+        df['macd_hist'] = macd_hist
 
         # 5. KDJ
         low_min = low.rolling(window=9, min_periods=1).min()
@@ -376,11 +375,10 @@ class KLinePredictor:
                 state["trend"] = "flat"
 
             if len(weekly) >= 30:
-                exp1 = weekly["close"].ewm(span=12, adjust=False).mean()
-                exp2 = weekly["close"].ewm(span=26, adjust=False).mean()
-                dif = exp1 - exp2
-                dea = dif.ewm(span=9, adjust=False).mean()
-                hist = dif - dea
+                # 口径见 src.utils.indicators.macd（柱为 ×2 的国内行情软件口径）。
+                # macd_dif / macd_dea 取原值不受缩放影响，macd_bullish / macd_bearish
+                # 只判符号亦不受影响；仅周线 macd_hist 的绝对值随统一而 ×2（无读取方）。
+                dif, dea, hist = macd(weekly["close"])
                 state["macd_dif"] = round(float(dif.iloc[-1]), 4)
                 state["macd_dea"] = round(float(dea.iloc[-1]), 4)
                 state["macd_hist"] = round(float(hist.iloc[-1]), 4)
@@ -408,14 +406,14 @@ class KLinePredictor:
         recent_low_idx = int(np.argmin(closes[-5:]) + 15)
         prev_low_idx = int(np.argmin(closes[:15]))
         if closes[recent_low_idx] < closes[prev_low_idx] * 0.985:
-            if hist[recent_low_idx] > hist[prev_low_idx] + 0.02:
+            if hist[recent_low_idx] > hist[prev_low_idx] + _MACD_DIVERGENCE_MIN_DELTA:
                 return "bullish_divergence", "MACD底背离（价格破低但动能抬升，潜伏反抽）"
 
         # 2. 顶背离检测：价格创新高（近5日高点 > 前15日高点），但 MACD Hist 走低
         recent_high_idx = int(np.argmax(closes[-5:]) + 15)
         prev_high_idx = int(np.argmax(closes[:15]))
         if closes[recent_high_idx] > closes[prev_high_idx] * 1.015:
-            if hist[recent_high_idx] < hist[prev_high_idx] - 0.02:
+            if hist[recent_high_idx] < hist[prev_high_idx] - _MACD_DIVERGENCE_MIN_DELTA:
                 return "bearish_divergence", "MACD顶背离（价格冲高但动能衰竭，警惕见顶）"
 
         return "none", ""

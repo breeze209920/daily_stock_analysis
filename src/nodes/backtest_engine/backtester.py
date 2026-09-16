@@ -15,6 +15,13 @@ import numpy as np
 import pandas as pd
 
 from src.agent_common.enums import TradeDirection
+from src.core.trading_costs import (
+    COMMISSION_RATE,
+    DEFAULT_INITIAL_CASH,
+    DEFAULT_SLIPPAGE,
+    MIN_COMMISSION,
+    STAMP_DUTY_RATE,
+)
 
 from .factors import FactorData
 
@@ -37,7 +44,7 @@ class BacktestConfig:
     """
 
     # 资金配置
-    initial_cash: float = 100000.0
+    initial_cash: float = DEFAULT_INITIAL_CASH
 
     # 信号阈值
     entry_threshold: float = 0.75  # 得分 > 0.75 买入
@@ -47,13 +54,13 @@ class BacktestConfig:
     position_size: float = 1.0    # 满仓买入
     max_position_pct: float = 1.0  # 最大仓位比例
 
-    # 费用配置 (A股标准)
-    commission_rate: float = 0.0003   # 万3 佣金
-    stamp_duty_rate: float = 0.001    # 千1 印花税 (仅卖出)
-    min_commission: float = 5.0       # 最低佣金 5 元
+    # 费用配置 (A股标准，真源见 src/core/trading_costs.py)
+    commission_rate: float = COMMISSION_RATE   # 万3 佣金
+    stamp_duty_rate: float = STAMP_DUTY_RATE   # 千1 印花税 (仅卖出)
+    min_commission: float = MIN_COMMISSION     # 最低佣金 5 元
 
     # 滑点
-    slippage: float = 0.001  # 0.1% 滑点
+    slippage: float = DEFAULT_SLIPPAGE  # 0.1% 滑点
 
     # A股规则
     enable_t1: bool = True           # T+1 限制

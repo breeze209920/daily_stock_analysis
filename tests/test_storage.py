@@ -5,12 +5,14 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
 from datetime import date
 from unittest.mock import patch
 
 import pandas as pd
 from sqlalchemy import and_, select
 from sqlalchemy import create_engine as sqlalchemy_create_engine
+from sqlalchemy import inspect as sqlalchemy_inspect
 from sqlalchemy.sql import func
 
 # Ensure src module can be imported
@@ -20,11 +22,28 @@ from src.config import Config
 from src.storage import CURRENT_SCHEMA_VERSION, Base, DatabaseManager, DatabaseSchemaMigration, StockDaily
 
 
+@contextmanager
+def _sqlite_connection(db_path: str):
+    """打开 SQLite 连接，退出时提交事务并显式关闭。
+
+    ``sqlite3.Connection`` 的 ``with`` 只管理**事务**、不关闭连接；而 Windows 上
+    未关闭的连接会锁住临时库文件，使 ``TemporaryDirectory.cleanup()`` 抛 WinError 32，
+    且该异常在 ``finally`` 中会顶替掉 try 体内的断言结果。这里同时保留原有的
+    「退出即提交」语义与「必定关闭」的保证。
+    """
+    connection = sqlite3.connect(db_path)
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
+
+
 class TestStorage(unittest.TestCase):
 
     @staticmethod
     def _list_sqlite_unique_indexes(db_path: str, table_name: str) -> dict[str, list[str]]:
-        with sqlite3.connect(db_path) as conn:
+        with _sqlite_connection(db_path) as conn:
             rows = conn.execute(f"PRAGMA index_list({table_name})").fetchall()
             unique_indexes = {}
             for row in rows:
@@ -44,7 +63,7 @@ class TestStorage(unittest.TestCase):
         db_path = os.path.join(temp_dir.name, "legacy_intel.sqlite")
 
         try:
-            with sqlite3.connect(db_path) as conn:
+            with _sqlite_connection(db_path) as conn:
                 conn.execute(
                     """CREATE TABLE intelligence_sources (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -124,7 +143,7 @@ class TestStorage(unittest.TestCase):
                 unique_indexes_after["uix_intel_item_scope"],
                 ["source_id", "url", "scope_type", "scope_value", "market"],
             )
-            with sqlite3.connect(db_path) as conn:
+            with _sqlite_connection(db_path) as conn:
                 table_count = conn.execute("SELECT COUNT(*) FROM intelligence_items").fetchone()[0]
                 temp_tables = conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'intelligence_items_recreate_tmp_%'"
@@ -264,6 +283,49 @@ class TestStorage(unittest.TestCase):
 
         self.assertEqual(len(sessions), 1)
         self.assertEqual(sessions[0]["session_id"], "telegram_12345:chat")
+
+        DatabaseManager.reset_instance()
+
+    def test_backtest_experiment_context_json_migrated_on_legacy_db(self):
+        """既有库升级：create_all 不会给已存在的表补列，必须由迁移补 context_json。"""
+        DatabaseManager.reset_instance()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "legacy.db")
+            connection = sqlite3.connect(db_path)
+            connection.execute(
+                """
+                CREATE TABLE backtest_experiments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name VARCHAR(128) NOT NULL,
+                    strategy_name VARCHAR(64) NOT NULL,
+                    start_date VARCHAR(8) NOT NULL,
+                    end_date VARCHAR(8) NOT NULL,
+                    base_params_json TEXT NOT NULL DEFAULT '{}',
+                    grid_json TEXT NOT NULL DEFAULT '{}',
+                    objective_metric VARCHAR(48) NOT NULL DEFAULT 'sharpe_ratio',
+                    objective_direction VARCHAR(4) NOT NULL DEFAULT 'max',
+                    status VARCHAR(16) NOT NULL DEFAULT 'pending'
+                )
+                """
+            )
+            connection.commit()
+            connection.close()
+
+            db = DatabaseManager(db_url=f"sqlite:///{db_path}")
+            columns = {
+                column["name"]
+                for column in sqlalchemy_inspect(db._engine).get_columns(
+                    "backtest_experiments"
+                )
+            }
+            self.assertIn("context_json", columns)
+
+            # 迁移必须可重复执行
+            db._ensure_backtest_experiment_columns()
+            db._ensure_backtest_experiment_columns()
+
+            # Windows 下需先释放连接，否则临时目录清理会因文件被占用而失败
+            db._engine.dispose()
 
         DatabaseManager.reset_instance()
 
@@ -816,15 +878,16 @@ class TestStorage(unittest.TestCase):
 
             self.assertEqual(total, 1)
         finally:
-            temp_dir.cleanup()
+            # 先 dispose 引擎再删临时目录：连接池仍持有 SQLite 文件句柄，顺序反了会在 Windows 上报 WinError 32
             DatabaseManager.reset_instance()
+            temp_dir.cleanup()
 
     def test_legacy_locked_stocks_gains_pnl_columns(self) -> None:
         """旧库 locked_stocks 缺 total_realized_pnl / total_fee 时，初始化自动补列且默认 0。"""
         temp_dir = tempfile.TemporaryDirectory()
         db_path = os.path.join(temp_dir.name, "legacy_locked.sqlite")
         try:
-            with sqlite3.connect(db_path) as conn:
+            with _sqlite_connection(db_path) as conn:
                 conn.execute(
                     """CREATE TABLE locked_stocks (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -853,7 +916,7 @@ class TestStorage(unittest.TestCase):
             Config.reset_instance()
             DatabaseManager(db_url=f"sqlite:///{db_path}")
 
-            with sqlite3.connect(db_path) as conn:
+            with _sqlite_connection(db_path) as conn:
                 columns = {row[1] for row in conn.execute("PRAGMA table_info(locked_stocks)").fetchall()}
                 realized_pnl, total_fee = conn.execute(
                     "SELECT total_realized_pnl, total_fee FROM locked_stocks WHERE code='600519'"

@@ -11,7 +11,7 @@
 """
 
 from enum import Enum
-from typing import Any, Dict, Protocol, runtime_checkable
+from typing import Any, Dict, Protocol, Tuple, runtime_checkable
 import pandas as pd
 
 
@@ -24,9 +24,20 @@ class EngineExecutionMode(str, Enum):
 
 @runtime_checkable
 class IFactorProvider(Protocol):
-    """因子提供者协议（支持因子级并行计算与插件式扩展）"""
+    """因子提供者协议（支持因子级并行计算与插件式扩展）。
+
+    除 ``compute`` 外的成员是声明式元数据：会被
+    ``src/core/factors/registry.py`` 投影为 FactorSpec，并参与必需字段校验与回溯窗口计算。
+    统一因子注册表在注册时用本协议做 isinstance 校验，
+    缺失元数据的 Provider 会被直接拒绝，而不是被静默跳过。
+    """
+
     name: str
     category: str  # trend / momentum / volatility / chip / volume
+    display_name: str
+    description: str
+    required_fields: Tuple[str, ...]
+    lookback_days: int
 
     def compute(self, df: pd.DataFrame, **kwargs: Any) -> Dict[str, Any]:
         """计算因子值并返回特征字典"""

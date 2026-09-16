@@ -7,8 +7,8 @@ import pywencai
 # 配置日志
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-def run_custom_screen():
-    query = "市盈率(pe)大于0小于等于20,近1年的销售毛利率大于20%,近1年的每股现金流量净额大于0元,近1年的资产负债率小于等于70%,股息率(股票获利率)大于4%"
+def run_custom_screen(custom_query: str = None):
+    query = custom_query if custom_query else "市盈率(pe)大于0小于等于20,近1年的销售毛利率大于20%,近1年的每股现金流量净额大于0元,近1年的资产负债率小于等于70%,股息率(股票获利率)大于4%"
     logging.info(f"开始使用问财执行自定义选股: {query}")
     
     try:
@@ -46,7 +46,7 @@ def run_custom_screen():
             logging.info(f"筛选完成，共找到 {len(stocks)} 只股票。")
             
         # 写入文件
-        data_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'data')
+        data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'data')
         os.makedirs(data_dir, exist_ok=True)
         file_path = os.path.join(data_dir, 'custom_screen.json')
         
@@ -66,4 +66,6 @@ def run_custom_screen():
 
 if __name__ == '__main__':
     import pandas as pd
-    run_custom_screen()
+    import sys
+    custom_query = sys.argv[1] if len(sys.argv) > 1 else None
+    run_custom_screen(custom_query)

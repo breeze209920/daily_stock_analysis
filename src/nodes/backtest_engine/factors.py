@@ -11,8 +11,9 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-import numpy as np
 import pandas as pd
+
+from src.utils.indicators import macd, wilder_rsi
 
 
 @dataclass
@@ -241,19 +242,14 @@ class FactorData:
         indicators["ma20"] = close.rolling(20).mean()
         indicators["ma60"] = close.rolling(60).mean()
 
-        # RSI
-        delta = close.diff()
-        gain = delta.where(delta > 0, 0).rolling(14).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
-        rs = gain / loss.replace(0, np.inf)
-        indicators["rsi"] = 100 - (100 / (1 + rs))
+        # RSI（Wilder 口径；此前 loss 置 inf 会使零跌幅得 RSI=0，与其余实现相反）
+        indicators["rsi"] = wilder_rsi(close, 14)
 
-        # MACD
-        exp1 = close.ewm(span=12, adjust=False).mean()
-        exp2 = close.ewm(span=26, adjust=False).mean()
-        indicators["macd"] = exp1 - exp2
-        indicators["macd_signal"] = indicators["macd"].ewm(span=9, adjust=False).mean()
-        indicators["macd_hist"] = indicators["macd"] - indicators["macd_signal"]
+        # MACD（柱按国内行情软件口径，见 src/utils/indicators.py 的 MACD_HIST_SCALE）
+        macd_dif, macd_dea, macd_hist = macd(close)
+        indicators["macd"] = macd_dif
+        indicators["macd_signal"] = macd_dea
+        indicators["macd_hist"] = macd_hist
 
         # 布林带
         indicators["boll_mid"] = close.rolling(20).mean()

@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 from src.utils.data_processing import env_float, env_int
+from src.utils.indicators import atr, macd, wilder_rsi
 
 logger = logging.getLogger(__name__)
 
@@ -137,23 +138,14 @@ class IntradayQuantEngine:
         df["vwap"] = np.where(cum_vol > 0, cum_tp_vol / cum_vol.replace(0, np.nan), close)
         df["vwap_bias_pct"] = (close - df["vwap"]) / df["vwap"].replace(0, np.nan) * 100.0
 
-        # RSI(6) Wilder
-        delta = close.diff()
-        gain = delta.clip(lower=0)
-        loss = -delta.clip(upper=0)
-        avg_gain = gain.ewm(alpha=1 / 6, adjust=False).mean()
-        avg_loss = loss.ewm(alpha=1 / 6, adjust=False).mean()
-        rs = avg_gain / avg_loss.replace(0, np.nan)
-        df["rsi6"] = (100 - 100 / (1 + rs)).fillna(50.0)
+        # RSI(6) Wilder（除零兜底由 canonical 实现承担）
+        df["rsi6"] = wilder_rsi(close, 6)
 
-        # MACD(12,26,9)
-        exp1 = close.ewm(span=12, adjust=False).mean()
-        exp2 = close.ewm(span=26, adjust=False).mean()
-        dif = exp1 - exp2
-        dea = dif.ewm(span=9, adjust=False).mean()
-        df["macd_dif"] = dif
-        df["macd_dea"] = dea
-        df["macd_hist"] = dif - dea
+        # MACD(12,26,9)：柱按国内行情软件口径，见 src/utils/indicators.py 的 MACD_HIST_SCALE
+        macd_dif, macd_dea, macd_hist = macd(close)
+        df["macd_dif"] = macd_dif
+        df["macd_dea"] = macd_dea
+        df["macd_hist"] = macd_hist
 
         # 布林带 %B（20 根）
         boll_std = close.rolling(20).std()
@@ -173,12 +165,8 @@ class IntradayQuantEngine:
         df["ret3"] = close.pct_change(3)
         df["ret5"] = close.pct_change(5)
 
-        # ATR(14)
-        tr1 = high - low
-        tr2 = (high - close.shift(1)).abs()
-        tr3 = (low - close.shift(1)).abs()
-        tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-        df["atr"] = tr.ewm(alpha=1 / 14, adjust=False).mean()
+        # ATR(14)，口径见 src.utils.indicators.atr（Wilder 平滑）
+        df["atr"] = atr(high, low, close, 14)
         df["atr_pct"] = df["atr"] / close.replace(0, np.nan) * 100.0
 
         # 换手率（若数据源提供 turnover）

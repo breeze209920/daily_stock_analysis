@@ -11,11 +11,17 @@ npx cap sync ios
 echo "=== [3/4] 使用 xcodebuild 进行无证书编译构建 (Release-iphoneos) ==="
 cd ios/App
 rm -rf build
+
+export DVTDisableAppStoreReceiptFetching=YES
+
 xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
   AD_HOC_CODE_SIGNING_ALLOWED=YES \
+  -skipMacroValidation \
+  -scmProvider system \
+  -clonedSourcePackagesDirPath .build \
   SYMROOT="$(pwd)/build" build
 
 echo "=== [4/4] 打包无证书 iOS IPA 文件 ==="

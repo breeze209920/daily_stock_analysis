@@ -219,6 +219,27 @@ class RuntimeSchedulerService:
         raw_time = str(getattr(config, "recommendation_push_time", "09:15") or "09:15").strip()
         return normalize_schedule_times([raw_time], fallback_time="09:15")
 
+    def _run_custom_screen_once(self) -> None:
+        try:
+            import subprocess
+            import os
+            import json
+            script_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'src', 'services', 'daily_wencai_screen.py')
+            subprocess.run(["python3", script_path], check=True)
+            
+            data_file = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'data', 'custom_screen.json')
+            if os.path.exists(data_file):
+                with open(data_file, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                codes = [s.get("code") for s in data.get("stocks", []) if s.get("code")]
+                if codes:
+                    logger.info(f"[RuntimeScheduler] 准备自动分析自定义选股结果，共 {len(codes)} 只股票")
+                    self._run_analysis_once(stock_codes=codes)
+                    
+            logger.info("[RuntimeScheduler] 自定义选股及自动分析执行完成")
+        except Exception as e:
+            logger.error(f"[RuntimeScheduler] 自定义选股及自动分析执行失败: {e}")
+
     def _run_sparrow_screen_once(self) -> None:
         """执行一次麻雀战法尾盘自动跑池（含通知推送）。"""
         try:

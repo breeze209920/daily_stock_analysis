@@ -1635,6 +1635,23 @@ def _generate_ai_judgment(stock_code: str, summary_raw: dict, ma5_strategy: Opti
             f"『等待回踩/站回MA5』的风控说明即可，不得因 MA5 状态而否定模型统计量的方向结论。\n\n"
         )
 
+    from src.services.pre_market_playbook_service import PreMarketPlaybookService
+    playbook_section = ""
+    try:
+        playbook = PreMarketPlaybookService().get_latest_playbook()
+        if playbook and "market_tone" in playbook:
+            market_tone = playbook.get("tone_label", "")
+            open_action = playbook.get("open_action", "")
+            playbook_section = (
+                f"【开盘前 30 分钟操盘作战指引 (Pre-Market Playbook)】\n"
+                f"- 大盘基调: {market_tone}\n"
+                f"- 开盘动作指引: {open_action}\n"
+                f"特别注意：如果该个股存在多连跌风险，且当前市场多空分歧、暂无明确方向（震荡观望），"
+                f"必须结合对齐此作战指引的基调来对多连跌加以分析预测。\n\n"
+            )
+    except Exception:
+        pass
+
     prompt = (
         f"你是一个资深的量化交易分析师。\n"
         f"请基于以下时序预测大模型（Kronos）对股票 {stock_code} 的真实输出统计量，"
@@ -1642,6 +1659,7 @@ def _generate_ai_judgment(stock_code: str, summary_raw: dict, ma5_strategy: Opti
         f"禁止编造资金流、市场情绪、成交量预测等模型未提供的信息；数据不足的维度应明确说明“无法从当前数据判断”。\n\n"
         f"{engine_section}"
         f"{ma5_section}"
+        f"{playbook_section}"
         f"【模型输出统计量】\n"
         f"- 预测区间涨跌幅: {change_pct}%\n"
         f"- 预测收盘区间: {summary_raw.get('pred_min_close')} ~ {summary_raw.get('pred_max_close')}\n"

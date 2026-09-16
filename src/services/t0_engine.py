@@ -3,6 +3,8 @@ from typing import Any, Dict, Tuple
 
 import pandas as pd
 
+from src.utils.indicators import macd, wilder_rsi
+
 logger = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------
@@ -72,21 +74,11 @@ class T0Engine:
         df['cum_v'] = volume.groupby(date_group).cumsum()
         df['VWAP'] = df['cum_vp'] / (df['cum_v'] + 1e-8)
         
-        # 2. 分钟级 MACD (12, 26, 9)
-        exp1 = close.ewm(span=12, adjust=False).mean()
-        exp2 = close.ewm(span=26, adjust=False).mean()
-        df['MACD_line'] = exp1 - exp2
-        df['MACD_signal'] = df['MACD_line'].ewm(span=9, adjust=False).mean()
-        df['MACD_hist'] = (df['MACD_line'] - df['MACD_signal']) * 2
+        # 2. 分钟级 MACD (12, 26, 9)，口径见 src.utils.indicators.macd（柱为 ×2 的国内软件口径）
+        df['MACD_line'], df['MACD_signal'], df['MACD_hist'] = macd(close)
         
         # 3. 分钟级 RSI (14)
-        delta = close.diff()
-        gain = delta.clip(lower=0)
-        loss = -delta.clip(upper=0)
-        avg_gain = gain.rolling(window=14).mean()
-        avg_loss = loss.rolling(window=14).mean()
-        rs = avg_gain / (avg_loss + 1e-8)
-        df['RSI14'] = 100 - (100 / (1 + rs))
+        df['RSI14'] = wilder_rsi(close, 14)
         
         # 4. VWAP 偏离度及标准差通道
         df['VWAP_Bias'] = (close - df['VWAP']) / df['VWAP']
@@ -150,7 +142,7 @@ class T0Engine:
             # 落袋为安（解套模式下收益目标降低到 0.8% 即触发）
             profit_target = self.profit_target_pct * 0.5 if is_unwinding_mode else self.profit_target_pct
             if unrealized_profit >= profit_target:
-                if macd_hist < macd_hist_prev or rsi > 70:
+                if macd_hist < macd_hist_prev or rsi > 64.04:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
                     return "T0_SELL", {
                         "reason": f"达到目标收益({unrealized_profit*100:.1f}%)且上涨动能减弱，见好就收落袋为安",
                         "price": c,
@@ -181,7 +173,7 @@ class T0Engine:
         is_above_upper = c > vwap_upper_1_5
         is_near_resistance = daily_resistance and (daily_resistance * 0.99 <= c <= daily_resistance * 1.01)
 
-        if (is_above_upper or is_near_resistance) and rsi > 75:
+        if (is_above_upper or is_near_resistance) and rsi > 68.33:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
             reason_str = f"严重超买(RSI={rsi:.1f})，突破上轨({vwap_upper_1_5:.2f})"
             if is_near_resistance:
                 reason_str += f"且逼近日线压力位({daily_resistance:.2f})"
@@ -192,7 +184,7 @@ class T0Engine:
         # -----------------------------------
         # 普通模式：RSI < 30 + 触及 1.5σ 下轨 + MACD 底背离
         # 解套模式：RSI < 40 + 触及 VWAP 本身（1.0σ 以内）+ MACD 绿柱缩短即可
-        rsi_oversold_threshold = 40 if is_unwinding_mode else 30
+        rsi_oversold_threshold = 43.23 if is_unwinding_mode else 36.58  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
         is_oversold = rsi < rsi_oversold_threshold
 
         if is_unwinding_mode:

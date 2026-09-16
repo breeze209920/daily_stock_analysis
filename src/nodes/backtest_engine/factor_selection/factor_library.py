@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from src.agent_common.enums import FactorCategory
+from src.utils.indicators import ANNUALIZATION_DAYS, wilder_rsi
 
 
 @dataclass
@@ -56,6 +57,15 @@ class FactorLibrary:
         return cls._factors.get(name)
 
     @classmethod
+    def all(cls) -> List[FactorDefinition]:
+        """返回所有已注册的因子定义。
+
+        统一因子注册表（src/core/factors/registry.py）通过本方法做投影，
+        避免直接访问 ``_factors`` 私有字段。
+        """
+        return list(cls._factors.values())
+
+    @classmethod
     def list_factors(cls) -> List[Dict]:
         """列出所有因子"""
         return [
@@ -84,12 +94,8 @@ def _safe_divide(a: pd.Series, b: pd.Series) -> pd.Series:
 
 
 def _compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
-    """计算 RSI"""
-    delta = close.diff()
-    gain = delta.where(delta > 0, 0).rolling(period).mean()
-    loss = (-delta.where(delta < 0, 0)).rolling(period).mean()
-    rs = _safe_divide(gain, loss)
-    return 100 - (100 / (1 + rs))
+    """计算 RSI（Wilder 口径，见 src/utils/indicators.py）"""
+    return wilder_rsi(close, period)
 
 
 # ============== 注册内置因子 ==============
@@ -257,7 +263,7 @@ FactorLibrary.register(FactorDefinition(
     data_source="daily",
     required_fields=["close"],
     lookback_days=30,
-    compute_func=lambda df: df["close"].pct_change().rolling(20).std(),
+    compute_func=lambda df: df["close"].pct_change().rolling(20).std() * (ANNUALIZATION_DAYS ** 0.5),
 ))
 
 FactorLibrary.register(FactorDefinition(
@@ -269,7 +275,7 @@ FactorLibrary.register(FactorDefinition(
     data_source="daily",
     required_fields=["close"],
     lookback_days=70,
-    compute_func=lambda df: df["close"].pct_change().rolling(60).std(),
+    compute_func=lambda df: df["close"].pct_change().rolling(60).std() * (ANNUALIZATION_DAYS ** 0.5),
 ))
 
 # -------------------- 流动性因子 --------------------

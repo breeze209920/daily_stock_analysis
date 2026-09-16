@@ -41,16 +41,13 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
     <div className="h-[100dvh] w-screen overflow-hidden bg-background text-foreground pt-[env(safe-area-inset-top)]">
       <div
         className={cn(
-          "mx-auto flex h-full w-full transition-all duration-300 ease-in-out pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]",
-          isFullscreenOrMaximized
-            ? "max-w-[1920px] p-3 sm:p-4 lg:p-5"
-            : "max-w-full p-2 sm:p-2.5 lg:p-2.5"
+          "mx-auto flex h-full w-full transition-all duration-300 ease-in-out pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] p-0"
         )}
       >
         <aside
           className={cn(
-            'sticky top-2 z-40 hidden shrink-0 overflow-visible rounded-[1.35rem] border border-[var(--shell-sidebar-border)] bg-card/80 p-2.5 shadow-soft-card backdrop-blur-sm transition-all duration-300 ease-in-out lg:flex',
-            'max-h-[calc(100dvh-1rem)] self-start sm:top-2.5 sm:max-h-[calc(100dvh-1.25rem)]',
+            'sticky top-0 z-40 hidden shrink-0 overflow-visible border-r border-[var(--shell-sidebar-border)] bg-card/80 p-2.5 shadow-soft-card backdrop-blur-sm transition-all duration-300 ease-in-out lg:flex',
+            'h-[100dvh] self-start',
             collapsed ? 'w-[68px]' : 'w-[180px]'
           )}
           aria-label={t('layout.desktopSidebar')}

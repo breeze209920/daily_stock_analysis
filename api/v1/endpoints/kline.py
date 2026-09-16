@@ -36,6 +36,7 @@ from api.v1.schemas.kline import (
     RealtimeQuoteResponse,
     TechnicalScore,
 )
+from src.utils.indicators import macd, wilder_rsi
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -129,27 +130,14 @@ def _cache_set(key: str, data: Any) -> None:
 # 技术指标计算
 # ────────────────────────────────────────────────────────────────────────────
 
-def _calc_ema(series: pd.Series, period: int) -> pd.Series:
-    return series.ewm(span=period, adjust=False).mean()
-
-
 def _calc_macd(close: pd.Series) -> Tuple[pd.Series, pd.Series, pd.Series]:
-    """标准 MACD(12,26,9)：DIF / DEA / HIST"""
-    ema12 = _calc_ema(close, 12)
-    ema26 = _calc_ema(close, 26)
-    dif = ema12 - ema26
-    dea = _calc_ema(dif, 9)
-    hist = (dif - dea) * 2
+    """标准 MACD(12,26,9)：DIF / DEA / HIST，口径见 src.utils.indicators.macd"""
+    dif, dea, hist = macd(close)
     return dif.round(4), dea.round(4), hist.round(4)
 
 
 def _calc_rsi(close: pd.Series, period: int = 14) -> pd.Series:
-    delta = close.diff()
-    gain = delta.clip(lower=0).rolling(window=period, min_periods=1).mean()
-    loss = (-delta.clip(upper=0)).rolling(window=period, min_periods=1).mean()
-    rs = gain / loss.replace(0, float("nan"))
-    rsi = 100 - 100 / (1 + rs)
-    return rsi.round(2)
+    return wilder_rsi(close, period).round(2)
 
 
 def _calc_kdj(
@@ -235,13 +223,13 @@ def _compute_technical_score(df: pd.DataFrame) -> TechnicalScore:
     # RSI 状态（rsi_v 可能因数据量不足/NaN 为 None，须显式判空避免比较崩溃）
     rsi_status = "neutral"
     if rsi_v is not None:
-        if rsi_v >= 70:
+        if rsi_v >= 64.04:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
             rsi_status = "overbought"
-        elif rsi_v <= 30:
+        elif rsi_v <= 36.58:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
             rsi_status = "oversold"
-        elif rsi_v >= 55:
+        elif rsi_v >= 52.92:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
             rsi_status = "bullish"
-        elif rsi_v <= 45:
+        elif rsi_v <= 46.38:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
             rsi_status = "bearish"
 
     # KDJ 状态（K/D 相对位置 = 金叉/死叉；K/D 高低位 = 超买/超卖）

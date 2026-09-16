@@ -156,6 +156,7 @@ def fetch_realtime_quote(code: str) -> RealtimeQuote:
     market_phase, is_trading = _get_market_phase(code)
 
     quote: Optional[RealtimeQuote] = None
+    mgr = None
     try:
         from data_provider.base import DataFetcherManager
 
@@ -165,6 +166,14 @@ def fetch_realtime_quote(code: str) -> RealtimeQuote:
             quote = _build_quote(code, unified_quote)
     except Exception as exc:
         logger.warning("[Realtime] DataFetcherManager 获取行情失败 %s: %s", code, exc)
+    finally:
+        # 显式释放 manager 持有的有状态连接（如 TickFlow），
+        # 不再依赖 __del__ / GC 时机，避免长连接 CLOSE_WAIT 累积。
+        if mgr is not None:
+            try:
+                mgr.close()
+            except Exception:
+                pass
 
     if quote is None:
         quote = RealtimeQuote(

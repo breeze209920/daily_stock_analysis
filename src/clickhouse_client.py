@@ -27,6 +27,24 @@ def _import_clickhouse_connect():
         ) from exc
 
 
+class ClickHouseUnavailable(RuntimeError):
+    """ClickHouse 未启用或不可用（调用方应按降级路径处理）。"""
+
+
+def is_clickhouse_enabled() -> bool:
+    """本部署是否启用 ClickHouse。
+
+    仅当 CLICKHOUSE_ENABLED 被显式设为假值（0/false/no/off）时返回 False；
+    未配置时保持启用，以兼容 docker-compose 中依赖默认主机名 clickhouse-server 的部署。
+    """
+    return os.getenv("CLICKHOUSE_ENABLED", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+
+
 
 class ClickHouseManager:
     """
@@ -46,6 +64,12 @@ class ClickHouseManager:
         return cls._instance
 
     def __init__(self):
+        if not is_clickhouse_enabled():
+            # 显式关闭时不做任何连接尝试，query_df / insert_df 会静默降级
+            if not getattr(self, "_disabled_notice_logged", False):
+                logger.info("ClickHouse 已禁用 (CLICKHOUSE_ENABLED=false)，跳过连接与建表")
+                self._disabled_notice_logged = True
+            return
         if self._client is None:
             with self._lock:
                 if self._client is None:
@@ -53,6 +77,9 @@ class ClickHouseManager:
                     self._init_tables()
 
     def _init_connection(self):
+        if not is_clickhouse_enabled():
+            raise ClickHouseUnavailable("ClickHouse 已通过 CLICKHOUSE_ENABLED 关闭")
+
         host = os.getenv("CLICKHOUSE_HOST", "clickhouse-server")
         port = int(os.getenv("CLICKHOUSE_PORT", "8123"))
         user = os.getenv("CLICKHOUSE_USER", "default")
@@ -81,6 +108,12 @@ class ClickHouseManager:
         """
         初始化所需的 MergeTree 表结构。
         对于高频量化数据，MergeTree 是最高效的存储引擎。
+
+        注意 ``stock_daily`` 使用 ``ReplacingMergeTree(updated_at)`` +
+        ``ORDER BY (code, date)``，它**只在后台 merge 时去重**：同一 ``(code, date)``
+        在未 merge 前可能同时存在新旧多版本行。因此凡是**读取列值或依赖行序**的查询
+        都必须带 ``FINAL``（或改用 ``argMax(col, updated_at)``），否则可能读到被判定为
+        旧版本的那一行；仅做存在性判断的 ``count()`` 不受影响。
         """
         if not self._client:
             return
@@ -120,6 +153,9 @@ class ClickHouseManager:
         将 Polars DataFrame 直接插入到 ClickHouse 中
         优先使用 Arrow 格式零拷贝写入；容器未安装 pyarrow 时自动降级为原生值插入。
         """
+        if not is_clickhouse_enabled():
+            # 显式关闭 ClickHouse 时静默跳过写入，避免每次调用都触发连接失败与错误日志
+            return
         if df.is_empty():
             return
 
@@ -141,6 +177,12 @@ class ClickHouseManager:
         """
         执行查询并返回 Polars DataFrame
         """
+        if not is_clickhouse_enabled():
+            # 显式关闭 ClickHouse 时返回空 DataFrame；调用方已有的 is_empty() 分支会走各自降级路径
+            pl_disabled = _import_polars()
+            if pl_disabled is None:
+                raise ImportError("polars 未安装，无法执行 ClickHouse 查询。")
+            return pl_disabled.DataFrame()
         pl = _import_polars()
         if pl is None:
             raise ImportError("polars 未安装，无法执行 ClickHouse 查询。")

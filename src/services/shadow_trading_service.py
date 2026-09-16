@@ -4,6 +4,7 @@ from typing import Any, Dict
 
 from sqlalchemy import desc, select
 
+from src.core.trading_costs import COMMISSION_RATE, ROUND_TRIP_FEE_RATE
 from src.storage import (
     DatabaseManager,
     LockedStock,
@@ -117,7 +118,7 @@ class ShadowTradingService:
                         trade_date=pred.prediction_date,
                         price=price,
                         volume=volume,
-                        fee=alloc_capital * 0.0003, # 万三佣金模拟
+                        fee=alloc_capital * COMMISSION_RATE,  # 万三佣金模拟
                         realized_pnl=0.0,
                         notes="[暗盘] 凯利公式开仓"
                     )
@@ -147,7 +148,13 @@ class ShadowTradingService:
                         select(TrackedPrediction)
                         .where(TrackedPrediction.code == shadow.code)
                         .where(TrackedPrediction.hit_status.in_(["hit", "miss"]))
-                        .order_by(desc(TrackedPrediction.verification_date))
+                        # 必须带 id 兜底：verification_date 由批量验证循环逐条写入，
+                        # 同批多值并列时 limit(1) 取到哪条未定义，而它直接决定卖出价
+                        # 与写入 total_realized_pnl 的已实现盈亏。
+                        .order_by(
+                            desc(TrackedPrediction.verification_date),
+                            desc(TrackedPrediction.id),
+                        )
                         .limit(1)
                     ).scalars().first()
                     
@@ -161,7 +168,7 @@ class ShadowTradingService:
                     sell_value = sell_price * sell_volume
                     buy_value = shadow.buy_price * shadow.volume
                     realized_pnl = sell_value - buy_value
-                    fee = sell_value * 0.0013 # 卖出印花税千一 + 万三
+                    fee = sell_value * ROUND_TRIP_FEE_RATE  # 卖出印花税千一 + 万三
                     realized_pnl -= fee
                     
                     # 生成卖出流水

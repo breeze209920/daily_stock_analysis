@@ -30,7 +30,7 @@ def _candidate(**overrides) -> dict:
         "turnover_avg5": 10.0,
         "turnover_latest": 12.0,
         "limit_up_count": 1,
-        "volatility30": 12.0,
+        "volatility30": 0.12,
         "golden_crosses": 4,
         "ma5": 11.0,
         "ma10": 10.0,

@@ -195,27 +195,51 @@ def _is_us_code(stock_code: str) -> bool:
     return bool(re.match(r'^[A-Z]{1,5}(\.[A-Z])?$', code))
 
 
+# Process-wide shared executor for efinance calls.
+#
+# Historical behaviour created a fresh ThreadPoolExecutor per call and then
+# discarded it with shutdown(wait=False).  When eastmoney hosts were slow or
+# unreachable, every timed-out call leaked one worker thread that stayed
+# blocked in a socket read forever.  Over hours that accumulated hundreds of
+# orphaned threads and CLOSE_WAIT sockets (visible as pid=4248 owning 200+
+# connections on port 443), which in turn kept CPU pegged via scheduler churn.
+#
+# A bounded, process-wide executor caps the number of parked worker threads,
+# so a slow upstream can no longer grow the process without limit.
+_EF_EXECUTOR: Optional[ThreadPoolExecutor] = None
+_EF_EXECUTOR_MAX_WORKERS = 6  # small: efinance calls are serial per request anyway
+
+
+def _get_ef_executor() -> ThreadPoolExecutor:
+    """Return the shared, lazily-created executor for efinance calls."""
+    global _EF_EXECUTOR
+    if _EF_EXECUTOR is None:
+        _EF_EXECUTOR = ThreadPoolExecutor(
+            max_workers=_EF_EXECUTOR_MAX_WORKERS,
+            thread_name_prefix="efinance",
+        )
+    return _EF_EXECUTOR
+
+
 def _ef_call_with_timeout(func, *args, timeout=None, **kwargs):
     """Run an efinance library call in a thread with a timeout.
 
     efinance internally uses requests/urllib3 with no timeout, so when
     eastmoney hosts are unreachable the call can hang for many minutes.
-    This helper caps the *calling thread's* wait time.  Note: Python threads
-    cannot be forcibly killed, so the worker thread may continue running in
-    the background until the OS-level TCP timeout fires or the process exits.
-    This is acceptable — the calling thread returns promptly on timeout.
+    This helper caps the *calling thread's* wait time.  Worker threads are
+    served from a bounded process-wide pool (see _EF_EXECUTOR above), so a
+    hung upstream can at most occupy _EF_EXECUTOR_MAX_WORKERS threads instead
+    of leaking one thread per timed-out call.
+
+    Note: Python threads cannot be forcibly killed, so on timeout the worker
+    may keep running until the OS-level TCP timeout fires — but it is reused
+    (or bounded) rather than multiplied.
     """
     if timeout is None:
         timeout = _EF_CALL_TIMEOUT
-    # Do NOT use 'with ThreadPoolExecutor(...)' here: the context manager calls
-    # shutdown(wait=True) on __exit__, which would re-block on the hung thread.
-    executor = ThreadPoolExecutor(max_workers=1)
-    try:
-        future = executor.submit(func, *args, **kwargs)
-        return future.result(timeout=timeout)
-    finally:
-        # wait=False: calling thread returns immediately; worker cleans up later
-        executor.shutdown(wait=False)
+    executor = _get_ef_executor()
+    future = executor.submit(func, *args, **kwargs)
+    return future.result(timeout=timeout)
 
 
 def _classify_eastmoney_error(exc: Exception) -> Tuple[str, str]:

@@ -1007,7 +1007,7 @@ const HomePage: React.FC = () => {
       data-testid="home-dashboard"
       className="flex h-full w-full flex-col overflow-hidden md:flex-row"
     >
-      <div className="flex flex-col flex-1 min-h-0 overflow-hidden px-1 pt-2 pb-0 md:px-8 md:py-8 mx-auto w-full max-w-7xl md:px-8">
+      <div className="flex flex-col flex-1 min-h-0 overflow-hidden px-0 py-0 md:pl-2 md:pr-4 lg:pl-3 lg:pr-6 w-full max-w-none transition-all duration-300 ease-in-out">
         {/* Setup Wizard Overlay */}
         <SetupWizard 
           status={setupStatus} 
@@ -1023,7 +1023,7 @@ const HomePage: React.FC = () => {
           className={`sticky top-0 z-30 flex min-w-0 flex-shrink-0 items-center overflow-visible bg-background/95 backdrop-blur-sm transform-gpu transition-all duration-300 ease-in-out ${
             isFullscreenOrMaximized
               ? "px-3 py-2.5 md:px-5 md:py-3.5"
-              : "px-2 py-1.5 md:px-2.5 md:py-2"
+              : "px-1 py-1.5 md:px-2.5 md:py-2"
           }`}
         >
           <div className="flex min-w-0 flex-1 flex-col gap-2.5 md:flex-row md:items-center">
@@ -1279,8 +1279,8 @@ const HomePage: React.FC = () => {
             data-testid="home-dashboard-scroll"
             className={`flex-1 min-w-0 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y transition-all duration-300 ease-in-out ${
               isFullscreenOrMaximized
-                ? "px-3 pb-4 md:px-5"
-                : "px-1.5 pb-2.5 md:px-2"
+                ? "px-3 pb-0 md:px-5"
+                : "px-0.5 pb-0 md:px-2"
             }`}
             onScroll={(e) => {
               const currentScrollY = e.currentTarget.scrollTop;
@@ -1292,14 +1292,14 @@ const HomePage: React.FC = () => {
           >
             {/* 功能模块区：并入主滚动流（连续页面），收起模块 CSS 折叠、保持挂载；
                 滚动到子页面顶部时，固定隐藏模块自动展开。 */}
-            <div className="shrink-0 pt-1.5 md:pt-2">
+            <div className="shrink-0 pt-0">
               <ModuleCollapse name="weather" visible={weatherVis.visible}>
-                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-1 md:px-1.5"}`}>
+                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
                   {marketWeatherRadarWidget}
                 </div>
               </ModuleCollapse>
               <ModuleCollapse name="pre-market" visible={preMarketVis.visible}>
-                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-1 md:px-1.5"}`}>
+                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">开盘前市场研判加载失败</div>}>
                     <PreMarketAnalysisPanel
                       visibilityMode={preMarketVis.mode}
@@ -1309,7 +1309,7 @@ const HomePage: React.FC = () => {
                 </div>
               </ModuleCollapse>
               <ModuleCollapse name="screening" visible={screeningVis.visible}>
-                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-1 md:px-1.5"}`}>
+                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
                   <LatestScreeningPanel
                     onSelectStock={handleT0SelectStock}
                     visibilityMode={screeningVis.mode}
@@ -1318,7 +1318,7 @@ const HomePage: React.FC = () => {
                 </div>
               </ModuleCollapse>
               <ModuleCollapse name="t0" visible={t0Vis.visible}>
-                <div className={`pb-2 md:pb-3 flex flex-col gap-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-1 md:px-1.5"}`}>
+                <div className={`pb-2 md:pb-3 flex flex-col gap-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
                   <T0WatchlistPanel
                     onSelectStock={handleT0SelectStock}
                     isTracked={isStockTracked}
@@ -1469,7 +1469,7 @@ const HomePage: React.FC = () => {
             ) : !marketReviewReport && selectedReport ? (
               <div
                 ref={consoleSectionRef}
-                className={isHistoryTrendOpen ? 'max-w-6xl space-y-4 pb-8' : 'max-w-4xl space-y-4 pb-8'}
+                className={isHistoryTrendOpen ? "space-y-4 pb-0 transition-all max-w-none" : "space-y-4 pb-0 transition-all max-w-[100rem]"}
               >
                 <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2">
                   {!isMarketReviewHistoryReport ? (

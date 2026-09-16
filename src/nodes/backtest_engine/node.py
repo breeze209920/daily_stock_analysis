@@ -312,19 +312,11 @@ class BacktestNode(BaseNode):
             {"$set": {"status": "running", "started_at": datetime.utcnow()}},
         )
 
-        # 构建回测配置
-        config = {
-            "universe": params.get("universe", "all_a"),
-            "start_date": params["start_date"],
-            "end_date": params["end_date"],
-            "initial_cash": params.get("initial_cash", 1000000),
-            "rebalance_freq": params.get("rebalance_freq", "monthly"),
-            "top_n": params.get("top_n", 20),
-            "weight_method": params.get("weight_method", "equal"),
-            "factors": params.get("factors", []),
-            "exclude": params.get("exclude", ["st", "new_stock"]),
-            "benchmark": params.get("benchmark", "000300.SH"),
-        }
+        # 构建回测配置：走统一策略契约（factor_rotation），参数档位与因子名在此受校验。
+        # 因子名写错、参数越界或枚举非法都会显式抛错，不再静默产出空组合。
+        from src.core.strategy import build_strategy_config
+
+        config = build_strategy_config("factor_rotation", params)
 
         # 执行组合回测
         backtester = PortfolioBacktester()

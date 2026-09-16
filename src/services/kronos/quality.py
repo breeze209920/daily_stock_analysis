@@ -23,6 +23,8 @@ from typing import List, Optional, Tuple
 
 import pandas as pd
 
+from src.utils.indicators import wilder_rsi
+
 logger = logging.getLogger(__name__)
 
 
@@ -59,11 +61,7 @@ def _ema(series: pd.Series, window: int) -> pd.Series:
 def _rsi(closes: pd.Series, window: int = 14) -> float:
     if len(closes) < window + 1:
         return 50.0
-    delta = closes.diff()
-    gain = delta.clip(lower=0).rolling(window=window, min_periods=1).mean()
-    loss = (-delta.clip(upper=0)).rolling(window=window, min_periods=1).mean()
-    rs = gain / (loss + 1e-9)
-    return float(100.0 - 100.0 / (1.0 + rs.iloc[-1]))
+    return float(wilder_rsi(closes, window).iloc[-1])
 
 
 def _macd_signal(closes: pd.Series) -> Optional[float]:
@@ -132,9 +130,9 @@ def _check_consensus(
 
     # 2. RSI
     rsi_val = _rsi(closes, 14)
-    if rsi_val > 70:
+    if rsi_val > 64.04:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
         rsi_dir = "down"
-    elif rsi_val < 30:
+    elif rsi_val < 36.58:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
         rsi_dir = "up"
     else:
         rsi_dir = "neutral"

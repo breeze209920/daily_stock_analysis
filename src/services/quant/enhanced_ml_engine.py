@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from src.services.quant.local_ml_engine import MODEL_DIR, MODEL_TTL_SECONDS, LocalMLEngine
+from src.utils.indicators import macd as calc_macd
 
 try:
     import xgboost as xgb
@@ -127,8 +128,10 @@ class EnhancedMLEngine:
         # 周线 MACD 方向
         try:
             wc = close.resample('W-FRI').last().reindex(close.index, method='ffill')
-            w_macd = wc.ewm(span=12, adjust=False).mean() - wc.ewm(span=26, adjust=False).mean()
-            feat['weekly_macd_bull'] = (w_macd > w_macd.ewm(span=9, adjust=False).mean()).astype(float)
+            # 口径见 src.utils.indicators.macd；此处只判 DIF 与 DEA 的相对位置，
+            # 柱的缩放因子不影响该判定。本函数内已有局部变量 `macd`，故用别名。
+            w_dif, w_dea, _ = calc_macd(wc)
+            feat['weekly_macd_bull'] = (w_dif > w_dea).astype(float)
         except Exception:
             feat['weekly_macd_bull'] = 0.5
 
@@ -164,49 +167,12 @@ class EnhancedMLEngine:
     # ------------------------------------------------------------------
 
     def fit_institutional_flow(self, df: pd.DataFrame) -> Dict[str, Any]:
-        try:
-            close  = pd.to_numeric(df['close'], errors='coerce')
-            volume = pd.to_numeric(df.get('volume', pd.Series(1.0, index=df.index)), errors='coerce')
-            vol_ratio = (volume / volume.rolling(5).mean().replace(0, np.nan)).fillna(1.0)
-            price_chg = close.pct_change().fillna(0)
+        """机构资金流拟合：委托给 LocalMLEngine 的唯一实现。
 
-            flow = pd.Series(np.where(
-                (vol_ratio > 2.0) & (price_chg > 0.03), vol_ratio * price_chg * 5,
-                np.where(
-                    (vol_ratio > 1.8) & (close > close.rolling(20).mean()) & (price_chg.abs() < 0.005), -vol_ratio * 0.3,
-                    np.where((vol_ratio < 0.7) & (price_chg > -0.01), 0.4,
-                             np.where((vol_ratio < 0.8) & (price_chg < -0.015), -0.3, 0.0))
-                )
-            ), index=df.index).rolling(5).mean().fillna(0)
-
-            future_ret = close.pct_change(3).shift(-3).fillna(0)
-            X = flow.iloc[-80:].values
-            y = future_ret.iloc[-80:].values
-            valid = ~(np.isnan(X) | np.isnan(y) | np.isinf(X) | np.isinf(y))
-            coef = np.array([0, 0])
-            if valid.sum() >= 20 and np.ptp(X[valid]) >= 1e-9:
-                try:
-                    coef = np.polyfit(X[valid], y[valid], 1)
-                except Exception:  # noqa: BLE001 - 数值退化时按无斜率处理
-                    coef = np.array([0, 0])
-                if not np.all(np.isfinite(coef)):
-                    coef = np.array([0, 0])
-
-            latest = float(flow.iloc[-1])
-            pred_ret = float(np.polyval(coef, latest))
-            inst_dom = min(1.0, max(0.0, 0.5 + latest * 0.5))
-            trend = "inflow" if latest > 0.05 else "outflow" if latest < -0.05 else "neutral"
-
-            return {
-                "inst_dominance": round(inst_dom, 3),
-                "smart_money_flow": round(latest, 4),
-                "predicted_3d_return_pct": round(pred_ret * 100, 2),
-                "flow_trend": trend,
-            }
-        except Exception as e:
-            logger.warning(f"[EnhancedML] flow fit failed: {e}")
-            return {"inst_dominance": 0.5, "smart_money_flow": 0.0,
-                    "predicted_3d_return_pct": 0.0, "flow_trend": "neutral"}
+        此处原先与 LocalMLEngine.online_fit_fund_flow 各有一份 OLS（窗口 60/80、
+        信号定义与 dominance 系数均不同），现已收敛为一处，避免口径分叉。
+        """
+        return self.base_engine.online_fit_fund_flow(df)
 
     # ------------------------------------------------------------------
     # 自适应权重

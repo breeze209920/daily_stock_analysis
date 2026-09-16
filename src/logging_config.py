@@ -13,12 +13,48 @@
 import logging
 import os
 import sys
+from contextvars import ContextVar
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(pathname)s:%(lineno)d | %(message)s"
+# 请求级关联标识（由 api/middlewares/request_context.py 在请求进入时写入）。
+# 放在 logging_config 而不是 api 层，是为了让 src/ 下的日志过滤器不反向依赖 api/。
+_request_id_var: ContextVar[Optional[str]] = ContextVar("dsa_request_id", default=None)
+
+
+def get_request_id() -> Optional[str]:
+    """获取当前请求的 request_id；不在请求上下文中时返回 None。"""
+    return _request_id_var.get()
+
+
+def set_request_id(request_id: Optional[str]):
+    """绑定 request_id 到当前上下文，返回可用于还原的 token。"""
+    return _request_id_var.set(request_id)
+
+
+def reset_request_id(token) -> None:
+    """按 token 还原 request_id 上下文，避免跨请求串号。"""
+    _request_id_var.reset(token)
+
+
+class RequestIdFilter(logging.Filter):
+    """为每条日志注入 request_id 字段。
+
+    不在请求上下文中的记录（启动日志、定时任务日志）统一填 "-"，
+    保证 LOG_FORMAT 里的 ``%(request_id)s`` 永远不会因缺字段而格式化失败。
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = get_request_id() or "-"
+        return True
+
+
+LOG_FORMAT = (
+    "%(asctime)s | %(levelname)-8s | %(name)s | %(pathname)s:%(lineno)d | %(message)s"
+    " | rid=%(request_id)s"
+)
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 _ALLOWED_LOG_LEVELS = {
     'DEBUG': logging.DEBUG,
@@ -129,10 +165,13 @@ def setup_logging(
     rel_formatter = RelativePathFormatter(
         LOG_FORMAT, LOG_DATE_FORMAT, relative_to=project_root
     )
+    # 三个 handler 统一挂请求 ID 过滤器，避免 LOG_FORMAT 缺字段导致格式化异常
+    request_id_filter = RequestIdFilter()
     # Handler 1: 控制台输出
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setLevel(level)
     console_handler.setFormatter(rel_formatter)
+    console_handler.addFilter(request_id_filter)
     root_logger.addHandler(console_handler)
 
     # Handler 2: 常规日志文件（INFO 级别，10MB 轮转）
@@ -144,6 +183,7 @@ def setup_logging(
     )
     file_handler.setLevel(logging.INFO)
     file_handler.setFormatter(rel_formatter)
+    file_handler.addFilter(request_id_filter)
     root_logger.addHandler(file_handler)
 
     # Handler 3: 调试日志文件（DEBUG 级别，包含所有详细信息）
@@ -155,6 +195,7 @@ def setup_logging(
     )
     debug_handler.setLevel(logging.DEBUG)
     debug_handler.setFormatter(rel_formatter)
+    debug_handler.addFilter(request_id_filter)
     root_logger.addHandler(debug_handler)
 
     # 降低第三方库的日志级别

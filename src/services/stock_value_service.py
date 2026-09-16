@@ -21,6 +21,8 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from src.utils.indicators import wilder_rsi
+
 logger = logging.getLogger(__name__)
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
@@ -122,14 +124,7 @@ def _rsi(series: pd.Series, period: int = 14) -> float:
     """RSI14，数据不足时返回中性 50。"""
     if len(series) < period + 1:
         return 50.0
-    delta = series.diff()
-    gain = delta.clip(lower=0).rolling(period).mean().iloc[-1]
-    loss = (-delta.clip(upper=0)).rolling(period).mean().iloc[-1]
-    gain = _safe_float(gain, 0.0) or 0.0
-    loss = _safe_float(loss, 0.0) or 0.0
-    if loss == 0:
-        return 100.0 if gain > 0 else 50.0
-    return float(100.0 - 100.0 / (1.0 + gain / loss))
+    return float(wilder_rsi(series, period).iloc[-1])
 
 
 def _build_dataframe(bars: List[Dict[str, Any]]) -> pd.DataFrame:
@@ -219,15 +214,15 @@ def compute_momentum_score(ret5: float, ret20: float, ret60: float, change_pct: 
 
 def compute_position_score(rsi: float, dist_high20: float, drawdown60: float) -> float:
     """位置与回调：RSI 健康区、贴近短期高位、距 60 日高点回撤可控（超买风险扣分）。"""
-    if rsi <= 20:
+    if rsi <= 29.76:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
         rsi_score = 30.0  # 严重超卖但有惯性下杀风险
-    elif rsi < 35:
+    elif rsi < 39.93:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
         rsi_score = 50.0
-    elif rsi <= 65:
+    elif rsi <= 60.11:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
         rsi_score = 100.0  # 黄金平衡健康区
-    elif rsi <= 75:
+    elif rsi <= 68.33:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
         rsi_score = 60.0  # 偏高偏强
-    elif rsi <= 85:
+    elif rsi <= 78.06:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
         rsi_score = 25.0  # 严重超买诱多风险
     else:
         rsi_score = 10.0  # 极度超买，见顶概率极高
@@ -301,7 +296,7 @@ def build_signals(
     elif ma20 > 0 and price < ma20:
         hold_signal = "跌破 MA20 转弱，仅适合超跌反抽，不宜中线持有"
         sell_signal = "弱势破位，反弹至 MA20 附近应减仓"
-    elif rsi >= 75:
+    elif rsi >= 68.33:  # RSI 迁移阈值：由 SMA 口径分位数等值映射而来
         hold_signal = f"RSI({rsi:.0f})处于高危超买区，冲高不追，防范见顶回撤"
         sell_signal = "严重超买，建议分批高抛锁定利润"
     elif ma5 > ma10 > ma20 and price >= ma5:
@@ -728,6 +723,9 @@ class StockValueService:
             async for doc in cursor:
                 doc["_id"] = str(doc.get("_id"))
                 rating = doc.get("rating")
+                if rating == "medium":
+                    rating = "low"
+                    doc["rating"] = "low"
                 doc["rating_label"] = RATING_LABELS.get(rating) if rating else None
                 doc["decision_label"] = DECISION_LABELS.get(doc.get("decision")) if doc.get("decision") else None
                 doc["stale"] = doc.get("trade_date") != today
@@ -754,6 +752,9 @@ class StockValueService:
         for doc in docs:
             doc["_id"] = str(doc.get("_id"))
             rating = doc.get("rating")
+            if rating == "medium":
+                rating = "low"
+                doc["rating"] = "low"
             doc["rating_label"] = RATING_LABELS.get(rating) if rating else None
             doc["session_label"] = SESSION_LABELS.get(doc.get("session"))
         return docs
@@ -832,16 +833,32 @@ class StockValueService:
         # 昨日均分：查前一次 trade_date 的数据
         avg_score_prev = None
         try:
-            prev_cursor = db.stock_value_assessments.find(
+            # 旧实现用 sort + limit=500 取数后再筛同日文档：全市场数千条只取到 500 条，
+            # 等于用一个**被截断、且成员由存储内部顺序决定**的样本算「昨日均分」，
+            # 数值错误且不可复现。现改为：先定位上一个 trade_date，再取该日全量快照，
+            # 并按 code 取 session_order 最大的一条（与当日均分的口径保持一致）。
+            prev_date_doc = await db.stock_value_assessments.find_one(
                 {"trade_date": {"$lt": today}},
                 sort=[("trade_date", -1)],
-                limit=500,
+                projection={"_id": 0, "trade_date": 1},
             )
-            prev_docs = [d async for d in prev_cursor]
-            if prev_docs:
-                prev_date = prev_docs[0].get("trade_date")
-                prev_same_day = [d for d in prev_docs if d.get("trade_date") == prev_date]
-                prev_scores = [float(d.get("score") or 0) for d in prev_same_day if d.get("score") is not None]
+            prev_date = (prev_date_doc or {}).get("trade_date")
+            if prev_date:
+                prev_cursor = db.stock_value_assessments.find({"trade_date": prev_date})
+                prev_docs = [d async for d in prev_cursor]
+                prev_latest_by_code: Dict[str, Any] = {}
+                for doc in prev_docs:
+                    code = doc.get("code", "")
+                    existing = prev_latest_by_code.get(code)
+                    if existing is None or (
+                        doc.get("session_order", 0) > existing.get("session_order", 0)
+                    ):
+                        prev_latest_by_code[code] = doc
+                prev_scores = [
+                    float(d.get("score") or 0)
+                    for d in prev_latest_by_code.values()
+                    if d.get("score") is not None
+                ]
                 avg_score_prev = sum(prev_scores) / len(prev_scores) if prev_scores else None
         except Exception:
             pass

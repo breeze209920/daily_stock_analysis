@@ -557,6 +557,14 @@ class TestBuiltinToolDefinitions(unittest.TestCase):
             self.assertEqual(oai["type"], "function")
             self.assertIn("parameters", oai["function"])
 
+    def test_every_registered_tool_has_a_chinese_display_name(self):
+        """工具面新增工具时必须同步展示名，否则前端会回落到原始英文工具名。"""
+        from api.v1.endpoints.agent import TOOL_DISPLAY_NAMES
+        from src.agent.factory import get_tool_registry
+
+        missing = sorted(set(get_tool_registry().list_names()) - set(TOOL_DISPLAY_NAMES))
+        self.assertEqual(missing, [], f"工具缺少中文展示名：{missing}")
+
 
 if __name__ == '__main__':
     unittest.main()

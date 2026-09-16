@@ -329,7 +329,10 @@ class TavilySearchProvider(BaseSearchProvider):
                 error_message="tavily-python 未安装，请运行: pip install tavily-python"
             )
 
+        client = None
         try:
+            # TavilyClient 内部持有长连接客户端，必须复用或显式关闭，
+            # 否则每次搜索都会向 AWS 网关(3.173.x)泄漏连接与 CLOSE_WAIT。
             client = TavilyClient(api_key=api_key)
 
             # 执行搜索（优化：使用advanced深度、限制最近几天）
@@ -383,6 +386,16 @@ class TavilySearchProvider(BaseSearchProvider):
                 success=False,
                 error_message=error_msg
             )
+
+        finally:
+            # 无论成功失败都释放长连接，避免 CLOSE_WAIT 堆积
+            if client is not None:
+                try:
+                    close_attempt = getattr(client, "close", None)
+                    if callable(close_attempt):
+                        close_attempt()
+                except Exception:
+                    pass
 
     def search(
         self,
