@@ -72,9 +72,37 @@ logger = logging.getLogger(__name__)
 
 SINA_REALTIME_ENDPOINT = "hq.sinajs.cn/list"
 TENCENT_REALTIME_ENDPOINT = "qt.gtimg.cn/q"
-_AKSHARE_HISTORY_CALL_TIMEOUT = 30.0
+# 单次 akshare 历史调用的硬超时（秒）。
+#
+# 这个值**不能按「越短越好」来调**：线上实测 akshare 成功取一次日线需要 15~20 秒
+# （日志里 `使用 [AkshareFetcher] 获取成功: rows=162, elapsed=15.44s/17.04s/20.29s`），
+# 一度把它压到 12 秒，结果「新浪」与「腾讯」两个渠道都在 12 秒被砍，反而把原本能
+# 成功的路径砍掉了。默认保持 30 秒；真正把单请求耗时压下来的是下面不再重试，
+# 以及 DataFetcherManager 的整请求预算。可用环境变量覆盖。
+_AKSHARE_HISTORY_CALL_TIMEOUT = float(
+    os.getenv("AKSHARE_HISTORY_CALL_TIMEOUT_SECONDS", "30") or 30.0
+)
 _AKSHARE_TIMEOUT_PROCESS_JOIN_GRACE = 1.0
-_AKSHARE_TIMEOUT_PROCESS_START_METHOD = "spawn"
+# 限时子进程的启动方式。Linux 优先 fork，其余平台退回 spawn。
+#
+# 为什么不能一直用 spawn：spawn 会**重新导入父进程的 __main__**，于是出现两类故障：
+#   1) 若 __main__ 的模块级代码又会触发一次 akshare 调用（例如分析脚本、批处理入口在
+#      模块级就取数），子进程在「导入 __main__」阶段再次 start()，直接撞上
+#      multiprocessing 的启动保护并抛
+#      「An attempt has been made to start a new process before the current process has
+#        finished its bootstrapping phase」——线上日志里 akshare 全渠道失败的最后一条
+#      就是这个；
+#   2) 即便不撞保护，spawn 子进程要重新导入整个应用（本仓 app + akshare + pandas，
+#      数百 MB），冷启动本身就要十几秒，把 8~30 秒的调用预算吃掉大半。实测「新浪财经」
+#      渠道因此在 30 秒超时被放弃，而同一个 `ak.stock_zh_a_daily(adjust="qfq")` 在主进程
+#      内直调只需数秒、返回 254 条——新浪恰恰是与标准前复权一致的两个源之一
+#      （见 docs/TODO.md），白等一轮的代价是把数据落到口径偏离的腾讯源上。
+#
+# fork 不重新导入 __main__，子进程启动近乎瞬时，上述两类问题都不存在。代价是 fork 一个
+# 多线程进程时的经典风险（子进程可能继承到别的线程持锁的中间态）；这里子进程只做一次
+# 网络取数并立即退出，且 CPython 自 3.7 起为 logging 等模块注册了 at-fork 处理，风险有界。
+# Windows 没有 fork，保持 spawn 的既有行为不变。
+_AKSHARE_TIMEOUT_PROCESS_START_METHOD = "fork" if hasattr(os, "fork") else "spawn"
 # 筹码分布（ak.stock_cyq_em）单次调用的硬超时，超时后立即放弃并触发本地K线估算兜底
 _AKSHARE_CHIP_CALL_TIMEOUT = 8.0
 
@@ -400,16 +428,23 @@ class AkshareFetcher(BaseFetcher):
     name = "AkshareFetcher"
     priority = int(os.getenv("AKSHARE_PRIORITY", "1"))
 
-    def __init__(self, sleep_min: float = 2.0, sleep_max: float = 5.0):
+    def __init__(self, sleep_min: Optional[float] = None, sleep_max: Optional[float] = None):
         """
         初始化 AkshareFetcher
 
         Args:
-            sleep_min: 最小休眠时间（秒）
-            sleep_max: 最大休眠时间（秒）
+            sleep_min: 最小休眠时间（秒）；不传时读 ``AKSHARE_SLEEP_MIN``，缺省 2.0
+            sleep_max: 最大休眠时间（秒）；不传时读 ``AKSHARE_SLEEP_MAX``，缺省 5.0
+
+        这个抖动是防封禁用的，默认值保持不变；交互式场景（接口被高频轮询）可在
+        ``.env`` 里调小以降低每次取数的固定开销，代价是对东财的请求间隔变短。
         """
-        self.sleep_min = sleep_min
-        self.sleep_max = sleep_max
+        self.sleep_min = (
+            float(os.getenv("AKSHARE_SLEEP_MIN", "2.0") or 2.0) if sleep_min is None else sleep_min
+        )
+        self.sleep_max = (
+            float(os.getenv("AKSHARE_SLEEP_MAX", "5.0") or 5.0) if sleep_max is None else sleep_max
+        )
         self._last_request_time: Optional[float] = None
         self._history_call_timeout = _AKSHARE_HISTORY_CALL_TIMEOUT
         # 东财补丁开启才执行打补丁操作
@@ -476,8 +511,10 @@ class AkshareFetcher(BaseFetcher):
         return df
 
     @retry(
-        stop=stop_after_attempt(3),  # 最多重试3次
-        wait=wait_exponential(multiplier=1, min=2, max=30),  # 指数退避：2, 4, 8... 最大30秒
+        stop=stop_after_attempt(1),  # 不再重试：内部已有「新浪 -> 腾讯」双渠道兜底，
+        # 外层再由 DataFetcherManager 做六源降级；3 次重试 × 单次 12s 会把
+        # 单只股票的最坏耗时推到 40 秒以上（efinance 侧早已改为 1 次，理由相同）。
+        wait=wait_exponential(multiplier=1, min=2, max=30),
         retry=retry_if_exception_type((ConnectionError, TimeoutError)),
         before_sleep=before_sleep_log(logger, logging.WARNING),
     )

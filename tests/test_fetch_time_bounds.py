@@ -1,0 +1,185 @@
+# -*- coding: utf-8 -*-
+"""C 的回归守卫：取数耗时有明确上界。
+
+三点各对应线上观察到的一段成本（2026-09-17：单只股票取数 50~320 秒）：
+1. ``_call_with_deadline`` —— Baostock 的 login/查询没有超时参数，实测一次登录失败
+   可以阻塞 246 秒；
+2. ``_baostock_session`` —— 用假模块复现「登录卡住」，断言请求在限时内抛错而不是干等；
+3. 日线取数预算 —— 逐源串行尝试时，超过预算必须停止尝试剩余数据源。
+"""
+
+from __future__ import annotations
+
+import time
+
+import pandas as pd
+import pytest
+
+from data_provider import baostock_fetcher as bs_mod
+from data_provider import base as base_mod
+
+# ── 1. 限时调用助手 ────────────────────────────────────────────────────────
+
+def test_call_with_deadline_returns_value() -> None:
+    assert bs_mod._call_with_deadline(lambda: 42, 1.0, "测试") == 42
+
+
+def test_call_with_deadline_reraises_original_error() -> None:
+    def _boom() -> None:
+        raise ValueError("原始错误")
+
+    with pytest.raises(ValueError, match="原始错误"):
+        bs_mod._call_with_deadline(_boom, 1.0, "测试")
+
+
+def test_call_with_deadline_times_out_within_deadline() -> None:
+    started = time.time()
+    with pytest.raises(bs_mod.DataFetchError, match="超时"):
+        bs_mod._call_with_deadline(lambda: time.sleep(10), 0.4, "登录", "600519")
+    elapsed = time.time() - started
+
+    assert elapsed < 2.0, f"限时没有生效，耗时 {elapsed:.1f}s"
+
+
+# ── 2. Baostock 登录卡住时请求必须快速失败 ─────────────────────────────────
+
+def test_baostock_session_fails_fast_when_login_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _HangingLogin:
+        error_code = "0"
+        error_msg = ""
+
+        @staticmethod
+        def login() -> None:
+            time.sleep(10)
+
+        @staticmethod
+        def logout() -> "_HangingLogin":
+            return _HangingLogin()
+
+    fetcher = bs_mod.BaostockFetcher()
+    monkeypatch.setattr(bs_mod, "_BAOSTOCK_LOGIN_TIMEOUT", 0.4)
+    monkeypatch.setattr(fetcher, "_get_baostock", lambda: _HangingLogin())
+
+    started = time.time()
+    with pytest.raises(bs_mod.DataFetchError, match="登录 超时|登录超时|超时"):
+        with fetcher._baostock_session():
+            pass
+    elapsed = time.time() - started
+
+    assert elapsed < 2.0, f"登录卡住时没有限时退出，耗时 {elapsed:.1f}s"
+
+
+# ── 3. 日线取数预算 ────────────────────────────────────────────────────────
+
+class _FailingFetcher(base_mod.BaseFetcher):
+    """构造即失败并把调用记进 calls 的假数据源。"""
+
+    priority = 0
+
+    def __init__(self, name: str, calls: list, sleep_seconds: float) -> None:
+        self.name = name  # type: ignore[misc]
+        self._calls = calls
+        self._sleep_seconds = sleep_seconds
+
+    def _fetch_raw_data(self, *args, **kwargs):  # noqa: ANN002, ANN003
+        raise NotImplementedError
+
+    def _normalize_data(self, df, stock_code):  # noqa: ANN001
+        raise NotImplementedError
+
+    def get_daily_data(self, *args, **kwargs):  # noqa: ANN002, ANN003
+        self._calls.append(self.name)
+        time.sleep(self._sleep_seconds)
+        raise base_mod.DataFetchError(f"{self.name} 故意失败")
+
+
+def test_daily_fetch_stops_after_budget_is_exhausted(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list = []
+    slow = _FailingFetcher("Slow", calls, 0.35)
+    never = [_FailingFetcher(f"Never{i}", calls, 0.0) for i in range(1, 4)]
+
+    manager = base_mod.DataFetcherManager()
+    monkeypatch.setattr(manager, "_get_fetchers_snapshot", lambda: [slow, *never])
+    monkeypatch.setattr(
+        manager, "_filter_fetchers_by_capability", lambda fetchers, capability=None: fetchers
+    )
+    monkeypatch.setattr(base_mod, "_DAILY_FETCH_BUDGET_SECONDS", 0.2)
+
+    started = time.time()
+    with pytest.raises(base_mod.DataFetchError) as excinfo:
+        manager.get_daily_data("600519")
+    elapsed = time.time() - started
+
+    assert "预算耗尽" in str(excinfo.value), str(excinfo.value)
+    assert calls == ["Slow"], f"预算用尽后仍在尝试其它数据源: {calls}"
+    assert elapsed < 2.0, f"预算没有生效，耗时 {elapsed:.1f}s"
+
+
+def test_single_attempt_is_capped_and_fails_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    """单个数据源卡住时必须被硬超时切走，而不是拖住整个请求。
+
+    这一条与上一条的区别：预算只保证「不再尝试后续源」，管不住**当前这个源自己
+    耗的时间**（线上 akshare 单源 30s+ 时整请求到 78 秒）；本用例断言的是它被限时
+    截断并且**确实切到了下一个源**。
+    """
+
+    class _HangingFetcher(_FailingFetcher):
+        def get_daily_data(self, *args, **kwargs):  # noqa: ANN002, ANN003
+            self._calls.append(self.name)
+            time.sleep(10.0)
+            raise base_mod.DataFetchError("不该走到这里：本应已被限时截断")
+
+    calls: list = []
+    hanging = _HangingFetcher("Hanging", calls, 0.0)
+    fast_fail = _FailingFetcher("FastFail", calls, 0.0)
+
+    manager = base_mod.DataFetcherManager()
+    monkeypatch.setattr(manager, "_get_fetchers_snapshot", lambda: [hanging, fast_fail])
+    monkeypatch.setattr(
+        manager, "_filter_fetchers_by_capability", lambda fetchers, capability=None: fetchers
+    )
+    monkeypatch.setattr(base_mod, "_DAILY_SOURCE_TIMEOUT_SECONDS", 0.4)
+    monkeypatch.setattr(base_mod, "_DAILY_FETCH_BUDGET_SECONDS", 30.0)
+
+    started = time.time()
+    with pytest.raises(base_mod.DataFetchError) as excinfo:
+        manager.get_daily_data("600519")
+    elapsed = time.time() - started
+
+    assert calls == ["Hanging", "FastFail"], f"没有切到下一个数据源: {calls}"
+    assert "超时" in str(excinfo.value), str(excinfo.value)
+    assert elapsed < 3.0, f"单次尝试没有被限时截断，耗时 {elapsed:.1f}s"
+
+
+def test_realtime_alignment_is_capped_without_losing_the_series(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """取数成功后的「实时行情对齐」卡住时，必须限时跳过，而不是把整请求拖长。
+
+    这一步在取数循环之外，既不受单源超时也不受整请求预算管辖（线上实测单次 4.81s），
+    正是「整请求上界 = 预算 + 一次后处理」的来源。
+    """
+
+    class _OkFetcher(_FailingFetcher):
+        def get_daily_data(self, *args, **kwargs):  # noqa: ANN002, ANN003
+            self._calls.append(self.name)
+            return pd.DataFrame({"date": ["2026-09-16"], "close": [1.0]})
+
+    calls: list = []
+    ok_fetcher = _OkFetcher("Ok", calls, 0.0)
+
+    manager = base_mod.DataFetcherManager()
+    monkeypatch.setattr(manager, "_get_fetchers_snapshot", lambda: [ok_fetcher])
+    monkeypatch.setattr(
+        manager, "_filter_fetchers_by_capability", lambda fetchers, capability=None: fetchers
+    )
+    monkeypatch.setattr(base_mod, "_REALTIME_ALIGN_TIMEOUT_SECONDS", 0.4)
+    monkeypatch.setattr(manager, "get_realtime_quote", lambda *a, **kw: time.sleep(10.0))
+
+    started = time.time()
+    df, source = manager.get_daily_data("600519")
+    elapsed = time.time() - started
+
+    assert source == "Ok", f"序列本身不该丢，实际 source={source}"
+    assert df is not None and len(df) == 1, "对齐超时不应影响返回的序列"
+    assert elapsed < 3.0, f"实时行情对齐没有被限时，耗时 {elapsed:.1f}s"

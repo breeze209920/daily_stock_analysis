@@ -286,6 +286,10 @@ def test_frontend_index_responses_are_not_cacheable(tmp_path: Path) -> None:
         )
         assert response.headers["pragma"] == "no-cache"
         assert response.headers["expires"] == "0"
+    # Content-Type 必须显式存在：这一组响应原先由 FileResponse 按扩展名猜出
+    # text/html，改成基类 Response 后若不显式传入就会丢掉该头，浏览器会改为下载文件。
+    for response in (root_response, direct_index_response, fallback_response):
+        assert response.headers["content-type"].startswith("text/html")
 
 
 def _write_stock_index(path: Path, name: str = "平安银行", size: int = 1) -> None:

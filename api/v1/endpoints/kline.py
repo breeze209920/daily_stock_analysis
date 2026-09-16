@@ -96,6 +96,23 @@ def _get_cache_ttl_for_key(key: str) -> float:
     return _get_cache_ttl(period)
 
 
+# 已知与标准前复权口径存在系统性偏差的数据源。2026-09-17 实测：以新浪前复权为参照，
+# 新浪/证券宝/Yahoo 三家逐点吻合（差异 ≤0.06 元），而腾讯源在 0.2%~0.9% 区间上系统性
+# 偏离（详见 docs/TODO.md）。这里**只做如实标注，不改变取数结果**——目的是避免使用者把
+# 两种口径的历史序列放在一起对比（例如纵向比涨跌幅、跑回测）。
+_DEVIATING_ADJUSTMENT_SOURCES = {
+    "TencentFetcher": (
+        "该数据源的前复权与标准口径（新浪/证券宝/Yahoo 互相吻合）存在 ≤0.87% 的"
+        "系统性偏差，跨源对比历史序列时请注意"
+    ),
+}
+
+
+def _adjustment_note(source: Optional[str]) -> Optional[str]:
+    """返回该数据源的复权口径提示；无已知偏差时返回 None。"""
+    return _DEVIATING_ADJUSTMENT_SOURCES.get(source or "")
+
+
 def _cache_get(key: str) -> Optional[Any]:
     with _kline_cache_lock:
         entry = _kline_cache.get(key)
@@ -768,6 +785,7 @@ def get_multi_period_kline(
                 bars=[],
                 error="数据获取失败",
                 data_source=source,
+                adjustment_note=_adjustment_note(source),
                 fetched_at=datetime.now().isoformat(),
             ))
             continue
@@ -822,6 +840,7 @@ def get_multi_period_kline(
             bars=bars,
             technical_score=tech_score,
             data_source=source,
+            adjustment_note=_adjustment_note(source),
             fetched_at=datetime.now().isoformat(),
             is_partial=False,
         ))

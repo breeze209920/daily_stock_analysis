@@ -75,6 +75,13 @@ class KLinePeriodData(BaseModel):
     data_source: Optional[str] = Field(None, description="数据来源")
     fetched_at: Optional[str] = Field(None, description="数据获取时间")
     is_partial: bool = Field(False, description="数据是否不完整（如盘中未收盘）")
+    adjustment_note: Optional[str] = Field(
+        None,
+        description=(
+            "该周期序列的复权口径提示。当数据源的前复权与标准口径（新浪/证券宝/Yahoo "
+            "三家互相吻合的口径）存在系统性偏差时给出，用于避免把不同口径的序列放在一起对比。"
+        ),
+    )
     error: Optional[str] = Field(None, description="获取失败时的错误信息")
 
 

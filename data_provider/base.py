@@ -16,6 +16,7 @@
 
 import json
 import logging
+import os
 import random
 import time
 from abc import ABC, abstractmethod
@@ -705,6 +706,23 @@ class BaseFetcher(ABC):
         time.sleep(sleep_time)
 
 
+# 日线取数的整请求预算（秒）。数据源是逐个串行尝试的，而单个源实测可以阻塞到
+# 246 秒（2026-09-17 线上：单只股票取数 50~320 秒，把 24 个同步槽位长期占满，
+# 最终连首页都排不进去）。超过预算就不再尝试剩余数据源，直接失败，交由上层
+# 降级或回源缓存，避免一个请求拖住一个并发槽位好几分钟。
+_DAILY_FETCH_BUDGET_SECONDS = float(os.getenv("DAILY_FETCH_BUDGET_SECONDS", "25") or 25)
+
+# 单次数据源尝试的硬超时（秒）。整请求预算只在「两次尝试之间」检查，挡不住**单个源
+# 自己耗掉的时间**——实测 Akshare 单源 30s+ 就能把整请求推到 78 秒。配合下面的预算，
+# 每次尝试的等待被限制在「min(本值, 剩余预算)」内，整请求耗时因此被严格约束。
+_DAILY_SOURCE_TIMEOUT_SECONDS = float(os.getenv("DAILY_SOURCE_TIMEOUT_SECONDS", "15") or 15)
+
+# 取数成功后「注入实时行情、对齐最新收盘价」这一步的限时（秒）。它在取数循环之外，
+# 既不受单源超时也不受整请求预算管辖，实测单次可达 4.81 秒——于是整请求的上界一直是
+# 「预算 + 一次后处理」而不是预算本身。超时即跳过对齐，直接用数据源原值返回（行数不变）。
+_REALTIME_ALIGN_TIMEOUT_SECONDS = float(os.getenv("REALTIME_ALIGN_TIMEOUT_SECONDS", "3") or 3)
+
+
 class DataFetcherManager:
     """
     数据源策略管理器
@@ -873,6 +891,56 @@ class DataFetcherManager:
         method = getattr(fetcher, method_name)
         with self._get_fetcher_call_lock(fetcher):
             return method(*args, **kwargs)
+
+    def _call_with_deadline(
+        self,
+        timeout_seconds: float,
+        func: Callable[[], Any],
+        what: str,
+    ) -> Any:
+        """在短生命周期守护线程里限时执行 ``func()``；超时抛 ``DataFetchError``。
+
+        为什么需要它：``_DAILY_FETCH_BUDGET_SECONDS`` 的检查点在两次尝试之间，能拦住
+        后续数据源，却拦不住**某一步自己耗掉的时间**——实测 Akshare 单源 30 秒以上时
+        整请求冲到 78 秒、成功后的实时行情对齐单次 4.81 秒又把上界顶破。这里给每一步
+        单独封顶。
+
+        取舍：超时后线程被遗弃（daemon，不阻塞进程退出），它可能仍持有某个 fetcher 的
+        实例锁直到自己结束（各 fetcher 内部另有超时：akshare 30s、baostock 8/12s）。
+        期间同一 fetcher 的其它尝试会等在锁上——但它们各自也受本方法限时约束，不会
+        无限等待；日线取数超时还会被记为失败、连续 3 次进入熔断冷却，实际影响有界。
+        """
+        outcome: Dict[str, Any] = {}
+
+        def _runner() -> None:
+            try:
+                outcome["value"] = func()
+            except BaseException as exc:  # noqa: BLE001 - 原样回抛给调用方
+                outcome["error"] = exc
+
+        worker = Thread(target=_runner, name=f"deadline-{what}", daemon=True)
+        worker.start()
+        worker.join(max(0.1, float(timeout_seconds)))
+
+        if worker.is_alive():
+            raise DataFetchError(f"{what} 超时（>{timeout_seconds:.1f}s），已放弃等待")
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("value")
+
+    def _call_daily_with_deadline(
+        self,
+        fetcher: BaseFetcher,
+        timeout_seconds: float,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        """限时执行一次日线取数（超时视为该源失败，交给 except 分支记账并切下一个源）。"""
+        return self._call_with_deadline(
+            timeout_seconds,
+            lambda: self._call_fetcher_method(fetcher, "get_daily_data", *args, **kwargs),
+            f"[{fetcher.name}] 单次取数",
+        )
 
     @classmethod
     def _filter_daily_fetchers_for_market(
@@ -1543,6 +1611,21 @@ class DataFetcherManager:
             if not self._is_daily_source_available(fetcher, market):
                 errors.append(self._daily_source_unavailable_error(fetcher))
                 continue
+            used_seconds = time.time() - request_start
+            if used_seconds >= _DAILY_FETCH_BUDGET_SECONDS:
+                skipped = total_fetchers - attempt + 1
+                logger.warning(
+                    "[数据源预算] %s 已耗时 %.1fs（预算 %.0fs），跳过剩余 %d 个数据源",
+                    stock_code,
+                    used_seconds,
+                    _DAILY_FETCH_BUDGET_SECONDS,
+                    skipped,
+                )
+                errors.append(
+                    f"[预算耗尽] 已耗时 {used_seconds:.1f}s（预算 "
+                    f"{_DAILY_FETCH_BUDGET_SECONDS:.0f}s），跳过剩余 {skipped} 个数据源"
+                )
+                break
             attempt_start = time.time()
             fallback_to = fetchers[attempt].name if attempt < total_fetchers else None
             try:
@@ -1552,20 +1635,34 @@ class DataFetcherManager:
                     provider=fetcher.name,
                     operation="get_daily_data",
                 )
-                df = self._call_fetcher_method(
+                # 单次尝试的硬超时：封顶在「单源上限」与「剩余预算」的较小值上，
+                # 使整请求耗时严格受 _DAILY_FETCH_BUDGET_SECONDS 约束（此前预算只在
+                # 两次尝试之间检查，单个慢源就能把整请求拖到 78 秒）。
+                attempt_budget = min(
+                    _DAILY_SOURCE_TIMEOUT_SECONDS,
+                    max(0.5, _DAILY_FETCH_BUDGET_SECONDS - used_seconds),
+                )
+                df = self._call_daily_with_deadline(
                     fetcher,
-                    "get_daily_data",
+                    attempt_budget,
                     stock_code=stock_code,
                     start_date=start_date,
                     end_date=end_date,
-                    days=days
+                    days=days,
                 )
 
                 if df is not None and not df.empty:
                     # ---- 注入实时行情，对齐最新收盘价 ----
                     try:
-                        # 静默获取实时行情，避免失败时大面积打印错误
-                        rt_quote = self.get_realtime_quote(stock_code, log_final_failure=False)
+                        # 静默获取实时行情，避免失败时大面积打印错误；并给它限时——
+                        # 这一步在取数循环之外，此前不受单源超时与整请求预算管辖
+                        # （实测单次 4.81s，使整请求上界变成「预算 + 一次后处理」）。
+                        # 超时会被下面的 except 捕获后跳过，序列本身照常返回。
+                        rt_quote = self._call_with_deadline(
+                            _REALTIME_ALIGN_TIMEOUT_SECONDS,
+                            lambda: self.get_realtime_quote(stock_code, log_final_failure=False),
+                            "实时行情对齐",
+                        )
                         if rt_quote and rt_quote.price and rt_quote.price > 0:
                             import datetime
 

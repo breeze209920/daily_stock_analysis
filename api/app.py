@@ -16,6 +16,7 @@ FastAPI 应用工厂模块
 """
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import mimetypes
@@ -30,8 +31,7 @@ from urllib.parse import unquote
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
@@ -60,9 +60,59 @@ _FRONTEND_INDEX_NO_CACHE_HEADERS = {
 _SW_NO_CACHE_FILENAMES = frozenset({"sw.js", "registerSW.js"})
 
 
-def _frontend_index_response(static_dir: Path) -> FileResponse:
-    return FileResponse(
+# 静态文件读取走独立线程池。运行时默认执行器只有本文件 _tune_concurrency_limits()
+# 调优过的 24 个槽位，而行情/K线/引擎信号这类同步 handler 单个要几十秒到几分钟；
+# 一旦被占满，静态资源（SPA 外壳）请求就排在它们后面，表现为整站首页无响应
+# （直连 / 与 /index.html 30s 超时、ttfb=0，而纯 async 的 /docs 只要 0.12s——见
+# 2026-09-17 线上故障）。给静态文件单开 4 个线程后，界面外壳不再依赖 API 的并发额度。
+_STATIC_FILE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+    max_workers=4,
+    thread_name_prefix="static-file",
+)
+
+
+def _read_static_payload(path: Path) -> tuple:
+    """读盘并取 ETag 素材：stat 与读文件放在同一次线程内完成，不额外往返。"""
+    stat = path.stat()
+    return path.read_bytes(), f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+
+
+async def _static_file_response(
+    path: Path,
+    request: Optional[Request] = None,
+    media_type: Optional[str] = None,
+    headers: Optional[dict] = None,
+) -> Response:
+    """读取静态文件并直接作为响应体返回（自带 ETag / 304 / HEAD 语义）。
+
+    刻意不用 ``FileResponse``：它内部取 stat 与读文件都走 ``run_in_threadpool``，
+    也就是那 24 个槽位——而「静态请求抢不到槽位」正是本函数要解决的问题。
+    代价是不再支持 Range 断点续传；对前端资源（JS/CSS/JSON，浏览器整文件获取）
+    没有影响，若将来需要支持大文件断点续传，应在网关层而不是这里做。
+    """
+    payload, etag = await asyncio.get_running_loop().run_in_executor(
+        _STATIC_FILE_EXECUTOR, _read_static_payload, path
+    )
+    response_headers = dict(headers or {})
+    response_headers["ETag"] = etag
+    response_headers["Content-Length"] = str(len(payload))
+
+    if request is not None and request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=response_headers)
+    if request is not None and request.method.upper() == "HEAD":
+        # HEAD 只回头、不带体（Starlette 的 FileResponse 也是这么做的，
+        # 基类 Response 不会替我们剥离，必须显式处理）
+        return Response(status_code=200, media_type=media_type, headers=response_headers)
+    return Response(content=payload, media_type=media_type, headers=response_headers)
+
+
+async def _frontend_index_response(static_dir: Path, request: Optional[Request] = None) -> Response:
+    # media_type 必须显式给：原先用 FileResponse 时它会按扩展名猜出 text/html，
+    # 换成基类 Response 后不传就没有 Content-Type，浏览器可能直接下载而不渲染。
+    return await _static_file_response(
         static_dir / "index.html",
+        request=request,
+        media_type="text/html",
         headers=_FRONTEND_INDEX_NO_CACHE_HEADERS,
     )
 
@@ -656,9 +706,9 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         _check_frontend_assets_consistency(static_dir)
 
         @app.get("/", include_in_schema=False)
-        async def root():
+        async def root(request: Request):
             """根路由 - 返回前端页面"""
-            return _frontend_index_response(static_dir)
+            return await _frontend_index_response(static_dir, request)
     else:
         _FRONTEND_NOT_BUILT_HTML = """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -738,7 +788,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         methods=["GET", "HEAD"],
         include_in_schema=False,
     )
-    async def serve_stock_index():
+    async def serve_stock_index(request: Request):
         """Serve the freshest available stock autocomplete index."""
         _schedule_stock_index_background_refresh(app, "serve-stock-index")
 
@@ -749,8 +799,9 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
                 status_code=404,
                 media_type="text/plain",
             )
-        return FileResponse(
+        return await _static_file_response(
             index_path,
+            request=request,
             media_type="application/json",
             headers=_STOCK_INDEX_HEADERS,
         )
@@ -767,8 +818,8 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         # static file simply does not exist on disk.
         assets_dir = static_dir / "assets"
 
-        assets_static_files = StaticFiles(directory=str(assets_dir), check_dir=False)
-        assets_root = assets_dir.resolve()
+        # 不再用 StaticFiles：它内部取 stat / 读文件同样要抢那 24 个槽位，
+        # 统一改由 _static_file_response 走静态专用线程池。
 
         @app.api_route(
             "/assets/{asset_path:path}",
@@ -784,8 +835,11 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
                     media_type="text/plain",
                 )
             if file_path.is_file():
-                relative_path = file_path.relative_to(assets_root).as_posix()
-                return await assets_static_files.get_response(relative_path, request.scope)
+                return await _static_file_response(
+                    file_path,
+                    request=request,
+                    media_type=_frontend_asset_media_type(asset_path),
+                )
             return Response(
                 content="asset not found",
                 status_code=404,
@@ -810,19 +864,24 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             file_path = _resolve_asset_path(static_dir, full_path) if full_path else None
             if file_path is not None and file_path.is_file():
                 if file_path == (static_dir / "index.html").resolve():
-                    return _frontend_index_response(static_dir)
+                    return await _frontend_index_response(static_dir, request)
                 # Issue #520: Explicitly resolve MIME type to avoid
                 # browsers rejecting JS modules served as text/plain.
                 content_type = _frontend_asset_media_type(str(file_path))
                 if file_path.name in _SW_NO_CACHE_FILENAMES:
-                    return FileResponse(
+                    return await _static_file_response(
                         file_path,
+                        request=request,
                         media_type=content_type,
                         headers=_FRONTEND_INDEX_NO_CACHE_HEADERS,
                     )
-                return FileResponse(file_path, media_type=content_type)
+                return await _static_file_response(
+                    file_path,
+                    request=request,
+                    media_type=content_type,
+                )
 
-            return _frontend_index_response(static_dir)
+            return await _frontend_index_response(static_dir, request)
 
     return app
 

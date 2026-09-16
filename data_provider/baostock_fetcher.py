@@ -17,6 +17,7 @@ BaostockFetcher - 备用数据源 2 (Priority 3)
 import logging
 import os
 import re
+import threading
 from contextlib import contextmanager
 from typing import Generator, Optional
 
@@ -39,6 +40,39 @@ from .base import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Baostock 自己管理 socket 且不暴露超时参数：实测一次 login 失败可以阻塞 246 秒
+# （2026-09-17 线上日志：`[BaostockFetcher] 601857 获取成功 elapsed=246.57s` 与
+# `Baostock 登录失败: 网络接收错误`），这是单只股票取数 50~320 秒的主要来源。
+# 这里在守护线程里限时等待，到点立即抛错交给上层切换数据源并计入熔断。
+_BAOSTOCK_LOGIN_TIMEOUT = float(os.getenv("BAOSTOCK_LOGIN_TIMEOUT_SECONDS", "8") or 8)
+_BAOSTOCK_QUERY_TIMEOUT = float(os.getenv("BAOSTOCK_QUERY_TIMEOUT_SECONDS", "12") or 12)
+
+
+def _call_with_deadline(func, timeout_seconds: float, what: str, stock_code: str = ""):
+    """限时执行 ``func()``；超时抛 ``DataFetchError``，不等待后台线程结束。
+
+    超时后线程被遗弃（daemon，不阻塞进程退出）。无法强杀是因为卡在 socket 上的
+    调用没有取消点；用它换取「请求有明确上界」是这里刻意的取舍。
+    """
+    outcome: dict = {}
+
+    def _runner() -> None:
+        try:
+            outcome["value"] = func()
+        except BaseException as exc:  # noqa: BLE001 - 原样回抛给调用方
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=_runner, name=f"baostock-{what}", daemon=True)
+    thread.start()
+    thread.join(max(0.1, float(timeout_seconds)))
+
+    if thread.is_alive():
+        suffix = f" {stock_code}" if stock_code else ""
+        raise DataFetchError(f"Baostock {what} 超时（>{timeout_seconds:.0f}s）{suffix}")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome.get("value")
 
 
 def _is_us_code(stock_code: str) -> bool:
@@ -107,8 +141,8 @@ class BaostockFetcher(BaseFetcher):
         login_result = None
 
         try:
-            # 登录 Baostock
-            login_result = bs.login()
+            # 登录 Baostock（限时，避免网络异常时把整个请求拖到几分钟）
+            login_result = _call_with_deadline(bs.login, _BAOSTOCK_LOGIN_TIMEOUT, "登录")
 
             if login_result.error_code != '0':
                 raise DataFetchError(f"Baostock 登录失败: {login_result.error_msg}")
@@ -269,24 +303,28 @@ class BaostockFetcher(BaseFetcher):
 
         with self._baostock_session() as bs:
             try:
-                # 查询日线数据
+                # 查询与逐行读取放在同一次限时里：行数据同样走这个 socket 拉取，
+                # 只给 query 调用限时挡不住读行阶段的阻塞。
                 # adjustflag: 1-后复权，2-前复权，3-不复权
-                rs = bs.query_history_k_data_plus(
-                    code=bs_code,
-                    fields="date,open,high,low,close,volume,amount,pctChg",
-                    start_date=start_date,
-                    end_date=end_date,
-                    frequency="d",  # 日线
-                    adjustflag="2"  # 前复权
+                def _query_daily() -> tuple:
+                    result = bs.query_history_k_data_plus(
+                        code=bs_code,
+                        fields="date,open,high,low,close,volume,amount,pctChg",
+                        start_date=start_date,
+                        end_date=end_date,
+                        frequency="d",  # 日线
+                        adjustflag="2",  # 前复权
+                    )
+                    if result.error_code != '0':
+                        raise DataFetchError(f"Baostock 查询失败: {result.error_msg}")
+                    rows = []
+                    while result.next():
+                        rows.append(result.get_row_data())
+                    return result, rows
+
+                rs, data_list = _call_with_deadline(
+                    _query_daily, _BAOSTOCK_QUERY_TIMEOUT, "日线查询", stock_code
                 )
-
-                if rs.error_code != '0':
-                    raise DataFetchError(f"Baostock 查询失败: {rs.error_msg}")
-
-                # 转换为 DataFrame
-                data_list = []
-                while rs.next():
-                    data_list.append(rs.get_row_data())
 
                 if not data_list:
                     raise DataFetchError(f"Baostock 未查询到 {stock_code} 的数据")
