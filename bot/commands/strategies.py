@@ -49,11 +49,13 @@ class StrategiesCommand(BotCommand):
 
             config = get_config()
             sm = get_skill_manager(config)
-            from src.agent.factory import DEFAULT_AGENT_SKILLS
+            # DEFAULT_AGENT_SKILLS 在 factory 中已不存在；默认激活技能集现由
+            # src/agent/skills/defaults.py 的 DEFAULT_ACTIVE_SKILL_IDS 提供。
+            from src.agent.skills.defaults import DEFAULT_ACTIVE_SKILL_IDS
 
             # Derive activation status from config without mutating the skill
             # manager — this is a read-only listing command.
-            configured_active: set = set(config.agent_skills or DEFAULT_AGENT_SKILLS)
+            configured_active: set = set(config.agent_skills or DEFAULT_ACTIVE_SKILL_IDS)
 
             all_skills = sm.list_skills()
             if not all_skills:

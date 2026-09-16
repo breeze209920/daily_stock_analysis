@@ -21,6 +21,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
+from src.repositories.strategy_params_repo import StrategyParamsRepo
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -623,18 +625,6 @@ class SparrowService:
                 self.data_manager = None
         else:
             self.data_manager = data_manager
-
-    def screen_candidates(self, **kwargs) -> Dict[str, Any]:
-        """批量筛选麻雀战法候选标的"""
-        if self.data_manager is None:
-            return {"regime": "neutral", "candidates": [], "error": "data_manager_unavailable"}
-        candidates = screen_candidates_for_analysis(self.data_manager, **kwargs)
-        regime_info = fetch_market_regime(self.data_manager)
-        return {
-            "regime": regime_info.get("regime", "neutral"),
-            "regime_detail": regime_info,
-            "candidates": candidates,
-        }
 
     def evaluate_stock(self, stock_code: str, **kwargs) -> Dict[str, Any]:
         """评估单只股票"""

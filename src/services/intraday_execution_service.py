@@ -37,6 +37,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
 
 from src.data.stock_mapping import STOCK_NAME_MAP
+from src.repositories.strategy_params_repo import StrategyParamsRepo
 from src.services.t0_engine import SETTLEMENT_START_HHMM
 from src.utils.data_processing import env_float, env_int, safe_json_loads
 
@@ -129,7 +130,7 @@ class IntradayExecutionService:
     @staticmethod
     def _get_db_manager():
         from src.storage import DatabaseManager
-        from src.storage import StrategyParamsRepo  # noqa: F401
+
         return DatabaseManager.get_instance()
 
     @staticmethod

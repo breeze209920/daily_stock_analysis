@@ -272,8 +272,10 @@ class ShadowTradingService:
                     # 尝试获取盘中动态实时价格
                     price = buy_price
                     try:
-                        from data_provider import DataProviderManager
-                        dp = DataProviderManager.get_instance()
+                        # data_provider 导出的是 DataFetcherManager（无 DataProviderManager、
+                        # 也没有 get_instance）；返回的 UnifiedRealtimeQuote 用属性访问是对的。
+                        from data_provider import DataFetcherManager
+                        dp = DataFetcherManager()
                         quote = dp.get_realtime_quote(ls.code, log_final_failure=False)
                         if quote and hasattr(quote, 'price') and quote.price and float(quote.price) > 0:
                             price = round(float(quote.price), 2)

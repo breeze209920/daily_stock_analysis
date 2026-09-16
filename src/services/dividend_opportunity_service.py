@@ -38,18 +38,25 @@ class DividendOpportunityService:
     @staticmethod
     def _fetch_stock_dividend_data(code: str) -> Dict[str, Any]:
         """拉取基本面分红与收益数据。"""
-        from data_provider.fundamental_adapter import FundamentalAdapter
-        adapter = FundamentalAdapter()
+        # 该模块只定义了 AkshareFundamentalAdapter，也没有 get_fundamental_data 方法；
+        # 真实入口是 get_fundamental_bundle，其返回的 earnings.dividend 正是本方法下游
+        # 所取的 events / ttm_cash_dividend_per_share 结构。
+        from data_provider.fundamental_adapter import AkshareFundamentalAdapter
+        adapter = AkshareFundamentalAdapter()
         try:
-            fund_data = adapter.get_fundamental_data(code)
+            fund_data = adapter.get_fundamental_bundle(code)
             return fund_data or {}
         except Exception as e:
             logger.debug("[DividendService] 获取基本面 %s 失败: %s", code, e)
             return {}
 
     @staticmethod
-    def _fetch_stock_quote(code: str) -> Optional[Dict[str, Any]]:
-        """获取实时行情（用于计算当前真实股息率）。"""
+    def _fetch_stock_quote(code: str) -> Optional[Any]:
+        """获取实时行情（用于计算当前真实股息率）。
+
+        返回 ``UnifiedRealtimeQuote``（data_provider/realtime_types.py 的 dataclass，
+        非 dict），下游一律按属性访问取值。
+        """
         try:
             from data_provider.base import DataFetcherManager
             manager = DataFetcherManager()
@@ -71,8 +78,10 @@ class DividendOpportunityService:
             fund = self._fetch_stock_dividend_data(code)
             quote = self._fetch_stock_quote(code)
 
-            name = stock_name or (quote.get("stock_name") if quote else None) or code
-            current_price = float(quote.get("current_price") or 0.0) if quote else 0.0
+            # get_realtime_quote 返回 UnifiedRealtimeQuote（dataclass），必须属性访问；
+            # 原先用 .get() 会抛 AttributeError 并被外层 except 吞掉，使整个红利机会计算失效。
+            name = stock_name or (quote.name if quote else None) or code
+            current_price = float(quote.price or 0.0) if quote else 0.0
 
             earnings = fund.get("earnings") or {}
             dividend_data = earnings.get("dividend") or {}

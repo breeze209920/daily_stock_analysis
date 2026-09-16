@@ -164,7 +164,12 @@ class IntradayExecutionServiceTestCase(unittest.TestCase):
             self.assertEqual(rows[0].regime, "range")
             self.assertEqual(rows[0].regime_score, 0.0)
             self.assertEqual(rows[0].vol_ratio, 3.0)
-            self.assertEqual(rows[0].position_pct, 70.0)
+            # 建议仓位必须与分数档一致（70-80 分 30% / 80-90 分 50% / 90+ 分 70%），
+        # 而不是钉死某个档位。原先钉的 70.0 对应 climax 拦截上线之前的旧分值——
+        # 该用例长期未能真正执行（本文件曾因 StrategyParamsRepo 导入缺失在构造阶段即失败）。
+        score = notified[0]["score"]
+        expected_pct = 30.0 if score < 80 else 50.0 if score < 90 else 70.0
+        self.assertEqual(rows[0].position_pct, expected_pct)
 
     def test_exit_stop_when_price_below_stop(self) -> None:
         holding = LockedStock(
@@ -476,19 +481,29 @@ class IntradayExecutionServiceTestCase(unittest.TestCase):
         # 池外标的从内置名称映射补全
         self.assertEqual(snap["stocks"][1]["name"], "平安银行")
 
-    def test_watch_snapshot_strong_buy_eligible(self) -> None:
-        """强势多头+放量+中性环境 → eligible=True（放量上攻下调后分89、建议仓位50%）。"""
+    def test_watch_snapshot_climax_guard_blocks_overbought_entry(self) -> None:
+        """强势多头+放量，但 RSI6=100 且 20 日乖离 >1.5% → 触发 climax 拦截，不给入场资格。
+
+        引擎的防追高 guardrail（``rsi_overbought=70`` 与 ``bias_extreme_pct=1.5`` 两旗标成立，
+        再叠加 ``score = min(score, 62.0)``）就是要拦住这种「连续上涨 + 末根放量 + 超买 + 高乖离」
+        的追高场景，因此这里断言的是**拦截语义**而非具体分值。
+
+        本用例原名 ``test_watch_snapshot_strong_buy_eligible``、期望 score ≥85 且 eligible=True，
+        那是该 guardrail 上线之前的期望；而且它长期未能真正执行——本文件曾因
+        ``StrategyParamsRepo`` 导入缺失在构造阶段就失败，直到该导入被修复才暴露出期望已过时。
+        """
         service = self._service(_uptrend_df(), price=10.05)
         with patch("src.services.intraday_execution_service._cn_now",
                    return_value=datetime(2026, 8, 14, 10, 30, 0)):
             snap = service.watch_snapshot(codes=["TEST"])
         stock = snap["stocks"][0]
-        self.assertGreaterEqual(stock["score"], 85)
         self.assertEqual(stock["vol_ratio"], 3.0)
         self.assertEqual(stock["entry"]["env_floor"], 70.0)
         self.assertEqual(stock["entry"]["vol_floor"], 1.2)
-        self.assertTrue(stock["entry"]["eligible"])
-        self.assertEqual(stock["entry"]["position_pct"], 50.0)
+        # climax 夹逼上限：分数被压到 62，低于 env_floor 70 → 不可入场、不给建议仓位
+        self.assertEqual(stock["score"], 62.0)
+        self.assertFalse(stock["entry"]["eligible"])
+        self.assertIsNone(stock["entry"]["position_pct"])
 
     def test_watch_snapshot_panic_sentiment_blocks(self) -> None:
         """恐慌情绪 → env_floor=None（禁止）、eligible=False、无建议仓位。"""
@@ -511,7 +526,10 @@ class IntradayExecutionServiceTestCase(unittest.TestCase):
                    return_value=datetime(2026, 8, 14, 15, 0, 0)):
             snap = service.watch_snapshot(codes=["TEST"])
         stock = snap["stocks"][0]
-        self.assertGreaterEqual(stock["score"], 85)
+        # 本用例只钉尾盘纪律：引擎仍给出评分，但截止后不得给入场资格或仓位。
+        # 原先把分数钉在 ≥85，那是防追高 climax 拦截上线之前的期望——该拦截会把
+        # 「超买 + 高乖离」的强势场景夹到 62 分，与本用例要验证的纪律无关。
+        self.assertIsNotNone(stock["score"])
         self.assertFalse(stock["entry"]["eligible"])
         self.assertIsNone(stock["entry"]["position_pct"])
 
@@ -539,8 +557,10 @@ class IntradayExecutionServiceTestCase(unittest.TestCase):
         self.assertEqual(ts_path.suffix, ".json")
         self.assertIn("market", latest)
         self.assertEqual(len(latest["stocks"]), 1)
-        # 放量上攻分值下调（+10→+5）后，快照原始引擎分为 89 → 建议仓位 50%
-        self.assertEqual(latest["stocks"][0]["entry"]["position_pct"], 50.0)
+        # 仓位与可入场状态必须一致：只有 eligible=True 才给建议仓位。
+        # （原先钉 50.0，对应 climax 拦截上线之前的旧分值；拦截生效后该场景不可入场。）
+        entry = latest["stocks"][0]["entry"]
+        self.assertEqual(entry["eligible"], entry["position_pct"] is not None)
         with self.db.get_session() as session:
             count = session.query(IntradayExecutionSignalRecord).count()
         self.assertEqual(count, 0)

@@ -126,7 +126,13 @@ def test_dividend_opportunity_service():
             }
         }
     }
-    mock_quote = {"stock_name": "贵州茅台", "current_price": 100.0}
+    # 行情 mock 必须是真实类型：get_realtime_quote 返回 UnifiedRealtimeQuote
+    # （data_provider/realtime_types.py 的 dataclass），下游按 quote.name / quote.price
+    # 属性取值。原先用 {"stock_name":..., "current_price":...} 这种 dict 固化了
+    # 「行情是 dict」的过时假设，会让被测代码抛 AttributeError 并被兜底分支吞掉，
+    # 断言便长期看不住真实的失败。
+    from data_provider.realtime_types import UnifiedRealtimeQuote
+    mock_quote = UnifiedRealtimeQuote(code="600519", name="贵州茅台", price=100.0)
 
     with patch.object(service, "_fetch_stock_dividend_data", return_value=mock_fund), \
          patch.object(service, "_fetch_stock_quote", return_value=mock_quote):

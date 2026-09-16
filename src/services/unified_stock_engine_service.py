@@ -76,12 +76,17 @@ class UnifiedStockEngineService:
             target_codes = codes or []
             if not target_codes:
                 try:
-                    from src.storage import DatabaseManager
+                    # 原先引用的 StockMetadata 模型在本仓并不存在。按本方法注释的语义
+                    # （“自动获取全部收藏/分析过的股票”）取「关注列表 ∪ 分析历史」，
+                    # 并沿用历史代码对 "MARKET"（大盘复盘记录）的排除。
+                    from src.storage import AnalysisHistory, DatabaseManager, StockWatchlist
                     db = DatabaseManager().get_session()
-                    from src.storage import StockMetadata
-                    meta_list = db.query(StockMetadata).all()
-                    target_codes = [m.stock_code for m in meta_list if m.stock_code and m.stock_code != "MARKET"]
+                    hist_codes = [row[0] for row in db.query(AnalysisHistory.code).distinct().all()]
+                    watch_codes = [row[0] for row in db.query(StockWatchlist.symbol).all()]
                     db.close()
+                    target_codes = [
+                        c for c in (hist_codes + watch_codes) if c and c != "MARKET"
+                    ]
                 except Exception as e:
                     logger.debug("[UnifiedEngine] 查询本地股票失败: %s", e)
 
@@ -114,7 +119,8 @@ class UnifiedStockEngineService:
 
     def _evaluate_single_stock(self, code: str) -> Dict[str, Any]:
         """单只股票全方位并发评估（技术引擎 + 3日预测 + 分红 + 时效价值）。"""
-        from src.services.engine_signal_service import get_engine_signal_service
+        # 该模块的公开入口是 get_instance（模块级单例访问器），没有 get_engine_signal_service。
+        from src.services.engine_signal_service import get_instance as get_engine_signal_service
         from src.services.trend_forecast_service import get_trend_forecast_service
         from src.services.dividend_opportunity_service import get_dividend_opportunity_service
 

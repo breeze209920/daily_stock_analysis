@@ -112,11 +112,13 @@ def audit_services_chain():
     try:
         from src.services.pre_market_playbook_service import PreMarketPlaybookService
         from src.services.recommendation_service import RecommendationService
-        from src.services.sparrow_service import SparrowService
+        # 说明：SparrowService 已不再提供批量筛选入口（原 screen_candidates 调用了一个
+        # 全仓不存在的 screen_candidates_for_analysis，已删除）。批量筛选请走
+        # screening_service 的 sparrow 方向（_run_sparrow_screening_async）。
         
         playbook_svc = PreMarketPlaybookService()
         rec_svc = RecommendationService()
-        sparrow_svc = SparrowService()
+
         
         # 1. Playbook
         pb = playbook_svc.generate_pre_market_playbook()
@@ -136,12 +138,13 @@ def audit_services_chain():
             "market_overview": bool(rec.get("market_overview"))
         }
         
-        # 3. Sparrow candidates
-        sparrow = sparrow_svc.screen_candidates()
+        # 3. Sparrow candidates：批量筛选入口已随 SparrowService.screen_candidates 一并删除，
+        # 这里显式记录为不可用（保持 JSON 字段形状）而不是留一个必然抛 AttributeError 的调用。
         results["sparrow"] = {
-            "ok": isinstance(sparrow.get("candidates"), list),
-            "candidates_count": len(sparrow.get("candidates", [])),
-            "regime": sparrow.get("regime")
+            "ok": False,
+            "candidates_count": 0,
+            "regime": None,
+            "note": "batch_screening_moved_to_screening_service",
         }
         
     except Exception as e:

@@ -543,7 +543,9 @@ class PreMarketPlaybookService:
         将作战指引推送到已配置的通知渠道
         """
         try:
-            from src.notification_routing import send_routed_notification
+            # notification_routing 只提供路由配置（NOTIFICATION_ROUTE_CONFIGS 等），
+            # 并不存在 send_routed_notification；发送统一走 NotificationService.send + route_type。
+            from src.notification import NotificationService
             
             date_str = playbook_data.get("date", _cn_today().isoformat())
             tone_label = playbook_data.get("tone_label", "中性")
@@ -564,10 +566,11 @@ class PreMarketPlaybookService:
             ]
             
             content = "\n".join(lines)
-            return send_routed_notification(
+            # 标题需并入正文：NotificationService.send 没有 title 参数，
+            # 若不拼接，收件人会看不到「📢 【操盘作战指引】…」这一行。
+            return NotificationService().send(
+                f"{title}\n\n{content}",
                 route_type="pre_market_check",
-                title=title,
-                content=content,
             )
         except Exception as exc:
             logger.warning("[PlaybookService] 作战指引推送通知失败: %s", exc)
