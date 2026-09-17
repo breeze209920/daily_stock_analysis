@@ -28,8 +28,10 @@ export async function loadStockIndex(retries = 2): Promise<IndexLoadResult> {
 
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      // Add time parameter to bypass cache (in case the backend doesn't handle ETag/Cache-Control)
-      const response = await fetch(`/stocks.index.json?_t=${Math.floor(Date.now() / 3600000)}`);
+      // 不带 cache-buster：后端静态响应已带 ETag + Cache-Control: no-cache，
+      // 内容未变时走 304（约 200 字节），变了才重新下载。原先的 ?_t=<小时> 会让
+      // 浏览器每小时强制重下整个索引（gzip 后约 0.56MB）。
+      const response = await fetch('/stocks.index.json');
 
       if (!response.ok) {
         throw new Error(`Failed to load index: ${response.status} ${response.statusText}`);

@@ -176,7 +176,7 @@ describe('stockIndexLoader', () => {
       expect(result.data).toEqual([]);
     });
 
-    test('fetch call includes cache-busting parameter', async () => {
+    test('fetch 不带 cache-buster，交由后端 ETag/304 处理', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
         json: async () => mockIndexData,
@@ -184,8 +184,11 @@ describe('stockIndexLoader', () => {
 
       await loadStockIndex();
 
+      // 后端静态响应带 ETag + Cache-Control: no-cache，未变更时走 304；
+      // 若带 ?_t=<小时> 这类时间戳，浏览器会每小时强制重下整个索引。
       const fetchCallArgs = mockFetch.mock.calls[0][0];
-      expect(fetchCallArgs).toContain('?_t=');
+      expect(fetchCallArgs).toBe('/stocks.index.json');
+      expect(fetchCallArgs).not.toContain('_t=');
     });
   });
 
