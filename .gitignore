@@ -101,3 +101,9 @@ node_modules/
 
 # 部署指纹（打包时由 scripts/generate_deploy_info.py 生成，不提交）
 /src/deploy_info.json
+
+# 历史构建产物与一次性草稿脚本（2026-09-17 清理：不入库、也不部署到服务器）
+/full_release.tar.gz
+/App.ipa
+/apps_update.tar.gz
+/patch_*.py
