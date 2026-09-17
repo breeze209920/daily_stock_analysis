@@ -806,6 +806,80 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             headers=_STOCK_INDEX_HEADERS,
         )
 
+    # 按市场切分的索引分片：core = 非美股，us = 美股。
+    # 前端首屏只拉 core，美股部分在用户聚焦搜索框时再拉，避免首屏就付整包。
+    # 之所以在后端过滤而不是拆数据文件：索引由上游仓库每 48 小时刷新覆盖
+    # （见 src/services/stock_index_remote_service.py），拆本地文件会被刷新抹掉。
+    _STOCK_INDEX_PART_MARKETS = {
+        "core": frozenset({"CN", "HK", "BSE", "JP", "KR"}),
+        "us": frozenset({"US"}),
+    }
+    _stock_index_part_cache: dict = {}
+
+    def _read_stock_index_part(index_path: Path, part: str) -> tuple:
+        """读取完整索引并按市场过滤；结果按源文件 stat 缓存，避免每次重解析。"""
+        stat = index_path.stat()
+        cache_key = (str(index_path), stat.st_mtime_ns, stat.st_size, part)
+        cached = _stock_index_part_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        rows = json.loads(index_path.read_bytes())
+        markets = _STOCK_INDEX_PART_MARKETS[part]
+
+        def _market_of(row) -> Optional[str]:
+            if isinstance(row, dict):
+                return row.get("market")
+            if isinstance(row, (list, tuple)) and len(row) > 6:
+                return row[6]
+            return None
+
+        kept = [row for row in rows if _market_of(row) in markets] if isinstance(rows, list) else []
+        payload = json.dumps(kept, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}-{part}"'
+        _stock_index_part_cache.clear()
+        _stock_index_part_cache[cache_key] = (payload, etag)
+        return payload, etag
+
+    @app.api_route(
+        "/stocks.index.{part}.json",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
+    async def serve_stock_index_part(part: str, request: Request):
+        """按市场过滤的索引分片（core / us），供前端按需加载。"""
+        if part not in _STOCK_INDEX_PART_MARKETS:
+            return Response(
+                content="unknown stock index part",
+                status_code=404,
+                media_type="text/plain",
+            )
+        index_path = _find_existing_stock_index_path()
+        if index_path is None:
+            return Response(
+                content="stock index not found",
+                status_code=404,
+                media_type="text/plain",
+            )
+        try:
+            payload, etag = await asyncio.get_running_loop().run_in_executor(
+                _STATIC_FILE_EXECUTOR, _read_stock_index_part, index_path, part
+            )
+        except (OSError, ValueError) as exc:
+            logger.warning("[stock-index] failed to build part %r: %s", part, exc)
+            return Response(
+                content="stock index unreadable",
+                status_code=500,
+                media_type="text/plain",
+            )
+        headers = dict(_STOCK_INDEX_HEADERS)
+        headers["ETag"] = etag
+        headers["Content-Length"] = str(len(payload))
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        if request.method == "HEAD":
+            return Response(status_code=200, headers=headers)
+        return Response(content=payload, media_type="application/json", headers=headers)
+
     # ============================================================
     # 静态文件托管（前端 SPA）
     # ============================================================

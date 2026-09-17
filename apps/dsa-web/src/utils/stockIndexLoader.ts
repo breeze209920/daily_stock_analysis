@@ -23,39 +23,54 @@ export interface IndexLoadResult {
  *
  * @returns Index load result
  */
+/**
+ * 核心索引（非美股）的候选地址。
+ *
+ * 后端 `/stocks.index.core.json` 只返回 CN/HK/BSE/JP/KR；索引由上游仓库每 48 小时
+ * 刷新覆盖，所以分片是后端按市场过滤出来的，本地不拆数据文件。
+ * 第二个地址是回退：后端尚未提供分片接口时仍能工作（此时会拿到整包）。
+ */
+const CORE_INDEX_URLS = ['/stocks.index.core.json', '/stocks.index.json'];
+
+/** 美股分片（懒加载用）。 */
+const US_INDEX_URL = '/stocks.index.us.json';
+
+async function fetchIndexRows(url: string): Promise<StockIndexItem[]> {
+  // 不带 cache-buster：后端响应带 ETag + Cache-Control: no-cache，内容未变时走
+  // 304（约 200 字节），变了才重新下载。原先的 ?_t=<小时> 会让浏览器每小时重下整包。
+  const response = await fetch(url);
+
+  if (!response.ok) {
+    throw new Error(`Failed to load index: ${response.status} ${response.statusText}`);
+  }
+
+  const data: StockIndexData = await response.json();
+
+  // Uncompress format (if array format)
+  return isCompressedFormat(data)
+    ? unpackTuples(data as StockIndexTuple[])
+    : data as StockIndexItem[];
+}
+
 export async function loadStockIndex(retries = 2): Promise<IndexLoadResult> {
   let lastError: Error | undefined;
 
   for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      // 不带 cache-buster：后端静态响应已带 ETag + Cache-Control: no-cache，
-      // 内容未变时走 304（约 200 字节），变了才重新下载。原先的 ?_t=<小时> 会让
-      // 浏览器每小时强制重下整个索引（gzip 后约 0.56MB）。
-      const response = await fetch('/stocks.index.json');
-
-      if (!response.ok) {
-        throw new Error(`Failed to load index: ${response.status} ${response.statusText}`);
+    for (const url of CORE_INDEX_URLS) {
+      try {
+        return {
+          data: await fetchIndexRows(url),
+          loaded: true,
+          fallback: false,
+        };
+      } catch (error) {
+        console.warn(`[StockIndexLoader] ${url} failed (attempt ${attempt + 1}):`, error);
+        lastError = error as Error;
       }
-
-      const data: StockIndexData = await response.json();
-
-      // Uncompress format (if array format)
-      const items = isCompressedFormat(data)
-        ? unpackTuples(data as StockIndexTuple[])
-        : data as StockIndexItem[];
-
-      return {
-        data: items,
-        loaded: true,
-        fallback: false,
-      };
-    } catch (error) {
-      console.warn(`[StockIndexLoader] Attempt ${attempt + 1} failed:`, error);
-      lastError = error as Error;
-      if (attempt < retries) {
-        // Wait before retrying (exponential backoff: 1s, 2s)
-        await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
-      }
+    }
+    if (attempt < retries) {
+      // Wait before retrying (exponential backoff: 1s, 2s)
+      await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
     }
   }
 
@@ -66,6 +81,20 @@ export async function loadStockIndex(retries = 2): Promise<IndexLoadResult> {
     error: lastError,
     fallback: true,  // Load failed, fallback to old mode
   };
+}
+
+/**
+ * 加载美股分片（懒加载）。
+ *
+ * 失败时返回空数组而不是抛错：美股只是核心索引之外的补充，缺了不该让搜索不可用。
+ */
+export async function loadUsStockIndex(): Promise<StockIndexItem[]> {
+  try {
+    return await fetchIndexRows(US_INDEX_URL);
+  } catch (error) {
+    console.warn('[StockIndexLoader] failed to load US index part:', error);
+    return [];
+  }
 }
 
 /**

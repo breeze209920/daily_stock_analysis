@@ -99,7 +99,7 @@ function StockAutocompleteInner({
   placeholder = '输入股票代码或名称',
   className,
 }: StockAutocompleteProps) {
-  const { index, loading, fallback } = useStockIndex();
+  const { index, loading, fallback, ensureUsLoaded } = useStockIndex();
   const {
     // query,
     setQuery,
@@ -251,6 +251,8 @@ function StockAutocompleteInner({
         onCompositionStart={handleCompositionStart}
         onCompositionEnd={handleCompositionEnd}
         onFocus={() => {
+          // 美股占索引大头（约 376KB gzip），首次聚焦时才拉，避免首屏就付整包
+          ensureUsLoaded();
           if (isOpen) {
             updateDropdownPosition();
           }

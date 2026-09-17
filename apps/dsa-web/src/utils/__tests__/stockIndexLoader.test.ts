@@ -6,6 +6,7 @@
 
 import {
   loadStockIndex,
+  loadUsStockIndex,
   compressIndex,
   findStockInIndex,
   getPopularStocks,
@@ -176,7 +177,7 @@ describe('stockIndexLoader', () => {
       expect(result.data).toEqual([]);
     });
 
-    test('fetch 不带 cache-buster，交由后端 ETag/304 处理', async () => {
+    test('优先请求核心分片，且不带 cache-buster', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
         json: async () => mockIndexData,
@@ -187,8 +188,49 @@ describe('stockIndexLoader', () => {
       // 后端静态响应带 ETag + Cache-Control: no-cache，未变更时走 304；
       // 若带 ?_t=<小时> 这类时间戳，浏览器会每小时强制重下整个索引。
       const fetchCallArgs = mockFetch.mock.calls[0][0];
-      expect(fetchCallArgs).toBe('/stocks.index.json');
+      expect(fetchCallArgs).toBe('/stocks.index.core.json');
       expect(fetchCallArgs).not.toContain('_t=');
+    });
+
+    test('核心分片不可用时回退到整包', async () => {
+      mockFetch
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 404,
+          statusText: 'Not Found',
+        } as unknown as Response)
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => mockIndexData,
+        } as unknown as Response);
+
+      const result = await loadStockIndex();
+
+      expect(result.loaded).toBe(true);
+      expect(mockFetch.mock.calls[1][0]).toBe('/stocks.index.json');
+    });
+
+    test('loadUsStockIndex 拉取美股分片', async () => {
+      const usRows = [
+        ['AAPL', 'AAPL', 'Apple Inc', 'apple', 'ap', [], 'US', 'stock', true, 100],
+      ];
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => usRows,
+      } as unknown as Response);
+
+      const items = await loadUsStockIndex();
+
+      expect(mockFetch.mock.calls[0][0]).toBe('/stocks.index.us.json');
+      expect(items).toHaveLength(1);
+      expect(items[0].canonicalCode).toBe('AAPL');
+      expect(items[0].market).toBe('US');
+    });
+
+    test('loadUsStockIndex 失败时返回空数组而非抛错', async () => {
+      mockFetch.mockRejectedValueOnce(new Error('offline'));
+
+      await expect(loadUsStockIndex()).resolves.toEqual([]);
     });
   });
 
