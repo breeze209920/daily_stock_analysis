@@ -463,8 +463,17 @@ describe('AgentScreeningPanel', () => {
     expect(screen.getByText('-1.20%')).toBeInTheDocument();
   });
 
-  it('SSE 连接失败时指数退避重试，超过上限后提示', async () => {
+  it('SSE 连接失败时指数退避重试，超过上限后降级为轮询', async () => {
     vi.useFakeTimers();
+    // 服务重启期间 SSE 长连接必然失败，但任务仍在后端运行：降级轮询应能继续跟踪。
+    // 首次轮询仍失败（服务重启中）→ 显示降级提示；下一次恢复 → 提示自动清除。
+    screeningApiMock.getTaskStatus
+      .mockRejectedValueOnce(new Error('服务重启中'))
+      .mockResolvedValue({
+        ...COMPLETED_TASK,
+        status: 'processing',
+        message: '正在深度筛选',
+      });
     startScreening();
     await act(async () => {
       await Promise.resolve();
@@ -478,11 +487,52 @@ describe('AgentScreeningPanel', () => {
       await vi.advanceTimersByTimeAsync(delays[i]);
       expect(EventSourceMock.instances.length).toBe(i + 2);
     }
-    // 第 6 次失败超过 MAX_RETRIES，不再新建连接
+    // 第 6 次失败超过 MAX_RETRIES：不再新建 EventSource，也不再要求用户刷新页面
     act(() => EventSourceMock.instances[EventSourceMock.instances.length - 1].fail());
-    await vi.advanceTimersByTimeAsync(9000);
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(EventSourceMock.instances.length).toBe(6);
-    expect(screen.getByText('任务状态连接多次失败，请刷新页面重试')).toBeInTheDocument();
+    expect(screen.getByText('实时连接中断，已自动切换为轮询（任务仍在后台继续）')).toBeInTheDocument();
+    // 轮询接管：首次轮询命中任务状态
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    expect(screeningApiMock.getTaskStatus).toHaveBeenCalledWith('task1');
+    // 服务恢复后自动清除降级提示，无需刷新页面
+    expect(screen.queryByText('实时连接中断，已自动切换为轮询（任务仍在后台继续）')).not.toBeInTheDocument();
+  });
+
+  it('降级轮询期间任务完成：同步终态并触发自动留存', async () => {
+    vi.useFakeTimers();
+    screeningApiMock.getTaskStatus.mockResolvedValue(COMPLETED_TASK);
+    trackedApiMock.addTrackedPrediction.mockImplementation(async (payload: any) => ({ code: payload.code }));
+    startScreening();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // 耗尽 SSE 重试，进入轮询模式
+    const delays = [1000, 2000, 4000, 8000, 8000];
+    for (let i = 0; i < 5; i++) {
+      act(() => EventSourceMock.instances[EventSourceMock.instances.length - 1].fail());
+      await vi.advanceTimersByTimeAsync(delays[i]);
+    }
+    act(() => EventSourceMock.instances[EventSourceMock.instances.length - 1].fail());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    // 首次轮询即拿到 completed：终态处理 + 幂等补录精选池
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screeningApiMock.getTaskStatus).toHaveBeenCalledWith('task1');
+    expect(trackedApiMock.addTrackedPrediction).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('已自动留存 2 只标的到个股栏')).toBeInTheDocument();
   });
 
   it('SSE 推送非法 JSON 时静默忽略', async () => {

@@ -474,6 +474,61 @@ export const AgentScreeningPanel: React.FC = () => {
     let retryCount = 0;
     const MAX_RETRIES = 5;
     let eventSource: EventSource | null = null;
+    // SSE 重试耗尽后降级为轮询：服务重启期间旧进程仍接受连接但线程池已关闭，
+    // 会连续抛 "cannot schedule new futures after shutdown"，长连接必然失败；
+    // 而任务本身仍在后端继续执行，降级轮询可自动恢复，无需用户刷新页面。
+    let pollTimer: number | null = null;
+    let retryTimer: number | null = null;
+    let pollFailures = 0;
+    const POLL_INTERVAL_MS = 3000;
+    const MAX_POLL_FAILURES = 10;
+    let disposed = false;
+
+    const stopAll = () => {
+      eventSource?.close();
+      eventSource = null;
+      if (pollTimer !== null) { clearTimeout(pollTimer); pollTimer = null; }
+      if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
+    };
+
+    // 终态统一处理：SSE 与轮询两条路径共用，保证行为一致
+    const handleTerminal = (data: ScreeningTaskStatus) => {
+      setTaskStatus(data);
+      stopAll();
+      setPolling(false);
+      setActiveTaskId(null);
+      if (data.status === 'completed') {
+        liveCompletionRef.current = true;
+        setCompletedTaskId(data._id);
+        // 重置之前的评测数据，确保使用新任务进行评测
+        setEvaluationResult(null);
+      }
+    };
+
+    const poll = async () => {
+      if (disposed) return;
+      try {
+        const data = await screeningApi.getTaskStatus(activeTaskId);
+        if (disposed) return;
+        pollFailures = 0;
+        // 服务恢复后自动清除降级提示，用户无需刷新
+        setActionError('');
+        if (data.status === 'completed' || data.status === 'failed' || data.status === 'stopped') {
+          handleTerminal(data);
+          return;
+        }
+        setTaskStatus(data);
+      } catch {
+        if (disposed) return;
+        pollFailures++;
+        if (pollFailures >= MAX_POLL_FAILURES) {
+          setActionError('任务状态连接持续失败，请确认服务是否正常运行（任务可能仍在后台继续）');
+          setPolling(false);
+          return;
+        }
+      }
+      pollTimer = window.setTimeout(poll, POLL_INTERVAL_MS);
+    };
 
     const connect = () => {
       const baseUrl = API_BASE_URL || '';
@@ -481,20 +536,11 @@ export const AgentScreeningPanel: React.FC = () => {
 
       eventSource.onmessage = (event) => {
         try {
-          const data = JSON.parse(event.data);
+          const data = JSON.parse(event.data) as ScreeningTaskStatus;
           setTaskStatus(data);
           // stopped 和 failed 都属于终止状态
           if (data.status === 'completed' || data.status === 'failed' || data.status === 'stopped') {
-            eventSource?.close();
-            setPolling(false);
-            setActiveTaskId(null);
-            if (data.status === 'completed') {
-              liveCompletionRef.current = true;
-              setCompletedTaskId(data._id);
-              // 重置之前的评测数据，确保使用新任务进行评测
-              setEvaluationResult(null);
-
-            }
+            handleTerminal(data);
           }
         } catch (err) {
           console.error('Failed to parse SSE data', err);
@@ -502,7 +548,8 @@ export const AgentScreeningPanel: React.FC = () => {
       };
 
       eventSource.onerror = (err) => {
-        // Chrome 扩展消息通道关闭或网络波动可能触发此回调，小重试几次
+        // Chrome 扩展消息通道关闭或网络波动可能触发此回调，先小重试几次；
+        // 重试耗尽后不再要求用户刷新页面，而是降级轮询继续跟踪任务。
         console.warn('[Screening] SSE error, will retry if task still active', err);
         eventSource?.close();
         eventSource = null;
@@ -511,11 +558,10 @@ export const AgentScreeningPanel: React.FC = () => {
           retryCount++;
           // 指数退避重试: 1s, 2s, 4s...
           const delay = Math.min(1000 * Math.pow(2, retryCount - 1), 8000);
-          setTimeout(connect, delay);
+          retryTimer = window.setTimeout(connect, delay);
         } else {
-          setActionError('任务状态连接多次失败，请刷新页面重试');
-          setPolling(false);
-          setActiveTaskId(null);
+          setActionError('实时连接中断，已自动切换为轮询（任务仍在后台继续）');
+          poll();
         }
       };
     };
@@ -523,7 +569,8 @@ export const AgentScreeningPanel: React.FC = () => {
     connect();
 
     return () => {
-      eventSource?.close();
+      disposed = true;
+      stopAll();
     };
   }, [activeTaskId]);
 
