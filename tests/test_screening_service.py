@@ -471,3 +471,66 @@ class TestScreeningDirection:
         assert resolve_screening_direction(None, "妖股方向。…", ["本次锁定方向：C"]) == "yaogu"
         assert resolve_screening_direction(None, None, ["本次锁定方向：D"]) == "custom"
         assert resolve_screening_direction(None, None, []) is None
+
+
+class TestAllStepsFailedTranslation:
+    """全部 LLM 步骤失败时：必须翻译成用户能懂的错误，且任务标 failed 而非静默 completed"""
+
+    def _failed_results(self, err: str) -> list:
+        return [
+            {"prompt_id": "p1", "prompt_name": "初筛", "status": "error", "response": "", "error": err},
+            {"prompt_id": "p2", "prompt_name": "复筛", "status": "error", "response": "", "error": err},
+        ]
+
+    def test_insufficient_balance_translated(self):
+        from src.services.screening_service import describe_all_steps_failure
+        err = (
+            'litellm.BadRequestError: DeepseekException - {"error":{"message":'
+            '"Insufficient Balance","type":"unknown_error"}}'
+        )
+        friendly_error, friendly_message = describe_all_steps_failure(self._failed_results(err))
+        assert "余额不足" in friendly_error
+        assert "充值" in friendly_error
+        assert "余额不足" in friendly_message
+
+    def test_invalid_api_key_translated(self):
+        from src.services.screening_service import describe_all_steps_failure
+        err = 'litellm.BadRequestError: DeepseekException - Authentication Fails, Your api key: ****edaf is invalid'
+        friendly_error, friendly_message = describe_all_steps_failure(self._failed_results(err))
+        assert "API Key" in friendly_error
+        assert "认证失败" in friendly_message
+
+    def test_unknown_error_keeps_raw_text(self):
+        from src.services.screening_service import describe_all_steps_failure
+        friendly_error, friendly_message = describe_all_steps_failure(self._failed_results("boom"))
+        assert friendly_error == "boom"
+        assert friendly_message == "任务执行失败"
+
+    def test_no_error_field_uses_generic_message(self):
+        from src.services.screening_service import describe_all_steps_failure
+        results = [{"status": "error", "response": "", "error": None}]
+        friendly_error, friendly_message = describe_all_steps_failure(results)
+        assert "未捕获到具体错误" in friendly_error
+        assert "未选出任何标的" in friendly_message
+
+    def test_all_steps_failed_predicate(self):
+        # 主流程判定口径：非空且每一步 status 均为 error
+        ok = [{"status": "done"}, {"status": "error"}]
+        bad = [{"status": "error"}, {"status": "error"}]
+        assert not (bool(ok) and all(r.get("status") == "error" for r in ok))
+        assert bool(bad) and all(r.get("status") == "error" for r in bad)
+        assert not (bool([]) and all(r.get("status") == "error" for r in []))
+
+    def test_llm_manager_not_initialized_translated(self):
+        from src.services.screening_service import describe_all_steps_failure
+        err = "LLMManager not initialized. Call 'await llmmanager.initialize()' first."
+        friendly_error, friendly_message = describe_all_steps_failure(self._failed_results(err))
+        assert "未初始化" in friendly_error
+        assert "模型管理器未就绪" in friendly_message
+
+    def test_llm_provider_not_provided_translated(self):
+        from src.services.screening_service import describe_all_steps_failure
+        err = "litellm.BadRequestError: LLM Provider NOT provided. Pass in the LLM provider you are trying to call."
+        friendly_error, friendly_message = describe_all_steps_failure(self._failed_results(err))
+        assert "服务商前缀" in friendly_error
+        assert "模型名格式不正确" in friendly_message

@@ -150,7 +150,61 @@ def describe_screening_failure(exc: BaseException):
             "服务在筛选执行期间被重启（通常是部署或手动重启），任务已中断，请重新发起筛选。",
             "任务因服务重启而中断",
         )
+    # 服务商账户/凭证类错误：用户最常卡在这里，必须先翻译
+    t_lower = text.lower()
+    if "insufficient balance" in t_lower or "余额不足" in text:
+        return (
+            "AI 模型服务商返回账户余额不足（Insufficient Balance）。请登录服务商后台充值，"
+            "或前往【设置 → 模型配置】切换到其它已配额的通道（如 Qwen / Gemini / OpenAI）后重试。\n"
+            f"原始错误：{text}",
+            "AI 模型账户余额不足，全部筛选步骤失败",
+        )
+    if "authentication" in t_lower and ("api key" in t_lower or "invalid" in t_lower):
+        return (
+            "AI 模型 API Key 认证失败。请前往【设置 → 模型配置】核对 Key 是否填写正确、"
+            "是否对应到所选模型通道（DeepSeek / Qwen / Gemini / OpenAI 等）。\n"
+            f"原始错误：{text}",
+            "AI 模型凭证认证失败，全部筛选步骤失败",
+        )
+    if "llmmanager not initialized" in t_lower:
+        return (
+            "AI 模型管理器未初始化（服务启动阶段的初始化异常），任务无法调用模型。"
+            "请重新发起筛选；若持续出现，请检查服务启动日志中 LLMManager 的初始化报错。\n"
+            f"原始错误：{text}",
+            "AI 模型管理器未就绪，全部筛选步骤失败",
+        )
+    if "llm provider not provided" in t_lower:
+        return (
+            "模型名缺少服务商前缀（格式应为「服务商/模型名」，例如 deepseek/deepseek-chat）。"
+            "请前往【设置 → 模型配置】核对模型名称格式后重试。\n"
+            f"原始错误：{text}",
+            "模型名格式不正确，全部筛选步骤失败",
+        )
+    if "403" in t_lower or "forbidden" in t_lower:
+        return (
+            "模型服务商拒绝访问 (403 Forbidden)。通常是因为：1. 账户余额不足；2. API Key 已失效或被封禁；"
+            "3. 触发了服务商风控限制。请登录服务商后台核实。\n"
+            f"原始错误：{text}",
+            "AI 模型服务被拒绝访问，全部筛选步骤失败",
+        )
     return text, "任务执行失败"
+
+
+def describe_all_steps_failure(all_results: List[Dict]) -> tuple[str, str]:
+    """当主流程所有 LLM 步骤都失败时，把首条错误翻译成人话。
+
+    入参是 _run_screening_pipeline_async 的 all_results（每项含 status/error/response）。
+    返回 (friendly_error, friendly_message)，与 describe_screening_failure 同形。
+    """
+    first_err = ""
+    for r in all_results:
+        if r.get("status") == "error" and r.get("error"):
+            first_err = str(r["error"])
+            break
+    if not first_err:
+        return "全部筛选步骤均未产出有效响应，且未捕获到具体错误。", "全部筛选步骤失败，未选出任何标的"
+    # 复用 describe_screening_failure 的翻译规则（用 RuntimeError 包一下以匹配签名）
+    return describe_screening_failure(RuntimeError(first_err))
 
 
 def _safe_int(val: Any, default: int) -> int:
@@ -1002,6 +1056,30 @@ class ScreeningService:
                 price_max=price_max,
                 custom_instructions=custom_instructions,
             )
+
+            # ── 关键修复：所有 LLM 步骤都失败时（余额不足 / Key 失效 / 服务商拒绝），
+            #    不应静默标 completed，否则用户会看到「没报错但没结果」的困惑。
+            #    这里直接标 failed 并给友好错误消息。
+            all_steps_failed = bool(all_results) and all(
+                r.get("status") == "error" for r in all_results
+            )
+            if all_steps_failed:
+                friendly_error, friendly_message = describe_all_steps_failure(all_results)
+                logger.error(
+                    f"[Screening] Task {task_id} all {len(all_results)} steps failed; marking task as failed. "
+                    f"first_error={all_results[0].get('error') if all_results else None}"
+                )
+                fail_payload = {
+                    "status": "failed",
+                    "completed_at": datetime.utcnow(),
+                    "final_stocks": [],
+                    "result": friendly_error,
+                    "message": friendly_message,
+                    "direction": direction,
+                }
+                await db.screening_tasks.update_one({"_id": task_id}, {"$set": fail_payload})
+                self.task_queue.update_task_progress(task_id, 100, friendly_message)
+                return fail_payload
 
             self.task_queue.update_task_progress(task_id, 100, f"筛选完成，精选出 {len(final_stocks)} 只标的")
 
