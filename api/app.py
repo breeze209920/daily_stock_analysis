@@ -251,6 +251,34 @@ def _bundled_stock_index_path() -> Path:
     return Path(__file__).parent.parent / "apps" / "dsa-web" / "public" / _STOCK_INDEX_FILENAME
 
 
+async def _reconcile_orphaned_screening_tasks() -> None:
+    """启动时把上一个进程遗留的选股任务改判为「因重启中断」。
+
+    选股任务跑在本进程的后台线程里，进程一停就没了；不清理的话这些任务会永远停在
+    pending/processing，前端表现为进度卡住不动。
+    """
+    try:
+        db = mongo_manager.db
+        if db is None:
+            return
+        result = await db.screening_tasks.update_many(
+            {"status": {"$in": ["pending", "processing"]}},
+            {"$set": {
+                "status": "failed",
+                "message": "任务因服务重启而中断",
+                "error": "服务（dsa-api）在筛选执行期间重启，任务已中断，请重新发起筛选。",
+                "completed_at": datetime.utcnow(),
+            }},
+        )
+        if getattr(result, "modified_count", 0):
+            logger.warning(
+                "[screening] 启动清理：%d 个孤儿选股任务已标记为中断",
+                result.modified_count,
+            )
+    except Exception as exc:  # noqa: BLE001 - 清理失败不能影响启动
+        logger.warning("[screening] 启动清理孤儿任务失败（忽略）: %s", exc)
+
+
 async def _refresh_stock_index_cache_in_background(reason: str) -> None:
     try:
         from src.config import get_config
@@ -512,6 +540,7 @@ async def app_lifespan(app: FastAPI):
     # Initialize managers for Web node logic
     await redis_manager.initialize()
     await mongo_manager.initialize()
+    await _reconcile_orphaned_screening_tasks()
 
     # --- Start Agent Nodes ---
     from src.nodes.backtest_engine.node import BacktestNode

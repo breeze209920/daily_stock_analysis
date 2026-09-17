@@ -245,7 +245,10 @@ export const AgentScreeningPanel: React.FC = () => {
   );
 
   const loading = promptsLoading;
-  const displayError = actionError || promptsError ? (promptsError instanceof Error ? promptsError.message : '加载提示词失败') : '';
+  // 分开显示：提示词加载失败才说提示词，操作类错误原样显示，不再一律张冠李戴成
+  // 「加载提示词失败」（之前任何 actionError 都会被渲染成这句，误导排查方向）。
+  const displayError = actionError
+    || (promptsError ? (promptsError instanceof Error ? promptsError.message : '加载提示词失败') : '');
 
   const { data: rawTracked = [], mutate: mutateTracked } = useSWR(
     '/api/v1/predictions/track',
@@ -424,9 +427,10 @@ export const AgentScreeningPanel: React.FC = () => {
   }, [trackedStocks, mutateTracked, taskStatus?.direction]);
 
   // 筛选完成后自动留存精选池（幂等：只补录未跟踪的标的）
+  // 不再要求「本页亲眼看到完成」：任务完成后才打开页面/刷新也会补录，避免部署重启、
+  // 切页导致留存丢失。幂等由 trackedStocks 过滤 + autoTrackTriggeredRef 保证。
   useEffect(() => {
     if (
-      liveCompletionRef.current &&
       taskStatus?.status === 'completed' &&
       autoTrackEnabled &&
       taskStatus.final_stocks?.length

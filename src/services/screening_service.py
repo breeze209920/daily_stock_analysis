@@ -136,6 +136,23 @@ FALLBACK_STOCK_CODES = [
 ]
 
 
+def describe_screening_failure(exc: BaseException):
+    """把底层异常翻译成用户能看懂的话（原始异常仍留在服务日志里）。
+
+    典型场景：选股任务跑在本进程的后台线程，进程被 systemctl restart 停掉时，
+    Python 解释器会先 shutdown 掉 concurrent.futures 的线程池；任务线程随后再调
+    实时行情就会抛 "cannot schedule new futures after shutdown"，用户看到这句完全
+    不知道发生了什么。
+    """
+    text = str(exc)
+    if "cannot schedule new futures after shutdown" in text or "Event loop is closed" in text:
+        return (
+            "服务在筛选执行期间被重启（通常是部署或手动重启），任务已中断，请重新发起筛选。",
+            "任务因服务重启而中断",
+        )
+    return text, "任务执行失败"
+
+
 def _safe_int(val: Any, default: int) -> int:
     """把 LLM 输出的 score/stars 安全转成 int；无法解析时返回默认值。"""
     try:
@@ -309,7 +326,7 @@ class ScreeningService:
         except Exception as e:
             logger.error(f"[Screening] Pipeline sync wrapper error: {e}")
             # 尝试用 pymongo（同步）更新失败状态
-            self._mark_task_failed_sync(task_id, str(e))
+            self._mark_task_failed_sync(task_id, describe_screening_failure(e)[0])
             raise
         finally:
             loop.close()
@@ -1007,10 +1024,11 @@ class ScreeningService:
 
         except Exception as e:
             logger.error(f"[Screening] Pipeline error for task {task_id}: {e}")
+            friendly_error, friendly_message = describe_screening_failure(e)
             try:
                 await db.screening_tasks.update_one(
                     {"_id": task_id},
-                    {"$set": {"status": "failed", "error": str(e), "message": "任务执行失败", "completed_at": datetime.utcnow()}},
+                    {"$set": {"status": "failed", "error": friendly_error, "message": friendly_message, "completed_at": datetime.utcnow()}},
                 )
             except Exception as db_err:
                 logger.error(f"[Screening] Failed to update task status in DB: {db_err}")

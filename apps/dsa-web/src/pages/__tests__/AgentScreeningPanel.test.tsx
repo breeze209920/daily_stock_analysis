@@ -346,7 +346,7 @@ describe('AgentScreeningPanel', () => {
     fireEvent.change(screen.getByPlaceholderText('最低价'), { target: { value: '-5' } });
     fireEvent.click(screen.getByRole('button', { name: /开始筛选/ }));
     // displayError 分支：actionError 存在时统一显示「加载提示词失败」
-    expect(screen.getByText('加载提示词失败')).toBeInTheDocument();
+    expect(screen.getByText('价格筛选条件必须是非负数字，请检查输入')).toBeInTheDocument();
     expect(screeningApiMock.execute).not.toHaveBeenCalled();
   });
 
@@ -355,7 +355,7 @@ describe('AgentScreeningPanel', () => {
     fireEvent.change(screen.getByPlaceholderText('最低价'), { target: { value: '100' } });
     fireEvent.change(screen.getByPlaceholderText('最高价'), { target: { value: '50' } });
     fireEvent.click(screen.getByRole('button', { name: /开始筛选/ }));
-    expect(screen.getByText('加载提示词失败')).toBeInTheDocument();
+    expect(screen.getByText('价格下限不能大于价格上限，请检查输入')).toBeInTheDocument();
     expect(screeningApiMock.execute).not.toHaveBeenCalled();
   });
 
@@ -387,7 +387,7 @@ describe('AgentScreeningPanel', () => {
     screeningApiMock.execute.mockRejectedValue(new Error('服务不可用'));
     renderPanel();
     fireEvent.click(screen.getByRole('button', { name: /开始筛选/ }));
-    await waitFor(() => expect(screen.getByText('加载提示词失败')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('服务不可用')).toBeInTheDocument());
   });
 
   it('SSE 推送 processing/completed：进度、步骤、数据底座与最终结果', async () => {
@@ -482,7 +482,7 @@ describe('AgentScreeningPanel', () => {
     act(() => EventSourceMock.instances[EventSourceMock.instances.length - 1].fail());
     await vi.advanceTimersByTimeAsync(9000);
     expect(EventSourceMock.instances.length).toBe(6);
-    expect(screen.getByText('加载提示词失败')).toBeInTheDocument();
+    expect(screen.getByText('任务状态连接多次失败，请刷新页面重试')).toBeInTheDocument();
   });
 
   it('SSE 推送非法 JSON 时静默忽略', async () => {
@@ -513,7 +513,7 @@ describe('AgentScreeningPanel', () => {
     screeningApiMock.controlTask.mockRejectedValue(new Error('控制失败'));
     await completeViaSSE({ ...COMPLETED_TASK, status: 'processing', message: '运行中' });
     fireEvent.click(screen.getByText('暂停'));
-    await waitFor(() => expect(screen.getByText('加载提示词失败')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('控制失败')).toBeInTheDocument());
   });
 
   it('完成后可清除状态重新筛选', async () => {
@@ -652,7 +652,7 @@ describe('AgentScreeningPanel', () => {
     analysisApiMock.analyzeAsync.mockRejectedValue(new Error('算力不足'));
     await completeViaSSE();
     fireEvent.click(screen.getByRole('button', { name: /批量深度分析/ }));
-    await waitFor(() => expect(screen.getByText('加载提示词失败')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('算力不足')).toBeInTheDocument());
   });
 
   it('导出 CSV：生成含 BOM 与表头的文件并触发下载', async () => {
@@ -847,7 +847,7 @@ describe('AgentScreeningPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /新建/ }));
     expect(screen.getByText('新建自定义提示词')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    expect(screen.getByText('加载提示词失败')).toBeInTheDocument();
+    expect(screen.getByText('名称和内容不能为空')).toBeInTheDocument();
     expect(screeningApiMock.createPrompt).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByPlaceholderText('例如：高成长动量策略'), { target: { value: '动量策略' } });
@@ -872,7 +872,7 @@ describe('AgentScreeningPanel', () => {
     fireEvent.change(screen.getByPlaceholderText('例如：高成长动量策略'), { target: { value: '策略A' } });
     fireEvent.change(screen.getByPlaceholderText(/请筛选出近3年净利润/), { target: { value: '内容B' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(screen.getByText('加载提示词失败')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('保存失败')).toBeInTheDocument());
   });
 
   it('复制并编辑提示词：updatePrompt 生效', async () => {
@@ -916,7 +916,7 @@ describe('AgentScreeningPanel', () => {
     screeningApiMock.deletePrompt.mockRejectedValue(new Error('删除失败'));
     renderPanel();
     fireEvent.click(screen.getByTitle('删除'));
-    await waitFor(() => expect(screen.getByText('加载提示词失败')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('删除失败')).toBeInTheDocument());
   });
 
   it('上下移调整提示词顺序', async () => {
@@ -928,7 +928,7 @@ describe('AgentScreeningPanel', () => {
     // 调整失败提示错误
     screeningApiMock.reorderPrompts.mockRejectedValueOnce(new Error('排序失败'));
     fireEvent.click(screen.getByTitle('上移'));
-    await waitFor(() => expect(screen.getByText('加载提示词失败')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('排序失败')).toBeInTheDocument());
   });
 
   it('导出提示词配置 JSON', async () => {
@@ -968,7 +968,9 @@ describe('AgentScreeningPanel', () => {
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(['{bad json'], 'prompts.json', { type: 'application/json' });
     fireEvent.change(fileInput, { target: { files: [file] } });
-    await waitFor(() => expect(screen.getByText('加载提示词失败')).toBeInTheDocument());
+    // 导入错误应如实显示自己的文案，而不是被张冠李戴成「加载提示词失败」
+    await waitFor(() => expect(screen.getByText('文件格式不正确，请导入合法 JSON')).toBeInTheDocument());
+    expect(screen.queryByText('加载提示词失败')).not.toBeInTheDocument();
     expect(screeningApiMock.createPrompt).not.toHaveBeenCalled();
   });
 
