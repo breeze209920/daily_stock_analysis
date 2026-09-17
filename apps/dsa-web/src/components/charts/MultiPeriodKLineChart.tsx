@@ -2135,19 +2135,19 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               <div className="flex items-center gap-2.5 text-[11px] font-mono tracking-tight bg-card/60 px-2 py-0.5 rounded shadow-sm backdrop-blur-md border border-border/50">
                 <span className="font-semibold text-foreground">{predHoveredBar.time}</span>
                 <span>
-                  <span className="text-secondary-text mr-0.5">开</span>
+                  <span className="text-secondary-text mr-1">开</span>
                   <span style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.open.toFixed(2)}</span>
                 </span>
                 <span>
-                  <span className="text-secondary-text mr-0.5">高</span>
+                  <span className="text-secondary-text mr-1">高</span>
                   <span style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.high.toFixed(2)}</span>
                 </span>
                 <span>
-                  <span className="text-secondary-text mr-0.5">低</span>
+                  <span className="text-secondary-text mr-1">低</span>
                   <span style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.low.toFixed(2)}</span>
                 </span>
                 <span>
-                  <span className="text-secondary-text mr-0.5">收</span>
+                  <span className="text-secondary-text mr-1">收</span>
                   <span className="font-bold" style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.close.toFixed(2)}</span>
                 </span>
                 {predHoveredBar.changePct !== undefined && (
@@ -2157,7 +2157,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                 )}
                 {predHoveredBar.volume != null && (
                   <span className="text-secondary-text">
-                    <span className="mr-0.5">量</span>{fmtVolume(predHoveredBar.volume)}
+                    <span className="mr-1">量</span>{fmtVolume(predHoveredBar.volume)}
                   </span>
                 )}
               </div>
@@ -2608,13 +2608,13 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             aria-label="点击查看详情"
           >
             <span className="font-semibold text-foreground">{tooltip.date}</span>
-            <span><span className="text-secondary-text mr-0.5">开</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.open.toFixed(2)}</span></span>
-            <span><span className="text-secondary-text mr-0.5">高</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.high.toFixed(2)}</span></span>
-            <span><span className="text-secondary-text mr-0.5">低</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.low.toFixed(2)}</span></span>
-            <span><span className="text-secondary-text mr-0.5">收</span><span className="font-bold" style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.close.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-1">开</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.open.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-1">高</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.high.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-1">低</span><span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.low.toFixed(2)}</span></span>
+            <span><span className="text-secondary-text mr-1">收</span><span className="font-bold" style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.close.toFixed(2)}</span></span>
             <span style={{ color: tooltip.isUp ? upColor : downColor }}>{tooltip.isUp ? '+' : ''}{tooltip.changePct.toFixed(2)}%</span>
             {tooltip.volume != null && tooltip.volume > 0 && (
-              <span><span className="text-secondary-text mr-0.5">量</span><span className="text-foreground">{fmtVolume(tooltip.volume)}</span></span>
+              <span><span className="text-secondary-text mr-1">量</span><span className="text-foreground">{fmtVolume(tooltip.volume)}</span></span>
             )}
             {tooltip.volumeRatio != null && (
               <span><span className="text-secondary-text mr-0.5">量比</span><span className={tooltip.volumeRatio > 2 ? 'text-yellow-400 font-bold' : 'text-foreground'}>{tooltip.volumeRatio.toFixed(2)}x</span></span>

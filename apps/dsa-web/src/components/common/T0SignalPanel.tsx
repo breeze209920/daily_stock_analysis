@@ -200,10 +200,10 @@ export const T0SignalPanel: React.FC<T0SignalPanelProps> = React.memo(
                     isBuy ? 'bg-cyan-500/10 text-cyan-500' : 'bg-orange-500/10 text-orange-500'
                   }`}
                 >
-                  预{isBuy ? 'B' : 'S'} {fmtTime(sig.time)} {sig.price.toFixed(2)}元 {sig.score}分
+                  预{isBuy ? 'B' : 'S'}{' '}{fmtTime(sig.time)}{' '}{sig.price.toFixed(2)}元{' '}{sig.score}分
                   {dist != null && (
-                    <span className="opacity-75">
-                      {' '}{dist >= 0 ? '↑' : '↓'}{Math.abs(dist).toFixed(2)}%
+                    <span className="opacity-75 ml-0.5">
+                      {dist >= 0 ? '↑' : '↓'}{Math.abs(dist).toFixed(2)}%
                     </span>
                   )}
                 </span>
@@ -232,7 +232,7 @@ export const T0SignalPanel: React.FC<T0SignalPanelProps> = React.memo(
                   sig.type === 'BUY' ? 'bg-green-500/10 text-green-400' : 'bg-red-500/10 text-red-400'
                 }`}
               >
-                {fmtTime(sig.time)} {sig.type === 'BUY' ? 'B' : 'S'} {sig.score}分 {sig.price.toFixed(2)}
+                {fmtTime(sig.time)}{' '}{sig.type === 'BUY' ? 'B' : 'S'}{' '}{sig.score}分{' '}{sig.price.toFixed(2)}
               </span>
             ))}
           </div>

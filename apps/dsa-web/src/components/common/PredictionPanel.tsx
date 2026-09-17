@@ -271,6 +271,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
 
   // 用于丢弃过期响应的请求序号（解决竞态：慢请求后返回覆盖快请求结果）
   const requestGenRef = useRef(0);
+  // 上一个 stockCode，用于在 stockCode 变化时清空旧数据（避免旧股 K 线/摘要/分时残留）
+  const prevStockCodeRef = useRef<string | null>(null);
   // 保存最新 params 的 ref，供不随 params 更新的闭包读取最新值
   const paramsRef = useRef(params);
   useEffect(() => { paramsRef.current = params; }, [params]);
@@ -452,6 +454,19 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
   }, [stockCode, onPriceUpdate]);
 
   useEffect(() => {
+    // 切换个股：立即清空前一个股的状态，避免旧 K 线/摘要/分时数据与新股票信息粘连
+    const prevCode = prevStockCodeRef.current;
+    if (prevCode !== null && prevCode !== stockCode) {
+      setData(null);
+      setAiJudgment(null);
+      setError(null);
+      setIntradayData([]);
+      setSelectedPeriod('day');
+      t0AlertedRef.current = new Set();
+      // 递增请求序号，丢弃旧股在途请求的过期响应
+      requestGenRef.current++;
+    }
+    prevStockCodeRef.current = stockCode;
     // 优先使用本地快照数据，极速呈现
     if (initialData?.success) {
       const mapped: ForecastResponse = {
