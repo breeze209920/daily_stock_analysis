@@ -587,7 +587,7 @@ def _do_scan_duckdb() -> Optional[Dict[str, Any]]:
     logger.info("[MarketScan] ▶ 检测到本地 warehouse.duckdb，启动全市场向量化预筛...")
     
     try:
-        con = duckdb.connect(str(db_path))
+        con = duckdb.connect(str(db_path), read_only=True)
         latest_row = con.execute("SELECT MAX(trade_date) FROM daily_bars").fetchone()
         if not latest_row or not latest_row[0]:
             return None
