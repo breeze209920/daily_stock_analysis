@@ -6,7 +6,7 @@
 """
 
 import asyncio
-from typing import List, Optional, Type
+from typing import Any, List, Optional, Type
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger

@@ -77,7 +77,7 @@ def test_prepare_history_merges_warehouse_when_network_returns_too_few_rows(monk
     )
 
     class _Manager:
-        def get_daily_data(self, stock_code: str, days: int):
+        def get_daily_data(self, stock_code: str, days: int, min_rows: int = 1):
             return network.copy(), "network"
 
     monkeypatch.setattr(

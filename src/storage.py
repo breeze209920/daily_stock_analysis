@@ -15,6 +15,7 @@ import atexit
 import hashlib
 import json
 import logging
+import os
 import threading
 import time
 from contextlib import contextmanager
@@ -55,6 +56,7 @@ from sqlalchemy.orm import (
     defer,
     sessionmaker,
 )
+from sqlalchemy.pool import NullPool, StaticPool
 
 from src.agent.provider_trace import PROVIDER_TRACE_RETENTION_LIMIT
 from src.config import get_config
@@ -1933,6 +1935,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         if getattr(self, '_initialized', False):
             return
 
+        provided_db_url = db_url is not None
         created_engine = None
 
         try:
@@ -1954,6 +1957,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 engine_kwargs["connect_args"] = {
                     "timeout": self._sqlite_busy_timeout_ms / 1000,
                 }
+            if str(db_url).startswith("sqlite:"):
+                engine_kwargs["poolclass"] = StaticPool if ":memory:" in str(db_url) else NullPool
 
             # 创建数据库引擎
             created_engine = create_engine(
@@ -1983,13 +1988,21 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             self._ensure_locked_stock_extra_columns()
             self._ensure_intraday_execution_signal_columns()
             self._ensure_backtest_experiment_columns()
+            self._ensure_stock_category_mapping_columns()
             self._ensure_default_stock_categories()
 
             self._initialized = True
             logger.info(f"数据库初始化完成: {db_url}")
 
             # 异步清理过期数据，生命周期内仅启动一次避免并发锁竞争
-            if not getattr(DatabaseManager, "_cleanup_started", False):
+            disable_startup_cleanup = os.getenv(
+                "DSA_DISABLE_STARTUP_CLEANUP", ""
+            ).strip().lower() in {"1", "true", "yes", "on"}
+            if (
+                not provided_db_url
+                and not disable_startup_cleanup
+                and not getattr(DatabaseManager, "_cleanup_started", False)
+            ):
                 DatabaseManager._cleanup_started = True
                 import threading as _threading
                 _threading.Thread(target=self.cleanup_old_data, daemon=True, name="db_cleanup_thread").start()
@@ -2368,6 +2381,39 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             if self._is_sqlite_duplicate_column_error(exc, "context_json"):
                 return
             raise
+
+    def _ensure_stock_category_mapping_columns(self) -> None:
+        """Backfill JSON tag columns added after the original category schema."""
+        if not self._is_sqlite_engine:
+            return
+        try:
+            existing = {
+                column["name"]
+                for column in inspect(self._engine).get_columns(
+                    StockCategoryMapping.__tablename__
+                )
+            }
+        except Exception as exc:
+            logger.warning(
+                "[Stock categories] failed to inspect mapping columns; skipping backfill: %s",
+                exc,
+            )
+            return
+
+        for column in ("concept_tags", "custom_tags"):
+            if column in existing:
+                continue
+            try:
+                with self._engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {StockCategoryMapping.__tablename__} "
+                        f"ADD COLUMN {column} TEXT"
+                    )
+                logger.info("[Stock categories] added %s column", column)
+            except OperationalError as exc:
+                if self._is_sqlite_duplicate_column_error(exc, column):
+                    continue
+                raise
 
     def _ensure_intelligence_item_scope_values(self) -> None:
         """Backfill nullable intelligence item scopes so SQLite unique keys work."""

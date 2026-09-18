@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 
 from data_provider.base import normalize_stock_code
 from src.repositories.stock_category_repo import StockCategoryRepository
-from src.storage import StockCategory
+from src.storage import StockCategory, StockCategoryMapping
 
 logger = logging.getLogger(__name__)
 
@@ -517,64 +517,6 @@ class StockCategoryService:
             "updated_at": mapping.updated_at.isoformat() if mapping.updated_at else None,
         }
 
-    def update_custom_tags(self, stock_code: str, custom_tags: List[str]) -> Optional[Dict[str, Any]]:
-        """更新个股用户自定义个性化标签"""
-        stock_code = normalize_stock_code(stock_code)
-        # 确保存在 mapping 记录
-        existing = self.repo.get_mapping_by_code(stock_code)
-        if not existing:
-            # 自动初始化一条映射
-            self.classify_and_save_stock(stock_code)
-
-        mapping = self.repo.update_custom_tags(stock_code, custom_tags)
-        if not mapping:
-            return None
-        cat = self.repo.get_category_by_code(mapping.category_code)
-        mapping_dict = mapping.to_dict()
-        return {
-            "stock_code": stock_code,
-            "stock_name": mapping.stock_name,
-            "category_code": mapping.category_code,
-            "category_name": cat.name if cat else mapping.category_code,
-            "category_color": cat.color if cat else "#8B5CF6",
-            "source": mapping.source,
-            "confidence": mapping.confidence,
-            "reason": mapping.reason,
-            "concept_tags": mapping_dict.get("concept_tags", []),
-            "custom_tags": mapping_dict.get("custom_tags", []),
-            "updated_at": mapping.updated_at.isoformat() if mapping.updated_at else None,
-        }
-
-    def batch_update_custom_tags(
-        self,
-        stock_codes: List[str],
-        tags_to_add: Optional[List[str]] = None,
-        tags_to_remove: Optional[List[str]] = None,
-        replace_tags: Optional[List[str]] = None,
-    ) -> int:
-        """批量更新股票自定义标签"""
-        normalized_codes = [normalize_stock_code(c) for c in stock_codes if c.strip()]
-        return self.repo.batch_update_custom_tags(
-            stock_codes=normalized_codes,
-            tags_to_add=tags_to_add,
-            tags_to_remove=tags_to_remove,
-            replace_tags=replace_tags,
-        )
-
-    def batch_update_category(
-        self,
-        stock_codes: List[str],
-        category_code: str,
-        reason: Optional[str] = "用户批量手动设置",
-    ) -> int:
-        """批量修改主分类"""
-        normalized_codes = [normalize_stock_code(c) for c in stock_codes if c.strip()]
-        return self.repo.batch_update_category(
-            stock_codes=normalized_codes,
-            category_code=category_code,
-            reason=reason,
-        )
-
     def batch_classify_stocks(
         self,
         stock_codes: List[str],
@@ -751,15 +693,15 @@ class StockCategoryService:
             },
             "medical": {
                 "score": 0.40 * spx + 0.35 * hsi + 0.25 * ixic,
-                "driver": f"全球生物科技估值修复与高确定性防御属性",
+                "driver": "全球生物科技估值修复与高确定性防御属性",
             },
             "construct": {
                 "score": 0.50 * hsi + 0.50 * dji,
-                "driver": f"大盘周期蓝筹与稳增长政策预期映射",
+                "driver": "大盘周期蓝筹与稳增长政策预期映射",
             },
             "agri": {
                 "score": 0.50 * wti + 0.50 * spx,
-                "driver": f"农产品大宗商品与内需通胀预期联动",
+                "driver": "农产品大宗商品与内需通胀预期联动",
             },
         }
 

@@ -101,7 +101,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
         manager = DataFetcherManager(fetchers=[short_source, healthy_source])
 
         with patch.object(manager, "get_realtime_quote", return_value=None):
-            df, source = manager.get_daily_data("000001", days=20)
+            df, source = manager.get_daily_data("000001", days=20, min_rows=20)
 
         self.assertEqual(source, "HealthyDailyFetcher")
         self.assertEqual(len(df), 25)

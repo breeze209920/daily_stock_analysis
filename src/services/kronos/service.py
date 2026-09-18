@@ -538,7 +538,7 @@ def _prepare_history_df(
 
         manager = DataFetcherManager()
 
-    df, data_source = manager.get_daily_data(stock_code, days=lookback + 60)
+    df, data_source = manager.get_daily_data(stock_code, days=lookback + 60, min_rows=20)
     if df is None or df.empty or len(df) < 20:
         warehouse_df = _load_warehouse_history(stock_code)
         if warehouse_df is not None and not warehouse_df.empty:

@@ -1443,7 +1443,8 @@ class DataFetcherManager:
         stock_code: str,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
-        days: int = 120
+        days: int = 120,
+        min_rows: int = 1,
     ) -> Tuple[pd.DataFrame, str]:
         """
         获取日线数据（自动切换数据源）
@@ -1460,6 +1461,7 @@ class DataFetcherManager:
             start_date: 开始日期
             end_date: 结束日期
             days: 获取天数
+            min_rows: 最低可接受行数；不足时继续尝试后续数据源
 
         Returns:
             Tuple[DataFrame, str]: (数据, 成功的数据源名称)
@@ -1496,7 +1498,7 @@ class DataFetcherManager:
             fetchers = self._filter_daily_fetchers_for_market(fetchers, market)
         fetchers = self._filter_fetchers_by_capability(fetchers, capability="daily_data")
         total_fetchers = len(fetchers)
-        minimum_daily_rows = max(1, min(int(days or 1), 20))
+        minimum_daily_rows = max(1, int(min_rows or 1))
         best_partial_daily: Optional[Tuple[pd.DataFrame, str]] = None
 
         if total_fetchers == 0:
