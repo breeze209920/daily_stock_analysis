@@ -63,23 +63,51 @@ def _make_quote(code: str = "AAPL") -> UnifiedRealtimeQuote:
 
 
 def _make_daily_df() -> pd.DataFrame:
-    return pd.DataFrame(
-        [
+    return _make_daily_rows(25)
+
+
+def _make_daily_rows(count: int) -> pd.DataFrame:
+    rows = []
+    for index in range(count):
+        rows.append(
             {
-                "date": "2026-05-01",
-                "open": 100.0,
-                "high": 102.0,
-                "low": 99.0,
-                "close": 101.0,
-                "volume": 1000,
-                "amount": 101000.0,
+                "date": pd.Timestamp("2026-05-01") + pd.Timedelta(days=index),
+                "open": 100.0 + index,
+                "high": 102.0 + index,
+                "low": 99.0 + index,
+                "close": 101.0 + index,
+                "volume": 1000 + index,
+                "amount": 101000.0 + index,
                 "pct_chg": 1.0,
             }
-        ]
-    )
+        )
+    return pd.DataFrame(rows)
 
 
 class TestFetcherSourceOptimization(unittest.TestCase):
+    def test_daily_fetch_falls_back_when_first_source_returns_too_few_rows(self):
+        DataFetcherManager.reset_daily_source_health()
+
+        short_source = MagicMock()
+        short_source.name = "ShortDailyFetcher"
+        short_source.priority = 0
+        short_source.get_daily_data.return_value = _make_daily_rows(1)
+
+        healthy_source = MagicMock()
+        healthy_source.name = "HealthyDailyFetcher"
+        healthy_source.priority = 1
+        healthy_source.get_daily_data.return_value = _make_daily_rows(25)
+
+        manager = DataFetcherManager(fetchers=[short_source, healthy_source])
+
+        with patch.object(manager, "get_realtime_quote", return_value=None):
+            df, source = manager.get_daily_data("000001", days=20)
+
+        self.assertEqual(source, "HealthyDailyFetcher")
+        self.assertEqual(len(df), 25)
+        short_source.get_daily_data.assert_called_once()
+        healthy_source.get_daily_data.assert_called_once()
+
     def test_base_fetcher_returns_opt_in_empty_daily_data_without_error(self):
         df = _EmptyRawFetcher().get_daily_data(
             "000001",

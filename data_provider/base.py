@@ -1496,6 +1496,8 @@ class DataFetcherManager:
             fetchers = self._filter_daily_fetchers_for_market(fetchers, market)
         fetchers = self._filter_fetchers_by_capability(fetchers, capability="daily_data")
         total_fetchers = len(fetchers)
+        minimum_daily_rows = max(1, min(int(days or 1), 20))
+        best_partial_daily: Optional[Tuple[pd.DataFrame, str]] = None
 
         if total_fetchers == 0:
             market_label = "美股指数" if is_us_index else "美股" if is_us else "港股" if is_hk else "台股" if is_tw else "A股"
@@ -1550,6 +1552,20 @@ class DataFetcherManager:
                             days=days,
                         )
                         if df is not None and not df.empty:
+                            if len(df) < minimum_daily_rows:
+                                if best_partial_daily is None or len(df) > len(best_partial_daily[0]):
+                                    best_partial_daily = (df.copy(), fetcher.name)
+                                logger.warning(
+                                    "[数据源不完整] [%s] %s 仅返回 %d 行（至少需要 %d 行），继续尝试下一个数据源",
+                                    fetcher.name,
+                                    stock_code,
+                                    len(df),
+                                    minimum_daily_rows,
+                                )
+                                errors.append(
+                                    f"[{fetcher.name}] 数据不足: rows={len(df)}, required={minimum_daily_rows}"
+                                )
+                                continue
                             duration_ms = int((time.time() - attempt_start) * 1000)
                             record_provider_run(
                                 data_type="daily_data",
@@ -1602,6 +1618,16 @@ class DataFetcherManager:
                         errors.append(error_msg)
                     break
 
+            if best_partial_daily is not None:
+                logger.warning(
+                    "[数据源降级返回] %s 仅取得 %d 行，来源=%s（低于建议值 %d）",
+                    stock_code,
+                    len(best_partial_daily[0]),
+                    best_partial_daily[1],
+                    minimum_daily_rows,
+                )
+                return best_partial_daily
+
             error_summary = f"{market_label} {stock_code} 获取失败:\n" + "\n".join(errors)
             elapsed = time.time() - request_start
             logger.error(f"[数据源终止] {stock_code} 获取失败: elapsed={elapsed:.2f}s\n{error_summary}")
@@ -1652,6 +1678,20 @@ class DataFetcherManager:
                 )
 
                 if df is not None and not df.empty:
+                    if len(df) < minimum_daily_rows:
+                        if best_partial_daily is None or len(df) > len(best_partial_daily[0]):
+                            best_partial_daily = (df.copy(), fetcher.name)
+                        logger.warning(
+                            "[数据源不完整] [%s] %s 仅返回 %d 行（至少需要 %d 行），继续尝试下一个数据源",
+                            fetcher.name,
+                            stock_code,
+                            len(df),
+                            minimum_daily_rows,
+                        )
+                        errors.append(
+                            f"[{fetcher.name}] 数据不足: rows={len(df)}, required={minimum_daily_rows}"
+                        )
+                        continue
                     # ---- 注入实时行情，对齐最新收盘价 ----
                     try:
                         # 静默获取实时行情，避免失败时大面积打印错误；并给它限时——
@@ -1777,6 +1817,16 @@ class DataFetcherManager:
                 continue
 
         # 所有数据源都失败
+        if best_partial_daily is not None:
+            logger.warning(
+                "[数据源降级返回] %s 仅取得 %d 行，来源=%s（低于建议值 %d）",
+                stock_code,
+                len(best_partial_daily[0]),
+                best_partial_daily[1],
+                minimum_daily_rows,
+            )
+            return best_partial_daily
+
         error_summary = f"所有数据源获取 {stock_code} 失败:\n" + "\n".join(errors)
         elapsed = time.time() - request_start
         logger.error(f"[数据源终止] {stock_code} 获取失败: elapsed={elapsed:.2f}s\n{error_summary}")
