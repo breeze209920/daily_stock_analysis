@@ -27,6 +27,7 @@ from api.v1.endpoints import (
     health,
     history,
     kline,
+    market_quant,
     market_review,
     market_watch,
     short_term_review,
@@ -108,6 +109,11 @@ router.include_router(
     market_review.router,
     prefix="/market-review",
     tags=["Market Review"],
+)
+router.include_router(
+    market_quant.router,
+    prefix="/market-quant",
+    tags=["Market Quant"],
 )
 router.include_router(
     short_term_review.router,
