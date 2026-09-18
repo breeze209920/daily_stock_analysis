@@ -10,9 +10,11 @@ Kronos K 线预测服务
 - 功能完整：透传 temperature / top_p / sample_count；A 股涨跌停限制；结果摘要统计
 """
 
+import copy
 import logging
 import os
 import threading
+import time
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -153,6 +155,77 @@ def _apply_price_limit(
     return pred_df
 
 
+def _calibrate_prediction_path(
+    pred_df: pd.DataFrame,
+    last_close: float,
+    ewma_vol: float,
+    historical_closes: pd.Series,
+    consensus_score: Optional[float],
+) -> tuple[pd.DataFrame, float]:
+    """Shrink extreme model paths toward the recent drift when technical consensus is weak.
+
+    Kronos is useful for distribution shape, but on low-consensus samples its median path can
+    overshoot.  The calibration keeps direction while reducing magnitude; high-consensus paths
+    remain almost unchanged.
+    """
+    if pred_df is None or pred_df.empty or last_close <= 0:
+        return pred_df, 1.0
+
+    consensus = 50.0 if consensus_score is None else max(0.0, min(100.0, float(consensus_score)))
+    if consensus >= 60.0:
+        factor = 0.9
+    elif consensus >= 40.0:
+        factor = 0.72
+    else:
+        factor = 0.55
+
+    recent_daily_drift = 0.0
+    closes = pd.to_numeric(historical_closes, errors="coerce").dropna()
+    if len(closes) >= 6 and float(closes.iloc[-6]) > 0:
+        recent_daily_drift = (float(closes.iloc[-1]) / float(closes.iloc[-6]) - 1.0) / 5.0
+    elif len(closes) >= 2 and float(closes.iloc[-2]) > 0:
+        recent_daily_drift = float(closes.iloc[-1]) / float(closes.iloc[-2]) - 1.0
+    drift_cap = max(0.001, float(ewma_vol or 0.02) * 0.5)
+    recent_daily_drift = max(-drift_cap, min(drift_cap, recent_daily_drift))
+
+    calibrated = pred_df.copy()
+    price_cols = ["open", "high", "low", "close"]
+    calibrated[price_cols] = calibrated[price_cols].astype("float64")
+    prev_raw_close = float(last_close)
+    prev_calibrated_close = float(last_close)
+    close_pos = calibrated.columns.get_loc("close")
+    price_positions = {
+        col: calibrated.columns.get_loc(col)
+        for col in ("open", "high", "low")
+    }
+
+    for idx in range(len(calibrated)):
+        raw_close = float(calibrated.iat[idx, close_pos])
+        if not np.isfinite(raw_close) or raw_close <= 0 or prev_raw_close <= 0:
+            continue
+        raw_return = raw_close / prev_raw_close - 1.0
+        calibrated_return = factor * raw_return + (1.0 - factor) * recent_daily_drift
+        calibrated_close = prev_calibrated_close * (1.0 + calibrated_return)
+        ratio = calibrated_close / raw_close
+
+        calibrated.iat[idx, close_pos] = calibrated_close
+        for col in ("open", "high", "low"):
+            col_pos = price_positions[col]
+            value = float(calibrated.iat[idx, col_pos])
+            if np.isfinite(value):
+                calibrated.iat[idx, col_pos] = value * ratio
+
+        open_v = float(calibrated.iat[idx, price_positions["open"]])
+        high_v = float(calibrated.iat[idx, price_positions["high"]])
+        low_v = float(calibrated.iat[idx, price_positions["low"]])
+        calibrated.iat[idx, price_positions["high"]] = max(high_v, open_v, calibrated_close)
+        calibrated.iat[idx, price_positions["low"]] = min(low_v, open_v, calibrated_close)
+        prev_raw_close = raw_close
+        prev_calibrated_close = calibrated_close
+
+    return calibrated, factor
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 预测方向与置信度推断
 # ─────────────────────────────────────────────────────────────────────────────
@@ -249,6 +322,129 @@ def _build_summary(
     }
 
 
+def _build_next_day_forecast(
+    last_close: float,
+    pred_df: pd.DataFrame,
+    samples_close: Optional[np.ndarray],
+    ewma_vol: float,
+    dispersion_pct: Optional[float],
+    consensus_score: Optional[float],
+    data_quality_score: Optional[float],
+    regime_risk_level: Optional[str],
+) -> Dict[str, Any]:
+    """Build a next-trading-day recommendation from the first predicted bar and sample distribution."""
+    if pred_df is None or pred_df.empty or last_close <= 0:
+        return {}
+
+    first = pred_df.iloc[0]
+    next_open = float(first.get("open", last_close) or last_close)
+    next_high = float(first.get("high", next_open) or next_open)
+    next_low = float(first.get("low", next_open) or next_open)
+    next_close = float(first.get("close", last_close) or last_close)
+    change_pct = (next_close - last_close) / last_close * 100.0
+
+    sample_count = 0
+    raw_prob_up = 0.5
+    if samples_close is not None:
+        arr = np.asarray(samples_close, dtype=float)
+        if arr.ndim == 2 and arr.shape[1] > 0:
+            first_closes = arr[:, 0]
+            finite = first_closes[np.isfinite(first_closes) & (first_closes > 0)]
+            sample_count = len(finite)
+            if sample_count:
+                raw_prob_up = float(np.mean(finite >= last_close))
+
+    # Laplace smoothing avoids 0/100% confidence from only three identical samples.
+    prob_up = (raw_prob_up * sample_count + 1.5) / (sample_count + 3.0)
+    prob_up = max(0.05, min(0.95, prob_up))
+
+    ewma_pct = max(0.2, float(ewma_vol or 0.02) * 100.0)
+    agreement = abs(prob_up - 0.5) * 2.0
+    magnitude = min(abs(change_pct) / max(ewma_pct * 1.5, 0.75), 1.0)
+    confidence = 35.0 + 40.0 * agreement + 15.0 * magnitude
+
+    consensus = 50.0 if consensus_score is None else max(0.0, min(100.0, float(consensus_score)))
+    quality = 100.0 if data_quality_score is None else max(0.0, min(100.0, float(data_quality_score)))
+    confidence *= 0.8 + 0.2 * (quality / 100.0)
+    if consensus < 40.0:
+        confidence *= 0.72
+    elif consensus < 55.0:
+        confidence *= 0.86
+    if regime_risk_level == "high":
+        confidence *= 0.85
+    elif regime_risk_level == "elevated":
+        confidence *= 0.94
+    if sample_count < 3:
+        confidence = min(confidence, 65.0)
+    if dispersion_pct is not None and dispersion_pct <= 0.05:
+        confidence = min(confidence, 62.0)
+    confidence = round(max(0.0, min(confidence, 100.0)), 1)
+
+    neutral_band_pct = max(0.25, min(0.65, ewma_pct * 0.45))
+    if change_pct >= neutral_band_pct and prob_up >= 0.56:
+        direction = "up"
+    elif change_pct <= -neutral_band_pct and prob_up <= 0.44:
+        direction = "down"
+    else:
+        direction = "range"
+
+    can_trade = confidence >= 58.0 and consensus >= 50.0 and regime_risk_level not in ("high", "crash")
+    if direction == "up" and prob_up >= 0.60 and can_trade:
+        action, action_label = "buy", "逢低买入"
+        action_reason = (
+            f"预计下一交易日 {change_pct:+.2f}%，上涨概率 {prob_up * 100:.0f}%，"
+            f"技术共识 {consensus:.0f} 分"
+        )
+    elif direction == "down" and prob_up <= 0.40 and can_trade:
+        action, action_label = "sell", "逢高抛出"
+        action_reason = (
+            f"预计下一交易日 {change_pct:+.2f}%，上涨概率 {prob_up * 100:.0f}%，"
+            f"技术共识 {consensus:.0f} 分"
+        )
+    else:
+        action, action_label = "hold", "震荡观望"
+        if direction == "down":
+            action_reason = (
+                f"模型偏弱，预计 {change_pct:+.2f}%，但技术共识仅 {consensus:.0f} 分，"
+                "暂不追空，等待方向确认"
+            )
+        elif direction == "up":
+            action_reason = (
+                f"模型偏强，预计 {change_pct:+.2f}%，但技术共识仅 {consensus:.0f} 分，"
+                "暂不追高，等待回踩确认"
+            )
+        else:
+            action_reason = (
+                f"预计下一交易日 {change_pct:+.2f}%，上涨概率 {prob_up * 100:.0f}%，"
+                f"技术共识 {consensus:.0f} 分，方向不明"
+            )
+
+    upper, lower, _upper95, _lower95 = _build_confidence_bands(
+        point_close=next_close,
+        days_ahead=1,
+        ewma_vol=ewma_vol,
+        samples_close=(samples_close[:, 0] if sample_count else None),
+    )
+
+    return {
+        "next_day_open": round(next_open, 4),
+        "next_day_high": round(max(next_high, next_open, next_close), 4),
+        "next_day_low": round(min(next_low, next_open, next_close), 4),
+        "next_day_close": round(next_close, 4),
+        "next_day_change_pct": round(change_pct, 2),
+        "next_day_prob_up": round(prob_up * 100.0, 1),
+        "next_day_direction": direction,
+        "next_day_confidence": confidence,
+        "next_day_action": action,
+        "next_day_action_label": action_label,
+        "next_day_action_reason": action_reason,
+        "next_day_range_low": round(lower, 4),
+        "next_day_range_high": round(upper, 4),
+        "next_day_consensus_score": round(consensus, 1),
+        "next_day_data_quality_score": round(quality, 1),
+    }
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 交易日时间戳生成（跳过周末与节假日）
 # ─────────────────────────────────────────────────────────────────────────────
@@ -289,6 +485,40 @@ def resolve_market_for_timestamps(stock_code: str) -> str:
         return "cn"
 
 
+def _load_warehouse_history(stock_code: str) -> Optional[pd.DataFrame]:
+    """Load one stock's daily history from the local full-market warehouse."""
+    try:
+        from pathlib import Path
+
+        from data_provider.base import normalize_stock_code
+
+        warehouse_path = Path(__file__).resolve().parents[3] / "data" / "warehouse.duckdb"
+        if not warehouse_path.is_file():
+            return None
+
+        import duckdb
+
+        code = normalize_stock_code(stock_code)
+        connection = duckdb.connect(str(warehouse_path), read_only=True)
+        try:
+            frame = connection.execute(
+                """
+                SELECT trade_date AS date, open, high, low, close, volume, amount, pct_chg,
+                       ma5, ma10, ma20, volume_ratio, turnover_rate
+                FROM daily_bars
+                WHERE code = ?
+                ORDER BY trade_date
+                """,
+                [code],
+            ).df()
+        finally:
+            connection.close()
+        return frame if frame is not None and not frame.empty else None
+    except Exception as exc:  # noqa: BLE001 - warehouse is an optional local fallback
+        logger.warning("[Kronos] 仓库历史补齐失败 %s: %s", stock_code, exc)
+        return None
+
+
 def _prepare_history_df(
     stock_code: str,
     lookback: int,
@@ -309,6 +539,27 @@ def _prepare_history_df(
         manager = DataFetcherManager()
 
     df, data_source = manager.get_daily_data(stock_code, days=lookback + 60)
+    if df is None or df.empty or len(df) < 20:
+        warehouse_df = _load_warehouse_history(stock_code)
+        if warehouse_df is not None and not warehouse_df.empty:
+            if df is not None and not df.empty:
+                network_df = df.copy()
+                if "date" not in network_df.columns and "timestamps" in network_df.columns:
+                    network_df = network_df.rename(columns={"timestamps": "date"})
+                combined = pd.concat([warehouse_df, network_df], ignore_index=True, sort=False)
+                combined["date"] = pd.to_datetime(combined["date"], errors="coerce")
+                combined = (
+                    combined.dropna(subset=["date"])
+                    .sort_values("date")
+                    .drop_duplicates(subset=["date"], keep="last")
+                    .reset_index(drop=True)
+                )
+                df = combined
+                data_source = f"{data_source}+warehouse.duckdb"
+            else:
+                df = warehouse_df
+                data_source = "warehouse.duckdb"
+
     if df is None or df.empty:
         return None, data_source
 
@@ -490,6 +741,9 @@ class ForecastService:
         self._predictor: Optional[Any] = None
         self._loaded_model_type: Optional[str] = None
         self._lock = threading.Lock()
+        self._cache_lock = threading.Lock()
+        self._result_cache: Dict[tuple, tuple[float, Dict[str, Any]]] = {}
+        self._manager: Optional[Any] = None
 
     # ── 内部：模型加载 ────────────────────────────────────────────────────────
 
@@ -512,6 +766,19 @@ class ForecastService:
             logger.info("[Kronos] 加载模型 %s | tokenizer=%s model=%s", model_type, tokenizer_id, model_id)
 
             try:
+                try:
+                    import torch
+
+                    configured_threads = int(os.getenv("KRONOS_TORCH_THREADS", "0") or 0)
+                    desired_threads = configured_threads or min(2, max(1, os.cpu_count() or 1))
+                    torch.set_num_threads(max(1, min(desired_threads, 8)))
+                    try:
+                        torch.set_num_interop_threads(1)
+                    except Exception:
+                        pass
+                except Exception as exc:
+                    logger.debug("[Kronos] PyTorch 线程配置跳过: %s", exc)
+
                 from .model.kronos import Kronos, KronosPredictor, KronosTokenizer  # noqa: PLC0415
 
                 tokenizer = KronosTokenizer.from_pretrained(_resolve_model_ref(tokenizer_id))
@@ -533,6 +800,47 @@ class ForecastService:
             except Exception as exc:
                 logger.error("[Kronos] 模型加载失败: %s", exc, exc_info=True)
                 return False
+
+    def _cache_ttl_seconds(self) -> float:
+        try:
+            return max(0.0, float(os.getenv("KRONOS_FORECAST_CACHE_TTL_SECONDS", "300")))
+        except ValueError:
+            return 300.0
+
+    def _get_cached_result(self, cache_key: tuple) -> Optional[Dict[str, Any]]:
+        ttl = self._cache_ttl_seconds()
+        if ttl <= 0:
+            return None
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._result_cache.get(cache_key)
+            if cached is None:
+                return None
+            expires_at, result = cached
+            if expires_at <= now:
+                self._result_cache.pop(cache_key, None)
+                return None
+            return copy.deepcopy(result)
+
+    def _store_cached_result(self, cache_key: tuple, result: Dict[str, Any]) -> Dict[str, Any]:
+        ttl = self._cache_ttl_seconds()
+        if ttl <= 0:
+            return result
+        with self._cache_lock:
+            self._result_cache[cache_key] = (time.monotonic() + ttl, copy.deepcopy(result))
+            if len(self._result_cache) > 128:
+                oldest = sorted(self._result_cache.items(), key=lambda item: item[1][0])[:32]
+                for key, _value in oldest:
+                    self._result_cache.pop(key, None)
+        return result
+
+    def _get_manager(self) -> Any:
+        from data_provider.base import DataFetcherManager  # noqa: PLC0415
+
+        with self._cache_lock:
+            if self._manager is None:
+                self._manager = DataFetcherManager()
+            return self._manager
 
     # ── 公开：模型状态 ────────────────────────────────────────────────────────
 
@@ -582,6 +890,22 @@ class ForecastService:
             dict: success / stock_code / stock_name / model_type /
                   historical_data / predicted_data / summary / error
         """
+        cache_key = (
+            str(stock_code).upper(),
+            int(lookback),
+            int(pred_len),
+            str(model_type),
+            round(float(temperature), 4),
+            round(float(top_p), 4),
+            int(sample_count),
+            bool(apply_price_limit),
+        )
+        cached_result = self._get_cached_result(cache_key)
+        if cached_result is not None:
+            logger.info("[Kronos] 预测命中短时缓存 %s", stock_code)
+            return cached_result
+
+        request_started = time.perf_counter()
         # 1. 懒加载模型 ──────────────────────────────────────────────────────
         if not self._lazy_load(model_type):
             return {
@@ -595,10 +919,10 @@ class ForecastService:
 
         try:
             # 2. 获取历史 K 线（统一预处理管线，与自评估共用同一数据底座）
-            from data_provider.base import DataFetcherManager  # noqa: PLC0415
-
-            manager = DataFetcherManager()
+            manager = self._get_manager()
+            data_started = time.perf_counter()
             df, data_source = _prepare_history_df(stock_code, lookback=lookback, manager=manager)
+            data_seconds = time.perf_counter() - data_started
 
             if df is None or df.empty:
                 return {
@@ -634,6 +958,7 @@ class ForecastService:
                 "[Kronos] 开始推理 %s | lookback=%d pred_len=%d T=%.2f top_p=%.2f sample_count=%d",
                 stock_code, len(df), pred_len, temperature, top_p, sample_count,
             )
+            inference_started = time.perf_counter()
             samples_close: Optional[np.ndarray] = None
             sample_std_pct_series: Optional[pd.Series] = None
             with self._lock:
@@ -668,6 +993,7 @@ class ForecastService:
                         verbose=False,
                     )
             logger.info("[Kronos] 推理完成 %s，预测 %d 行", stock_code, len(pred_df))
+            inference_seconds = time.perf_counter() - inference_started
 
             # 6. 股票名称与 A 股涨跌停限制（按板块/市场自适应）──────────────
             last_close = float(df["close"].iloc[-1])
@@ -707,6 +1033,7 @@ class ForecastService:
             summary = _build_summary(last_close, pred_df, dispersion_pct=dispersion_pct)
             quality = None
             reliable_horizon = pred_len
+            quality_report = None
             try:
                 from src.services.kronos.quality import analyze_prediction_quality
 
@@ -732,6 +1059,42 @@ class ForecastService:
                 quality["data_source"] = data_source
             except Exception as e:
                 logger.warning("[Kronos] 预测质量校验失败: %s", e)
+
+            pred_df, path_calibration_factor = _calibrate_prediction_path(
+                pred_df=pred_df,
+                last_close=last_close,
+                ewma_vol=ewma_volatility,
+                historical_closes=df["close"],
+                consensus_score=(quality or {}).get("consensus_score"),
+            )
+            summary = _build_summary(last_close, pred_df, dispersion_pct=dispersion_pct)
+            summary["path_calibrated"] = path_calibration_factor < 0.999
+            summary["path_calibration_factor"] = round(path_calibration_factor, 3)
+
+            # Next-day recommendation is based on the first predicted trading day,
+            # not the multi-day endpoint or a discretized candle-win ratio.
+            next_day_summary = _build_next_day_forecast(
+                last_close=last_close,
+                pred_df=pred_df,
+                samples_close=samples_close,
+                ewma_vol=ewma_volatility,
+                dispersion_pct=dispersion_pct,
+                consensus_score=(quality or {}).get("consensus_score"),
+                data_quality_score=(quality or {}).get("data_quality_score"),
+                regime_risk_level=(quality or {}).get("regime_risk_level"),
+            )
+            summary.update(next_day_summary)
+
+            # Reuse the already-prepared daily history for the independent engine
+            # signal. This removes a second 120-day market-data fetch from the
+            # request path and lets the signal travel with the 5-minute result cache.
+            try:
+                from src.services.kronos.deterministic import engine_signal_from_df
+
+                engine_signal = engine_signal_from_df(df)
+            except Exception as exc:
+                logger.debug("[Kronos] 引擎信号快照失败: %s", exc)
+                engine_signal = None
 
             # 8.5 方向共识校准（预测精准性专项）：技术面背离 / 低置信 → 降级观望 ──
             # 将「方向标签」与多因子技术面共振绑定：强方向必须获得技术面支持，
@@ -819,6 +1182,12 @@ class ForecastService:
                 summary["expected_profit_ratio"] = _expected_profit_ratio(pred_closes_arr, last_close)
             summary["reliable_horizon"] = reliable_horizon
             summary["data_source"] = data_source
+            summary["performance"] = {
+                "data_seconds": round(data_seconds, 3),
+                "inference_seconds": round(inference_seconds, 3),
+                "total_seconds": 0.0,
+                "cache_ttl_seconds": self._cache_ttl_seconds(),
+            }
 
             # 11. 多维度预测剧本（三情景 + 关键价位 + 操作倾向）─────────────
             scenario = None
@@ -835,7 +1204,7 @@ class ForecastService:
                 logger.warning("[Kronos] 预测剧本构建失败: %s", e)
 
             # 12. 组装返回结果（stock_name 已在步骤 6 获取）─────────────────
-            return {
+            result = {
                 "success":         True,
                 "stock_code":      stock_code,
                 "stock_name":      stock_name or stock_code,
@@ -845,10 +1214,15 @@ class ForecastService:
                 "summary":         summary,
                 "quality":         quality,
                 "scenario":        scenario,
+                "engine_signal":   engine_signal,
                 "next_trading_date": (
                     y_timestamp[0].strftime("%Y-%m-%d") if len(y_timestamp) > 0 else None
                 ),
             }
+            result["summary"]["performance"]["total_seconds"] = round(
+                time.perf_counter() - request_started, 3
+            )
+            return self._store_cached_result(cache_key, result)
 
         except Exception as exc:
             logger.error("[Kronos] forecast_klines 异常 %s: %s", stock_code, exc, exc_info=True)
