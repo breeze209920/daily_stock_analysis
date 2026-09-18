@@ -74,7 +74,7 @@ FEATURE_LABELS = {
     "market_breadth": "市场宽度",
 }
 
-_CACHE_LOCK = threading.RLock()
+_CACHE_LOCK = threading.Condition(threading.RLock())
 _MEMORY_CACHE: Optional[Dict[str, Any]] = None
 _REFRESHING = False
 
