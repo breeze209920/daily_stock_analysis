@@ -930,12 +930,19 @@ class ForecastService:
                     "stock_code": stock_code,
                     "error": f"无法获取 {stock_code} 的历史数据",
                 }
-            if len(df) < 20:
+            if len(df) < 3:
                 return {
                     "success": False,
                     "stock_code": stock_code,
-                    "error": f"历史数据不足（仅 {len(df)} 条），需要至少 20 条才能预测",
+                    "error": f"历史数据不足（仅 {len(df)} 条），至少需要 3 条才能生成降级预测",
                 }
+            limited_history = len(df) < 20
+            if limited_history:
+                logger.warning(
+                    "[Kronos] %s 历史数据仅 %d 条，启用有限历史降级预测",
+                    stock_code,
+                    len(df),
+                )
 
             logger.info("[Kronos] %s 历史数据 %d 行 via %s", stock_code, len(df), data_source)
 
@@ -1182,6 +1189,11 @@ class ForecastService:
                 summary["expected_profit_ratio"] = _expected_profit_ratio(pred_closes_arr, last_close)
             summary["reliable_horizon"] = reliable_horizon
             summary["data_source"] = data_source
+            summary["history_bars"] = len(df)
+            summary["limited_history"] = limited_history
+            if limited_history:
+                summary["confidence"] = min(float(summary.get("confidence") or 0.0), 35.0)
+                summary["degraded_reason"] = f"历史数据仅 {len(df)} 条，已启用有限历史降级预测"
             summary["performance"] = {
                 "data_seconds": round(data_seconds, 3),
                 "inference_seconds": round(inference_seconds, 3),
