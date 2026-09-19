@@ -519,6 +519,29 @@ def _load_warehouse_history(stock_code: str) -> Optional[pd.DataFrame]:
         return None
 
 
+def _warehouse_history_is_fresh(
+    frame: Optional[pd.DataFrame],
+    *,
+    stock_code: str,
+    min_rows: int = 20,
+) -> bool:
+    """Return whether warehouse history covers the latest reusable trading day."""
+    if frame is None or frame.empty or len(frame) < min_rows:
+        return False
+    try:
+        dates = pd.to_datetime(frame["date"], errors="coerce").dropna()
+        if dates.empty:
+            return False
+        from src.core.trading_calendar import get_effective_trading_date
+
+        market = resolve_market_for_timestamps(stock_code)
+        effective_date = get_effective_trading_date(market)
+        return dates.max().date() >= effective_date
+    except Exception as exc:  # noqa: BLE001 - fail back to network
+        logger.debug("[Kronos] warehouse freshness check failed for %s: %s", stock_code, exc)
+        return False
+
+
 def _prepare_history_df(
     stock_code: str,
     lookback: int,
@@ -538,10 +561,19 @@ def _prepare_history_df(
 
         manager = DataFetcherManager()
 
-    df, data_source = manager.get_daily_data(stock_code, days=lookback + 60, min_rows=20)
-    if df is None or df.empty or len(df) < 20:
-        warehouse_df = _load_warehouse_history(stock_code)
-        if warehouse_df is not None and not warehouse_df.empty:
+    warehouse_df = _load_warehouse_history(stock_code)
+    if _warehouse_history_is_fresh(warehouse_df, stock_code=stock_code, min_rows=20):
+        df = warehouse_df
+        data_source = "warehouse.duckdb"
+    else:
+        df = None
+        data_source = ""
+        try:
+            df, data_source = manager.get_daily_data(stock_code, days=lookback + 60, min_rows=20)
+        except Exception as exc:  # noqa: BLE001 - warehouse fallback remains available
+            logger.warning("[Kronos] 网络历史获取失败 %s: %s", stock_code, exc)
+
+        if (df is None or df.empty or len(df) < 20) and warehouse_df is not None and not warehouse_df.empty:
             if df is not None and not df.empty:
                 network_df = df.copy()
                 if "date" not in network_df.columns and "timestamps" in network_df.columns:
@@ -555,7 +587,7 @@ def _prepare_history_df(
                     .reset_index(drop=True)
                 )
                 df = combined
-                data_source = f"{data_source}+warehouse.duckdb"
+                data_source = f"{data_source}+warehouse.duckdb" if data_source else "warehouse.duckdb"
             else:
                 df = warehouse_df
                 data_source = "warehouse.duckdb"

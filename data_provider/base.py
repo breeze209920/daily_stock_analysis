@@ -1972,23 +1972,81 @@ class DataFetcherManager:
             return 0
 
     def prefetch_daily_klines(self, stock_codes: List[str], days: int = 120) -> int:
-        """Batch-prefetch TickFlow daily K-lines without changing per-stock callers."""
-        fetcher = self._get_fetcher_by_name("TickFlowFetcher", capability="daily_data")
-        if fetcher is None or not hasattr(fetcher, "prefetch_daily_klines"):
+        """Batch-prefetch daily K-lines and report effective local coverage."""
+        normalized_codes: List[str] = []
+        seen_codes = set()
+        for raw_code in stock_codes or []:
+            try:
+                code = normalize_stock_code(str(raw_code))
+            except Exception:
+                code = str(raw_code or "").strip()
+            if code and code not in seen_codes:
+                seen_codes.add(code)
+                normalized_codes.append(code)
+        if not normalized_codes:
             return 0
 
-        try:
-            return int(
-                self._call_fetcher_method(
-                    fetcher,
-                    "prefetch_daily_klines",
-                    stock_codes,
-                    days=days,
+        fetcher = self._get_fetcher_by_name("TickFlowFetcher", capability="daily_data")
+        tickflow_count = 0
+        if fetcher is not None and hasattr(fetcher, "prefetch_daily_klines"):
+            try:
+                tickflow_count = int(
+                    self._call_fetcher_method(
+                        fetcher,
+                        "prefetch_daily_klines",
+                        normalized_codes,
+                        days=days,
+                    )
+                    or 0
                 )
-                or 0
-            )
+            except Exception as exc:
+                logger.warning("[TickFlowFetcher] daily K-line prefetch failed: %s", exc)
+
+        warehouse_count = self._local_warehouse_prefetch_coverage(normalized_codes, days)
+        effective_count = min(len(normalized_codes), tickflow_count + warehouse_count)
+        logger.info(
+            "[日线预取] effective=%d/%d tickflow=%d warehouse=%d days=%d",
+            effective_count,
+            len(normalized_codes),
+            tickflow_count,
+            warehouse_count,
+            days,
+        )
+        return effective_count
+
+    @classmethod
+    def _local_warehouse_prefetch_coverage(cls, stock_codes: List[str], days: int) -> int:
+        """Count codes already covered by the local full-market warehouse."""
+        if not stock_codes:
+            return 0
+        try:
+            import duckdb
+
+            warehouse_path = Path(__file__).resolve().parent.parent / "data" / "warehouse.duckdb"
+            if not warehouse_path.is_file():
+                return 0
+            placeholders = ",".join("?" for _ in stock_codes)
+            required_rows = max(1, int(days or 1))
+            connection = duckdb.connect(str(warehouse_path), read_only=True)
+            try:
+                row = connection.execute(
+                    f"""
+                    SELECT COUNT(*)
+                    FROM (
+                        SELECT code, COUNT(*) AS row_count
+                        FROM daily_bars
+                        WHERE code IN ({placeholders})
+                        GROUP BY code
+                    )
+                    WHERE row_count >= ?
+                    """,
+                    [*stock_codes, required_rows],
+                ).fetchone()
+            finally:
+                connection.close()
+            return int(row[0] or 0) if row else 0
         except Exception as exc:
-            logger.warning("[TickFlowFetcher] daily K-line prefetch failed: %s", exc)
+            logger.debug("[日线预取] 本地仓库覆盖统计失败: %s", exc)
             return 0
 
     @staticmethod

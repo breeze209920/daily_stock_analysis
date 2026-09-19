@@ -108,6 +108,26 @@ class TestFetcherSourceOptimization(unittest.TestCase):
         short_source.get_daily_data.assert_called_once()
         healthy_source.get_daily_data.assert_called_once()
 
+    def test_daily_prefetch_reports_tickflow_plus_warehouse_coverage(self):
+        tickflow = MagicMock()
+        tickflow.name = "TickFlowFetcher"
+        tickflow.priority = 0
+        tickflow.prefetch_daily_klines.return_value = 1
+
+        manager = DataFetcherManager(fetchers=[tickflow])
+        with patch.object(
+            manager,
+            "_local_warehouse_prefetch_coverage",
+            return_value=2,
+        ):
+            covered = manager.prefetch_daily_klines(
+                ["600519", "000001", "300750", "688981"],
+                days=120,
+            )
+
+        self.assertEqual(covered, 3)
+        tickflow.prefetch_daily_klines.assert_called_once()
+
     def test_base_fetcher_returns_opt_in_empty_daily_data_without_error(self):
         df = _EmptyRawFetcher().get_daily_data(
             "000001",

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -88,6 +90,39 @@ def test_prepare_history_merges_warehouse_when_network_returns_too_few_rows(monk
     df, source = _prepare_history_df("600577", lookback=20, manager=_Manager())
 
     assert source == "network+warehouse.duckdb"
+    assert len(df) == 20
+    assert pd.Timestamp(df.iloc[-1]["timestamps"]).strftime("%Y-%m-%d") == "2026-09-18"
+
+
+def test_prepare_history_prefers_fresh_warehouse_without_network(monkeypatch) -> None:
+    warehouse = pd.DataFrame(
+        {
+            "date": pd.bdate_range(end="2026-09-18", periods=30),
+            "open": np.arange(30, dtype=float) + 100.0,
+            "high": np.arange(30, dtype=float) + 101.0,
+            "low": np.arange(30, dtype=float) + 99.0,
+            "close": np.arange(30, dtype=float) + 100.5,
+            "volume": np.full(30, 1000.0),
+            "amount": np.full(30, 100500.0),
+        }
+    )
+
+    class _Manager:
+        def get_daily_data(self, *args, **kwargs):
+            raise AssertionError("network should be skipped for fresh warehouse data")
+
+    monkeypatch.setattr(
+        "src.services.kronos.service._load_warehouse_history",
+        lambda stock_code: warehouse.copy(),
+    )
+    monkeypatch.setattr(
+        "src.core.trading_calendar.get_effective_trading_date",
+        lambda market: date(2026, 9, 18),
+    )
+
+    df, source = _prepare_history_df("600577", lookback=20, manager=_Manager())
+
+    assert source == "warehouse.duckdb"
     assert len(df) == 20
     assert pd.Timestamp(df.iloc[-1]["timestamps"]).strftime("%Y-%m-%d") == "2026-09-18"
 
