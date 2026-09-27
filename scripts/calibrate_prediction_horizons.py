@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -69,12 +70,37 @@ def _write_atomic(path: Path, payload: dict) -> None:
             os.unlink(temp_name)
 
 
+def _run_backtests(codes: list[str], stride: int, max_windows: int) -> tuple[list[dict], list[dict]]:
+    results: list[dict] = []
+    skipped: list[dict] = []
+    for code in codes:
+        frame = _load_warehouse_history(code)
+        if frame is None or frame.empty:
+            skipped.append({"code_hash": hashlib.sha256(code.encode()).hexdigest()[:12], "reason": "history_unavailable"})
+            continue
+        if "date" in frame.columns:
+            frame = frame.rename(columns={"date": "timestamps"})
+        result = backtest_horizon_history(
+            frame,
+            stock_code=code,
+            stride=stride,
+            max_windows=max_windows,
+        )
+        result["market_bucket"] = market_bucket(code)
+        if result.get("success"):
+            results.append(result)
+        else:
+            skipped.append({"code_hash": hashlib.sha256(code.encode()).hexdigest()[:12], "reason": result.get("error")})
+    return results, skipped
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codes", default="", help="逗号分隔代码；为空时从仓库确定性抽样")
     parser.add_argument("--per-bucket", type=int, default=20, help="主板/双创/北交所/美股各抽样股票数")
     parser.add_argument("--stride", type=int, default=5, help="走查步长")
     parser.add_argument("--max-windows", type=int, default=16, help="单股最多走查窗口")
+    parser.add_argument("--holdout-ratio", type=float, default=0.30, help="仅用于验证、不参与校正的股票比例")
     parser.add_argument(
         "--output",
         default=str(REPO_ROOT / "data" / "kronos_horizon_calibration.json"),
@@ -85,48 +111,57 @@ def main() -> int:
     codes = [code.strip() for code in args.codes.split(",") if code.strip()]
     if not codes:
         codes = _select_codes(args.per_bucket)
+    codes = sorted(dict.fromkeys(codes), key=lambda code: hashlib.sha256(code.encode()).hexdigest())
+    holdout_ratio = max(0.0, min(float(args.holdout_ratio), 0.6))
+    holdout_count = int(round(len(codes) * holdout_ratio))
+    if holdout_count > 0 and holdout_count >= len(codes):
+        holdout_count = len(codes) - 1
+    train_codes = codes[: len(codes) - holdout_count]
+    holdout_codes = codes[len(codes) - holdout_count :]
 
-    results: list[dict] = []
-    skipped: list[dict] = []
-    for code in codes:
-        frame = _load_warehouse_history(code)
-        if frame is None or frame.empty:
-            skipped.append({"code": code, "reason": "history_unavailable"})
-            continue
-        if "date" in frame.columns:
-            frame = frame.rename(columns={"date": "timestamps"})
-        result = backtest_horizon_history(
-            frame,
-            stock_code=code,
-            stride=args.stride,
-            max_windows=args.max_windows,
-        )
-        result["market_bucket"] = market_bucket(code)
-        if result.get("success"):
-            results.append(result)
-        else:
-            skipped.append({"code": code, "reason": result.get("error")})
-
-    payload = build_payload(results)
+    train_results, train_skipped = _run_backtests(train_codes, args.stride, args.max_windows)
+    validation_results, validation_skipped = _run_backtests(holdout_codes, args.stride, args.max_windows)
+    payload = build_payload(train_results)
+    validation_payload = build_payload(validation_results)
     payload["meta"]["requested"] = len(codes)
-    payload["meta"]["completed"] = len(results)
-    payload["meta"]["skipped"] = skipped[:50]
+    payload["meta"]["training_stocks"] = len(train_results)
+    payload["meta"]["validation_stocks"] = len(validation_results)
+    payload["meta"]["skipped"] = (train_skipped + validation_skipped)[:50]
+    payload["meta"]["holdout_ratio"] = holdout_ratio
+    payload["meta"]["holdout"] = {
+        "global": validation_payload.get("global", {}),
+        "buckets": validation_payload.get("buckets", {}),
+        "drift_pp": {
+            horizon: round(
+                float((validation_payload.get("global", {}).get(horizon) or {}).get("direction_accuracy") or 0.0)
+                - float((payload.get("global", {}).get(horizon) or {}).get("direction_accuracy") or 0.0),
+                2,
+            )
+            for horizon in sorted(set(payload.get("global", {})) | set(validation_payload.get("global", {})))
+        },
+    }
+    payload["meta"]["active"] = bool(
+        train_results
+        and sum(int((metrics or {}).get("samples") or 0) for metrics in payload.get("global", {}).values()) >= 300
+    )
     output = Path(args.output)
     _write_atomic(output, payload)
 
     print(json.dumps({
         "output": str(output),
         "requested": len(codes),
-        "completed": len(results),
-        "skipped": len(skipped),
+        "training_stocks": len(train_results),
+        "validation_stocks": len(validation_results),
+        "skipped": len(train_skipped) + len(validation_skipped),
         "global": payload.get("global", {}),
         "buckets": {
             bucket: metrics
             for bucket, metrics in (payload.get("buckets") or {}).items()
         },
         "contexts": len(payload.get("contexts") or {}),
+        "holdout_drift_pp": payload["meta"]["holdout"]["drift_pp"],
     }, ensure_ascii=False, indent=2))
-    return 0 if results else 1
+    return 0 if payload["meta"]["active"] else 1
 
 
 if __name__ == "__main__":

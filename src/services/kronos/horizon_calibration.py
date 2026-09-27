@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import os
 import time
@@ -160,6 +161,7 @@ def build_payload(results: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
     bucket_rows: Dict[str, Dict[str, list[Dict[str, Any]]]] = {}
     context_rows: Dict[str, Dict[str, list[Dict[str, Any]]]] = {}
     codes: list[str] = []
+    bucket_distribution: Dict[str, int] = {}
 
     for result in results:
         if not result or not result.get("success"):
@@ -168,6 +170,7 @@ def build_payload(results: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
         if code:
             codes.append(code)
         bucket = market_bucket(code)
+        bucket_distribution[bucket] = bucket_distribution.get(bucket, 0) + 1
         bucket_rows.setdefault(bucket, {})
         for horizon, metrics in (result.get("horizons") or {}).items():
             if not isinstance(metrics, dict):
@@ -179,12 +182,20 @@ def build_payload(results: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
                 composite_key = f"{bucket}|{context_key}"
                 context_rows.setdefault(composite_key, {}).setdefault(str(horizon), []).append(metrics)
 
+    fingerprint_source = "\n".join(sorted(codes)).encode("utf-8")
     return {
         "meta": {
             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "stocks": len(codes),
-            "codes": codes[:200],
             "method": "deterministic_walk_forward",
+            "sample_fingerprint": hashlib.sha256(fingerprint_source).hexdigest()[:16],
+            "bucket_distribution": dict(sorted(bucket_distribution.items())),
+            "thresholds": {
+                "global_min_samples": 100,
+                "bucket_min_samples": 50,
+                "context_min_samples": 30,
+            },
+            "active": bool(codes),
         },
         "global": {
             horizon: _weighted_metrics(rows)
@@ -229,7 +240,7 @@ def get_correction(
 ) -> Dict[str, Any]:
     """读取指定股票/周期校正，按上下文逐级回退。"""
     payload = _load()
-    if not payload:
+    if not payload or not bool((payload.get("meta") or {}).get("active", True)):
         return derive_correction({})
     key = f"{int(horizon)}d"
     bucket = market_bucket(stock_code)
@@ -237,12 +248,21 @@ def get_correction(
     trend_key = trend if trend in ("up", "down", "range") else "all"
     contexts = payload.get("contexts") or {}
     bucket_metrics = (payload.get("buckets") or {}).get(bucket) or {}
+    thresholds = (payload.get("meta") or {}).get("thresholds") or {}
+
+    def _qualified(metrics: Optional[Dict[str, Any]], minimum: int) -> Optional[Dict[str, Any]]:
+        if not metrics:
+            return None
+        if int(metrics.get("samples") or 0) < int(minimum):
+            return None
+        return metrics
+
     metrics = (
-        (contexts.get(f"{bucket}|{vol}|{trend_key}") or {}).get(key)
-        or (contexts.get(f"{bucket}|{vol}|all") or {}).get(key)
-        or (contexts.get(f"{bucket}|all_vol|{trend_key}") or {}).get(key)
-        or bucket_metrics.get(key)
-        or (payload.get("global") or {}).get(key)
+        _qualified((contexts.get(f"{bucket}|{vol}|{trend_key}") or {}).get(key), int(thresholds.get("context_min_samples", 30)))
+        or _qualified((contexts.get(f"{bucket}|{vol}|all") or {}).get(key), int(thresholds.get("context_min_samples", 30)))
+        or _qualified((contexts.get(f"{bucket}|all_vol|{trend_key}") or {}).get(key), int(thresholds.get("context_min_samples", 30)))
+        or _qualified(bucket_metrics.get(key), int(thresholds.get("bucket_min_samples", 50)))
+        or _qualified((payload.get("global") or {}).get(key), int(thresholds.get("global_min_samples", 100)))
         or {}
     )
     return derive_correction(metrics)
