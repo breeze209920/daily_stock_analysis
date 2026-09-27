@@ -30,6 +30,7 @@ from src.stock_platform.security import create_session_token, verify_session_tok
 from api.v1.endpoints.platform_auth import (
     _load_authorization_notice,
     _load_membership_notice,
+    _max_sessions_from_license_payload,
     _registration_status,
 )
 import api.v1.endpoints.platform_auth as platform_auth_module
@@ -1963,3 +1964,10 @@ def test_published_notice_prefers_newer_remote_over_stale_local(
 
     assert notice.title == "新会员公告"
     assert notice.content == "新内容"
+
+
+def test_license_max_sessions_accepts_camel_case_response() -> None:
+    assert _max_sessions_from_license_payload({"maxSessions": 3}) == 3
+    assert _max_sessions_from_license_payload(
+        {"LicenseInfo": {"maxSessions": 4}}
+    ) == 4

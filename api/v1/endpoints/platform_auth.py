@@ -148,13 +148,9 @@ def _session_token_for(
 def _max_sessions_from_license_payload(payload: object) -> int:
     if not isinstance(payload, dict):
         return 1
-    license_info = payload.get("LicenseInfo") or payload.get("licenseInfo")
+    license_info = _field(payload, "LicenseInfo")
     source = license_info if isinstance(license_info, dict) else payload
-    value = (
-        source.get("MaxSessions")
-        if isinstance(source, dict)
-        else None
-    )
+    value = _field(source, "MaxSessions") if isinstance(source, dict) else None
     return normalize_session_limit(value if value is not None else 1)
 
 
