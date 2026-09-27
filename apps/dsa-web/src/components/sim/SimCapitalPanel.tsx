@@ -32,6 +32,8 @@ const sourceLabel = (source: string): string => {
   return '';
 };
 
+const CASH_AMOUNT_PRESETS = [10000, 50000, 100000, 500000];
+
 const ledgerDetail = (item: SimLedgerEntry): string => {
   const side = item.side === 'buy' ? '买入' : item.side === 'sell' ? '卖出' : '';
   if (item.eventType === 'freeze') {
@@ -172,7 +174,10 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
   };
 
   useEffect(() => {
-    void loadLedger(account.id);
+    const timer = window.setTimeout(() => {
+      void loadLedger(account.id);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [account.id]);
 
   const confirmCash = async () => {
@@ -260,6 +265,28 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
             <div className="text-xs leading-5 text-muted-text sm:col-span-2 xl:col-span-1 xl:pb-2">
               提交后立即写入下方流水，账户余额由全局资产条同步展示。
             </div>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-caption text-muted-text">常用金额</span>
+            {CASH_AMOUNT_PRESETS.map((amount) => (
+              <Button
+                key={amount}
+                size="xsm"
+                variant="ghost"
+                onClick={() => setCashAmount(String(amount))}
+              >
+                {amount >= 10000 ? `${amount / 10000} 万` : amount}
+              </Button>
+            ))}
+            {cashDirection === 'withdraw' ? (
+              <Button
+                size="xsm"
+                variant="ghost"
+                onClick={() => setCashAmount(String(account.equity?.cashAvailable ?? account.cashAvailable))}
+              >
+                全部可用
+              </Button>
+            ) : null}
           </div>
         </div>
         <p className="mt-3 text-xs leading-5 text-secondary-text">

@@ -11,6 +11,7 @@ import { Select } from '../common/Select';
 import { formatDateTime, formatNumber } from '../../utils/format';
 import type { SimBacktest, SimStrategyCatalogItem } from '../../types/sim';
 import { Cell, DataTable, pnlClass, Row, SideTag, SimMetricStrip, SimSection } from './shared';
+import { SIM_STRATEGY_PRESETS } from './referencePresets';
 
 interface SimBacktestPanelProps {
   accountId: number | null;
@@ -21,6 +22,7 @@ export const SimBacktestPanel: React.FC<SimBacktestPanelProps> = ({ accountId })
   const [runs, setRuns] = useState<SimBacktest[]>([]);
   const [selected, setSelected] = useState<SimBacktest | null>(null);
   const [strategyType, setStrategyType] = useState('');
+  const [presetId, setPresetId] = useState('');
   const [symbol, setSymbol] = useState('000001');
   const [capital, setCapital] = useState('100000');
   const [stopLoss, setStopLoss] = useState('8');
@@ -57,11 +59,15 @@ export const SimBacktestPanel: React.FC<SimBacktestPanelProps> = ({ accountId })
   }, []);
 
   useEffect(() => {
-    void load();
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [load]);
 
   const pickType = (value: string) => {
     setStrategyType(value);
+    setPresetId('');
     const meta = catalog.find((item) => item.type === value);
     setParams(Object.fromEntries(Object.entries(meta?.defaults ?? {}).map(([k, v]) => [k, String(v)])));
   };
@@ -86,6 +92,16 @@ export const SimBacktestPanel: React.FC<SimBacktestPanelProps> = ({ accountId })
     } finally {
       setBusy(false);
     }
+  };
+
+  const applyPreset = (presetId: string) => {
+    const preset = SIM_STRATEGY_PRESETS.find((item) => item.id === presetId);
+    if (!preset) return;
+    setPresetId(presetId);
+    setStrategyType(preset.strategyType);
+    setParams(Object.fromEntries(Object.entries(preset.params).map(([key, value]) => [key, String(value)])));
+    setStopLoss(String(Math.round(preset.stopLossPct * 100)));
+    setTakeProfit(String(Math.round(preset.takeProfitPct * 100)));
   };
 
   const openRun = async (runId: number) => {
@@ -124,7 +140,19 @@ export const SimBacktestPanel: React.FC<SimBacktestPanelProps> = ({ accountId })
         icon={FlaskConical}
         tone="primary"
       >
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-7">
+          <Select
+            label="参考方案"
+            value={presetId}
+            onChange={applyPreset}
+            options={[
+              { value: '', label: '自定义' },
+              ...SIM_STRATEGY_PRESETS.map((item) => ({
+                value: item.id,
+                label: item.label,
+              })),
+            ]}
+          />
           <Select
             label="策略"
             value={strategyType}

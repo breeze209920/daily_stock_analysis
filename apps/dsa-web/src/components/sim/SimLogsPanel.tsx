@@ -61,23 +61,50 @@ const statusVariant = (status: string): 'success' | 'warning' | 'danger' => {
   return 'danger';
 };
 
+interface SignalDecisionStats {
+  entryPassed: number;
+  entryBlocked: number;
+  exitTriggered: number;
+}
+
+const signalDecisionStats = (signals: SimAutoLog['signals']): SignalDecisionStats => {
+  let entryPassed = 0;
+  let entryBlocked = 0;
+  let exitTriggered = 0;
+  signals.forEach((signal) => {
+    const indicators = signal.indicators ?? {};
+    const entry = (indicators.entry_timing ?? {}) as Record<string, unknown>;
+    const exit = (indicators.exit_decision ?? {}) as Record<string, unknown>;
+    if (entry.passed === true) entryPassed += 1;
+    if (entry.blocked === true) entryBlocked += 1;
+    if (exit.triggered === true) exitTriggered += 1;
+  });
+  return { entryPassed, entryBlocked, exitTriggered };
+};
+
 const exportLogs = (logs: SimAutoLog[]) => {
   const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-  const rows = logs.map((log) => [
-    log.createdAt,
-    TRIGGER_LABEL[log.trigger] ?? log.trigger,
-    log.status,
-    log.tradeDate,
-    log.universeSize,
-    log.candidateCount,
-    log.signalCount,
-    log.executedCount,
-    log.filledCount,
-    log.errorCount,
-    log.summary,
-  ]);
+  const rows = logs.map((log) => {
+    const decisions = signalDecisionStats(log.signals);
+    return [
+      log.createdAt,
+      TRIGGER_LABEL[log.trigger] ?? log.trigger,
+      log.status,
+      log.tradeDate,
+      log.universeSize,
+      log.candidateCount,
+      log.signalCount,
+      decisions.entryPassed,
+      decisions.entryBlocked,
+      decisions.exitTriggered,
+      log.executedCount,
+      log.filledCount,
+      log.errorCount,
+      log.summary,
+    ];
+  });
   const csv = [
-    ['时间', '触发', '状态', '快照日期', '全市场', '候选', '信号', '委托', '成交', '失败', '摘要'],
+    ['时间', '触发', '状态', '快照日期', '全市场', '候选', '信号', '买点通过', '买点拦截', '风控卖出', '委托', '成交', '失败', '摘要'],
     ...rows,
   ].map((row) => row.map(escape).join(',')).join('\n');
   const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
@@ -118,7 +145,10 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
   }, [accountId, status, trigger]);
 
   useEffect(() => {
-    void load();
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [load, refreshToken]);
 
   const summary = useMemo(() => {
@@ -259,11 +289,12 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
 
         {logs.length ? (
           <DataTable
-            head={['时间', '触发 / 状态', '快照', '候选', '信号', '委托', '成交', '失败', '本轮摘要', '']}
-            minWidthClass="min-w-[1080px]"
+            head={['时间', '触发 / 状态', '快照', '候选', '信号', '决策命中', '委托', '成交', '失败', '本轮摘要', '']}
+            minWidthClass="min-w-[1180px]"
           >
             {logs.map((log) => {
               const expanded = expandedId === log.id;
+              const decisions = signalDecisionStats(log.signals);
               return (
                 <Fragment key={log.id}>
                   <Row
@@ -279,6 +310,10 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                     <Cell className="text-secondary-text">{log.tradeDate || '-'}</Cell>
                     <Cell>{log.candidateCount}</Cell>
                     <Cell>{log.signalCount}</Cell>
+                    <Cell className="text-secondary-text">
+                      通过 {decisions.entryPassed} · 拦截 {decisions.entryBlocked}
+                      {decisions.exitTriggered ? ` · 卖出 ${decisions.exitTriggered}` : ''}
+                    </Cell>
                     <Cell>{log.executedCount}</Cell>
                     <Cell className={log.filledCount ? 'text-danger' : ''}>{log.filledCount}</Cell>
                     <Cell className={log.errorCount ? 'text-warning' : 'text-secondary-text'}>
@@ -299,7 +334,7 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                   </Row>
                   {expanded ? (
                     <tr className="border-t border-border/40 bg-background/35">
-                      <td colSpan={10} className="px-4 py-4">
+                      <td colSpan={11} className="px-4 py-4">
                         <div className="grid gap-4 xl:grid-cols-2">
                           <section className="rounded-lg border border-border/50 p-3">
                             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -313,8 +348,13 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                                     key={candidate.code}
                                     className="rounded-lg border border-border/50 bg-card/60 px-2.5 py-2 text-xs"
                                   >
-                                    <SymbolLink code={candidate.code} name={candidate.name} />
-                                    <span className="ml-1 text-secondary-text">{candidate.name}</span>
+                                    <div className="flex items-center gap-2">
+                                      <SymbolLink code={candidate.code} name={candidate.name} />
+                                      <span className="text-secondary-text">{candidate.name}</span>
+                                      <Tag color={(candidate.entryScore ?? 0) >= 75 ? 'success' : (candidate.entryScore ?? 0) >= 55 ? 'processing' : 'default'}>
+                                        买点 {(candidate.entryScore ?? 0).toFixed(1)}
+                                      </Tag>
+                                    </div>
                                     <div className="mt-1 text-caption text-muted-text">
                                       概率 {formatNumber(candidate.probabilityPct, 1)}% · 盈亏比{' '}
                                       {formatNumber(candidate.riskRewardRatio, 2)} · 趋势{' '}
@@ -335,23 +375,45 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                             </div>
                             {log.signals.length ? (
                               <ul className="mt-2 divide-y divide-border/40">
-                                {log.signals.map((signal) => (
-                                  <li
-                                    key={`${signal.id}-${signal.symbol}-${signal.action}`}
-                                    className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
-                                  >
-                                    <span>
-                                      <SymbolLink code={signal.symbol} />
-                                      <Tag color={signal.action === 'buy' ? 'red' : signal.action === 'sell' ? 'green' : 'default'}>
-                                        {signal.action}
-                                      </Tag>
-                                      <span className="ml-2 text-secondary-text">{signal.reason}</span>
-                                    </span>
-                                    <span className="text-muted-text">
-                                      {formatNumber(signal.quantity, 0)} @ {formatNumber(signal.price)}
-                                    </span>
-                                  </li>
-                                ))}
+                                {log.signals.map((signal) => {
+                                  const entry = (signal.indicators?.entry_timing ?? {}) as Record<string, unknown>;
+                                  const exit = (signal.indicators?.exit_decision ?? {}) as Record<string, unknown>;
+                                  const blockers = Array.isArray(entry.blockers)
+                                    ? entry.blockers.map(String).join('；')
+                                    : '';
+                                  return (
+                                    <li
+                                      key={`${signal.id}-${signal.symbol}-${signal.action}`}
+                                      className="flex flex-wrap items-start justify-between gap-2 py-2 text-xs"
+                                    >
+                                      <span className="min-w-0 flex-1">
+                                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                                          <SymbolLink code={signal.symbol} />
+                                          <Tag color={signal.action === 'buy' ? 'red' : signal.action === 'sell' ? 'green' : 'default'}>
+                                            {signal.action}
+                                          </Tag>
+                                          {entry.entry_score !== undefined ? (
+                                            <Tag color={entry.passed === true ? 'success' : 'default'}>
+                                              买点 {Number(entry.entry_score).toFixed(1)}
+                                            </Tag>
+                                          ) : null}
+                                          {exit.triggered === true ? (
+                                            <Tag color="warning">{String(exit.condition || '风控卖出')}</Tag>
+                                          ) : null}
+                                        </span>
+                                        <span className="mt-1 block text-secondary-text">{signal.reason}</span>
+                                        {blockers ? (
+                                          <span className="mt-1 block text-caption text-muted-text">
+                                            拦截：{blockers}
+                                          </span>
+                                        ) : null}
+                                      </span>
+                                      <span className="shrink-0 text-muted-text">
+                                        {formatNumber(signal.quantity, 0)} @ {formatNumber(signal.price)}
+                                      </span>
+                                    </li>
+                                  );
+                                })}
                               </ul>
                             ) : (
                               <p className="mt-2 text-xs text-secondary-text">本轮未产生交易信号。</p>
@@ -366,6 +428,9 @@ export const SimLogsPanel: React.FC<SimLogsPanelProps> = ({ accountId, refreshTo
                             <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-secondary-text">
                               <span>委托 {log.executedCount} 笔</span>
                               <span>成交 {log.filledCount} 笔</span>
+                              <span>买点通过 {decisions.entryPassed} 条</span>
+                              <span>买点拦截 {decisions.entryBlocked} 条</span>
+                              <span>风控卖出 {decisions.exitTriggered} 条</span>
                               <span>做T开仓 {log.t0Opened} 次</span>
                               <span>做T闭环 {log.t0Closed} 次</span>
                             </div>

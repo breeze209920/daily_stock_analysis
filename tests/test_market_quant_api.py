@@ -37,7 +37,11 @@ def _reset_auth() -> None:
 def _isolate_auth():
     os.environ["ENV_FILE"] = str(_ENV_FILE)
     _reset_auth()
-    yield
+    with patch("api.middlewares.auth.is_auth_enabled", return_value=False), patch(
+        "api.middlewares.auth._platform_auth_enabled",
+        return_value=False,
+    ):
+        yield
     _reset_auth()
 
 
@@ -98,11 +102,14 @@ def _snapshot() -> dict:
 
 
 def test_market_quant_overview_slices_top_n() -> None:
-    from api.v1.endpoints.market_quant import market_quant_overview
-
+    if create_app is None:  # pragma: no cover
+        return
+    client = TestClient(create_app())
     with patch("api.v1.endpoints.market_quant.get_market_quant_snapshot", return_value=_snapshot()):
-        body = market_quant_overview(top_n=1, min_price=100, max_price=102, force=False)
+        response = client.get("/api/v1/market-quant/overview?top_n=1&min_price=100&max_price=102")
 
+    assert response.status_code == 200
+    body = response.json()
     assert body["success"] is True
     assert body["top_n"] == 1
     assert "universe" not in body
@@ -112,15 +119,17 @@ def test_market_quant_overview_slices_top_n() -> None:
 
 
 def test_market_quant_refresh_starts_background_job() -> None:
-    from api.v1.endpoints.market_quant import market_quant_refresh
-
+    if create_app is None:  # pragma: no cover
+        return
+    client = TestClient(create_app())
     with patch(
         "api.v1.endpoints.market_quant.refresh_market_quant_snapshot",
         return_value={"success": True, "status": "refreshing"},
     ) as refresh:
-        body = market_quant_refresh()
+        response = client.post("/api/v1/market-quant/refresh")
 
-    assert body["status"] == "refreshing"
+    assert response.status_code == 200
+    assert response.json()["status"] == "refreshing"
     refresh.assert_called_once_with(
         force=True,
         async_refresh=True,
@@ -129,8 +138,9 @@ def test_market_quant_refresh_starts_background_job() -> None:
 
 
 def test_market_quant_stock_detail() -> None:
-    from api.v1.endpoints.market_quant import market_quant_stock
-
+    if create_app is None:  # pragma: no cover
+        return
+    client = TestClient(create_app())
     detail = {
         "success": True,
         "code": "600519",
@@ -138,6 +148,7 @@ def test_market_quant_stock_detail() -> None:
         "stock": _snapshot()["rankings"]["overnight_value"][0],
     }
     with patch("api.v1.endpoints.market_quant.get_market_quant_stock", return_value=detail):
-        body = market_quant_stock("600519")
+        response = client.get("/api/v1/market-quant/stocks/600519")
 
-    assert body["stock"]["code"] == "600519"
+    assert response.status_code == 200
+    assert response.json()["stock"]["code"] == "600519"

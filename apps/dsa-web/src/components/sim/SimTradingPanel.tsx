@@ -30,6 +30,7 @@ interface SimTradingPanelProps {
 }
 
 type TradeRecordTab = 'positions' | 'orders' | 'trades';
+const QUANTITY_PRESETS = [100, 200, 500, 1000];
 
 export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, accountName, onChanged }) => {
   const [positions, setPositions] = useState<SimPosition[]>([]);
@@ -69,7 +70,10 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
   }, [accountId]);
 
   useEffect(() => {
-    void load();
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [load]);
 
   const submitOrder = async () => {
@@ -142,6 +146,19 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
     }
   };
 
+  const prefillOrder = (
+    nextSymbol: string,
+    nextSide: 'buy' | 'sell',
+    nextQuantity: number,
+    nextReason: string,
+  ) => {
+    setSymbol(nextSymbol);
+    setSide(nextSide);
+    setOrderType('market');
+    setQuantity(String(Math.max(100, Math.floor(nextQuantity / 100) * 100)));
+    setReason(nextReason);
+  };
+
   if (!accountId) {
     return <InlineAlert variant="info" message="请先在「资金管理」中创建并选择模拟账户。" />;
   }
@@ -195,6 +212,20 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
             disabled={orderType !== 'limit'}
           />
           <Input label="理由（可选）" value={reason} onChange={(event) => setReason(event.target.value)} />
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <span className="text-caption text-muted-text">快捷数量</span>
+          {QUANTITY_PRESETS.map((item) => (
+            <Button
+              key={item}
+              size="xsm"
+              variant="ghost"
+              onClick={() => setQuantity(String(item))}
+            >
+              {item} 股
+            </Button>
+          ))}
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -264,10 +295,10 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
         </div>
         {recordTab === 'positions' ? (
           <DataTable
-            head={['代码', '名称', '持仓', '可卖', '成本', '现价', '市值', '浮动盈亏', '盈亏比例']}
+            head={['代码', '名称', '持仓', '可卖', '成本', '现价', '市值', '浮动盈亏', '盈亏比例', '快捷操作']}
             isEmpty={!positions.length}
             empty="暂无持仓，可先在上方提交买入委托"
-            minWidthClass="min-w-[760px]"
+            minWidthClass="min-w-[940px]"
           >
             {positions.map((item) => (
               <Row key={item.id}>
@@ -280,6 +311,45 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
                 <Cell>{formatNumber(item.marketValue)}</Cell>
                 <Cell className={pnlClass(item.unrealizedPnl)}>{formatNumber(item.unrealizedPnl)}</Cell>
                 <Cell className={pnlClass(item.pnlPct)}>{item.pnlPct.toFixed(2)}%</Cell>
+                <Cell>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="xsm"
+                      variant="ghost"
+                      onClick={() => prefillOrder(item.symbol, 'buy', 100, `给 ${item.name || item.symbol} 加仓`)}
+                    >
+                      加仓 100
+                    </Button>
+                    {item.availableQuantity > 0 ? (
+                      <>
+                        <Button
+                          size="xsm"
+                          variant="ghost"
+                          onClick={() => prefillOrder(
+                            item.symbol,
+                            'sell',
+                            item.availableQuantity / 2,
+                            `卖出 ${item.name || item.symbol} 半仓`,
+                          )}
+                        >
+                          卖半仓
+                        </Button>
+                        <Button
+                          size="xsm"
+                          variant="danger-subtle"
+                          onClick={() => prefillOrder(
+                            item.symbol,
+                            'sell',
+                            item.availableQuantity,
+                            `卖出 ${item.name || item.symbol} 全部可卖持仓`,
+                          )}
+                        >
+                          全卖
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                </Cell>
               </Row>
             ))}
           </DataTable>

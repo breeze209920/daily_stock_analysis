@@ -258,6 +258,11 @@ router.include_router(
     tags=["Youzi"],
 )
 router.include_router(
+    market_quant.router,
+    prefix="/market-quant",
+    tags=["Market Quant"],
+)
+router.include_router(
     short_term_review.router,
     prefix="/short-term-review",
     tags=["Short Term Review"],

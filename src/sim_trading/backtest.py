@@ -24,6 +24,8 @@ from src.sim_trading.accounts import (
     to_money,
 )
 from src.sim_trading.database import get_sim_database
+from src.sim_trading.entry_timing import evaluate_entry_timing
+from src.sim_trading.exit_policy import evaluate_exit_decision
 from src.sim_trading.models import SimBacktestRun, iso_utc
 from src.sim_trading.pricing import fetch_daily_frame
 from src.sim_trading.strategies import STRATEGY_CATALOG, evaluate_signal
@@ -190,7 +192,11 @@ class SimBacktestService:
 
             if pending is not None and open_price > 0:
                 if pending == "buy" and quantity == 0:
-                    budget = float(cash)
+                    max_position_pct = max(
+                        0.01,
+                        min(1.0, to_float((params or {}).get("max_position_pct") or 1.0)),
+                    )
+                    budget = float(cash) * max_position_pct
                     # 预留费用后再算手数，避免因佣金导致资金不足
                     lots = _lot_quantity(budget / 1.002, open_price)
                     if lots > 0:
@@ -219,10 +225,15 @@ class SimBacktestService:
 
             # 收盘后：先风控，再策略信号
             if quantity > 0 and avg_cost > 0:
-                pnl_pct = close_price / avg_cost - 1
-                if stop_loss_pct > 0 and pnl_pct <= -stop_loss_pct:
-                    pending = "sell"
-                elif take_profit_pct > 0 and pnl_pct >= take_profit_pct:
+                exit_decision = evaluate_exit_decision(
+                    frame=frame.iloc[: index + 1],
+                    avg_cost=avg_cost,
+                    current_price=close_price,
+                    stop_loss_pct=stop_loss_pct,
+                    take_profit_pct=take_profit_pct,
+                    params=params,
+                )
+                if exit_decision.get("triggered"):
                     pending = "sell"
             if pending is None and index >= 30:
                 window = frame.iloc[: index + 1]
@@ -234,7 +245,12 @@ class SimBacktestService:
                     has_position=quantity > 0,
                 )
                 if signal["action"] == "buy" and quantity == 0:
-                    pending = "buy"
+                    entry_decision = evaluate_entry_timing(
+                        frame=window,
+                        params=params,
+                    )
+                    if entry_decision["passed"]:
+                        pending = "buy"
                 elif signal["action"] == "sell" and quantity > 0:
                     pending = "sell"
 

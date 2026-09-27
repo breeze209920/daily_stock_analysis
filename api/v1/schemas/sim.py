@@ -297,6 +297,14 @@ class SimAutoConfigRequest(BaseModel):
     max_amplitude_pct: Optional[float] = Field(None, gt=0, le=50)
     max_turnover_rate: Optional[float] = Field(None, gt=0, le=100)
     max_change_pct: Optional[float] = Field(None, gt=0, le=50)
+    max_total_position_pct: Optional[float] = Field(None, gt=0, le=1.0)
+    entry_timing_enabled: Optional[bool] = None
+    entry_min_score: Optional[float] = Field(None, ge=0, le=100)
+    entry_max_day_gain_pct: Optional[float] = Field(None, ge=0, le=20)
+    entry_max_percentile: Optional[float] = Field(None, gt=0, le=1.0)
+    trailing_take_profit_enabled: Optional[bool] = None
+    trailing_take_profit_trigger_pct: Optional[float] = Field(None, ge=0, le=5.0)
+    trailing_take_profit_drawdown_pct: Optional[float] = Field(None, gt=0, le=1.0)
     # 自动做 T（T+0 日内高抛低吸）
     t0_enabled: Optional[bool] = None
     t0_high_pct: Optional[float] = Field(None, gt=0.5, le=1.0)
@@ -355,6 +363,9 @@ class SimAutoCandidateItem(BaseModel):
     risk_level: str = ""
     grade: str = ""
     score: float = 0.0
+    entry_score: float = 0.0
+    entry_label: str = ""
+    entry_reasons: list[str] = Field(default_factory=list)
     reason: str = ""
 
 
@@ -369,6 +380,8 @@ class SimAutoStatusResponse(BaseModel):
     universe_mode: str = "auto"
     universe_size: int = 10
     risk_limits: dict[str, float] = Field(default_factory=dict)
+    entry_policy: dict[str, Any] = Field(default_factory=dict)
+    exit_policy: dict[str, Any] = Field(default_factory=dict)
     t0: dict[str, Any] = Field(default_factory=dict)
     candidates: list[SimAutoCandidateItem] = Field(default_factory=list)
     snapshot: dict[str, Any] = Field(default_factory=dict)

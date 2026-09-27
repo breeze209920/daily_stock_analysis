@@ -17,6 +17,18 @@ from src.sim_trading.accounts import SimAccountError, to_float
 from src.sim_trading.database import get_sim_database
 from src.sim_trading.models import SimStrategy, SimStrategySignal, iso_utc, utcnow_naive
 
+DEFAULT_EXECUTION_PARAMS: dict[str, Any] = {
+    # 1/0 以兼容前端统一按数值参数渲染；后端布尔解析同时接受 bool 与 1/0。
+    "entry_timing_enabled": 1,
+    "entry_min_score": 55.0,
+    "entry_max_day_gain_pct": 4.0,
+    "entry_max_percentile": 0.65,
+    "trailing_take_profit_enabled": 1,
+    "trailing_take_profit_trigger_pct": 0.08,
+    "trailing_take_profit_drawdown_pct": 0.04,
+    "max_position_pct": 1.0,
+}
+
 STRATEGY_CATALOG: dict[str, dict[str, Any]] = {
     "ma_cross": {
         "label": "均线金叉/死叉",
@@ -63,13 +75,14 @@ STRATEGY_CATALOG: dict[str, dict[str, Any]] = {
 def catalog_payload() -> list[dict[str, Any]]:
     return [
         {"type": key, "label": meta["label"], "description": meta["description"],
-         "defaults": meta["defaults"]}
+         "defaults": {**DEFAULT_EXECUTION_PARAMS, **meta["defaults"]}}
         for key, meta in STRATEGY_CATALOG.items()
     ]
 
 
 def _merged_params(strategy_type: str, params: Optional[dict[str, Any]]) -> dict[str, Any]:
-    defaults = dict(STRATEGY_CATALOG.get(strategy_type, {}).get("defaults") or {})
+    defaults = dict(DEFAULT_EXECUTION_PARAMS)
+    defaults.update(STRATEGY_CATALOG.get(strategy_type, {}).get("defaults") or {})
     for key, value in (params or {}).items():
         defaults[key] = value
     return defaults

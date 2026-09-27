@@ -261,6 +261,9 @@ export interface SimAutoCandidate {
   riskLevel: string;
   grade: string;
   score: number;
+  entryScore?: number;
+  entryLabel?: string;
+  entryReasons?: string[];
   reason: string;
 }
 
@@ -283,6 +286,8 @@ export interface SimAutoStatus {
   universeMode: 'auto' | 'manual' | string;
   universeSize: number;
   riskLimits: SimAutoRiskLimits;
+  entryPolicy: SimAutoEntryPolicy;
+  exitPolicy: SimAutoExitPolicy;
   t0: { config: SimT0Config; stats: SimT0Stats };
   candidates: SimAutoCandidate[];
   snapshot: SimAutoSnapshotMeta;
@@ -328,6 +333,19 @@ export interface SimAutoRiskLimits {
   maxAmplitudePct?: number;
   maxTurnoverRate?: number;
   maxChangePct?: number;
+}
+
+export interface SimAutoEntryPolicy {
+  enabled?: boolean;
+  minScore?: number;
+  maxDayGainPct?: number;
+  maxPercentile?: number;
+}
+
+export interface SimAutoExitPolicy {
+  trailingEnabled?: boolean;
+  trailingTriggerPct?: number;
+  trailingDrawdownPct?: number;
 }
 
 /** 自动做 T（T+0 日内高抛低吸）配置 */
@@ -425,6 +443,14 @@ export interface SimAutoConfig {
   maxAmplitudePct?: number;
   maxTurnoverRate?: number;
   maxChangePct?: number;
+  maxTotalPositionPct?: number;
+  entryTimingEnabled?: boolean;
+  entryMinScore?: number;
+  entryMaxDayGainPct?: number;
+  entryMaxPercentile?: number;
+  trailingTakeProfitEnabled?: boolean;
+  trailingTakeProfitTriggerPct?: number;
+  trailingTakeProfitDrawdownPct?: number;
   t0Enabled?: boolean;
   t0HighPct?: number;
   t0LowPct?: number;

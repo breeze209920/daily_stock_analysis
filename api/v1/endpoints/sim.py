@@ -47,6 +47,11 @@ from src.sim_trading.analysis import analyze_symbol
 from src.sim_trading.auto_logs import SimAutoLogService
 from src.sim_trading.auto_trader import SimAutoTrader
 from src.sim_trading.backtest import SimBacktestService
+from src.sim_trading.entry_timing import entry_timing_policy
+from src.sim_trading.exit_policy import (
+    DEFAULT_TRAILING_DRAWDOWN_PCT,
+    DEFAULT_TRAILING_TRIGGER_PCT,
+)
 from src.sim_trading.orders import SimOrderService
 from src.sim_trading.param_tuning import MIN_IMPROVEMENT_PCT, SimParamTuner
 from src.sim_trading.performance import SimPerformanceService
@@ -142,6 +147,14 @@ _AUTO_PARAM_RESERVED = (
     "max_amplitude_pct",
     "max_turnover_rate",
     "max_change_pct",
+    "max_total_position_pct",
+    "entry_timing_enabled",
+    "entry_min_score",
+    "entry_max_day_gain_pct",
+    "entry_max_percentile",
+    "trailing_take_profit_enabled",
+    "trailing_take_profit_trigger_pct",
+    "trailing_take_profit_drawdown_pct",
     "t0_enabled",
     "t0_high_pct",
     "t0_low_pct",
@@ -217,6 +230,18 @@ def _upsert_auto_config(
         params["max_turnover_rate"] = float(body.max_turnover_rate)
     if body.max_change_pct is not None:
         params["max_change_pct"] = float(body.max_change_pct)
+    for key, value in (
+        ("max_total_position_pct", body.max_total_position_pct),
+        ("entry_timing_enabled", body.entry_timing_enabled),
+        ("entry_min_score", body.entry_min_score),
+        ("entry_max_day_gain_pct", body.entry_max_day_gain_pct),
+        ("entry_max_percentile", body.entry_max_percentile),
+        ("trailing_take_profit_enabled", body.trailing_take_profit_enabled),
+        ("trailing_take_profit_trigger_pct", body.trailing_take_profit_trigger_pct),
+        ("trailing_take_profit_drawdown_pct", body.trailing_take_profit_drawdown_pct),
+    ):
+        if value is not None:
+            params[key] = value
     for key, value in (
         ("t0_enabled", body.t0_enabled),
         ("t0_high_pct", body.t0_high_pct),
@@ -298,6 +323,16 @@ def _auto_status(account_id: int, user_id: int) -> dict:
     configured = [str(code) for code in ((strategy or {}).get("symbols") or []) if str(code)]
     universe_size = int(params.get("universe_size") or DEFAULT_UNIVERSE_SIZE)
     limits = risk_limits(params)
+    entry_policy = entry_timing_policy(params)
+    exit_policy = {
+        "trailing_enabled": bool(params.get("trailing_take_profit_enabled", True)),
+        "trailing_trigger_pct": float(
+            params.get("trailing_take_profit_trigger_pct", DEFAULT_TRAILING_TRIGGER_PCT)
+        ),
+        "trailing_drawdown_pct": float(
+            params.get("trailing_take_profit_drawdown_pct", DEFAULT_TRAILING_DRAWDOWN_PCT)
+        ),
+    }
     scheduler = get_sim_scheduler()
     return {
         "enabled": bool(account.get("auto_enabled")),
@@ -310,6 +345,8 @@ def _auto_status(account_id: int, user_id: int) -> dict:
         "universe_mode": "manual" if configured else "auto",
         "universe_size": universe_size,
         "risk_limits": limits,
+        "entry_policy": entry_policy,
+        "exit_policy": exit_policy,
         "t0": _t0_overview(account_id, user_id),
         "candidates": [] if configured else select_candidates(limit=universe_size, **limits),
         "snapshot": snapshot_meta(),

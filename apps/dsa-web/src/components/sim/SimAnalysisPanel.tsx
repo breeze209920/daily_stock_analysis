@@ -1,6 +1,6 @@
 import type React from 'react';
-import { useState } from 'react';
-import { FlaskConical, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Compass, FlaskConical, Search, ShieldCheck, Target } from 'lucide-react';
 import { simApi } from '../../api/sim';
 import { Button } from '../common/Button';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -77,9 +77,33 @@ export const SimAnalysisPanel: React.FC<SimAnalysisPanelProps> = ({ accountId, o
     }
   };
 
-  const indicators = analysis?.indicators ?? {};
-  const prediction = analysis?.prediction ?? {};
+  const indicators = useMemo(() => analysis?.indicators ?? {}, [analysis?.indicators]);
+  const prediction = useMemo(() => analysis?.prediction ?? {}, [analysis?.prediction]);
   const upProbability = prediction.upProbability ?? null;
+  const reference = useMemo(() => {
+    if (!analysis?.available) return null;
+    const price = Number(analysis.price ?? analysis.lastClose ?? 0);
+    if (!Number.isFinite(price) || price <= 0) return null;
+    const ma5 = Number(indicators.ma5 ?? price);
+    const ma20 = Number(indicators.ma20 ?? price * 0.97);
+    const atr = Number(indicators.atr14 ?? price * 0.025);
+    const buyLow = Math.min(ma20, price * 0.99);
+    const buyHigh = Math.max(ma5, price * 1.01);
+    const stopLoss = Math.max(0.01, price - Math.max(atr * 2, price * 0.04));
+    const targetPrice = Number(prediction.targetPrice3d ?? (price + Math.max(price - stopLoss, price * 0.08) * 2));
+    const probability = upProbability ?? 50;
+    const action = analysis.score >= 20 && probability >= 55
+      ? '偏多观察'
+      : analysis.score <= -20 || probability <= 40
+        ? '回避等待'
+        : '中性跟踪';
+    const positionPct = probability >= 65 && analysis.score >= 20
+      ? 20
+      : probability >= 55 && analysis.score >= 0
+        ? 12
+        : 6;
+    return { price, buyLow, buyHigh, stopLoss, targetPrice, action, positionPct };
+  }, [analysis, indicators, prediction, upProbability]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -149,6 +173,38 @@ export const SimAnalysisPanel: React.FC<SimAnalysisPanelProps> = ({ accountId, o
                     className="h-full rounded-full bg-gradient-to-r from-cyan to-purple"
                     style={{ width: `${Math.max(0, Math.min(100, upProbability))}%` }}
                   />
+                </div>
+              </div>
+            ) : null}
+
+            {reference ? (
+              <div className="mt-4 rounded-lg border border-cyan/20 bg-cyan/5 p-3">
+                <div className="mb-2 flex items-center gap-2 text-sm font-medium text-foreground">
+                  <Compass className="h-4 w-4 text-cyan" />
+                  策略参考
+                  <Tag color={reference.action === '偏多观察' ? 'success' : reference.action === '回避等待' ? 'warning' : 'default'}>
+                    {reference.action}
+                  </Tag>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs lg:grid-cols-4">
+                  <div className="rounded-md bg-background/35 px-2.5 py-2">
+                    <div className="flex items-center gap-1 text-muted-text"><Target className="h-3.5 w-3.5" />参考买区</div>
+                    <div className="mt-1 font-mono text-foreground">
+                      {formatNumber(reference.buyLow)} ~ {formatNumber(reference.buyHigh)}
+                    </div>
+                  </div>
+                  <div className="rounded-md bg-background/35 px-2.5 py-2">
+                    <div className="flex items-center gap-1 text-muted-text"><ShieldCheck className="h-3.5 w-3.5" />防守位</div>
+                    <div className="mt-1 font-mono text-success">{formatNumber(reference.stopLoss)}</div>
+                  </div>
+                  <div className="rounded-md bg-background/35 px-2.5 py-2">
+                    <div className="flex items-center gap-1 text-muted-text"><Target className="h-3.5 w-3.5" />参考目标</div>
+                    <div className="mt-1 font-mono text-danger">{formatNumber(reference.targetPrice)}</div>
+                  </div>
+                  <div className="rounded-md bg-background/35 px-2.5 py-2">
+                    <div className="text-muted-text">参考仓位</div>
+                    <div className="mt-1 font-mono text-foreground">{reference.positionPct}%</div>
+                  </div>
                 </div>
               </div>
             ) : null}

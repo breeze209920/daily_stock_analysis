@@ -261,11 +261,14 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({ accoun
   }, [accountId]);
 
   useEffect(() => {
-    void load();
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [load, refreshToken]);
 
-  const metrics = performance?.metrics ?? {};
-  const stats = performance?.trades;
+  const metrics = useMemo(() => performance?.metrics ?? {}, [performance?.metrics]);
+  const stats = useMemo(() => performance?.trades, [performance?.trades]);
   const t0Stats = t0?.stats;
   const t0Records = useMemo(() => t0?.records ?? [], [t0]);
 
@@ -287,6 +290,26 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({ accoun
     (worst, item) => (!worst || item.pnl < worst.pnl ? item : worst),
     null,
   );
+  const health = useMemo(() => {
+    const totalReturn = Number(metrics.totalReturnPct ?? 0);
+    const maxDrawdown = Number(metrics.maxDrawdownPct ?? 0);
+    const efficiency = maxDrawdown > 0 ? totalReturn / maxDrawdown : totalReturn;
+    const autoPnl = report?.auto.realizedPnl ?? 0;
+    const manualPnl = report?.manual.realizedPnl ?? 0;
+    const autoLead = autoPnl - manualPnl;
+    const winRate = Number(stats?.winRatePct ?? 0);
+    const profitFactor = stats?.profitFactor ?? null;
+    const advice = maxDrawdown >= 15
+      ? '回撤偏高，优先降低单票或总仓位上限'
+      : profitFactor !== null && profitFactor < 1
+        ? '盈亏比低于 1，建议进入参数寻优或缩小交易范围'
+        : winRate > 0 && winRate < 45
+          ? '胜率一般，优先提高买点最低分并收紧追高上限'
+          : totalReturn > 0
+            ? '当前风险收益结构可继续观察，保持样本积累'
+            : '暂未形成正收益，先用回测验证参考方案';
+    return { efficiency, autoPnl, manualPnl, autoLead, advice };
+  }, [metrics, report, stats]);
 
   if (!accountId) {
     return <InlineAlert variant="info" message="请先在「资金管理」中确认模拟账户。" />;
@@ -348,6 +371,48 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({ accoun
           },
         ]}
       />
+
+      <SimSection
+        title="策略体检"
+        subtitle="把收益、回撤、人机执行差异转成可参考的下一步动作"
+        icon={ShieldCheck}
+      >
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-lg border border-border/55 bg-background/28 p-3">
+            <div className="text-labelToken text-muted-text">收益 / 回撤效率</div>
+            <div className={`mt-1 font-mono text-lg font-semibold ${pnlClass(health.efficiency)}`}>
+              {formatNumber(health.efficiency, 2)}
+            </div>
+            <div className="mt-1 text-caption text-secondary-text">
+              大于 1 表示累计收益覆盖最大回撤
+            </div>
+          </div>
+          <div className="rounded-lg border border-border/55 bg-background/28 p-3">
+            <div className="text-labelToken text-muted-text">自动 / 人工已实现</div>
+            <div className="mt-1 flex items-baseline gap-2 font-mono text-lg font-semibold">
+              <span className={pnlClass(health.autoPnl)}>{formatNumber(health.autoPnl)}</span>
+              <span className="text-sm text-muted-text">/</span>
+              <span className={pnlClass(health.manualPnl)}>{formatNumber(health.manualPnl)}</span>
+            </div>
+            <div className="mt-1 text-caption text-secondary-text">
+              自动较人工 {health.autoLead >= 0 ? '领先' : '落后'} {formatNumber(Math.abs(health.autoLead))}
+            </div>
+          </div>
+          <div className="rounded-lg border border-border/55 bg-background/28 p-3">
+            <div className="text-labelToken text-muted-text">交易质量</div>
+            <div className="mt-1 font-mono text-lg font-semibold text-foreground">
+              {(stats?.winRatePct ?? 0).toFixed(1)}% · {stats?.profitFactor ?? '-'}
+            </div>
+            <div className="mt-1 text-caption text-secondary-text">
+              胜率 · 盈亏比，平仓 {stats?.closedCount ?? 0} 次
+            </div>
+          </div>
+          <div className="rounded-lg border border-cyan/20 bg-cyan/5 p-3">
+            <div className="text-labelToken text-muted-text">下一步建议</div>
+            <div className="mt-1 text-sm font-medium leading-5 text-foreground">{health.advice}</div>
+          </div>
+        </div>
+      </SimSection>
 
       <SimSection
         title="净值趋势与日盈亏"

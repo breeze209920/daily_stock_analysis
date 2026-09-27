@@ -26,6 +26,8 @@ from sqlalchemy import select
 from src.sim_trading.accounts import compute_equity, get_account_row
 from src.sim_trading.auto_logs import SimAutoLogService
 from src.sim_trading.database import get_sim_database
+from src.sim_trading.entry_timing import evaluate_entry_timing
+from src.sim_trading.exit_policy import evaluate_exit_decision
 from src.sim_trading.models import SimPosition, SimStrategy, utcnow_naive
 from src.sim_trading.orders import SimOrderError, SimOrderService
 from src.sim_trading.performance import record_equity_snapshot
@@ -134,6 +136,13 @@ class SimAutoTrader:
         order_map: dict[tuple[int, str], int] = {}
         auto_selected: list[dict[str, Any]] = []
         held_codes = sorted(context["positions"].keys())
+        allocation_state = {
+            "used": sum(
+                float(item.get("quantity") or 0.0)
+                * float(item.get("last_price") or item.get("avg_cost") or 0.0)
+                for item in context["positions"].values()
+            )
+        }
 
         for strategy in context["strategies"]:
             symbols, picked = self._resolve_symbols(strategy, held_codes)
@@ -148,6 +157,7 @@ class SimAutoTrader:
                 frames_cache=frames_cache,
                 quotes_cache=quotes_cache,
                 symbol_meta=symbol_meta,
+                allocation_state=allocation_state,
             )
             for placement in placements:
                 if placement.get("action") == "hold":
@@ -293,8 +303,10 @@ class SimAutoTrader:
         frames_cache: dict[str, pd.DataFrame],
         quotes_cache: dict[str, Any],
         symbol_meta: Optional[dict[str, dict[str, Any]]] = None,
+        allocation_state: Optional[dict[str, float]] = None,
     ) -> list[dict[str, Any]]:
         symbol_meta = symbol_meta or {}
+        allocation_state = allocation_state if allocation_state is not None else {"used": 0.0}
         plan: list[dict[str, Any]] = []
         for symbol in symbols:
             frame = frames_cache.get(symbol)
@@ -332,32 +344,68 @@ class SimAutoTrader:
                 day_gain_pct=day_gain_pct,
                 extreme_context=extreme_context,
             )
-            price = float(frame["close"].iloc[-1]) if not frame.empty else 0.0
+            price = (
+                float(quote.price)
+                if quote is not None and quote.is_valid and float(quote.price) > 0
+                else float(frame["close"].iloc[-1]) if not frame.empty else 0.0
+            )
+
+            entry_decision = evaluate_entry_timing(
+                frame=frame,
+                params=strategy["params"],
+                candidate=meta,
+                day_gain_pct=day_gain_pct,
+                percentile=percentile,
+            )
 
             side = signal["action"]
             reason = signal["reason"]
             quantity = 0.0
 
-            # 风控优先：止损 / 止盈
+            # 风控优先：固定止损、固定止盈、盈利回撤止盈。
             if position and position["quantity"] > 0 and position["avg_cost"] > 0 and price > 0:
-                pnl_pct = price / position["avg_cost"] - 1
-                if strategy["stop_loss_pct"] > 0 and pnl_pct <= -strategy["stop_loss_pct"]:
+                exit_decision = evaluate_exit_decision(
+                    frame=frame,
+                    avg_cost=position["avg_cost"],
+                    current_price=price,
+                    stop_loss_pct=strategy["stop_loss_pct"],
+                    take_profit_pct=strategy["take_profit_pct"],
+                    params=strategy["params"],
+                )
+                if exit_decision.get("triggered"):
                     side, quantity = "sell", position["available_quantity"]
-                    reason = f"触发止损：浮亏 {pnl_pct * 100:.2f}%"
-                elif strategy["take_profit_pct"] > 0 and pnl_pct >= strategy["take_profit_pct"]:
-                    side, quantity = "sell", position["available_quantity"]
-                    reason = f"触发止盈：浮盈 {pnl_pct * 100:.2f}%"
+                    reason = str(exit_decision.get("reason") or "触发风控卖出")
+            else:
+                exit_decision = {"triggered": False}
+
+            if side == "buy" and not entry_decision["passed"]:
+                side = "hold"
+                detail = "；".join(entry_decision.get("blockers") or entry_decision.get("reasons") or [])
+                reason = (
+                    f"等待低位买点（时机分 {entry_decision['entry_score']:.1f}）"
+                    + (f"：{detail}" if detail else "")
+                )
 
             if side == "buy" and quantity == 0.0:
                 # max_position_pct 是「单标的仓位上限」，不按候选数量摊薄：
                 # 总仓位由可用资金自然约束，自动选股时不会因标的变多而买不起一手。
                 budget = equity["equity"] * strategy["max_position_pct"]
                 held_value = (position["quantity"] * price) if position else 0.0
-                target = max(0.0, budget - held_value)
+                total_limit = max(
+                    strategy["max_position_pct"],
+                    min(1.0, _num(strategy["params"].get("max_total_position_pct"), 0.8)),
+                )
+                portfolio_remaining = max(
+                    0.0,
+                    equity["equity"] * total_limit - float(allocation_state.get("used") or 0.0),
+                )
+                target = max(0.0, min(budget - held_value, portfolio_remaining))
                 quantity = float(_lot_quantity(target, price))
                 if quantity <= 0:
                     side = "hold"
-                    reason = f"{reason}；目标仓位已满足，跳过"
+                    reason = f"{reason}；单票或总仓位上限已满足，跳过"
+                else:
+                    allocation_state["used"] = float(allocation_state.get("used") or 0.0) + quantity * price
             elif side == "sell" and quantity == 0.0:
                 if position and position["available_quantity"] > 0:
                     quantity = position["available_quantity"]
@@ -379,7 +427,12 @@ class SimAutoTrader:
                         "quantity": quantity,
                         "price": price,
                         "reason": reason,
-                        "indicators": signal.get("indicators") or {},
+                        "indicators": {
+                            **(signal.get("indicators") or {}),
+                            "entry_timing": entry_decision,
+                            "exit_decision": exit_decision,
+                            "decision_price": round(price, 4),
+                        },
                     },
                 }
             )

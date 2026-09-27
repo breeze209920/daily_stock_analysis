@@ -28,6 +28,8 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
+from src.sim_trading.entry_timing import rank_candidate_timing
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_UNIVERSE_SIZE = int(os.getenv("SIM_TRADING_UNIVERSE_SIZE", "10"))
@@ -174,6 +176,7 @@ def select_candidates(
 
     picked: list[dict[str, Any]] = []
     for score, row in scored[: max(1, int(limit))]:
+        timing = rank_candidate_timing(row)
         picked.append(
             {
                 "code": str(row.get("code")),
@@ -192,6 +195,9 @@ def select_candidates(
                 "risk_level": str(row.get("risk_level") or ""),
                 "grade": str(row.get("opportunity_grade") or ""),
                 "score": round(score, 2),
+                "entry_score": timing["entry_score"],
+                "entry_label": timing["entry_label"],
+                "entry_reasons": timing["entry_reasons"],
                 "reason": "；".join(str(r) for r in (row.get("reasons") or [])[:3]) or "量化快照综合优选",
             }
         )

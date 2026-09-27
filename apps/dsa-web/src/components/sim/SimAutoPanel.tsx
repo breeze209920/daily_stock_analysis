@@ -40,6 +40,7 @@ import {
   type SimSegmentItem,
 } from './shared';
 import { SymbolLink } from './SymbolLink';
+import { SIM_STRATEGY_PRESETS, type SimStrategyPreset } from './referencePresets';
 
 interface SimAutoPanelProps {
   accountId: number | null;
@@ -53,6 +54,10 @@ const DEFAULT_AUTO_STRATEGY = 'momentum_follow';
 const RISK_PARAM_KEYS = [
   'universe_size',
   'max_amplitude_pct', 'max_turnover_rate', 'max_change_pct',
+  'max_total_position_pct',
+  'entry_timing_enabled', 'entry_min_score', 'entry_max_day_gain_pct', 'entry_max_percentile',
+  'trailing_take_profit_enabled', 'trailing_take_profit_trigger_pct', 'trailing_take_profit_drawdown_pct',
+  'max_position_pct',
   't0_enabled', 't0_high_pct', 't0_low_pct', 't0_ratio',
   't0_min_spread_pct', 't0_settlement_hhmm', 't0_max_rounds',
 ];
@@ -80,6 +85,14 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
   const [maxAmplitudePct, setMaxAmplitudePct] = useState('8');
   const [maxTurnoverRate, setMaxTurnoverRate] = useState('15');
   const [maxChangePct, setMaxChangePct] = useState('9.5');
+  const [maxTotalPositionPct, setMaxTotalPositionPct] = useState('80');
+  const [entryTimingEnabled, setEntryTimingEnabled] = useState(true);
+  const [entryMinScore, setEntryMinScore] = useState('55');
+  const [entryMaxDayGainPct, setEntryMaxDayGainPct] = useState('4');
+  const [entryMaxPercentile, setEntryMaxPercentile] = useState('65');
+  const [trailingEnabled, setTrailingEnabled] = useState(true);
+  const [trailingTriggerPct, setTrailingTriggerPct] = useState('8');
+  const [trailingDrawdownPct, setTrailingDrawdownPct] = useState('4');
   const [t0Enabled, setT0Enabled] = useState(false);
   const [t0HighPct, setT0HighPct] = useState('80');
   const [t0LowPct, setT0LowPct] = useState('20');
@@ -131,7 +144,10 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
     const defaults = meta.find((item) => item.type === type)?.defaults ?? {};
     const merged: Record<string, string> = {};
     Object.entries(defaults).forEach(([key, value]) => {
-      merged[key] = String(value);
+      const name = toSnakeKey(key);
+      if (!RISK_PARAM_KEYS.includes(name)) {
+        merged[name] = String(value);
+      }
     });
     Object.entries(strategy?.params ?? {}).forEach(([key, value]) => {
       const name = toSnakeKey(key);
@@ -147,6 +163,23 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
     setMaxAmplitudePct(String(limits.maxAmplitudePct ?? 8));
     setMaxTurnoverRate(String(limits.maxTurnoverRate ?? 15));
     setMaxChangePct(String(limits.maxChangePct ?? 9.5));
+    const rawParams = strategy?.params ?? {};
+    setMaxTotalPositionPct(
+      String(
+        Math.round(
+          Number(rawParams.max_total_position_pct ?? rawParams.maxTotalPositionPct ?? 0.8) * 100,
+        ),
+      ),
+    );
+    const entryPolicy = auto.entryPolicy ?? {};
+    setEntryTimingEnabled(entryPolicy.enabled !== false);
+    setEntryMinScore(String(entryPolicy.minScore ?? 55));
+    setEntryMaxDayGainPct(String(entryPolicy.maxDayGainPct ?? 4));
+    setEntryMaxPercentile(String(Math.round((entryPolicy.maxPercentile ?? 0.65) * 100)));
+    const exitPolicy = auto.exitPolicy ?? {};
+    setTrailingEnabled(exitPolicy.trailingEnabled !== false);
+    setTrailingTriggerPct(String(Math.round((exitPolicy.trailingTriggerPct ?? 0.08) * 100)));
+    setTrailingDrawdownPct(String(Math.round((exitPolicy.trailingDrawdownPct ?? 0.04) * 100)));
     const t0 = auto.t0?.config;
     setT0Enabled(Boolean(t0?.enabled));
     setT0HighPct(String(Math.round((t0?.highPct ?? 0.8) * 100)));
@@ -198,6 +231,14 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
     maxAmplitudePct: Number(maxAmplitudePct) || 8,
     maxTurnoverRate: Number(maxTurnoverRate) || 15,
     maxChangePct: Number(maxChangePct) || 9.5,
+    maxTotalPositionPct: (Number(maxTotalPositionPct) || 80) / 100,
+    entryTimingEnabled,
+    entryMinScore: Number(entryMinScore) || 55,
+    entryMaxDayGainPct: Number(entryMaxDayGainPct) || 4,
+    entryMaxPercentile: (Number(entryMaxPercentile) || 65) / 100,
+    trailingTakeProfitEnabled: trailingEnabled,
+    trailingTakeProfitTriggerPct: (Number(trailingTriggerPct) || 8) / 100,
+    trailingTakeProfitDrawdownPct: (Number(trailingDrawdownPct) || 4) / 100,
     t0Enabled,
     t0HighPct: (Number(t0HighPct) || 80) / 100,
     t0LowPct: (Number(t0LowPct) || 20) / 100,
@@ -263,9 +304,35 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
     const meta = catalog.find((item) => item.type === value);
     setParams(
       Object.fromEntries(
-        Object.entries(meta?.defaults ?? {}).map(([key, val]) => [key, String(val)]),
+        Object.entries(meta?.defaults ?? {})
+          .filter(([key]) => !RISK_PARAM_KEYS.includes(toSnakeKey(key)))
+          .map(([key, val]) => [key, String(val)]),
       ),
     );
+  };
+
+  const applyPreset = (preset: SimStrategyPreset) => {
+    setStrategyType(preset.strategyType);
+    setParams(
+      Object.fromEntries(
+        Object.entries(preset.params)
+          .filter(([key]) => !RISK_PARAM_KEYS.includes(toSnakeKey(key)))
+          .map(([key, value]) => [key, String(value)]),
+      ),
+    );
+    setMaxPositionPct(String(Math.round(preset.maxPositionPct * 100)));
+    setMaxTotalPositionPct(String(Math.round(preset.maxTotalPositionPct * 100)));
+    setStopLossPct(String(Math.round(preset.stopLossPct * 100)));
+    setTakeProfitPct(String(Math.round(preset.takeProfitPct * 100)));
+    setUniverseSize(String(preset.universeSize));
+    setEntryTimingEnabled(preset.params.entry_timing_enabled !== 0);
+    setEntryMinScore(String(preset.params.entry_min_score ?? 55));
+    setEntryMaxDayGainPct(String(preset.params.entry_max_day_gain_pct ?? 4));
+    setEntryMaxPercentile(String(Math.round((preset.params.entry_max_percentile ?? 0.65) * 100)));
+    setTrailingEnabled(preset.params.trailing_take_profit_enabled !== 0);
+    setTrailingTriggerPct(String(Math.round((preset.params.trailing_take_profit_trigger_pct ?? 0.08) * 100)));
+    setTrailingDrawdownPct(String(Math.round((preset.params.trailing_take_profit_drawdown_pct ?? 0.04) * 100)));
+    setNotice(`已套用参考方案「${preset.label}」，保存或启动后生效`);
   };
 
   /** 参数自动寻优：apply=false 只试算，true 才写回 */
@@ -401,7 +468,8 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
           <summary className="cursor-pointer text-xs font-medium text-secondary-text">运行规则</summary>
           <p className="mt-2 text-xs leading-5 text-muted-text">
             仅交易时段实际撮合；自动选股先过滤 ST、停牌、成交额、振幅、换手与涨跌停异动，再按综合分优选。
-            买入按仓位上限分配资金并以 100 股整手执行，当日买入次日才可卖；止损、止盈与防守线触发后自动卖出。
+            买入先经过低位时机评分与追高闸门，再按单票和总仓位上限分配资金并以 100 股整手执行。
+            当日买入次日才可卖；固定止损、固定止盈、盈利回撤止盈与策略防守线触发后自动卖出。
             开启自动做T 后，系统在交易时段按高低位分位对底仓高抛低吸，到尾盘纪律时间强制平掉未闭环。
           </p>
         </details>
@@ -434,6 +502,45 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
 
         {configExpanded ? (
         <div id="sim-auto-config-panel">
+        <div className="mb-3">
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <span className="text-xs font-medium text-secondary-text">参考方案</span>
+            <span className="text-caption text-muted-text">一键带入后可继续逐项调整</span>
+          </div>
+          <div className="grid gap-2 md:grid-cols-3">
+            {SIM_STRATEGY_PRESETS.map((preset) => {
+              const selected = strategyType === preset.strategyType
+                && Number(maxPositionPct) === Math.round(preset.maxPositionPct * 100)
+                && Number(entryMinScore) === preset.params.entry_min_score;
+              const toneClass = preset.tone === 'success'
+                ? 'border-success/30 bg-success/10'
+                : preset.tone === 'warning'
+                  ? 'border-warning/30 bg-warning/10'
+                  : 'border-cyan/30 bg-cyan/10';
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className={`rounded-lg border px-3 py-2 text-left transition-colors hover:bg-hover/45 ${
+                    selected ? toneClass : 'border-border/55 bg-background/25'
+                  }`}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">{preset.label}</span>
+                    <Tag color={preset.tone}>{preset.strategyType === 'momentum_follow' ? '跟随' : '反转'}</Tag>
+                  </span>
+                  <span className="mt-1 block text-caption leading-4 text-secondary-text">
+                    {preset.description}
+                  </span>
+                  <span className="mt-2 block font-mono text-caption text-muted-text">
+                    单票 {Math.round(preset.maxPositionPct * 100)}% · 总仓 {Math.round(preset.maxTotalPositionPct * 100)}% · 止盈 {Math.round(preset.takeProfitPct * 100)}%
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Select
             label="策略类型"
@@ -497,6 +604,79 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
             value={maxChangePct}
             onChange={(event) => setMaxChangePct(event.target.value)}
             hint="拦掉接近涨跌停的异动票"
+          />
+          <Input
+            label="总仓位上限(%)"
+            type="number"
+            min="5"
+            max="100"
+            value={maxTotalPositionPct}
+            onChange={(event) => setMaxTotalPositionPct(event.target.value)}
+            hint="全部自动持仓市值占账户权益的上限"
+          />
+          <Select
+            label="低位买点闸门"
+            value={entryTimingEnabled ? 'on' : 'off'}
+            onChange={(value) => setEntryTimingEnabled(value === 'on')}
+            options={[
+              { value: 'on', label: '开启：等待回踩/低位' },
+              { value: 'off', label: '关闭：策略信号即执行' },
+            ]}
+          />
+          <Input
+            label="买点最低分"
+            type="number"
+            min="0"
+            max="100"
+            value={entryMinScore}
+            onChange={(event) => setEntryMinScore(event.target.value)}
+            hint="低于该时机分只观察，不追买"
+          />
+          <Input
+            label="追高上限(%)"
+            type="number"
+            min="0"
+            max="20"
+            step="0.5"
+            value={entryMaxDayGainPct}
+            onChange={(event) => setEntryMaxDayGainPct(event.target.value)}
+            hint="实时涨幅超过该值时不买"
+          />
+          <Input
+            label="日内分位上限(%)"
+            type="number"
+            min="10"
+            max="100"
+            value={entryMaxPercentile}
+            onChange={(event) => setEntryMaxPercentile(event.target.value)}
+            hint="实时价高于当日区间该分位时不追"
+          />
+          <Select
+            label="回撤止盈"
+            value={trailingEnabled ? 'on' : 'off'}
+            onChange={(value) => setTrailingEnabled(value === 'on')}
+            options={[
+              { value: 'on', label: '开启' },
+              { value: 'off', label: '关闭' },
+            ]}
+          />
+          <Input
+            label="回撤止盈触发(%)"
+            type="number"
+            min="0"
+            step="0.5"
+            value={trailingTriggerPct}
+            onChange={(event) => setTrailingTriggerPct(event.target.value)}
+            hint="浮盈达到该水平后才启用回撤保护"
+          />
+          <Input
+            label="回撤止盈阈值(%)"
+            type="number"
+            min="0.1"
+            step="0.5"
+            value={trailingDrawdownPct}
+            onChange={(event) => setTrailingDrawdownPct(event.target.value)}
+            hint="从近 20 日高点回撤达到该幅度即卖出"
           />
           <Select
             label="自动做T（T+0 高抛低吸）"
@@ -615,10 +795,10 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
             <InlineAlert variant="info" message="当前为「指定标的」模式，不使用自动选股。清空「指定标的」即可启用。" />
           ) : (
             <DataTable
-              head={['代码', '名称', '现价', withModelEstimate('次日概率'), '盈亏比', '趋势分', '成交额(亿)', '振幅%', '换手%', '入选理由', '综合分']}
+              head={['代码', '名称', '现价', withModelEstimate('次日概率'), '买点分', '买点判断', '盈亏比', '趋势分', '成交额(亿)', '振幅%', '换手%', '入选理由', '综合分']}
               isEmpty={!status?.candidates?.length}
               empty="暂无候选，可能量化快照未就绪或全部被风控过滤"
-              minWidthClass="min-w-[1120px]"
+              minWidthClass="min-w-[1280px]"
             >
               {(status?.candidates ?? []).map((item) => (
                 <Row key={item.code}>
@@ -626,6 +806,12 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
                   <Cell className="text-secondary-text">{item.name}</Cell>
                   <Cell>{formatNumber(item.close)}</Cell>
                   <Cell>{item.probabilityPct.toFixed(1)}%</Cell>
+                  <Cell>{(item.entryScore ?? 0).toFixed(1)}</Cell>
+                  <Cell>
+                    <Tag color={(item.entryScore ?? 0) >= 75 ? 'success' : (item.entryScore ?? 0) >= 55 ? 'processing' : 'default'}>
+                      {item.entryLabel || '时机未到'}
+                    </Tag>
+                  </Cell>
                   <Cell>{item.riskRewardRatio.toFixed(2)}</Cell>
                   <Cell>{item.trendScore.toFixed(1)}</Cell>
                   <Cell>{formatNumber(item.amountYi)}</Cell>
@@ -641,28 +827,55 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
 
         {detailTab === 'signals' ? (
           <DataTable
-            head={['时间', '代码', '动作', '数量', '参考价', '依据', '关联委托']}
+            head={['时间', '代码', '动作', '买点分', '决策', '数量', '参考价', '依据', '执行']}
             isEmpty={!signals.length}
             empty="启动自动操盘后产生信号"
-            minWidthClass="min-w-[820px]"
+            minWidthClass="min-w-[1080px]"
           >
-            {signals.map((item) => (
-              <Row key={item.id}>
-                <Cell className="text-secondary-text">{formatDateTime(item.createdAt)}</Cell>
-                <Cell><SymbolLink code={item.symbol} /></Cell>
-                <Cell>
-                  {item.action === 'hold' ? (
-                    <Tag color="default">持有</Tag>
-                  ) : (
-                    <SideTag side={item.action} />
-                  )}
-                </Cell>
-                <Cell>{item.quantity || '-'}</Cell>
-                <Cell>{formatNumber(item.price)}</Cell>
-                <Cell className="max-w-[340px] truncate text-secondary-text">{item.reason}</Cell>
-                <Cell>{item.executedOrderId ? `#${item.executedOrderId}` : '-'}</Cell>
-              </Row>
-            ))}
+            {signals.map((item) => {
+              const entry = (item.indicators?.entry_timing ?? {}) as Record<string, unknown>;
+              const exit = (item.indicators?.exit_decision ?? {}) as Record<string, unknown>;
+              const entryScore = Number(entry.entry_score ?? 0);
+              const entryPassed = entry.passed === true;
+              const exitTriggered = exit.triggered === true;
+              return (
+                <Row key={item.id}>
+                  <Cell className="text-secondary-text">{formatDateTime(item.createdAt)}</Cell>
+                  <Cell><SymbolLink code={item.symbol} /></Cell>
+                  <Cell>
+                    {item.action === 'hold' ? (
+                      <Tag color="default">持有</Tag>
+                    ) : (
+                      <SideTag side={item.action} />
+                    )}
+                  </Cell>
+                  <Cell>
+                    {entry.entry_score === undefined ? '-' : (
+                      <span className={entryPassed ? 'text-cyan' : 'text-muted-text'}>
+                        {entryScore.toFixed(1)}
+                      </span>
+                    )}
+                  </Cell>
+                  <Cell>
+                    {exitTriggered ? (
+                      <Tag color="warning">{String(exit.condition || '风控卖出')}</Tag>
+                    ) : entry.entry_score === undefined ? (
+                      <Tag color="default">策略信号</Tag>
+                    ) : entryPassed ? (
+                      <Tag color="success">买点通过</Tag>
+                    ) : (
+                      <Tag color="default">等待买点</Tag>
+                    )}
+                  </Cell>
+                  <Cell>{item.quantity || '-'}</Cell>
+                  <Cell>{formatNumber(item.price)}</Cell>
+                  <Cell className="max-w-[380px] truncate text-secondary-text">{item.reason}</Cell>
+                  <Cell className="text-secondary-text">
+                    {item.executedOrderId ? `#${item.executedOrderId}` : item.action === 'hold' ? '未下单' : '-'}
+                  </Cell>
+                </Row>
+              );
+            })}
           </DataTable>
         ) : null}
 

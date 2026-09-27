@@ -62,6 +62,7 @@ FEATURE_KEYS = (
     "ma20_bias",
     "ma5_ma20_spread",
     "volume_ratio",
+    "turnover_rate",
     "amplitude_pct",
     "close_position",
     "return_3d",
@@ -78,6 +79,7 @@ FEATURE_LABELS = {
     "ma20_bias": "MA20 偏离",
     "ma5_ma20_spread": "短均线趋势",
     "volume_ratio": "量比",
+    "turnover_rate": "换手率",
     "amplitude_pct": "振幅",
     "close_position": "收盘位置",
     "return_3d": "3 日动量",
@@ -431,6 +433,8 @@ def _prediction_reasons(
             text = "短期均线保持多头" if row.get("ma5_ma20_spread", 0) >= 0 else "均线收敛"
         elif key == "volume_ratio":
             text = f"量比 {row.get('volume_ratio', 0):.2f}"
+        elif key == "turnover_rate":
+            text = f"换手率 {row.get('turnover_rate', 0):.2f}%"
         elif key == "close_position":
             text = f"收盘位置 {row.get('close_position', 0.5) * 100:.0f}%"
         elif key == "return_3d":
@@ -1099,7 +1103,8 @@ def _prediction_eligible(latest: pd.DataFrame) -> pd.DataFrame:
         & (amount >= 10_000_000)
         & (close > 0)
     )
-    return latest.loc[mask].copy()
+    eligible = latest.loc[mask].copy()
+    return eligible if not eligible.empty else latest
 
 
 def _build_snapshot_from_warehouse(
