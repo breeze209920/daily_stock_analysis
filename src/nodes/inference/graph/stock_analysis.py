@@ -46,7 +46,6 @@ import re
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Literal, Optional
 
-from src.utils.data_processing import safe_json_loads
 from src.agent_core.managers import llm_manager, milvus_manager, mongo_manager, prompt_manager
 from src.agent_core.protocols import (
     AnalysisConflict,
@@ -59,6 +58,7 @@ from src.agent_core.protocols import (
     StructuredSummary,
     SupplementaryData,
 )
+from src.utils.data_processing import safe_json_loads
 
 # 常量配置
 CONFIDENCE_THRESHOLD = 60
@@ -142,13 +142,15 @@ def _normalize_ts_code(code: str) -> str:
         return code.upper()
 
     # 纯数字代码，根据规则补全后缀
+    from data_provider.base import is_bse_code
+
     code = code.strip()
+    if is_bse_code(code):
+        return f"{code}.BJ"  # 北京（430/920/83x/87x/88x）
     if code.startswith(("6", "5", "9")):
         return f"{code}.SH"  # 上海
     elif code.startswith(("0", "3", "2")):
         return f"{code}.SZ"  # 深圳
-    elif code.startswith(("4", "8")):
-        return f"{code}.BJ"  # 北京
     else:
         return f"{code}.SZ"  # 默认深圳
 
@@ -165,27 +167,92 @@ async def data_collect_node(state: StockAnalysisState) -> Dict[str, Any]:
 
     _log_with_trace(logger, trace_id, "data_collect", f"Fetching data for {ts_code}")
 
-    # 获取股票基本信息
-    stock = await mongo_manager.find_one("stock_basic", {"ts_code": ts_code})
+    # Mongo 是可选加速层；缺失或未初始化时不能阻断真实行情分析。
+    stock: Optional[Dict[str, Any]] = None
+    daily_data: List[Dict[str, Any]] = []
+    fina_data: List[Dict[str, Any]] = []
+    try:
+        stock = await mongo_manager.find_one("stock_basic", {"ts_code": ts_code})
+        daily_data = await mongo_manager.find_many(
+            "stock_daily",
+            {"ts_code": ts_code},
+            sort=[("trade_date", -1)],
+            limit=60,
+        )
+        fina_data = await mongo_manager.find_many(
+            "fina_indicator",
+            {"ts_code": ts_code},
+            sort=[("end_date", -1)],
+            limit=8,
+        )
+    except Exception as exc:  # noqa: BLE001 - provider fallback below
+        _log_with_trace(
+            logger,
+            trace_id,
+            "data_collect",
+            f"Mongo snapshot unavailable, falling back to market providers: {exc}",
+            "warning",
+        )
+
+    from src.services.stock_market_data_service import (
+        StockMarketDataService,
+        frame_to_daily_records,
+        merge_realtime_quote_into_records,
+    )
+
+    market_data = StockMarketDataService()
+    if len(daily_data) < 20:
+        try:
+            snapshot = await asyncio.to_thread(
+                market_data.fetch_snapshot,
+                ts_code,
+                days=120,
+                include_realtime=True,
+            )
+            provider_records = frame_to_daily_records(snapshot.daily_frame, limit=120)
+            if provider_records:
+                daily_data = provider_records
+                stock = stock or snapshot.stock_basic
+                _log_with_trace(
+                    logger,
+                    trace_id,
+                    "data_collect",
+                    f"Loaded {len(provider_records)} provider daily records from {snapshot.daily_source}",
+                )
+        except Exception as exc:  # noqa: BLE001 - continue with whatever Mongo supplied
+            _log_with_trace(
+                logger,
+                trace_id,
+                "data_collect",
+                f"Provider daily fallback failed: {exc}",
+                "warning",
+            )
+    else:
+        try:
+            quote = await asyncio.to_thread(market_data.fetch_realtime_quote, ts_code)
+            daily_data, injected = merge_realtime_quote_into_records(
+                daily_data,
+                quote,
+                code=ts_code,
+            )
+            if injected:
+                _log_with_trace(
+                    logger,
+                    trace_id,
+                    "data_collect",
+                    "Injected live realtime quote into Mongo daily history",
+                )
+        except Exception as exc:  # noqa: BLE001 - stale daily data is still usable
+            _log_with_trace(
+                logger,
+                trace_id,
+                "data_collect",
+                f"Realtime quote enrichment skipped: {exc}",
+                "warning",
+            )
+
     stock_name = stock.get("name", ts_code) if stock else ts_code
-
-    # 获取日线数据
-    daily_data = await mongo_manager.find_many(
-        "stock_daily",
-        {"ts_code": ts_code},
-        sort=[("trade_date", -1)],
-        limit=60,
-    )
-
     _log_with_trace(logger, trace_id, "data_collect", f"Got {len(daily_data)} daily records for {stock_name}")
-
-    # 获取财务指标数据 (最近8个季度，约2年)
-    fina_data = await mongo_manager.find_many(
-        "fina_indicator",
-        {"ts_code": ts_code},
-        sort=[("end_date", -1)],
-        limit=8,
-    )
 
     _log_with_trace(logger, trace_id, "data_collect", f"Got {len(fina_data)} financial records")
 
@@ -2218,19 +2285,17 @@ class StockAnalysisGraph:
             intent["intent_type"] = "market"
             intent["need_market_stats"] = True
 
-        # 检测股票代码
+        # 检测股票代码（复用模块内 _normalize_ts_code，与其余入口同一口径）
         import re
-        code_pattern = r'(\d{6})(?:\.SH|\.SZ)?'
+        code_pattern = r'(\d{6})(?:\.(?:SH|SZ|BJ))?'
         codes = re.findall(code_pattern, query)
         if codes:
             intent["intent_type"] = "stock"
             intent["need_stock_snapshot"] = True
-            # 简单判断交易所
+            # 交易所由 _normalize_ts_code 判定：北交所（43/83/87/88/92x）优先，
+            # 否则 920748 这种首位为 9 的会被误判成 .SH、430047 会被误判成 .SZ
             for code in codes:
-                if code.startswith(("6", "9")):
-                    intent["ts_codes"].append(f"{code}.SH")
-                else:
-                    intent["ts_codes"].append(f"{code}.SZ")
+                intent["ts_codes"].append(_normalize_ts_code(code))
 
         # 检测时间关键词
         if any(kw in query for kw in ["今天", "今日", "现在", "当前"]):

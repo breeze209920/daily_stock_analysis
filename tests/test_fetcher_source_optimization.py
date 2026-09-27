@@ -101,12 +101,32 @@ class TestFetcherSourceOptimization(unittest.TestCase):
         manager = DataFetcherManager(fetchers=[short_source, healthy_source])
 
         with patch.object(manager, "get_realtime_quote", return_value=None):
-            df, source = manager.get_daily_data("000001", days=20)
+            df, source = manager.get_daily_data("000001", days=20, min_rows=20)
 
         self.assertEqual(source, "HealthyDailyFetcher")
         self.assertEqual(len(df), 25)
         short_source.get_daily_data.assert_called_once()
         healthy_source.get_daily_data.assert_called_once()
+
+    def test_daily_prefetch_reports_tickflow_plus_warehouse_coverage(self):
+        tickflow = MagicMock()
+        tickflow.name = "TickFlowFetcher"
+        tickflow.priority = 0
+        tickflow.prefetch_daily_klines.return_value = 1
+
+        manager = DataFetcherManager(fetchers=[tickflow])
+        with patch.object(
+            manager,
+            "_local_warehouse_prefetch_coverage",
+            return_value=2,
+        ):
+            covered = manager.prefetch_daily_klines(
+                ["600519", "000001", "300750", "688981"],
+                days=120,
+            )
+
+        self.assertEqual(covered, 3)
+        tickflow.prefetch_daily_klines.assert_called_once()
 
     def test_base_fetcher_returns_opt_in_empty_daily_data_without_error(self):
         df = _EmptyRawFetcher().get_daily_data(
@@ -363,6 +383,71 @@ class TestFetcherSourceOptimization(unittest.TestCase):
             self.assertFalse(df.empty)
             self.assertEqual(source, "TencentFetcher")
             flaky.get_daily_data.assert_not_called()
+        finally:
+            DataFetcherManager.reset_daily_source_health()
+
+    @patch("src.config.get_config")
+    def test_required_end_date_falls_back_when_first_source_is_stale(self, mock_get_config):
+        mock_get_config.return_value = SimpleNamespace()
+        DataFetcherManager.reset_daily_source_health()
+        try:
+            stale = MagicMock()
+            stale.name = "YfinanceFetcher"
+            stale.priority = 0
+            stale_rows = _make_daily_rows(1)
+            stale_rows["date"] = pd.Timestamp("2026-05-07")
+            stale.get_daily_data.return_value = stale_rows
+
+            fresh = MagicMock()
+            fresh.name = "TencentFetcher"
+            fresh.priority = 1
+            fresh_rows = _make_daily_rows(1)
+            fresh_rows["date"] = pd.Timestamp("2026-05-08")
+            fresh.get_daily_data.return_value = fresh_rows
+
+            manager = DataFetcherManager(fetchers=[stale, fresh])
+
+            df, source = manager.get_daily_data(
+                "000001",
+                start_date="2026-05-01",
+                end_date="2026-05-08",
+                require_end_date=True,
+            )
+
+            self.assertEqual(source, "TencentFetcher")
+            self.assertEqual(pd.to_datetime(df["date"]).max(), pd.Timestamp("2026-05-08"))
+            stale.get_daily_data.assert_called_once()
+            fresh.get_daily_data.assert_called_once()
+        finally:
+            DataFetcherManager.reset_daily_source_health()
+
+    @patch("src.config.get_config")
+    def test_bulk_mode_uses_high_threshold_breaker(self, mock_get_config):
+        mock_get_config.return_value = SimpleNamespace()
+        DataFetcherManager.reset_daily_source_health()
+        try:
+            primary = MagicMock()
+            primary.name = "EfinanceFetcher"
+            primary.priority = 0
+            primary.get_daily_data.side_effect = RuntimeError("per-symbol source miss")
+
+            backup = MagicMock()
+            backup.name = "TencentFetcher"
+            backup.priority = 1
+            backup.get_daily_data.return_value = _make_daily_df()
+
+            manager = DataFetcherManager(fetchers=[primary, backup])
+            for _ in range(6):
+                df, source = manager.get_daily_data(
+                    "000001",
+                    start_date="2026-05-01",
+                    end_date="2026-05-08",
+                    bulk_mode=True,
+                )
+                self.assertFalse(df.empty)
+                self.assertEqual(source, "TencentFetcher")
+
+            self.assertEqual(primary.get_daily_data.call_count, 6)
         finally:
             DataFetcherManager.reset_daily_source_health()
 

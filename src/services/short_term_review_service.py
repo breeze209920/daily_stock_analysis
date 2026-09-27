@@ -33,7 +33,9 @@ from data_provider.short_term_sentiment_fetcher import ShortTermSentimentFetcher
 
 logger = logging.getLogger(__name__)
 
-_CACHE_DIR = Path("data") / "short_term_review"
+# 仓库根目录：data 目录一律相对仓库根解析，避免线程/进程 CWD 变化时写到别处。
+ROOT = Path(__file__).resolve().parent.parent.parent
+_CACHE_DIR = ROOT / "data" / "short_term_review"
 _CACHE_TTL_SECONDS = 1800  # 30 分钟
 
 

@@ -22,6 +22,8 @@ import pytest
 import starlette.testclient
 from anyio._backends import _asyncio
 
+os.environ.setdefault("DSA_DISABLE_STARTUP_CLEANUP", "1")
+
 T = TypeVar("T")
 
 # ─── 测试环境隔离 ──────────────────────────────────────────────────────────

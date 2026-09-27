@@ -101,6 +101,16 @@ def main() -> int:
         if subprocess.run(cmd, cwd=REPO).returncode != 0:
             sys.exit("前端部署失败")
 
+    if "--skip-check" not in args:
+        print("\n=== 校验本地与服务器代码基线 ===")
+        check_cmd = [
+            sys.executable,
+            str(HERE / "check_code_alignment.py"),
+            "--check-frontend",
+        ]
+        if subprocess.run(check_cmd, cwd=REPO).returncode != 0:
+            sys.exit("部署后代码对齐检查失败")
+
     print("\n上线完成。")
     return 0
 

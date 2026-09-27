@@ -6811,15 +6811,6 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "dsa_session"
-      },
-      "OAuth2PasswordBearer": {
-        "type": "oauth2",
-        "flows": {
-          "password": {
-            "scopes": {},
-            "tokenUrl": "/api/v1/auth/login"
-          }
-        }
       }
     }
   }

@@ -6,6 +6,7 @@ import { ApiErrorAlert, AppPage, Card, EmptyState, PageHeader, StatCard } from '
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import type { UiLanguage, UiTextKey, UiTextParams } from '../i18n/uiText';
 import { cn } from '../utils/cn';
+import { formatDateTimeIntl, formatNumberGrouped } from '../utils/format';
 
 type Translate = (key: UiTextKey, params?: UiTextParams) => string;
 
@@ -27,25 +28,16 @@ function getLocale(language: UiLanguage): string {
   return language === 'en' ? 'en-US' : 'zh-CN';
 }
 
-function formatNumber(value: number | null | undefined, language: UiLanguage): string {
-  return new Intl.NumberFormat(getLocale(language)).format(value ?? 0);
-}
+// 统一走 utils/format 的公共实现；Intl 默认最多 3 位小数，这里显式声明以保持原有输出
+const formatNumber = (value: number | null | undefined, language: UiLanguage): string =>
+  formatNumberGrouped(value ?? 0, { digits: 3, locale: getLocale(language) });
 
-function formatDateTime(value: string, language: UiLanguage): string {
-  if (!value) {
-    return '-';
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return new Intl.DateTimeFormat(getLocale(language), {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
-}
+const formatDateTime = (value: string, language: UiLanguage): string =>
+  formatDateTimeIntl(value, {
+    locale: getLocale(language),
+    fields: { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' },
+    empty: '-',
+  });
 
 function getCallTypeLabel(callType: string, t: Translate): string {
   const key = CALL_TYPE_LABEL_KEYS[callType];

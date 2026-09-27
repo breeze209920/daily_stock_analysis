@@ -66,7 +66,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
             <button
               type="button"
               onClick={onOpenTaskDrawer}
-              title="点击查看运行中任务"
+              aria-label="点击查看运行中任务"
               className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan/15 text-cyan border border-cyan/30 text-[10px] font-medium hover:bg-cyan/25 transition-all animate-pulse"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-cyan" />
@@ -84,8 +84,8 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
             type="button"
             onClick={handleRefreshClick}
             disabled={spinning}
-            aria-label="刷新大盘天气与任务状态"
-            title="一键清理缓存并静默刷新天气、大盘复盘与任务"
+            aria-label="一键清理缓存"
+            data-tooltip="一键清理缓存"
             className="group flex items-center justify-center w-6 h-6 rounded-full bg-surface/80 border border-border/50 text-muted-text hover:text-primary hover:border-primary/40 hover:bg-primary/10 transition-all duration-200 active:scale-90 disabled:opacity-60"
           >
             <RefreshCw

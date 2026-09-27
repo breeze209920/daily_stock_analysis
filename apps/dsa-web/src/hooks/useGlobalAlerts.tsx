@@ -3,6 +3,7 @@ import useSWR from 'swr';
 import { notificationsApi, type NotificationItem } from '../api/notifications';
 import { notification } from '../components/common/Message';
 import { useNavigate } from 'react-router-dom';
+import { useStockPoolStore } from '../stores/stockPoolStore';
 
 export function useGlobalAlerts() {
   const navigate = useNavigate();
@@ -52,7 +53,9 @@ export function useGlobalAlerts() {
                 onClick={() => {
                   notificationsApi.markAsRead(notif.id).then(() => mutate());
                   notification.destroy(notif.id.toString());
-                  navigate('/locked-stocks');
+                  // 原 /locked-stocks 路由并不存在（死链）；锁定个股就在首页 T+0 实时监控矩阵里
+                  useStockPoolStore.getState().markT0Nav();
+                  navigate('/');
                 }}
               >
                 去查看

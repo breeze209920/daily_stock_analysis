@@ -129,7 +129,6 @@ class ShortTermSentimentFetcher:
         df = _safe_fetch(ak.stock_lhb_detail_em, start_date=start, end_date=date)
         # 只保留当日上榜记录（上榜日字段类型可能是 date 或 str）
         if not df.empty and "上榜日" in df.columns:
-            import pandas as pd
             target = pd.to_datetime(date, format="%Y%m%d").date()
             df["_date"] = pd.to_datetime(df["上榜日"]).dt.date
             df = df[df["_date"] == target].drop(columns=["_date"])

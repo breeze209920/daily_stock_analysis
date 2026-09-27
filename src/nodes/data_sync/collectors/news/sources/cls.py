@@ -304,29 +304,34 @@ class CLSSource(BaseSource):
         return None
 
     def _extract_stocks(self, subjects: List[Dict[str, Any]]) -> List[str]:
-        """从 subjects 中提取股票代码"""
+        """从 subjects 中提取股票代码（统一为 ts_code：沪 .SH / 深 .SZ / 北 .BJ）"""
         ts_codes = []
 
         if not subjects:
             return ts_codes
 
-        for subject in subjects:
-            code = subject.get("code", "")
-            if code:
-                # 转换为统一格式
-                if code.startswith("SH") or code.startswith("SZ"):
-                    # 已经是 SH/SZ 格式，转为 ts_code 格式
-                    ts_code = f"{code[2:]}.{code[:2]}"
-                elif "." in code:
-                    ts_code = code
-                else:
-                    # 猜测交易所
-                    if code.startswith("6"):
-                        ts_code = f"{code}.SH"
-                    else:
-                        ts_code = f"{code}.SZ"
+        from data_provider.base import is_bse_code
 
-                ts_codes.append(ts_code)
+        for subject in subjects:
+            code = str(subject.get("code", "") or "").strip()
+            if not code:
+                continue
+
+            upper = code.upper()
+            if upper.startswith(("SH", "SZ", "BJ")):
+                # 已是交易所前缀格式（SH600519 / BJ920748）
+                ts_codes.append(f"{upper[2:]}.{upper[:2]}")
+            elif "." in upper:
+                ts_codes.append(upper)
+            elif upper.isdigit():
+                bare = upper.zfill(6)
+                # 北交所优先：92x 若按首位 9 会被误判成沪市
+                if is_bse_code(bare):
+                    ts_codes.append(f"{bare}.BJ")
+                elif bare.startswith(("6", "9")):
+                    ts_codes.append(f"{bare}.SH")
+                else:
+                    ts_codes.append(f"{bare}.SZ")
 
         return ts_codes
 

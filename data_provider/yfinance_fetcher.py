@@ -16,6 +16,8 @@ YfinanceFetcher - 兜底数据源 (Priority 4)
 
 import csv
 import logging
+import math
+import numbers
 from datetime import datetime
 from io import StringIO
 from typing import Any, Dict, List, Optional, Union
@@ -309,7 +311,17 @@ class YfinanceFetcher(BaseFetcher):
         Returns:
             行情字典，失败时返回 None
         """
+        blocked_index_fallbacks = {
+            "^HSTECH",
+            "^HSCEI",
+            "1321.T",
+            "1306.T",
+            "998405.T",
+            "069500.KS",
+            "229200.KQ",
+        }
         symbols = [yf_code] if isinstance(yf_code, str) else list(yf_code)
+        symbols = [symbol for symbol in symbols if symbol not in blocked_index_fallbacks]
 
         for sym in symbols:
             try:
@@ -333,8 +345,11 @@ class YfinanceFetcher(BaseFetcher):
                     # 只有 1 根日线时，尝试 fast_info 或拉取 1mo
                     try:
                         fast_pc = getattr(ticker, 'fast_info', None)
-                        if fast_pc and getattr(fast_pc, 'previous_close', None):
-                            prev_close = float(fast_pc.previous_close)
+                        candidate = getattr(fast_pc, 'previous_close', None)
+                        if isinstance(candidate, numbers.Real):
+                            candidate_value = float(candidate)
+                            if math.isfinite(candidate_value) and candidate_value > 0:
+                                prev_close = candidate_value
                     except Exception:
                         pass
                     if prev_close is None:
@@ -349,10 +364,10 @@ class YfinanceFetcher(BaseFetcher):
                     prev_close = price
 
                 change = round(price - prev_close, 4)
-                change_pct = round((change / prev_close) * 100, 2) if prev_close else 0.0
+                change_pct = (change / prev_close) * 100 if prev_close else 0.0
                 high = float(today_row.get('High', price))
                 low = float(today_row.get('Low', price))
-                amplitude = round(((high - low) / prev_close * 100), 2) if prev_close else 0.0
+                amplitude = ((high - low) / prev_close * 100) if prev_close else 0.0
 
                 return {
                     'code': return_code,
@@ -487,6 +502,8 @@ class YfinanceFetcher(BaseFetcher):
         results = []
         try:
             for code, (yf_symbol, name) in jp_indices.items():
+                if isinstance(yf_symbol, list):
+                    yf_symbol = yf_symbol[0]
                 try:
                     item = self._fetch_yf_ticker_data(yf, yf_symbol, name, code)
                     if item:
@@ -510,6 +527,8 @@ class YfinanceFetcher(BaseFetcher):
         results = []
         try:
             for code, (yf_symbol, name) in kr_indices.items():
+                if isinstance(yf_symbol, list):
+                    yf_symbol = yf_symbol[0]
                 try:
                     item = self._fetch_yf_ticker_data(yf, yf_symbol, name, code)
                     if item:

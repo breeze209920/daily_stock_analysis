@@ -122,19 +122,56 @@ def test_over_50_pct_is_panic_exit() -> None:
     assert "果断卖出" in t.action_advice
 
 
-def test_recently_listed_high_turnover_is_opening_board_gamble() -> None:
-    """情形5：次新（不足60个交易日）+ 50% 换手 → 开板博弈。"""
+def _mock_listing_days(monkeypatch, days):
+    """固定「上市以来第几个交易日」（次新判定与新股系统同源，按真实上市日算）。
+
+    mock 掉可避免依赖本机 data/warehouse.duckdb 的上市日辅助表是否覆盖被测 code。
+    days=None 表示上市日不可得（辅助表缺失 / 名录里查无该股）。
+    """
+    monkeypatch.setattr(StockTrendAnalyzer, "_listed_trading_days",
+                        lambda self, code: days)
+
+
+def test_recently_listed_high_turnover_is_opening_board_gamble(monkeypatch) -> None:
+    """情形5：次新（上市不足60个交易日）+ 50% 换手 → 开板博弈。"""
+    _mock_listing_days(monkeypatch, 40)
     result = _analyze(_flat_df(n=40), turnover=50.0)
     t = _turnover(result)
     assert "次新开板" in t.scenario
     assert "及时离场" in t.action_advice
 
 
-def test_recently_listed_20_pct_turnover_is_still_opening_board_phase() -> None:
+def test_recently_listed_20_pct_turnover_is_still_opening_board_phase(monkeypatch) -> None:
     """情形5：次新 + 20% 换手维持 → 仍在开板观察期。"""
+    _mock_listing_days(monkeypatch, 40)
     result = _analyze(_flat_df(n=40), turnover=22.0)
     t = _turnover(result)
     assert "次新开板" in t.scenario
+
+
+def test_recently_listed_uses_listing_days_not_df_length(monkeypatch) -> None:
+    """按真实上市交易日数判定：不足 60 个交易日即判次新，与 df 长度无关。"""
+    _mock_listing_days(monkeypatch, 40)
+    result = _analyze(_flat_df(n=70), turnover=55.0)  # df 有 70 根，单看长度不构成次新
+    t = _turnover(result)
+    assert "次新开板" in t.scenario
+
+
+def test_not_recently_listed_even_if_df_is_short(monkeypatch) -> None:
+    """上市交易日数 >= 60 时即便 df 很短也不判次新（不再用 df 长度代理）。"""
+    _mock_listing_days(monkeypatch, 250)
+    result = _analyze(_flat_df(n=40), turnover=55.0)  # df 仅 40 根
+    t = _turnover(result)
+    assert "次新开板" not in t.scenario
+    assert "主力出逃" in t.scenario
+
+
+def test_listing_date_unknown_is_not_recently_listed(monkeypatch) -> None:
+    """上市日不可得时不判次新：此前会退回「仓库 K 线根数」，把只入库少量 K 线的老股误判成次新。"""
+    _mock_listing_days(monkeypatch, None)
+    result = _analyze(_flat_df(n=40), turnover=55.0)
+    t = _turnover(result)
+    assert "次新开板" not in t.scenario
 
 
 def test_cross_rule_3_low_position_strong_volume_accumulation() -> None:

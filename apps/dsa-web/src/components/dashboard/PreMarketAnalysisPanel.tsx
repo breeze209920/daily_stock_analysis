@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Activity,
+  ArrowUpRight,
   BarChart3,
   ChevronDown,
   Gauge,
@@ -15,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { marketReviewApi, preMarketApi, type MarketReviewAnalysis, type PreMarketAnalysis } from '../../api/preMarket';
+import { formatNumberGrouped } from '../../utils/format';
 import {
   trendEvalApi,
   type PredVerifyMetric,
@@ -24,12 +26,14 @@ import {
   type TrendEvalWeightTerm,
 } from '../../api/trendEval';
 import { MarketReviewDashboard } from './MarketReviewDashboard';
+import { AllGoodZhuangPanel } from './AllGoodZhuangPanel';
 
 interface PreMarketAnalysisPanelProps {
   /** 显隐模式（auto/pinned-open/pinned-closed），与首页智能显隐拼接区联动 */
   visibilityMode?: 'auto' | 'pinned-open' | 'pinned-closed';
   /** 点击显隐模式按钮：智能→锁定隐藏→锁定显示→智能 循环 */
   onToggleVisibility?: () => void;
+  onSelectStock?: (code: string, name: string) => void;
 }
 
 const POSTURE_META: Record<string, { label: string; className: string; icon: string }> = {
@@ -69,6 +73,7 @@ const signed = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
 export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
   visibilityMode = 'auto',
   onToggleVisibility,
+  onSelectStock,
 }) => {
   const [analysis, setAnalysis] = useState<PreMarketAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,7 +83,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
   const [showAssessment, setShowAssessment] = useState(false);
   const [showStrategy, setShowStrategy] = useState(false);
   const [showRisks, setShowRisks] = useState(false);
-  const [showIndexReview, setShowIndexReview] = useState(true);
+  const [showIndexReview, setShowIndexReview] = useState(false);
   const [showStockReview, setShowStockReview] = useState(false);
   const [showTrustPanel, setShowTrustPanel] = useState(false);
   const [marketReview, setMarketReview] = useState<MarketReviewAnalysis | null>(null);
@@ -387,7 +392,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                             <div className="flex items-center gap-1.5 shrink-0 font-mono">
                               {item.current !== undefined && item.current !== null && (
                                 <span className="text-foreground text-[10px]">
-                                  {typeof item.current === 'number' ? item.current.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 2 }) : item.current}
+                                  {typeof item.current === 'number' ? formatNumberGrouped(item.current, { minDigits: 1, digits: 2 }) : item.current}
                                 </span>
                               )}
                               <span className={`font-semibold ${pctColor(item.change_pct ?? 0)}`}>
@@ -436,7 +441,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                     ? 'bg-red-500/10 text-red-500 border-red-500/25'
                     : isDown
                       ? 'bg-green-500/10 text-green-500 border-green-500/25'
-                      : 'bg-slate-500/10 text-slate-400 border-slate-500/25';
+                      : 'bg-slate-500/10 text-muted-text border-slate-500/25';
 
                   return (
                     <div
@@ -650,7 +655,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                                 </span>
                               )}
                               {board.composite_grade && (
-                                <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-slate-500/10 text-slate-400 border border-slate-500/20 shrink-0 font-medium">
+                                <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-slate-500/10 text-muted-text border border-slate-500/20 shrink-0 font-medium">
                                   {board.composite_grade}
                                 </span>
                               )}
@@ -702,15 +707,19 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
             </div>
           </div>
 
+          {/* 全善庄名单：紧随 A 股板块方向研判 */}
+          <AllGoodZhuangPanel marketReview={marketReview} onSelectStock={onSelectStock} />
+
 
           {/* 大盘复盘（MarketReviewDashboard：全球联动+情绪仪表盘+指数卡+板块热力表）*/}
           <div className="rounded-xl border border-border/40 bg-background/40 overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowIndexReview((v) => !v)}
-              aria-expanded={showIndexReview}
-              className="flex w-full items-center justify-between px-3 py-2 text-left"
-            >
+            <div className="flex w-full items-center justify-between px-3 py-2">
+              <button
+                type="button"
+                onClick={() => setShowIndexReview((v) => !v)}
+                aria-expanded={showIndexReview}
+                className="flex min-w-0 flex-1 items-center text-left"
+              >
               <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
                 <BarChart3 className="w-3.5 h-3.5" />
                 大盘复盘
@@ -720,13 +729,14 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                   </span>
                 ) : null}
               </span>
+              </button>
               <span className="flex items-center gap-1.5">
                 {marketReviewLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">加载中...</span> : null}
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); void handleRunMarketReview(); }}
                   disabled={marketReviewRunning}
-                  aria-label="立即生成大盘复盘"
+                  aria-label="立即生成市场复盘"
                   className="flex h-5 items-center gap-1 rounded-full bg-elevated border border-border/50 px-2 text-[10px] font-medium text-muted-text hover:text-violet-500 hover:border-violet-500/40 transition-all disabled:opacity-50"
                 >
                   <Zap className={`w-2.5 h-2.5 ${marketReviewRunning ? 'animate-pulse' : ''}`} />
@@ -734,7 +744,18 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                 </button>
                 <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showIndexReview ? 'rotate-180' : ''}`} />
               </span>
-            </button>
+            </div>
+            {!indexReview ? (
+              <div className="border-t border-border/30 px-3 py-2 text-[11px] text-muted-text/70">
+                大盘复盘（三大指数技术面）尚未生成
+              </div>
+            ) : null}
+            {indexReview?.indices?.length ? (
+              <div className="border-t border-border/30 px-3 py-2 text-[11px] leading-relaxed text-muted-text">
+                <span className="mr-2 font-semibold text-foreground">大盘研判</span>
+                <span>{indexReview.summary}</span>
+              </div>
+            ) : null}
             {showIndexReview ? (
               <div className="px-3 pb-3">
                 <MarketReviewDashboard
@@ -792,7 +813,20 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                       const short = STOCK_DIRECTION_META[stock.short_term.direction] ?? STOCK_DIRECTION_META['震荡'];
                       const medium = STOCK_DIRECTION_META[stock.medium_term.direction] ?? STOCK_DIRECTION_META['震荡'];
                       return (
-                        <div key={stock.code} className="rounded-xl border border-border/30 bg-muted/20 p-2.5 flex flex-col gap-1.5">
+                        <div
+                          key={stock.code}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`${stock.name} ${stock.code} 点击进入中控台`}
+                          onClick={() => onSelectStock?.(stock.code, stock.name)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              onSelectStock?.(stock.code, stock.name);
+                            }
+                          }}
+                          className="group cursor-pointer rounded-xl border border-border/30 bg-muted/20 p-2.5 flex flex-col gap-1.5 transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                        >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="text-xs font-semibold text-foreground truncate">{stock.name}</span>
@@ -801,6 +835,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                             <div className="flex items-center gap-1 shrink-0">
                               <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${short.className}`} aria-label={`短期评分 ${stock.short_term.score}`}>短 {short.label}</span>
                               <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${medium.className}`} aria-label={`中期评分 ${stock.medium_term.score}`}>中 {medium.label}</span>
+                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-text transition-colors group-hover:text-primary" />
                             </div>
                           </div>
                           <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-text">

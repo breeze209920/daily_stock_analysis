@@ -351,7 +351,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
     <span
       data-testid={`stock-category-tag-${code}`}
       data-trend-status={trendStatus || undefined}
-      className={`inline-flex items-center gap-1 border transition-all duration-200 select-none ${sizeClasses[size]} ${
+      className={`inline-flex min-w-0 max-w-full items-center gap-1 border transition-all duration-200 select-none ${sizeClasses[size]} ${
         editable ? 'cursor-pointer hover:opacity-85 active:scale-95' : 'cursor-default'
       } ${className}`}
       style={{
@@ -364,22 +364,22 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
         className="w-1.5 h-1.5 rounded-full shrink-0"
         style={{ backgroundColor: color }}
       />
-      <span>{name}</span>
+      <span className="max-w-[76px] truncate">{name}</span>
       {trendLabel && (
         <span
-          className="shrink-0 text-[9px] font-bold px-1 py-0.2 rounded border leading-none bg-surface/60 shadow-xs"
+          className="max-w-[96px] shrink-0 truncate text-[9px] font-bold px-1 py-0.2 rounded border leading-none bg-surface/60 shadow-xs"
           style={{
             borderColor: `${color}35`,
           }}
-          title={trendReason || trendLabel}
+          aria-label={trendReason || trendLabel}
         >
           {trendLabel}
         </span>
       )}
       {src === 'manual' ? (
-        <span title="手动指定"><User className="w-2.5 h-2.5 opacity-70 shrink-0" /></span>
+        <span aria-label="手动指定"><User className="w-2.5 h-2.5 opacity-70 shrink-0" /></span>
       ) : conf < 0.6 ? (
-        <span title="置信度较低"><HelpCircle className="w-2.5 h-2.5 opacity-60 shrink-0" /></span>
+        <span aria-label="置信度较低"><HelpCircle className="w-2.5 h-2.5 opacity-60 shrink-0" /></span>
       ) : null}
       {editable && <ChevronDown className="w-2.5 h-2.5 opacity-60 -mr-0.5" />}
     </span>
@@ -476,7 +476,7 @@ export const StockCategoryTagGroup: React.FC<StockCategoryTagGroupProps> = ({
       {remainingCount > 0 && (
         <span
           className="text-[9px] px-1 py-0.2 rounded bg-muted/60 text-muted-text border border-border/40 font-mono"
-          title={`还有 ${remainingCount} 个概念/自定义标签`}
+          aria-label={`还有 ${remainingCount} 个概念/自定义标签`}
         >
           +{remainingCount}
         </span>
@@ -484,4 +484,3 @@ export const StockCategoryTagGroup: React.FC<StockCategoryTagGroupProps> = ({
     </div>
   );
 };
-

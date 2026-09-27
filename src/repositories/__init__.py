@@ -16,6 +16,7 @@ from src.repositories.decision_signal_outcome_repo import DecisionSignalOutcomeR
 from src.repositories.decision_signal_repo import DecisionSignalRepository
 from src.repositories.intelligence_repo import IntelligenceRepository
 from src.repositories.locked_stock_repo import LockedStockRepository
+from src.repositories.new_stock_repo import NewStockRepository
 from src.repositories.portfolio_repo import PortfolioRepository
 from src.repositories.stock_category_repo import StockCategoryRepository
 from src.repositories.stock_repo import StockRepository
@@ -29,6 +30,7 @@ __all__ = [
     "DecisionSignalOutcomeRepository",
     "IntelligenceRepository",
     "LockedStockRepository",
+    "NewStockRepository",
     "PortfolioRepository",
     "StockCategoryRepository",
     "StockRepository",

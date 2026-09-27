@@ -37,24 +37,30 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
   },
-  webServer: shouldRunWebSmoke
-    ? [
-        {
-          command: resolveBackendCommand(),
-          cwd: repoRoot,
-          url: 'http://127.0.0.1:8000/api/v1/auth/status',
-          reuseExistingServer: !process.env.CI,
-          timeout: 120_000,
-        },
-        {
-          command: 'npm run dev -- --host 127.0.0.1 --port 4173',
-          cwd: currentDir,
-          url: 'http://127.0.0.1:4173',
-          reuseExistingServer: !process.env.CI,
-          timeout: 120_000,
-        },
-      ]
-    : undefined,
+  // 前端 dev server 始终启动（供 page.route 全量 mock 的用例使用）；
+  // 后端仅在提供 DSA_WEB_SMOKE_PASSWORD 时启动（真实链路 smoke 用例）。
+  webServer: [
+    ...(shouldRunWebSmoke
+      ? [
+          {
+            command: resolveBackendCommand(),
+            cwd: repoRoot,
+            url: 'http://127.0.0.1:8000/api/v1/auth/status',
+            reuseExistingServer: !process.env.CI,
+            timeout: 120_000,
+          },
+        ]
+      : []),
+    {
+      command: 'npm run dev -- --host 127.0.0.1 --port 4173',
+      cwd: currentDir,
+      url: 'http://127.0.0.1:4173',
+      reuseExistingServer: !process.env.CI,
+      timeout: 120_000,
+      // E2E 下关闭「请使用电脑浏览器访问」首用弹窗，避免遮罩拦截点击
+      env: { VITE_WEB_DEVICE_NOTICE_ENABLED: 'false' },
+    },
+  ],
   projects: [
     {
       name: 'chromium',

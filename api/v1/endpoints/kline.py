@@ -16,11 +16,12 @@
 - 技术指标在后端计算（MACD/RSI/MA），减少前端计算压力
 """
 
-import concurrent.futures
 import logging
 import math
+import sqlite3
 from datetime import datetime, timedelta
-from threading import RLock
+from pathlib import Path as FilePath
+from threading import RLock, Thread
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -391,6 +392,61 @@ def _df_to_bars(
 
 
 _LOOKBACK_MULTIPLIER = 1.6
+_FAST_REFRESHING_LOCK = RLock()
+_FAST_REFRESHING: set[str] = set()
+
+
+def _load_local_daily_bars(stock_code: str, limit: int = 240) -> Optional[pd.DataFrame]:
+    """Load already-persisted daily bars for instant first paint."""
+    db_path = FilePath(__file__).resolve().parents[3] / "data" / "stock_analysis.db"
+    if not db_path.is_file():
+        return None
+    try:
+        connection = sqlite3.connect(str(db_path), timeout=1.0)
+        try:
+            frame = pd.read_sql_query(
+                """
+                SELECT date, open, high, low, close, volume, amount, pct_chg
+                FROM stock_daily
+                WHERE code = ?
+                ORDER BY date DESC
+                LIMIT ?
+                """,
+                connection,
+                params=(stock_code, max(20, limit)),
+            )
+        finally:
+            connection.close()
+        if frame is None or frame.empty:
+            return None
+        frame["date"] = pd.to_datetime(frame["date"])
+        return frame.sort_values("date").reset_index(drop=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("[KLine] local fast cache missed %s: %s", stock_code, exc)
+        return None
+
+
+def _schedule_fast_daily_refresh(stock_code: str, days: int) -> None:
+    with _FAST_REFRESHING_LOCK:
+        if stock_code in _FAST_REFRESHING:
+            return
+        _FAST_REFRESHING.add(stock_code)
+
+    def refresh() -> None:
+        try:
+            frame, source = _fetch_daily_bars(stock_code, days)
+            if frame is not None and not frame.empty:
+                _cache_set(f"kline:{stock_code}:day", _enrich_df_with_indicators(frame))
+                logger.info("[KLine] fast cache refreshed %s via %s", stock_code, source)
+        finally:
+            with _FAST_REFRESHING_LOCK:
+                _FAST_REFRESHING.discard(stock_code)
+
+    Thread(
+        target=refresh,
+        daemon=True,
+        name=f"kline-fast-refresh-{stock_code}",
+    ).start()
 
 def _fetch_daily_bars(stock_code: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
     """通过 DataFetcherManager 获取日线数据，返回 (DataFrame, source_name)
@@ -422,12 +478,12 @@ def _fetch_daily_bars(stock_code: str, days: int) -> Tuple[Optional[pd.DataFrame
 
 
 def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
-    """获取分钟线数据（对 1min 分时优先使用腾讯极速 API，其余按 efinance / akshare 依次 Fallback）"""
+    """获取分钟线数据（腾讯极速通道优先，efinance / akshare 依次 Fallback）"""
     from data_provider.base import normalize_stock_code
     clean_code = normalize_stock_code(stock_code)
 
-    # 0. 对 1min 分时图优先使用腾讯极速接口（耗时仅 30-50ms，远快于 efinance 的 2.5s）
-    if period == "1min":
+    # 0. 腾讯分钟线通道优先（1min 分时约 30-50ms，5/15/30/60min 通常低于 1s）
+    if period in {"1min", "5min", "15min", "30min", "60min"}:
         try:
             df, tsrc = _fetch_tencent_minute_bars(clean_code, period)
             if df is not None and not df.empty:
@@ -495,15 +551,6 @@ def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optiona
     except Exception as ak_err:
         logger.warning("[KLine] akshare 获取分钟线失败 %s %s: %s", clean_code, period, ak_err)
 
-    # 3. 兜底通道：腾讯（非 1min 的其它分钟线）
-    if period != "1min":
-        try:
-            df, tsrc = _fetch_tencent_minute_bars(clean_code, period)
-            if df is not None and not df.empty:
-                return df, tsrc
-        except Exception as ten_err:
-            logger.warning("[KLine] tencent 获取分钟线失败 %s %s: %s", clean_code, period, ten_err)
-
     return None, "error"
 
 
@@ -514,9 +561,12 @@ def _fetch_tencent_minute_bars(stock_code: str, period: str) -> Tuple[Optional[p
     腾讯接口（web.ifzq.gtimg.cn / ifzq.gtimg.cn）作为分钟线兜底数据源。
     """
     import requests
+    from data_provider.base import is_bse_code
 
-    # A 股代码 → 腾讯 symbol 前缀
-    if stock_code.startswith(("6", "9")):
+    # A 股代码 → 腾讯 symbol 前缀（北交所先判定：92x 若按首位 9 会被误判为沪市）
+    if is_bse_code(stock_code):
+        symbol = "bj" + stock_code
+    elif stock_code.startswith(("6", "9")):
         symbol = "sh" + stock_code
     elif stock_code.startswith(("0", "2", "3")):
         symbol = "sz" + stock_code
@@ -664,7 +714,6 @@ def _fetch_chip_data(stock_code: str) -> Optional[ChipDistributionInfo]:
     if cached is not None:
         return cached
 
-    import concurrent.futures
     def _do_fetch():
         try:
             from data_provider.base import DataFetcherManager
@@ -691,15 +740,31 @@ def _fetch_chip_data(stock_code: str) -> Optional[ChipDistributionInfo]:
             return None
 
     res: Optional[ChipDistributionInfo] = None
-    try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(_do_fetch)
-            res = future.result(timeout=0.8)
-    except concurrent.futures.TimeoutError:
+    outcome: Dict[str, Any] = {}
+
+    def _runner() -> None:
+        try:
+            outcome["value"] = _do_fetch()
+        except BaseException as exc:  # noqa: BLE001 - 线程内异常回传主线程处理
+            outcome["error"] = exc
+
+    # 刻意不用 ThreadPoolExecutor 的 with 语句：其退出时 shutdown(wait=True) 会阻塞等待
+    # 卡死的线程，使 result(timeout) 的限时保护完全失效。本接口是高频路径（每次 K 线
+    # 请求都会走），实测单个 AnyIO worker 被永久占用、线程与内存持续累积
+    # （见 2026-09-18 线上故障：进程 RSS 2.3G + swap 3.7G + 547 线程）。
+    # 改用 daemon 线程 + join 硬超时，超时即遗弃该线程。
+    worker = Thread(target=_runner, name=f"kline-chip-{stock_code}", daemon=True)
+    worker.start()
+    worker.join(0.8)
+
+    if worker.is_alive():
         logger.debug("[KLine] 筹码数据超时 %s", stock_code)
         res = None
-    except Exception:
+    elif "error" in outcome:
+        logger.debug("[KLine] 筹码数据获取失败 %s: %s", stock_code, outcome["error"])
         res = None
+    else:
+        res = outcome.get("value")
 
     if res is not None:
         _cache_set(cache_key, res)
@@ -726,6 +791,7 @@ def get_multi_period_kline(
         description="周期列表（逗号分隔）：day/week/month/60min/30min/15min/5min",
     ),
     with_annotations: bool = Query(True, description="是否注入历史 AI 分析分值节点"),
+    fast: bool = Query(False, description="快速模式：跳过实时行情、筹码与历史注释，优先首屏渲染"),
 ) -> MultiPeriodKLineResponse:
     from data_provider.base import canonical_stock_code
     code = canonical_stock_code(stock_code)
@@ -736,7 +802,7 @@ def get_multi_period_kline(
 
     # 加载历史分析注释
     report_map: Dict[str, Dict] = {}
-    if with_annotations:
+    if with_annotations and not fast:
         cache_key = f"annotations:{code}"
         cached = _cache_get(cache_key)
         if cached is None:
@@ -752,31 +818,44 @@ def get_multi_period_kline(
     best_target_price: Optional[float] = None
 
     # 获取一次盘中实时行情
-    from src.services.kline_service import fetch_realtime_quote
-    try:
-        rt_quote = fetch_realtime_quote(code)
-    except Exception:
-        rt_quote = None
+    rt_quote = None
+    if not fast:
+        from src.services.kline_service import fetch_realtime_quote
+        try:
+            rt_quote = fetch_realtime_quote(code)
+        except Exception:
+            rt_quote = None
 
     for period in requested_periods:
         cache_key = f"kline:{code}:{period}"
         cached_df = _cache_get(cache_key)
+        df: Optional[pd.DataFrame] = None
+        source = "cache"
+        used_local_fast = False
 
         if cached_df is not None:
             df = cached_df
             source = "cache"
         else:
             days = _PERIOD_DAYS.get(period, 365)
-            if period in ("day",):
-                df, source = _fetch_daily_bars(code, days)
-            elif period in ("week", "month"):
-                df, source = _fetch_week_month_bars(code, period, days)
-            else:
-                df, source = _fetch_minute_bars(code, period, days)
+            if fast and period == "day":
+                df = _load_local_daily_bars(code, max(240, days))
+                source = "local_sqlite" if df is not None and not df.empty else "error"
+                if df is not None and not df.empty:
+                    used_local_fast = True
+                    df = _enrich_df_with_indicators(df)
+                    _schedule_fast_daily_refresh(code, days)
+            if df is None or df.empty:
+                if period in ("day",):
+                    df, source = _fetch_daily_bars(code, days)
+                elif period in ("week", "month"):
+                    df, source = _fetch_week_month_bars(code, period, days)
+                else:
+                    df, source = _fetch_minute_bars(code, period, days)
 
-            if df is not None and not df.empty:
-                df = _enrich_df_with_indicators(df)
-                _cache_set(cache_key, df)
+                if df is not None and not df.empty:
+                    df = _enrich_df_with_indicators(df)
+                    _cache_set(cache_key, df)
 
         if df is None or df.empty:
             period_results.append(KLinePeriodData(
@@ -819,6 +898,8 @@ def get_multi_period_kline(
                 df = _enrich_df_with_indicators(df)
 
         is_minute = period in _MINUTE_PERIODS
+        if fast and len(df) > 0:
+            df = df.tail(240 if is_minute else 180).copy()
         bars = _df_to_bars(df, report_map if with_annotations else None, is_minute=is_minute)
         tech_score = _compute_technical_score(df)
         
@@ -842,7 +923,7 @@ def get_multi_period_kline(
             data_source=source,
             adjustment_note=_adjustment_note(source),
             fetched_at=datetime.now().isoformat(),
-            is_partial=False,
+            is_partial=used_local_fast,
         ))
 
     # 最新 AI 分析摘要
@@ -857,12 +938,12 @@ def get_multi_period_kline(
             latest_sentiment = latest.get("sentiment_score")
             latest_action = latest.get("action")
 
-    stock_name = _get_stock_name(code)
+    stock_name = None if fast else _get_stock_name(code)
 
     # 获取筹码分布（仅 A 股，并发不阻塞，超时 4s 自动跳过）
     chip_info: Optional[ChipDistributionInfo] = None
     market_str = _detect_market(code)
-    if market_str == 'cn':
+    if market_str == 'cn' and not fast:
         chip_info = _fetch_chip_data(code)
 
     return MultiPeriodKLineResponse(
@@ -928,12 +1009,29 @@ async def get_realtime_quotes_batch(
     )
 
 def _run_with_timeout(func, timeout: float):
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-        future = executor.submit(func)
+    """限时执行 func；超时后遗弃线程而不阻塞调用方。
+
+    刻意不用 ThreadPoolExecutor 的 with 语句：其退出时 shutdown(wait=True) 会阻塞等待
+    卡死的线程，使 result(timeout) 的限时保护完全失效（同一缺陷已在 _fetch_chip_data
+    与 data_provider._call_with_deadline 修正）。
+    """
+    outcome: Dict[str, Any] = {}
+
+    def _runner() -> None:
         try:
-            return future.result(timeout=timeout)
-        except concurrent.futures.TimeoutError:
-            raise TimeoutError(f"Task timed out after {timeout} seconds")
+            outcome["value"] = func()
+        except BaseException as exc:  # noqa: BLE001 - 原样回抛给调用方
+            outcome["error"] = exc
+
+    worker = Thread(target=_runner, name="kline-timeout-runner", daemon=True)
+    worker.start()
+    worker.join(max(0.05, float(timeout)))
+
+    if worker.is_alive():
+        raise TimeoutError(f"Task timed out after {timeout} seconds")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome.get("value")
 
 
 def _detect_market(code: str) -> str:

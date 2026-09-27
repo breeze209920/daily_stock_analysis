@@ -65,6 +65,11 @@ from src.services.analysis_context_builder import (
     AnalysisContextBuilder,
     PipelineAnalysisArtifacts,
 )
+from src.services.comprehensive_analysis_service import (
+    apply_comprehensive_analysis_guardrail,
+    build_comprehensive_analysis,
+    format_comprehensive_analysis_prompt_section,
+)
 from src.services.daily_market_context import (
     DailyMarketContext,
     DailyMarketContextService,
@@ -226,6 +231,10 @@ class StockAnalysisPipeline:
         self.notifier = NotificationService(source_message=source_message)
         self._single_stock_notify_lock = threading.Lock()
         self._daily_market_context_service_lock = threading.Lock()
+        self._comprehensive_market_inputs_lock = threading.Lock()
+        self._comprehensive_market_inputs_cache: Optional[
+            Tuple[Optional[str], List[Dict[str, Any]], Optional[Dict[str, Any]]]
+        ] = None
         self._concept_rankings_cache_lock = threading.Lock()
         self._concept_rankings_cache: Dict[str, Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]] = {}
 
@@ -730,6 +739,24 @@ class StockAnalysisPipeline:
                 "rationale": quant_result.rationale
             }
 
+            comprehensive_analysis = self._build_comprehensive_analysis_context(
+                code=code,
+                stock_name=stock_name,
+                market=market or "",
+                realtime_quote=realtime_quote,
+                trend_result=trend_result,
+                fundamental_context=fundamental_context,
+                market_phase_context=market_phase_context_dict,
+                news_context=news_context,
+                quant_score_result=enhanced_context["quant_score_result"],
+                report_language=report_language,
+            )
+            self._attach_comprehensive_analysis_context(
+                enhanced_context,
+                comprehensive_analysis,
+                report_language=report_language,
+            )
+
             # Step 7: 调用 AI 分析（传入增强的上下文和新闻）
             (
                 analysis_context_pack_summary,
@@ -852,8 +879,21 @@ class StockAnalysisPipeline:
                         code,
                         market_context_adjustments,
                     )
+                comprehensive_adjustments = apply_comprehensive_analysis_guardrail(
+                    result,
+                    comprehensive_analysis=enhanced_context.get("comprehensive_analysis"),
+                    report_language=getattr(result, "report_language", None)
+                    or getattr(self.config, "report_language", "zh"),
+                )
+                if comprehensive_adjustments:
+                    logger.info(
+                        "[comprehensive_analysis_guardrail] Applied adjustments for %s: %s",
+                        code,
+                        comprehensive_adjustments,
+                    )
                 if isinstance(fundamental_context, dict):
                     result.fundamental_context = fundamental_context
+                result.comprehensive_analysis = enhanced_context.get("comprehensive_analysis")
                 result.market_phase_summary = market_phase_summary
                 result.analysis_context_pack_overview = analysis_context_pack_overview
                 self._refresh_decision_action_for_final_result(
@@ -1335,6 +1375,7 @@ class StockAnalysisPipeline:
         try:
             from src.agent.factory import build_agent_executor
             report_language = normalize_report_language(getattr(self.config, "report_language", "zh"))
+            market = get_market_for_stock(normalize_stock_code(code))
 
             requested_skills = (
                 self.analysis_skills
@@ -1401,11 +1442,27 @@ class StockAnalysisPipeline:
                 )
                 logger.info(f"[{code}] Agent mode: local intelligence evidence injected into news_context")
 
+            comprehensive_analysis = self._build_comprehensive_analysis_context(
+                code=code,
+                stock_name=stock_name,
+                market=market or "",
+                realtime_quote=realtime_quote,
+                trend_result=trend_result,
+                fundamental_context=fundamental_context,
+                market_phase_context=market_phase_context,
+                news_context=initial_context.get("news_context"),
+                report_language=report_language,
+            )
+            self._attach_comprehensive_analysis_context(
+                initial_context,
+                comprehensive_analysis,
+                report_language=report_language,
+            )
+
             # Issue #1066: ensure deep history is in DB before agent tools run
             self._ensure_agent_history(code)
 
             analysis_context = self._load_agent_analysis_context(code, stock_name)
-            market = get_market_for_stock(normalize_stock_code(code))
             (
                 analysis_context_pack_summary,
                 analysis_context_pack_overview,
@@ -1428,6 +1485,11 @@ class StockAnalysisPipeline:
             )
             if analysis_context_pack_summary:
                 initial_context["analysis_context_pack_summary"] = analysis_context_pack_summary
+            comprehensive_summary = initial_context.get("comprehensive_analysis_summary")
+            if isinstance(comprehensive_summary, str) and comprehensive_summary:
+                initial_context["analysis_context_pack_summary"] = (
+                    f"{analysis_context_pack_summary or ''}\n{comprehensive_summary}"
+                )
 
             # 运行 Agent
             if report_language in ("en", "ko"):
@@ -1527,8 +1589,21 @@ class StockAnalysisPipeline:
                         code,
                         market_context_adjustments,
                     )
+                comprehensive_adjustments = apply_comprehensive_analysis_guardrail(
+                    result,
+                    comprehensive_analysis=initial_context.get("comprehensive_analysis"),
+                    report_language=getattr(result, "report_language", None)
+                    or getattr(self.config, "report_language", "zh"),
+                )
+                if comprehensive_adjustments:
+                    logger.info(
+                        "[comprehensive_analysis_guardrail] Applied agent adjustments for %s: %s",
+                        code,
+                        comprehensive_adjustments,
+                    )
                 if isinstance(fundamental_context, dict):
                     result.fundamental_context = fundamental_context
+                result.comprehensive_analysis = initial_context.get("comprehensive_analysis")
                 result.market_phase_summary = market_phase_summary
                 result.analysis_context_pack_overview = analysis_context_pack_overview
                 self._refresh_decision_action_for_final_result(
@@ -1808,6 +1883,119 @@ class StockAnalysisPipeline:
             return
         target_context["daily_market_context"] = safe_context
         target_context["daily_market_context_summary"] = prompt_section
+
+    def _build_comprehensive_analysis_context(
+        self,
+        *,
+        code: str,
+        stock_name: str,
+        market: str,
+        realtime_quote: Any,
+        trend_result: Optional[TrendAnalysisResult],
+        fundamental_context: Optional[Dict[str, Any]],
+        market_phase_context: Optional[Dict[str, Any]],
+        news_context: Optional[str],
+        quant_score_result: Optional[Dict[str, Any]] = None,
+        report_language: str = "zh",
+    ) -> Optional[Dict[str, Any]]:
+        """Aggregate existing CN-market services into one aligned stock context."""
+        if (market or "").strip().lower() != "cn":
+            return None
+
+        target_date = self._coerce_daily_market_context_date(
+            (market_phase_context or {}).get("session_date")
+            or (market_phase_context or {}).get("market_local_time")
+        )
+        cache_key = target_date.isoformat() if target_date else None
+        cache_lock = getattr(self, "_comprehensive_market_inputs_lock", None)
+        if cache_lock is None:
+            cache_lock = threading.Lock()
+            self._comprehensive_market_inputs_lock = cache_lock
+        with cache_lock:
+            cached = getattr(self, "_comprehensive_market_inputs_cache", None)
+            if isinstance(cached, tuple) and len(cached) == 3 and cached[0] == cache_key:
+                _, pre_market_history, market_review_analysis = cached
+            else:
+                pre_market_history = []
+                market_review_analysis = None
+                try:
+                    from src.services.pre_market_service import PreMarketAnalysisService
+
+                    pre_market_history = PreMarketAnalysisService(self.db).get_latest(limit=5)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("综合研判读取盘前分析失败（fail-open）: %s", exc)
+                try:
+                    from src.services.market_review_service import MarketReviewService
+
+                    latest_reviews = MarketReviewService(self.db).get_latest(limit=1)
+                    if latest_reviews:
+                        market_review_analysis = latest_reviews[0]
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("综合研判读取市场复盘失败（fail-open）: %s", exc)
+                self._comprehensive_market_inputs_cache = (
+                    cache_key,
+                    pre_market_history,
+                    market_review_analysis,
+                )
+
+        call_auction_evaluation = None
+        quote_payload = self._safe_to_dict(realtime_quote)
+        if quote_payload:
+            try:
+                from src.services.call_auction_service import CallAuctionService
+
+                call_auction_evaluation = CallAuctionService().evaluate_auction(
+                    code,
+                    quote_data=quote_payload,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("综合研判计算竞价代理失败（fail-open）: %s", exc)
+
+        youzi_item = None
+        try:
+            from src.services.youzi_analysis_service import get_youzi_stock
+
+            youzi_payload = get_youzi_stock(code, allow_fetch=False)
+            if youzi_payload.get("success"):
+                youzi_item = youzi_payload.get("item")
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("综合研判读取本地游资快照失败（fail-open）: %s", exc)
+
+        return build_comprehensive_analysis(
+            stock_code=code,
+            stock_name=stock_name,
+            market=market,
+            realtime_quote=quote_payload,
+            trend_result=trend_result,
+            quant_score_result=quant_score_result,
+            fundamental_context=fundamental_context,
+            market_phase_context=market_phase_context,
+            pre_market_analysis=pre_market_history[0] if pre_market_history else None,
+            pre_market_history=pre_market_history,
+            market_review_analysis=market_review_analysis,
+            call_auction_evaluation=call_auction_evaluation,
+            youzi_item=youzi_item,
+            news_context=news_context,
+            target_date=target_date,
+            report_language=report_language,
+        )
+
+    @staticmethod
+    def _attach_comprehensive_analysis_context(
+        target_context: Dict[str, Any],
+        comprehensive_analysis: Optional[Dict[str, Any]],
+        *,
+        report_language: str,
+    ) -> None:
+        if not comprehensive_analysis:
+            return
+        target_context["comprehensive_analysis"] = comprehensive_analysis
+        summary = format_comprehensive_analysis_prompt_section(
+            comprehensive_analysis,
+            report_language=report_language,
+        )
+        if summary:
+            target_context["comprehensive_analysis_summary"] = summary
 
     def _agent_result_to_analysis_result(
         self,
@@ -2943,10 +3131,12 @@ class StockAnalysisPipeline:
         sanitized.pop("analysis_context_pack", None)
         sanitized.pop("analysis_context_pack_summary", None)
         sanitized.pop("daily_market_context_summary", None)
+        sanitized.pop("comprehensive_analysis_summary", None)
         enhanced_context = sanitized.get("enhanced_context")
         if isinstance(enhanced_context, dict):
             enhanced_context = dict(enhanced_context)
             enhanced_context.pop("daily_market_context_summary", None)
+            enhanced_context.pop("comprehensive_analysis_summary", None)
             sanitized["enhanced_context"] = enhanced_context
         return sanitized
 

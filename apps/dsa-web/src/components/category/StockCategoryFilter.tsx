@@ -203,7 +203,7 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
               {trend && (
                 <span
                   className="text-[14px] leading-none shrink-0 opacity-90"
-                  title={`${trend.trend_label}：${trend.trend_reason}`}
+                  aria-label={`${trend.trend_label}：${trend.trend_reason}`}
                 >
                   {Array.from(trend.trend_label)[0]}
                 </span>
@@ -294,4 +294,3 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
     </div>
   );
 };
-

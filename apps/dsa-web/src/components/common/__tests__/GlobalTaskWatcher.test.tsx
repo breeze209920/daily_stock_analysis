@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { notification } from '../../Message';
+import { notification } from '../Message';
 import { GlobalTaskWatcher } from '../GlobalTaskWatcher';
 
 const {

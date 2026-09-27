@@ -1,0 +1,494 @@
+/**
+ * 量化模拟交易模块类型（对应后端 /api/v1/sim，响应已由 api 层转为 camelCase）
+ */
+
+export type SimAccountMode = 'manual' | 'auto' | 'hybrid';
+
+export interface SimEquity {
+  cashAvailable: number;
+  cashFrozen: number;
+  cashTotal: number;
+  marketValue: number;
+  costValue: number;
+  equity: number;
+  initialCapital: number;
+  netDeposit: number;
+  realizedPnl: number;
+  unrealizedPnl: number;
+  totalPnl: number;
+  totalReturnPct: number;
+}
+
+export interface SimAccount {
+  id: number;
+  userId: number;
+  name: string;
+  mode: SimAccountMode | string;
+  status: string;
+  note: string;
+  initialCapital: number;
+  cashAvailable: number;
+  cashFrozen: number;
+  realizedPnl: number;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  equity?: SimEquity | null;
+}
+
+export interface SimLedgerEntry {
+  id: number;
+  eventType: string;
+  amount: number;
+  cashAfter: number;
+  frozenAfter: number;
+  refType: string;
+  refId?: number | null;
+  orderId?: number | null;
+  symbol: string;
+  name: string;
+  market: string;
+  side: string;
+  orderType: string;
+  quantity: number;
+  quantityFilled: number;
+  referencePrice: number;
+  avgFillPrice: number;
+  orderStatus: string;
+  source: string;
+  strategyId?: number | null;
+  reason: string;
+  note: string;
+  createdAt?: string | null;
+}
+
+export interface SimPosition {
+  id: number;
+  accountId: number;
+  symbol: string;
+  name: string;
+  market: string;
+  quantity: number;
+  availableQuantity: number;
+  frozenQuantity: number;
+  avgCost: number;
+  lastPrice: number;
+  marketValue: number;
+  unrealizedPnl: number;
+  pnlPct: number;
+  realizedPnl: number;
+  updatedAt?: string | null;
+}
+
+export interface SimOrder {
+  id: number;
+  accountId: number;
+  symbol: string;
+  name: string;
+  market: string;
+  side: string;
+  orderType: string;
+  quantity: number;
+  limitPrice: number;
+  referencePrice: number;
+  quantityFilled: number;
+  avgFillPrice: number;
+  fee: number;
+  realizedPnl: number;
+  status: string;
+  source: string;
+  strategyId?: number | null;
+  reason: string;
+  errorMessage: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  filledAt?: string | null;
+  pendingHint?: string | null;
+}
+
+export interface SimTrade {
+  id: number;
+  accountId: number;
+  orderId?: number | null;
+  symbol: string;
+  name: string;
+  side: string;
+  price: number;
+  quantity: number;
+  notional: number;
+  fee: number;
+  realizedPnl: number;
+  source: string;
+  strategyId?: number | null;
+  createdAt?: string | null;
+}
+
+export interface SimIntervention {
+  id: number;
+  accountId: number;
+  strategyId?: number | null;
+  orderId?: number | null;
+  actor: string;
+  action: string;
+  detailJson: string;
+  note: string;
+  createdAt?: string | null;
+}
+
+export interface SimEquityPoint {
+  capturedAt?: string | null;
+  cash: number;
+  marketValue: number;
+  equity: number;
+  realizedPnl: number;
+  unrealizedPnl: number;
+  initialCapital: number;
+}
+
+export interface SimEquityMetrics {
+  initialCapital: number;
+  currentEquity: number;
+  totalReturnPct: number;
+  totalPnl: number;
+  maxDrawdownPct: number;
+  pointCount: number;
+  startedAt?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface SimEquityCurve {
+  items: SimEquityPoint[];
+  metrics: Partial<SimEquityMetrics>;
+  current: Partial<SimEquity>;
+}
+
+export interface SimTradeStats {
+  tradeCount: number;
+  closedCount: number;
+  winCount: number;
+  lossCount: number;
+  winRatePct: number;
+  grossProfit: number;
+  grossLoss: number;
+  profitFactor: number | null;
+  totalFee: number;
+  realizedPnl: number;
+}
+
+export interface SimPerformance {
+  metrics: Partial<SimEquityMetrics>;
+  current: Partial<SimEquity>;
+  trades: SimTradeStats;
+}
+
+export interface SimSourceSummary {
+  source: string;
+  orderCount: number;
+  filledCount: number;
+  filledQuantity: number;
+  notional: number;
+  realizedPnl: number;
+  fee: number;
+}
+
+export interface SimInterventionReport {
+  auto: SimSourceSummary;
+  manual: SimSourceSummary;
+  items: SimOrder[];
+}
+
+export interface SimStrategyCatalogItem {
+  type: string;
+  label: string;
+  description: string;
+  defaults: Record<string, number>;
+}
+
+export interface SimStrategy {
+  id: number;
+  accountId: number;
+  name: string;
+  strategyType: string;
+  strategyLabel: string;
+  symbols: string[];
+  params: Record<string, number>;
+  status: string;
+  autoTrade: boolean;
+  maxPositionPct: number;
+  stopLossPct: number;
+  takeProfitPct: number;
+  lastRunAt?: string | null;
+  lastSignal: string;
+  errorMessage: string;
+  createdAt?: string | null;
+}
+
+export interface SimStrategySignal {
+  id: number;
+  strategyId: number;
+  accountId: number;
+  symbol: string;
+  action: string;
+  quantity: number;
+  price: number;
+  reason: string;
+  indicators: Record<string, unknown>;
+  executedOrderId?: number | null;
+  createdAt?: string | null;
+}
+
+export interface SimAutoRunResult {
+  accountId: number;
+  executed: SimOrder[];
+  signals: Array<Record<string, unknown>>;
+  errors: Array<Record<string, unknown>>;
+  autoSelected?: Array<Record<string, unknown>>;
+  summary?: string;
+  equity: Partial<SimEquity>;
+}
+
+/** 自动选股候选（来自每日量化快照） */
+export interface SimAutoCandidate {
+  code: string;
+  name: string;
+  close: number;
+  probabilityPct: number;
+  riskRewardRatio: number;
+  trendScore: number;
+  amountYi: number;
+  amplitudePct: number;
+  turnoverRate: number;
+  changePct: number;
+  riskLevel: string;
+  grade: string;
+  score: number;
+  reason: string;
+}
+
+export interface SimAutoSnapshotMeta {
+  available?: boolean;
+  tradeDate?: string;
+  generatedAt?: string;
+  universeSize?: number;
+  dataSource?: string;
+}
+
+export interface SimAutoStatus {
+  enabled: boolean;
+  startedAt?: string | null;
+  lastTickAt?: string | null;
+  lastSummary: string;
+  tickSeconds: number;
+  running: boolean;
+  strategy: SimStrategy | null;
+  universeMode: 'auto' | 'manual' | string;
+  universeSize: number;
+  riskLimits: SimAutoRiskLimits;
+  t0: { config: SimT0Config; stats: SimT0Stats };
+  candidates: SimAutoCandidate[];
+  snapshot: SimAutoSnapshotMeta;
+}
+
+export interface SimAutoLog {
+  id: number;
+  accountId: number;
+  userId: number;
+  strategyId?: number | null;
+  trigger: string;
+  status: 'completed' | 'partial' | 'failed' | string;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  durationMs: number;
+  tradeDate: string;
+  universeSize: number;
+  candidateCount: number;
+  signalCount: number;
+  executedCount: number;
+  filledCount: number;
+  errorCount: number;
+  t0Opened: number;
+  t0Closed: number;
+  summary: string;
+  t0Summary: string;
+  config: {
+    strategies?: SimStrategy[];
+    heldCodes?: string[];
+    snapshot?: SimAutoSnapshotMeta;
+  };
+  candidates: SimAutoCandidate[];
+  signals: SimStrategySignal[];
+  executed: SimOrder[];
+  errors: Array<Record<string, unknown>>;
+  equity: Partial<SimEquity>;
+  errorMessage: string;
+  createdAt?: string | null;
+}
+
+export interface SimAutoRiskLimits {
+  minAmountYi?: number;
+  maxAmplitudePct?: number;
+  maxTurnoverRate?: number;
+  maxChangePct?: number;
+}
+
+/** 自动做 T（T+0 日内高抛低吸）配置 */
+export interface SimT0Config {
+  enabled: boolean;
+  highPct: number;
+  lowPct: number;
+  ratio: number;
+  minSpreadPct: number;
+  settlementHhmm: string;
+  maxRounds: number;
+}
+
+export interface SimT0Stats {
+  rounds: number;
+  closed: number;
+  open: number;
+  expired: number;
+  success: number;
+  successRatePct: number;
+  totalPnl: number;
+}
+
+/** 一次做 T 记录；result 只按真实成交价与费用结算（对错为实） */
+export interface SimT0Record {
+  id: number;
+  symbol: string;
+  name: string;
+  tradeDate: string;
+  direction: string;
+  status: string;
+  openSide: string;
+  openPrice: number;
+  openQuantity: number;
+  openPercentile: number;
+  openOrderId?: number | null;
+  openedAt?: string | null;
+  closeSide: string;
+  closePrice: number;
+  closeQuantity: number;
+  closePercentile: number;
+  closeOrderId?: number | null;
+  closedAt?: string | null;
+  spreadPct: number;
+  feeTotal: number;
+  pnl: number;
+  result: string;
+  note: string;
+}
+
+export interface SimT0Overview {
+  config: SimT0Config;
+  stats: SimT0Stats;
+  records: SimT0Record[];
+}
+
+export interface SimStrategyTuneMetrics {
+  totalReturnPct: number;
+  maxDrawdownPct: number;
+  trades: number;
+  symbols: number;
+}
+
+export interface SimStrategyTuneCandidate {
+  params: Record<string, number>;
+  inSample: SimStrategyTuneMetrics;
+  score: number;
+  outOfSample?: SimStrategyTuneMetrics;
+  improvementPct?: number;
+}
+
+/** 策略参数自动寻优结果（默认只试算，applied=true 表示已写回） */
+export interface SimStrategyTuneResult {
+  strategyId: number;
+  strategyType: string;
+  applied: boolean;
+  reason: string;
+  symbols: string[];
+  inSampleBars: number;
+  evaluated: number;
+  current: { params: Record<string, number>; inSample: SimStrategyTuneMetrics; outOfSample: SimStrategyTuneMetrics };
+  best: SimStrategyTuneCandidate | null;
+  recommended: SimStrategyTuneCandidate | null;
+  candidates: SimStrategyTuneCandidate[];
+}
+
+export interface SimAutoConfig {
+  strategyType?: string;
+  symbols?: string[];
+  params?: Record<string, number>;
+  maxPositionPct?: number;
+  stopLossPct?: number;
+  takeProfitPct?: number;
+  universeSize?: number;
+  maxAmplitudePct?: number;
+  maxTurnoverRate?: number;
+  maxChangePct?: number;
+  t0Enabled?: boolean;
+  t0HighPct?: number;
+  t0LowPct?: number;
+  t0Ratio?: number;
+  t0MinSpreadPct?: number;
+  t0SettlementHhmm?: string;
+  t0MaxRounds?: number;
+}
+
+export interface SimAnalysis {
+  symbol: string;
+  name: string;
+  available: boolean;
+  error?: string | null;
+  price?: number | null;
+  lastClose?: number | null;
+  changePct?: number | null;
+  bias: string;
+  score: number;
+  reasons: string[];
+  indicators: {
+    ma5?: number;
+    ma10?: number;
+    ma20?: number;
+    ma60?: number;
+    rsi14?: number;
+    atr14?: number;
+    volatility20?: number;
+    volumeRatio?: number;
+    return5?: number;
+    return20?: number;
+    macd?: { dif?: number; dea?: number; hist?: number };
+    boll?: { upper?: number; mid?: number; lower?: number };
+  };
+  prediction: {
+    available?: boolean;
+    upProbability?: number | null;
+    forecastTrend?: string;
+    predictedChangePct3d?: number | null;
+    targetPrice3d?: number | null;
+    currentPrice?: number | null;
+    reasons?: string[];
+    updatedAt?: string;
+  };
+  bars: number;
+  updatedAt: string;
+}
+
+export interface SimBacktest {
+  id: number;
+  accountId: number;
+  name: string;
+  strategyType: string;
+  strategyLabel: string;
+  symbols: string[];
+  params: Record<string, number>;
+  startDate: string;
+  endDate: string;
+  initialCapital: number;
+  finalEquity: number;
+  metrics: Record<string, number>;
+  status: string;
+  errorMessage: string;
+  createdAt?: string | null;
+  equityCurve?: Array<{ date: string; equity: number; close: number }> | null;
+  trades?: Array<Record<string, unknown>> | null;
+}

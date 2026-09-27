@@ -1,10 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { API_BASE_URL } from '../utils/constants';
+import { refreshPlatformSession } from '../api';
 import type { ScreeningPrompt, ScreeningTaskStatus, ScreeningTaskSummary } from '../api/screening';
 import { screeningApi, screeningDirectionLabel } from '../api/screening';
 import { TrackedPredictionsPanel } from '../components/dashboard/TrackedPredictionsPanel';
 import { weatherApi } from '../api/weather';
 import { trackedPredictionsApi } from '../api/trackedPredictions';
+import { notification } from '../components/common/Message';
+import { formatLocalDateTime } from '../utils/format';
 import {
   Play, PlusCircle, CheckCircle2, AlertCircle, RefreshCw, X,
   Trash2, Edit, Pause, FastForward, Square, Download, Upload,
@@ -296,14 +299,15 @@ export const AgentScreeningPanel: React.FC = () => {
   const toggleTrackStock = async (stock: any) => {
     try {
       if (trackedStocks[stock.code]) {
-        // Optimistic UI for un-tracking is currently not supported by backend deletion,
-        // but we can remove it locally for now.
+        const tracked: any = trackedStocks[stock.code];
+        if (tracked?.id) {
+          await trackedPredictionsApi.deleteTrackedPrediction(tracked.id);
+        }
         setTrackedStocks((prev: any) => {
           const next = { ...prev };
           delete next[stock.code];
           return next;
         });
-        // Try to unlock/remove if it was locked? Since delete requires id, we'll just ignore for now or we could fetch the id first.
       } else {
         // Track the stock using backend API
         const payload = {
@@ -564,6 +568,17 @@ export const AgentScreeningPanel: React.FC = () => {
           poll();
         }
       };
+
+      eventSource.addEventListener('auth_required', () => {
+        stopAll();
+        setPolling(false);
+        void refreshPlatformSession().then((recovered) => {
+          if (recovered && !disposed) {
+            setPolling(true);
+            connect();
+          }
+        });
+      });
     };
 
     connect();
@@ -1091,38 +1106,21 @@ export const AgentScreeningPanel: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-secondary-text">
-                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
-                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
-                  <span>股价 ≤ 35元</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
-                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
-                  <span>流通市值 ≤ 200亿</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
-                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
-                  <span>近半年涨停 ≥ 3次</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
-                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
-                  <span>排除一年内 ≥4连板</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
-                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
-                  <span>板块梯队共振支撑</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
-                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
-                  <span>排除一字板(10:30前首封)</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
-                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
-                  <span>封单金额/成交额 ≥ 10%</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer hover:text-foreground">
-                  <input type="checkbox" defaultChecked disabled={polling} className="rounded accent-amber-500 w-3.5 h-3.5" />
-                  <span>次日竞价换手 10%~15%</span>
-                </label>
+                {[
+                  '股价 ≤ 35元',
+                  '流通市值 ≤ 200亿',
+                  '近半年涨停 ≥ 3次',
+                  '排除一年内 ≥4连板',
+                  '板块梯队共振支撑',
+                  '排除一字板(10:30前首封)',
+                  '封单金额/成交额 ≥ 10%',
+                  '次日竞价换手 10%~15%',
+                ].map((label) => (
+                  <div key={label} className="flex items-center gap-1.5">
+                    <span aria-hidden="true" className="text-amber-500">✓</span>
+                    <span>{label}</span>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
@@ -1397,7 +1395,7 @@ export const AgentScreeningPanel: React.FC = () => {
                       🎯 1D / 3D / 5D 后真实涨幅回归分析
                     </h4>
                     <span className="text-[10px] text-muted-text">
-                      评测时间：{new Date(evaluationResult.summary.evaluated_at).toLocaleString()}
+                      评测时间：{formatLocalDateTime(evaluationResult.summary.evaluated_at)}
                     </span>
                   </div>
 
@@ -1520,9 +1518,9 @@ export const AgentScreeningPanel: React.FC = () => {
                                     try {
                                       const { analysisApi } = await import('../api/analysis');
                                       await analysisApi.analyzeAsync({ stockCode: stock.code, analysisPhase: 'auto' });
-                                      alert(`${stock.name || stock.code} 已提交深度分析，稍后请在个股栏查看回测`);
+                                      notification.success(`${stock.name || stock.code} 已提交深度分析，稍后请在个股栏查看回测`);
                                     } catch(err) {
-                                      alert(`加入个股栏失败: ${err instanceof Error ? err.message : String(err)}`);
+                                      notification.error(`提交深度分析失败: ${err instanceof Error ? err.message : String(err)}`);
                                     }
                                   }}
                                   className="p-1 rounded-md transition-colors flex items-center justify-center bg-primary/10 text-primary border border-primary/20 hover:bg-primary/20"
@@ -1689,7 +1687,7 @@ export const AgentScreeningPanel: React.FC = () => {
                         </span>
                       ) : null}
                       <span className="text-[10px] text-muted-text font-mono">
-                        {t.created_at ? new Date(t.created_at).toLocaleString('zh-CN', { hour12: false }) : ''}
+                        {t.created_at ? formatLocalDateTime(t.created_at, { locale: 'zh-CN', hour12: false }) : ''}
                       </span>
                       {t.weather?.status && (
                         <span className="text-[10px] text-muted-text" aria-label={t.weather.description || ''}>

@@ -183,3 +183,35 @@ def test_realtime_alignment_is_capped_without_losing_the_series(
     assert source == "Ok", f"序列本身不该丢，实际 source={source}"
     assert df is not None and len(df) == 1, "对齐超时不应影响返回的序列"
     assert elapsed < 3.0, f"实时行情对齐没有被限时，耗时 {elapsed:.1f}s"
+
+
+def test_explicit_historical_end_date_skips_realtime_alignment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """显式历史截止日不能用当前实时报价追加不存在的交易日。"""
+
+    class _OkFetcher(_FailingFetcher):
+        def get_daily_data(self, *args, **kwargs):  # noqa: ANN002, ANN003
+            self._calls.append(self.name)
+            return pd.DataFrame({"date": ["2026-09-18"], "close": [1.0]})
+
+    calls: list = []
+    ok_fetcher = _OkFetcher("Ok", calls, 0.0)
+
+    manager = base_mod.DataFetcherManager()
+    monkeypatch.setattr(manager, "_get_fetchers_snapshot", lambda: [ok_fetcher])
+    monkeypatch.setattr(
+        manager,
+        "_filter_fetchers_by_capability",
+        lambda fetchers, capability=None: fetchers,
+    )
+    monkeypatch.setattr(
+        manager,
+        "get_realtime_quote",
+        lambda *args, **kwargs: pytest.fail("历史截止日不应请求实时行情"),
+    )
+
+    df, source = manager.get_daily_data("600519", end_date="2026-09-18")
+
+    assert source == "Ok"
+    assert list(df["date"]) == ["2026-09-18"]

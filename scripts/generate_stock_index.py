@@ -25,6 +25,8 @@ from typing import Any, Dict, List
 # Add the project root to sys.path.
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from data_provider.base import is_bse_code  # noqa: E402
+
 try:
     from pypinyin import lazy_pinyin
     PYPINYIN_AVAILABLE = True
@@ -116,12 +118,12 @@ def determine_market_and_type(code: str) -> tuple:
             return 'CN', 'stock'
         elif len(code) == 6:
             # Six digits: A-share universe.
-            if code.startswith('6'):
+            if is_bse_code(code):
+                return 'BSE', 'stock'  # Beijing Stock Exchange (430/920/83x/87x/88x)
+            elif code.startswith('6'):
                 return 'CN', 'stock'  # Shanghai
             elif code.startswith(('0', '2', '3')):
                 return 'CN', 'stock'  # Shenzhen
-            elif code.startswith('8'):
-                return 'BSE', 'stock'  # Beijing Stock Exchange
             return 'CN', 'stock'
         elif len(code) == 4:
             # Four digits: likely a US symbol or special market code.

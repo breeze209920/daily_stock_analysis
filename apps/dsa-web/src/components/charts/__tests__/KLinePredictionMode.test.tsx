@@ -28,6 +28,8 @@ const { makeChart, charts, seriesList } = vi.hoisted(() => {
   const makeTimeScale = () => ({
     fitContent: vi.fn(),
     applyOptions: vi.fn(),
+    options: vi.fn(() => ({ barSpacing: 6 })),
+    width: vi.fn(() => 400),
     setVisibleLogicalRange: vi.fn(),
     getVisibleLogicalRange: vi.fn(() => null),
     timeToCoordinate: vi.fn(() => 100),
@@ -35,6 +37,8 @@ const { makeChart, charts, seriesList } = vi.hoisted(() => {
     logicalToCoordinate: vi.fn(() => 50),
     subscribeVisibleLogicalRangeChange: vi.fn(),
     unsubscribeVisibleLogicalRangeChange: vi.fn(),
+    subscribeVisibleTimeRangeChange: vi.fn(),
+    unsubscribeVisibleTimeRangeChange: vi.fn(),
     subscribeSizeChange: vi.fn(),
     unsubscribeSizeChange: vi.fn(),
   });
@@ -322,7 +326,7 @@ describe('MultiPeriodKLineChart 预测模式（KLineChart 合并）', () => {
 
     const mainChart = charts[0];
     const timeScale = mainChart.timeScale();
-    const handler = timeScale.subscribeVisibleLogicalRangeChange.mock.calls[0][0];
+    const handler = timeScale.subscribeVisibleLogicalRangeChange.mock.calls.at(-1)?.[0];
 
     act(() => {
       handler({ from: 80, to: 200 });
@@ -400,6 +404,137 @@ describe('MultiPeriodKLineChart 预测模式（KLineChart 合并）', () => {
 
     // 深色主题下预测区域使用暖色半透明背景
     expect(container.innerHTML).toContain('rgba(60, 30, 20, 0.28)');
+  });
+
+  it('aligns the prediction overlay and background to the real predicted candles only', async () => {
+    const { container } = renderPred({ predictedData: PRED });
+    await flush();
+
+    const mainChart = charts[0];
+    const timeScale = mainChart.timeScale();
+    timeScale.timeToCoordinate.mockImplementation((time: string) => {
+      if (time === '2026-06-01') return 105;
+      if (time === '2026-06-02') return 125;
+      return 90;
+    });
+    timeScale.options.mockReturnValue({ barSpacing: 10 });
+
+    const overlayHandler = timeScale.subscribeVisibleLogicalRangeChange.mock.calls[0][0];
+    act(() => {
+      overlayHandler({ from: 80, to: 95 });
+    });
+
+    const overlay = Array.from(container.querySelectorAll<HTMLElement>('div')).find((element) =>
+      element.style.position === 'absolute'
+      && element.style.height === '100%'
+      && element.style.borderLeft.includes('dashed'),
+    );
+
+    expect(overlay).toHaveStyle({ left: '100px', width: '30px' });
+    expect(screen.getByText('06-01→06-02')).toBeInTheDocument();
+
+    timeScale.timeToCoordinate.mockImplementation((time: string) => {
+      if (time === '2026-06-01') return 205;
+      if (time === '2026-06-02') return 245;
+      return 90;
+    });
+    timeScale.width.mockReturnValue(600);
+    const timeRangeHandler = timeScale.subscribeVisibleTimeRangeChange.mock.calls[0][0];
+    act(() => {
+      timeRangeHandler({ from: '2026-06-01', to: '2026-06-02' });
+    });
+
+    expect(overlay).toHaveStyle({ left: '200px', width: '50px' });
+
+    const backgroundTimes = seriesList
+      .flatMap((series) => series.setData.mock.calls)
+      .map((call) => call[0])
+      .filter((data) =>
+        Array.isArray(data)
+        && data.length > 0
+        && data.some((point: any) => point.time === '2026-06-01' || point.time === '2026-06-02')
+        && data.every((point: any) => point.value === 100),
+      )
+      .flatMap((data) => data.map((point: any) => point.time));
+
+    expect(backgroundTimes).toContain('2026-06-01');
+    expect(backgroundTimes).toContain('2026-06-02');
+    expect(backgroundTimes).not.toContain(HIST[HIST.length - 1].time);
+  });
+
+  it('预测未返回时按 predLen 预留未来槽位，右边界扩展到当天+N', async () => {
+    const hist = HIST.slice(0, 20);
+    renderPred({ historicalData: hist, predictedData: [], predLen: 3 });
+    await flush();
+
+    // 图表创建时即预留 3 根未来槽位并放开右边缘吸附
+    const opts = createChartMock.mock.calls[0][1] as any;
+    expect(opts.timeScale.rightOffset).toBe(3);
+    expect(opts.timeScale.fixRightEdge).toBe(false);
+
+    // 初始视窗 to = 历史 20 + 预留 3
+    const mainTs = charts[0].timeScale();
+    expect(mainTs.setVisibleLogicalRange).toHaveBeenCalledWith(
+      expect.objectContaining({ from: 0, to: 23 }),
+    );
+    // 不应退化为 fitContent（那会让右边界停在当天）
+    expect(mainTs.fitContent).not.toHaveBeenCalled();
+  });
+
+  it('纯占位未来 K 线同样驱动视窗扩展到当天+N', async () => {
+    const hist = HIST.slice(0, 20);
+    const placeholders = [
+      { time: '2026-06-01' },
+      { time: '2026-06-02' },
+      { time: '2026-06-03' },
+    ];
+    renderPred({ historicalData: hist, predictedData: placeholders, predLen: 3 });
+    await flush();
+
+    const mainTs = charts[0].timeScale();
+    expect(mainTs.setVisibleLogicalRange).toHaveBeenCalledWith(
+      expect.objectContaining({ from: 0, to: 23 }),
+    );
+  });
+
+  it('预测到达后收回预留槽位，右边缘恢复吸附', async () => {
+    const hist = HIST.slice(0, 20);
+    const { rerender } = render(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={[]}
+        historicalData={hist}
+        predictedData={[]}
+        predLen={3}
+      />,
+    );
+    await flush();
+
+    const real = [
+      { time: '2026-06-01', open: 19, high: 20, low: 18.5, close: 19.6, volume: 8000 },
+      { time: '2026-06-02', open: 19.6, high: 20.2, low: 19.1, close: 20, volume: 9000 },
+      { time: '2026-06-03', open: 20, high: 20.5, low: 19.8, close: 20.3, volume: 9500 },
+    ];
+
+    await act(async () => {
+      rerender(
+        <MultiPeriodKLineChart
+          stockCode="600519"
+          periods={[]}
+          historicalData={hist}
+          predictedData={real as any}
+          predLen={3}
+        />,
+      );
+    });
+    await flush();
+
+    // applyOptions 中被同步为 rightOffset: 0 / fixRightEdge: true
+    const mainChart = charts[0];
+    const synced = mainChart.applyOptions.mock.calls
+      .map((c: any) => c[0]?.timeScale)
+      .filter(Boolean);
+    expect(synced.some((ts: any) => ts.rightOffset === 0 && ts.fixRightEdge === true)).toBe(true);
   });
 
   it('keeps sync and overlay subscriptions alive across data updates', async () => {

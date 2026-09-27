@@ -234,7 +234,13 @@ class PortfolioBacktester:
         # 为 selection_history 添加股票名称
         for item in selection_history:
             item["stock_details"] = [
-                {"code": ts_code, "name": stock_names.get(ts_code, ts_code.replace(".SH", "").replace(".SZ", ""))}
+                {
+                    "code": ts_code,
+                    "name": stock_names.get(
+                        ts_code,
+                        ts_code.replace(".SH", "").replace(".SZ", "").replace(".BJ", ""),
+                    ),
+                }
                 for ts_code in item["stocks"]
             ]
 

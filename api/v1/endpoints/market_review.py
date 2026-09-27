@@ -12,7 +12,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from src.services.market_review_service import MarketReviewService
+from src.services.market_review_service import MarketReviewAsOfError, MarketReviewService
 
 router = APIRouter()
 
@@ -24,6 +24,8 @@ def get_market_review_service() -> MarketReviewService:
 class RunMarketReviewRequest(BaseModel):
     record_date: Optional[date] = None
     force: bool = False
+    # 指定时点生成研判，如 "2026-09-26 09:19"；今日时点即时生成不落库，历史时点回放落库记录
+    as_of: Optional[str] = None
 
 
 @router.get("/latest")
@@ -57,7 +59,10 @@ async def run_market_review(
             service.run_analysis,
             record_date=req.record_date,
             force=req.force,
+            as_of=req.as_of,
         )
         return {"success": True, "data": result}
+    except MarketReviewAsOfError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=500, detail=str(exc))

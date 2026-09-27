@@ -147,11 +147,21 @@ def _advice(
     last_close: float,
     pred_high: float,
     pred_low: float,
+    action_label: Optional[str] = None,
 ) -> Dict[str, Any]:
     """方向偏好与操作倾向（与做T融合同口径）。"""
     direction = direction if direction in ("up", "down", "range") else "range"
     score = consensus if consensus is not None else 50.0
-    if direction == "up":
+    if action_label == "逢低买入":
+        bias = "偏多"
+        action = "逢低买入：等待回踩支撑确认后分批低吸"
+    elif action_label == "逢高抛出":
+        bias = "偏空"
+        action = "逢高抛出：反弹至预测上沿或压力位优先减仓"
+    elif action_label == "震荡观望":
+        bias = "震荡"
+        action = "观望：等待次日开盘量价和关键价位确认"
+    elif direction == "up":
         bias = "偏多"
         action = "正T偏好：回踩支撑低吸，反弹预测上沿高抛"
     elif direction == "down":
@@ -236,12 +246,13 @@ def build_prediction_scenario(
 
     # 5. 建议倾向
     advice = _advice(
-        direction=str(summary.get("direction") or "range"),
+        direction=str(summary.get("next_day_direction") or summary.get("direction") or "range"),
         consensus=consensus,
         profit_ratio=summary.get("expected_profit_ratio"),
         last_close=last_close,
         pred_high=key_levels["pred_high"],
         pred_low=key_levels["pred_low"],
+        action_label=summary.get("next_day_action_label"),
     )
 
     reliability = {

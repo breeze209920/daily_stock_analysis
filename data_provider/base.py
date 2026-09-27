@@ -301,12 +301,12 @@ def is_kc_cy_stock(code: str) -> bool:
     """
     Check if the stock is a STAR Market (科创板) or ChiNext (创业板) stock based on its code.
 
-    - STAR Market: Codes starting with 688
-    - ChiNext: Codes starting with 300
+    - STAR Market: Codes starting with 688 / 689（689 为科创板存托凭证）
+    - ChiNext: Codes starting with 300 / 301
     Both have a ±20% limit.
     """
     c = (code or "").strip().split(".")[0]
-    return c.startswith("688") or c.startswith("30")
+    return c.startswith(("688", "689")) or c.startswith("30")
 
 
 def canonical_stock_code(code: str) -> str:
@@ -622,7 +622,9 @@ class BaseFetcher(ABC):
         
         # A股涨跌幅最大 20%，超过 15% 的“前收盘价不连续”即为复权缺口
         # 港美股无涨跌幅限制，设为 30% 容忍度
-        gap_threshold = 0.15 if market in ("sh", "sz", "bj") else 0.30
+        # 注意：get_market_for_stock 对 6 位 A 股代码返回的是 "cn"（不会返回 sh/sz/bj），
+        # 原写法 market in ("sh","sz","bj") 永不成立，A 股实际一直按 30% 处理。
+        gap_threshold = 0.15 if market == "cn" else 0.30
         
         for i in range(1, len(df)):
             pct = df['pct_chg'].iloc[i]
@@ -752,6 +754,7 @@ class DataFetcherManager:
         "AlphaVantageFetcher": {"us"},
     }
     _daily_source_health = CircuitBreaker(failure_threshold=3, cooldown_seconds=300.0)
+    _bulk_daily_source_health = CircuitBreaker(failure_threshold=25, cooldown_seconds=90.0)
     _CONCEPT_RANKINGS_CACHE_TTL_SECONDS = 300.0
     _CONCEPT_RANKINGS_EMPTY_CACHE_TTL_SECONDS = 30.0
     _concept_rankings_cache_lock = RLock()
@@ -1001,13 +1004,17 @@ class DataFetcherManager:
         cls,
         fetcher: BaseFetcher,
         market: str,
+        *,
+        bulk_mode: bool = False,
     ) -> bool:
         key = cls._daily_health_key(fetcher, market)
-        if cls._daily_source_health.is_available(key):
+        breaker = cls._bulk_daily_source_health if bulk_mode else cls._daily_source_health
+        if breaker.is_available(key):
             return True
         logger.info(
-            "[数据源健康度] %s 日线跳过短期熔断的数据源: %s",
+            "[数据源健康度] %s 日线%s跳过短期熔断的数据源: %s",
             market,
+            "批量模式" if bulk_mode else "",
             fetcher.name,
         )
         return False
@@ -1017,17 +1024,33 @@ class DataFetcherManager:
         return f"[{fetcher.name}] (CircuitOpen) 数据源短期熔断"
 
     @classmethod
-    def _record_daily_source_success(cls, fetcher: BaseFetcher, market: str) -> None:
-        cls._daily_source_health.record_success(cls._daily_health_key(fetcher, market))
+    def _record_daily_source_success(
+        cls,
+        fetcher: BaseFetcher,
+        market: str,
+        *,
+        bulk_mode: bool = False,
+    ) -> None:
+        breaker = cls._bulk_daily_source_health if bulk_mode else cls._daily_source_health
+        breaker.record_success(cls._daily_health_key(fetcher, market))
 
     @classmethod
-    def _record_daily_source_failure(cls, fetcher: BaseFetcher, market: str, error: str) -> None:
-        cls._daily_source_health.record_failure(cls._daily_health_key(fetcher, market), error=error)
+    def _record_daily_source_failure(
+        cls,
+        fetcher: BaseFetcher,
+        market: str,
+        error: str,
+        *,
+        bulk_mode: bool = False,
+    ) -> None:
+        breaker = cls._bulk_daily_source_health if bulk_mode else cls._daily_source_health
+        breaker.record_failure(cls._daily_health_key(fetcher, market), error=error)
 
     @classmethod
     def reset_daily_source_health(cls) -> None:
         """Reset daily source health state for tests/admin diagnostics."""
         cls._daily_source_health.reset()
+        cls._bulk_daily_source_health.reset()
 
     def _get_cached_stock_name(self, stock_code: str) -> Optional[str]:
         self._ensure_concurrency_guards()
@@ -1222,6 +1245,18 @@ class DataFetcherManager:
             return True
         text = str(value).strip()
         return text == "" or text.lower() in {"nan", "none", "null", "na", "n/a"}
+
+    @staticmethod
+    def _daily_frame_covers_end_date(df: pd.DataFrame, end_date: Optional[str]) -> bool:
+        """Return whether a daily frame reaches the explicitly requested cutoff date."""
+        if not end_date or df is None or df.empty or "date" not in df.columns:
+            return True
+        try:
+            target = pd.Timestamp(str(end_date).strip()[:10])
+            latest = pd.to_datetime(df["date"], errors="coerce").max()
+            return bool(pd.notna(latest) and pd.Timestamp(latest) >= target)
+        except Exception:  # noqa: BLE001 - malformed provider dates continue through fallback.
+            return False
 
     @staticmethod
     def _normalize_belong_boards(raw_data: Any) -> List[Dict[str, Any]]:
@@ -1443,7 +1478,10 @@ class DataFetcherManager:
         stock_code: str,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
-        days: int = 120
+        days: int = 120,
+        min_rows: int = 1,
+        require_end_date: bool = False,
+        bulk_mode: bool = False,
     ) -> Tuple[pd.DataFrame, str]:
         """
         获取日线数据（自动切换数据源）
@@ -1460,6 +1498,9 @@ class DataFetcherManager:
             start_date: 开始日期
             end_date: 结束日期
             days: 获取天数
+            min_rows: 最低可接受行数；不足时继续尝试后续数据源
+            require_end_date: 为 True 时，返回序列必须覆盖 end_date，否则继续切换数据源
+            bulk_mode: 批量入库模式；使用独立的高阈值熔断器，避免个别股票失败拖垮整批
 
         Returns:
             Tuple[DataFrame, str]: (数据, 成功的数据源名称)
@@ -1496,7 +1537,7 @@ class DataFetcherManager:
             fetchers = self._filter_daily_fetchers_for_market(fetchers, market)
         fetchers = self._filter_fetchers_by_capability(fetchers, capability="daily_data")
         total_fetchers = len(fetchers)
-        minimum_daily_rows = max(1, min(int(days or 1), 20))
+        minimum_daily_rows = max(1, int(min_rows or 1))
         best_partial_daily: Optional[Tuple[pd.DataFrame, str]] = None
 
         if total_fetchers == 0:
@@ -1528,7 +1569,7 @@ class DataFetcherManager:
                 for attempt, fetcher in enumerate(fetchers, start=1):
                     if fetcher.name != src_name:
                         continue
-                    if not self._is_daily_source_available(fetcher, market):
+                    if not self._is_daily_source_available(fetcher, market, bulk_mode=bulk_mode):
                         errors.append(self._daily_source_unavailable_error(fetcher))
                         break
                     attempt_start = time.time()
@@ -1566,6 +1607,20 @@ class DataFetcherManager:
                                     f"[{fetcher.name}] 数据不足: rows={len(df)}, required={minimum_daily_rows}"
                                 )
                                 continue
+                            if require_end_date and not self._daily_frame_covers_end_date(df, end_date):
+                                error_msg = (
+                                    f"[{fetcher.name}] 截止日覆盖不足: "
+                                    f"latest={pd.to_datetime(df['date'], errors='coerce').max()}, end_date={end_date}"
+                                )
+                                logger.warning(
+                                    "[数据源截止日不足] [%s] %s latest=%s < end_date=%s，继续尝试下一个数据源",
+                                    fetcher.name,
+                                    stock_code,
+                                    pd.to_datetime(df["date"], errors="coerce").max(),
+                                    end_date,
+                                )
+                                errors.append(error_msg)
+                                continue
                             duration_ms = int((time.time() - attempt_start) * 1000)
                             record_provider_run(
                                 data_type="daily_data",
@@ -1580,7 +1635,7 @@ class DataFetcherManager:
                                 f"[数据源完成] {stock_code} 使用 [{fetcher.name}] 获取成功: "
                                 f"rows={len(df)}, elapsed={elapsed:.2f}s"
                             )
-                            self._record_daily_source_success(fetcher, market)
+                            self._record_daily_source_success(fetcher, market, bulk_mode=bulk_mode)
                             return df, fetcher.name
                         duration_ms = int((time.time() - attempt_start) * 1000)
                         record_provider_run(
@@ -1595,7 +1650,7 @@ class DataFetcherManager:
                             record_count=0,
                         )
                         if df is not None and df.empty:
-                            self._record_daily_source_success(fetcher, market)
+                            self._record_daily_source_success(fetcher, market, bulk_mode=bulk_mode)
                     except Exception as e:
                         error_type, error_reason = summarize_exception(e)
                         error_msg = f"[{fetcher.name}] ({error_type}) {error_reason}"
@@ -1614,7 +1669,7 @@ class DataFetcherManager:
                             f"[数据源失败 {attempt}/{total_fetchers}] [{fetcher.name}] {stock_code}: "
                             f"error_type={error_type}, reason={error_reason}"
                         )
-                        self._record_daily_source_failure(fetcher, market, error_reason)
+                        self._record_daily_source_failure(fetcher, market, error_reason, bulk_mode=bulk_mode)
                         errors.append(error_msg)
                     break
 
@@ -1634,7 +1689,7 @@ class DataFetcherManager:
             raise DataFetchError(error_summary)
 
         for attempt, fetcher in enumerate(fetchers, start=1):
-            if not self._is_daily_source_available(fetcher, market):
+            if not self._is_daily_source_available(fetcher, market, bulk_mode=bulk_mode):
                 errors.append(self._daily_source_unavailable_error(fetcher))
                 continue
             used_seconds = time.time() - request_start
@@ -1692,22 +1747,41 @@ class DataFetcherManager:
                             f"[{fetcher.name}] 数据不足: rows={len(df)}, required={minimum_daily_rows}"
                         )
                         continue
+                    if require_end_date and not self._daily_frame_covers_end_date(df, end_date):
+                        error_msg = (
+                            f"[{fetcher.name}] 截止日覆盖不足: "
+                            f"latest={pd.to_datetime(df['date'], errors='coerce').max()}, end_date={end_date}"
+                        )
+                        logger.warning(
+                            "[数据源截止日不足] [%s] %s latest=%s < end_date=%s，继续尝试下一个数据源",
+                            fetcher.name,
+                            stock_code,
+                            pd.to_datetime(df["date"], errors="coerce").max(),
+                            end_date,
+                        )
+                        errors.append(error_msg)
+                        continue
                     # ---- 注入实时行情，对齐最新收盘价 ----
                     try:
+                        import datetime
+
+                        today_str = datetime.date.today().strftime("%Y-%m-%d")
+                        requested_end = str(end_date or "").strip()[:10]
+                        rt_quote = None
+                        # 显式请求历史日期时不能把当前实时报价伪装成该日 K 线。
+                        # 尤其周末补跑会因此生成不存在的周六行情。
+                        if not requested_end or requested_end == today_str:
+                            rt_quote = self._call_with_deadline(
+                                _REALTIME_ALIGN_TIMEOUT_SECONDS,
+                                lambda: self.get_realtime_quote(stock_code, log_final_failure=False),
+                                "实时行情对齐",
+                            )
                         # 静默获取实时行情，避免失败时大面积打印错误；并给它限时——
                         # 这一步在取数循环之外，此前不受单源超时与整请求预算管辖
                         # （实测单次 4.81s，使整请求上界变成「预算 + 一次后处理」）。
                         # 超时会被下面的 except 捕获后跳过，序列本身照常返回。
-                        rt_quote = self._call_with_deadline(
-                            _REALTIME_ALIGN_TIMEOUT_SECONDS,
-                            lambda: self.get_realtime_quote(stock_code, log_final_failure=False),
-                            "实时行情对齐",
-                        )
                         if rt_quote and rt_quote.price and rt_quote.price > 0:
-                            import datetime
-
                             import numpy as np
-                            today_str = datetime.date.today().strftime("%Y-%m-%d")
                             last_ts = pd.to_datetime(df["date"].iloc[-1])
                             last_ts_str = last_ts.strftime("%Y-%m-%d")
 
@@ -1772,7 +1846,7 @@ class DataFetcherManager:
                         f"[数据源完成] {stock_code} 使用 [{fetcher.name}] 获取成功: "
                         f"rows={len(df)}, elapsed={elapsed:.2f}s"
                     )
-                    self._record_daily_source_success(fetcher, market)
+                    self._record_daily_source_success(fetcher, market, bulk_mode=bulk_mode)
 
                     return df, fetcher.name
                 duration_ms = int((time.time() - attempt_start) * 1000)
@@ -1788,7 +1862,7 @@ class DataFetcherManager:
                     record_count=0,
                 )
                 if df is not None and df.empty:
-                    self._record_daily_source_success(fetcher, market)
+                    self._record_daily_source_success(fetcher, market, bulk_mode=bulk_mode)
 
             except Exception as e:
                 error_type, error_reason = summarize_exception(e)
@@ -1808,7 +1882,7 @@ class DataFetcherManager:
                     f"[数据源失败 {attempt}/{total_fetchers}] [{fetcher.name}] {stock_code}: "
                     f"error_type={error_type}, reason={error_reason}"
                 )
-                self._record_daily_source_failure(fetcher, market, error_reason)
+                self._record_daily_source_failure(fetcher, market, error_reason, bulk_mode=bulk_mode)
                 errors.append(error_msg)
                 if attempt < total_fetchers:
                     next_fetcher = fetchers[attempt]
@@ -1970,23 +2044,81 @@ class DataFetcherManager:
             return 0
 
     def prefetch_daily_klines(self, stock_codes: List[str], days: int = 120) -> int:
-        """Batch-prefetch TickFlow daily K-lines without changing per-stock callers."""
-        fetcher = self._get_fetcher_by_name("TickFlowFetcher", capability="daily_data")
-        if fetcher is None or not hasattr(fetcher, "prefetch_daily_klines"):
+        """Batch-prefetch daily K-lines and report effective local coverage."""
+        normalized_codes: List[str] = []
+        seen_codes = set()
+        for raw_code in stock_codes or []:
+            try:
+                code = normalize_stock_code(str(raw_code))
+            except Exception:
+                code = str(raw_code or "").strip()
+            if code and code not in seen_codes:
+                seen_codes.add(code)
+                normalized_codes.append(code)
+        if not normalized_codes:
             return 0
 
-        try:
-            return int(
-                self._call_fetcher_method(
-                    fetcher,
-                    "prefetch_daily_klines",
-                    stock_codes,
-                    days=days,
+        fetcher = self._get_fetcher_by_name("TickFlowFetcher", capability="daily_data")
+        tickflow_count = 0
+        if fetcher is not None and hasattr(fetcher, "prefetch_daily_klines"):
+            try:
+                tickflow_count = int(
+                    self._call_fetcher_method(
+                        fetcher,
+                        "prefetch_daily_klines",
+                        normalized_codes,
+                        days=days,
+                    )
+                    or 0
                 )
-                or 0
-            )
+            except Exception as exc:
+                logger.warning("[TickFlowFetcher] daily K-line prefetch failed: %s", exc)
+
+        warehouse_count = self._local_warehouse_prefetch_coverage(normalized_codes, days)
+        effective_count = min(len(normalized_codes), tickflow_count + warehouse_count)
+        logger.info(
+            "[日线预取] effective=%d/%d tickflow=%d warehouse=%d days=%d",
+            effective_count,
+            len(normalized_codes),
+            tickflow_count,
+            warehouse_count,
+            days,
+        )
+        return effective_count
+
+    @classmethod
+    def _local_warehouse_prefetch_coverage(cls, stock_codes: List[str], days: int) -> int:
+        """Count codes already covered by the local full-market warehouse."""
+        if not stock_codes:
+            return 0
+        try:
+            import duckdb
+
+            warehouse_path = Path(__file__).resolve().parent.parent / "data" / "warehouse.duckdb"
+            if not warehouse_path.is_file():
+                return 0
+            placeholders = ",".join("?" for _ in stock_codes)
+            required_rows = max(1, int(days or 1))
+            connection = duckdb.connect(str(warehouse_path), read_only=True)
+            try:
+                row = connection.execute(
+                    f"""
+                    SELECT COUNT(*)
+                    FROM (
+                        SELECT code, COUNT(*) AS row_count
+                        FROM daily_bars
+                        WHERE code IN ({placeholders})
+                        GROUP BY code
+                    )
+                    WHERE row_count >= ?
+                    """,
+                    [*stock_codes, required_rows],
+                ).fetchone()
+            finally:
+                connection.close()
+            return int(row[0] or 0) if row else 0
         except Exception as exc:
-            logger.warning("[TickFlowFetcher] daily K-line prefetch failed: %s", exc)
+            logger.debug("[日线预取] 本地仓库覆盖统计失败: %s", exc)
             return 0
 
     @staticmethod
@@ -2114,7 +2246,14 @@ class DataFetcherManager:
         return None, None
 
 
-    def get_realtime_quote(self, stock_code: str, *, log_final_failure: bool = True, force_refresh: bool = False):
+    def get_realtime_quote(
+        self,
+        stock_code: str,
+        *,
+        log_final_failure: bool = True,
+        force_refresh: bool = False,
+        return_on_first: bool = False,
+    ):
         """
         获取实时行情数据（自动故障切换）
 
@@ -2131,6 +2270,8 @@ class DataFetcherManager:
             log_final_failure: Whether to emit the final "all sources failed"
                 summary log when no realtime quote is available.
             force_refresh: Whether to force bypass cache.
+            return_on_first: Return as soon as the first source supplies a
+                usable quote instead of waiting for optional field enrichment.
 
         Returns:
             UnifiedRealtimeQuote 对象，所有数据源都失败则返回 None
@@ -2315,7 +2456,7 @@ class DataFetcherManager:
                         primary_fallback_from = failed_sources[0] if failed_sources else None
                         logger.info(f"[实时行情] {stock_code} 成功获取 (来源: {source})")
                         # If all key supplementary fields are present, return early
-                        if not self._quote_needs_supplement(primary_quote):
+                        if return_on_first or not self._quote_needs_supplement(primary_quote):
                             return self._enrich_realtime_quote(
                                 primary_quote,
                                 fallback_from=primary_fallback_from,
@@ -3883,7 +4024,13 @@ class DataFetcherManager:
             bundle_errors = ["fundamental stage timeout"]
             bundle_ms = 0
         else:
-            bundle_timeout = min(fetch_timeout, remaining_seconds)
+            # Reserve a small slice for the independent, high-value capital-flow
+            # source; the slower financial bundle must not consume the whole stage.
+            capital_flow_reserve = min(4.0, remaining_seconds)
+            bundle_timeout = min(
+                fetch_timeout,
+                max(0.5, remaining_seconds - capital_flow_reserve),
+            )
             bundle_payload, bundle_err_msg, bundle_ms = self._run_with_retry(
                 lambda: self._fundamental_adapter.get_fundamental_bundle(stock_code),
                 bundle_timeout,

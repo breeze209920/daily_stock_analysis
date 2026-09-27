@@ -15,6 +15,11 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from src.config import get_config
 from src.services.agent_model_service import list_agent_model_deployments
+from src.stock_platform.user_context import (
+    get_user_session_prefix,
+    scope_user_session_id,
+    user_owns_session_id,
+)
 
 # Tool name -> Chinese display name mapping
 TOOL_DISPLAY_NAMES: Dict[str, str] = {
@@ -162,7 +167,7 @@ async def agent_chat(request: ChatRequest):
     if not config.is_agent_available():
         raise HTTPException(status_code=400, detail="Agent mode is not enabled")
 
-    session_id = request.session_id or str(uuid.uuid4())
+    session_id = scope_user_session_id(request.session_id or str(uuid.uuid4()))
 
     try:
         skills = request.effective_skills
@@ -224,6 +229,9 @@ async def list_chat_sessions(limit: int = 50, user_id: Optional[str] = None):
             ``feishu_ou_abc``.
     """
     from src.storage import get_db
+    scoped_prefix = get_user_session_prefix()
+    if scoped_prefix is not None:
+        user_id = scoped_prefix
     sessions = get_db().get_chat_sessions(
         limit=limit,
         session_prefix=user_id,
@@ -236,6 +244,8 @@ async def list_chat_sessions(limit: int = 50, user_id: Optional[str] = None):
 async def get_chat_session_messages(session_id: str, limit: int = 100):
     """获取单个会话的完整消息"""
     from src.storage import get_db
+    if not user_owns_session_id(session_id):
+        raise HTTPException(status_code=404, detail="Chat session not found")
     messages = get_db().get_conversation_messages(session_id, limit=limit)
     return SessionMessagesResponse(session_id=session_id, messages=messages)
 
@@ -244,6 +254,8 @@ async def get_chat_session_messages(session_id: str, limit: int = 100):
 async def delete_chat_session(session_id: str):
     """删除指定会话"""
     from src.storage import get_db
+    if not user_owns_session_id(session_id):
+        raise HTTPException(status_code=404, detail="Chat session not found")
     count = get_db().delete_conversation_session(session_id)
     return {"deleted": count}
 
@@ -398,7 +410,7 @@ async def agent_chat_stream(request: ChatRequest):
     if not config.is_agent_available():
         raise HTTPException(status_code=400, detail="Agent mode is not enabled")
 
-    session_id = request.session_id or str(uuid.uuid4())
+    session_id = scope_user_session_id(request.session_id or str(uuid.uuid4()))
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
 
@@ -491,7 +503,7 @@ async def agent_workflow_stream(request: WorkflowRequest):
     if not config.is_agent_available():
         raise HTTPException(status_code=400, detail="Agent mode is not enabled")
 
-    session_id = request.session_id or str(uuid.uuid4())
+    session_id = scope_user_session_id(request.session_id or str(uuid.uuid4()))
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
 
@@ -511,15 +523,12 @@ async def agent_workflow_stream(request: WorkflowRequest):
             graph = StockAnalysisGraph()
             await graph.initialize()
 
-            def _progress_callback(progress: float, message: str):
-                asyncio.run_coroutine_threadsafe(
-                    queue.put({
-                        "type": "stage_start",
-                        "stage": "running",
-                        "message": message,
-                    }),
-                    loop
-                )
+            async def _progress_callback(progress: float, message: str):
+                await queue.put({
+                    "type": "stage_start",
+                    "stage": "running",
+                    "message": message,
+                })
 
             if workflow_name == "market_review":
                 result = await graph.analyze_market(
@@ -527,10 +536,12 @@ async def agent_workflow_stream(request: WorkflowRequest):
                     progress_callback=_progress_callback
                 )
             elif workflow_name == "stock_deep_dive":
-                ts_code = parameters.get("ts_code")
-                if not ts_code:
-                    # try symbol
-                    ts_code = parameters.get("symbol", "")
+                ts_code = (
+                    parameters.get("ts_code")
+                    or parameters.get("symbol")
+                    or parameters.get("stock_code")
+                    or ""
+                )
                 if not ts_code:
                     raise ValueError("Missing 'ts_code' for stock_deep_dive")
                 
@@ -543,7 +554,12 @@ async def agent_workflow_stream(request: WorkflowRequest):
                 raise ValueError(f"Unknown workflow: {workflow_name}")
 
             success = True
-            content = result.get("report", "") or result.get("analysis", "") or str(result)
+            content = (
+                result.get("report", "")
+                or result.get("analysis", "")
+                or result.get("summary", "")
+                or str(result)
+            )
             error = None
 
             await queue.put({

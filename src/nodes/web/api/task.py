@@ -36,27 +36,41 @@ _stock_names_cache: Dict[str, str] = {}
 
 def _normalize_ts_code(code: str) -> str:
     """
-    标准化股票代码（添加后缀）
-    
-    - 6开头的是上海股票 (.SH)
-    - 0/3开头的是深圳股票 (.SZ)
-    - 如果已有后缀则直接返回
+    标准化股票代码（补交易所后缀）：沪 ``.SH`` / 深 ``.SZ`` / 北 ``.BJ``
+
+    - 已有后缀、或已带 ``SH``/``SZ``/``BJ`` 前缀时按标准格式返回
+    - 北交所（43/83/87/88/92x）优先判定，否则 ``92x`` 会因首位 9 被误判成沪市
+    - 6/9 开头 → 上海（含 900xxx 沪 B）；0/2/3 开头 → 深圳（含 200xxx 深 B）
+    - 其余（美股/港股等）保持原样，不做猜测
     """
     if not code:
         return code
 
+    code = str(code).strip().upper()
+
     # 如果已有后缀，直接返回
     if "." in code:
-        return code.upper()
-
-    # 根据代码前缀判断市场
-    if code.startswith("6"):
-        return f"{code}.SH"
-    elif code.startswith(("0", "3")):
-        return f"{code}.SZ"
-    else:
-        # 默认返回原始代码
         return code
+
+    # 去掉可能的前缀（SH600519 / BJ920748）
+    for prefix in ("SH", "SZ", "BJ"):
+        if code.startswith(prefix):
+            code = code[2:]
+            break
+
+    # 只有 6 位纯数字才按 A 股补后缀；美股/港股/指数等保持原样（不做 zfill 改写）
+    if not (code.isdigit() and len(code) == 6):
+        return code
+
+    from data_provider.base import is_bse_code
+
+    if is_bse_code(code):
+        return f"{code}.BJ"
+    if code.startswith(("6", "9")):
+        return f"{code}.SH"
+    if code.startswith(("0", "2", "3")):
+        return f"{code}.SZ"
+    return code
 
 
 async def _get_stock_names(ts_codes: List[str]) -> Dict[str, str]:

@@ -149,17 +149,17 @@ export const QuantBacktestPanel: React.FC = () => {
             {/* 动态超参表单 (以 MACD 为例) */}
             {strategy === 'macd' && (
               <div className="p-4 bg-muted/30 rounded-lg border border-border/40 space-y-3 mt-2">
-                <h3 className="text-xs font-bold text-muted-text uppercase tracking-wider mb-2">MACD Parameters</h3>
+                <h3 className="text-xs font-bold text-muted-text uppercase tracking-wider mb-2">MACD 参数</h3>
                 <div className="flex items-center justify-between gap-4">
-                  <label htmlFor="backtest-fast" className="text-xs text-foreground font-medium">Fast Period</label>
+                  <label htmlFor="backtest-fast" className="text-xs text-foreground font-medium">快线周期</label>
                   <input id="backtest-fast" type="number" value={fastPeriod} onChange={e => setFastPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <label htmlFor="backtest-slow" className="text-xs text-foreground font-medium">Slow Period</label>
+                  <label htmlFor="backtest-slow" className="text-xs text-foreground font-medium">慢线周期</label>
                   <input id="backtest-slow" type="number" value={slowPeriod} onChange={e => setSlowPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <label htmlFor="backtest-signal" className="text-xs text-foreground font-medium">Signal Period</label>
+                  <label htmlFor="backtest-signal" className="text-xs text-foreground font-medium">信号线周期</label>
                   <input id="backtest-signal" type="number" value={signalPeriod} onChange={e => setSignalPeriod(Number(e.target.value))} className="w-20 input-surface h-8 rounded px-2 text-xs text-right" />
                 </div>
               </div>
@@ -200,7 +200,7 @@ export const QuantBacktestPanel: React.FC = () => {
         
         {/* 状态栏 */}
         {status !== 'idle' && (
-          <div className={`px-4 py-3 rounded-lg border flex items-center gap-3 \${
+          <div className={`px-4 py-3 rounded-lg border flex items-center gap-3 ${
             status === 'success' ? 'bg-green-500/10 border-green-500/20 text-green-600 dark:text-green-400' :
             status === 'failure' ? 'bg-red-500/10 border-red-500/20 text-red-600 dark:text-red-400' :
             'bg-blue-500/10 border-blue-500/20 text-blue-600 dark:text-blue-400'
@@ -227,7 +227,7 @@ export const QuantBacktestPanel: React.FC = () => {
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <Card className="p-4 flex flex-col gap-1 border-border/50">
                 <span className="text-xs font-semibold text-muted-text uppercase tracking-wider">总收益率</span>
-                <span className={`text-2xl font-bold \${result.metrics.total_return_pct >= 0 ? 'text-red-500' : 'text-green-500'}`}>
+                <span className={`text-2xl font-bold ${result.metrics.total_return_pct >= 0 ? 'text-red-500' : 'text-green-500'}`}>
                   {result.metrics.total_return_pct >= 0 ? '+' : ''}{result.metrics.total_return_pct.toFixed(2)}%
                 </span>
               </Card>

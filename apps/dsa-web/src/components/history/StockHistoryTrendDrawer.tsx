@@ -7,7 +7,7 @@ import {
   getDecisionActionTone,
   type DecisionActionLabelMap,
 } from '../../utils/decisionAction';
-import { formatDateTime } from '../../utils/format';
+import { formatDateTime, formatNumber as formatNumberShared } from '../../utils/format';
 import { Badge, Button, Card } from '../common';
 import { DashboardStateBlock } from '../dashboard';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
@@ -58,14 +58,16 @@ const isPresent = <T,>(value: T | null | undefined): value is T =>
   value !== undefined && value !== null && value !== '';
 
 const formatNumber = (value?: number, digits = 2): string =>
-  typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '--';
+  typeof value === 'number' && Number.isFinite(value)
+    ? formatNumberShared(value, digits, { empty: '--' })
+    : '--';
 
 const formatChangePct = (value?: number): string => {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return '--';
   }
   const sign = value > 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
+  return `${sign}${formatNumberShared(value, 2, { empty: '--', suffix: '%' })}`;
 };
 
 const formatHistoryTime = (value?: string | null): string => {

@@ -23,11 +23,16 @@ const { createChartMock, createSeriesMarkersMock, isT0Mock, quoteRef, rangeRef, 
   };
   const makeTimeScale = () => ({
     fitContent: vi.fn(),
+    width: vi.fn(() => 400),
     setVisibleLogicalRange: vi.fn(),
     getVisibleLogicalRange: vi.fn(() => rangeRef.value),
     timeToCoordinate: vi.fn(() => 100),
     subscribeVisibleLogicalRangeChange: vi.fn(),
     unsubscribeVisibleLogicalRangeChange: vi.fn(),
+    subscribeVisibleTimeRangeChange: vi.fn(),
+    unsubscribeVisibleTimeRangeChange: vi.fn(),
+    subscribeSizeChange: vi.fn(),
+    unsubscribeSizeChange: vi.fn(),
   });
   const makeChart = () => {
     const ts = makeTimeScale();
@@ -193,6 +198,60 @@ describe('MultiPeriodKLineChart', () => {
     // 周线为空数据：不再创建新 series，但图表仍存在
     expect(charts.length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /周线/ })).toHaveClass('bg-primary/15');
+  });
+
+  it('预测数据异步到位后默认展示最近历史K线与完整N日预测', async () => {
+    const historicalData = Array.from({ length: 60 }, (_, index) => {
+      const date = new Date(Date.UTC(2026, 0, index + 1)).toISOString().slice(0, 10);
+      const close = 10 + index * 0.1;
+      return { time: date, date, open: close - 0.1, high: close + 0.2, low: close - 0.2, close, volume: 1000 + index };
+    });
+    const predictedData = Array.from({ length: 8 }, (_, index) => {
+      const date = new Date(Date.UTC(2026, 2, 2 + index)).toISOString().slice(0, 10);
+      const close = 16.2 + index * 0.1;
+      return { time: date, date, open: close - 0.1, high: close + 0.2, low: close - 0.2, close, volume: 800 + index };
+    });
+
+    const { rerender } = render(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={[]}
+        historicalData={[]}
+        predictedData={[]}
+        predLen={8}
+      />,
+    );
+    await flush();
+
+    const mainChart = charts[0];
+    mainChart.timeScale().setVisibleLogicalRange.mockClear();
+
+    rerender(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={[]}
+        historicalData={historicalData as any}
+        predictedData={predictedData as any}
+        predLen={8}
+      />,
+    );
+    await flush();
+
+    expect(mainChart.timeScale().setVisibleLogicalRange).toHaveBeenCalledWith({ from: 15, to: 68 });
+
+    mainChart.timeScale().setVisibleLogicalRange.mockClear();
+    rerender(
+      <MultiPeriodKLineChart
+        stockCode="000001"
+        periods={[]}
+        historicalData={historicalData as any}
+        predictedData={predictedData as any}
+        predLen={10}
+      />,
+    );
+    await flush();
+
+    expect(mainChart.timeScale().setVisibleLogicalRange).toHaveBeenCalledWith({ from: 15, to: 68 });
   });
 
   it('分时(1min)渲染面积图+均价线+基准线，T0开启时显示监控雷达', async () => {

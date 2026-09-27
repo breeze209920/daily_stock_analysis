@@ -65,6 +65,30 @@ export interface ForecastSummary {
   directionRevised?: boolean;
   /** 方向降级原因（未降级时为 null） */
   directionReviseReason?: string | null;
+  /** 下一交易日独立预测统计（不再用多日终点替代次日结论） */
+  nextDayOpen?: number;
+  nextDayHigh?: number;
+  nextDayLow?: number;
+  nextDayClose?: number;
+  nextDayChangePct?: number;
+  nextDayProbUp?: number;
+  nextDayDirection?: 'up' | 'down' | 'range';
+  nextDayConfidence?: number;
+  nextDayAction?: 'buy' | 'sell' | 'hold';
+  nextDayActionLabel?: string;
+  nextDayActionReason?: string;
+  nextDayRangeLow?: number;
+  nextDayRangeHigh?: number;
+  nextDayConsensusScore?: number;
+  nextDayDataQualityScore?: number;
+  pathCalibrated?: boolean;
+  pathCalibrationFactor?: number;
+  performance?: {
+    dataSeconds?: number;
+    inferenceSeconds?: number;
+    totalSeconds?: number;
+    cacheTtlSeconds?: number;
+  };
 }
 
 export interface ForecastKLineBar {
@@ -199,6 +223,10 @@ export interface ForecastResponse {
   };
   /** 降级原因（仅降级预测时存在） */
   degradedReason?: string;
+  /** 本次预测实际采用的历史数据截止交易日 */
+  asOfDate?: string;
+  /** 预测生成时间（含时区） */
+  generatedAt?: string;
   /** 下一交易日（预测区间首个交易日，跳过周末与节假日） */
   nextTradingDate?: string;
   error?: string;
@@ -299,6 +327,59 @@ export interface ReportStrategy {
   stopLoss?: string;
   takeProfit?: string;
   riskControls?: Record<string, string>;
+}
+
+export type ComprehensiveDirection = 'bullish' | 'bearish' | 'neutral' | 'unknown';
+export type ComprehensiveStatus = 'available' | 'partial' | 'stale' | 'unavailable';
+
+export interface ComprehensiveAnalysisDimension {
+  key: string;
+  label: string;
+  score?: number | null;
+  direction: ComprehensiveDirection;
+  directionLabel?: string;
+  status: ComprehensiveStatus;
+  summary: string;
+  sources: string[];
+  evidence: string[];
+  warnings: string[];
+}
+
+export interface ComprehensiveAnalysisRecommendation {
+  action: 'buy' | 'add' | 'hold' | 'reduce' | 'sell' | 'watch' | 'avoid' | 'alert';
+  label: string;
+  score?: number | null;
+  confidence: 'high' | 'medium' | 'low' | string;
+  confidenceLabel?: string;
+  position: string;
+  thesis: string;
+  entryStrategy: string;
+  exitStrategy: string;
+  hardVetoes: string[];
+}
+
+export interface ComprehensiveAnalysisData {
+  version: string;
+  generatedAt?: string;
+  overall: {
+    score?: number | null;
+    direction: ComprehensiveDirection;
+    directionLabel?: string;
+    confidence: string;
+    confidenceLabel?: string;
+    coverage: number;
+    availableDimensions: number;
+    totalDimensions: number;
+    summary: string;
+  };
+  dimensions: Record<string, ComprehensiveAnalysisDimension>;
+  recommendation: ComprehensiveAnalysisRecommendation;
+  dataAlignment: {
+    status: ComprehensiveStatus;
+    sources: string[];
+    warnings: string[];
+    missingDimensions: string[];
+  };
 }
 
 export interface RelatedBoard {
@@ -466,6 +547,7 @@ export interface AnalysisReport {
   meta: ReportMeta;
   summary: ReportSummary;
   strategy?: ReportStrategy;
+  comprehensiveAnalysis?: ComprehensiveAnalysisData | null;
   details?: ReportDetails;
 }
 

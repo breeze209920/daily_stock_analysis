@@ -34,7 +34,7 @@ export const MarketNews: React.FC<MarketNewsProps> = ({ news, className = '' }) 
         {news.slice(0, 6).map((item, index) => (
           <a
             key={index}
-            href={item.url || '#'}
+            href={item.url || undefined}
             target="_blank"
             rel="noopener noreferrer"
             className="group relative flex flex-col justify-between rounded-xl border border-border/50 bg-surface/50 p-4 transition-all duration-300 hover:-translate-y-1 hover:border-blue-500/30 hover:bg-surface hover:shadow-[0_8px_24px_-12px_rgba(59,130,246,0.3)] focus:outline-none focus:ring-2 focus:ring-blue-500/40"
@@ -53,7 +53,7 @@ export const MarketNews: React.FC<MarketNewsProps> = ({ news, className = '' }) 
               )}
             </div>
 
-            <div className="mt-4 flex items-center justify-between border-t border-border/30 pt-3 text-[10px] text-tertiary-text">
+            <div className="mt-4 flex items-center justify-between border-t border-border/30 pt-3 text-[10px] text-muted-text">
               <div className="flex items-center gap-2">
                 <span className="font-medium text-secondary-text">{item.source || '未知来源'}</span>
                 {item.published_date && (

@@ -3,6 +3,15 @@
 市场全量扫描服务 (Market Scan Service) v2.0 — 精品级标准
 ==========================================================
 
+【已归档 / 不再调度】本模块产物 ``data/recommendation/daily_picks.json`` 已由
+``src/services/market_quant_service.py``（全市场量化雷达，08:30 / 15:35 定时刷新，
+装配见 ``src/services/runtime_scheduler.py``）取代：前端不再请求
+``GET /api/v1/recommendation/daily-picks``，也没有任何调度器调用
+``run_market_scan``，因此本模块自 2026-08-14 起不再产出结果。
+代码与路由保留仅为向后兼容（``/api/v1/recommendation/daily`` 仍会优先读其缓存，
+无缓存时自动降级到 ``recommendation_service`` 的三路候选池）。请勿新增调用端；
+需要全市场榜单请改用 market_quant_service。
+
 筛选标准（2026 迭代升级版）：
 
 【妖股】
@@ -24,7 +33,7 @@
 【精品共同条件】
   - 价格 5~200 元区间（非垃圾股 / 非超高价股）
   - 非 ST / 退市股
-  - 非北交所（流动性差）
+  - 覆盖沪深京三市（含北交所；±30% 涨跌幅，精品门槛按板块自适应）
   - 过滤最近涨停板次数过多（>3次）的高风险标的
 
 架构约束：
@@ -55,7 +64,9 @@ _VOL_INSUFFICIENT = 0.999
 logger = logging.getLogger(__name__)
 
 # ── 缓存路径 ──
-_PICKS_DIR = Path("data") / "recommendation"
+# 仓库根目录：data 目录一律相对仓库根解析，避免线程/进程 CWD 变化时写到别处。
+ROOT = Path(__file__).resolve().parent.parent.parent
+_PICKS_DIR = ROOT / "data" / "recommendation"
 _PICKS_FILE = _PICKS_DIR / "daily_picks.json"
 
 import os  # noqa: E402
@@ -93,10 +104,25 @@ _scan_lock = threading.Lock()
 _is_scanning = False
 
 
-def _load_a_share_codes(index_path: str = "static/stocks.index.json") -> List[Dict[str, str]]:
-    """从 stocks.index.json 加载全量 A 股（剔除ST/退市/北交所）。"""
+def _is_scan_candidate(code: Any) -> bool:
+    """扫描候选代码清洗：仅保留行情代码字符。
+
+    沪深京三市统一纳入（北交所 ±30% 涨跌幅，精品门槛按板块自适应）。此前刻意剔除北交所，
+    现与 ``_load_a_share_codes`` 口径对齐：名称映射同样收录北交所，候选可取得真实名称而非
+    "Unknown"。
+    """
+    text = str(code)
+    return bool(re.match(r"^[0-9A-Za-z\.\^]+$", text))
+
+
+def _load_a_share_codes(index_path: Optional[str] = None) -> List[Dict[str, str]]:
+    """从 stocks.index.json 加载全量 A 股（沪深京三市，剔除 ST / 退市）。"""
     try:
-        with open(index_path, "r", encoding="utf-8") as f:
+        # 默认索引与显式传入的相对路径都按仓库根解析，避免依赖进程 CWD。
+        path = Path(index_path) if index_path else ROOT / "static" / "stocks.index.json"
+        if not path.is_absolute():
+            path = ROOT / path
+        with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
 
         result = []
@@ -105,12 +131,14 @@ def _load_a_share_codes(index_path: str = "static/stocks.index.json") -> List[Di
                 continue
             code = str(item[1])
             name = str(item[2])
-            if str(item[6]) != "CN" or str(item[7]) != "stock":
+            market = str(item[6])
+            if market not in ("CN", "BSE") or str(item[7]) != "stock":
                 continue
             if name.startswith("*ST") or name.startswith("ST") or name.startswith("退"):
                 continue
-            if code.startswith("8"):  # 北交所
-                continue
+            # 北交所（43x/83x/87x/88x/92x）与沪深一同纳入：索引里北交所条目 market 已是
+            # "BSE"（存量可用 sync_index_new_stocks 的 --fix-bse-market 迁移），上面的
+            # market not in ("CN", "BSE") 已放行，此处不再按 is_bse_code 二次剔除。
             result.append({"code": code, "name": name})
 
         logger.info(f"[MarketScan] 加载 A 股代码: {len(result)} 只")
@@ -311,7 +339,8 @@ def _load_daily_from_warehouse(code: str, max_stale_days: int = 10) -> Optional[
     try:
         import duckdb
 
-        con = duckdb.connect("data/warehouse.duckdb", read_only=True)
+        # 按仓库根解析，避免依赖进程 CWD（与本文件其他 data 路径口径一致）
+        con = duckdb.connect(str(ROOT / "data" / "warehouse.duckdb"), read_only=True)
         try:
             df = con.execute("""
                 SELECT trade_date AS date, open, high, low, close, volume,
@@ -579,7 +608,7 @@ def _do_scan_duckdb() -> Optional[Dict[str, Any]]:
     from datetime import timedelta
 
     import duckdb
-    db_path = Path("data/warehouse.duckdb")
+    db_path = ROOT / "data" / "warehouse.duckdb"
     if not db_path.exists():
         return None
         
@@ -587,7 +616,7 @@ def _do_scan_duckdb() -> Optional[Dict[str, Any]]:
     logger.info("[MarketScan] ▶ 检测到本地 warehouse.duckdb，启动全市场向量化预筛...")
     
     try:
-        con = duckdb.connect(str(db_path))
+        con = duckdb.connect(str(db_path), read_only=True)
         latest_row = con.execute("SELECT MAX(trade_date) FROM daily_bars").fetchone()
         if not latest_row or not latest_row[0]:
             return None
@@ -626,7 +655,7 @@ def _do_scan_duckdb() -> Optional[Dict[str, Any]]:
         
         df_filtered = con.execute(query).df()
         candidate_codes = df_filtered["code"].tolist()
-        clean_candidate_codes = [c for c in candidate_codes if re.match(r"^[0-9A-Za-z\.\^]+$", str(c))]
+        clean_candidate_codes = [c for c in candidate_codes if _is_scan_candidate(c)]
 
         if not clean_candidate_codes:
             return None
@@ -650,7 +679,7 @@ def _do_scan_duckdb() -> Optional[Dict[str, Any]]:
         
         passed = []
         done = 0
-        total = len(candidate_codes)
+        total = len(clean_candidate_codes)
         
         with ThreadPoolExecutor(max_workers=SCAN_MAX_WORKERS) as executor:
             futures = {}

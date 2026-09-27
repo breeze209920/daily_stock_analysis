@@ -26,8 +26,8 @@ A 股早盘集合竞价（09:15 ~ 09:25）量能规则与五大形态智能识�
 from __future__ import annotations
 
 import logging
-from dataclasses import asdict, dataclass
-from datetime import datetime
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, time as dtime
 from typing import Any, Dict, List, Optional
 
 try:
@@ -68,6 +68,10 @@ class CallAuctionPatternResult:
     auction_turnover_rate: float  # 竞价换手率 (%)
     reason: str  # 量化研判理由与盘口依据
     evaluated_at: str  # 评估时间戳
+    data_source: str = "unavailable"
+    is_fallback: bool = True
+    is_live_auction: bool = False
+    data_warnings: List[str] = field(default_factory=list)
 
 
 class CallAuctionService:
@@ -144,7 +148,12 @@ class CallAuctionService:
             auction_data: 详细集合竞价上下排委托数据字典（可选）
             quote_data: 实时行情数据（用于推算与兜底，可选）
         """
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        now = datetime.now(_BEIJING_TZ) if _BEIJING_TZ else datetime.now()
+        now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+        is_live_auction = dtime(9, 15) <= now.time() <= dtime(9, 25)
+        data_source = "unavailable"
+        is_fallback = True
+        data_warnings: List[str] = []
 
         # 1. 提取或推算上下排量能与时间切片特征
         matched_vol = 0
@@ -155,6 +164,8 @@ class CallAuctionService:
         turnover_rate = 0.0
 
         if auction_data and isinstance(auction_data, dict):
+            data_source = str(auction_data.get("source") or "auction_snapshot")
+            is_fallback = bool(auction_data.get("is_fallback", False))
             matched_vol = int(auction_data.get("matched_volume", 0) or 0)
             unmatched_buy_vol = int(auction_data.get("unmatched_buy_volume", 0) or 0)
             unmatched_sell_vol = int(auction_data.get("unmatched_sell_volume", 0) or 0)
@@ -162,6 +173,12 @@ class CallAuctionService:
             open_pct = float(auction_data.get("open_pct", 0.0) or 0.0)
             turnover_rate = float(auction_data.get("turnover_rate", 0.0) or 0.0)
         elif quote_data and isinstance(quote_data, dict):
+            data_source = str(quote_data.get("source") or "realtime_quote")
+            is_fallback = bool(quote_data.get("is_fallback", False))
+            if not is_live_auction:
+                data_warnings.append(
+                    "当前不在09:15-09:25集合竞价窗口，结果由实时行情推算，仅作开盘承接代理"
+                )
             # 从基础行情中推算特征（量比、换手率、开盘涨跌幅、买卖盘委托）
             open_price = float(quote_data.get("open_price") or quote_data.get("price") or 0.0)
             pre_close = float(quote_data.get("pre_close") or open_price)
@@ -199,6 +216,7 @@ class CallAuctionService:
                 phase2_vol = int(matched_vol * 0.60)
         else:
             # 默认常态数据
+            data_warnings.append("无有效竞价或实时行情数据，当前为中性兜底，不可作为交易依据")
             matched_vol = 30000
             unmatched_buy_vol = 25000
             unmatched_sell_vol = 20000
@@ -311,6 +329,10 @@ class CallAuctionService:
             auction_turnover_rate=turnover_rate,
             reason=reason,
             evaluated_at=_get_beijing_now_str(),
+            data_source=data_source,
+            is_fallback=is_fallback,
+            is_live_auction=is_live_auction,
+            data_warnings=data_warnings,
         )
 
         return asdict(result)
@@ -329,4 +351,71 @@ class CallAuctionService:
             clean_code = str(code).strip()
             q = quotes.get(clean_code)
             results[clean_code] = self.evaluate_auction(clean_code, quote_data=q)
+        return results
+
+    @staticmethod
+    def _quote_to_dict(quote: Any) -> Dict[str, Any]:
+        if quote is None:
+            return {}
+        if isinstance(quote, dict):
+            return dict(quote)
+        to_dict = getattr(quote, "to_dict", None)
+        if callable(to_dict):
+            payload = to_dict()
+            return dict(payload) if isinstance(payload, dict) else {}
+        return {}
+
+    def evaluate_stock(
+        self,
+        stock_code: str,
+        *,
+        force_refresh: bool = False,
+        fetcher_manager: Any = None,
+    ) -> Dict[str, Any]:
+        """Fetch the live quote and evaluate one stock without synthetic data."""
+        quote_payload: Dict[str, Any] = {}
+        try:
+            if fetcher_manager is None:
+                from data_provider.base import DataFetcherManager
+
+                fetcher_manager = DataFetcherManager()
+            quote = fetcher_manager.get_realtime_quote(
+                stock_code,
+                log_final_failure=False,
+                force_refresh=force_refresh,
+            )
+            quote_payload = self._quote_to_dict(quote)
+        except Exception as exc:  # noqa: BLE001 - endpoint must degrade explicitly
+            logger.warning("[CallAuction] 获取 %s 实时行情失败: %s", stock_code, exc)
+
+        if not quote_payload:
+            result = self.evaluate_auction(stock_code)
+            result["data_warnings"] = list(
+                dict.fromkeys(
+                    result.get("data_warnings", [])
+                    + ["实时行情不可用，未能生成真实竞价或开盘承接评估"]
+                )
+            )
+            return result
+        return self.evaluate_auction(stock_code, quote_data=quote_payload)
+
+    def batch_evaluate_stocks(
+        self,
+        stock_codes: List[str],
+        *,
+        force_refresh: bool = False,
+    ) -> Dict[str, Dict[str, Any]]:
+        """Fetch live quotes and evaluate a stock batch."""
+        from data_provider.base import DataFetcherManager
+
+        manager = DataFetcherManager()
+        results: Dict[str, Dict[str, Any]] = {}
+        for code in stock_codes:
+            clean_code = str(code or "").strip()
+            if clean_code:
+                results[clean_code] = self.evaluate_stock(
+                    clean_code,
+                    force_refresh=force_refresh,
+                    fetcher_manager=manager,
+                )
         return results

@@ -45,7 +45,7 @@ TOTAL_CAP = 6
 # 方向样本 >= MIN_TOTAL_SAMPLES 且存在非零提案才原子写入状态文件
 AUTO_APPLY_ENV = "WEIGHT_CALIBRATION_AUTO_APPLY"
 # 原值200（约1个月），降至80（约2周）加速响应短期市场风格切换
-MIN_TOTAL_SAMPLES = int(os.getenv("WEIGHT_CAL_MIN_TOTAL_SAMPLES", "80"))
+MIN_TOTAL_SAMPLES = int(os.getenv("WEIGHT_CAL_MIN_TOTAL_SAMPLES", "200"))
 # 参与权重微调的信号维度（climax 相关维度仅监控、不进权重提案）
 DIMENSIONS: Tuple[str, ...] = ("trend", "pattern", "divergence", "weekly", "macd2d", "candle_bias")
 # 短期（1 日）与中期（5 日）口径

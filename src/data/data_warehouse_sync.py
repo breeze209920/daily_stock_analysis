@@ -18,20 +18,15 @@ except ImportError:
 class DataWarehouseSyncEngine:
     def __init__(self, db_path: str = "./data/warehouse.duckdb"):
         self.db_path = db_path
-        self._conn = None
         
-    def _get_conn(self):
-        if self._conn is None:
-            if duckdb is None:
-                raise ImportError("duckdb is not installed. Please `pip install duckdb`")
-            os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
-            self._conn = duckdb.connect(self.db_path)
-            self._init_schema()
-        return self._conn
+    def _connect(self, *, read_only: bool = False):
+        if duckdb is None:
+            raise ImportError("duckdb is not installed. Please `pip install duckdb`")
+        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        return duckdb.connect(self.db_path, read_only=read_only)
         
-    def _init_schema(self):
+    def _init_schema(self, conn):
         """初始化高性能列式存储表"""
-        conn = self._get_conn()
         conn.execute("""
             CREATE TABLE IF NOT EXISTS daily_bars (
                 code VARCHAR,
@@ -56,9 +51,11 @@ class DataWarehouseSyncEngine:
         if not os.path.exists(sqlite_path):
             logger.warning(f"SQLite DB path {sqlite_path} does not exist, skipping sync.")
             return False
-            
+
+        conn = None
         try:
-            conn = self._get_conn()
+            conn = self._connect()
+            self._init_schema(conn)
             # DuckDB 原生支持直接挂载 SQLite 数据库
             conn.execute("INSTALL sqlite;")
             conn.execute("LOAD sqlite;")
@@ -82,17 +79,23 @@ class DataWarehouseSyncEngine:
         except Exception as e:
             logger.error(f"DuckDB 同步失败: {e}", exc_info=True)
             return False
+        finally:
+            if conn is not None:
+                conn.close()
 
     def query_high_momentum_stocks(self, min_vol_ratio=1.5):
         """利用 DuckDB 极速计算全市场高动量标的 (复杂策略过滤)"""
-        conn = self._get_conn()
-        
         # 企业级精细筛选因子：
         # 1. 最近一个交易日
         # 2. 量比大于 min_vol_ratio (放量)
         # 3. 价格站上 MA5, MA10, MA20 (多头排列)
         # 4. 涨幅在 2% ~ 8% 之间（剔除一字板和弱势股）
         # 5. 成交额大于 1 亿 (剔除流动性差的股票)
+        # 6. 沪深京三市 A 股（含北交所 43x/83x/87x/88x/92x），与全市场精品扫描
+        #    （src/services/market_scan_service.py 的 _load_a_share_codes）、换手率回测
+        #    （scripts/backtest_turnover_volume_rules.py 的 A_SHARE_RE）保持同一市场口径；
+        #    正向白名单同时挡掉 900xxx 沪 B 股与非 A 股代码（原为「排除北交所」写法，
+        #    对任何非北交所代码一律放行，反而更松）。
         query = f"""
             WITH latest_date AS (
                 SELECT MAX(trade_date) as max_date FROM daily_bars
@@ -100,6 +103,7 @@ class DataWarehouseSyncEngine:
             SELECT code, close, pct_chg, volume_ratio, amount, ma5, ma20
             FROM daily_bars, latest_date
             WHERE trade_date = latest_date.max_date
+              AND regexp_matches(code, '^(60|00|30|68|43|83|87|88|92)[0-9]+$')
               AND volume_ratio >= {min_vol_ratio}
               AND close > ma5 AND ma5 > ma10 AND ma10 > ma20
               AND pct_chg > 2 AND pct_chg < 8
@@ -107,10 +111,15 @@ class DataWarehouseSyncEngine:
             ORDER BY volume_ratio DESC, pct_chg DESC
             LIMIT 50
         """
+        conn = None
         try:
+            conn = self._connect(read_only=True)
             return conn.execute(query).df()
         except Exception as e:
             logger.error(f"DuckDB Query Failed: {e}")
             return None
+        finally:
+            if conn is not None:
+                conn.close()
 
 dw_engine = DataWarehouseSyncEngine()

@@ -91,6 +91,9 @@ describe('normalizeStockCode', () => {
     expect(areStockCodesEquivalent('00700', 'HK00700')).toBe(true);
     expect(areStockCodesEquivalent('01810', '1810.HK')).toBe(true);
     expect(areStockCodesEquivalent('aapl', 'AAPL')).toBe(true);
+    expect(areStockCodesEquivalent('920493.BJ', '920493')).toBe(true);
+    expect(areStockCodesEquivalent('BJ920493', '920493.BJ')).toBe(true);
+    expect(areStockCodesEquivalent('920493', '920494')).toBe(false);
     expect(areStockCodesEquivalent('7203.t', '7203.T')).toBe(true);
     expect(areStockCodesEquivalent('005930.ks', '005930.KS')).toBe(true);
     expect(areStockCodesEquivalent('005930', '005930.KS')).toBe(false);

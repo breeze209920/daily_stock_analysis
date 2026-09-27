@@ -5,7 +5,9 @@
 Default flow:
 1. Fetch Tushare stock lists into ``data/`` with ``--a-rk`` for A-share name correction.
 2. Generate ``apps/dsa-web/public/stocks.index.json`` from CSV plus JP/KR seed rows.
-3. Copy the generated index to ``static/stocks.index.json`` for backend use.
+3. Merge recent A-share new listings from the exchange listings into the index
+   (akshare 不可用时原样返回，不阻断重建)。
+4. Copy the generated index to ``static/stocks.index.json`` for backend use.
 """
 
 from __future__ import annotations
@@ -46,6 +48,11 @@ def _has_tushare_token() -> bool:
     return bool(os.getenv("TUSHARE_TOKEN", "").strip())
 
 
+def _sync_new_stocks() -> None:
+    """把交易所名录中的 A 股新股合并进刚生成的索引（幂等；akshare 不可用时不改文件）。"""
+    _run([sys.executable, "scripts/sync_index_new_stocks.py"])
+
+
 def _sync_static_index() -> None:
     if not WEB_INDEX_PATH.is_file():
         raise FileNotFoundError(f"generated Web index not found: {WEB_INDEX_PATH}")
@@ -77,6 +84,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             _run([sys.executable, "scripts/fetch_tushare_stock_list.py", "--a-rk"])
 
         _run([sys.executable, "scripts/generate_index_from_csv.py", "--source", "tushare"])
+        _sync_new_stocks()
         _sync_static_index()
 
     except subprocess.CalledProcessError as exc:

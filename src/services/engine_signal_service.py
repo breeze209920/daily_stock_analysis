@@ -90,15 +90,21 @@ class EngineSignalService:
         action = str(result.get("action") or "hold")
         weekly = result.get("weekly") or {}
         medium = medium_result or {}
+        metrics = result.get("metrics") or {}
+        score = result.get("score")
+        medium_score = medium.get("score")
+        if medium_score is None:
+            medium_score = score
         return {
             "stock_code": code,
             "available": True,
-            "score": round(float(result.get("score") or 50.0), 1),
+            "score": round(float(score if score is not None else 50.0), 1),
             "confidence": round(float(result.get("confidence") or 0.0), 1),
             "bias": result.get("bias") or "中性",
             "action": action,
             "action_label": _ACTION_LABELS.get(action, "持有"),
             "reason": result.get("reason") or "",
+            "price": round(float(metrics.get("close")), 2) if metrics.get("close") is not None else None,
             "stop_loss": result.get("stop_loss"),
             "target_price": result.get("target_price"),
             "rr_ratio": result.get("rr_ratio"),
@@ -106,7 +112,7 @@ class EngineSignalService:
             "resistance_levels": [float(x) for x in (result.get("resistance_levels") or [])],
             "weekly_trend": weekly.get("trend"),
             # 中期（5 日口径）：同一引擎叠加 5d 校准步进重算，无落地时与短期一致
-            "medium_score": round(float(medium.get("score") or result.get("score") or 50.0), 1),
+            "medium_score": round(float(medium_score if medium_score is not None else 50.0), 1),
             "medium_bias": medium.get("bias") or result.get("bias") or "中性",
             "medium_adjustments": dict((medium.get("metrics") or {}).get("weight_adjustments") or {}),
             "error": None,
@@ -124,6 +130,7 @@ class EngineSignalService:
             "action": None,
             "action_label": None,
             "reason": None,
+            "price": None,
             "stop_loss": None,
             "target_price": None,
             "rr_ratio": None,

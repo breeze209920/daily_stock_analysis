@@ -1,0 +1,72 @@
+x-stock-platform-app-env: &stock_platform_app_env
+  - TZ=Asia/Shanghai
+  - WEBUI_HOST=0.0.0.0
+  - REDIS_HOST=redis
+  - CLICKHOUSE_HOST=clickhouse
+  - MONGO_HOST=dsa-mongo
+  - MAX_WORKERS=1
+  - MALLOC_ARENA_MAX=2
+  - OMP_NUM_THREADS=1
+  - MKL_NUM_THREADS=1
+  - STOCK_PLATFORM_PROCESS_ROLE=api
+  - STOCK_PLATFORM_DATABASE_URL=postgresql://stock_platform:${STOCK_PLATFORM_POSTGRES_PASSWORD:-change_me}@platform-postgres:5432/stock_platform
+
+services:
+  platform-postgres:
+    image: postgres:18-alpine
+    container_name: stock-platform-postgres
+    environment:
+      POSTGRES_DB: stock_platform
+      POSTGRES_USER: stock_platform
+      POSTGRES_PASSWORD: ${STOCK_PLATFORM_POSTGRES_PASSWORD:-change_me}
+    volumes:
+      - stock-platform-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stock_platform -d stock_platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  stock-trading-worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    command:
+      - python
+      - -m
+      - src.stock_platform.worker
+    container_name: stock-trading-worker
+    env_file:
+      - ./.env
+    environment:
+      - TZ=Asia/Shanghai
+      - STOCK_PLATFORM_PROCESS_ROLE=trading
+      - STOCK_PLATFORM_DATABASE_URL=postgresql://stock_platform:${STOCK_PLATFORM_POSTGRES_PASSWORD:-change_me}@platform-postgres:5432/stock_platform
+      - STOCK_PLATFORM_WORKER_NAME=stock-trading-1
+    depends_on:
+      platform-postgres:
+        condition: service_healthy
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./src:/app/src:ro
+      - ./api:/app/api:ro
+      - ./requirements.txt:/app/requirements.txt:ro
+      - ./requirements-broker.txt:/app/requirements-broker.txt:ro
+    restart: unless-stopped
+
+  server:
+    environment: *stock_platform_app_env
+    depends_on:
+      platform-postgres:
+        condition: service_healthy
+
+  analyzer:
+    environment: *stock_platform_app_env
+    depends_on:
+      platform-postgres:
+        condition: service_healthy
+
+volumes:
+  stock-platform-postgres:

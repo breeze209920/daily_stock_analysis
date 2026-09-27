@@ -25,7 +25,10 @@ except Exception:  # pragma: no cover
 
 from fastapi.testclient import TestClient
 
-from api.v1.endpoints.analysis import _is_kronos_dependency_missing
+from api.v1.endpoints.analysis import (
+    _build_deterministic_forecast_judgment,
+    _is_kronos_dependency_missing,
+)
 
 
 def _reset_auth_globals() -> None:
@@ -38,15 +41,19 @@ def _reset_auth_globals() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_auth_state() -> None:
+def _isolate_auth_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """保持 ADMIN_AUTH_ENABLED=false，消除与其它测试文件的执行顺序依赖。
 
     src.auth.is_auth_enabled() 缓存模块级结果，而 conftest 的 autouse fixture
     会在每个测试后把 ENV_FILE 恢复为空隔离文件（默认开启鉴权）。这里在每个
     测试前重新指向本模块的 .env 并清空缓存，避免 /forecast 返回 401 no_token。
+    另外 AuthMiddleware 会先看平台多用户身份闸门 _platform_auth_enabled()（读
+    config.stock_platform_enabled，默认 True），故一并关闭，否则仍会被拦成
+    401 platform_unauthorized。
     """
     os.environ["ENV_FILE"] = str(_MODULE_ENV_FILE)
     _reset_auth_globals()
+    monkeypatch.setattr("api.middlewares.auth._platform_auth_enabled", lambda: False)
     yield
     _reset_auth_globals()
 
@@ -117,8 +124,80 @@ class TestIsKronosDependencyMissing:
         assert not _is_kronos_dependency_missing("")
 
     def test_other_errors_not_marked(self) -> None:
-        assert not _is_kronos_dependency_missing("历史数据不足（仅 5 条）")
+        assert not _is_kronos_dependency_missing(
+            "已取到 5 个交易日的日线数据，K线预测至少需要 3 个交易日；请稍后重试"
+        )
         assert not _is_kronos_dependency_missing("无法获取 600519 的历史数据")
+
+
+def test_deterministic_next_day_judgment_uses_calibrated_action() -> None:
+    text = _build_deterministic_forecast_judgment(
+        {
+            "next_day_action_label": "震荡观望",
+            "next_day_action_reason": "模型偏弱但技术共识不足",
+            "next_day_direction": "down",
+            "next_day_change_pct": -1.2,
+            "next_day_prob_up": 28.0,
+            "next_day_confidence": 52.0,
+            "next_day_consensus_score": 32.0,
+            "dispersion_pct": 0.0,
+            "path_calibrated": True,
+        },
+        engine_signal={"score": 38, "action_cn": "观望"},
+    )
+    assert "震荡观望" in text
+    assert "预测涨跌幅 -1.20%" in text
+    assert "技术共识 32 分" in text
+    assert "原始极值路径已按技术共识收敛" in text
+
+
+def test_forecast_reuses_precomputed_engine_signal() -> None:
+    if create_app is None:  # pragma: no cover
+        return
+    app = create_app()
+    client = TestClient(app)
+    result = _sample_deterministic_result()
+    result["summary"].update({
+        "next_day_action": "hold",
+        "next_day_action_label": "震荡观望",
+        "next_day_action_reason": "模型与技术面尚未形成交易共振",
+        "next_day_direction": "range",
+        "next_day_change_pct": 0.2,
+        "next_day_prob_up": 52.0,
+        "next_day_confidence": 56.0,
+        "next_day_consensus_score": 48.0,
+    })
+    result["engine_signal"] = {
+        "score": 88.0,
+        "action": "buy",
+        "action_cn": "买入",
+        "bias": "看多",
+        "confidence": 80.0,
+        "climax_flags": 0,
+        "climax_detail": "无",
+        "weekly_trend": "多头",
+    }
+
+    with (
+        patch(
+            "src.services.kronos.service.forecast_service.forecast_klines",
+            return_value=result,
+        ),
+        patch(
+            "src.services.kronos.deterministic.engine_signal_snapshot",
+            side_effect=AssertionError("不应重复拉取引擎信号"),
+        ),
+    ):
+        resp = client.post("/api/v1/analysis/forecast", json={
+            "stock_code": "600519",
+            "lookback": 120,
+            "pred_len": 5,
+        })
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["engine_signal"]["score"] == 88.0
+    assert "引擎评分 88.0 / 动作 买入" in body["ai_judgment"]
 
 
 def test_forecast_falls_back_to_deterministic() -> None:

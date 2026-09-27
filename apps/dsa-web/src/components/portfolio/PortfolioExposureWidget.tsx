@@ -52,12 +52,12 @@ export const PortfolioExposureWidget: React.FC<Props> = ({ priorityFilter, title
   }, [data]);
 
   if (loading) {
-    return <div className="h-64 flex items-center justify-center text-gray-400">Loading exposure data...</div>;
+    return <div className="h-64 flex items-center justify-center text-muted-text">正在加载敞口数据...</div>;
   }
 
   if (!data || data.total_value === 0) {
     return (
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-col items-center justify-center text-gray-400 h-64">
+      <div className="bg-card rounded-xl shadow-sm border border-border/60 p-6 flex flex-col items-center justify-center text-muted-text h-64">
         <ChartPieIcon className="w-12 h-12 mb-2 opacity-50" />
         <p>暂无敞口数据</p>
       </div>
@@ -65,18 +65,18 @@ export const PortfolioExposureWidget: React.FC<Props> = ({ priorityFilter, title
   }
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-      <h3 className="text-lg font-semibold text-gray-800 mb-6 flex items-center gap-2">
+    <div className="bg-card rounded-xl shadow-sm border border-border/60 p-6">
+      <h3 className="text-lg font-semibold text-foreground mb-6 flex items-center gap-2">
         <ChartPieIcon className="w-5 h-5 text-indigo-500" />
         {title} 
-        <span className="text-sm font-normal text-gray-500 ml-auto">
+        <span className="text-sm font-normal text-secondary-text ml-auto">
           总持仓价值: ¥{(data.total_value / 10000).toFixed(2)}万
         </span>
       </h3>
       
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <div className="flex flex-col">
-          <h4 className="text-sm font-medium text-gray-500 mb-4 text-center">行业资金分布</h4>
+          <h4 className="text-sm font-medium text-secondary-text mb-4 text-center">行业资金分布</h4>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
@@ -108,7 +108,7 @@ export const PortfolioExposureWidget: React.FC<Props> = ({ priorityFilter, title
         </div>
 
         <div className="flex flex-col">
-          <h4 className="text-sm font-medium text-gray-500 mb-4 text-center">十大重仓股分布</h4>
+          <h4 className="text-sm font-medium text-secondary-text mb-4 text-center">十大重仓股分布</h4>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={barData} layout="vertical" margin={{ top: 0, right: 30, left: 40, bottom: 0 }}>

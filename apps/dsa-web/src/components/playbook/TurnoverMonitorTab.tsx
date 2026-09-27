@@ -54,7 +54,7 @@ export const TurnoverMonitorTab: React.FC = () => {
   const ultraHigh = byCategory.ultra_high.length;
 
   return (
-    <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500 fill-mode-forwards">
+    <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
       {/* 概览 */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-2 text-sm font-bold">

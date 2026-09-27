@@ -17,8 +17,10 @@
 """
 
 import logging
+import os
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -29,6 +31,23 @@ from src.schemas.decision_scale import signal_key_for_score
 from src.utils.indicators import atr, macd, wilder_rsi
 
 logger = logging.getLogger(__name__)
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_WAREHOUSE_PATH = ROOT / "data" / "warehouse.duckdb"
+
+# 「次新/新上市」判定阈值（交易日数），仅用于个股分析的「次新开板」场景。
+# 口径说明（三者互不相同，勿混用）：
+# - 本阈值 60 个交易日 ≈ 3 个月，对应上市初期的开板博弈期；
+# - 回测股票池的 NEW_STOCK_DAYS = 250（约一年）「次新股」排除口径；
+# - 新股系统的「上市后 5 个交易日无涨跌幅期」口径。
+RECENTLY_LISTED_MAX_TRADING_DAYS = 60
+
+
+def _warehouse_path() -> Path:
+    """日线仓库路径（MARKET_QUANT_WAREHOUSE_PATH 可覆盖，与 market_quant_service 一致）。"""
+    raw = os.getenv("MARKET_QUANT_WAREHOUSE_PATH", "")
+    path = Path(raw) if raw else DEFAULT_WAREHOUSE_PATH
+    return path if path.is_absolute() else ROOT / path
 
 
 class TrendStatus(Enum):
@@ -311,6 +330,9 @@ class StockTrendAnalyzer:
 
     def __init__(self):
         """初始化分析器"""
+        # 次新判定缓存：上市交易日数表（code → 上市以来第几个交易日），首次使用时懒加载。
+        # 数据来自真实上市日 × 市场日历，与新股系统同源；取不到时按「未知」处理。
+        self._listing_days_cache: Optional[Dict[str, int]] = None
 
     def analyze(
         self,
@@ -776,7 +798,7 @@ class StockTrendAnalyzer:
         action_advice = ""
 
         # 情形⑤：次新开板（上市不足约60个交易日 + 换手≥20%）
-        if self._is_recently_listed(df) and current_turnover >= 20.0:
+        if self._is_recently_listed(df, result.code) and current_turnover >= 20.0:
             scenario = "次新开板高换手（博弈期）"
             action_advice = "开板初期可轻仓博弈；一旦换手率快速萎缩（回落至20%以下），视为热度消退，及时离场"
 
@@ -855,9 +877,45 @@ class StockTrendAnalyzer:
             description=desc
         )
 
-    def _is_recently_listed(self, df: pd.DataFrame) -> bool:
-        """次新代理判定：上市至今不足约60个交易日（K线数量小于60）。"""
-        return df is not None and 0 < len(df) < 60
+    def _load_listing_days(self) -> Dict[str, int]:
+        """懒加载上市交易日数映射；仓库或辅助表不可用时返回空表。"""
+        try:
+            path = _warehouse_path()
+            if not path.is_file():
+                return {}
+            import duckdb
+
+            from src.services.market_stats_alignment import load_listing_elapsed_days
+
+            con = duckdb.connect(str(path), read_only=True)
+            try:
+                return load_listing_elapsed_days(con)
+            finally:
+                con.close()
+        except Exception as exc:  # noqa: BLE001 - 辅助表不可用时按「未知」处理
+            logger.warning("上市交易日数表加载失败，次新判定将按「未知」处理: %s", exc)
+            return {}
+
+    def _listed_trading_days(self, code: str) -> Optional[int]:
+        """该股上市以来第几个交易日（含上市首日）；上市日未知/辅助表不可用返回 None。"""
+        bare = str(code or "").strip().split(".")[0]
+        if not bare:
+            return None
+        if self._listing_days_cache is None:
+            self._listing_days_cache = self._load_listing_days()
+        return self._listing_days_cache.get(bare)
+
+    def _is_recently_listed(self, df: pd.DataFrame, code: str = "") -> bool:
+        """次新判定：按真实上市交易日数（与新股系统同源），阈值 RECENTLY_LISTED_MAX_TRADING_DAYS。
+
+        此前用「仓库 K 线根数」近似上市天数：仓库覆盖不足时，只入库 1~2 根 K 线的老股会被
+        误判成次新开板。现在上市日不可得时返回 False（不判定为次新），而不是继续猜。
+        df 参数保留仅为兼容既有调用签名。
+        """
+        days = self._listed_trading_days(code) if code else None
+        if days is None:
+            return False
+        return 0 < days < RECENTLY_LISTED_MAX_TRADING_DAYS
 
     def _judge_turnover_volume_cross(
         self,

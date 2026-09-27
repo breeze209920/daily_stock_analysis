@@ -37,7 +37,7 @@ describe('klineApi', () => {
     const result = await klineApi.getMultiPeriodKLine('600519');
 
     expect(get).toHaveBeenCalledWith('/api/v1/kline/600519', {
-      params: { periods: 'day,week', with_annotations: true },
+      params: { periods: 'day,week', with_annotations: true, fast: false },
       timeout: 20_000,
       silent: true,
     });
@@ -56,7 +56,23 @@ describe('klineApi', () => {
     await klineApi.getMultiPeriodKLine('000001', { periods: ['5min', '15min'], withAnnotations: false });
 
     expect(get).toHaveBeenCalledWith('/api/v1/kline/000001', {
-      params: { periods: '5min,15min', with_annotations: false },
+      params: { periods: '5min,15min', with_annotations: false, fast: false },
+      timeout: 20_000,
+      silent: true,
+    });
+  });
+
+  it('passes fast mode for first-paint K-line rendering', async () => {
+    get.mockResolvedValueOnce({ data: { stock_code: '600519', periods: [], generated_at: 'x' } });
+
+    await klineApi.getMultiPeriodKLine('600519', {
+      periods: ['day'],
+      withAnnotations: false,
+      fast: true,
+    });
+
+    expect(get).toHaveBeenCalledWith('/api/v1/kline/600519', {
+      params: { periods: 'day', with_annotations: false, fast: true },
       timeout: 20_000,
       silent: true,
     });

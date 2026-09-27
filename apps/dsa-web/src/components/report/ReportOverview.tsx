@@ -1,15 +1,30 @@
 import React, { useMemo } from 'react';
 import type {
+  ForecastSummary,
   ReportDetails as ReportDetailsType,
   ReportMeta,
+  ReportStrategy,
   ReportSummary as ReportSummaryType,
 } from '../../types/analysis';
-import { Badge, Card, ScoreGauge } from '../common';
+import { getSentimentLabel } from '../../types/analysis';
+import { Badge, Card } from '../common';
 import { formatDateTime } from '../../utils/format';
 import { getMarketPhaseSummaryLabel, getPartialBarLabel } from '../../utils/marketPhase';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 import { useRealtimeQuote } from '../../hooks';
-import { RefreshCw } from 'lucide-react';
+import { useT0Store } from '../../stores/t0Store';
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Gauge,
+  RefreshCw,
+  Target,
+  TrendingUp,
+} from 'lucide-react';
+
+const StockOutlookPanel = React.lazy(() =>
+  import('./StockOutlookPanel').then((module) => ({ default: module.StockOutlookPanel })),
+);
 
 /** 根据操作建议文本推断语义色类 */
 function getActionCardClass(action?: string | null, advice?: string | null): string {
@@ -81,6 +96,7 @@ const PriceSparkline: React.FC<{
 interface ReportOverviewProps {
   meta: ReportMeta;
   summary: ReportSummaryType;
+  strategy?: ReportStrategy;
   details?: ReportDetailsType;
   isHistory?: boolean;
   /**
@@ -88,6 +104,7 @@ interface ReportOverviewProps {
    */
   overridePrice?: number;
   overrideChangePct?: number;
+  kronosForecast?: ForecastSummary;
 }
 
 
@@ -97,9 +114,11 @@ interface ReportOverviewProps {
 export const ReportOverview: React.FC<ReportOverviewProps> = ({
   meta,
   summary,
+  strategy,
   details,
   overridePrice,
   overrideChangePct,
+  kronosForecast,
 }) => {
   const { reportLanguage } = meta;
   const normalizedLanguage = normalizeReportLanguage(reportLanguage);
@@ -141,224 +160,281 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
     return `${sign}${changePct.toFixed(2)}%`;
   };
 
+  const sentimentDisplayLabel = summary.sentimentLabel || getSentimentLabel(summary.sentimentScore, reportLanguage);
+  const actionCardClass = getActionCardClass(summary.action, summary.operationAdvice);
+  const actionDisplay = summary.actionLabel || summary.action?.toUpperCase() || '--';
+  const trendIsUp = /上涨|看多|bullish|上行|反弹|上升/i.test(summary.trendPrediction ?? '');
+  const trendIsDown = /下跌|看空|bearish|下行|回调|下降/i.test(summary.trendPrediction ?? '');
+  const effectiveDataDate = meta.marketPhaseSummary?.effectiveDailyBarDate
+    || meta.marketPhaseSummary?.sessionDate
+    || '--';
+  const liveCoreInsight = React.useMemo(() => {
+    if (displayPrice == null) return null;
+    const changeText = displayChangePct == null
+      ? '--'
+      : `${displayChangePct > 0 ? '+' : ''}${displayChangePct.toFixed(2)}%`;
+    const parts = [
+      `实时 ${displayPrice.toFixed(2)}（${changeText}）`,
+      `当前判定${summary.trendPrediction || text.noPrediction}`,
+      `建议${summary.actionLabel || summary.operationAdvice || text.noAdvice}`,
+    ];
+    if (
+      kronosForecast?.nextDayClose != null
+      && Number.isFinite(kronosForecast.nextDayClose)
+    ) {
+      const nextChange = kronosForecast.nextDayChangePct;
+      parts.push(
+        `Kronos 预测下一交易日收 ${kronosForecast.nextDayClose.toFixed(2)}`
+        + (nextChange != null
+          ? `（${nextChange > 0 ? '+' : ''}${nextChange.toFixed(2)}%）`
+          : '')
+        + (kronosForecast.nextDayProbUp != null
+          ? `，上涨概率 ${kronosForecast.nextDayProbUp.toFixed(0)}%`
+          : ''),
+      );
+    }
+    if (strategy?.stopLoss || strategy?.takeProfit) {
+      parts.push(
+        `防守 ${strategy.stopLoss || '--'}，目标 ${strategy.takeProfit || '--'}`,
+      );
+    }
+    return `${parts.join('；')}。`;
+  }, [
+    displayPrice,
+    displayChangePct,
+    kronosForecast,
+    strategy,
+    summary.actionLabel,
+    summary.operationAdvice,
+    summary.trendPrediction,
+    text.noAdvice,
+    text.noPrediction,
+  ]);
+
+  const { isT0, toggleT0 } = useT0Store();
+  const isTracked = isT0(meta.stockCode);
 
   return (
-    <div className="space-y-5">
-      {/*
-        响应式布局重组：
-        · 移动端单列 DOM 顺序：①股票头部 → ②右侧卡片（横排并列）→ ③操作卡片 → ④关联板块
-          — 右侧卡片紧跟股票头部，无需滚动到底部即可看到自选和市场情绪
-        · 桌面端（lg+）显式网格定位：
-          — ①③④ 占 col 1-2，分别置于 row 1 / row 2 / row 3
-          — ② 固定在 col 3，row-span-3 跨越所有行，垂直堆叠
-      */}
-      <div className="flex flex-col gap-5 lg:grid lg:grid-cols-3 lg:items-start">
-
-        {/* ① 股票头部 — desktop: col 1-2 / row 1 */}
-        <div className="lg:col-span-2 lg:col-start-1 lg:row-start-1">
-          <Card variant="gradient" padding="md" className="home-report-hero">
-            <div className="flex items-start justify-between mb-5">
-              <div className="flex-1">
-                <div className="flex items-center gap-3">
-                  <h2 className="text-[28px] font-bold leading-tight text-foreground">
-                    {meta.stockName || meta.stockCode}
-                  </h2>
-                  {/* 价格、涨跌幅及迷你 Sparkline */}
-                  {displayPrice != null && (
-                    <div className="flex items-center gap-2.5 transition-opacity duration-300">
-                      <div className="flex items-baseline gap-1.5">
-                        <span className="text-xl font-bold font-mono animate-count-up" style={getPriceChangeStyle(displayChangePct)}>
-                          {displayPrice.toFixed(2)}
-                        </span>
-                        <span className="text-sm font-semibold font-mono" style={getPriceChangeStyle(displayChangePct)}>
-                          {formatChangePct(displayChangePct)}
-                        </span>
-                      </div>
-                      {/* 迷你价格走势 Sparkline */}
-                      <PriceSparkline currentPrice={displayPrice} changePct={displayChangePct} />
-                    </div>
-                  )}
+    <div className="space-y-4">
+      <Card variant="gradient" padding="md" className="home-report-hero">
+        <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <h2 className="text-[26px] font-bold leading-tight text-foreground">
+                {meta.stockName || meta.stockCode}
+              </h2>
+              {displayPrice != null && (
+                <div className="flex items-center gap-2 transition-opacity duration-300">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-xl font-bold font-mono animate-count-up" style={getPriceChangeStyle(displayChangePct)}>
+                      {displayPrice.toFixed(2)}
+                    </span>
+                    <span className="text-sm font-semibold font-mono" style={getPriceChangeStyle(displayChangePct)}>
+                      {formatChangePct(displayChangePct)}
+                    </span>
+                  </div>
+                  <PriceSparkline currentPrice={displayPrice} changePct={displayChangePct} />
                 </div>
-                <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                  <span className="home-accent-chip px-2 py-0.5 font-mono text-xs">
-                    {meta.stockCode}
-                  </span>
-                  {marketPhaseLabel ? (
-                    <Badge variant="info" className="shrink-0 gap-1.5 shadow-none" aria-label={marketPhaseLabel}>
-                      {marketPhaseLabel}
-                    </Badge>
-                  ) : null}
-                  {partialBarLabel ? (
-                    <Badge variant="warning" className="shrink-0 shadow-none" aria-label={partialBarLabel}>
-                      {partialBarLabel}
-                    </Badge>
-                  ) : null}
-                  <span className="text-xs text-muted-text flex items-center gap-1">
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                    </svg>
-                    {/* 如果有实时的更新时间，则优先展示实时更新时间，否则展示报告创建时间 */}
-                    {liveQuote?.updatedAt ? formatDateTime(liveQuote.updatedAt) : formatDateTime(meta.createdAt)}
-                    {liveQuote?.updatedAt && (
-                      <span className="ml-1 inline-flex h-2 w-2 relative mr-1">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-success"></span>
-                      </span>
-                    )}
-                    
-                    {meta.reportType !== 'market_review' && (
-                      <button
-                        onClick={() => refreshQuote()}
-                        disabled={isQuoteLoading}
-                        className="ml-1 p-1 hover:bg-background/80 rounded-md transition-colors text-muted-text hover:text-foreground flex items-center group/refresh"
-                        title="刷新实时盘价"
-                        aria-label="刷新实时盘价"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${isQuoteLoading ? 'animate-spin text-primary' : 'group-hover/refresh:text-primary transition-colors'}`} />
-                      </button>
-                    )}
-                  </span>
-                </div>
-              </div>
+              )}
             </div>
-
-            {/* 关键结论 */}
-            <div className="home-divider border-t pt-5">
-              <div className="flex items-center gap-2">
-                <span className="label-uppercase">{text.keyInsights}</span>
-                <span className="text-[10px] text-muted-text font-normal bg-background/50 px-1.5 py-0.5 rounded border border-border/50">
-                  {formatDateTime(meta.createdAt)} 快照
-                </span>
-              </div>
-              <p className="mt-2 max-w-[62ch] whitespace-pre-wrap text-left text-[15px] leading-7 text-foreground">
-                {summary.analysisSummary || text.noAnalysisSummary}
-              </p>
-            </div>
-          </Card>
-        </div>
-
-        {/* ② 右侧卡片（自选 + 市场情绪）
-            · 移动端：grid-cols-2 横排，紧跟股票头部之后，无需滚动到底
-            · 桌面端（lg+）：flex-col 垂直堆叠，显式固定在 col 3 / row 1，跨越所有行 */}
-        <div className="grid grid-cols-2 gap-4 lg:flex lg:flex-col lg:space-y-4 lg:col-start-3 lg:row-start-1 lg:row-span-3">
-          {/* 无对账按钮时 col-span-2 保证仪表盘独占全行（移动端）；有按钮时各占一列 */}
-          <Card
-            variant="glass"
-            padding="md"
-            className={`home-panel-card home-rail-card group hover:-translate-y-1 transition-transform duration-300 !overflow-visible${
-              meta.reportType === 'market_review' ? ' col-span-2' : ''
-            }`}
-          >
-            <div className="text-center">
-              <h3 className="mb-4 text-sm font-medium tracking-wide text-foreground">{text.marketSentiment}</h3>
-              {/* 移动端用 md 尺寸（140px）适配半宽卡片；桌面端恢复 lg 尺寸（180px） */}
-              <span className="lg:hidden">
-                <ScoreGauge score={summary.sentimentScore} size="md" language={reportLanguage} />
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <span className="home-accent-chip px-2 py-0.5 font-mono text-[11px]">
+                {meta.stockCode}
               </span>
-              <span className="hidden lg:block">
-                <ScoreGauge score={summary.sentimentScore} size="lg" language={reportLanguage} />
-              </span>
-            </div>
-          </Card>
-        </div>
-
-        {/* ③ 操作建议 + 趋势预测 — desktop: col 1-2 / row 2 */}
-        <div className="lg:col-span-2 lg:col-start-1 lg:row-start-2">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-            {/* 操作建议（语义色彩自动适配） */}
-            <Card
-              variant="glass"
-              padding="sm"
-              hoverable
-              className={`home-panel-card home-insight-card group hover:shadow-[0_0_20px_rgba(var(--success-rgb),0.2)] transition-shadow duration-300 ${getActionCardClass(
-                 
-                (summary as any)?.action,
-                summary.operationAdvice,
-              )}`}
-              style={{ ['--home-insight-tone' as string]: 'var(--home-strategy-buy)' }}
-            >
-              <div className="flex items-start gap-3">
-                <div className="home-insight-icon w-8 h-8 rounded-lg bg-success/10 flex items-center justify-center flex-shrink-0">
-                  <svg className="w-4 h-4 text-success" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-                  </svg>
-                </div>
-                <div className="space-y-1.5">
-                  <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">{text.actionAdvice}</h4>
-                  <p className="home-insight-body text-sm leading-6">
-                    {summary.operationAdvice || text.noAdvice}
-                  </p>
-                </div>
-              </div>
-            </Card>
-
-            {/* 趋势预测（方向箭头图标增强） */}
-            <Card
-              variant="glass"
-              padding="sm"
-              hoverable
-              className="home-panel-card home-insight-card group hover:shadow-[0_0_20px_rgba(var(--warning-rgb),0.2)] transition-shadow duration-300"
-              style={{ ['--home-insight-tone' as string]: 'var(--home-strategy-take)' }}
-            >
-              <div className="flex items-start gap-3">
-                <div className="home-insight-icon w-8 h-8 rounded-lg bg-warning/10 flex items-center justify-center flex-shrink-0">
-                  {/* 根据趋势预测文字动态显示方向图标 */}
-                  {/上涨|看多|bullish|上行|反弹|上升/i.test(summary.trendPrediction ?? '') ? (
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" style={{ color: 'var(--home-price-up)' }}>
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M5 10l7-7m0 0l7 7m-7-7v18" />
-                    </svg>
-                  ) : /下跌|看空|bearish|下行|回调|下降/i.test(summary.trendPrediction ?? '') ? (
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" style={{ color: 'var(--home-price-down)' }}>
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-                    </svg>
-                  ) : (
-                    <svg className="w-4 h-4 text-warning" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-                    </svg>
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">{text.trendPrediction}</h4>
-                  <p className="home-insight-body text-sm leading-6">
-                    {summary.trendPrediction || text.noPrediction}
-                  </p>
-                </div>
-              </div>
-            </Card>
-            
-            {/* 风控约束 */}
-            {Boolean(details?.rawResult?.risk_controls || details?.rawResult?.riskControls) && Object.keys(details!.rawResult!.risk_controls || details!.rawResult!.riskControls || {}).length > 0 && (
-              <Card
-                variant="glass"
-                padding="sm"
-                hoverable
-                className="home-panel-card home-insight-card md:col-span-2 group hover:shadow-[0_0_20px_rgba(var(--danger-rgb),0.2)] transition-shadow duration-300"
-                style={{ ['--home-insight-tone' as string]: 'var(--home-strategy-stop)' }}
+              {marketPhaseLabel ? (
+                <Badge variant="info" className="shrink-0 gap-1 shadow-none text-[10px]" aria-label={marketPhaseLabel}>
+                  {marketPhaseLabel}
+                </Badge>
+              ) : null}
+              {partialBarLabel ? (
+                <Badge variant="warning" className="shrink-0 shadow-none text-[10px]" aria-label={partialBarLabel}>
+                  {partialBarLabel}
+                </Badge>
+              ) : null}
+              <button
+                onClick={() => toggleT0(meta.stockCode)}
+                className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                  isTracked
+                    ? 'border-orange-500/40 bg-orange-500/10 text-orange-500 hover:bg-orange-500/15'
+                    : 'border-border/60 bg-card/80 text-muted-text hover:border-orange-500/30 hover:text-foreground'
+                }`}
+                aria-pressed={isTracked}
+                aria-label={isTracked ? '已加入监控' : '加入监控'}
               >
-                <div className="flex items-start gap-3">
-                  <div className="home-insight-icon w-8 h-8 rounded-lg bg-danger/10 flex items-center justify-center flex-shrink-0">
-                    <svg className="w-4 h-4 text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                    </svg>
-                  </div>
-                  <div className="space-y-1.5 flex-1">
-                    <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">风控约束</h4>
-                    <div className="home-insight-body text-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mt-2">
-                      {Object.entries((details!.rawResult!.risk_controls || details!.rawResult!.riskControls) as Record<string, string>).map(([key, value]) => (
-                        <div key={key} className="flex items-center gap-2">
-                          <span className="text-muted-text text-xs uppercase">{key}:</span>
-                          <span className="font-mono text-foreground font-medium">{value}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            )}
+                {isTracked ? '已监控' : '+ 入监控'}
+              </button>
+              <span className="flex items-center gap-1 text-[10px] text-muted-text">
+                {liveQuote?.updatedAt ? formatDateTime(liveQuote.updatedAt) : formatDateTime(meta.createdAt)}
+                {liveQuote?.updatedAt ? (
+                  <span className="relative inline-flex h-1.5 w-1.5">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-75" />
+                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success" />
+                  </span>
+                ) : null}
+                {meta.reportType !== 'market_review' ? (
+                  <button
+                    onClick={() => refreshQuote()}
+                    disabled={isQuoteLoading}
+                    className="group/refresh ml-0.5 rounded-md p-0.5 text-muted-text transition-colors hover:bg-background/80 hover:text-foreground"
+                    title="刷新实时盘价"
+                    aria-label="刷新实时盘价"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isQuoteLoading ? 'animate-spin text-primary' : 'group-hover/refresh:text-primary'}`} />
+                  </button>
+                ) : null}
+              </span>
+            </div>
+        </div>
+
+        <div className="home-divider mt-4 grid overflow-hidden rounded-xl border border-border/40 bg-background/20 md:grid-cols-3">
+          <div className="min-w-0 border-b border-border/35 px-3 py-2.5 md:border-b-0 md:border-r">
+            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-secondary-text">
+              <Gauge className="h-3.5 w-3.5 text-primary" />
+              {text.marketSentiment}
+            </div>
+            <div className="mt-1.5 flex items-end gap-2">
+              <span className="font-mono text-2xl font-bold leading-none text-foreground">{summary.sentimentScore}</span>
+              <span className="pb-0.5 text-xs font-semibold text-primary">{sentimentDisplayLabel}</span>
+            </div>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-border/45">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-primary/50 to-primary"
+                style={{ width: `${Math.max(0, Math.min(100, summary.sentimentScore))}%` }}
+              />
+            </div>
+            <div className="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-[9px] text-muted-text">
+              {marketPhaseLabel ? <span>{text.sessionStatus}: {marketPhaseLabel.replace(/^市场阶段[：:]\s*/, '')}</span> : null}
+              <span>{text.dataDate}: <span className="font-mono">{effectiveDataDate}</span></span>
+            </div>
+          </div>
+
+          <div className={`min-w-0 border-b border-border/35 px-3 py-2.5 md:border-b-0 md:border-r ${actionCardClass}`}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-secondary-text">
+                <Target className="h-3.5 w-3.5 text-success" />
+                {text.actionAdvice}
+              </div>
+              <span className="rounded bg-background/60 px-1.5 py-0.5 font-mono text-[9px] font-bold text-foreground">
+                {actionDisplay}
+              </span>
+            </div>
+            <p className="mt-1.5 line-clamp-2 min-h-[34px] text-xs leading-[17px] text-foreground/90">
+              {summary.operationAdvice || text.noAdvice}
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-1 text-[9px]">
+              {strategy?.idealBuy ? (
+                <span className="rounded border border-success/20 bg-success/5 px-1.5 py-0.5 text-success">
+                  {text.idealBuy} <span className="font-mono">{strategy.idealBuy}</span>
+                </span>
+              ) : null}
+              {strategy?.stopLoss ? (
+                <span className="rounded border border-danger/20 bg-danger/5 px-1.5 py-0.5 text-danger">
+                  {text.stopLoss} <span className="font-mono">{strategy.stopLoss}</span>
+                </span>
+              ) : null}
+              {strategy?.takeProfit ? (
+                <span className="rounded border border-warning/20 bg-warning/5 px-1.5 py-0.5 text-warning">
+                  {text.takeProfit} <span className="font-mono">{strategy.takeProfit}</span>
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="min-w-0 px-3 py-2.5">
+            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-secondary-text">
+              {trendIsUp
+                ? <ArrowUpRight className="h-3.5 w-3.5 text-danger" />
+                : trendIsDown
+                  ? <ArrowDownRight className="h-3.5 w-3.5 text-success" />
+                  : <TrendingUp className="h-3.5 w-3.5 text-warning" />}
+              {text.trendPrediction}
+            </div>
+            <p className="mt-1.5 line-clamp-2 min-h-[34px] text-xs leading-[17px] text-foreground/90">
+              {summary.trendPrediction || text.noPrediction}
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[9px] text-muted-text">
+              {kronosForecast?.nextDayProbUp != null ? (
+                <span>{text.probabilityUp} <span className="font-mono text-foreground">{kronosForecast.nextDayProbUp.toFixed(0)}%</span></span>
+              ) : null}
+              {kronosForecast?.nextDayChangePct != null ? (
+                <span>{text.expectedMove} <span className={`font-mono font-semibold ${kronosForecast.nextDayChangePct >= 0 ? 'text-danger' : 'text-success'}`}>
+                  {kronosForecast.nextDayChangePct > 0 ? '+' : ''}{kronosForecast.nextDayChangePct.toFixed(2)}%
+                </span></span>
+              ) : null}
+              {kronosForecast?.nextDayConfidence != null ? (
+                <span>{text.confidence} <span className="font-mono text-foreground">{kronosForecast.nextDayConfidence.toFixed(0)}%</span></span>
+              ) : null}
+            </div>
           </div>
         </div>
 
-      </div>
+        <div className="home-divider mt-4 border-t pt-3">
+          <div className="flex items-center gap-2">
+            <span className="label-uppercase">{text.keyInsights}</span>
+            {liveCoreInsight ? (
+              <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[9px] font-semibold text-primary">
+                实时研判
+              </span>
+            ) : null}
+            <span className="rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[9px] font-normal text-muted-text">
+              {liveQuote?.updatedAt ? `${formatDateTime(liveQuote.updatedAt)} 行情` : `${formatDateTime(meta.createdAt)} 快照`}
+            </span>
+          </div>
+          <p className="mt-2 max-w-[78ch] whitespace-pre-wrap text-left text-[13px] leading-6 text-foreground">
+            {liveCoreInsight || summary.analysisSummary || text.noAnalysisSummary}
+          </p>
+          {liveCoreInsight ? (
+            <p className="mt-1.5 line-clamp-2 max-w-[78ch] text-[11px] leading-5 text-muted-text">
+              <span className="mr-1 font-semibold text-secondary-text">快照研判</span>
+              {summary.analysisSummary || text.noAnalysisSummary}
+            </p>
+          ) : null}
+        </div>
+      </Card>
+
+      <React.Suspense
+        fallback={(
+          <div className="min-h-[210px] animate-pulse rounded-xl border border-border/40 bg-background/20" />
+        )}
+      >
+        <StockOutlookPanel
+          stockCode={meta.stockCode}
+          summary={summary}
+          strategy={strategy}
+          details={details}
+          kronosForecast={kronosForecast}
+          currentPrice={displayPrice}
+          changePct={displayChangePct}
+        />
+      </React.Suspense>
+
+      {Boolean(details?.rawResult?.risk_controls || details?.rawResult?.riskControls) && Object.keys(details!.rawResult!.risk_controls || details!.rawResult!.riskControls || {}).length > 0 && (
+        <Card
+          variant="glass"
+          padding="sm"
+          hoverable
+          className="home-panel-card home-insight-card group transition-shadow duration-300 hover:shadow-[0_0_20px_rgba(var(--danger-rgb),0.2)]"
+          style={{ ['--home-insight-tone' as string]: 'var(--home-strategy-stop)' }}
+        >
+          <div className="flex items-start gap-3">
+            <div className="home-insight-icon flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-danger/10">
+              <svg className="h-4 w-4 text-danger" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+            </div>
+            <div className="flex-1 space-y-1.5">
+              <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">风控约束</h4>
+              <div className="home-insight-body mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                {Object.entries((details!.rawResult!.risk_controls || details!.rawResult!.riskControls) as Record<string, string>).map(([key, value]) => (
+                  <div key={key} className="flex items-center gap-2">
+                    <span className="text-xs uppercase text-muted-text">{key}:</span>
+                    <span className="font-mono font-medium text-foreground">{value}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
     </div>
   );
 };

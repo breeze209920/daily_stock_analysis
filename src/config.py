@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
@@ -1025,6 +1026,19 @@ class Config:
     sqlite_write_retry_max: int = 3
     sqlite_write_retry_base_delay: float = 0.1
 
+    # Multi-user and multi-process stock trading platform.
+    stock_platform_enabled: bool = True
+    stock_platform_database_url: Optional[str] = None
+    stock_platform_process_role: str = "api"
+    stock_platform_embedded_worker: bool = False
+    stock_platform_worker_poll_seconds: float = 1.0
+    stock_platform_command_lease_seconds: int = 60
+    stock_platform_strategy_lease_seconds: int = 45
+    stock_platform_session_ttl_seconds: int = 7 * 24 * 3600
+    stock_platform_live_trading_enabled: bool = False
+    stock_platform_sqlite_busy_timeout_ms: int = 15000
+    stock_platform_worker_stale_seconds: int = 120
+
     # 是否保存分析上下文快照（用于历史回溯）
     save_context_snapshot: bool = True
 
@@ -1073,6 +1087,13 @@ class Config:
     warehouse_refresh_enabled: bool = False      # 是否启用盘后自动刷新 warehouse.duckdb
     warehouse_refresh_time: str = "15:35"        # 刷新时间（HH:MM，A股收盘后）
     warehouse_refresh_workers: int = 8           # 并发线程数（注意数据源限流）
+    warehouse_refresh_retry_attempts: int = 2    # 失败股票重试轮数
+    warehouse_refresh_retry_base_delay: float = 2.0  # 重试基础退避秒数，指数递增
+    warehouse_refresh_startup_catch_up: bool = True  # 服务启动后补跑过期仓库
+
+    # === 全市场量化雷达开盘前预计算 ===
+    market_quant_precompute_enabled: bool = False
+    market_quant_precompute_time: str = "08:30,15:35"
     
     # === 甲乙智能交易机器人 (JiaYi AI Robot) ===
     jiayi_robot_enabled: bool = False
@@ -1225,6 +1246,7 @@ class Config:
 
     # 单例实例存储
     _instance: Optional['Config'] = None
+    _ENV_OVERRIDE_LOCK = threading.RLock()
 
     @classmethod
     def get_instance(cls) -> 'Config':
@@ -1759,7 +1781,11 @@ class Config:
             kronos_top_p=kronos_top_p,
             kronos_sample_count=kronos_sample_count,
             social_sentiment_api_key=os.getenv('SOCIAL_SENTIMENT_API_KEY') or None,
-            social_sentiment_api_url=os.getenv('SOCIAL_SENTIMENT_API_URL', 'https://api.adanos.org').rstrip('/'),
+            social_sentiment_api_url=(
+                os.getenv('SOCIAL_SENTIMENT_API_URL')
+                or os.getenv('ADANOS_API_URL')
+                or 'https://api.adanos.org'
+            ).rstrip('/'),
             news_max_age_days=parse_env_int(os.getenv('NEWS_MAX_AGE_DAYS'), 3, field_name='NEWS_MAX_AGE_DAYS', minimum=1),
             news_strategy_profile=cls._parse_news_strategy_profile(
                 os.getenv('NEWS_STRATEGY_PROFILE', 'short')
@@ -1988,6 +2014,59 @@ class Config:
                 field_name='SQLITE_WRITE_RETRY_BASE_DELAY',
                 minimum=0.0,
             ),
+            stock_platform_enabled=os.getenv('STOCK_PLATFORM_ENABLED', 'true').lower() == 'true',
+            stock_platform_database_url=os.getenv('STOCK_PLATFORM_DATABASE_URL') or None,
+            stock_platform_process_role=(
+                os.getenv('STOCK_PLATFORM_PROCESS_ROLE', 'api') or 'api'
+            ).strip().lower(),
+            stock_platform_embedded_worker=(
+                os.getenv('STOCK_PLATFORM_EMBEDDED_WORKER', 'false').lower() == 'true'
+            ),
+            stock_platform_worker_poll_seconds=parse_env_float(
+                os.getenv('STOCK_PLATFORM_WORKER_POLL_SECONDS'),
+                1.0,
+                field_name='STOCK_PLATFORM_WORKER_POLL_SECONDS',
+                minimum=0.1,
+                maximum=60.0,
+            ),
+            stock_platform_command_lease_seconds=parse_env_int(
+                os.getenv('STOCK_PLATFORM_COMMAND_LEASE_SECONDS'),
+                60,
+                field_name='STOCK_PLATFORM_COMMAND_LEASE_SECONDS',
+                minimum=10,
+                maximum=3600,
+            ),
+            stock_platform_strategy_lease_seconds=parse_env_int(
+                os.getenv('STOCK_PLATFORM_STRATEGY_LEASE_SECONDS'),
+                45,
+                field_name='STOCK_PLATFORM_STRATEGY_LEASE_SECONDS',
+                minimum=10,
+                maximum=3600,
+            ),
+            stock_platform_session_ttl_seconds=parse_env_int(
+                os.getenv('STOCK_PLATFORM_SESSION_TTL_SECONDS'),
+                7 * 24 * 3600,
+                field_name='STOCK_PLATFORM_SESSION_TTL_SECONDS',
+                minimum=300,
+                maximum=30 * 24 * 3600,
+            ),
+            stock_platform_live_trading_enabled=(
+                os.getenv('STOCK_PLATFORM_LIVE_TRADING_ENABLED', 'false').lower() == 'true'
+            ),
+            stock_platform_sqlite_busy_timeout_ms=parse_env_int(
+                os.getenv('STOCK_PLATFORM_SQLITE_BUSY_TIMEOUT_MS'),
+                15000,
+                field_name='STOCK_PLATFORM_SQLITE_BUSY_TIMEOUT_MS',
+                minimum=1000,
+                maximum=120000,
+            ),
+            stock_platform_worker_stale_seconds=parse_env_int(
+                os.getenv('STOCK_PLATFORM_WORKER_STALE_SECONDS'),
+                120,
+                field_name='STOCK_PLATFORM_WORKER_STALE_SECONDS',
+                minimum=30,
+                maximum=3600,
+            ),
             save_context_snapshot=os.getenv('SAVE_CONTEXT_SNAPSHOT', 'true').lower() == 'true',
             backtest_enabled=os.getenv('BACKTEST_ENABLED', 'true').lower() == 'true',
             backtest_eval_window_days=parse_env_int(os.getenv('BACKTEST_EVAL_WINDOW_DAYS'), 10, field_name='BACKTEST_EVAL_WINDOW_DAYS', minimum=1),
@@ -2035,6 +2114,30 @@ class Config:
             recommendation_push_time=(os.getenv('RECOMMENDATION_PUSH_TIME', '09:15') or '09:15').strip() or '09:15',
             warehouse_refresh_enabled=os.getenv('WAREHOUSE_REFRESH_ENABLED', 'false').lower() == 'true',
             warehouse_refresh_time=(os.getenv('WAREHOUSE_REFRESH_TIME', '15:35') or '15:35').strip() or '15:35',
+            warehouse_refresh_retry_attempts=parse_env_int(
+                os.getenv('WAREHOUSE_REFRESH_RETRY_ATTEMPTS'),
+                2,
+                field_name='WAREHOUSE_REFRESH_RETRY_ATTEMPTS',
+                minimum=0,
+                maximum=5,
+            ),
+            warehouse_refresh_retry_base_delay=parse_env_float(
+                os.getenv('WAREHOUSE_REFRESH_RETRY_BASE_DELAY'),
+                2.0,
+                field_name='WAREHOUSE_REFRESH_RETRY_BASE_DELAY',
+                minimum=0.0,
+                maximum=60.0,
+            ),
+            warehouse_refresh_startup_catch_up=(
+                os.getenv('WAREHOUSE_REFRESH_STARTUP_CATCH_UP', 'true').lower() == 'true'
+            ),
+            market_quant_precompute_enabled=parse_env_bool(
+                os.getenv('MARKET_QUANT_PRECOMPUTE_ENABLED'),
+                default=False,
+            ),
+            market_quant_precompute_time=(
+                os.getenv('MARKET_QUANT_PRECOMPUTE_TIME', '08:30,15:35') or '08:30,15:35'
+            ).strip() or '08:30',
             warehouse_refresh_workers=parse_env_int(os.getenv('WAREHOUSE_REFRESH_WORKERS'), 8, field_name='WAREHOUSE_REFRESH_WORKERS', minimum=1, maximum=32),
             jiayi_robot_enabled=os.getenv('JIAYI_ROBOT_ENABLED', 'false').lower() == 'true',
             jiayi_robot_time=(os.getenv('JIAYI_ROBOT_TIME', '14:50') or '14:50').strip() or '14:50',
@@ -2146,6 +2249,29 @@ class Config:
             enable_local_engine_fallback=parse_env_bool(os.getenv('ENABLE_LOCAL_ENGINE_FALLBACK'), default=True),
             engine_execution_mode=os.getenv('ENGINE_EXECUTION_MODE', 'hybrid_enhanced').strip().lower(),
         )
+
+    @classmethod
+    def _load_from_env_overrides(cls, overrides: Dict[str, str]) -> 'Config':
+        """Build a non-cached Config with process-safe user-scoped env overrides."""
+        normalized = {
+            str(key).strip().upper(): "" if value is None else str(value)
+            for key, value in (overrides or {}).items()
+            if str(key).strip()
+        }
+        if not normalized:
+            return cls.get_instance()
+
+        with cls._ENV_OVERRIDE_LOCK:
+            previous = {key: os.environ.get(key) for key in normalized}
+            try:
+                os.environ.update(normalized)
+                return cls._load_from_env()
+            finally:
+                for key, value in previous.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
 
     @classmethod
     def _parse_api_keys(cls, keys_env: str, single_env: str) -> List[str]:
@@ -3445,6 +3571,22 @@ class Config:
 # === 便捷的配置访问函数 ===
 def get_config() -> Config:
     """获取全局配置实例的快捷方式"""
+    from src.stock_platform.user_context import (
+        get_cached_user_config,
+        get_user_data_user_id,
+        set_cached_user_config,
+    )
+
+    user_id = get_user_data_user_id()
+    if user_id is not None:
+        cached = get_cached_user_config(user_id)
+        if cached is not None:
+            return cached
+        from src.stock_platform.user_settings import PlatformUserSettingsService
+
+        config = PlatformUserSettingsService().build_config(int(user_id))
+        set_cached_user_config(int(user_id), config)
+        return config
     return Config.get_instance()
 
 

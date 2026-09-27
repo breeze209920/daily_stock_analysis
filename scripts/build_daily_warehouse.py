@@ -4,12 +4,13 @@
 全市场日K数据仓构建脚本（P0：数据与台账先行）
 =================================================
 
-目标：把全市场沪深 A 股日K数据批量入库 warehouse.duckdb（daily_bars 表），
+目标：把全市场沪深京 A 股日K数据批量入库 warehouse.duckdb（daily_bars 表），
 替代「逐只实时拉取」，为 market_scan / duckdb 全市场筛选 / 回测提供本地数据底座。
 
 特性：
-- 扫描池清洗：static/stocks.index.json → 沪深 A 股个股池（排除 ST/北交所/指数/基金），
-  缓存到 data/a_share_pool.json；
+- 扫描池清洗：指数基线（static/stocks.index.json）∪ 交易所全量名录（akshare SH/SZ/BJ，
+  含北交所 430/83x/87x/88x/920 与近期新股）→ 沪深京个股池（排除 ST/退市/指数/基金），
+  缓存到 data/a_share_pool.json（默认 12 小时过期自动重建）；
 - 分片并发拉取：DataFetcherManager 多源自动 fallback，线程池并发 + 片间限速防限流；
 - 断点续传：已有足够样本（>= min_bars 且距最新交易日 <= 10 天）的标的自动跳过；
 - 入库即算指标：pct_chg / ma5 / ma10 / ma20 / volume_ratio 预计算，供 DuckDB 筛选直接使用。
@@ -19,6 +20,7 @@
   python scripts/build_daily_warehouse.py --limit 30 --workers 4   # 小批量试跑
   python scripts/build_daily_warehouse.py --days 250               # 全量（约 5200 只）
   python scripts/build_daily_warehouse.py --reset                  # 清空重建
+  python scripts/build_daily_warehouse.py --refresh-pool           # 强制重建股票池
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -46,20 +48,140 @@ sys.path.insert(0, str(ROOT))
 
 INDEX_PATH = ROOT / "static" / "stocks.index.json"
 POOL_PATH = ROOT / "data" / "a_share_pool.json"
+POOL_META_PATH = ROOT / "data" / "a_share_pool.meta.json"
 WAREHOUSE_PATH = ROOT / "data" / "warehouse.duckdb"
 
-# 沪深 A 股代码前缀白名单：沪主板 60x / 深主板 00x / 创业板 30x / 科创板 688,689
-CODE_PREFIX_WHITELIST = ("600", "601", "603", "605", "688", "689", "000", "001", "002", "003", "300", "301")
+# 沪深京 A 股代码前缀白名单（3 位前缀）：
+#   沪市：600/601/603/605（主板）、688/689（科创板）
+#   深市：000/001/002/003（主板）、300/301（创业板）
+#   北交所：430、920（前缀连续的 83x/87x/88x 另见 _BJ_PREFIX_RANGES）
+CODE_PREFIX_WHITELIST = (
+    "600", "601", "603", "605", "688", "689",
+    "000", "001", "002", "003", "300", "301",
+    "430", "920",
+)
+# 北交所三位前缀区间：830~839、870~879、880~889
+_BJ_PREFIX_RANGES = ((830, 839), (870, 879), (880, 889))
 INCREMENTAL_DAYS = 15  # 盘后增量刷新窗口（自然日）
+DEFAULT_POOL_TTL_HOURS = 12  # 股票池缓存有效期（小时），DSA_WAREHOUSE_POOL_TTL_HOURS 可覆盖
 
 
-MIN_BARS = 120          # 已入库样本足够则跳过（断点续传）
-STALE_DAYS = 0          # 距最新交易日超过该天数视为过期需重拉（设为0强制每日更新，保障 pre-market 扫描的准确性）
+MIN_BARS = 120          # 已入库样本足够且覆盖目标交易日后跳过（断点续传）
+DEFAULT_RETRY_ATTEMPTS = 2
+DEFAULT_RETRY_BASE_DELAY = 2.0
+COMPLETE_COVERAGE_RATIO = 0.8
+_WAREHOUSE_REPAIRED_PATHS: set[str] = set()
+
+
+def _is_st_or_delisted(name: Any) -> bool:
+    """名称含 ST（风险警示）或 退（退市）即排除。"""
+    text = str(name or "").upper()
+    return "ST" in text or "退" in text
+
+
+def _is_supported_code(code: str) -> bool:
+    """6 位纯数字且落在沪深京 A 股前缀白名单内（含北交所 430/83x/87x/88x/920）。"""
+    raw = str(code or "").strip()
+    if len(raw) != 6 or not raw.isdigit():
+        return False
+    if raw.startswith(CODE_PREFIX_WHITELIST):
+        return True
+    prefix = int(raw[:3])
+    return any(low <= prefix <= high for low, high in _BJ_PREFIX_RANGES)
+
+
+def _is_bse_code(code: str) -> bool:
+    """北交所代码判定（Baostock 不覆盖北交所，换手率回填须排除以免无效请求）。"""
+    raw = str(code or "").strip()
+    if len(raw) != 6 or not raw.isdigit():
+        return False
+    if raw.startswith(("430", "920")):
+        return True
+    prefix = int(raw[:3])
+    return any(low <= prefix <= high for low, high in _BJ_PREFIX_RANGES)
+
+
+def _pool_ttl_hours() -> float:
+    """股票池缓存有效期（小时）；非法值回落默认 12 小时。"""
+    raw = os.getenv("DSA_WAREHOUSE_POOL_TTL_HOURS", "")
+    try:
+        value = float(str(raw).strip()) if str(raw).strip() else DEFAULT_POOL_TTL_HOURS
+    except (TypeError, ValueError):
+        value = DEFAULT_POOL_TTL_HOURS
+    return max(0.0, float(value))
+
+
+def _pool_cache_fresh() -> bool:
+    """缓存池与元数据都存在且未过期时返回 True。"""
+    if not (POOL_PATH.exists() and POOL_META_PATH.exists()):
+        return False
+    try:
+        meta = json.loads(POOL_META_PATH.read_text(encoding="utf-8"))
+        generated_at = datetime.fromisoformat(str(meta.get("generatedAt")))
+    except (TypeError, ValueError, OSError, json.JSONDecodeError):
+        return False
+    return datetime.now() - generated_at < timedelta(hours=_pool_ttl_hours())
+
+
+def _write_pool_meta() -> None:
+    """写入缓存池生成时间（TTL 判断依据）。"""
+    try:
+        POOL_META_PATH.parent.mkdir(parents=True, exist_ok=True)
+        POOL_META_PATH.write_text(
+            json.dumps(
+                {"generatedAt": datetime.now().isoformat(timespec="seconds")},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    except Exception as exc:  # noqa: BLE001 - 元数据写失败不阻断
+        logger.warning("写入股票池元数据失败: %s", exc)
+
+
+def _merge_exchange_listings(pool: Dict[str, Dict[str, str]]) -> int:
+    """把交易所全量名录中不在基线池里的标的追加进池，返回新增数量。
+
+    名录不可用 / 拉取失败时只记 warning 并返回 0，不影响 index 基线池。
+    ts_code 后缀按市场补：沪 .SH / 深 .SZ / 北 .BJ。
+    """
+    try:
+        from src.services import new_stock_service
+
+        listings, _state = new_stock_service.load_full_exchange_listings()
+    except Exception as exc:  # noqa: BLE001 - 名录失败不阻断池构建
+        logger.warning("交易所名录加载失败，股票池仅使用 index 基线: %s", exc)
+        return 0
+    if not listings:
+        logger.warning("交易所名录为空（akshare 不可用或接口失败），股票池仅使用 index 基线")
+        return 0
+    suffix_map = {"sh": ".SH", "sz": ".SZ", "bj": ".BJ"}
+    added = 0
+    for item in listings:
+        code = str(item.get("code") or "").strip()
+        if not code or code in pool or not _is_supported_code(code):
+            continue
+        name = item.get("name")
+        if _is_st_or_delisted(name):
+            continue
+        suffix = suffix_map.get(str(item.get("market") or "").lower(), "")
+        pool[code] = {
+            "code": code,
+            "ts_code": f"{code}{suffix}" if suffix else code,
+            "name": str(name).strip() if name else code,
+        }
+        added += 1
+    return added
 
 
 def build_a_share_pool(force: bool = False) -> List[Dict[str, str]]:
-    """清洗 static/stocks.index.json → 沪深 A 股个股池（缓存 data/a_share_pool.json）。"""
-    if POOL_PATH.exists() and not force:
+    """构建沪深京 A 股个股池（缓存 data/a_share_pool.json）。
+
+    池 = 指数基线（static/stocks.index.json，排除非 CN / ST 退市）
+    ∪ 交易所全量名录（akshare SH/SZ/BJ，含北交所与近期新股）。
+    缓存默认 12 小时过期（DSA_WAREHOUSE_POOL_TTL_HOURS 可覆盖），过期或 force=True
+    时重建，这样盘后增量刷新会自动纳入新上市个股。
+    """
+    if POOL_PATH.exists() and not force and _pool_cache_fresh():
         try:
             return json.loads(POOL_PATH.read_text(encoding="utf-8"))
         except Exception as exc:  # noqa: BLE001
@@ -68,7 +190,7 @@ def build_a_share_pool(force: bool = False) -> List[Dict[str, str]]:
     if not INDEX_PATH.exists():
         raise FileNotFoundError(f"缺少股票代码表: {INDEX_PATH}")
     raw = json.loads(INDEX_PATH.read_text(encoding="utf-8"))
-    pool: List[Dict[str, str]] = []
+    pool: Dict[str, Dict[str, str]] = {}
     skip_st = 0
     skip_market = 0
     for item in raw:
@@ -77,26 +199,29 @@ def build_a_share_pool(force: bool = False) -> List[Dict[str, str]]:
             ts_code, code, name, market = str(item[0]), str(item[1]), str(item[2]), str(item[6])
         except (IndexError, TypeError):
             continue
-        if market != "CN":            # 仅沪深 A 股
+        if market not in ("CN", "BSE"):  # 仅沪深京 A 股（北交所条目标记为 BSE）
             skip_market += 1
             continue
-        if not (len(code) == 6 and code.isdigit() and code.startswith(CODE_PREFIX_WHITELIST)):
+        if not _is_supported_code(code):
             continue
-        if "ST" in name.upper() or "退" in name:
+        if _is_st_or_delisted(name):
             skip_st += 1
             continue
-        pool.append({"code": code, "ts_code": ts_code, "name": name})
+        pool.setdefault(code, {"code": code, "ts_code": ts_code, "name": name})
 
-    # 去重
-    seen = set()
-    dedup = []
-    for x in pool:
-        if x["code"] not in seen:
-            seen.add(x["code"])
-            dedup.append(x)
+    index_count = len(pool)
+    added = _merge_exchange_listings(pool)
+    dedup = list(pool.values())
     POOL_PATH.parent.mkdir(parents=True, exist_ok=True)
     POOL_PATH.write_text(json.dumps(dedup, ensure_ascii=False, indent=1), encoding="utf-8")
-    logger.info("A股个股池: %d 只（跳过非CN %d / ST或退市 %d）→ %s", len(dedup), skip_market, skip_st, POOL_PATH)
+    _write_pool_meta()
+    logger.info("A股个股池: %d 只（跳过非沪深京 %d / ST或退市 %d）→ %s", len(dedup), skip_market, skip_st, POOL_PATH)
+    logger.info(
+        "池重建完成: index %d 只 + 交易所名录新增 %d 只 = 共 %d 只",
+        index_count,
+        added,
+        len(dedup),
+    )
     return dedup
 
 
@@ -121,19 +246,189 @@ def _duck_conn():
             logger.info("已为 daily_bars 增加 turnover_rate 列")
     except Exception as e:  # noqa: BLE001
         logger.warning("daily_bars 列检查失败: %s", e)
+    path_key = str(WAREHOUSE_PATH.resolve())
+    if path_key not in _WAREHOUSE_REPAIRED_PATHS:
+        _backfill_missing_amounts(con)
+        _recompute_indicators(con)
+        _WAREHOUSE_REPAIRED_PATHS.add(path_key)
     return con
 
 
+def _backfill_missing_amounts(con) -> int:
+    """Backfill legacy rows where the daily source omitted currency turnover."""
+    try:
+        missing = con.execute(
+            """
+            SELECT COUNT(*)
+            FROM daily_bars
+            WHERE (amount IS NULL OR amount <= 0)
+              AND volume > 0
+              AND close > 0
+            """
+        ).fetchone()[0]
+        if not missing:
+            return 0
+        con.execute(
+            """
+            UPDATE daily_bars
+            SET amount = volume * (
+                COALESCE(open, close) + COALESCE(high, close)
+                + COALESCE(low, close) + close
+            ) / 4.0
+            WHERE (amount IS NULL OR amount <= 0)
+              AND volume > 0
+              AND close > 0
+            """
+        )
+        logger.info("已回填缺失成交额 %d 行", int(missing))
+        return int(missing)
+    except Exception as exc:  # noqa: BLE001 - 迁移失败不阻断采集
+        logger.warning("成交额历史回填失败: %s", exc)
+        return 0
+
+
+def _recompute_indicators(con, code: Optional[str] = None) -> None:
+    """Recompute moving averages and volume ratio over each stock's full history."""
+    params = [code] if code else []
+    where_clause = "WHERE code = ?" if code else ""
+    con.execute(
+        f"""
+        WITH indicators AS (
+            SELECT
+                code,
+                trade_date,
+                CASE WHEN COUNT(close) OVER (
+                    PARTITION BY code ORDER BY trade_date
+                    ROWS BETWEEN 4 PRECEDING AND CURRENT ROW
+                ) = 5 THEN AVG(close) OVER (
+                    PARTITION BY code ORDER BY trade_date
+                    ROWS BETWEEN 4 PRECEDING AND CURRENT ROW
+                ) END AS ma5,
+                CASE WHEN COUNT(close) OVER (
+                    PARTITION BY code ORDER BY trade_date
+                    ROWS BETWEEN 9 PRECEDING AND CURRENT ROW
+                ) = 10 THEN AVG(close) OVER (
+                    PARTITION BY code ORDER BY trade_date
+                    ROWS BETWEEN 9 PRECEDING AND CURRENT ROW
+                ) END AS ma10,
+                CASE WHEN COUNT(close) OVER (
+                    PARTITION BY code ORDER BY trade_date
+                    ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
+                ) = 20 THEN AVG(close) OVER (
+                    PARTITION BY code ORDER BY trade_date
+                    ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
+                ) END AS ma20,
+                CASE WHEN COUNT(volume) OVER (
+                    PARTITION BY code ORDER BY trade_date
+                    ROWS BETWEEN 5 PRECEDING AND 1 PRECEDING
+                ) = 5 THEN volume / NULLIF(
+                    AVG(volume) OVER (
+                        PARTITION BY code ORDER BY trade_date
+                        ROWS BETWEEN 5 PRECEDING AND 1 PRECEDING
+                    ),
+                    0
+                ) END AS volume_ratio
+            FROM daily_bars
+            {where_clause}
+        )
+        UPDATE daily_bars AS target
+        SET
+            ma5 = source.ma5,
+            ma10 = source.ma10,
+            ma20 = source.ma20,
+            volume_ratio = source.volume_ratio
+        FROM indicators AS source
+        WHERE target.code = source.code
+          AND target.trade_date = source.trade_date
+        """,
+        params,
+    )
+
+
+def _expected_trade_date() -> date:
+    """返回当前应已完整入库的最新交易日。"""
+    try:
+        from src.core.trading_calendar import get_effective_trading_date
+
+        resolved = get_effective_trading_date("cn")
+        if isinstance(resolved, date):
+            return resolved
+    except Exception as exc:  # noqa: BLE001 - 日历失败时按工作日兜底
+        logger.debug("交易日历不可用，按工作日推断目标日期: %s", exc)
+
+    cursor = date.today()
+    while cursor.weekday() >= 5:
+        cursor -= timedelta(days=1)
+    return cursor
+
+
+def _latest_complete_trade_date(con) -> tuple[Optional[date], Optional[int], int]:
+    """返回达到全市场覆盖阈值的最近交易日及覆盖率。"""
+    rows = con.execute(
+        """
+        SELECT trade_date, COUNT(*) AS row_count
+        FROM daily_bars
+        GROUP BY trade_date
+        ORDER BY trade_date DESC
+        LIMIT 30
+        """
+    ).fetchall()
+    if not rows:
+        return None, None, 0
+    max_coverage = max(int(row[1] or 0) for row in rows)
+    coverage_floor = max(1, int(max_coverage * COMPLETE_COVERAGE_RATIO))
+    for trade_date, row_count in rows:
+        if int(row_count or 0) >= coverage_floor:
+            return trade_date, int(row_count or 0), coverage_floor
+    return None, None, coverage_floor
+
+
 def warehouse_status() -> Dict[str, Any]:
-    con = _duck_conn()
+    expected = _expected_trade_date()
+    if not WAREHOUSE_PATH.is_file():
+        return {
+            "codes": 0,
+            "bars": 0,
+            "max_date": None,
+            "latest_complete_date": None,
+            "latest_complete_coverage": None,
+            "coverage_floor": 0,
+            "expected_trade_date": expected.isoformat(),
+            "refresh_required": True,
+            "lag_days": None,
+        }
+
+    import duckdb
+
+    con = duckdb.connect(str(WAREHOUSE_PATH), read_only=True)
     try:
         row = con.execute("""
             SELECT COUNT(DISTINCT code), COUNT(*), MAX(trade_date)
             FROM daily_bars
         """).fetchone()
-        return {"codes": row[0], "bars": row[1], "max_date": str(row[2]) if row[2] else None}
+        latest_complete, coverage, coverage_floor = _latest_complete_trade_date(con)
+        latest_complete_text = latest_complete.isoformat() if latest_complete else None
+        refresh_required = latest_complete is None or latest_complete < expected
+        return {
+            "codes": row[0],
+            "bars": row[1],
+            "max_date": str(row[2]) if row[2] else None,
+            "latest_complete_date": latest_complete_text,
+            "latest_complete_coverage": coverage,
+            "coverage_floor": coverage_floor,
+            "expected_trade_date": expected.isoformat(),
+            "refresh_required": refresh_required,
+            "lag_days": (
+                max(0, (expected - latest_complete).days) if latest_complete else None
+            ),
+        }
     finally:
         con.close()
+
+
+def get_warehouse_freshness() -> Dict[str, Any]:
+    """兼容运行时启动补跑探测的语义化入口。"""
+    return warehouse_status()
 
 
 def _existing_progress(con) -> Dict[str, Dict[str, Any]]:
@@ -191,13 +486,24 @@ def _upsert_batch(con, df: pd.DataFrame, code: str) -> int:
     vol = pd.to_numeric(d["volume"], errors="coerce").fillna(0.0)
     d["volume_ratio"] = vol / vol.shift(1).rolling(5).mean().replace(0, np.nan)
     d["pct_chg"] = pd.to_numeric(d.get("pct_chg"), errors="coerce")
-    d["amount"] = pd.to_numeric(d.get("amount"), errors="coerce")
+    amount = pd.to_numeric(d.get("amount"), errors="coerce")
+    typical_price = sum(
+        pd.to_numeric(d[column], errors="coerce")
+        for column in ("open", "high", "low", "close")
+    ) / 4.0
+    d["amount"] = amount.where(amount > 0, vol * typical_price.where(typical_price > 0))
     cols = ["code", "trade_date", "open", "high", "low", "close", "volume",
             "amount", "pct_chg", "turnover_rate", "ma5", "ma10", "ma20", "volume_ratio"]
     sub = d[cols].replace([np.inf, -np.inf], np.nan)
     con.execute("""
-        INSERT INTO daily_bars
-        SELECT * FROM sub
+        INSERT INTO daily_bars (
+            code, trade_date, open, high, low, close, volume, amount, pct_chg,
+            turnover_rate, ma5, ma10, ma20, volume_ratio
+        )
+        SELECT
+            code, trade_date, open, high, low, close, volume, amount, pct_chg,
+            turnover_rate, ma5, ma10, ma20, volume_ratio
+        FROM sub
         ON CONFLICT (code, trade_date) DO UPDATE SET
             open=excluded.open, high=excluded.high, low=excluded.low, close=excluded.close,
             volume=excluded.volume, amount=excluded.amount, pct_chg=excluded.pct_chg,
@@ -205,17 +511,192 @@ def _upsert_batch(con, df: pd.DataFrame, code: str) -> int:
             ma5=excluded.ma5, ma10=excluded.ma10, ma20=excluded.ma20,
             volume_ratio=excluded.volume_ratio
     """)
+    _recompute_indicators(con, code)
     return len(sub)
 
 
 # ----------------------------------------------------------------------
 # 换手率覆盖（Baostock 官方口径）
-# efinance/腾讯日线换手率存在口径偏差（茅台实测放大~3.5倍、最新日bar偶发x100毛刺），
-# 统一用 Baostock turn 字段（交易所口径）覆盖写入 daily_bars.turnover_rate。
-# Baostock 客户端非线程安全，全局串行化。
+#
+# 口径说明：daily_bars.turnover_rate 以 Baostock 官方 turn 字段（交易所口径，单位 %）为准。
+# efinance/腾讯日线换手率存在口径偏差（茅台实测放大~3.5倍、最新日 bar 偶发 x100 毛刺），
+# 因此统一用 Baostock 覆盖写入；Baostock 不可用（网络/熔断）时保留主源原始值（如有）
+# 或留 NULL，绝不用偏差值覆盖。
+# 真实 0 与缺失的区分：停牌日 volume=0 且 Baostock turn 给出 "0.000000"（真实值，可写 0）；
+# turnover_rate IS NULL 才是缺失（待补），见 _missing_turnover_codes() 的停牌排除逻辑。
+#
+# 成本控制：Baostock 客户端非线程安全 → 全局串行（见 data_provider/baostock_fetcher.py 的
+# 进程级会话复用 + 请求间隔节流）；本脚本再叠加「单次运行请求预算」与「黑名单熔断即停」，
+# 避免对剩余几千只标的逐只重试把服务端限流进一步放大。
 # ----------------------------------------------------------------------
-_BAOSTOCK_LOCK = threading.Lock()
-_BAOSTOCK_READY = False
+_BAOSTOCK_RUN_LOCK = threading.Lock()
+DEFAULT_BAOSTOCK_MAX_REQUESTS = 3000
+# 登录失败/黑名单熔断属致命错误：应立即停止本次运行剩余请求
+_BAOSTOCK_FATAL_MARKERS = ("登录", "熔断", "冷却", "黑名单")
+
+_BAOSTOCK_RUN: Dict[str, Any] = {
+    "budget": DEFAULT_BAOSTOCK_MAX_REQUESTS,
+    "used": 0,
+    "success": 0,
+    "failed": 0,
+    "skipped_budget": 0,
+    "skipped_disabled": 0,
+    "rows": 0,
+    "stopped": False,
+    "stop_reason": "",
+    "warned_budget": False,
+}
+
+
+def _baostock_request_budget() -> int:
+    """本次运行的请求预算；DSA_BAOSTOCK_MAX_REQUESTS 可覆盖，非法值回落默认 3000。"""
+    raw = str(os.getenv("DSA_BAOSTOCK_MAX_REQUESTS", "") or "").strip()
+    try:
+        value = int(float(raw)) if raw else DEFAULT_BAOSTOCK_MAX_REQUESTS
+    except (TypeError, ValueError):
+        value = DEFAULT_BAOSTOCK_MAX_REQUESTS
+    return max(0, value)
+
+
+def _begin_baostock_run(budget: Optional[int] = None) -> None:
+    """重置本次运行的 Baostock 计数器与请求预算。"""
+    with _BAOSTOCK_RUN_LOCK:
+        _BAOSTOCK_RUN.update(
+            {
+                "budget": max(0, int(budget)) if budget is not None else _baostock_request_budget(),
+                "used": 0,
+                "success": 0,
+                "failed": 0,
+                "skipped_budget": 0,
+                "skipped_disabled": 0,
+                "rows": 0,
+                "stopped": False,
+                "stop_reason": "",
+                "warned_budget": False,
+            }
+        )
+
+
+def _baostock_run_snapshot() -> Dict[str, Any]:
+    """读取本次运行计数器快照。"""
+    with _BAOSTOCK_RUN_LOCK:
+        return dict(_BAOSTOCK_RUN)
+
+
+def _mark_baostock_stopped(reason: str) -> None:
+    """停止本次运行剩余的全部 Baostock 请求（预算用尽 / 熔断）。"""
+    with _BAOSTOCK_RUN_LOCK:
+        _BAOSTOCK_RUN["stopped"] = True
+        _BAOSTOCK_RUN["stop_reason"] = reason
+
+
+def _record_baostock_success() -> None:
+    """记一次成功请求。"""
+    with _BAOSTOCK_RUN_LOCK:
+        _BAOSTOCK_RUN["success"] += 1
+
+
+def _record_baostock_failure() -> None:
+    """记一次失败请求。"""
+    with _BAOSTOCK_RUN_LOCK:
+        _BAOSTOCK_RUN["failed"] += 1
+
+
+def _baostock_request_slot() -> bool:
+    """申请一次 Baostock 请求配额；预算用尽/熔断冷却时返回 False 并停止本次运行。"""
+    from data_provider import baostock_fetcher as bs_mod
+
+    with _BAOSTOCK_RUN_LOCK:
+        run = _BAOSTOCK_RUN
+        if run["stopped"]:
+            return False
+        if not bs_mod.is_baostock_available():
+            run["skipped_disabled"] += 1
+            run["stopped"] = True
+            run["stop_reason"] = bs_mod.baostock_disabled_reason() or "Baostock 不可用"
+            logger.warning("Baostock 熔断/冷却中，停止本次运行剩余换手率覆盖: %s", run["stop_reason"])
+            return False
+        if run["used"] >= int(run["budget"]):
+            run["skipped_budget"] += 1
+            run["stopped"] = True
+            run["stop_reason"] = f"请求预算用尽（{run['budget']}）"
+            if not run["warned_budget"]:
+                run["warned_budget"] = True
+                logger.warning(
+                    "Baostock 请求预算用尽（%d），停止本次运行剩余覆盖，剩余留待下次运行续跑",
+                    run["budget"],
+                )
+            return False
+        run["used"] += 1
+        return True
+
+
+def _is_fatal_baostock_error(exc: BaseException) -> bool:
+    """登录失败/黑名单熔断属致命错误：应立即停止本次运行的全部 Baostock 请求。"""
+    text = str(exc)
+    return any(marker in text for marker in _BAOSTOCK_FATAL_MARKERS)
+
+
+def _log_turnover_coverage(con) -> None:
+    """打印换手率覆盖度指标（换手率覆盖结束后调用）。"""
+    try:
+        cov = turnover_coverage(con)
+    except Exception as exc:  # noqa: BLE001 - 覆盖度统计失败不影响主流程
+        logger.warning("换手率覆盖度统计失败: %s", exc)
+        return
+    worst = ", ".join(
+        f"{item['trade_date']}({item['null_rows']}/{item['rows']})" for item in cov["worst_days"]
+    ) or "无"
+    logger.info(
+        "换手率覆盖度: 总行数 %d / 缺失 %d（%.2f%%）/ 近%d交易日缺失 %d（%.2f%%）"
+        "/ 缺失最多 TOP5 %s / 需补数 %s",
+        cov["total_rows"],
+        cov["null_rows"],
+        cov["null_ratio"] * 100,
+        cov["recent_days"],
+        cov["recent_null_rows"],
+        cov["recent_null_ratio"] * 100,
+        worst,
+        "是" if cov["needs_backfill"] else "否",
+    )
+
+
+def _log_baostock_summary(elapsed: float, con=None) -> None:
+    """Baostock 换手率覆盖汇总日志（中文）。
+
+    输出：请求数 / 成功 / 失败 / 跳过（预算或熔断）/ 覆盖行数 / 本次耗时，并附带覆盖度指标。
+    """
+    run = _baostock_run_snapshot()
+    skipped = int(run["skipped_budget"]) + int(run["skipped_disabled"])
+    logger.info(
+        "Baostock 换手率覆盖汇总: 请求 %d / 成功 %d / 失败 %d / 跳过 %d（预算 %d + 熔断 %d）"
+        "/ 覆盖 %d 行 / 耗时 %.0fs%s",
+        run["used"],
+        run["success"],
+        run["failed"],
+        skipped,
+        run["skipped_budget"],
+        run["skipped_disabled"],
+        run["rows"],
+        elapsed,
+        f"；停止原因: {run['stop_reason']}" if run["stop_reason"] else "",
+    )
+    if con is None and int(run["used"]) == 0 and int(run["rows"]) == 0:
+        return
+    owns_con = con is None
+    if owns_con:
+        try:
+            import duckdb
+
+            con = duckdb.connect(str(WAREHOUSE_PATH), read_only=True)
+        except Exception as exc:  # noqa: BLE001 - 无法只读打开数据仓时跳过覆盖度
+            logger.warning("换手率覆盖度统计跳过（无法只读打开数据仓）: %s", exc)
+            return
+    try:
+        _log_turnover_coverage(con)
+    finally:
+        if owns_con:
+            con.close()
 
 
 def _apply_baostock_socket_timeout() -> None:
@@ -242,67 +723,294 @@ def _apply_baostock_socket_timeout() -> None:
 
 
 def _ensure_baostock() -> bool:
-    global _BAOSTOCK_READY
-    if _BAOSTOCK_READY:
-        return True
+    """确保 Baostock 可用（复用进程级会话，仅登录一次并设置 socket 超时）。
+
+    与旧实现的差别：不再每次查询后重置登录态重登；会话由
+    data_provider.baostock_fetcher 托管，空闲超时/进程退出时才登出。
+    """
+    from data_provider import baostock_fetcher as bs_mod
+
+    if not bs_mod.is_baostock_available():
+        logger.warning("Baostock 熔断/冷却中，换手率覆盖跳过: %s", bs_mod.baostock_disabled_reason())
+        return False
     try:
-        import baostock as bs  # noqa: F401
-        lg = bs.login()
-        if lg and lg.error_code == '0':
+        with bs_mod.baostock_session():
             _apply_baostock_socket_timeout()
-            _BAOSTOCK_READY = True
-            return True
+        return True
     except Exception as exc:  # noqa: BLE001
         logger.warning("Baostock 登录失败，换手率覆盖跳过: %s", exc)
-    return False
+        return False
 
 
 def _fetch_baostock_turnover(code: str, start_date: str, end_date: str) -> Optional[pd.DataFrame]:
-    """串行拉取单只股票日线换手率（Baostock turn 字段，%）。"""
-    global _BAOSTOCK_READY
-    if not _ensure_baostock():
+    """串行拉取单只股票日线换手率（Baostock turn 字段，%）。
+
+    复用 data_provider.baostock_fetcher 的进程级会话：登录一次 + 全局锁串行 + 请求间隔
+    节流，单次请求由 `_call_with_deadline` 兜底限时；并受本次运行请求预算与黑名单熔断约束。
+    空的 turn 保留 NaN（不再 fillna(0.0)），由 `_overlay_turnover` 按「空值不写」处理。
+    北交所（430/83x/87x/88x/920）Baostock 无覆盖，直接返回 None（见 `_backfill_turnover_fallback`）。
+    """
+    from data_provider import baostock_fetcher as bs_mod
+
+    if _is_bse_code(code):
+        # Baostock 不提供北交所行情。此前这里会用 "sh" if code.startswith("6") else "sz" 把
+        # 920xxx 拼成假代码 sz.920xxx：既拿不到数据，又白耗请求预算、把「源不覆盖」记成
+        # 「失败」，极端情况下黑名单熔断还会中止整轮覆盖。北交所改走运行时探测的备用源。
         return None
-    import baostock as bs
+    if not _baostock_request_slot():
+        return None
     prefix = "sh" if code.startswith("6") else "sz"
-    rows: List[List[str]] = []
-    for attempt in range(2):
-        try:
-            with _BAOSTOCK_LOCK:
-                if not _BAOSTOCK_READY and not _ensure_baostock():
-                    return None
-                rs = bs.query_history_k_data_plus(
-                    f"{prefix}.{code}",
-                    "date,turn",
-                    start_date=start_date, end_date=end_date,
-                    frequency="d", adjustflag="3",
-                )
-                if rs.error_code != '0':
-                    err = rs.error_msg or ""
-                    if "登录" in err or "login" in err.lower():
-                        # 会话掉线：重置登录态，下一轮自动重登
-                        _BAOSTOCK_READY = False
-                        logger.warning("[%s] baostock 会话掉线，重置登录态重试", code)
-                        continue
-                    logger.warning("[%s] baostock 换手率查询失败: %s", code, err)
-                    return None
-                while rs.next():
-                    rows.append(rs.get_row_data())
-                if not rows:
-                    return None
-                tdf = pd.DataFrame(rows, columns=["date", "turn"])
-                tdf["trade_date"] = pd.to_datetime(tdf["date"]).dt.date
-                tdf["turnover_rate"] = pd.to_numeric(tdf["turn"], errors="coerce").fillna(0.0)
-                return tdf[["trade_date", "turnover_rate"]]
-        except Exception as exc:  # noqa: BLE001
-            _BAOSTOCK_READY = False
-            logger.warning("[%s] baostock 换手率拉取异常(第%d次): %s", code, attempt + 1, exc)
+    try:
+        with bs_mod.baostock_session() as bs:
+            rs = bs.query_history_k_data_plus(
+                f"{prefix}.{code}",
+                "date,turn",
+                start_date=start_date, end_date=end_date,
+                frequency="d", adjustflag="3",
+            )
+            if rs.error_code != '0':
+                kind = bs_mod.note_baostock_error(rs.error_code, rs.error_msg)
+                if kind == "blacklist":
+                    _mark_baostock_stopped(f"黑名单熔断（{rs.error_msg}）")
+                    logger.warning("[%s] Baostock 命中黑名单，停止本次运行剩余换手率覆盖", code)
+                elif kind == "session_lost":
+                    logger.warning("[%s] baostock 会话掉线（%s），下一只自动重登", code, rs.error_msg)
+                else:
+                    logger.warning("[%s] baostock 换手率查询失败: %s", code, rs.error_msg)
+                _record_baostock_failure()
+                return None
+            rows: List[List[str]] = []
+            while rs.next():
+                rows.append(rs.get_row_data())
+    except ImportError as exc:
+        _mark_baostock_stopped(f"baostock 模块不可用: {exc}")
+        _record_baostock_failure()
+        return None
+    except Exception as exc:  # noqa: BLE001
+        if _is_fatal_baostock_error(exc):
+            # 登录失败/黑名单熔断：立即停止本次运行剩余请求，不对剩余几千只逐只重试
+            _mark_baostock_stopped(str(exc))
+            logger.warning("Baostock 登录/熔断失败，停止本次运行剩余换手率覆盖: %s", exc)
+        else:
+            bs_mod.invalidate_baostock_session()
+            logger.warning("[%s] baostock 换手率拉取异常: %s", code, exc)
+        _record_baostock_failure()
+        return None
+
+    if not rows:
+        _record_baostock_failure()
+        return None
+    tdf = pd.DataFrame(rows, columns=["date", "turn"])
+    tdf["trade_date"] = pd.to_datetime(tdf["date"]).dt.date
+    tdf["turnover_rate"] = pd.to_numeric(tdf["turn"], errors="coerce")
+    tdf = tdf[["trade_date", "turnover_rate"]].dropna(subset=["turnover_rate"])
+    if tdf.empty:
+        _record_baostock_failure()
+        return None
+    _record_baostock_success()
+    return tdf
+
+
+# ---------------------------------------------------------------------------
+# 换手率备用源：Baostock 不覆盖北交所（430/83x/87x/88x/920），需另一路公开行情补齐
+# ---------------------------------------------------------------------------
+# 候选源按序在运行时探测：取仓库最近有 Baostock 参照值的非北交所标的，用候选源拉同一
+# 区间逐日比对，只有口径一致才采用 —— 源、参照标的、数值全部运行时决定，不写死。
+TURNOVER_FALLBACK_CANDIDATES = ("sina", "tencent")
+DEFAULT_TURNOVER_FALLBACK_INTERVAL = 0.35  # 备用源请求间隔秒数（防限流）
+TURNOVER_SOURCE_TOLERANCE = 0.01  # 口径一致性相对误差上限
+TURNOVER_PROBE_MIN_DAYS = 3  # 探测所需的最少可比对交易日
+
+
+def _turnover_fallback_interval() -> float:
+    """备用源请求间隔秒数（DSA_TURNOVER_FALLBACK_INTERVAL_SECONDS 可覆盖，0 为不限速）。"""
+    raw = (os.getenv("DSA_TURNOVER_FALLBACK_INTERVAL_SECONDS") or "").strip()
+    if not raw:
+        return DEFAULT_TURNOVER_FALLBACK_INTERVAL
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return DEFAULT_TURNOVER_FALLBACK_INTERVAL
+
+
+def _turnover_symbol(code: str) -> str:
+    """行情接口代码前缀：沪 sh / 深 sz / 北交所 bj。"""
+    if code.startswith("6"):
+        return f"sh{code}"
+    if _is_bse_code(code):
+        return f"bj{code}"
+    return f"sz{code}"
+
+
+def _fetch_turnover_sina(code: str, start_date: str, end_date: str) -> Optional[pd.DataFrame]:
+    """新浪日线换手率（akshare stock_zh_a_daily）。
+
+    该接口的 turnover 是「成交量 / 流通股」的小数比率，×100 后与 Baostock turn（百分数）
+    逐位一致（已用仓库中沪深既有值交叉校验）；口径仍由探测阶段复核后才采用。
+    """
+    import akshare as ak
+
+    df = ak.stock_zh_a_daily(
+        symbol=_turnover_symbol(code),
+        start_date=start_date.replace("-", ""),
+        end_date=end_date.replace("-", ""),
+        adjust="",
+    )
+    if df is None or df.empty or "turnover" not in df.columns:
+        return None
+    out = pd.DataFrame(
+        {
+            "trade_date": pd.to_datetime(df["date"]).dt.date,
+            "turnover_rate": pd.to_numeric(df["turnover"], errors="coerce") * 100.0,
+        }
+    )
+    return out.dropna(subset=["turnover_rate"])
+
+
+def _fetch_turnover_tencent(code: str, start_date: str, end_date: str) -> Optional[pd.DataFrame]:
+    """腾讯日线换手率（akshare stock_zh_a_hist_tx），数值口径交由探测阶段校验。"""
+    import akshare as ak
+
+    df = ak.stock_zh_a_hist_tx(
+        symbol=_turnover_symbol(code),
+        start_date=start_date.replace("-", ""),
+        end_date=end_date.replace("-", ""),
+        adjust="",
+    )
+    if df is None or df.empty or "turnover" not in df.columns:
+        return None
+    out = pd.DataFrame(
+        {
+            "trade_date": pd.to_datetime(df["date"]).dt.date,
+            "turnover_rate": pd.to_numeric(df["turnover"], errors="coerce"),
+        }
+    )
+    return out.dropna(subset=["turnover_rate"])
+
+
+TURNOVER_FALLBACK_FETCHERS = {
+    "sina": _fetch_turnover_sina,
+    "tencent": _fetch_turnover_tencent,
+}
+
+
+def _probe_turnover_fallback(con) -> Optional[tuple]:
+    """运行时探测可用的换手率备用源，返回 (源名, 取数函数)；全部不可用返回 None。"""
+    row = con.execute(
+        """
+        SELECT code, MIN(trade_date), MAX(trade_date), COUNT(*)
+        FROM daily_bars
+        WHERE turnover_rate IS NOT NULL
+          AND trade_date >= (SELECT MAX(trade_date) FROM daily_bars) - INTERVAL 30 DAY
+          AND NOT (code LIKE '43%' OR code LIKE '83%' OR code LIKE '87%'
+                   OR code LIKE '88%' OR code LIKE '92%')
+        GROUP BY code
+        HAVING COUNT(*) >= ?
+        ORDER BY code
+        LIMIT 1
+        """,
+        [TURNOVER_PROBE_MIN_DAYS],
+    ).fetchone()
+    if not row:
+        logger.warning("换手率备用源探测跳过：仓库缺少可用的 Baostock 参照样本")
+        return None
+    ref_code, d0, d1 = str(row[0]), str(row[1]), str(row[2])
+    ref = dict(
+        con.execute(
+            "SELECT trade_date, turnover_rate FROM daily_bars "
+            "WHERE code = ? AND turnover_rate IS NOT NULL",
+            [ref_code],
+        ).fetchall()
+    )
+    for name in TURNOVER_FALLBACK_CANDIDATES:
+        fetcher = TURNOVER_FALLBACK_FETCHERS.get(name)
+        if fetcher is None:
             continue
+        try:
+            df = fetcher(ref_code, d0, d1)
+        except Exception as exc:  # noqa: BLE001 - 单个候选不可用不影响其它候选
+            logger.info("换手率备用源 %s 探测异常（忽略）: %s", name, exc)
+            continue
+        if df is None or df.empty:
+            logger.info("换手率备用源 %s 探测无数据（忽略）", name)
+            continue
+        matched = total = 0
+        for trade_date, value in zip(df["trade_date"], df["turnover_rate"]):
+            base = ref.get(trade_date)
+            if base is None:
+                continue
+            total += 1
+            base_f = float(base)
+            if base_f == 0:
+                continue
+            if abs(float(value) - base_f) / abs(base_f) <= TURNOVER_SOURCE_TOLERANCE:
+                matched += 1
+        if total >= TURNOVER_PROBE_MIN_DAYS and matched >= total * 0.8:
+            logger.info(
+                "换手率备用源 %s 探测通过（参照 %s：%d/%d 天口径一致）",
+                name, ref_code, matched, total,
+            )
+            return name, fetcher
+        logger.info(
+            "换手率备用源 %s 口径不符（参照 %s：%d/%d 天一致），弃用", name, ref_code, matched, total
+        )
     return None
 
 
-def _overlay_turnover(con, code: str, start_date: str, end_date: str) -> int:
-    """把 Baostock 换手率覆盖写入 daily_bars，返回覆盖行数。"""
-    tdf = _fetch_baostock_turnover(code, start_date, end_date)
+def _backfill_turnover_fallback(
+    con, targets: Dict[str, Dict[str, Any]], codes: List[str], limit: int = 0
+) -> None:
+    """用运行时探测到的备用源回补 Baostock 不覆盖的标的（北交所）。"""
+    probe = _probe_turnover_fallback(con)
+    if probe is None:
+        logger.warning(
+            "换手率备用源探测失败（候选 %s 均不可用或口径不符），%d 只北交所标的本次跳过",
+            "/".join(TURNOVER_FALLBACK_CANDIDATES),
+            len(codes),
+        )
+        return
+    name, fetcher = probe
+    todo = codes[:limit] if limit > 0 else codes
+    interval = _turnover_fallback_interval()
+    logger.info("备用源(%s)回填开始: 待补 %d 只", name, len(todo))
+    ok = rows = 0
+    t0 = time.time()
+    for index, code in enumerate(todo, 1):
+        item = targets[code]
+        written = _overlay_turnover(
+            con, code, item["start"], item["end"], fetcher=fetcher, track_baostock=False
+        )
+        if written > 0:
+            ok += 1
+            rows += written
+        if interval:
+            time.sleep(interval)
+        if index % 100 == 0:
+            logger.info(
+                "备用源回填进度 %d/%d 成功 %d 累计覆盖 %d 行 耗时 %.0fs",
+                index, len(todo), ok, rows, time.time() - t0,
+            )
+    logger.info(
+        "备用源(%s)回填完成: 成功 %d / 待补 %d / 覆盖 %d 行，耗时 %.0fs",
+        name, ok, len(todo), rows, time.time() - t0,
+    )
+
+
+def _overlay_turnover(
+    con,
+    code: str,
+    start_date: str,
+    end_date: str,
+    fetcher=None,
+    track_baostock: bool = True,
+) -> int:
+    """把换手率覆盖写入 daily_bars，返回写入行数。
+
+    fetcher 缺省走 Baostock；track_baostock=False 时不计入 Baostock 运行汇总（备用源用）。
+    只写有值的行（``t.turnover_rate IS NOT NULL``）：缺失的行跳过写库，
+    保留主源原始值（如有）或 NULL —— 不把「缺失」伪造成 0（停牌等真实 0 由数据源给值）。
+    """
+    tdf = (fetcher or _fetch_baostock_turnover)(code, start_date, end_date)
     if tdf is None or tdf.empty:
         return 0
     con.register("_turn_tmp", tdf)
@@ -311,10 +1019,20 @@ def _overlay_turnover(con, code: str, start_date: str, end_date: str) -> int:
             "UPDATE daily_bars d SET turnover_rate = t.turnover_rate "
             "FROM _turn_tmp t "
             "WHERE d.code = ? AND d.trade_date = t.trade_date "
+            "AND t.turnover_rate IS NOT NULL "
             "AND (d.turnover_rate IS NULL OR d.turnover_rate != t.turnover_rate)",
             [code],
         )
-        return con.execute("SELECT COUNT(*) FROM _turn_tmp").fetchone()[0]
+        written = int(
+            con.execute(
+                "SELECT COUNT(*) FROM _turn_tmp WHERE turnover_rate IS NOT NULL"
+            ).fetchone()[0]
+            or 0
+        )
+        if track_baostock:
+            with _BAOSTOCK_RUN_LOCK:
+                _BAOSTOCK_RUN["rows"] += written
+        return written
     except Exception as exc:  # noqa: BLE001
         logger.warning("[%s] 换手率覆盖写入失败: %s", code, exc)
         return 0
@@ -322,27 +1040,134 @@ def _overlay_turnover(con, code: str, start_date: str, end_date: str) -> int:
         con.unregister("_turn_tmp")
 
 
-def fetch_one(code: str, days: int) -> int:
-    """拉取单只股票日K并入库，返回写入行数。"""
+def turnover_coverage(con, recent_days: int = 5) -> Dict[str, Any]:
+    """换手率覆盖度指标（只读，可传只读连接）。
+
+    返回字段：
+    - total_rows / null_rows / null_ratio：全表行数、turnover_rate 为 NULL 的行数与占比
+    - recent_days / recent_rows / recent_null_rows / recent_null_ratio：近 N 个交易日窗口
+    - worst_days：缺失最多的前 5 个交易日 [{trade_date, rows, null_rows}]
+    - needs_backfill：是否需要补数（近窗口仍有 NULL）
+    """
+    total_rows = int(con.execute("SELECT COUNT(*) FROM daily_bars").fetchone()[0] or 0)
+    null_rows = int(
+        con.execute("SELECT COUNT(*) FROM daily_bars WHERE turnover_rate IS NULL").fetchone()[0] or 0
+    )
+    recent = con.execute(
+        """
+        SELECT trade_date, COUNT(*) AS rows,
+               SUM(CASE WHEN turnover_rate IS NULL THEN 1 ELSE 0 END) AS null_rows
+        FROM daily_bars
+        WHERE trade_date IN (
+            SELECT DISTINCT trade_date FROM daily_bars ORDER BY trade_date DESC LIMIT ?
+        )
+        GROUP BY trade_date
+        ORDER BY trade_date
+        """,
+        [int(recent_days)],
+    ).fetchall()
+    worst = con.execute(
+        """
+        SELECT trade_date, COUNT(*) AS rows,
+               SUM(CASE WHEN turnover_rate IS NULL THEN 1 ELSE 0 END) AS null_rows
+        FROM daily_bars
+        GROUP BY trade_date
+        HAVING SUM(CASE WHEN turnover_rate IS NULL THEN 1 ELSE 0 END) > 0
+        ORDER BY null_rows DESC, trade_date DESC
+        LIMIT 5
+        """
+    ).fetchall()
+    recent_rows = sum(int(row[1] or 0) for row in recent)
+    recent_null = sum(int(row[2] or 0) for row in recent)
+    return {
+        "total_rows": total_rows,
+        "null_rows": null_rows,
+        "null_ratio": (null_rows / total_rows) if total_rows else 0.0,
+        "recent_days": int(recent_days),
+        "recent_rows": recent_rows,
+        "recent_null_rows": recent_null,
+        "recent_null_ratio": (recent_null / recent_rows) if recent_rows else 0.0,
+        "worst_days": [
+            {"trade_date": str(row[0]), "rows": int(row[1] or 0), "null_rows": int(row[2] or 0)}
+            for row in worst
+        ],
+        "needs_backfill": recent_null > 0,
+    }
+
+
+def _fetch_daily_frame(
+    code: str,
+    days: int,
+    end_date: Optional[str] = None,
+) -> tuple[Optional[pd.DataFrame], Optional[str]]:
+    """并发阶段只做网络取数，不打开 DuckDB 写连接。"""
     try:
         from data_provider.base import DataFetcherManager
         dm = DataFetcherManager()
-        df, _source = dm.get_daily_data(code, days=days)
+        df, _source = dm.get_daily_data(
+            code,
+            days=days,
+            end_date=end_date,
+            require_end_date=bool(end_date),
+            bulk_mode=True,
+        )
         if df is None or df.empty:
-            return 0
-        con = _duck_conn()
-        try:
-            n = _upsert_batch(con, df, code)
-            if n > 0 and "date" in df.columns:
-                start = str(df["date"].min())[:10]
-                end = str(df["date"].max())[:10]
-                _overlay_turnover(con, code, start, end)
-            return n
-        finally:
-            con.close()
+            return None, "empty daily data"
+        return df, None
     except Exception as exc:  # noqa: BLE001
-        logger.warning("拉取 %s 失败: %s", code, exc)
+        return None, str(exc)
+
+
+def _write_daily_frame(con, code: str, df: pd.DataFrame) -> int:
+    """在单写连接内落库并覆盖换手率。"""
+    n = _upsert_batch(con, df, code)
+    if n > 0 and "date" in df.columns:
+        start = str(df["date"].min())[:10]
+        end = str(df["date"].max())[:10]
+        _overlay_turnover(con, code, start, end)
+    return n
+
+
+def _flush_daily_frames(
+    frames: List[tuple[str, pd.DataFrame]],
+) -> tuple[set[str], int, List[str]]:
+    """批量落库，缩短 DuckDB 写锁持有时间。"""
+    success_codes: set[str] = set()
+    failed_codes: List[str] = []
+    total_bars = 0
+    if not frames:
+        return success_codes, total_bars, failed_codes
+    con = _duck_conn()
+    try:
+        for code, df in frames:
+            try:
+                n = _write_daily_frame(con, code, df)
+            except Exception as exc:  # noqa: BLE001 - 单股写失败继续其他标的
+                logger.warning("写入 %s 失败: %s", code, exc)
+                n = 0
+            if n > 0:
+                success_codes.add(code)
+                total_bars += n
+            else:
+                failed_codes.append(code)
+    finally:
+        con.close()
+    return success_codes, total_bars, failed_codes
+
+
+def fetch_one(code: str, days: int, end_date: Optional[str] = None) -> int:
+    """拉取单只股票日K并入库，返回写入行数。"""
+    df, error = _fetch_daily_frame(code, days, end_date)
+    if error or df is None:
+        logger.warning("拉取 %s 失败: %s", code, error or "empty daily data")
         return -1
+    con = _duck_conn()
+    try:
+        return _write_daily_frame(con, code, df)
+    finally:
+        con.close()
+
+
 def _missing_turnover_codes(con) -> set:
     """最新一根换手率缺失/为 0 且当日有成交的标的代码集。
 
@@ -359,66 +1184,161 @@ def _missing_turnover_codes(con) -> set:
     }
 
 
+def _missing_turnover_targets(con, since: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+    """待补换手率的标的：``turnover_rate IS NULL`` 的行（可用 ``--since`` 限定日期之后）。
+
+    返回 code -> {start, end, missing_rows}，start/end 是缺失行的日期范围（不重拉整段历史）。
+    """
+    where = "turnover_rate IS NULL"
+    params: List[Any] = []
+    if since:
+        where += " AND trade_date >= CAST(? AS DATE)"
+        params.append(str(since))
+    rows = con.execute(
+        f"""
+        SELECT code, MIN(trade_date), MAX(trade_date), COUNT(*)
+        FROM daily_bars
+        WHERE {where}
+        GROUP BY code
+        """,
+        params,
+    ).fetchall()
+    return {
+        r[0]: {"start": str(r[1]), "end": str(r[2]), "missing_rows": int(r[3] or 0)}
+        for r in rows
+    }
+
+
 def _backfill_turnover_main(args) -> int:
-    """全市场换手率回填：对每只已入库标的使用 Baostock 官方口径覆盖。"""
-    pool = build_a_share_pool()
-    if args.limit > 0:
-        pool = pool[: args.limit]
+    """全市场换手率回填：对缺失标的用 Baostock 官方口径覆盖（有界、可断点续传）。
+
+    - ``--since YYYY-MM-DD``：只补该日期之后的缺失；
+    - ``--budget N``：本次最多 N 次请求（未给/0 → DSA_BAOSTOCK_MAX_REQUESTS，默认 3000）；
+    - ``--dry-run``：只统计待补标的与预计请求数，不发请求。
+    断点续传：只选 ``turnover_rate IS NULL`` 的标的，已补好的天然跳过；黑名单熔断或预算
+    用尽即停止本次运行剩余请求（记一条 warning，剩余留待下次运行续跑，不报错）。
+    """
+    since = str(getattr(args, "since", "") or "").strip()
+    if since:
+        try:
+            date.fromisoformat(since)
+        except ValueError:
+            logger.error("--since 需要 YYYY-MM-DD 格式，收到: %s", since)
+            return 2
+    budget = int(getattr(args, "budget", 0) or 0)
+    dry_run = bool(getattr(args, "dry_run", False))
+    limit = int(getattr(args, "limit", 0) or 0)
+
     con = _duck_conn()
+    t0 = time.time()
     try:
-        ranges = {
-            r[0]: (str(r[1]), str(r[2]))
-            for r in con.execute(
-                "SELECT code, MIN(trade_date), MAX(trade_date) FROM daily_bars GROUP BY code"
-            ).fetchall()
-        }
-        # 断点续传：最新一根换手率已非空（且非0）的标的视为已完成，跳过
-        done = {
-            r[0] for r in con.execute(
-                "SELECT code FROM daily_bars d WHERE trade_date = "
-                "(SELECT MAX(trade_date) FROM daily_bars WHERE code = d.code) "
-                "AND turnover_rate IS NOT NULL AND turnover_rate > 0"
-            ).fetchall()
-        }
+        targets = _missing_turnover_targets(con, since or None)
+        if dry_run:
+            bse = [code for code in targets if _is_bse_code(code)]
+            shsz = [code for code in targets if not _is_bse_code(code)]
+            bse_rows = sum(targets[code]["missing_rows"] for code in bse)
+            shsz_rows = sum(targets[code]["missing_rows"] for code in shsz)
+            logger.info(
+                "[dry-run] 待补标的 %d 只 / 缺失行 %d 行 / 预计请求 %d 次（每只 1 次），未发起任何请求",
+                len(shsz),
+                shsz_rows,
+                len(shsz),
+            )
+            if bse:
+                logger.info(
+                    "[dry-run] 北交所 %d 只 / %d 行 Baostock 不覆盖，改由运行时探测的备用源回补（候选 %s）",
+                    len(bse),
+                    bse_rows,
+                    "/".join(TURNOVER_FALLBACK_CANDIDATES),
+                )
+            return 0
+        if not targets:
+            logger.info("换手率无需补数（缺失行 0 行%s）", f"，since={since}" if since else "")
+            return 0
+
+        pool = build_a_share_pool()
+        pool_codes = {s["code"] for s in pool}
+        in_pool = [code for code in sorted(targets) if code in pool_codes]
+        skipped_pool = len(targets) - len(in_pool)
+        # Baostock 不提供北交所行情，剔除以免每轮白跑无效请求（计入「源不覆盖」而非失败）
+        bse_codes = [code for code in in_pool if _is_bse_code(code)]
+        in_pool = [code for code in in_pool if not _is_bse_code(code)]
+        if limit > 0:
+            in_pool = in_pool[:limit]
+        _begin_baostock_run(budget or None)
+        logger.info(
+            "换手率回填开始: 待补 %d 只（不在股票池跳过 %d 只，北交所待补 %d 只，请求预算 %d，since=%s）",
+            len(in_pool),
+            skipped_pool,
+            len(bse_codes),
+            _baostock_run_snapshot()["budget"],
+            since or "-",
+        )
+
+        ok = updated = skipped = 0
+        if not in_pool:
+            logger.info("Baostock 侧无待补标的")
+        elif not _ensure_baostock():
+            logger.warning("Baostock 不可用，本次跳过 %d 只沪深标的（备用源不受影响）", len(in_pool))
+        else:
+            for index, code in enumerate(in_pool, 1):
+                item = targets[code]
+                written = _overlay_turnover(con, code, item["start"], item["end"])
+                if written > 0:
+                    ok += 1
+                    updated += written
+                run = _baostock_run_snapshot()
+                if run["stopped"]:
+                    skipped = len(in_pool) - index
+                    logger.warning(
+                        "Baostock 已停止（%s），本次跳过剩余 %d 只，留待下次运行续跑",
+                        run["stop_reason"],
+                        skipped,
+                    )
+                    break
+                if index % 200 == 0:
+                    logger.info(
+                        "回填进度 %d/%d 成功 %d 累计覆盖 %d 行 耗时 %.0fs",
+                        index,
+                        len(in_pool),
+                        ok,
+                        updated,
+                        time.time() - t0,
+                    )
+            logger.info(
+                "换手率回填完成: 成功 %d / 待补 %d / 跳过 %d / 覆盖 %d 行，耗时 %.0fs",
+                ok,
+                len(in_pool),
+                skipped,
+                updated,
+                time.time() - t0,
+            )
+
+        # Baostock 不覆盖的标的（北交所）：改用运行时探测通过的备用源
+        if bse_codes:
+            _backfill_turnover_fallback(con, targets, bse_codes, limit)
+
+        _log_baostock_summary(time.time() - t0, con)
     finally:
         con.close()
-    todo = [s["code"] for s in pool if s["code"] in ranges and s["code"] not in done]
-    if not todo:
-        logger.info("换手率已全部回填（%d 只），无需处理", len(pool))
-        return 0
-    logger.info("换手率回填开始: 待处理 %d 只（已完成跳过 %d 只，Baostock 串行，预计 %d 分钟）",
-                len(todo), len(done), int(len(todo) * 0.15 / 60) + 1)
-    ok = updated = 0
-    t0 = time.time()
-    for i, code in enumerate(todo, 1):
-        start, end = ranges[code]
-        try:
-            con = _duck_conn()
-            try:
-                n = _overlay_turnover(con, code, start, end)
-                if n > 0:
-                    ok += 1
-                    updated += n
-            finally:
-                con.close()
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[%s] 换手率回填失败: %s", code, exc)
-        if i % 200 == 0 or i == len(todo):
-            logger.info("回填进度 %d/%d 成功 %d 累计覆盖 %d 行 耗时 %.0fs",
-                        i, len(todo), ok, updated, time.time() - t0)
-    logger.info("换手率回填完成: 成功 %d / 总 %d / 覆盖 %d 行，耗时 %.0fs", ok, len(todo), updated, time.time() - t0)
     return 0
 
 
-def _compute_todo(pool: List[Dict[str, str]], progress: Dict[str, Dict[str, Any]], missing_turn: set) -> tuple:
+def _compute_todo(
+    pool: List[Dict[str, str]],
+    progress: Dict[str, Dict[str, Any]],
+    missing_turn: set,
+    target_date: Optional[date] = None,
+) -> tuple:
     """按“足够样本 + 最新日期新鲜 + 有换手率”规则筛选需拉取的标的。"""
+    target_date = target_date or _expected_trade_date()
     todo: List[Dict[str, str]] = []
     skipped = 0
     for stk in pool:
         p = progress.get(stk["code"])
         if p and p["bars"] >= MIN_BARS:
             last = p["max_date"]
-            fresh = last and (date.today() - last).days <= STALE_DAYS
+            fresh = last is not None and last >= target_date
             if fresh and stk["code"] not in missing_turn:
                 skipped += 1
                 continue
@@ -426,47 +1346,251 @@ def _compute_todo(pool: List[Dict[str, str]], progress: Dict[str, Dict[str, Any]
     return todo, skipped
 
 
-def _fetch_loop(todo: List[Dict[str, str]], days: int, workers: int, shard_gap: float) -> Dict[str, int]:
+def _fetch_loop(
+    todo: List[Dict[str, str]],
+    days: int,
+    workers: int,
+    shard_gap: float,
+    end_date: Optional[str] = None,
+) -> Dict[str, Any]:
     """并发拉取并入库（含换手率覆盖），返回统计。"""
     ok = fail = total_bars = 0
+    success_codes = set()
+    failed_codes: List[str] = []
     t0 = time.time()
     if not todo:
-        return {"ok": 0, "fail": 0, "bars": 0, "elapsed": 0.0}
+        return {
+            "ok": 0,
+            "fail": 0,
+            "bars": 0,
+            "elapsed": 0.0,
+            "success_codes": success_codes,
+            "failed_codes": failed_codes,
+        }
+    write_batch: List[tuple[str, pd.DataFrame]] = []
     with ThreadPoolExecutor(max_workers=workers) as ex:
         futures = {}
         for stk in todo:
-            fut = ex.submit(fetch_one, stk["code"], days)
+            fut = ex.submit(_fetch_daily_frame, stk["code"], days, end_date)
             futures[fut] = stk
             time.sleep(shard_gap)
         for i, fut in enumerate(as_completed(futures), 1):
             stk = futures[fut]
-            n = fut.result()
-            if n > 0:
-                ok += 1
-                total_bars += n
-            else:
+            df, error = fut.result()
+            code = stk["code"]
+            if error or df is None:
+                logger.warning("拉取 %s 失败: %s", code, error or "empty daily data")
                 fail += 1
+                failed_codes.append(code)
+            else:
+                write_batch.append((code, df))
+            if len(write_batch) >= 100 or i == len(futures):
+                written, bars, write_failed = _flush_daily_frames(write_batch)
+                ok += len(written)
+                success_codes.update(written)
+                total_bars += bars
+                fail += len(write_failed)
+                failed_codes.extend(write_failed)
+                write_batch.clear()
             if i % 100 == 0 or i == len(futures):
-                logger.info("进度 %d/%d 成功 %d 失败 %d 累计K线 %d 耗时 %.0fs",
-                            i, len(futures), ok, fail, total_bars, time.time() - t0)
-    return {"ok": ok, "fail": fail, "bars": total_bars, "elapsed": time.time() - t0}
+                logger.info(
+                    "进度 %d/%d 成功 %d 失败 %d 累计K线 %d 耗时 %.0fs",
+                    i,
+                    len(futures),
+                    ok,
+                    fail,
+                    total_bars,
+                    time.time() - t0,
+                )
+    return {
+        "ok": ok,
+        "fail": fail,
+        "bars": total_bars,
+        "elapsed": time.time() - t0,
+        "success_codes": success_codes,
+        "failed_codes": failed_codes,
+    }
 
 
-def run_incremental_refresh(days: int = INCREMENTAL_DAYS, workers: int = 8, shard_gap: float = 0.02) -> Dict[str, Any]:
-    """盘后增量刷新入口（供运行时调度器调用）：只拉过期标的短窗口 + 换手率覆盖。"""
+def _fetch_with_retries(
+    todo: List[Dict[str, str]],
+    days: int,
+    workers: int,
+    shard_gap: float,
+    *,
+    retry_attempts: int,
+    retry_base_delay: float,
+    end_date: Optional[str] = None,
+) -> Dict[str, Any]:
+    """执行首轮拉取，并仅对失败股票做有界指数退避重试。"""
+    pending = list(todo)
+    success_codes = set()
+    total_bars = 0
+    elapsed = 0.0
+    rounds = 0
+    first_round_ok = 0
+    max_attempts = max(1, int(retry_attempts) + 1)
+    for round_index in range(max_attempts):
+        stats = _fetch_loop(pending, days, workers, shard_gap, end_date)
+        rounds += 1
+        if round_index == 0:
+            first_round_ok = int(stats["ok"])
+        success_codes.update(stats["success_codes"])
+        total_bars += int(stats["bars"])
+        elapsed += float(stats["elapsed"])
+        failed = set(stats["failed_codes"])
+        pending = [stk for stk in todo if stk["code"] in failed]
+        if not pending or round_index >= max_attempts - 1:
+            break
+        delay = max(0.0, float(retry_base_delay)) * (2 ** round_index)
+        logger.info(
+            "[增量] 第 %d 轮失败 %d 只，%.1fs 后重试",
+            round_index + 1,
+            len(pending),
+            delay,
+        )
+        if delay:
+            time.sleep(delay)
+
+    final_failed = [stk["code"] for stk in todo if stk["code"] not in success_codes]
+    return {
+        "ok": len(success_codes),
+        "fail": len(final_failed),
+        "bars": total_bars,
+        "elapsed": elapsed,
+        "rounds": rounds,
+        "retry_ok": max(0, len(success_codes) - first_round_ok),
+        "failed_codes": final_failed,
+    }
+
+
+def _merge_fetch_stats(parts: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """合并多批次 _fetch_with_retries 统计（零 K 线新标的 + 存量标的双窗口）。"""
+    merged: Dict[str, Any] = {
+        "ok": 0,
+        "fail": 0,
+        "bars": 0,
+        "elapsed": 0.0,
+        "rounds": 0,
+        "retry_ok": 0,
+        "success_codes": set(),
+        "failed_codes": [],
+    }
+    for part in parts:
+        merged["ok"] += int(part.get("ok") or 0)
+        merged["fail"] += int(part.get("fail") or 0)
+        merged["bars"] += int(part.get("bars") or 0)
+        merged["elapsed"] += float(part.get("elapsed") or 0.0)
+        merged["rounds"] += int(part.get("rounds") or 0)
+        merged["retry_ok"] += int(part.get("retry_ok") or 0)
+        merged["success_codes"].update(part.get("success_codes") or set())
+        merged["failed_codes"].extend(part.get("failed_codes") or [])
+    return merged
+
+
+def _sync_listing_calendar() -> None:
+    """增量刷新后同步真实上市日 / 仓库交易日日历（涨跌停豁免口径的锚点）。
+
+    复用 src.services.market_stats_alignment.sync_listing_dates（其内部复用
+    new_stock_service 的交易所全量名录，不新增网络接口）；同步失败只 warning，
+    不影响日线刷新结果。幂等，可重复执行。
+    """
+    try:
+        from src.services.market_stats_alignment import sync_listing_dates
+
+        result = sync_listing_dates(WAREHOUSE_PATH)
+        logger.info(
+            "[增量] 上市日/交易日日历已同步: 日历 %d 个交易日 / 上市日 %d 条（新增/更新 %d 条）",
+            result["calendar_days"],
+            result["listing_rows"],
+            result["changed"],
+        )
+    except Exception as exc:  # noqa: BLE001 - 同步失败不影响日线刷新
+        logger.warning("[增量] 上市日/交易日日历同步失败: %s", exc)
+
+
+def run_incremental_refresh(
+    days: int = INCREMENTAL_DAYS,
+    workers: int = 8,
+    shard_gap: float = 0.02,
+    *,
+    retry_attempts: int = DEFAULT_RETRY_ATTEMPTS,
+    retry_base_delay: float = DEFAULT_RETRY_BASE_DELAY,
+    limit: int = 0,
+) -> Dict[str, Any]:
+    """盘后增量刷新入口：只拉过期标的短窗口，并对失败股票分批重试。"""
     pool = build_a_share_pool()
+    if limit > 0:
+        pool = pool[:limit]
     con = _duck_conn()
     progress = _existing_progress(con)
     missing_turn = _missing_turnover_codes(con)
     con.close()
-    todo, skipped = _compute_todo(pool, progress, missing_turn)
-    logger.info("[增量] 需拉取 %d 只（days=%d, workers=%d），已达标跳过 %d 只",
-                len(todo), days, workers, skipped)
-    stats = _fetch_loop(todo, days, workers, shard_gap)
+    target_date = _expected_trade_date()
+    refresh_days = days
+    if not progress:
+        refresh_days = max(days, 250)
+        logger.warning("数据仓为空，启动补跑自动升级为 %d 日历史建仓", refresh_days)
+    todo, skipped = _compute_todo(pool, progress, missing_turn, target_date)
+    # 仓库里零 K 线记录的新标的（新纳入股票池的新股）必须用大窗口回补，
+    # 否则短窗口只拉到最近 15 天、丢掉上市初期 K 线，会被误判成与交易所名录冲突。
+    new_todo = [stk for stk in todo if stk["code"] not in progress]
+    existing_todo = [stk for stk in todo if stk["code"] in progress]
+    new_days = max(days, 250) if new_todo else refresh_days
+    logger.info(
+        "[增量] 目标交易日 %s，需拉取 %d 只（零K线新标的 %d 只按 %d 天窗口，"
+        "存量 %d 只按 %d 天窗口；workers=%d，重试 %d 次），已达标跳过 %d 只",
+        target_date,
+        len(todo),
+        len(new_todo),
+        new_days,
+        len(existing_todo),
+        refresh_days,
+        workers,
+        max(0, int(retry_attempts)),
+        skipped,
+    )
+
+    _begin_baostock_run()
+    stats_parts: List[Dict[str, Any]] = []
+    for batch, batch_days in ((new_todo, new_days), (existing_todo, refresh_days)):
+        if not batch:
+            continue
+        stats_parts.append(
+            _fetch_with_retries(
+                batch,
+                batch_days,
+                workers,
+                shard_gap,
+                retry_attempts=retry_attempts,
+                retry_base_delay=retry_base_delay,
+                end_date=target_date.isoformat(),
+            )
+        )
+    stats = _merge_fetch_stats(stats_parts)
+    _log_baostock_summary(float(stats["elapsed"]))
     st = warehouse_status()
-    logger.info("[增量] 完成: 成功 %d / 失败 %d，累计K线 %d，耗时 %.0fs；数据仓 %s 只 / %s 根 / 最新 %s",
-                stats["ok"], stats["fail"], stats["bars"], stats["elapsed"], st["codes"], st["bars"], st["max_date"])
-    return {**stats, "skipped": skipped, "warehouse": st}
+    logger.info(
+        "[增量] 完成: 成功 %d / 失败 %d / 重试成功 %d / 轮次 %d，累计K线 %d，耗时 %.0fs；"
+        "数据仓 %s 只 / %s 根 / 最新完整交易日 %s",
+        stats["ok"],
+        stats["fail"],
+        stats["retry_ok"],
+        stats["rounds"],
+        stats["bars"],
+        stats["elapsed"],
+        st["codes"],
+        st["bars"],
+        st["latest_complete_date"],
+    )
+    _sync_listing_calendar()
+    return {
+        **stats,
+        "skipped": skipped,
+        "target_date": target_date.isoformat(),
+        "days": refresh_days,
+        "warehouse": st,
+    }
 
 
 def main() -> int:
@@ -479,21 +1603,54 @@ def main() -> int:
     parser.add_argument("--status", action="store_true", help="仅查看进度")
     parser.add_argument("--backfill-turnover", action="store_true",
                         help="全市场换手率回填（Baostock 官方口径覆盖，不重拉日K）")
+    parser.add_argument("--since", type=str, default="",
+                        help="换手率回填起始日期 YYYY-MM-DD（只补该日之后的缺失）")
+    parser.add_argument("--budget", type=int, default=0,
+                        help="本次最多 Baostock 请求数（0=DSA_BAOSTOCK_MAX_REQUESTS，默认3000）")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="换手率回填只统计待补标的与预计请求数，不发请求")
     parser.add_argument("--incremental", action="store_true",
                         help="盘后增量刷新：仅拉取过期标的短窗口K线 + 换手率覆盖")
+    parser.add_argument("--refresh-pool", action="store_true",
+                        help="强制重建股票池（指数基线 ∪ 交易所名录，含北交所）后退出")
+    parser.add_argument("--retry-attempts", type=int, default=DEFAULT_RETRY_ATTEMPTS,
+                        help="失败股票重试轮数（默认2）")
+    parser.add_argument("--retry-delay", type=float, default=DEFAULT_RETRY_BASE_DELAY,
+                        help="重试基础退避秒数（默认2，指数递增）")
     args = parser.parse_args()
 
     if args.status:
         st = warehouse_status()
-        logger.info("数据仓进度: 标的 %s / K线 %s / 最新交易日 %s", st["codes"], st["bars"], st["max_date"])
+        logger.info(
+            "数据仓进度: 标的 %s / K线 %s / 最新交易日 %s / 最新完整交易日 %s / 目标 %s / 需刷新 %s",
+            st["codes"],
+            st["bars"],
+            st["max_date"],
+            st["latest_complete_date"],
+            st["expected_trade_date"],
+            st["refresh_required"],
+        )
         return 0
 
     if args.backfill_turnover:
         return _backfill_turnover_main(args)
 
+    if args.refresh_pool:
+        pool = build_a_share_pool(force=True)
+        logger.info("股票池已刷新: %d 只", len(pool))
+        return 0
+
     if args.incremental:
-        args.days = INCREMENTAL_DAYS
-        logger.info("增量刷新模式：每只拉取最近 %d 个自然日（更新最新K线 + 换手率）", args.days)
+        logger.info("增量刷新模式：每只拉取最近 %d 个自然日（更新最新K线 + 换手率）", INCREMENTAL_DAYS)
+        result = run_incremental_refresh(
+            days=INCREMENTAL_DAYS,
+            workers=args.workers,
+            shard_gap=args.shard_gap,
+            retry_attempts=args.retry_attempts,
+            retry_base_delay=args.retry_delay,
+            limit=args.limit,
+        )
+        return 0 if not result["warehouse"]["refresh_required"] else 1
 
     pool = build_a_share_pool()
     if args.limit > 0:
@@ -514,13 +1671,23 @@ def main() -> int:
     todo, skipped = _compute_todo(pool, progress, missing_turn)
     logger.info("需拉取 %d 只，已达标跳过 %d 只", len(todo), skipped)
 
-    stats = _fetch_loop(todo, args.days, args.workers, args.shard_gap)
+    _begin_baostock_run()
+    stats = _fetch_with_retries(
+        todo,
+        args.days,
+        args.workers,
+        args.shard_gap,
+        retry_attempts=args.retry_attempts,
+        retry_base_delay=args.retry_delay,
+        end_date=_expected_trade_date().isoformat(),
+    )
     ok, fail, total_bars = stats["ok"], stats["fail"], stats["bars"]
 
     st = warehouse_status()
     logger.info("完成: 成功 %d / 失败 %d / 跳过 %d，累计新增K线 %d，耗时 %.0fs",
                 ok, fail, skipped, total_bars, stats["elapsed"])
     logger.info("数据仓现状: 标的 %s / K线 %s / 最新交易日 %s", st["codes"], st["bars"], st["max_date"])
+    _log_baostock_summary(float(stats["elapsed"]))
     if fail:
         logger.warning("有 %d 只失败，重跑本脚本会自动续传（成功部分断点跳过）", fail)
     return 0 if fail == 0 else 1

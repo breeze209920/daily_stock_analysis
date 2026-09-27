@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Sparkles, Target } from 'lucide-react';
 import { useKLineExplore } from '../../hooks/useKLineExplore';
 import { useT0Store } from '../../stores/t0Store';
@@ -29,6 +29,20 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
 
   const isT0Enabled = useT0Store((s) => (stockCode ? s.isT0(stockCode) : false));
   const toggleT0 = useT0Store((s) => s.toggleT0);
+  const activePeriodLoaded = periods.some((period) => period.period === activePeriod);
+
+  // 小屏高度分配：图表框不再写死 600px，而是按视口高度算（桌面仍为 600 上限），
+  // 让「工具条 + 图表 + 未来预测入口」在手机上一屏内可见，无需先滚动
+  const [viewportHeight, setViewportHeight] = useState(() =>
+    typeof window === 'undefined' ? 900 : window.innerHeight,
+  );
+  useEffect(() => {
+    const handleResize = () => setViewportHeight(window.innerHeight);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+  // 抽屉头部 + 内边距 + 工具条 + 预测入口 ≈ 240px，其余给图表；下限 280 保证可读
+  const chartBoxHeight = Math.max(280, Math.min(600, viewportHeight - 240));
 
   return (
     <Drawer
@@ -81,7 +95,7 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
           )}
         </div>
 
-        <div style={{ height: 600 }} className="relative">
+        <div style={{ height: chartBoxHeight }} className="relative">
           {loading && periods.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-3">
               <Loading />
@@ -90,16 +104,28 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
           ) : error ? (
             <div className="flex h-full items-center justify-center text-red-500">{error}</div>
           ) : periods.length > 0 ? (
-            <MultiPeriodKLineChart
-              stockCode={stockCode!}
-              stockName={stockName || undefined}
-              periods={periods}
-              activePeriod={activePeriod}
-              height={560}
-              chip={chip}
-              latestAction={latestAction}
-              costPrice={costPrice}
-            />
+            <>
+              <MultiPeriodKLineChart
+                stockCode={stockCode!}
+                stockName={stockName || undefined}
+                periods={periods}
+                activePeriod={activePeriod}
+                height={Math.max(220, chartBoxHeight - 40)}
+                chip={chip}
+                latestAction={latestAction}
+                costPrice={costPrice}
+              />
+              {loading && !activePeriodLoaded ? (
+                <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-background/75 backdrop-blur-sm">
+                  <div className="flex flex-col items-center gap-2">
+                    <Loading />
+                    <span className="text-xs text-secondary-text">
+                      正在加载{KLINE_PERIOD_LABELS[activePeriod] ?? activePeriod}...
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+            </>
           ) : (
             <div className="flex h-full items-center justify-center text-muted-text">暂无 K 线数据</div>
           )}

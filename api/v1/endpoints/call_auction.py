@@ -38,7 +38,7 @@ def _get_service() -> CallAuctionService:
 def get_stock_call_auction(stock_code: str) -> CallAuctionEvaluationItem:
     service = _get_service()
     try:
-        res = service.evaluate_auction(stock_code)
+        res = service.evaluate_stock(stock_code)
         return CallAuctionEvaluationItem(**res)
     except Exception as e:
         logger.error(f"评估集合竞价失败: {e}", exc_info=True)
@@ -53,7 +53,7 @@ def get_stock_call_auction(stock_code: str) -> CallAuctionEvaluationItem:
 def batch_evaluate_call_auction(request: BatchCallAuctionRequest) -> BatchCallAuctionResponse:
     service = _get_service()
     try:
-        results = service.batch_evaluate_auction(request.stock_codes)
+        results = service.batch_evaluate_stocks(request.stock_codes)
         return BatchCallAuctionResponse(
             results={k: CallAuctionEvaluationItem(**v) for k, v in results.items()}
         )

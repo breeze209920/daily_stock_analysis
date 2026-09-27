@@ -158,6 +158,8 @@ class AKShareAdapter(AsyncDataSourceAdapter):
 
     def _get_market(self, code: str) -> str:
         """根据代码判断市场"""
+        from data_provider.base import is_bse_code
+
         code = str(code).zfill(6)
         if code.startswith('000'):
             return '主板'
@@ -169,8 +171,8 @@ class AKShareAdapter(AsyncDataSourceAdapter):
             return '主板'
         elif code.startswith('688'):
             return '科创板'
-        elif code.startswith('8'):
-            return '北交所'
+        elif is_bse_code(code):
+            return '北交所'  # 含 430/920/81x/82x/83x/87x/88x
         return '未知'
 
     # ==================== 日线数据 ====================

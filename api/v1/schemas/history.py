@@ -286,6 +286,10 @@ class AnalysisReport(BaseModel):
     meta: ReportMeta = Field(..., description="元信息")
     summary: ReportSummary = Field(..., description="概览区")
     strategy: Optional[ReportStrategy] = Field(None, description="策略点位区")
+    comprehensive_analysis: Optional[Any] = Field(
+        None,
+        description="国内盘面、盘前预警、外围传导、行业板块与机构资金统一研判",
+    )
     details: Optional[ReportDetails] = Field(None, description="详情区")
 
     model_config = ConfigDict(json_schema_extra={

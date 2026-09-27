@@ -41,8 +41,6 @@ export interface DockTradeSettlement {
   realized_pnl: number;
   realized_pnl_pct: number;
   status: 'WIN' | 'LOSS' | 'OPEN';
-  signal_type: string;
-  win_probability: number;
 }
 
 export interface DockSettlementSummary {

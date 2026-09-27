@@ -2,6 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarChart3, Clipboard, FileText, Gauge, Layers, ShieldAlert, TrendingUp, WalletCards, Workflow } from 'lucide-react';
 import { historyApi } from '../../api/history';
+import { formatLocalDateTime } from '../../utils/format';
 import { formatUiText, UI_TEXT } from '../../i18n/uiText';
 import type {
   AnalysisReport,
@@ -492,7 +493,7 @@ const displayTitle = marketReviewPayload?.rootTitle || marketReviewPayload?.titl
               {meta?.stockCode ? (
                 <span className="home-accent-chip px-2 py-0.5 font-mono">{meta.stockCode}</span>
               ) : null}
-              {meta?.createdAt ? <span>{new Date(meta.createdAt).toLocaleString()}</span> : null}
+              {meta?.createdAt ? <span>{formatLocalDateTime(meta.createdAt)}</span> : null}
             </div>
           </div>
 

@@ -188,6 +188,62 @@ class RuntimeSchedulerServiceTestCase(unittest.TestCase):
         self.assertEqual(status["last_skip_reason"], "analysis_already_running")
         self.assertIsNotNone(status["last_skipped_at"])
 
+    def test_warehouse_refresh_passes_retry_configuration(self) -> None:
+        config = SimpleNamespace(
+            warehouse_refresh_workers=4,
+            warehouse_refresh_retry_attempts=3,
+            warehouse_refresh_retry_base_delay=0.5,
+        )
+        service = RuntimeSchedulerService(config_provider=lambda: config)
+        service._run_in_background_thread = lambda target: target()
+
+        with patch(
+            "src.core.trading_calendar.is_market_open",
+            return_value=True,
+        ), patch(
+            "scripts.build_daily_warehouse.run_incremental_refresh",
+            return_value={"ok": 1, "fail": 0, "retry_ok": 1, "bars": 15},
+        ) as refresh:
+            service._run_warehouse_refresh_once()
+
+        refresh.assert_called_once_with(
+            workers=4,
+            retry_attempts=3,
+            retry_base_delay=0.5,
+        )
+
+    def test_warehouse_catch_up_runs_only_when_stale(self) -> None:
+        config = SimpleNamespace(
+            warehouse_refresh_enabled=True,
+            warehouse_refresh_startup_catch_up=True,
+        )
+        service = RuntimeSchedulerService(config_provider=lambda: config)
+        service._run_in_background_thread = lambda target: target()
+
+        with patch(
+            "scripts.build_daily_warehouse.get_warehouse_freshness",
+            return_value={
+                "refresh_required": True,
+                "latest_complete_date": "2026-08-17",
+                "expected_trade_date": "2026-09-18",
+            },
+        ), patch.object(service, "_run_warehouse_refresh_once") as refresh:
+            service._maybe_schedule_warehouse_catch_up(config)
+
+        refresh.assert_called_once_with(allow_non_trading_day=True)
+
+        with patch(
+            "scripts.build_daily_warehouse.get_warehouse_freshness",
+            return_value={
+                "refresh_required": False,
+                "latest_complete_date": "2026-09-18",
+                "expected_trade_date": "2026-09-18",
+            },
+        ), patch.object(service, "_run_warehouse_refresh_once") as refresh:
+            service._maybe_schedule_warehouse_catch_up(config)
+
+        refresh.assert_not_called()
+
     def test_run_now_runs_analysis_with_default_stock_scope(self) -> None:
         config = SimpleNamespace(
             schedule_enabled=True,

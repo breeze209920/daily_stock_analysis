@@ -40,7 +40,13 @@ describe('useKLineExplore（K线数据共享层）', () => {
     await waitFor(() => expect(result.current.periods.length).toBe(2));
     expect(getMultiPeriodKLineMock).toHaveBeenCalledWith('600519', {
       periods: ['1min', 'day'],
+      withAnnotations: false,
+      fast: true,
+    });
+    expect(getMultiPeriodKLineMock).toHaveBeenCalledWith('600519', {
+      periods: ['1min', 'day'],
       withAnnotations: true,
+      fast: false,
     });
     expect(result.current.chip).toEqual({ price: 10.2, chip: 0.55 });
     expect(result.current.latestAction).toEqual({ action: 'buy' });
@@ -67,7 +73,7 @@ describe('useKLineExplore（K线数据共享层）', () => {
     });
     await waitFor(() => expect(result.current.periods.length).toBe(3));
     expect(getMultiPeriodKLineMock).toHaveBeenLastCalledWith('600519', {
-      periods: ['1min', 'day', '5min'],
+      periods: ['5min'],
       withAnnotations: true,
     });
     expect(result.current.activePeriod).toBe('5min');

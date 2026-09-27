@@ -141,6 +141,8 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
 
 - **入口**：`scripts/build_daily_warehouse.py --incremental`（短窗口 15 自然日，仅拉过期标的 + 换手率覆盖，断点续传语义与全量一致）；
 - **调度**：`.env` 设 `WAREHOUSE_REFRESH_ENABLED=true`、`WAREHOUSE_REFRESH_TIME=15:35`、`WAREHOUSE_REFRESH_WORKERS=8` 后，运行时调度器每个交易日盘后自动刷新（`RuntimeSchedulerService._run_warehouse_refresh_once`，非交易日跳过，后台线程执行）；
+- **新鲜度与补跑**：以 80% 全市场覆盖率为“最新完整交易日”判定，服务重启后若落后 `get_effective_trading_date("cn")`，自动补跑一次；失败股票默认按 `WAREHOUSE_REFRESH_RETRY_ATTEMPTS=2` 和 `WAREHOUSE_REFRESH_RETRY_BASE_DELAY=2.0` 做有界指数退避重试；网络抓取并发执行，DuckDB 按 100 只批量单写，历史截止日不会注入当前实时报价；
+- **独立 systemd timer（不启用全局调度时推荐）**：安装 `docker/systemd/dsa-warehouse-refresh.{service,timer}` 到 `/etc/systemd/system/` 后执行 `systemctl daemon-reload && systemctl enable --now dsa-warehouse-refresh.timer`。Timer 在工作日 `15:35` 触发，独立于 `SCHEDULE_ENABLED`，不会启动分析、推荐或通知任务；
 - **执行验证**：`IntradayExecutionService.is_enabled()==True`；盘后 `run_once()` 返回 `skipped: outside_session`（服务链路正常）；全市场扫描 vectorized 模式 4955 只 / 106.7s / 通过 484 / 产 5 只妖股。
 
 ### 10.6 特征归因与引擎迭代（阶段二 · v1.4）
@@ -537,6 +539,8 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
 ### 10.31 四条铁律历史命中回测（v1.11 · 台账验证结论）
 
 **方法**：`scripts/backtest_turnover_volume_rules.py` 对 `warehouse.duckdb` 全市场 A 股日线（2025-04 起，1,618,384 条观测）回测——当日 `turnover_rate` × `volume_ratio`（当日量/前5日均量 shift1）× 120 日高低位置 → 交叉场景分桶，对比 T+1/T+3/T+5 平均收益与方向命中率（完整报表 `reports/turnover_volume_rules_backtest_20260815.md`）。
+
+> **口径更新（2026-09-26）**：样本口径由「沪深 only」扩为含北交所（`A_SHARE_RE` 增加 `43|83|87|88|92`，仍排除 900xxx 沪 B 股）。下表为扩口径前的 v1.11 快照；同参数（2025-04 起）复跑：全样本 1,871,675 条，铁律四 T+5 命中 44.78%、铁律三高 35.99%、铁律一 42.32%、铁律二 40.08%、铁律三低 33.19%，相对基线（49.93%）的**方向结论不变**。
 
 | 场景 | 样本 | T+1 命中 | T+5 命中 | T+5 均值 | 相对基线 |
 |---|---|---|---|---|---|

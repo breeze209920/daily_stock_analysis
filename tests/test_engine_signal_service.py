@@ -57,9 +57,22 @@ def test_engine_signal_success_shape():
     assert item["bias"] in ("看多", "中性", "看空")
     assert item["action"] in ("strong_buy", "buy", "hold", "watch", "reduce", "sell", "strong_sell")
     assert item["action_label"]
+    assert item["price"] is not None and item["price"] > 0
     assert isinstance(item["support_levels"], list)
     assert isinstance(item["resistance_levels"], list)
     assert item["error"] is None
+
+
+def test_engine_signal_preserves_zero_score():
+    item = EngineSignalService._to_item(
+        "600519",
+        {"score": 0, "metrics": {"close": 100}, "weekly": {}, "action": "strong_sell"},
+        {"score": 0, "bias": "看空", "metrics": {}},
+    )
+
+    assert item["score"] == 0
+    assert item["medium_score"] == 0
+    assert item["price"] == 100
 
 
 def test_engine_signal_cache_hit(monkeypatch):

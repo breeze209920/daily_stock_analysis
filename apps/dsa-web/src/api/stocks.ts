@@ -36,6 +36,8 @@ export type EngineSignalItem = {
   action?: string | null;
   action_label?: string | null;
   reason?: string | null;
+  /** 引擎计算时的收盘/最新价，用于选出最近支撑压力位 */
+  price?: number | null;
   stop_loss?: number | null;
   target_price?: number | null;
   rr_ratio?: number | null;

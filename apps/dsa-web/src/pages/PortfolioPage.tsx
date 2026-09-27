@@ -166,12 +166,14 @@ async function loadPortfolioSignalLookup(lookup: PortfolioSignalLookup): Promise
   }
 }
 
-const PortfolioPage: React.FC = () => {
+const PortfolioPage: React.FC<{
+  initialMainTab?: 'macro' | 'tactical';
+}> = ({ initialMainTab = 'macro' }) => {
   const { language, t } = useUiLanguage();
   const text = PORTFOLIO_TEXT[language];
   const decisionActionLabels = useMemo(() => buildDecisionActionLabelMap(t), [t]);
 
-  const [activeMainTab, setActiveMainTab] = useState<'macro' | 'tactical'>('macro');
+  const [activeMainTab, setActiveMainTab] = useState<'macro' | 'tactical'>(initialMainTab);
 
   // Set page title
   useEffect(() => {
@@ -191,7 +193,9 @@ const PortfolioPage: React.FC = () => {
     baseCurrency: 'CNY',
   });
 
-  const DATA_ACQUISITION_DELAY_MS = 1500;
+  // 原为 1500ms 的人为等待（点行后先干等再请求）——已去掉：立即发起行情请求，
+  // 仍保留 waiting → acquiring → analyzing 的状态流，只是不再让用户白等 1.5 秒。
+  const DATA_ACQUISITION_DELAY_MS = 0;
   // Data Acquisition Abort Controller & Timeout
   const activeQuoteAbortController = useRef<AbortController | null>(null);
   const activeQuoteTimeout = useRef<number | null>(null);
@@ -1055,39 +1059,55 @@ const PortfolioPage: React.FC = () => {
 
   return (
     <div className="portfolio-page min-h-full space-y-4 p-4 md:p-6 flex flex-col">
-      <div className="flex border-b border-white/10 mb-2">
-        <button
-          type="button"
-          className={`px-4 py-2 font-medium text-sm transition-colors relative ${activeMainTab === 'macro' ? 'text-blue-400' : 'text-content-muted hover:text-content'}`}
-          onClick={() => setActiveMainTab('macro')}
-        >
-          宏观资产大盘
-          {activeMainTab === 'macro' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-500 rounded-t-sm" />}
-        </button>
-        <button
-          type="button"
-          className={`px-4 py-2 font-medium text-sm transition-colors relative ${activeMainTab === 'tactical' ? 'text-blue-400' : 'text-content-muted hover:text-content'}`}
-          onClick={() => setActiveMainTab('tactical')}
-        >
-          战术盯盘台账
-          {activeMainTab === 'tactical' && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-500 rounded-t-sm" />}
-        </button>
-      </div>
+      <section className="overflow-hidden rounded-xl border border-border/70 bg-card/40">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/70 px-3 py-3 md:px-4">
+          <div className="min-w-0">
+            <h1 className="text-base font-semibold text-foreground md:text-lg">资产与战术中控台</h1>
+            <p className="mt-1 text-xs text-secondary-text md:text-sm">
+              先盯持仓执行，再核对资产结构、风险敞口与收益归因。
+            </p>
+          </div>
+          <div
+            className="flex rounded-lg border border-border/60 bg-background/45 p-1"
+            role="tablist"
+            aria-label="资产与战术视图"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMainTab === 'tactical'}
+              className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${activeMainTab === 'tactical' ? 'bg-blue-500/15 text-blue-400' : 'text-secondary-text hover:bg-hover hover:text-foreground'}`}
+              onClick={() => setActiveMainTab('tactical')}
+            >
+              战术盯盘
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMainTab === 'macro'}
+              className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${activeMainTab === 'macro' ? 'bg-blue-500/15 text-blue-400' : 'text-secondary-text hover:bg-hover hover:text-foreground'}`}
+              onClick={() => setActiveMainTab('macro')}
+            >
+              资产大盘
+            </button>
+          </div>
+        </div>
+        <div className="p-3 md:p-4">
       
       {activeMainTab === 'macro' && (
         <>
           <section className="space-y-3">
             <div className="space-y-2">
               <h1 className="text-xl md:text-2xl font-semibold text-foreground">{text.title}</h1>
-              <p className="text-xs md:text-sm text-secondary">
+              <p className="text-xs md:text-sm text-secondary-text">
                 {text.description}
               </p>
             </div>
             {hasAccounts ? (
-              <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
+              <div className="rounded-xl border border-border/70 bg-surface/40 p-3">
             <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_220px_280px] gap-2 items-end">
               <div>
-                <p className="text-xs text-secondary mb-1">{text.accountView}</p>
+                <p className="text-xs text-secondary-text mb-1">{text.accountView}</p>
                 <select
                   value={String(selectedAccount)}
                   onChange={(e) => setSelectedAccount(e.target.value === 'all' ? 'all' : Number(e.target.value))}
@@ -1102,7 +1122,7 @@ const PortfolioPage: React.FC = () => {
                 </select>
               </div>
               <div>
-                <p className="text-xs text-secondary mb-1">{text.costMethod}</p>
+                <p className="text-xs text-secondary-text mb-1">{text.costMethod}</p>
                 <select
                   value={costMethod}
                   onChange={(e) => setCostMethod(e.target.value as PortfolioCostMethod)}
@@ -1136,7 +1156,7 @@ const PortfolioPage: React.FC = () => {
                   type="button"
                   onClick={openAccountDeleteDialog}
                   disabled={!canDeleteSelectedAccount}
-                  className="btn-secondary text-sm flex-1 border-red-400/40 text-red-100 hover:bg-red-500/15 disabled:border-white/10 disabled:text-secondary"
+                  className="btn-secondary text-sm flex-1 border-red-400/40 text-red-500 hover:bg-red-500/15 disabled:border-border/70 disabled:text-secondary-text"
                 >
                   {accountDeleteLoading ? text.deletingAccount : text.deleteAccount}
                 </button>
@@ -1192,7 +1212,7 @@ const PortfolioPage: React.FC = () => {
                 收起
               </button>
             ) : (
-              <span className="text-xs text-secondary">创建后自动切换到该账户</span>
+              <span className="text-xs text-secondary-text">创建后自动切换到该账户</span>
             )}
           </div>
           {accountCreateError ? (
@@ -1260,20 +1280,20 @@ const PortfolioPage: React.FC = () => {
 
       <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
         <Card variant="gradient" padding="md">
-          <p className="text-xs text-secondary">{text.totalEquity}</p>
+          <p className="text-xs text-secondary-text">{text.totalEquity}</p>
           <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalEquity, snapshot?.currency || 'CNY')}</p>
         </Card>
         <Card variant="gradient" padding="md">
-          <p className="text-xs text-secondary">{text.totalMarketValue}</p>
+          <p className="text-xs text-secondary-text">{text.totalMarketValue}</p>
           <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalMarketValue, snapshot?.currency || 'CNY')}</p>
         </Card>
         <Card variant="gradient" padding="md">
-          <p className="text-xs text-secondary">{text.totalCash}</p>
+          <p className="text-xs text-secondary-text">{text.totalCash}</p>
           <p className="mt-1 text-xl font-semibold text-foreground">{formatMoney(snapshot?.totalCash, snapshot?.currency || 'CNY')}</p>
         </Card>
         <Card variant="gradient" padding="md">
           <div className="flex items-start justify-between gap-3">
-            <p className="text-xs text-secondary">{text.fxStatus}</p>
+            <p className="text-xs text-secondary-text">{text.fxStatus}</p>
             <button
               type="button"
               className="btn-secondary !px-3 !py-1 !text-xs shrink-0"
@@ -1301,7 +1321,7 @@ const PortfolioPage: React.FC = () => {
             <h2 className="text-sm font-semibold text-foreground">{text.positionsTitle}</h2>
             <div className="flex gap-4 text-xs">
               {activeQuoteStock && activeQuoteStatus === 'waiting' && (
-                <div className="animate-pulse flex items-center gap-1 text-secondary">
+                <div className="animate-pulse flex items-center gap-1 text-secondary-text">
                   <span>准备获取数据 ({activeQuoteStock})...</span>
                 </div>
               )}
@@ -1325,7 +1345,7 @@ const PortfolioPage: React.FC = () => {
                   <span>操作失败: {activeQuoteError}</span>
                 </div>
               )}
-              <span className="text-secondary">{formatUiText(text.countItems, { count: positionRows.length })}</span>
+              <span className="text-secondary-text">{formatUiText(text.countItems, { count: positionRows.length })}</span>
             </div>
           </div>
           {portfolioSignalsWarning ? (
@@ -1398,7 +1418,7 @@ const PortfolioPage: React.FC = () => {
               className="border-none bg-transparent px-4 py-10 shadow-none"
             />
           )}
-          <div className="mt-3 text-xs text-secondary space-y-1">
+          <div className="mt-3 text-xs text-secondary-text space-y-1">
             <div>{text.displayScope}: {concentrationMode === 'sector' ? text.sectorDimension : text.positionDimensionFallback}</div>
             <div>{text.sectorAlert}: {risk?.sectorConcentration?.alert ? text.yes : text.no}</div>
             <div>{text.topWeight}: {formatPct(risk?.sectorConcentration?.topWeightPct ?? risk?.concentration?.topWeightPct)}</div>
@@ -1448,7 +1468,7 @@ const PortfolioPage: React.FC = () => {
               <input className={PORTFOLIO_INPUT_CLASS} type="number" min="0" step="0.0001" placeholder="税费（可选）" value={tradeForm.tax}
                 onChange={(e) => setTradeForm((prev) => ({ ...prev, tax: e.target.value }))} />
             </div>
-            <p className="text-xs text-secondary">手续费和税费可留空，系统将按 0 处理。</p>
+            <p className="text-xs text-secondary-text">手续费和税费可留空，系统将按 0 处理。</p>
             <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId}>提交交易</button>
           </form>
         </Card>
@@ -1552,12 +1572,12 @@ const PortfolioPage: React.FC = () => {
                 <option value="split_adjustment">拆并股调整</option>
               </select>
             ) : null}
-            <div className="text-[11px] text-secondary">
+            <div className="text-[11px] text-secondary-text">
               {writeBlocked ? '删除修正仅在单账户视图可用。请先选择具体账户后再删除错误流水。' : '如有错误流水，可直接删除后重新录入。'}
             </div>
-            <div className="max-h-64 overflow-auto rounded-lg border border-white/10 p-2">
+            <div className="max-h-64 overflow-auto rounded-lg border border-border/70 p-2">
               {eventType === 'trade' && tradeEvents.map((item) => (
-                <div key={`t-${item.id}`} className="flex items-start justify-between gap-3 border-b border-white/5 py-2 text-xs text-secondary">
+                <div key={`t-${item.id}`} className="flex items-start justify-between gap-3 border-b border-border/50 py-2 text-xs text-secondary-text">
                   <div className="min-w-0">
                     {item.tradeDate} {formatSideLabel(item.side)} {item.symbol} 数量={item.quantity} 价格={item.price}
                   </div>
@@ -1577,7 +1597,7 @@ const PortfolioPage: React.FC = () => {
                 </div>
               ))}
               {eventType === 'cash' && cashEvents.map((item) => (
-                <div key={`c-${item.id}`} className="flex items-start justify-between gap-3 border-b border-white/5 py-2 text-xs text-secondary">
+                <div key={`c-${item.id}`} className="flex items-start justify-between gap-3 border-b border-border/50 py-2 text-xs text-secondary-text">
                   <div className="min-w-0">
                     {item.eventDate} {formatCashDirectionLabel(item.direction)} {item.amount} {item.currency}
                   </div>
@@ -1597,7 +1617,7 @@ const PortfolioPage: React.FC = () => {
                 </div>
               ))}
               {eventType === 'corporate' && corporateEvents.map((item) => (
-                <div key={`ca-${item.id}`} className="flex items-start justify-between gap-3 border-b border-white/5 py-2 text-xs text-secondary">
+                <div key={`ca-${item.id}`} className="flex items-start justify-between gap-3 border-b border-border/50 py-2 text-xs text-secondary-text">
                   <div className="min-w-0">
                     {item.effectiveDate} {formatCorporateActionLabel(item.actionType)} {item.symbol}
                   </div>
@@ -1627,7 +1647,7 @@ const PortfolioPage: React.FC = () => {
                     />
                   ) : null}
             </div>
-            <div className="flex items-center justify-between text-xs text-secondary">
+            <div className="flex items-center justify-between text-xs text-secondary-text">
               <span>第 {eventPage} / {totalEventPages} 页</span>
               <div className="flex gap-2">
                 <button type="button" className="btn-secondary text-xs px-3 py-1" disabled={eventPage <= 1}
@@ -1681,10 +1701,12 @@ const PortfolioPage: React.FC = () => {
       )}
 
       {activeMainTab === 'tactical' && (
-        <div className="flex-1 bg-white/[0.02] rounded-xl border border-white/10 p-4">
+        <div className="flex-1">
           <LockedStocksPanel />
         </div>
       )}
+        </div>
+      </section>
     </div>
   );
 };

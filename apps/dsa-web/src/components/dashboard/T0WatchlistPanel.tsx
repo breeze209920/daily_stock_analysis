@@ -8,6 +8,7 @@ import { alertsApi } from '../../api/alerts';
 import type { AlertRuleItem } from '../../types/alerts';
 import { lockedStocksApi, type LockedStock } from '../../api/lockedStocks';
 import { calcT0WatchlistSignal, type T0CardSignal } from '../../utils/t0WatchlistSignal';
+import { buildT0PositionLedger, type T0LedgerTrack } from '../../utils/t0PositionLedger';
 import { T0_GRID_PCT } from '../../utils/t0Shared';
 import { isQuoteStale, pickRefreshMs } from '../../utils/realtime';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
@@ -17,31 +18,7 @@ import {
 } from 'lucide-react';
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { motion } from 'framer-motion';
-
-// Play a short, pleasant beep using Web Audio API safely (respects browser autoplay policy)
-const playBeep = () => {
-  try {
-    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioContextClass) return;
-    const ctx = new AudioContextClass();
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
-    }
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(1760, ctx.currentTime + 0.1);
-    gain.gain.setValueAtTime(0.1, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.3);
-  } catch {
-    // 静默忽略 Autoplay 限制与音频设备不可用异常，不产生控制台警告
-  }
-};
+import { playBeep } from '../../utils/beep';
 
 const SimpleSparkline = ({ data, color, width = 48, height = 22 }: { data: number[], color: string, width?: number, height?: number }) => {
   if (data.length < 2) return <div className="bg-surface/20 rounded opacity-50 shrink-0" style={{ width, height }}></div>;
@@ -142,6 +119,32 @@ const SIGNAL_STYLE: Record<T0CardSignal['action'], { chip: string; bar: string }
   NO_TRADE:    { chip: 'bg-muted-text/10 text-muted-text ring-muted-text/20', bar: 'border-border/40 bg-surface/40' },
 };
 
+const LedgerTrackCard = ({ track }: { track: T0LedgerTrack }) => {
+  const prefix = track.label === '短线台账' ? 'T' : '中';
+  return (
+    <div className="rounded-lg border border-border/30 bg-black/10 dark:bg-white/5 px-2 py-1.5">
+      <div className="flex items-center justify-between gap-1">
+        <span className="text-[10px] font-bold text-foreground">{track.label}</span>
+        <span className="truncate text-[9px] font-semibold text-primary">
+          {track.direction}
+          {track.score != null ? ` · ${track.score.toFixed(0)}` : ''}
+        </span>
+      </div>
+      {track.state === 'active' ? (
+        <div className="mt-1 grid grid-cols-[42px_minmax(0,1fr)] gap-x-1 gap-y-0.5 text-[9px] leading-tight">
+          <span className="text-muted-text">{prefix}入</span><span className="min-w-0 text-foreground/90 break-words">{track.entry}</span>
+          <span className="text-muted-text">{prefix}防</span><span className="min-w-0 text-amber-400 break-words">{track.stop}</span>
+          <span className="text-muted-text">{prefix}标</span><span className="min-w-0 text-danger/90 break-words">{track.target}</span>
+          {track.risk ? <><span className="text-muted-text">{prefix}险</span><span className="min-w-0 text-muted-text break-words">{track.risk}</span></> : null}
+        </div>
+      ) : null}
+      <p className={`text-[9px] leading-tight text-muted-text ${track.state === 'active' ? 'mt-1 line-clamp-2' : 'mt-1.5'}`}>
+        {track.detail}
+      </p>
+    </div>
+  );
+};
+
 // 实时行情 3s 轮询时仅目标卡片的 quote 引用变化：React.memo 让其余卡片跳过整卡重渲染，
 // 500+ 只盯盘场景下避免每次轮询全量重建 DOM 与信号计算
 const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
@@ -149,6 +152,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
   quote,
   engineSignal,
   tracked = false,
+  locked = false,
   turnoverAlertPct = null,
   exitAlertPct = null,
   hasActiveAlert = false,
@@ -374,14 +378,18 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
   const mediumScoreColor = engineSignal?.medium_score != null
     ? (engineSignal.medium_score >= 62 ? '#ef4444' : engineSignal.medium_score <= 38 ? '#10b981' : '#f59e0b')
     : '#6b7280';
+  const positionLedger = useMemo(
+    () => buildT0PositionLedger({ quote, signal, engineSignal, locked, tracked }),
+    [quote, signal, engineSignal, locked, tracked],
+  );
 
   return (
     <>
     <div
       ref={cardRef}
       onMouseMove={handleMouseMove}
-      onMouseEnter={() => klineApi.prefetchMultiPeriodKLine?.(code, { periods: ['1min', 'day'], withAnnotations: true })}
-      onTouchStart={() => klineApi.prefetchMultiPeriodKLine?.(code, { periods: ['1min', 'day'], withAnnotations: true })}
+      onMouseEnter={() => klineApi.prefetchMultiPeriodKLine?.(code, { periods: ['1min', 'day'], withAnnotations: false, fast: true })}
+      onTouchStart={() => klineApi.prefetchMultiPeriodKLine?.(code, { periods: ['1min', 'day'], withAnnotations: false, fast: true })}
       data-testid="t0-card"
       data-code={code}
       className={`group relative flex flex-col gap-2 p-3.5 rounded-xl bg-surface/60 backdrop-blur-md border
@@ -460,8 +468,8 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
                 ? 'bg-danger/20 text-danger ring-danger/40 animate-pulse font-bold'
                 : 'bg-danger/10 text-danger/80 ring-danger/20 hover:bg-danger/20'
             }`}
+            data-tooltip={`点击单独设置 ${quote?.stockName || code} 离场%个点 (当前: ±${effectiveExitPct}%)`}
             aria-label={`点击单独设置 ${quote?.stockName || code} 离场%个点 (当前: ±${effectiveExitPct}%)`}
-            title={`点击单独设置 ${quote?.stockName || code} 离场%个点 (当前: ±${effectiveExitPct}%)`}
           >
             {isExitReached ? '⚠ 离场 ' : '离场 '}{effectiveExitPct}%
           </button>
@@ -499,8 +507,8 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
               <span
                 className="font-mono font-semibold"
                 style={{ color: mediumScoreColor }}
+                data-tooltip={`中期评分 ${engineSignal.medium_score.toFixed(0)}${engineSignal.medium_adjustments && Object.keys(engineSignal.medium_adjustments).length > 0 ? `（5日权重校准 ${Object.entries(engineSignal.medium_adjustments).map(([k, v]) => `${k}${v >= 0 ? '+' : ''}${v}`).join(' · ')}）` : ''}`}
                 aria-label={`中期评分 ${engineSignal.medium_score.toFixed(0)}${engineSignal.medium_adjustments && Object.keys(engineSignal.medium_adjustments).length > 0 ? `（5日权重校准 ${Object.entries(engineSignal.medium_adjustments).map(([k, v]) => `${k}${v >= 0 ? '+' : ''}${v}`).join(' · ')}）` : ''}`}
-                title={`中期评分 ${engineSignal.medium_score.toFixed(0)}${engineSignal.medium_adjustments && Object.keys(engineSignal.medium_adjustments).length > 0 ? `（5日权重校准 ${Object.entries(engineSignal.medium_adjustments).map(([k, v]) => `${k}${v >= 0 ? '+' : ''}${v}`).join(' · ')}）` : ''}`}
               >
                 中{engineSignal.medium_score.toFixed(0)}
               </span>
@@ -510,6 +518,12 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           </div>
         </div>
       )}
+
+      {/* ── 短线/长线双周期台账：为每只监控股固定输出入场、防守、目标与风险 ── */}
+      <div data-testid="t0-position-ledger" className="relative z-10 grid grid-cols-1 gap-1.5">
+        <LedgerTrackCard track={positionLedger.shortTerm} />
+        <LedgerTrackCard track={positionLedger.longTerm} />
+      </div>
 
       {/* ── 每卡实时做T推荐 ─────────────────────────────────────── */}
       {signal && signalStyle && (
@@ -872,7 +886,9 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
 
   // Poll real-time quotes every 5 seconds for faster T0 reaction
   const { data: quotesData } = useSWR(
-    t0Watchlist.length > 0 ? ['t0-realtime-quotes', t0Watchlist.join(',')] : null,
+    t0Watchlist.length > 0 && !effectiveCollapsed
+      ? ['t0-realtime-quotes', t0Watchlist.join(',')]
+      : null,
     () => klineApi.getRealtimeQuotesBatch(t0Watchlist),
     {
       refreshInterval: (latest) =>
@@ -895,7 +911,9 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
 
   // 引擎评分列：本系统日线多周期信号
   const { data: engineSignalsData } = useSWR(
-    t0Watchlist.length > 0 ? ['t0-engine-signals', t0Watchlist.join(',')] : null,
+    t0Watchlist.length > 0 && !effectiveCollapsed
+      ? ['t0-engine-signals', t0Watchlist.join(',')]
+      : null,
     () => stocksApi.getEngineSignals(t0Watchlist),
     {
       refreshInterval: 10 * 60 * 1000,
@@ -929,7 +947,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     if (alertRulesData?.items) {
       alertRulesData.items.forEach((rule) => {
         if (rule.enabled && rule.target) {
-          const norm = rule.target.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+          const norm = rule.target.toUpperCase().replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, '');
           const list = map.get(norm) || [];
           list.push(rule);
           map.set(norm, list);
@@ -1144,9 +1162,9 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                 data-t0-scroll-region 
                 className="md:pr-1"
               >
-                <div className="flex md:grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-4 overflow-x-auto snap-x snap-mandatory md:snap-none md:overflow-x-visible pb-2 md:pb-0 -mx-1 px-1 md:mx-0 md:px-0">
+                <div data-testid="t0-card-grid" className="flex md:grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4 overflow-x-auto snap-x snap-mandatory md:snap-none md:overflow-x-visible pb-2 md:pb-0 -mx-1 px-1 md:mx-0 md:px-0">
                   {sortedCodes.map((code) => {
-                    const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+                    const normCode = code.toUpperCase().replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, '');
                     const rules = activeAlertsMap.get(normCode) || [];
                     return (
                       <div key={code} className="snap-start shrink-0 w-[85%] min-w-[270px] max-w-[340px] md:w-auto md:min-w-0 md:max-w-none">

@@ -6,6 +6,7 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'gradient' | 'danger' | 'danger-subtle' | 'settings-primary' | 'settings-secondary' | 'action-primary' | 'action-secondary' | 'home-action-ai' | 'home-action-report';
   size?: 'xsm' | 'sm' | 'md' | 'lg' | 'xl';
   isLoading?: boolean;
+  danger?: boolean;
   /** Custom loading text. */
   loadingText?: string;
   glow?: boolean;
@@ -48,6 +49,7 @@ export const Button: React.FC<ButtonProps> = ({
   isLoading = false,
   loadingText,
   glow = false,
+  danger = false,
   className = '',
   disabled,
   type = 'button',
@@ -66,7 +68,7 @@ export const Button: React.FC<ButtonProps> = ({
         'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan/15 focus-visible:ring-offset-0',
         'disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 disabled:transform-none',
         BUTTON_SIZE_STYLES[size],
-        BUTTON_VARIANT_STYLES[variant],
+        BUTTON_VARIANT_STYLES[danger ? 'danger' : variant],
         glowStyles,
         className,
       )}

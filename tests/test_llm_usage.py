@@ -1811,7 +1811,7 @@ class TestLLMUsageMigration(unittest.TestCase):
         )
 
     def test_existing_sqlite_table_gets_missing_columns_idempotently(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             db_path = Path(tmpdir) / "legacy.sqlite"
             self._create_legacy_usage_db(db_path)
 
@@ -1822,7 +1822,7 @@ class TestLLMUsageMigration(unittest.TestCase):
             self._assert_all_telemetry_columns(db_path)
 
     def test_existing_sqlite_table_gets_partial_missing_columns(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             db_path = Path(tmpdir) / "legacy.sqlite"
             self._create_legacy_usage_db(
                 db_path,
@@ -1839,7 +1839,7 @@ class TestLLMUsageMigration(unittest.TestCase):
             self._assert_all_telemetry_columns(db_path)
 
     def test_existing_sqlite_table_with_all_telemetry_columns_is_noop(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             db_path = Path(tmpdir) / "legacy.sqlite"
             self._create_legacy_usage_db(
                 db_path,
@@ -1852,7 +1852,7 @@ class TestLLMUsageMigration(unittest.TestCase):
             self._assert_all_telemetry_columns(db_path)
 
     def test_existing_sqlite_table_ignores_concurrent_duplicate_column(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             db_path = Path(tmpdir) / "legacy.sqlite"
             self._create_legacy_usage_db(db_path)
 
@@ -1896,7 +1896,7 @@ class TestLLMUsageMigration(unittest.TestCase):
             self._assert_all_telemetry_columns(db_path)
 
     def test_existing_sqlite_table_retries_locked_column_backfill(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
             db_path = Path(tmpdir) / "legacy.sqlite"
             self._create_legacy_usage_db(db_path)
 

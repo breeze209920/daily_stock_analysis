@@ -23,6 +23,9 @@ from src.services.quant.quant_data_engine import QuantDataEngine
 
 logger = logging.getLogger(__name__)
 
+# 仓库根目录：data 目录一律相对仓库根解析，避免线程/进程 CWD 变化时写到别处。
+ROOT = Path(__file__).resolve().parent.parent.parent
+
 # 五维综合分权重（tech 35% / fundamental 20% / sentiment 10% / risk 15% / market_env 20%）。
 # 与仓内其它"综合分"不同：此处按 coverage 归一化（见 composite_score 计算），
 # 缺失维度会同时退出分子与分母，不会只因"没数据"就把名次压低。
@@ -102,7 +105,7 @@ class QuantScreeningService:
                                ("tech_score", "fundamental_score", "sentiment_score", "risk_score")},
             })
         try:
-            out_path = Path("data/screening_candidates.json")
+            out_path = ROOT / "data" / "screening_candidates.json"
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(json.dumps({
                 "date": datetime.now().strftime("%Y-%m-%d"),

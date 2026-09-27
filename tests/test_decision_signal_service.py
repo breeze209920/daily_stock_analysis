@@ -26,6 +26,7 @@ def test_service_imports_without_api_bootstrap() -> None:
         [
             sys.executable,
             "-c",
+            f"import sys; sys.path.insert(0, {str(repo_root)!r}); "
             "from src.services.decision_signal_service import DecisionSignalService; "
             "print(DecisionSignalService.__name__)",
         ],

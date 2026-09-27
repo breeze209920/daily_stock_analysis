@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { formatDateTimeIntl } from '../../utils/format';
 import { motion } from 'motion/react';
 import {
   Activity,
@@ -181,6 +182,11 @@ const IndexCard: React.FC<{ idx: MarketReviewIndexItem; period: PeriodKey }> = (
       {isPeriodDataMissing
         ? <div className="text-[10px] text-muted-text/50 text-center py-1">{PERIOD_LABELS[period]}数据暂无（需重新运行复盘）</div>
         : sparkScores.length >= 2 ? <div className="flex justify-center"><MiniSparkline scores={sparkScores} color={arcColor} /></div> : null}
+      {period === 'day' && idx.kline ? (
+        <div className="text-[10px] text-muted-text">
+          近3日：{idx.kline.up_days}涨 {idx.kline.down_days}跌
+        </div>
+      ) : null}
       <div>
         <div className="flex items-center justify-between text-[10px] text-muted-text mb-0.5">
           <span>技术评分</span>
@@ -191,8 +197,15 @@ const IndexCard: React.FC<{ idx: MarketReviewIndexItem; period: PeriodKey }> = (
         </div>
       </div>
       <div className="flex flex-wrap gap-1">
-        {macdLabel && <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${macdClass}`}>MACD {macdLabel}</span>}
+        {macdLabel && (
+          <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${macdClass}`}>
+            MACD <span>{macdLabel}</span>
+          </span>
+        )}
         {idx.rsi_6 !== undefined && <span className="inline-flex px-1.5 py-0.5 rounded border text-[10px] bg-muted/30 text-muted-text border-border/30">RSI6 {idx.rsi_6.toFixed(1)}</span>}
+      </div>
+      <div className="text-[10px] font-mono text-muted-text">
+        MA5 {idx.ma5?.toFixed(1) ?? '—'} · MA10 {idx.ma10?.toFixed(1) ?? '—'} · MA20 {idx.ma20?.toFixed(1) ?? '—'}
       </div>
       <div className="flex gap-1.5 text-[10px]">
         <span className="text-green-500">支撑 {(idx.support_levels ?? []).slice(0, 2).join('/') || '—'}</span>
@@ -237,6 +250,11 @@ const SectorHeatTable: React.FC<{
           </button>
         ))}
       </div>
+      {sectorRotation?.[tab]?.top?.[0] || sectorRotation?.[tab]?.bottom?.[0] ? (
+        <div className="mb-2 text-[10px] text-muted-text">
+          领涨：{sectorRotation?.[tab]?.top?.[0]?.name || '—'} · 领跌：{sectorRotation?.[tab]?.bottom?.[0]?.name || '—'}
+        </div>
+      ) : null}
       {items.length === 0
         ? <div className="text-xs text-muted-text/60 italic text-center py-3 rounded-xl border border-dashed border-border/40">板块数据暂不可用</div>
         : (
@@ -293,6 +311,11 @@ export const MarketReviewDashboard: React.FC<MarketReviewDashboardProps> = ({
 
   return (
     <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: 'easeOut' }} className="flex flex-col gap-3">
+      {indexReview?.summary ? (
+        <div className="rounded-lg border border-border/40 bg-background/40 px-3 py-2 text-[11px] leading-relaxed text-muted-text">
+          {indexReview.summary}
+        </div>
+      ) : null}
       {/* 顶部：周期切换器 + 时间戳 */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex gap-1">
@@ -305,7 +328,7 @@ export const MarketReviewDashboard: React.FC<MarketReviewDashboardProps> = ({
         </div>
         {collectedAt && (
           <span className="text-[10px] text-muted-text/70 shrink-0">
-            {new Date(collectedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+            {formatDateTimeIntl(collectedAt, { locale: 'zh-CN', fields: { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }, empty: '' })}
           </span>
         )}
       </div>

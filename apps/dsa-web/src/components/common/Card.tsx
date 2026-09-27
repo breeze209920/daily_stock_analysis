@@ -37,7 +37,7 @@ export const Card: React.FC<CardProps> = ({
     default: 'terminal-card',
     bordered: 'terminal-card',
     gradient: 'gradient-border-card',
-    glass: 'relative overflow-hidden backdrop-blur-xl bg-background/30 dark:bg-black/20 border border-white/20 dark:border-white/10 shadow-[0_8px_32px_0_rgba(0,0,0,0.1)] dark:shadow-[0_8px_32px_0_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:inset-0 before:bg-gradient-to-br before:from-white/10 before:to-transparent before:opacity-0 hover:before:opacity-100 before:transition-opacity',
+    glass: 'relative overflow-hidden backdrop-blur-xl bg-background/30 dark:bg-black/20 border border-border/50 dark:border-white/10 shadow-[0_8px_32px_0_rgba(0,0,0,0.1)] dark:shadow-[0_8px_32px_0_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:inset-0 before:bg-gradient-to-br before:from-white/10 before:to-transparent before:opacity-0 hover:before:opacity-100 before:transition-opacity',
   };
 
   const hoverStyles = hoverable ? 'terminal-card-hover cursor-pointer' : '';

@@ -1,5 +1,6 @@
 import axios, { type AxiosRequestConfig } from 'axios';
 import { API_BASE_URL } from '../utils/constants';
+import { getDeviceMachineCode } from '../utils/deviceIdentity';
 import { attachParsedApiError } from './error';
 import { useGlobalAlertStore } from '../stores/globalAlertStore';
 
@@ -10,6 +11,14 @@ const apiClient = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
+});
+
+apiClient.interceptors.request.use((config) => {
+  const machineCode = getDeviceMachineCode();
+  if (machineCode) {
+    config.headers.set('X-Device-Machine-Code', machineCode);
+  }
+  return config;
 });
 
 // ─── 网络故障韧性策略 ──────────────────────────────────────────────────────
@@ -44,6 +53,33 @@ let lastNetworkAlertShownAt = 0;
 // 连续多次失败后弹一次登录提示，避免「界面可用但写操作全部静默失效」。
 const MAX_SILENT_401_BEFORE_ALERT = 3;
 let consecutiveSilent401s = 0;
+const PLATFORM_SESSION_401_ERRORS = new Set([
+  'platform_session_invalid',
+  'platform_session_expired',
+  'platform_session_stale',
+  'platform_user_inactive',
+  'platform_unauthorized',
+  'platform_access_expired',
+]);
+type PlatformSessionRefreshHandler = () => Promise<boolean>;
+let platformSessionRefreshHandler: PlatformSessionRefreshHandler | null = null;
+
+/** Register the AuthProvider's canonical platform-session refresh path. */
+export function setPlatformSessionRefreshHandler(
+  handler: PlatformSessionRefreshHandler | null,
+) {
+  platformSessionRefreshHandler = handler;
+}
+
+/** Refresh the canonical platform session from non-Axios transports such as SSE. */
+export async function refreshPlatformSession(): Promise<boolean> {
+  if (!platformSessionRefreshHandler) return false;
+  try {
+    return await platformSessionRefreshHandler();
+  } catch {
+    return false;
+  }
+}
 
 const sleep = (ms: number) => new Promise((resolve) => globalThis.setTimeout(resolve, ms));
 
@@ -149,25 +185,43 @@ apiClient.interceptors.response.use(
     if (error.response?.status === 401) {
       const errType = error.response.data?.error;
 
+      if (PLATFORM_SESSION_401_ERRORS.has(errType)) {
+        if (
+          platformSessionRefreshHandler
+          && config
+          && !config.__platformAuthRetried
+        ) {
+          config.__platformAuthRetried = true;
+          try {
+            if (await platformSessionRefreshHandler()) {
+              return apiClient.request(config);
+            }
+          } catch {
+            // The AuthProvider owns user-facing routing state.
+          }
+        }
+        attachParsedApiError(error);
+        return Promise.reject(error);
+      }
+
+      // Missing credentials are already handled by the route guard and auth
+      // bootstrap. Do not add a second modal on top of the login redirect.
+      if (errType === 'no_token') {
+        attachParsedApiError(error);
+        return Promise.reject(error);
+      }
+
       if (isSilent) {
         // 后台轮询静默 401：单次竞态（如首页预拉先于登录）不打断用户；
         // 连续失败达到阈值说明会话已失效，弹一次登录提示。
         consecutiveSilent401s += 1;
         if (consecutiveSilent401s >= MAX_SILENT_401_BEFORE_ALERT) {
           consecutiveSilent401s = 0;
-          useGlobalAlertStore
-            .getState()
-            .showAlert(errType === 'no_token' ? 'no_token' : 'token_expired');
+          useGlobalAlertStore.getState().showAlert('token_expired');
         }
       } else {
         consecutiveSilent401s = 0;
-        const store = useGlobalAlertStore.getState();
-
-        if (errType === 'no_token') {
-          store.showAlert('no_token');
-        } else {
-          store.showAlert('token_expired');
-        }
+        useGlobalAlertStore.getState().showAlert('token_expired');
       }
 
       // 停止自动重定向，将其交给弹窗组件内处理

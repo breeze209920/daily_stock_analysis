@@ -13,6 +13,7 @@
 import copy
 import logging
 import uuid
+from collections.abc import Mapping
 from typing import Any, Callable, Dict, List, Optional
 
 from src.market_phase_summary import extract_market_phase_summary
@@ -61,6 +62,7 @@ class AnalysisService:
         query_source: str = "api",
         portfolio_context: Optional[Dict[str, Any]] = None,
         report_language: Optional[str] = None,
+        config: Optional[Any] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         执行股票分析
@@ -100,7 +102,7 @@ class AnalysisService:
                 )
 
             # 获取配置
-            config = get_config()
+            config = config or get_config()
             normalized_report_language = normalize_report_language(report_language, default="")
             if normalized_report_language:
                 config = copy.copy(config)
@@ -190,6 +192,13 @@ class AnalysisService:
         trace_id = diagnostic_context.trace_id if diagnostic_context is not None else query_id
         diagnostic_snapshot = diagnostic_context.snapshot() if diagnostic_context is not None else None
         diagnostic_context_snapshot = getattr(result, "diagnostic_context_snapshot", None)
+        comprehensive_analysis = getattr(result, "comprehensive_analysis", None)
+        if not isinstance(comprehensive_analysis, Mapping) and isinstance(diagnostic_context_snapshot, dict):
+            enhanced_context = diagnostic_context_snapshot.get("enhanced_context")
+            if isinstance(enhanced_context, Mapping):
+                candidate = enhanced_context.get("comprehensive_analysis")
+                if isinstance(candidate, Mapping):
+                    comprehensive_analysis = dict(candidate)
         market_phase_summary = extract_market_phase_summary(diagnostic_context_snapshot)
         if isinstance(diagnostic_context_snapshot, dict):
             context_snapshot = dict(diagnostic_context_snapshot)
@@ -241,7 +250,12 @@ class AnalysisService:
                 "technical_analysis": result.technical_analysis,
                 "fundamental_analysis": result.fundamental_analysis,
                 "risk_warning": result.risk_warning,
-            }
+            },
+            "comprehensive_analysis": (
+                dict(comprehensive_analysis)
+                if isinstance(comprehensive_analysis, Mapping)
+                else None
+            ),
         }
 
         return {

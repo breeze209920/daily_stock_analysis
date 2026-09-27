@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import type { TaskInfo } from '../types/analysis';
-import { useGlobalAlertStore } from '../stores/globalAlertStore';
 import { useTaskStream } from './useTaskStream';
 
 type UseDashboardLifecycleOptions = {
@@ -124,7 +123,6 @@ export function useDashboardLifecycle({
     onAuthRequired: () => {
       // 未登录/会话过期：停止重连并引导登录，避免持续刷连接
       console.warn('SSE connection rejected (auth required), stopped reconnecting');
-      useGlobalAlertStore.getState().showAlert('no_token');
     },
     enabled,
   });

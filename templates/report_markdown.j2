@@ -83,6 +83,32 @@
 | 💼 **{{ labels.has_position_label }}** | {{ pos_advice.get('has_position', labels.continue_holding) }} |
 {% endif %}
 
+{% set comprehensive = result.comprehensive_analysis or {} %}
+{% if comprehensive %}
+{% set ca_overall = comprehensive.get('overall') or {} %}
+{% set ca_recommendation = comprehensive.get('recommendation') or {} %}
+{% set ca_dimensions = comprehensive.get('dimensions') or {} %}
+### {% if report_language == 'en' %}Cross-Dimension Assessment{% elif report_language == 'ko' %}다차원 종합 평가{% else %}多维综合研判{% endif %}
+
+| {% if report_language == 'en' %}Item{% elif report_language == 'ko' %}항목{% else %}项目{% endif %} | {% if report_language == 'en' %}Value{% elif report_language == 'ko' %}값{% else %}结果{% endif %} |
+|------|------|
+| {% if report_language == 'en' %}Overall score{% elif report_language == 'ko' %}종합 점수{% else %}综合评分{% endif %} | **{{ ca_overall.get('score', 'N/A') }}/100** |
+| {% if report_language == 'en' %}Direction{% elif report_language == 'ko' %}방향{% else %}综合方向{% endif %} | {{ ca_overall.get('direction_label') or ca_overall.get('direction', 'unknown') }} |
+| {% if report_language == 'en' %}Confidence{% elif report_language == 'ko' %}신뢰도{% else %}置信度{% endif %} | {{ ca_overall.get('confidence_label') or ca_overall.get('confidence', 'N/A') }} |
+| {% if report_language == 'en' %}Coverage{% elif report_language == 'ko' %}커버리지{% else %}数据覆盖{% endif %} | {{ ((ca_overall.get('coverage') or 0) * 100) | round | int }}% |
+| {% if report_language == 'en' %}Action baseline{% elif report_language == 'ko' %}행동 기준{% else %}系统操作基准{% endif %} | **{{ ca_recommendation.get('label', 'N/A') }}** |
+| {% if report_language == 'en' %}Position{% elif report_language == 'ko' %}권장 비중{% else %}建议仓位{% endif %} | {{ ca_recommendation.get('position', 'N/A') }} |
+
+{% for dimension_key, dimension in ca_dimensions.items() %}
+- **{{ dimension.get('label', dimension_key) }}**: {{ dimension.get('score', 'N/A') }}/100 · {{ dimension.get('direction_label') or dimension.get('direction', 'unknown') }} · {{ dimension.get('summary', '') }}
+{% endfor %}
+
+> **{% if report_language == 'en' %}Thesis{% elif report_language == 'ko' %}판단 근거{% else %}综合判断{% endif %}**: {{ ca_recommendation.get('thesis', '') }}
+{% if ca_recommendation.get('hard_vetoes') %}
+> **{% if report_language == 'en' %}Hard risks{% elif report_language == 'ko' %}경성 위험{% else %}硬性风险{% endif %}**: {{ ca_recommendation.get('hard_vetoes') | join('；') }}
+{% endif %}
+{% endif %}
+
 {{ market_snapshot(result) }}
 
 {% if data_persp %}

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TrackedPredictionsPanel } from '../TrackedPredictionsPanel';
 import { trackedPredictionsApi } from '../../../api/trackedPredictions';
 import { klineApi } from '../../../api/kline';
+import { Modal } from '../../common';
 
 vi.mock('../../../api/trackedPredictions', () => ({
   trackedPredictionsApi: {
@@ -162,7 +163,10 @@ describe('TrackedPredictionsPanel', () => {
     vi.mocked(trackedPredictionsApi.getTrackedPredictions).mockResolvedValue(predictions as never);
     vi.mocked(klineApi.getRealtimeQuotesBatch).mockResolvedValue({ items: [], total: 0, fetchedAt: 'x' } as never);
     vi.mocked(trackedPredictionsApi.deleteTrackedPrediction).mockResolvedValue({} as never);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(Modal, 'confirm').mockImplementation((config: any) => {
+      config.onOk?.();
+      return {} as any;
+    });
 
     render(<TrackedPredictionsPanel />);
     await screen.findByText('贵州茅台');

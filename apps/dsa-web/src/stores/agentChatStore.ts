@@ -53,6 +53,7 @@ type StreamFailureEvent = {
   content?: string;
   error?: unknown;
   message?: unknown;
+  session_id?: string;
 };
 
 function getFirstMeaningfulStreamError(...candidates: Array<unknown>): unknown {
@@ -243,6 +244,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
     set({ abortController: ac });
 
     const streamSessionId = payload.session_id || storeSessionId;
+    let resolvedSessionId = streamSessionId;
     const skillNames = meta?.skillNames?.length
       ? meta.skillNames
       : [meta?.skillName ?? '通用'];
@@ -292,6 +294,9 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
         if (event.type === 'done') {
           receivedDoneEvent = true;
           const doneEvent = event as unknown as StreamFailureEvent;
+          if (doneEvent.session_id?.trim()) {
+            resolvedSessionId = doneEvent.session_id.trim();
+          }
           if (doneEvent.success === false) {
             throw getStreamFailureError(doneEvent, '大模型调用出错，请检查 API Key 配置');
           }
@@ -350,6 +355,12 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
 
       if (shouldAppend) {
         set((s) => ({
+          sessionId: resolvedSessionId,
+          sessions: s.sessions.map((item) => (
+            item.session_id === streamSessionId && resolvedSessionId !== streamSessionId
+              ? { ...item, session_id: resolvedSessionId }
+              : item
+          )),
           messages: [
             ...s.messages,
             {
@@ -364,6 +375,7 @@ export const useAgentChatStore = create<AgentChatState & AgentChatActions>((set,
             },
           ],
         }));
+        localStorage.setItem(STORAGE_KEY_SESSION, resolvedSessionId);
       }
 
       if (currentRoute !== '/chat') {

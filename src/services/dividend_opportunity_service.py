@@ -18,7 +18,7 @@
 import concurrent.futures
 import logging
 from datetime import date, datetime, timedelta
-from threading import RLock
+from threading import Event, RLock
 from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,26 @@ class DividendOpportunityService:
     def __init__(self, cache_ttl: float = CACHE_TTL_SECONDS):
         self.cache_ttl = cache_ttl
         self._cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._inflight: Dict[str, Event] = {}
         self._lock = RLock()
+
+    @staticmethod
+    def _fallback_result(code: str, stock_name: Optional[str] = None) -> Dict[str, Any]:
+        return {
+            "stock_code": code,
+            "stock_name": stock_name or code,
+            "has_dividend_opportunity": False,
+            "is_near_term_3d": False,
+            "dividend_type": "数据暂缺",
+            "dividend_amount_text": "暂无分红数据",
+            "dividend_yield_pct": 0.0,
+            "ttm_cash_per_share": 0.0,
+            "harvest_condition": "暂无分红数据",
+            "record_date": None,
+            "ex_dividend_date": None,
+            "plan_text": None,
+            "updated_at": datetime.now().isoformat(timespec="seconds"),
+        }
 
     @staticmethod
     def _fetch_stock_dividend_data(code: str) -> Dict[str, Any]:
@@ -44,7 +63,7 @@ class DividendOpportunityService:
         from data_provider.fundamental_adapter import AkshareFundamentalAdapter
         adapter = AkshareFundamentalAdapter()
         try:
-            fund_data = adapter.get_fundamental_bundle(code)
+            fund_data = adapter.get_dividend_bundle(code)
             return fund_data or {}
         except Exception as e:
             logger.debug("[DividendService] 获取基本面 %s 失败: %s", code, e)
@@ -69,10 +88,25 @@ class DividendOpportunityService:
         import time
 
         now_ts = time.time()
+        owner = False
+        event: Optional[Event] = None
         with self._lock:
             cached = self._cache.get(code)
             if cached and (now_ts - cached[0] < self.cache_ttl):
                 return dict(cached[1])
+            event = self._inflight.get(code)
+            if event is None:
+                event = Event()
+                self._inflight[code] = event
+                owner = True
+
+        if not owner and event is not None:
+            event.wait(timeout=8.0)
+            with self._lock:
+                cached = self._cache.get(code)
+                if cached and (now_ts - cached[0] < self.cache_ttl):
+                    return dict(cached[1])
+            return self._fallback_result(code, stock_name)
 
         try:
             fund = self._fetch_stock_dividend_data(code)
@@ -199,21 +233,15 @@ class DividendOpportunityService:
 
         except Exception as e:
             logger.warning("[DividendService] 计算股票 %s 红利机会失败: %s", code, e, exc_info=True)
-            return {
-                "stock_code": code,
-                "stock_name": stock_name or code,
-                "has_dividend_opportunity": False,
-                "is_near_term_3d": False,
-                "dividend_type": "数据暂缺",
-                "dividend_amount_text": "暂无分红数据",
-                "dividend_yield_pct": 0.0,
-                "ttm_cash_per_share": 0.0,
-                "harvest_condition": "暂无分红数据",
-                "record_date": None,
-                "ex_dividend_date": None,
-                "plan_text": None,
-                "updated_at": datetime.now().isoformat(timespec="seconds"),
-            }
+            fallback = self._fallback_result(code, stock_name)
+            with self._lock:
+                self._cache[code] = (now_ts, fallback)
+            return fallback
+        finally:
+            if owner and event is not None:
+                with self._lock:
+                    self._inflight.pop(code, None)
+                    event.set()
 
     def get_opportunities(self, codes: List[str]) -> List[Dict[str, Any]]:
         """并发批量获取多只股票红利机会。"""

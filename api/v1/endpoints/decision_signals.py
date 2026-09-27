@@ -6,9 +6,9 @@ from __future__ import annotations
 import logging
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Security
-from fastapi.security import APIKeyCookie
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from api.deps import require_admin
 from api.v1.schemas.common import ErrorResponse
 from api.v1.schemas.decision_signals import (
     DecisionSignalCreateRequest,
@@ -25,7 +25,6 @@ from api.v1.schemas.decision_signals import (
     DecisionSignalReassessResponse,
     DecisionSignalStatusUpdateRequest,
 )
-from src.auth import COOKIE_NAME, is_auth_enabled, verify_session
 from src.services.decision_signal_outcome_service import DecisionSignalOutcomeService
 from src.services.decision_signal_reassess_service import (
     DecisionSignalReassessService,
@@ -42,32 +41,7 @@ from src.services.decision_signal_service import (
 
 logger = logging.getLogger(__name__)
 
-admin_session_cookie = APIKeyCookie(
-    name=COOKIE_NAME,
-    scheme_name="AdminSessionCookie",
-    auto_error=False,
-)
-
-
-def require_admin_session(cookie: Optional[str] = Security(admin_session_cookie)) -> None:
-    """管理员会话校验：ADMIN_AUTH_ENABLED=true 时强制有效会话。
-
-    APIKeyCookie(auto_error=False) 本身不会拦截缺失的 cookie，
-    这里在路由层显式校验，保证 401 契约与静态 OpenAPI 规格一致。
-    """
-    if not is_auth_enabled():
-        return
-    if not cookie or not verify_session(cookie):
-        raise HTTPException(
-            status_code=401,
-            detail={
-                "error": "unauthorized",
-                "message": "未登录或管理员会话无效（ADMIN_AUTH_ENABLED=true 时）",
-            },
-        )
-
-
-router = APIRouter(dependencies=[Depends(require_admin_session)])
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 AUTH_RESPONSE = {
     401: {

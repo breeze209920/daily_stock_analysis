@@ -333,6 +333,8 @@ def build_local_cli_env(source: Optional[Mapping[str, str]] = None) -> Dict[str,
         if not allowed or _is_sensitive_env_name(upper):
             continue
         child_env[key] = value
+    child_env.setdefault("PYTHONIOENCODING", "utf-8")
+    child_env.setdefault("PYTHONUTF8", "1")
     return child_env
 
 
@@ -842,7 +844,6 @@ class LocalCliGenerationBackend(GenerationBackend):
                             stderr=stderr_handle,
                             cwd=cwd,
                             env=child_env,
-                            text=True,
                             shell=False,
                             **_popen_session_kwargs(),
                         )
@@ -1423,6 +1424,17 @@ class LocalCliGenerationBackend(GenerationBackend):
         if process.poll() is not None:
             return
         if os.name == "nt":
+            if isinstance(process, subprocess.Popen):
+                try:
+                    subprocess.run(
+                        ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=3,
+                        check=False,
+                    )
+                except Exception:
+                    pass
             ctrl_break = getattr(signal, "CTRL_BREAK_EVENT", None)
             if ctrl_break is not None:
                 try:

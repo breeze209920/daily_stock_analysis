@@ -188,12 +188,25 @@ class XueqiuSource(BaseSource):
         return items
 
     def _convert_code(self, code: str) -> str:
-        """转换股票代码"""
+        """转换股票代码（SH600519 → 600519.SH；北交所 BJ920748 → 920748.BJ）
+
+        北交所此前没有分支、直接返回空串，调用方 ``ts_codes=[ts_code] if ts_code else []``
+        会把北交所标的的资讯整条丢掉。
+        """
         if not code:
             return ""
-        if code.startswith("SH"):
-            return f"{code[2:]}.SH"
-        elif code.startswith("SZ"):
-            return f"{code[2:]}.SZ"
+        upper = str(code).strip().upper()
+        for prefix in ("SH", "SZ", "BJ"):
+            if upper.startswith(prefix):
+                return f"{upper[2:]}.{prefix}"
+        if upper.endswith((".SH", ".SZ", ".BJ")):
+            return upper
+        if upper.isdigit():
+            bare = upper.zfill(6)
+            from data_provider.base import is_bse_code
+
+            if is_bse_code(bare):
+                return f"{bare}.BJ"
+            return f"{bare}.SH" if bare.startswith(("6", "9")) else f"{bare}.SZ"
         return ""
 

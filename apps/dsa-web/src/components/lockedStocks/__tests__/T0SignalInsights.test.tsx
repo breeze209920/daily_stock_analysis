@@ -26,7 +26,7 @@ describe('T0SignalInsights', () => {
   it('shows loading state initially', () => {
     vi.mocked(decisionSignalsApi.getLatest).mockReturnValue(new Promise(() => {}) as never);
     render(<T0SignalInsights stockCode="600519" />);
-    expect(document.querySelector('.ant-spin')).not.toBeNull();
+    expect(document.querySelector('.animate-spin')).not.toBeNull();
   });
 
   it('shows empty message without intelligent_t0 signal', async () => {

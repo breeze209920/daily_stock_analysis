@@ -172,12 +172,12 @@ class KLinePredictor:
             return score
         if climax_flags == 1:
             detail.append("强共振但情绪升温(1旗标)，评分略降")
-            return score - 6.0
+            return max(0.0, score - 8.0)
         if climax_flags == 2:
             detail.append("强共振遇情绪高潮(2旗标)，降级中性等回踩")
-            return 52.0
+            return 50.0
         detail.append(f"强共振深度情绪高潮({climax_flags}旗标)，不宜追高，中性防守等回踩")
-        return 48.0
+        return 32.0
 
     # ────────────────────────────────────────────────────────────────────────
     # 指标计算（与 v2.0 一致）
@@ -1011,6 +1011,11 @@ class KLinePredictor:
             anchor_bias = max(anchor_bias, 0.0)
 
         # 涨跌停限制（波动率自适应：板块上限 vs EWMA 3σ 取较小者）
+        # 单位必须统一为「百分数」：resolve_price_limit_rate 返回的是比例（0.10 = ±10%），
+        # 而本函数的 daily_max_pct 与 _project_single_path 里的 ret_pct 都是百分数。
+        # 此前直接把比例当百分数用，A 股每日涨跌幅上限被压成 ±0.1%~±0.3%
+        # （线上实测 600519 预测路径每天恒为 -0.1000%）；而解析不到板块上限时的兜底
+        # 30.0 本来就是百分数、等于「不设限制」。现统一换算，兜底语义保持不变。
         limit_rate = None
         if apply_price_limit:
             try:
@@ -1018,7 +1023,7 @@ class KLinePredictor:
                 limit_rate = resolve_price_limit_rate(stock_code, stock_name)
             except Exception:
                 limit_rate = None
-        daily_max_pct = limit_rate if limit_rate is not None else 30.0
+        daily_max_pct = limit_rate * 100.0 if limit_rate is not None else 30.0
         try:
             ewma_vol = float(df["close"].pct_change().ewm(span=20, min_periods=3).std().iloc[-1])
             if np.isfinite(ewma_vol) and ewma_vol > 0:
@@ -1107,7 +1112,11 @@ class KLinePredictor:
         last_vol: float,
         rng: np.random.Generator,
     ) -> pd.DataFrame:
-        """单条路径生成：每根 K 线 = 漂移 + 均值回归 + 锚定偏置 + 噪声。"""
+        """单条路径生成：每根 K 线 = 漂移 + 均值回归 + 锚定偏置 + 噪声。
+
+        ``daily_max_pct`` 为当日涨跌幅上限（**百分数**，如 10.0 表示 ±10%）：收盘价按该
+        上限裁剪，开高低同样裁剪到同一区间，保证预测 K 线不会越过板块涨跌停。
+        """
         opens: List[float] = []
         highs: List[float] = []
         lows: List[float] = []
@@ -1127,6 +1136,18 @@ class KLinePredictor:
             wiggle = abs(float(rng.normal(0.0, noise_pct * 0.35)))
             high = max(open_price, close) * (1.0 + wiggle / 100.0)
             low = min(open_price, close) * (1.0 - wiggle / 100.0)
+
+            # 开盘/最高/最低同样受当日涨跌停约束：此前只裁 close，跳空与影线可以越过板块
+            # 上限（相邻两根 K 线看起来就是「当天涨跌幅无限」）。裁剪后重新满足 OHLC 物理
+            # 约束（high >= max(open, close)、low <= min(open, close)）。
+            upper_band = prev_close * (1.0 + daily_max_pct / 100.0)
+            lower_band = prev_close * (1.0 - daily_max_pct / 100.0)
+            open_price = min(max(open_price, lower_band), upper_band)
+            close = min(max(close, lower_band), upper_band)
+            high = min(max(high, lower_band), upper_band)
+            low = min(max(low, lower_band), upper_band)
+            high = max(high, open_price, close)
+            low = min(low, open_price, close)
 
             volume = last_vol * (0.85 + 0.3 * float(rng.random())) if last_vol > 0 else 0.0
 

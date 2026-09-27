@@ -545,13 +545,15 @@ class AsyncDataSourceAdapter(ABC):
 
         code = code.zfill(6)
 
-        # 根据代码判断交易所
-        if code.startswith(('60', '68', '90')):
+        # 根据代码判断交易所（北交所含 430/920/83x/87x/88x，复用 is_bse_code）
+        from data_provider.base import is_bse_code
+
+        if is_bse_code(code):
+            return f"{code}.BJ"
+        elif code.startswith(('60', '68', '90')):
             return f"{code}.SH"
         elif code.startswith(('00', '30', '20')):
             return f"{code}.SZ"
-        elif code.startswith(('8', '4')):
-            return f"{code}.BJ"
         else:
             return f"{code}.SZ"
 

@@ -5,9 +5,6 @@ import { SidebarNav } from '../SidebarNav';
 
 const mockLogout = vi.fn().mockResolvedValue(undefined);
 const mockGetAlphaSiftStatus = vi.fn().mockResolvedValue({ enabled: false, available: false, installSpecIsDefault: false });
-const mockThemeToggle = vi.fn(({ collapsed }: { collapsed?: boolean }) => (
-  <button type="button">{collapsed ? '切换主题(折叠)' : '切换主题'}</button>
-));
 
 const completionBadgeState = { value: true };
 
@@ -29,10 +26,6 @@ vi.mock('../../../api/alphasift', () => ({
   alphasiftApi: {
     getStatus: () => mockGetAlphaSiftStatus(),
   },
-}));
-
-vi.mock('../../theme/ThemeToggle', () => ({
-  ThemeToggle: (props: { collapsed?: boolean }) => mockThemeToggle(props),
 }));
 
 describe('SidebarNav', () => {
@@ -71,7 +64,7 @@ describe('SidebarNav', () => {
 
     await screen.findByRole('link', { name: '选股' });
     const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
-    expect(hrefs.slice(0, 5)).toEqual(['/', '/chat', '/screening', '/playbook', '/grid']);
+    expect(hrefs.slice(0, 5)).toEqual(['/', '/chat', '/screening', '/portfolio', '/sim']);
   });
 
   it('refreshes the screening navigation item after any config save event', async () => {
@@ -114,41 +107,65 @@ describe('SidebarNav', () => {
     expect(screen.queryByTestId('chat-completion-badge')).not.toBeInTheDocument();
   });
 
-  it('renders the collapsed theme toggle variant when the sidebar is collapsed', () => {
+  it('does not render theme or language controls in the sidebar', () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <SidebarNav collapsed />
       </MemoryRouter>,
     );
 
-    expect(mockThemeToggle).toHaveBeenCalledWith(
-      expect.objectContaining({ variant: 'nav', collapsed: true }),
-    );
-    expect(screen.getByRole('button', { name: '切换主题(折叠)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /切换主题/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /切换界面语言/ })).not.toBeInTheDocument();
   });
 
-  it('renders the alerts navigation item and marks it active', () => {
+  it('shows collapsed navigation labels in a portal tooltip', async () => {
     render(
-      <MemoryRouter initialEntries={['/alerts']}>
+      <MemoryRouter initialEntries={['/']}>
+        <SidebarNav collapsed variant="rail" />
+      </MemoryRouter>,
+    );
+
+    const homeLink = screen.getByRole('link', { name: '首页' });
+    fireEvent.mouseEnter(homeLink.parentElement as HTMLElement);
+
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).toHaveTextContent('首页');
+    expect(tooltip.parentElement).toBe(document.body);
+  });
+
+  it('renders the tools navigation item and marks it active', () => {
+    render(
+      <MemoryRouter initialEntries={['/tools']}>
         <SidebarNav />
       </MemoryRouter>,
     );
 
-    const alertsLink = screen.getByRole('link', { name: '告警' });
-    expect(alertsLink).toHaveAttribute('href', '/alerts');
-    expect(alertsLink).toHaveClass('font-medium');
+    const toolsLink = screen.getByRole('link', { name: '工具' });
+    expect(toolsLink).toHaveAttribute('href', '/tools');
+    expect(toolsLink).toHaveClass('font-medium');
   });
 
-  it('renders the AI signals navigation item and marks it active', () => {
+  it('keeps the trading platform inside tools instead of a separate navigation item', () => {
     render(
-      <MemoryRouter initialEntries={['/decision-signals']}>
+      <MemoryRouter initialEntries={['/tools']}>
         <SidebarNav />
       </MemoryRouter>,
     );
 
-    const signalsLink = screen.getByRole('link', { name: '决策 / 信号' });
-    expect(signalsLink).toHaveAttribute('href', '/decision-signals');
-    expect(signalsLink).toHaveClass('font-medium');
+    expect(screen.getByRole('link', { name: '工具' })).toHaveAttribute('href', '/tools');
+    expect(screen.queryByRole('link', { name: '交易平台' })).not.toBeInTheDocument();
+  });
+
+  it('renders the simulated trading navigation item and marks it active', () => {
+    render(
+      <MemoryRouter initialEntries={['/sim']}>
+        <SidebarNav />
+      </MemoryRouter>,
+    );
+
+    const simLink = screen.getByRole('link', { name: '模拟量化交易' });
+    expect(simLink).toHaveAttribute('href', '/sim');
+    expect(simLink).toHaveClass('font-medium');
   });
 
   it('opens the logout confirmation and confirms logout', async () => {

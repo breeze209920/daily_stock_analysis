@@ -128,10 +128,9 @@ describe('T0TradingPredictionDock', () => {
 
     expect(screen.getByText('T+0 个股交易分析与预测 DOCK')).toBeInTheDocument();
     expect(screen.getByText('实时监控 (≤5s)')).toBeInTheDocument();
-    expect(screen.getByText('+¥8,430')).toBeInTheDocument();
-    expect(screen.getByText('73.8%')).toBeInTheDocument();
-
     await waitFor(() => {
+      expect(screen.getByText('+¥8,430')).toBeInTheDocument();
+      expect(screen.getByText('73.8%')).toBeInTheDocument();
       expect(screen.getByText('贵州茅台')).toBeInTheDocument();
       expect(screen.getByText('好想你')).toBeInTheDocument();
       expect(screen.getByText('一鸣食品')).toBeInTheDocument();

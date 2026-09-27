@@ -15,8 +15,10 @@ import atexit
 import hashlib
 import json
 import logging
+import os
 import threading
 import time
+from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
@@ -55,6 +57,7 @@ from sqlalchemy.orm import (
     defer,
     sessionmaker,
 )
+from sqlalchemy.pool import NullPool, StaticPool
 
 from src.agent.provider_trace import PROVIDER_TRACE_RETENTION_LIMIT
 from src.config import get_config
@@ -1894,6 +1897,85 @@ class StockCategoryMapping(Base):
         }
 
 
+class NewStockRegistry(Base):
+    """新股识别台账：单只新股的上市日多源校验与窗口状态主记录。"""
+
+    __tablename__ = 'new_stock_registry'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(16), nullable=False, unique=True, index=True)
+    name = Column(String(64))
+    listing_date = Column(Date)
+    first_trading_date = Column(Date)
+    regular_start_date = Column(Date)
+    window_trading_days = Column(Integer, nullable=False, default=5)
+    market = Column(String(8), nullable=False, default='cn')
+    verified = Column(Boolean, nullable=False, default=False)
+    verified_by = Column(String(16))
+    conflict = Column(Boolean, nullable=False, default=False)
+    conflict_detail = Column(Text)
+    first_bar_date = Column(Date)
+    bars_count = Column(Integer)
+    ipo_date = Column(Date)
+    sources_json = Column(Text)
+    review_status = Column(String(16), nullable=False, default='none', index=True)
+    review_note = Column(Text)
+    reviewed_at = Column(DateTime)
+    last_computed_at = Column(DateTime, index=True)
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now, index=True)
+
+
+class NewStockNotice(Base):
+    """新股窗口提醒台账：按 (code, notice_type, trading_date) 唯一去重。"""
+
+    __tablename__ = 'new_stock_notices'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(16), nullable=False, index=True)
+    notice_type = Column(String(32), nullable=False, index=True)
+    trading_date = Column(Date, nullable=False, index=True)
+    title = Column(String(128))
+    message = Column(Text)
+    severity = Column(String(16), nullable=False, default='warning')
+    created_at = Column(DateTime, default=datetime.now)
+
+    __table_args__ = (
+        UniqueConstraint('code', 'notice_type', 'trading_date', name='uq_new_stock_notice'),
+    )
+
+
+class NewStockReviewLog(Base):
+    """新股人工复核日志：记录上市日纠正的旧值/新值与备注。"""
+
+    __tablename__ = 'new_stock_review_logs'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(16), nullable=False, index=True)
+    decision = Column(String(16), nullable=False, index=True)
+    previous_listing_date = Column(Date)
+    new_listing_date = Column(Date)
+    note = Column(Text)
+    created_at = Column(DateTime, default=datetime.now)
+
+
+class NewStockAccuracySnapshot(Base):
+    """新股识别准确率日快照：snapshot_date 唯一。"""
+
+    __tablename__ = 'new_stock_accuracy_snapshots'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    snapshot_date = Column(Date, nullable=False, unique=True, index=True)
+    total = Column(Integer, nullable=False, default=0)
+    verified = Column(Integer, nullable=False, default=0)
+    conflicts = Column(Integer, nullable=False, default=0)
+    unverified = Column(Integer, nullable=False, default=0)
+    reviewed = Column(Integer, nullable=False, default=0)
+    corrected = Column(Integer, nullable=False, default=0)
+    accuracy_pct = Column(Float, nullable=False, default=0.0)
+    created_at = Column(DateTime, default=datetime.now)
+
+
 class _DatabaseManagerMeta(type):
     """Serialize DatabaseManager construction across __new__ and __init__."""
 
@@ -1913,6 +1995,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
     """
 
     _instance: Optional['DatabaseManager'] = None
+    _user_instances: "OrderedDict[int, DatabaseManager]" = OrderedDict()
     _init_lock = threading.RLock()
     _initialized: bool = False
 
@@ -1933,6 +2016,18 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         if getattr(self, '_initialized', False):
             return
 
+        self._initialize_database(db_url)
+
+    def _initialize_database(
+        self,
+        db_url: Optional[str] = None,
+        *,
+        provided_db_url: Optional[bool] = None,
+        reset_singleton_on_error: bool = True,
+    ) -> None:
+        """Initialize one manager instance against an explicit or default URL."""
+        if provided_db_url is None:
+            provided_db_url = db_url is not None
         created_engine = None
 
         try:
@@ -1954,6 +2049,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 engine_kwargs["connect_args"] = {
                     "timeout": self._sqlite_busy_timeout_ms / 1000,
                 }
+            if str(db_url).startswith("sqlite:"):
+                engine_kwargs["poolclass"] = StaticPool if ":memory:" in str(db_url) else NullPool
 
             # 创建数据库引擎
             created_engine = create_engine(
@@ -1983,13 +2080,22 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             self._ensure_locked_stock_extra_columns()
             self._ensure_intraday_execution_signal_columns()
             self._ensure_backtest_experiment_columns()
+            self._ensure_stock_category_mapping_columns()
             self._ensure_default_stock_categories()
+            self._ensure_new_stock_columns()
 
             self._initialized = True
             logger.info(f"数据库初始化完成: {db_url}")
 
             # 异步清理过期数据，生命周期内仅启动一次避免并发锁竞争
-            if not getattr(DatabaseManager, "_cleanup_started", False):
+            disable_startup_cleanup = os.getenv(
+                "DSA_DISABLE_STARTUP_CLEANUP", ""
+            ).strip().lower() in {"1", "true", "yes", "on"}
+            if (
+                not provided_db_url
+                and not disable_startup_cleanup
+                and not getattr(DatabaseManager, "_cleanup_started", False)
+            ):
                 DatabaseManager._cleanup_started = True
                 import threading as _threading
                 _threading.Thread(target=self.cleanup_old_data, daemon=True, name="db_cleanup_thread").start()
@@ -2005,7 +2111,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 logger.warning("数据库初始化失败后的引擎清理也失败: %s", cleanup_exc)
             self._engine = None
             self._SessionLocal = None
-            self.__class__._instance = None
+            if reset_singleton_on_error and self is self.__class__._instance:
+                self.__class__._instance = None
             raise
 
     def _ensure_schema_migration_record(self) -> None:
@@ -2369,6 +2476,39 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 return
             raise
 
+    def _ensure_stock_category_mapping_columns(self) -> None:
+        """Backfill JSON tag columns added after the original category schema."""
+        if not self._is_sqlite_engine:
+            return
+        try:
+            existing = {
+                column["name"]
+                for column in inspect(self._engine).get_columns(
+                    StockCategoryMapping.__tablename__
+                )
+            }
+        except Exception as exc:
+            logger.warning(
+                "[Stock categories] failed to inspect mapping columns; skipping backfill: %s",
+                exc,
+            )
+            return
+
+        for column in ("concept_tags", "custom_tags"):
+            if column in existing:
+                continue
+            try:
+                with self._engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {StockCategoryMapping.__tablename__} "
+                        f"ADD COLUMN {column} TEXT"
+                    )
+                logger.info("[Stock categories] added %s column", column)
+            except OperationalError as exc:
+                if self._is_sqlite_duplicate_column_error(exc, column):
+                    continue
+                raise
+
     def _ensure_intelligence_item_scope_values(self) -> None:
         """Backfill nullable intelligence item scopes so SQLite unique keys work."""
         if not self._is_sqlite_engine:
@@ -2558,23 +2698,119 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         except Exception as exc:
             logger.warning("初始化默认股票分类失败，已跳过: %s", exc)
 
+    def _ensure_new_stock_columns(self) -> None:
+        """为既有 SQLite 库幂等补加 new_stock_registry 扩展列。
+
+        ``Base.metadata.create_all()`` 只创建缺失的表、不给已存在的表补列；
+        这里为新股台账后续新增的列做 best-effort 迁移，保证老库升级安全。
+        """
+        if not self._is_sqlite_engine:
+            return
+        try:
+            existing = {
+                column["name"]
+                for column in inspect(self._engine).get_columns(
+                    NewStockRegistry.__tablename__
+                )
+            }
+        except Exception as exc:
+            logger.warning(
+                "[New stock] failed to inspect columns; skipping backfill: %s", exc
+            )
+            return
+
+        column_sql = {
+            "ipo_date": "DATE",
+            "verified_by": "VARCHAR(16)",
+            "sources_json": "TEXT",
+            "review_status": "VARCHAR(16) NOT NULL DEFAULT 'none'",
+            "review_note": "TEXT",
+            "reviewed_at": "DATETIME",
+            "last_computed_at": "DATETIME",
+        }
+        for column, column_type in column_sql.items():
+            if column in existing:
+                continue
+            try:
+                with self._engine.begin() as connection:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE {NewStockRegistry.__tablename__} "
+                        f"ADD COLUMN {column} {column_type}"
+                    )
+                logger.info("[New stock] added %s column", column)
+            except OperationalError as exc:
+                if self._is_sqlite_duplicate_column_error(exc, column):
+                    continue
+                raise
+
     @classmethod
     def get_instance(cls) -> 'DatabaseManager':
-        """获取单例实例"""
+        """Return the manager for the current request scope or the global default."""
+        from src.stock_platform.user_context import get_user_data_user_id
+
+        user_id = get_user_data_user_id()
+        if user_id is not None:
+            return cls.for_user(user_id)
+
         with cls._init_lock:
             if cls._instance is None:
                 cls()
             return cls._instance
 
     @classmethod
+    def for_user(cls, user_id: int) -> 'DatabaseManager':
+        """Return the persistent business database manager for one platform user."""
+        normalized_user_id = int(user_id)
+        if normalized_user_id <= 0:
+            raise ValueError("user_id must be positive")
+
+        from src.stock_platform.user_data import PlatformUserDatabaseManager
+
+        user_databases = PlatformUserDatabaseManager.get_instance()
+        store = user_databases.ensure_store(normalized_user_id)
+        db_url = user_databases.resolve_database_url(
+            normalized_user_id,
+            store.storage_key,
+        )
+
+        with cls._init_lock:
+            existing = cls._user_instances.get(normalized_user_id)
+            if existing is not None and getattr(existing, "_db_url", None) == db_url:
+                cls._user_instances.move_to_end(normalized_user_id)
+                return existing
+            if existing is not None:
+                existing._dispose()
+
+            instance = object.__new__(cls)
+            instance._initialize_database(
+                db_url,
+                provided_db_url=True,
+                reset_singleton_on_error=False,
+            )
+            cls._user_instances[normalized_user_id] = instance
+            max_cached = int(os.getenv("STOCK_PLATFORM_USER_DB_CACHE_SIZE", "32"))
+            while len(cls._user_instances) > max(1, max_cached):
+                _user_id, stale_instance = cls._user_instances.popitem(last=False)
+                stale_instance._dispose()
+            return instance
+
+    @classmethod
     def reset_instance(cls) -> None:
         """重置单例（用于测试）"""
         with cls._init_lock:
+            for instance in list(cls._user_instances.values()):
+                instance._dispose()
+            cls._user_instances.clear()
             if cls._instance is not None:
-                if hasattr(cls._instance, '_engine') and cls._instance._engine is not None:
-                    cls._instance._engine.dispose()
-                cls._instance._initialized = False
+                cls._instance._dispose()
                 cls._instance = None
+
+    def _dispose(self) -> None:
+        """Dispose this manager's engine and mark it uninitialized."""
+        engine = getattr(self, "_engine", None)
+        if engine is not None:
+            engine.dispose()
+        self._initialized = False
 
     @classmethod
     def _cleanup_engine(cls, engine) -> None:

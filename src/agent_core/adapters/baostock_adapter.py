@@ -15,6 +15,8 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from data_provider.base import is_bse_code as _is_bse_code
+
 from .base import (
     AsyncDataSourceAdapter,
     DailyBasicRecord,
@@ -135,7 +137,13 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
             self.logger.warning(f"BaoStock logout error: {e}")
 
     def _convert_code(self, code: str) -> str:
-        """将代码转换为 BaoStock 格式 (sh.600000 / sz.000001)"""
+        """将代码转换为 BaoStock 格式 (sh.600000 / sz.000001)；北交所显式拒绝。
+
+        BaoStock 不提供北交所行情：北交所标的既不能落到 ``sz.`` 兜底（会拼出
+        ``sz.920748`` 这种假代码，``92x`` 的首位还会被误判成沪市），也不认 ``bj.``
+        前缀。这里与 ``data_provider/baostock_fetcher.py`` 保持同一口径，显式报错，
+        让调用方改用其它数据源，而不是拿一个不存在的代码去查询。
+        """
         code = str(code).strip()
 
         # 已经是 bs 格式
@@ -147,10 +155,14 @@ class BaoStockAdapter(AsyncDataSourceAdapter):
             parts = code.split('.')
             pure_code = parts[0]
             exchange = parts[1].lower()
+            if exchange == 'bj' or _is_bse_code(pure_code):
+                raise ValueError(f"BaoStockAdapter 不支持北交所标的 {pure_code}")
             return f"{exchange}.{pure_code}"
 
         # 纯数字代码
         pure_code = code.zfill(6)
+        if _is_bse_code(pure_code):
+            raise ValueError(f"BaoStockAdapter 不支持北交所标的 {pure_code}")
         if pure_code.startswith(('60', '68', '90')):
             return f"sh.{pure_code}"
         else:

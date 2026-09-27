@@ -19,7 +19,7 @@ import {
 } from '../../utils/decisionAction';
 import { cn } from '../../utils/cn';
 import { parseDecisionSignalDate } from '../../utils/decisionSignalTime';
-import { formatConfidence, formatNumberTrim, formatPercent } from '../../utils/format';
+import { formatConfidence, formatDateTimeIntl, formatNumberTrim, formatPercent } from '../../utils/format';
 import {
   getDecisionSignalHorizonLabel,
   getDecisionSignalMarketLabel,
@@ -66,12 +66,11 @@ const LOCALE_BY_LANGUAGE: Record<UiLanguage, string> = {
 function formatDateTime(value: string | null | undefined, language: UiLanguage): string {
   const date = parseDecisionSignalDate(value);
   if (!date) return '-';
-  return new Intl.DateTimeFormat(LOCALE_BY_LANGUAGE[language], {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+  return formatDateTimeIntl(date.toISOString(), {
+    locale: LOCALE_BY_LANGUAGE[language],
+    fields: { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' },
+    empty: '-',
+  });
 }
 
 function formatEntryRange(item: DecisionSignalItem): string {

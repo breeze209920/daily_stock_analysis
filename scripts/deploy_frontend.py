@@ -8,7 +8,7 @@
 安全网
     服务器侧先把包解到临时目录 ``.static_new``，校验首页入口与它引用的资源齐备后，
     再整体替换 ``static/``；避免上传/解包中途失败把线上留成半成品页面。
-    替换前会把旧目录备份到 ``/root/dsa_static_backup/``（默认保留最近 5 份）。
+    替换前会把旧目录备份到 ``/root/dsa_static_backup/``（默认保留最近 3 份，可用 DSA_KEEP_BACKUPS 调整）。
 
 依赖
     ``paramiko``（``pip install paramiko``）。
@@ -21,6 +21,8 @@
 环境变量
     DSA_DEPLOY_PW     服务器口令（必需）
     DSA_DEPLOY_HOST   服务器地址（默认 47.236.85.107）
+    DSA_STATIC_ASSET_KEEP_MINUTES  资产保留窗口（分钟，默认 240 = 4h）
+    DSA_KEEP_BACKUPS  静态备份保留份数（默认 3）
 """
 from __future__ import annotations
 
@@ -49,7 +51,11 @@ USER = "root"
 APP = "/root/daily_stock_analysis"
 REMOTE_TAR = "/root/dsa_static_new.tar.gz"
 BACKUP_DIR = "/root/dsa_static_backup"
-KEEP_BACKUPS = 5
+KEEP_BACKUPS = int(os.environ.get("DSA_KEEP_BACKUPS", "3"))
+# 资产清理保留窗口（分钟）：保留当前构建的资源，以及窗口内的历史资源；
+# 窗口外的历史哈希资源会被删除。默认 240 分钟（4h），足够覆盖部署瞬间
+# 正在浏览旧页面的会话；可通过环境变量调整。
+ASSET_KEEP_MINUTES = int(os.environ.get("DSA_STATIC_ASSET_KEEP_MINUTES", "240"))
 
 
 def connect() -> "paramiko.SSHClient":
@@ -110,6 +116,8 @@ set -e
 cd {APP}
 rm -rf .static_new && mkdir .static_new
 tar -xzf {REMOTE_TAR} -C .static_new
+mkdir -p .static_new/assets
+[ -d static/assets ] && cp -an static/assets/. .static_new/assets/ || true
 [ -f .static_new/index.html ] || {{ echo "缺少 index.html"; exit 2; }}
 [ -f .static_new/stocks.index.json ] || {{ echo "缺少 stocks.index.json"; exit 3; }}
 missing=0
@@ -125,21 +133,48 @@ echo "解包与校验通过: $(find .static_new -type f | wc -l) 个文件"
         remote(client, f"rm -rf {APP}/.static_new")
         sys.exit(f"服务器侧校验失败（exit={rc}），线上文件未做任何改动")
 
-    print("[5/6] 备份旧 static/ 并原子替换 …")
+    print("[5/6] 备份旧 static/、原子替换并清理历史资产 …")
     script = f"""
 set -e
 mkdir -p {BACKUP_DIR}
 cp -a {APP}/static {BACKUP_DIR}/static-{stamp}
 cd {APP}
 mv static .static_old && mv .static_new static && rm -rf .static_old
-ls {BACKUP_DIR} | sort | head -n -{KEEP_BACKUPS} | while read -r d; do rm -rf "{BACKUP_DIR}/$d"; done
+
+# ── 资产清理 ──────────────────────────────────────────────────────────
+# 只保留「当前构建」的资源 + 最近 {ASSET_KEEP_MINUTES} 分钟内的历史资源。
+# 当前构建的资源刚由 tar 解出，mtime 为本次构建时间，必然在窗口内，不会误删；
+# 窗口外的历史哈希资源（旧版 index.html 的 chunk）会被回收。
+assets_before=$(find static/assets -type f | wc -l)
+size_before=$(du -sh static/assets | cut -f1)
+find static/assets -type f -mmin +{ASSET_KEEP_MINUTES} -delete
+assets_after=$(find static/assets -type f | wc -l)
+size_after=$(du -sh static/assets | cut -f1)
+
+# ── 兜底校验：index.html 引用的资源绝不能被清掉 ────────────────────────
+entry_missing=0
+for a in $(grep -oE '/assets/[A-Za-z0-9._-]+' static/index.html | sort -u); do
+  [ -f "static${{a}}" ] || {{ echo "清理误删入口资源: $a"; entry_missing=1; }}
+done
+if [ "$entry_missing" -ne 0 ]; then
+  echo "资产清理校验失败，回滚 static/"
+  rm -rf .static_rb && mv static .static_rb && cp -a {BACKUP_DIR}/static-{stamp} static && rm -rf .static_rb
+  exit 5
+fi
+
+# 按修改时间倒序保留最近 KEEP_BACKUPS 份；显式跳过本次新建的备份，
+# 避免命名规则差异（static-<时间戳> 与 static-<标签>-<时间戳>）导致字典序错序误删新备份
+ls -1t {BACKUP_DIR} | tail -n +{KEEP_BACKUPS + 1} | while read -r d; do
+  if [ "$d" != "static-{stamp}" ]; then rm -rf "{BACKUP_DIR}/$d"; fi
+done
 echo "已替换；备份: {BACKUP_DIR}/static-{stamp}"
+echo "资产清理: $assets_before -> $assets_after 个文件, $size_before -> $size_after"
 echo "当前 static: $(find static -type f | wc -l) 个文件, $(du -sh static | cut -f1)"
 """
     rc, text = remote(client, script)
     print("   ", text.replace("\n", "\n    "))
     if rc != 0:
-        sys.exit(f"替换失败（exit={rc}）")
+        sys.exit(f"替换/清理失败（exit={rc}）")
     return f"static-{stamp}"
 
 

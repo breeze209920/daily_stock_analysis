@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
+import requests
 
 logger = logging.getLogger(__name__)
 
@@ -289,6 +290,27 @@ class AkshareFundamentalAdapter:
                 continue
         return None, None, errors
 
+    def get_dividend_bundle(self, stock_code: str) -> Dict[str, Any]:
+        """Fetch only cash-dividend history, avoiding unrelated fundamental endpoints."""
+        result: Dict[str, Any] = {
+            "status": "not_supported",
+            "earnings": {},
+            "source_chain": [],
+            "errors": [],
+        }
+        dividend_df, dividend_source, dividend_errors = self._call_df_candidates([
+            ("stock_history_dividend_detail", {"symbol": stock_code, "indicator": "分红", "date": ""}),
+            ("stock_dividend_cninfo", {"symbol": stock_code}),
+        ])
+        result["errors"].extend(dividend_errors)
+        if dividend_df is not None:
+            dividend_payload = _build_dividend_payload(dividend_df, stock_code, max_events=5)
+            if dividend_payload:
+                result["status"] = "ok"
+                result["earnings"]["dividend"] = dividend_payload
+                result["source_chain"].append(f"dividend:{dividend_source}")
+        return result
+
     def get_fundamental_bundle(self, stock_code: str) -> Dict[str, Any]:
         """
         Return normalized fundamental blocks from AkShare with partial tolerance.
@@ -444,26 +466,49 @@ class AkshareFundamentalAdapter:
             "errors": [],
         }
 
-        stock_df, stock_source, stock_errors = self._call_df_candidates([
-            ("stock_individual_fund_flow", {"stock": stock_code}),
-            ("stock_individual_fund_flow", {"symbol": stock_code}),
-            ("stock_individual_fund_flow", {}),
-            ("stock_main_fund_flow", {"symbol": stock_code}),
-            ("stock_main_fund_flow", {}),
-        ])
-        result["errors"].extend(stock_errors)
-        if stock_df is not None:
-            row = _extract_latest_row(stock_df, stock_code)
-            if row is not None:
-                net_inflow = _safe_float(_pick_by_keywords(row, ["主力净流入", "净流入", "净额"]))
-                inflow_5d = _safe_float(_pick_by_keywords(row, ["5日", "五日"]))
-                inflow_10d = _safe_float(_pick_by_keywords(row, ["10日", "十日"]))
-                result["stock_flow"] = {
-                    "main_net_inflow": net_inflow,
-                    "inflow_5d": inflow_5d,
-                    "inflow_10d": inflow_10d,
-                }
-                result["source_chain"].append(f"capital_stock:{stock_source}")
+        # Sina's money-flow endpoint is independent from Eastmoney and has
+        # remained reachable when the AkShare/Eastmoney route is throttled.
+        stock_flow = self._get_sina_capital_flow(stock_code)
+        try:
+            if stock_flow:
+                result["source_chain"].append("capital_stock:sina_moneyflow")
+                result["stock_flow"] = stock_flow
+                result["status"] = "partial"
+                return result
+
+            # The direct AkShare endpoint requires a market argument. Reuse the
+            # repository's normalized fetcher before the generic candidates.
+            from data_provider.akshare_fetcher import AkshareFetcher
+
+            stock_flow = AkshareFetcher(sleep_min=0.0, sleep_max=0.0).get_stock_fund_flow(stock_code) or {}
+            if stock_flow:
+                result["source_chain"].append("capital_stock:AkshareFetcher.stock_individual_fund_flow")
+        except Exception as exc:  # noqa: BLE001 - fall through to generic candidates
+            result["errors"].append(f"normalized_stock_flow:{type(exc).__name__}")
+
+        if not stock_flow:
+            stock_df, stock_source, stock_errors = self._call_df_candidates([
+                ("stock_individual_fund_flow", {"stock": stock_code}),
+                ("stock_individual_fund_flow", {"symbol": stock_code}),
+                ("stock_individual_fund_flow", {}),
+                ("stock_main_fund_flow", {"symbol": stock_code}),
+                ("stock_main_fund_flow", {}),
+            ])
+            result["errors"].extend(stock_errors)
+            if stock_df is not None:
+                row = _extract_latest_row(stock_df, stock_code)
+                if row is not None:
+                    net_inflow = _safe_float(_pick_by_keywords(row, ["主力净流入", "净流入", "净额"]))
+                    inflow_5d = _safe_float(_pick_by_keywords(row, ["5日", "五日"]))
+                    inflow_10d = _safe_float(_pick_by_keywords(row, ["10日", "十日"]))
+                    stock_flow = {
+                        "main_net_inflow": net_inflow,
+                        "inflow_5d": inflow_5d,
+                        "inflow_10d": inflow_10d,
+                    }
+                    result["source_chain"].append(f"capital_stock:{stock_source}")
+        if stock_flow:
+            result["stock_flow"] = stock_flow
 
         sector_df, sector_source, sector_errors = self._call_df_candidates([
             ("stock_sector_fund_flow_rank", {}),
@@ -488,6 +533,67 @@ class AkshareFundamentalAdapter:
         has_content = bool(result["stock_flow"] or result["sector_rankings"]["top"] or result["sector_rankings"]["bottom"])
         result["status"] = "partial" if has_content else "not_supported"
         return result
+
+    @staticmethod
+    def _get_sina_capital_flow(stock_code: str, top_n: int = 10) -> Dict[str, Any]:
+        """Fetch recent A-share money flow from Sina's independent endpoint."""
+        base = _normalize_code(stock_code)
+        if len(base) != 6 or not base.isdigit():
+            return {}
+        # 北交所（430/920/83x/87x/88x）走 bj，其余沪市 sh / 深市 sz
+        from data_provider.base import is_bse_code
+
+        if is_bse_code(base):
+            market = "bj"
+        elif base.startswith(("5", "6", "9")):
+            market = "sh"
+        else:
+            market = "sz"
+        try:
+            response = requests.get(
+                "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+                "MoneyFlow.ssl_qsfx_zjlrqs",
+                params={
+                    "page": 1,
+                    "num": max(5, min(int(top_n), 20)),
+                    "sort": "opendate",
+                    "asc": 0,
+                    "daima": f"{market}{base}",
+                },
+                headers={
+                    "User-Agent": "Mozilla/5.0",
+                    "Referer": "https://finance.sina.com.cn/",
+                },
+                timeout=6,
+            )
+            response.raise_for_status()
+            rows = response.json()
+        except Exception:
+            return {}
+        if not isinstance(rows, list) or not rows:
+            return {}
+
+        normalized: List[Dict[str, Any]] = [
+            dict(row) for row in rows if isinstance(row, dict)
+        ]
+        if not normalized:
+            return {}
+        latest = normalized[0]
+        net_values = [
+            _safe_float(row.get("netamount"))
+            for row in normalized
+        ]
+        net_values = [value for value in net_values if value is not None]
+        return {
+            "date": _safe_str(latest.get("opendate")),
+            "main_net_inflow": _safe_float(latest.get("netamount")),
+            "main_net_inflow_ratio": _safe_float(latest.get("ratioamount")),
+            "super_large_inflow": _safe_float(latest.get("r0_net")),
+            "inflow_5d": round(sum(net_values[:5]), 2) if net_values[:5] else None,
+            "inflow_10d": round(sum(net_values[:10]), 2) if net_values[:10] else None,
+            "turnover": _safe_float(latest.get("turnover")),
+            "source": "sina_moneyflow",
+        }
 
     def get_dragon_tiger_flag(self, stock_code: str, lookback_days: int = 20) -> Dict[str, Any]:
         """

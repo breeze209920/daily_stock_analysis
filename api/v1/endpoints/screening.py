@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -23,6 +24,7 @@ from api.v1.schemas.screening import (
 from src.agent_core.managers.mongo_manager import get_mongo_manager
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _extract_screening_final_stocks(task: Dict[str, Any]) -> List[Any]:
@@ -306,14 +308,17 @@ async def execute_screening(request: ScreeningExecutionRequest):
 @router.get("/tasks/latest")
 async def get_latest_screening_task():
     """查询最新的一条筛选任务（无论状态）"""
-    mongo = get_mongo_manager()
-    db = mongo.db
-    if db is None:
-        raise HTTPException(status_code=500, detail="Database not connected")
-
-    task = await db.screening_tasks.find_one({}, sort=[("created_at", -1)])
+    try:
+        mongo = get_mongo_manager()
+        db = mongo.db
+        if db is None:
+            raise RuntimeError("screening database is not connected")
+        task = await db.screening_tasks.find_one({}, sort=[("created_at", -1)])
+    except Exception as exc:
+        logger.warning("Screening latest task unavailable: %s", exc)
+        return None
     if not task:
-        raise HTTPException(status_code=404, detail="No tasks found")
+        return None
 
     # serialize _id
     task["_id"] = str(task["_id"])

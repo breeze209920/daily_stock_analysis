@@ -47,20 +47,24 @@ vi.mock('../../../api/marketWatch', () => ({
   marketWatchApi: { generateT0Signals: generateT0SignalsMock },
 }));
 
-vi.mock('../../common', () => ({
-  PageHeader: ({ title, description, actions }: any) => (
-    <div>
-      <h1>{title}</h1>
-      <p>{description}</p>
-      <div>{actions}</div>
-    </div>
-  ),
-  Card: ({ children }: any) => <div>{children}</div>,
-  Button: ({ children, onClick, type, className }: any) => (
-    <button type={type || 'button'} onClick={onClick} className={className}>{children}</button>
-  ),
-  Input: (props: any) => <input {...props} />,
-}));
+vi.mock('../../common', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../common')>();
+  return {
+    ...actual,
+    PageHeader: ({ title, description, actions }: any) => (
+      <div>
+        <h1>{title}</h1>
+        <p>{description}</p>
+        <div>{actions}</div>
+      </div>
+    ),
+    Card: ({ children }: any) => <div>{children}</div>,
+    Button: ({ children, onClick, type, className }: any) => (
+      <button type={type || 'button'} onClick={onClick} className={className}>{children}</button>
+    ),
+    Input: (props: any) => <input {...props} />,
+  };
+});
 
 vi.mock('../../lockedStocks/TransactionLedgerModal', () => ({
   TransactionLedgerModal: ({ visible, stock }: any) => (visible ? <div>LedgerModal:{stock?.name}</div> : null),
@@ -280,7 +284,7 @@ describe('LockedStocksPanel', () => {
     render(<LockedStocksPanel />);
     await screen.findByText('贵州茅台');
     fireEvent.click(screen.getByRole('button', { name: /删除/ }));
-    expect(window.confirm).toHaveBeenCalled();
+    expect(Modal.confirm).toHaveBeenCalled();
     await waitFor(() => {
       expect(deleteStockMock).toHaveBeenCalledWith(1);
     });
@@ -330,7 +334,7 @@ describe('LockedStocksPanel', () => {
     });
   });
   it('取消删除时跳过请求', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    vi.spyOn(Modal, 'confirm').mockImplementation(() => ({} as any));
     render(<LockedStocksPanel />);
     await screen.findByText('贵州茅台');
     fireEvent.click(screen.getByRole('button', { name: /删除/ }));

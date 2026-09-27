@@ -23,6 +23,14 @@ vi.mock('./contexts/AuthContext', () => ({
   useAuth: vi.fn(),
 }));
 
+vi.mock('./hooks/useSyncManager', () => ({
+  useSyncManager: () => {},
+}));
+
+vi.mock('./hooks/useActivityTracker', () => ({
+  useActivityTracker: () => ({ track: vi.fn() }),
+}));
+
 vi.mock('./stores/agentChatStore', () => ({
   useAgentChatStore: useAgentChatStoreMock,
 }));
@@ -70,6 +78,18 @@ vi.mock('./pages/NotFoundPage', () => ({
 
 vi.mock('./pages/LoginPage', () => ({
   default: () => <div data-testid="login-page">Login</div>,
+}));
+
+vi.mock('./pages/TradingPlatformPage', () => ({
+  default: () => <div data-testid="trading-platform-page">Trading Platform</div>,
+}));
+
+vi.mock('./pages/SimTradingPage', () => ({
+  default: () => <div data-testid="sim-trading-page">Sim Trading</div>,
+}));
+
+vi.mock('./pages/ToolsPage', () => ({
+  default: () => <div data-testid="tools-page">Tools</div>,
 }));
 
 function makeAuthState(overrides: Partial<AuthState> = {}): AuthState {
@@ -142,6 +162,24 @@ describe('App routing behavior', () => {
     expect(screen.queryByTestId('home-page')).not.toBeInTheDocument();
   });
 
+  it('routes /sim to the simulated trading page after auth is ready', async () => {
+    window.history.pushState({}, '', '/sim');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('sim-trading-page')).toBeInTheDocument();
+    expect(setCurrentRoute).toHaveBeenCalledWith('/sim');
+  });
+
+  it('routes /tools to the grouped tools page after auth is ready', async () => {
+    window.history.pushState({}, '', '/tools');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('tools-page')).toBeInTheDocument();
+    expect(setCurrentRoute).toHaveBeenCalledWith('/tools');
+  });
+
   it('routes /decision-signals to the AI signals page after auth is ready', async () => {
     window.history.pushState({}, '', '/decision-signals');
 
@@ -159,6 +197,34 @@ describe('App routing behavior', () => {
       setupState: 'enabled',
     }));
     window.history.pushState({}, '', '/login');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('home-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('login-page')).not.toBeInTheDocument();
+  });
+
+  it('honors a safe redirect after platform login', async () => {
+    vi.mocked(AuthContext.useAuth).mockReturnValue(makeAuthState({
+      authEnabled: true,
+      loggedIn: true,
+      setupState: 'enabled',
+    }));
+    window.history.pushState({}, '', '/login?redirect=%2Ftrading-platform');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('trading-platform-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('home-page')).not.toBeInTheDocument();
+  });
+
+  it('rejects an external redirect after platform login', async () => {
+    vi.mocked(AuthContext.useAuth).mockReturnValue(makeAuthState({
+      authEnabled: true,
+      loggedIn: true,
+      setupState: 'enabled',
+    }));
+    window.history.pushState({}, '', '/login?redirect=%2F%2Fevil.example');
 
     render(<App />);
 

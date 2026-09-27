@@ -15,6 +15,9 @@ from jose import JWTError, jwt
 
 from src.agent_core.settings import settings
 from src.auth import COOKIE_NAME, is_auth_enabled, verify_session
+from src.config import get_config
+from src.stock_platform.security import SESSION_COOKIE_NAME, verify_session_token
+from src.stock_platform.users import PlatformUserService
 
 router = APIRouter()
 
@@ -146,6 +149,24 @@ def _auth_user_id(websocket: WebSocket) -> str:
     if session_cookie and verify_session(session_cookie):
         return "default_user"
 
+    platform_cookie = websocket.cookies.get(SESSION_COOKIE_NAME)
+    payload = verify_session_token(platform_cookie or "")
+    if payload:
+        user_id = int(payload.get("sub") or 0)
+        service = PlatformUserService()
+        user = service.get_user(user_id)
+        if (
+            user is not None
+            and user.status == "active"
+            and int(payload.get("ver") or 0) == int(user.token_version or 1)
+            and str(payload.get("role") or "") == str(user.role)
+        ):
+            try:
+                service.ensure_user_access(user)
+            except Exception:
+                return ""
+            return f"platform_{user_id}"
+
     token = websocket.query_params.get("token") or ""
     if not token:
         auth_header = websocket.headers.get("authorization") or ""
@@ -170,7 +191,8 @@ async def websocket_endpoint(
 ):
     """WebSocket 端点"""
     user_id = "default_user"
-    if is_auth_enabled():
+    platform_enabled = bool(getattr(get_config(), "stock_platform_enabled", False))
+    if is_auth_enabled() or platform_enabled:
         user_id = _auth_user_id(websocket)
         if not user_id:
             # 先 accept 再以 4401 关闭：若在 accept 前 close，uvicorn 会退化为

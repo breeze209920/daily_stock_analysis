@@ -25,6 +25,8 @@ import { normalizeStockCode } from '../../utils/stockCode';
 interface LatestScreeningPanelProps {
   /** 点击某只股票：已在个股栏则打开报告，否则触发分析 */
   onSelectStock?: (code: string) => void;
+  /** 父级智能显隐：隐藏时不预取引擎评分 */
+  visible?: boolean;
   /** 显隐模式（auto/pinned-open/pinned-closed），与首页智能显隐拼接区联动 */
   visibilityMode?: VisibilityMode;
   /** 点击显隐模式按钮：智能→锁定隐藏→锁定显示→智能 循环 */
@@ -65,6 +67,7 @@ const formatPrice = (value?: number | null) =>
  */
 export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
   onSelectStock,
+  visible = true,
   visibilityMode = 'auto',
   onToggleVisibility,
 }) => {
@@ -110,8 +113,12 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
 
   // ── K线引擎评分列（本系统日线多周期信号，10 分钟随后端缓存刷新） ──
   const engineCodes = useMemo(
-    () => finalStocks.map((s) => s.code).filter(Boolean),
-    [finalStocks],
+    () => (
+      visible
+        ? finalStocks.slice(0, expanded ? 50 : 5).map((s) => s.code).filter(Boolean)
+        : []
+    ),
+    [expanded, finalStocks, visible],
   );
   const { data: engineSignalsData } = useSWR(
     engineCodes.length > 0 ? ['screening-engine-signals', engineCodes.join(',')] : null,

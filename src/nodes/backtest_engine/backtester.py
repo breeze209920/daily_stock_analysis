@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from src.agent_common.enums import TradeDirection
+from src.core.price_limit import board_limit_rate, regular_trading_start_date
 from src.core.trading_costs import (
     COMMISSION_RATE,
     DEFAULT_INITIAL_CASH,
@@ -224,6 +225,7 @@ class VectorizedBacktester:
             signals = self._generate_signals(
                 score_series,
                 factor_data.price_data,
+                symbol=str(getattr(factor_data, "ts_code", "") or ""),
             )
 
             # 4. 执行模拟交易
@@ -247,6 +249,7 @@ class VectorizedBacktester:
         self,
         score_series: pd.Series,
         price_data: pd.DataFrame,
+        symbol: str = "",
     ) -> pd.DataFrame:
         """
         生成交易信号
@@ -267,17 +270,37 @@ class VectorizedBacktester:
         signals.loc[score_series > self.config.entry_threshold, "raw_signal"] = 1
         signals.loc[score_series < self.config.exit_threshold, "raw_signal"] = -1
 
-        # 涨跌停检查 (A股规则)
-        if self.config.enable_limit_check and "up_limit" in price_data.columns:
+        # 涨跌停检查 (A股规则)：按该股板块真实涨跌幅上限现算涨跌停价，并对「上市初期无涨跌幅」
+        # 窗口内的 bar 逐条豁免（转常规日之前不做限制）。
+        # 此前依赖 up_limit / down_limit 两列，但仓内没有任何代码产出它们（factors.py 标注为
+        # 可选、node.py 仅在已存在时改名），条件恒为 False → 涨跌停检查静默失效，等价于无限涨跌。
+        rate = board_limit_rate(symbol) if symbol else None
+        prev_close = price_data["close"].shift(1)
+        if self.config.enable_limit_check and rate is not None and prev_close.notna().any():
+            up_limit = prev_close * (1.0 + rate)
+            down_limit = prev_close * (1.0 - rate)
+
+            exempt = pd.Series(False, index=price_data.index)
+            regular_start = regular_trading_start_date(symbol) if symbol else None
+            if regular_start is not None:
+                try:
+                    exempt = pd.Series(
+                        pd.to_datetime(price_data.index) < pd.Timestamp(regular_start),
+                        index=price_data.index,
+                    )
+                except (TypeError, ValueError):
+                    exempt = pd.Series(False, index=price_data.index)
+
             # 一字涨停板：开盘=最低=涨停价，全天封死在涨停，无法买入
             # 只有一字板才限制买入，普通涨停（盘中打开过）可以排队买入
             is_yizi_limit_up = (
-                (price_data["open"] >= price_data["up_limit"] * 0.998) &
-                (price_data["low"] >= price_data["up_limit"] * 0.998)
+                (price_data["open"] >= up_limit * 0.998) &
+                (price_data["low"] >= up_limit * 0.998) &
+                (~exempt)
             )
 
             # 跌停：收盘价 <= 跌停价，跌停时可以买入但不能卖出
-            is_limit_down = price_data["close"] <= price_data["down_limit"] * 1.002
+            is_limit_down = (price_data["close"] <= down_limit * 1.002) & (~exempt)
 
             # 一字涨停不能买入，跌停可以买入
             signals["can_buy"] = ~is_yizi_limit_up

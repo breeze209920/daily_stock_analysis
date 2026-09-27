@@ -53,6 +53,8 @@ from src.services.import_parser import (
 from src.services.stock_list_parser import split_stock_list
 from src.services.stock_service import StockService
 from src.services.system_config_service import SystemConfigService
+from src.stock_platform.user_context import get_user_data_user_id
+from src.stock_platform.user_settings import PlatformUserSettingsService
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +64,18 @@ router = APIRouter()
 ALLOWED_MIME_STR = ", ".join(ALLOWED_MIME)
 
 
-def _read_watchlist_codes(service: SystemConfigService) -> list:
+def _read_watchlist_codes(
+    service: SystemConfigService,
+    user_id: Optional[int] = None,
+) -> list:
     """Read STOCK_LIST codes as-is (no normalization)."""
+    if user_id is not None:
+        value = PlatformUserSettingsService().get_decrypted_settings(int(user_id)).get(
+            "STOCK_LIST",
+            "",
+        )
+        return split_stock_list(value)
+
     config_data = service.get_config(include_schema=False)
     stock_list_str = ""
     for item in config_data.get("items", []):
@@ -73,8 +85,22 @@ def _read_watchlist_codes(service: SystemConfigService) -> list:
     return split_stock_list(stock_list_str)
 
 
-def _write_watchlist_codes(service: SystemConfigService, codes: list) -> None:
+def _write_watchlist_codes(
+    service: SystemConfigService,
+    codes: list,
+    user_id: Optional[int] = None,
+) -> None:
     """Persist stock codes to STOCK_LIST as-is (no normalization)."""
+    if user_id is not None:
+        settings = PlatformUserSettingsService()
+        current = settings.get_settings(int(user_id))
+        settings.update_settings(
+            int(user_id),
+            expected_version=current["config_version"],
+            items=[{"key": "STOCK_LIST", "value": ",".join(codes)}],
+        )
+        return
+
     config_data = service.get_config(include_schema=False)
     config_version = config_data.get("config_version", "")
     service.update(
@@ -338,7 +364,7 @@ def get_watchlist(
     service: SystemConfigService = Depends(get_system_config_service),
 ) -> WatchlistResponse:
     try:
-        codes = _read_watchlist_codes(service)
+        codes = _read_watchlist_codes(service, get_user_data_user_id())
         return WatchlistResponse(stock_codes=codes, message=f"当前自选 {len(codes)} 只股票")
     except Exception as e:
         logger.error(f"获取自选队列失败: {e}", exc_info=True)
@@ -360,22 +386,23 @@ def get_watchlist(
     description="将指定股票代码加入 STOCK_LIST。",
 )
 def add_to_watchlist(
-    request: WatchlistRequest,
+    body: WatchlistRequest,
     service: SystemConfigService = Depends(get_system_config_service),
 ) -> WatchlistResponse:
     try:
-        validated = _validate_and_normalize_stock_code(request.stock_code)
-        codes = _read_watchlist_codes(service)
+        user_id = get_user_data_user_id()
+        validated = _validate_and_normalize_stock_code(body.stock_code)
+        codes = _read_watchlist_codes(service, user_id)
         existing_keys = [_watchlist_match_key(c) for c in codes]
         if _watchlist_match_key(validated) not in existing_keys:
-            codes.append(request.stock_code.strip())
-            _write_watchlist_codes(service, codes)
+            codes.append(body.stock_code.strip())
+            _write_watchlist_codes(service, codes, user_id)
 
             # Sync to Virtual Portfolio Account
             from src.services.watchlist_sync import WatchlistSyncService
-            WatchlistSyncService().sync_upsert(request.stock_code.strip())
+            WatchlistSyncService().sync_upsert(body.stock_code.strip())
 
-        return WatchlistResponse(stock_codes=codes, message=f"已加入 {request.stock_code.strip()}")
+        return WatchlistResponse(stock_codes=codes, message=f"已加入 {body.stock_code.strip()}")
     except HTTPException:
         raise
     except Exception as e:
@@ -398,24 +425,25 @@ def add_to_watchlist(
     description="从 STOCK_LIST 中移除指定股票代码。",
 )
 def remove_from_watchlist(
-    request: WatchlistRequest,
+    body: WatchlistRequest,
     service: SystemConfigService = Depends(get_system_config_service),
 ) -> WatchlistResponse:
     try:
-        validated = _validate_and_normalize_stock_code(request.stock_code)
-        codes = _read_watchlist_codes(service)
+        user_id = get_user_data_user_id()
+        validated = _validate_and_normalize_stock_code(body.stock_code)
+        codes = _read_watchlist_codes(service, user_id)
         existing_keys = [_watchlist_match_key(c) for c in codes]
         requested_key = _watchlist_match_key(validated)
         if requested_key in existing_keys:
             idx = existing_keys.index(requested_key)
             codes.pop(idx)
-            _write_watchlist_codes(service, codes)
+            _write_watchlist_codes(service, codes, user_id)
 
             # Sync to Virtual Portfolio Account
             from src.services.watchlist_sync import WatchlistSyncService
-            WatchlistSyncService().sync_delete(request.stock_code.strip())
+            WatchlistSyncService().sync_delete(body.stock_code.strip())
 
-        return WatchlistResponse(stock_codes=codes, message=f"已移除 {request.stock_code.strip()}")
+        return WatchlistResponse(stock_codes=codes, message=f"已移除 {body.stock_code.strip()}")
     except HTTPException:
         raise
     except Exception as e:

@@ -5,6 +5,7 @@ const {
   hideAlertMock,
   mockGetAlertType,
   interceptorUseMock,
+  requestInterceptorUseMock,
   requestMock,
   setAlertType,
 } = vi.hoisted(() => {
@@ -13,6 +14,7 @@ const {
     showAlertMock: vi.fn(),
     hideAlertMock: vi.fn(),
     interceptorUseMock: vi.fn(),
+    requestInterceptorUseMock: vi.fn(),
     requestMock: vi.fn(),
     mockGetAlertType: () => currentAlertType,
     setAlertType: (type: string | null) => {
@@ -24,7 +26,10 @@ const {
 vi.mock('axios', () => ({
   default: {
     create: vi.fn(() => ({
-      interceptors: { response: { use: interceptorUseMock } },
+      interceptors: {
+        request: { use: requestInterceptorUseMock },
+        response: { use: interceptorUseMock },
+      },
       get: vi.fn(),
       post: vi.fn(),
       put: vi.fn(),
@@ -42,12 +47,18 @@ vi.mock('../../stores/globalAlertStore', () => ({
 }));
 
 import apiClient from '../index';
-import { resetNetworkAlertStateForTests } from '../index';
+import {
+  resetNetworkAlertStateForTests,
+  setPlatformSessionRefreshHandler,
+} from '../index';
 
 // 模块加载时拦截器已注册，立即捕获回调（beforeEach 的 clearAllMocks 会清空调用记录）
 const [onFulfilled, onRejected] = interceptorUseMock.mock.calls[0] as [
   (r: unknown) => unknown,
   (e: unknown) => Promise<never>,
+];
+const [onRequest] = requestInterceptorUseMock.mock.calls[0] as [
+  (config: { headers: { set: (name: string, value: string) => void } }) => unknown,
 ];
 
 const makeError = (partial: Record<string, unknown>) => {
@@ -70,6 +81,7 @@ describe('apiClient interceptors', () => {
     showAlertMock.mockReset();
     hideAlertMock.mockReset();
     requestMock.mockReset();
+    setPlatformSessionRefreshHandler(null);
     setAlertType(null);
     resetNetworkAlertStateForTests();
   });
@@ -78,6 +90,16 @@ describe('apiClient interceptors', () => {
     expect(onFulfilled).toBeTypeOf('function');
     expect(onFulfilled({ data: { ok: 1 } })).toEqual({ data: { ok: 1 } });
     expect(apiClient).toBeDefined();
+  });
+
+  it('adds the persistent device machine code to every request', () => {
+    const setHeader = vi.fn();
+    onRequest({ headers: { set: setHeader } });
+
+    expect(setHeader).toHaveBeenCalledWith(
+      'X-Device-Machine-Code',
+      expect.stringMatching(/^STOCK(?:-[A-F0-9]{6})+$/),
+    );
   });
 
   it('auto-hides the network error modal once any request succeeds', () => {
@@ -205,13 +227,43 @@ describe('apiClient interceptors', () => {
     expect(showAlertMock).toHaveBeenCalledWith('token_expired');
   });
 
-  it('shows no_token alert on 401 no_token and skips silent 401', async () => {
+  it('refreshes and retries platform 401s without showing the generic login modal', async () => {
+    const refresh = vi.fn(async () => true);
+    setPlatformSessionRefreshHandler(refresh);
+    requestMock.mockResolvedValue({ data: { ok: 1 } });
+    const config = { url: '/module', method: 'get' };
+    const err = makeError({
+      message: 'expired',
+      response: { status: 401, data: { error: 'platform_session_invalid' } },
+      config,
+    });
+
+    await expect(onRejected(err)).resolves.toEqual({ data: { ok: 1 } });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(requestMock).toHaveBeenCalledWith(config);
+    expect(showAlertMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps platform auth routing in AuthProvider when session recovery fails', async () => {
+    const refresh = vi.fn(async () => false);
+    setPlatformSessionRefreshHandler(refresh);
+    const err = makeError({
+      message: 'expired',
+      response: { status: 401, data: { error: 'platform_session_invalid' } },
+      config: { url: '/module', method: 'get' },
+    });
+
+    await expect(onRejected(err)).rejects.toBe(err);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(showAlertMock).not.toHaveBeenCalled();
+  });
+
+  it('suppresses no_token alerts and skips token_expired alerts for silent 401s', async () => {
     const noToken = makeError({ message: 'no token', response: { status: 401, data: { error: 'no_token' } }, config: {} });
     await expect(onRejected(noToken)).rejects.toBe(noToken);
-    expect(showAlertMock).toHaveBeenCalledWith('no_token');
+    expect(showAlertMock).not.toHaveBeenCalled();
 
     const silent401 = makeError({ message: 'silent 401', response: { status: 401, data: { error: 'token_expired' } }, config: { silent: true } });
-    showAlertMock.mockReset();
     await expect(onRejected(silent401)).rejects.toBe(silent401);
     expect(showAlertMock).not.toHaveBeenCalled();
   });

@@ -8,13 +8,18 @@
 """
 
 import logging
+import os
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import List, Optional, Set
 
 from src.agent_common.enums import ExcludeRule, UniverseType
 from src.agent_core.managers import data_source_manager, mongo_manager
 
 logger = logging.getLogger(__name__)
+
+ROOT = Path(__file__).resolve().parents[4]
+DEFAULT_WAREHOUSE_PATH = ROOT / "data" / "warehouse.duckdb"
 
 
 class UniverseManager:
@@ -32,8 +37,11 @@ class UniverseManager:
     - limit_list: 获取涨跌停信息
     """
 
-    # 次新股定义：上市不满多少个交易日
+    # 次新股定义：上市不满多少个交易日（与日线仓库的 K 线根数口径一致）
     NEW_STOCK_DAYS = 250
+    # 交易日 → 自然日近似折算（250 个交易日 ≈ 365 个自然日，A 股约 244~250 交易日/年）。
+    # 仅用于回退 Mongo list_date（自然日）时，从 NEW_STOCK_DAYS 推导截止日，避免硬编码。
+    CALENDAR_DAYS_PER_TRADING_DAY = 365 / 250
 
     async def get_universe(
         self,
@@ -118,19 +126,87 @@ class UniverseManager:
         )
         return {doc["ts_code"] for doc in result}
 
-    async def _get_new_stocks(self, trade_date: str) -> Set[str]:
-        """获取次新股（上市不满 250 个交易日）"""
-        # 计算截止日期（大约 1 年前）
-        trade_dt = datetime.strptime(trade_date, "%Y%m%d")
-        cutoff_date = (trade_dt - timedelta(days=365)).strftime("%Y%m%d")
+    @staticmethod
+    def _warehouse_path() -> Path:
+        """日线仓库路径（MARKET_QUANT_WAREHOUSE_PATH 可覆盖，与 market_quant_service 一致）。"""
+        raw = os.getenv("MARKET_QUANT_WAREHOUSE_PATH", "")
+        path = Path(raw) if raw else DEFAULT_WAREHOUSE_PATH
+        return path if path.is_absolute() else ROOT / path
 
-        # 上市日期晚于截止日期的都是次新股
-        result = await mongo_manager.find_many(
-            "stock_basic",
-            {"list_date": {"$gt": cutoff_date}},
-            projection={"ts_code": 1},
-        )
-        return {doc["ts_code"] for doc in result}
+    def _warehouse_new_stocks(self) -> Optional[Set[str]]:
+        """用真实上市交易日数推算次新股（上市以来交易日数 < NEW_STOCK_DAYS）。
+
+        与新股系统同源：上市日来自 stock_listing_dates、交易日序号来自 market_calendar。
+        辅助表不可用/无数据返回 None，交由调用方回退 Mongo——此前用「仓库 K 线根数」近似，
+        仓库覆盖不足时会把只入库少量 K 线的老股误判成次新。
+        仓库 code 为 6 位裸码，而调用方用 ts_code（带 .SH/.SZ/.BJ 后缀）比对，
+        故这里同时展开三种后缀形式。
+        """
+        path = self._warehouse_path()
+        if not path.is_file():
+            return None
+        try:
+            import duckdb
+
+            from src.services.market_stats_alignment import load_listing_elapsed_days
+
+            con = duckdb.connect(str(path), read_only=True)
+            try:
+                elapsed = load_listing_elapsed_days(con)
+            finally:
+                con.close()
+        except Exception as exc:  # noqa: BLE001 - 辅助表不可用回退 Mongo
+            logger.warning("[Universe] 上市交易日数读取失败，回退 Mongo: %s", exc)
+            return None
+
+        if not elapsed:
+            return None
+        codes = {code for code, days in elapsed.items() if 0 < days < self.NEW_STOCK_DAYS}
+        expanded = set(codes)
+        for code in codes:
+            expanded.update({f"{code}.SH", f"{code}.SZ", f"{code}.BJ"})
+        logger.debug("[Universe] 上市日口径次新股: %d 只", len(codes))
+        return expanded
+
+    async def _get_new_stocks_from_mongo(self, trade_date: str) -> Optional[Set[str]]:
+        """回退路径：用 stock_basic.list_date 的自然日近似判定次新；无数据返回 None。"""
+        trade_dt = datetime.strptime(trade_date, "%Y%m%d")
+        # 由 NEW_STOCK_DAYS 推导自然日窗口（250 交易日 ≈ 365 自然日），不再硬编码 365。
+        cutoff_days = round(self.NEW_STOCK_DAYS * self.CALENDAR_DAYS_PER_TRADING_DAY)
+        cutoff_date = (trade_dt - timedelta(days=cutoff_days)).strftime("%Y%m%d")
+        try:
+            result = await mongo_manager.find_many(
+                "stock_basic",
+                {"list_date": {"$gt": cutoff_date}},
+                projection={"ts_code": 1},
+            )
+        except Exception as exc:  # noqa: BLE001 - Mongo 不可用时明确告警
+            logger.warning("[Universe] Mongo stock_basic 次新股判定失败: %s", exc)
+            return None
+        codes = {doc["ts_code"] for doc in result if doc.get("ts_code")}
+        return codes or None
+
+    async def _get_new_stocks(self, trade_date: str) -> Set[str]:
+        """获取次新股（上市不满 NEW_STOCK_DAYS 个交易日）。
+
+        优先用本地日线仓库按「已有 K 线根数」推算（离线、快）；仓库不可用/无数据时
+        回退 Mongo stock_basic 的 list_date（自然日近似）；两者都拿不到数据时记录
+        明确 warning 并返回空集（避免静默失效）。
+        """
+        from_warehouse = self._warehouse_new_stocks()
+        if from_warehouse is not None:
+            return from_warehouse
+
+        from_mongo = await self._get_new_stocks_from_mongo(trade_date)
+        if from_mongo is None:
+            logger.warning(
+                "[Universe] 次新股判定数据源均不可用（日线仓库 %s 与 Mongo stock_basic），"
+                "本次 NEW_STOCK 排除规则不生效",
+                self._warehouse_path(),
+            )
+            return set()
+        logger.debug("[Universe] Mongo 口径次新股: %d 只", len(from_mongo))
+        return from_mongo
 
     async def _get_limit_up_stocks(self, trade_date: str) -> Set[str]:
         """获取涨停股（一字板：开盘=最低=涨停价）"""

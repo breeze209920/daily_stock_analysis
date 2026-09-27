@@ -293,7 +293,11 @@ def evaluate_forecast_history(
         evaluated += 1
 
     if evaluated == 0:
-        return {**result_base, "success": False, "error": "历史数据不足以完成自评估，请增大 lookback 或减少 max_steps"}
+        return {
+            **result_base,
+            "success": False,
+            "error": "历史数据不足，无法完成预测自评估：请扩大评估用的历史区间或减少评估步数后重试",
+        }
 
     # 4. 汇总指标
     horizon_metrics: List[Dict[str, Any]] = []

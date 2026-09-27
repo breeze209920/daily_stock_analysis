@@ -93,7 +93,7 @@ class MarketOverview:
     flat_count: int = 0                 # 平盘家数
     limit_up_count: int = 0             # 涨停家数
     limit_down_count: int = 0           # 跌停家数
-    total_amount: float = 0.0           # 两市成交额（亿元）
+    total_amount: float = 0.0           # 沪深京三市成交额（亿元）
     stats_source: str = "live"          # 市场统计来源：live=实时provider / warehouse=日线仓库对齐
     stats_cross_check: Optional[Dict[str, Any]] = None  # 对齐交叉核验（live vs 仓库）
     index_source: str = "live"          # 指数来源：live=实时provider / snapshot=本地快照兜底
@@ -1086,7 +1086,7 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
             "|------|------|------|",
             f"| 上涨/下跌/平盘 | {overview.up_count} / {overview.down_count} / {overview.flat_count} | 上涨占比(不含平盘) {up_ratio:.1%} |",
             f"| 涨停/跌停 | {overview.limit_up_count} / {overview.limit_down_count} | 涨跌停差 {limit_spread:+d} |",
-            f"| 两市成交额 | {overview.total_amount:.0f} 亿 | {self._describe_turnover(overview.total_amount)} |",
+            f"| 沪深京三市成交额 | {overview.total_amount:.0f} 亿 | {self._describe_turnover(overview.total_amount)} |",
         ]
         if getattr(overview, "stats_source", "live") == "warehouse":
             lines.append("| 统计口径 | 日线仓库对齐 | 与 warehouse.duckdb daily_bars 同源 |")
@@ -1705,7 +1705,7 @@ Concept lagging: {bottom_concepts_text if bottom_concepts_text else "N/A"}"""
                 stats_block = f"""## 市场概况
 - 上涨: {overview.up_count} 家 | 下跌: {overview.down_count} 家 | 平盘: {overview.flat_count} 家
 - 涨停: {overview.limit_up_count} 家 | 跌停: {overview.limit_down_count} 家
-- 两市成交额: {overview.total_amount:.0f} 亿元"""
+- 沪深京三市成交额: {overview.total_amount:.0f} 亿元"""
 
             if self.profile.has_sector_rankings:
                 sector_block = f"""## 板块表现
@@ -1760,6 +1760,19 @@ Concept lagging: {bottom_concepts_text if bottom_concepts_text else "N/A"}"""
             )
 
         output_template_sections = self._build_output_template_sections(review_language)
+        if review_language == "en":
+            if "Strategy Plan" not in output_template_sections:
+                output_template_sections += (
+                    "\n\n### 6. Strategy Plan\n"
+                    "(Provide an offensive/balanced/defensive stance, position sizing, "
+                    "one invalidation trigger, and the non-advice disclaimer.)"
+                )
+        elif "明日交易计划" not in output_template_sections:
+            output_template_sections += (
+                "\n\n### 明日交易计划\n"
+                "（给出进攻/均衡/防守结论、仓位区间、关注方向、回避方向和失效条件；"
+                "建议仅供参考，不构成投资建议。）"
+            )
         zh_market_scope_name = self._get_market_scope_name("zh")
         zh_report_title = f"{overview.date} 大盘复盘"
         if self.region in ("jp", "kr"):

@@ -119,6 +119,7 @@ class EngineSignalItem(BaseModel):
     action: Optional[str] = Field(None, description="动作：strong_buy/buy/hold/watch/reduce/sell/strong_sell")
     action_label: Optional[str] = Field(None, description="动作中文标签")
     reason: Optional[str] = Field(None, description="一句话判定理由")
+    price: Optional[float] = Field(None, description="引擎计算时的收盘/最新价，用于选出最近支撑压力位")
     stop_loss: Optional[float] = Field(None, description="建议止损价")
     target_price: Optional[float] = Field(None, description="建议目标价")
     rr_ratio: Optional[float] = Field(None, description="盈亏比")
@@ -141,6 +142,7 @@ class EngineSignalItem(BaseModel):
             "action": "strong_buy",
             "action_label": "强买",
             "reason": "K线形态与指标共振，强力看多(RR=2.1)",
+            "price": 1798.0,
             "stop_loss": 1750.0,
             "target_price": 1880.0,
             "rr_ratio": 2.1,
@@ -248,4 +250,3 @@ class EngineEvaluationStatusResponse(BaseModel):
     started_at: Optional[str] = Field(None, description="任务开始时间")
     finished_at: Optional[str] = Field(None, description="任务结束时间")
     summary: Optional[Dict[str, Any]] = Field(None, description="评估结果汇总统计")
-

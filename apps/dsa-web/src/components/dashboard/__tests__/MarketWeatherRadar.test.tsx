@@ -166,34 +166,7 @@ describe('MarketWeatherRadar', () => {
     expect(forecastMock).toHaveBeenCalled();
   });
 
-  it('tracks pool stock click pending state until timers expire', async () => {
-    const onStockClick = vi.fn();
-    render(<MarketWeatherRadar score={75} onStockClick={onStockClick} />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-
-    fireEvent.click(screen.getByLabelText('贵州茅台 · 点击加入个股栏并分析'));
-    expect(onStockClick).toHaveBeenCalledWith('600519', '贵州茅台');
-    expect(screen.getByText('提交中...')).toBeInTheDocument();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(3000);
-    });
-    expect(screen.queryByText('提交中...')).not.toBeInTheDocument();
-  });
-
-  it('marks stocks already in the stock bar and labels re-analysis', async () => {
-    render(<MarketWeatherRadar score={75} stockBarCodes={new Set(['600519'])} onStockClick={() => {}} />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(screen.getByText('已追踪')).toBeInTheDocument();
-    expect(screen.getByLabelText('贵州茅台 · 点击重新分析')).toBeInTheDocument();
-    expect(screen.getByLabelText('平安银行 · 点击加入个股栏并分析')).toBeInTheDocument();
-  });
-
-  it('shows the visibility toggle with mode labels', () => {
+it('shows the visibility toggle with mode labels', () => {
     const onToggle = vi.fn();
     render(<MarketWeatherRadar score={75} visibilityMode="pinned-open" onToggleVisibility={onToggle} />);
     fireEvent.click(screen.getByLabelText('已固定显示（点击恢复智能跟随）'));

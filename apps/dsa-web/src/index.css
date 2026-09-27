@@ -6,9 +6,103 @@
    1. THEME VARIABLES (Base/Classic)
    ========================================= */
 :root {
-  /* Typography */
+  /* =====================================================================
+     DESIGN TOKEN FOUNDATION  (单一权威来源 / Single Source of Truth)
+     ---------------------------------------------------------------------
+     所有视觉决策（颜色/字体/间距/圆角/阴影/动效/层级）必须从本段取值。
+     Tailwind 语义类（text-caption / p-tight / rounded-panel 等）已通过
+     tailwind.config.js 的 extend 别名绑定到这些变量；新增组件请优先使用
+     语义类，禁止再写 text-[10px] / p-[13px] / #00d4ff 等零散值。
+     迁移老代码时，对照本段映射即可。
+     ===================================================================== */
+
+  /* ----- 1. TYPOGRAPHY TOKENS ----- */
+  /* 字号阶梯（仅允许以下 9 档，禁止任意 px） */
+  --font-size-caption: 10px;      /* 表格密排数字、徽章角标 → text-caption */
+  --font-size-label:    11px;     /* 次要标签、表头 → text-label */
+  --font-size-xs:        12px;     /* 默认小字、表格正文 */
+  --font-size-sm:        13px;     /* 卡片副文、按钮文字 */
+  --font-size-base:      14px;     /* 正文默认 */
+  --font-size-lg:         15px;     /* 卡片标题、强调正文 */
+  --font-size-xl:         16px;     /* 区块标题 */
+  --font-size-2xl:        18px;     /* 页面/面板 H3 */
+  --font-size-3xl:        20px;     /* 页面 H2 */
+
+  /* 字重 */
+  --font-weight-regular:  400;
+  --font-weight-medium:   500;     /* 卡片标题、按钮 */
+  --font-weight-semibold: 600;     /* 强调标题 */
+  --font-weight-bold:     700;     /* 大数字、Hero */
+
+  /* 行高（与字号阶梯配对） */
+  --line-height-tight:    1.2;     /* 标题、大数字 */
+  --line-height-snug:     1.35;    /* 卡片标题 */
+  --line-height-base:     1.5;      /* 正文 */
+  --line-height-relaxed:  1.65;    /* 长文、Markdown */
+
+  /* 字间距 */
+  --tracking-tight:   -0.01em;
+  --tracking-normal:    0;
+  --tracking-wide:     0.02em;
+
+  /* ----- 2. SPACING TOKENS ----- */
+  /* 4px 基线；4/8/12/16/20/24/32/48/64 仅此 9 档 */
+  --space-1:   4px;   /* 图标-文字、紧贴内边距 */
+  --space-2:   8px;   /* 标签-标签、行内 gap */
+  --space-3:   12px;  /* 卡片内边距（紧凑） */
+  --space-4:   16px;  /* 卡片内边距（默认）、列表行间距 */
+  --space-5:   20px;  /* 区块垂直间距 */
+  --space-6:   24px;  /* 区块垂直间距（大） */
+  --space-8:   32px;  /* 页面段落间距 */
+  --space-12:  48px;  /* 页面主段落间距 */
+  --space-16:  64px;  /* Hero / 顶部留白 */
+
+  /* ----- 3. RADIUS TOKENS ----- */
+  /* --radius=0.75rem 为基准；以下为语义化别名 */
+  --radius-xs:    2px;    /* 角标、徽章 */
+  --radius-sm:    4px;    /* 输入框、小按钮 */
+  --radius-md:    6px;    /* 按钮、Tag */
+  --radius-lg:    8px;    /* 卡片、列表项 */
+  --radius-xl:   12px;    /* 面板、Drawer 头 */
+  --radius-2xl:  16px;    /* 大卡片、Hero */
+  --radius-full: 9999px;  /* 圆形头像、Pill */
+
+  /* ----- 4. MOTION TOKENS ----- */
+  --duration-fast:     120ms;  /* hover、tap */
+  --duration-base:     200ms;  /* 颜色、opacity */
+  --duration-slow:     300ms;  /* transform、位移 */
+  --duration-slower:   450ms;  /* Drawer、Sheet 入场 */
+  --ease-standard:    cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-decelerated: cubic-bezier(0, 0, 0.2, 1);
+  --ease-accelerated: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring:      cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* ----- 5. Z-INDEX SCALE ----- */
+  --z-base:        0;
+  --z-dropdown:  1000;
+  --z-sticky:    1100;
+  --z-drawer:    1200;
+  --z-modal:     1300;
+  --z-popover:   1400;
+  --z-toast:     1500;
+
+  /* ----- 6. SEMANTIC COLOR ALIASES ----- */
+  --semantic-primary: hsl(var(--primary));
+  --semantic-accent:  hsl(247 84% 66%);
+  --semantic-success: hsl(var(--color-success));
+  --semantic-warning: hsl(var(--color-warning));
+  --semantic-danger:  hsl(var(--destructive));
+  --semantic-up:    hsl(0 88% 62%);       /* 涨：红 */
+  --semantic-down:  hsl(149 100% 42%);    /* 跌：绿 */
+  --semantic-flat:  hsl(var(--muted-text));
+
+  /* =====================================================================
+     以下为历史变量保留段（颜色、组件特化变量）
+     新增 token 请加到上方 FOUNDATION 段，不要在这里追加。
+     ===================================================================== */
+
+  /* Typography (font-family 等基础属性，浏览器仍读取) */
   font-family:
-    "Inter",
     "SF Pro Display",
     "Segoe UI",
     system-ui,

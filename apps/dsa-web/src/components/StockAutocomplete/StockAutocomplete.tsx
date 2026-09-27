@@ -252,7 +252,7 @@ function StockAutocompleteInner({
         onCompositionEnd={handleCompositionEnd}
         onFocus={() => {
           // 美股占索引大头（约 376KB gzip），首次聚焦时才拉，避免首屏就付整包
-          ensureUsLoaded();
+          ensureUsLoaded?.();
           if (isOpen) {
             updateDropdownPosition();
           }

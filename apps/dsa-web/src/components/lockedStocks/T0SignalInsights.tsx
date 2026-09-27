@@ -42,7 +42,7 @@ export const T0SignalInsights: React.FC<Props> = ({ stockCode }) => {
   const isBuy = ['buy', 'add'].includes(signal.action);
   const isSell = ['sell', 'reduce'].includes(signal.action);
   
-  let actionColor = 'text-gray-500';
+  let actionColor = 'text-muted-text';
   if (isBuy) actionColor = 'text-red-500';
   else if (isSell) actionColor = 'text-green-500';
 

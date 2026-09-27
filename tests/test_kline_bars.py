@@ -48,6 +48,39 @@ def test_minute_bars_keep_time_and_truncate_to_minute():
     assert bars[0].close == 10.1
 
 
+def test_cold_cache_minute_period_uses_fetcher(monkeypatch):
+    """分钟周期冷缓存时也必须初始化 df，不能因 UnboundLocalError 返回 500。"""
+    from api.v1.endpoints import kline as kline_module
+
+    frame = pd.DataFrame({
+        "date": pd.date_range("2026-08-04 09:30", periods=30, freq="min"),
+        "open": [10.0] * 30,
+        "high": [10.2] * 30,
+        "low": [9.9] * 30,
+        "close": [10.1] * 30,
+        "volume": [1000.0] * 30,
+    })
+    monkeypatch.setattr(
+        kline_module,
+        "_fetch_minute_bars",
+        lambda stock_code, period, days: (frame.copy(), "unit-test"),
+    )
+    with kline_module._kline_cache_lock:
+        kline_module._kline_cache.clear()
+
+    response = kline_module.get_multi_period_kline(
+        "UNIT600519",
+        "1min",
+        False,
+        True,
+    )
+
+    assert len(response.periods) == 1
+    assert response.periods[0].period == "1min"
+    assert len(response.periods[0].bars) == 30
+    assert response.periods[0].error is None
+
+
 def test_string_dates_and_report_annotation_injection():
     df = pd.DataFrame({
         "date": ["2026-08-04 09:30", "2026-08-05"],

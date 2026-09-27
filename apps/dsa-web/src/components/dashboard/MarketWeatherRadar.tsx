@@ -3,8 +3,6 @@ import { motion } from 'motion/react';
 import { TrendingUp, TrendingDown, Minus, Sparkles, Pin, PinOff, Globe } from 'lucide-react';
 
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
-import { UiLanguageToggle } from '../i18n/UiLanguageToggle';
-import { ThemeToggle } from '../theme/ThemeToggle';
 import { analysisApi } from '../../api/analysis';
 import { weatherApi, type MarketWeather } from '../../api/weather';
 import { systemApi } from '../../api/system';
@@ -14,9 +12,6 @@ interface MarketWeatherRadarProps {
   score?: number;       // 0 to 100
   trend?: 'up' | 'down' | 'flat';
   historyScores?: number[];  // 最近 N 次复盘情绪分数（用于迷你折线）
-  onStockClick?: (code: string, name: string) => void;
-  /** 已在个股栏中的股票代码集合，用于在精选股票池显示"已追踪"状态 */
-  stockBarCodes?: Set<string>;
   children?: React.ReactNode;
   /** 显隐模式（auto/pinned-open/pinned-closed），不传则不显示控制按钮 */
   visibilityMode?: VisibilityMode;
@@ -174,50 +169,11 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   score,
   trend,
   historyScores = [],
-  onStockClick,
-  stockBarCodes,
   children,
   visibilityMode = 'auto',
   onToggleVisibility,
   refreshKey,
 }) => {
-  // 精选股票池操作反馈：记录正在处理中的股票 code
-  const [pendingCodes, setPendingCodes] = React.useState<Set<string>>(new Set());
-  const [justAddedCodes, setJustAddedCodes] = React.useState<Set<string>>(new Set());
-  // 用 Map 追踪每个 code 的 timer，组件卸载时统一清理，防止内存泄漏
-  const pendingTimersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-
-  React.useEffect(() => {
-    const timers = pendingTimersRef.current;
-    return () => {
-      timers.forEach((id) => clearTimeout(id));
-      timers.clear();
-    };
-  }, []);
-
-  const handlePoolStockClick = React.useCallback((code: string, name: string) => {
-    if (!onStockClick) return;
-    // 清除该 code 上已有的残留 timer
-    const existing = pendingTimersRef.current.get(code);
-    if (existing) { clearTimeout(existing); pendingTimersRef.current.delete(code); }
-
-    setPendingCodes(prev => { const s = new Set(prev); s.add(code); return s; });
-    setJustAddedCodes(prev => { const s = new Set(prev); s.add(code); return s; });
-
-    const t1 = setTimeout(() => {
-      setPendingCodes(prev => { const s = new Set(prev); s.delete(code); return s; });
-      pendingTimersRef.current.delete(code + '_pending');
-    }, 3000);
-    const t2 = setTimeout(() => {
-      setJustAddedCodes(prev => { const s = new Set(prev); s.delete(code); return s; });
-      pendingTimersRef.current.delete(code + '_just');
-    }, 1500);
-    pendingTimersRef.current.set(code + '_pending', t1);
-    pendingTimersRef.current.set(code + '_just', t2);
-
-    onStockClick(code, name);
-  }, [onStockClick]);
-
   const [prediction, setPrediction] = useState<ForecastResponse | null>(null);
   const [weather, setWeather] = useState<MarketWeather | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -420,7 +376,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
             {/* 全球风向胶囊 */}
             {weather?.global_context && (
               <span
-                title={weather.global_context.transmission_summary}
+                aria-label={weather.global_context.transmission_summary}
                 className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] sm:text-[11px] font-semibold backdrop-blur-sm ${
                   weather.global_context.risk_posture === 'risk_on'
                     ? 'bg-red-500/10 text-red-500 border-red-500/25'
@@ -473,7 +429,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
                   </span>
                 </button>
               )}
-              {/* 刷新 / 语言 / 主题 — 半透明，hover 完全显示 */}
+              {/* 刷新 — 半透明，hover 完全显示 */}
               <div className="flex items-center gap-0.5 opacity-40 hover:opacity-90 transition-opacity">
                 <button
                   type="button"
@@ -486,8 +442,6 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                   </svg>
                 </button>
-                <UiLanguageToggle />
-                <ThemeToggle variant="icon" />
               </div>
             </div>
           </div>
@@ -549,115 +503,6 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         </div>
       )}
 
-      {/* ── 精选股票池区域 ── */}
-      {weather?.selected_stocks && weather.selected_stocks.length > 0 && (
-        <div className="w-full mt-4 pt-4 border-t border-border/20">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] sm:text-xs font-semibold text-muted-text flex items-center gap-1.5">
-              <svg className="w-3.5 h-3.5 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143z" />
-              </svg>
-              精选股票池实时监控 (TOP3 + 收藏)
-            </span>
-            {onStockClick && (
-              <span className="text-[10px] text-muted-text/60 italic hidden sm:inline">点击卡片加入个股栏并分析</span>
-            )}
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 sm:gap-3">
-            {weather.selected_stocks.map((stock: any) => {
-              const isUp = stock.change_amount > 0;
-              const isDown = stock.change_amount < 0;
-              const colorClass = isUp ? 'text-red-500' : isDown ? 'text-green-500' : 'text-muted-text';
-              const bgClass = isUp ? 'bg-red-500/10 border-red-500/20' : isDown ? 'bg-green-500/10 border-green-500/20' : 'bg-surface/50 border-border/50';
-              const isInBar = stockBarCodes?.has(stock.code) ?? false;
-              const isPending = pendingCodes.has(stock.code);
-              const isJustAdded = justAddedCodes.has(stock.code);
-              const canInteract = !!onStockClick;
-
-              return (
-                <div
-                  key={stock.code}
-                  onClick={() => canInteract && handlePoolStockClick(stock.code, stock.name)}
-                  role={canInteract ? 'button' : undefined}
-                  aria-label={canInteract ? (isInBar ? `${stock.name} · 点击重新分析` : `${stock.name} · 点击加入个股栏并分析`) : stock.name}
-                  className={[
-                    'group relative flex flex-col rounded-xl border overflow-hidden transition-all duration-200',
-                    canInteract ? 'cursor-pointer hover:scale-[1.03] hover:shadow-lg active:scale-[0.98]' : '',
-                    isInBar ? 'border-primary/40 bg-primary/5' : bgClass,
-                  ].join(' ')}
-                >
-                  {/* 已在个股栏角标 */}
-                  {isInBar && (
-                    <span className="absolute top-1.5 right-1.5 flex items-center gap-0.5 px-1 py-0.5 rounded-sm text-[8px] font-bold bg-primary/15 text-primary border border-primary/25 z-10">
-                      <svg className="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                      </svg>
-                      已追踪
-                    </span>
-                  )}
-
-                  <div className="p-2.5">
-                    <div className="flex items-center gap-1 mb-1 pr-1">
-                      <span className="text-[11px] sm:text-xs font-bold text-foreground truncate flex-1" aria-label={stock.name}>{stock.name}</span>
-                      {!isInBar && (
-                        <span className="text-[9px] px-1 rounded-sm bg-background/50 text-muted-text flex-shrink-0">
-                          {stock.type === 'top' ? 'TOP' : '自选'}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-end justify-between">
-                      <span className={`text-[13px] sm:text-sm font-mono font-bold ${colorClass}`}>
-                        {stock.price.toFixed(2)}
-                      </span>
-                      <div className={`flex flex-col items-end text-[9px] sm:text-[10px] font-mono ${colorClass}`}>
-                        <span>{isUp ? '+' : ''}{stock.change_pct.toFixed(2)}%</span>
-                        <span className="opacity-80">{isUp ? '+' : ''}{stock.change_amount.toFixed(2)}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* hover 操作浮层 */}
-                  {canInteract && (
-                    <div className="absolute inset-x-0 bottom-0 flex items-center justify-center py-1.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150 bg-gradient-to-t from-black/25 to-transparent">
-                      {isPending ? (
-                        <span className="flex items-center gap-1 text-[10px] font-semibold text-white/90 drop-shadow">
-                          <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
-                          </svg>
-                          提交中...
-                        </span>
-                      ) : isJustAdded ? (
-                        <span className="flex items-center gap-1 text-[10px] font-semibold text-emerald-300 drop-shadow">
-                          <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                          </svg>
-                          已提交
-                        </span>
-                      ) : isInBar ? (
-                        <span className="flex items-center gap-1 text-[10px] font-semibold text-primary/90 drop-shadow">
-                          <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                          </svg>
-                          重新分析
-                        </span>
-                      ) : (
-                        <span className="flex items-center gap-1 text-[10px] font-semibold text-white/90 drop-shadow">
-                          <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                          </svg>
-                          加入分析
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {/* ── AI 大盘走势预测提示 ── */}
       {prediction?.summary && (
         <div className="w-full mt-4 pt-3 border-t border-border/20">
@@ -686,4 +531,3 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   );
 };
 // CACHE_BUST=1784621000
-

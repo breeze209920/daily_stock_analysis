@@ -80,7 +80,7 @@ class UnifiedStockEngineService:
                     # （“自动获取全部收藏/分析过的股票”）取「关注列表 ∪ 分析历史」，
                     # 并沿用历史代码对 "MARKET"（大盘复盘记录）的排除。
                     from src.storage import AnalysisHistory, DatabaseManager, StockWatchlist
-                    db = DatabaseManager().get_session()
+                    db = DatabaseManager.get_instance().get_session()
                     hist_codes = [row[0] for row in db.query(AnalysisHistory.code).distinct().all()]
                     watch_codes = [row[0] for row in db.query(StockWatchlist.symbol).all()]
                     db.close()
@@ -102,9 +102,22 @@ class UnifiedStockEngineService:
             self._last_summary = None
 
         # 启动后台工作线程执行并发评估
+        from src.stock_platform.user_context import (
+            bind_user_data_scope,
+            get_user_data_user_id,
+        )
+
+        user_id = get_user_data_user_id()
+
+        def run_evaluation() -> None:
+            if user_id is None:
+                self._run_evaluation_pipeline(cleaned_codes)
+                return
+            with bind_user_data_scope(int(user_id)):
+                self._run_evaluation_pipeline(cleaned_codes)
+
         thread = threading.Thread(
-            target=self._run_evaluation_pipeline,
-            args=(cleaned_codes,),
+            target=run_evaluation,
             daemon=True,
             name="unified-stock-engine-eval",
         )
@@ -234,12 +247,16 @@ class UnifiedStockEngineService:
         logger.info("[UnifiedEngine] 智能评估全部完成: %s", summary)
 
 
-_global_engine_eval_service: Optional[UnifiedStockEngineService] = None
+_global_engine_eval_services: Dict[Optional[int], UnifiedStockEngineService] = {}
 
 
 def get_unified_stock_engine_service() -> UnifiedStockEngineService:
     """获取单例评估引擎服务。"""
-    global _global_engine_eval_service
-    if _global_engine_eval_service is None:
-        _global_engine_eval_service = UnifiedStockEngineService()
-    return _global_engine_eval_service
+    from src.stock_platform.user_context import get_user_data_user_id
+
+    user_id = get_user_data_user_id()
+    service = _global_engine_eval_services.get(user_id)
+    if service is None:
+        service = UnifiedStockEngineService()
+        _global_engine_eval_services[user_id] = service
+    return service

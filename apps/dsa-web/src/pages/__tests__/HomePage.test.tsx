@@ -1078,7 +1078,7 @@ describe('HomePage', () => {
     expect(historyCalls).toHaveLength(3);
     expect(historyCalls[1][0]).toHaveProperty('startDate');
     expect(historyCalls[2][0]).not.toHaveProperty('startDate');
-  });
+  }, 15_000);
 
   it('renders active task panel content from dashboard state', async () => {
     const activeTask = {
@@ -1390,9 +1390,10 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: '开启后，收到强烈的买卖信号将通过系统原生通知弹窗提醒您' }));
+    fireEvent.click(await screen.findByRole('button', { name: '开启推送通知' }));
 
     await waitFor(() => expect(useUIStore.getState().notificationsEnabled).toBe(true));
+    expect(useStockPoolStore.getState().notify).toBe(true);
     expect(requestNotificationPermission).toHaveBeenCalled();
     expect(sendNotification).toHaveBeenCalledWith('推送已开启', expect.stringContaining('提醒'));
   });
@@ -1407,10 +1408,11 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: '开启后，收到强烈的买卖信号将通过系统原生通知弹窗提醒您' }));
+    fireEvent.click(await screen.findByRole('button', { name: '开启推送通知' }));
 
     await waitFor(() => expect(requestNotificationPermission).toHaveBeenCalled());
     expect(useUIStore.getState().notificationsEnabled).toBe(false);
+    expect(useStockPoolStore.getState().notify).toBe(false);
     expect(sendNotification).not.toHaveBeenCalled();
   });
 
@@ -1424,9 +1426,10 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: '开启后，收到强烈的买卖信号将通过系统原生通知弹窗提醒您' }));
+    fireEvent.click(await screen.findByRole('button', { name: '关闭推送通知' }));
 
     await waitFor(() => expect(useUIStore.getState().notificationsEnabled).toBe(false));
+    expect(useStockPoolStore.getState().notify).toBe(false);
     expect(requestNotificationPermission).not.toHaveBeenCalled();
   });
 

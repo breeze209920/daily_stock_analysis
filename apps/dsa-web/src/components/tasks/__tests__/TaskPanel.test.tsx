@@ -165,4 +165,16 @@ describe('TaskPanel', () => {
 
     expect(container).toBeEmptyDOMElement();
   });
+
+  it('renders the authorization entry when no tasks are active', () => {
+    render(
+      <TaskPanel
+        tasks={[]}
+        authorization={<button type="button">授权详情</button>}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '授权详情' })).toBeInTheDocument();
+    expect(screen.getByText('当前没有活跃分析任务')).toBeInTheDocument();
+  });
 });

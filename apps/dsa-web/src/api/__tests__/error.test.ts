@@ -89,6 +89,23 @@ describe('parseApiError', () => {
     expect(parseApiError({ response: { status: 503 } }).category).toBe('gateway_error');
   });
 
+  it('preserves machine activation failures instead of masking them as generic auth errors', () => {
+    const parsed = parseApiError({
+      response: {
+        status: 401,
+        data: {
+          detail: {
+            error: 'activation_failed',
+            message: '无效的注册码',
+          },
+        },
+      },
+    });
+    expect(parsed.category).toBe('activation_error');
+    expect(parsed.title).toBe('激活失败');
+    expect(parsed.message).toBe('无效的注册码');
+  });
+
   it('maps upstream network and local connection failures', () => {
     expect(parseApiError({ response: { status: 500, data: { detail: 'proxy error' } } }).category).toBe('upstream_network');
     expect(parseApiError({ code: 'ERR_NETWORK' }).category).toBe('local_connection_failed');

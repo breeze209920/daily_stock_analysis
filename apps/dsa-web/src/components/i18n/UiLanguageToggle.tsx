@@ -50,7 +50,6 @@ export const UiLanguageToggle: React.FC<UiLanguageToggleProps> = ({
           isNavVariant && collapsed ? 'justify-center px-2' : ''
         )}
         aria-label={t('language.toggle')}
-        title={t('language.toggle')}
       >
         <Languages className={iconClassName ?? cn('shrink-0', isRailVariant ? 'h-[18px] w-[18px]' : isNavVariant ? 'h-5 w-5' : 'h-5 w-5')} />
         {isRailVariant ? (

@@ -2,6 +2,7 @@ import React from 'react';
 import { Popover } from '../common';
 import { TrendingUp, ShieldAlert, Zap, Layers, Info } from 'lucide-react';
 import type { CallAuctionEvaluation } from '../../types/callAuction';
+import { formatNumberGrouped } from '../../utils/format';
 
 interface CallAuctionBadgeProps {
   evaluation?: CallAuctionEvaluation | null;
@@ -28,6 +29,9 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
     unmatched_sell_volume,
     phase2_ratio,
     reason,
+    is_fallback,
+    is_live_auction,
+    data_warnings,
   } = evaluation;
 
   const totalUnmatched = unmatched_buy_volume + unmatched_sell_volume;
@@ -110,14 +114,14 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
           />
         </div>
         <div className="flex items-center justify-between text-[10px] text-muted-text/80 pt-0.5">
-          <span className="text-emerald-500">🔴 买盘委托: {unmatched_buy_volume.toLocaleString()} 股</span>
-          <span className="text-rose-500">🟢 卖盘委托: {unmatched_sell_volume.toLocaleString()} 股</span>
+          <span className="text-emerald-500">🔴 买盘委托: {formatNumberGrouped(unmatched_buy_volume, { digits: 3 })} 股</span>
+          <span className="text-rose-500">🟢 卖盘委托: {formatNumberGrouped(unmatched_sell_volume, { digits: 3 })} 股</span>
         </div>
 
         <div className="pt-1.5 border-t border-border/30 grid grid-cols-2 gap-2 text-[10.5px]">
           <div>
             <span className="text-muted-text">下排撮合成交: </span>
-            <span className="font-mono font-semibold text-foreground">{matched_volume.toLocaleString()} 股</span>
+            <span className="font-mono font-semibold text-foreground">{formatNumberGrouped(matched_volume, { digits: 3 })} 股</span>
           </div>
           <div>
             <span className="text-muted-text">9:20~9:25真单占比: </span>
@@ -134,6 +138,13 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
         </div>
       )}
 
+      {data_warnings?.length ? (
+        <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 p-2 text-[10px] leading-relaxed text-amber-600 dark:text-amber-400">
+          {data_warnings[0]}
+          {!is_live_auction && !is_fallback ? '（开盘承接代理）' : ''}
+        </div>
+      ) : null}
+
       {/* 集合竞价真假单防骗提示 */}
       <div className="text-[9.5px] text-muted-text/70 flex items-start gap-1 pt-0.5">
         <Info className="w-3 h-3 text-muted-text/60 shrink-0 mt-0.5" />
@@ -148,12 +159,12 @@ export const CallAuctionBadge: React.FC<CallAuctionBadgeProps> = ({
     <Popover content={popoverContent} trigger="hover" placement="top">
       <span
         data-testid={`call-auction-badge-${stockCode || 'item'}`}
-        className={`inline-flex items-center gap-1 border font-bold cursor-pointer transition-all hover:scale-105 shadow-xs ${styleConfig.bg} ${styleConfig.border} ${styleConfig.text} ${sizeClass} ${
+        className={`inline-flex min-w-0 max-w-full items-center gap-1 border font-bold cursor-pointer transition-all hover:scale-105 shadow-xs ${styleConfig.bg} ${styleConfig.border} ${styleConfig.text} ${sizeClass} ${
           isRiskAlert ? 'ring-1 ring-rose-500/50 shadow-rose-500/10 animate-pulse' : ''
         } ${className}`}
-        title={reason}
+        aria-label={reason}
       >
-        <span>{pattern_label}</span>
+        <span className="truncate">{pattern_label}</span>
       </span>
     </Popover>
   );

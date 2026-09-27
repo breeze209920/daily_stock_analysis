@@ -25,6 +25,7 @@ import {
   SettingsSectionCard,
 } from '../components/settings';
 import { WEB_BUILD_INFO } from '../utils/constants';
+import { formatDateTimeIntl } from '../utils/format';
 import { parseStockListValue } from '../utils/stockList';
 import { getCategoryDescription } from '../utils/systemConfigI18n';
 import type {
@@ -548,22 +549,11 @@ function serializeScheduleTimes(times: string[]) {
 }
 
 function formatSchedulerTimestamp(value: string | null | undefined, language: UiLanguage) {
-  if (!value) {
-    return '-';
-  }
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat(language === 'en' ? 'en-US' : 'zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
+  return formatDateTimeIntl(value, {
+    locale: language === 'en' ? 'en-US' : 'zh-CN',
+    fields: { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false },
+    empty: '-',
+  });
 }
 
 type SchedulerSettingsCardProps = {
@@ -1246,6 +1236,9 @@ const SettingsPage: React.FC = () => {
     }
   };
 
+  /** 清系统缓存前的二次确认（与侧边栏入口一致） */
+  const [showClearCacheConfirm, setShowClearCacheConfirm] = useState(false);
+
   /**
    * 清系统缓存：全平台通用（Web / PWA / Electron 桌面版 / 移动端 WebView）
    * 清理顺序：localStorage → sessionStorage → Service Worker Cache API → IndexedDB → 注销 SW → 后端系统缓存 → reload
@@ -1502,7 +1495,7 @@ const SettingsPage: React.FC = () => {
             <Button
               type="button"
               variant="settings-secondary"
-              onClick={() => void handleClearCache()}
+              onClick={() => setShowClearCacheConfirm(true)}
               disabled={isClearingCache || isSaving}
               title="清除 localStorage / sessionStorage / Service Worker 缓存 / IndexedDB，全平台通用"
               className={[
@@ -1998,6 +1991,20 @@ const SettingsPage: React.FC = () => {
             : <ApiErrorAlert error={toast.error} />}
         </div>
       ) : null}
+      <ConfirmDialog
+        isOpen={showClearCacheConfirm}
+        title="清空系统缓存"
+        message="将清空 localStorage / sessionStorage / Service Worker 缓存 / IndexedDB，并重新加载页面。确定继续吗？"
+        confirmText="清空并重载"
+        cancelText={t('common.cancel')}
+        isDanger
+        onConfirm={() => {
+          setShowClearCacheConfirm(false);
+          void handleClearCache();
+        }}
+        onCancel={() => setShowClearCacheConfirm(false)}
+      />
+
       <ConfirmDialog
         isOpen={showImportConfirm}
         title={t('settings.importConfirmTitle')}

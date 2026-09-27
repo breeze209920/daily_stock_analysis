@@ -6,7 +6,7 @@ import { cn } from '../../utils/cn';
 interface TooltipProps {
   content: React.ReactNode;
   children: React.ReactNode;
-  side?: 'top' | 'bottom';
+  side?: 'top' | 'right' | 'bottom' | 'left';
   focusable?: boolean;
   className?: string;
   contentClassName?: string;
@@ -29,7 +29,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const tooltipRef = useRef<HTMLSpanElement | null>(null);
   const tooltipId = useId();
   const [open, setOpen] = useState(false);
-  const [resolvedSide, setResolvedSide] = useState<'top' | 'bottom'>(side);
+  const [resolvedSide, setResolvedSide] = useState<'top' | 'right' | 'bottom' | 'left'>(side);
   const [style, setStyle] = useState<TooltipStyle>({ top: 0, left: 0 });
 
   const updatePosition = useCallback(() => {
@@ -47,20 +47,35 @@ export const Tooltip: React.FC<TooltipProps> = ({
     const margin = 8;
 
     let nextSide = side;
-    let top =
-      side === 'top'
-        ? triggerRect.top - tooltipRect.height - gap
-        : triggerRect.bottom + gap;
+    let top = triggerRect.top + triggerRect.height / 2 - tooltipRect.height / 2;
+    let left = triggerRect.left + triggerRect.width / 2 - tooltipRect.width / 2;
 
-    if (side === 'top' && top < margin) {
-      nextSide = 'bottom';
-      top = triggerRect.bottom + gap;
-    } else if (side === 'bottom' && top + tooltipRect.height > viewportHeight - margin) {
-      nextSide = 'top';
+    if (side === 'top') {
       top = triggerRect.top - tooltipRect.height - gap;
+      if (top < margin) {
+        nextSide = 'bottom';
+        top = triggerRect.bottom + gap;
+      }
+    } else if (side === 'bottom') {
+      top = triggerRect.bottom + gap;
+      if (top + tooltipRect.height > viewportHeight - margin) {
+        nextSide = 'top';
+        top = triggerRect.top - tooltipRect.height - gap;
+      }
+    } else if (side === 'right') {
+      left = triggerRect.right + gap;
+      if (left + tooltipRect.width > viewportWidth - margin) {
+        nextSide = 'left';
+        left = triggerRect.left - tooltipRect.width - gap;
+      }
+    } else {
+      left = triggerRect.left - tooltipRect.width - gap;
+      if (left < margin) {
+        nextSide = 'right';
+        left = triggerRect.right + gap;
+      }
     }
 
-    let left = triggerRect.left + triggerRect.width / 2 - tooltipRect.width / 2;
     left = Math.max(margin, Math.min(left, viewportWidth - tooltipRect.width - margin));
     top = Math.max(margin, Math.min(top, viewportHeight - tooltipRect.height - margin));
 
@@ -141,7 +156,13 @@ export const Tooltip: React.FC<TooltipProps> = ({
               }}
               className={cn(
                 'pointer-events-none z-[120] min-w-max max-w-[18rem] rounded-xl border border-border/70 bg-elevated/95 px-3 py-1.5 text-xs leading-5 text-foreground shadow-[0_16px_40px_rgba(3,8,20,0.18)] backdrop-blur-xl',
-                resolvedSide === 'top' ? 'origin-bottom' : 'origin-top',
+                resolvedSide === 'top'
+                  ? 'origin-bottom'
+                  : resolvedSide === 'bottom'
+                    ? 'origin-top'
+                    : resolvedSide === 'right'
+                      ? 'origin-left'
+                      : 'origin-right',
                 contentClassName,
               )}
             >

@@ -15,6 +15,7 @@ import { weightTrendLogsApi } from '../../api/weightTrendLogs';
 import type { WeightTrendLogsResponse } from '../../types/weightTrendLogs';
 import { useNavigate } from 'react-router-dom';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
+import { areStockCodesEquivalent } from '../../utils/stockCode';
 import { Tooltip } from '../common';
 
 export const WeightTrendLogFloatingWidget: React.FC = () => {
@@ -66,11 +67,8 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
   // 点击直达股票控制台与看板
   const handleDirectToStock = (stockCode: string, stockName?: string) => {
     const store = useStockPoolStore.getState();
-    const strip = (c: string) => (c || '').replace(/[.SHZsz]/g, '').toUpperCase();
-    const targetStripped = strip(stockCode);
-
     const existingItem = store.stockBarItems.find(
-      (item) => item.stockCode && strip(item.stockCode) === targetStripped && item.reportType !== 'market_review',
+      (item) => item.stockCode && areStockCodesEquivalent(item.stockCode, stockCode) && item.reportType !== 'market_review',
     );
 
     store.markConsoleNav();
@@ -119,7 +117,6 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
             onClick={() => setIsOpen(true)}
             className="group relative flex items-center justify-center w-9 h-9 rounded-full bg-slate-900/80 dark:bg-slate-800/80 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.25)] hover:bg-slate-700/80 active:bg-slate-950/90 transition-all duration-150 text-slate-300 hover:text-white border-0 outline-none select-none cursor-pointer"
             aria-label="打开全链路权重评分趋势日志浮窗"
-            title="全链路权重趋势"
           >
             <span
               className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
@@ -160,27 +157,31 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
                 value={opacity}
                 onChange={(e) => setOpacity(Number(e.target.value))}
                 className="w-12 h-1 accent-primary opacity-60 hover:opacity-100 transition-opacity"
-                title="调整浮窗透明度"
+                aria-label="调整浮窗透明度"
               />
               {/* 刷新 */}
-              <button
-                type="button"
-                onClick={() => void fetchLogs()}
-                disabled={loading}
-                className="p-1 rounded-lg hover:bg-surface text-secondary-text hover:text-foreground transition-colors disabled:opacity-40"
-                title="刷新日志"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              </button>
+              <Tooltip content="刷新日志" side="top">
+                <button
+                  type="button"
+                  onClick={() => void fetchLogs()}
+                  disabled={loading}
+                  aria-label="刷新日志"
+                  className="p-1 rounded-lg hover:bg-surface text-secondary-text hover:text-foreground transition-colors disabled:opacity-40"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                </button>
+              </Tooltip>
               {/* 收起 */}
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                className="p-1 rounded-lg hover:bg-surface text-secondary-text hover:text-foreground transition-colors"
-                title="收起浮窗"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <Tooltip content="收起浮窗" side="top">
+                <button
+                  type="button"
+                  onClick={() => setIsOpen(false)}
+                  aria-label="收起浮窗"
+                  className="p-1 rounded-lg hover:bg-surface text-secondary-text hover:text-foreground transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </Tooltip>
             </div>
           </div>
 

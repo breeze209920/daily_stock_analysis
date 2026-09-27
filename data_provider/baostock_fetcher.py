@@ -9,17 +9,21 @@ BaostockFetcher - 备用数据源 2 (Priority 3)
 优点：稳定、无配额限制
 
 关键策略：
-1. 管理 bs.login() 和 bs.logout() 生命周期
-2. 使用上下文管理器防止连接泄露
-3. 失败后指数退避重试
+1. 进程级单会话复用（懒加载登录一次，查询后不再 logout）
+2. 所有查询共用一把全局锁串行化，请求之间保持最小间隔节流
+3. 登录/查询命中黑名单（error_code=10001011）立即熔断，冷却期内零网络调用
+4. 失败后指数退避重试（仅用于分钟线取数）
 """
 
+import atexit
 import logging
 import os
 import re
 import threading
+import time
 from contextlib import contextmanager
-from typing import Generator, Optional
+from datetime import datetime, timedelta
+from typing import Any, Dict, Generator, Optional
 
 import pandas as pd
 from tenacity import (
@@ -87,6 +91,248 @@ def _is_us_code(stock_code: str) -> bool:
     return bool(re.match(r'^[A-Z]{1,5}(\.[A-Z])?$', code))
 
 
+# ----------------------------------------------------------------------
+# 进程级 Baostock 会话（单会话复用 / 串行化 / 节流 / 黑名单熔断）
+#
+# 背景（2026-09）：原实现「每次查询 login + logout」，全市场换手率回填时对每只股票
+# 都发起一次登录，触发服务端 IP 级限流（error_code=10001011 黑名单用户），导致
+# daily_bars.turnover_rate 大面积缺失（2026-09 缺失率 84.9%）。官方用法是
+# 「一次登录 → 批量查询 → 最后登出」，这里据此收敛：
+#   1. 懒加载登录一次并复用会话，查询后不再 logout；
+#   2. 所有查询共用一把全局锁串行化，两次请求之间保持最小间隔节流（默认 0.4s）；
+#   3. 命中黑名单 → 立即熔断并进入冷却（默认到次日），冷却期内不发起任何网络调用；
+#   4. 长时间空闲（默认 30 分钟无请求）或进程退出时才登出，下次请求自动重登。
+# ----------------------------------------------------------------------
+
+
+def _env_float(name: str, default: float, minimum: float = 0.0) -> float:
+    """读取浮点型环境变量；空白/非法值回落默认值，并夹下界。"""
+    raw = str(os.getenv(name, "") or "").strip()
+    try:
+        value = float(raw) if raw else float(default)
+    except (TypeError, ValueError):
+        value = float(default)
+    return max(float(minimum), value)
+
+
+def _seconds_until_next_day() -> float:
+    """到次日 00:00 的秒数（黑名单冷却的默认时长）。"""
+    now = datetime.now()
+    tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return max(60.0, (tomorrow - now).total_seconds())
+
+
+# 两次请求之间的最小间隔（秒），DSA_BAOSTOCK_MIN_INTERVAL_SECONDS 可覆盖
+_BAOSTOCK_MIN_INTERVAL_SECONDS = _env_float("DSA_BAOSTOCK_MIN_INTERVAL_SECONDS", 0.4)
+# 空闲多久后主动登出（秒），DSA_BAOSTOCK_IDLE_LOGOUT_SECONDS 可覆盖
+_BAOSTOCK_IDLE_LOGOUT_SECONDS = _env_float("DSA_BAOSTOCK_IDLE_LOGOUT_SECONDS", 1800.0)
+# 熔断冷却时长（秒），DSA_BAOSTOCK_COOLDOWN_SECONDS 可覆盖（默认到次日）
+_BAOSTOCK_COOLDOWN_SECONDS = _env_float("DSA_BAOSTOCK_COOLDOWN_SECONDS", _seconds_until_next_day())
+# 黑名单错误码（服务端 IP 级限流）
+_BAOSTOCK_BLACKLIST_CODES = {"10001011"}
+
+# 全局锁：Baostock 客户端非线程安全，登录/查询/登出都在这把锁内完成（串行化）
+_BAOSTOCK_LOCK = threading.RLock()
+_BAOSTOCK_STATE: Dict[str, Any] = {
+    "logged_in": False,
+    "last_request_at": 0.0,   # 单调时钟
+    "disabled_until": 0.0,    # 单调时钟；> now 表示冷却中
+    "disabled_reason": None,
+    "disabled_warned": False,
+}
+
+
+def _monotonic() -> float:
+    """单调时钟（测试可注入假实现）。"""
+    return time.monotonic()
+
+
+def _sleep(seconds: float) -> None:
+    """节流用的 sleep（测试可注入假实现）。"""
+    time.sleep(seconds)
+
+
+def _reset_baostock_state() -> None:
+    """重置会话/熔断状态（测试与显式恢复用；不发起网络调用）。"""
+    with _BAOSTOCK_LOCK:
+        _BAOSTOCK_STATE.update(
+            {
+                "logged_in": False,
+                "last_request_at": 0.0,
+                "disabled_until": 0.0,
+                "disabled_reason": None,
+                "disabled_warned": False,
+            }
+        )
+
+
+def _cooldown_remaining() -> float:
+    """剩余冷却秒数（调用方需持有 ``_BAOSTOCK_LOCK``）。"""
+    return max(0.0, float(_BAOSTOCK_STATE["disabled_until"] or 0.0) - _monotonic())
+
+
+def is_baostock_available() -> bool:
+    """Baostock 当前是否可用（只读判断，不发起网络调用）。
+
+    熔断冷却期内返回 False，调用方据此跳过 Baostock 相关取数。
+    """
+    with _BAOSTOCK_LOCK:
+        return _cooldown_remaining() <= 0.0
+
+
+def baostock_disabled_reason() -> Optional[str]:
+    """Baostock 不可用的原因；可用时返回 None。"""
+    with _BAOSTOCK_LOCK:
+        if _cooldown_remaining() > 0.0:
+            return str(_BAOSTOCK_STATE["disabled_reason"] or "Baostock 熔断冷却中")
+    return None
+
+
+def _is_blacklist_error(error_code: Any, error_msg: Any) -> bool:
+    """是否命中黑名单限流（error_code=10001011 或 error_msg 含「黑名单」）。"""
+    if str(error_code or "").strip() in _BAOSTOCK_BLACKLIST_CODES:
+        return True
+    return "黑名单" in str(error_msg or "")
+
+
+def _is_session_lost_error(error_msg: Any) -> bool:
+    """错误信息是否表示会话失效（需要重新登录）。"""
+    text = str(error_msg or "").lower()
+    return "登录" in text or "login" in text
+
+
+def _trip_baostock_breaker(reason: str) -> None:
+    """进入熔断冷却；冷却期内不再发起任何网络调用。"""
+    state = _BAOSTOCK_STATE
+    state["logged_in"] = False
+    state["disabled_until"] = _monotonic() + float(_BAOSTOCK_COOLDOWN_SECONDS)
+    state["disabled_reason"] = reason
+    if not state["disabled_warned"]:
+        # 只记一次，避免对剩余几千只标的逐条刷日志
+        state["disabled_warned"] = True
+        logger.warning(
+            "Baostock 进入熔断冷却（%.0f 秒内不再发起请求）: %s",
+            float(_BAOSTOCK_COOLDOWN_SECONDS),
+            reason,
+        )
+
+
+def note_baostock_error(error_code: Any, error_msg: Any) -> str:
+    """登记一次 Baostock 错误并返回分类：blacklist / session_lost / other。
+
+    - blacklist：立即熔断，冷却期内不再发请求；
+    - session_lost：作废登录态，下一次请求自动重登；
+    - other：不改状态。
+    """
+    if _is_blacklist_error(error_code, error_msg):
+        with _BAOSTOCK_LOCK:
+            _trip_baostock_breaker(f"查询被拒（{error_code}: {error_msg}）")
+        return "blacklist"
+    if _is_session_lost_error(error_msg):
+        with _BAOSTOCK_LOCK:
+            _BAOSTOCK_STATE["logged_in"] = False
+        return "session_lost"
+    return "other"
+
+
+def invalidate_baostock_session() -> None:
+    """作废当前登录态（网络异常导致连接可能已损坏时调用），下次请求会重登。"""
+    with _BAOSTOCK_LOCK:
+        _BAOSTOCK_STATE["logged_in"] = False
+
+
+def _import_baostock():
+    """懒加载 baostock 模块。"""
+    import baostock as bs
+
+    return bs
+
+
+def _logout_locked(bs, silent: bool = False) -> None:
+    """登出（调用方需持有 ``_BAOSTOCK_LOCK``）。"""
+    _BAOSTOCK_STATE["logged_in"] = False
+    try:
+        result = _call_with_deadline(bs.logout, _BAOSTOCK_LOGIN_TIMEOUT, "登出")
+        if getattr(result, "error_code", "0") != "0" and not silent:
+            logger.warning("Baostock 登出异常: %s", getattr(result, "error_msg", ""))
+    except Exception as exc:  # noqa: BLE001 - 登出失败不影响主流程
+        if not silent:
+            logger.warning("Baostock 登出时发生错误: %s", exc)
+
+
+def _login_locked(bs, stock_code: str = "") -> None:
+    """确保会话已登录（调用方需持有 ``_BAOSTOCK_LOCK``）；失败抛 DataFetchError。"""
+    state = _BAOSTOCK_STATE
+    if state["logged_in"]:
+        idle = _monotonic() - float(state["last_request_at"] or 0.0)
+        if idle <= float(_BAOSTOCK_IDLE_LOGOUT_SECONDS):
+            return
+        logger.debug("Baostock 空闲 %.0fs，主动登出后重登", idle)
+        _logout_locked(bs, silent=True)
+
+    login_result = _call_with_deadline(bs.login, _BAOSTOCK_LOGIN_TIMEOUT, "登录", stock_code)
+    error_code = getattr(login_result, "error_code", "0")
+    error_msg = getattr(login_result, "error_msg", "")
+    if str(error_code) != "0":
+        if _is_blacklist_error(error_code, error_msg):
+            _trip_baostock_breaker(f"登录被拒（{error_code}: {error_msg}）")
+        raise DataFetchError(f"Baostock 登录失败: {error_msg or error_code}")
+
+    state["logged_in"] = True
+    state["disabled_reason"] = None
+    state["disabled_warned"] = False
+    logger.debug("Baostock 登录成功（进程级会话复用）")
+
+
+def _throttle_locked() -> None:
+    """在两次请求之间保持最小间隔（调用方需持有 ``_BAOSTOCK_LOCK``）。"""
+    state = _BAOSTOCK_STATE
+    min_interval = float(_BAOSTOCK_MIN_INTERVAL_SECONDS)
+    last = float(state["last_request_at"] or 0.0)
+    now = _monotonic()
+    if last > 0.0 and min_interval > 0.0:
+        wait = min_interval - (now - last)
+        if wait > 0:
+            _sleep(wait)
+            now = _monotonic()
+    state["last_request_at"] = now
+
+
+@contextmanager
+def baostock_session(bs_module=None) -> Generator:
+    """复用会话的上下文管理器（进程级，供 Fetcher 与脚本共用）。
+
+    进入时依次做：熔断冷却检查 → 确保已登录（懒加载一次）→ 请求间隔节流；
+    退出时**不登出**——会话由本模块托管，空闲超时或进程退出时才登出。
+    熔断冷却中直接抛 ``DataFetchError``，不发起任何网络调用。
+    """
+    bs = bs_module if bs_module is not None else _import_baostock()
+    with _BAOSTOCK_LOCK:
+        if _cooldown_remaining() > 0.0:
+            raise DataFetchError(
+                f"Baostock 处于熔断冷却中，跳过请求: {_BAOSTOCK_STATE['disabled_reason']}"
+            )
+        _login_locked(bs)
+        _throttle_locked()
+        yield bs
+
+
+def _logout_on_exit() -> None:
+    """进程退出时登出（best-effort）。"""
+    with _BAOSTOCK_LOCK:
+        if not _BAOSTOCK_STATE["logged_in"]:
+            return
+        try:
+            bs = _import_baostock()
+        except Exception:  # noqa: BLE001 - 模块不可用时直接放弃
+            _BAOSTOCK_STATE["logged_in"] = False
+            return
+        _logout_locked(bs, silent=True)
+
+
+atexit.register(_logout_on_exit)
+
+
 class BaostockFetcher(BaseFetcher):
     """
     Baostock 数据源实现
@@ -95,8 +341,8 @@ class BaostockFetcher(BaseFetcher):
     数据来源：证券宝 Baostock API
 
     关键策略：
-    - 使用上下文管理器管理连接生命周期
-    - 每次请求都重新登录/登出，防止连接泄露
+    - 进程级单会话复用（懒加载登录一次，查询后不登出）
+    - 查询串行化 + 请求间隔节流；命中黑名单限流则熔断冷却
     - 失败后指数退避重试
 
     Baostock 特点：
@@ -119,48 +365,23 @@ class BaostockFetcher(BaseFetcher):
         只在首次使用时导入，避免未安装时报错
         """
         if self._bs_module is None:
-            import baostock as bs
-            self._bs_module = bs
+            self._bs_module = _import_baostock()
         return self._bs_module
 
     @contextmanager
     def _baostock_session(self) -> Generator:
-        """
-        Baostock 连接上下文管理器
+        """Baostock 连接上下文管理器（进程级会话复用）。
 
-        确保：
-        1. 进入上下文时自动登录
-        2. 退出上下文时自动登出
-        3. 异常时也能正确登出
+        进入时确保已登录（懒加载一次、线程安全、含节流与熔断检查），
+        退出时**不登出**——会话由本模块托管，空闲超时或进程退出时才登出，
+        避免每次查询都 login/logout 触发服务端 IP 级限流。
 
         使用示例：
             with self._baostock_session():
                 # 在这里执行数据查询
         """
-        bs = self._get_baostock()
-        login_result = None
-
-        try:
-            # 登录 Baostock（限时，避免网络异常时把整个请求拖到几分钟）
-            login_result = _call_with_deadline(bs.login, _BAOSTOCK_LOGIN_TIMEOUT, "登录")
-
-            if login_result.error_code != '0':
-                raise DataFetchError(f"Baostock 登录失败: {login_result.error_msg}")
-
-            logger.debug("Baostock 登录成功")
-
+        with baostock_session(self._get_baostock()) as bs:
             yield bs
-
-        finally:
-            # 确保登出，防止连接泄露
-            try:
-                logout_result = bs.logout()
-                if logout_result.error_code == '0':
-                    logger.debug("Baostock 登出成功")
-                else:
-                    logger.warning(f"Baostock 登出异常: {logout_result.error_msg}")
-            except Exception as e:
-                logger.warning(f"Baostock 登出时发生错误: {e}")
 
     def _convert_stock_code(self, stock_code: str) -> str:
         """
@@ -204,6 +425,11 @@ class BaostockFetcher(BaseFetcher):
                 return f"sh.{code}"
             if code.startswith(('15', '16', '18')):
                 return f"sz.{code}"
+
+        # 北交所没有 Baostock 行情：不能落到下面的 sz. 兜底（会拼出 sz.920xxx 假代码）。
+        # 日线/分钟线入口已前置 is_bse_code 拦截，这里再兜一层，防止将来新入口直接复用本函数。
+        if is_bse_code(code):
+            raise DataFetchError(f"BaostockFetcher 不支持北交所 {code}")
 
         # 根据代码前缀判断市场
         if code.startswith(('600', '601', '603', '605', '688')):

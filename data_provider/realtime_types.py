@@ -331,9 +331,16 @@ class CircuitBreaker:
                 'state': self.CLOSED,
                 'failures': 0,
                 'last_failure_time': 0.0,
-                'half_open_calls': 0
+                'half_open_calls': 0,
+                'last_error': None,
             }
         return self._states[source]
+
+    def _effective_cooldown_seconds(self, state: Dict[str, Any]) -> float:
+        """Apply bounded exponential backoff after repeated failures."""
+        extra_failures = max(0, int(state.get('failures', 0)) - self.failure_threshold)
+        multiplier = min(4, 2 ** extra_failures)
+        return float(self.cooldown_seconds) * multiplier
 
     def is_available(self, source: str) -> bool:
         """
@@ -352,7 +359,8 @@ class CircuitBreaker:
             if state['state'] == self.OPEN:
                 # 检查冷却时间
                 time_since_failure = current_time - state['last_failure_time']
-                if time_since_failure >= self.cooldown_seconds:
+                effective_cooldown = self._effective_cooldown_seconds(state)
+                if time_since_failure >= effective_cooldown:
                     # 冷却完成，进入半开状态（不预占名额，由 HALF_OPEN 分支统一管理）
                     state['state'] = self.HALF_OPEN
                     state['half_open_calls'] = 0
@@ -360,7 +368,7 @@ class CircuitBreaker:
                     logger.info(f"[熔断器] {source} 冷却完成，进入半开状态")
                     # Fall through to HALF_OPEN check below
                 else:
-                    remaining = self.cooldown_seconds - time_since_failure
+                    remaining = effective_cooldown - time_since_failure
                     logger.debug(f"[熔断器] {source} 处于熔断状态，剩余冷却时间: {remaining:.0f}s")
                     return False
 
@@ -372,7 +380,7 @@ class CircuitBreaker:
                 # record_success/record_failure 回调，重置名额允许重新探测，
                 # 避免永久卡在 HALF_OPEN。
                 time_since_failure = current_time - state['last_failure_time']
-                if time_since_failure >= self.cooldown_seconds:
+                if time_since_failure >= self._effective_cooldown_seconds(state):
                     state['half_open_calls'] = 1
                     state['last_failure_time'] = current_time
                     logger.info(f"[熔断器] {source} 半开状态探测超时，重新探测")
@@ -408,6 +416,7 @@ class CircuitBreaker:
             state['state'] = self.CLOSED
             state['failures'] = 0
             state['half_open_calls'] = 0
+            state['last_error'] = None
 
     def record_failure(self, source: str, error: Optional[str] = None) -> None:
         """记录失败请求"""
@@ -417,17 +426,21 @@ class CircuitBreaker:
 
             state['failures'] += 1
             state['last_failure_time'] = current_time
+            if error:
+                state['last_error'] = str(error)
 
             if state['state'] == self.HALF_OPEN:
                 # 半开状态下失败，继续熔断
                 state['state'] = self.OPEN
                 state['half_open_calls'] = 0
-                logger.warning(f"[熔断器] {source} 半开状态请求失败，继续熔断 {self.cooldown_seconds}s")
+                cooldown = self._effective_cooldown_seconds(state)
+                logger.warning(f"[熔断器] {source} 半开状态请求失败，继续熔断 {cooldown:.0f}s")
             elif state['failures'] >= self.failure_threshold:
                 # 达到阈值，进入熔断
                 state['state'] = self.OPEN
+                cooldown = self._effective_cooldown_seconds(state)
                 logger.warning(f"[熔断器] {source} 连续失败 {state['failures']} 次，进入熔断状态 "
-                              f"(冷却 {self.cooldown_seconds}s)")
+                              f"(冷却 {cooldown:.0f}s)")
                 if error:
                     logger.warning(f"[熔断器] 最后错误: {error}")
 
@@ -435,6 +448,20 @@ class CircuitBreaker:
         """获取所有数据源状态"""
         with self._lock:
             return {source: info['state'] for source, info in self._states.items()}
+
+    def get_snapshot(self) -> Dict[str, Dict[str, Any]]:
+        """Return detailed health state for diagnostics and tuning."""
+        with self._lock:
+            return {
+                source: {
+                    "state": info.get("state", self.CLOSED),
+                    "failures": int(info.get("failures", 0)),
+                    "last_failure_time": float(info.get("last_failure_time", 0.0)),
+                    "last_error": info.get("last_error"),
+                    "effective_cooldown_seconds": self._effective_cooldown_seconds(info),
+                }
+                for source, info in self._states.items()
+            }
 
     def reset(self, source: Optional[str] = None) -> None:
         """重置熔断器状态"""

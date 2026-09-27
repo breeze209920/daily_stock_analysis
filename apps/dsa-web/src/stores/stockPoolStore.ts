@@ -106,11 +106,17 @@ export interface StockPoolState {
   pinnedStocks: string[];
   /** 用户主动点击个股导航至控制台的滚动请求计数（HomePage 消费后归零） */
   consoleNavSeq: number;
+  /** 请求滚动定位到首页 T+0 实时监控矩阵的计数（HomePage 消费后归零） */
+  t0NavSeq: number;
   setQuery: (query: string) => void;
   /** 请求点击个股后滚动定位至控制台页眉（自增计数，保证同一股票重复点击也生效） */
   markConsoleNav: () => void;
   /** 消费控制台滚动请求（HomePage 完成定位后调用归零） */
   consumeConsoleNav: () => void;
+  /** 请求滚动定位到 T+0 实时监控矩阵 */
+  markT0Nav: () => void;
+  /** 消费 T+0 矩阵滚动请求 */
+  consumeT0Nav: () => void;
   clearError: () => void;
   clearInlineMessages: () => void;
   openMarkdownDrawer: () => void;
@@ -190,6 +196,7 @@ const initialState = {
   isLoadingStockBar: false,
   pinnedStocks: getInitialPinnedStocks(),
   consoleNavSeq: 0,
+  t0NavSeq: 0,
 };
 
 function buildHistoryParams(page: number) {
@@ -626,6 +633,9 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
 
   markConsoleNav: () => set((state) => ({ consoleNavSeq: state.consoleNavSeq + 1 })),
   consumeConsoleNav: () => set({ consoleNavSeq: 0 }),
+
+  markT0Nav: () => set((state) => ({ t0NavSeq: state.t0NavSeq + 1 })),
+  consumeT0Nav: () => set({ t0NavSeq: 0 }),
 
   setQuery: (query) => {
     set({

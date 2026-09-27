@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from '../AuthContext';
+import { resetDeviceMachineCodeForTests } from '../../utils/deviceIdentity';
 
 const { getStatusMock, loginMock, changePasswordMock, logoutMock, resetDashboardMock } = vi.hoisted(() => ({
   getStatusMock: vi.fn(),
@@ -8,6 +9,12 @@ const { getStatusMock, loginMock, changePasswordMock, logoutMock, resetDashboard
   changePasswordMock: vi.fn(),
   logoutMock: vi.fn(),
   resetDashboardMock: vi.fn(),
+}));
+
+const { platformAuthStatusMock, platformLoginMock, platformLogoutMock } = vi.hoisted(() => ({
+  platformAuthStatusMock: vi.fn(),
+  platformLoginMock: vi.fn(),
+  platformLogoutMock: vi.fn(),
 }));
 
 vi.mock('../../api/auth', () => ({
@@ -19,8 +26,26 @@ vi.mock('../../api/auth', () => ({
   },
 }));
 
+vi.mock('../../api/platform', () => ({
+  platformApi: {
+    authStatus: platformAuthStatusMock,
+    login: platformLoginMock,
+    logout: platformLogoutMock,
+    changePassword: vi.fn(),
+    bootstrap: vi.fn(),
+  },
+}));
+
 vi.mock('../../stores', () => ({
   useStockPoolStore: { getState: () => ({ resetDashboardState: resetDashboardMock }) },
+}));
+
+vi.mock('../../utils/wsClient', () => ({
+  wsClient: { resetAuthRejected: vi.fn() },
+}));
+
+vi.mock('../../hooks/useTaskStream', () => ({
+  resetTaskStreamAuth: vi.fn(),
 }));
 
 function renderProvider() {
@@ -31,6 +56,16 @@ function renderProvider() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.clear();
+  resetDeviceMachineCodeForTests();
+  platformAuthStatusMock.mockResolvedValue({
+    enabled: false,
+    bootstrap_required: false,
+    authenticated: false,
+    machine_code: 'STOCK-AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-FFFFFF',
+    account_machine_code: '',
+    user: null,
+  });
 });
 
 describe('AuthContext', () => {
@@ -64,8 +99,33 @@ describe('AuthContext', () => {
     expect(result.current.loggedIn).toBe(false);
   });
 
+  it('adopts the account machine code across browsers', async () => {
+    const accountMachine = 'STOCK-111111-222222-333333-444444-555555-666666';
+    getStatusMock.mockResolvedValue({
+      authEnabled: false,
+      loggedIn: false,
+      setupState: 'no_password',
+    });
+    platformAuthStatusMock.mockResolvedValue({
+      enabled: true,
+      bootstrap_required: false,
+      authenticated: true,
+      machine_code: 'STOCK-AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-FFFFFF',
+      account_machine_code: accountMachine,
+      user: { id: 1, username: 'breeze', role: 'viewer', status: 'active' },
+      access: { access_type: 'licensed', label: '注册版', is_permanent: false, plan: 'Professional' },
+    });
+
+    const { result } = renderProvider();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.machineCode).toBe(accountMachine);
+    expect(window.localStorage.getItem('dsa:device-machine-code')).toBe(accountMachine);
+  });
+
   it('surfaces load errors and resets to no-password state', async () => {
     getStatusMock.mockRejectedValue(new Error('backend down'));
+    platformAuthStatusMock.mockRejectedValue(new Error('backend down'));
     const { result } = renderProvider();
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.loadError).not.toBeNull();
@@ -95,7 +155,7 @@ describe('AuthContext', () => {
     });
     let outcome: any;
     await act(async () => {
-      outcome = await result.current.login('pass');
+      outcome = await result.current.login('admin', 'pass');
     });
     expect(loginMock).toHaveBeenCalledWith('pass', undefined);
     expect(outcome).toEqual({ success: true });
@@ -117,7 +177,7 @@ describe('AuthContext', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     let outcome: any;
     await act(async () => {
-      outcome = await result.current.login('pass');
+      outcome = await result.current.login('admin', 'pass');
     });
     expect(outcome.success).toBe(false);
     expect(outcome.error.title).toBe('登录尝试过于频繁');
@@ -145,7 +205,7 @@ describe('AuthContext', () => {
 
     let loginOutcome: any;
     await act(async () => {
-      loginOutcome = await result.current.login('bad');
+      loginOutcome = await result.current.login('admin', 'bad');
     });
     expect(loginOutcome.success).toBe(false);
     expect(loginOutcome.error.title).toBe('请求失败');

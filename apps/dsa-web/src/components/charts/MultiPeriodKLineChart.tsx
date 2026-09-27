@@ -140,6 +140,53 @@ function buildVolumeData(
 /** 分时全天可视范围：左贴首根K线（-0.5）、右贴 15:00（240.5） */
 const INTRADAY_FULL_RANGE = { from: -0.5, to: 240.5 } as const;
 
+/** 预测模式默认保留的历史K线数量，右侧完整容纳全部预测K线 */
+const PREDICTION_VISIBLE_HISTORY_BARS = 45;
+
+function getPredictionDefaultVisibleRange(historicalCount: number, predictedCount: number) {
+  return {
+    from: Math.max(0, historicalCount - PREDICTION_VISIBLE_HISTORY_BARS),
+    to: historicalCount + predictedCount,
+  };
+}
+
+function getPredictionOverlayRect(
+  timeScale: ReturnType<IChartApi['timeScale']>,
+  predictedData: KLineData[],
+) {
+  const firstPredTime = predictedData[0]?.time as any;
+  const lastPredTime = predictedData[predictedData.length - 1]?.time as any;
+  if (firstPredTime == null || lastPredTime == null) return null;
+
+  const firstX = timeScale.timeToCoordinate(firstPredTime);
+  const lastX = timeScale.timeToCoordinate(lastPredTime);
+  if (firstX === null || lastX === null) return null;
+
+  const barSpacing = Math.max(
+    1,
+    Number((timeScale.options?.() as any)?.barSpacing ?? 6),
+  );
+  const chartWidth = Number(timeScale.width?.() ?? 0);
+  const rawLeft = firstX - barSpacing / 2;
+  const rawRight = lastX + barSpacing / 2;
+  const left = Math.max(0, rawLeft);
+  const right = chartWidth > 0 ? Math.min(chartWidth, rawRight) : rawRight;
+
+  if (right <= left) return null;
+  return { left, width: right - left };
+}
+
+function formatPredictionDateSpan(predictedData: KLineData[]): string {
+  const first = predictedData[0] ? barDisplayKey(predictedData[0] as any) : '';
+  const last = predictedData.length > 0 ? barDisplayKey(predictedData[predictedData.length - 1] as any) : '';
+  if (!first || !last) return '';
+
+  const shortDate = (value: string) => /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(5, 10) : value;
+  const firstLabel = shortDate(first);
+  const lastLabel = shortDate(last);
+  return firstLabel === lastLabel ? firstLabel : `${firstLabel}→${lastLabel}`;
+}
+
 /**
  * 生成某交易日全部分时槽位（09:30-11:30 / 13:01-15:00，共 241 个分钟点），
  * 返回其中晚于 lastTime 的空白槽位（whitespace，不带 value）。
@@ -297,6 +344,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   const rsiRef = useRef<HTMLDivElement>(null);
   const kdjRef = useRef<HTMLDivElement>(null);
   const predMainChartRef = useRef<IChartApi | null>(null);
+  /** 硬右边界（逻辑索引）：历史 + 实际预测 + 预留槽位，随数据更新 */
+  const hardRightRef = useRef(0);
   const predMacdChartRef = useRef<IChartApi | null>(null);
   const predRsiChartRef = useRef<IChartApi | null>(null);
   const predKdjChartRef = useRef<IChartApi | null>(null);
@@ -332,10 +381,13 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   const viewLockedByPeriodRef = useRef<Record<string, boolean>>({});
   const prevRenderPeriodRef = useRef<KLinePeriod | null>(null);
   const prevRenderStockRef = useRef<string | null>(null);
+  const predictionViewportKeyRef = useRef<string | null>(null);
+  const predictedDataRef = useRef<KLineData[]>([]);
+  const predOverlayUpdateRef = useRef<(() => void) | null>(null);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [showMA10, setShowMA10] = useState(false);
-  const [showMA20, setShowMA20] = useState(false);
+  const [showMA10, setShowMA10] = useState(true);
+  const [showMA20, setShowMA20] = useState(true);
   const [showVolume, setShowVolume] = useState(true);
   const [alertPrice, setAlertPrice] = useState('');
   const [showAlertInput, setShowAlertInput] = useState(false);
@@ -1105,6 +1157,11 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
   // 预测模式派生量（与多周期模式互斥）
   const predHistData = historicalData ?? [];
+  // 预测数据未到达时，按 predLen 在右侧预留「未来 N 根」槽位，
+  // 保证打开页面右边界即扩展到「当天 + N 天」，而不是停在当天。
+  const pendingFutureSlots = predictedData.length > 0
+    ? 0
+    : Math.max(0, Math.trunc(Number(predLen) || 0));
   const predHasVolume = showVolume && (
     predHistData.some((d) => d.volume != null && d.volume > 0) ||
     predictedData.some((d) => d.volume != null && d.volume > 0)
@@ -1168,9 +1225,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         borderColor: chartTheme.border,
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: 0,
+        // 预测未到达时预留 N 根未来槽位；到达后归零并恢复右边缘吸附
+        rightOffset: selectedPeriod === '1min' ? 0 : pendingFutureSlots,
         fixLeftEdge: selectedPeriod === '1min',
-        fixRightEdge: selectedPeriod !== '1min',
+        fixRightEdge: selectedPeriod !== '1min' && pendingFutureSlots === 0,
         shiftVisibleRangeOnNewBar: true,
       },
       crosshair: {
@@ -1244,10 +1302,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
       if (histData.length > 0) {
         histSeries.setData(histData as any);
-        const leftPriceData = [...histData, ...predictedData].map((d: any) => ({
-          time: d.time,
-          value: d.close,
-        }));
+        const leftPriceData = [...histData, ...predictedData]
+          .filter((d: any) => d.time != null)
+          .map((d: any) => (d.close != null ? { time: d.time, value: d.close } : { time: d.time }));
         dummyLeftSeries.setData(leftPriceData as any);
 
         // 五大规则信号标记
@@ -1324,7 +1381,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       // 同花顺风格：预测区域背景高亮色块（可靠期限前/后两段，越界更淡）
       if (histData.length > 0 && selectedPeriod === 'day') {
         const lastHist = histData[histData.length - 1];
-        const predChange = predictedData[predictedData.length - 1].close - lastHist.close;
+        const lastPredClose = Number(predictedData[predictedData.length - 1]?.close);
+        const predChange = Number.isFinite(lastPredClose) ? lastPredClose - lastHist.close : 0;
         const isUp = predChange >= 0;
         const bgColor = isUp
           ? (dark ? 'rgba(239, 83, 80, 0.08)' : 'rgba(239, 83, 80, 0.06)')
@@ -1344,10 +1402,11 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         const { reliableCount } = buildFunnelData(predictedData);
         const reliableBars = predictedData.slice(0, reliableCount);
         const uncertainBars = predictedData.slice(reliableCount);
-        bgSeries.setData([
-          { time: lastHist.time, value: 100 },
-          ...reliableBars.map((d: any) => ({ time: d.time, value: 100 })),
-        ] as any);
+        if (reliableBars.length > 0) {
+          bgSeries.setData(
+            reliableBars.map((d: any) => ({ time: d.time, value: 100 })) as any,
+          );
+        }
 
         if (uncertainBars.length > 0) {
           const bgUncertain = chart.addSeries(HistogramSeries, {
@@ -1357,10 +1416,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             lastValueVisible: false,
           });
           predBgUncertainSeriesRef.current = bgUncertain;
-          bgUncertain.setData([
-            { time: reliableBars[reliableBars.length - 1]?.time ?? lastHist.time, value: 100 },
-            ...uncertainBars.map((d: any) => ({ time: d.time, value: 100 })),
-          ] as any);
+          bgUncertain.setData(
+            uncertainBars.map((d: any) => ({ time: d.time, value: 100 })) as any,
+          );
         }
       }
 
@@ -1379,7 +1437,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           ...predictedData.map((d) => ({ time: d.time, value: basePrice })),
         ] as any);
       }
-    } else {
+    } else if (pendingFutureSlots === 0) {
+      // 无预留槽位时才退化为自适应；有预留槽位交由下方初始范围接管，
+      // 避免先贴住当天再跳一次造成闪烁
       chart.timeScale().fitContent();
     }
 
@@ -1396,43 +1456,45 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       };
       lockIntradayView();
       pushTimeout(lockIntradayView, 50);
-    } else if (predictedData.length > 0 && showPrediction !== false && histData.length > 0) {
+    } else if ((predictedData.length > 0 || pendingFutureSlots > 0) && showPrediction !== false && histData.length > 0) {
+      const initialRange = getPredictionDefaultVisibleRange(
+        histData.length,
+        predictedData.length + pendingFutureSlots,
+      );
       const setInitialZoom = () => {
-        const histCount = histData.length;
-        chart.timeScale().setVisibleLogicalRange({
-          from: Math.max(0, histCount - 45),
-          to: histCount + Math.min(predictedData.length, 5),
-        });
+        chart.timeScale().setVisibleLogicalRange(initialRange as any);
       };
       setInitialZoom();
       pushTimeout(setInitialZoom, 50);
     }
 
     // 跟踪坐标点以渲染预测区背景 Overlay
-    if (predictedData.length > 0 && histData.length > 0) {
+    if (selectedPeriod !== '1min') {
       const updateOverlay = () => {
         if (isDisposed) return;
-        const lastHistTime = histData[histData.length - 1].time as any;
-        const lastPredTime = predictedData[predictedData.length - 1].time as any;
-
-        const x1 = chart.timeScale().timeToCoordinate(lastHistTime);
-        const x2 = chart.timeScale().timeToCoordinate(lastPredTime);
-
-        if (x1 !== null && x2 !== null) {
-          setPredOverlay({ left: x1, width: Math.max(0, x2 - x1 + 10), visible: true });
+        const rect = getPredictionOverlayRect(chart.timeScale(), predictedDataRef.current);
+        if (rect) {
+          setPredOverlay({ ...rect, visible: true });
         } else {
           setPredOverlay(prev => ({ ...prev, visible: false }));
         }
       };
 
-      chart.timeScale().subscribeVisibleLogicalRangeChange(updateOverlay);
-      chart.timeScale().subscribeSizeChange(updateOverlay);
+      predOverlayUpdateRef.current = updateOverlay;
+      const timeScale = chart.timeScale();
+      timeScale.subscribeVisibleLogicalRangeChange(updateOverlay);
+      timeScale.subscribeVisibleTimeRangeChange(updateOverlay);
+      timeScale.subscribeSizeChange(updateOverlay);
+      updateOverlay();
       pushTimeout(updateOverlay, 50);
       pushTimeout(updateOverlay, 200);
     }
 
     // ── MA / BOLL 均线叠加 (贯穿历史与未来) ──────────────────────────────────
-    const fullData = [...histData, ...predictedData];
+    const fullData = [
+      ...histData,
+      ...predictedData.filter((d: any) => Number.isFinite(Number(d.close))),
+    ];
     const maSeriesMap: Record<number, any> = {};
 
     if (showMA && fullData.length > 0 && !showBOLL && selectedPeriod !== '1min') {
@@ -1707,10 +1769,11 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
     // ── 全图十字光标同步 + 右边界钳制 ─────────────────────────────────
     const allCharts = [chart, volumeChart, macdChart, rsiChart, kdjChart].filter(Boolean) as IChartApi[];
-    // 分时全天范围即右边界（240.5），其余周期按数据长度钳制（+1 breathing room）
+    // 分时全天范围即右边界（240.5），其余周期按「历史 + 实际预测 + 预留槽位」钳制（+1 breathing room）
     const hardRight = selectedPeriod === '1min'
       ? INTRADAY_FULL_RANGE.to
-      : histData.length + predictedData.length - 1 + 1;
+      : histData.length + predictedData.length + pendingFutureSlots - 1 + 1;
+    hardRightRef.current = hardRight;
     let isSyncing = false;
 
     allCharts.forEach((c) => {
@@ -1719,7 +1782,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         isSyncing = true;
 
         const span = range.to - range.from;
-        let newTo = Math.min(range.to, hardRight);
+        let newTo = Math.min(range.to, hardRightRef.current);
         let newFrom = newTo - span;
         if (newFrom < -1) { newFrom = -1; newTo = newFrom + span; }
 
@@ -1796,21 +1859,27 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
       if (barIdx >= 0) {
         const bar = allData[barIdx];
-        const prevBar = barIdx > 0 ? allData[barIdx - 1] : null;
-        const refPrice = prevBar ? Number(prevBar.close) : Number(bar.open);
-        const closePrice = Number(bar.close);
-        const changePct = refPrice > 0 ? ((closePrice - refPrice) / refPrice) * 100 : 0;
+        const closePrice = Number(bar?.close);
+        if (bar && Number.isFinite(closePrice)) {
+          const prevBar = barIdx > 0 ? allData[barIdx - 1] : null;
+          const refPrice = prevBar && Number.isFinite(Number(prevBar.close))
+            ? Number(prevBar.close)
+            : Number(bar.open);
+          const changePct = refPrice > 0 ? ((closePrice - refPrice) / refPrice) * 100 : 0;
 
-        setPredHoveredBar({
-          time: barDisplayKey(bar as any),
-          open: Number(bar.open),
-          high: Number(bar.high),
-          low: Number(bar.low),
-          close: closePrice,
-          volume: bar.volume,
-          changePct,
-          isUp: closePrice >= refPrice,
-        });
+          setPredHoveredBar({
+            time: barDisplayKey(bar as any),
+            open: Number(bar.open),
+            high: Number(bar.high),
+            low: Number(bar.low),
+            close: closePrice,
+            volume: bar.volume,
+            changePct,
+            isUp: closePrice >= refPrice,
+          });
+        } else {
+          setPredHoveredBar(null);
+        }
       } else {
         setPredHoveredBar(null);
       }
@@ -1863,6 +1932,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       predKdjDRef.current = null;
       predKdjJRef.current = null;
       predLeftDummySeriesRef.current = null;
+      predOverlayUpdateRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [height, cnColorMode, showMA, showVolume, showMACD, showRSI, showKDJ, showBOLL, showCrosshairSync, showFunnel, showPrediction, showTaoTProp, dark, selectedPeriod, isPredictionMode]);
@@ -1870,9 +1940,27 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   // 2. 预测模式数据更新副作用：仅响应行情与预测注入，不重建 Canvas，确保缩放、十字光标高可用
   useEffect(() => {
     if (!isPredictionMode || !predReady || !predHistSeriesRef.current) return;
+    predictedDataRef.current = predictedData;
 
     const histData = predHistData;
     const colors = predColors;
+
+    // 预测数据到达后收回预留槽位：rightOffset 归零 + 恢复右边缘吸附，
+    // 并同步硬右边界，避免钳制逻辑仍按旧的预留值放行。
+    const pendingSlots = predictedData.length > 0
+      ? 0
+      : Math.max(0, Math.trunc(Number(predLen) || 0));
+    hardRightRef.current = selectedPeriod === '1min'
+      ? INTRADAY_FULL_RANGE.to
+      : histData.length + predictedData.length + pendingSlots;
+    try {
+      predMainChartRef.current?.applyOptions({
+        timeScale: {
+          rightOffset: selectedPeriod === '1min' ? 0 : pendingSlots,
+          fixRightEdge: selectedPeriod !== '1min' && pendingSlots === 0,
+        },
+      });
+    } catch { /* chart may be disposed */ }
 
     try {
       // (1) 历史 K 线与动能信号重新注入
@@ -1891,10 +1979,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         } else {
           predHistSeriesRef.current.setData(histData as any);
           if (predLeftDummySeriesRef.current) {
-            const leftPriceData = [...histData, ...predictedData].map((d: any) => ({
-              time: d.time,
-              value: d.close,
-            }));
+            const leftPriceData = [...histData, ...predictedData]
+              .filter((d: any) => d.time != null)
+              .map((d: any) => (d.close != null ? { time: d.time, value: d.close } : { time: d.time }));
             predLeftDummySeriesRef.current.setData(leftPriceData as any);
           }
         }
@@ -1993,19 +2080,18 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         }
 
         if (histData.length > 0 && predBgSeriesRef.current) {
-          const lastHist = histData[histData.length - 1];
           const { reliableCount } = buildFunnelData(predictedData);
           const reliableBars = predictedData.slice(0, reliableCount);
           const uncertainBars = predictedData.slice(reliableCount);
-          predBgSeriesRef.current.setData([
-            { time: lastHist.time, value: 100 },
-            ...reliableBars.map((d: any) => ({ time: d.time, value: 100 })),
-          ] as any);
+          if (reliableBars.length > 0) {
+            predBgSeriesRef.current.setData(
+              reliableBars.map((d: any) => ({ time: d.time, value: 100 })) as any,
+            );
+          }
           if (predBgUncertainSeriesRef.current) {
-            predBgUncertainSeriesRef.current.setData([
-              { time: reliableBars[reliableBars.length - 1]?.time ?? lastHist.time, value: 100 },
-              ...uncertainBars.map((d: any) => ({ time: d.time, value: 100 })),
-            ] as any);
+            predBgUncertainSeriesRef.current.setData(
+              uncertainBars.map((d: any) => ({ time: d.time, value: 100 })) as any,
+            );
           }
         }
 
@@ -2020,7 +2106,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       }
 
       // (3) 主图叠加指标实时重算 (MA / BOLL)
-      const fullData = [...histData, ...predictedData];
+      const fullData = [
+        ...histData,
+        ...predictedData.filter((d: any) => Number.isFinite(Number(d.close))),
+      ];
       if (fullData.length > 0) {
         if (showMA && !showBOLL) {
           Object.entries(predMaSeriesMapRef.current).forEach(([periodStr, series]) => {
@@ -2076,7 +2165,67 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       console.warn('Realtime update to series failed silently', err);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [historicalData, predictedData, predReady, isPredictionMode, showMA, showBOLL, showMACD, showRSI, showKDJ, showPrediction, showFunnel, showTaoTProp, t0Signals, predHasVolume, predColors.up, predColors.down, predColors.predUp, predColors.predDown, predColors.predVolume, selectedPeriod]);
+  }, [historicalData, predictedData, predReady, isPredictionMode, predLen, showMA, showBOLL, showMACD, showRSI, showKDJ, showPrediction, showFunnel, showTaoTProp, t0Signals, predHasVolume, predColors.up, predColors.down, predColors.predUp, predColors.predDown, predColors.predVolume, selectedPeriod]);
+
+  // 3. 预测模式默认视窗：异步数据到位、切换股票或预测周期后，
+  // 自动覆盖最近历史K线 + 当天 + 完整 N 日预测；行情刷新不重置用户手动缩放。
+  const predHistLastKey = predHistData.length > 0
+    ? barDisplayKey(predHistData[predHistData.length - 1] as any)
+    : '';
+  const predFutureLastKey = predictedData.length > 0
+    ? barDisplayKey(predictedData[predictedData.length - 1] as any)
+    : '';
+  const predFutureFirstKey = predictedData.length > 0
+    ? barDisplayKey(predictedData[0] as any)
+    : '';
+  const predictionViewportKey = [
+    stockCode,
+    selectedPeriod,
+    predLen,
+    predHistData.length,
+    predictedData.length,
+    predHistLastKey,
+    predFutureFirstKey,
+    predFutureLastKey,
+  ].join('|');
+
+  useEffect(() => {
+    if (!isPredictionMode || !predReady || selectedPeriod === '1min') return;
+    if (predHistData.length === 0) {
+      predictionViewportKeyRef.current = null;
+      return;
+    }
+    if (predictionViewportKeyRef.current === predictionViewportKey) return;
+    predictionViewportKeyRef.current = predictionViewportKey;
+
+    const pendingSlots = predictedData.length > 0
+      ? 0
+      : Math.max(0, Math.trunc(Number(predLen) || 0));
+    const range = getPredictionDefaultVisibleRange(
+      predHistData.length,
+      predictedData.length + pendingSlots,
+    );
+    const applyDefaultRange = () => {
+      const charts = [
+        predMainChartRef.current,
+        predVolChartRef.current,
+        predMacdChartRef.current,
+        predRsiChartRef.current,
+        predKdjChartRef.current,
+      ].filter(Boolean) as IChartApi[];
+
+      charts.forEach((chart) => {
+        try {
+          chart.timeScale().setVisibleLogicalRange(range as any);
+        } catch { /* chart may have been disposed during a fast switch */ }
+      });
+      predOverlayUpdateRef.current?.();
+    };
+
+    applyDefaultRange();
+    const timer = window.setTimeout(applyDefaultRange, 80);
+    return () => window.clearTimeout(timer);
+  }, [isPredictionMode, predReady, predictionViewportKey, predHistData.length, predictedData.length, predLen, selectedPeriod]);
 
   // 同步外部 activePeriod
   useEffect(() => {
@@ -2231,8 +2380,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             {predictedData.length > 0 && predHistData.length > 0 && predOverlay.visible && (() => {
               const lastHist = predHistData[predHistData.length - 1];
               const lastPred = predictedData[predictedData.length - 1];
-              const diff = lastPred.close - lastHist.close;
+              const lastPredClose = Number(lastPred?.close);
+              const diff = Number.isFinite(lastPredClose) ? lastPredClose - lastHist.close : 0;
               const isUp = diff >= 0;
+              const dateSpan = formatPredictionDateSpan(predictedData);
 
               return (
                 <div className="absolute top-2 left-0 w-full pointer-events-none z-10 h-4 text-[10px] sm:text-xs opacity-70">
@@ -2244,7 +2395,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
                   </div>
                   <div className="absolute flex items-center pl-2" style={{ left: predOverlay.left > 0 ? predOverlay.left : '50%', width: predOverlay.width > 0 ? predOverlay.width : '50%', color: isUp ? predTextUpColor : predTextDownColor }}>
                     <div className="flex-1 border-t border-current/50"></div>
-                    <span className="px-2 whitespace-nowrap font-bold">{predLen ?? predictedData.length}日预测</span>
+                    <span className="px-2 whitespace-nowrap font-bold">
+                      {dateSpan ? <span className="hidden sm:inline mr-1 opacity-80">{dateSpan}</span> : null}
+                      {predLen ?? predictedData.length}日预测
+                    </span>
                     <div className="flex-1 border-t border-current/50"></div>
                     <div className="w-2 border-r border-current/50 h-2"></div>
                   </div>
@@ -2479,19 +2633,19 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           {/* MA开关（仅非分时） */}
           {selectedPeriod !== '1min' && (
             <>
-              <span className="hidden sm:inline text-xs text-secondary-text">均线:</span>
-              <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-2 py-0.5 text-xs font-bold text-orange-400 ring-1 ring-orange-500/30">MA5</span>
+              <span className="text-xs text-secondary-text">均线:</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-2 py-0.5 text-xs font-bold text-orange-400 ring-1 ring-orange-500/30">MA5</span>
               <button type="button" onClick={() => setShowMA10(!showMA10)}
                 className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${
                   showMA10 ? 'bg-purple-500/10 text-purple-400 ring-purple-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
                 }`}>
-                {showMA10 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} <span className="hidden sm:inline">MA10</span>
+                {showMA10 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} <span>MA10</span>
               </button>
               <button type="button" onClick={() => setShowMA20(!showMA20)}
                 className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${
                   showMA20 ? 'bg-cyan-500/10 text-cyan-400 ring-cyan-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
                 }`}>
-                {showMA20 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} <span className="hidden sm:inline">MA20</span>
+                {showMA20 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} <span>MA20</span>
               </button>
             </>
           )}

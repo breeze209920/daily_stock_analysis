@@ -67,10 +67,12 @@ NEGATIVE_WORDS = [
     "风险", "拖累", "放缓", "收缩", "裁员", "停产", "召回", "诉讼", "冻结", "质押",
 ]
 
-# 股票代码正则：6 位数字（A股）
-_CODE_RE = re.compile(r"(?<!\d)([036]\d{5})(?!\d)")
-# 带交易所前缀的代码：600519.SH / 000001.SZ / 300750.SZ
-_PREFIXED_CODE_RE = re.compile(r"(?<!\d)([036]\d{5})\.(SH|SZ)", re.IGNORECASE)
+# 股票代码正则：6 位数字（A股，含北交所 43/83/87/88 与 92x 号段）。
+# 与 src/agent/stock_scope.py 的抽码口径保持一致（[03648] 前缀 + 92 开头的北交所新号段），
+# 否则新闻正文里的北交所代码完全匹配不到、拿不到资讯关联与情绪分。
+_CODE_RE = re.compile(r"(?<!\d)([03648]\d{5}|92\d{4})(?!\d)")
+# 带交易所前缀/后缀的代码：600519.SH / 000001.SZ / 920748.BJ
+_PREFIXED_CODE_RE = re.compile(r"(?<!\d)([03648]\d{5}|92\d{4})\.(SH|SZ|BJ)", re.IGNORECASE)
 
 # 影响范围权重
 SCOPE_WEIGHT = {"stock": 1.0, "sector": 0.7, "market": 0.5}

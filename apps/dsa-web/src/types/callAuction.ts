@@ -17,6 +17,10 @@ export interface CallAuctionEvaluation {
   auction_turnover_rate: number;
   reason: string;
   evaluated_at: string;
+  data_source?: string;
+  is_fallback?: boolean;
+  is_live_auction?: boolean;
+  data_warnings?: string[];
 }
 
 export interface BatchCallAuctionResponse {

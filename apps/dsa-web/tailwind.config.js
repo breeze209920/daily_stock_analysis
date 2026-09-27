@@ -86,6 +86,7 @@ export default {
         'subtle-hover': 'hsl(var(--bg-subtle-raw) / 0.1)',
         'subtle-soft': 'hsl(var(--bg-subtle-raw) / 0.03)',
         'subtle-active': 'hsl(var(--bg-subtle-raw) / 0.15)',
+        surface: 'var(--surface-1)',
         'surface-1': 'var(--surface-1)',
         'surface-2': 'var(--surface-2)',
         'surface-3': 'var(--surface-3)',
@@ -126,14 +127,41 @@ export default {
         xl: '12px',
         '2xl': '16px',
         '3xl': '20px',
+        /* === Design Token Foundation 圆角别名 === */
+        tokenXs: 'var(--radius-xs)',
+        tokenSm: 'var(--radius-sm)',
+        tokenMd: 'var(--radius-md)',
+        tokenLg: 'var(--radius-lg)',
+        tokenXl: 'var(--radius-xl)',
+        token2xl: 'var(--radius-2xl)',
+        tokenFull: 'var(--radius-full)',
       },
       fontSize: {
         xxs: '10px',
         label: '11px',
+        /* === Design Token Foundation 字号别名 === */
+        caption: 'var(--font-size-caption)',
+        labelToken: 'var(--font-size-label)',
+        xsToken: 'var(--font-size-xs)',
+        smToken: 'var(--font-size-sm)',
+        baseToken: 'var(--font-size-base)',
+        lgToken: 'var(--font-size-lg)',
+        xlToken: 'var(--font-size-xl)',
+        '2xlToken': 'var(--font-size-2xl)',
+        '3xlToken': 'var(--font-size-3xl)',
       },
       spacing: {
         18: '4.5rem',
         22: '5.5rem',
+        /* === Design Token Foundation 间距别名 (4px 基线) === */
+        'token-1': 'var(--space-1)',   /* 4px */
+        'token-2': 'var(--space-2)',   /* 8px */
+        'token-3': 'var(--space-3)',   /* 12px */
+        'token-5': 'var(--space-5)',   /* 20px */
+        'token-6': 'var(--space-6)',   /* 24px */
+        'token-8': 'var(--space-8)',   /* 32px */
+        'token-12': 'var(--space-12)', /* 48px */
+        'token-16': 'var(--space-16)', /* 64px */
       },
       animation: {
         'fade-in': 'fadeIn 0.3s ease-out',
@@ -142,6 +170,30 @@ export default {
         'pulse-glow': 'pulseGlow 2s ease-in-out infinite',
         'spin-slow': 'spin 2s linear infinite',
         'float-in': 'floatIn 0.45s ease-out',
+      },
+      /* === Design Token Foundation 缓动别名 === */
+      transitionTimingFunction: {
+        standard: 'var(--ease-standard)',
+        decelerated: 'var(--ease-decelerated)',
+        accelerated: 'var(--ease-accelerated)',
+        spring: 'var(--ease-spring)',
+      },
+      /* === Design Token Foundation 时长别名 === */
+      transitionDuration: {
+        fast: 'var(--duration-fast)',
+        base: 'var(--duration-base)',
+        slow: 'var(--duration-slow)',
+        slower: 'var(--duration-slower)',
+      },
+      /* === Design Token Foundation z-index 别名 === */
+      zIndex: {
+        base: 'var(--z-base)',
+        dropdown: 'var(--z-dropdown)',
+        sticky: 'var(--z-sticky)',
+        drawer: 'var(--z-drawer)',
+        modal: 'var(--z-modal)',
+        popover: 'var(--z-popover)',
+        toast: 'var(--z-toast)',
       },
       keyframes: {
         fadeIn: {

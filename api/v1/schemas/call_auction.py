@@ -28,6 +28,10 @@ class CallAuctionEvaluationItem(BaseModel):
     auction_turnover_rate: float = Field(..., description="竞价换手率(%)")
     reason: str = Field(..., description="量化研判理由与盘口依据")
     evaluated_at: str = Field(..., description="评估时间")
+    data_source: str = Field("unavailable", description="实际使用的行情或竞价数据源")
+    is_fallback: bool = Field(True, description="是否使用了无真实行情的兜底数据")
+    is_live_auction: bool = Field(False, description="评估时是否处于09:15-09:25集合竞价窗口")
+    data_warnings: List[str] = Field(default_factory=list, description="数据质量与口径告警")
 
 
 class BatchCallAuctionRequest(BaseModel):

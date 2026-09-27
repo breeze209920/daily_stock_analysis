@@ -171,8 +171,15 @@ class RedisManager(BaseManager):
         # 从连接池创建客户端
         self._client = aioredis.Redis(connection_pool=self._pool)
 
-        # 测试连接
-        await self._client.ping()
+        # 测试连接。连接失败时释放当前连接池，允许后续重试，避免残留半初始化状态。
+        try:
+            await self._client.ping()
+        except Exception:
+            await self._client.aclose()
+            await self._pool.disconnect()
+            self._client = None
+            self._pool = None
+            raise
 
         self._initialized = True
         self.logger.info(f"Redis connected ✓ (pool_size={max_connections})")

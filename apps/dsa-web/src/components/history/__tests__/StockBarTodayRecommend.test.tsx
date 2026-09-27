@@ -60,9 +60,13 @@ vi.mock('framer-motion', async () => {
   };
 });
 
-vi.mock('../../common', () => ({
-  ScrollArea: ({ children }: any) => <div>{children}</div>,
-}));
+vi.mock('../../common', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../common')>();
+  return {
+    ...actual,
+    ScrollArea: ({ children }: any) => <div>{children}</div>,
+  };
+});
 
 vi.mock('../../dashboard', () => ({
   DashboardStateBlock: (props: any) => <div>{props.title}</div>,

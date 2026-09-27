@@ -170,6 +170,10 @@ const TaskItem: React.FC<TaskItemProps> = ({ task, onOpenRunFlow, onCancelTask }
 interface TaskPanelProps {
   /** 任务列表 */
   tasks: TaskInfo[];
+  /** 任务面板顶部的授权入口 */
+  authorization?: React.ReactNode;
+  /** 无活跃任务时展示的内容 */
+  emptyState?: React.ReactNode;
   /** 是否显示 */
   visible?: boolean;
   /** 标题 */
@@ -188,6 +192,8 @@ interface TaskPanelProps {
  */
 export const TaskPanel: React.FC<TaskPanelProps> = ({
   tasks,
+  authorization,
+  emptyState,
   visible = true,
   title,
   className = '',
@@ -201,7 +207,7 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({
   );
 
   // 无活跃任务或不可见时不渲染（避免侧栏空卡片占位）
-  if (!visible || activeTasks.length === 0) {
+  if (!visible || (activeTasks.length === 0 && !authorization)) {
     return null;
   }
 
@@ -242,18 +248,32 @@ export const TaskPanel: React.FC<TaskPanelProps> = ({
         />
       </div>
 
-      <div className="max-h-64 overflow-y-auto p-2">
-        <div className="space-y-2">
-          {activeTasks.map((task) => (
-            <TaskItem
-              key={task.taskId}
-              task={task}
-              onOpenRunFlow={onOpenRunFlow}
-              onCancelTask={onCancelTask}
-            />
-          ))}
+      {authorization ? (
+        <div className="border-b border-subtle p-2">
+          {authorization}
         </div>
-      </div>
+      ) : null}
+
+      {activeTasks.length > 0 ? (
+        <div className="max-h-64 overflow-y-auto p-2">
+          <div className="space-y-2">
+            {activeTasks.map((task) => (
+              <TaskItem
+                key={task.taskId}
+                task={task}
+                onOpenRunFlow={onOpenRunFlow}
+                onCancelTask={onCancelTask}
+              />
+            ))}
+          </div>
+        </div>
+      ) : (
+        emptyState ?? (
+          <div className="px-3 py-2 text-xs text-muted-text">
+            {t('taskPanel.empty')}
+          </div>
+        )
+      )}
     </Card>
   );
 };

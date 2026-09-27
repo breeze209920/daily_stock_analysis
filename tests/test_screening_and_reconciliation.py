@@ -70,8 +70,11 @@ def test_live_market_audit_service_structure():
 def test_reconciliation_api_endpoint():
     """测试 /api/v1/reconciliation/live-audit 路由端点"""
     from unittest.mock import patch
+    # AuthMiddleware 先看平台多用户身份闸门 _platform_auth_enabled()（读 config.stock_platform_enabled，
+    # 默认 True），因此只 patch is_auth_enabled 时请求仍会被判为 platform_unauthorized 而 401。
     with patch("src.auth.is_auth_enabled", return_value=False), \
-         patch("api.middlewares.auth.is_auth_enabled", return_value=False):
+         patch("api.middlewares.auth.is_auth_enabled", return_value=False), \
+         patch("api.middlewares.auth._platform_auth_enabled", return_value=False):
         client = TestClient(app)
         resp = client.get("/api/v1/reconciliation/live-audit")
         assert resp.status_code == 200

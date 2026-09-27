@@ -85,6 +85,10 @@ vi.mock('../../api/portfolio', () => ({
   },
 }));
 
+vi.mock('../../components/portfolio/LockedStocksPanel', () => ({
+  LockedStocksPanel: () => <div data-testid="tactical-ledger">Tactical ledger</div>,
+}));
+
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   PieChart: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -345,6 +349,14 @@ describe('PortfolioPage FX refresh', () => {
     );
   }
 
+  it('opens the tactical ledger in the unified assets and tactics module', () => {
+    render(<PortfolioPage initialMainTab="tactical" />);
+
+    expect(screen.getByRole('heading', { name: '资产与战术中控台' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '战术盯盘' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('tactical-ledger')).toBeInTheDocument();
+  });
+
   it('uses fast portfolio valuation for page snapshot and risk loads', async () => {
     render(<PortfolioPage />);
 
@@ -578,7 +590,7 @@ describe('PortfolioPage FX refresh', () => {
     const aaplDashCells = within(aaplRow as HTMLTableRowElement).getAllByText('--');
     const aaplPnlCell = aaplDashCells[aaplDashCells.length - 1].closest('td');
     expect(aaplPnlCell).not.toBeNull();
-    expect(aaplPnlCell).toHaveClass('text-secondary');
+    expect(aaplPnlCell).toHaveClass('text-secondary-text');
   });
 
   it('loads latest active signals for holdings without scanning paginated signal lists', async () => {

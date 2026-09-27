@@ -31,7 +31,6 @@ describe('GlobalAlertModal', () => {
   });
 
   it.each([
-    ['no_token', '未检测到登录信息', '立即登录'],
     ['token_expired', '登录信息已过期', '重新登录'],
     ['network_error', '网络连接异常', '重试连接'],
     ['payment_required', '服务需付费或额度不足', '我知道了'],
@@ -132,12 +131,11 @@ describe('GlobalAlertModal', () => {
     expect(state.hideAlert).toHaveBeenCalledTimes(1);
   });
 
-  it('hides alert when login action is triggered', () => {
-    const state = mockStore({ alertType: 'no_token' });
-    render(<GlobalAlertModal />);
+  it('does not render the redundant missing-login modal', () => {
+    mockStore({ alertType: 'no_token' });
+    const { container } = render(<GlobalAlertModal />);
 
-    fireEvent.click(screen.getByRole('button', { name: '立即登录' }));
-    expect(state.hideAlert).toHaveBeenCalled();
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('hides alert for token expired action', () => {

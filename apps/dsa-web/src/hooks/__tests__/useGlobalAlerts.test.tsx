@@ -103,7 +103,7 @@ describe('useGlobalAlerts', () => {
     expect(config.description).toBe('只有内容');
   });
 
-  it('navigates to locked stocks and marks read when the action button is clicked', async () => {
+  it('navigates home and marks read when the action button is clicked', async () => {
     swrData.items = [
       { id: 6, success: false, diagnostics: JSON.stringify({ title: '提醒', level: 2 }) },
     ];
@@ -121,7 +121,7 @@ describe('useGlobalAlerts', () => {
     await waitFor(() => {
       expect(mutateMock).toHaveBeenCalled();
     });
-    expect(navigateMock).toHaveBeenCalledWith('/locked-stocks');
+    expect(navigateMock).toHaveBeenCalledWith('/');
   });
 
   it('ignores empty data', async () => {

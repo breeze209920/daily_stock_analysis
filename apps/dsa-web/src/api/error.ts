@@ -476,6 +476,25 @@ export function parseApiError(error: unknown): ParsedApiError {
     });
   }
 
+  if (
+    status === 401 &&
+    includesAny(matchText, [
+      'activation_failed',
+      '无效的注册码',
+      '许可证已被管理员吊销',
+      '许可证已过期',
+      '机器码与当前设备不匹配',
+    ])
+  ) {
+    return createParsedApiError({
+      title: '激活失败',
+      message: rawMessage || '注册码未通过验证，请检查注册码、应用类型和机器码后重试。',
+      rawMessage,
+      status,
+      category: 'activation_error',
+    });
+  }
+
   if (status === 401) {
     return createParsedApiError({
       title: '认证失败',

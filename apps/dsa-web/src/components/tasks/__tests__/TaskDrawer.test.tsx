@@ -3,6 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { TaskDrawer } from '../TaskDrawer';
 import type { TaskInfo } from '../../../types/analysis';
 
+vi.mock('../../../contexts/AuthContext', () => ({
+  useOptionalAuth: () => ({
+    platformEnabled: false,
+    accessInfo: null,
+  }),
+}));
+
 const baseTask: TaskInfo = {
   taskId: 'task-1',
   stockCode: '600519',

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run full-market warehouse refresh after the A-share close
+
+[Timer]
+OnCalendar=Mon..Fri 15:35:00
+Persistent=true
+AccuracySec=1min
+Unit=dsa-warehouse-refresh.service
+
+[Install]
+WantedBy=timers.target

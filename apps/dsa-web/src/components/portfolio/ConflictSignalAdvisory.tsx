@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { portfolioApi } from '../../api/portfolio';
+import { formatNumberGrouped } from '../../utils/format';
 import type {
   AdvisoryPhase,
   AdvisoryUrgencyLevel,
@@ -175,7 +176,7 @@ function PhaseCard({ phase, index }: { phase: AdvisoryPhase; index: number }) {
           </span>
           {phase.quantityHint != null && phase.quantityHint > 0 && (
             <span style={{ fontSize: 12, color: '#94a3b8' }}>
-              约 {phase.quantityHint.toLocaleString()} 股
+              约 {formatNumberGrouped(phase.quantityHint, { digits: 3 })} 股
             </span>
           )}
           {phase.targetPrice != null && (
@@ -501,7 +502,7 @@ export function ConflictSignalAdvisory({ symbol, stockName, accountId, onClose }
                 {[
                   { label: '成本价', value: `¥${pos.avgCost.toFixed(3)}` },
                   { label: '现价', value: `¥${pos.currentPrice.toFixed(3)}` },
-                  { label: '持股数量', value: `${pos.quantity.toLocaleString()} 股` },
+                  { label: '持股数量', value: `${formatNumberGrouped(pos.quantity, { digits: 3 })} 股` },
                   { label: '市值', value: `¥${(pos.marketValue / 10000).toFixed(2)}万` },
                 ].map(item => (
                   <div key={item.label}>

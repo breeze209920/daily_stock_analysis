@@ -6,6 +6,7 @@
 python-dotenv>=1.0.0
 tenacity>=8.2.0
 sqlalchemy>=2.0.0
+psycopg2-binary>=2.9.12
 schedule>=1.2.0
 apscheduler>=3.10.0
 exchange-calendars>=4.13.0
@@ -28,6 +29,7 @@ dingtalk-stream>=0.24.3
 # Data processing
 pandas>=2.1.0
 polars>=1.4.1
+duckdb>=1.1.0
 vectorbt>=0.25.3
 celery>=5.3.6
 redis>=5.0.1
@@ -72,6 +74,7 @@ pydantic-settings>=2.1.0
 python-jose[cryptography]>=3.3.0
 passlib[bcrypt]>=1.7.4
 bcrypt
+cryptography>=42.0.0
 
 # Database & Cache & Vector Store
 redis>=5.0.0

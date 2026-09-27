@@ -2,21 +2,12 @@ import React, { useState } from 'react';
 import useSWR from 'swr';
 import { ArrowLeft, Folder, FileCode2, RefreshCw, Hash, ChevronRight } from 'lucide-react';
 import { systemApi, type ServerTreeEntry } from '../api/system';
+import { formatLocalDateTime, formatSizeBytes } from '../utils/format';
 
-function formatSize(size: number | null): string {
-  if (size == null) return '—';
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  if (size < 1024 * 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`;
-  return `${(size / 1024 / 1024 / 1024).toFixed(2)} GB`;
-}
+const formatSize = (size: number | null): string => formatSizeBytes(size, '—');
 
-function formatTime(iso: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('zh-CN', { hour12: false });
-}
+const formatTime = (iso: string | null): string =>
+  formatLocalDateTime(iso, { locale: 'zh-CN', hour12: false, empty: '—' });
 
 const ENTRY_TYPES: Record<string, string> = {
   py: 'python', ts: 'typescript', tsx: 'typescript', js: 'javascript',

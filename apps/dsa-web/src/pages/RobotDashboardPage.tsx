@@ -1,11 +1,13 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useRobotStore } from '../stores/robotStore';
+import { useT0Store } from '../stores/t0Store';
 import { Bot, RefreshCw, Zap, Clock, ShieldCheck, ChevronRight, Terminal, Activity, TrendingUp, TrendingDown, Shield, Send, Crosshair, PlaySquare } from 'lucide-react';
 import clsx from 'clsx';
 import { motion, AnimatePresence } from 'framer-motion';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { RobotKLineChart } from '../components/robot/RobotKLineChart';
+import apiClient from '../api';
 
 const THOUGHT_STREAM = [
   "正在初始化甲乙机器人核心引擎...",
@@ -75,8 +77,12 @@ export const RobotDashboardPage: React.FC = () => {
     const thoughtPromise = simulateThoughts();
     
     try {
-      const res = await fetch(`/api/v1/robot/recommendations?is_realtime=${isRealtimeMode}`);
-      const data = await res.json();
+      const res = await apiClient.get<{
+        status?: string;
+        data?: any;
+        message?: string;
+      }>(`/api/v1/robot/recommendations?is_realtime=${isRealtimeMode}`);
+      const data = res.data;
       
       await thoughtPromise; 
       
@@ -96,11 +102,7 @@ export const RobotDashboardPage: React.FC = () => {
   const handleToggleMode = async (mode: boolean) => {
     setRealtimeMode(mode);
     try {
-      await fetch('/api/v1/robot/toggle-realtime', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ is_realtime: mode })
-      });
+      await apiClient.post('/api/v1/robot/toggle-realtime', { is_realtime: mode });
     } catch (e) {
       console.error('Failed to toggle realtime mode', e);
     }
@@ -109,16 +111,13 @@ export const RobotDashboardPage: React.FC = () => {
   const handleSendChat = async () => {
     if (!chatInput.trim()) return;
     const msg = chatInput.trim();
-    setChatInput("");
+    setChatInput('');
     setChatMessages(prev => [...prev, { role: 'user', text: msg }]);
-    
-    // 模拟AI思考延迟
-    setTimeout(() => {
-      setChatMessages(prev => [...prev, { 
-        role: 'bot', 
-        text: `根据系统深度诊断模型，${selectedStock.name} 当前的问题解答如下：该问题涉及更深的底层逻辑验证，目前未发现明显异常。主力控盘度高达 65%。` 
-      }]);
-    }, 1500);
+    // 个股语境问答尚未接入后端模型：不再编造结论，明确告知并引导到真实能力
+    setChatMessages(prev => [...prev, {
+      role: 'bot',
+      text: `个股语境问答尚未接入后端模型，无法针对「${msg}」给出结论。请改用「全局对话」或首页「AI 研判」获取真实分析。`,
+    }]);
   };
 
   const renderStockCard = (stock: any, categoryId: string) => (
@@ -164,9 +163,9 @@ export const RobotDashboardPage: React.FC = () => {
   );
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] bg-slate-50/50 dark:bg-[#0a0e17]">
+    <div className="flex flex-col lg:flex-row h-auto lg:h-[calc(100vh-4rem)] bg-slate-50/50 dark:bg-[#0a0e17]">
       {/* 极左侧：动态思维流 */}
-      <div className="w-64 border-r border-slate-200 dark:border-slate-800/60 bg-slate-900 text-slate-300 flex flex-col shadow-[inset_-10px_0_20px_-10px_rgba(0,0,0,0.3)]">
+      <div className="w-full max-h-48 shrink-0 overflow-hidden lg:max-h-none lg:w-64 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800/60 bg-slate-900 text-slate-300 flex flex-col shadow-[inset_-10px_0_20px_-10px_rgba(0,0,0,0.3)]">
         <div className="p-4 border-b border-slate-800 flex items-center gap-2">
           <Terminal className="w-5 h-5 text-emerald-400" />
           <span className="font-mono font-semibold text-sm tracking-wide text-emerald-400">AI_THOUGHT_STREAM</span>
@@ -194,7 +193,7 @@ export const RobotDashboardPage: React.FC = () => {
       </div>
 
       {/* 主界面：核心推荐阵列 */}
-      <div className={clsx("flex flex-col transition-all duration-500", selectedStock ? "w-[30%] min-w-[400px]" : "flex-1")}>
+      <div className={clsx("flex w-full flex-col transition-all duration-500", selectedStock ? "lg:w-[30%] lg:min-w-[400px]" : "lg:flex-1")}>
         <div className="p-6 border-b border-slate-200 dark:border-slate-800/60 flex items-center justify-between bg-white/80 dark:bg-slate-900/80 backdrop-blur-md sticky top-0 z-10">
           <div className="flex items-center gap-4">
             <div className="p-2.5 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl shadow-lg shadow-blue-500/20">
@@ -297,11 +296,23 @@ export const RobotDashboardPage: React.FC = () => {
               </div>
               
               <div className="flex items-center gap-3">
-                <button className="flex items-center gap-1.5 px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 dark:text-rose-400 rounded-lg font-bold transition-all border border-rose-200 dark:border-rose-800/50 shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => {
+                    // 真实动作：加入首页 T+0 实时监控矩阵（与“盯盘”语义一致）
+                    useT0Store.getState().ensureT0(selectedStock.code);
+                    setLatestMessage(`已将 ${selectedStock.name}(${selectedStock.code}) 加入 T+0 实时监控矩阵`);
+                  }}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 dark:text-rose-400 rounded-lg font-bold transition-all border border-rose-200 dark:border-rose-800/50 shadow-sm"
+                >
                   <Crosshair className="w-4 h-4" /> 加入毫秒级盯盘
                 </button>
-                <button className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold transition-all shadow-md shadow-indigo-500/20">
-                  <PlaySquare className="w-4 h-4" /> 开启模拟建仓
+                <button
+                  type="button"
+                  disabled
+                  className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 text-white rounded-lg font-bold transition-all shadow-md shadow-indigo-500/20 disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  <PlaySquare className="w-4 h-4" /> 模拟建仓 · 未接入
                 </button>
                 <button 
                   onClick={() => setSelectedStock(null)}
@@ -312,9 +323,9 @@ export const RobotDashboardPage: React.FC = () => {
               </div>
             </div>
             
-            <div className="flex-1 overflow-hidden flex">
+            <div className="flex-1 overflow-hidden flex flex-col lg:flex-row">
               {/* 左半部分：图表与推演文档 */}
-              <div className="w-[60%] border-r border-slate-200 dark:border-slate-800 flex flex-col overflow-auto bg-white dark:bg-[#0f172a]">
+              <div className="w-full lg:w-[60%] max-h-[55vh] lg:max-h-none border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 flex flex-col overflow-auto bg-white dark:bg-[#0f172a]">
                 
                 {/* 动态 K 线信号图 */}
                 <div className="p-4 border-b border-slate-100 dark:border-slate-800/50">
@@ -364,7 +375,7 @@ export const RobotDashboardPage: React.FC = () => {
               </div>
 
               {/* 右半部分：个股交互拷问区 */}
-              <div className="w-[40%] flex flex-col bg-slate-50 dark:bg-[#0a0e17]">
+              <div className="w-full lg:w-[40%] flex flex-col bg-slate-50 dark:bg-[#0a0e17]">
                 <div className="p-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex justify-between items-center">
                   <h3 className="font-bold text-sm text-slate-800 dark:text-slate-200 flex items-center gap-2"><Terminal className="w-4 h-4 text-indigo-500"/> 个股语境拷问 (Grill-Me)</h3>
                 </div>

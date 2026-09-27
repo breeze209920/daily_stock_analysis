@@ -32,14 +32,29 @@ vi.mock('../../../api/stocks', () => ({
   stocksApi: { getEngineSignals: getEngineSignalsMock },
 }));
 
+const { youziOverviewMock } = vi.hoisted(() => ({ youziOverviewMock: vi.fn() }));
+vi.mock('../../../api/youzi', () => ({
+  youziApi: { overview: youziOverviewMock },
+}));
+
 let mockQuotes: Map<string, unknown> = new Map();
 let mockLockedStocks: unknown[] = [];
+const { technicalDataRef } = vi.hoisted(() => ({
+  technicalDataRef: {
+    value: {
+      strategyByCode: new Map(),
+      chipByCode: new Map(),
+      indicatorsByCode: new Map(),
+    },
+  },
+}));
 
 vi.mock('../../../hooks', async () => {
   const actual = await vi.importActual<typeof import('../../../hooks')>('../../../hooks');
   return {
     ...actual,
     useRealtimeQuotesBatch: () => ({ quotes: mockQuotes, isLoading: false }),
+    useStockBarTechnicalData: () => technicalDataRef.value,
   };
 });
 
@@ -86,11 +101,29 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
   beforeEach(() => {
     mockQuotes = new Map();
     mockLockedStocks = [];
+    technicalDataRef.value = {
+      strategyByCode: new Map(),
+      chipByCode: new Map(),
+      indicatorsByCode: new Map(),
+    };
     vi.mocked(screeningApi.getLatestTask).mockReset();
     vi.mocked(screeningApi.getLatestTask).mockResolvedValue({ status: 'pending', model_type: 'auto' } as never);
     mockedGetAssessments.mockReset();
     getEngineSignalsMock.mockReset();
     getEngineSignalsMock.mockResolvedValue({ items: [], cached: false });
+    youziOverviewMock.mockReset();
+    youziOverviewMock.mockResolvedValue({
+      success: true,
+      updateDate: '',
+      updateTime: '',
+      dataRange: '',
+      totalLhbStocks: 0,
+      activeYouziCount: 0,
+      counts: { all: 0, hotMoney: 0, marketForce: 0, veteran: 0, privateFund: 0, consensus: 0, divergence: 0 },
+      items: { all: [], hotMoney: [], marketForce: [], veteran: [], privateFund: [], consensus: [], divergence: [] },
+      groups: [],
+      simuInvestors: [],
+    });
     mockedGetAssessments.mockResolvedValue({
       items: [
         {
@@ -292,6 +325,113 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
     expect(await screen.findByText(/值得入手 \(1\)/)).toBeInTheDocument();
   });
 
+  it('大佬动向页展示游资席位与牛散私募持有线索', async () => {
+    youziOverviewMock.mockResolvedValue({
+      success: true,
+      updateDate: '2026-09-18',
+      updateTime: '2026-09-18 18:00:15',
+      dataRange: '5个交易日',
+      totalLhbStocks: 280,
+      activeYouziCount: 2,
+      counts: { all: 1, hotMoney: 1, marketForce: 0, veteran: 1, privateFund: 1, consensus: 1, divergence: 0 },
+      items: {
+        all: [{
+          code: '600519',
+          name: '贵州茅台',
+          youzis: ['赵老哥', '牛散葛卫东'],
+          youziCount: 2,
+          latestDate: '2026-09-18',
+          firstDate: '2026-09-16',
+          changeRate: 4.2,
+          holdings: [{
+            investor: '牛散葛卫东',
+            period: '2026-06-30',
+            style: '低价长线',
+            change: '增',
+            sharesTenThousand: 100.5,
+            name: '贵州茅台',
+          }],
+          categories: ['hot_money', 'veteran', 'private_fund'],
+          system: {
+            available: true,
+            direction: '偏多',
+            score: 72,
+            probability: 68,
+            valueScore: 76,
+            action: '关注',
+            reason: '资金与系统形成共识',
+          },
+          score: 82,
+          direction: '偏多',
+          capitalDirection: '资金偏多',
+          consensus: true,
+          divergence: false,
+          reason: '游资/席位共同参与 2 家 · 牛散/私募披露 1 条',
+          tags: ['赵老哥', '牛散葛卫东'],
+        }],
+        hotMoney: [],
+        marketForce: [],
+        veteran: [],
+        privateFund: [],
+        consensus: [],
+        divergence: [],
+      },
+      groups: [],
+      simuInvestors: [],
+    } as never);
+
+    renderBar();
+    const tab = await screen.findByRole('tab', { name: /大佬动向/ });
+    await waitFor(() => expect(within(tab).getByText('1')).toBeInTheDocument());
+    fireEvent.click(tab);
+
+    expect(await screen.findByText('大佬持仓与入场线索')).toBeVisible();
+    expect(screen.getByText(/数据 2026-09-18 18:00:15/)).toBeVisible();
+    expect(screen.getAllByText('贵州茅台').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('牛散葛卫东').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('增持').length).toBeGreaterThan(0);
+  });
+
+  it('顶部买入时机与卡片使用同一套技术指标口径', async () => {
+    technicalDataRef.value = {
+      strategyByCode: new Map(),
+      chipByCode: new Map(),
+      indicatorsByCode: new Map([
+        ['600519', { macdDIF: 1.2, macdDEA: 0.8, rsi: 55, kdjK: 32, kdjD: 24, kdjJ: 48 }],
+      ]),
+    };
+    mockQuotes = new Map([
+      ['600519', {
+        stockCode: '600519',
+        price: 100,
+        prevClose: 98,
+        changePct: 2.04,
+        volumeRatio: 1.2,
+        high: 101,
+        low: 98.2,
+        open: 99,
+        isTrading: true,
+        marketPhase: 'intraday',
+      }],
+    ]);
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <StockBar
+          items={[{
+            ...baseItem(1, '600519', '贵州茅台'),
+            action: 'hold',
+            lastAnalysisTime: new Date().toISOString(),
+          }]}
+          isLoading={false}
+          onItemClick={vi.fn()}
+        />
+      </SWRConfig>,
+    );
+
+    expect(await screen.findByText(/1 入场机会/)).toBeInTheDocument();
+  });
+
   it('资讯信号选项卡展示全球资讯关联信号与融合姿态', async () => {
     renderBar();
     fireEvent.click(screen.getByRole('tab', { name: /资讯信号/ }));
@@ -320,7 +460,9 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
       </SWRConfig>,
     );
     fireEvent.click(screen.getByRole('tab', { name: /资讯信号/ }));
-    const card = await screen.findByRole('button', { name: /贵州茅台/ });
+    await screen.findByText(/全球资讯 → 个股影响信号/);
+    const newsPanel = screen.getByRole('tabpanel', { name: /资讯信号/ });
+    const card = within(newsPanel).getByRole('button', { name: /贵州茅台/ });
     fireEvent.click(card);
     await waitFor(() => expect(onOpenStockConsole).toHaveBeenCalledWith('600519'));
   });
@@ -504,6 +646,7 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
       }],
     ]);
     renderBar();
+    await screen.findByText(/值得入手 \(1\)/);
     expect(await screen.findByText('开市中')).toBeInTheDocument();
     expect(screen.getByText('08-05')).toBeInTheDocument();
     expect(screen.getByText(/开盘 1490\.00/)).toBeInTheDocument();
@@ -517,6 +660,7 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
       }],
     ]);
     renderBar();
+    await screen.findByText(/值得入手 \(1\)/);
     expect(await screen.findByText('已收盘')).toBeInTheDocument();
     // 已收盘时不展示「开盘」信息
     expect(screen.queryByText(/开盘/)).not.toBeInTheDocument();
@@ -532,6 +676,7 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
       }],
     ]);
     renderBar();
+    await screen.findByText(/值得入手 \(1\)/);
     expect(await screen.findByText(/做T低吸/)).toBeInTheDocument();
   });
 
@@ -566,6 +711,7 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
       }],
     ]);
     renderBar();
+    await screen.findByText(/值得入手 \(1\)/);
     // 做T提示行存在（买/卖/损 前缀之一）
     expect(await screen.findByText('买')).toBeInTheDocument();
   });
@@ -643,7 +789,7 @@ describe('StockBar 引擎评分排序', () => {
     // 进入「全部」页，再切换引擎排序（tab 面板经 AnimatePresence 延迟挂载，需异步等待）
     fireEvent.click(await screen.findByRole('tab', { name: /全部/ }));
     fireEvent.click(screen.getByRole('button', { name: /按引擎评分降序/ }));
-    expect(await screen.findByText(/⚙ 引擎评分视图/)).toBeInTheDocument();
+    expect(await screen.findByText(/⚙ 智能引擎评分视图/)).toBeInTheDocument();
     // 轮询等待：SWR 异步触发引擎信号接口 → 旧面板退场 → 引擎数据到达后排序生效。
     // 期望顺序：平安银行(85) → 宁德时代(55) → 贵州茅台(32) → 比亚迪(无信号沉底)
     await waitFor(

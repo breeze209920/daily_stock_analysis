@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { motion, AnimatePresence } from 'motion/react';
 import { lockedStocksApi, type LockedStock, type LockedStockReconciliation, type LockedStockLog, type LockedStockTransaction } from '../../api/lockedStocks';
+import { formatLocalDateTime } from '../../utils/format';
 import { klineApi } from '../../api/kline';
 import { marketWatchApi } from '../../api/marketWatch';
 import { Card, Button, Input } from '../common';
@@ -266,8 +267,17 @@ export const LockedStocksPanel: React.FC = () => {
     }
   };
 
-  const handleDelete = async (id: number) => {
-    if (!window.confirm('确定要删除此锁定记录吗？此操作不可撤销。')) return;
+  const handleDelete = (id: number) => {
+    Modal.confirm?.({
+      title: '删除锁定记录',
+      content: '确定要删除此锁定记录吗？此操作不可撤销。',
+      okText: '删除',
+      okType: 'danger',
+      onOk: () => confirmDelete(id),
+    });
+  };
+
+  const confirmDelete = async (id: number) => {
     const stockToDelete = stocks.find((s) => s.id === id);
     try {
       const resp = await lockedStocksApi.deleteStock(id);
@@ -303,8 +313,10 @@ export const LockedStocksPanel: React.FC = () => {
     <div className="flex flex-col h-full overflow-hidden">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <h2 className="text-lg font-bold text-content">战术锁定盯盘</h2>
-          <p className="text-sm text-content-muted mt-1">追踪买入股票，自动生成每日对账与涨跌走势，满足审计需求。</p>
+          <h2 className="text-lg font-bold text-foreground">战术盯盘台账</h2>
+          <p className="text-sm text-secondary-text mt-1">
+            聚合持仓监控、做T信号、每日对账、盈亏结算与审计留痕。
+          </p>
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" onClick={handleGenerateSignals}>
@@ -478,7 +490,7 @@ export const LockedStocksPanel: React.FC = () => {
                           {stock.name} <span className="text-muted-foreground text-xs ml-1">{stock.code}</span>
                           {stock.is_today && <span className="ml-2 text-[10px] bg-blue-500/10 text-blue-500 px-1 rounded border border-blue-500/30">今日</span>}
                         </td>
-                        <td className="p-3 text-muted-foreground">{new Date(stock.locked_at).toLocaleString()}</td>
+                        <td className="p-3 text-muted-foreground">{formatLocalDateTime(stock.locked_at)}</td>
                         <td className="p-3 text-right font-mono">
                           {editingStockId === stock.id ? (
                             <div className="flex flex-col gap-1 items-end">
@@ -594,7 +606,7 @@ export const LockedStocksPanel: React.FC = () => {
                                               {tx.transaction_type === 'buy' ? '吸筹 (买)' : '抛出 (卖)'}
                                             </span>
                                           </td>
-                                          <td className="p-2 text-muted-foreground">{new Date(tx.trade_date).toLocaleString()}</td>
+                                          <td className="p-2 text-muted-foreground">{formatLocalDateTime(tx.trade_date)}</td>
                                           <td className="p-2 text-right font-mono">{formatMoney(tx.price)}</td>
                                           <td className="p-2 text-right font-mono">{tx.volume}</td>
                                           <td className="p-2 text-right font-mono text-muted-foreground">{formatMoney(tx.fee)}</td>

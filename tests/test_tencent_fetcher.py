@@ -106,7 +106,31 @@ def test_tencent_fetcher_requests_explicit_historical_date_window() -> None:
     assert float(df.iloc[0]["volume"]) == 500000.0
 
 
-def test_tencent_fetcher_preserves_amount_column_when_missing() -> None:
+def test_tencent_fetcher_keeps_star_market_volume_in_shares() -> None:
+    payload = {
+        "data": {
+            "sh688048": {
+                "qfqday": [
+                    ["2026-09-18", "338.00", "342.00", "349.95", "330.80", "11428899"],
+                ]
+            }
+        }
+    }
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self):
+            return payload
+
+    with patch("data_provider.tencent_fetcher.requests.get", return_value=FakeResponse()):
+        df = TencentFetcher().get_daily_data("688048", start_date="2026-09-15", end_date="2026-09-18")
+
+    assert float(df.iloc[0]["volume"]) == 11428899.0
+
+
+def test_tencent_fetcher_estimates_amount_when_missing() -> None:
     payload = {
         "data": {
             "sh600519": {
@@ -128,8 +152,8 @@ def test_tencent_fetcher_preserves_amount_column_when_missing() -> None:
         df = TencentFetcher().get_daily_data("600519", start_date="2026-05-01", end_date="2026-05-10")
 
     assert "amount" in df.columns
-    assert pd.isna(df.iloc[0]["amount"])
     assert float(df.iloc[0]["volume"]) == 100000.0
+    assert float(df.iloc[0]["amount"]) == 10050000.0
 
 
 def test_tencent_fetcher_returns_empty_frame_for_empty_history() -> None:

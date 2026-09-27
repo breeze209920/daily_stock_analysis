@@ -76,7 +76,7 @@ class Check:
 
 
 def check_warehouse(path: Path, today: date) -> Check:
-    """日线仓库：文件存在 + daily_bars 有数据 + 最新交易日。"""
+    """日线仓库：文件存在 + 完整覆盖最新已完成交易日。"""
     name = "日线仓库"
     if not path.exists():
         return Check(name, "fail", f"缺失（{path}）")
@@ -87,19 +87,55 @@ def check_warehouse(path: Path, today: date) -> Check:
             row = con.execute(
                 "SELECT max(trade_date), count(*) FROM daily_bars"
             ).fetchone()
+            coverage_rows = con.execute(
+                """
+                SELECT trade_date, COUNT(*) AS row_count
+                FROM daily_bars
+                GROUP BY trade_date
+                ORDER BY trade_date DESC
+                LIMIT 30
+                """
+            ).fetchall()
         finally:
             con.close()
     except Exception as exc:  # noqa: BLE001
         return Check(name, "fail", f"读取失败（{type(exc).__name__}: {str(exc)[:100]}）")
     if not row or row[0] is None:
         return Check(name, "warn", "daily_bars 无数据（待首次仓库刷新）")
-    last_day = row[0]
-    gap = (today - last_day).days
-    note = f"最新交易日 {last_day}（共 {row[1]} 行）"
-    if gap > 3:
-        note += f"，距今日 {gap} 天（检查是否需手工刷新）"
-    elif gap >= 1:
-        note += "（上一交易日，正常）"
+    max_coverage = max(int(item[1] or 0) for item in coverage_rows) if coverage_rows else 0
+    coverage_floor = max(1, int(max_coverage * 0.8))
+    last_day = next(
+        (
+            trade_date
+            for trade_date, row_count in coverage_rows
+            if int(row_count or 0) >= coverage_floor
+        ),
+        None,
+    )
+    if last_day is None:
+        return Check(
+            name,
+            "fail",
+            f"daily_bars 无完整覆盖交易日（全局最大 {row[0]}，共 {row[1]} 行）",
+        )
+    try:
+        from src.core.trading_calendar import get_effective_trading_date
+
+        expected = get_effective_trading_date(
+            "cn",
+            current_time=datetime.combine(today, datetime.min.time()).replace(hour=16),
+        )
+    except Exception:  # noqa: BLE001 - 日历不可用时退化为传入日期
+        expected = today
+    note = (
+        f"最新完整交易日 {last_day}（{coverage_floor}+ 只覆盖；共 {row[1]} 行）"
+    )
+    if last_day < expected:
+        return Check(name, "fail", f"{note}，落后目标交易日 {expected}")
+    if last_day > expected:
+        return Check(name, "fail", f"{note}，超过目标交易日 {expected}")
+    if row[0] != last_day:
+        note += f"，全局最大日期 {row[0]} 仅少量样本"
     return Check(name, "ok", note)
 
 

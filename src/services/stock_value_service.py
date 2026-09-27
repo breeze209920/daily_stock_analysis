@@ -78,6 +78,8 @@ def rating_from_score(score: float) -> str:
     """时效价值分 → 三档评级（已合并中等价值到低价值）。"""
     if score >= RATING_HIGH_MIN:
         return "high"
+    if score >= RATING_LOW_MAX:
+        return "medium"
     return "low"
 
 
@@ -85,7 +87,7 @@ def decision_from_rating(rating: Optional[str]) -> Optional[str]:
     """评级 → 决策信号（buy/hold/avoid）。"""
     if not rating:
         return None
-    return {"high": "buy", "medium": "avoid", "low": "avoid"}[rating]
+    return {"high": "buy", "medium": "hold", "low": "avoid"}[rating]
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:
@@ -656,8 +658,8 @@ class StockValueService:
             cleaned: List[str] = []
             for c in codes:
                 c = c.strip().upper()
-                # 剥离 sh./sz./hk. 等前缀
-                for prefix in ("SH.", "SZ.", "HK.", "SH", "SZ"):
+                # 剥离 sh./sz./hk./bj. 等前缀（含北交所 BJ）
+                for prefix in ("SH.", "SZ.", "HK.", "BJ.", "SH", "SZ", "BJ"):
                     if c.startswith(prefix) and c[len(prefix):].startswith("0") is not False:
                         c = c[len(prefix):]
                         break

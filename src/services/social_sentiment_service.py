@@ -12,9 +12,9 @@ Only activates for US stock codes (AAPL, TSLA, etc.).
 """
 
 import logging
+import os
 import threading
 import time
-from src.services.system_config_service import SystemConfigService
 from typing import Any, Dict, List, Optional
 
 import requests
@@ -27,6 +27,15 @@ from tenacity import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _configured_api_url() -> str:
+    configured = (
+        os.getenv("SOCIAL_SENTIMENT_API_URL")
+        or os.getenv("ADANOS_API_URL")
+        or "https://api.adanos.org"
+    )
+    return str(configured).strip().rstrip("/") or "https://api.adanos.org"
 
 _TRANSIENT_EXCEPTIONS = (
     requests.exceptions.SSLError,
@@ -62,7 +71,7 @@ class SocialSentimentService:
 
     Usage::
 
-        svc = SocialSentimentService(api_key="sk_live_...", api_url=SystemConfigService.get_config().adanos_api_url)
+        svc = SocialSentimentService(api_key="sk_live_...", api_url=_configured_api_url())
         if svc.is_available:
             context = svc.get_social_context("TSLA")
     """
@@ -72,7 +81,7 @@ class SocialSentimentService:
 
     def __init__(self, api_key: Optional[str] = None, api_url: Optional[str] = None):
         self._api_key = (api_key or "").strip() or None
-        self._api_url = (api_url or SystemConfigService.get_config().adanos_api_url).rstrip("/")
+        self._api_url = (api_url or _configured_api_url()).rstrip("/")
         # Simple in-memory cache: {"key": (timestamp, data)}
         self._cache: Dict[str, tuple] = {}
         self._cache_lock = threading.RLock()

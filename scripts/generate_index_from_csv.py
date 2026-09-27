@@ -222,6 +222,10 @@ def load_akshare_data(logs_dir: Path) -> List[Dict[str, Any]]:
                 'ts_code': ts_code,
                 'symbol': symbol,
                 'name': name,
+                # 市场按 ts_code 后缀判定（.BJ → BSE）。若省略该字段，build_stock_index 会取默认
+                # 'CN'，而它只在「market 为 CN 且 ts_code 不含点号」时才回退判定市场，920201.BJ
+                # 这类带后缀代码正好绕过回退，结果北交所被标成沪深。
+                'market': determine_market(ts_code),
                 'area': row.get('area', ''),
                 'industry': row.get('industry', ''),
                 'list_date': row.get('list_date', ''),

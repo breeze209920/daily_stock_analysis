@@ -1,0 +1,356 @@
+/**
+ * 量化模拟交易 API（/api/v1/sim）
+ *
+ * 约定：请求体用后端要求的 snake_case，响应经 toCamelCase 转为 camelCase。
+ */
+import apiClient from './index';
+import { toCamelCase } from './utils';
+import type {
+  SimAccount,
+  SimAnalysis,
+  SimAutoConfig,
+  SimAutoLog,
+  SimAutoStatus,
+  SimBacktest,
+  SimEquityCurve,
+  SimIntervention,
+  SimInterventionReport,
+  SimLedgerEntry,
+  SimOrder,
+  SimPerformance,
+  SimPosition,
+  SimStrategyCatalogItem,
+  SimStrategySignal,
+  SimStrategyTuneResult,
+  SimT0Overview,
+  SimTrade,
+} from '../types/sim';
+
+const BASE = '/api/v1/sim';
+
+export const simApi = {
+  // ---- 账户 / 资金 ----
+  /** 取当前登录账号的模拟账户（后端按其账号自动开通，无需手动新建） */
+  async getAccount(): Promise<SimAccount> {
+    const res = await apiClient.get<Record<string, unknown>>(`${BASE}/account`);
+    return toCamelCase<SimAccount>(res.data);
+  },
+
+  async deposit(accountId: number, amount: number, note = ''): Promise<SimAccount> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/deposit`,
+      { amount, note },
+    );
+    return toCamelCase<SimAccount>(res.data);
+  },
+
+  async withdraw(accountId: number, amount: number, note = ''): Promise<SimAccount> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/withdraw`,
+      { amount, note },
+    );
+    return toCamelCase<SimAccount>(res.data);
+  },
+
+  async listLedger(accountId: number, limit = 200): Promise<SimLedgerEntry[]> {
+    const res = await apiClient.get<Record<string, unknown>[]>(
+      `${BASE}/accounts/${accountId}/ledger`,
+      { params: { limit } },
+    );
+    return toCamelCase<SimLedgerEntry[]>(res.data);
+  },
+
+  // ---- 持仓 / 订单 / 成交 ----
+  async listPositions(accountId: number): Promise<SimPosition[]> {
+    const res = await apiClient.get<Record<string, unknown>[]>(
+      `${BASE}/accounts/${accountId}/positions`,
+    );
+    return toCamelCase<SimPosition[]>(res.data);
+  },
+
+  async refreshPositions(accountId: number): Promise<SimPosition[]> {
+    const res = await apiClient.post<Record<string, unknown>[]>(
+      `${BASE}/accounts/${accountId}/positions/refresh`,
+    );
+    return toCamelCase<SimPosition[]>(res.data);
+  },
+
+  async listOrders(accountId: number, params?: { status?: string; source?: string }): Promise<SimOrder[]> {
+    const res = await apiClient.get<Record<string, unknown>[]>(
+      `${BASE}/accounts/${accountId}/orders`,
+      { params: { status: params?.status, source: params?.source, limit: 300 } },
+    );
+    return toCamelCase<SimOrder[]>(res.data);
+  },
+
+  async createOrder(
+    accountId: number,
+    payload: {
+      symbol: string;
+      side: 'buy' | 'sell';
+      quantity: number;
+      orderType?: 'market' | 'limit';
+      limitPrice?: number;
+      name?: string;
+      reason?: string;
+      note?: string;
+    },
+  ): Promise<SimOrder> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/orders`,
+      {
+        symbol: payload.symbol,
+        side: payload.side,
+        quantity: payload.quantity,
+        order_type: payload.orderType ?? 'market',
+        limit_price: payload.limitPrice ?? 0,
+        name: payload.name ?? '',
+        reason: payload.reason ?? '',
+        note: payload.note ?? '',
+      },
+    );
+    return toCamelCase<SimOrder>(res.data);
+  },
+
+  async cancelOrder(accountId: number, orderId: number): Promise<SimOrder> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/orders/${orderId}/cancel`,
+    );
+    return toCamelCase<SimOrder>(res.data);
+  },
+
+  async settleOrders(accountId: number): Promise<{ filled: SimOrder[]; filledCount: number }> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/orders/settle`,
+    );
+    return toCamelCase<{ filled: SimOrder[]; filledCount: number }>(res.data);
+  },
+
+  async listTrades(accountId: number, limit = 200): Promise<SimTrade[]> {
+    const res = await apiClient.get<Record<string, unknown>[]>(
+      `${BASE}/accounts/${accountId}/trades`,
+      { params: { limit } },
+    );
+    return toCamelCase<SimTrade[]>(res.data);
+  },
+
+  // ---- 绩效 / 干预 ----
+  async equityCurve(accountId: number, limit = 500): Promise<SimEquityCurve> {
+    const res = await apiClient.get<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/equity`,
+      { params: { limit } },
+    );
+    return toCamelCase<SimEquityCurve>(res.data);
+  },
+
+  async performance(accountId: number): Promise<SimPerformance> {
+    const res = await apiClient.get<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/performance`,
+    );
+    return toCamelCase<SimPerformance>(res.data);
+  },
+
+  async listInterventions(accountId: number, limit = 200): Promise<SimIntervention[]> {
+    const res = await apiClient.get<Record<string, unknown>[]>(
+      `${BASE}/accounts/${accountId}/interventions`,
+      { params: { limit } },
+    );
+    return toCamelCase<SimIntervention[]>(res.data);
+  },
+
+  async interventionReport(accountId: number, limit = 100): Promise<SimInterventionReport> {
+    const res = await apiClient.get<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/intervention-report`,
+      { params: { limit } },
+    );
+    return toCamelCase<SimInterventionReport>(res.data);
+  },
+
+  // ---- 策略 / 自动操盘 ----
+  async strategyCatalog(): Promise<SimStrategyCatalogItem[]> {
+    const res = await apiClient.get<Record<string, unknown>[]>(`${BASE}/strategies/catalog`);
+    return toCamelCase<SimStrategyCatalogItem[]>(res.data);
+  },
+
+  async listSignals(accountId: number, strategyId?: number, limit = 100): Promise<SimStrategySignal[]> {
+    const res = await apiClient.get<Record<string, unknown>[]>(
+      `${BASE}/accounts/${accountId}/signals`,
+      { params: { strategy_id: strategyId, limit } },
+    );
+    return toCamelCase<SimStrategySignal[]>(res.data);
+  },
+
+  // ---- 全自动操盘（账户级：启动后后台按交易时段持续盯盘） ----
+  async getAutoStatus(): Promise<SimAutoStatus> {
+    const res = await apiClient.get<Record<string, unknown>>(`${BASE}/account/auto`);
+    return toCamelCase<SimAutoStatus>(res.data);
+  },
+
+  async listAutoLogs(
+    accountId: number,
+    params?: { limit?: number; status?: string; trigger?: string },
+  ): Promise<SimAutoLog[]> {
+    const res = await apiClient.get<Record<string, unknown>[]>(
+      `${BASE}/accounts/${accountId}/auto/logs`,
+      {
+        params: {
+          limit: params?.limit ?? 100,
+          status: params?.status || undefined,
+          trigger: params?.trigger || undefined,
+        },
+      },
+    );
+    return toCamelCase<SimAutoLog[]>(res.data);
+  },
+
+  async updateAutoConfig(config: SimAutoConfig): Promise<SimAutoStatus> {
+    const res = await apiClient.patch<Record<string, unknown>>(`${BASE}/account/auto/config`, {
+      strategy_type: config.strategyType,
+      symbols: config.symbols,
+      params: config.params,
+      max_position_pct: config.maxPositionPct,
+      stop_loss_pct: config.stopLossPct,
+      take_profit_pct: config.takeProfitPct,
+      universe_size: config.universeSize,
+      max_amplitude_pct: config.maxAmplitudePct,
+      max_turnover_rate: config.maxTurnoverRate,
+      max_change_pct: config.maxChangePct,
+      t0_enabled: config.t0Enabled,
+      t0_high_pct: config.t0HighPct,
+      t0_low_pct: config.t0LowPct,
+      t0_ratio: config.t0Ratio,
+      t0_min_spread_pct: config.t0MinSpreadPct,
+      t0_settlement_hhmm: config.t0SettlementHhmm,
+      t0_max_rounds: config.t0MaxRounds,
+    });
+    return toCamelCase<SimAutoStatus>(res.data);
+  },
+
+  async startAuto(config?: SimAutoConfig): Promise<SimAutoStatus> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/account/auto/start`,
+      {
+        strategy_type: config?.strategyType,
+        symbols: config?.symbols,
+        params: config?.params,
+        max_position_pct: config?.maxPositionPct,
+        stop_loss_pct: config?.stopLossPct,
+        take_profit_pct: config?.takeProfitPct,
+        universe_size: config?.universeSize,
+        max_amplitude_pct: config?.maxAmplitudePct,
+        max_turnover_rate: config?.maxTurnoverRate,
+        max_change_pct: config?.maxChangePct,
+        t0_enabled: config?.t0Enabled,
+        t0_high_pct: config?.t0HighPct,
+        t0_low_pct: config?.t0LowPct,
+        t0_ratio: config?.t0Ratio,
+        t0_min_spread_pct: config?.t0MinSpreadPct,
+        t0_settlement_hhmm: config?.t0SettlementHhmm,
+        t0_max_rounds: config?.t0MaxRounds,
+      },
+    );
+    return toCamelCase<SimAutoStatus>(res.data);
+  },
+
+  async stopAuto(): Promise<SimAutoStatus> {
+    const res = await apiClient.post<Record<string, unknown>>(`${BASE}/account/auto/stop`);
+    return toCamelCase<SimAutoStatus>(res.data);
+  },
+
+  // ---- 自动做 T（T+0 日内高抛低吸） ----
+  async listT0Records(
+    accountId: number,
+    params?: { tradeDate?: string; symbol?: string; status?: string; limit?: number },
+  ): Promise<SimT0Overview> {
+    const res = await apiClient.get<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/t0/records`,
+      {
+        params: {
+          trade_date: params?.tradeDate,
+          symbol: params?.symbol,
+          status: params?.status,
+          limit: params?.limit,
+        },
+      },
+    );
+    return toCamelCase<SimT0Overview>(res.data);
+  },
+
+  /** 立即执行一次自动做 T（需已在操盘配置里开启做 T） */
+  async runT0Now(accountId: number): Promise<SimT0Overview> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/t0/run`,
+    );
+    return toCamelCase<SimT0Overview>(res.data);
+  },
+
+  // ---- 策略参数自动寻优（默认只试算，apply=true 才写回） ----
+  async tuneStrategy(
+    accountId: number,
+    strategyId: number,
+    options?: { apply?: boolean; symbols?: string[]; minImprovementPct?: number },
+  ): Promise<SimStrategyTuneResult> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/strategies/${strategyId}/tune`,
+      {
+        apply: options?.apply ?? false,
+        symbols: options?.symbols,
+        min_improvement_pct: options?.minImprovementPct,
+      },
+    );
+    return toCamelCase<SimStrategyTuneResult>(res.data);
+  },
+
+  // ---- 分析 / 回测 ----
+  async analyze(symbol: string): Promise<SimAnalysis> {
+    const res = await apiClient.get<Record<string, unknown>>(
+      `${BASE}/analysis/${encodeURIComponent(symbol)}`,
+    );
+    return toCamelCase<SimAnalysis>(res.data);
+  },
+
+  async listBacktests(accountId: number): Promise<SimBacktest[]> {
+    const res = await apiClient.get<Record<string, unknown>[]>(
+      `${BASE}/accounts/${accountId}/backtests`,
+    );
+    return toCamelCase<SimBacktest[]>(res.data);
+  },
+
+  async runBacktest(
+    accountId: number,
+    payload: {
+      strategyType: string;
+      symbol: string;
+      params?: Record<string, number>;
+      initialCapital?: number;
+      stopLossPct?: number;
+      takeProfitPct?: number;
+      name?: string;
+    },
+  ): Promise<SimBacktest> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/backtests`,
+      {
+        strategy_type: payload.strategyType,
+        symbol: payload.symbol,
+        params: payload.params ?? {},
+        initial_capital: payload.initialCapital ?? 100000,
+        stop_loss_pct: payload.stopLossPct ?? 0.08,
+        take_profit_pct: payload.takeProfitPct ?? 0.2,
+        name: payload.name ?? '',
+      },
+    );
+    return toCamelCase<SimBacktest>(res.data);
+  },
+
+  async getBacktest(accountId: number, runId: number): Promise<SimBacktest> {
+    const res = await apiClient.get<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/backtests/${runId}`,
+    );
+    return toCamelCase<SimBacktest>(res.data);
+  },
+
+  async deleteBacktest(accountId: number, runId: number): Promise<void> {
+    await apiClient.delete(`${BASE}/accounts/${accountId}/backtests/${runId}`);
+  },
+};

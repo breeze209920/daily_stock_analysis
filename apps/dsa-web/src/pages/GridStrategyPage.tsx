@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { Target, Layers, Calculator, Info, Clock, Play, ArrowRight, ShieldAlert, ArrowDownCircle, BadgeAlert, Activity, CheckCircle2 } from 'lucide-react';
 import { gridApi } from '../api/grid';
 import type { GridPlan, UnwindingAdvice } from '../api/grid';
+import { notification } from '../components/common/Message';
 
 export const GridStrategyPage: React.FC = () => {
     const [activeTab, setActiveTab] = useState<'grid' | 'unwinding'>('grid');
@@ -34,7 +35,7 @@ export const GridStrategyPage: React.FC = () => {
             setGridResult(res.data);
         } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : '网格生成失败';
-            alert(msg);
+            notification.error(msg);
         } finally {
             setGridLoading(false);
         }
@@ -54,7 +55,7 @@ export const GridStrategyPage: React.FC = () => {
             setUnwResult(res.data);
         } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : '解套建议生成失败';
-            alert(msg);
+            notification.error(msg);
         } finally {
             setUnwLoading(false);
         }
@@ -170,7 +171,7 @@ export const GridStrategyPage: React.FC = () => {
                                         <div className="text-lg font-bold text-amber-500">{gridResult.grid_step_pct}</div>
                                     </div>
                                     <div className="p-4 bg-[hsl(var(--background))] rounded-xl border border-[hsl(var(--border))]/30">
-                                        <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">ATR 尔均幅</div>
+                                        <div className="text-xs text-[hsl(var(--muted-foreground))] mb-1">ATR 平均幅</div>
                                         <div className="text-lg font-bold">{gridResult.atr_value.toFixed(2)}</div>
                                     </div>
                                     <div className="p-4 bg-[hsl(var(--background))] rounded-xl border border-[hsl(var(--border))]/30">

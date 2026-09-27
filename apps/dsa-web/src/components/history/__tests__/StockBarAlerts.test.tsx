@@ -61,16 +61,22 @@ vi.mock('framer-motion', async () => {
   };
 });
 
-vi.mock('../../common', () => ({
-  ScrollArea: ({ children }: any) => <div>{children}</div>,
-}));
+vi.mock('../../common', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../common')>();
+  return {
+    ...actual,
+    ScrollArea: ({ children }: any) => <div>{children}</div>,
+  };
+});
 
 vi.mock('../../dashboard', () => ({
   DashboardStateBlock: (props: any) => <div>{props.title}</div>,
 }));
 
 vi.mock('../StockBarItem', () => ({
-  StockBarItemComponent: (props: any) => <div>item:{props.item.stockName}</div>,
+  StockBarItemComponent: (props: any) => (
+    <div>{props.item.stockName} ({props.item.stockCode})</div>
+  ),
 }));
 
 vi.mock('../../lockedStocks/TransactionLedgerModal', () => ({ TransactionLedgerModal: () => null }));

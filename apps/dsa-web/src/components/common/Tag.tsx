@@ -15,7 +15,7 @@ export const Tag: React.FC<TagProps> = ({ children, color, className, bordered =
     processing: 'bg-blue-500/10 text-blue-500 border-blue-500/20',
     error: 'bg-rose-500/10 text-rose-500 border-rose-500/20',
     warning: 'bg-amber-500/10 text-amber-500 border-amber-500/20',
-    default: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
+    default: 'bg-slate-500/10 text-muted-text border-slate-500/20',
     red: 'bg-red-500/10 text-red-500 border-red-500/20',
     green: 'bg-green-500/10 text-green-500 border-green-500/20',
     blue: 'bg-blue-500/10 text-blue-500 border-blue-500/20',

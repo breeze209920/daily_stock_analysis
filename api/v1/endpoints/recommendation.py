@@ -4,6 +4,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -211,7 +212,7 @@ async def get_daily_recommendation(use_cache: bool = Query(True)):
         # 完全没有 market_scan 缓存时回退到重构后的推荐服务（三路动态候选池）
         from src.services.recommendation_service import RecommendationService
         svc = RecommendationService()
-        result = svc.generate_daily_recommendation()
+        result = await run_in_threadpool(svc.generate_daily_recommendation)
         stocks = [
             LegacyRecommendStock(
                 code=s["code"],

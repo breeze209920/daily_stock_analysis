@@ -34,6 +34,25 @@ from src.llm.local_cli_backend import (  # noqa: E402
 )
 
 
+def _process_exists(pid: int) -> bool:
+    if os.name == "nt":
+        try:
+            output = subprocess.check_output(
+                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return str(pid) in output
+
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
 def _config(**overrides):
     defaults = {
         "generation_backend_timeout_seconds": 5,
@@ -292,6 +311,7 @@ def test_claude_schema_retry_exhaustion_maps_schema_validation_failed() -> None:
     assert exc_info.value.error_code is GenerationErrorCode.SCHEMA_VALIDATION_FAILED
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes are not available on Windows")
 def test_opencode_preset_uses_prompt_file_and_safe_argv(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-should-not-leak")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-should-not-leak")
@@ -989,9 +1009,7 @@ time.sleep(30)
     child_pid = int(pid_file.read_text(encoding="utf-8"))
     deadline = time.time() + 3
     while time.time() < deadline:
-        try:
-            os.kill(child_pid, 0)
-        except OSError:
+        if not _process_exists(child_pid):
             break
         time.sleep(0.05)
     else:
@@ -1054,9 +1072,7 @@ time.sleep(30)
     child_pid = int(pid_file.read_text(encoding="utf-8"))
     deadline = time.time() + 3
     while time.time() < deadline:
-        try:
-            os.kill(child_pid, 0)
-        except OSError:
+        if not _process_exists(child_pid):
             break
         time.sleep(0.05)
     else:
@@ -1326,6 +1342,7 @@ def test_prompt_is_passed_as_stdin_file_not_pipe(tmp_path: Path, monkeypatch) ->
     assert not captured["stdin_closed_at_popen"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups are not available on Windows")
 def test_timeout_kills_process_group(tmp_path: Path) -> None:
     pid_file = tmp_path / "child.pid"
     backend = _backend(
@@ -1346,9 +1363,7 @@ time.sleep(30)
     child_pid = int(pid_file.read_text(encoding="utf-8"))
     deadline = time.time() + 3
     while time.time() < deadline:
-        try:
-            os.kill(child_pid, 0)
-        except OSError:
+        if not _process_exists(child_pid):
             break
         time.sleep(0.05)
     else:

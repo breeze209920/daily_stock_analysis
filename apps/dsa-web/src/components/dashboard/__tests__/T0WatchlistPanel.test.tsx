@@ -226,6 +226,21 @@ describe('T0WatchlistPanel', () => {
     expect(screen.getByLabelText('中期评分 68（5日权重校准 candle_bias+2）')).toBeInTheDocument();
   });
 
+  it('uses explicit 1/2/4 card columns and keeps ledger rows stacked at every card width', () => {
+    t0WatchlistValue.push('600519');
+    quotesData.value = { items: [quote()] };
+    render(<T0WatchlistPanel onSelectStock={() => {}} />);
+
+    const cardGrid = screen.getByTestId('t0-card-grid');
+    expect(cardGrid.className).toContain('md:grid-cols-2');
+    expect(cardGrid.className).toContain('xl:grid-cols-4');
+    expect(cardGrid.className).not.toContain('lg:grid-cols-3');
+
+    const ledger = screen.getByTestId('t0-position-ledger');
+    expect(ledger.className).toContain('grid-cols-1');
+    expect(ledger.className).not.toContain('lg:grid-cols-2');
+  });
+
   it('hides the engine badge when the signal is unavailable', () => {
     t0WatchlistValue.push('600519');
     quotesData.value = { items: [quote()] };
@@ -481,7 +496,7 @@ describe('T0WatchlistPanel', () => {
     quotesData.value = { items: [quote()] };
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
 
-    const exitBtn = await screen.findByTitle(/点击单独设置 贵州茅台 离场%个点/);
+    const exitBtn = await screen.findByLabelText(/点击单独设置 贵州茅台 离场%个点/);
     fireEvent.click(exitBtn);
     expect(screen.getByText('离场%个点 · 贵州茅台')).toBeInTheDocument();
 

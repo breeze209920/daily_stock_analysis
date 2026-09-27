@@ -231,7 +231,10 @@ class ForecastRequest(BaseModel):
     temperature: float = Field(0.5, ge=0.01, le=2.0, description="采样温度（越低越保守，越高越发散）", json_schema_extra={"example": 0.5})
     top_p: float = Field(0.9, ge=0.1, le=1.0, description="核采样概率阈值", json_schema_extra={"example": 0.9})
     sample_count: int = Field(3, ge=1, le=10, description="多次采样数（>=3 时启用集成中位数与经验置信区间；越多越稳定）", json_schema_extra={"example": 3})
-    apply_price_limit: bool = Field(True, description="是否对A股预测结果应用±10%涨跌停限制")
+    apply_price_limit: bool = Field(
+        True,
+        description="是否对A股预测结果应用涨跌停限制（按板块自适应：主板 ±10% / 创业板·科创板 ±20% / 北交所 ±30% / 主板 ST ±5%）",
+    )
     ma5_strategy: Optional[Dict[str, Any]] = Field(
         None,
         description=(
@@ -263,6 +266,28 @@ class ForecastSummary(BaseModel):
     reliable_horizon: Optional[int] = Field(None, description="建议可信预测天数（与 quality 对齐）")
     expected_profit_ratio: Optional[float] = Field(None, description="预测期期望盈亏比（上行空间/下行空间）")
     data_source: Optional[str] = Field(None, description="历史数据源")
+    next_day_open: Optional[float] = Field(None, description="下一交易日预测开盘价")
+    next_day_high: Optional[float] = Field(None, description="下一交易日预测最高价")
+    next_day_low: Optional[float] = Field(None, description="下一交易日预测最低价")
+    next_day_close: Optional[float] = Field(None, description="下一交易日预测收盘价")
+    next_day_change_pct: Optional[float] = Field(None, description="下一交易日预测涨跌幅（%）")
+    next_day_prob_up: Optional[float] = Field(None, description="下一交易日上涨概率（%）")
+    next_day_direction: Optional[str] = Field(None, description="下一交易日方向：up/down/range")
+    next_day_confidence: Optional[float] = Field(None, description="下一交易日置信度（0-100）")
+    next_day_action: Optional[str] = Field(None, description="下一交易日动作：buy/sell/hold")
+    next_day_action_label: Optional[str] = Field(None, description="下一交易日动作中文标签")
+    next_day_action_reason: Optional[str] = Field(None, description="下一交易日动作依据")
+    next_day_range_low: Optional[float] = Field(None, description="下一交易日置信区间下沿")
+    next_day_range_high: Optional[float] = Field(None, description="下一交易日置信区间上沿")
+    next_day_consensus_score: Optional[float] = Field(None, description="下一交易日技术面共识评分")
+    next_day_data_quality_score: Optional[float] = Field(None, description="下一交易日输入数据质量评分")
+    direction_revised: Optional[bool] = Field(
+        None, description="主/次日方向是否被技术面共识否决而降级为震荡观望"
+    )
+    direction_revise_reason: Optional[str] = Field(None, description="方向降级原因（技术面共识不足等）")
+    path_calibrated: Optional[bool] = Field(None, description="是否对原始预测路径做了共识校准")
+    path_calibration_factor: Optional[float] = Field(None, description="预测路径保留系数")
+    performance: Optional[Dict[str, Any]] = Field(None, description="预测链路耗时诊断")
 
 
 class ForecastQuality(BaseModel):
@@ -308,6 +333,14 @@ class ForecastResponse(BaseModel):
         description="本系统引擎 v3.x 信号快照（评分/动作/偏置/climax 旗标），Tier 1 组合研判透传",
     )
     degraded_reason: Optional[str] = Field(None, description="降级原因（仅降级预测时存在）")
+    as_of_date: Optional[str] = Field(
+        None,
+        description="本次预测实际采用的历史数据截止交易日",
+    )
+    generated_at: Optional[str] = Field(
+        None,
+        description="预测生成时间（含时区）",
+    )
     next_trading_date: Optional[str] = Field(
         None,
         description="下一交易日（预测区间首个交易日，跳过周末与节假日）",

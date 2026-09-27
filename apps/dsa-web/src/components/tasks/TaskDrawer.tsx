@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { X, RefreshCw, Layers, CheckCircle2 } from 'lucide-react';
 import type { TaskInfo } from '../../types/analysis';
 import { TaskPanel } from './TaskPanel';
+import { AuthorizationCapsule } from './AuthorizationCapsule';
+import { MembershipNotice } from './MembershipNotice';
 
 interface TaskDrawerProps {
   isOpen: boolean;
@@ -85,7 +87,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                     <button
                       type="button"
                       onClick={onRefreshTasks}
-                      title="刷新任务"
+                      aria-label="刷新任务"
                       className="p-1.5 rounded-lg text-muted-text hover:text-foreground hover:bg-surface transition-colors"
                     >
                       <RefreshCw className="w-4 h-4" />
@@ -94,7 +96,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                   <button
                     type="button"
                     onClick={onClose}
-                    title="关闭面板"
+                    aria-label="关闭面板"
                     className="p-1.5 rounded-lg text-muted-text hover:text-foreground hover:bg-surface transition-colors"
                   >
                     <X className="w-4 h-4" />
@@ -104,6 +106,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
 
               {/* 内容滚动区 */}
               <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                <AuthorizationCapsule />
+
                 {activeTasks.length > 0 ? (
                   <div>
                     <div className="flex items-center justify-between mb-2">
@@ -128,6 +132,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                     <p className="text-[11px] text-muted-text max-w-xs leading-relaxed">
                       可在上方天气雷达精选池、个股栏或搜索栏中选择股票点击“加入分析”，系统将自动在此实时排队并推演生成量化与 AI 研判。
                     </p>
+                    <MembershipNotice fallbackText="" />
                   </div>
                 )}
 

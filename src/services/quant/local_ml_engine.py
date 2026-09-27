@@ -21,7 +21,9 @@ warnings.filterwarnings("ignore", category=UserWarning)
 
 logger = logging.getLogger(__name__)
 
-MODEL_DIR = Path("data/models")
+# 仓库根目录：data 目录一律相对仓库根解析，避免线程/进程 CWD 变化时写到别处。
+ROOT = Path(__file__).resolve().parents[3]
+MODEL_DIR = ROOT / "data" / "models"
 MODEL_TTL_SECONDS = 86400  # 24 小时有效期
 
 

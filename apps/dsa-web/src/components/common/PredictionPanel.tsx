@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown } from 'lucide-react';
+import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown, Info } from 'lucide-react';
 import { analysisApi } from '../../api/analysis';
-import type { ForecastResponse, ForecastKLineBar } from '../../types/analysis';
+import type { ForecastResponse, ForecastKLineBar, ForecastSummary } from '../../types/analysis';
 import { calcMACD, calcRSI, calcKDJ, calcBOLL, type KLineData } from '../../utils/quantCalculations';
 import { MultiPeriodKLineChart } from '../charts/MultiPeriodKLineChart';
 import { PredictionGuidePanel } from './PredictionGuidePanel';
@@ -10,6 +10,7 @@ import { Button } from './Button';
 import { InlineAlert } from './InlineAlert';
 import { NextTradingDayAdvice } from './NextTradingDayAdvice';
 import { T0SignalPanel } from './T0SignalPanel';
+import { KronosNextDayProjection } from './KronosNextDayProjection';
 import { useRealtimeQuote } from '../../hooks/useRealtimeQuote';
 import { useGlobalAlertStore } from '../../stores/globalAlertStore';
 import { useUIStore } from '../../stores/uiStore';
@@ -18,7 +19,8 @@ import { calcMA5Strategy, type MA5StrategyResult } from '../../utils/ma5Strategy
 import { klineApi, type KLinePeriod } from '../../api/kline';
 import { normalizeKLineBars } from '../../utils/klineNormalize';
 import { sendNotification } from '../../utils/notificationUtils';
-import { getTodayInShanghai } from '../../utils/format';
+import { getShanghaiHour, getTodayInShanghai } from '../../utils/format';
+import { loadForecastCache, saveForecastCache } from '../../utils/forecastCache';
 import {
   calcIntradayT0Signals,
   backtestIntradayT0Signals,
@@ -70,8 +72,28 @@ interface ForecastSnapshotData {
     reliable_horizon?: number;
     expected_profit_ratio?: number;
     data_source?: string;
+    next_day_open?: number;
+    next_day_high?: number;
+    next_day_low?: number;
+    next_day_close?: number;
+    next_day_change_pct?: number;
+    next_day_prob_up?: number;
+    next_day_direction?: string;
+    next_day_confidence?: number;
+    next_day_action?: string;
+    next_day_action_label?: string;
+    next_day_action_reason?: string;
+    next_day_range_low?: number;
+    next_day_range_high?: number;
+    next_day_consensus_score?: number;
+    next_day_data_quality_score?: number;
+    path_calibrated?: boolean;
+    path_calibration_factor?: number;
   };
   ai_judgment?: string;
+  as_of_date?: string;
+  generated_at?: string;
+  next_trading_date?: string;
   error?: string;
 }
 
@@ -83,6 +105,8 @@ interface PredictionPanelProps {
    * 父组件可用此价格覆盖分析快照中的历史价格，实现两处价格显示同步。
    */
   onPriceUpdate?: (price: number, changePct?: number) => void;
+  /** 预测完成后把完整摘要同步给父级，用于页眉展示下一交易日 OHLC。 */
+  onForecastUpdate?: (summary: ForecastSummary, nextTradingDate?: string) => void;
   initialAiJudgment?: string;
   signalAttribution?: {
     global_market_impact?: number;
@@ -111,6 +135,63 @@ const DEFAULT_PARAMS: PredictionParams = {
   sampleCount:     3,
   applyPriceLimit: true,
 };
+
+function forecastCacheScope(params: PredictionParams): string {
+  return [
+    params.lookback,
+    params.predLen,
+    params.modelType,
+    params.temperature,
+    params.topP,
+    params.sampleCount,
+    params.applyPriceLimit ? 1 : 0,
+  ].join(':');
+}
+
+export function forecastCacheSession(): string {
+  const date = getTodayInShanghai();
+  const hour = getShanghaiHour();
+  const session = Number.isFinite(hour) && hour >= 15 ? 'postclose' : 'preclose';
+  return `${date}:${session}`;
+}
+
+function parseDateOnly(value?: string | null): Date | null {
+  const dateText = String(value ?? '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) return null;
+  const date = new Date(`${dateText}T00:00:00Z`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function formatDateOnly(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function buildFutureTradingDates(
+  lastHistoryDate: string,
+  count: number,
+  nextTradingDate?: string | null,
+): string[] {
+  if (count <= 0) return [];
+
+  const lastHistory = parseDateOnly(lastHistoryDate);
+  if (!lastHistory) return [];
+
+  const backendNext = parseDateOnly(nextTradingDate);
+  const start = backendNext && backendNext.getTime() > lastHistory.getTime()
+    ? backendNext
+    : new Date(lastHistory.getTime() + 24 * 60 * 60 * 1000);
+
+  const dates: string[] = [];
+  const cursor = new Date(start.getTime());
+  while (dates.length < count) {
+    const weekday = cursor.getUTCDay();
+    if (weekday !== 0 && weekday !== 6) {
+      dates.push(formatDateOnly(cursor));
+    }
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dates;
+}
 
 const MODEL_OPTIONS = [
   { value: 'kronos-mini',  label: 'Kronos-mini（4.1M 极速）' },
@@ -214,13 +295,38 @@ const QuantSignalMatrix: React.FC<{ data: KLineData[] | null }> = React.memo(({ 
 });
 
 
-export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, initialData, onPriceUpdate, initialAiJudgment, signalAttribution }) => {
+export const PredictionPanel: React.FC<PredictionPanelProps> = ({
+  stockCode,
+  initialData,
+  onPriceUpdate,
+  onForecastUpdate,
+  initialAiJudgment,
+  signalAttribution,
+}) => {
+  const [params,       setParams]       = useState<PredictionParams>(DEFAULT_PARAMS);
+  const [cacheSession, setCacheSession] = useState(() => forecastCacheSession());
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const next = forecastCacheSession();
+      setCacheSession((current) => current === next ? current : next);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const cacheScope = React.useMemo(
+    () => `${forecastCacheScope(params)}:${cacheSession}`,
+    [params, cacheSession],
+  );
+  const cachedForecast = React.useMemo(
+    () => loadForecastCache<ForecastResponse>(stockCode, cacheScope),
+    [stockCode, cacheScope],
+  );
   const [loading,      setLoading]      = useState(false);
   const [bgLoading,    setBgLoading]    = useState(false);
   const [error,        setError]        = useState<string | null>(null);
-  const [data,         setData]         = useState<ForecastResponse | null>(null);
-  const [aiJudgment,   setAiJudgment]   = useState<string | null>(initialAiJudgment || null);
-  const [params,       setParams]       = useState<PredictionParams>(DEFAULT_PARAMS);
+  const [data,         setData]         = useState<ForecastResponse | null>(() => cachedForecast);
+  const [aiJudgment,   setAiJudgment]   = useState<string | null>(
+    () => initialAiJudgment || cachedForecast?.aiJudgment || null,
+  );
   const [showAdv,      setShowAdv]      = useState(false);
   const [showT0,       setShowT0]       = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -230,6 +336,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
   // 周期切换
   const [selectedPeriod, setSelectedPeriod] = useState<KLinePeriod>('day');
   const [intradayData, setIntradayData] = useState<any[]>([]);
+  const [fastHistoricalData, setFastHistoricalData] = useState<any[]>([]);
   
   // 量化指标与图层开关 (Control Panel)
   const [showMA, setShowMA] = useState(true);
@@ -258,16 +365,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
     return () => window.clearTimeout(timer);
   }, [t0Toast]);
 
-  // 新手模式：隐藏高级参数与副图开关，强制显示均线、禁用置信漏斗
-  const { isNoviceMode, notificationsEnabled } = useUIStore();
+  const { notificationsEnabled } = useUIStore();
   const { isT0: isTrackedT0, toggleT0 } = useT0Store();
   const isTracked = isTrackedT0(stockCode);
-  const effectiveShowMA = isNoviceMode || showMA;
-  const effectiveShowFunnel = isNoviceMode ? false : showFunnel;
-  const effectiveShowMACD = isNoviceMode ? false : showMACD;
-  const effectiveShowRSI = isNoviceMode ? false : showRSI;
-  const effectiveShowKDJ = isNoviceMode ? false : showKDJ;
-  const effectiveShowBOLL = isNoviceMode ? false : showBOLL;
 
   // 用于丢弃过期响应的请求序号（解决竞态：慢请求后返回覆盖快请求结果）
   const requestGenRef = useRef(0);
@@ -308,7 +408,11 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
     if (selectedPeriod === 'day') return;
     // 竞态守卫：快速切换周期时丢弃过期响应，避免旧周期数据覆盖新周期
     let cancelled = false;
-    klineApi.getMultiPeriodKLine(stockCode, { periods: [selectedPeriod], withAnnotations: false })
+    klineApi.getMultiPeriodKLine(stockCode, {
+      periods: [selectedPeriod],
+      withAnnotations: false,
+      fast: true,
+    })
       .then(res => {
         if (cancelled) return;
         const p = res.periods.find(x => x.period === selectedPeriod);
@@ -319,6 +423,36 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
       .catch(err => { if (!cancelled) console.error(err); });
     return () => { cancelled = true; };
   }, [selectedPeriod, stockCode]);
+
+  // 日线历史先走 fast 路径，避免 Kronos 推理、实时行情和筹码接口阻塞首屏。
+  useEffect(() => {
+    if (!stockCode) return;
+    let cancelled = false;
+    let revalidateTimer: number | undefined;
+    const params = { periods: ['day'] as KLinePeriod[], withAnnotations: false, fast: true };
+    const cached = klineApi.getCachedMultiPeriodKLine(stockCode, params);
+    const cachedBars = cached?.periods.find((item) => item.period === 'day')?.bars;
+    if (cachedBars?.length) {
+      setFastHistoricalData(cachedBars);
+    }
+    const load = (skipCache = false) => {
+      klineApi.getMultiPeriodKLine(stockCode, params, { skipCache })
+        .then((response) => {
+          if (cancelled) return;
+          const period = response.periods.find((item) => item.period === 'day');
+          if (period?.bars.length) setFastHistoricalData(period.bars);
+          if (period?.isPartial && !revalidateTimer) {
+            revalidateTimer = window.setTimeout(() => load(true), 10_000);
+          }
+        })
+        .catch(() => { /* 预测响应仍可提供历史 K 线 */ });
+    };
+    load();
+    return () => {
+      cancelled = true;
+      if (revalidateTimer) window.clearTimeout(revalidateTimer);
+    };
+  }, [stockCode]);
 
   // 页面隐藏且开启通知时，检测到买入信号立即推送（不打断用户浏览）
   useEffect(() => {
@@ -407,6 +541,11 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
       if (myGen !== requestGenRef.current) return;
       if (result.success) {
         setData(result);
+        saveForecastCache(
+          stockCode,
+          result,
+          forecastCacheScope({ ...p, predLen: effectivePredLen }),
+        );
         if (result.aiJudgment) {
           setAiJudgment(result.aiJudgment);
         }
@@ -414,6 +553,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
         if (result.summary?.lastClose && result.summary.lastClose > 0) {
           const latestChangePct = realtimeQuoteRef.current?.changePct ?? undefined;
           onPriceUpdate?.(result.summary.lastClose, latestChangePct);
+        }
+        if (result.summary) {
+          onForecastUpdate?.(result.summary, result.nextTradingDate);
         }
         if (isBackground) setError(null); // 后台刷新成功，清除可能存在的重试提示
       } else {
@@ -451,16 +593,18 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
         }
       }
     }
-  }, [stockCode, onPriceUpdate]);
+  }, [stockCode, onPriceUpdate, onForecastUpdate]);
 
   useEffect(() => {
     // 切换个股：立即清空前一个股的状态，避免旧 K 线/摘要/分时数据与新股票信息粘连
     const prevCode = prevStockCodeRef.current;
     if (prevCode !== null && prevCode !== stockCode) {
-      setData(null);
-      setAiJudgment(null);
+      const cached = loadForecastCache<ForecastResponse>(stockCode, cacheScope);
+      setData(cached);
+      setAiJudgment(cached?.aiJudgment || null);
       setError(null);
       setIntradayData([]);
+      setFastHistoricalData([]);
       setSelectedPeriod('day');
       t0AlertedRef.current = new Set();
       // 递增请求序号，丢弃旧股在途请求的过期响应
@@ -475,6 +619,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
         modelType:      initialData.model_type,
         historicalData: initialData.historical_data,
         predictedData:  initialData.predicted_data,
+        nextTradingDate: (initialData as any).next_trading_date,
+        asOfDate: initialData.as_of_date,
+        generatedAt: initialData.generated_at,
         summary: initialData.summary ? {
           lastClose:               initialData.summary.last_close               ?? 0,
           predFinalClose:          initialData.summary.pred_final_close          ?? 0,
@@ -495,6 +642,23 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
           dataSource:              (initialData.summary as any).data_source,
           directionRevised:        (initialData.summary as any).direction_revised,
           directionReviseReason:   (initialData.summary as any).direction_revise_reason ?? null,
+          nextDayOpen:              initialData.summary.next_day_open,
+          nextDayHigh:              initialData.summary.next_day_high,
+          nextDayLow:               initialData.summary.next_day_low,
+          nextDayClose:             initialData.summary.next_day_close,
+          nextDayChangePct:         initialData.summary.next_day_change_pct,
+          nextDayProbUp:            initialData.summary.next_day_prob_up,
+          nextDayDirection:         initialData.summary.next_day_direction as 'up' | 'down' | 'range' | undefined,
+          nextDayConfidence:        initialData.summary.next_day_confidence,
+          nextDayAction:            initialData.summary.next_day_action as 'buy' | 'sell' | 'hold' | undefined,
+          nextDayActionLabel:       initialData.summary.next_day_action_label,
+          nextDayActionReason:      initialData.summary.next_day_action_reason,
+          nextDayRangeLow:          initialData.summary.next_day_range_low,
+          nextDayRangeHigh:         initialData.summary.next_day_range_high,
+          nextDayConsensusScore:    initialData.summary.next_day_consensus_score,
+          nextDayDataQualityScore:  initialData.summary.next_day_data_quality_score,
+          pathCalibrated:           initialData.summary.path_calibrated,
+          pathCalibrationFactor:    initialData.summary.path_calibration_factor,
         } : undefined,
         // 修复 #8 P1：补全 quality 对象映射，快照阶段质检面板不再为空
         quality:        (initialData as any).quality ?? undefined,
@@ -515,7 +679,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
     }
     // 自动在后台触发刷新
     if (stockCode) {
-      void fetchPrediction();
+      void fetchPrediction(undefined, Boolean(cachedForecast || data));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stockCode]);
@@ -523,8 +687,11 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
   // 日线全局实时刷新逻辑
   useEffect(() => {
     if (!stockCode) return;
-    const REFRESH_INTERVAL = 60000; // 默认 60 秒时时刷新
+    // 保持盘中 60 秒状态刷新；服务端 5 分钟结果缓存会吸收重复请求，
+    // 只有缓存过期或参数变化时才重新执行 Kronos 推理。
+    const REFRESH_INTERVAL = 60000;
     const timer = setInterval(() => {
+      if (document.hidden) return;
       // 触发后台静默刷新，不打断用户当前操作
       void fetchPrediction(undefined, true);
     }, REFRESH_INTERVAL);
@@ -547,6 +714,26 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
     let decisionSignal = { label: '震荡观望', color: 'text-gray-500 bg-gray-500/10 border-gray-500/20', icon: '➖' };
     let decisionReason = '市场多空分歧，暂无明确方向';
     if (summary) {
+      const nextDayAction = summary.nextDayAction;
+      if (nextDayAction === 'buy') {
+        return {
+          decisionSignal: { label: '逢低买入', color: 'text-red-500 bg-red-500/10 border-red-500/20', icon: '🚀' },
+          decisionReason: summary.nextDayActionReason || '次日模型与技术面形成共振，等待回踩确认后低吸',
+        };
+      }
+      if (nextDayAction === 'sell') {
+        return {
+          decisionSignal: { label: '逢高抛出', color: 'text-green-500 bg-green-500/10 border-green-500/20', icon: '⚠️' },
+          decisionReason: summary.nextDayActionReason || '次日风险占优，反弹至压力位优先控制仓位',
+        };
+      }
+      if (nextDayAction === 'hold') {
+        return {
+          decisionSignal: { label: '震荡观望', color: 'text-gray-500 bg-gray-500/10 border-gray-500/20', icon: '➖' },
+          decisionReason: summary.nextDayActionReason || '次日方向不确定，等待开盘量价确认',
+        };
+      }
+
       const backendDir = (summary as any).direction as string | undefined;
       // 预测精准性专项：后端已按技术面共识校准方向，被降级的强方向不再给出买入/卖出结论
       const directionRevised = (summary as any).directionRevised === true
@@ -581,10 +768,44 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
   }, [summary, aiJudgment]);
 
   // 计算 MA5 核心策略状态 (如果是分时图则不计算 MA5 策略状态，因为 MA5 策略基于日线)
-  let baseHistoricalData = selectedPeriod === 'day' ? data?.historicalData : intradayData;
+  let baseHistoricalData = selectedPeriod === 'day'
+    ? (data?.historicalData?.length ? data.historicalData : fastHistoricalData)
+    : intradayData;
   const displayPredictedData = React.useMemo(
-    () => (selectedPeriod === 'day' ? data?.predictedData : []),
-    [selectedPeriod, data?.predictedData],
+    () => {
+      if (selectedPeriod !== 'day') return [];
+
+      const predicted = data?.predictedData ?? [];
+      const history = data?.historicalData?.length ? data.historicalData : fastHistoricalData;
+      const lastHistoryDate = history
+        ?.map((bar) => String(bar.date ?? '').slice(0, 10))
+        .filter(Boolean)
+        .sort()
+        .at(-1);
+      const onlyFutureBars = lastHistoryDate
+        ? predicted.filter((bar) => String(bar.date ?? '').slice(0, 10) > lastHistoryDate)
+        : predicted;
+      const requestedLen = Math.max(1, Math.trunc(Number(params.predLen) || DEFAULT_PARAMS.predLen));
+      const completeFutureWindow = onlyFutureBars.slice(0, requestedLen);
+      if (!lastHistoryDate || completeFutureWindow.length >= requestedLen) {
+        return completeFutureWindow;
+      }
+
+      const futureDates = buildFutureTradingDates(
+        lastHistoryDate,
+        requestedLen,
+        data?.nextTradingDate,
+      );
+      const sourceBars = predicted.slice(0, requestedLen);
+      return futureDates
+        .map((date, index) => sourceBars[index] ? { ...sourceBars[index], date } : { date } as ForecastKLineBar);
+    },
+    [
+      selectedPeriod,
+      data,
+      fastHistoricalData,
+      params.predLen,
+    ],
   );
   
   if (baseHistoricalData && baseHistoricalData.length > 0 && realtimeQuote?.price) {
@@ -728,12 +949,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
           </>
         )}
         <div className="w-px h-3 bg-border mx-1 shrink-0"></div>
-        {!isNoviceMode && (
-          <>
-            <button onClick={() => setShowMACD(!showMACD)} className={`shrink-0 px-2 py-1 rounded transition-colors ${showMACD ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-text'}`}>MACD</button>
-            <button onClick={() => setShowRSI(!showRSI)} className={`shrink-0 px-2 py-1 rounded transition-colors ${showRSI ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-text'}`}>RSI</button>
-          </>
-        )}
+        <button onClick={() => setShowMACD(!showMACD)} className={`shrink-0 px-2 py-1 rounded transition-colors ${showMACD ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-text'}`}>MACD</button>
+        <button onClick={() => setShowRSI(!showRSI)} className={`shrink-0 px-2 py-1 rounded transition-colors ${showRSI ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-text'}`}>RSI</button>
       </div>
 
       {/* 下一交易日操盘建议 + MA5 参数 合并模块（单一卡片，不遮挡K线图） */}
@@ -765,7 +982,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
       )}
 
       <div className="relative flex-1">
-        {loading && (
+        {loading && !displayHistoricalData?.length && (
           <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-card/70 backdrop-blur-[2px]">
             <div className="flex items-center gap-2.5 rounded-full border border-border bg-card px-4 py-2 text-sm text-muted-text shadow-sm">
               <RefreshCw className="h-4 w-4 animate-spin text-primary" />
@@ -782,13 +999,13 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
           predictedData={normalizeKLineBars(displayPredictedData ?? [], selectedPeriod) as any}
           height={Math.max(chartHeight - 45, 300)} // 减去Toolbar高度
           cnColorMode={true}
-          showMA={effectiveShowMA}
-          showFunnel={effectiveShowFunnel}
+          showMA={showMA}
+          showFunnel={showFunnel}
           showPrediction={showPrediction}
-          showMACD={effectiveShowMACD}
-          showRSI={effectiveShowRSI}
-          showKDJ={effectiveShowKDJ}
-          showBOLL={effectiveShowBOLL}
+          showMACD={showMACD}
+          showRSI={showRSI}
+          showKDJ={showKDJ}
+          showBOLL={showBOLL}
           showCrosshairSync={true}
           t0Signals={t0ChartSignals}
           predLen={params.predLen}
@@ -833,7 +1050,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
       <div className="fixed inset-0 z-[100] bg-card flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-card/90 backdrop-blur-sm">
           <div className="font-semibold text-foreground tracking-wide">
-            Kronos K线预测
+            甲乙分析 K线预测
             <span className="ml-2 font-mono text-sm text-muted-text">{stockCode}</span>
             {isMobile && <span className="ml-3 text-xs text-muted-text font-normal">建议横屏查看</span>}
           </div>
@@ -858,7 +1075,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2.5 sm:py-3 border-b border-border bg-card/50">
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0 min-w-0">
           <span className="text-[13px] sm:text-sm font-semibold text-foreground tracking-wide whitespace-nowrap">
-            Kronos K线未来 {params.predLen} 个交易日预测
+            甲乙分析 K线未来 {params.predLen} 个交易日预测
           </span>
           {data && (
             <>
@@ -919,19 +1136,17 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
             }`}
             aria-pressed={isTracked}
           >
-            {isTracked ? '已加T' : '+加T'}
+            {isTracked ? '已加监控' : '+入监控'}
           </button>
-          {!isNoviceMode && (
-            <button
-              className="flex items-center gap-0.5 text-[11px] sm:text-xs text-muted-text hover:text-foreground transition-colors whitespace-nowrap"
-              onClick={() => setShowAdv((v) => !v)}
-              aria-expanded={showAdv}
-              aria-label={showAdv ? '收起参数' : '展开高级参数'}
-            >
-              {showAdv ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              {showAdv ? '收起' : '高级'}
-            </button>
-          )}
+          <button
+            className="flex items-center gap-0.5 text-[11px] sm:text-xs text-muted-text hover:text-foreground transition-colors whitespace-nowrap"
+            onClick={() => setShowAdv((v) => !v)}
+            aria-expanded={showAdv}
+            aria-label={showAdv ? '收起参数' : '展开高级参数'}
+          >
+            {showAdv ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            {showAdv ? '收起' : '高级'}
+          </button>
           <button
             onClick={() => setIsFullscreen(!isFullscreen)}
             className="flex items-center gap-1 px-2 py-1 text-[11px] sm:text-xs rounded-lg border border-border/60 bg-card/80 text-muted-text hover:text-foreground transition-colors shadow-sm"
@@ -1167,6 +1382,15 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
             className="border-border/50 bg-card/50"
           />
         </div>
+        {/* 降级说明：有限历史模式等（后端 degraded_reason）以浅色提示紧贴置信度，避免只看到被封顶的数值 */}
+        {data?.degradedReason && (
+          <div className="px-5 pb-3 bg-background/20 border-b border-border">
+            <p className="inline-flex items-start gap-1.5 text-[11px] leading-relaxed text-muted-text">
+              <Info className="mt-px h-3 w-3 shrink-0" />
+              <span>{data.degradedReason}</span>
+            </p>
+          </div>
+        )}
         {summary.dispersionPct != null && summary.dispersionPct >= 5 && (
           <div className="px-5 pb-3 bg-background/20 border-b border-border">
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-500 bg-amber-500/10 border border-amber-500/20 rounded-full px-2.5 py-1">
@@ -1181,6 +1405,19 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
       {/* ── 量化信号矩阵 ────────────────────────────── */}
       {data?.historicalData && data.historicalData.length > 0 && (
         <QuantSignalMatrix data={signalMatrixData} />
+      )}
+
+      {summary && (
+        <KronosNextDayProjection
+          summary={summary}
+          nextTradingDate={data?.nextTradingDate || data?.predictedData?.find((bar) => {
+            const lastHistoricalDate = data?.historicalData?.at(-1)?.date;
+            return bar.date && lastHistoricalDate && bar.date > lastHistoricalDate;
+          })?.date}
+          asOfDate={data?.asOfDate || data?.historicalData?.at(-1)?.date}
+          generatedAt={data?.generatedAt}
+          className="mx-5 mb-4"
+        />
       )}
 
       {/* ── K 线图区域 ─────────────────────────────────── */}
@@ -1264,19 +1501,19 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({ stockCode, ini
       {/* ── AI 综合趋势判定 ────────────────────────────── */}
       {aiJudgment && (
         <div className="px-5 pb-5">
-          <div className="rounded-xl bg-dsa-accent/5 border border-dsa-accent/20 p-4 relative overflow-hidden group">
-            <div className="absolute top-0 left-0 w-1 h-full bg-dsa-accent/60"></div>
+          <div className="rounded-xl bg-accent/5 border border-accent/20 p-4 relative overflow-hidden group">
+            <div className="absolute top-0 left-0 w-1 h-full bg-accent/60"></div>
             <div className="flex items-start gap-3">
-              <div className="mt-0.5 text-dsa-accent shrink-0">
+              <div className="mt-0.5 text-accent shrink-0">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
                 </svg>
               </div>
               <div>
-                <h4 className="text-xs font-semibold text-dsa-accent uppercase tracking-wider mb-1.5 opacity-80">
-                  {isNoviceMode ? 'AI 大白话解读' : 'AI 综合趋势判定'}
+                <h4 className="text-xs font-semibold text-accent uppercase tracking-wider mb-1.5 opacity-80">
+                  AI 综合趋势判定
                 </h4>
-                <p className="text-sm text-dsa-text-primary leading-relaxed whitespace-pre-wrap">
+                <p className="text-sm text-foreground leading-relaxed whitespace-pre-wrap">
                   {aiJudgment}
                 </p>
               </div>

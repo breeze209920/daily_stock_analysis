@@ -1,5 +1,4 @@
-import { Modal } from './Modal';
-/* eslint-disable react-refresh/only-export-components, react-hooks/rules-of-hooks, @typescript-eslint/no-unused-vars */
+/* eslint-disable react-hooks/rules-of-hooks, @typescript-eslint/no-unused-vars */
 import React from 'react';
 import { cn } from '../../utils/cn';
 
@@ -71,6 +70,37 @@ export const Table: React.FC<any> = ({ dataSource, columns, loading }) => {
 // Simple Form Context
 const FormContext = React.createContext<any>(null);
 
+function bindFormField(child: React.ReactNode, form: any, name: string): React.ReactNode {
+  if (!React.isValidElement(child)) return child;
+
+  const childType = child.type as React.ElementType;
+  const childProps = child.props as any;
+  const fieldProps = form && name ? {
+    name,
+    value: form.getFieldValue(name),
+    onChange: (event: any) => form.setFieldValue(name, event?.target ? event.target.value : event),
+  } : {};
+
+  if (
+    childType === Input
+    || childType === InputNumber
+    || childType === 'input'
+    || childType === 'select'
+    || childType === 'textarea'
+  ) {
+    return React.cloneElement(child as React.ReactElement<any>, fieldProps);
+  }
+
+  // Layout-only wrappers such as Space.Compact must not receive value/onChange.
+  if (childProps?.children !== undefined) {
+    return React.cloneElement(child as React.ReactElement<any>, {
+      children: React.Children.map(childProps.children, (nestedChild) => bindFormField(nestedChild, form, name)),
+    });
+  }
+
+  return React.cloneElement(child as React.ReactElement<any>, fieldProps);
+}
+
 export const Form: React.FC<any> & { Item: React.FC<any>; useForm: () => any[] } = ({ form, layout, onFinish, children, className }) => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,7 +110,17 @@ export const Form: React.FC<any> & { Item: React.FC<any>; useForm: () => any[] }
   };
   return (
     <FormContext.Provider value={form}>
-      <form onSubmit={handleSubmit} className={className}>
+      <form
+        onSubmit={handleSubmit}
+        onClick={(event) => {
+          const target = event.target as HTMLElement | null;
+          if (target?.closest('button[type="submit"]')) {
+            event.preventDefault();
+            handleSubmit(event);
+          }
+        }}
+        className={className}
+      >
         {children}
       </form>
     </FormContext.Provider>
@@ -89,14 +129,7 @@ export const Form: React.FC<any> & { Item: React.FC<any>; useForm: () => any[] }
 
 Form.Item = ({ name, label, children, className }: any) => {
   const form = React.useContext(FormContext);
-  
-  const child = React.isValidElement(children) ? React.cloneElement(children as any, {
-    name,
-    ...(form && name ? {
-      value: form.getFieldValue(name),
-      onChange: (e: any) => form.setFieldValue(name, e.target ? e.target.value : e)
-    } : {})
-  }) : children;
+  const child = bindFormField(children, form, name);
 
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
@@ -107,16 +140,28 @@ Form.Item = ({ name, label, children, className }: any) => {
 };
 
 Form.useForm = () => {
-  const [values, setValues] = React.useState<any>({});
-  const form = React.useMemo(() => ({
-    getFieldValue: (name: string) => values[name] || '',
-    getFieldsValue: () => values,
+  const [, setVersion] = React.useState(0);
+  const valuesRef = React.useRef<Record<string, any>>({});
+  const formRef = React.useRef<any>(null);
+  if (!formRef.current) {
+    formRef.current = {
+    getFieldValue: (name: string) => valuesRef.current[name] || '',
+    getFieldsValue: () => valuesRef.current,
     setFieldValue: (name: string, value: any) => {
-      setValues((v: any) => ({ ...v, [name]: value }));
+      valuesRef.current = { ...valuesRef.current, [name]: value };
+      setVersion((v) => v + 1);
     },
-    resetFields: () => setValues({}),
-  }), [values]);
-  return [form];
+    setFieldsValue: (nextValues: Record<string, any>) => {
+      valuesRef.current = { ...valuesRef.current, ...(nextValues || {}) };
+      setVersion((v) => v + 1);
+    },
+    resetFields: () => {
+      valuesRef.current = {};
+      setVersion((v) => v + 1);
+    },
+    };
+  }
+  return [formRef.current];
 };
 
 // InputNumber Shim
@@ -152,7 +197,7 @@ Radio.Button = ({ children, value }) => {
     if (ctx && ctx.onChange) ctx.onChange({ target: { value } });
   };
   return (
-    <button type="button" onClick={handleChange} className={cn("px-3 py-1 text-sm font-medium border border-slate-700 transition-colors first:rounded-l-md last:rounded-r-md -ml-[1px] first:ml-0", isChecked ? "bg-indigo-500 text-white border-indigo-500 z-10" : "bg-slate-800 text-slate-300 hover:text-slate-100")}>
+    <button type="button" role="radio" aria-checked={isChecked} onClick={handleChange} className={cn("px-3 py-1 text-sm font-medium border border-slate-700 transition-colors first:rounded-l-md last:rounded-r-md -ml-[1px] first:ml-0", isChecked ? "bg-indigo-500 text-white border-indigo-500 z-10" : "bg-slate-800 text-slate-300 hover:text-slate-100")}>
       {children}
     </button>
   );
@@ -260,6 +305,5 @@ export const Dropdown: React.FC<any> = ({ menu, children, trigger, disabled }) =
 };
 
 
-Modal.confirm = (props: any) => { console.log('confirm', props); };
 
 Form.useWatch = (name: string, form: any) => form?.getFieldValue(name);

@@ -1744,6 +1744,9 @@ class AnalysisResult:
     # ========== 定量打分引擎基准 ==========
     quant_score_result: Optional[Dict[str, Any]] = None
 
+    # ========== 多维综合研判（运行时与报告投影）==========
+    comprehensive_analysis: Optional[Dict[str, Any]] = None
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         return {
@@ -1785,6 +1788,7 @@ class AnalysisResult:
             'change_pct': self.change_pct,
             'model_used': self.model_used,
             'quant_score_result': self.quant_score_result,
+            'comprehensive_analysis': self.comprehensive_analysis,
         }
 
     def get_core_conclusion(self) -> str:
@@ -3441,6 +3445,7 @@ class GeminiAnalyzer:
         generator = LocalNarrativeGenerator(default_language=report_language)
         trend_result = context.get('trend_result') or context.get('trend')
         kline_prediction = context.get('kline_prediction')
+        kronos_prediction = context.get('kronos_prediction')
         quant_score = context.get('quant_score_result') or context.get('quant_score')
         chip_data = context.get('chip_data') or context.get('chip')
         fundamental_context = context.get('fundamental') or context.get('fundamental_context')
@@ -3453,6 +3458,7 @@ class GeminiAnalyzer:
             name=name,
             trend_result=trend_result,
             kline_prediction=kline_prediction,
+            kronos_prediction=kronos_prediction,
             quant_score=quant_score,
             chip_data=chip_data,
             fundamental_context=fundamental_context,
@@ -3524,6 +3530,27 @@ class GeminiAnalyzer:
             success=True,
         )
 
+    @staticmethod
+    def _has_local_analysis_evidence(context: Dict[str, Any]) -> bool:
+        """Local fallback needs at least one real market/quant input to be meaningful."""
+        return any(
+            context.get(key)
+            for key in (
+                "trend_result",
+                "trend",
+                "kline_prediction",
+                "quant_score_result",
+                "quant_score",
+                "chip_data",
+                "chip",
+                "fundamental",
+                "fundamental_context",
+                "realtime",
+                "market_phase_context",
+                "factors",
+            )
+        )
+
     def analyze(
         self,
         context: Dict[str, Any],
@@ -3588,7 +3615,15 @@ class GeminiAnalyzer:
 
         backend_error = self.get_generation_backend_config_error()
         if backend_error is not None and not self._can_use_generation_fallback(backend_error):
-            if getattr(config, "enable_local_engine_fallback", True):
+            if (
+                backend_error.stage != "configuration"
+                and backend_error.error_code
+                not in {
+                    GenerationErrorCode.BACKEND_NOT_CONFIGURED,
+                    GenerationErrorCode.UNSAFE_CONFIG,
+                }
+                and getattr(config, "enable_local_engine_fallback", True)
+            ):
                 logger.warning("[Analyzer] 生成后端配置异常 (%s)，平滑降级为本地量化引擎自主计算", backend_error.error_code.value)
                 return self._create_local_engine_analysis_result(context, code, name, report_language, reason=backend_error.error_code.value)
             details = backend_error.details or {}
@@ -3641,7 +3676,10 @@ class GeminiAnalyzer:
 
         # 如果模型不可用，检查是否平滑降级到本地量化引擎
         if not self.is_available():
-            if getattr(config, "enable_local_engine_fallback", True):
+            if (
+                getattr(config, "enable_local_engine_fallback", True)
+                and self._has_local_analysis_evidence(context)
+            ):
                 logger.info("[Analyzer] LLM 未配置/不可用，已自动平滑切换至本地量化引擎: %s(%s)", name, code)
                 return self._create_local_engine_analysis_result(context, code, name, report_language, reason="no_llm_api_configured")
 
@@ -3837,7 +3875,10 @@ class GeminiAnalyzer:
         except Exception as e:
             safe_error = self._sanitize_hermes_exception_text(e)
             logger.error("AI 分析 %s(%s) 失败: %s", name, code, safe_error)
-            if getattr(config, "enable_local_engine_fallback", True):
+            if (
+                getattr(config, "enable_local_engine_fallback", True)
+                and self._has_local_analysis_evidence(context)
+            ):
                 logger.warning("[Analyzer] LLM 调用异常 (%s)，平滑降级为本地量化引擎自主计算: %s(%s)", safe_error[:60], name, code)
                 return self._create_local_engine_analysis_result(context, code, name, report_language, reason=f"llm_exception: {safe_error[:60]}")
 
@@ -3944,6 +3985,9 @@ class GeminiAnalyzer:
         )
         if daily_market_context_section:
             prompt += daily_market_context_section
+        comprehensive_analysis_section = context.get("comprehensive_analysis_summary")
+        if isinstance(comprehensive_analysis_section, str) and comprehensive_analysis_section:
+            prompt += comprehensive_analysis_section
         if isinstance(analysis_context_pack_summary, str) and analysis_context_pack_summary:
             prompt += analysis_context_pack_summary
         prompt += f"""

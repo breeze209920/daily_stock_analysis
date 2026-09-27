@@ -111,6 +111,20 @@ node_modules/
 # 本地部署密钥（已从历史移除，只保留本地文件；服务器上由部署脚本保留）
 .env_remote
 
+# 多工具/多轮发布产生的临时补丁与检查产物
+/.dsa_patch/
+/.dsa_patch_*.tar.gz
+/stock.json
+/stock1.json
+/release-manifest.json
+/.deployment-release.json
+
+# 前端检查截图、备份索引与测试报告
+/apps/*.png
+/apps/dsa-web/vitest-results.json
+/apps/dsa-web/public/*.bak-*
+/apps/dsa-web/public/*.bak-restore
+
 # 本地运行期产物与备份文件（不应入库、也不应部署）
 /electron-builder-cache/
 /.electron-builder-cache/

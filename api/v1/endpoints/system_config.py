@@ -12,6 +12,7 @@ from api.deps import (
     get_system_config_service,
     require_admin,
 )
+from api.platform_session import resolve_platform_user
 from api.v1.schemas.common import ErrorResponse
 from api.v1.schemas.system_config import (
     DiscoverLLMChannelModelsRequest,
@@ -100,6 +101,9 @@ def _allow_env_backup_access(request: Request) -> None:
     - Non-desktop runtime must have admin auth enabled and a valid session.
     """
     if os.getenv("DSA_DESKTOP_MODE") == "true":
+        return
+
+    if resolve_platform_user(request) is not None:
         return
 
     refresh_auth_state()

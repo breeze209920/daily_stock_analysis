@@ -1,5 +1,5 @@
 import type React from 'react';
-import { Component, lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useState } from 'react';
 import type { ReportLanguage } from '../../types/analysis';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 import { Drawer } from '../common/Drawer';
@@ -10,47 +10,6 @@ interface ReportMarkdownDrawerProps {
   stockCode: string;
   onClose: () => void;
   reportLanguage?: ReportLanguage;
-}
-
-interface ReportMarkdownDrawerErrorBoundaryProps {
-  resetKey: number;
-  fallback: React.ReactNode;
-  children: React.ReactNode;
-}
-
-interface ReportMarkdownDrawerErrorBoundaryState {
-  hasError: boolean;
-}
-
-class ReportMarkdownDrawerErrorBoundary extends Component<
-  ReportMarkdownDrawerErrorBoundaryProps,
-  ReportMarkdownDrawerErrorBoundaryState
-> {
-  state: ReportMarkdownDrawerErrorBoundaryState = {
-    hasError: false,
-  };
-
-  static getDerivedStateFromError(): ReportMarkdownDrawerErrorBoundaryState {
-    return { hasError: true };
-  }
-
-  componentDidUpdate(prevProps: ReportMarkdownDrawerErrorBoundaryProps) {
-    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
-      this.setState({ hasError: false });
-    }
-  }
-
-  componentDidCatch(error: unknown) {
-    console.error('Report markdown drawer failed:', error);
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return this.props.fallback;
-    }
-
-    return this.props.children;
-  }
 }
 
 const ReportMarkdownLoadingState: React.FC<{ message: string }> = ({ message }) => (
@@ -82,6 +41,75 @@ const ReportMarkdownChunkErrorState: React.FC<{
   </div>
 );
 
+type ReportMarkdownPanelProps = {
+  recordId: number;
+  stockName: string;
+  stockCode: string;
+  reportLanguage?: ReportLanguage;
+  onRequestClose: () => void;
+};
+
+interface RetryableReportMarkdownPanelProps extends ReportMarkdownPanelProps {
+  resetKey: number;
+  fallback: React.ReactNode;
+  loading: React.ReactNode;
+}
+
+interface RetryableReportMarkdownPanelState {
+  hasError: boolean;
+}
+
+const createReportMarkdownPanel = () => lazy(
+  () => import('./ReportMarkdownPanel').then((m) => ({ default: m.ReportMarkdownPanel })),
+);
+
+class RetryableReportMarkdownPanel extends Component<
+  RetryableReportMarkdownPanelProps,
+  RetryableReportMarkdownPanelState
+> {
+  private Panel = createReportMarkdownPanel();
+
+  state: RetryableReportMarkdownPanelState = {
+    hasError: false,
+  };
+
+  static getDerivedStateFromError(): RetryableReportMarkdownPanelState {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: RetryableReportMarkdownPanelProps) {
+    if (prevProps.resetKey !== this.props.resetKey) {
+      this.Panel = createReportMarkdownPanel();
+      if (this.state.hasError) {
+        this.setState({ hasError: false });
+      }
+    }
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('Report markdown drawer failed:', error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return this.props.fallback;
+    }
+
+    const Panel = this.Panel;
+    return (
+      <Suspense fallback={this.props.loading}>
+        <Panel
+          recordId={this.props.recordId}
+          stockName={this.props.stockName}
+          stockCode={this.props.stockCode}
+          reportLanguage={this.props.reportLanguage}
+          onRequestClose={this.props.onRequestClose}
+        />
+      </Suspense>
+    );
+  }
+}
+
 export const ReportMarkdownDrawer: React.FC<ReportMarkdownDrawerProps> = ({
   recordId,
   stockName,
@@ -91,10 +119,6 @@ export const ReportMarkdownDrawer: React.FC<ReportMarkdownDrawerProps> = ({
 }) => {
   const [isOpen, setIsOpen] = useState(true);
   const text = getReportText(normalizeReportLanguage(reportLanguage));
-  const LazyReportMarkdownPanel = useMemo(
-    () => lazy(() => import('./ReportMarkdownPanel').then((m) => ({ default: m.ReportMarkdownPanel }))),
-    [],
-  );
 
   const handleClose = useCallback(() => {
     setIsOpen(false);
@@ -109,8 +133,14 @@ export const ReportMarkdownDrawer: React.FC<ReportMarkdownDrawerProps> = ({
       zIndex={100}
       backdropClassName="bg-background/56 backdrop-blur-[2px]"
     >
-      <ReportMarkdownDrawerErrorBoundary
+      <RetryableReportMarkdownPanel
         resetKey={recordId}
+        recordId={recordId}
+        stockName={stockName}
+        stockCode={stockCode}
+        reportLanguage={reportLanguage}
+        onRequestClose={handleClose}
+        loading={<ReportMarkdownLoadingState message={text.loadingReport} />}
         fallback={(
           <ReportMarkdownChunkErrorState
             message={text.loadReportFailed}
@@ -118,17 +148,7 @@ export const ReportMarkdownDrawer: React.FC<ReportMarkdownDrawerProps> = ({
             onRequestClose={handleClose}
           />
         )}
-      >
-        <Suspense fallback={<ReportMarkdownLoadingState message={text.loadingReport} />}>
-          <LazyReportMarkdownPanel
-            recordId={recordId}
-            stockName={stockName}
-            stockCode={stockCode}
-            reportLanguage={reportLanguage}
-            onRequestClose={handleClose}
-          />
-        </Suspense>
-      </ReportMarkdownDrawerErrorBoundary>
+      />
     </Drawer>
   );
 };

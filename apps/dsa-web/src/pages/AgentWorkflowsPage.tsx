@@ -34,6 +34,8 @@ interface StreamEvent {
   success?: boolean;
   content?: string;
   error?: string;
+  /** 事件到达前端的时间戳（毫秒），用于日志时间显示 */
+  receivedAt?: number;
 }
 
 export function AgentWorkflowsPage() {
@@ -45,12 +47,18 @@ export function AgentWorkflowsPage() {
   const [finalReport, setFinalReport] = useState<string | null>(null);
 
   const eventsEndRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (eventsEndRef.current) {
       eventsEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [events, finalReport]);
+
+  // 离开页面时中断仍在进行的 SSE 流：避免继续消费数据、以及卸载后 setState
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
 
   const activeWorkflow = WORKFLOWS.find((w) => w.id === selectedWorkflow);
 
@@ -61,13 +69,16 @@ export function AgentWorkflowsPage() {
       return;
     }
 
+    abortRef.current?.abort();
+    const abortController = new AbortController();
+    abortRef.current = abortController;
+
     setIsRunning(true);
     setError(null);
     setEvents([]);
     setFinalReport(null);
 
     try {
-      const abortController = new AbortController();
       const response = await agentApi.startWorkflowStream(
         {
           workflow_name: activeWorkflow.id,
@@ -84,7 +95,7 @@ export function AgentWorkflowsPage() {
 
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
+        if (done || abortController.signal.aborted) break;
 
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
@@ -110,7 +121,7 @@ export function AgentWorkflowsPage() {
               setIsRunning(false);
               return;
             } else {
-              setEvents((prev) => [...prev, event]);
+              setEvents((prev) => [...prev, { ...event, receivedAt: Date.now() }]);
             }
           } catch {
             console.error('Failed to parse SSE line:', jsonStr);
@@ -118,8 +129,13 @@ export function AgentWorkflowsPage() {
         }
       }
     } catch (err: unknown) {
+      if (abortController.signal.aborted) return;
       setError(err instanceof Error ? err.message : '请求工作流失败');
       setIsRunning(false);
+    } finally {
+      if (abortRef.current === abortController) {
+        abortRef.current = null;
+      }
     }
   };
 
@@ -203,14 +219,14 @@ export function AgentWorkflowsPage() {
       {(events.length > 0 || finalReport) && (
         <div className="bg-gray-50 dark:bg-gray-900 p-6 rounded-lg border border-gray-200 dark:border-gray-700 space-y-6">
           <div className="space-y-3">
-            <h3 className="text-md font-semibold text-gray-900 dark:text-white flex items-center">
+            <h3 className="text-base font-semibold text-gray-900 dark:text-white flex items-center">
               <Loader2 className={`w-4 h-4 mr-2 ${isRunning ? 'animate-spin text-indigo-600' : 'text-green-600 hidden'}`} />
               {isRunning ? '执行日志' : '执行完毕'}
             </h3>
             <div className="space-y-2 font-mono text-sm">
               {events.map((evt, idx) => (
                 <div key={idx} className="flex items-start space-x-2 text-gray-600 dark:text-gray-400">
-                  <span className="text-gray-400">[{new Date().toLocaleTimeString()}]</span>
+                  <span className="text-gray-400">[{new Date(evt.receivedAt ?? Date.now()).toLocaleTimeString()}]</span>
                   {evt.type === 'stage_start' && <Badge variant="info">阶段开始</Badge>}
                   <span>{evt.message || `${evt.stage} ${evt.type}`}</span>
                 </div>

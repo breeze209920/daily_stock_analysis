@@ -28,7 +28,7 @@ describe('SystemControlCenter', () => {
   it('calls onRefreshAll when refresh button is clicked', () => {
     const onRefreshAll = vi.fn();
     render(<SystemControlCenter onRefreshAll={onRefreshAll} />);
-    const refreshBtn = screen.getByLabelText('刷新大盘天气与任务状态');
+    const refreshBtn = screen.getByLabelText('一键清理缓存');
     fireEvent.click(refreshBtn);
     expect(onRefreshAll).toHaveBeenCalled();
   });

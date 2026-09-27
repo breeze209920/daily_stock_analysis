@@ -1,4 +1,5 @@
 import { systemApi } from '../api/system';
+import { DEVICE_MACHINE_CODE_STORAGE_KEY } from './deviceIdentity';
 
 /**
  * 全平台一键清系统缓存
@@ -10,9 +11,13 @@ export async function clearSystemCache(
   onStatusChange?.('clearing');
 
   try {
-    // 1. localStorage
+    // 1. localStorage（设备机器码是授权身份，不属于可清理缓存）
     try {
+      const deviceMachineCode = localStorage.getItem(DEVICE_MACHINE_CODE_STORAGE_KEY);
       localStorage.clear();
+      if (deviceMachineCode) {
+        localStorage.setItem(DEVICE_MACHINE_CODE_STORAGE_KEY, deviceMachineCode);
+      }
     } catch {
       /* 隐身模式或沙盒限制时忽略 */
     }

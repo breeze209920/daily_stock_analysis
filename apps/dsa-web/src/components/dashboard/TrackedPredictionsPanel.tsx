@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import { Trash2, ScanLine, Activity } from 'lucide-react';
 import { klineApi } from '../../api/kline';
+import { Modal } from '../common';
 
 export const TrackedPredictionsPanel: React.FC = () => {
   const [predictions, setPredictions] = useState<any[]>([]);
@@ -352,9 +353,13 @@ export const TrackedPredictionsPanel: React.FC = () => {
 
                           <button
                             onClick={() => {
-                              if(window.confirm('确定要删除这条追踪记录吗？')) {
-                                handleDelete(p.id);
-                              }
+                              Modal.confirm?.({
+                                title: '删除追踪记录',
+                                content: '确定要删除这条追踪记录吗？',
+                                okText: '删除',
+                                okType: 'danger',
+                                onOk: () => handleDelete(p.id),
+                              });
                             }}
                             title="删除"
                             className="p-1.5 hover:bg-surface text-muted-text hover:text-red-400 rounded transition-colors"

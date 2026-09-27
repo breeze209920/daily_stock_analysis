@@ -42,7 +42,7 @@ import { resolveStockCategoryTag, cleanCategoryOrIndustryName } from '../utils/s
 import { AppPage, Button, InlineAlert } from '../components/common';
 import { AgentScreeningPanel } from './AgentScreeningPanel';
 import { StockLockActionModal } from '../components/lockedStocks/StockLockActionModal';
-import { formatNumber } from '../utils/format';
+import { formatAmountScale, formatDateTimeIntl, formatNumber, formatRatioPercent } from '../utils/format';
 import { watchlistApi } from '../api/watchlist';
 import { notification } from '../components/common';
 
@@ -118,30 +118,10 @@ const formatScore = (score: AlphaSiftCandidate['score']) => {
   return Number(score).toFixed(2);
 };
 
-const formatAmount = (value: unknown) => {
-  if (value == null || value === '' || Number.isNaN(Number(value))) {
-    return '-';
-  }
-  const amount = Number(value);
-  if (Math.abs(amount) >= 100_000_000) {
-    return `${(amount / 100_000_000).toFixed(2)} 亿`;
-  }
-  if (Math.abs(amount) >= 10_000) {
-    return `${(amount / 10_000).toFixed(2)} 万`;
-  }
-  return amount.toFixed(2);
-};
+const formatAmount = (value: unknown) =>
+  formatAmountScale(value, { empty: '-', space: true, bigDigits: 2, smallDigits: 2, unitDigits: 2 });
 
-const formatPercent = (value: unknown) => {
-  if (value == null || value === '' || Number.isNaN(Number(value))) {
-    return '-';
-  }
-  const num = Number(value);
-  if (num > 1 || num < -1) {
-    return `${num.toFixed(0)}%`;
-  }
-  return `${(num * 100).toFixed(0)}%`;
-};
+const formatPercent = (value: unknown) => formatRatioPercent(value, { empty: '-', digits: 0 });
 
 const getCandidateReason = (item: AlphaSiftCandidate) => {
   if (item.reason) {
@@ -335,12 +315,10 @@ const getRouteTimeLabel = (item: AlphaSiftHotspotDetail['route'][number]) => {
   }
   const parsed = new Date(rawTime);
   if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toLocaleString('zh-CN', {
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
+    return formatDateTimeIntl(rawTime, {
+      locale: 'zh-CN',
+      fields: { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false },
+      empty: rawTime,
     });
   }
   return rawTime;
@@ -387,14 +365,18 @@ const formatHotspotUpdatedAt = (value: string | null) => {
   if (Number.isNaN(parsed.getTime())) {
     return value;
   }
-  return parsed.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
+  return formatDateTimeIntl(value, {
+    locale: 'zh-CN',
+    fields: {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    },
+    empty: value,
   });
 };
 
@@ -1347,15 +1329,17 @@ const StockScreeningPage: React.FC = () => {
           </div>
         </div>
 
+        {/* 表格区自身纵向滚动：粘性表头必须在滚动容器内部才能真正吸住；
+            外层若只有 overflow-x-auto，纵向会被浏览器视为 auto，粘性会挂到它身上而不跟随页面滚动 */}
         {candidates.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border bg-surface/70 px-5 py-10 text-center">
             <p className="text-sm font-medium text-foreground">暂无结果</p>
             <p className="mt-2 text-sm text-secondary-text">开启 AlphaSift 后点击“运行选股”生成候选列表。</p>
           </div>
         ) : (
-          <div className="overflow-hidden rounded-xl border border-border">
+          <div className="max-h-[70vh] overflow-auto rounded-xl border border-border">
             <table className="w-full min-w-[860px] border-collapse text-sm">
-              <thead className="bg-surface text-left text-xs text-secondary-text">
+              <thead className="sticky top-0 z-10 bg-surface text-left text-xs text-secondary-text shadow-sm [&_th]:border-b [&_th]:border-border">
                 <tr>
                   <th className="w-14 px-4 py-3 font-semibold">#</th>
                   <th className="px-4 py-3 font-semibold">代码</th>

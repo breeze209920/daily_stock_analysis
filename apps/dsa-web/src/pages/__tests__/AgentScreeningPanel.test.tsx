@@ -32,6 +32,7 @@ const {
   const trackedApiMock = {
     getTrackedPredictions: vi.fn(),
     addTrackedPrediction: vi.fn(),
+    deleteTrackedPrediction: vi.fn(),
   };
   const swrMock = vi.fn();
   const mutateMock = vi.fn();
@@ -48,6 +49,17 @@ vi.mock('../../api/screening', () => ({
 vi.mock('../../api/weather', () => ({ weatherApi: weatherApiMock }));
 
 vi.mock('../../api/trackedPredictions', () => ({ trackedPredictionsApi: trackedApiMock }));
+
+const { notificationMock } = vi.hoisted(() => ({
+  notificationMock: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
+}));
+
+vi.mock('../../components/common/Message', () => ({
+  notification: notificationMock,
+  message: notificationMock,
+  AppMessage: notificationMock,
+  MessageContainer: () => null,
+}));
 
 vi.mock('../../api/analysis', () => ({ analysisApi: analysisApiMock }));
 
@@ -172,6 +184,7 @@ class EventSourceMock {
   onerror: ((event: any) => void) | null = null;
   url: string;
   closed = false;
+  listeners = new Map<string, Array<(event: any) => void>>();
 
   constructor(url: string) {
     this.url = url;
@@ -182,12 +195,22 @@ class EventSourceMock {
     this.closed = true;
   }
 
+  addEventListener(type: string, listener: (event: any) => void) {
+    const listeners = this.listeners.get(type) ?? [];
+    listeners.push(listener);
+    this.listeners.set(type, listeners);
+  }
+
   emit(data: unknown) {
     this.onmessage?.({ data: JSON.stringify(data) });
   }
 
   fail() {
     this.onerror?.(new Event('error'));
+  }
+
+  emitAuthRequired() {
+    this.listeners.get('auth_required')?.forEach((listener) => listener(new Event('auth_required')));
   }
 }
 
@@ -601,7 +624,9 @@ describe('AgentScreeningPanel', () => {
     await waitFor(() =>
       expect(analysisApiMock.analyzeAsync).toHaveBeenCalledWith({ stockCode: '600519', analysisPhase: 'auto' }),
     );
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('贵州茅台 已提交深度分析，稍后请在个股栏查看回测'));
+    await waitFor(() =>
+      expect(notificationMock.success).toHaveBeenCalledWith('贵州茅台 已提交深度分析，稍后请在个股栏查看回测'),
+    );
   });
 
   it('留存跟踪：未跟踪时调用 addTrackedPrediction 并贴方向标签', async () => {
@@ -642,6 +667,8 @@ describe('AgentScreeningPanel', () => {
     expect(trackedApiMock.addTrackedPrediction).not.toHaveBeenCalledWith(
       expect.objectContaining({ code: '600519' }),
     );
+    // 取消留存会真正调用后端删除接口（原实现只改本地缓存，刷新后记录会复活）
+    expect(trackedApiMock.deleteTrackedPrediction).toHaveBeenCalledWith(1);
     // 本地移除已提交到 SWR 缓存：更新后的列表不再包含 600519
     expect(mutateMock).toHaveBeenCalledWith([], false);
   });

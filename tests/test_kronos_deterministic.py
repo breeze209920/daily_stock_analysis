@@ -11,6 +11,7 @@ from src.core.kline_predictor import KLinePredictor, _seed_for
 from src.services.kronos.deterministic import (
     DETERMINISTIC_MODEL_TAG,
     FALLBACK_MODEL_TAG,
+    engine_signal_from_df,
     engine_signal_snapshot,
 )
 
@@ -68,6 +69,59 @@ class TestProjectPaths:
         )
         assert (chg.abs() <= 0.10 + 1e-9).all()
 
+    @pytest.mark.parametrize(
+        "code,upper",
+        [("600519", 10.0), ("300750", 20.0), ("AAPL", 30.0)],
+    )
+    def test_daily_limit_is_percent_scaled(self, monkeypatch, code: str, upper: float) -> None:
+        """``daily_max_pct`` 必须是百分数：A 股上限不应退化成 0.1%~0.3%。
+
+        ``resolve_price_limit_rate`` 返回比例（0.10 = ±10%），把它直接当百分数用会把
+        A 股每日涨跌幅压成 ±0.1%~±0.3%（线上实测 600519 预测路径每天恒为 -0.1000%）。
+        下限 3.0 来自波动率自适应兜底 ``max(ewma_vol * 300, 3.0)``，因此任何小于 3.0
+        的取值都说明单位没换算。
+        """
+        captured: dict[str, float] = {}
+        original = KLinePredictor.__dict__["_project_single_path"].__func__
+
+        def spy(**kwargs):
+            captured.setdefault("daily_max_pct", kwargs["daily_max_pct"])
+            return original(**kwargs)
+
+        monkeypatch.setattr(KLinePredictor, "_project_single_path", staticmethod(spy))
+        KLinePredictor(rr_threshold=1.5).project_paths(
+            _synthetic_df(), pred_len=3, apply_price_limit=True,
+            stock_code=code, stock_name="测试",
+        )
+
+        assert captured["daily_max_pct"] >= 3.0
+        assert captured["daily_max_pct"] <= upper
+
+    def test_predicted_ohlc_respects_daily_limit_band(self) -> None:
+        """开/高/低/收都必须落在当日涨跌停区间内（此前只裁收盘价）。"""
+        rng = np.random.default_rng(11)
+        path = KLinePredictor._project_single_path(
+            last_close=100.0,
+            pred_len=8,
+            daily_drift=0.0,
+            mr_strength=0.0,
+            anchor_bias=0.0,
+            noise_pct=5.0,          # 远大于 10% 上限，保证区间必然生效
+            daily_max_pct=10.0,
+            last_vol=1.0e6,
+            rng=rng,
+        )
+
+        prev_close = 100.0
+        for _, row in path.iterrows():
+            upper = prev_close * 1.10
+            lower = prev_close * 0.90
+            for column in ("open", "high", "low", "close"):
+                assert lower - 1e-6 <= float(row[column]) <= upper + 1e-6, column
+            assert float(row["high"]) >= max(float(row["open"]), float(row["close"])) - 1e-9
+            assert float(row["low"]) <= min(float(row["open"]), float(row["close"])) + 1e-9
+            prev_close = float(row["close"])
+
     def test_reproducible(self) -> None:
         df = _synthetic_df()
         predictor = KLinePredictor(rr_threshold=1.5)
@@ -102,6 +156,15 @@ def _monkeypatch_history(monkeypatch: pytest.MonkeyPatch, df: pd.DataFrame):
 
 class TestEngineSignalSnapshot:
     """「引擎-大模型」组合研判信号快照（供 Kronos 提示词 + 响应透传）。"""
+
+    def test_signal_from_prepared_history(self) -> None:
+        snap = engine_signal_from_df(_synthetic_df())
+        assert snap is not None
+        assert 0.0 <= snap["score"] <= 100.0
+        assert snap["action_cn"] in ("强买", "买入", "持有", "观望", "减仓", "卖出", "强卖")
+
+    def test_signal_from_prepared_history_short(self) -> None:
+        assert engine_signal_from_df(_synthetic_df(30)) is None
 
     def test_snapshot_contract(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from data_provider.base import DataFetcherManager
@@ -142,6 +205,90 @@ class TestEngineSignalSnapshot:
         assert engine_signal_snapshot("600519") is None
 
 
+def _patch_tier3_board_limit(
+    monkeypatch: pytest.MonkeyPatch, det, *, magnitude: float
+) -> None:
+    """把 Tier3 的随机源与 EWMA 波动率换成确定性桩。
+
+    ``normal()`` 固定返回 ``magnitude × scale``，配合 ``noise_pct = max(0.10*100, 0.3) = 10.0``
+    可得确定性的单日原始步长 ``magnitude × 10%``，从而精确验证「裁到板块上限」。
+    """
+
+    original_helpers = det._load_service_helpers
+
+    def patched_helpers():
+        helpers = original_helpers()
+        helpers["ewma_vol"] = lambda closes: 0.10
+        return helpers
+
+    class _StubRng:
+        def normal(self, loc=0.0, scale=1.0):
+            return magnitude * scale
+
+        def random(self):
+            return 0.5
+
+    monkeypatch.setattr(det, "_load_service_helpers", patched_helpers)
+    monkeypatch.setattr(np.random, "default_rng", lambda seed=None: _StubRng())
+
+
+class TestFallbackPriceLimit:
+    """Tier3 兜底的涨跌停口径：此前硬编码 ±10%，且 ``apply_price_limit`` 是死参数。"""
+
+    @pytest.mark.parametrize(
+        "code,cap_pct,magnitude",
+        [("600519", 10.0, 1.2), ("300750", 20.0, 2.5), ("920748", 30.0, 3.5)],
+    )
+    def test_daily_change_respects_board_limit(
+        self, monkeypatch: pytest.MonkeyPatch, code: str, cap_pct: float, magnitude: float
+    ) -> None:
+        """原始步长刻意设成略超板块上限：收盘必须被裁到该板块上限（北交所 ±30% 不被压成 ±10%）。"""
+        from src.services.kronos import deterministic as det
+
+        df = _synthetic_df()
+        _monkeypatch_history(monkeypatch, df)
+        _patch_tier3_board_limit(monkeypatch, det, magnitude=magnitude)
+
+        result = det.fallback_forecast(code, lookback=120, pred_len=6, apply_price_limit=True)
+        assert result["success"] is True
+
+        prev_close = float(df["close"].iloc[-1])
+        for bar in result["predicted_data"]:
+            upper = prev_close * (1.0 + cap_pct / 100.0)
+            lower = prev_close * (1.0 - cap_pct / 100.0)
+            for column in ("open", "high", "low", "close"):
+                # 价格在 base_df 里做过 round(.., 4)，可能把恰好等于上限的值多进 5e-5，
+                # 故公差取 1e-3（远小于 10 个百分点的板块上限差异，不影响判别力）。
+                assert lower - 1e-3 <= float(bar[column]) <= upper + 1e-3, (code, column)
+            assert float(bar["high"]) >= max(float(bar["open"]), float(bar["close"])) - 1e-9
+            assert float(bar["low"]) <= min(float(bar["open"]), float(bar["close"])) + 1e-9
+            prev_close = float(bar["close"])
+
+        first_change = (
+            float(result["predicted_data"][0]["close"]) / float(df["close"].iloc[-1]) - 1.0
+        ) * 100.0
+        assert abs(first_change - cap_pct) < 1e-3  # 确实触顶，而非未被裁剪
+
+    def test_apply_price_limit_flag_is_live(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """``apply_price_limit`` 不再是死参数：关掉后退化为 30% 兜底上限。"""
+        from src.services.kronos import deterministic as det
+
+        df = _synthetic_df()
+        _monkeypatch_history(monkeypatch, df)
+        _patch_tier3_board_limit(monkeypatch, det, magnitude=3.5)
+
+        last_close = float(df["close"].iloc[-1])
+
+        def first_change(result) -> float:
+            return (float(result["predicted_data"][0]["close"]) / last_close - 1.0) * 100.0
+
+        on = det.fallback_forecast("600519", pred_len=3, apply_price_limit=True)
+        off = det.fallback_forecast("600519", pred_len=3, apply_price_limit=False)
+
+        assert abs(first_change(on) - 10.0) < 1e-3   # 主板 ±10%
+        assert abs(first_change(off) - 30.0) < 1e-3  # 兜底 30%
+
+
 class TestEngineForecast:
     def test_tier2_contract(self, monkeypatch: pytest.MonkeyPatch) -> None:
         det = _monkeypatch_history(monkeypatch, _synthetic_df())
@@ -169,7 +316,9 @@ class TestEngineForecast:
         det = _monkeypatch_history(monkeypatch, _synthetic_df(10))
         result = det.engine_forecast("600519")
         assert result["success"] is False
-        assert "数据不足" in result["error"]
+        # 文案已改为用户可读口径：说明已取到几个交易日、需要几个交易日（不再出现「仅 N 条」）
+        assert "至少需要 30 个交易日" in result["error"]
+        assert "条" not in result["error"]
 
 
 class TestFallbackForecast:
@@ -181,6 +330,10 @@ class TestFallbackForecast:
         assert result["engine_tier"] == "fallback"
         assert len(result["predicted_data"]) == 5
         assert "兜底" in result["ai_judgment"]
+        assert result["as_of_date"] == result["historical_data"][-1]["date"]
+        assert result["next_trading_date"] == result["predicted_data"][0]["date"]
+        assert result["summary"]["next_day_close"] is not None
+        assert result["generated_at"]
 
     def test_tier3_too_short(self, monkeypatch: pytest.MonkeyPatch) -> None:
         det = _monkeypatch_history(monkeypatch, _synthetic_df(10))
@@ -194,6 +347,9 @@ class TestDeterministicForecast:
         result = det.deterministic_forecast("600519", lookback=120, pred_len=5)
         assert result["success"] is True
         assert result["engine_tier"] == "engine"
+        assert result["as_of_date"] == result["historical_data"][-1]["date"]
+        assert result["next_trading_date"] == result["predicted_data"][0]["date"]
+        assert result["summary"]["next_day_close"] is not None
 
     def test_falls_back_to_tier3_when_engine_fails(
         self, monkeypatch: pytest.MonkeyPatch

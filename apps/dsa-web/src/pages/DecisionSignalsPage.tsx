@@ -2,6 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, BarChart3, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { decisionSignalsApi } from '../api/decisionSignals';
+import { formatNumberTrim, formatPercent } from '../utils/format';
 import { getParsedApiError, type ParsedApiError } from '../api/error';
 import {
   ApiErrorAlert,
@@ -207,15 +208,9 @@ function toTimelineParams(filters: TimelineFilters): DecisionSignalListParams {
   };
 }
 
-function formatStatNumber(value: number | null | undefined): string {
-  if (value === null || value === undefined || Number.isNaN(value)) return '-';
-  return Number(value).toFixed(2).replace(/\.?0+$/, '');
-}
+const formatStatNumber = (value: number | null | undefined): string => formatNumberTrim(value);
 
-function formatStatPercent(value: number | null | undefined): string {
-  const formatted = formatStatNumber(value);
-  return formatted === '-' ? formatted : `${formatted}%`;
-}
+const formatStatPercent = (value: number | null | undefined): string => formatPercent(value);
 
 const DecisionSignalsPage: React.FC = () => {
   const { t } = useUiLanguage();
@@ -278,6 +273,7 @@ const DecisionSignalsPage: React.FC = () => {
       if (requestIdRef.current !== requestId) return;
       const lastPage = Math.max(1, Math.ceil(response.total / PAGE_SIZE));
       if (response.total > 0 && nextPage > lastPage) {
+        setTotal(response.total);
         setPage(lastPage);
         return;
       }

@@ -13,6 +13,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from api.platform_session import has_platform_session_cookie, resolve_platform_user
 from src.auth import COOKIE_NAME, is_auth_enabled, verify_session
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,11 @@ logger = logging.getLogger(__name__)
 EXEMPT_PATHS = frozenset({
     "/api/v1/auth/login",
     "/api/v1/auth/status",
+    "/api/v1/platform/auth/status",
+    "/api/v1/platform/auth/activate",
+    "/api/v1/platform/auth/trial",
+    "/api/v1/platform/auth/bootstrap",
+    "/api/v1/platform/auth/login",
     "/api/health",
     "/api/v1/health",
     "/api/v1/system/version",
@@ -40,6 +46,18 @@ def _path_exempt(path: str) -> bool:
     if normalized in EXEMPT_PATHS:
         return True
     return normalized.startswith(EXEMPT_PATH_PREFIXES)
+
+
+def _has_platform_session(request: Request) -> bool:
+    """Return whether a valid, active multi-user platform session is present."""
+    return resolve_platform_user(request) is not None
+
+
+def _platform_auth_enabled() -> bool:
+    """Return whether the multi-user identity service is enabled."""
+    from src.config import get_config
+
+    return bool(getattr(get_config(), "stock_platform_enabled", False))
 
 
 def _is_sse_request(request: Request) -> bool:
@@ -78,7 +96,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
         request: Request,
         call_next: Callable,
     ):
-        if not is_auth_enabled():
+        auth_enabled = is_auth_enabled()
+        platform_enabled = _platform_auth_enabled()
+        if not auth_enabled and not platform_enabled:
             return await call_next(request)
 
         path = request.url.path
@@ -87,6 +107,19 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         if not path.startswith("/api/v1/"):
             return await call_next(request)
+
+        if platform_enabled:
+            if _has_platform_session(request):
+                return await call_next(request)
+            if has_platform_session_cookie(request):
+                return _auth_failure_response(
+                    request,
+                    "platform_session_invalid",
+                    "平台登录状态已失效，请重新登录或激活",
+                )
+
+        if not auth_enabled:
+            return _auth_failure_response(request, "platform_unauthorized", "请先注册或登录")
 
         cookie_val = request.cookies.get(COOKIE_NAME)
         if not cookie_val:

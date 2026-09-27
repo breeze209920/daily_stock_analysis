@@ -1,4 +1,4 @@
-import apiClient from './index';
+import apiClient, { refreshPlatformSession } from './index';
 import { API_BASE_URL } from '../utils/constants';
 import { createApiError, isApiRequestError, parseApiError } from './error';
 
@@ -100,13 +100,23 @@ export const agentApi = {
     const base = API_BASE_URL || '';
     const url = `${base}/api/v1/agent/chat/stream`;
     try {
-      const response = await fetch(url, {
+      let response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         credentials: 'include',
         signal: options?.signal,
       });
+
+      if (response.status === 401 && await refreshPlatformSession()) {
+        response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          credentials: 'include',
+          signal: options?.signal,
+        });
+      }
 
       if (response.ok) {
         return response;
@@ -153,13 +163,23 @@ export const agentApi = {
     const base = API_BASE_URL || '';
     const url = `${base}/api/v1/agent/workflows/stream`;
     try {
-      const response = await fetch(url, {
+      let response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         credentials: 'include',
         signal: options?.signal,
       });
+
+      if (response.status === 401 && await refreshPlatformSession()) {
+        response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          credentials: 'include',
+          signal: options?.signal,
+        });
+      }
 
       if (response.ok) {
         return response;

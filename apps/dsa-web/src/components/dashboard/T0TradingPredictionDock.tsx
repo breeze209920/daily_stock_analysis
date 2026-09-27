@@ -7,6 +7,8 @@ import {
 } from '../../api/t0PredictionDockApi';
 import { lockedStocksApi } from '../../api/lockedStocks';
 import { useT0Store } from '../../stores/t0Store';
+import { formatNumberGrouped } from '../../utils/format';
+import { Modal } from '../common';
 import {
   Activity,
   BarChart3,
@@ -33,6 +35,13 @@ interface T0TradingPredictionDockProps {
 }
 
 const roundToTwo = (num: number) => Math.round((num + Number.EPSILON) * 100) / 100;
+
+/** 凯利公式建议仓位（%）：盈亏比未定义（无亏损样本）时返回 0，避免除零得到 Infinity。 */
+const kellyFractionPct = (winRate: number, winLossRatio: number): number => {
+  if (!(winLossRatio > 0)) return 0;
+  const p = Math.min(1, Math.max(0, winRate / 100));
+  return Math.max(0, Math.round((p - (1 - p) / winLossRatio) * 100));
+};
 
 export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = ({
   onSelectStock,
@@ -205,7 +214,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                 summary.total_pnl >= 0 ? 'text-danger' : 'text-success'
               }`}
             >
-              {summary.total_pnl >= 0 ? `+¥${summary.total_pnl.toLocaleString()}` : `-¥${Math.abs(summary.total_pnl).toLocaleString()}`}
+              {summary.total_pnl >= 0 ? `+¥${formatNumberGrouped(summary.total_pnl, { digits: 3 })}` : `-¥${formatNumberGrouped(Math.abs(summary.total_pnl), { digits: 3 })}`}
             </span>
             <span
               className={`text-[10px] font-bold ${
@@ -225,7 +234,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                 todayTotalPnl >= 0 ? 'text-danger' : 'text-success'
               }`}
             >
-              {todayTotalPnl >= 0 ? `+¥${todayTotalPnl.toLocaleString()}` : `-¥${Math.abs(todayTotalPnl).toLocaleString()}`}
+              {todayTotalPnl >= 0 ? `+¥${formatNumberGrouped(todayTotalPnl, { digits: 3 })}` : `-¥${formatNumberGrouped(Math.abs(todayTotalPnl), { digits: 3 })}`}
             </span>
             <span className="text-[10px] text-muted-text">当日浮动</span>
           </div>
@@ -239,7 +248,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                 monthTotalPnl >= 0 ? 'text-danger' : 'text-success'
               }`}
             >
-              {monthTotalPnl >= 0 ? `+¥${monthTotalPnl.toLocaleString()}` : `-¥${Math.abs(monthTotalPnl).toLocaleString()}`}
+              {monthTotalPnl >= 0 ? `+¥${formatNumberGrouped(monthTotalPnl, { digits: 3 })}` : `-¥${formatNumberGrouped(Math.abs(monthTotalPnl), { digits: 3 })}`}
             </span>
             <span className="text-[10px] text-muted-text">当月累计</span>
           </div>
@@ -301,7 +310,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {predictions.map((pred) => {
             const buyPriceFormatted = (pred.buy_price ?? pred.price).toFixed(2);
-            const volumeFormatted = (pred.volume ?? 100).toLocaleString();
+            const volumeFormatted = formatNumberGrouped(pred.volume ?? 100, { digits: 3 });
             const todayPnl = pred.today_pnl ?? 0.0;
             const todayPnlPct = pred.today_pnl_pct ?? 0.0;
             const monthPnl = pred.month_pnl ?? 0.0;
@@ -340,7 +349,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
 
                         return (
                           <span
-                            title={tooltipText}
+                            aria-label={tooltipText}
                             className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ring-1 whitespace-nowrap cursor-help ${colorClass}`}
                           >
                             {badgeText}
@@ -351,7 +360,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                       {/* 补仓 + 按钮 */}
                       <button
                         type="button"
-                        title="快捷补仓建仓 (+100股)"
+                        data-tooltip="快捷补仓建仓 (+100股)"
                         onClick={(e) => {
                           e.stopPropagation();
                           setTradeModalState({ open: true, stock: pred, type: 'buy' });
@@ -370,7 +379,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                       {/* 出货 - 按钮 */}
                       <button
                         type="button"
-                        title="快捷出货减仓 (-100股)"
+                        data-tooltip="快捷出货减仓 (-100股)"
                         onClick={(e) => {
                           e.stopPropagation();
                           setTradeModalState({ open: true, stock: pred, type: 'sell' });
@@ -389,10 +398,24 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                       {/* 移除持仓按钮 */}
                       <button
                         type="button"
-                        title="解除持仓与盯盘"
+                        data-tooltip="解除持仓与盯盘"
                         onClick={async (e) => {
                           e.stopPropagation();
-                          if (typeof window !== 'undefined' && !window.confirm(`确定将 [${pred.name || pred.code}] 移出持仓预测模块并同步解除盯盘？`)) return;
+                          const proceed = await new Promise<boolean>((resolve) => {
+                            if (!Modal.confirm) {
+                              resolve(true);
+                              return;
+                            }
+                            Modal.confirm({
+                              title: '移出持仓预测',
+                              content: `确定将 [${pred.name || pred.code}] 移出持仓预测模块并同步解除盯盘？`,
+                              okText: '移出',
+                              okType: 'danger',
+                              onOk: () => resolve(true),
+                              onCancel: () => resolve(false),
+                            });
+                          });
+                          if (!proceed) return;
                           try {
                             if (pred.id) {
                               if (pred.is_locked_stock) {
@@ -448,15 +471,15 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                   {/* 盘中最新现价、目标止盈、止损控制 */}
                   <div className="flex items-center justify-between bg-black/10 dark:bg-white/5 p-1.5 rounded-lg text-[10px] font-mono mb-2">
                     <div className="grid grid-cols-3 gap-1 flex-1">
-                      <div title="盘中动态实时最新成交价">
+                      <div aria-label="盘中动态实时最新成交价">
                         <span className="text-muted-text block text-[9px]">最新现价</span>
                         <span className="font-bold text-foreground">{pred.price.toFixed(2)}</span>
                       </div>
-                      <div title="自定义目标止盈价">
+                      <div aria-label="自定义目标止盈价">
                         <span className="text-muted-text block text-[9px]">目标止盈</span>
                         <span className="font-bold text-danger">{pred.target_price.toFixed(2)}</span>
                       </div>
-                      <div title="自定义止损控制价">
+                      <div aria-label="自定义止损控制价">
                         <span className="text-muted-text block text-[9px]">止损控制</span>
                         <span className="font-bold text-success">{pred.stop_loss_price.toFixed(2)}</span>
                       </div>
@@ -470,7 +493,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                         setStopLossInput(pred.stop_loss_price.toFixed(2));
                       }}
                       className="p-1 text-muted-text hover:text-primary rounded transition-colors shrink-0 ml-1"
-                      title="手动修改目标价与止损价"
+                      data-tooltip="手动修改目标价与止损价"
                       aria-label={`修改目标止损价 ${pred.name}`}
                     >
                       <Edit3 className="w-3 h-3" />
@@ -491,7 +514,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                           setTradeVolume((pred.volume ?? 100).toString());
                         }}
                         className="p-0.5 text-muted-text hover:text-primary rounded transition-colors"
-                        title="手动修改买入成本价"
+                        data-tooltip="手动修改买入成本价"
                         aria-label={`修改买入成本价 ${pred.name}`}
                       >
                         <Edit3 className="w-3 h-3" />
@@ -583,7 +606,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
               <div className="flex items-center justify-between text-xs my-1 font-mono">
                 <span className="text-muted-text">凯利最优仓位建议:</span>
                 <span className="font-bold text-emerald-400">
-                  {Math.max(0, Math.round((summary.win_rate / 100 - (1 - summary.win_rate / 100) / summary.win_loss_ratio) * 100))}%
+                  {kellyFractionPct(summary.win_rate, summary.win_loss_ratio)}%
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs my-1 font-mono pt-1 border-t border-border/30">
@@ -610,7 +633,13 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
               />
             </div>
 
-            <button type="button" onClick={async () => { if (window.confirm("确定要清空所有暗盘历史复盘记录吗？")) { await t0PredictionDockApi.clearSettlements(); mutateSettle(); } }} className="px-2 py-1 text-[11px] font-medium rounded text-muted-text hover:text-danger hover:bg-danger/10 transition-colors mr-2">清空全部</button><div className="flex items-center gap-1 bg-surface/60 p-1 rounded-lg border border-border/40 text-xs">
+            <button type="button" onClick={() => { Modal.confirm?.({
+              title: '清空暗盘历史复盘',
+              content: '确定要清空所有暗盘历史复盘记录吗？',
+              okText: '清空',
+              okType: 'danger',
+              onOk: async () => { await t0PredictionDockApi.clearSettlements(); mutateSettle(); },
+            }); }} className="px-2 py-1 text-[11px] font-medium rounded text-muted-text hover:text-danger hover:bg-danger/10 transition-colors mr-2">清空全部</button><div className="flex items-center gap-1 bg-surface/60 p-1 rounded-lg border border-border/40 text-xs">
               <Filter className="w-3 h-3 text-muted-text ml-1" />
               <button
                 type="button"
@@ -649,8 +678,6 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                   <th className="px-3 py-2">个股信息</th>
                   <th className="px-3.5 py-2">建仓识别</th>
                   <th className="px-3.5 py-2">平仓结算</th>
-                  <th className="px-3 py-2">信号类型</th>
-                  <th className="px-3 py-2">胜率预判</th>
                   <th className="px-3 py-2 text-right">实际盈亏明细</th>
                   <th className="px-3 py-2 text-center">状态</th>
                   <th className="px-3 py-2 text-center">操作</th>
@@ -674,12 +701,6 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                     <td className="px-3 py-2">
                       <div>{t.exit_date}</div>
                       <div className="text-muted-text">¥{t.exit_price.toFixed(2)}</div>
-                    </td>
-                    <td className="px-3 py-2 font-sans font-medium text-foreground">
-                      {t.signal_type}
-                    </td>
-                    <td className="px-3 py-2 text-amber-400 font-bold">
-                      {t.win_probability}%
                     </td>
                     <td className="px-3 py-2 text-right font-bold">
                       <span className={t.realized_pnl >= 0 ? 'text-danger' : 'text-success'}>

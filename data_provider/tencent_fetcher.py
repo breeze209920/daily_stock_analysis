@@ -91,6 +91,19 @@ class TencentFetcher(BaseFetcher):
         for column in ("open", "high", "low", "close", "volume", "amount"):
             if column in normalized.columns:
                 normalized[column] = pd.to_numeric(normalized[column], errors="coerce")
+        if "amount" not in normalized.columns:
+            normalized["amount"] = float("nan")
+        price_columns = [
+            normalized[column]
+            for column in ("open", "high", "low", "close")
+            if column in normalized.columns
+        ]
+        if price_columns and "volume" in normalized.columns:
+            typical_price = sum(price_columns) / len(price_columns)
+            normalized["amount"] = normalized["amount"].where(
+                normalized["amount"] > 0,
+                normalized["volume"] * typical_price,
+            )
         if "pct_chg" not in normalized.columns:
             normalized["pct_chg"] = normalized["close"].pct_change().fillna(0.0) * 100
         normalized = normalized[["date", "open", "high", "low", "close", "volume", "amount", "pct_chg"]]
@@ -172,11 +185,14 @@ def _format_tencent_date(date_text: str) -> Optional[str]:
         return None
 
 
-def _lots_to_shares(volume: Any) -> Any:
+def _volume_to_shares(volume: Any, *, symbol: str) -> Any:
     try:
-        return float(volume) * 100
+        value = float(volume)
     except (TypeError, ValueError):
         return volume
+    code = symbol[2:] if len(symbol) > 2 else symbol
+    # Tencent returns STAR-market volume in shares; other A-share boards use lots.
+    return value if code.startswith(("688", "689")) else value * 100
 
 
 def _extract_kline_rows(payload: dict[str, Any], *, symbol: str) -> list[dict[str, Any]]:
@@ -197,7 +213,7 @@ def _extract_kline_rows(payload: dict[str, Any], *, symbol: str) -> list[dict[st
                 "close": row[2],
                 "high": row[3],
                 "low": row[4],
-                "volume": _lots_to_shares(row[5]),
+                "volume": _volume_to_shares(row[5], symbol=symbol),
                 "amount": amount,
             }
         )

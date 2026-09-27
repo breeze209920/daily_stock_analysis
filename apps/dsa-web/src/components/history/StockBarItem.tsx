@@ -22,6 +22,8 @@ import type { StockCategoryTag as StockCategoryTagType, StockCategoryItem } from
 import { resolveStockCategoryTag } from '../../utils/stockCategoryHelper';
 import { CallAuctionBadge } from '../auction/CallAuctionBadge';
 import type { CallAuctionEvaluation } from '../../types/callAuction';
+import type { YouziOverviewItem } from '../../api/youzi';
+import { StockBarPeopleSignal } from './StockBarPeopleSignal';
 
 /** 五维评估因子说明：评分 = 五维加权（趋势25%/动量20%/位置20%/量能15%/市场20%） */
 const FACTOR_KEYS = ['trend', 'momentum', 'position', 'volume', 'market'] as const;
@@ -96,6 +98,8 @@ interface StockBarItemProps {
   categories?: StockCategoryItem[];
   /** 分类修改回调 */
   onCategoryChanged?: (newTag: StockCategoryTagType) => void;
+  /** 游资席位、牛散与私募公开持仓线索 */
+  youziSignal?: YouziOverviewItem | null;
 }
 
 export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
@@ -124,6 +128,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   categoryTag = null,
   categories,
   onCategoryChanged,
+  youziSignal = null,
 }) => {
 
   const { language, t } = useUiLanguage();
@@ -354,10 +359,45 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     });
   }, [isMarketReview, item.stockCode, stockName, displayIndustry, categoryTag, categories]);
 
+  const decisionBadge = isMarketReview ? (
+    <Badge
+      variant="default"
+      size="sm"
+      className="shrink-0 whitespace-nowrap text-[10px] font-semibold leading-none shadow-none"
+      style={{
+        color: '#f59e0b',
+        borderColor: 'rgba(245,158,11,0.3)',
+        backgroundColor: 'rgba(245,158,11,0.1)',
+      }}
+    >
+      {t('stockBar.market')}
+    </Badge>
+  ) : finalBadgeColor ? (
+    <Badge
+      variant="default"
+      size="sm"
+      className="home-history-sentiment-badge shrink-0 whitespace-nowrap text-[10px] font-semibold leading-none shadow-none transition-opacity duration-200 group-hover/item:opacity-0"
+      style={{
+        color: finalBadgeColor,
+        borderColor: `${finalBadgeColor}40`,
+        backgroundColor: `${finalBadgeColor}15`,
+      }}
+    >
+      {finalOperationLabel}
+    </Badge>
+  ) : null;
+
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={() => onClick(item.id)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onClick(item.id);
+        }
+      }}
       aria-label={t('history.itemAria', { name: stockName, code: item.stockCode })}
       className={`home-history-item w-full min-w-0 flex-1 text-left p-2.5 group/item transition-all duration-300 ${
         isViewing ? 'home-history-item-selected' : ''
@@ -391,9 +431,9 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
         ) : (
           <div className="w-1 h-8 rounded-full flex-shrink-0 bg-subtle" />
         )}
-        <div className="flex-1 min-w-0 pl-5">
+        <div className="flex-1 min-w-0">
           {/* 第1行：股票名称与代码（极简展示，板块类别已移至下方空白处） */}
-          <div className="flex items-center gap-1 transition-all">
+          <div className="flex min-w-0 items-center gap-2 transition-all">
             <div className="flex items-baseline gap-2 min-w-0 flex-1">
               <Tooltip content={stockName} className="min-w-0 flex-1">
                 <span className="block truncate text-[15px] font-bold text-foreground tracking-tight">
@@ -420,10 +460,13 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                 </span>
               ) : null}
             </div>
+            <div className="relative z-10 shrink-0" data-testid="history-card-badge">
+              {decisionBadge}
+            </div>
           </div>
           
-          {/* 操作区：竖排，贴左上边界玻璃态，不遮挡卡片文字 */}
-          <div className="absolute left-0 top-0 flex flex-col items-center justify-start gap-0.5 z-10 rounded-lg bg-background/25 hover:bg-background/70 backdrop-blur-md border border-white/10 hover:border-white/25 py-0.5 px-0.5 shadow-lg shadow-black/5 transition-colors">
+          {/* 操作区：右上悬浮，悬停时才出现，不再常驻占用股票名称宽度 */}
+          <div className="pointer-events-none absolute right-0 top-0 z-20 flex flex-row items-center justify-end gap-0.5 rounded-lg border border-white/10 bg-background/85 px-1 py-0.5 opacity-0 shadow-lg shadow-black/5 backdrop-blur-md transition-opacity hover:border-white/25 hover:bg-background group-hover/item:pointer-events-auto group-hover/item:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
 
               {onPin && !isMarketReview && (
                 <Tooltip content={isPinned ? '取消置顶' : '固定到前排'}>
@@ -514,23 +557,23 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
             </div>
           {/* 第2行：实时价格（加大加粗） */}
           {!isMarketReview && (
-            <div className="mt-1 flex items-center gap-2">
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
               {quote ? (
                 <span 
-                  className="text-[14px] font-mono font-bold tracking-tight inline-flex items-center min-w-[120px] tabular-nums"
+                  className="inline-flex items-center gap-1 font-mono text-[14px] font-bold tracking-tight tabular-nums"
                   style={
                     quote.changePct !== undefined && quote.changePct !== 0 
                       ? { color: quote.changePct > 0 ? 'var(--home-price-up)' : 'var(--home-price-down)' }
                       : { color: 'hsl(var(--foreground))' }
                   }
                 >
-                  <span className="w-[60px] text-left">{quote.price !== undefined && quote.price !== null ? quote.price.toFixed(2) : '--'}</span> 
-                  <span className="ml-1 text-[13px] w-[70px] text-right">({(quote.changePct ?? 0) > 0 ? '+' : ''}{(quote.changePct ?? 0).toFixed(2)}%)</span>
+                  <span>{quote.price !== undefined && quote.price !== null ? quote.price.toFixed(2) : '--'}</span> 
+                  <span className="text-[13px]">({(quote.changePct ?? 0) > 0 ? '+' : ''}{(quote.changePct ?? 0).toFixed(2)}%)</span>
                 </span>
               ) : isQuoteLoading ? (
-                <div className="h-[20px] w-[130px] animate-pulse rounded bg-border/40" />
+                <div className="h-[20px] w-[120px] animate-pulse rounded bg-border/40" />
               ) : (
-                <span className="text-[14px] font-mono font-medium text-muted-foreground tracking-tight inline-block min-w-[120px]">--</span>
+                <span className="inline-block font-mono text-[14px] font-medium tracking-tight text-muted-foreground">--</span>
               )}
               {engineSignal?.available && engineSignal.score != null && (
                 <Tooltip content={`K线引擎评分（日线多周期）· ${engineSignal.bias ?? '中性'}${engineSignal.weekly_trend === 'up' ? '·周线多头' : engineSignal.weekly_trend === 'down' ? '·周线空头' : ''}`}>
@@ -837,10 +880,12 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
             </div>
           )}
 
-          {/* 第3行：板块类别（移到底部空白处） + 时间、阶段标签 + 评分角标 */}
-          <div className="mt-1.5 flex items-center justify-between gap-1">
-            <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0" data-testid="history-card-meta">
-              {/* 板块类别 100% 标出（移到底部空白处，支持交互与快捷修改） */}
+          {/* 游资席位、牛散与私募：持有变化、保有量与入场线索 */}
+          {!isMarketReview && <StockBarPeopleSignal signal={youziSignal} />}
+
+          {/* 第3行：分类与阶段、竞价与时间拆成两行，避免窄栏互相挤压 */}
+          <div className="mt-2 space-y-1.5" data-testid="history-card-meta">
+            <div className="flex min-w-0 items-center gap-1.5">
               {!isMarketReview && resolvedCategoryTag && (
                 <StockCategoryTag
                   tag={resolvedCategoryTag}
@@ -850,78 +895,41 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   categories={categories}
                   onCategoryChanged={onCategoryChanged}
                   size="xs"
-                  className="shrink-0"
+                  className="min-w-0 max-w-[calc(100%-64px)]"
                 />
               )}
+              {phaseLabel ? (
+                <Badge variant="default" size="sm" className="ml-auto shrink-0 whitespace-nowrap px-1 py-0.5 text-[9px] leading-none shadow-none">
+                  {phaseLabel}
+                </Badge>
+              ) : null}
+            </div>
 
-              {/* 早盘集合竞价量能形态徽章 */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-text/80">
               {!isMarketReview && callAuctionEvaluation && (
                 <CallAuctionBadge
                   evaluation={callAuctionEvaluation}
                   stockCode={item.stockCode}
                   size="xs"
-                  className="shrink-0"
+                  className="min-w-0 max-w-full"
                 />
               )}
-
               {item.lastAnalysisTime && (
-                <span className="text-[10px] text-muted-text/80">
+                <span className="whitespace-nowrap">
                   {formatDateTime(item.lastAnalysisTime)}
                 </span>
               )}
               {item.analysisCount > 1 && (
-                <>
-                  <span className="w-0.5 h-0.5 rounded-full bg-subtle-hover" />
-                  <span className="text-[10px] text-muted-text/80">
-                    {t('history.analysisCount', { count: item.analysisCount })}
-                  </span>
-                </>
+                <span className="whitespace-nowrap">
+                  {t('history.analysisCount', { count: item.analysisCount })}
+                </span>
               )}
-              {phaseLabel ? (
-                <>
-                  <span className="w-0.5 h-0.5 rounded-full bg-subtle-hover" />
-                  <Badge variant="default" size="sm" className="shrink-0 shadow-none text-[9px] leading-none px-1 py-0.5">
-                    {phaseLabel}
-                  </Badge>
-                </>
-              ) : null}
-            </div>
-
-            {/* 角标移到底部最右侧 */}
-            <div className="flex items-center shrink-0 ml-auto group-hover/item:opacity-0 transition-opacity" data-testid="history-card-badge">
-              {isMarketReview ? (
-                <Badge
-                  variant="default"
-                  size="sm"
-                  className="shrink-0 shadow-none text-[10px] font-semibold leading-none whitespace-nowrap"
-                  style={{
-                    color: '#f59e0b',
-                    borderColor: 'rgba(245,158,11,0.3)',
-                    backgroundColor: 'rgba(245,158,11,0.1)',
-                  }}
-                >
-                  {t('stockBar.market')}
-                </Badge>
-              ) : finalBadgeColor ? (
-                <Badge
-                  variant="default"
-                  size="sm"
-                  className="home-history-sentiment-badge shrink-0 shadow-none text-[10px] font-semibold leading-none transition-opacity duration-200 whitespace-nowrap"
-                  style={{
-                    color: finalBadgeColor,
-                    borderColor: `${finalBadgeColor}40`,
-                    backgroundColor: `${finalBadgeColor}15`,
-                  }}
-                >
-                  {finalOperationLabel}
-                </Badge>
-              ) : null}
             </div>
           </div>
 
         </div>
       </div>
-    </button>
+    </div>
   );
 });
 

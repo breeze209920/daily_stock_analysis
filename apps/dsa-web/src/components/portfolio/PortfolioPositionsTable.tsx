@@ -51,7 +51,7 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
   return (
     <div className="overflow-x-auto">
       <table className="min-w-[860px] w-full text-sm">
-        <thead className="text-xs text-secondary border-b border-white/10">
+        <thead className="text-xs text-secondary-text border-b border-border/70">
           <tr>
             <th className="text-left py-2 pr-2">{text.account}</th>
             <th className="text-left py-2 pr-2">{text.code}</th>
@@ -74,16 +74,16 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
             return (
             <tr 
               key={rowKey} 
-              className={`border-b border-white/5 hover:bg-white/5 cursor-pointer transition-colors ${activeQuoteStock === row.symbol ? 'bg-white/10' : ''}`}
+              className={`border-b border-border/50 hover:bg-hover cursor-pointer transition-colors ${activeQuoteStock === row.symbol ? 'bg-primary/10' : ''}`}
               onClick={() => void handleRowClick(row)}
             >
-              <td className="py-2 pr-2 text-secondary">{row.accountName}</td>
+              <td className="py-2 pr-2 text-secondary-text">{row.accountName}</td>
               <td className="py-2 pr-2 font-mono text-foreground">{row.symbol}</td>
               <td className="py-2 pr-2 text-right">{row.quantity.toFixed(2)}</td>
               <td className="py-2 pr-2 text-right">{row.avgCost.toFixed(4)}</td>
               <td className="py-2 pr-2 text-right">
                 <div>{formatPositionPrice(row)}</div>
-                <div className={`text-[11px] ${hasPositionPrice(row) ? 'text-secondary' : 'text-warning'}`}>
+                <div className={`text-[11px] ${hasPositionPrice(row) ? 'text-secondary-text' : 'text-warning'}`}>
                   {getPositionPriceLabel(row)}
                 </div>
               </td>
@@ -94,7 +94,7 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                     ? row.unrealizedPnlBase >= 0
                       ? 'text-success'
                       : 'text-danger'
-                    : 'text-secondary'
+                    : 'text-secondary-text'
                 }`}
               >
                 {formatPositionMoney(row.unrealizedPnlBase, row)}
@@ -105,7 +105,7 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                     ? row.unrealizedPnlPct >= 0
                       ? 'text-success'
                       : 'text-danger'
-                    : 'text-secondary'
+                    : 'text-secondary-text'
                 }`}
               >
                 {hasPositionPrice(row) && row.unrealizedPnlPct !== null && row.unrealizedPnlPct !== undefined
@@ -116,7 +116,7 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
                 {signal ? (
                   <PortfolioSignalSummary item={signal} loading={false} />
                 ) : (
-                  <span className="text-secondary">-</span>
+                  <span className="text-secondary-text">-</span>
                 )}
               </td>
               <td className="py-2 pr-2 text-center text-xs">

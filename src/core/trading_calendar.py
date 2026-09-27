@@ -190,6 +190,64 @@ def is_market_open(market: str, check_date: date) -> bool:
         return check_date.weekday() < 5
 
 
+def _next_trading_day(market: str, start_day: date, *, inclusive: bool) -> date:
+    """返回 start_day 起（inclusive=True 含当天）最近的交易日。
+
+    exchange-calendars 不可用时与 is_market_open 的降级保持一致：仅排除周末。
+    连续 30 个自然日都未命中时直接返回候选日，避免异常输入造成死循环。
+    """
+    candidate = start_day if inclusive else start_day + timedelta(days=1)
+    for _ in range(30):
+        if is_market_open(market, candidate):
+            return candidate
+        candidate += timedelta(days=1)
+    return candidate
+
+
+def count_trading_days(market: str, start_date: date, end_date: date) -> int:
+    """统计 [start_date, end_date] 含首尾的交易日数量（新股窗口计数口径）。
+
+    exchange-calendars 可用时按官方交易日历精确计数；不可用时降级为仅排除周末。
+    日期倒序（end < start）返回 0。
+    """
+    if end_date < start_date:
+        return 0
+    if _XCALS_AVAILABLE:
+        ex = MARKET_EXCHANGE.get(market)
+        if ex:
+            try:
+                cal = xcals.get_calendar(ex)
+                sessions = cal.sessions_in_range(
+                    pd.Timestamp(start_date), pd.Timestamp(end_date)
+                )
+                return int(len(sessions))
+            except Exception as e:
+                logger.warning("trading_calendar.count_trading_days fallback: %s", e)
+    days = 0
+    cursor = start_date
+    while cursor <= end_date:
+        if cursor.weekday() < 5:
+            days += 1
+        cursor += timedelta(days=1)
+    return days
+
+
+def nth_trading_day(market: str, start_date: date, n: int) -> date:
+    """返回 start_date 起（含当天）第 n 个交易日，n 从 1 开始。
+
+    新股场景：``nth_trading_day(market, 上市日, 1)`` 即上市首个交易日，
+    ``nth_trading_day(market, 上市日, window + 1)`` 即转常规交易日。
+    """
+    if n < 1:
+        raise ValueError("n must be >= 1")
+    day = _next_trading_day(market, start_date, inclusive=True)
+    remaining = n - 1
+    while remaining > 0:
+        day = _next_trading_day(market, day, inclusive=False)
+        remaining -= 1
+    return day
+
+
 def get_market_now(
     market: Optional[str], current_time: Optional[datetime] = None
 ) -> datetime:

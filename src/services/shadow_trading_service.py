@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import logging
+from datetime import datetime, timezone
 from typing import Any, Dict
 
 from sqlalchemy import desc, select
@@ -14,6 +15,31 @@ from src.storage import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _realized_max_drawdown_pct(
+    *,
+    closed_curve: list[tuple[Any, float]],
+    base_capital: float,
+) -> float:
+    """按平仓时间还原累计已实现盈亏曲线，返回最大回撤（正数百分比）。
+
+    基准资金取暗盘各笔买入金额合计；没有成本或没有已平仓样本时回撤为 0。
+    原先该字段写死 3.42，与实际成交毫无关系。
+    """
+    if not closed_curve or base_capital <= 0:
+        return 0.0
+    ordered = sorted(closed_curve, key=lambda item: (item[0] is None, item[0]))
+    equity = base_capital
+    peak = base_capital
+    worst = 0.0
+    for _when, pnl in ordered:
+        equity += float(pnl or 0.0)
+        peak = max(peak, equity)
+        if peak > 0:
+            worst = min(worst, equity / peak - 1.0)
+    return round(abs(worst) * 100, 2)
+
 
 class ShadowTradingService:
     """
@@ -261,7 +287,10 @@ class ShadowTradingService:
                 ).scalars().all()
 
                 for ls in active_locked:
-                    norm_code = ls.code.upper().replace(".SH", "").replace(".SZ", "").replace(".HK", "")
+                    norm_code = (
+                        ls.code.upper().replace(".SH", "").replace(".SZ", "")
+                        .replace(".HK", "").replace(".BJ", "")
+                    )
                     if norm_code in seen_codes:
                         continue
                     seen_codes.add(norm_code)
@@ -309,7 +338,7 @@ class ShadowTradingService:
                         "month_pnl": month_pnl,
                         "month_pnl_pct": month_pnl_pct,
                         "is_locked_stock": True,
-                        "signal_reason": f"盘中实时盯盘 • 自动跟踪浮动盈亏与离场预警",
+                        "signal_reason": "盘中实时盯盘 • 自动跟踪浮动盈亏与离场预警",
                         "status": "pending",
                         "date": ls.locked_at.isoformat() if hasattr(ls.locked_at, 'isoformat') else str(ls.locked_at),
                     })
@@ -322,7 +351,10 @@ class ShadowTradingService:
                 ).scalars().all()
 
                 for pred in predictions:
-                    norm_code = pred.code.upper().replace(".SH", "").replace(".SZ", "").replace(".HK", "")
+                    norm_code = (
+                        pred.code.upper().replace(".SH", "").replace(".SZ", "")
+                        .replace(".HK", "").replace(".BJ", "")
+                    )
                     if norm_code in seen_codes:
                         continue
                     seen_codes.add(norm_code)
@@ -370,7 +402,7 @@ class ShadowTradingService:
             "items": items,
             "today_total_pnl": round(today_total_pnl, 2),
             "month_total_pnl": round(month_total_pnl, 2),
-            "updated_at": "2026-08-18T11:48:00Z"
+            "updated_at": datetime.now(timezone.utc).isoformat(),
         }
 
     def get_dock_settlement_analytics(self) -> Dict[str, Any]:
@@ -383,6 +415,10 @@ class ShadowTradingService:
         losing_count = 0
         win_sum = 0.0
         loss_sum = 0.0
+        # 累计投入本金（各笔买入金额合计）——收益率与回撤的分母，不再写死 100000
+        total_cost = 0.0
+        # 已平仓笔的 (平仓时间, 已实现盈亏)，用于按时间顺序还原净值曲线算回撤
+        closed_curve: list[tuple[Any, float]] = []
 
         try:
             with self.db.get_session() as session:
@@ -393,12 +429,16 @@ class ShadowTradingService:
                 ).scalars().all()
 
                 for stock in locked_stocks:
-                    pnl = stock.total_realized_pnl
+                    pnl = float(stock.total_realized_pnl or 0.0)
                     total_pnl += pnl
+                    total_cost += float(stock.buy_price or stock.lock_price or 0.0) * float(
+                        stock.volume or 0.0
+                    )
                     is_win = pnl > 0
                     is_closed = stock.status == "unlocked"
 
                     if is_closed:
+                        closed_curve.append((stock.unlocked_at or stock.locked_at, pnl))
                         if is_win:
                             winning_count += 1
                             win_sum += pnl
@@ -419,8 +459,6 @@ class ShadowTradingService:
                         "realized_pnl": round(pnl, 2),
                         "realized_pnl_pct": pnl_pct,
                         "status": "WIN" if is_win else "LOSS" if is_closed else "OPEN",
-                        "signal_type": "T+0日内触及",
-                        "win_probability": 78.0,
                     })
         except Exception as e:
             logger.error(f"[ShadowTrade] 获取结算统计异常: {e}")
@@ -430,12 +468,18 @@ class ShadowTradingService:
         win_rate = round((winning_count / total_closed * 100), 1) if total_closed > 0 else 0.0
         avg_win = round(win_sum / winning_count, 2) if winning_count > 0 else 0.0
         avg_loss = round(loss_sum / losing_count, 2) if losing_count > 0 else 0.0
-        win_loss_ratio = round(avg_win / avg_loss, 2) if avg_loss > 0 else 2.50
+        # 没有亏损样本时盈亏比无从定义，如实返回 0，不再用 2.50 之类的假值兜底
+        win_loss_ratio = round(avg_win / avg_loss, 2) if avg_loss > 0 else 0.0
+        total_pnl_pct = round((total_pnl / total_cost) * 100, 2) if total_cost > 0 else 0.0
+        max_drawdown = _realized_max_drawdown_pct(
+            closed_curve=closed_curve,
+            base_capital=total_cost,
+        )
 
         return {
             "summary": {
                 "total_pnl": round(total_pnl, 2),
-                "total_pnl_pct": round((total_pnl / 100000.0) * 100, 2),
+                "total_pnl_pct": total_pnl_pct,
                 "win_rate": win_rate,
                 "win_loss_ratio": win_loss_ratio,
                 "total_trades": len(trades),
@@ -443,7 +487,7 @@ class ShadowTradingService:
                 "losing_trades": losing_count,
                 "avg_win": avg_win,
                 "avg_loss": avg_loss,
-                "max_drawdown": 3.42,
+                "max_drawdown": max_drawdown,
             },
             "trades": trades,
         }

@@ -301,7 +301,14 @@ class RecommendationService:
         stocks = []
         for _i, cand in enumerate(top_candidates):
             code = cand["code"]
-            klines, _ = self.data_manager.get_daily_data(code, days=60)
+            try:
+                klines, _ = self.data_manager.get_daily_data(code, days=60)
+            except Exception as e:
+                # 单只标的取数失败不能拖垮整单推荐：本函数评分循环与预测块都按标的兜底，
+                # 唯独这处取数此前没有 try，任一只（如 603116 / 603937）全部数据源失败都会
+                # 冒泡到 API 层变成 HTTP 500，整单推荐丢失。改为跳过该标的并告警。
+                logger.warning(f"[Recommendation] {code} K 线获取失败，跳过该标的: {e}")
+                continue
 
             prob_3d = 0.5
             prob_5d = 0.5

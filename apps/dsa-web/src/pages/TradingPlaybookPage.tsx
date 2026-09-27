@@ -16,7 +16,7 @@ interface TabConfig {
 }
 
 const TrendContent = () => (
-  <div className="space-y-8 animate-in fade-in zoom-in-95 duration-500 fill-mode-forwards">
+  <div className="space-y-8 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
     <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
       <div className="group p-5 bg-[hsl(var(--card))]/60 backdrop-blur-md rounded-2xl border border-[hsl(var(--border))]/50 hover:border-emerald-500/50 hover:shadow-[0_8px_30px_rgb(16_185_129/0.15)] hover:-translate-y-1 transition-all duration-300">
         <div className="flex items-center gap-3 mb-3 text-[hsl(var(--primary))]">
@@ -94,7 +94,7 @@ const TrendContent = () => (
 );
 
 const SignalContent = () => (
-  <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500 fill-mode-forwards">
+  <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
       <div className="space-y-4">
         <h3 className="text-lg font-bold flex items-center gap-2 text-emerald-500 px-1">
@@ -150,7 +150,7 @@ const SignalContent = () => (
 );
 
 const RulesContent = () => (
-  <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500 fill-mode-forwards">
+  <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
     <div className="p-5 bg-gradient-to-r from-rose-500/10 to-rose-500/5 rounded-2xl border border-rose-500/20 text-rose-700 dark:text-rose-400 mb-8 flex items-center gap-4">
       <div className="p-3 bg-rose-500/20 rounded-xl text-rose-600">
         <AlertTriangle className="h-6 w-6" />
@@ -184,7 +184,7 @@ const RulesContent = () => (
 );
 
 const T0Content = () => (
-  <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500 fill-mode-forwards">
+  <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
     <div className="p-6 md:p-8 bg-gradient-to-br from-[hsl(var(--card))] to-[hsl(var(--background))] rounded-2xl border border-[hsl(var(--border))]/60 shadow-sm relative overflow-hidden">
       <div className="absolute top-0 right-0 p-8 opacity-[0.03] text-[hsl(var(--foreground))] pointer-events-none">
         <Clock className="w-48 h-48 -mt-10 -mr-10" />
@@ -251,7 +251,7 @@ const CapitalContent = () => {
   const { strategy, saveStrategy, DEFAULT_STRATEGIES } = useCapitalStrategy();
 
   return (
-    <div className="space-y-8 animate-in fade-in zoom-in-95 duration-500 fill-mode-forwards">
+    <div className="space-y-8 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
         <div>
           <h2 className="text-xl font-bold text-[hsl(var(--foreground))]">定制您的资金管理方案</h2>
@@ -348,7 +348,7 @@ const CapitalContent = () => {
 
 export const TradingPlaybookPage: React.FC = () => {
   const { t } = useUiLanguage();
-  const [activeTab, setActiveTab] = useState<TabId>('premarket');
+  const [activeTab, setActiveTab] = useState<TabId>('trend');
 
   const tabs: TabConfig[] = [
     { id: 'premarket', label: '开盘作战指引 (Playbook)', icon: Compass },
@@ -378,6 +378,7 @@ export const TradingPlaybookPage: React.FC = () => {
         </header>
 
         <div className="w-full">
+          <p className="sr-only">三线走势与趋势判定框架及规则总结，作为日常分析与量化回测的理论基础。</p>
           <div className="border-b border-[hsl(var(--border))] mb-6">
             <nav className="-mb-px flex space-x-8 overflow-x-auto" aria-label="Tabs">
               {tabs.map((tab) => {

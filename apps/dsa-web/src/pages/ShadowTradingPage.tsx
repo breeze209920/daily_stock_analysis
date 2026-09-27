@@ -3,7 +3,7 @@ import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianG
 import { shadowTradingApi } from '../api/shadowTrading';
 import type { ShadowTradingData } from '../api/shadowTrading';
 import { BarChart3 as ChartBarIcon, RefreshCw as ArrowPathIcon } from 'lucide-react';
-import { notification } from '../components/common';
+import { Modal, notification } from '../components/common';
 import { PortfolioExposureWidget } from '../components/portfolio/PortfolioExposureWidget';
 
 const ShadowTradingPage: React.FC = () => {
@@ -16,7 +16,7 @@ const ShadowTradingPage: React.FC = () => {
       const result = await shadowTradingApi.getEquityCurve();
       setData(result);
     } catch {
-      notification.error({ message: 'Failed to load equity curve' });
+      notification.error({ message: '加载资金曲线失败' });
     } finally {
       setLoading(false);
     }
@@ -26,14 +26,22 @@ const ShadowTradingPage: React.FC = () => {
     fetchCurve();
   }, []);
 
-  const handleSync = async () => {
-    try {
-      await shadowTradingApi.triggerSync();
-      notification.success({ message: 'Synced shadow trades' });
-      fetchCurve();
-    } catch {
-      notification.error({ message: 'Sync failed' });
-    }
+  const handleSync = () => {
+    Modal.confirm?.({
+      title: '手动同步平仓',
+      content: '将触发一次暗盘持仓同步与平仓结算，确定继续吗？',
+      onOk: () => {
+        void (async () => {
+          try {
+            await shadowTradingApi.triggerSync();
+            notification.success({ message: '暗盘交易已同步' });
+            fetchCurve();
+          } catch {
+            notification.error({ message: '同步失败' });
+          }
+        })();
+      },
+    });
   };
 
   const formattedCurve = useMemo(() => {
@@ -46,14 +54,14 @@ const ShadowTradingPage: React.FC = () => {
   }, [data]);
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 animate-fade-in bg-gray-50/50 min-h-full">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 animate-fade-in min-h-full">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            <ChartBarIcon className="w-6 h-6 text-indigo-500" />
+          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
+            <ChartBarIcon className="w-6 h-6 text-primary" />
             暗盘模拟与资金曲线 (Shadow Trading)
           </h1>
-          <p className="mt-1 text-sm text-gray-500">
+          <p className="mt-1 text-sm text-secondary-text">
             基于凯利公式的 AI 预测全自动模拟交易，验证真实资本效率。
           </p>
         </div>
@@ -66,17 +74,17 @@ const ShadowTradingPage: React.FC = () => {
         </button>
       </div>
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-        <h3 className="text-lg font-semibold text-gray-800 mb-6">账户净值曲线 (Equity Curve)</h3>
+      <div className="bg-card rounded-xl shadow-sm border border-border/60 p-6">
+        <h3 className="text-lg font-semibold text-foreground mb-6">账户净值曲线 (Equity Curve)</h3>
         
         {loading ? (
-          <div className="h-64 flex items-center justify-center text-gray-400">Loading...</div>
+          <div className="h-64 flex items-center justify-center text-muted-text">加载中...</div>
         ) : (
           <div className="h-96 w-full">
             {formattedCurve.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={formattedCurve} margin={{ top: 10, right: 30, left: 20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
                   <XAxis 
                     dataKey="shortDate" 
                     axisLine={false}
@@ -107,7 +115,7 @@ const ShadowTradingPage: React.FC = () => {
                 </LineChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-full flex items-center justify-center flex-col text-gray-400">
+              <div className="h-full flex items-center justify-center flex-col text-muted-text">
                 <ChartBarIcon className="w-12 h-12 mb-2 opacity-50" />
                 <p>暂无模拟交易历史数据</p>
                 <p className="text-sm mt-1">系统会在每天盘后自动产生净值节点</p>

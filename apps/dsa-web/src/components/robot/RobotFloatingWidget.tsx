@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useRobotStore } from '../../stores/robotStore';
+import { useStockPoolStore } from '../../stores/stockPoolStore';
 import { Bot, X, Activity, History, Zap, Search, RefreshCw, Trash2, ChevronUp } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
@@ -22,7 +23,7 @@ export const RobotFloatingWidget: React.FC = () => {
     activeTaskCount
   } = useRobotStore();
   const navigate = useNavigate();
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [quickInput, setQuickInput] = useState('');
 
@@ -68,7 +69,6 @@ export const RobotFloatingWidget: React.FC = () => {
             onClick={() => setIsCollapsed(false)}
             className="group relative flex items-center justify-center w-9 h-9 rounded-full bg-slate-900/80 dark:bg-slate-800/80 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.25)] hover:bg-slate-700/80 active:bg-slate-950/90 transition-all duration-150 text-slate-300 hover:text-white border-0 outline-none select-none cursor-pointer"
             aria-label="打开甲乙智能助手浮窗"
-            title="甲乙智能助手"
           >
             <span
               className={clsx(
@@ -121,11 +121,18 @@ export const RobotFloatingWidget: React.FC = () => {
                 value={widgetOpacity}
                 onChange={(e) => setWidgetOpacity(parseFloat(e.target.value))}
                 className="w-14 accent-blue-500 opacity-60 hover:opacity-100 transition-opacity"
-                title="调整透明度"
+                aria-label="调整透明度"
               />
-              <button onClick={() => setIsCollapsed(true)} className="p-0.5 hover:bg-black/5 dark:hover:bg-white/10 rounded">
-                <X className="w-4 h-4 text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100" />
-              </button>
+              <Tooltip content="收起浮窗" side="top">
+                <button
+                  type="button"
+                  onClick={() => setIsCollapsed(true)}
+                  aria-label="收起浮窗"
+                  className="p-0.5 hover:bg-black/5 dark:hover:bg-white/10 rounded"
+                >
+                  <X className="w-4 h-4 text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100" />
+                </button>
+              </Tooltip>
             </div>
           </div>
           
@@ -135,13 +142,16 @@ export const RobotFloatingWidget: React.FC = () => {
                 {robotStatus === 'scanning' ? <Activity className="w-4 h-4 mt-0.5 animate-spin text-green-500 shrink-0" /> : null}
                 <span className="line-clamp-3 leading-tight text-xs">{latestMessage}</span>
               </p>
-              <button 
-                onClick={() => setShowHistory(!showHistory)}
-                className="shrink-0 p-1 bg-slate-100 dark:bg-slate-800 rounded-full hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
-                title="历史通知"
-              >
-                {showHistory ? <ChevronUp className="w-3 h-3 text-slate-500" /> : <History className="w-3 h-3 text-slate-500" />}
-              </button>
+              <Tooltip content="历史通知" side="top">
+                <button
+                  type="button"
+                  onClick={() => setShowHistory(!showHistory)}
+                  aria-label="历史通知"
+                  className="shrink-0 p-1 bg-slate-100 dark:bg-slate-800 rounded-full hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+                >
+                  {showHistory ? <ChevronUp className="w-3 h-3 text-slate-500" /> : <History className="w-3 h-3 text-slate-500" />}
+                </button>
+              </Tooltip>
             </div>
 
             {/* History Drawer */}
@@ -204,14 +214,15 @@ export const RobotFloatingWidget: React.FC = () => {
               onChange={(e) => setQuickInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && quickInput.trim()) {
-                  // If it's 6 digits, it's likely a stock code
                   const code = quickInput.trim();
-                  if (/^\d{6}$/.test(code)) {
-                    navigate(`/quote?symbol=${code}`);
-                  } else {
-                    navigate(`/quote?symbol=${code}`); // Default fallback
-                  }
+                  // 走首页既有选股通道（原 /quote 路由不存在，是死链）：
+                  // 已在历史报告里则直接打开，否则触发分析，完成后自动定位中控台
+                  const pool = useStockPoolStore.getState();
+                  pool.setQuery(code);
+                  void pool.submitAnalysis({ stockCode: code });
+                  pool.markConsoleNav();
                   setQuickInput('');
+                  navigate('/');
                 }
               }}
               placeholder="输入代码极速查股..."

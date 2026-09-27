@@ -148,6 +148,41 @@ def test_dividend_opportunity_service():
         assert batch_opps[0]["has_dividend_opportunity"] is True
 
 
+def test_dividend_opportunity_single_flight_per_code():
+    """同一代码的并发请求只触发一次底层分红抓取。"""
+    import concurrent.futures
+    import threading
+    import time
+
+    service = DividendOpportunityService(cache_ttl=60)
+    calls = {"count": 0}
+    lock = threading.Lock()
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_fetch(_code: str):
+        with lock:
+            calls["count"] += 1
+        started.set()
+        release.wait(timeout=2.0)
+        return {"earnings": {"dividend": {"ttm_cash_dividend_per_share": 0.3, "events": []}}}
+
+    with patch.object(service, "_fetch_stock_dividend_data", side_effect=slow_fetch), \
+         patch.object(service, "_fetch_stock_quote", return_value=None):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(service.get_opportunity, "600519")
+            assert started.wait(timeout=1.0)
+            second = executor.submit(service.get_opportunity, "600519")
+            time.sleep(0.05)
+            release.set()
+            result_one = first.result(timeout=2.0)
+            result_two = second.result(timeout=2.0)
+
+    assert calls["count"] == 1
+    assert result_one["stock_code"] == "600519"
+    assert result_two["stock_code"] == "600519"
+
+
 def test_unified_stock_engine_service(mock_kline_df):
     """测试统一高效个股评估预测系统调度。"""
     service = UnifiedStockEngineService()

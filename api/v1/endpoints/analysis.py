@@ -29,7 +29,7 @@ from typing import Any, Dict, Optional, Union
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from api.deps import get_config_dep
+from api.deps import get_config_dep, get_platform_actor_optional
 from api.v1.errors import api_error
 from api.v1.schemas.analysis import (
     AnalysisResultResponse,
@@ -64,7 +64,7 @@ from src.analysis_context_pack_overview import (
     extract_analysis_context_pack_overview,
     sanitize_context_snapshot_for_api,
 )
-from src.config import Config
+from src.config import Config, get_config
 from src.core.market_review_lock import (
     MarketReviewExecutionLock as _MarketReviewExecutionLock,
 )
@@ -153,7 +153,7 @@ def _run_market_review_background(
     # Use the passed-in task_queue or fall back to the singleton
     tq = task_queue or get_task_queue()
 
-    runtime_config = config or get_config_dep()
+    runtime_config = config or get_config()
 
     def _update_progress(progress: int, message: str) -> None:
         """汇报进度给任务队列，让前端轮询能感知任务在运行。"""
@@ -301,7 +301,8 @@ def _resolve_and_normalize_input(raw_value: str) -> str:
 )
 def trigger_analysis(
         request: AnalyzeRequest,
-        config: Config = Depends(get_config_dep)
+        config: Config = Depends(get_config_dep),
+        actor=Depends(get_platform_actor_optional),
 ) -> Union[AnalysisResultResponse, JSONResponse]:
     """
     触发股票分析
@@ -368,15 +369,23 @@ def trigger_analysis(
                 "validation_error",
                 "同步模式仅支持单只股票分析，请使用 async_mode=true 进行批量分析",
             )
-        return _handle_sync_analysis(stock_codes[0], request)
+        return _handle_sync_analysis(stock_codes[0], request, config)
 
     # Async mode submits one task per stock.
-    return _handle_async_analysis_batch(stock_codes, request)
+    return _handle_async_analysis_batch(
+        stock_codes,
+        request,
+        config=config,
+        owner_user_id=int(actor.id) if actor is not None else None,
+    )
 
 
 def _handle_async_analysis_batch(
     stock_codes: list,
-    request: AnalyzeRequest
+    request: AnalyzeRequest,
+    *,
+    config: Optional[Config] = None,
+    owner_user_id: Optional[int] = None,
 ) -> JSONResponse:
     """
     Handle asynchronous analysis requests, including batch submission.
@@ -411,6 +420,10 @@ def _handle_async_analysis_batch(
         submit_kwargs["report_language"] = report_language
     if skills is not None:
         submit_kwargs["skills"] = skills
+    if config is not None:
+        submit_kwargs["config"] = config
+    if owner_user_id is not None:
+        submit_kwargs["owner_user_id"] = owner_user_id
 
     accepted_tasks, duplicate_errors = task_queue.submit_tasks_batch(**submit_kwargs)
 
@@ -476,7 +489,8 @@ def _handle_async_analysis_batch(
 
 def _handle_sync_analysis(
     stock_code: str,
-    request: AnalyzeRequest
+    request: AnalyzeRequest,
+    config: Optional[Config] = None,
 ) -> AnalysisResultResponse:
     """
     处理同步分析请求
@@ -500,6 +514,7 @@ def _handle_sync_analysis(
             skills=getattr(request, "skills", None),
             analysis_phase=request.analysis_phase,
             report_language=getattr(request, "report_language", None),
+            config=config,
         )
 
         if result is None:
@@ -682,6 +697,7 @@ def get_task_list(
         description="筛选状态：pending, processing, completed, failed, cancel_requested, cancelled（支持逗号分隔多个）"
     ),
     limit: int = Query(20, description="返回数量限制", ge=1, le=100),
+    actor=Depends(get_platform_actor_optional),
 ) -> TaskListResponse:
     """
     获取分析任务列表
@@ -696,7 +712,10 @@ def get_task_list(
     task_queue = get_task_queue()
 
     # 获取所有任务
-    all_tasks = task_queue.list_all_tasks(limit=limit)
+    all_tasks = task_queue.list_all_tasks(limit=100)
+    if actor is not None:
+        all_tasks = [task for task in all_tasks if task.owner_user_id == int(actor.id)]
+    all_tasks = all_tasks[:limit]
 
     # 状态筛选
     if status:
@@ -704,7 +723,11 @@ def get_task_list(
         all_tasks = [t for t in all_tasks if t.status.value in status_list]
 
     # 统计信息
-    stats = task_queue.get_task_stats()
+    stats = {
+        "total": len(all_tasks),
+        "pending": sum(task.status == TaskStatusEnum.PENDING for task in all_tasks),
+        "processing": sum(task.status == TaskStatusEnum.PROCESSING for task in all_tasks),
+    }
 
     # 转换为 Schema
     task_infos = [
@@ -749,7 +772,7 @@ def get_task_list(
     summary="任务状态 SSE 流",
     description="通过 Server-Sent Events 实时推送任务状态变化"
 )
-async def task_stream():
+async def task_stream(actor=Depends(get_platform_actor_optional)):
     """
     SSE 任务状态流
     
@@ -775,6 +798,8 @@ async def task_stream():
         # 发送当前进行中的任务
         pending_tasks = task_queue.list_pending_tasks()
         for task in pending_tasks:
+            if actor is not None and task.owner_user_id != int(actor.id):
+                continue
             yield _format_sse_event("task_created", task.to_dict())
 
         # 订阅任务事件
@@ -787,6 +812,10 @@ async def task_stream():
                     # 缩短到 5s 以应对各种代理（Nginx/SLB）默认闲置连接超时（往往是15s或更短）的情形
                     # 确保代理层或浏览器在检测到无字节传输之前就能收到心跳，避免触发 ERR_INCOMPLETE_CHUNKED_ENCODING。
                     event = await asyncio.wait_for(event_queue.get(), timeout=5)
+                    if actor is not None:
+                        payload = event.get("data") if isinstance(event, dict) else None
+                        if not isinstance(payload, dict) or payload.get("owner_user_id") != int(actor.id):
+                            continue
                     yield _format_sse_event(event["type"], event["data"])
                 except asyncio.TimeoutError:
                     # 心跳
@@ -865,7 +894,10 @@ def _load_history_run_flow_by_query_id(
     summary="获取分析任务运行流",
     description="根据 task_id 查询任务数据流/信息流快照；活跃任务缺少诊断时返回骨架流。",
 )
-def get_task_run_flow(task_id: str) -> RunFlowSnapshot:
+def get_task_run_flow(
+    task_id: str,
+    actor=Depends(get_platform_actor_optional),
+) -> RunFlowSnapshot:
     """
     查询分析任务运行流。
 
@@ -876,6 +908,8 @@ def get_task_run_flow(task_id: str) -> RunFlowSnapshot:
     task = task_queue.get_task(task_id)
 
     if task:
+        if actor is not None and task.owner_user_id != int(actor.id):
+            raise api_error(404, "not_found", f"任务 {task_id} 不存在或已过期")
         if task.status == TaskStatusEnum.COMPLETED:
             task_report_type = _history_report_type_for_task_flow(
                 getattr(task, "report_type", None)
@@ -892,6 +926,9 @@ def get_task_run_flow(task_id: str) -> RunFlowSnapshot:
             if history_snapshot is not None:
                 return history_snapshot
         return build_task_run_flow_snapshot(task)
+
+    if actor is not None:
+        raise api_error(404, "not_found", f"任务 {task_id} 不存在或已过期")
 
     try:
         history_snapshot = _load_history_run_flow_by_query_id(task_id)
@@ -1102,7 +1139,10 @@ def _build_task_analysis_result(task: Any) -> AnalysisResultResponse:
     summary="查询分析任务状态",
     description="根据 task_id 查询单个任务的状态"
 )
-def get_analysis_status(task_id: str) -> TaskStatus:
+def get_analysis_status(
+    task_id: str,
+    actor=Depends(get_platform_actor_optional),
+) -> TaskStatus:
     """
     查询分析任务状态
     
@@ -1122,6 +1162,8 @@ def get_analysis_status(task_id: str) -> TaskStatus:
     task = task_queue.get_task(task_id)
 
     if task:
+        if actor is not None and task.owner_user_id != int(actor.id):
+            raise api_error(404, "not_found", f"任务 {task_id} 不存在或已过期")
         result: Optional[AnalysisResultResponse] = None
         market_review_report = None
         market_review_payload = None
@@ -1158,6 +1200,9 @@ def get_analysis_status(task_id: str) -> TaskStatus:
             analysis_phase=task.analysis_phase,
             skills=getattr(task, "skills", None),
         )
+
+    if actor is not None:
+        raise api_error(404, "not_found", f"任务 {task_id} 不存在或已过期")
 
     # 2. 从数据库查询已完成的记录
     try:
@@ -1249,6 +1294,11 @@ def get_analysis_status(task_id: str) -> TaskStatus:
                 )
 
             raw_dict = raw_result if isinstance(raw_result, dict) else {}
+            comprehensive_analysis = raw_dict.get("comprehensive_analysis")
+            if comprehensive_analysis is None and isinstance(context_snapshot, dict):
+                enhanced_context = context_snapshot.get("enhanced_context")
+                if isinstance(enhanced_context, dict):
+                    comprehensive_analysis = enhanced_context.get("comprehensive_analysis")
             action_fields = build_action_fields(
                 operation_advice=raw_dict.get("operation_advice") or record.operation_advice,
                 explicit_action=raw_dict.get("action"),
@@ -1288,6 +1338,7 @@ def get_analysis_status(task_id: str) -> TaskStatus:
                     stop_loss=_stringify_report_strategy_value(getattr(record, 'stop_loss', None)),
                     take_profit=_stringify_report_strategy_value(getattr(record, 'take_profit', None)),
                 ),
+                comprehensive_analysis=comprehensive_analysis,
                 details=details,
             ).model_dump()
             return TaskStatus(
@@ -1336,7 +1387,10 @@ def get_analysis_status(task_id: str) -> TaskStatus:
     summary="取消分析任务",
     description="取消一个正在进行中的分析任务"
 )
-def cancel_task(task_id: str) -> CancelTaskResponse:
+def cancel_task(
+    task_id: str,
+    actor=Depends(get_platform_actor_optional),
+) -> CancelTaskResponse:
     """
     取消指定的分析任务
     
@@ -1350,6 +1404,8 @@ def cancel_task(task_id: str) -> CancelTaskResponse:
     task = task_queue.get_task(task_id)
 
     if not task:
+        raise api_error(404, "not_found", "任务不存在")
+    if actor is not None and task.owner_user_id != int(actor.id):
         raise api_error(404, "not_found", "任务不存在")
 
     # 如果任务已经处于结束状态，直接返回当前状态
@@ -1451,7 +1507,7 @@ def _build_analysis_report(
     report_language = normalize_report_language(
         meta_data.get("report_language")
         or (context_snapshot or {}).get("report_language")
-        or getattr(Config.get_instance(), "report_language", "zh")
+        or getattr(get_config(), "report_language", "zh")
     )
     display_stock_code = _display_stock_code_from_index(meta_data.get("stock_code", stock_code))
     localized_stock_name = get_localized_stock_name(
@@ -1560,6 +1616,7 @@ def _build_analysis_report(
         meta=meta,
         summary=summary,
         strategy=strategy,
+        comprehensive_analysis=report_data.get("comprehensive_analysis"),
         details=details
     )
 
@@ -1580,7 +1637,72 @@ def _is_kronos_dependency_missing(error: str) -> bool:
 _AI_JUDGMENT_TIMEOUT_S = 25
 
 
-def _generate_ai_judgment(stock_code: str, summary_raw: dict, ma5_strategy: Optional[dict] = None) -> tuple:
+def _build_deterministic_forecast_judgment(
+    summary_raw: dict,
+    engine_signal: Optional[dict],
+    ma5_strategy: Optional[dict] = None,
+) -> str:
+    """Build a deterministic next-day judgment from calibrated Kronos statistics."""
+    action_label = str(summary_raw.get("next_day_action_label") or "震荡观望")
+    action_reason = str(summary_raw.get("next_day_action_reason") or "下一交易日方向尚不明确。")
+    direction = str(summary_raw.get("next_day_direction") or "range")
+    confidence = summary_raw.get("next_day_confidence")
+    probability = summary_raw.get("next_day_prob_up")
+    consensus = summary_raw.get("next_day_consensus_score")
+    calibrated = bool(summary_raw.get("path_calibrated"))
+
+    direction_label = {"up": "偏多", "down": "偏弱", "range": "震荡"}.get(direction, "震荡")
+    driver_parts = [f"Kronos 下一交易日方向{direction_label}"]
+    if summary_raw.get("next_day_change_pct") is not None:
+        driver_parts.append(f"预测涨跌幅 {float(summary_raw['next_day_change_pct']):+.2f}%")
+    if probability is not None:
+        driver_parts.append(f"上涨概率 {float(probability):.0f}%")
+    if confidence is not None:
+        driver_parts.append(f"置信度 {float(confidence):.0f}")
+    if consensus is not None:
+        driver_parts.append(f"技术共识 {float(consensus):.0f} 分")
+    if calibrated:
+        driver_parts.append("原始极值路径已按技术共识收敛")
+
+    if engine_signal:
+        driver_parts.append(
+            f"引擎评分 {engine_signal.get('score', '--')} / 动作 {engine_signal.get('action_cn', '--')}"
+        )
+
+    risk_parts: list[str] = []
+    if confidence is not None and float(confidence) < 55:
+        risk_parts.append("模型置信度不足，次日仍可能出现方向反转")
+    if consensus is not None and float(consensus) < 50:
+        risk_parts.append("技术面共识偏弱，建议等待开盘量价确认")
+    dispersion = summary_raw.get("dispersion_pct")
+    if dispersion is not None and float(dispersion) < 0.05:
+        risk_parts.append("集成样本高度一致，概率不可视为过度确定")
+    regime = summary_raw.get("next_day_data_quality_score")
+    if regime is not None and float(regime) < 80:
+        risk_parts.append("历史输入数据质量存在扣分，需降低仓位或等待确认")
+    if ma5_strategy:
+        bias = ma5_strategy.get("ma5_bias_pct")
+        consecutive = ma5_strategy.get("consecutive_below_ma5")
+        if isinstance(bias, (int, float)):
+            risk_parts.append(f"当前价偏离 MA5 {float(bias):+.1f}%")
+        if isinstance(consecutive, (int, float)) and float(consecutive) > 0:
+            risk_parts.append(f"连续跌破 MA5 {float(consecutive):.0f} 天，等待企稳")
+    if not risk_parts:
+        risk_parts.append("预测仍受盘中量价与突发消息影响，严格按预设价位控制风险")
+
+    return (
+        f"**核心结论**：{action_label}。{action_reason}。\n\n"
+        f"**涨跌驱动力**：{'；'.join(driver_parts)}。\n\n"
+        f"**潜在风险提示**：{'；'.join(risk_parts)}。"
+    )
+
+
+def _generate_ai_judgment(
+    stock_code: str,
+    summary_raw: dict,
+    ma5_strategy: Optional[dict] = None,
+    engine_signal: Optional[dict] = None,
+) -> tuple:
     """在工作线程中生成「引擎-大模型」综合趋势判定（同步函数）。
 
     返回 (ai_judgment_text, engine_signal)：LLM 不可用/失败时 text 为 None，
@@ -1591,11 +1713,21 @@ def _generate_ai_judgment(stock_code: str, summary_raw: dict, ma5_strategy: Opti
     from src.llm.backend_registry import resolve_generation_backend_id
     from src.services.kronos.deterministic import engine_signal_snapshot
 
-    engine_signal: Optional[dict] = None
-    try:
-        engine_signal = engine_signal_snapshot(stock_code)
-    except Exception:  # noqa: BLE001 - 快照失败仅缺一段提示词上下文
-        engine_signal = None
+    if engine_signal is None:
+        try:
+            engine_signal = engine_signal_snapshot(stock_code)
+        except Exception:  # noqa: BLE001 - 快照失败仅缺一段提示词上下文
+            engine_signal = None
+
+    # New forecast responses already carry calibrated next-day statistics. Reusing
+    # them avoids up to 25 seconds of LLM paraphrase latency while keeping the
+    # displayed action consistent with the numeric evidence.
+    if summary_raw.get("next_day_action") and summary_raw.get("next_day_action_reason"):
+        return _build_deterministic_forecast_judgment(
+            summary_raw,
+            engine_signal,
+            ma5_strategy,
+        ), engine_signal
 
     config = get_config()
     llm = GeminiAnalyzer(config=config)._get_generation_backend(
@@ -1708,7 +1840,7 @@ async def forecast_klines(
     """
     调用 ForecastService 完成 K 线推理：
     - 透传 temperature / top_p / sample_count
-    - 可选 A 股 ±10% 涨跌停限制
+    - 可选 A 股涨跌停限制（按板块自适应：主板 ±10% / 创业板·科创板 ±20% / 北交所 ±30%）
     - 返回预测摘要统计（summary）
     """
     import functools
@@ -1793,7 +1925,7 @@ async def forecast_klines(
         result.pop("ai_judgment", None)
         # 「引擎-大模型」组合研判信号快照（Tier 1 路径初始化，失败不阻断主链路）
         # 工作线程执行 + 有界等待：LLM 网关异常时（如密钥 403 遍历全部模型）不阻塞事件循环。
-        engine_signal: Optional[dict] = None
+        engine_signal: Optional[dict] = result.get("engine_signal")
         if result.get("success") and summary_raw:
             loop = asyncio.get_event_loop()
             try:
@@ -1805,6 +1937,7 @@ async def forecast_klines(
                             stock_code=request.stock_code,
                             summary_raw=summary_raw,
                             ma5_strategy=request.ma5_strategy,
+                            engine_signal=engine_signal,
                         ),
                     ),
                     timeout=_AI_JUDGMENT_TIMEOUT_S,

@@ -26,7 +26,7 @@ export const Spin: React.FC<SpinProps> = ({
   const spinner = (
     <div className={cn("flex flex-col items-center justify-center gap-2", className)}>
       <Loader2 className={cn("animate-spin text-indigo-500", sizeMap[size])} />
-      {tip && <div className="text-xs text-slate-400">{tip}</div>}
+      {tip && <div className="text-xs text-muted-text">{tip}</div>}
     </div>
   );
 
@@ -36,7 +36,7 @@ export const Spin: React.FC<SpinProps> = ({
     <div className="relative w-full h-full">
       {children}
       {spinning && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] rounded-inherit transition-opacity">
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/60 backdrop-blur-[1px] rounded-inherit transition-opacity">
           {spinner}
         </div>
       )}

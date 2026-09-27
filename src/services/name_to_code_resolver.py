@@ -107,10 +107,11 @@ def _get_akshare_name_to_code() -> Optional[Dict[str, str]]:
             if code is None or name is None:
                 continue
             code_str = str(code).strip()
-            # Strip .SH/.SZ suffix
+            # 剥离交易所后缀（.SH/.SZ/.SS/.BJ）：这里构建的是「名称 → 裸码」映射，
+            # 带 .BJ 的北交所条目若不去后缀，键就会与调用方（一律传裸码）对不上。
             if "." in code_str:
                 base, suffix = code_str.rsplit(".", 1)
-                if suffix.upper() in ("SH", "SZ", "SS") and base.isdigit():
+                if suffix.upper() in ("SH", "SZ", "SS", "BJ") and base.isdigit():
                     code_str = base
             code_to_name[code_str] = str(name).strip()
         result = _build_reverse_map_no_duplicates(code_to_name)

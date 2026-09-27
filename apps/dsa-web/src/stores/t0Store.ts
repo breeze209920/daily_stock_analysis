@@ -24,6 +24,11 @@ interface T0State {
   getStockExitAlertPct: (code: string) => number;
 }
 
+/** T0 盯盘统一以「剥离交易所前后缀」的裸码为 key（含北交所 BJ）。 */
+function normalizeT0Code(code: string): string {
+  return code.toUpperCase().replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, '');
+}
+
 export const useT0Store = create<T0State>()(
   persist(
     (set, get) => ({
@@ -33,7 +38,7 @@ export const useT0Store = create<T0State>()(
       exitAlertPct: null,
       stockExitAlertMap: {},
       toggleT0: (code) => {
-        const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+        const normCode = normalizeT0Code(code);
         set((state) => {
           const exists = state.t0Watchlist.includes(normCode);
           if (exists) {
@@ -43,21 +48,21 @@ export const useT0Store = create<T0State>()(
         });
       },
       ensureT0: (code) => {
-        const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+        const normCode = normalizeT0Code(code);
         set((state) => {
           if (state.t0Watchlist.includes(normCode)) return state;
           return { t0Watchlist: [...state.t0Watchlist, normCode] };
         });
       },
       removeT0: (code) => {
-        const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+        const normCode = normalizeT0Code(code);
         set((state) => {
           if (!state.t0Watchlist.includes(normCode)) return state;
           return { t0Watchlist: state.t0Watchlist.filter((c) => c !== normCode) };
         });
       },
       isT0: (code) => {
-        const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+        const normCode = normalizeT0Code(code);
         return get().t0Watchlist.includes(normCode);
       },
       setT0Collapsed: (collapsed) => {
@@ -70,7 +75,7 @@ export const useT0Store = create<T0State>()(
         set({ exitAlertPct: pct });
       },
       setStockExitAlertPct: (code, pct) => {
-        const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+        const normCode = normalizeT0Code(code);
         set((state) => ({
           stockExitAlertMap: {
             ...state.stockExitAlertMap,
@@ -83,7 +88,7 @@ export const useT0Store = create<T0State>()(
         });
       },
       getStockExitAlertPct: (code) => {
-        const normCode = code.toUpperCase().replace(/^(SH|SZ|HK)/, '').replace(/\.(SH|SZ|HK)$/, '');
+        const normCode = normalizeT0Code(code);
         const map = get().stockExitAlertMap || {};
         const val = map[normCode];
         if (typeof val === 'number' && val > 0) {

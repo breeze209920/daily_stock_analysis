@@ -144,6 +144,7 @@ export interface RealtimeQuoteResponse {
 export interface GetKLineParams {
   periods?: KLinePeriod[];
   withAnnotations?: boolean;
+  fast?: boolean;
 }
 
 const klineMemoryCache = new Map<string, { timestamp: number; data: MultiPeriodKLineResponse }>();
@@ -156,8 +157,8 @@ export const klineApi = {
    * 同步获取当前内存中的 K 线缓存数据（若存在且未过期，可实现首帧 0ms 渲染秒开）
    */
   getCachedMultiPeriodKLine: (stockCode: string, params: GetKLineParams = {}): MultiPeriodKLineResponse | null => {
-    const { periods = ['day', 'week'], withAnnotations = true } = params;
-    const cacheKey = `${stockCode}:${[...periods].sort().join(',')}:${withAnnotations}`;
+    const { periods = ['day', 'week'], withAnnotations = true, fast = false } = params;
+    const cacheKey = `${stockCode}:${[...periods].sort().join(',')}:${withAnnotations}:${fast}`;
     const cached = klineMemoryCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CLIENT_CACHE_TTL) {
       return cached.data;
@@ -173,8 +174,8 @@ export const klineApi = {
     params: GetKLineParams = {},
     options: { skipCache?: boolean } = {},
   ): Promise<MultiPeriodKLineResponse> => {
-    const { periods = ['day', 'week'], withAnnotations = true } = params;
-    const cacheKey = `${stockCode}:${[...periods].sort().join(',')}:${withAnnotations}`;
+    const { periods = ['day', 'week'], withAnnotations = true, fast = false } = params;
+    const cacheKey = `${stockCode}:${[...periods].sort().join(',')}:${withAnnotations}:${fast}`;
 
     if (!options.skipCache) {
       const cached = klineMemoryCache.get(cacheKey);
@@ -189,6 +190,7 @@ export const klineApi = {
         params: {
           periods: periods.join(','),
           with_annotations: withAnnotations,
+          fast,
         },
         // K 线数据量较大，设置 20s 超时
         timeout: 20_000,

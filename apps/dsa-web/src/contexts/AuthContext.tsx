@@ -1,9 +1,17 @@
 import type React from 'react';
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createParsedApiError, getParsedApiError, type ParsedApiError } from '../api/error';
+import { setPlatformSessionRefreshHandler } from '../api';
 import { authApi } from '../api/auth';
+import {
+  platformApi,
+  type PlatformAccessInfo,
+  type PlatformAuthStatus,
+  type PlatformUser,
+} from '../api/platform';
 import { useStockPoolStore } from '../stores';
 import { resetTaskStreamAuth } from '../hooks/useTaskStream';
+import { setDeviceMachineCode } from '../utils/deviceIdentity';
 import { wsClient } from '../utils/wsClient';
 
 type AuthContextValue = {
@@ -12,9 +20,20 @@ type AuthContextValue = {
   passwordSet: boolean;
   passwordChangeable: boolean;
   setupState: 'enabled' | 'password_retained' | 'no_password';
+  platformEnabled: boolean;
+  registrationRequired: boolean;
+  machineCode: string;
+  accessInfo: PlatformAccessInfo | null;
+  platformUser: PlatformUser | null;
   isLoading: boolean;
   loadError: ParsedApiError | null;
-  login: (password: string, passwordConfirm?: string) => Promise<{ success: boolean; error?: ParsedApiError }>;
+  login: (username: string, password: string, passwordConfirm?: string) => Promise<{ success: boolean; error?: ParsedApiError }>;
+  activateWithRegistrationCode: (
+    registrationCode: string,
+    username?: string,
+    password?: string,
+  ) => Promise<{ success: boolean; error?: ParsedApiError }>;
+  startTrial: () => Promise<{ success: boolean; error?: ParsedApiError }>;
   changePassword: (
     currentPassword: string,
     newPassword: string,
@@ -46,32 +65,92 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [passwordSet, setPasswordSet] = useState(false);
   const [passwordChangeable, setPasswordChangeable] = useState(false);
   const [setupState, setSetupState] = useState<'enabled' | 'password_retained' | 'no_password'>('no_password');
+  const [platformEnabled, setPlatformEnabled] = useState(false);
+  const [platformStatus, setPlatformStatus] = useState<PlatformAuthStatus | null>(null);
+  const [machineCode, setMachineCode] = useState('');
+  const [accessInfo, setAccessInfo] = useState<PlatformAccessInfo | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<ParsedApiError | null>(null);
+  const statusRequestRef = useRef<Promise<void> | null>(null);
 
-  const fetchStatus = useCallback(async () => {
-    setIsLoading(true);
-    setLoadError(null);
-    try {
-      const status = await authApi.getStatus();
-      setAuthEnabled(status.authEnabled);
-      setLoggedIn(status.loggedIn);
-      setPasswordSet(status.passwordSet ?? false);
-      setPasswordChangeable(status.passwordChangeable ?? false);
-      setSetupState(status.setupState);
-      if (status.authEnabled && !status.loggedIn) {
-        useStockPoolStore.getState().resetDashboardState();
+  const fetchStatus = useCallback(async (options: { silent?: boolean } = {}) => {
+    if (statusRequestRef.current) {
+      return statusRequestRef.current;
+    }
+    const silent = options.silent === true;
+    const request = (async () => {
+      if (!silent) {
+        setIsLoading(true);
+        setLoadError(null);
       }
-    } catch (err) {
-      setLoadError(getParsedApiError(err));
-      setAuthEnabled(false);
-      setLoggedIn(false);
-      setPasswordSet(false);
-      setPasswordChangeable(false);
-      setSetupState('no_password');
-      useStockPoolStore.getState().resetDashboardState();
+      try {
+        const [legacyResult, platformResult] = await Promise.allSettled([
+          authApi.getStatus(),
+          platformApi.authStatus(),
+        ]);
+        const legacyStatus = legacyResult.status === 'fulfilled' ? legacyResult.value : null;
+        const nextPlatformStatus = platformResult.status === 'fulfilled' ? platformResult.value : null;
+        if (!legacyStatus && !nextPlatformStatus) {
+          throw legacyResult.status === 'rejected'
+            ? legacyResult.reason
+            : (platformResult as PromiseRejectedResult).reason;
+        }
+        const nextPlatformEnabled = Boolean(nextPlatformStatus?.enabled);
+        const nextRegistrationRequired = Boolean(nextPlatformStatus?.bootstrap_required);
+        const nextAuthEnabled = nextPlatformEnabled || Boolean(legacyStatus?.authEnabled);
+        const nextLoggedIn = Boolean(nextPlatformStatus?.authenticated) || Boolean(legacyStatus?.loggedIn);
+        const nextSetupState = nextRegistrationRequired
+          ? 'no_password'
+          : nextPlatformStatus?.authenticated
+            ? 'enabled'
+            : legacyStatus?.setupState ?? 'no_password';
+
+        setPlatformEnabled(nextPlatformEnabled);
+        setPlatformStatus(nextPlatformStatus);
+        const accountMachineCode = String(nextPlatformStatus?.account_machine_code || '');
+        setMachineCode(
+          accountMachineCode
+            ? setDeviceMachineCode(accountMachineCode)
+            : String(nextPlatformStatus?.machine_code || ''),
+        );
+        setAccessInfo(nextPlatformStatus?.access ?? null);
+        setAuthEnabled(nextAuthEnabled);
+        setLoggedIn(nextLoggedIn);
+        setPasswordSet(nextPlatformEnabled ? !nextRegistrationRequired : (legacyStatus?.passwordSet ?? false));
+        setPasswordChangeable(nextPlatformEnabled ? nextLoggedIn : (legacyStatus?.passwordChangeable ?? false));
+        setSetupState(nextSetupState);
+        if (nextAuthEnabled && !nextLoggedIn) {
+          useStockPoolStore.getState().resetDashboardState();
+        }
+      } catch (err) {
+        if (silent) {
+          console.warn('Background auth status refresh failed; keeping current state.', err);
+          return;
+        }
+        setLoadError(getParsedApiError(err));
+        setAuthEnabled(false);
+        setLoggedIn(false);
+        setPasswordSet(false);
+        setPasswordChangeable(false);
+        setSetupState('no_password');
+        setPlatformEnabled(false);
+        setPlatformStatus(null);
+        setMachineCode('');
+        setAccessInfo(null);
+        useStockPoolStore.getState().resetDashboardState();
+      } finally {
+        if (!silent) {
+          setIsLoading(false);
+        }
+      }
+    })();
+    statusRequestRef.current = request;
+    try {
+      await request;
     } finally {
-      setIsLoading(false);
+      if (statusRequestRef.current === request) {
+        statusRequestRef.current = null;
+      }
     }
   }, []);
 
@@ -79,14 +158,63 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void fetchStatus();
   }, [fetchStatus]);
 
+  useEffect(() => {
+    setPlatformSessionRefreshHandler(async () => {
+      try {
+        const status = await platformApi.authStatus();
+        if (status.authenticated) {
+          return true;
+        }
+        await fetchStatus({ silent: true });
+        return false;
+      } catch {
+        await fetchStatus({ silent: true });
+        return false;
+      }
+    });
+    return () => setPlatformSessionRefreshHandler(null);
+  }, [fetchStatus]);
+
+  useEffect(() => {
+    if (!platformEnabled) return undefined;
+    let disposed = false;
+    const report = async () => {
+      if (!platformStatus?.authenticated) {
+        await fetchStatus({ silent: true });
+        return;
+      }
+      try {
+        await platformApi.heartbeat();
+      } catch {
+        if (!disposed) {
+          await fetchStatus({ silent: true });
+        }
+      }
+    };
+    void report();
+    const intervalMs = platformStatus?.authenticated ? 5_000 : 15_000;
+    const timer = window.setInterval(() => {
+      void report();
+    }, intervalMs);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [fetchStatus, platformEnabled, platformStatus?.authenticated]);
+
   const login = useCallback(
     async (
+      username: string,
       password: string,
       passwordConfirm?: string
     ): Promise<{ success: boolean; error?: ParsedApiError }> => {
       try {
-        await authApi.login(password, passwordConfirm);
-        await fetchStatus();
+        if (platformEnabled) {
+          await platformApi.login(username, password);
+        } else {
+          await authApi.login(password, passwordConfirm);
+        }
+        await fetchStatus({ silent: true });
         // 登录成功后解除 WS/SSE 认证拒绝状态并恢复实时推送连接
         wsClient.resetAuthRejected();
         resetTaskStreamAuth();
@@ -95,8 +223,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { success: false, error: extractLoginError(err) };
       }
     },
-    [fetchStatus]
+    [fetchStatus, platformEnabled]
   );
+
+  const activateWithRegistrationCode = useCallback(
+    async (
+      registrationCode: string,
+      username?: string,
+      password?: string,
+    ): Promise<{ success: boolean; error?: ParsedApiError }> => {
+      try {
+        await platformApi.activate(machineCode, registrationCode, username, password);
+        await fetchStatus({ silent: true });
+        wsClient.resetAuthRejected();
+        resetTaskStreamAuth();
+        return { success: true };
+      } catch (err: unknown) {
+        return { success: false, error: extractLoginError(err) };
+      }
+    },
+    [fetchStatus, machineCode]
+  );
+
+  const startTrial = useCallback(async () => {
+    try {
+      await platformApi.startTrial(machineCode);
+      await fetchStatus({ silent: true });
+      wsClient.resetAuthRejected();
+      resetTaskStreamAuth();
+      return { success: true };
+    } catch (err: unknown) {
+      return { success: false, error: extractLoginError(err) };
+    }
+  }, [fetchStatus, machineCode]);
 
   const changePassword = useCallback(
     async (
@@ -105,29 +264,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       newPasswordConfirm: string
     ): Promise<{ success: boolean; error?: ParsedApiError }> => {
       try {
-        await authApi.changePassword(currentPassword, newPassword, newPasswordConfirm);
+        if (platformEnabled) {
+          if (newPassword !== newPasswordConfirm) {
+            return {
+              success: false,
+              error: createParsedApiError({
+                title: '密码不一致',
+                message: '两次输入的新密码不一致。',
+                rawMessage: 'password_mismatch',
+                status: 400,
+                category: 'validation_error',
+              }),
+            };
+          }
+          await platformApi.changePassword(currentPassword, newPassword);
+        } else {
+          await authApi.changePassword(currentPassword, newPassword, newPasswordConfirm);
+        }
         return { success: true };
       } catch (err: unknown) {
         return { success: false, error: getParsedApiError(err) };
       }
     },
-    []
+    [platformEnabled]
   );
 
   const logout = useCallback(async () => {
     let logoutError: unknown = null;
     try {
-      await authApi.logout();
+      const results = await Promise.allSettled([
+        authApi.logout(),
+        ...(platformEnabled ? [platformApi.logout()] : []),
+      ]);
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed?.status === 'rejected') {
+        logoutError = failed.reason;
+      }
     } catch (err) {
       logoutError = err;
     } finally {
-      await fetchStatus();
+      await fetchStatus({ silent: true });
     }
 
     if (logoutError && getParsedApiError(logoutError).status !== 401) {
       throw logoutError;
     }
-  }, [fetchStatus]);
+  }, [fetchStatus, platformEnabled]);
 
   return (
     <AuthContext.Provider
@@ -137,12 +319,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         passwordSet,
         passwordChangeable,
         setupState,
+        platformEnabled,
+        registrationRequired: Boolean(platformStatus?.bootstrap_required),
+        machineCode,
+        accessInfo,
+        platformUser: platformStatus?.user ?? null,
         isLoading,
         loadError,
         login,
+        activateWithRegistrationCode,
+        startTrial,
         changePassword,
         logout,
-        refreshStatus: fetchStatus,
+        refreshStatus: () => fetchStatus(),
       }}
     >
       {children}
@@ -157,4 +346,8 @@ export function useAuth(): AuthContextValue {
     throw new Error('useAuth must be used within AuthProvider');
   }
   return ctx;
+}
+
+export function useOptionalAuth(): AuthContextValue | null {
+  return useContext(AuthContext);
 }

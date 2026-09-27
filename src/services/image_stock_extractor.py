@@ -100,8 +100,8 @@ def _normalize_code(raw: str) -> Optional[str]:
     # US stocks: 1-5 letters, optionally with . (e.g. BRK.B)
     if re.match(r"^[A-Z]{1,5}(\.[A-Z])?$", s):
         return s
-    # 尝试去除 SH/SZ 后缀
-    for suffix in (".SH", ".SZ", ".SS"):
+    # 尝试去除 SH/SZ/BJ 后缀
+    for suffix in (".SH", ".SZ", ".SS", ".BJ"):
         if s.endswith(suffix):
             base = s[: -len(suffix)].strip()
             if base.isdigit() and len(base) in (5, 6):

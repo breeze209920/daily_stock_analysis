@@ -95,8 +95,8 @@ const getVendorChunkName = (id: string): string | undefined => {
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  // VITE_API_TARGET 优先；否则默认连远程服务器（本地无后端时）
-  const apiTarget = env.VITE_API_TARGET || 'http://47.236.85.107:8000'
+  // VITE_API_TARGET 优先；否则默认连接本机后端。
+  const apiTarget = env.VITE_API_TARGET || 'http://127.0.0.1:8000'
   return {
   define: {
     __APP_PACKAGE_VERSION__: JSON.stringify(packageJson.version ?? '0.0.0'),
@@ -104,64 +104,44 @@ export default defineConfig(({ mode }) => {
   },
   plugins: [
     {
-      name: 'mock-api-fallback',
-      configureServer(server) {
-        server.middlewares.use((req, res, next) => {
-          if (req.url === '/api/v1/auth/status') {
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ authEnabled: true, loggedIn: false }));
-            return;
-          }
-          if (req.url === '/api/v1/system/config/setup/status') {
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ is_complete: false, status: 'needs_action', checks: [] }));
-            return;
-          }
-          if (req.url === '/api/v1/system/config') {
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ ui_language: 'zh-CN' }));
-            return;
-          }
-          if (req.url === '/api/v1/agent/skills') {
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ skills: [] }));
-            return;
-          }
-          if (req.url?.startsWith('/api/v1/history/market-review')) {
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ items: [], total: 0, hasMore: false }));
-            return;
-          }
-          if (req.url?.startsWith('/api/v1/history/stocks')) {
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ items: [], total: 0, hasMore: false }));
-            return;
-          }
-          // SSE 任务流：返回真正的 text/event-stream（含连接事件与心跳），
-          // 避免 EventSource 因收到 JSON MIME 而中断并陷入无休止重连。
-          if (req.url === '/api/v1/analysis/tasks/stream') {
-            res.writeHead(200, {
-              'Content-Type': 'text/event-stream',
-              'Cache-Control': 'no-cache',
-              'Connection': 'keep-alive',
-              'X-Accel-Buffering': 'no',
-            });
-            res.write('event: connected\ndata: {"message":"Connected to task stream"}\n\n');
-            const heartbeat = setInterval(() => {
-              res.write(`event: heartbeat\ndata: {"timestamp":${Date.now()}}\n\n`);
-            }, 5000);
-            req.on('close', () => clearInterval(heartbeat));
-            return;
-          }
-          if (req.url?.startsWith('/api/v1/analysis/tasks')) {
-            res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ tasks: [] }));
-            return;
-          }
-          // 其他 /api/ 请求：不拦截，透传给代理服务器
-          next();
-        });
-      }
+      name: 'strip-same-origin-crossorigin',
+      enforce: 'post',
+      transformIndexHtml(html) {
+        const withoutCrossorigin = html.replace(/\s+crossorigin(?==|\s|>)/g, '')
+        const moduleScript = withoutCrossorigin.match(
+          /<script type="module"[^>]*src="([^"]+)"[^>]*><\/script>/,
+        )
+        if (!moduleScript) {
+          return withoutCrossorigin
+        }
+        const entry = moduleScript[1]
+        const bootScript = `<script>
+          (function () {
+            function showBootError(error) {
+              var root = document.getElementById('root');
+              var message = error && (error.stack || error.message) ? (error.stack || error.message) : String(error || 'unknown error');
+              if (root) {
+                root.innerHTML = '<div style="padding:24px;font:14px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#fca5a5;background:#111;min-height:100vh">' +
+                  '<strong>应用启动失败</strong><pre style="white-space:pre-wrap;margin-top:12px">' +
+                  message.replace(/[&<>]/g, function (char) { return char === '&' ? '&amp;' : char === '<' ? '&lt;' : '&gt;'; }) +
+                  '</pre></div>';
+              }
+              console.error('Application boot failed', error);
+            }
+            function boot() {
+              import(${JSON.stringify(entry)}).catch(showBootError);
+            }
+            if (document.readyState === 'loading') {
+              document.addEventListener('DOMContentLoaded', boot, { once: true });
+            } else {
+              boot();
+            }
+          })();
+        </script>`
+        return withoutCrossorigin
+          .replace(moduleScript[0], '')
+          .replace('</body>', `${bootScript}</body>`)
+      },
     },
     tailwindcss(),
     react({
@@ -228,6 +208,9 @@ export default defineConfig(({ mode }) => {
     },
   },
   build: {
+    target: 'safari15',
+    cssTarget: 'safari15',
+    modulePreload: false,
     // 打包输出到项目根目录的 static 文件夹
     outDir: path.resolve(__dirname, '../../static'),
     emptyOutDir: true,

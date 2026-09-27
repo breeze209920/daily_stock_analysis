@@ -1,0 +1,663 @@
+# -*- coding: utf-8 -*-
+"""模拟撮合与订单服务：下单、撮合、持仓维护、T+1、成交记录。
+
+撮合口径
+    - 成交价：市价单按最新参考价；限价单需价格可达（买：参考价 ≤ 限价；卖：参考价 ≥ 限价），
+      成交价取参考价（不优于委托价）；
+    - 涨跌停/停牌：复用 ``src/core/price_limit.py`` + ``src/stock_platform/trading_rules.py``
+      的板块口径；一字板买不进/卖不出、停牌当日不成交 → 委托置为挂单等待下一根 bar；
+      价格越界 → 直接拒单；
+    - 费用：复用 ``src/core/trading_costs.py``（佣金双向、印花税仅卖出、最低佣金）；
+    - T+1：买入当日不可卖，``available_quantity`` 在下一个交易日开盘前由 ``roll_t_plus_one`` 解开。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+from decimal import Decimal
+from typing import Any, Optional
+
+from sqlalchemy import select
+
+from src.sim_trading.accounts import (
+    ZERO,
+    SimAccountError,
+    compute_equity,
+    freeze_cash,
+    get_account_row,
+    settle_buy,
+    settle_sell,
+    to_float,
+    to_money,
+)
+from src.sim_trading.constants import ORDER_SIDES, ORDER_TYPES
+from src.sim_trading.database import get_sim_database
+from src.sim_trading.models import (
+    SimAccount,
+    SimIntervention,
+    SimOrder,
+    SimPosition,
+    SimTrade,
+    iso_utc,
+    utcnow_naive,
+)
+from src.sim_trading.pricing import fetch_reference_bar, resolve_market, resolve_name
+
+# 一字板/停牌 → 挂单等待；越界 → 拒单
+_RETRY_BLOCK_REASONS = frozenset({"limit_up_sealed", "limit_down_sealed", "suspended"})
+
+
+class SimOrderError(SimAccountError):
+    pass
+
+
+def _json_dumps(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def serialize_order(row: SimOrder) -> dict[str, Any]:
+    return {
+        "id": int(row.id),
+        "account_id": int(row.account_id),
+        "symbol": row.symbol,
+        "name": row.name,
+        "market": row.market,
+        "side": row.side,
+        "order_type": row.order_type,
+        "quantity": float(row.quantity or 0.0),
+        "limit_price": to_float(row.limit_price),
+        "reference_price": to_float(row.reference_price),
+        "quantity_filled": float(row.quantity_filled or 0.0),
+        "avg_fill_price": to_float(row.avg_fill_price),
+        "fee": to_float(row.fee),
+        "realized_pnl": to_float(row.realized_pnl),
+        "status": row.status,
+        "source": row.source,
+        "strategy_id": row.strategy_id,
+        "reason": row.reason,
+        "error_message": row.error_message,
+        "created_at": iso_utc(row.created_at),
+        "updated_at": iso_utc(row.updated_at),
+        "filled_at": iso_utc(row.filled_at),
+    }
+
+
+def serialize_trade(row: SimTrade) -> dict[str, Any]:
+    return {
+        "id": int(row.id),
+        "account_id": int(row.account_id),
+        "order_id": row.order_id,
+        "symbol": row.symbol,
+        "name": row.name,
+        "side": row.side,
+        "price": to_float(row.price),
+        "quantity": float(row.quantity or 0.0),
+        "notional": to_float(row.notional),
+        "fee": to_float(row.fee),
+        "realized_pnl": to_float(row.realized_pnl),
+        "source": row.source,
+        "strategy_id": row.strategy_id,
+        "created_at": iso_utc(row.created_at),
+    }
+
+
+def serialize_position(row: SimPosition) -> dict[str, Any]:
+    quantity = float(row.quantity or 0.0)
+    last_price = to_float(row.last_price)
+    cost = to_float(row.avg_cost)
+    market_value = to_money(Decimal(str(last_price)) * Decimal(str(quantity)))
+    cost_value = to_money(Decimal(str(cost)) * Decimal(str(quantity)))
+    return {
+        "id": int(row.id),
+        "account_id": int(row.account_id),
+        "symbol": row.symbol,
+        "name": row.name,
+        "market": row.market,
+        "quantity": quantity,
+        "available_quantity": float(row.available_quantity or 0.0),
+        "frozen_quantity": float(row.frozen_quantity or 0.0),
+        "avg_cost": cost,
+        "last_price": last_price,
+        "market_value": to_float(market_value),
+        "unrealized_pnl": to_float(market_value - cost_value),
+        "pnl_pct": (round((last_price / cost - 1) * 100, 2) if cost > 0 else 0.0),
+        "realized_pnl": to_float(row.realized_pnl),
+        "updated_at": iso_utc(row.updated_at),
+    }
+
+
+def roll_t_plus_one(session, account: SimAccount, *, today: Optional[date] = None) -> bool:
+    """把持仓的当日不可卖数量解冻（T+1）。同一交易日只执行一次。"""
+    trade_day = (today or date.today()).isoformat()
+    if (account.last_roll_date or "") == trade_day:
+        return False
+    for position in session.scalars(
+        select(SimPosition).where(SimPosition.account_id == int(account.id))
+    ).all():
+        # 保留挂单卖出的冻结数量，避免 T+1 解冻把冻结一起抹掉
+        position.available_quantity = max(
+            0.0, float(position.quantity or 0.0) - float(position.frozen_quantity or 0.0)
+        )
+    account.last_roll_date = trade_day
+    return True
+
+
+class SimOrderService:
+    def __init__(self, database=None) -> None:
+        self._database = database or get_sim_database()
+
+    # ---- 查询 ----
+    def list_orders(
+        self,
+        *,
+        account_id: int,
+        user_id: int,
+        status: Optional[str] = None,
+        source: Optional[str] = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        with self._database.transaction() as session:
+            self._require_account(session, account_id=account_id, user_id=user_id)
+            query = select(SimOrder).where(SimOrder.account_id == int(account_id))
+            if status:
+                query = query.where(SimOrder.status == status)
+            if source:
+                query = query.where(SimOrder.source == source)
+            rows = list(
+                session.scalars(
+                    query.order_by(SimOrder.id.desc()).limit(max(1, min(int(limit), 1000)))
+                ).all()
+            )
+            return [serialize_order(row) for row in rows]
+
+    def list_trades(
+        self, *, account_id: int, user_id: int, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        with self._database.transaction() as session:
+            self._require_account(session, account_id=account_id, user_id=user_id)
+            rows = list(
+                session.scalars(
+                    select(SimTrade)
+                    .where(SimTrade.account_id == int(account_id))
+                    .order_by(SimTrade.id.desc())
+                    .limit(max(1, min(int(limit), 2000)))
+                ).all()
+            )
+            return [serialize_trade(row) for row in rows]
+
+    def list_positions(self, *, account_id: int, user_id: int) -> list[dict[str, Any]]:
+        with self._database.transaction() as session:
+            self._require_account(session, account_id=account_id, user_id=user_id)
+            rows = list(
+                session.scalars(
+                    select(SimPosition)
+                    .where(SimPosition.account_id == int(account_id))
+                    .order_by(SimPosition.symbol)
+                ).all()
+            )
+            return [serialize_position(row) for row in rows]
+
+    def list_interventions(
+        self, *, account_id: int, user_id: int, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        with self._database.transaction() as session:
+            self._require_account(session, account_id=account_id, user_id=user_id)
+            rows = list(
+                session.scalars(
+                    select(SimIntervention)
+                    .where(SimIntervention.account_id == int(account_id))
+                    .order_by(SimIntervention.id.desc())
+                    .limit(max(1, min(int(limit), 1000)))
+                ).all()
+            )
+            return [
+                {
+                    "id": int(row.id),
+                    "account_id": int(row.account_id),
+                    "strategy_id": row.strategy_id,
+                    "order_id": row.order_id,
+                    "actor": row.actor,
+                    "action": row.action,
+                    "detail_json": row.detail_json,
+                    "note": row.note,
+                    "created_at": iso_utc(row.created_at),
+                }
+                for row in rows
+            ]
+
+    # ---- 下单 ----
+    def place_order(
+        self,
+        *,
+        account_id: int,
+        user_id: int,
+        symbol: str,
+        side: str,
+        quantity: Any,
+        order_type: str = "market",
+        limit_price: Any = 0,
+        source: str = "manual",
+        strategy_id: Optional[int] = None,
+        reason: str = "",
+        note: str = "",
+        name: str = "",
+    ) -> dict[str, Any]:
+        clean_side = str(side or "").strip().lower()
+        clean_type = str(order_type or "market").strip().lower()
+        if clean_side not in ORDER_SIDES:
+            raise SimOrderError("invalid_side", f"不支持的买卖方向：{side}")
+        if clean_type not in ORDER_TYPES:
+            raise SimOrderError("invalid_order_type", f"不支持的委托类型：{order_type}")
+
+        qty = float(quantity or 0)
+        if qty <= 0:
+            raise SimOrderError("invalid_quantity", "委托数量必须大于 0")
+
+        code = str(symbol or "").strip()
+        if not code:
+            raise SimOrderError("invalid_symbol", "标的代码不能为空")
+        resolved_name = (name or "").strip() or resolve_name(code)
+
+        reference = fetch_reference_bar(code)
+        price = float(reference.get("price") or 0.0)
+        if price <= 0:
+            raise SimOrderError(
+                "no_market_data", f"{code} 取不到行情，无法下单（可稍后重试）", status_code=503
+            )
+
+        limit = to_money(limit_price)
+        with self._database.transaction(immediate=True) as session:
+            account = self._require_account(session, account_id=account_id, user_id=user_id)
+            roll_t_plus_one(session, account)
+
+            order = SimOrder(
+                account_id=account.id,
+                user_id=int(user_id),
+                symbol=code,
+                name=resolved_name,
+                market=resolve_market(code),
+                side=clean_side,
+                order_type=clean_type,
+                quantity=qty,
+                limit_price=limit,
+                reference_price=to_money(price),
+                status="pending",
+                source=source if source in {"auto", "manual"} else "manual",
+                strategy_id=strategy_id,
+                reason=(reason or "")[:255],
+            )
+            session.add(order)
+            session.flush()
+
+            # 冻结：买入冻资金，卖出冻数量
+            if clean_side == "buy":
+                reserved = self._estimate_reserved(clean_type, price, limit, qty)
+                if to_money(account.cash_available) < reserved:
+                    raise SimOrderError(
+                        "insufficient_cash",
+                        f"可用资金不足：需冻结约 {to_float(reserved)}，可用 {to_float(account.cash_available)}",
+                    )
+                freeze_cash(session, account, reserved, ref_id=order.id)
+                session.flush()
+            else:
+                position = self._require_position(session, account.id, code)
+                available = float(position.available_quantity or 0.0)
+                if available < qty:
+                    raise SimOrderError(
+                        "insufficient_position",
+                        f"可卖数量不足：需 {qty}，可卖 {available}（T+1 当日买入不可卖）",
+                    )
+                position.available_quantity = available - qty
+                position.frozen_quantity = float(position.frozen_quantity or 0.0) + qty
+                session.flush()
+
+            self._try_fill(session, account, order, reference)
+            session.flush()
+            if order.status == "filled":
+                # 人工成交同样落一条净值快照，保证净值曲线覆盖自动与人工两条链路
+                from src.sim_trading.performance import record_equity_snapshot
+
+                record_equity_snapshot(session, account)
+
+            if order.source == "manual":
+                self._record_intervention(
+                    session,
+                    account_id=account.id,
+                    order=order,
+                    actor="human",
+                    note=note,
+                )
+
+            result = serialize_order(order)
+            if order.status == "pending":
+                result["pending_hint"] = order.error_message
+            return result
+
+    # ---- 撤单 ----
+    def cancel_order(self, *, account_id: int, user_id: int, order_id: int, note: str = "") -> dict[str, Any]:
+        with self._database.transaction(immediate=True) as session:
+            account = self._require_account(session, account_id=account_id, user_id=user_id)
+            order = session.scalar(
+                select(SimOrder).where(
+                    SimOrder.id == int(order_id),
+                    SimOrder.account_id == account.id,
+                )
+            )
+            if order is None:
+                raise SimOrderError("order_not_found", "委托不存在", status_code=404)
+            if order.status not in {"pending", "partially_filled"}:
+                raise SimOrderError("order_not_cancellable", f"当前状态不可撤单：{order.status}")
+            self._release_frozen(session, account, order)
+            order.status = "cancelled"
+            order.updated_at = utcnow_naive()
+            if note:
+                order.error_message = note[:255]
+            session.flush()
+            if order.source == "manual":
+                self._record_intervention(
+                    session, account_id=account.id, order=order, actor="human", note=note or "人工撤单"
+                )
+            return serialize_order(order)
+
+    # ---- 挂单撮合（供自动操盘 tick 调用）----
+    def settle_pending_orders(self, *, account_id: int, user_id: int) -> dict[str, Any]:
+        filled: list[dict[str, Any]] = []
+        with self._database.transaction(immediate=True) as session:
+            account = self._require_account(session, account_id=account_id, user_id=user_id)
+            roll_t_plus_one(session, account)
+            orders = list(
+                session.scalars(
+                    select(SimOrder).where(
+                        SimOrder.account_id == account.id,
+                        SimOrder.status.in_(("pending", "partially_filled")),
+                    ).order_by(SimOrder.id)
+                ).all()
+            )
+            for order in orders:
+                reference = fetch_reference_bar(order.symbol)
+                self._try_fill(session, account, order, reference)
+                if order.status == "filled":
+                    filled.append(serialize_order(order))
+            session.flush()
+            if filled:
+                from src.sim_trading.performance import record_equity_snapshot
+
+                record_equity_snapshot(session, account)
+        return {"filled": filled, "filled_count": len(filled)}
+
+    def refresh_position_prices(self, *, account_id: int, user_id: int) -> list[dict[str, Any]]:
+        """用最新行情刷新持仓最新价（供净值与浮盈计算）。"""
+        with self._database.transaction(immediate=True) as session:
+            account = self._require_account(session, account_id=account_id, user_id=user_id)
+            positions = list(
+                session.scalars(
+                    select(SimPosition).where(SimPosition.account_id == account.id)
+                ).all()
+            )
+            for position in positions:
+                reference = fetch_reference_bar(position.symbol)
+                price = float(reference.get("price") or 0.0)
+                if price > 0:
+                    position.last_price = to_money(price)
+            session.flush()
+            return [serialize_position(row) for row in positions]
+
+    def account_snapshot(self, *, account_id: int, user_id: int) -> dict[str, Any]:
+        from src.sim_trading.accounts import serialize_account
+
+        with self._database.transaction() as session:
+            account = self._require_account(session, account_id=account_id, user_id=user_id)
+            return serialize_account(account, compute_equity(session, account))
+
+    # ---- 内部 ----
+    def _require_account(self, session, *, account_id: int, user_id: int) -> SimAccount:
+        account = get_account_row(session, account_id)
+        if account is None or int(account.user_id or 0) != int(user_id):
+            raise SimOrderError("account_not_found", "模拟账户不存在", status_code=404)
+        return account
+
+    def _require_position(self, session, account_id: int, symbol: str) -> SimPosition:
+        position = session.scalar(
+            select(SimPosition).where(
+                SimPosition.account_id == int(account_id),
+                SimPosition.symbol == str(symbol),
+            )
+        )
+        if position is None:
+            raise SimOrderError("insufficient_position", f"当前无 {symbol} 持仓，无法卖出")
+        return position
+
+    @staticmethod
+    def _estimate_reserved(order_type: str, price: float, limit: Decimal, qty: float) -> Decimal:
+        from src.sim_trading.accounts import estimate_buy_cost
+
+        if order_type == "limit" and limit > 0:
+            return estimate_buy_cost(limit, qty)
+        return estimate_buy_cost(price, qty)
+
+    def _try_fill(
+        self,
+        session,
+        account: SimAccount,
+        order: SimOrder,
+        reference: dict[str, float],
+    ) -> None:
+        ref_price = float(reference.get("price") or 0.0)
+        if ref_price <= 0:
+            order.status = "pending"
+            order.error_message = "行情不可用，待重试"
+            return
+
+        fill_price = self._resolve_fill_price(order, ref_price)
+        if fill_price is None:
+            order.status = "pending"
+            order.error_message = (
+                f"限价未达（参考价 {ref_price:.2f}）" if order.order_type == "limit" else "等待成交"
+            )
+            return
+
+        block = self._block_reason(order, fill_price, reference)
+        if block is not None:
+            if block in _RETRY_BLOCK_REASONS:
+                order.status = "pending"
+                order.error_message = f"暂不可成交（{block}），等待下一根 bar"
+                return
+            order.status = "rejected"
+            order.error_message = f"撮合拦截：{block}"
+            self._release_frozen(session, account, order)
+            return
+
+        self._apply_fill(session, account, order, fill_price)
+
+    @staticmethod
+    def _resolve_fill_price(order: SimOrder, ref_price: float) -> Optional[float]:
+        if order.order_type != "limit":
+            return ref_price
+        limit = float(to_money(order.limit_price))
+        if limit <= 0:
+            return ref_price
+        if order.side == "buy":
+            return ref_price if ref_price <= limit + 1e-6 else None
+        return ref_price if ref_price >= limit - 1e-6 else None
+
+    @staticmethod
+    def _block_reason(order: SimOrder, fill_price: float, reference: dict[str, float]) -> Optional[str]:
+        from src.stock_platform.trading_rules import block_reason, resolve_limits
+
+        up_limit, down_limit = resolve_limits(
+            market=order.market,
+            symbol=order.symbol,
+            prev_close=reference.get("prev_close"),
+            name=order.name,
+        )
+        return block_reason(
+            side=order.side,
+            reference_price=fill_price,
+            up_limit=up_limit,
+            down_limit=down_limit,
+            high=reference.get("high"),
+            low=reference.get("low"),
+            volume=reference.get("volume"),
+        )
+
+    def _apply_fill(
+        self, session, account: SimAccount, order: SimOrder, fill_price: float
+    ) -> None:
+        qty = float(order.quantity or 0.0) - float(order.quantity_filled or 0.0)
+        if qty <= 0:
+            return
+        realized = ZERO
+        if order.side == "buy":
+            reserved = self._estimate_reserved(
+                order.order_type, fill_price, to_money(order.limit_price), qty
+            )
+            fee = settle_buy(
+                session, account, reserved=reserved, price=fill_price, quantity=qty,
+                ref_id=order.id,
+            )
+            self._apply_buy_position(session, account.id, order, fill_price, qty)
+            notional = to_money(Decimal(str(fill_price)) * Decimal(str(qty)))
+        else:
+            position = self._require_position(session, account.id, order.symbol)
+            avg_cost = to_float(position.avg_cost)
+            fee, proceeds = settle_sell(
+                session, account, price=fill_price, quantity=qty, ref_id=order.id
+            )
+            notional = to_money(Decimal(str(fill_price)) * Decimal(str(qty)))
+            realized = to_money(
+                Decimal(str(fill_price - avg_cost)) * Decimal(str(qty)) - fee
+            )
+            self._apply_sell_position(session, position, fill_price, qty, realized)
+
+        order.quantity_filled = float(order.quantity_filled or 0.0) + qty
+        order.avg_fill_price = to_money(fill_price)
+        order.fee = to_money(order.fee + fee)
+        if realized != ZERO:
+            order.realized_pnl = to_money(order.realized_pnl + realized)
+            account.realized_pnl = to_money(account.realized_pnl + realized)
+        order.status = "filled"
+        order.filled_at = utcnow_naive()
+        order.error_message = ""
+
+        session.add(
+            SimTrade(
+                account_id=account.id,
+                order_id=order.id,
+                symbol=order.symbol,
+                name=order.name,
+                side=order.side,
+                price=to_money(fill_price),
+                quantity=qty,
+                notional=notional,
+                fee=fee,
+                realized_pnl=realized,
+                source=order.source,
+                strategy_id=order.strategy_id,
+            )
+        )
+
+    def _apply_buy_position(
+        self, session, account_id: int, order: SimOrder, fill_price: float, qty: float
+    ) -> None:
+        position = session.scalar(
+            select(SimPosition).where(
+                SimPosition.account_id == int(account_id),
+                SimPosition.symbol == order.symbol,
+            )
+        )
+        if position is None:
+            position = SimPosition(
+                account_id=int(account_id),
+                symbol=order.symbol,
+                name=order.name,
+                market=order.market,
+                quantity=0.0,
+                available_quantity=0.0,  # T+1：当日买入不可卖
+                frozen_quantity=0.0,
+                avg_cost=ZERO,
+                last_price=to_money(fill_price),
+            )
+            session.add(position)
+        old_qty = float(position.quantity or 0.0)
+        new_qty = old_qty + qty
+        old_cost = to_money(position.avg_cost) * Decimal(str(old_qty))
+        position.avg_cost = to_money(
+            (old_cost + to_money(Decimal(str(fill_price)) * Decimal(str(qty))))
+            / Decimal(str(new_qty))
+        )
+        position.quantity = new_qty
+        position.last_price = to_money(fill_price)
+        if not position.name:
+            position.name = order.name
+
+    def _apply_sell_position(
+        self,
+        session,
+        position: SimPosition,
+        fill_price: float,
+        qty: float,
+        realized: Decimal,
+    ) -> None:
+        position.quantity = float(position.quantity or 0.0) - qty
+        position.frozen_quantity = max(0.0, float(position.frozen_quantity or 0.0) - qty)
+        position.last_price = to_money(fill_price)
+        position.realized_pnl = to_money(position.realized_pnl + realized)
+        if position.quantity <= 1e-9:
+            session.delete(position)
+
+    def _release_frozen(self, session, account: SimAccount, order: SimOrder) -> None:
+        from src.sim_trading.accounts import _apply_cash_delta  # noqa: PLC0415
+
+        if order.side == "buy":
+            reserved = self._estimate_reserved(
+                order.order_type,
+                to_float(order.reference_price),
+                to_money(order.limit_price),
+                float(order.quantity or 0.0),
+            )
+            _apply_cash_delta(
+                session, account, event_type="unfreeze", amount=reserved,
+                frozen_delta=-reserved, ref_type="order", ref_id=order.id,
+                note="撤单/拒单解冻资金",
+            )
+        else:
+            position = session.scalar(
+                select(SimPosition).where(
+                    SimPosition.account_id == int(account.id),
+                    SimPosition.symbol == order.symbol,
+                )
+            )
+            if position is not None:
+                qty = float(order.quantity or 0.0) - float(order.quantity_filled or 0.0)
+                position.frozen_quantity = max(0.0, float(position.frozen_quantity or 0.0) - qty)
+                position.available_quantity = float(position.available_quantity or 0.0) + max(qty, 0.0)
+
+    @staticmethod
+    def _record_intervention(
+        session,
+        *,
+        account_id: int,
+        order: SimOrder,
+        actor: str,
+        note: str = "",
+    ) -> None:
+        session.add(
+            SimIntervention(
+                account_id=int(account_id),
+                strategy_id=order.strategy_id,
+                order_id=order.id,
+                actor=actor,
+                action=f"{order.side}:{order.status}",
+                detail_json=_json_dumps(
+                    {
+                        "symbol": order.symbol,
+                        "side": order.side,
+                        "quantity": float(order.quantity or 0.0),
+                        "status": order.status,
+                        "source": order.source,
+                    }
+                ),
+                note=(note or "")[:255],
+            )
+        )

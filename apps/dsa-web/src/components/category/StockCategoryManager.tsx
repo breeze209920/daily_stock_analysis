@@ -422,6 +422,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
       footer={null}
       width={960}
       destroyOnClose
+      size="large"
       className="stock-category-manager-modal"
     >
       <Tabs

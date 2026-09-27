@@ -560,6 +560,15 @@ def get_history_detail(
             meta=meta,
             summary=summary,
             strategy=strategy,
+            comprehensive_analysis=(
+                raw_result.get("comprehensive_analysis")
+                or (
+                    context_snapshot.get("enhanced_context", {}).get("comprehensive_analysis")
+                    if isinstance(context_snapshot, dict)
+                    and isinstance(context_snapshot.get("enhanced_context"), dict)
+                    else None
+                )
+            ),
             details=details
         )
 

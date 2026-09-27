@@ -30,18 +30,7 @@
 提示：优先级数字越小越优先，同优先级按初始化顺序排列
 """
 
-from .akshare_fetcher import AkshareFetcher, is_hk_stock_code
-from .alphavantage_fetcher import AlphaVantageFetcher
-from .baostock_fetcher import BaostockFetcher
-from .base import BaseFetcher, DataFetcherManager
-from .efinance_fetcher import EfinanceFetcher
-from .finnhub_fetcher import FinnhubFetcher
-from .longbridge_fetcher import LongbridgeFetcher
-from .pytdx_fetcher import PytdxFetcher
-from .tencent_fetcher import TencentFetcher
-from .tushare_fetcher import TushareFetcher
-from .us_index_mapping import US_INDEX_MAPPING, get_us_index_yf_symbol, is_us_index_code, is_us_stock_code
-from .yfinance_fetcher import YfinanceFetcher
+from importlib import import_module
 
 __all__ = [
     'BaseFetcher',
@@ -62,3 +51,33 @@ __all__ = [
     'get_us_index_yf_symbol',
     'US_INDEX_MAPPING',
 ]
+
+_LAZY_EXPORTS = {
+    'BaseFetcher': ('.base', 'BaseFetcher'),
+    'DataFetcherManager': ('.base', 'DataFetcherManager'),
+    'EfinanceFetcher': ('.efinance_fetcher', 'EfinanceFetcher'),
+    'TencentFetcher': ('.tencent_fetcher', 'TencentFetcher'),
+    'AkshareFetcher': ('.akshare_fetcher', 'AkshareFetcher'),
+    'TushareFetcher': ('.tushare_fetcher', 'TushareFetcher'),
+    'PytdxFetcher': ('.pytdx_fetcher', 'PytdxFetcher'),
+    'BaostockFetcher': ('.baostock_fetcher', 'BaostockFetcher'),
+    'YfinanceFetcher': ('.yfinance_fetcher', 'YfinanceFetcher'),
+    'LongbridgeFetcher': ('.longbridge_fetcher', 'LongbridgeFetcher'),
+    'FinnhubFetcher': ('.finnhub_fetcher', 'FinnhubFetcher'),
+    'AlphaVantageFetcher': ('.alphavantage_fetcher', 'AlphaVantageFetcher'),
+    'is_us_index_code': ('.us_index_mapping', 'is_us_index_code'),
+    'is_us_stock_code': ('.us_index_mapping', 'is_us_stock_code'),
+    'is_hk_stock_code': ('.akshare_fetcher', 'is_hk_stock_code'),
+    'get_us_index_yf_symbol': ('.us_index_mapping', 'get_us_index_yf_symbol'),
+    'US_INDEX_MAPPING': ('.us_index_mapping', 'US_INDEX_MAPPING'),
+}
+
+
+def __getattr__(name: str):
+    export = _LAZY_EXPORTS.get(name)
+    if export is None:
+        raise AttributeError(name)
+    module_name, attribute = export
+    value = getattr(import_module(module_name, package=__name__), attribute)
+    globals()[name] = value
+    return value

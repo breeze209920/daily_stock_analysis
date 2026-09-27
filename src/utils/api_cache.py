@@ -15,16 +15,21 @@ def api_cache(expire: int = 60):
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         async def wrapper(*args, **kwargs) -> Any:
+            redis_unavailable = False
             if not getattr(redis_manager, "is_initialized", False):
                 try:
                     await redis_manager.initialize()
                 except Exception as e:
                     logger.warning(f"Redis not initialized and failed to init: {e}")
-                    import inspect
-                    if inspect.iscoroutinefunction(func):
-                        return await func(*args, **kwargs)
-                    else:
-                        return func(*args, **kwargs)
+                    redis_unavailable = True
+
+            # Execute outside the Redis exception handler so its connection error is
+            # not attached as __context__ to the endpoint's real exception.
+            if redis_unavailable:
+                import inspect
+                if inspect.iscoroutinefunction(func):
+                    return await func(*args, **kwargs)
+                return func(*args, **kwargs)
 
             # Generate cache key based on function name and args
             key_parts = [func.__name__]

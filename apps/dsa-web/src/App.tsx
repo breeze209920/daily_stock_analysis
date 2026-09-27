@@ -12,28 +12,56 @@ import { UiLanguageProvider, useUiLanguage } from './contexts/UiLanguageContext'
 import { useAgentChatStore } from './stores/agentChatStore';
 import { DebugConsole } from './components/common/DebugConsole';
 import { MessageContainer } from './components/common/Message';
+import { DataTooltipProvider } from './components/common/DataTooltipProvider';
 import { TodayRecommendWidget } from './components/dashboard/TodayRecommendWidget';
 import { RobotFloatingWidget } from './components/robot/RobotFloatingWidget';
 import { WeightTrendLogFloatingWidget } from './components/floating/WeightTrendLogFloatingWidget';
+import { WebBrowserDeviceNotice } from './components/tasks/WebBrowserDeviceNotice';
+import { useSyncManager } from './hooks/useSyncManager';
+import { useActivityTracker } from './hooks/useActivityTracker';
 import './App.css';
 
-const HomePage = lazy(() => import('./pages/HomePage'));
-const BacktestPage = lazy(() => import('./pages/BacktestPage'));
-const SettingsPage = lazy(() => import('./pages/SettingsPage'));
-const LoginPage = lazy(() => import('./pages/LoginPage'));
-const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
-const ChatPage = lazy(() => import('./pages/ChatPage'));
-const PortfolioPage = lazy(() => import('./pages/PortfolioPage'));
-const DecisionSignalsPage = lazy(() => import('./pages/DecisionSignalsPage'));
-const AlertsPage = lazy(() => import('./pages/AlertsPage'));
-const TokenUsagePage = lazy(() => import('./pages/TokenUsagePage'));
-const StockScreeningPage = lazy(() => import('./pages/StockScreeningPage'));
-const AgentWorkflowsPage = lazy(() => import('./pages/AgentWorkflowsPage').then(m => ({ default: m.AgentWorkflowsPage })));
-const TradingPlaybookPage = lazy(() => import('./pages/TradingPlaybookPage'));
-const ShadowTradingPage = lazy(() => import('./pages/ShadowTradingPage'));
-const RobotDashboardPage = lazy(() => import('./pages/RobotDashboardPage').then(module => ({ default: module.RobotDashboardPage })));
-const GridStrategyPage = lazy(() => import('./pages/GridStrategyPage').then(module => ({ default: module.GridStrategyPage })));
-const ServerFilesPage = lazy(() => import('./pages/ServerFilesPage').then(module => ({ default: module.ServerFilesPage })));
+const CHUNK_RELOAD_KEY = 'dsa:route-chunk-reload-at';
+const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
+
+const lazyPage = (loader: () => Promise<{ default: React.ComponentType<any> }>) => lazy(async () => {
+  try {
+    return await loader();
+  } catch (error) {
+    if (typeof window !== 'undefined') {
+      const now = Date.now();
+      const lastReloadAt = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
+      if (!Number.isFinite(lastReloadAt) || now - lastReloadAt > CHUNK_RELOAD_COOLDOWN_MS) {
+        window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+        window.location.reload();
+        return await new Promise<never>(() => undefined);
+      }
+    }
+    throw error;
+  }
+});
+
+const HomePage = lazyPage(() => import('./pages/HomePage'));
+const BacktestPage = lazyPage(() => import('./pages/BacktestPage'));
+const SettingsPage = lazyPage(() => import('./pages/SettingsPage'));
+const LoginPage = lazyPage(() => import('./pages/LoginPage'));
+const NotFoundPage = lazyPage(() => import('./pages/NotFoundPage'));
+const ChatPage = lazyPage(() => import('./pages/ChatPage'));
+const PortfolioPage = lazyPage(() => import('./pages/PortfolioPage'));
+const DecisionSignalsPage = lazyPage(() => import('./pages/DecisionSignalsPage'));
+const AlertsPage = lazyPage(() => import('./pages/AlertsPage'));
+const NewStockPage = lazyPage(() => import('./pages/NewStockPage'));
+const TokenUsagePage = lazyPage(() => import('./pages/TokenUsagePage'));
+const StockScreeningPage = lazyPage(() => import('./pages/StockScreeningPage'));
+const AgentWorkflowsPage = lazyPage(() => import('./pages/AgentWorkflowsPage').then(m => ({ default: m.AgentWorkflowsPage })));
+const TradingPlaybookPage = lazyPage(() => import('./pages/TradingPlaybookPage'));
+const ShadowTradingPage = lazyPage(() => import('./pages/ShadowTradingPage'));
+const RobotDashboardPage = lazyPage(() => import('./pages/RobotDashboardPage').then(module => ({ default: module.RobotDashboardPage })));
+const GridStrategyPage = lazyPage(() => import('./pages/GridStrategyPage').then(module => ({ default: module.GridStrategyPage })));
+const ServerFilesPage = lazyPage(() => import('./pages/ServerFilesPage').then(module => ({ default: module.ServerFilesPage })));
+const TradingPlatformPage = lazyPage(() => import('./pages/TradingPlatformPage'));
+const SimTradingPage = lazyPage(() => import('./pages/SimTradingPage'));
+const ToolsPage = lazyPage(() => import('./pages/ToolsPage'));
 
 /** 全局筛选任务监听：仅登录后挂载，避免未登录时每 5s 轮询触发 401 风暴 */
 const AuthAwareTaskWatcher: React.FC = () => {
@@ -46,6 +74,29 @@ const AuthAwareTodayRecommend: React.FC = () => {
   const { authEnabled, loggedIn, isLoading } = useAuth();
   if (isLoading || (authEnabled && !loggedIn)) return null;
   return <TodayRecommendWidget />;
+};
+
+const AuthAwareWidget: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { authEnabled, loggedIn, isLoading } = useAuth();
+  if (isLoading || (authEnabled && !loggedIn)) return null;
+  return <>{children}</>;
+};
+
+const SyncManager: React.FC<{ pathname: string }> = ({ pathname }) => {
+  useSyncManager();
+  const { track } = useActivityTracker();
+  // 页面浏览自动埋点
+  useEffect(() => {
+    track({ activity_type: 'view_page', target: pathname, title: pathname });
+  }, [pathname, track]);
+  return null;
+};
+
+const resolveLoginRedirect = (search: string): string => {
+  const rawRedirect = new URLSearchParams(search).get('redirect') ?? '';
+  return rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
+    ? rawRedirect
+    : '/';
 };
 
 const AppContent: React.FC = () => {
@@ -91,7 +142,7 @@ const AppContent: React.FC = () => {
   }
 
   if (location.pathname === '/login') {
-    return <Navigate to="/" replace />;
+    return <Navigate to={resolveLoginRedirect(location.search)} replace />;
   }
 
   return (
@@ -99,24 +150,29 @@ const AppContent: React.FC = () => {
       <Route
         element={(
           <Shell>
+            <SyncManager pathname={location.pathname} />
             <RouteOutletBoundary />
           </Shell>
         )}
       >
         <Route path="/" element={<HomePage />} />
         <Route path="/chat" element={<ChatPage />} />
-        <Route path="/portfolio" element={<PortfolioPage />} />
+        <Route path="/portfolio" element={<PortfolioPage initialMainTab="tactical" />} />
         <Route path="/decision-signals" element={<DecisionSignalsPage />} />
         <Route path="/screening" element={<StockScreeningPage />} />
         <Route path="/workflows" element={<AgentWorkflowsPage />} />
         <Route path="/backtest" element={<BacktestPage />} />
         <Route path="/alerts" element={<AlertsPage />} />
+        <Route path="/ipo" element={<NewStockPage />} />
         <Route path="/usage" element={<TokenUsagePage />} />
         <Route path="/playbook" element={<TradingPlaybookPage />} />
         <Route path="/grid" element={<GridStrategyPage />} />
         <Route path="/shadow-trading" element={<ShadowTradingPage />} />
         <Route path="/robot-dashboard" element={<RobotDashboardPage />} />
         <Route path="/server-files" element={<ServerFilesPage />} />
+        <Route path="/trading-platform" element={<TradingPlatformPage />} />
+        <Route path="/sim" element={<SimTradingPage />} />
+        <Route path="/tools" element={<ToolsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
@@ -129,13 +185,17 @@ const App: React.FC = () => {
     <UiLanguageProvider>
       <Router>
         <DebugConsole />
+        <WebBrowserDeviceNotice mode="modal" />
         <AuthProvider>
           <GlobalAlertModal />
           <MessageContainer />
+          <DataTooltipProvider />
           <AuthAwareTaskWatcher />
           <AuthAwareTodayRecommend />
-          <RobotFloatingWidget />
-          <WeightTrendLogFloatingWidget />
+          <AuthAwareWidget>
+            <RobotFloatingWidget />
+            <WeightTrendLogFloatingWidget />
+          </AuthAwareWidget>
           <AppContent />
         </AuthProvider>
       </Router>

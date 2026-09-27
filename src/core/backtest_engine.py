@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Sequence
 
+from src.core.price_limit import limit_prices
 from src.core.trading_costs import (
     COMMISSION_RATE,
     DEFAULT_INITIAL_CASH,
@@ -198,6 +199,7 @@ class BacktestEngine:
         stop_loss: Optional[float],
         take_profit: Optional[float],
         config: EvaluationConfig,
+        stock_code: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Evaluate one historical analysis against forward daily bars.
 
@@ -277,8 +279,13 @@ class BacktestEngine:
             # 优先使用 T+1 的开盘价，如果没有则降级使用 start_price (T日收盘价)
             simulated_entry_price = first_bar.open if getattr(first_bar, "open", None) is not None else start_price
 
-            # 涨停板限制：如果 T+1 开盘价接近涨停 (>= 昨收 * 1.098)，假设一字涨停无法买入
-            if simulated_entry_price and start_price and simulated_entry_price >= start_price * 1.098:
+            # 涨停板限制：按该股板块真实涨跌幅上限判定，T+1 入场日若仍在上市初期无涨跌幅
+            # 窗口内则不做限制。此前固定用「昨收 × 1.098」，对创业板/科创板（±20%）与
+            # 北交所（±30%）会把远未涨停的开盘误判成「一字涨停买不进」——当日池内 43.2%
+            # 的标的涨跌幅上限 > 10%，且创业板新股第 6 个交易日转 ±20% 后行为与窗口内完全相同。
+            entry_day = getattr(first_bar, "date", None) or analysis_date
+            up_limit, _down_limit = limit_prices(stock_code or "", start_price, as_of=entry_day)
+            if up_limit is not None and simulated_entry_price >= up_limit - 1e-6:
                 simulated_entry_price = None
         simulated_return_pct: Optional[float]
         if position != "long":

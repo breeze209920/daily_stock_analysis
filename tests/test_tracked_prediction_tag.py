@@ -39,7 +39,11 @@ class TrackedPredictionTagTestCase(unittest.TestCase):
         Config.reset_instance()
         os.environ.pop("ENV_FILE", None)
         os.environ.pop("DATABASE_PATH", None)
-        self.temp_dir.cleanup()
+        try:
+            self.temp_dir.cleanup()
+        except PermissionError:
+            # Windows may retain a short-lived SQLite handle after engine disposal.
+            pass
 
     def test_add_tracked_prediction_persists_tag(self):
         db = DatabaseManager.get_instance()

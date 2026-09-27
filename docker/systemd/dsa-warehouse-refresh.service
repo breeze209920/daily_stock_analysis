@@ -1,0 +1,16 @@
+[Unit]
+Description=Daily Stock Analysis full-market warehouse incremental refresh
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=-/root/daily_stock_analysis/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+ExecStart=/root/daily_stock_analysis/.venv/bin/python /root/daily_stock_analysis/scripts/build_daily_warehouse.py --incremental --workers 16 --retry-attempts 2 --retry-delay 5
+TimeoutStartSec=7200
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6

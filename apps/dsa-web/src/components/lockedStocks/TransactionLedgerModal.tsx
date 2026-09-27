@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Modal, Form, Input, Button, Table, notification, Tag, Typography, Space } from '../common';
 import { lockedStocksApi, type LockedStock, type LockedStockTransaction } from '../../api/lockedStocks';
 import { calcTradeFee, formatMoney } from '../../utils/portfolioFormat';
+import { formatLocalDateTime } from '../../utils/format';
 import { addPriceAlert, getStockPriceAlerts, removePriceAlert, type PriceAlertConfig } from '../../hooks/usePriceAlert';
 import { useT0Store } from '../../stores/t0Store';
 
@@ -157,7 +158,7 @@ export const TransactionLedgerModal: React.FC<TransactionLedgerModalProps> = ({ 
   };
 
   const columns = [
-    { title: '时间', dataIndex: 'trade_date', render: (val: string) => new Date(val).toLocaleString() },
+    { title: '时间', dataIndex: 'trade_date', render: (val: string) => formatLocalDateTime(val) },
     { title: '类型', dataIndex: 'transaction_type', render: (val: string) => val === 'buy' ? <Tag color="red">买入(做多)</Tag> : <Tag color="green">卖出(平仓)</Tag> },
     { title: '价格', dataIndex: 'price', render: (val: number) => formatMoney(val) },
     { title: '数量', dataIndex: 'volume' },

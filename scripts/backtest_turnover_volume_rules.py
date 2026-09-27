@@ -27,13 +27,17 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 WAREHOUSE = ROOT / "data" / "warehouse.duckdb"
-A_SHARE_RE = "^(60|00|30|68|8|4|9)[0-9]+$"
+# 沪深京 A 股口径：600/601/603/605、000/001/002/003、300/301、688/689，
+# 以及北交所 43x/83x/87x/88x/92x（±30% 涨跌幅，2026 起纳入统一全市场口径）。
+# 仍不含 900xxx 沪 B 股（外币计价、与 A 股口径不可比）。
+# 原正则 "^(60|00|30|68|8|4|9)[0-9]+$" 的 8/4/9 分支会把 900xxx 沪 B 与非 A 股一并纳入。
+A_SHARE_RE = "^(60|00|30|68|43|83|87|88|92)[0-9]+$"
 HORIZONS = (1, 3, 5)
 
 
 def load_samples(db_path: Path, limit_stocks: int | None = None,
                  min_date: str | None = None) -> pd.DataFrame:
-    """拉取 A 股日线样本（含 120 日位置与前瞻收益，无未来函数）。"""
+    """拉取沪深京 A 股日线样本（含 120 日位置与前瞻收益，无未来函数）。"""
     con = duckdb.connect(str(db_path), read_only=True)
     cond = f"code ~ '{A_SHARE_RE}'"
     if min_date:
@@ -124,7 +128,7 @@ def render_md(res: pd.DataFrame) -> str:
     lines = [
         "# 换手率×量比交叉（四条铁律）历史命中回测",
         "",
-        "- 数据源：`data/warehouse.duckdb` daily_bars（A 股，120 日位置窗口）",
+        "- 数据源：`data/warehouse.duckdb` daily_bars（沪深京 A 股，含北交所，120 日位置窗口）",
         f"- 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}",
         f"- 样本：{int(res[res['scenario'] == '全样本基线']['n'].iloc[0])} 条日线观测（stock×date）",
         "- 口径：`turnover_rate`（Baostock 覆盖）+ `volume_ratio`（当日量/前5日均量 shift1）+ 120 日高低位置",

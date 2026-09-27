@@ -120,7 +120,7 @@ export const PortfolioImportPanel: React.FC<PortfolioImportPanelProps> = ({
               onChange={(e) => setCsvFile(e.target.files && e.target.files[0] ? e.target.files[0] : null)} />
           </label>
         </div>
-        <div className="flex items-center gap-2 text-xs text-secondary">
+        <div className="flex items-center gap-2 text-xs text-secondary-text">
           <input id="csv-dry-run" type="checkbox" checked={csvDryRun} onChange={(e) => setCsvDryRun(e.target.checked)} />
           <label htmlFor="csv-dry-run">仅预演（不写入）</label>
         </div>

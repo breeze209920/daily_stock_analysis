@@ -21,6 +21,7 @@ RUNTIME_SCHEDULER_RUN_IMMEDIATELY_ENV = "DSA_RUNTIME_SCHEDULER_RUN_IMMEDIATELY"
 RUNTIME_SCHEDULER_SUPPRESS_START_ENV = "DSA_RUNTIME_SCHEDULER_SUPPRESS_START"
 RUNTIME_SCHEDULER_ARGS_ENV = "DSA_RUNTIME_SCHEDULER_ARGS"
 _RUNTIME_ANALYSIS_LOCK = threading.Lock()
+_WAREHOUSE_REFRESH_LOCK = threading.Lock()
 SCHEDULE_ARGS_OVERRIDE_KEYS = {
     "no_notify",
     "no_market_review",
@@ -273,20 +274,26 @@ class RuntimeSchedulerService:
         raw_time = str(getattr(config, "warehouse_refresh_time", "15:35") or "15:35").strip()
         return normalize_schedule_times([raw_time], fallback_time="15:35")
 
-    def _run_warehouse_refresh_once(self) -> None:
+    def _run_warehouse_refresh_once(self, *, allow_non_trading_day: bool = False) -> None:
         """盘后自动刷新 warehouse.duckdb（增量短窗口 + Baostock 换手率覆盖）。
 
-        非交易日直接跳过；任务较重，放入后台线程执行，避免阻塞调度循环。
+        非交易日默认跳过；启动补跑会显式允许非交易日，以补齐上一交易日数据。
+        任务较重，放入后台线程执行，避免阻塞调度循环。
         """
         try:
             from src.core.trading_calendar import is_market_open
 
-            try:
-                if not is_market_open("cn", date.today()):
-                    logger.info("[RuntimeScheduler] 非交易日，跳过数据仓盘后刷新")
-                    return
-            except Exception as exc:  # noqa: BLE001 - 交易日历异常时 fail-open 继续
-                logger.warning("[RuntimeScheduler] 交易日判断失败，按交易日处理: %s", exc)
+            if not allow_non_trading_day:
+                try:
+                    if not is_market_open("cn", date.today()):
+                        logger.info("[RuntimeScheduler] 非交易日，跳过数据仓盘后刷新")
+                        return
+                except Exception as exc:  # noqa: BLE001 - 交易日历异常时 fail-open 继续
+                    logger.warning("[RuntimeScheduler] 交易日判断失败，按交易日处理: %s", exc)
+
+            if not _WAREHOUSE_REFRESH_LOCK.acquire(blocking=False):
+                logger.info("[RuntimeScheduler] 数据仓刷新已在运行，跳过重复任务")
+                return
 
             def _job() -> None:
                 try:
@@ -294,17 +301,106 @@ class RuntimeSchedulerService:
 
                     cfg = self._config_provider()
                     workers = int(getattr(cfg, "warehouse_refresh_workers", 8) or 8)
-                    result = run_incremental_refresh(workers=workers)
+                    retry_attempts = int(
+                        getattr(cfg, "warehouse_refresh_retry_attempts", 2) or 0
+                    )
+                    retry_base_delay = float(
+                        getattr(cfg, "warehouse_refresh_retry_base_delay", 2.0) or 0.0
+                    )
+                    result = run_incremental_refresh(
+                        workers=workers,
+                        retry_attempts=retry_attempts,
+                        retry_base_delay=retry_base_delay,
+                    )
                     logger.info(
-                        "[RuntimeScheduler] 数据仓盘后刷新完成: ok=%s fail=%s bars=%s",
-                        result.get("ok"), result.get("fail"), result.get("bars"),
+                        "[RuntimeScheduler] 数据仓盘后刷新完成: ok=%s fail=%s retry_ok=%s bars=%s",
+                        result.get("ok"),
+                        result.get("fail"),
+                        result.get("retry_ok"),
+                        result.get("bars"),
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.exception("[RuntimeScheduler] 数据仓盘后刷新失败: %s", exc)
+                finally:
+                    _WAREHOUSE_REFRESH_LOCK.release()
+
+            try:
+                self._run_in_background_thread(_job)
+            except Exception:
+                _WAREHOUSE_REFRESH_LOCK.release()
+                raise
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("[RuntimeScheduler] 数据仓盘后刷新启动失败: %s", exc)
+
+    def _maybe_schedule_warehouse_catch_up(self, config: Config) -> None:
+        """服务启动后，仅在仓库未覆盖目标交易日时补跑一次增量刷新。"""
+        if not bool(getattr(config, "warehouse_refresh_enabled", False)):
+            return
+        if not bool(getattr(config, "warehouse_refresh_startup_catch_up", True)):
+            return
+
+        def _probe() -> None:
+            try:
+                from scripts.build_daily_warehouse import get_warehouse_freshness
+
+                freshness = get_warehouse_freshness()
+            except Exception as exc:  # noqa: BLE001 - 启动补跑探测失败不影响主服务
+                logger.warning("[RuntimeScheduler] 数据仓新鲜度检查失败: %s", exc)
+                return
+            if not freshness.get("refresh_required"):
+                logger.info(
+                    "[RuntimeScheduler] 数据仓已覆盖目标交易日 %s，无需启动补跑",
+                    freshness.get("expected_trade_date"),
+                )
+                return
+            logger.info(
+                "[RuntimeScheduler] 数据仓最新完整交易日 %s 落后目标 %s，启动补跑",
+                freshness.get("latest_complete_date"),
+                freshness.get("expected_trade_date"),
+            )
+            self._run_warehouse_refresh_once(allow_non_trading_day=True)
+
+        self._run_in_background_thread(_probe)
+
+    def _current_market_quant_times(self, config: Config) -> List[str]:
+        """返回全市场量化雷达开盘前预计算时间（默认 08:30）。"""
+        if not bool(getattr(config, "market_quant_precompute_enabled", False)):
+            return []
+        raw_time = str(
+            getattr(config, "market_quant_precompute_time", "08:30") or "08:30"
+        ).strip() or "08:30"
+        return normalize_schedule_times(raw_time, fallback_time="08:30")
+
+    def _run_market_quant_precompute_once(self) -> None:
+        """开盘前预计算全市场统计和次日模型，页面无需等待实时计算。"""
+        try:
+            from src.core.trading_calendar import is_market_open
+
+            if not is_market_open("cn", date.today()):
+                logger.info("[RuntimeScheduler] 非交易日，跳过全市场量化预计算")
+                return
+
+            def _job() -> None:
+                try:
+                    from src.services.market_quant_service import refresh_market_quant_snapshot
+
+                    result = refresh_market_quant_snapshot(
+                        force=True,
+                        async_refresh=False,
+                        refresh_warehouse=True,
+                    )
+                    logger.info(
+                        "[RuntimeScheduler] 全市场量化预计算完成: date=%s universe=%s elapsed=%ss",
+                        result.get("trade_date"),
+                        result.get("universe_size"),
+                        result.get("elapsed_seconds"),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.exception("[RuntimeScheduler] 全市场量化预计算失败: %s", exc)
 
             self._run_in_background_thread(_job)
         except Exception as exc:  # noqa: BLE001
-            logger.exception("[RuntimeScheduler] 数据仓盘后刷新启动失败: %s", exc)
+            logger.exception("[RuntimeScheduler] 全市场量化预计算启动失败: %s", exc)
 
     def _current_jiayi_robot_times(self, config: Config) -> List[str]:
         """返回甲乙机器人每日触发时间（未启用时为空）。"""
@@ -325,7 +421,7 @@ class RuntimeSchedulerService:
 
     def _current_playbook_pre_market_times(self, config: Config) -> List[str]:
         """返回每日开盘前 30 分钟作战指引触发时间（默认 09:00）。"""
-        if not getattr(config, "playbook_enabled", True):
+        if not getattr(config, "playbook_enabled", False):
             return []
         raw_time = str(getattr(config, "playbook_pre_market_time", "09:00") or "09:00").strip()
         return normalize_schedule_times([raw_time], fallback_time="09:00")
@@ -352,7 +448,7 @@ class RuntimeSchedulerService:
 
     def _current_playbook_auction_times(self, config: Config) -> List[str]:
         """返回每日集合竞价真实性评估触发时间（默认 09:26）。"""
-        if not getattr(config, "playbook_enabled", True):
+        if not getattr(config, "playbook_enabled", False):
             return []
         raw_time = str(getattr(config, "playbook_auction_time", "09:26") or "09:26").strip()
         return normalize_schedule_times([raw_time], fallback_time="09:26")
@@ -377,7 +473,7 @@ class RuntimeSchedulerService:
 
     def _current_playbook_momentum_times(self, config: Config) -> List[str]:
         """返回每日开盘 15 分钟龙头承接评估触发时间（默认 09:45）。"""
-        if not getattr(config, "playbook_enabled", True):
+        if not getattr(config, "playbook_enabled", False):
             return []
         raw_time = str(getattr(config, "playbook_momentum_time", "09:45") or "09:45").strip()
         return normalize_schedule_times([raw_time], fallback_time="09:45")
@@ -547,6 +643,13 @@ class RuntimeSchedulerService:
                     times=warehouse_refresh_times,
                     name="warehouse_refresh",
                 )
+            market_quant_times = self._current_market_quant_times(config)
+            if market_quant_times:
+                scheduler.add_additional_daily_task(
+                    self._run_market_quant_precompute_once,
+                    times=market_quant_times,
+                    name="market_quant_precompute",
+                )
             playbook_pre_market_times = self._current_playbook_pre_market_times(config)
             if playbook_pre_market_times:
                 scheduler.add_additional_daily_task(
@@ -586,6 +689,7 @@ class RuntimeSchedulerService:
             self._thread = thread
             self._enabled = True
             thread.start()
+            self._maybe_schedule_warehouse_catch_up(config)
 
     def stop(self) -> None:
         scheduler = self._scheduler

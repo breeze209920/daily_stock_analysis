@@ -196,7 +196,7 @@ class PromptManager(BaseManager):
 
         # 使用预编译的模板渲染
         template = self._templates[name]
-        return template.render(**kwargs)
+        return self._render_template(name, template, kwargs)
 
     def get_system_prompt(self, name: str, **kwargs: Any) -> str:
         """
@@ -221,10 +221,32 @@ class PromptManager(BaseManager):
 
         # 如果有预编译的 system_prompt 模板，使用模板渲染
         if system_key in self._templates:
-            return self._templates[system_key].render(**kwargs)
+            return self._render_template(name, self._templates[system_key], kwargs)
 
         # 否则返回原始字符串
         return self._configs[name].get("system_prompt", "")
+
+    def _render_template(
+        self,
+        name: str,
+        template: Template,
+        kwargs: Dict[str, Any],
+    ) -> str:
+        """Render a template while honoring optional variable defaults from YAML."""
+        variables = self._configs.get(name, {}).get("variables") or []
+        if isinstance(variables, list):
+            for variable in variables:
+                if not isinstance(variable, dict):
+                    continue
+                variable_name = str(variable.get("name") or "").strip()
+                if (
+                    not variable_name
+                    or variable_name in kwargs
+                    or bool(variable.get("required", False))
+                ):
+                    continue
+                kwargs[variable_name] = variable.get("default")
+        return template.render(**kwargs)
 
     def get_config(self, name: str) -> Dict[str, Any]:
         """

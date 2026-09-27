@@ -33,6 +33,17 @@ export interface UseKLineExploreResult {
   loadPeriod: (p: KLinePeriod) => void;
 }
 
+const BACKGROUND_PERIODS: KLinePeriod[] = ['5min', '15min', '60min'];
+
+function mergePeriodData(
+  current: KLinePeriodData[],
+  incoming: KLinePeriodData[],
+): KLinePeriodData[] {
+  const byPeriod = new Map(current.map((item) => [item.period, item]));
+  incoming.forEach((item) => byPeriod.set(item.period, item));
+  return Array.from(byPeriod.values());
+}
+
 export function useKLineExplore(options: UseKLineExploreOptions): UseKLineExploreResult {
   const { stockCode, enabled = true, skipMarket = false } = options;
   const [periods, setPeriods] = useState<KLinePeriodData[]>([]);
@@ -69,33 +80,61 @@ export function useKLineExplore(options: UseKLineExploreOptions): UseKLineExplor
       return;
     }
     let mounted = true;
-
-    // SWR 0ms 秒开：优先检查内存/SWR缓存，若存在则首帧直接展示，避免 loading 闪烁
-    const cached = klineApi.getCachedMultiPeriodKLine?.(stockCode, { periods: ['1min', 'day'], withAnnotations: true });
-    if (cached) {
-      setPeriods(cached.periods || []);
-      setChip(cached.chip ?? undefined);
-      setLatestAction(cached.latestAction ?? undefined);
-      setStockName(cached.stockName);
-      setLoading(false);
+    const fastParams = { periods: ['1min', 'day'] as KLinePeriod[], withAnnotations: false, fast: true };
+    const fullParams = { periods: ['1min', 'day'] as KLinePeriod[], withAnnotations: true, fast: false };
+    const cachedFull = klineApi.getCachedMultiPeriodKLine?.(stockCode, fullParams);
+    const cachedFast = klineApi.getCachedMultiPeriodKLine?.(stockCode, fastParams);
+    const initialCache = cachedFast ?? cachedFull;
+    if (initialCache) {
+      setPeriods(initialCache.periods || []);
+      setChip(initialCache.chip ?? undefined);
+      setLatestAction(initialCache.latestAction ?? undefined);
+      setStockName(initialCache.stockName);
       loadedRef.current = new Set(['1min', 'day']);
+      setLoading(false);
     } else {
       setLoading(true);
     }
-
     setError(null);
 
     const fetchData = async () => {
+      let fastLoaded = Boolean(cachedFast);
+      if (!cachedFast && !cachedFull) {
+        try {
+          const fastRes = await klineApi.getMultiPeriodKLine(stockCode, fastParams);
+          if (!mounted) return;
+          setPeriods(fastRes.periods || []);
+          setChip(fastRes.chip ?? undefined);
+          setLatestAction(fastRes.latestAction ?? undefined);
+          setStockName(fastRes.stockName);
+          loadedRef.current = new Set(['1min', 'day']);
+          fastLoaded = true;
+          setLoading(false);
+        } catch {
+          // fast 通道失败时继续等待完整链路，避免直接进入错误态。
+        }
+      }
+
+      BACKGROUND_PERIODS.forEach((period) => {
+        klineApi.prefetchMultiPeriodKLine?.(stockCode, {
+          periods: [period],
+          withAnnotations: true,
+        });
+      });
+
       try {
-        const res = await klineApi.getMultiPeriodKLine(stockCode, { periods: ['1min', 'day'], withAnnotations: true });
+        // 完整链路只做后台增强，不阻塞首屏；补入历史注解、筹码与名称后原位合并。
+        const res = await klineApi.getMultiPeriodKLine(stockCode, fullParams);
         if (!mounted) return;
-        setPeriods(res.periods || []);
+        setPeriods((prev) => mergePeriodData(prev, res.periods || []));
         setChip(res.chip ?? undefined);
         setLatestAction(res.latestAction ?? undefined);
         setStockName(res.stockName);
         loadedRef.current = new Set(['1min', 'day']);
       } catch (err: unknown) {
-        if (mounted && !cached) setError(err instanceof Error ? err.message : '获取 K 线数据失败');
+        if (mounted && !fastLoaded && !cachedFull) {
+          setError(err instanceof Error ? err.message : '获取 K 线数据失败');
+        }
       } finally {
         if (mounted) setLoading(false);
       }
@@ -135,13 +174,22 @@ export function useKLineExplore(options: UseKLineExploreOptions): UseKLineExplor
     (p: KLinePeriod) => {
       setActivePeriod(p);
       if (!stockCode || loadedRef.current.has(p)) return;
+      const cached = klineApi.getCachedMultiPeriodKLine?.(stockCode, {
+        periods: [p],
+        withAnnotations: true,
+      });
+      if (cached?.periods?.length) {
+        setPeriods((prev) => mergePeriodData(prev, cached.periods));
+        loadedRef.current.add(p);
+        setLoading(false);
+        return;
+      }
       setLoading(true);
-      const loaded = Array.from(loadedRef.current) as KLinePeriod[];
       klineApi
-        .getMultiPeriodKLine(stockCode, { periods: [...loaded, p], withAnnotations: true })
+        .getMultiPeriodKLine(stockCode, { periods: [p], withAnnotations: true })
         .then((res) => {
           loadedRef.current.add(p);
-          setPeriods(res.periods || []);
+          setPeriods((prev) => mergePeriodData(prev, res.periods || []));
         })
         .catch((err: unknown) => {
           setError(err instanceof Error ? err.message : 'K 线数据加载失败');

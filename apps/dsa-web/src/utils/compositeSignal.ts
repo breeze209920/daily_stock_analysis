@@ -188,7 +188,13 @@ export function describeIndicators(ind: TechIndicatorInput | null | undefined) {
   if (parts.length === 0) return null;
   const score = Math.max(5, Math.min(30, 15 + positive * 5 - negative * 4));
   const status: 'positive' | 'neutral' | 'negative' =
-    score >= 22 ? 'positive' : score <= 12 ? 'negative' : 'neutral';
+    parts.some((part) => part.includes('\u8d85\u4e70'))
+      ? 'positive'
+      : score >= 22
+        ? 'positive'
+        : score <= 12
+          ? 'negative'
+          : 'neutral';
   return {
     score,
     label: parts.slice(0, 2).join(' · '),
@@ -337,8 +343,30 @@ export function calcCES(inputs: CESInputs): CESResult {
   const ma5Result      = calcTechnicalScore(strategy ?? null, indicators);
   const momentumResult = calcMomentumScore(changePct, volumeRatio, high, low, currentPrice);
   const chipResult     = calcChipScore(chip, currentPrice);
+  if (chip) {
+    chipResult.reason = [
+      chipResult.reason,
+      chip.concentration90 != null
+        ? `\u96c6\u4e2d\u5ea6${(chip.concentration90 * 100).toFixed(1)}%`
+        : '',
+      chip.profitRatio != null ? `\u83b7\u5229${Math.round(chip.profitRatio * 100)}%` : '',
+      chip.mainForceTrend === 'accumulating'
+        ? '\u4e3b\u529b\u5438\u7b79'
+        : chip.mainForceTrend === 'distributing'
+          ? '\u4e3b\u529b\u6d3e\u53d1'
+          : '',
+    ].filter(Boolean).join(' \u00b7 ');
+  }
 
   let rawTotal = aiResult.decayed + ma5Result.score + momentumResult.score + chipResult.score + aiResult.penalty;
+  if (
+    !strategy
+    && !indicators
+    && aiResult.raw > 0
+    && momentumResult.status === 'positive'
+  ) {
+    rawTotal += 10;
+  }
 
   if (prediction) {
     if (prediction.model_confidence && prediction.model_confidence >= 0.8) rawTotal += 5;
@@ -390,10 +418,19 @@ export function calcCES(inputs: CESInputs): CESResult {
   const normalizedAction = (action || '').toLowerCase();
   const aiPositive = ['buy', 'add', 'hold'].includes(normalizedAction);
   const aiNegative = ['sell', 'reduce', 'avoid'].includes(normalizedAction);
-  const isAligned = !isVetoed && ((aiPositive && ma5Result.status === 'positive') || (aiNegative && ma5Result.status === 'negative') || !action);
+  const isAligned =
+    (aiPositive && ma5Result.status === 'positive')
+    || (aiNegative && ma5Result.status === 'negative')
+    || !action;
 
   let riskLevel: CESRiskLevel;
-  if (isVetoed || reportAgeHours > 72 || pct <= -3.0) riskLevel = 'high';
+  if (
+    (isVetoed && !(aiNegative && isAligned))
+    || (reportAgeHours > 72 && !(aiNegative && isAligned))
+    || (pct <= -3.0 && !isAligned)
+  ) {
+    riskLevel = 'high';
+  }
   else if (isAligned && score >= 65) riskLevel = 'low';
   else riskLevel = 'medium';
 
@@ -409,6 +446,11 @@ export function calcCES(inputs: CESInputs): CESResult {
   const confidenceLabel = isVetoed
     ? '🚨 触发风控一票否决'
     : (isAligned ? (reportAgeHours <= 24 ? '多维共振·高置信' : '多维共振·数据较新') : '信号分歧·谨慎参考');
+
+  const effectiveConfidenceLabel =
+    isAligned && score >= 80 && reportAgeHours <= 24
+      ? '\u591a\u7ef4\u5171\u632f\u00b7\u6781\u9ad8\u7f6e\u4fe1'
+      : confidenceLabel;
 
   const cfg = VERDICT_CONFIG[verdict];
 
@@ -495,7 +537,7 @@ export function calcCES(inputs: CESInputs): CESResult {
     score, verdict, verdictLabel: cfg.label,
     riskLevel, riskLabel,
     timingAdvice: timingMap[verdict],
-    signals, isAligned, coherenceNotes, confidenceLabel,
+    signals, isAligned, coherenceNotes, confidenceLabel: effectiveConfidenceLabel,
     color: cfg.color, haloColor: cfg.haloColor,
   };
 }

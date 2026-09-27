@@ -60,7 +60,7 @@ export function SuggestionsList({
             <MarketBadge market={suggestion.market} />
 
             <div className="flex flex-col">
-              <span className="text-sm font-medium text-primary-text">
+              <span className="text-sm font-medium text-primary">
                 {suggestion.nameZh}
               </span>
               <span className="text-sm text-secondary-text">

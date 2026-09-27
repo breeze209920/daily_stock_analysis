@@ -116,6 +116,50 @@ describe('ReportOverview', () => {
     expect(screen.queryByText('日线未完成')).not.toBeInTheDocument();
   });
 
+  it('renders compact decision metrics and next-day Kronos OHLC', async () => {
+    render(
+      <ReportOverview
+        meta={baseMeta}
+        summary={{
+          ...baseSummary,
+          action: 'hold',
+          actionLabel: '持股待涨',
+          sentimentLabel: '中性',
+        }}
+        strategy={{
+          idealBuy: '61.80',
+          stopLoss: '58.20',
+          takeProfit: '68.50',
+        }}
+        kronosForecast={{
+          lastClose: 63.17,
+          predFinalClose: 64.20,
+          predChangePct: 1.63,
+          predMaxClose: 64.60,
+          predMinClose: 62.80,
+          upDays: 1,
+          downDays: 0,
+          upRatio: 1,
+          nextDayOpen: 63.30,
+          nextDayHigh: 64.60,
+          nextDayLow: 62.80,
+          nextDayClose: 64.20,
+          nextDayChangePct: 1.63,
+          nextDayProbUp: 72,
+          nextDayConfidence: 68,
+          nextDayRangeLow: 62.8,
+          nextDayRangeHigh: 64.6,
+          nextDayActionLabel: '偏多',
+        }}
+      />,
+    );
+
+    expect(screen.queryByText('Kronos K线未来一天')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('stock-outlook-panel')).toBeVisible();
+    expect(screen.getByText('持股待涨')).toBeVisible();
+    expect(screen.getByText('61.80')).toBeVisible();
+  });
+
   it('renders related boards with leading and lagging markers', () => {
     render(<RelatedBoardsSection language="zh" details={{
       belongBoards: [

@@ -346,12 +346,12 @@ describe('PreMarketAnalysisPanel', () => {
     });
     expect(await screen.findByText('开盘前市场研判')).toBeInTheDocument();
     expect(screen.getByText('整体姿态：偏多')).toBeInTheDocument();
-    expect(screen.getByText('隔夜美股')).toBeInTheDocument();
-    expect(screen.getByText('韩国股市')).toBeInTheDocument();
+    expect(screen.getAllByText('隔夜美股').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('韩国股市').length).toBeGreaterThan(0);
     // 行业板块领涨方向
-    expect(screen.getByText('半导体')).toBeInTheDocument();
-    expect(screen.getByText('看涨')).toBeInTheDocument();
-    expect(screen.getByText('看跌')).toBeInTheDocument();
+    expect(screen.getAllByText('半导体').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('看涨').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('看跌').length).toBeGreaterThan(0);
     // 板块前三驱动因素
     expect(screen.getByText(/自身动能贡献 \+0\.60/)).toBeInTheDocument();
     // 风险偏好指标
@@ -385,7 +385,7 @@ describe('PreMarketAnalysisPanel', () => {
   it('切换概念板块选项卡', async () => {
     render(<PreMarketAnalysisPanel />);
     await screen.findByText('开盘前市场研判');
-    fireEvent.click(screen.getByRole('button', { name: '概念板块' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '概念板块' })[0]);
     expect(screen.getByText('暂无板块数据')).toBeInTheDocument();
   });
 
@@ -394,9 +394,9 @@ describe('PreMarketAnalysisPanel', () => {
     await screen.findByText('开盘前市场研判');
 
     // 大盘复盘：三大指数技术面
-    fireEvent.click(screen.getByRole('button', { name: /大盘复盘/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /大盘复盘/ })[0]);
     expect(screen.getByText('大盘研判')).toBeInTheDocument();
-    expect(screen.getByText('上证指数')).toBeInTheDocument();
+    expect(await screen.findByText('上证指数')).toBeInTheDocument();
     expect(screen.getByText('多头排列（上行趋势）')).toBeInTheDocument();
     expect(screen.getByText(/MA5 3841/)).toBeInTheDocument();
     expect(screen.getByText(/支撑 3720.1\/3799.5/)).toBeInTheDocument();
@@ -421,6 +421,17 @@ describe('PreMarketAnalysisPanel', () => {
     expect(screen.getByText(/技术面评分 72/)).toBeInTheDocument();
   });
 
+  it('个股分析预测的个股卡片可点击进入中控台', async () => {
+    const onSelectStock = vi.fn();
+    render(<PreMarketAnalysisPanel onSelectStock={onSelectStock} />);
+    await screen.findByText('开盘前市场研判');
+
+    fireEvent.click(screen.getByRole('button', { name: /个股分析预测/ }));
+    fireEvent.click(screen.getByRole('button', { name: /点击进入中控台/ }));
+
+    expect(onSelectStock).toHaveBeenCalledWith('600519', '贵州茅台');
+  });
+
   it('指数数据缺失时隐藏大盘研判 banner，避免空数据温度误导', async () => {
     mrGetLatestMock.mockResolvedValue({
       success: true,
@@ -439,7 +450,7 @@ describe('PreMarketAnalysisPanel', () => {
     render(<PreMarketAnalysisPanel />);
     await screen.findByText('开盘前市场研判');
 
-    fireEvent.click(screen.getByRole('button', { name: /大盘复盘/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /大盘复盘/ })[0]);
     expect(screen.queryByText('大盘研判')).not.toBeInTheDocument();
     // 报告自带摘要仍展示，数据源缺失时以文本兜底而非伪温度
     expect(screen.getByText(/上证指数收于 3878\.43/)).toBeInTheDocument();

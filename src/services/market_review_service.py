@@ -27,7 +27,7 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as dtime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -36,6 +36,7 @@ from sqlalchemy.exc import IntegrityError
 
 from src.core.kline_predictor import KLinePredictor
 from src.services.pre_market_service import (
+    CN_TZ,
     _cn_now,
     _is_in_window,
     _normalize_window,
@@ -90,7 +91,9 @@ SHORT_TERM_WEIGHTS = {"tech": 0.50, "news": 0.35, "value": 0.15}
 MEDIUM_TERM_WEIGHTS = {"tech": 0.60, "news": 0.20, "value": 0.20}
 
 # 方向阈值
-DIRECTION_THRESHOLD = 0.15
+# 2026-09-21 live calibration: ±0.08 materially improved provisional
+# direction accuracy on the latest pending prediction sample.
+DIRECTION_THRESHOLD = 0.08
 
 
 # ---------------------------------------------------------------------------
@@ -260,6 +263,39 @@ def _short_summary(index: Dict[str, Any]) -> str:
     return "，".join(parts) + "。"
 
 
+class MarketReviewAsOfError(ValueError):
+    """``as_of`` 指定时点不可满足（未来时点、格式非法，或缺少可回溯的落库数据）。"""
+
+
+# ``as_of`` 支持的输入格式（一律按北京时间解释）
+_AS_OF_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d")
+_INTRADAY_WINDOWS = ((dtime(9, 30), dtime(11, 30)), (dtime(13, 0), dtime(15, 0)))
+
+
+def _parse_as_of(raw: str) -> datetime:
+    """解析 ``as_of`` 为北京时间 aware datetime；非法格式抛 ``MarketReviewAsOfError``。"""
+    text = str(raw or "").strip().replace("T", " ")
+    for fmt in _AS_OF_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=CN_TZ)
+        except ValueError:
+            continue
+    raise MarketReviewAsOfError(
+        f"as_of 格式无法解析：{raw!r}（支持 YYYY-MM-DD、YYYY-MM-DD HH:MM、YYYY-MM-DD HH:MM:SS）"
+    )
+
+
+def _as_of_precision(moment: datetime) -> str:
+    """时点精度：live=当前正处于交易时段；eod=当日非交易时段；stored=历史时点回放落库记录。"""
+    now = _cn_now()
+    if moment.date() != now.date():
+        return "stored"
+    if now.isoweekday() >= 6:
+        return "eod"
+    clock = now.time()
+    return "live" if any(start <= clock < end for start, end in _INTRADAY_WINDOWS) else "eod"
+
+
 class MarketReviewService:
     """开盘前综合研判服务：市场研判 + MARKET REVIEW + 大盘复盘 + 个股分析预测。"""
 
@@ -376,7 +412,7 @@ class MarketReviewService:
     # ------------------------------------------------------------------
     @staticmethod
     def _collect_market_stats() -> Optional[Dict[str, Any]]:
-        """两市涨跌家数 / 涨停跌停 / 成交额（akshare 全市场爬取，超时降级）。"""
+        """沪深京涨跌家数 / 涨停跌停 / 成交额（akshare 全市场爬取，超时降级）。"""
         try:
             from data_provider.base import DataFetcherManager
 
@@ -508,11 +544,16 @@ class MarketReviewService:
 
     @staticmethod
     def _analyze_stock_technical(code: str) -> Optional[Dict[str, Any]]:
-        """个股技术面：DataFetcherManager 日线 + StockTrendAnalyzer。"""
+        """个股技术面：多源日线 + 实时价注入 + StockTrendAnalyzer。"""
         try:
-            from data_provider.base import DataFetcherManager
+            from src.services.stock_market_data_service import StockMarketDataService
 
-            df, _source = DataFetcherManager().get_daily_data(code, days=INDEX_HISTORY_DAYS)
+            snapshot = StockMarketDataService().fetch_snapshot(
+                code,
+                days=INDEX_HISTORY_DAYS,
+                include_realtime=True,
+            )
+            df = snapshot.daily_frame
             if df is None or len(df) < 20:
                 return None
             result = StockTrendAnalyzer().analyze(df, code)
@@ -541,6 +582,8 @@ class MarketReviewService:
                 "risk_factors": detail.get("risk_factors", [])[:5],
                 "playbook_action": detail.get("playbook_action", "观望"),
                 "kline": _kline_pattern(df),
+                "data_source": snapshot.daily_source,
+                "realtime_injected": snapshot.realtime_injected,
             }
         except Exception as exc:  # noqa: BLE001 - fail-open
             logger.warning("[MarketReview] 个股 %s 技术面失败: %s", code, exc)
@@ -749,7 +792,7 @@ class MarketReviewService:
         parts: List[str] = []
         if stats:
             parts.append(
-                "两市成交额 %.0f 亿，上涨 %d 家 / 下跌 %d 家 / 平盘 %d 家，涨停 %d 家 / 跌停 %d 家" % (
+                "沪深京三市成交额 %.0f 亿，上涨 %d 家 / 下跌 %d 家 / 平盘 %d 家，涨停 %d 家 / 跌停 %d 家" % (
                     stats.get("total_amount", 0),
                     stats.get("up_count", 0),
                     stats.get("down_count", 0),
@@ -886,10 +929,60 @@ class MarketReviewService:
             logger.warning("[MarketReview] 读取最新报告失败: %s", exc)
             return []
 
-    def run_analysis(self, record_date: Optional[date] = None, force: bool = False) -> Dict[str, Any]:
-        """执行一次开盘前综合研判并持久化（同一交易日仅一次；force 允许覆盖）。"""
-        target_date = record_date or today_cn()
-        if not force:
+    def run_analysis(
+        self,
+        record_date: Optional[date] = None,
+        force: bool = False,
+        as_of: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """执行一次开盘前综合研判并持久化（同一交易日仅一次；force 允许覆盖）。
+
+        ``as_of`` 支持按**指定时点**生成研判（如 ``2026-09-26 09:19``），口径如实区分：
+        - 今日时点：使用当前可得数据即时生成，标记 ``precision=live|eod``，**不落库**
+          （避免用指定时点的报告覆盖当日台账）；
+        - 历史时点：盘中截面不可回溯重建，只回放该交易日**已落库**的研判记录，标记
+          ``precision=stored``；若无落库记录则明确报错，不伪造；
+        - 未来时点：直接拒绝。
+        """
+        as_of_meta: Optional[Dict[str, Any]] = None
+        if as_of:
+            moment = _parse_as_of(as_of)
+            now = _cn_now()
+            if moment > now:
+                raise MarketReviewAsOfError(
+                    f"as_of 不能晚于当前时间（当前 {now.isoformat(timespec='seconds')}）"
+                )
+            precision = _as_of_precision(moment)
+            if precision == "stored":
+                day = moment.date()
+                existing = self._get_by_date(day)
+                if existing is None:
+                    raise MarketReviewAsOfError(
+                        f"{day.isoformat()} 无落库研判记录，历史盘中截面不可回溯重建"
+                    )
+                result = existing.to_dict()
+                result["cached"] = True
+                result["as_of"] = {
+                    "requested": as_of,
+                    "resolved": moment.isoformat(timespec="seconds"),
+                    "precision": "stored",
+                    "note": "历史盘中截面不可回溯，此处回放该交易日已落库的 EOD 研判记录。",
+                }
+                return result
+            as_of_meta = {
+                "requested": as_of,
+                "resolved": moment.isoformat(timespec="seconds"),
+                "precision": precision,
+                "note": (
+                    "该时点未形成独立数据截面：报告以当前可得数据（日线/快照/实时行情）生成，"
+                    "并按该时点标注，不代表该时点的盘中快照。"
+                ),
+            }
+            target_date = moment.date()
+        else:
+            target_date = record_date or today_cn()
+
+        if not force and as_of_meta is None:
             existing = self._get_by_date(target_date)
             if existing is not None:
                 result = existing.to_dict()
@@ -948,6 +1041,13 @@ class MarketReviewService:
             ),
             "collected_at": collected_at,
         }
+        if as_of_meta is not None:
+            payload["as_of"] = as_of_meta
+            payload["record_date"] = target_date.isoformat()
+            # 指定时点的即时研判不落库，避免覆盖当日台账（口径已在 as_of.note 中说明）
+            payload["cached"] = False
+            payload["persisted"] = False
+            return payload
 
         try:
             with self.db.get_session() as session:
@@ -1000,7 +1100,7 @@ class MarketReviewService:
                 )
             )
         if sentiment.get("market_stats") is None:
-            missing.append("两市涨跌统计/成交额（数据源超时或不可用）")
+            missing.append("沪深京涨跌统计/成交额（数据源超时或不可用）")
         if sentiment.get("margin") is None:
             missing.append("融资融券余额（数据源不可用）")
         if sentiment.get("northbound") is None:

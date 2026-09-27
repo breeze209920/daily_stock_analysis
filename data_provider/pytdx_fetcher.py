@@ -287,6 +287,12 @@ class PytdxFetcher(BaseFetcher):
         if upper.startswith('SZ') or upper.endswith('.SZ'):
             return 0, code
 
+        # 北交所（43/83/87/88/92x）没有 pytdx 行情：不能落到下面的深市兜底
+        # （会拼出 sz.920748，92x 的首位还会被误判成沪市）。各取数入口已前置
+        # ``is_bse_code`` 拦截，这里再兜一层，防止将来新入口直接复用本函数。
+        if is_bse_code(code):
+            raise DataFetchError(f"PytdxFetcher 不支持北交所 {code}")
+
         # 根据代码前缀判断市场
         # 上海：60xxxx, 68xxxx（科创板）
         # 深圳：00xxxx, 30xxxx（创业板）, 002xxx（中小板）
@@ -488,6 +494,11 @@ class PytdxFetcher(BaseFetcher):
         """
         # 港股不支持（pytdx 不含港股数据）
         if _is_hk_market(stock_code):
+            return None
+
+        # 北交所同样不含在 pytdx 行情/证券列表里：直接返回 None，
+        # 避免落到深市兜底后拿 sz.920748 去查名称（徒劳且掩盖原因）
+        if is_bse_code(stock_code):
             return None
 
         # 先检查缓存

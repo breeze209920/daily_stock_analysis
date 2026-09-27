@@ -23,6 +23,7 @@ engine_tier / degraded_reason 字段供前端标注预测来源。
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -44,24 +45,28 @@ def _load_service_helpers() -> Dict[str, Any]:
     from src.services.kronos.quality import analyze_prediction_quality
     from src.services.kronos.service import (
         _build_confidence_bands,
+        _build_next_day_forecast,
         _build_summary,
         _detect_turn_points,
         _ewma_volatility,
         _make_trading_timestamps,
         _prepare_history_df,
         _prob_up_series,
+        _tick_size_for,
         resolve_market_for_timestamps,
     )
 
     return {
         "bands": _build_confidence_bands,
         "summary": _build_summary,
+        "next_day": _build_next_day_forecast,
         "turn_points": _detect_turn_points,
         "ewma_vol": _ewma_volatility,
         "timestamps": _make_trading_timestamps,
         "history": _prepare_history_df,
         "prob_up": _prob_up_series,
         "market": resolve_market_for_timestamps,
+        "tick_size": _tick_size_for,
         "quality": analyze_prediction_quality,
         "manager": DataFetcherManager,
     }
@@ -80,21 +85,13 @@ def _prepare_inputs(stock_code: str, lookback: int, helpers: Dict[str, Any]):
     return df, data_source, stock_name
 
 
-def engine_signal_snapshot(stock_code: str, lookback: int = 120) -> Optional[Dict[str, Any]]:
-    """计算本系统引擎 v3.x 的当前信号快照（评分/动作/偏置/climax 旗标）。
-
-    供「引擎-大模型」组合研判：Tier 1 Kronos 成功时也把引擎信号写入提示词，
-    让 LLM 同时参考两套独立信号；并透传到响应 engine_signal 字段。
-    数据不足/拉取失败返回 None，调用方忽略即可（不阻断主链路）。
-    """
+def engine_signal_from_df(df: Optional[pd.DataFrame]) -> Optional[Dict[str, Any]]:
+    """从已完成清洗的历史日线计算引擎信号快照，避免重复拉取同一批数据。"""
+    if df is None or len(df) < 60:
+        return None
     try:
-        from data_provider.base import DataFetcherManager
         from src.core.kline_predictor import KLinePredictor
 
-        manager = DataFetcherManager()
-        df, _source = manager.get_daily_data(stock_code, days=lookback)
-        if df is None or len(df) < 60:
-            return None
         res = KLinePredictor(rr_threshold=1.5).evaluate_signal(df)
         metrics = res.get("metrics") or {}
         flags = int(metrics.get("climax_flags") or 0)
@@ -127,6 +124,23 @@ def engine_signal_snapshot(stock_code: str, lookback: int = 120) -> Optional[Dic
             "climax_detail": "、".join(flag_parts) or "无",
             "weekly_trend": (res.get("weekly") or {}).get("trend", ""),
         }
+    except Exception as exc:  # noqa: BLE001 - 快照失败不阻断主链路
+        logger.debug("[engine] 信号快照计算失败: %s", exc)
+        return None
+
+
+def engine_signal_snapshot(stock_code: str, lookback: int = 120) -> Optional[Dict[str, Any]]:
+    """拉取历史日线并计算引擎 v3.x 信号快照。
+
+    供独立调用方使用；Kronos 主链路会直接复用预测时已经取好的日线，
+    通过 :func:`engine_signal_from_df` 省去第二次数据源请求。
+    """
+    try:
+        from data_provider.base import DataFetcherManager
+
+        manager = DataFetcherManager()
+        df, _source = manager.get_daily_data(stock_code, days=lookback)
+        return engine_signal_from_df(df)
     except Exception as exc:  # noqa: BLE001 - 快照失败不阻断主链路
         logger.debug("[engine] 信号快照计算失败 %s: %s", stock_code, exc)
         return None
@@ -248,6 +262,19 @@ def _format_output(
     summary["pred_min_idx"] = int(np.nanargmin(pred_closes_arr))
     summary["reliable_horizon"] = reliable_horizon
     summary["data_source"] = data_source
+    next_day_summary = helpers["next_day"](
+        last_close=last_close,
+        pred_df=base_df,
+        samples_close=None,
+        ewma_vol=ewma_volatility,
+        dispersion_pct=dispersion_pct,
+        consensus_score=(quality or {}).get("consensus_score"),
+        data_quality_score=(quality or {}).get("data_quality_score"),
+        regime_risk_level=(quality or {}).get("regime_risk_level"),
+        tick_size=helpers["tick_size"](stock_code),
+        width_multiplier=1.0,
+    )
+    summary.update(next_day_summary)
 
     # 预测剧本（三情景 + 关键价位 + 操作倾向）
     scenario: Optional[Dict[str, Any]] = None
@@ -274,6 +301,8 @@ def _format_output(
         "predicted_data": predicted_data,
         "summary": summary,
         "quality": quality,
+        "as_of_date": df["timestamps"].iloc[-1].strftime("%Y-%m-%d"),
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "next_trading_date": (
             timestamps[0].strftime("%Y-%m-%d") if len(timestamps) > 0 else None
         ),
@@ -313,10 +342,14 @@ def engine_forecast(
                 "error": f"无法获取 {stock_code} 的历史数据（引擎预测）",
             }
         if len(df) < 30:
+            from src.services.kronos.messages import insufficient_history_message
+
             return {
                 "success": False,
                 "stock_code": stock_code,
-                "error": f"历史数据不足（仅 {len(df)} 条），引擎预测需要至少 30 条",
+                "error": insufficient_history_message(
+                    stock_code, len(df), 30, purpose="量化引擎预测"
+                ),
             }
 
         predictor = KLinePredictor(rr_threshold=1.5)
@@ -404,6 +437,9 @@ def fallback_forecast(
 
     仅当 Tier 2 引擎不可用（异常/指标不足）时启用，输出最简可用预测。
     需要至少 20 条历史数据；无漂移假设（中性），波动率来自 EWMA。
+
+    涨跌停：``apply_price_limit`` 为真时按板块上限（主板 ±10% / 创业板·科创板 ±20% /
+    北交所 ±30% / 主板 ST ±5%）裁剪当日开高低收，与 Tier 2 同口径。
     """
     try:
         helpers = _load_service_helpers()
@@ -420,10 +456,14 @@ def fallback_forecast(
                 "error": f"无法获取 {stock_code} 的历史数据（兜底预测）",
             }
         if len(df) < 20:
+            from src.services.kronos.messages import insufficient_history_message
+
             return {
                 "success": False,
                 "stock_code": stock_code,
-                "error": f"历史数据不足（仅 {len(df)} 条），兜底预测需要至少 20 条",
+                "error": insufficient_history_message(
+                    stock_code, len(df), 20, purpose="兜底预测"
+                ),
             }
 
         last_close = float(df["close"].iloc[-1])
@@ -432,6 +472,20 @@ def fallback_forecast(
         # 无方向假设：漂移取最近 5 日收益均值（clamp ±0.8%/日），避免完全静态
         recent_ret = (last_close / float(df["close"].iloc[-6])) - 1.0 if len(df) >= 6 else 0.0
         drift_pct = max(-0.8, min(0.8, recent_ret * 100.0 / 5.0))
+
+        # 涨跌停上限（板块感知）：``resolve_price_limit_rate`` 返回**比例**（0.30 = ±30%），
+        # 而本函数的 ``ret_pct`` 是**百分数**，必须换算，否则北交所（±30%）会被压成 ±0.3%。
+        # ``apply_price_limit=False`` 时退化为 30%（A 股最大板块上限），与
+        # ``KLinePredictor.project_paths`` 的兜底语义保持一致。
+        limit_rate = None
+        if apply_price_limit:
+            try:
+                from src.services.kronos.service import resolve_price_limit_rate
+
+                limit_rate = resolve_price_limit_rate(stock_code, stock_name)
+            except Exception:
+                limit_rate = None
+        daily_max_pct = limit_rate * 100.0 if limit_rate is not None else 30.0
 
         import hashlib
 
@@ -446,13 +500,22 @@ def fallback_forecast(
         volumes: List[float] = []
         prev_close = last_close
         for _ in range(pred_len):
-            ret_pct = max(-10.0, min(10.0, drift_pct + float(rng.normal(0.0, noise_pct))))
+            step_pct = drift_pct + float(rng.normal(0.0, noise_pct))
+            ret_pct = max(-daily_max_pct, min(daily_max_pct, step_pct))
             close = prev_close * (1.0 + ret_pct / 100.0)
             gap_pct = float(rng.normal(0.0, noise_pct * 0.3))
             open_price = prev_close * (1.0 + gap_pct / 100.0)
             wiggle = abs(float(rng.normal(0.0, noise_pct * 0.35)))
             high = max(open_price, close) * (1.0 + wiggle / 100.0)
             low = min(open_price, close) * (1.0 - wiggle / 100.0)
+            # 开/高/低一并裁到当日涨跌停区间（此前只裁收益，跳空与影线可越过板块上限）
+            upper_band = prev_close * (1.0 + daily_max_pct / 100.0)
+            lower_band = prev_close * (1.0 - daily_max_pct / 100.0)
+            open_price = min(max(open_price, lower_band), upper_band)
+            high = min(max(high, lower_band), upper_band)
+            low = min(max(low, lower_band), upper_band)
+            high = max(high, open_price, close)
+            low = min(low, open_price, close)
             volume = last_vol * (0.85 + 0.3 * float(rng.random())) if last_vol > 0 else 0.0
             opens.append(round(open_price, 4))
             highs.append(round(high, 4))

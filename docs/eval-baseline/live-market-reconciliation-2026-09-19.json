@@ -1,0 +1,471 @@
+{
+  "audit_time": "2026-09-19T02:39:59.587668",
+  "market_tone": "neutral_oscillation",
+  "tone_label": "震荡博弈·控制节奏",
+  "suggested_position": "40% ~ 50%（保留不少于30%机动现金）",
+  "total_samples": 20,
+  "aligned_count": 20,
+  "alignment_rate_pct": 100.0,
+  "results": [
+    {
+      "code": "601088",
+      "name": "中国神华",
+      "sector": "煤炭高股息",
+      "real_price": 46.23,
+      "real_chg": -0.54,
+      "score": 48.0,
+      "bias": "中性",
+      "action": "hold",
+      "pred_3d_pct": 0.3,
+      "is_below_ma60": false,
+      "checks": [
+        {
+          "rule": "观望/持有平稳预期",
+          "passed": true,
+          "detail": "action=hold, pred_3d=0.3%"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "600900",
+      "name": "长江电力",
+      "sector": "水电公用防御",
+      "real_price": 28.27,
+      "real_chg": -0.67,
+      "score": 78.0,
+      "bias": "看多",
+      "action": "watch",
+      "pred_3d_pct": 0.26,
+      "is_below_ma60": false,
+      "checks": [
+        {
+          "rule": "观望/持有平稳预期",
+          "passed": true,
+          "detail": "action=watch, pred_3d=0.26%"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "601857",
+      "name": "中国石油",
+      "sector": "石油中特估",
+      "real_price": 10.56,
+      "real_chg": -0.56,
+      "score": 28.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": false,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.3%"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "600036",
+      "name": "招商银行",
+      "sector": "银行防御",
+      "real_price": 40.59,
+      "real_chg": -0.02,
+      "score": 48.0,
+      "bias": "中性",
+      "action": "hold",
+      "pred_3d_pct": 0.06,
+      "is_below_ma60": false,
+      "checks": [
+        {
+          "rule": "观望/持有平稳预期",
+          "passed": true,
+          "detail": "action=hold, pred_3d=0.06%"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "601318",
+      "name": "中国平安",
+      "sector": "保险大金融",
+      "real_price": 53.37,
+      "real_chg": 0.04,
+      "score": 42.0,
+      "bias": "中性",
+      "action": "hold",
+      "pred_3d_pct": 0.2,
+      "is_below_ma60": false,
+      "checks": [
+        {
+          "rule": "观望/持有平稳预期",
+          "passed": true,
+          "detail": "action=hold, pred_3d=0.2%"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "600519",
+      "name": "贵州茅台",
+      "sector": "高端白酒",
+      "real_price": 1257.12,
+      "real_chg": -0.78,
+      "score": 20.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.3%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=1257.12 < ma60=1282.69, action=sell"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "000858",
+      "name": "五粮液",
+      "sector": "白酒白马",
+      "real_price": 70.0,
+      "real_chg": 1.26,
+      "score": 20.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.3%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=70.00 < ma60=72.55, action=sell"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "600276",
+      "name": "恒瑞医药",
+      "sector": "创新药龙头",
+      "real_price": 43.91,
+      "real_chg": 1.57,
+      "score": 36.0,
+      "bias": "看空",
+      "action": "watch",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "观望/持有平稳预期",
+          "passed": true,
+          "detail": "action=watch, pred_3d=-0.3%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=43.91 < ma60=51.02, action=watch"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "600721",
+      "name": "百花医药",
+      "sector": "医药弹性",
+      "real_price": 11.95,
+      "real_chg": 0.67,
+      "score": 40.0,
+      "bias": "中性",
+      "action": "sell",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": false,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.3%"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "300750",
+      "name": "宁德时代",
+      "sector": "动力电池龙头",
+      "real_price": 301.95,
+      "real_chg": -0.77,
+      "score": 9.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.6,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.6%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=301.95 < ma60=370.65, action=sell"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "002594",
+      "name": "比亚迪",
+      "sector": "新能源汽车",
+      "real_price": 84.3,
+      "real_chg": -0.79,
+      "score": 20.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.3%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=84.30 < ma60=88.94, action=sell"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "601012",
+      "name": "隆基绿能",
+      "sector": "光伏制造",
+      "real_price": 11.23,
+      "real_chg": 2.18,
+      "score": 14.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.3%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=11.23 < ma60=12.27, action=sell"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "002466",
+      "name": "天齐锂业",
+      "sector": "锂矿周期",
+      "real_price": 42.76,
+      "real_chg": 0.05,
+      "score": 14.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.3%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=42.76 < ma60=48.11, action=sell"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "300308",
+      "name": "中际旭创",
+      "sector": "光模块算力龙头",
+      "real_price": 926.43,
+      "real_chg": 3.4,
+      "score": 66.0,
+      "bias": "看多",
+      "action": "hold",
+      "pred_3d_pct": 0.01,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "观望/持有平稳预期",
+          "passed": true,
+          "detail": "action=hold, pred_3d=0.01%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=926.43 < ma60=977.45, action=hold"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "603986",
+      "name": "兆易创新",
+      "sector": "存储芯片",
+      "real_price": 388.18,
+      "real_chg": 4.95,
+      "score": 70.0,
+      "bias": "看多",
+      "action": "hold",
+      "pred_3d_pct": 0.23,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "观望/持有平稳预期",
+          "passed": true,
+          "detail": "action=hold, pred_3d=0.23%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=388.18 < ma60=459.35, action=hold"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "002463",
+      "name": "沪电股份",
+      "sector": "PCB算力硬件",
+      "real_price": 123.5,
+      "real_chg": 0.02,
+      "score": 86.0,
+      "bias": "看多",
+      "action": "buy",
+      "pred_3d_pct": 0.3,
+      "is_below_ma60": false,
+      "checks": [
+        {
+          "rule": "买入信号对应正向预期",
+          "passed": true,
+          "detail": "action=buy, pred_3d=0.3%"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "002230",
+      "name": "科大讯飞",
+      "sector": "AI大模型",
+      "real_price": 38.48,
+      "real_chg": 0.37,
+      "score": 6.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.3%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=38.48 < ma60=40.69, action=sell"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "600030",
+      "name": "中信证券",
+      "sector": "头部券商",
+      "real_price": 26.54,
+      "real_chg": 1.45,
+      "score": 14.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.3,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.3%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=26.54 < ma60=27.87, action=sell"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "300059",
+      "name": "东方财富",
+      "sector": "互联网券商",
+      "real_price": 18.37,
+      "real_chg": 1.55,
+      "score": 14.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.6,
+      "is_below_ma60": true,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.6%"
+        },
+        {
+          "rule": "MA60下方禁止strong_buy",
+          "passed": true,
+          "detail": "p0=18.37 < ma60=19.61, action=sell"
+        }
+      ],
+      "aligned": true
+    },
+    {
+      "code": "301181",
+      "name": "标榜股份",
+      "sector": "汽配弹性小盘",
+      "real_price": 23.4,
+      "real_chg": 0.47,
+      "score": 34.0,
+      "bias": "看空",
+      "action": "sell",
+      "pred_3d_pct": -0.6,
+      "is_below_ma60": false,
+      "checks": [
+        {
+          "rule": "减仓/卖出对应负向预期",
+          "passed": true,
+          "detail": "action=sell, pred_3d=-0.6%"
+        }
+      ],
+      "aligned": true
+    }
+  ]
+}

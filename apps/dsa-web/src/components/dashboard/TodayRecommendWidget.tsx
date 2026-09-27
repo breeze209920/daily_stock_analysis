@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, useDragControls } from 'framer-motion';
 import { LineChart, Zap, TrendingUp, RefreshCw, ChevronDown, ChevronUp, AlertCircle, ExternalLink, Sparkles } from 'lucide-react';
 import clsx from 'clsx';
 import api from '../../api/index';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
-import { normalizeStockCode } from '../../utils/stockCode';
+import { areStockCodesEquivalent, normalizeStockCode } from '../../utils/stockCode';
 import { resolveStockCategoryTag, cleanCategoryOrIndustryName } from '../../utils/stockCategoryHelper';
 import { Tooltip } from '../common';
 
@@ -268,9 +268,12 @@ export const TodayRecommendWidget: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
-    void fetchData(useCache);
-  }, [useCache, fetchData]);
+  const openWidget = useCallback(() => {
+    setIsMinimized(false);
+    if (!data && !loading) {
+      void fetchData(useCache);
+    }
+  }, [data, fetchData, loading, useCache]);
 
   /* ── 点击股票卡片 ── */
   const handleStockClick = useCallback((stock: RecommendStock) => {
@@ -278,11 +281,8 @@ export const TodayRecommendWidget: React.FC = () => {
 
     // 用 stockBarItems（侧边栏每只股票最新分析汇总）查找已有报告
     // 不调用 setQuery，避免触发搜索栏自动补全逻辑导致重复分析
-    const strip = (c: string) => (c || '').replace(/[.SHZsz]/g, '').toUpperCase();
-    const targetStripped = strip(stock.code);
-
     const existingItem = store.stockBarItems.find(
-      (item) => item.stockCode && strip(item.stockCode) === targetStripped && item.reportType !== 'market_review',
+      (item) => item.stockCode && areStockCodesEquivalent(item.stockCode, stock.code) && item.reportType !== 'market_review',
     );
 
     if (existingItem && existingItem.id > 0) {
@@ -303,7 +303,9 @@ export const TodayRecommendWidget: React.FC = () => {
 
   /* ── 切换实时 / 缓存 ── */
   const handleToggleMode = () => {
-    setUseCache((v) => !v);
+    const next = !useCache;
+    setUseCache(next);
+    void fetchData(next);
   };
 
   /* ── 格式化更新时间 ── */
@@ -331,10 +333,9 @@ export const TodayRecommendWidget: React.FC = () => {
         <Tooltip content="今日优选标的" side="top">
           <button
             type="button"
-            onClick={() => setIsMinimized(false)}
+            onClick={openWidget}
             className="group relative flex items-center justify-center w-9 h-9 rounded-full bg-slate-900/80 dark:bg-slate-800/80 backdrop-blur-md shadow-[0_4px_16px_rgba(0,0,0,0.25)] hover:bg-slate-700/80 active:bg-slate-950/90 transition-all duration-150 text-slate-300 hover:text-white border-0 outline-none select-none cursor-pointer"
             aria-label="打开今日最佳买入推荐"
-            title="今日优选标的"
           >
             <Sparkles className="w-4 h-4 text-amber-400 group-hover:text-amber-300 transition-colors shrink-0" />
             {data?.stocks?.length ? (

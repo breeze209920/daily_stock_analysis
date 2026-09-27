@@ -1,0 +1,1126 @@
+"""Authentication endpoints for the multi-user stock platform."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
+
+from api.v1.schemas.platform import (
+    PlatformAccessInfo,
+    PlatformAuthorizationDetailResponse,
+    PlatformAuthorizationRecord,
+    PlatformAuthStatusResponse,
+    PlatformActivationRequest,
+    PlatformBootstrapRequest,
+    PlatformChangePasswordRequest,
+    PlatformDeviceInfo,
+    PlatformLoginRequest,
+    PlatformMembershipNoticeItem,
+    PlatformMembershipNoticeResponse,
+    PlatformTrialRequest,
+    PlatformUserItem,
+    PlatformVendorInfo,
+)
+from api.platform_session import session_payload_is_active
+from src.config import get_config
+from src.stock_platform.license_activation import (
+    LicenseActivationError,
+    LicenseActivationService,
+)
+from src.stock_platform.machine_identity import (
+    get_device_info,
+    normalize_machine_code,
+    resolve_request_machine_code,
+)
+from src.stock_platform.security import (
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    create_session_token,
+    verify_session_token,
+)
+from src.stock_platform.sessions import (
+    PlatformSessionService,
+    normalize_session_limit,
+)
+from src.stock_platform.users import (
+    PlatformUserError,
+    PlatformUserService,
+    serialize_user,
+)
+
+router = APIRouter()
+_attempt_lock = threading.Lock()
+_attempts: dict[str, deque[float]] = {}
+
+
+def _enforce_attempt_limit(request: Request, *, limit: int = 10) -> None:
+    now = time.monotonic()
+    key = _client_ip(request)
+    with _attempt_lock:
+        bucket = _attempts.setdefault(key, deque())
+        while bucket and now - bucket[0] > 60:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            raise HTTPException(
+                status_code=429,
+                detail={"error": "rate_limited", "message": "尝试次数过多，请稍后再试"},
+            )
+        bucket.append(now)
+
+
+def _client_ip(request: Request) -> str:
+    if os.getenv("TRUST_X_FORWARDED_FOR", "false").lower() == "true":
+        forwarded = request.headers.get("X-Forwarded-For")
+        if forwarded:
+            return forwarded.split(",")[-1].strip()
+    return request.client.host if request.client else "127.0.0.1"
+
+
+def _request_id(request: Request) -> str:
+    return str(getattr(request.state, "request_id", "") or "")
+
+
+def _secure_request(request: Request) -> bool:
+    forwarded = (request.headers.get("X-Forwarded-Proto") or "").lower()
+    if forwarded:
+        return forwarded.split(",")[0].strip() == "https"
+    return (request.url.scheme or "").lower() == "https"
+
+
+def _set_session_cookie(
+    response: Response,
+    token: str,
+    request: Request,
+    *,
+    ttl_seconds: int | None = None,
+) -> None:
+    secure = _secure_request(request)
+    ttl_seconds = int(
+        ttl_seconds
+        if ttl_seconds is not None
+        else getattr(get_config(), "stock_platform_session_ttl_seconds", SESSION_TTL_SECONDS)
+    )
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        path="/",
+        max_age=ttl_seconds,
+    )
+
+
+def _session_token_for(
+    user,
+    request: Request,
+    *,
+    machine_code: str = "",
+    session_id: str = "",
+    ttl_seconds: int | None = None,
+) -> str:
+    ttl_seconds = int(
+        ttl_seconds
+        if ttl_seconds is not None
+        else getattr(get_config(), "stock_platform_session_ttl_seconds", SESSION_TTL_SECONDS)
+    )
+    resolved_machine_code = resolve_request_machine_code(request, machine_code)
+    return create_session_token(
+        user_id=int(user.id),
+        role=user.role,
+        token_version=int(user.token_version or 1),
+        ttl_seconds=ttl_seconds,
+        machine_code=resolved_machine_code,
+        session_id=session_id,
+    )
+
+
+def _max_sessions_from_license_payload(payload: object) -> int:
+    if not isinstance(payload, dict):
+        return 1
+    license_info = payload.get("LicenseInfo") or payload.get("licenseInfo")
+    source = license_info if isinstance(license_info, dict) else payload
+    value = (
+        source.get("MaxSessions")
+        if isinstance(source, dict)
+        else None
+    )
+    return normalize_session_limit(value if value is not None else 1)
+
+
+def _license_max_sessions_for_user(user, request: Request, machine_code: str) -> int:
+    if user.legacy_source == "trial":
+        return 1
+    try:
+        from src.stock_platform.license_guard import PlatformLicenseGuard
+
+        resolution = PlatformLicenseGuard().resolve_entitlement(
+            user,
+            current_machine_code=machine_code,
+        )
+        return _max_sessions_from_license_payload(resolution.payload)
+    except Exception:
+        return 1
+
+
+def _current_session_id(request: Request) -> str:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    payload = verify_session_token(token or "")
+    return str(payload.get("sid") or "").strip() if payload else ""
+
+
+def _request_machine_code(request: Request) -> str:
+    headers = getattr(request, "headers", None)
+    if headers is not None:
+        header_machine = normalize_machine_code(
+            headers.get("X-Device-Machine-Code")
+        )
+        if header_machine:
+            return header_machine
+    cookies = getattr(request, "cookies", None) or {}
+    token = cookies.get(SESSION_COOKIE_NAME)
+    payload = verify_session_token(token or "")
+    return resolve_request_machine_code(
+        request,
+        payload.get("machine", "") if payload else "",
+    )
+
+
+def _current_user(request: Request, *, force_guard: bool = False):
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    payload = verify_session_token(token or "")
+    if not payload:
+        return None
+    user = PlatformUserService().get_user(int(payload["sub"]))
+    if user is None or user.status != "active":
+        return None
+    try:
+        PlatformUserService().ensure_user_access(user)
+        from src.stock_platform.license_guard import PlatformLicenseGuard
+
+        PlatformLicenseGuard().verify(
+            user,
+            force=force_guard,
+            machine_code=resolve_request_machine_code(
+                request,
+                payload.get("machine", ""),
+            ),
+        )
+    except PlatformUserError:
+        return None
+    except Exception:
+        return None
+    if int(payload.get("ver") or 0) != int(user.token_version or 1):
+        return None
+    if payload.get("role") != user.role:
+        return None
+    if not session_payload_is_active(payload):
+        return None
+    return user
+
+
+def _raise_platform_error(exc: PlatformUserError) -> None:
+    raise HTTPException(
+        status_code=exc.status_code,
+        detail={"error": exc.code, "message": str(exc)},
+    ) from exc
+
+
+@router.get("/status", response_model=PlatformAuthStatusResponse)
+async def platform_auth_status(request: Request) -> PlatformAuthStatusResponse:
+    service = PlatformUserService()
+    user = _current_user(request)
+    machine_code = _request_machine_code(request)
+    access = (
+        _remote_aware_access_info(user, service, machine_code)
+        if user is not None
+        else None
+    )
+    account_machine_code = (
+        service.primary_device_machine_code(user)
+        if user is not None
+        else ""
+    )
+    license_service = LicenseActivationService()
+    if (
+        user is not None
+        and user.legacy_source != "trial"
+        and license_service.is_configured()
+    ):
+        try:
+            from src.stock_platform.license_guard import PlatformLicenseGuard
+
+            resolution = PlatformLicenseGuard().resolve_entitlement(
+                user,
+                current_machine_code=machine_code,
+            )
+            if resolution.valid and resolution.machine_code:
+                primary_machine_code = service.primary_device_machine_code(user)
+                primary_valid = False
+                if primary_machine_code and primary_machine_code != resolution.machine_code:
+                    try:
+                        primary_payload = license_service.status(
+                            machine_code=primary_machine_code
+                        )
+                        primary_valid = PlatformLicenseGuard()._evaluate(
+                            primary_payload
+                        )[0]
+                    except Exception:
+                        primary_valid = False
+                if not primary_machine_code or not primary_valid:
+                    account_machine_code = resolution.machine_code
+                    service.bind_device(
+                        user,
+                        account_machine_code,
+                        is_primary=True,
+                        request_id=_request_id(request),
+                        client_ip=_client_ip(request),
+                    )
+        except Exception:
+            pass
+    return PlatformAuthStatusResponse(
+        bootstrap_required=service.bootstrap_required(),
+        authenticated=user is not None,
+        machine_code=machine_code,
+        account_machine_code=account_machine_code,
+        user=PlatformUserItem(**serialize_user(user)) if user is not None else None,
+        access=access,
+    )
+
+
+def _field(payload: dict, name: str, default=None):
+    lowered = {str(key).lower(): value for key, value in payload.items()}
+    return lowered.get(name.lower(), default)
+
+
+def _parse_datetime(value):
+    if not value:
+        return None
+    if hasattr(value, "isoformat"):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        from datetime import datetime
+
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _registration_status(
+    *,
+    access: dict,
+    remote: dict,
+) -> tuple[str, str]:
+    access_type = str(access.get("access_type") or "none")
+    if access_type == "trial":
+        return "trial", "试用中"
+    if access_type == "none":
+        return "none", "未授权"
+
+    registered = _field(remote, "registered")
+    revoked = bool(_field(remote, "revoked", False))
+    not_found = bool(_field(remote, "notFound", False))
+    permanent = bool(
+        _field(remote, "isPermanent", access.get("is_permanent", False))
+    )
+    days_remaining = _field(remote, "daysRemaining")
+    expires_at = _parse_datetime(
+        _field(remote, "expiryDate", access.get("expires_at"))
+    )
+    if not_found or registered is False:
+        return "unregistered", "未在授权中心注册"
+    if revoked:
+        return "revoked", "已吊销"
+    if not permanent:
+        try:
+            if days_remaining is not None and int(days_remaining) < 0:
+                return "expired", "已过期"
+        except (TypeError, ValueError):
+            pass
+        if expires_at is not None:
+            from datetime import datetime, timezone
+
+            if expires_at.tzinfo is not None:
+                now = datetime.now(timezone.utc)
+            else:
+                now = datetime.utcnow()
+            if expires_at < now:
+                return "expired", "已过期"
+    return "active", "授权有效"
+
+
+def _remote_aware_access_info(
+    user,
+    service: PlatformUserService,
+    machine_code: str,
+) -> PlatformAccessInfo:
+    """Use the remote machine license for status display without weakening admin bypass."""
+    access = service.access_info(user)
+    license_service = LicenseActivationService()
+    if user.legacy_source == "trial" or not license_service.is_configured():
+        return PlatformAccessInfo(**access)
+
+    try:
+        from src.stock_platform.license_guard import PlatformLicenseGuard
+
+        resolution = PlatformLicenseGuard().resolve_entitlement(
+            user,
+            current_machine_code=machine_code,
+        )
+        if resolution.error:
+            raise LicenseActivationError(resolution.error)
+        remote = resolution.payload
+    except Exception:
+        return PlatformAccessInfo(
+            access_type="unknown",
+            label="授权中心暂不可用",
+            expires_at=None,
+            remaining_seconds=None,
+            is_permanent=False,
+            plan=str(access.get("plan") or ""),
+        )
+
+    status, status_label = _registration_status(access=access, remote=remote)
+    remote_plan = str(
+        _field(remote, "licenseType", access.get("plan", "")) or ""
+    )
+    if status != "active":
+        return PlatformAccessInfo(
+            access_type=status if status in {"revoked", "expired"} else "none",
+            label=status_label,
+            expires_at=None,
+            remaining_seconds=None,
+            is_permanent=False,
+            plan=remote_plan,
+        )
+
+    permanent = bool(_field(remote, "isPermanent", access.get("is_permanent", False)))
+    expires_at = _parse_datetime(
+        _field(remote, "expiryDate", access.get("expires_at"))
+    )
+    remaining_seconds = None
+    days_remaining = _field(remote, "daysRemaining")
+    try:
+        if not permanent and days_remaining is not None:
+            remaining_seconds = max(0, int(days_remaining) * 86400)
+    except (TypeError, ValueError):
+        remaining_seconds = None
+    return PlatformAccessInfo(
+        access_type="licensed",
+        label=str(access.get("label") or "注册版"),
+        expires_at=None if permanent else (
+            expires_at.isoformat() if expires_at is not None else None
+        ),
+        remaining_seconds=remaining_seconds,
+        is_permanent=permanent,
+        plan=remote_plan,
+    )
+
+
+def _clean_notice_text(value, *, limit: int = 5000) -> str:
+    text = str(value or "").strip()
+    return text[:limit]
+
+
+def _membership_notice_item(raw) -> PlatformMembershipNoticeItem:
+    if isinstance(raw, dict):
+        return PlatformMembershipNoticeItem(
+            title=_clean_notice_text(
+                raw.get("title") or raw.get("name") or raw.get("subject"),
+                limit=200,
+            ),
+            content=_clean_notice_text(
+                raw.get("content")
+                or raw.get("message")
+                or raw.get("text")
+                or raw.get("body")
+                or raw.get("description"),
+            ),
+            date=_clean_notice_text(
+                raw.get("date")
+                or raw.get("updated_at")
+                or raw.get("updatedAt")
+                or raw.get("time"),
+                limit=80,
+            ),
+        )
+    return PlatformMembershipNoticeItem(content=_clean_notice_text(raw))
+
+
+def _load_published_notice(
+    *,
+    env_name: str,
+    default_path: str,
+    url_env_name: str,
+) -> PlatformMembershipNoticeResponse:
+    configured = (os.getenv(env_name) or "").strip()
+    candidates = [
+        Path(configured) if configured else None,
+        Path(default_path),
+    ]
+    payload = None
+    for notice_file in candidates:
+        if notice_file is None or not notice_file.is_file():
+            continue
+        try:
+            payload = json.loads(notice_file.read_text(encoding="utf-8"))
+            break
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+
+    if payload is None:
+        remote_url = (os.getenv(url_env_name) or "").strip()
+        if remote_url:
+            try:
+                import httpx
+
+                with httpx.Client(timeout=6.0, follow_redirects=True) as client:
+                    response = client.get(remote_url)
+                    response.raise_for_status()
+                    content_type = response.headers.get("content-type", "").lower()
+                    text = response.text.lstrip()
+                    if "json" in content_type or text.startswith(("{", "[")):
+                        payload = json.loads(text)
+            except (httpx.HTTPError, ValueError, json.JSONDecodeError):
+                payload = None
+
+    if payload is None:
+        return PlatformMembershipNoticeResponse(available=False)
+
+    if isinstance(payload, list):
+        items = [_membership_notice_item(item) for item in payload[:10]]
+        return PlatformMembershipNoticeResponse(
+            enabled=any(item.content or item.title for item in items),
+            available=bool(items),
+            title="会员信息",
+            items=items,
+        )
+    if not isinstance(payload, dict):
+        return PlatformMembershipNoticeResponse(available=False)
+
+    raw_items = (
+        payload.get("items")
+        or payload.get("notices")
+        or payload.get("messages")
+        or payload.get("list")
+        or []
+    )
+    items = (
+        [_membership_notice_item(item) for item in raw_items[:10]]
+        if isinstance(raw_items, list)
+        else []
+    )
+    title = _clean_notice_text(
+        payload.get("title") or payload.get("name") or "会员信息",
+        limit=200,
+    )
+    content = _clean_notice_text(
+        payload.get("content")
+        or payload.get("message")
+        or payload.get("text")
+        or payload.get("body")
+        or payload.get("description")
+    )
+    enabled = bool(payload.get("enabled", True))
+    available = enabled and bool(title or content or items)
+    return PlatformMembershipNoticeResponse(
+        enabled=enabled,
+        available=available,
+        title=title,
+        content=content,
+        badge=_clean_notice_text(
+            payload.get("badge") or payload.get("label") or payload.get("tag"),
+            limit=40,
+        ),
+        updated_at=_clean_notice_text(
+            payload.get("updated_at")
+            or payload.get("updatedAt")
+            or payload.get("date")
+            or payload.get("time"),
+            limit=80,
+        )
+        or None,
+        link_text=_clean_notice_text(
+            payload.get("link_text") or payload.get("linkText"),
+            limit=100,
+        ),
+        link_url=_clean_notice_text(
+            payload.get("link_url") or payload.get("linkUrl") or payload.get("url"),
+            limit=2000,
+        ),
+        items=items,
+    )
+
+
+def _load_membership_notice() -> PlatformMembershipNoticeResponse:
+    return _load_published_notice(
+        env_name="STOCK_PLATFORM_MEMBERSHIP_INFO_FILE",
+        default_path="/var/www/jiayiai/download/stock.json",
+        url_env_name="STOCK_PLATFORM_MEMBERSHIP_INFO_URL",
+    )
+
+
+def _load_authorization_notice() -> PlatformMembershipNoticeResponse:
+    return _load_published_notice(
+        env_name="STOCK_PLATFORM_AUTHORIZATION_NOTICE_FILE",
+        default_path="/var/www/jiayiai/download/stock1.json",
+        url_env_name="STOCK_PLATFORM_AUTHORIZATION_NOTICE_URL",
+    )
+
+
+@router.get("/membership", response_model=PlatformMembershipNoticeResponse)
+async def platform_membership_notice(
+    request: Request,
+) -> PlatformMembershipNoticeResponse:
+    """Return file-published membership information for the task panel."""
+    if _current_user(request) is None:
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "unauthorized", "message": "Valid platform session required"},
+        )
+    return _load_membership_notice()
+
+
+@router.get("/authorization-notice", response_model=PlatformMembershipNoticeResponse)
+async def platform_authorization_notice(
+    request: Request,
+) -> PlatformMembershipNoticeResponse:
+    """Return file-published information for the authorization detail footer."""
+    if _current_user(request) is None:
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "unauthorized", "message": "Valid platform session required"},
+        )
+    return _load_authorization_notice()
+
+
+@router.get("/authorization", response_model=PlatformAuthorizationDetailResponse)
+async def platform_authorization_detail(
+    request: Request,
+    refresh: bool = False,
+) -> PlatformAuthorizationDetailResponse:
+    """Return machine, registration, device and vendor details for the task panel."""
+    user = _current_user(request, force_guard=refresh)
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "unauthorized", "message": "Valid platform session required"},
+        )
+
+    service = PlatformUserService()
+    machine_code = _request_machine_code(request)
+    local_registration = service.machine_license_info(user)
+    remote: dict = {}
+    remote_error = ""
+    entitlement_machine_code = machine_code
+    license_service = LicenseActivationService()
+    if user.legacy_source != "trial" and license_service.is_configured():
+        try:
+            from src.stock_platform.license_guard import PlatformLicenseGuard
+
+            resolution = PlatformLicenseGuard().resolve_entitlement(
+                user,
+                current_machine_code=machine_code,
+            )
+            remote = resolution.payload
+            entitlement_machine_code = resolution.machine_code or machine_code
+            remote_error = resolution.error
+        except Exception as exc:
+            remote_error = str(exc)
+
+    access = service.access_info(user)
+    status, status_label = _registration_status(
+        access=access,
+        remote=remote,
+    )
+    registered = _field(remote, "registered")
+    revoked = _field(remote, "revoked")
+    is_permanent = bool(
+        _field(remote, "isPermanent", access.get("is_permanent", False))
+    )
+    expires_value = _field(remote, "expiryDate", access.get("expires_at"))
+    expires_at = _parse_datetime(expires_value)
+    days_remaining = _field(remote, "daysRemaining")
+    try:
+        days_remaining = int(days_remaining) if days_remaining is not None else None
+    except (TypeError, ValueError):
+        days_remaining = None
+
+    checked_at = None
+    if remote:
+        from datetime import datetime, timezone
+
+        checked_at = datetime.now(timezone.utc).isoformat()
+    created_value = _parse_datetime(_field(remote, "createdAt"))
+    created_at = (
+        created_value.isoformat()
+        if created_value is not None
+        else local_registration.get("created_at")
+    )
+    max_sessions = _max_sessions_from_license_payload(remote) if remote else 1
+
+    registration = PlatformAuthorizationRecord(
+        status=status,
+        status_label=status_label,
+        max_sessions=max_sessions,
+        registration_code_status=str(
+            local_registration.get("registration_code_status") or "unknown"
+        ),
+        registration_code_label=(
+            "已绑定本机"
+            if local_registration.get("registration_code_status") == "bound"
+            else "试用注册"
+            if local_registration.get("registration_code_status") == "trial"
+            else "未记录"
+        ),
+        registered=bool(registered) if registered is not None else None,
+        revoked=bool(revoked) if revoked is not None else None,
+        is_permanent=is_permanent,
+        license_id=str(_field(remote, "licenseId", "") or ""),
+        license_type=str(
+            _field(remote, "licenseType", access.get("plan", "")) or ""
+        ),
+        license_user_name=str(_field(remote, "userName", "") or ""),
+        company_name=str(_field(remote, "companyName", "") or ""),
+        contact_phone=str(_field(remote, "contactPhone", "") or ""),
+        email=str(_field(remote, "email", "") or ""),
+        remark=str(_field(remote, "remark", "") or ""),
+        created_at=created_at,
+        expires_at=expires_at.isoformat() if expires_at else None,
+        days_remaining=days_remaining,
+        remaining_seconds=access.get("remaining_seconds"),
+        last_checked_at=checked_at,
+        remote_error=remote_error,
+    )
+
+    return PlatformAuthorizationDetailResponse(
+        machine_code=machine_code,
+        entitlement_machine_code=entitlement_machine_code,
+        machine_matches_entitlement=(
+            not entitlement_machine_code
+            or entitlement_machine_code == machine_code
+        ),
+        device=PlatformDeviceInfo(**get_device_info()),
+        user=PlatformUserItem(**serialize_user(user)),
+        access=PlatformAccessInfo(**access),
+        registration=registration,
+        vendor=PlatformVendorInfo(
+            app_code=license_service.app_code(),
+            license_service=(
+                "授权中心已连接"
+                if license_service.is_configured()
+                else "授权中心未配置"
+            ),
+            support_channel="注册机管理端",
+            license_service_configured=license_service.is_configured(),
+        ),
+    )
+
+
+@router.post("/rebind-current", response_model=PlatformAuthorizationDetailResponse)
+async def platform_rebind_current_device(
+    request: Request,
+) -> PlatformAuthorizationDetailResponse:
+    """Move an authenticated account's remote entitlement to the current device."""
+    _enforce_attempt_limit(request, limit=5)
+    user = _current_user(request, force_guard=True)
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "unauthorized", "message": "Valid platform session required"},
+        )
+
+    service = PlatformUserService()
+    current_machine_code = _request_machine_code(request)
+    if not current_machine_code:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_machine_code", "message": "机器码格式无效"},
+        )
+
+    license_service = LicenseActivationService()
+    if not license_service.is_configured():
+        raise HTTPException(
+            status_code=503,
+            detail={"error": "license_service_unavailable", "message": "授权中心未配置"},
+        )
+
+    from src.stock_platform.license_guard import PlatformLicenseGuard
+
+    resolution = PlatformLicenseGuard().resolve_entitlement(
+        user,
+        current_machine_code=current_machine_code,
+        force=True,
+    )
+    if resolution.error or not resolution.valid:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "platform_access_expired",
+                "message": resolution.reason or "授权无效，无法迁移",
+            },
+        )
+
+    source_machine_code = resolution.machine_code
+    license_payload = dict(resolution.payload)
+    if source_machine_code != current_machine_code:
+        try:
+            bind_result = await asyncio.to_thread(
+                license_service.bind_machine,
+                machine_code=current_machine_code,
+                payload=license_payload,
+            )
+        except LicenseActivationError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={"error": "device_rebind_failed", "message": str(exc)},
+            ) from exc
+        for key in (
+            "LicenseId",
+            "licenseId",
+            "ExpirationDate",
+            "expirationDate",
+            "IsPermanent",
+            "isPermanent",
+        ):
+            if key in bind_result:
+                license_payload[key] = bind_result[key]
+
+    try:
+        service.rebind_primary_device(
+            user,
+            current_machine_code,
+            license_payload=license_payload,
+            request_id=_request_id(request),
+            client_ip=_client_ip(request),
+        )
+    except PlatformUserError as exc:
+        _raise_platform_error(exc)
+
+    PlatformLicenseGuard.clear_for_user(user)
+    return await platform_authorization_detail(request, refresh=True)
+
+
+async def _report_heartbeat(user, machine_code: str) -> None:
+    service = PlatformUserService()
+    access = service.access_info(user)
+    license_service = LicenseActivationService()
+    app_code = license_service.app_code()
+    try:
+        from src.stock_platform.license_guard import PlatformLicenseGuard
+
+        resolution = PlatformLicenseGuard().resolve_entitlement(
+            user,
+            current_machine_code=machine_code,
+        )
+        if resolution.error:
+            raise LicenseActivationError(resolution.error)
+        resolved = resolution.payload
+        machine_code = resolution.machine_code
+        app_code = str(
+            _field(resolved, "legacyAppCode", resolved.get("appCode", app_code))
+            or app_code
+        )
+    except LicenseActivationError:
+        pass
+    await license_service.heartbeat(
+        machine_code=machine_code,
+        user_name=user.display_name or user.username,
+        status=access.get("label", ""),
+        app_code=app_code,
+    )
+
+
+@router.post("/heartbeat", status_code=204)
+async def platform_heartbeat(request: Request) -> Response:
+    user = _current_user(request, force_guard=True)
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "unauthorized", "message": "Valid platform session required"},
+        )
+    PlatformSessionService().touch(
+        session_id=_current_session_id(request),
+        user_id=int(user.id),
+        token_version=int(user.token_version or 1),
+    )
+    await _report_heartbeat(user, _request_machine_code(request))
+    return Response(status_code=204)
+
+
+@router.post("/activate", response_model=PlatformUserItem)
+async def platform_activate_machine(
+    request: Request,
+    body: PlatformActivationRequest,
+) -> JSONResponse:
+    _enforce_attempt_limit(request)
+    local_machine_code = normalize_machine_code(body.machine_code)
+    if not local_machine_code:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_machine_code", "message": "机器码格式无效"},
+        )
+
+    try:
+        payload = await LicenseActivationService().activate(
+            machine_code=local_machine_code,
+            registration_code=body.registration_code,
+        )
+        user = PlatformUserService().activate_licensed_machine(
+            machine_code=local_machine_code,
+            registration_code=body.registration_code,
+            username=body.username or "",
+            password=body.password or "",
+            license_payload=payload,
+            request_id=_request_id(request),
+            client_ip=_client_ip(request),
+        )
+    except LicenseActivationError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "activation_failed", "message": str(exc)},
+        ) from exc
+    except PlatformUserError as exc:
+        _raise_platform_error(exc)
+
+    from src.stock_platform.license_guard import PlatformLicenseGuard
+
+    PlatformLicenseGuard.clear_for_user(user)
+    max_sessions = _max_sessions_from_license_payload(payload)
+    session_id = PlatformSessionService().start_session(
+        user_id=int(user.id),
+        token_version=int(user.token_version or 1),
+        machine_code=local_machine_code,
+        max_sessions=max_sessions,
+    )
+    response = JSONResponse(content=serialize_user(user))
+    _set_session_cookie(
+        response,
+        _session_token_for(
+            user,
+            request,
+            machine_code=local_machine_code,
+            session_id=session_id,
+        ),
+        request,
+    )
+    await _report_heartbeat(user, local_machine_code)
+    return response
+
+
+@router.post("/trial", response_model=PlatformUserItem)
+async def platform_start_trial(
+    request: Request,
+    body: PlatformTrialRequest,
+) -> JSONResponse:
+    _enforce_attempt_limit(request, limit=3)
+    local_machine_code = normalize_machine_code(body.machine_code)
+    if not local_machine_code:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_machine_code", "message": "机器码格式无效"},
+        )
+
+    service = PlatformUserService()
+    try:
+        user = service.start_machine_trial(
+            machine_code=local_machine_code,
+            request_id=_request_id(request),
+            client_ip=_client_ip(request),
+        )
+    except PlatformUserError as exc:
+        _raise_platform_error(exc)
+
+    remaining = service.remaining_access_seconds(user)
+    session_id = PlatformSessionService().start_session(
+        user_id=int(user.id),
+        token_version=int(user.token_version or 1),
+        machine_code=local_machine_code,
+        max_sessions=1,
+        ttl_seconds=remaining or 60,
+    )
+    response = JSONResponse(content=serialize_user(user))
+    _set_session_cookie(
+        response,
+        _session_token_for(
+            user,
+            request,
+            machine_code=local_machine_code,
+            session_id=session_id,
+            ttl_seconds=remaining,
+        ),
+        request,
+        ttl_seconds=remaining,
+    )
+    await _report_heartbeat(user, local_machine_code)
+    return response
+
+
+@router.post("/bootstrap", response_model=PlatformUserItem)
+async def platform_bootstrap(
+    request: Request,
+    body: PlatformBootstrapRequest,
+) -> JSONResponse:
+    service = PlatformUserService()
+    try:
+        user = service.bootstrap(
+            username=body.username,
+            password=body.password,
+            display_name=body.display_name,
+            email=body.email,
+            request_id=_request_id(request),
+            client_ip=_client_ip(request),
+        )
+    except PlatformUserError as exc:
+        _raise_platform_error(exc)
+    session_id = PlatformSessionService().start_session(
+        user_id=int(user.id),
+        token_version=int(user.token_version or 1),
+        max_sessions=1,
+    )
+    response = JSONResponse(content=serialize_user(user))
+    _set_session_cookie(
+        response,
+        _session_token_for(user, request, session_id=session_id),
+        request,
+    )
+    return response
+
+
+@router.post("/login", response_model=PlatformUserItem)
+async def platform_login(
+    request: Request,
+    body: PlatformLoginRequest,
+) -> JSONResponse:
+    service = PlatformUserService()
+    try:
+        user = service.authenticate(
+            username=body.username,
+            password=body.password,
+            request_id=_request_id(request),
+            client_ip=_client_ip(request),
+        )
+    except PlatformUserError as exc:
+        _raise_platform_error(exc)
+    try:
+        service.ensure_user_access(user)
+        from src.stock_platform.license_guard import PlatformLicenseGuard
+
+        current_machine_code = _request_machine_code(request)
+        PlatformLicenseGuard().verify(
+            user,
+            force=True,
+            machine_code=current_machine_code,
+        )
+        primary_machine_code = service.primary_device_machine_code(user)
+        service.bind_device(
+            user,
+            current_machine_code,
+            is_primary=not bool(primary_machine_code),
+            request_id=_request_id(request),
+            client_ip=_client_ip(request),
+        )
+        max_sessions = _license_max_sessions_for_user(
+            user,
+            request,
+            current_machine_code,
+        )
+        session_id = PlatformSessionService().start_session(
+            user_id=int(user.id),
+            token_version=int(user.token_version or 1),
+            machine_code=current_machine_code,
+            max_sessions=max_sessions,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "platform_access_expired", "message": str(exc)},
+        ) from exc
+    response = JSONResponse(content=serialize_user(user))
+    _set_session_cookie(
+        response,
+        _session_token_for(
+            user,
+            request,
+            machine_code=current_machine_code,
+            session_id=session_id,
+        ),
+        request,
+    )
+    return response
+
+
+@router.post("/logout", status_code=204)
+async def platform_logout(request: Request) -> Response:
+    user = _current_user(request)
+    if user is not None:
+        PlatformSessionService().revoke(
+            session_id=_current_session_id(request),
+            reason="logout",
+        )
+    response = Response(status_code=204)
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return response
+
+
+@router.post("/change-password", status_code=204)
+async def platform_change_password(
+    request: Request,
+    body: PlatformChangePasswordRequest,
+) -> Response:
+    user = _current_user(request)
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail={"error": "unauthorized", "message": "Valid platform session required"},
+        )
+    service = PlatformUserService()
+    try:
+        service.change_password(
+            user_id=int(user.id),
+            current_password=body.current_password,
+            new_password=body.new_password,
+            request_id=_request_id(request),
+            client_ip=_client_ip(request),
+        )
+    except PlatformUserError as exc:
+        _raise_platform_error(exc)
+    refreshed = service.get_user(int(user.id))
+    if refreshed is None:
+        return Response(status_code=204)
+
+    machine_code = _request_machine_code(request)
+    max_sessions = _license_max_sessions_for_user(
+        refreshed,
+        request,
+        machine_code,
+    )
+    session_id = PlatformSessionService().start_session(
+        user_id=int(refreshed.id),
+        token_version=int(refreshed.token_version or 1),
+        machine_code=machine_code,
+        max_sessions=max_sessions,
+    )
+    response = Response(status_code=204)
+    _set_session_cookie(
+        response,
+        _session_token_for(
+            refreshed,
+            request,
+            machine_code=machine_code,
+            session_id=session_id,
+        ),
+        request,
+    )
+    return response

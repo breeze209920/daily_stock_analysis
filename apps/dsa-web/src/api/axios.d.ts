@@ -6,5 +6,7 @@ declare module 'axios' {
     silent?: boolean;
     /** 内部标记：瞬时网络错误自动重试计数（由响应拦截器维护，业务代码请勿直接设置） */
     __retryCount?: number;
+    /** 内部标记：平台会话恢复重试（由响应拦截器维护，业务代码请勿直接设置） */
+    __platformAuthRetried?: boolean;
   }
 }

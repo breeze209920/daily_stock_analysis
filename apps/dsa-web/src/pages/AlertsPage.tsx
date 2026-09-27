@@ -326,7 +326,7 @@ const AlertsPage: React.FC = () => {
   };
 
   return (
-    <AppPage className="space-y-5">
+    <AppPage className="space-y-4 sm:space-y-5">
       <PageHeader
         eyebrow="Alert Center"
         title="告警中心"
@@ -348,9 +348,13 @@ const AlertsPage: React.FC = () => {
       ) : null}
       {rulesError ? <ApiErrorAlert error={rulesError} onDismiss={() => setRulesError(null)} /> : null}
 
-      <div className="grid items-stretch gap-5 xl:grid-cols-[380px_minmax(0,1fr)]">
-        <AlertRuleForm onSubmit={handleCreateRule} isSubmitting={createLoading} />
-        <div className="flex h-full min-h-0 flex-col gap-4">
+      {/* 移动端把规则列表排在新建表单之前（手机上优先看到已有规则，较长表单后置）；
+          xl 及以上仍为 左表单 / 右列表 */}
+      <div className="grid items-stretch gap-4 sm:gap-5 xl:grid-cols-[380px_minmax(0,1fr)]">
+        <div className="order-2 xl:order-1">
+          <AlertRuleForm onSubmit={handleCreateRule} isSubmitting={createLoading} />
+        </div>
+        <div className="order-1 flex h-full min-h-0 flex-col gap-4 xl:order-2">
           <AlertRuleList
             className="flex h-full min-h-0 flex-col"
             rules={rules}

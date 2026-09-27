@@ -22,6 +22,7 @@ import logging
 import mimetypes
 import os
 import re
+import threading
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
@@ -210,6 +211,7 @@ def _warn_if_open_cors_without_auth() -> None:
 from api.middlewares.auth import add_auth_middleware
 from api.middlewares.error_handler import add_error_handlers
 from api.middlewares.request_context import add_request_context_middleware
+from api.middlewares.user_data_scope import add_platform_user_data_scope_middleware
 from api.v1 import api_v1_router
 from api.v1.schemas.common import HealthResponse
 
@@ -322,6 +324,62 @@ async def _stock_value_assessment_window_loop() -> None:
             logger.exception("[StockValue] assessment window loop error")
 
 
+async def _market_quant_precompute_loop() -> None:
+    """每个交易日到达配置时间后预计算一次全市场量化快照。"""
+    from zoneinfo import ZoneInfo
+
+    from src.config import get_config
+    from src.core.trading_calendar import is_market_open
+    from src.scheduler import normalize_schedule_times
+    from src.services.market_quant_service import refresh_market_quant_snapshot
+
+    last_run_keys: set[str] = set()
+    while True:
+        await asyncio.sleep(60)
+        try:
+            config = get_config()
+            if not bool(getattr(config, "market_quant_precompute_enabled", False)):
+                continue
+            now = datetime.now(ZoneInfo("Asia/Shanghai"))
+            raw_times = str(
+                getattr(config, "market_quant_precompute_time", "08:30") or "08:30"
+            ).strip()
+            schedule_times = normalize_schedule_times(raw_times, fallback_time="08:30")
+            current_minutes = now.hour * 60 + now.minute
+            due_times = []
+            for scheduled in schedule_times:
+                hour, minute = (int(part) for part in scheduled.split(":", 1))
+                if current_minutes >= hour * 60 + minute:
+                    due_times.append(scheduled)
+            if not due_times:
+                continue
+            run_key = f"{now.date().isoformat()}:{due_times[-1]}"
+            if run_key in last_run_keys:
+                continue
+            if not is_market_open("cn", now.date()):
+                last_run_keys.add(run_key)
+                continue
+            snapshot = await run_in_threadpool(
+                refresh_market_quant_snapshot,
+                force=False,
+                async_refresh=False,
+                refresh_warehouse=True,
+            )
+            logger.info(
+                "[MarketQuant] 开盘前预计算完成: trade_date=%s source=%s universe=%s",
+                snapshot.get("trade_date"),
+                snapshot.get("data_source"),
+                snapshot.get("universe_size"),
+            )
+            last_run_keys.add(run_key)
+            if len(last_run_keys) > 32:
+                last_run_keys = set(sorted(last_run_keys)[-16:])
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 预计算失败不阻断 API
+            logger.warning("[MarketQuant] 开盘前预计算失败: %s", exc)
+
+
 def _schedule_stock_index_background_refresh(app: FastAPI, reason: str) -> None:
     task = getattr(app.state, "stock_index_refresh_task", None)
     if task is not None and not task.done():
@@ -381,6 +439,35 @@ def _tune_concurrency_limits() -> None:
 async def app_lifespan(app: FastAPI):
     """Initialize and release shared services for the app lifecycle."""
     _tune_concurrency_limits()
+    from src.config import get_config
+
+    platform_config = get_config()
+    if getattr(platform_config, "stock_platform_enabled", False):
+        try:
+            from src.stock_platform.database import StockPlatformDatabase
+
+            app.state.stock_platform_database = StockPlatformDatabase.get_instance()
+            logger.info("Stock platform schema initialized")
+            if bool(getattr(platform_config, "stock_platform_embedded_worker", False)):
+                from src.stock_platform.worker import StockTradingWorker
+
+                platform_worker = StockTradingWorker(database=app.state.stock_platform_database)
+                worker_thread = threading.Thread(
+                    target=platform_worker.run_forever,
+                    kwargs={
+                        "poll_seconds": float(
+                            getattr(platform_config, "stock_platform_worker_poll_seconds", 1.0)
+                        )
+                    },
+                    daemon=True,
+                    name="embedded-stock-trading-worker",
+                )
+                worker_thread.start()
+                app.state.stock_platform_worker = platform_worker
+                app.state.stock_platform_worker_thread = worker_thread
+        except Exception as exc:  # noqa: BLE001 - API remains available in degraded mode.
+            logger.error("Stock platform database initialization failed: %s", exc)
+            app.state.stock_platform_database_error = str(exc)
     runtime_owns_schedule = os.getenv(CLI_SCHEDULER_OWNER_ENV, "").strip().lower() not in {
         "1",
         "true",
@@ -403,9 +490,9 @@ async def app_lifespan(app: FastAPI):
     if runtime_suppress_start or not runtime_owns_schedule:
         runtime_run_immediately = False
     elif runtime_run_immediately_override is None:
-        from src.config import get_config
-
-        runtime_run_immediately = bool(getattr(get_config(), "schedule_run_immediately", False))
+        runtime_run_immediately = bool(
+            getattr(platform_config, "schedule_run_immediately", False)
+        )
     else:
         runtime_run_immediately = runtime_run_immediately_override.strip().lower() in {
             "1",
@@ -445,6 +532,27 @@ async def app_lifespan(app: FastAPI):
             logger.info("[PreMarket] 开盘前市场分析调度已启动（交易日 08:00-09:30）")
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[PreMarket] 开盘前市场分析调度启动失败: %s", exc)
+
+    # --- 新股识别与提醒调度：交易日 15:05 后刷新台账并产出窗口提醒 ---
+    # 后台线程启动即先休眠，启动路径不同步执行全量仓库扫描。
+    try:
+        from src.services.new_stock_service import NewStockService
+
+        app.state.new_stock_scheduler_thread = (
+            NewStockService().start_background_scheduler()
+        )
+        logger.info("[NewStock] 新股识别与提醒调度已启动（交易日 15:05 后）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[NewStock] 新股识别与提醒调度启动失败: %s", exc)
+
+    # --- 模拟量化交易：全自动操盘盯盘调度（交易时段内按间隔轮询已开启自动操盘的账户）---
+    try:
+        from src.sim_trading.scheduler import start_sim_scheduler
+
+        app.state.sim_auto_scheduler = start_sim_scheduler()
+        logger.info("[SimTrading] 全自动操盘盯盘调度已启动")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[SimTrading] 全自动操盘调度启动失败: %s", exc)
 
     # --- 开盘前综合研判调度（市场研判 + MARKET REVIEW + 大盘复盘 + 个股预测）---
     # 复用同一 08:05-09:30 交易窗口，依赖开盘前分析报告，在其后执行。
@@ -538,7 +646,15 @@ async def app_lifespan(app: FastAPI):
         logger.warning("[DriftAlert] 预测漂移告警调度启动失败: %s", exc)
 
     # Initialize managers for Web node logic
-    await redis_manager.initialize()
+    try:
+        await redis_manager.initialize()
+        app.state.redis_available = True
+    except Exception as redis_error:
+        app.state.redis_available = False
+        logger.warning(
+            "Redis is unavailable; starting API with degraded cache/task coordination: %s",
+            redis_error,
+        )
     await mongo_manager.initialize()
     await _reconcile_orphaned_screening_tasks()
 
@@ -574,6 +690,9 @@ async def app_lifespan(app: FastAPI):
     app.state.stock_value_assessment_task = asyncio.create_task(
         _stock_value_assessment_window_loop()
     )
+    app.state.market_quant_precompute_task = asyncio.create_task(
+        _market_quant_precompute_loop()
+    )
     # WebSocket 实时行情推送循环：订阅股票 → 批量拉取 → 广播推送
     from src.nodes.web.market_ticker import market_ticker_loop
 
@@ -581,6 +700,13 @@ async def app_lifespan(app: FastAPI):
     try:
         yield
     finally:
+        platform_worker = getattr(app.state, "stock_platform_worker", None)
+        if platform_worker is not None:
+            platform_worker.request_stop()
+            worker_thread = getattr(app.state, "stock_platform_worker_thread", None)
+            if worker_thread is not None:
+                worker_thread.join(timeout=5.0)
+
         # --- Stop Agent Nodes ---
         agent_tasks = getattr(app.state, "agent_tasks", [])
         for task in agent_tasks:
@@ -612,6 +738,11 @@ async def app_lifespan(app: FastAPI):
             value_assessment_task.cancel()
             with suppress(asyncio.CancelledError):
                 await value_assessment_task
+        market_quant_task = getattr(app.state, "market_quant_precompute_task", None)
+        if market_quant_task is not None and not market_quant_task.done():
+            market_quant_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await market_quant_task
         if hasattr(app.state, "system_config_service"):
             delattr(app.state, "system_config_service")
         runtime_scheduler = getattr(app.state, "runtime_scheduler_service", None)
@@ -705,6 +836,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     app.add_middleware(SSECompatibleGZipMiddleware, minimum_size=500)
 
     add_auth_middleware(app)
+    add_platform_user_data_scope_middleware(app)
 
     # 请求上下文中间件最后注册 => 位于调用栈最外层，
     # 保证鉴权 401 / CORS 预检等响应同样带上 X-Request-ID。

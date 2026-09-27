@@ -1,7 +1,8 @@
 import React, { useState, useCallback } from 'react';
-import type { AnalysisResult, AnalysisReport } from '../../types/analysis';
+import type { AnalysisResult, AnalysisReport, ForecastSummary } from '../../types/analysis';
 import { ReportOverview } from './ReportOverview';
 import { ReportStrategy } from './ReportStrategy';
+import { ComprehensiveAnalysisPanel } from './ComprehensiveAnalysisPanel';
 import { ReportNews } from './ReportNews';
 import { ReportDetails } from './ReportDetails';
 import { ReportDiagnostics } from './ReportDiagnostics';
@@ -15,6 +16,89 @@ interface ReportSummaryProps {
   data: AnalysisResult | AnalysisReport;
   isHistory?: boolean;
   onOpenRunFlow?: (recordId: number) => void;
+}
+
+export interface KronosHeaderForecast {
+  summary: ForecastSummary;
+  nextTradingDate?: string;
+}
+
+function toFiniteNumber(...values: unknown[]): number | undefined {
+  for (const value of values) {
+    if (value === null || value === undefined || value === '') continue;
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function normalizeKronosHeaderForecast(
+  raw: Record<string, unknown> | undefined,
+  liveSummary?: ForecastSummary,
+  liveNextTradingDate?: string,
+): KronosHeaderForecast | undefined {
+  if (liveSummary) {
+    return { summary: liveSummary, nextTradingDate: liveNextTradingDate };
+  }
+  const rawSummary = raw?.summary && typeof raw.summary === 'object'
+    ? raw.summary as Record<string, unknown>
+    : undefined;
+  const predicted = Array.isArray(raw?.predicted_data)
+    ? raw.predicted_data[0] as Record<string, unknown>
+    : Array.isArray(raw?.predictedData)
+      ? raw.predictedData[0] as Record<string, unknown>
+      : undefined;
+  const history = Array.isArray(raw?.historical_data)
+    ? raw.historical_data
+    : Array.isArray(raw?.historicalData)
+      ? raw.historicalData
+      : [];
+  const lastHistory = history.length > 0
+    ? history[history.length - 1] as Record<string, unknown>
+    : undefined;
+
+  if (!rawSummary && !predicted) return undefined;
+
+  const lastClose = toFiniteNumber(rawSummary?.last_close, lastHistory?.close);
+  const nextDayClose = toFiniteNumber(rawSummary?.next_day_close, predicted?.close);
+  const nextDayChangePct = toFiniteNumber(
+    rawSummary?.next_day_change_pct,
+    lastClose && nextDayClose ? ((nextDayClose / lastClose) - 1) * 100 : undefined,
+  );
+  return {
+    nextTradingDate: liveNextTradingDate
+      ?? (typeof raw?.next_trading_date === 'string' ? raw.next_trading_date : undefined)
+      ?? (typeof predicted?.date === 'string' ? predicted.date : undefined),
+    summary: {
+      lastClose: lastClose ?? 0,
+      predFinalClose: toFiniteNumber(rawSummary?.pred_final_close, nextDayClose) ?? 0,
+      predChangePct: toFiniteNumber(rawSummary?.pred_change_pct, nextDayChangePct) ?? 0,
+      predMaxClose: toFiniteNumber(rawSummary?.pred_max_close, nextDayClose) ?? 0,
+      predMinClose: toFiniteNumber(rawSummary?.pred_min_close, nextDayClose) ?? 0,
+      upDays: toFiniteNumber(rawSummary?.up_days) ?? 0,
+      downDays: toFiniteNumber(rawSummary?.down_days) ?? 0,
+      upRatio: toFiniteNumber(rawSummary?.up_ratio) ?? 0,
+      nextDayOpen: toFiniteNumber(rawSummary?.next_day_open, predicted?.open),
+      nextDayHigh: toFiniteNumber(rawSummary?.next_day_high, predicted?.high),
+      nextDayLow: toFiniteNumber(rawSummary?.next_day_low, predicted?.low),
+      nextDayClose,
+      nextDayChangePct,
+      nextDayProbUp: toFiniteNumber(rawSummary?.next_day_prob_up, predicted?.prob_up),
+      nextDayDirection: rawSummary?.next_day_direction as ForecastSummary['nextDayDirection'],
+      nextDayConfidence: toFiniteNumber(rawSummary?.next_day_confidence),
+      nextDayAction: rawSummary?.next_day_action as ForecastSummary['nextDayAction'],
+      nextDayActionLabel: typeof rawSummary?.next_day_action_label === 'string'
+        ? rawSummary.next_day_action_label
+        : undefined,
+      nextDayActionReason: typeof rawSummary?.next_day_action_reason === 'string'
+        ? rawSummary.next_day_action_reason
+        : undefined,
+      nextDayRangeLow: toFiniteNumber(rawSummary?.next_day_range_low),
+      nextDayRangeHigh: toFiniteNumber(rawSummary?.next_day_range_high),
+      nextDayConsensusScore: toFiniteNumber(rawSummary?.next_day_consensus_score),
+      nextDayDataQualityScore: toFiniteNumber(rawSummary?.next_day_data_quality_score),
+    },
+  };
 }
 
 /**
@@ -51,6 +135,10 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
   // 并传递给 ReportOverview 覆盖历史分析快照中的价格，实现两处价格显示同步。
   const [kronosPrice, setKronosPrice] = useState<number | undefined>(undefined);
   const [kronosChangePct, setKronosChangePct] = useState<number | undefined>(undefined);
+  const reportScope = `${meta.id ?? meta.queryId}:${meta.stockCode}`;
+  const [liveKronosForecast, setLiveKronosForecast] = useState<
+    (KronosHeaderForecast & { scope: string }) | undefined
+  >();
 
   const handlePriceUpdate = useCallback((price: number, changePct?: number) => {
     setKronosPrice(price);
@@ -58,6 +146,24 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
       setKronosChangePct(changePct);
     }
   }, []);
+  const handleForecastUpdate = useCallback(
+    (forecastSummary: ForecastSummary, nextTradingDate?: string) => {
+      setLiveKronosForecast({
+        scope: reportScope,
+        summary: forecastSummary,
+        nextTradingDate,
+      });
+    },
+    [reportScope],
+  );
+  const activeLiveKronosForecast = liveKronosForecast?.scope === reportScope
+    ? liveKronosForecast
+    : undefined;
+  const kronosHeaderForecast = normalizeKronosHeaderForecast(
+    kronosPrediction,
+    activeLiveKronosForecast?.summary,
+    activeLiveKronosForecast?.nextTradingDate,
+  );
   // ─────────────────────────────────────────────────────────────────────────
 
   if (meta.reportType === 'market_review') {
@@ -78,9 +184,16 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
         meta={meta}
         summary={summary}
         details={details}
+        strategy={strategy}
         isHistory={isHistory}
         overridePrice={kronosPrice}
         overrideChangePct={kronosChangePct}
+        kronosForecast={kronosHeaderForecast?.summary}
+      />
+
+      <ComprehensiveAnalysisPanel
+        analysis={report.comprehensiveAnalysis}
+        language={reportLanguage}
       />
 
       {/* 走势预测面板（放在狙击点位上方） */}
@@ -90,6 +203,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
             stockCode={meta.stockCode} 
             initialData={kronosPrediction}
             onPriceUpdate={handlePriceUpdate}
+            onForecastUpdate={handleForecastUpdate}
             initialAiJudgment={aiForecast && aiForecast !== '数据缺失，无法判断' ? aiForecast : undefined}
             signalAttribution={rawResult?.dashboard?.signal_attribution || rawResult?.dashboard?.signalAttribution}
           />

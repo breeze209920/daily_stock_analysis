@@ -32,6 +32,7 @@ from tenacity import (
     wait_exponential,
 )
 
+from data_provider.base import is_bse_code
 from data_provider.us_index_mapping import is_us_index_code
 from src.config import (
     NEWS_STRATEGY_WINDOWS,
@@ -2560,7 +2561,12 @@ class SearchService:
             return terms
 
         if code_for_variants.isdigit() and len(code_for_variants) == 6:
-            suffix = ".SH" if code_for_variants.startswith(("5", "6", "9")) else ".SZ"
+            if is_bse_code(code_for_variants):
+                suffix = ".BJ"
+            elif code_for_variants.startswith(("5", "6", "9")):
+                suffix = ".SH"
+            else:
+                suffix = ".SZ"
             cls._append_unique(terms, f"{code_for_variants}{suffix}")
             return terms
 

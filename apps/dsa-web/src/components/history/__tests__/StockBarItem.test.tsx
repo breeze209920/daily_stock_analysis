@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { StockBarItemComponent } from '../StockBarItem';
 import type { StockBarItem } from '../../../types/analysis';
 import type { RealtimeQuote } from '../../../api/kline';
+import type { YouziOverviewItem } from '../../../api/youzi';
 
 vi.mock('../../charts/IntradayMiniChart', () => ({
   IntradayMiniChart: () => <div data-testid="intraday-mini" />,
@@ -42,6 +43,51 @@ const issue1600Item: StockBarItem = {
     phase: 'non_trading',
     warnings: [],
   },
+};
+
+const peopleSignal: YouziOverviewItem = {
+  code: '600519',
+  name: '贵州茅台',
+  youzis: ['赵老哥', '牛散葛卫东'],
+  youziCount: 2,
+  latestDate: '2026-09-18',
+  firstDate: '2026-09-16',
+  changeRate: 4.2,
+  holdings: [
+    {
+      investor: '牛散葛卫东',
+      period: '2026-06-30',
+      style: '低价长线',
+      change: '增',
+      sharesTenThousand: 100.5,
+      name: '贵州茅台',
+    },
+    {
+      investor: '徐开东',
+      period: '2026-06-30',
+      style: '成长',
+      change: '新',
+      sharesTenThousand: 80,
+      name: '贵州茅台',
+    },
+  ],
+  categories: ['hot_money', 'veteran', 'private_fund'],
+  system: {
+    available: true,
+    direction: '偏多',
+    score: 72,
+    probability: 68,
+    valueScore: 76,
+    action: '关注',
+    reason: '资金与系统形成共识',
+  },
+  score: 82,
+  direction: '偏多',
+  capitalDirection: '资金偏多',
+  consensus: true,
+  divergence: false,
+  reason: '游资/席位共同参与 2 家 · 牛散/私募披露 2 条',
+  tags: ['赵老哥', '牛散葛卫东'],
 };
 
 describe('StockBarItemComponent', () => {
@@ -131,6 +177,41 @@ describe('StockBarItemComponent', () => {
     expect(within(factors).getByText('80')).toBeInTheDocument();
     expect(within(factors).getByText('市场')).toBeInTheDocument();
     expect(within(factors).getByText('65')).toBeInTheDocument();
+  });
+
+  it('shows public hot-money, veteran and private-fund holding clues with entry dates', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        youziSignal={peopleSignal}
+      />,
+    );
+
+    const panel = screen.getByTestId('stock-bar-people-signal');
+    expect(within(panel).getByText('大佬持仓')).toBeVisible();
+    expect(within(panel).getByText('4 条')).toBeVisible();
+    expect(within(panel).getByText('资金偏多')).toBeVisible();
+    expect(within(panel).getByText('牛散葛卫东')).toBeVisible();
+    expect(within(panel).getByText('增持')).toBeVisible();
+    expect(within(panel).getByText('保有 100.5 万股')).toBeVisible();
+    expect(within(panel).getByText('徐开东')).toBeVisible();
+    expect(within(panel).getByText('新进')).toBeVisible();
+    expect(within(panel).getByText(/入场 09\/16 → 09\/18/)).toBeVisible();
+    expect(within(panel).getByText(/赵老哥/)).toBeVisible();
+  });
+
+  it('hides the public holding panel when no disclosure is available', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('stock-bar-people-signal')).not.toBeInTheDocument();
   });
 
   it('omits the factor breakdown when the assessment has no factors', () => {

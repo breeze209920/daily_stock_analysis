@@ -77,6 +77,25 @@ class PreMarketCheckTestCase(unittest.TestCase):
         self.assertEqual(c.status, "ok")
         self.assertIn("2026-08-14", c.detail)
 
+    def test_warehouse_partial_newer_date_does_not_hide_stale_coverage(self) -> None:
+        import duckdb
+
+        wh = self.dir / "warehouse.duckdb"
+        con = duckdb.connect(str(wh))
+        con.execute("CREATE TABLE daily_bars (code TEXT, trade_date DATE)")
+        con.executemany(
+            "INSERT INTO daily_bars VALUES (?, ?)",
+            [(f"0000{index:02d}", date(2026, 8, 13)) for index in range(10)]
+            + [("600000", date(2026, 8, 14))],
+        )
+        con.close()
+
+        c = _MOD.check_warehouse(wh, date(2026, 8, 15))
+
+        self.assertEqual(c.status, "fail")
+        self.assertIn("2026-08-13", c.detail)
+        self.assertIn("2026-08-14", c.detail)
+
     def test_warehouse_corrupt_fails(self) -> None:
         wh = self.dir / "warehouse.duckdb"
         wh.write_text("not a duckdb", encoding="utf-8")
@@ -275,11 +294,15 @@ class PreMarketCheckTestCase(unittest.TestCase):
         stats.write_text(json.dumps({"generated_at": "2026-08-15T10:00:00",
                                      "window": {"day_to": "2026-08-15"}}), encoding="utf-8")
         out_json = self.dir / "out.json"
-        rc = _MOD.main(["--db", str(db), "--warehouse", str(wh),
-                        "--snapshot", str(snap), "--stats", str(stats),
-                        "--tuning", str(self.dir / "tuning.json"),
-                        "--reports-dir", str(self.dir / "reports"),
-                        "--json", str(out_json)])
+        with patch(
+            "src.core.trading_calendar.get_effective_trading_date",
+            return_value=date(2026, 8, 14),
+        ):
+            rc = _MOD.main(["--db", str(db), "--warehouse", str(wh),
+                            "--snapshot", str(snap), "--stats", str(stats),
+                            "--tuning", str(self.dir / "tuning.json"),
+                            "--reports-dir", str(self.dir / "reports"),
+                            "--json", str(out_json)])
         self.assertEqual(rc, 0)
         self.assertTrue(out_json.exists())
         data = json.loads(out_json.read_text(encoding="utf-8"))

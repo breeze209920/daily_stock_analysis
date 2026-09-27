@@ -6,9 +6,28 @@ declare const __APP_BUILD_TIME__: string | undefined;
 const PLACEHOLDER_WEB_VERSION = '0.0.0';
 const UNKNOWN_BUILD_TIME = '未提供';
 
+/**
+ * 回环地址始终走同源 API，避免本地服务复用生产构建时被 VITE_API_URL
+ * 带到公网域名并触发跨域；非回环部署仍允许显式指定远端 API。
+ */
+export function resolveApiBaseUrl(
+  configuredBaseUrl?: string,
+  hostname: string = typeof window === 'undefined' ? '' : window.location.hostname,
+): string {
+  const normalized = configuredBaseUrl?.trim() || '';
+  const normalizedHostname = hostname.trim().toLowerCase();
+  const isLoopback = (
+    normalizedHostname === 'localhost'
+    || normalizedHostname === '127.0.0.1'
+    || normalizedHostname === '::1'
+    || normalizedHostname === '[::1]'
+  );
+  return isLoopback ? '' : normalized;
+}
+
 // 默认保持同源 API，避免生产/静态部署时把请求错误打到用户本机 localhost。
-// 仅在显式提供 VITE_API_URL 时才覆盖默认行为。
-export const API_BASE_URL = configuredApiBaseUrl || '';
+// 仅在显式提供 VITE_API_URL 且不是本地回环地址时才覆盖默认行为。
+export const API_BASE_URL = resolveApiBaseUrl(configuredApiBaseUrl);
 
 export type WebBuildInfo = {
   version: string;

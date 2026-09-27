@@ -36,7 +36,7 @@ export const Popover: React.FC<PopoverProps> = ({
     timeoutRef.current = setTimeout(() => setOpen(false), 150);
   };
 
-  const handleClick = (e: React.MouseEvent) => {
+  const handleClick = (_e: React.MouseEvent) => {
     if (trigger !== 'click') return;
     // e.stopPropagation(); // let it bubble or not? we just toggle
     setOpen((prev) => !prev);
@@ -103,7 +103,7 @@ export const Popover: React.FC<PopoverProps> = ({
     <div
       ref={popoverRef}
       className={cn(
-        "fixed z-[9999] min-w-[240px] max-w-[320px] bg-slate-800 border border-slate-700/50 rounded-lg shadow-xl shadow-black/50 animate-in fade-in zoom-in-95 duration-150",
+        "fixed z-[9999] min-w-[240px] max-w-[320px] bg-elevated border border-border/70 rounded-lg shadow-xl shadow-black/25 animate-in fade-in zoom-in-95 duration-150",
         className
       )}
       style={{
@@ -116,11 +116,11 @@ export const Popover: React.FC<PopoverProps> = ({
       onClick={(e) => e.stopPropagation()}
     >
       {title && (
-        <div className="px-4 py-2 border-b border-slate-700/50 font-medium text-slate-200">
+        <div className="px-4 py-2 border-b border-border/70 font-medium text-foreground">
           {title}
         </div>
       )}
-      <div className="p-4 text-sm text-slate-300">{content}</div>
+      <div className="p-4 text-sm text-secondary-text">{content}</div>
     </div>,
     document.body
   ) : null;

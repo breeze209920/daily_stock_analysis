@@ -131,6 +131,32 @@ class TestFundamentalAdapter(unittest.TestCase):
         self.assertEqual(dividend_payload.get("ttm_event_count"), 1)
         self.assertAlmostEqual(dividend_payload.get("ttm_cash_dividend_per_share"), 0.3, places=6)
 
+    def test_dividend_bundle_only_returns_dividend_block(self) -> None:
+        adapter = AkshareFundamentalAdapter()
+        within_ttm = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
+        dividend_df = pd.DataFrame(
+            {
+                "股票代码": ["600519"],
+                "除息日": [within_ttm],
+                "分配方案": ["10派3元(含税)"],
+            }
+        )
+        with patch.object(
+            adapter,
+            "_call_df_candidates",
+            return_value=(dividend_df, "stock_history_dividend_detail", []),
+        ):
+            result = adapter.get_dividend_bundle("600519")
+
+        self.assertEqual(result["status"], "ok")
+        self.assertIn("dividend", result["earnings"])
+        self.assertNotIn("financial_report", result["earnings"])
+        self.assertAlmostEqual(
+            result["earnings"]["dividend"]["ttm_cash_dividend_per_share"],
+            0.3,
+            places=6,
+        )
+
     def test_build_dividend_payload_returns_empty_when_code_not_matched(self) -> None:
         now = datetime.now().strftime("%Y-%m-%d")
         df = pd.DataFrame(

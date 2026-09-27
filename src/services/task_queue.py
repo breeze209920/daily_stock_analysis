@@ -39,14 +39,16 @@ from src.utils.analysis_metadata import SELECTION_SOURCES
 logger = logging.getLogger(__name__)
 
 
-def _dedupe_stock_code_key(stock_code: str) -> str:
+def _dedupe_stock_code_key(stock_code: str, owner_user_id: Optional[int] = None) -> str:
     """
     Build the internal duplicate-detection key for a stock code.
 
     The task queue should treat equivalent market code shapes as the same
     underlying stock, e.g. ``600519`` and ``600519.SH``.
     """
-    return resolve_index_stock_code_for_analysis(normalize_stock_code(stock_code))
+    normalized = resolve_index_stock_code_for_analysis(normalize_stock_code(stock_code))
+    owner = int(owner_user_id) if owner_user_id is not None else 0
+    return f"{owner}:{normalized}"
 
 
 class TaskStatus(str, Enum):
@@ -68,6 +70,7 @@ class TaskInfo:
     """
     task_id: str
     stock_code: str
+    owner_user_id: Optional[int] = None
     stock_name: Optional[str] = None
     status: TaskStatus = TaskStatus.PENDING
     progress: int = 0
@@ -98,6 +101,7 @@ class TaskInfo:
         return {
             "task_id": self.task_id,
             "trace_id": self.trace_id or self.task_id,
+            "owner_user_id": self.owner_user_id,
             "stock_code": self.stock_code,
             "stock_name": self.stock_name,
             "status": self.status.value,
@@ -271,7 +275,11 @@ class AnalysisTaskQueue:
 
     # ========== 任务提交与查询 ==========
 
-    def is_analyzing(self, stock_code: str) -> bool:
+    def is_analyzing(
+        self,
+        stock_code: str,
+        owner_user_id: Optional[int] = None,
+    ) -> bool:
         """
         检查股票是否正在分析中
         
@@ -281,11 +289,15 @@ class AnalysisTaskQueue:
         Returns:
             True 表示正在分析中
         """
-        dedupe_key = _dedupe_stock_code_key(stock_code)
+        dedupe_key = _dedupe_stock_code_key(stock_code, owner_user_id)
         with self._data_lock:
             return dedupe_key in self._analyzing_stocks
 
-    def get_analyzing_task_id(self, stock_code: str) -> Optional[str]:
+    def get_analyzing_task_id(
+        self,
+        stock_code: str,
+        owner_user_id: Optional[int] = None,
+    ) -> Optional[str]:
         """
         获取正在分析该股票的任务 ID
         
@@ -295,7 +307,7 @@ class AnalysisTaskQueue:
         Returns:
             任务 ID，如果没有则返回 None
         """
-        dedupe_key = _dedupe_stock_code_key(stock_code)
+        dedupe_key = _dedupe_stock_code_key(stock_code, owner_user_id)
         with self._data_lock:
             return self._analyzing_stocks.get(dedupe_key)
 
@@ -328,6 +340,8 @@ class AnalysisTaskQueue:
         force_refresh: bool = False,
         skills: Optional[List[str]] = None,
         report_language: Optional[str] = None,
+        config: Optional[Any] = None,
+        owner_user_id: Optional[int] = None,
     ) -> TaskInfo:
         """
         Submit a single analysis task.
@@ -363,6 +377,8 @@ class AnalysisTaskQueue:
             force_refresh=force_refresh,
             skills=skills,
             report_language=report_language,
+            config=config,
+            owner_user_id=owner_user_id,
         )
         if duplicates:
             raise duplicates[0]
@@ -382,6 +398,8 @@ class AnalysisTaskQueue:
         notify: bool = True,
         skills: Optional[List[str]] = None,
         report_language: Optional[str] = None,
+        config: Optional[Any] = None,
+        owner_user_id: Optional[int] = None,
     ) -> Tuple[List[TaskInfo], List[DuplicateTaskError]]:
         """
         Submit analysis tasks in batch.
@@ -402,7 +420,7 @@ class AnalysisTaskQueue:
 
         with self._data_lock:
             for stock_code in canonical_codes:
-                dedupe_key = _dedupe_stock_code_key(stock_code)
+                dedupe_key = _dedupe_stock_code_key(stock_code, owner_user_id)
                 if dedupe_key in self._analyzing_stocks:
                     existing_task_id = self._analyzing_stocks[dedupe_key]
                     duplicates.append(DuplicateTaskError(stock_code, existing_task_id))
@@ -414,6 +432,7 @@ class AnalysisTaskQueue:
                     task_id=task_id,
                     trace_id=task_id,
                     stock_code=stock_code,
+                    owner_user_id=int(owner_user_id) if owner_user_id is not None else None,
                     stock_name=stock_name,
                     status=TaskStatus.PENDING,
                     message="任务已加入队列",
@@ -429,17 +448,43 @@ class AnalysisTaskQueue:
                 self._tasks[task_id] = task_info
                 self._analyzing_stocks[dedupe_key] = task_id
 
+                from src.stock_platform.user_context import (
+                    bind_user_data_scope,
+                    get_user_data_user_id,
+                )
+
+                scoped_user_id = (
+                    int(owner_user_id)
+                    if owner_user_id is not None
+                    else get_user_data_user_id()
+                )
+
+                def run_task_in_user_scope() -> Optional[Dict[str, Any]]:
+                    if scoped_user_id is None:
+                        return self._execute_task(
+                            task_id,
+                            stock_code,
+                            report_type,
+                            force_refresh,
+                            notify,
+                            task_skills,
+                            report_language,
+                            config,
+                        )
+                    with bind_user_data_scope(scoped_user_id):
+                        return self._execute_task(
+                            task_id,
+                            stock_code,
+                            report_type,
+                            force_refresh,
+                            notify,
+                            task_skills,
+                            report_language,
+                            config,
+                        )
+
                 try:
-                    future = self.executor.submit(
-                        self._execute_task,
-                        task_id,
-                        stock_code,
-                        report_type,
-                        force_refresh,
-                        notify,
-                        task_skills,
-                        report_language,
-                    )
+                    future = self.executor.submit(run_task_in_user_scope)
                 except Exception:
                     # Roll back the current batch to avoid partial submission.
                     self._rollback_submitted_tasks_locked(created_task_ids + [task_id])
@@ -477,10 +522,17 @@ class AnalysisTaskQueue:
         map to standard per-stock async analysis flow.
         """
         task_id = task_id or uuid.uuid4().hex
+        from src.stock_platform.user_context import (
+            bind_user_data_scope,
+            get_user_data_user_id,
+        )
+
+        owner_user_id = get_user_data_user_id()
         task_info = TaskInfo(
             task_id=task_id,
             trace_id=trace_id or task_id,
             stock_code=stock_code,
+            owner_user_id=owner_user_id,
             stock_name=stock_name,
             status=TaskStatus.PENDING,
             message=message,
@@ -491,8 +543,15 @@ class AnalysisTaskQueue:
             if task_id in self._tasks:
                 raise ValueError(f"任务 ID 已存在: {task_id}")
             self._tasks[task_id] = task_info
+
+            def run_background_task_in_user_scope() -> Optional[Any]:
+                if owner_user_id is None:
+                    return self._execute_background_task(task_id, run_task)
+                with bind_user_data_scope(int(owner_user_id)):
+                    return self._execute_background_task(task_id, run_task)
+
             try:
-                future = self.executor.submit(self._execute_background_task, task_id, run_task)
+                future = self.executor.submit(run_background_task_in_user_scope)
             except Exception:
                 del self._tasks[task_id]
                 raise
@@ -512,7 +571,7 @@ class AnalysisTaskQueue:
 
             task = self._tasks.pop(task_id, None)
             if task:
-                dedupe_key = _dedupe_stock_code_key(task.stock_code)
+                dedupe_key = _dedupe_stock_code_key(task.stock_code, task.owner_user_id)
                 if self._analyzing_stocks.get(dedupe_key) == task_id:
                     del self._analyzing_stocks[dedupe_key]
 
@@ -556,7 +615,7 @@ class AnalysisTaskQueue:
             task.completed_at = datetime.now()
 
             # Remove from deduplication map so the stock can be analyzed again immediately
-            dedupe_key = _dedupe_stock_code_key(task.stock_code)
+            dedupe_key = _dedupe_stock_code_key(task.stock_code, task.owner_user_id)
             if self._analyzing_stocks.get(dedupe_key) == task_id:
                 del self._analyzing_stocks[dedupe_key]
 
@@ -709,6 +768,7 @@ class AnalysisTaskQueue:
         notify: bool = True,
         skills: Optional[List[str]] = None,
         report_language: Optional[str] = None,
+        config: Optional[Any] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         执行分析任务（在线程池中运行）
@@ -771,6 +831,7 @@ class AnalysisTaskQueue:
                 query_source=query_source,
                 portfolio_context=portfolio_context,
                 report_language=report_language,
+                config=config,
             )
             reset_run_diagnostic_context(diag_token)
             diag_token = None
@@ -788,7 +849,7 @@ class AnalysisTaskQueue:
                         task.stock_name = result.get("stock_name", task.stock_name)
 
                         # 从分析中集合移除
-                        dedupe_key = _dedupe_stock_code_key(task.stock_code)
+                        dedupe_key = _dedupe_stock_code_key(task.stock_code, task.owner_user_id)
                         if dedupe_key in self._analyzing_stocks:
                             del self._analyzing_stocks[dedupe_key]
                         task_snapshot = task.copy()
@@ -833,7 +894,7 @@ class AnalysisTaskQueue:
                     task.message = f"分析失败: {error_msg[:50]}"
 
                     # 从分析中集合移除
-                    dedupe_key = _dedupe_stock_code_key(task.stock_code)
+                    dedupe_key = _dedupe_stock_code_key(task.stock_code, task.owner_user_id)
                     if dedupe_key in self._analyzing_stocks:
                         del self._analyzing_stocks[dedupe_key]
                     # 在锁内获取快照，然后在锁外广播

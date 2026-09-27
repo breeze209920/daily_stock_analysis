@@ -50,7 +50,7 @@ export const GlobalAlertModal: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [alertType, isOnline, retryCallback, hideAlert]);
 
-  if (!alertType) return null;
+  if (!alertType || alertType === 'no_token') return null;
 
   let title = '';
   let message = '';

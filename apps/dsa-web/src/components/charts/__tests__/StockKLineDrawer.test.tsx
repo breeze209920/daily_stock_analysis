@@ -83,13 +83,25 @@ describe('StockKLineDrawer', () => {
     await waitFor(() => {
       expect(getMultiPeriodKLineMock).toHaveBeenCalledWith('600519', {
         periods: ['1min', 'day'],
+        withAnnotations: false,
+        fast: true,
+      });
+      expect(getMultiPeriodKLineMock).toHaveBeenCalledWith('600519', {
+        periods: ['1min', 'day'],
         withAnnotations: true,
+        fast: false,
       });
     });
     expect(screen.getByText('贵州茅台 (600519) 走势分析')).toBeInTheDocument();
     expect(screen.getByTestId('kline-chart')).toBeInTheDocument();
     expect(chartPropsRef.value.activePeriod).toBe('1min');
-    expect(chartPropsRef.value.height).toBe(560);
+    // 图表高度按视口自适应：clamp(视口高-240, 280, 600) 再减 40 留白
+    // （桌面大屏仍会得到 560，小屏才会收缩）
+    const expectedChartHeight = Math.max(
+      220,
+      Math.max(280, Math.min(600, window.innerHeight - 240)) - 40,
+    );
+    expect(chartPropsRef.value.height).toBe(expectedChartHeight);
   });
 
   it('接口失败时展示错误信息', async () => {
@@ -119,7 +131,7 @@ describe('StockKLineDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: /周K/ }));
     await waitFor(() => {
       expect(getMultiPeriodKLineMock).toHaveBeenCalledWith('600519', {
-        periods: ['1min', 'day', 'week'],
+        periods: ['week'],
         withAnnotations: true,
       });
     });
