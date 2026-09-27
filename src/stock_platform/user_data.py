@@ -286,6 +286,7 @@ class PlatformUserDatabaseManager:
             ) as target_db:
                 source_db.backup(target_db)
                 target_db.commit()
+            temporary.chmod(0o600)
             os.replace(temporary, target)
         except Exception:
             temporary.unlink(missing_ok=True)
