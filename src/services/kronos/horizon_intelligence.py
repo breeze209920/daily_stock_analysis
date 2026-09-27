@@ -191,6 +191,7 @@ def calibrate_confidence(
     data_quality_score: Optional[float],
     direction: str,
     stock_code: str = "",
+    volatility_pct: Optional[float] = None,
 ) -> tuple[float, Dict[str, Any]]:
     """把原始置信度映射为证据校准后的置信度。
 
@@ -234,7 +235,12 @@ def calibrate_confidence(
     try:
         from src.services.kronos.horizon_calibration import get_correction
 
-        empirical = get_correction(stock_code, profile.horizon)
+        empirical = get_correction(
+            stock_code,
+            profile.horizon,
+            volatility_pct=volatility_pct,
+            trend=direction,
+        )
         calibrated *= float(empirical.get("confidence_factor") or 1.0)
     except Exception:
         empirical = {}
@@ -262,6 +268,8 @@ def adaptive_band_scale(
     dispersion_pct: Optional[float],
     consensus_score: Optional[float],
     stock_code: str = "",
+    volatility_pct: Optional[float] = None,
+    trend: Optional[str] = None,
 ) -> float:
     """根据证据强度缩放区间半宽。
 
@@ -281,7 +289,12 @@ def adaptive_band_scale(
     try:
         from src.services.kronos.horizon_calibration import get_correction
 
-        correction = get_correction(stock_code, profile.horizon)
+        correction = get_correction(
+            stock_code,
+            profile.horizon,
+            volatility_pct=volatility_pct,
+            trend=trend,
+        )
         scale *= float(correction.get("band_multiplier") or 1.0)
     except Exception:
         pass
@@ -308,6 +321,8 @@ def build_horizon_forecasts(
     samples_close: Optional[np.ndarray],
     base_confidence: float,
     stock_code: str = "",
+    volatility_pct: Optional[float] = None,
+    trend: Optional[str] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """输出 1/3/5/7 日标准周期预测，便于高级模式对比。"""
     if last_close <= 0 or pred_df is None or pred_df.empty:
@@ -318,7 +333,12 @@ def build_horizon_forecasts(
         from src.services.kronos.horizon_calibration import get_correction
 
         corrections = {
-            profile.horizon: get_correction(stock_code, profile.horizon)
+            profile.horizon: get_correction(
+                stock_code,
+                profile.horizon,
+                volatility_pct=volatility_pct,
+                trend=trend,
+            )
             for profile in profiles
         }
     except Exception:
@@ -456,6 +476,7 @@ def enrich_summary(
     market: str,
     generated_at: Optional[datetime] = None,
     stock_code: str = "",
+    volatility_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
     """统一给 Kronos/确定性引擎摘要补充周期智能字段。"""
     if not summary:
@@ -473,6 +494,7 @@ def enrich_summary(
         data_quality_score=quality.get("data_quality_score"),
         direction=str(summary.get("direction") or "range"),
         stock_code=stock_code,
+        volatility_pct=volatility_pct,
     )
     summary["confidence"] = confidence
     summary["confidence_components"] = components
@@ -483,6 +505,8 @@ def enrich_summary(
         samples_close=samples_close,
         base_confidence=confidence,
         stock_code=stock_code,
+        volatility_pct=volatility_pct,
+        trend=str(summary.get("direction") or "range"),
     )
     summary["empirical_calibration"] = {
         horizon: {

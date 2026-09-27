@@ -35,6 +35,7 @@ def test_horizon_backtest_returns_standard_cycle_metrics() -> None:
     assert result["success"] is True
     assert result["windows"] > 0
     assert set(result["horizons"]) == {"3d", "5d", "7d"}
+    assert result["contexts"]["3d"]
     for metrics in result["horizons"].values():
         assert metrics["samples"] > 0
         assert metrics["mape_pct"] is not None

@@ -219,6 +219,8 @@ def _format_output(
             dispersion_pct=dispersion_pct,
             consensus_score=(quality or {}).get("consensus_score"),
             stock_code=stock_code,
+            volatility_pct=ewma_volatility * 100.0,
+            trend=str(summary.get("direction") or "range"),
         )
     except Exception as exc:  # noqa: BLE001
         logger.debug("[deterministic] 区间缩放读取失败: %s", exc)
@@ -303,6 +305,7 @@ def _format_output(
             as_of_date=df["timestamps"].iloc[-1],
             market=market,
             stock_code=stock_code,
+            volatility_pct=ewma_volatility * 100.0,
         )
         if quality is not None:
             quality["raw_adjusted_confidence"] = quality.get("adjusted_confidence")
@@ -323,6 +326,7 @@ def _format_output(
             tick_size=helpers["tick_size"](stock_code),
             width_multiplier=band_multiplier,
             stock_code=stock_code,
+            volatility_pct=ewma_volatility * 100.0,
         )
         summary.update(next_day_summary)
 

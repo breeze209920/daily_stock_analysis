@@ -430,6 +430,7 @@ def _build_next_day_forecast(
     tick_size: float = 0.01,
     width_multiplier: float = 1.0,
     stock_code: str = "",
+    volatility_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Build a next-trading-day recommendation from the first predicted bar and sample distribution."""
     if pred_df is None or pred_df.empty or last_close <= 0:
@@ -477,6 +478,7 @@ def _build_next_day_forecast(
             data_quality_score=quality,
             direction="up" if change_pct >= 0 else "down",
             stock_code=stock_code,
+            volatility_pct=volatility_pct,
         )
         if regime_risk_level == "high":
             confidence = round(confidence * 0.90, 1)
@@ -1323,6 +1325,8 @@ class ForecastService:
                     dispersion_pct=dispersion_pct,
                     consensus_score=(quality or {}).get("consensus_score"),
                     stock_code=stock_code,
+                    volatility_pct=ewma_volatility * 100.0,
+                    trend=str(summary.get("direction") or "range"),
                 )
             except Exception as _horizon_exc:  # noqa: BLE001
                 logger.debug("[Kronos] 周期区间缩放读取失败，按中性值处理: %s", _horizon_exc)
@@ -1361,6 +1365,7 @@ class ForecastService:
                     as_of_date=last_ts,
                     market=market,
                     stock_code=stock_code,
+                    volatility_pct=ewma_volatility * 100.0,
                 )
                 if quality is not None:
                     quality["raw_adjusted_confidence"] = quality.get("adjusted_confidence")
@@ -1383,6 +1388,7 @@ class ForecastService:
                 tick_size=_tick_size_for(stock_code),
                 width_multiplier=band_multiplier,
                 stock_code=stock_code,
+                volatility_pct=ewma_volatility * 100.0,
             )
             summary.update(next_day_summary)
 

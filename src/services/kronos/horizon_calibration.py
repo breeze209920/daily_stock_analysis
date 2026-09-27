@@ -158,6 +158,7 @@ def build_payload(results: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
     """把多股票走查结果聚合为线上可读取的校正表。"""
     global_rows: Dict[str, list[Dict[str, Any]]] = {}
     bucket_rows: Dict[str, Dict[str, list[Dict[str, Any]]]] = {}
+    context_rows: Dict[str, Dict[str, list[Dict[str, Any]]]] = {}
     codes: list[str] = []
 
     for result in results:
@@ -173,6 +174,10 @@ def build_payload(results: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
                 continue
             global_rows.setdefault(str(horizon), []).append(metrics)
             bucket_rows[bucket].setdefault(str(horizon), []).append(metrics)
+        for horizon, contexts in (result.get("contexts") or {}).items():
+            for context_key, metrics in (contexts or {}).items():
+                composite_key = f"{bucket}|{context_key}"
+                context_rows.setdefault(composite_key, {}).setdefault(str(horizon), []).append(metrics)
 
     return {
         "meta": {
@@ -194,18 +199,49 @@ def build_payload(results: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
             }
             for bucket, horizons in sorted(bucket_rows.items())
         },
+        "contexts": {
+            context_key: {
+                horizon: _weighted_metrics(rows)
+                for horizon, rows in sorted(horizons.items())
+                if rows
+            }
+            for context_key, horizons in sorted(context_rows.items())
+        },
     }
 
 
-def get_correction(stock_code: str, horizon: int) -> Dict[str, Any]:
-    """读取指定股票/周期校正；优先板块，缺失时回退 global。"""
+def volatility_bucket(volatility_pct: Optional[float]) -> str:
+    if volatility_pct is None:
+        return "all_vol"
+    if volatility_pct < 1.5:
+        return "low_vol"
+    if volatility_pct < 3.0:
+        return "mid_vol"
+    return "high_vol"
+
+
+def get_correction(
+    stock_code: str,
+    horizon: int,
+    *,
+    volatility_pct: Optional[float] = None,
+    trend: Optional[str] = None,
+) -> Dict[str, Any]:
+    """读取指定股票/周期校正，按上下文逐级回退。"""
     payload = _load()
     if not payload:
         return derive_correction({})
     key = f"{int(horizon)}d"
     bucket = market_bucket(stock_code)
+    vol = volatility_bucket(volatility_pct)
+    trend_key = trend if trend in ("up", "down", "range") else "all"
+    contexts = payload.get("contexts") or {}
+    bucket_metrics = (payload.get("buckets") or {}).get(bucket) or {}
     metrics = (
-        ((payload.get("buckets") or {}).get(bucket) or {}).get(key)
+        (contexts.get(f"{bucket}|{vol}|{trend_key}") or {}).get(key)
+        or (contexts.get(f"{bucket}|{vol}|all") or {}).get(key)
+        or (contexts.get(f"{bucket}|all_vol|{trend_key}") or {}).get(key)
+        or bucket_metrics.get(key)
         or (payload.get("global") or {}).get(key)
         or {}
     )
@@ -221,4 +257,5 @@ def describe() -> Dict[str, Any]:
         "stocks": (payload.get("meta") or {}).get("stocks", 0),
         "global_horizons": sorted((payload.get("global") or {}).keys()),
         "buckets": sorted((payload.get("buckets") or {}).keys()),
+        "contexts": len(payload.get("contexts") or {}),
     }

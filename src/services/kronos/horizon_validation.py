@@ -35,6 +35,50 @@ def _metric(values: Iterable[float]) -> Optional[float]:
     return round(float(np.mean(clean)), 4)
 
 
+def _aggregate_rows(rows: list[Dict[str, Any]]) -> Dict[str, Any]:
+    if not rows:
+        return {}
+    directional = [row for row in rows if row["predicted_return_pct"] != 0]
+    return {
+        "samples": len(rows),
+        "direction_accuracy": _metric(
+            [100.0 if row["direction_hit"] else 0.0 for row in directional]
+        ),
+        "mae": _metric(row["absolute_error"] for row in rows),
+        "mape_pct": _metric(row["absolute_pct_error"] for row in rows),
+        "bias_pct": _metric(row["bias_pct"] for row in rows),
+        "coverage_86": _metric(
+            [100.0 if row["covered_86"] else 0.0 for row in rows]
+        ),
+    }
+
+
+def _context_for_history(history: pd.DataFrame) -> tuple[str, str]:
+    closes = pd.to_numeric(history["close"], errors="coerce").dropna()
+    returns = closes.pct_change().dropna().tail(20)
+    vol_pct = float(returns.std() * 100.0) if len(returns) >= 5 else 2.0
+    if vol_pct < 1.5:
+        vol_bucket = "low_vol"
+    elif vol_pct < 3.0:
+        vol_bucket = "mid_vol"
+    else:
+        vol_bucket = "high_vol"
+
+    if len(closes) >= 20:
+        ma5 = float(closes.tail(5).mean())
+        ma20 = float(closes.tail(20).mean())
+        return20 = (float(closes.iloc[-1]) / float(closes.iloc[-21]) - 1.0) * 100.0
+        if ma5 > ma20 and return20 > 1.0:
+            trend_bucket = "up"
+        elif ma5 < ma20 and return20 < -1.0:
+            trend_bucket = "down"
+        else:
+            trend_bucket = "range"
+    else:
+        trend_bucket = "range"
+    return vol_bucket, trend_bucket
+
+
 def backtest_horizon_history(
     df: pd.DataFrame,
     *,
@@ -91,6 +135,7 @@ def backtest_horizon_history(
             skipped += 1
             continue
 
+        vol_bucket, trend_bucket = _context_for_history(history)
         base = paths.get("base")
         optimistic = paths.get("optimistic")
         pessimistic = paths.get("pessimistic")
@@ -136,25 +181,23 @@ def backtest_horizon_history(
                     if actual_close > 0
                     else np.nan,
                     "covered_86": lower <= actual_close <= upper,
+                    "vol_bucket": vol_bucket,
+                    "trend_bucket": trend_bucket,
                 }
             )
 
     horizon_metrics: Dict[str, Dict[str, Any]] = {}
+    context_metrics: Dict[str, Dict[str, Dict[str, Any]]] = {}
     for horizon in horizons:
         h = int(horizon)
         rows = samples[h]
-        directional = [row for row in rows if row["predicted_return_pct"] != 0]
-        horizon_metrics[f"{h}d"] = {
-            "samples": len(rows),
-            "direction_accuracy": _metric(
-                [100.0 if row["direction_hit"] else 0.0 for row in directional]
-            ),
-            "mae": _metric(row["absolute_error"] for row in rows),
-            "mape_pct": _metric(row["absolute_pct_error"] for row in rows),
-            "bias_pct": _metric(row["bias_pct"] for row in rows),
-            "coverage_86": _metric(
-                [100.0 if row["covered_86"] else 0.0 for row in rows]
-            ),
+        horizon_metrics[f"{h}d"] = _aggregate_rows(rows)
+        grouped: Dict[str, list[Dict[str, Any]]] = {}
+        for row in rows:
+            grouped.setdefault(f"{row['vol_bucket']}|{row['trend_bucket']}", []).append(row)
+        context_metrics[f"{h}d"] = {
+            key: _aggregate_rows(context_rows)
+            for key, context_rows in sorted(grouped.items())
         }
 
     return {
@@ -165,4 +208,5 @@ def backtest_horizon_history(
         "skipped_windows": skipped,
         "history_bars": len(frame),
         "horizons": horizon_metrics,
+        "contexts": context_metrics,
     }

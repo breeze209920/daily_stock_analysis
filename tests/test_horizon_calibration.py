@@ -36,6 +36,16 @@ def _write_payload(path: Path) -> None:
                         }
                     }
                 },
+                "contexts": {
+                    "main|mid_vol|up": {
+                        "3d": {
+                            "samples": 40,
+                            "direction_accuracy": 30.0,
+                            "coverage_86": 60.0,
+                            "bias_pct": -2.0,
+                        }
+                    }
+                },
             },
             ensure_ascii=False,
         ),
@@ -49,7 +59,12 @@ def test_empirical_calibration_applies_bucket_correction(tmp_path, monkeypatch) 
     monkeypatch.setenv("KRONOS_HORIZON_CALIBRATION_FILE", str(path))
     calibration.clear_cache()
 
-    correction = calibration.get_correction("600519", 3)
+    correction = calibration.get_correction(
+        "600519",
+        3,
+        volatility_pct=2.0,
+        trend="up",
+    )
     assert correction["confidence_factor"] < 0.7
     assert correction["band_multiplier"] > 1.2
     assert correction["bias_correction_pct"] > 0
@@ -92,6 +107,7 @@ def test_build_payload_aggregates_global_and_bucket_metrics() -> None:
                 "success": True,
                 "stock_code": "600519",
                 "horizons": {"3d": {"samples": 10, "direction_accuracy": 40, "coverage_86": 80, "bias_pct": -1}},
+                "contexts": {"3d": {"mid_vol|up": {"samples": 10, "direction_accuracy": 40, "coverage_86": 80, "bias_pct": -1}}},
             },
             {
                 "success": True,
@@ -105,3 +121,4 @@ def test_build_payload_aggregates_global_and_bucket_metrics() -> None:
     assert payload["global"]["3d"]["direction_accuracy"] == 50.0
     assert "main" in payload["buckets"]
     assert "growth" in payload["buckets"]
+    assert "main|mid_vol|up" in payload["contexts"]

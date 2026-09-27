@@ -20,7 +20,7 @@ from src.services.kronos.horizon_validation import backtest_horizon_history
 from src.services.kronos.service import _load_warehouse_history
 
 
-def _select_codes(limit: int) -> list[str]:
+def _select_codes(per_bucket: int) -> list[str]:
     import duckdb
 
     warehouse = REPO_ROOT / "data" / "warehouse.duckdb"
@@ -28,20 +28,31 @@ def _select_codes(limit: int) -> list[str]:
         raise FileNotFoundError(f"仓库不存在: {warehouse}")
     connection = duckdb.connect(str(warehouse), read_only=True)
     try:
-        rows = connection.execute(
-            """
-            SELECT code, count(*) AS bars
-            FROM daily_bars
-            GROUP BY code
-            HAVING count(*) >= 120
-            ORDER BY hash(code)
-            LIMIT ?
-            """,
-            [max(1, int(limit))],
-        ).fetchall()
+        patterns = {
+            "main": "^(60|00)",
+            "growth": "^(30|68)",
+            "bse": "^(43|83|87|88|92)",
+            "alpha": "^[A-Za-z]",
+        }
+        rows: list[tuple] = []
+        for pattern in patterns.values():
+            rows.extend(
+                connection.execute(
+                    """
+                    SELECT code, count(*) AS bars
+                    FROM daily_bars
+                    WHERE regexp_matches(code, ?)
+                    GROUP BY code
+                    HAVING count(*) >= 120
+                    ORDER BY hash(code)
+                    LIMIT ?
+                    """,
+                    [pattern, max(1, int(per_bucket))],
+                ).fetchall()
+            )
     finally:
         connection.close()
-    return [str(row[0]) for row in rows]
+    return list(dict.fromkeys(str(row[0]) for row in rows))
 
 
 def _write_atomic(path: Path, payload: dict) -> None:
@@ -61,7 +72,7 @@ def _write_atomic(path: Path, payload: dict) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codes", default="", help="逗号分隔代码；为空时从仓库确定性抽样")
-    parser.add_argument("--limit", type=int, default=24, help="仓库抽样股票数")
+    parser.add_argument("--per-bucket", type=int, default=20, help="主板/双创/北交所/美股各抽样股票数")
     parser.add_argument("--stride", type=int, default=5, help="走查步长")
     parser.add_argument("--max-windows", type=int, default=16, help="单股最多走查窗口")
     parser.add_argument(
@@ -73,7 +84,7 @@ def main() -> int:
 
     codes = [code.strip() for code in args.codes.split(",") if code.strip()]
     if not codes:
-        codes = _select_codes(args.limit)
+        codes = _select_codes(args.per_bucket)
 
     results: list[dict] = []
     skipped: list[dict] = []
@@ -113,6 +124,7 @@ def main() -> int:
             bucket: metrics
             for bucket, metrics in (payload.get("buckets") or {}).items()
         },
+        "contexts": len(payload.get("contexts") or {}),
     }, ensure_ascii=False, indent=2))
     return 0 if results else 1
 

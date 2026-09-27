@@ -271,10 +271,12 @@ class TrendForecastService:
                         "up" if base_change_pct >= 0.5 else "down" if base_change_pct <= -0.5 else "range"
                     ),
                     stock_code=code,
+                    volatility_pct=ewma_volatility * 100.0,
                 )
                 horizon_profile = dict(confidence_components.get("profile") or {})
+                empirical = dict(confidence_components.get("empirical") or {})
                 empirical_factor = float(
-                    (confidence_components.get("empirical") or {}).get("confidence_factor") or 1.0
+                    empirical.get("confidence_factor") or 1.0
                 )
                 horizon_forecasts = build_horizon_forecasts(
                     last_close=current_close,
@@ -282,6 +284,10 @@ class TrendForecastService:
                     samples_close=None,
                     base_confidence=confidence,
                     stock_code=code,
+                    volatility_pct=ewma_volatility * 100.0,
+                    trend=(
+                        "up" if base_change_pct >= 0.5 else "down" if base_change_pct <= -0.5 else "range"
+                    ),
                 )
                 lows = [
                     float(item.get("interval_low"))
