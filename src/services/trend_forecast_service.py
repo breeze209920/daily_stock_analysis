@@ -226,6 +226,7 @@ class TrendForecastService:
             interval_width_pct: Optional[float] = None
             as_of_date_text: Optional[str] = None
             quality: Dict[str, Any] = {}
+            empirical_factor: Optional[float] = None
             try:
                 from src.core.trading_calendar import get_market_for_stock
                 from src.services.kronos.horizon_intelligence import (
@@ -269,13 +270,18 @@ class TrendForecastService:
                     direction=(
                         "up" if base_change_pct >= 0.5 else "down" if base_change_pct <= -0.5 else "range"
                     ),
+                    stock_code=code,
                 )
                 horizon_profile = dict(confidence_components.get("profile") or {})
+                empirical_factor = float(
+                    (confidence_components.get("empirical") or {}).get("confidence_factor") or 1.0
+                )
                 horizon_forecasts = build_horizon_forecasts(
                     last_close=current_close,
                     pred_df=base_df,
                     samples_close=None,
                     base_confidence=confidence,
+                    stock_code=code,
                 )
                 lows = [
                     float(item.get("interval_low"))
@@ -307,6 +313,15 @@ class TrendForecastService:
                 )
             except Exception as exc:  # noqa: BLE001 - 周期增强失败不阻断原预测
                 logger.debug("[TrendForecast] 周期增强失败 %s: %s", code, exc)
+
+            if confidence_components:
+                if base_change_pct >= 0.5:
+                    calibrated_probability = confidence
+                elif base_change_pct <= -0.5:
+                    calibrated_probability = 100.0 - confidence
+                else:
+                    calibrated_probability = 50.0
+                up_prob = round(up_prob * 0.65 + calibrated_probability * 0.35, 1)
 
             # 走势等级
             if up_prob >= 75.0 or (score >= 70.0 and base_change_pct >= 2.0 and trade_mode == "right_trend"):
@@ -343,6 +358,10 @@ class TrendForecastService:
 
             if base_change_pct > 0 and "3日预期" not in "".join(reasons):
                 reasons.append(f"未来3日情景外推期望涨幅 {base_change_pct:+.2f}%")
+            if empirical_factor is not None and empirical_factor < 0.85:
+                reasons.append(
+                    f"历史走查校准因子 {empirical_factor:.2f}，已下调概率并放宽区间"
+                )
 
             # 目标参考价：取乐观外推高点与基准目标价
             target_price = round(opt_pred_close if base_change_pct > 0 else base_pred_close, 2)
@@ -375,6 +394,13 @@ class TrendForecastService:
                 "confidence_components": confidence_components,
                 "horizon_profile": horizon_profile,
                 "horizon_forecasts": horizon_forecasts,
+                "empirical_calibration": {
+                    horizon: {
+                        "empirical_factor": item.get("empirical_factor"),
+                        "bias_correction_pct": item.get("bias_correction_pct"),
+                    }
+                    for horizon, item in horizon_forecasts.items()
+                },
                 "interval_width_pct": interval_width_pct,
                 "bull_bear_ratio": bull_bear.get("bull_bear_ratio"),
                 "bull_score": bull_bear.get("bull_score"),

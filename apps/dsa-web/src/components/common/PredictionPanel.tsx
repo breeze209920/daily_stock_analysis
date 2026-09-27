@@ -98,6 +98,7 @@ interface ForecastSnapshotData {
     horizon_profile?: Record<string, unknown>;
     horizon_forecasts?: Record<string, Record<string, unknown>>;
     interval_width_pct?: number;
+    empirical_calibration?: Record<string, Record<string, unknown>>;
     data_freshness?: Record<string, unknown>;
   };
   ai_judgment?: string;
@@ -686,6 +687,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           horizonProfile:           initialData.summary.horizon_profile,
           horizonForecasts:         initialData.summary.horizon_forecasts,
           intervalWidthPct:         initialData.summary.interval_width_pct,
+          empiricalCalibration:    initialData.summary.empirical_calibration,
           dataFreshness:            initialData.summary.data_freshness,
         } : undefined,
         // 修复 #8 P1：补全 quality 对象映射，快照阶段质检面板不再为空
@@ -1462,6 +1464,13 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 {summary.intervalWidthPct != null && (
                   <span className="rounded border border-border/50 bg-card/60 px-1.5 py-0.5">
                     区间宽度 <span className="font-mono font-semibold text-foreground">{summary.intervalWidthPct.toFixed(2)}%</span>
+                  </span>
+                )}
+                {summary.empiricalCalibration?.[`${params.predLen}d`]?.empiricalFactor != null && (
+                  <span className="rounded border border-border/50 bg-card/60 px-1.5 py-0.5">
+                    历史校准因子 <span className="font-mono font-semibold text-foreground">
+                      {summary.empiricalCalibration[`${params.predLen}d`]?.empiricalFactor?.toFixed(2)}
+                    </span>
                   </span>
                 )}
               </div>

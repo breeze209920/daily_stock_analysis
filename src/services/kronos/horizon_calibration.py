@@ -1,0 +1,224 @@
+# -*- coding: utf-8 -*-
+"""周期预测的历史走查校正表读取与聚合模块。
+
+离线脚本对股票池执行 3/5/7 日走查后，生成：
+
+- 全局校正：方向准确率、MAPE、偏差、86% 覆盖率；
+- 板块校正：main / growth / bse / hk / us；
+- 由实测指标推导的置信度因子、区间宽度因子和偏差修正值。
+
+线上读取失败、文件缺失或过期时全部 fail-open，返回中性校正。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from datetime import datetime, timezone
+from typing import Any, Dict, Iterable, Optional
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_PATH = "data/kronos_horizon_calibration.json"
+STALE_DAYS = 45
+_cache: Dict[str, Any] = {}
+
+
+def _resolve_path() -> str:
+    return os.environ.get("KRONOS_HORIZON_CALIBRATION_FILE", DEFAULT_PATH)
+
+
+def clear_cache() -> None:
+    _cache.clear()
+
+
+def market_bucket(stock_code: str) -> str:
+    """把股票代码映射为稳定的校准板块。"""
+    code = str(stock_code or "").strip().upper()
+    bare = code.split(".")[0]
+    if code.startswith("HK") or code.endswith(".HK"):
+        return "hk"
+    try:
+        from data_provider.base import is_bse_code, is_kc_cy_stock
+        from src.core.trading_calendar import get_market_for_stock
+
+        market = get_market_for_stock(bare)
+        if market != "cn":
+            return "us" if market == "us" else "other"
+        if is_bse_code(bare):
+            return "bse"
+        if is_kc_cy_stock(bare):
+            return "growth"
+        return "main"
+    except Exception:
+        if bare.isalpha():
+            return "us"
+        return "main"
+
+
+def _parse_time(value: Any) -> Optional[float]:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip().replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        return None
+
+
+def _load() -> Dict[str, Any]:
+    path = _resolve_path()
+    try:
+        stat = os.stat(path)
+    except OSError:
+        _cache.clear()
+        return {}
+    key = (path, stat.st_mtime_ns, stat.st_size)
+    if _cache.get("key") == key:
+        return dict(_cache.get("payload") or {})
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        if not isinstance(payload, dict):
+            raise ValueError("calibration payload is not an object")
+        generated_at = (payload.get("meta") or {}).get("generated_at")
+        generated_ts = _parse_time(generated_at)
+        if generated_ts is not None and (time.time() - generated_ts) / 86400.0 > STALE_DAYS:
+            logger.warning("[HorizonCalib] calibration stale: %s", generated_at)
+            payload = {}
+        _cache.update({"key": key, "payload": payload})
+        return dict(payload)
+    except Exception as exc:  # noqa: BLE001 - fail-open
+        logger.warning("[HorizonCalib] load failed: %s", exc)
+        _cache.clear()
+        return {}
+
+
+def derive_correction(metrics: Dict[str, Any]) -> Dict[str, float]:
+    """从实测指标推导线上校正参数。"""
+    accuracy = float(metrics.get("direction_accuracy") or 0.0)
+    coverage = float(metrics.get("coverage_86") or 0.0)
+    bias = float(metrics.get("bias_pct") or 0.0)
+    samples = int(metrics.get("samples") or 0)
+
+    confidence_factor = 1.0
+    if samples > 0 and accuracy > 0:
+        confidence_factor = max(0.55, min(1.10, accuracy / 55.0))
+
+    band_multiplier = 1.0
+    if samples > 0 and coverage > 0:
+        band_multiplier = max(0.90, min(1.50, 1.0 + (86.0 - coverage) / 100.0))
+
+    bias_correction_pct = max(-1.5, min(1.5, -bias * 0.5))
+    return {
+        "confidence_factor": round(confidence_factor, 4),
+        "band_multiplier": round(band_multiplier, 4),
+        "bias_correction_pct": round(bias_correction_pct, 4),
+        "direction_accuracy": round(accuracy, 2),
+        "coverage_86": round(coverage, 2),
+        "bias_pct": round(bias, 4),
+        "samples": samples,
+    }
+
+
+def _weighted_metrics(items: list[Dict[str, Any]]) -> Dict[str, Any]:
+    total_samples = sum(max(0, int(item.get("samples") or 0)) for item in items)
+    if total_samples <= 0:
+        return {}
+
+    def weighted(key: str, default: float = 0.0) -> float:
+        numerator = 0.0
+        weight_sum = 0.0
+        for item in items:
+            samples = max(0, int(item.get("samples") or 0))
+            value = item.get(key)
+            if samples <= 0 or value is None:
+                continue
+            numerator += float(value) * samples
+            weight_sum += samples
+        return numerator / weight_sum if weight_sum > 0 else default
+
+    metrics = {
+        "samples": total_samples,
+        "direction_accuracy": weighted("direction_accuracy"),
+        "mae": weighted("mae"),
+        "mape_pct": weighted("mape_pct"),
+        "bias_pct": weighted("bias_pct"),
+        "coverage_86": weighted("coverage_86"),
+    }
+    metrics.update(derive_correction(metrics))
+    return metrics
+
+
+def build_payload(results: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
+    """把多股票走查结果聚合为线上可读取的校正表。"""
+    global_rows: Dict[str, list[Dict[str, Any]]] = {}
+    bucket_rows: Dict[str, Dict[str, list[Dict[str, Any]]]] = {}
+    codes: list[str] = []
+
+    for result in results:
+        if not result or not result.get("success"):
+            continue
+        code = str(result.get("stock_code") or "").strip()
+        if code:
+            codes.append(code)
+        bucket = market_bucket(code)
+        bucket_rows.setdefault(bucket, {})
+        for horizon, metrics in (result.get("horizons") or {}).items():
+            if not isinstance(metrics, dict):
+                continue
+            global_rows.setdefault(str(horizon), []).append(metrics)
+            bucket_rows[bucket].setdefault(str(horizon), []).append(metrics)
+
+    return {
+        "meta": {
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "stocks": len(codes),
+            "codes": codes[:200],
+            "method": "deterministic_walk_forward",
+        },
+        "global": {
+            horizon: _weighted_metrics(rows)
+            for horizon, rows in sorted(global_rows.items())
+            if rows
+        },
+        "buckets": {
+            bucket: {
+                horizon: _weighted_metrics(rows)
+                for horizon, rows in sorted(horizons.items())
+                if rows
+            }
+            for bucket, horizons in sorted(bucket_rows.items())
+        },
+    }
+
+
+def get_correction(stock_code: str, horizon: int) -> Dict[str, Any]:
+    """读取指定股票/周期校正；优先板块，缺失时回退 global。"""
+    payload = _load()
+    if not payload:
+        return derive_correction({})
+    key = f"{int(horizon)}d"
+    bucket = market_bucket(stock_code)
+    metrics = (
+        ((payload.get("buckets") or {}).get(bucket) or {}).get(key)
+        or (payload.get("global") or {}).get(key)
+        or {}
+    )
+    return derive_correction(metrics)
+
+
+def describe() -> Dict[str, Any]:
+    payload = _load()
+    return {
+        "path": _resolve_path(),
+        "loaded": bool(payload),
+        "generated_at": (payload.get("meta") or {}).get("generated_at"),
+        "stocks": (payload.get("meta") or {}).get("stocks", 0),
+        "global_horizons": sorted((payload.get("global") or {}).keys()),
+        "buckets": sorted((payload.get("buckets") or {}).keys()),
+    }

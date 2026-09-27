@@ -506,6 +506,10 @@ export interface SimAnalysis {
       intervalLow: number;
       intervalHigh: number;
     }>;
+    empiricalCalibration?: Record<string, {
+      empiricalFactor?: number | null;
+      biasCorrectionPct?: number | null;
+    }>;
     intervalWidthPct?: number | null;
     bullBearRatio?: number | null;
     dataFreshness?: {

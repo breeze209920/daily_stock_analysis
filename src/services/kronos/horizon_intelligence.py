@@ -190,6 +190,7 @@ def calibrate_confidence(
     consensus_score: Optional[float],
     data_quality_score: Optional[float],
     direction: str,
+    stock_code: str = "",
 ) -> tuple[float, Dict[str, Any]]:
     """把原始置信度映射为证据校准后的置信度。
 
@@ -229,6 +230,14 @@ def calibrate_confidence(
         calibrated = min(calibrated, 55.0)
     if quality < 60.0:
         calibrated = min(calibrated, 55.0)
+    empirical: Dict[str, Any] = {}
+    try:
+        from src.services.kronos.horizon_calibration import get_correction
+
+        empirical = get_correction(stock_code, profile.horizon)
+        calibrated *= float(empirical.get("confidence_factor") or 1.0)
+    except Exception:
+        empirical = {}
     calibrated = round(max(0.0, min(calibrated, 100.0)), 1)
 
     components = {
@@ -241,6 +250,7 @@ def calibrate_confidence(
         "agreement_component": round(agreement * 100.0, 1),
         "dispersion_component": round(dispersion_component * 100.0, 1),
         "profile": asdict(profile),
+        "empirical": empirical,
     }
     return calibrated, components
 
@@ -251,6 +261,7 @@ def adaptive_band_scale(
     confidence: float,
     dispersion_pct: Optional[float],
     consensus_score: Optional[float],
+    stock_code: str = "",
 ) -> float:
     """根据证据强度缩放区间半宽。
 
@@ -267,6 +278,13 @@ def adaptive_band_scale(
         scale *= 0.94
     elif confidence < 50.0 or dispersion >= 6.0 or consensus < 45.0:
         scale *= 1.16
+    try:
+        from src.services.kronos.horizon_calibration import get_correction
+
+        correction = get_correction(stock_code, profile.horizon)
+        scale *= float(correction.get("band_multiplier") or 1.0)
+    except Exception:
+        pass
     return round(max(0.75, min(scale, 1.35)), 4)
 
 
@@ -289,12 +307,22 @@ def build_horizon_forecasts(
     pred_df: Optional[pd.DataFrame],
     samples_close: Optional[np.ndarray],
     base_confidence: float,
+    stock_code: str = "",
 ) -> Dict[str, Dict[str, Any]]:
     """输出 1/3/5/7 日标准周期预测，便于高级模式对比。"""
     if last_close <= 0 or pred_df is None or pred_df.empty:
         return {}
 
     profiles = [resolve_horizon_profile(h) for h in (1, 3, 5, 7)]
+    try:
+        from src.services.kronos.horizon_calibration import get_correction
+
+        corrections = {
+            profile.horizon: get_correction(stock_code, profile.horizon)
+            for profile in profiles
+        }
+    except Exception:
+        corrections = {}
     forecasts: Dict[str, Dict[str, Any]] = {}
     for profile in profiles:
         horizon = profile.horizon
@@ -302,6 +330,10 @@ def build_horizon_forecasts(
             continue
         window = pred_df.iloc[:horizon]
         close = _finite_positive(window["close"].iloc[-1], last_close)
+        correction = corrections.get(horizon) or {}
+        bias_correction_pct = float(correction.get("bias_correction_pct") or 0.0)
+        if bias_correction_pct:
+            close *= 1.0 + bias_correction_pct / 100.0
         change_pct = round((close / last_close - 1.0) * 100.0, 2) if last_close > 0 else 0.0
         high = _finite_positive(window["high"].max(), close)
         low = _finite_positive(window["low"].min(), close)
@@ -314,16 +346,32 @@ def build_horizon_forecasts(
                 finite = values[np.isfinite(values) & (values > 0)]
                 if len(finite) >= 3:
                     interval = {
-                        "low": round(float(np.percentile(finite, 16)), 4),
-                        "high": round(float(np.percentile(finite, 84)), 4),
+                        "low": round(float(np.percentile(finite, 16)) * (1.0 + bias_correction_pct / 100.0), 4),
+                        "high": round(float(np.percentile(finite, 84)) * (1.0 + bias_correction_pct / 100.0), 4),
                     }
         if interval["low"] is None or interval["high"] is None:
             interval = {
                 "low": round(min(float(window["low"].min()), close), 4),
                 "high": round(max(float(window["high"].max()), close), 4),
             }
+        band_multiplier = float(correction.get("band_multiplier") or 1.0)
+        if band_multiplier != 1.0:
+            interval_half_width = max(close - float(interval["low"]), float(interval["high"]) - close, 0.0)
+            interval_half_width *= band_multiplier
+            interval = {
+                "low": round(max(0.01, close - interval_half_width), 4),
+                "high": round(close + interval_half_width, 4),
+            }
         confidence = round(
-            max(0.0, min(100.0, float(base_confidence) * (profile.confidence_decay ** max(0, horizon - 1)))),
+            max(
+                0.0,
+                min(
+                    100.0,
+                    float(base_confidence)
+                    * (profile.confidence_decay ** max(0, horizon - 1))
+                    * float(correction.get("confidence_factor") or 1.0),
+                ),
+            ),
             1,
         )
         forecasts[f"{horizon}d"] = {
@@ -338,6 +386,8 @@ def build_horizon_forecasts(
             "bull_bear_ratio": bull_bear["bull_bear_ratio"],
             "interval_low": interval["low"],
             "interval_high": interval["high"],
+            "empirical_factor": correction.get("confidence_factor"),
+            "bias_correction_pct": correction.get("bias_correction_pct"),
         }
     return forecasts
 
@@ -405,6 +455,7 @@ def enrich_summary(
     as_of_date: Optional[date | str],
     market: str,
     generated_at: Optional[datetime] = None,
+    stock_code: str = "",
 ) -> Dict[str, Any]:
     """统一给 Kronos/确定性引擎摘要补充周期智能字段。"""
     if not summary:
@@ -421,6 +472,7 @@ def enrich_summary(
         consensus_score=quality.get("consensus_score"),
         data_quality_score=quality.get("data_quality_score"),
         direction=str(summary.get("direction") or "range"),
+        stock_code=stock_code,
     )
     summary["confidence"] = confidence
     summary["confidence_components"] = components
@@ -430,7 +482,18 @@ def enrich_summary(
         pred_df=pred_df,
         samples_close=samples_close,
         base_confidence=confidence,
+        stock_code=stock_code,
     )
+    summary["empirical_calibration"] = {
+        horizon: {
+            key: item.get(key)
+            for key in (
+                "empirical_factor",
+                "bias_correction_pct",
+            )
+        }
+        for horizon, item in summary["horizon_forecasts"].items()
+    }
     summary.update(weighted_bull_bear(pred_df))
     if as_of_date:
         freshness = build_data_freshness(

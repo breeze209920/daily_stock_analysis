@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from src.services.kronos.horizon_intelligence import (
     adaptive_band_scale,
@@ -18,6 +19,20 @@ from src.services.kronos.horizon_intelligence import (
     resolve_horizon_profile,
     weighted_bull_bear,
 )
+
+
+@pytest.fixture(autouse=True)
+def _neutral_horizon_calibration(tmp_path, monkeypatch):
+    """周期智能层的基础单测使用无历史校正的中性环境。"""
+    from src.services.kronos import horizon_calibration
+
+    monkeypatch.setenv(
+        "KRONOS_HORIZON_CALIBRATION_FILE",
+        str(tmp_path / "missing-calibration.json"),
+    )
+    horizon_calibration.clear_cache()
+    yield
+    horizon_calibration.clear_cache()
 
 
 def _pred_df(rows: int = 7) -> pd.DataFrame:

@@ -299,6 +299,10 @@ class ForecastSummary(BaseModel):
     horizon_forecasts: Optional[Dict[str, Any]] = Field(None, description="1/3/5/7 日标准周期预测对比")
     interval_width_pct: Optional[float] = Field(None, description="预测区间宽度占当前价格百分比")
     data_freshness: Optional[Dict[str, Any]] = Field(None, description="数据截止日、有效交易日与新鲜度")
+    empirical_calibration: Optional[Dict[str, Any]] = Field(
+        None,
+        description="来自历史走查的逐周期置信度因子与偏差修正",
+    )
     performance: Optional[Dict[str, Any]] = Field(None, description="预测链路耗时诊断")
 
 

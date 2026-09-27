@@ -103,6 +103,7 @@ def _fetch_prediction(symbol: str) -> dict[str, Any]:
         "confidence_components": dict(raw.get("confidence_components") or {}),
         "horizon_profile": dict(raw.get("horizon_profile") or {}),
         "horizon_forecasts": dict(raw.get("horizon_forecasts") or {}),
+        "empirical_calibration": dict(raw.get("empirical_calibration") or {}),
         "interval_width_pct": _round(raw.get("interval_width_pct"), 2),
         "bull_bear_ratio": _round(raw.get("bull_bear_ratio"), 1),
         "data_freshness": dict(raw.get("data_freshness") or {}),

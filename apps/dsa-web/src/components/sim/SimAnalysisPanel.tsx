@@ -233,6 +233,9 @@ export const SimAnalysisPanel: React.FC<SimAnalysisPanelProps> = ({ accountId, o
                   <Row><Cell>量比</Cell><Cell>{indicators.volumeRatio ?? '-'}</Cell></Row>
                   <Row><Cell>校准置信度</Cell><Cell>{prediction.confidence != null ? `${prediction.confidence.toFixed(0)}%` : '-'}</Cell></Row>
                   <Row><Cell>加权多空</Cell><Cell>{prediction.bullBearRatio != null ? prediction.bullBearRatio.toFixed(1) : '-'}</Cell></Row>
+                  <Row><Cell>历史校准因子</Cell><Cell>{prediction.empiricalCalibration?.['3d']?.empiricalFactor != null
+                    ? prediction.empiricalCalibration['3d'].empiricalFactor.toFixed(2)
+                    : '-'}</Cell></Row>
                   <Row><Cell>3 日预测区间</Cell><Cell>
                     {prediction.horizonForecasts?.['3d']
                       ? `${formatNumber(prediction.horizonForecasts['3d'].intervalLow)} ~ ${formatNumber(prediction.horizonForecasts['3d'].intervalHigh)}`

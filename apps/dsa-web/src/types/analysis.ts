@@ -113,6 +113,10 @@ export interface ForecastSummary {
     intervalHigh: number;
   }>;
   intervalWidthPct?: number;
+  empiricalCalibration?: Record<string, {
+    empiricalFactor?: number | null;
+    biasCorrectionPct?: number | null;
+  }>;
   dataFreshness?: {
     asOfDate?: string | null;
     effectiveTradingDate?: string | null;
