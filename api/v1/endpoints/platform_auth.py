@@ -8,6 +8,8 @@ import os
 import threading
 import time
 from collections import deque
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -458,6 +460,36 @@ def _membership_notice_item(raw) -> PlatformMembershipNoticeItem:
     return PlatformMembershipNoticeItem(content=_clean_notice_text(raw))
 
 
+def _notice_timestamp(value) -> float:
+    text = str(value or "").strip()
+    if not text or text.startswith(("http://", "https://")):
+        return 0.0
+    parsed = None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            parsed = parsedate_to_datetime(text)
+        except (TypeError, ValueError, OverflowError):
+            parsed = None
+    if parsed is None:
+        return 0.0
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+def _notice_payload_timestamp(payload) -> float:
+    if not isinstance(payload, dict):
+        return 0.0
+    return _notice_timestamp(
+        payload.get("updated_at")
+        or payload.get("updatedAt")
+        or payload.get("date")
+        or payload.get("time")
+    )
+
+
 def _load_published_notice(
     *,
     env_name: str,
@@ -470,30 +502,49 @@ def _load_published_notice(
         Path(default_path),
     ]
     payload = None
+    payload_freshness = 0.0
     for notice_file in candidates:
         if notice_file is None or not notice_file.is_file():
             continue
         try:
-            payload = json.loads(notice_file.read_text(encoding="utf-8"))
-            break
+            candidate_payload = json.loads(notice_file.read_text(encoding="utf-8"))
+            freshness = max(
+                notice_file.stat().st_mtime,
+                _notice_payload_timestamp(candidate_payload),
+            )
+            if payload is None or freshness > payload_freshness:
+                payload = candidate_payload
+                payload_freshness = freshness
         except (OSError, UnicodeError, json.JSONDecodeError):
             continue
 
-    if payload is None:
-        remote_url = (os.getenv(url_env_name) or "").strip()
-        if remote_url:
-            try:
-                import httpx
+    remote_url = (os.getenv(url_env_name) or "").strip()
+    if remote_url:
+        try:
+            import httpx
 
-                with httpx.Client(timeout=6.0, follow_redirects=True) as client:
-                    response = client.get(remote_url)
-                    response.raise_for_status()
-                    content_type = response.headers.get("content-type", "").lower()
-                    text = response.text.lstrip()
-                    if "json" in content_type or text.startswith(("{", "[")):
-                        payload = json.loads(text)
-            except (httpx.HTTPError, ValueError, json.JSONDecodeError):
-                payload = None
+            with httpx.Client(timeout=6.0, follow_redirects=True) as client:
+                response = client.get(
+                    remote_url,
+                    params={"_published_at": str(int(time.time()))},
+                    headers={"Cache-Control": "no-cache", "Pragma": "no-cache"},
+                )
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "").lower()
+                text = response.text.lstrip()
+                if "json" in content_type or text.startswith(("{", "[")):
+                    candidate_payload = json.loads(text)
+                    freshness = max(
+                        _notice_timestamp(response.headers.get("last-modified")),
+                        _notice_payload_timestamp(candidate_payload),
+                    )
+                    if freshness <= 0:
+                        freshness = time.time()
+                    if payload is None or freshness >= payload_freshness:
+                        payload = candidate_payload
+                        payload_freshness = freshness
+        except (httpx.HTTPError, ValueError, json.JSONDecodeError):
+            pass
 
     if payload is None:
         return PlatformMembershipNoticeResponse(available=False)

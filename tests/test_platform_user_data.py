@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1871,7 +1872,10 @@ def test_published_notice_falls_back_to_remote_json(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class FakeResponse:
-        headers = {"content-type": "application/json"}
+        headers = {
+            "content-type": "application/json",
+            "last-modified": "Sat, 26 Sep 2026 00:00:00 GMT",
+        }
         text = '{"title":"远程会员公告","content":"远程文件已发布"}'
 
         def raise_for_status(self) -> None:
@@ -1887,7 +1891,7 @@ def test_published_notice_falls_back_to_remote_json(
         def __exit__(self, *_args) -> None:
             return None
 
-        def get(self, _url: str) -> FakeResponse:
+        def get(self, _url: str, **_kwargs) -> FakeResponse:
             return FakeResponse()
 
     monkeypatch.setenv(
@@ -1905,3 +1909,57 @@ def test_published_notice_falls_back_to_remote_json(
     assert notice.available is True
     assert notice.title == "远程会员公告"
     assert notice.content == "远程文件已发布"
+
+
+def test_published_notice_prefers_newer_remote_over_stale_local(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    membership_file = tmp_path / "stock.json"
+    membership_file.write_text(
+        json.dumps(
+            {
+                "title": "旧会员公告",
+                "content": "旧内容",
+                "updated_at": "2026-09-20",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    os.utime(membership_file, (0, 0))
+
+    class FakeResponse:
+        headers = {
+            "content-type": "application/json",
+            "last-modified": "Sat, 26 Sep 2026 00:00:00 GMT",
+        }
+        text = '{"title":"新会员公告","content":"新内容","updated_at":"2026-09-26"}'
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class FakeClient:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def get(self, _url: str, **_kwargs) -> FakeResponse:
+            return FakeResponse()
+
+    monkeypatch.setenv("STOCK_PLATFORM_MEMBERSHIP_INFO_FILE", str(membership_file))
+    monkeypatch.setenv(
+        "STOCK_PLATFORM_MEMBERSHIP_INFO_URL",
+        "https://jiayiai.vip/download/stock.json",
+    )
+    monkeypatch.setattr("httpx.Client", FakeClient)
+
+    notice = _load_membership_notice()
+
+    assert notice.title == "新会员公告"
+    assert notice.content == "新内容"
