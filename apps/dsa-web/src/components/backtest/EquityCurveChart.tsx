@@ -32,6 +32,7 @@ export const EquityCurveChart: React.FC<EquityCurveChartProps> = ({ data, height
       layout: {
         background: { type: ColorType.Solid, color: 'transparent' },
         textColor: isDark ? '#d1d5db' : '#374151',
+        attributionLogo: false,
       },
       grid: {
         vertLines: { color: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.05)' },

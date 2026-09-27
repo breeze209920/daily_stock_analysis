@@ -179,6 +179,9 @@ describe('MultiPeriodKLineChart', () => {
     const candleSeries = seriesList.find((s) => s.setData.mock.calls.some((c: any) => Array.isArray(c[0]) && typeof c[0][0]?.close === 'number'));
     expect(candleSeries).toBeDefined();
     expect(seriesList.filter((s) => s.setData.mock.calls.length > 0).length).toBeGreaterThanOrEqual(4);
+    expect(screen.getByText('贵州茅台')).toBeInTheDocument();
+    expect(screen.getByText('600519')).toBeInTheDocument();
+    expect(createChartMock.mock.calls.every((call: any[]) => call[1].layout?.attributionLogo === false)).toBe(true);
     // 大阳线信号标记
     expect(createSeriesMarkersMock).toHaveBeenCalled();
     const markers = createSeriesMarkersMock.mock.calls[0][1];
@@ -352,20 +355,15 @@ describe('MultiPeriodKLineChart', () => {
     expect(charts.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('MA10/MA20 开关切换可见性并重建系列', async () => {
+  it('展示 MA5/MA10/MA20 三条均线，但不在工具栏重复显示标签', async () => {
     render(<MultiPeriodKLineChart stockCode="600519" periods={DAY_PERIODS} />);
     await flush();
-    const before = seriesList.length;
 
-    fireEvent.click(screen.getByRole('button', { name: /MA10/ }));
-    await flush();
-    fireEvent.click(screen.getByRole('button', { name: /MA20/ }));
-    await flush();
-
-    expect(seriesList.length).toBeGreaterThan(before);
-    // MA 系列带 visible 选项
     const maSeries = seriesList.filter((s) => s.setData.mock.calls.some((c: any) => Array.isArray(c[0]) && typeof c[0][0]?.value === 'number'));
     expect(maSeries.length).toBeGreaterThanOrEqual(3);
+    expect(screen.queryByText('MA5')).not.toBeInTheDocument();
+    expect(screen.queryByText('MA10')).not.toBeInTheDocument();
+    expect(screen.queryByText('MA20')).not.toBeInTheDocument();
   });
 
   it('价格预警：添加、绘制价格线、删除', async () => {

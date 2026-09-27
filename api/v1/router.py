@@ -26,6 +26,7 @@ from api.v1.endpoints import (
     grid,
     health,
     history,
+    internal_stock_members,
     kline,
     market_quant,
     market_review,
@@ -124,6 +125,12 @@ router.include_router(
     platform_users.router,
     prefix="/platform/users",
     tags=["Platform Users"],
+)
+
+router.include_router(
+    internal_stock_members.router,
+    prefix="/internal",
+    tags=["Internal Stock Members"],
 )
 
 

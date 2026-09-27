@@ -9,7 +9,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from src.stock_platform.constants import PLATFORM_ROLES, PLATFORM_USER_STATUSES
 from src.stock_platform.database import StockPlatformDatabase
@@ -836,6 +836,62 @@ class PlatformUserService:
         with self.db.session() as session:
             return list(
                 session.scalars(select(PlatformUser).order_by(PlatformUser.id.asc())).all()
+            )
+
+    def list_users_for_admin_bridge(
+        self,
+        *,
+        query: str = "",
+        include_trials: bool = False,
+        limit: int = 500,
+    ) -> list[PlatformUser]:
+        """List member accounts for trusted registration-machine integrations."""
+        clean_query = (query or "").strip()
+        clean_limit = max(1, min(int(limit), 2000))
+        with self.db.session() as session:
+            statement = select(PlatformUser)
+            if not include_trials:
+                statement = statement.where(PlatformUser.legacy_source != "trial")
+            if clean_query:
+                pattern = f"%{clean_query}%"
+                statement = statement.where(
+                    or_(
+                        PlatformUser.username.ilike(pattern),
+                        PlatformUser.display_name.ilike(pattern),
+                        PlatformUser.email.ilike(pattern),
+                    )
+                )
+            statement = statement.order_by(PlatformUser.id.asc()).limit(clean_limit)
+            return list(session.scalars(statement).all())
+
+    def reset_password_for_admin_bridge(
+        self,
+        *,
+        user_id: int,
+        new_password: str,
+        request_id: str = "",
+        client_ip: str = "",
+    ) -> None:
+        """Reset one member password using the registration-machine service identity."""
+        with self.db.transaction(immediate=True) as session:
+            user = session.get(PlatformUser, int(user_id))
+            if user is None:
+                raise PlatformUserError("user_not_found", "User not found", status_code=404)
+            user.password_hash = hash_password(new_password)
+            user.token_version = int(user.token_version or 1) + 1
+            user.must_change_password = True
+            self._audit(
+                session,
+                user_id=None,
+                action="admin_bridge_reset_password",
+                target_type="user",
+                target_id=str(user.id),
+                request_id=request_id,
+                client_ip=client_ip,
+                details={
+                    "source": "registration_machine",
+                    "username": user.username,
+                },
             )
 
     def get_user(self, user_id: int) -> Optional[PlatformUser]:

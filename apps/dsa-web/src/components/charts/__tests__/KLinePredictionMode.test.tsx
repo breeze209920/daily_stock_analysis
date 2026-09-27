@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MultiPeriodKLineChart } from '../MultiPeriodKLineChart';
 import type { KLineData } from '../../../utils/quantCalculations';
@@ -140,11 +140,34 @@ describe('MultiPeriodKLineChart 预测模式（KLineChart 合并）', () => {
     await flush();
 
     expect(createChartMock).toHaveBeenCalled();
+    expect(createChartMock.mock.calls.every((call: any[]) => call[1].layout?.attributionLogo === false)).toBe(true);
     const mainChart = charts[0];
     expect(mainChart.addSeries).toHaveBeenCalled();
     expect(seriesList[0].setData).toHaveBeenCalled();
     // 数据更新后至少触发一次 markers 注入（含空列表）
     expect(createSeriesMarkersMock).toHaveBeenCalled();
+  });
+
+  it('keeps the stock name visible in prediction mode', async () => {
+    renderPred({ stockName: '贵州茅台' });
+    await flush();
+
+    expect(screen.getByText('贵州茅台')).toBeInTheDocument();
+  });
+
+  it('plots MA5 / MA10 / MA20 in prediction mode', async () => {
+    renderPred();
+    await flush();
+
+    const maSeriesOptions = charts[0].addSeries.mock.calls
+      .map((call: any[]) => call[1])
+      .filter((options: any) => options && ['#F5A623', '#8B5CF6', '#06B6D4'].includes(options.color));
+
+    expect(maSeriesOptions).toHaveLength(3);
+    expect(maSeriesOptions.find((options: any) => options.color === '#F5A623')?.lineWidth).toBe(2);
+    expect(maSeriesOptions.find((options: any) => options.color === '#8B5CF6')?.lineWidth).toBe(1);
+    expect(maSeriesOptions.find((options: any) => options.color === '#06B6D4')?.lineWidth).toBe(1);
+    expect(maSeriesOptions.every((options: any) => options.title === undefined)).toBe(true);
   });
 
   it('renders with predicted candles, funnel bands and baseline', async () => {
@@ -286,15 +309,16 @@ describe('MultiPeriodKLineChart 预测模式（KLineChart 合并）', () => {
     }
   });
 
-  it('adds prediction turn-point markers to the predicted series', async () => {
+  it('hides prediction turn-point text labels from the chart', async () => {
     const pred = PRED.map((d, i) => (i === 1 ? { ...d, turnPoint: 'peak' } : d));
     renderPred({ predictedData: pred as unknown as KLineData[] });
     await flush();
 
-    const markerCalls = createSeriesMarkersMock.mock.calls.filter(
-      (c: unknown[]) => Array.isArray(c[1]) && (c[1] as Array<{ text: string }>).some((m) => m.text === '预测顶'),
+    const predictionLabelCalls = createSeriesMarkersMock.mock.calls.filter(
+      (c: unknown[]) => Array.isArray(c[1])
+        && (c[1] as Array<{ text?: string }>).some((m) => m.text === '预测顶' || m.text === '预测底'),
     );
-    expect(markerCalls.length).toBeGreaterThan(0);
+    expect(predictionLabelCalls).toHaveLength(0);
   });
 
   it('renders T+0 entry markers when showTaoT is enabled', async () => {
@@ -383,15 +407,13 @@ describe('MultiPeriodKLineChart 预测模式（KLineChart 合并）', () => {
     expect(vwapCalls[0]).toEqual(expect.objectContaining({ time: t0, value: 10 }));
   });
 
-  it('toggles the MA legend tooltip on hover', async () => {
+  it('renders MA lines without legend labels over the chart', async () => {
     renderPred();
     await flush();
 
-    const info = document.querySelector('.cursor-help') as HTMLElement;
-    fireEvent.mouseEnter(info);
-    expect(screen.getByText('均线走势与趋势研判')).toBeInTheDocument();
-
-    fireEvent.mouseLeave(info);
+    expect(screen.queryByText('MA5')).not.toBeInTheDocument();
+    expect(screen.queryByText('MA10')).not.toBeInTheDocument();
+    expect(screen.queryByText('MA20')).not.toBeInTheDocument();
     expect(screen.queryByText('均线走势与趋势研判')).not.toBeInTheDocument();
   });
 
@@ -431,7 +453,8 @@ describe('MultiPeriodKLineChart 预测模式（KLineChart 合并）', () => {
     );
 
     expect(overlay).toHaveStyle({ left: '100px', width: '30px' });
-    expect(screen.getByText('06-01→06-02')).toBeInTheDocument();
+    expect(screen.queryByText('06-01→06-02')).not.toBeInTheDocument();
+    expect(screen.queryByText(/2日预测/)).not.toBeInTheDocument();
 
     timeScale.timeToCoordinate.mockImplementation((time: string) => {
       if (time === '2026-06-01') return 205;

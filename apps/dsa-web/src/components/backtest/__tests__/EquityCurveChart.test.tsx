@@ -36,7 +36,13 @@ describe('EquityCurveChart', () => {
     ];
     render(<EquityCurveChart data={data} height={200} />);
 
-    expect(createChartMock).toHaveBeenCalledWith(expect.any(HTMLElement), expect.objectContaining({ autoSize: true }));
+    expect(createChartMock).toHaveBeenCalledWith(
+      expect.any(HTMLElement),
+      expect.objectContaining({
+        autoSize: true,
+        layout: expect.objectContaining({ attributionLogo: false }),
+      }),
+    );
     expect(addSeriesMock).toHaveBeenCalledWith('area-series', expect.objectContaining({ lineColor: '#3b82f6' }));
     const container = document.querySelector('.relative.rounded-lg');
     expect(container).not.toBeNull();

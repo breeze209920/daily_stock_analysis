@@ -22,7 +22,7 @@ import { useUIStore } from '../../stores/uiStore';
 import { useRealtimeQuote } from '../../hooks';
 import { buildMa5Markers, computeVwapSeries, fmtVolume } from '../../utils/klineChartShared';
 import { barDisplayKey, isMinutePeriod, normalizeKLineTime } from '../../utils/klineNormalize';
-import { Maximize, Minimize, Eye, EyeOff, Bell, BellOff, AlertTriangle, TrendingUp, TrendingDown, X, ChevronDown, ChevronUp, Info } from 'lucide-react';
+import { Maximize, Minimize, Eye, EyeOff, Bell, BellOff, AlertTriangle, TrendingUp, TrendingDown, X, ChevronDown, ChevronUp } from 'lucide-react';
 
 function getCSSColor(varName: string, defaultColor: string): string {
   if (typeof window === 'undefined') return defaultColor;
@@ -79,9 +79,11 @@ const LIGHT_CHART = {
   crosshair: '#9CA3AF',
 };
 
-/** MA 均线配置 (预测模式仅保留5日生命线) */
+/** MA 均线配置（预测模式与普通 K 线统一展示 MA5/MA10/MA20） */
 const MA_CONFIG = [
-  { period: 5,  color: '#F5A623', label: 'MA5 (生命线)'  },
+  { period: 5,  color: '#F5A623' },
+  { period: 10, color: '#8B5CF6' },
+  { period: 20, color: '#06B6D4' },
 ];
 
 /** 由预测数据构建置信漏斗数据（86% 主带 / 95% 宽带 / 可靠期限分界） */
@@ -102,20 +104,6 @@ function buildFunnelData(predictedData: any[]) {
     }
   }
   return { upper, lower, upper95, lower95, reliableCount };
-}
-
-/** 预测拐点 markers（局部顶/底） */
-function buildPredMarkers(predictedData: any[], colors: { up: string; down: string }) {
-  return predictedData
-    .filter((d: any) => d.turnPoint === 'peak' || d.turnPoint === 'trough')
-    .map((d: any) => ({
-      time: d.time,
-      position: d.turnPoint === 'peak' ? ('aboveBar' as const) : ('belowBar' as const),
-      shape: d.turnPoint === 'peak' ? ('arrowDown' as const) : ('arrowUp' as const),
-      color: d.turnPoint === 'peak' ? colors.down : colors.up,
-      text: d.turnPoint === 'peak' ? '预测顶' : '预测底',
-      size: 1,
-    }));
 }
 
 /** 成交量逐 K 线颜色（联动阳线/阴线） */
@@ -174,17 +162,6 @@ function getPredictionOverlayRect(
 
   if (right <= left) return null;
   return { left, width: right - left };
-}
-
-function formatPredictionDateSpan(predictedData: KLineData[]): string {
-  const first = predictedData[0] ? barDisplayKey(predictedData[0] as any) : '';
-  const last = predictedData.length > 0 ? barDisplayKey(predictedData[predictedData.length - 1] as any) : '';
-  if (!first || !last) return '';
-
-  const shortDate = (value: string) => /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(5, 10) : value;
-  const firstLabel = shortDate(first);
-  const lastLabel = shortDate(last);
-  return firstLabel === lastLabel ? firstLabel : `${firstLabel}→${lastLabel}`;
 }
 
 /**
@@ -386,8 +363,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   const predOverlayUpdateRef = useRef<(() => void) | null>(null);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [showMA10, setShowMA10] = useState(true);
-  const [showMA20, setShowMA20] = useState(true);
   const [showVolume, setShowVolume] = useState(true);
   const [alertPrice, setAlertPrice] = useState('');
   const [showAlertInput, setShowAlertInput] = useState(false);
@@ -423,8 +398,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   // ── 预测模式 State（KLineChart 合并迁移） ─────────────────────────────
   const [predReady, setPredReady] = useState(false);
   const [predOverlay, setPredOverlay] = useState({ left: 0, width: 0, visible: false });
-  const [hoveredMAValues, setHoveredMAValues] = useState<Record<number, number | null>>({});
-  const [showMAInfo, setShowMAInfo] = useState(false);
   const [predHoveredBar, setPredHoveredBar] = useState<{
     time: string;
     open: number;
@@ -571,7 +544,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     if (isPredictionMode) return; // 预测模式由下方预测引擎接管同一容器
     if (!containerRef.current) return;
     const chart = createChart(containerRef.current, {
-      layout: { background: { type: ColorType.Solid, color: bgColor }, textColor, fontSize: 11 },
+      layout: { background: { type: ColorType.Solid, color: bgColor }, textColor, fontSize: 11, attributionLogo: false },
       grid: { vertLines: { color: gridColor, style: LineStyle.SparseDotted }, horzLines: { color: gridColor, style: LineStyle.SparseDotted } },
       crosshair: { 
         mode: CrosshairMode.Normal,
@@ -839,7 +812,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       // MA5（主力均线，始终显示，橙色加粗）
       const ma5Series = chart.addSeries(LineSeries, {
         color: '#f97316', lineWidth: 2, lineStyle: LineStyle.Solid,
-        priceLineVisible: false, lastValueVisible: true, title: 'MA5',
+        priceLineVisible: false, lastValueVisible: false,
       });
       ma5Ref.current = ma5Series;
       // MA 线与蜡烛共用同一时间坐标：分钟图必须使用秒时间戳，否则全部折叠到同一天
@@ -847,19 +820,19 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       const ma5Data = activePData.bars.filter((b) => b.ma5 != null).map((b) => ({ time: toChartTime(b.date, maIsMinute), value: b.ma5! }));
       ma5Series.setData(ma5Data);
 
-      // MA10（可选）
+      // MA10
       const ma10Series = chart.addSeries(LineSeries, {
         color: '#8b5cf6', lineWidth: 1, lineStyle: LineStyle.Dashed,
-        priceLineVisible: false, lastValueVisible: false, title: 'MA10', visible: showMA10,
+        priceLineVisible: false, lastValueVisible: false,
       });
       ma10Ref.current = ma10Series;
       const ma10Data = activePData.bars.filter((b) => b.ma10 != null).map((b) => ({ time: toChartTime(b.date, maIsMinute), value: b.ma10! }));
       ma10Series.setData(ma10Data);
 
-      // MA20（可选）
+      // MA20
       const ma20Series = chart.addSeries(LineSeries, {
         color: '#06b6d4', lineWidth: 1, lineStyle: LineStyle.Dotted,
-        priceLineVisible: false, lastValueVisible: false, title: 'MA20', visible: showMA20,
+        priceLineVisible: false, lastValueVisible: false,
       });
       ma20Ref.current = ma20Series;
       const ma20Data = activePData.bars.filter((b) => b.ma20 != null).map((b) => ({ time: toChartTime(b.date, maIsMinute), value: b.ma20! }));
@@ -1033,7 +1006,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       return () => clearTimeout(timeoutId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- t0Result 信号随K线数据刷新重绘，避免信号高频更新时整图重建
-  }, [activePData, strategy, showMA10, showMA20, selectedPeriod, dark, alertLines, stockCode, stockName, chip, showTaoT, costPrice, upColor, downColor, isPredictionMode, isT0Enabled]);
+  }, [activePData, strategy, selectedPeriod, dark, alertLines, stockCode, stockName, chip, showTaoT, costPrice, upColor, downColor, isPredictionMode, isT0Enabled]);
 
   // 实时更新最后一个K线
   useEffect(() => {
@@ -1109,7 +1082,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     const textColor = dark ? '#d1d5db' : '#374151';
     const gridColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
     const vc = createChart(volContainerRef.current, {
-      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor, fontSize: 10 },
+      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor, fontSize: 10, attributionLogo: false },
       grid: { vertLines: { color: 'transparent' }, horzLines: { color: gridColor } },
       crosshair: { mode: CrosshairMode.Normal },
       rightPriceScale: { borderColor: gridColor, scaleMargins: { top: 0.1, bottom: 0 } },
@@ -1207,6 +1180,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         background: { type: ColorType.Solid, color: chartTheme.bg },
         textColor:  chartTheme.text,
         fontSize:   11,
+        attributionLogo: false,
       },
       grid: {
         vertLines: { color: chartTheme.grid },
@@ -1370,14 +1344,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         }
       }
 
-      // 预测拐点标注（局部顶/底）
-      if (colors.up && colors.down) {
-        const predMarkers = buildPredMarkers(predictedData, colors);
-        if (predMarkers.length > 0) {
-          try { createSeriesMarkers(predSeries, predMarkers); } catch { /**/ }
-        }
-      }
-
       // 同花顺风格：预测区域背景高亮色块（可靠期限前/后两段，越界更淡）
       if (histData.length > 0 && selectedPeriod === 'day') {
         const lastHist = histData[histData.length - 1];
@@ -1505,6 +1471,11 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         const maSeries = chart.addSeries(LineSeries, {
           color,
           lineWidth:              period === 5 ? 2 : 1, // MA5加粗
+          lineStyle:              period === 5
+            ? LineStyle.Solid
+            : period === 10
+              ? LineStyle.Dashed
+              : LineStyle.Dotted,
           priceLineVisible:       false,
           lastValueVisible:       false,
           crosshairMarkerVisible: false,
@@ -1539,6 +1510,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           background: { type: ColorType.Solid, color: chartTheme.bg },
           textColor:  chartTheme.text,
           fontSize:   11,
+          attributionLogo: false,
         },
         grid: {
           vertLines: { color: chartTheme.grid },
@@ -1606,7 +1578,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       macdChart = createChart(macdRef.current, {
         width: macdRef.current.clientWidth,
         height: predMacdHeight,
-        layout: { background: { type: ColorType.Solid, color: chartTheme.bg }, textColor: chartTheme.text, fontSize: 11 },
+        layout: { background: { type: ColorType.Solid, color: chartTheme.bg }, textColor: chartTheme.text, fontSize: 11, attributionLogo: false },
         grid: { vertLines: { color: chartTheme.grid }, horzLines: { color: chartTheme.grid } },
         rightPriceScale: { borderColor: chartTheme.border },
         timeScale: {
@@ -1661,7 +1633,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       rsiChart = createChart(rsiRef.current, {
         width: rsiRef.current.clientWidth,
         height: predRsiHeight,
-        layout: { background: { type: ColorType.Solid, color: chartTheme.bg }, textColor: chartTheme.text, fontSize: 11 },
+        layout: { background: { type: ColorType.Solid, color: chartTheme.bg }, textColor: chartTheme.text, fontSize: 11, attributionLogo: false },
         grid: { vertLines: { color: chartTheme.grid }, horzLines: { color: chartTheme.grid } },
         rightPriceScale: { borderColor: chartTheme.border },
         timeScale: {
@@ -1718,7 +1690,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       kdjChart = createChart(kdjRef.current, {
         width: kdjRef.current.clientWidth,
         height: predKdjHeight,
-        layout: { background: { type: ColorType.Solid, color: chartTheme.bg }, textColor: chartTheme.text, fontSize: 11 },
+        layout: { background: { type: ColorType.Solid, color: chartTheme.bg }, textColor: chartTheme.text, fontSize: 11, attributionLogo: false },
         grid: { vertLines: { color: chartTheme.grid }, horzLines: { color: chartTheme.grid } },
         rightPriceScale: { borderColor: chartTheme.border },
         timeScale: {
@@ -1836,19 +1808,9 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     // ── 十字光标跟随提取 MA 和 K 线数据 ──────────────────────────────────────
     const crosshairHandler = (param: any) => {
       if (isDisposed || !param || param.point === undefined || !param.time || param.point.x < 0 || param.point.y < 0) {
-        setHoveredMAValues({});
         setPredHoveredBar(null);
         return;
       }
-
-      // 提取 MA
-      const values: Record<number, number | null> = {};
-      Object.entries(maSeriesMap).forEach(([periodStr, series]) => {
-        const period = Number(periodStr);
-        const data = param.seriesData.get(series) as any;
-        values[period] = data?.value ?? null;
-      });
-      setHoveredMAValues(values);
 
       // 提取 K 线 OHLC 和 Volume
       const timeStr = typeof param.time === 'object'
@@ -2071,12 +2033,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           funnelLower95Ref.current?.setData(lower95);
           funnelUpperRef.current?.setData(upper);
           funnelLowerRef.current?.setData(lower);
-        }
-
-        // 预测拐点标注
-        if (colors.up && colors.down) {
-          const predMarkers = buildPredMarkers(predictedData, colors);
-          try { createSeriesMarkers(predSeriesRef.current, predMarkers); } catch { /**/ }
         }
 
         if (histData.length > 0 && predBgSeriesRef.current) {
@@ -2312,100 +2268,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
               </div>
             )}
 
-            {/* MA 均线图例 + 悬停值 */}
-            {showMA && !showBOLL && selectedPeriod !== '1min' && (
-              <div className="flex items-center gap-3">
-                {MA_CONFIG.map(({ period, color, label }) => (
-                  <span key={period} className="flex items-center gap-1.5 text-[11px] font-medium text-muted-text">
-                    <span
-                      style={{
-                        display: 'inline-block',
-                        width:          '14px',
-                        height:         '2px',
-                        backgroundColor: color,
-                        borderRadius:    '1px',
-                      }}
-                    />
-                    {label} {hoveredMAValues[period] !== undefined && hoveredMAValues[period] !== null ? hoveredMAValues[period]?.toFixed(2) : ''}
-                  </span>
-                ))}
-
-                {/* 交互式图例说明提示框 */}
-                <div
-                  className="relative pointer-events-auto cursor-help ml-2 text-muted-text hover:text-foreground transition-colors"
-                  onMouseEnter={() => setShowMAInfo(true)}
-                  onMouseLeave={() => setShowMAInfo(false)}
-                >
-                  <Info size={14} />
-                  {showMAInfo && (
-                    <div
-                      className="absolute top-full left-0 mt-2 w-72 sm:w-80 p-3 sm:p-4 rounded-xl shadow-xl bg-card/95 backdrop-blur-md border border-border text-left"
-                      style={{ zIndex: 100 }}
-                    >
-                      <div className="text-xs sm:text-sm font-semibold mb-2 flex items-center gap-1.5 text-foreground">
-                        <Info size={14} className="text-primary" />
-                        均线走势与趋势研判
-                      </div>
-                      <div className="space-y-3 text-[10px] sm:text-xs text-muted-text leading-relaxed">
-                        <div className="flex gap-2 items-start">
-                          <span className="w-2 h-2 rounded-full bg-[#F5A623] shrink-0 mt-1"></span>
-                          <p><strong className="text-foreground">MA5 (黄色 - 短期)：</strong>对价格最敏感，极短线生命线。K线站上表明做多意愿强。</p>
-                        </div>
-                        <div className="flex gap-2 items-start">
-                          <span className="w-2 h-2 rounded-full bg-[#00B8D9] shrink-0 mt-1"></span>
-                          <p><strong className="text-foreground">MA10 (蓝色 - 中期)：</strong>短线与中线的过渡。MA5上穿MA10(金叉)常视为短线买入信号。</p>
-                        </div>
-                        <div className="flex gap-2 items-start">
-                          <span className="w-2 h-2 rounded-full bg-[#8A2BE2] shrink-0 mt-1"></span>
-                          <p><strong className="text-foreground">MA20 (紫色 - 长期)：</strong>牛熊分界线。向上发散表明大趋势向好，是波段防守底线。</p>
-                        </div>
-                        <div className="mt-3 pt-3 border-t border-border/50">
-                          <div className="font-semibold text-foreground mb-1">AI 综合趋势判定：</div>
-                          <ul className="space-y-1 list-disc list-inside">
-                            <li><span className="font-medium" style={{ color: predTextUpColor }}>看涨 (多头排列)</span>：MA5 &gt; MA10 &gt; MA20，上行阻力小。</li>
-                            <li><span className="font-medium" style={{ color: predTextDownColor }}>看跌 (空头排列)</span>：MA20 &gt; MA10 &gt; MA5，市场抛压重。</li>
-                          </ul>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
           </div>
 
           {/* 主图容器 */}
           <div className="relative">
-            {/* 同花顺风格：顶部预测标识与标尺，与预测区背景等宽 */}
-            {predictedData.length > 0 && predHistData.length > 0 && predOverlay.visible && (() => {
-              const lastHist = predHistData[predHistData.length - 1];
-              const lastPred = predictedData[predictedData.length - 1];
-              const lastPredClose = Number(lastPred?.close);
-              const diff = Number.isFinite(lastPredClose) ? lastPredClose - lastHist.close : 0;
-              const isUp = diff >= 0;
-              const dateSpan = formatPredictionDateSpan(predictedData);
-
-              return (
-                <div className="absolute top-2 left-0 w-full pointer-events-none z-10 h-4 text-[10px] sm:text-xs opacity-70">
-                  <div className="absolute left-0 flex items-center pr-2 text-muted-text/80" style={{ width: predOverlay.left > 0 ? predOverlay.left : '50%' }}>
-                    <div className="w-2 border-l border-muted-text/50 h-2"></div>
-                    <div className="flex-1 border-t border-muted-text/50"></div>
-                    <span className="px-2 whitespace-nowrap">对比周期{Math.min(20, predHistData.length)}日</span>
-                    <div className="flex-1 border-t border-muted-text/50"></div>
-                  </div>
-                  <div className="absolute flex items-center pl-2" style={{ left: predOverlay.left > 0 ? predOverlay.left : '50%', width: predOverlay.width > 0 ? predOverlay.width : '50%', color: isUp ? predTextUpColor : predTextDownColor }}>
-                    <div className="flex-1 border-t border-current/50"></div>
-                    <span className="px-2 whitespace-nowrap font-bold">
-                      {dateSpan ? <span className="hidden sm:inline mr-1 opacity-80">{dateSpan}</span> : null}
-                      {predLen ?? predictedData.length}日预测
-                    </span>
-                    <div className="flex-1 border-t border-current/50"></div>
-                    <div className="w-2 border-r border-current/50 h-2"></div>
-                  </div>
-                </div>
-              );
-            })()}
-
             <div ref={mainRef} style={{ width: '100%', height: predMainHeight }} />
 
             {/* 股票名称水印，位于产标 (TV Logo) 右侧 */}
@@ -2630,26 +2496,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 py-1">
-          {/* MA开关（仅非分时） */}
-          {selectedPeriod !== '1min' && (
-            <>
-              <span className="text-xs text-secondary-text">均线:</span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-2 py-0.5 text-xs font-bold text-orange-400 ring-1 ring-orange-500/30">MA5</span>
-              <button type="button" onClick={() => setShowMA10(!showMA10)}
-                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${
-                  showMA10 ? 'bg-purple-500/10 text-purple-400 ring-purple-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
-                }`}>
-                {showMA10 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} <span>MA10</span>
-              </button>
-              <button type="button" onClick={() => setShowMA20(!showMA20)}
-                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${
-                  showMA20 ? 'bg-cyan-500/10 text-cyan-400 ring-cyan-500/30' : 'text-secondary-text ring-border/40 hover:ring-border'
-                }`}>
-                {showMA20 ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />} <span>MA20</span>
-              </button>
-            </>
-          )}
-
           {/* 成交量开关 */}
           <button type="button" onClick={() => setShowVolume(!showVolume)}
             className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 transition-all ${

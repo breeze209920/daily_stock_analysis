@@ -35,9 +35,12 @@ EXEMPT_PATHS = frozenset({
     "/openapi.json",
 })
 
-# 这些路径在路由层声明了 AdminSessionCookie 依赖（见 api/v1/endpoints/decision_signals.py），
-# 由路由层统一校验并返回 {"error": "unauthorized"}，避免与全局中间件的错误体不一致。
-EXEMPT_PATH_PREFIXES = ("/api/v1/decision-signals",)
+# 这些路径由路由层自行校验专用凭据（Admin session 或服务端桥接令牌），
+# 避免与全局中间件的错误体不一致。
+EXEMPT_PATH_PREFIXES = (
+    "/api/v1/decision-signals",
+    "/api/v1/internal/platform/users",
+)
 
 
 def _path_exempt(path: str) -> bool:

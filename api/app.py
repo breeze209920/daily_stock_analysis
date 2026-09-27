@@ -59,6 +59,20 @@ _FRONTEND_INDEX_NO_CACHE_HEADERS = {
 # PWA 更新保障：sw.js / registerSW.js 永不缓存，否则浏览器可能复用旧
 # Service Worker，导致其预缓存的旧 index.html / 旧 bundle 长期不更新。
 _SW_NO_CACHE_FILENAMES = frozenset({"sw.js", "registerSW.js"})
+_SW_KILL_SWITCH_JS = """
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    await self.registration.unregister();
+    const keys = await caches.keys();
+    await Promise.all(keys.map((key) => caches.delete(key)));
+    const clients = await self.clients.matchAll({ type: 'window' });
+    for (const client of clients) {
+      try { await client.navigate(client.url); } catch (_) {}
+    }
+  })());
+});
+""".strip()
 
 
 # 静态文件读取走独立线程池。运行时默认执行器只有本文件 _tune_concurrency_limits()
@@ -1089,6 +1103,22 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
                 return JSONResponse(
                     status_code=404,
                     content={"error": "not_found", "message": f"API endpoint /{full_path} not found"}
+                )
+
+            # 旧版前端可能已经注册了长期缓存 Service Worker。即使当前已经停用
+            # PWA，也必须返回可执行脚本让旧 Worker 注销并清理缓存，不能回退成
+            # index.html，否则浏览器会一直用旧 bundle 遮挡新版本。
+            if full_path == "sw.js":
+                return Response(
+                    content=_SW_KILL_SWITCH_JS,
+                    media_type="text/javascript",
+                    headers=_FRONTEND_INDEX_NO_CACHE_HEADERS,
+                )
+            if full_path == "registerSW.js":
+                return Response(
+                    content="/* Service Worker registration disabled */",
+                    media_type="text/javascript",
+                    headers=_FRONTEND_INDEX_NO_CACHE_HEADERS,
                 )
 
             # Reuse the same containment check as /assets/* so that requests

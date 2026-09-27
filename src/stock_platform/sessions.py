@@ -6,7 +6,7 @@ import secrets
 from datetime import timedelta
 from typing import Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from src.stock_platform.database import StockPlatformDatabase
 from src.stock_platform.models import PlatformSession, utcnow_naive
@@ -100,19 +100,35 @@ class PlatformSessionService:
                 and row.expires_at > now
             )
 
-    def has_active_sessions(self, *, user_id: int) -> bool:
+    def has_active_sessions(
+        self,
+        *,
+        user_id: int,
+        token_version: int | None = None,
+    ) -> bool:
+        return self.active_session_count(
+            user_id=user_id,
+            token_version=token_version,
+        ) > 0
+
+    def active_session_count(
+        self,
+        *,
+        user_id: int,
+        token_version: int | None = None,
+    ) -> int:
         now = utcnow_naive()
         with self.db.session() as session:
-            row = session.scalar(
-                select(PlatformSession.session_id)
-                .where(
-                    PlatformSession.user_id == int(user_id),
-                    PlatformSession.revoked_at.is_(None),
-                    PlatformSession.expires_at > now,
-                )
-                .limit(1)
+            statement = select(func.count(PlatformSession.session_id)).where(
+                PlatformSession.user_id == int(user_id),
+                PlatformSession.revoked_at.is_(None),
+                PlatformSession.expires_at > now,
             )
-            return row is not None
+            if token_version is not None:
+                statement = statement.where(
+                    PlatformSession.token_version == int(token_version)
+                )
+            return int(session.scalar(statement) or 0)
 
     def touch(
         self,

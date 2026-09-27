@@ -539,3 +539,29 @@ def test_sw_js_served_with_no_cache_headers(tmp_path: Path) -> None:
     response = client.get("/assets/index-abc.js")
     assert response.status_code == 200
     assert "no-store" not in response.headers.get("cache-control", "").lower()
+
+
+def test_missing_sw_files_serve_kill_switch_instead_of_index(tmp_path: Path) -> None:
+    """缺少构建产物时也必须让旧 Service Worker 可更新、注销并清理缓存。"""
+    from api.app import create_app
+
+    static_dir = tmp_path / "static"
+    assets_dir = static_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (assets_dir / "index-abc.js").write_text("// ok", encoding="utf-8")
+    (assets_dir / "index-abc.css").write_text("/* ok */", encoding="utf-8")
+    _write_index(static_dir, _vite_index("index-abc.js", "index-abc.css"))
+
+    client = TestClient(create_app(static_dir=static_dir))
+
+    response = client.get("/sw.js")
+    assert response.status_code == 200
+    assert "unregister" in response.text
+    assert "caches.delete" in response.text
+    assert "text/javascript" in response.headers.get("content-type", "")
+    assert "no-store" in response.headers.get("cache-control", "").lower()
+
+    response = client.get("/registerSW.js")
+    assert response.status_code == 200
+    assert "Service Worker registration disabled" in response.text
+    assert "text/javascript" in response.headers.get("content-type", "")
