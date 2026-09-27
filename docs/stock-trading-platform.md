@@ -32,6 +32,11 @@ STOCK_PLATFORM_CREDENTIAL_KEY=replace-with-an-independent-random-secret
 STOCK_PLATFORM_LIVE_TRADING_ENABLED=false
 # 可选：每个用户独立 SQLite 数据目录
 STOCK_PLATFORM_USER_DATA_DIR=
+# 个人账户留存快照目录；留空时使用用户数据目录下的 backups
+STOCK_PLATFORM_USER_DB_BACKUP_DIR=
+# 留存快照间隔与保留份数
+STOCK_PLATFORM_USER_DB_BACKUP_INTERVAL_SECONDS=21600
+STOCK_PLATFORM_USER_DB_BACKUP_KEEP=7
 # 可选：PostgreSQL 每用户独立数据库模板
 STOCK_PLATFORM_USER_DATABASE_URL_TEMPLATE=
 # 原甲乙分析授权中心
@@ -62,6 +67,12 @@ API 服务和交易 worker 必须使用同一个 `STOCK_PLATFORM_DATABASE_URL`�
 - `GET /api/v1/platform/settings` 只读取当前登录用户自己的设置。
 - `PUT /api/v1/platform/settings` 只更新当前登录用户自己的设置。
 - 默认在 `STOCK_PLATFORM_USER_DATA_DIR` 下为每位用户创建独立 SQLite 文件。
+- 个人账户数据库会按 `STOCK_PLATFORM_USER_DB_BACKUP_INTERVAL_SECONDS` 低频生成
+  SQLite 在线快照，使用 SQLite backup API 包含 WAL 内容并原子替换；按
+  `STOCK_PLATFORM_USER_DB_BACKUP_KEEP` 轮换保留最近份数。登录和受保护请求会触发
+  到期检查，但每个进程 60 秒内最多检查一次，不影响正常请求延迟。
+- 会话策略支持最多 10 个并发席位。多个席位仍解析到同一账号的同一个人数据仓，
+  使用记录、持仓、自选和设置相互同步，并随个人数据库留存快照共同保留。
 - 每个 API 进程通过 `STOCK_PLATFORM_USER_DB_CACHE_SIZE` 限制已打开的用户数据库
   引擎数量，超出后释放最久未使用的空闲连接。
 - 使用 PostgreSQL 时，可通过 `STOCK_PLATFORM_USER_DATABASE_URL_TEMPLATE`

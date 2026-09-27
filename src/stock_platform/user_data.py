@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import sqlite3
 import threading
+import time
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Iterator, Optional
 
 from sqlalchemy import create_engine, event, select
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 from src.stock_platform.database import StockPlatformDatabase
@@ -24,6 +27,17 @@ from src.stock_platform.models import (
 ROOT = Path(__file__).resolve().parents[2]
 
 UserDataBase = declarative_base()
+logger = logging.getLogger(__name__)
+_DEFAULT_BACKUP_INTERVAL_SECONDS = 21_600
+_DEFAULT_BACKUP_KEEP = 7
+
+
+def _env_int(name: str, default: int, *, minimum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)) or default)
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, value)
 
 
 class PlatformUserDataError(ValueError):
@@ -62,6 +76,7 @@ class PlatformUserDatabaseManager:
         max_cached = int(os.getenv("STOCK_PLATFORM_USER_DB_CACHE_SIZE", "32"))
         self._max_cached = max(1, max_cached)
         self._engines: "OrderedDict[str, Engine]" = OrderedDict()
+        self._retention_checks: dict[int, float] = {}
         self._lock = threading.RLock()
         self._initialized = True
 
@@ -217,3 +232,81 @@ class PlatformUserDatabaseManager:
             )
             if store is not None:
                 store.last_accessed_at = utcnow_naive()
+
+    def ensure_retention(self, user_id: int, *, force: bool = False) -> Optional[Path]:
+        """Create a low-frequency SQLite snapshot for one personal account.
+
+        SQLite's online backup API is used instead of copying the database file,
+        so WAL content is included and an active writer cannot produce a torn
+        snapshot. PostgreSQL deployments are skipped because their retention
+        belongs to the database platform.
+        """
+        normalized_user_id = int(user_id)
+        with self._lock:
+            checked_at = self._retention_checks.get(normalized_user_id, 0.0)
+            if not force and time.time() - checked_at < 60.0:
+                return None
+            self._retention_checks[normalized_user_id] = time.time()
+
+        store = self.ensure_store(normalized_user_id)
+        db_url = self.resolve_database_url(normalized_user_id, store.storage_key)
+        parsed = make_url(db_url)
+        if parsed.get_backend_name() != "sqlite" or not parsed.database:
+            return None
+        source = Path(parsed.database)
+        if not source.is_file():
+            return None
+
+        interval = _env_int(
+            "STOCK_PLATFORM_USER_DB_BACKUP_INTERVAL_SECONDS",
+            _DEFAULT_BACKUP_INTERVAL_SECONDS,
+            minimum=300,
+        )
+        keep = _env_int(
+            "STOCK_PLATFORM_USER_DB_BACKUP_KEEP",
+            _DEFAULT_BACKUP_KEEP,
+            minimum=1,
+        )
+        backup_dir = self._backup_dir(normalized_user_id)
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        existing = sorted(
+            (path for path in backup_dir.glob("*.db") if path.is_file()),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+        if not force and existing and time.time() - existing[0].stat().st_mtime < interval:
+            return existing[0]
+
+        stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
+        target = backup_dir / f"user_{normalized_user_id}_{stamp}_{time.time_ns() % 1_000_000:06d}.db"
+        temporary = target.with_suffix(".db.tmp")
+        try:
+            with closing(sqlite3.connect(str(source))) as source_db, closing(
+                sqlite3.connect(str(temporary))
+            ) as target_db:
+                source_db.backup(target_db)
+                target_db.commit()
+            os.replace(temporary, target)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
+
+        retained = [target, *[path for path in existing if path != target]][:keep]
+        retained_set = set(retained)
+        for stale in existing:
+            if stale not in retained_set:
+                try:
+                    stale.unlink(missing_ok=True)
+                except OSError as exc:
+                    logger.warning(
+                        "[PlatformUserData] failed to prune backup %s: %s",
+                        stale,
+                        exc,
+                    )
+        return target
+
+    @staticmethod
+    def _backup_dir(user_id: int) -> Path:
+        configured = (os.getenv("STOCK_PLATFORM_USER_DB_BACKUP_DIR") or "").strip()
+        root = Path(configured).expanduser().resolve() if configured else _user_data_dir() / "backups"
+        return root / f"user_{int(user_id)}"

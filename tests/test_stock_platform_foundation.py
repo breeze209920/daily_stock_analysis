@@ -271,6 +271,34 @@ def test_session_limit_allows_configured_number_of_devices(
     assert statuses == [False, True, True, True]
 
 
+def test_session_policy_supports_ten_concurrent_devices(
+    platform_db: StockPlatformDatabase,
+) -> None:
+    service = PlatformUserService(platform_db)
+    user = service.bootstrap(username="ten_sessions", password="password123")
+    sessions = PlatformSessionService(platform_db)
+    token_version = int(user.token_version or 1)
+
+    session_ids = [
+        sessions.start_session(
+            user_id=int(user.id),
+            token_version=token_version,
+            max_sessions=10,
+        )
+        for _ in range(11)
+    ]
+
+    statuses = [
+        sessions.validate(
+            session_id=session_id,
+            user_id=int(user.id),
+            token_version=token_version,
+        )
+        for session_id in session_ids
+    ]
+    assert statuses == [False, *([True] * 10)]
+
+
 def test_command_and_order_pipeline_is_idempotent(
     platform_db: StockPlatformDatabase,
 ) -> None:

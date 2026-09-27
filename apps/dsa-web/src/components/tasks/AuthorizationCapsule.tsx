@@ -332,7 +332,15 @@ export const AuthorizationCapsule: React.FC = () => {
                             </span>
                           </span>
                         ) : (
-                          sessionPolicyLabel
+                          <span className="flex flex-col gap-1">
+                            <span>{sessionPolicyLabel}</span>
+                            <span className="text-[11px] text-muted-text">
+                              {t('authorization.multiSessionCloudRetention')}
+                            </span>
+                            <span className="text-[11px] text-muted-text">
+                              {t('authorization.personalDataRetention')}
+                            </span>
+                          </span>
                         )
                       }
                     />

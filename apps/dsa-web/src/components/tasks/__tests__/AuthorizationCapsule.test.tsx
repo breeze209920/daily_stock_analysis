@@ -149,6 +149,8 @@ describe('AuthorizationCapsule', () => {
     fireEvent.click(screen.getByRole('button', { name: /查看授权详情/ }));
 
     expect(await screen.findByText('支持 3 开')).toBeInTheDocument();
+    expect(screen.getByText(/所有会话共享同一账号云端个人数据仓/)).toBeInTheDocument();
+    expect(screen.getByText(/个人账户数据库会定期生成留存快照/)).toBeInTheDocument();
   });
 
   it('allows changing the account password from authorization details', async () => {

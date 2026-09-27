@@ -651,6 +651,16 @@ class PlatformUserService:
                 "One-day trial has expired",
                 status_code=403,
             )
+        try:
+            from src.stock_platform.user_data import PlatformUserDatabaseManager
+
+            PlatformUserDatabaseManager.get_instance().ensure_retention(int(user.id))
+        except Exception as exc:  # noqa: BLE001 - retention must not block access
+            logger.warning(
+                "[PlatformUser] personal database retention failed for user %s: %s",
+                int(user.id),
+                exc,
+            )
 
     def access_info(self, user: PlatformUser) -> dict[str, Any]:
         """Return display-safe entitlement information for one platform user."""

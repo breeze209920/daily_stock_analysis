@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import hashlib
 import os
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,7 +13,7 @@ from datetime import timedelta
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from api.middlewares.user_data_scope import PlatformUserDataScopeMiddleware
 from api.middlewares.auth import AuthMiddleware
@@ -141,6 +142,34 @@ def test_user_settings_are_isolated_in_separate_databases(
     assert user_databases.resolve_database_url(int(second.id), second_store.storage_key).startswith(
         "sqlite:///"
     )
+
+
+def test_personal_database_retention_creates_rotating_snapshots(
+    platform_env: tuple[StockPlatformDatabase, PlatformUserDatabaseManager],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _database, user_databases = platform_env
+    user = PlatformUserService().bootstrap(username="retention", password="password123")
+    monkeypatch.setenv("STOCK_PLATFORM_USER_DB_BACKUP_KEEP", "2")
+
+    with user_databases.transaction(int(user.id), immediate=True) as session:
+        session.execute(text("CREATE TABLE retention_probe (value TEXT NOT NULL)"))
+        session.execute(text("INSERT INTO retention_probe (value) VALUES ('kept')"))
+
+    first = user_databases.ensure_retention(int(user.id), force=True)
+    assert first is not None and first.is_file()
+    connection = sqlite3.connect(first)
+    try:
+        assert connection.execute("SELECT value FROM retention_probe").fetchone()[0] == "kept"
+    finally:
+        connection.close()
+
+    second = user_databases.ensure_retention(int(user.id), force=True)
+    third = user_databases.ensure_retention(int(user.id), force=True)
+    assert second is not None and third is not None
+    backups = sorted(first.parent.glob("*.db"))
+    assert len(backups) == 2
+    assert third in backups
 
 
 def test_platform_database_initializes_inside_user_scope_without_recursion(
