@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import sys
+import textwrap
 from pathlib import Path
 from typing import Iterable
 
@@ -79,9 +80,12 @@ EXCLUDED_PARTS = {
 
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
+    data = path.read_bytes()
+    # Windows 检出与 Linux 服务器可能使用不同换行形式；文本内容先归一化为 LF，
+    # 避免把 CRLF/LF 差异误判成代码断层。二进制文件保持原样。
+    if b"\x00" not in data:
+        data = data.replace(b"\r\n", b"\n")
+    digest.update(data)
     return digest.hexdigest()
 
 
@@ -171,22 +175,34 @@ def remote(client: "paramiko.SSHClient", command: str, timeout: int = 300) -> tu
 
 
 def collect_remote_files(client: "paramiko.SSHClient") -> dict[str, str]:
-    quoted = " ".join(shlex.quote(path) for path in CODE_PATHS)
-    script = f"""
-set -e
-cd {shlex.quote(APP)}
-for path in {quoted}; do
-  if [ -f "$path" ]; then
-    sha256sum "$path"
-  elif [ -d "$path" ]; then
-    find "$path" -type f \\
-      ! -path '*/__pycache__/*' ! -path '*/.pytest_cache/*' \\
-      ! -path '*/node_modules/*' ! -path '*/dist/*' ! -path '*/coverage/*' \\
-      -print0 | sort -z | xargs -0 -r sha256sum
-  fi
-done
-"""
-    code, output = remote(client, script)
+    script = textwrap.dedent(
+        f"""
+        import hashlib
+        import json
+        import pathlib
+
+        root = pathlib.Path({APP!r})
+        paths = json.loads({json.dumps(CODE_PATHS)!r})
+        excluded = set(json.loads({json.dumps(sorted(EXCLUDED_PARTS))!r}))
+        files = []
+        for relative in paths:
+            source = root / relative
+            if source.is_file():
+                files.append(source)
+            elif source.is_dir():
+                files.extend(item for item in source.rglob("*") if item.is_file())
+        for item in sorted(set(files)):
+            relative = item.relative_to(root)
+            if any(part in excluded for part in relative.parts):
+                continue
+            data = item.read_bytes()
+            if b"\\x00" not in data:
+                data = data.replace(b"\\r\\n", b"\\n")
+            print(hashlib.sha256(data).hexdigest(), relative.as_posix())
+        """
+    ).strip()
+    command = f"{shlex.quote(APP + '/.venv/bin/python')} - <<'PY'\n{script}\nPY"
+    code, output = remote(client, command)
     if code != 0:
         raise RuntimeError(output.strip())
     result: dict[str, str] = {}
