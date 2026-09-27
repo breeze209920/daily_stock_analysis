@@ -1052,9 +1052,18 @@ class KLinePredictor:
         paths: Dict[str, pd.DataFrame] = {}
         for key, scale in (("base", 1.0), ("optimistic", 1.5), ("pessimistic", 0.5)):
             is_base = (key == "base")
-            
+
+            # 乐观/悲观路径必须围绕基准路径形成正负包络。此前直接乘 scale：
+            # 负漂移时“乐观”路径反而更负，导致 86% 区间上界退化为基准收盘价。
+            scenario_spread = max(abs(daily_drift) * 0.5, 0.35)
+            if is_base:
+                eff_drift = daily_drift
+            elif key == "optimistic":
+                eff_drift = daily_drift + scenario_spread
+            else:
+                eff_drift = daily_drift - scenario_spread
+
             # 对乐观路径且为正向漂移时应用量价背离折减
-            eff_drift = daily_drift * scale if not is_base else daily_drift
             if key == "optimistic" and eff_drift > 0:
                 eff_drift *= vol_divergence_penalty
                 
@@ -1068,6 +1077,52 @@ class KLinePredictor:
                 daily_max_pct=daily_max_pct,
                 last_vol=last_vol,
                 rng=rng,
+            )
+
+        # 随机噪声可能让乐观/悲观路径穿过基准。这里按基准路径做最终包络约束，
+        # 确保乐观收盘 >= 基准收盘 >= 悲观收盘，后续置信区间不会单边塌缩。
+        base_path = paths["base"]
+        scenario_vol = max(
+            atr14 / last_close if last_close > 0 else 0.02,
+            abs(daily_drift) / 100.0,
+            0.003,
+        )
+        for idx in range(len(base_path)):
+            base_close = float(base_path["close"].iloc[idx])
+            width = scenario_vol * np.sqrt(idx + 1)
+
+            optimistic = paths["optimistic"]
+            optimistic_close = max(
+                float(optimistic["close"].iloc[idx]),
+                base_close * (1.0 + 0.65 * width),
+            )
+            optimistic.at[idx, "close"] = optimistic_close
+            optimistic.at[idx, "high"] = max(
+                float(optimistic["high"].iloc[idx]),
+                float(optimistic["open"].iloc[idx]),
+                optimistic_close,
+            )
+            optimistic.at[idx, "low"] = min(
+                float(optimistic["low"].iloc[idx]),
+                float(optimistic["open"].iloc[idx]),
+                optimistic_close,
+            )
+
+            pessimistic = paths["pessimistic"]
+            pessimistic_close = min(
+                float(pessimistic["close"].iloc[idx]),
+                base_close * (1.0 - 0.65 * width),
+            )
+            pessimistic.at[idx, "close"] = pessimistic_close
+            pessimistic.at[idx, "high"] = max(
+                float(pessimistic["high"].iloc[idx]),
+                float(pessimistic["open"].iloc[idx]),
+                pessimistic_close,
+            )
+            pessimistic.at[idx, "low"] = min(
+                float(pessimistic["low"].iloc[idx]),
+                float(pessimistic["open"].iloc[idx]),
+                pessimistic_close,
             )
 
         # 多周期置信度衰减率 (Multi-Horizon Confidence Decay)

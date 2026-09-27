@@ -86,3 +86,20 @@ def test_sparrow_detect_vetoes_heavy_bear_dump():
         position={"high_surge": False},
     )
     assert any(v["rule"] == "heavy_bear_dump" for v in vetoes)
+
+
+def test_projection_scenarios_bracket_base_path_in_bearish_regime():
+    """偏空信号下乐观/悲观路径也必须形成正负包络，避免区间单边塌缩。"""
+    predictor = KLinePredictor()
+    df = _generate_synthetic_kline(trend="down", days=60)
+    paths = predictor.project_paths(
+        df,
+        pred_len=3,
+        apply_price_limit=False,
+        stock_code="600519",
+        stock_name="贵州茅台",
+    )
+    base_final = float(paths["base"]["close"].iloc[-1])
+    optimistic_final = float(paths["optimistic"]["close"].iloc[-1])
+    pessimistic_final = float(paths["pessimistic"]["close"].iloc[-1])
+    assert optimistic_final >= base_final >= pessimistic_final

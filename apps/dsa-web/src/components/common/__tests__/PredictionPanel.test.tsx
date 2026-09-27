@@ -140,6 +140,34 @@ function makeResponse(over: Partial<ForecastResponse> = {}): ForecastResponse {
       nextDayConfidence: 70,
       nextDayRangeLow: 1815,
       nextDayRangeHigh: 1885,
+      bullBearRatio: 78.5,
+      bullScore: 12.4,
+      bearScore: 3.4,
+      intervalWidthPct: 4.8,
+      confidenceComponents: {
+        rawConfidence: 72,
+        calibratedConfidence: 74,
+        evidenceScore: 82,
+        sampleComponent: 100,
+        consensusComponent: 88,
+        qualityComponent: 95,
+        agreementComponent: 60,
+        dispersionComponent: 79,
+      },
+      horizonForecasts: {
+        '1d': { horizon: 1, label: '次日', predClose: 1830, changePct: 0.3, predHigh: 1840, predLow: 1818, probUp: 65, confidence: 74, bullBearRatio: 70, intervalLow: 1815, intervalHigh: 1885 },
+        '3d': { horizon: 3, label: '3日', predClose: 1880, changePct: 3.04, predHigh: 1900, predLow: 1800, probUp: 65, confidence: 72, bullBearRatio: 78.5, intervalLow: 1815, intervalHigh: 1885 },
+        '5d': { horizon: 5, label: '5日', predClose: 1880, changePct: 3.04, predHigh: 1900, predLow: 1800, probUp: 65, confidence: 69, bullBearRatio: 78.5, intervalLow: 1815, intervalHigh: 1885 },
+        '7d': { horizon: 7, label: '7日', predClose: 1880, changePct: 3.04, predHigh: 1900, predLow: 1800, probUp: 65, confidence: 66, bullBearRatio: 78.5, intervalLow: 1815, intervalHigh: 1885 },
+      },
+      dataFreshness: {
+        asOfDate: '2026-08-07',
+        effectiveTradingDate: '2026-08-10',
+        lagTradingDays: 1,
+        isStale: false,
+        marketPhase: 'postclose',
+        switchedToNextTradingDay: true,
+      },
     },
     aiJudgment: '主力资金持续净流入，短期趋势向好，建议逢低买入。',
     quality: {
@@ -619,9 +647,30 @@ describe('PredictionPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '7日' }));
     await waitFor(() =>
-      expect(forecastMock).toHaveBeenCalledWith(expect.objectContaining({ predLen: 7 }), expect.anything()),
+      expect(forecastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          predLen: 7,
+          lookback: 300,
+          temperature: 0.42,
+          topP: 0.92,
+          sampleCount: 6,
+        }),
+        expect.anything(),
+      ),
     );
     expect(screen.getByText('甲乙分析 K线未来 7 个交易日预测')).toBeInTheDocument();
+  });
+
+  it('shows horizon calibration and confidence evidence in advanced mode', async () => {
+    renderPanel();
+    await waitFor(() => expect(forecastMock).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: '展开高级参数' }));
+    expect(await screen.findByTestId('prediction-horizon-calibration')).toBeInTheDocument();
+    expect(screen.getByText('周期校准与证据分解')).toBeInTheDocument();
+    expect(screen.getByText('加权多空')).toBeInTheDocument();
+    expect(screen.getByText('证据分')).toBeInTheDocument();
+    expect(screen.getByText('区间宽度')).toBeInTheDocument();
   });
 
   it('maps the prediction background only to future bars within the selected N days', async () => {

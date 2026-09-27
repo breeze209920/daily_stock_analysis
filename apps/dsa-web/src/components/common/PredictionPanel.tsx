@@ -80,6 +80,7 @@ interface ForecastSnapshotData {
     next_day_prob_up?: number;
     next_day_direction?: string;
     next_day_confidence?: number;
+    next_day_confidence_components?: Record<string, unknown>;
     next_day_action?: string;
     next_day_action_label?: string;
     next_day_action_reason?: string;
@@ -89,6 +90,14 @@ interface ForecastSnapshotData {
     next_day_data_quality_score?: number;
     path_calibrated?: boolean;
     path_calibration_factor?: number;
+    bull_bear_ratio?: number;
+    bull_score?: number;
+    bear_score?: number;
+    confidence_components?: Record<string, unknown>;
+    horizon_profile?: Record<string, unknown>;
+    horizon_forecasts?: Record<string, Record<string, unknown>>;
+    interval_width_pct?: number;
+    data_freshness?: Record<string, unknown>;
   };
   ai_judgment?: string;
   as_of_date?: string;
@@ -134,6 +143,15 @@ const DEFAULT_PARAMS: PredictionParams = {
   topP:            0.9,
   sampleCount:     3,
   applyPriceLimit: true,
+};
+
+const HORIZON_PRESETS: Record<number, Partial<PredictionParams>> = {
+  3:  { lookback: 180, temperature: 0.30, topP: 0.88, sampleCount: 5 },
+  5:  { lookback: 240, temperature: 0.35, topP: 0.90, sampleCount: 5 },
+  7:  { lookback: 300, temperature: 0.42, topP: 0.92, sampleCount: 6 },
+  10: { lookback: 360, temperature: 0.48, topP: 0.92, sampleCount: 6 },
+  15: { lookback: 400, temperature: 0.52, topP: 0.93, sampleCount: 6 },
+  20: { lookback: 400, temperature: 0.55, topP: 0.94, sampleCount: 7 },
 };
 
 function forecastCacheScope(params: PredictionParams): string {
@@ -650,6 +668,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           nextDayProbUp:            initialData.summary.next_day_prob_up,
           nextDayDirection:         initialData.summary.next_day_direction as 'up' | 'down' | 'range' | undefined,
           nextDayConfidence:        initialData.summary.next_day_confidence,
+          nextDayConfidenceComponents: initialData.summary.next_day_confidence_components,
           nextDayAction:            initialData.summary.next_day_action as 'buy' | 'sell' | 'hold' | undefined,
           nextDayActionLabel:       initialData.summary.next_day_action_label,
           nextDayActionReason:      initialData.summary.next_day_action_reason,
@@ -659,6 +678,14 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           nextDayDataQualityScore:  initialData.summary.next_day_data_quality_score,
           pathCalibrated:           initialData.summary.path_calibrated,
           pathCalibrationFactor:    initialData.summary.path_calibration_factor,
+          bullBearRatio:            initialData.summary.bull_bear_ratio,
+          bullScore:                initialData.summary.bull_score,
+          bearScore:                initialData.summary.bear_score,
+          confidenceComponents:     initialData.summary.confidence_components,
+          horizonProfile:           initialData.summary.horizon_profile,
+          horizonForecasts:         initialData.summary.horizon_forecasts,
+          intervalWidthPct:         initialData.summary.interval_width_pct,
+          dataFreshness:            initialData.summary.data_freshness,
         } : undefined,
         // 修复 #8 P1：补全 quality 对象映射，快照阶段质检面板不再为空
         quality:        (initialData as any).quality ?? undefined,
@@ -975,6 +1002,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           onParamsChange={setT0Params}
           liveStatus={t0LiveStatus}
           predictedSignals={t0Predicted.predicted}
+          predictionSummary={summary}
           quotePrice={realtimeQuote?.price ?? null}
           alertEnabled={t0AlertEnabled}
           onToggleAlert={setT0AlertEnabled}
@@ -1105,8 +1133,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               <Button
                 key={days}
                 onClick={() => {
-                  paramsRef.current = { ...paramsRef.current, predLen: days };
-                  setParams((p) => ({ ...p, predLen: days }));
+                  const preset = HORIZON_PRESETS[days] ?? {};
+                  paramsRef.current = { ...paramsRef.current, ...preset, predLen: days };
+                  setParams((p) => ({ ...p, ...preset, predLen: days }));
                   void fetchPrediction(days);
                 }}
                 disabled={loading}
@@ -1135,6 +1164,11 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 : 'border-border/60 bg-card/80 text-muted-text hover:text-foreground hover:border-orange-500/30'
             }`}
             aria-pressed={isTracked}
+            title={
+              summary
+                ? `${params.predLen}日预测置信度 ${summary.confidence?.toFixed(0) ?? '--'}%，加入后自动联动预B/预S做T提醒`
+                : `加入监控并启用${params.predLen}日预测与做T点位联动`
+            }
           >
             {isTracked ? '已加监控' : '+入监控'}
           </button>
@@ -1183,6 +1217,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
       {/* ── 参数区（可折叠，带动画） ─────────────────── */}
       <div
+        aria-hidden={!showAdv}
+        inert={!showAdv}
         style={{
           maxHeight:  showAdv ? '560px' : '0',
           overflow:   'hidden',
@@ -1312,12 +1348,13 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         {/* 快捷预测周期按钮 */}
         <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-border text-sm bg-background/10">
           <span className="text-muted-text shrink-0">快捷预测：</span>
-          {([10, 15, 20] as const).map((days) => (
+          {([3, 5, 7, 10, 15, 20] as const).map((days) => (
             <Button
               key={days}
               onClick={() => {
-                paramsRef.current = { ...paramsRef.current, predLen: days };
-                setParams((p) => ({ ...p, predLen: days }));
+                const preset = HORIZON_PRESETS[days] ?? {};
+                paramsRef.current = { ...paramsRef.current, ...preset, predLen: days };
+                setParams((p) => ({ ...p, ...preset, predLen: days }));
                 void fetchPrediction(days);
               }}
               disabled={loading}
@@ -1382,12 +1419,72 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             className="border-border/50 bg-card/50"
           />
         </div>
+        {showAdv && summary?.horizonForecasts && Object.keys(summary.horizonForecasts).length > 0 && (
+          <div
+            data-testid="prediction-horizon-calibration"
+            className="px-5 py-4 border-b border-border bg-background/10"
+          >
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-foreground">周期校准与证据分解</div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-text">
+                {summary.bullBearRatio != null && (
+                  <span className="rounded border border-border/50 bg-card/60 px-1.5 py-0.5">
+                    加权多空 <span className="font-mono font-semibold text-foreground">{summary.bullBearRatio.toFixed(1)}</span>
+                  </span>
+                )}
+                {summary.confidenceComponents?.evidenceScore != null && (
+                  <span className="rounded border border-border/50 bg-card/60 px-1.5 py-0.5">
+                    证据分 <span className="font-mono font-semibold text-foreground">{summary.confidenceComponents.evidenceScore.toFixed(1)}</span>
+                  </span>
+                )}
+                {summary.intervalWidthPct != null && (
+                  <span className="rounded border border-border/50 bg-card/60 px-1.5 py-0.5">
+                    区间宽度 <span className="font-mono font-semibold text-foreground">{summary.intervalWidthPct.toFixed(2)}%</span>
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {Object.values(summary.horizonForecasts)
+                .sort((left, right) => left.horizon - right.horizon)
+                .map((item) => (
+                  <div key={item.horizon} className="rounded-lg border border-border/40 bg-card/45 px-2.5 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-foreground">{item.label}</span>
+                      <span className="font-mono text-[10px] text-muted-text">{item.confidence.toFixed(0)}%</span>
+                    </div>
+                    <div className={`mt-1 font-mono text-sm font-bold ${item.changePct >= 0 ? 'text-danger' : 'text-success'}`}>
+                      {item.predClose.toFixed(2)}
+                      <span className="ml-1 text-[10px]">
+                        {item.changePct >= 0 ? '+' : ''}{item.changePct.toFixed(2)}%
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[9px] text-muted-text">
+                      区间 {item.intervalLow.toFixed(2)}~{item.intervalHigh.toFixed(2)}
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
         {/* 降级说明：有限历史模式等（后端 degraded_reason）以浅色提示紧贴置信度，避免只看到被封顶的数值 */}
         {data?.degradedReason && (
           <div className="px-5 pb-3 bg-background/20 border-b border-border">
             <p className="inline-flex items-start gap-1.5 text-[11px] leading-relaxed text-muted-text">
               <Info className="mt-px h-3 w-3 shrink-0" />
               <span>{data.degradedReason}</span>
+            </p>
+          </div>
+        )}
+        {summary.dataFreshness?.isStale && (
+          <div className="px-5 pb-3 bg-background/20 border-b border-border">
+            <p className="inline-flex items-start gap-1.5 text-[11px] leading-relaxed text-amber-500">
+              <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
+              <span>
+                历史数据落后有效交易日
+                {summary.dataFreshness.lagTradingDays != null ? ` ${summary.dataFreshness.lagTradingDays} 个交易日` : ''}
+                ，系统已按 “{summary.dataFreshness.effectiveTradingDate || data?.nextTradingDate || '下一交易日'}” 切换预测窗口，请等待行情源补齐后再复核。
+              </span>
             </p>
           </div>
         )}

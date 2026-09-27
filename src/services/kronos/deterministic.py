@@ -207,6 +207,21 @@ def _format_output(
     except Exception as exc:
         logger.warning("[deterministic] 质量校验失败: %s", exc)
 
+    band_multiplier = 1.0
+    try:
+        from src.services.kronos.band_calibration import get_multiplier
+        from src.services.kronos.horizon_intelligence import adaptive_band_scale
+
+        band_multiplier = float(get_multiplier(stock_code))
+        band_multiplier *= adaptive_band_scale(
+            pred_len=pred_len,
+            confidence=float(summary.get("confidence") or 50.0),
+            dispersion_pct=dispersion_pct,
+            consensus_score=(quality or {}).get("consensus_score"),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("[deterministic] 区间缩放读取失败: %s", exc)
+
     # 时间戳 + 置信区间 + 路径增强
     market = helpers["market"](stock_code)
     timestamps = helpers["timestamps"](df["timestamps"].iloc[-1], pred_len, market=market)
@@ -221,22 +236,34 @@ def _format_output(
         date_str = ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)
         close_price = float(base_df["close"].iloc[idx])
 
+        def _bands(**kwargs):
+            """兼容旧测试替身与旧调用方：不支持 width_multiplier 时自动退化。"""
+            try:
+                return helpers["bands"](**kwargs)
+            except TypeError as exc:
+                if "width_multiplier" not in str(exc):
+                    raise
+                kwargs.pop("width_multiplier", None)
+                return helpers["bands"](**kwargs)
+
         # 置信边界：优先用乐观/悲观路径（Tier 2），否则 EWMA 理论边界
         if upper_df is not None and lower_df is not None:
             upper_bound = max(float(base_df["close"].iloc[idx]), float(upper_df["close"].iloc[idx]))
             lower_bound = min(float(base_df["close"].iloc[idx]), float(lower_df["close"].iloc[idx]))
         else:
-            upper_bound, lower_bound, _, _ = helpers["bands"](
+            upper_bound, lower_bound, _, _ = _bands(
                 point_close=close_price,
                 days_ahead=idx + 1,
                 ewma_vol=ewma_volatility,
                 sample_std_pct=dispersion_pct / 100.0,
+                width_multiplier=band_multiplier,
             )
-        _, _, upper_bound_95, lower_bound_95 = helpers["bands"](
+        _, _, upper_bound_95, lower_bound_95 = _bands(
             point_close=close_price,
             days_ahead=idx + 1,
             ewma_vol=ewma_volatility,
             sample_std_pct=dispersion_pct / 100.0,
+            width_multiplier=band_multiplier,
         )
 
         predicted_data.append(
@@ -262,19 +289,39 @@ def _format_output(
     summary["pred_min_idx"] = int(np.nanargmin(pred_closes_arr))
     summary["reliable_horizon"] = reliable_horizon
     summary["data_source"] = data_source
-    next_day_summary = helpers["next_day"](
-        last_close=last_close,
-        pred_df=base_df,
-        samples_close=None,
-        ewma_vol=ewma_volatility,
-        dispersion_pct=dispersion_pct,
-        consensus_score=(quality or {}).get("consensus_score"),
-        data_quality_score=(quality or {}).get("data_quality_score"),
-        regime_risk_level=(quality or {}).get("regime_risk_level"),
-        tick_size=helpers["tick_size"](stock_code),
-        width_multiplier=1.0,
-    )
-    summary.update(next_day_summary)
+    try:
+        from src.services.kronos.horizon_intelligence import enrich_summary
+
+        summary = enrich_summary(
+            summary=summary,
+            pred_df=base_df,
+            last_close=last_close,
+            samples_close=None,
+            sample_count=None,
+            quality=quality,
+            as_of_date=df["timestamps"].iloc[-1],
+            market=market,
+        )
+        if quality is not None:
+            quality["raw_adjusted_confidence"] = quality.get("adjusted_confidence")
+            quality["adjusted_confidence"] = summary.get("confidence")
+            quality["confidence_components"] = summary.get("confidence_components")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[deterministic] 周期智能增强失败: %s", exc)
+    if helpers.get("next_day") is not None:
+        next_day_summary = helpers["next_day"](
+            last_close=last_close,
+            pred_df=base_df,
+            samples_close=None,
+            ewma_vol=ewma_volatility,
+            dispersion_pct=dispersion_pct,
+            consensus_score=(quality or {}).get("consensus_score"),
+            data_quality_score=(quality or {}).get("data_quality_score"),
+            regime_risk_level=(quality or {}).get("regime_risk_level"),
+            tick_size=helpers["tick_size"](stock_code),
+            width_multiplier=band_multiplier,
+        )
+        summary.update(next_day_summary)
 
     # 预测剧本（三情景 + 关键价位 + 操作倾向）
     scenario: Optional[Dict[str, Any]] = None
@@ -306,6 +353,7 @@ def _format_output(
         "next_trading_date": (
             timestamps[0].strftime("%Y-%m-%d") if len(timestamps) > 0 else None
         ),
+        "data_freshness": summary.get("data_freshness"),
         "scenario": scenario,
         "ai_judgment": ai_judgment,
     }

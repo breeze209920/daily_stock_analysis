@@ -216,6 +216,7 @@ class TestNextDayForecast:
         assert result["next_day_direction"] == "up"
         assert result["next_day_action"] == "buy"
         assert result["next_day_prob_up"] > 60
+        assert result["next_day_confidence_components"]["evidence_score"] > 50
 
     def test_low_consensus_weak_direction_becomes_hold(self) -> None:
         samples = np.array([[98.0], [99.0], [97.0]])

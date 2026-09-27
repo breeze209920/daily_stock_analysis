@@ -17,11 +17,19 @@ import threading
 import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+
+def _forecast_cache_session_key() -> str:
+    """区分盘前/盘中与收盘后会话，避免收盘后复用当日盘中缓存。"""
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    session = "postclose" if now.hour >= 15 else "preclose"
+    return f"{now.strftime('%Y-%m-%d')}:{session}"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -451,24 +459,41 @@ def _build_next_day_forecast(
     ewma_pct = max(0.2, float(ewma_vol or 0.02) * 100.0)
     agreement = abs(prob_up - 0.5) * 2.0
     magnitude = min(abs(change_pct) / max(ewma_pct * 1.5, 0.75), 1.0)
-    confidence = 35.0 + 40.0 * agreement + 15.0 * magnitude
-
     consensus = 50.0 if consensus_score is None else max(0.0, min(100.0, float(consensus_score)))
     quality = 100.0 if data_quality_score is None else max(0.0, min(100.0, float(data_quality_score)))
-    confidence *= 0.8 + 0.2 * (quality / 100.0)
-    if consensus < 40.0:
-        confidence *= 0.72
-    elif consensus < 55.0:
-        confidence *= 0.86
-    if regime_risk_level == "high":
-        confidence *= 0.85
-    elif regime_risk_level == "elevated":
-        confidence *= 0.94
-    if sample_count < 3:
-        confidence = min(confidence, 65.0)
-    if dispersion_pct is not None and dispersion_pct <= 0.05:
-        confidence = min(confidence, 62.0)
-    confidence = round(max(0.0, min(confidence, 100.0)), 1)
+    raw_confidence = 35.0 + 40.0 * agreement + 15.0 * magnitude
+    confidence_components: Dict[str, Any] = {}
+    try:
+        from src.services.kronos.horizon_intelligence import calibrate_confidence
+
+        confidence, confidence_components = calibrate_confidence(
+            raw_confidence=raw_confidence,
+            pred_len=1,
+            up_ratio=prob_up * 100.0,
+            dispersion_pct=dispersion_pct,
+            sample_count=sample_count,
+            consensus_score=consensus,
+            data_quality_score=quality,
+            direction="up" if change_pct >= 0 else "down",
+        )
+        if regime_risk_level == "high":
+            confidence = round(confidence * 0.90, 1)
+        elif regime_risk_level == "elevated":
+            confidence = round(confidence * 0.96, 1)
+    except Exception:
+        confidence = raw_confidence
+        confidence *= 0.8 + 0.2 * (quality / 100.0)
+        if consensus < 40.0:
+            confidence *= 0.72
+        elif consensus < 55.0:
+            confidence *= 0.86
+        if regime_risk_level == "high":
+            confidence *= 0.85
+        elif regime_risk_level == "elevated":
+            confidence *= 0.94
+        if sample_count < 3:
+            confidence = min(confidence, 65.0)
+        confidence = round(max(0.0, min(confidence, 100.0)), 1)
 
     neutral_band_pct = max(0.25, min(0.65, ewma_pct * 0.45))
     if change_pct >= neutral_band_pct and prob_up >= 0.56:
@@ -539,6 +564,7 @@ def _build_next_day_forecast(
         "next_day_prob_up": round(prob_up * 100.0, 1),
         "next_day_direction": direction,
         "next_day_confidence": confidence,
+        "next_day_confidence_components": confidence_components,
         "next_day_action": action,
         "next_day_action_label": action_label,
         "next_day_action_reason": action_reason,
@@ -1104,6 +1130,7 @@ class ForecastService:
             round(float(top_p), 4),
             int(sample_count),
             bool(apply_price_limit),
+            _forecast_cache_session_key(),
         )
         cached_result = self._get_cached_result(cache_key)
         if cached_result is not None:
@@ -1285,6 +1312,18 @@ class ForecastService:
             except Exception as e:
                 logger.warning("[Kronos] 预测质量校验失败: %s", e)
 
+            try:
+                from src.services.kronos.horizon_intelligence import adaptive_band_scale
+
+                band_multiplier *= adaptive_band_scale(
+                    pred_len=pred_len,
+                    confidence=float(summary.get("confidence") or 50.0),
+                    dispersion_pct=dispersion_pct,
+                    consensus_score=(quality or {}).get("consensus_score"),
+                )
+            except Exception as _horizon_exc:  # noqa: BLE001
+                logger.debug("[Kronos] 周期区间缩放读取失败，按中性值处理: %s", _horizon_exc)
+
             pred_df, path_calibration_factor = _calibrate_prediction_path(
                 pred_df=pred_df,
                 last_close=last_close,
@@ -1306,6 +1345,25 @@ class ForecastService:
             summary = _build_summary(last_close, pred_df, dispersion_pct=dispersion_pct)
             summary["path_calibrated"] = path_calibration_factor < 0.999
             summary["path_calibration_factor"] = round(path_calibration_factor, 3)
+            try:
+                from src.services.kronos.horizon_intelligence import enrich_summary
+
+                summary = enrich_summary(
+                    summary=summary,
+                    pred_df=pred_df,
+                    last_close=last_close,
+                    samples_close=samples_close,
+                    sample_count=sample_count,
+                    quality=quality,
+                    as_of_date=last_ts,
+                    market=market,
+                )
+                if quality is not None:
+                    quality["raw_adjusted_confidence"] = quality.get("adjusted_confidence")
+                    quality["adjusted_confidence"] = summary.get("confidence")
+                    quality["confidence_components"] = summary.get("confidence_components")
+            except Exception as _enrich_exc:  # noqa: BLE001
+                logger.warning("[Kronos] 周期智能增强失败: %s", _enrich_exc)
 
             # Next-day recommendation is based on the first predicted trading day,
             # not the multi-day endpoint or a discretized candle-win ratio.
@@ -1502,6 +1560,7 @@ class ForecastService:
                 "next_trading_date": (
                     y_timestamp[0].strftime("%Y-%m-%d") if len(y_timestamp) > 0 else None
                 ),
+                "data_freshness": summary.get("data_freshness"),
             }
             result["summary"]["performance"]["total_seconds"] = round(
                 time.perf_counter() - request_started, 3

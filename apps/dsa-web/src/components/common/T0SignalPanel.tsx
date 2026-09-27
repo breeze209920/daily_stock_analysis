@@ -6,6 +6,7 @@ import type {
   T0SignalParams,
   T0LiveStatus,
 } from '../../utils/intradayT0Signals';
+import type { ForecastSummary } from '../../types/analysis';
 
 interface T0SignalPanelProps {
   /** 当日做T信号（按时间升序） */
@@ -18,6 +19,8 @@ interface T0SignalPanelProps {
   liveStatus?: T0LiveStatus | null;
   /** 预测K线上的前瞻信号（预B/预S 点位） */
   predictedSignals?: T0TradeSignal[];
+  /** 当前预测摘要，用于把做T面板与甲乙分析周期校准联动 */
+  predictionSummary?: ForecastSummary;
   /** 最新实时价（用于计算距预测触发价的百分比） */
   quotePrice?: number | null;
   /** 到价提醒开关 */
@@ -73,6 +76,7 @@ export const T0SignalPanel: React.FC<T0SignalPanelProps> = React.memo(
     onParamsChange,
     liveStatus = null,
     predictedSignals = [],
+    predictionSummary,
     quotePrice = null,
     alertEnabled = false,
     onToggleAlert,
@@ -184,6 +188,33 @@ export const T0SignalPanel: React.FC<T0SignalPanelProps> = React.memo(
         )}
 
         {/* 预测K线前瞻点位（预B/预S，到价前动态提示） */}
+        {predictionSummary && (
+          <div
+            data-testid="t0-prediction-link"
+            className="mt-1 flex flex-wrap items-center gap-1.5 text-muted-text"
+          >
+            <span className="shrink-0 font-semibold tracking-wide text-primary">预测联动</span>
+            <span className="rounded bg-primary/10 px-1 py-px text-primary">
+              {predictionSummary.nextDayActionLabel || (
+                predictionSummary.direction === 'up'
+                  ? '偏多'
+                  : predictionSummary.direction === 'down'
+                    ? '偏空'
+                    : '震荡'
+              )}
+            </span>
+            {predictionSummary.confidence != null && (
+              <span className="rounded bg-foreground/5 px-1 py-px">
+                校准置信度 {predictionSummary.confidence.toFixed(0)}%
+              </span>
+            )}
+            {predictionSummary.nextDayRangeLow != null && predictionSummary.nextDayRangeHigh != null && (
+              <span className="rounded bg-foreground/5 px-1 py-px">
+                次日区间 {predictionSummary.nextDayRangeLow.toFixed(2)}~{predictionSummary.nextDayRangeHigh.toFixed(2)}
+              </span>
+            )}
+          </div>
+        )}
         {predictedSignals.length > 0 && (
           <div className="mt-1 flex flex-wrap items-center gap-1">
             <span className="shrink-0 font-semibold tracking-wide text-cyan-500">预测点位</span>

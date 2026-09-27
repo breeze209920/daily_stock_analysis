@@ -274,6 +274,10 @@ class ForecastSummary(BaseModel):
     next_day_prob_up: Optional[float] = Field(None, description="下一交易日上涨概率（%）")
     next_day_direction: Optional[str] = Field(None, description="下一交易日方向：up/down/range")
     next_day_confidence: Optional[float] = Field(None, description="下一交易日置信度（0-100）")
+    next_day_confidence_components: Optional[Dict[str, Any]] = Field(
+        None,
+        description="下一交易日置信度的证据分解",
+    )
     next_day_action: Optional[str] = Field(None, description="下一交易日动作：buy/sell/hold")
     next_day_action_label: Optional[str] = Field(None, description="下一交易日动作中文标签")
     next_day_action_reason: Optional[str] = Field(None, description="下一交易日动作依据")
@@ -287,6 +291,14 @@ class ForecastSummary(BaseModel):
     direction_revise_reason: Optional[str] = Field(None, description="方向降级原因（技术面共识不足等）")
     path_calibrated: Optional[bool] = Field(None, description="是否对原始预测路径做了共识校准")
     path_calibration_factor: Optional[float] = Field(None, description="预测路径保留系数")
+    bull_bear_ratio: Optional[float] = Field(None, description="实体强度与量能加权后的多空强度（0-100）")
+    bull_score: Optional[float] = Field(None, description="加权多头强度分")
+    bear_score: Optional[float] = Field(None, description="加权空头强度分")
+    confidence_components: Optional[Dict[str, Any]] = Field(None, description="校准后置信度的证据分解")
+    horizon_profile: Optional[Dict[str, Any]] = Field(None, description="当前预测周期使用的参数档位")
+    horizon_forecasts: Optional[Dict[str, Any]] = Field(None, description="1/3/5/7 日标准周期预测对比")
+    interval_width_pct: Optional[float] = Field(None, description="预测区间宽度占当前价格百分比")
+    data_freshness: Optional[Dict[str, Any]] = Field(None, description="数据截止日、有效交易日与新鲜度")
     performance: Optional[Dict[str, Any]] = Field(None, description="预测链路耗时诊断")
 
 
@@ -300,6 +312,8 @@ class ForecastQuality(BaseModel):
     data_quality_score: Optional[float] = Field(None, description="输入数据质量评分（0-100）")
     reliable_horizon: Optional[int] = Field(None, description="建议可信预测天数")
     adjusted_confidence: Optional[float] = Field(None, description="综合考虑后的调节置信度（0-100）")
+    raw_adjusted_confidence: Optional[float] = Field(None, description="周期证据校准前的质量置信度")
+    confidence_components: Optional[Dict[str, Any]] = Field(None, description="置信度证据分解")
     data_source: Optional[str] = Field(None, description="历史数据源")
 
 
@@ -344,6 +358,10 @@ class ForecastResponse(BaseModel):
     next_trading_date: Optional[str] = Field(
         None,
         description="下一交易日（预测区间首个交易日，跳过周末与节假日）",
+    )
+    data_freshness: Optional[Dict[str, Any]] = Field(
+        None,
+        description="历史数据新鲜度、有效交易日和收盘后切换状态",
     )
     error: Optional[str] = None
 

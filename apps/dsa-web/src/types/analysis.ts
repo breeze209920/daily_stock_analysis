@@ -74,6 +74,7 @@ export interface ForecastSummary {
   nextDayProbUp?: number;
   nextDayDirection?: 'up' | 'down' | 'range';
   nextDayConfidence?: number;
+  nextDayConfidenceComponents?: Record<string, unknown>;
   nextDayAction?: 'buy' | 'sell' | 'hold';
   nextDayActionLabel?: string;
   nextDayActionReason?: string;
@@ -83,6 +84,44 @@ export interface ForecastSummary {
   nextDayDataQualityScore?: number;
   pathCalibrated?: boolean;
   pathCalibrationFactor?: number;
+  bullBearRatio?: number;
+  bullScore?: number;
+  bearScore?: number;
+  confidenceComponents?: {
+    rawConfidence?: number;
+    calibratedConfidence?: number;
+    evidenceScore?: number;
+    sampleComponent?: number;
+    consensusComponent?: number;
+    qualityComponent?: number;
+    agreementComponent?: number;
+    dispersionComponent?: number;
+    profile?: Record<string, unknown>;
+  };
+  horizonProfile?: Record<string, unknown>;
+  horizonForecasts?: Record<string, {
+    horizon: number;
+    label: string;
+    predClose: number;
+    changePct: number;
+    predHigh: number;
+    predLow: number;
+    probUp?: number | null;
+    confidence: number;
+    bullBearRatio: number;
+    intervalLow: number;
+    intervalHigh: number;
+  }>;
+  intervalWidthPct?: number;
+  dataFreshness?: {
+    asOfDate?: string | null;
+    effectiveTradingDate?: string | null;
+    lagTradingDays?: number | null;
+    isStale?: boolean;
+    marketPhase?: string;
+    switchedToNextTradingDay?: boolean;
+    generatedAt?: string;
+  };
   performance?: {
     dataSeconds?: number;
     inferenceSeconds?: number;
@@ -229,6 +268,7 @@ export interface ForecastResponse {
   generatedAt?: string;
   /** 下一交易日（预测区间首个交易日，跳过周末与节假日） */
   nextTradingDate?: string;
+  dataFreshness?: ForecastSummary['dataFreshness'];
   error?: string;
 }
 
