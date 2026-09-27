@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 600.0
-DAILY_FETCH_DAYS = 120
+DAILY_FETCH_DAYS = 180
 BATCH_MAX_WORKERS = 6
 
 # ── 概率映射参数（env 可调）──────────────────────────────────────────────
@@ -132,13 +132,23 @@ class TrendForecastService:
         manager = DataFetcherManager()
         return manager.get_daily_data(code, days=DAILY_FETCH_DAYS)
 
+    @staticmethod
+    def _cache_key(code: str) -> str:
+        """按上海日期与收盘前后会话隔离缓存，避免收盘后复用盘中预测。"""
+        from zoneinfo import ZoneInfo
+
+        now = datetime.now(ZoneInfo("Asia/Shanghai"))
+        session = "postclose" if now.hour >= 15 else "preclose"
+        return f"{code}:{now.strftime('%Y-%m-%d')}:{session}"
+
     def get_forecast(self, code: str) -> Dict[str, Any]:
         """计算单只股票的未来 3 天趋势与涨幅预测（带缓存）。"""
         import time
 
         now = time.time()
         with self._lock:
-            cached = self._cache.get(code)
+            cache_key = self._cache_key(code)
+            cached = self._cache.get(cache_key)
             if cached and (now - cached[0] < self.cache_ttl):
                 return dict(cached[1])
 
@@ -158,7 +168,7 @@ class TrendForecastService:
                     "updated_at": datetime.now().isoformat(timespec="seconds"),
                 }
                 with self._lock:
-                    self._cache[code] = (now, result)
+                    self._cache[cache_key] = (now, result)
                 return result
 
             predictor = self._get_predictor()
@@ -204,6 +214,99 @@ class TrendForecastService:
                 base_change_pct=base_change_pct,
                 market_sentiment=market_sentiment,
             )
+
+            # 与甲乙分析 / KLinePredictor 共用周期智能层：
+            # 输出校准置信度、加权多空、3 日逐周期预测和数据新鲜度。
+            confidence = float(sig.get("confidence") or 50.0)
+            confidence_components: Dict[str, Any] = {}
+            horizon_profile: Dict[str, Any] = {}
+            horizon_forecasts: Dict[str, Any] = {}
+            bull_bear: Dict[str, Any] = {}
+            data_freshness: Dict[str, Any] = {}
+            interval_width_pct: Optional[float] = None
+            as_of_date_text: Optional[str] = None
+            quality: Dict[str, Any] = {}
+            try:
+                from src.core.trading_calendar import get_market_for_stock
+                from src.services.kronos.horizon_intelligence import (
+                    build_data_freshness,
+                    build_horizon_forecasts,
+                    calibrate_confidence,
+                    weighted_bull_bear,
+                )
+                from src.services.kronos.quality import analyze_prediction_quality
+                from src.services.kronos.service import _ewma_volatility
+
+                ewma_volatility = _ewma_volatility(df["close"])
+                dispersion_pct = ewma_volatility * 100.0 * 0.5
+                quality_report = analyze_prediction_quality(
+                    df=df.rename(columns={"index": "timestamps"})
+                    if "timestamps" not in df.columns and "date" not in df.columns
+                    else df,
+                    kronos_direction=(
+                        "up" if base_change_pct >= 0.5 else "down" if base_change_pct <= -0.5 else "range"
+                    ),
+                    kronos_confidence=confidence,
+                    pred_len=3,
+                    dispersion_pct=dispersion_pct,
+                    ewma_vol=ewma_volatility,
+                )
+                quality = {
+                    "consensus_score": quality_report.consensus_score,
+                    "data_quality_score": quality_report.data_quality_score,
+                    "market_regime": quality_report.market_regime,
+                    "regime_risk_level": quality_report.regime_risk_level,
+                }
+                bull_bear = weighted_bull_bear(base_df)
+                confidence, confidence_components = calibrate_confidence(
+                    raw_confidence=confidence,
+                    pred_len=3,
+                    up_ratio=float(bull_bear.get("bull_bear_ratio") or 50.0),
+                    dispersion_pct=dispersion_pct,
+                    sample_count=None,
+                    consensus_score=quality_report.consensus_score,
+                    data_quality_score=quality_report.data_quality_score,
+                    direction=(
+                        "up" if base_change_pct >= 0.5 else "down" if base_change_pct <= -0.5 else "range"
+                    ),
+                )
+                horizon_profile = dict(confidence_components.get("profile") or {})
+                horizon_forecasts = build_horizon_forecasts(
+                    last_close=current_close,
+                    pred_df=base_df,
+                    samples_close=None,
+                    base_confidence=confidence,
+                )
+                lows = [
+                    float(item.get("interval_low"))
+                    for item in horizon_forecasts.values()
+                    if item.get("interval_low") is not None
+                ]
+                highs = [
+                    float(item.get("interval_high"))
+                    for item in horizon_forecasts.values()
+                    if item.get("interval_high") is not None
+                ]
+                if current_close > 0 and lows and highs:
+                    interval_width_pct = round((max(highs) - min(lows)) / current_close * 100.0, 2)
+                as_of = (
+                    df["timestamps"].iloc[-1]
+                    if "timestamps" in df.columns
+                    else df["date"].iloc[-1]
+                    if "date" in df.columns
+                    else df.index[-1]
+                )
+                data_freshness = build_data_freshness(
+                    as_of_date=as_of,
+                    market=get_market_for_stock(code),
+                )
+                as_of_date_text = (
+                    as_of.strftime("%Y-%m-%d")
+                    if hasattr(as_of, "strftime")
+                    else str(as_of)[:10]
+                )
+            except Exception as exc:  # noqa: BLE001 - 周期增强失败不阻断原预测
+                logger.debug("[TrendForecast] 周期增强失败 %s: %s", code, exc)
 
             # 走势等级
             if up_prob >= 75.0 or (score >= 70.0 and base_change_pct >= 2.0 and trade_mode == "right_trend"):
@@ -267,11 +370,23 @@ class TrendForecastService:
                 "action": action,
                 "bias": bias,
                 "market_sentiment": market_sentiment,  # 用于调试：大盘情绪折减参考值
+                "model_source": "engine-v3",
+                "confidence": round(confidence, 1),
+                "confidence_components": confidence_components,
+                "horizon_profile": horizon_profile,
+                "horizon_forecasts": horizon_forecasts,
+                "interval_width_pct": interval_width_pct,
+                "bull_bear_ratio": bull_bear.get("bull_bear_ratio"),
+                "bull_score": bull_bear.get("bull_score"),
+                "bear_score": bull_bear.get("bear_score"),
+                "data_freshness": data_freshness,
+                "as_of_date": as_of_date_text,
+                "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                 "updated_at": datetime.now().isoformat(timespec="seconds"),
             }
 
             with self._lock:
-                self._cache[code] = (now, result)
+                self._cache[cache_key] = (now, result)
             return result
 
         except Exception as e:
@@ -302,7 +417,8 @@ class TrendForecastService:
         now = time.time()
         with self._lock:
             for c in unique_codes:
-                cached = self._cache.get(c)
+                cache_key = self._cache_key(c)
+                cached = self._cache.get(cache_key)
                 if cached and (now - cached[0] < self.cache_ttl):
                     results[c] = dict(cached[1])
                 else:

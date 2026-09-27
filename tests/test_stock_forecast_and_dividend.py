@@ -97,6 +97,12 @@ def test_trend_forecast_service(mock_kline_df):
         assert res["price_range_3d"][0] <= res["price_range_3d"][1]
         assert isinstance(res["reasons"], list)
         assert len(res["reasons"]) > 0
+        assert 0 <= res["confidence"] <= 100
+        assert res["confidence_components"]["evidence_score"] >= 0
+        assert set(res["horizon_forecasts"]).issubset({"1d", "3d"})
+        assert res["bull_bear_ratio"] is not None
+        assert "data_freshness" in res
+        assert res["as_of_date"]
 
         # 测试批量与缓存
         batch_res = service.get_forecasts(["600519"])

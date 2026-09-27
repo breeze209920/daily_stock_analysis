@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown, Info } from 'lucide-react';
 import { analysisApi } from '../../api/analysis';
+import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import type { ForecastResponse, ForecastKLineBar, ForecastSummary } from '../../types/analysis';
 import { calcMACD, calcRSI, calcKDJ, calcBOLL, type KLineData } from '../../utils/quantCalculations';
 import { MultiPeriodKLineChart } from '../charts/MultiPeriodKLineChart';
@@ -726,6 +727,27 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   }, [stockCode, fetchPrediction]);
 
   const summary     = data?.summary;
+  const handleToggleMonitor = () => {
+    const adding = !isTracked;
+    toggleT0(stockCode);
+    if (!adding || !summary) return;
+
+    const direction = summary.nextDayActionLabel
+      || (summary.direction === 'up' ? '看多' : summary.direction === 'down' ? '看空' : '震荡');
+    const horizon3 = summary.horizonForecasts?.['3d'];
+    const horizon5 = summary.horizonForecasts?.['5d'];
+    const confidence = summary.confidence != null ? `${summary.confidence.toFixed(0)}%` : '--';
+    void trackedPredictionsApi.addTrackedPrediction({
+      code: stockCode,
+      name: data?.stockName || (initialData as any)?.stock_name || stockCode,
+      predictionPrice: Number(summary.lastClose || 0),
+      predictionScore: Number(summary.confidence || 0),
+      shortTermPrediction: `${params.predLen}日${direction}｜校准置信度${confidence}｜3日${horizon3?.changePct?.toFixed(2) ?? '--'}%`,
+      midTermPrediction: horizon5 ? `5日${horizon5.changePct >= 0 ? '+' : ''}${horizon5.changePct.toFixed(2)}%` : '5日待预测',
+      reason: `甲乙分析周期校准：证据分${summary.confidenceComponents?.evidenceScore?.toFixed(0) ?? '--'}，加权多空${summary.bullBearRatio?.toFixed(1) ?? '--'}，同步加入做T监控。`,
+      screeningTag: '甲乙分析',
+    }).catch(() => {});
+  };
   // 优先使用实时行情价格，其次使用预测快照中的历史收盘价
   const currentPrice = realtimeQuote?.price ?? summary?.lastClose;
   const currentChangePct = realtimeQuote?.changePct;
@@ -1157,7 +1179,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             做T
           </Button>
           <button
-            onClick={() => toggleT0(stockCode)}
+            onClick={handleToggleMonitor}
             className={`whitespace-nowrap px-2 sm:px-3 text-[10px] sm:text-xs h-6 sm:h-7 rounded-lg border transition-colors ${
               isTracked
                 ? 'border-orange-500/40 bg-orange-500/10 text-orange-500 font-semibold hover:bg-orange-500/15'

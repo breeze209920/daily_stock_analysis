@@ -99,6 +99,15 @@ def _fetch_prediction(symbol: str) -> dict[str, Any]:
         "target_price_3d": _round(raw.get("target_price_3d"), 3),
         "current_price": _round(raw.get("current_price"), 3),
         "reasons": list(raw.get("reasons") or [])[:8],
+        "confidence": _round(raw.get("confidence"), 1),
+        "confidence_components": dict(raw.get("confidence_components") or {}),
+        "horizon_profile": dict(raw.get("horizon_profile") or {}),
+        "horizon_forecasts": dict(raw.get("horizon_forecasts") or {}),
+        "interval_width_pct": _round(raw.get("interval_width_pct"), 2),
+        "bull_bear_ratio": _round(raw.get("bull_bear_ratio"), 1),
+        "data_freshness": dict(raw.get("data_freshness") or {}),
+        "as_of_date": raw.get("as_of_date"),
+        "generated_at": raw.get("generated_at"),
         "updated_at": raw.get("updated_at") or "",
     }
 

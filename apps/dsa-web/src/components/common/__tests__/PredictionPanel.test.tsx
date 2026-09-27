@@ -5,11 +5,12 @@ import { useGlobalAlertStore } from '../../../stores/globalAlertStore';
 import { saveForecastCache } from '../../../utils/forecastCache';
 import { PredictionPanel, forecastCacheSession } from '../PredictionPanel';
 
-const { forecastMock, getMultiPeriodKLineMock, toggleT0Mock, sendNotificationMock } = vi.hoisted(() => ({
+const { forecastMock, getMultiPeriodKLineMock, toggleT0Mock, sendNotificationMock, addTrackedPredictionMock } = vi.hoisted(() => ({
   forecastMock: vi.fn(),
   getMultiPeriodKLineMock: vi.fn(),
   toggleT0Mock: vi.fn(),
   sendNotificationMock: vi.fn(),
+  addTrackedPredictionMock: vi.fn().mockResolvedValue({ id: 1 }),
 }));
 
 let realtimeQuoteValue: any = null;
@@ -46,6 +47,12 @@ vi.mock('../../../stores/uiStore', () => ({
 
 vi.mock('../../../utils/notificationUtils', () => ({
   sendNotification: sendNotificationMock,
+}));
+
+vi.mock('../../../api/trackedPredictions', () => ({
+  trackedPredictionsApi: {
+    addTrackedPrediction: addTrackedPredictionMock,
+  },
 }));
 
 vi.mock('../../charts/MultiPeriodKLineChart', () => ({
@@ -630,11 +637,17 @@ describe('PredictionPanel', () => {
     expect(screen.queryByText('做T系统分析')).not.toBeInTheDocument();
   });
 
-  it('toggles T+0 tracking membership from the header', () => {
+  it('toggles T+0 tracking membership from the header', async () => {
     renderPanel();
+    await screen.findByText('预测终值');
     expect(screen.getByRole('button', { name: '+入监控' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '+入监控' }));
     expect(toggleT0Mock).toHaveBeenCalledWith('600519');
+    await waitFor(() => expect(addTrackedPredictionMock).toHaveBeenCalledWith(expect.objectContaining({
+      code: '600519',
+      screeningTag: '甲乙分析',
+      predictionPrice: 1824.5,
+    })));
 
     isT0Value = true;
     renderPanel();

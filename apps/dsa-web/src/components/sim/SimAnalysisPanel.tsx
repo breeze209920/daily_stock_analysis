@@ -80,6 +80,7 @@ export const SimAnalysisPanel: React.FC<SimAnalysisPanelProps> = ({ accountId, o
   const indicators = useMemo(() => analysis?.indicators ?? {}, [analysis?.indicators]);
   const prediction = useMemo(() => analysis?.prediction ?? {}, [analysis?.prediction]);
   const upProbability = prediction.upProbability ?? null;
+  const calibrationConfidence = prediction.confidence ?? upProbability;
   const reference = useMemo(() => {
     if (!analysis?.available) return null;
     const price = Number(analysis.price ?? analysis.lastClose ?? 0);
@@ -92,18 +93,19 @@ export const SimAnalysisPanel: React.FC<SimAnalysisPanelProps> = ({ accountId, o
     const stopLoss = Math.max(0.01, price - Math.max(atr * 2, price * 0.04));
     const targetPrice = Number(prediction.targetPrice3d ?? (price + Math.max(price - stopLoss, price * 0.08) * 2));
     const probability = upProbability ?? 50;
+    const confidence = calibrationConfidence ?? probability;
     const action = analysis.score >= 20 && probability >= 55
       ? '偏多观察'
       : analysis.score <= -20 || probability <= 40
         ? '回避等待'
         : '中性跟踪';
-    const positionPct = probability >= 65 && analysis.score >= 20
+    const positionPct = probability >= 65 && analysis.score >= 20 && confidence >= 55
       ? 20
-      : probability >= 55 && analysis.score >= 0
+      : probability >= 55 && analysis.score >= 0 && confidence >= 45
         ? 12
         : 6;
     return { price, buyLow, buyHigh, stopLoss, targetPrice, action, positionPct };
-  }, [analysis, indicators, prediction, upProbability]);
+  }, [analysis, indicators, prediction, upProbability, calibrationConfidence]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -148,7 +150,9 @@ export const SimAnalysisPanel: React.FC<SimAnalysisPanelProps> = ({ accountId, o
                 {
                   label: withModelEstimate('3 日上涨概率'),
                   value: upProbability !== null ? `${upProbability.toFixed(1)}%` : '-',
-                  hint: prediction.forecastTrend ?? '预测不可用',
+                  hint: prediction.forecastTrend
+                    ? `${prediction.forecastTrend}${calibrationConfidence != null ? ` · 校准 ${calibrationConfidence.toFixed(0)}%` : ''}`
+                    : '预测不可用',
                   tone: 'primary',
                 },
                 {
@@ -227,6 +231,17 @@ export const SimAnalysisPanel: React.FC<SimAnalysisPanelProps> = ({ accountId, o
                   <Row><Cell>ATR(14)</Cell><Cell>{indicators.atr14 ?? '-'}</Cell></Row>
                   <Row><Cell>5 / 20 日涨跌</Cell><Cell>{indicators.return5 ?? '-'}% / {indicators.return20 ?? '-'}%</Cell></Row>
                   <Row><Cell>量比</Cell><Cell>{indicators.volumeRatio ?? '-'}</Cell></Row>
+                  <Row><Cell>校准置信度</Cell><Cell>{prediction.confidence != null ? `${prediction.confidence.toFixed(0)}%` : '-'}</Cell></Row>
+                  <Row><Cell>加权多空</Cell><Cell>{prediction.bullBearRatio != null ? prediction.bullBearRatio.toFixed(1) : '-'}</Cell></Row>
+                  <Row><Cell>3 日预测区间</Cell><Cell>
+                    {prediction.horizonForecasts?.['3d']
+                      ? `${formatNumber(prediction.horizonForecasts['3d'].intervalLow)} ~ ${formatNumber(prediction.horizonForecasts['3d'].intervalHigh)}`
+                      : '-'}
+                  </Cell></Row>
+                  <Row><Cell>数据截至</Cell><Cell>
+                    {prediction.asOfDate ?? prediction.dataFreshness?.asOfDate ?? '-'}
+                    {prediction.dataFreshness?.isStale ? '（待更新）' : ''}
+                  </Cell></Row>
                 </DataTable>
               </div>
             </div>

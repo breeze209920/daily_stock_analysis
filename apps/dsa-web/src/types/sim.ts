@@ -493,6 +493,31 @@ export interface SimAnalysis {
     targetPrice3d?: number | null;
     currentPrice?: number | null;
     reasons?: string[];
+    confidence?: number | null;
+    confidenceComponents?: Record<string, unknown>;
+    horizonProfile?: Record<string, unknown>;
+    horizonForecasts?: Record<string, {
+      horizon: number;
+      label: string;
+      predClose: number;
+      changePct: number;
+      confidence: number;
+      bullBearRatio: number;
+      intervalLow: number;
+      intervalHigh: number;
+    }>;
+    intervalWidthPct?: number | null;
+    bullBearRatio?: number | null;
+    dataFreshness?: {
+      asOfDate?: string | null;
+      effectiveTradingDate?: string | null;
+      lagTradingDays?: number | null;
+      isStale?: boolean;
+      marketPhase?: string;
+      switchedToNextTradingDay?: boolean;
+    };
+    asOfDate?: string | null;
+    generatedAt?: string;
     updatedAt?: string;
   };
   bars: number;
