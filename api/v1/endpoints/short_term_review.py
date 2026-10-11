@@ -94,6 +94,7 @@ def _attach_composite_scores(ladder_data: dict) -> None:
         return
     try:
         from src.services.quant.jiayi_composite_score import lookup_scores, snapshot_meta
+        from src.services.short_term_review_service import evaluate_four_price_consistency
 
         scores = lookup_scores([str(b.get("code") or "") for b in boards])
         for board in boards:
@@ -101,6 +102,16 @@ def _attach_composite_scores(ladder_data: dict) -> None:
             if not item:
                 continue
             board["prediction"] = item.get("prediction")
+            # 四价（Kronos 融合口径）与涨停概率（打板分类口径）来自不同模型，
+            # 并排容易被误读成互相印证；这里显式标注矛盾/弱支持，只增字段不改预测值。
+            check = evaluate_four_price_consistency(
+                code=str(board.get("code") or ""),
+                name=str(board.get("name") or ""),
+                limit_up_prob=board.get("limit_up_prob"),
+                prediction=item.get("prediction"),
+            )
+            if check:
+                board["four_price_check"] = check
             board["composite_score"] = item.get("composite_score")
             board["rating"] = item.get("rating")
             board["rating_label"] = item.get("rating_label")

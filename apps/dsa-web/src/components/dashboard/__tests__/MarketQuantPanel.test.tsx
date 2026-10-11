@@ -158,6 +158,15 @@ const ladderFixture = {
         '封单强度 6.63% ×1.15',
         '首封 09:25:00 ×1.35',
       ],
+      // 四价 × 涨停概率一致性标注（后端交叉校验，矛盾时标 ⚠）
+      fourPriceCheck: {
+        level: 'conflict' as const,
+        note: '四价与涨停概率来自不同模型：该行两者口径不一致，封板/断板以涨停概率与连板晋级率为准。',
+        prob: 46.9,
+        limitUpPrice: 7.38,
+        reachesLimitUp: false,
+        predClosePct: -2.22,
+      },
       // 甲乙综合评分（后端注入，命中评分快照才有）
       compositeScore: 71.4,
       rating: 'B',
@@ -331,6 +340,7 @@ describe('MarketQuantPanel', () => {
     expect(screen.getByText('涨停概率')).toBeInTheDocument();
     expect(screen.getByText('46.9%')).toBeInTheDocument();
     expect(screen.getByText(/预测最高/)).toBeInTheDocument();
+    expect(screen.getByLabelText('四价与涨停概率不一致')).toBeInTheDocument();
     expect(screen.getByText(/涨停概率口径/)).toBeInTheDocument();
 
     // 新增「ROE」独立列（年报加权，与详情页基本面块同源）

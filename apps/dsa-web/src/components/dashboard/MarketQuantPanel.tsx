@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import useSWR from 'swr';
 import {
   Activity,
+  AlertTriangle,
   ArrowUpRight,
   BarChart3,
   Flame,
@@ -949,6 +950,16 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                           </span>
                         </UiTooltip>
                       )}
+                      {stock.fourPriceCheck?.level ? (
+                        <UiTooltip content={stock.fourPriceCheck.note}>
+                          <AlertTriangle
+                            aria-label="四价与涨停概率不一致"
+                            className={`ml-1 inline-block h-3 w-3 align-[-2px] ${
+                              stock.fourPriceCheck.level === 'conflict' ? 'text-danger' : 'text-amber-400'
+                            }`}
+                          />
+                        </UiTooltip>
+                      ) : null}
                     </td>
                     <td className="px-2 py-2 text-center">
                       <JiayiPredictionLine prediction={stock.prediction} compact showUpside />

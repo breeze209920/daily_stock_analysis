@@ -309,6 +309,16 @@ const boardStock = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** 四价 × 涨停概率一致性标注（后端交叉校验字段，仅渲染用） */
+const fourPriceConflictCheck = {
+  level: 'conflict' as const,
+  note: '四价与涨停概率来自不同模型：该行两者口径不一致，封板/断板以涨停概率与连板晋级率为准。',
+  prob: 46.9,
+  limitUpPrice: 7.38,
+  reachesLimitUp: false,
+  predClosePct: -2.22,
+};
+
 const emptyLadder = {
   maxContinuousLimit: 0,
   ladder: {},
@@ -591,7 +601,7 @@ describe('FundManagementPanel 资金管理（模拟盘）', () => {
     getLimitUpLadderMock.mockResolvedValue({
       ...emptyLadder,
       maxContinuousLimit: 9,
-      boardStocks: [boardStock()],
+      boardStocks: [boardStock({ fourPriceCheck: fourPriceConflictCheck })],
       compositeMeta: { available: true, generatedAt: '2026-10-09T19:31:02', counts: {}, ttlSeconds: 600 },
     });
     createOrderMock.mockResolvedValue({
@@ -623,6 +633,8 @@ describe('FundManagementPanel 资金管理（模拟盘）', () => {
     expect(screen.getByText('涨停概率')).toBeInTheDocument();
     expect(screen.getByText('46.9%')).toBeInTheDocument();
     expect(screen.getByText(/预测最高/)).toBeInTheDocument();
+    // 四价 × 涨停概率矛盾时显式标注（⚠）
+    expect(screen.getByLabelText('四价与涨停概率不一致')).toBeInTheDocument();
 
     // 新增「ROE」独立列（年报加权，与详情页基本面块同源）
     expect(screen.getByText('ROE')).toBeInTheDocument();

@@ -73,6 +73,93 @@ def _save_cache(date: str, data: Dict) -> None:
         logger.warning("short_term_review: 写缓存失败: %s", e)
 
 
+#: 四价 × 涨停概率一致性校验的强弱阈值，与前端「涨停概率配色」的分界保持一致。
+_FOUR_PRICE_PROB_STRONG = 60.0
+_FOUR_PRICE_PROB_WEAK = 30.0
+
+
+def evaluate_four_price_consistency(
+    *,
+    code: str,
+    name: str = "",
+    limit_up_prob: Optional[float],
+    prediction: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """交叉校验「展示四价（融合口径）」与「次日涨停概率」，供打板表显式标注。
+
+    两者来自**不同模型**：四价是 Kronos 融合链路给出的连续价格（实测对次日幅度无
+    信息量，MAPE 约等于随机游走），涨停概率是「昨日同高度晋级率 x 封板质量」的分类
+    口径。并排展示时很容易被读成互相印证，故这里给出显式标注：
+
+    - ``level="conflict"``：明显矛盾——概率 >=60 而预测收盘低于昨收（强概率却看跌），
+      或概率 <=30 而预测收盘已达涨停价。
+    - ``level="weak"``：概率 >=60 但预测最高够不到涨停价（四价未给出封板空间）。
+    - 返回 ``None``：缺概率 / 四价 / 涨跌停口径，无法对照（宁可不标注，也不产出误导）。
+
+    只做标注，不改动任何预测值；封板/断板的判断仍以涨停概率与连板晋级率为准。
+    """
+    if prediction is None or limit_up_prob is None:
+        return None
+    try:
+        prob = float(limit_up_prob)
+        prev_close = float(prediction.get("prev_close"))
+    except (TypeError, ValueError):
+        return None
+    if prev_close <= 0:
+        return None
+    try:
+        from src.services.kronos.service import resolve_price_limit_rate
+
+        rate = resolve_price_limit_rate(code, name)
+    except Exception:  # noqa: BLE001 - 取不到涨跌停口径时不产出标注
+        rate = None
+    if not rate:
+        return None
+    limit_up_price = prev_close * (1.0 + float(rate))
+
+    def _price(key: str) -> Optional[float]:
+        try:
+            value = prediction.get(key)
+            return float(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    high = _price("high")
+    close = _price("close")
+    reaches = high is not None and high >= limit_up_price * 0.999
+    close_pct = (close / prev_close - 1.0) * 100.0 if close is not None else None
+
+    level: Optional[str] = None
+    note = ""
+    if prob >= _FOUR_PRICE_PROB_STRONG and close is not None and close < prev_close:
+        level = "conflict"
+        note = (
+            f"涨停概率 {prob:.1f}%（偏强）但四价预测收盘 {close_pct:+.2f}%（低于昨收 {prev_close:.2f}）："
+            "两者矛盾。封板/断板请以涨停概率与连板晋级率为准，四价是连续价格口径、不作封板依据。"
+        )
+    elif prob <= _FOUR_PRICE_PROB_WEAK and close is not None and close >= limit_up_price * 0.999:
+        level = "conflict"
+        note = (
+            f"涨停概率 {prob:.1f}%（偏弱）但四价预测收盘已达涨停价 {limit_up_price:.2f}（{close_pct:+.2f}%）："
+            "两者矛盾。请以涨停概率为准——四价对次日幅度实测无信息量。"
+        )
+    elif prob >= _FOUR_PRICE_PROB_STRONG and high is not None and not reaches:
+        level = "weak"
+        note = (
+            f"涨停概率 {prob:.1f}%（偏强）但四价预测最高 {high:.2f} 未达涨停价 {limit_up_price:.2f}："
+            "四价未给出封板空间，封板判断以涨停概率为准。"
+        )
+
+    return {
+        "level": level,
+        "note": note,
+        "prob": round(prob, 1),
+        "limit_up_price": round(limit_up_price, 3),
+        "reaches_limit_up": bool(reaches),
+        "pred_close_pct": round(close_pct, 2) if close_pct is not None else None,
+    }
+
+
 class ShortTermReviewService:
     """七步复盘数据服务（无状态，线程安全）。"""
 
@@ -601,6 +688,9 @@ class ShortTermReviewService:
                 "× 封板质量/板块/换手启发式倍率；倍率为经验取值、未经拟合，仅作相对排序参考，"
                 "不等于校准概率。价格模型对次日「幅度」无信息量"
                 "（仓库实测 MAPE 2.208% ≈ 随机游走 2.211%），故不用于此处。"
+                "打板表的「预测四价」来自 Kronos 融合链路（连续价格、已按涨跌停裁剪），"
+                "与本概率来自不同模型；两者矛盾或四价未给出封板空间时会在该行显式标注 ⚠，"
+                "封板/断板判断一律以本概率与连板晋级率为准。"
             ),
             "yesterday_high_pos_tracking": yesterday_tracking,
         }

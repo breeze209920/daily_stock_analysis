@@ -21,6 +21,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import useSWR from 'swr';
 import {
   Activity,
+  AlertTriangle,
   Bot,
   Briefcase,
   Flame,
@@ -1115,6 +1116,16 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                             </span>
                           </Tooltip>
                         )}
+                        {s.fourPriceCheck?.level ? (
+                          <Tooltip content={s.fourPriceCheck.note}>
+                            <AlertTriangle
+                              aria-label="四价与涨停概率不一致"
+                              className={`ml-1 inline-block h-3 w-3 align-[-2px] ${
+                                s.fourPriceCheck.level === 'conflict' ? 'text-danger' : 'text-amber-400'
+                              }`}
+                            />
+                          </Tooltip>
+                        ) : null}
                       </td>
                       <td className="px-2 py-1.5 text-center">
                         <JiayiPredictionLine prediction={s.prediction} compact showUpside />

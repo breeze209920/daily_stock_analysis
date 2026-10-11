@@ -56,6 +56,27 @@ export interface BoardStock extends JiayiScoreInlineFields {
   limitUpProbFactors: LimitUpProbFactor[];
   /** 概率依据文字（含基准晋级率与逐因子），供悬停展示 */
   limitUpProbReasons: string[];
+  /**
+   * 四价（Kronos 融合口径）× 涨停概率（打板分类口径）的一致性标注。
+   * 两者来自不同模型，后端只做标注、不改动任何预测值；无法对照时为 undefined。
+   */
+  fourPriceCheck?: FourPriceCheck | null;
+}
+
+/** 四价 × 涨停概率一致性校验结果 */
+export interface FourPriceCheck {
+  /** conflict = 明显矛盾（强概率却看跌 / 弱概率却已到涨停价）；weak = 概率偏强但四价够不到涨停；null = 无矛盾 */
+  level: 'conflict' | 'weak' | null;
+  /** 人类可读说明（含两个口径各自的数值），供悬停展示 */
+  note: string;
+  /** 次日涨停概率（百分数） */
+  prob: number | null;
+  /** 次日涨停价（= 昨收 × (1 + 板块涨跌幅）） */
+  limitUpPrice: number | null;
+  /** 四价预测最高是否达到涨停价 */
+  reachesLimitUp: boolean | null;
+  /** 四价预测收盘相对昨收的涨跌幅（%） */
+  predClosePct: number | null;
 }
 
 /** 涨停概率的单个因子：名称 / 取值 / 倍率 */
