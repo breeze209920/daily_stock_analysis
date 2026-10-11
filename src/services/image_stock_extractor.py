@@ -267,8 +267,17 @@ def _get_api_keys_for_model(model: str, cfg: Config) -> List[str]:
     return keys
 
 
-def _call_litellm_vision(image_b64: str, mime_type: str, api_key: Optional[str] = None) -> str:
-    """Extract stock codes from an image using litellm (all providers via OpenAI vision format)."""
+def _call_litellm_vision(
+    image_b64: str,
+    mime_type: str,
+    api_key: Optional[str] = None,
+    prompt: Optional[str] = None,
+    max_tokens: int = 1024,
+) -> str:
+    """用 litellm 走 OpenAI vision 格式调用视觉模型（默认提示词＝提取股票代码）。
+
+    ``prompt`` / ``max_tokens`` 可覆盖：资讯截图要的是**整段文字**，提示词与输出长度都不同。
+    """
     global litellm
     cfg = get_config()
     model = _resolve_vision_model()
@@ -289,12 +298,12 @@ def _call_litellm_vision(image_b64: str, mime_type: str, api_key: Optional[str] 
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": EXTRACT_PROMPT},
+                    {"type": "text", "text": prompt or EXTRACT_PROMPT},
                     {"type": "image_url", "image_url": {"url": data_url}},
                 ],
             }
         ],
-        "max_tokens": 1024,
+        "max_tokens": int(max_tokens),
         "api_key": key,
         "timeout": VISION_API_TIMEOUT,
     }
@@ -333,6 +342,23 @@ def _call_litellm_vision(image_b64: str, mime_type: str, api_key: Optional[str] 
     if response and response.choices and response.choices[0].message.content:
         return response.choices[0].message.content
     raise ValueError("LiteLLM vision returned empty response")
+
+
+def call_vision_prompt(
+    image_bytes: bytes,
+    mime_type: str,
+    prompt: str,
+    *,
+    max_tokens: int = 2048,
+) -> str:
+    """用**同一套 Vision 路由**执行任意提示词（Gemini→Anthropic→OpenAI）。
+
+    资讯截图要的是整段文字转录而不是股票代码，故把提示词与输出长度开放出来复用同一链路，
+    避免再搭一套密钥解析/路由选择。
+    """
+    _verify_image_magic_bytes(image_bytes, mime_type)
+    image_b64 = base64.b64encode(image_bytes).decode("ascii")
+    return _call_litellm_vision(image_b64, mime_type, prompt=prompt, max_tokens=max_tokens)
 
 
 def extract_stock_codes_from_image(

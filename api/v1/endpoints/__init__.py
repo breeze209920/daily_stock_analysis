@@ -32,6 +32,7 @@ __all__ = [
     "new_stocks",
     "news",
     "news_link",
+    "news_capture",
     "notifications",
     "platform_activity",
     "platform_events",

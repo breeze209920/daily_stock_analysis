@@ -57,6 +57,18 @@ def _user_data_dir() -> Path:
     return ROOT / "data" / "stock_platform_users"
 
 
+def user_media_dir(user_id: int, name: str = "news_capture") -> Path:
+    """某个用户的**二进制附件目录**（按用户隔离，与 per-user 数据库同级）。
+
+    与 ``<storage_key>.db`` 一样落在受管用户数据根下，因此天然随用户一起隔离、
+    一起备份（``STOCK_PLATFORM_USER_DB_BACKUP_*``）。
+    """
+    safe_name = "".join(ch for ch in str(name or "media") if ch.isalnum() or ch in "_-") or "media"
+    path = _user_data_dir() / safe_name / str(int(user_id))
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 class PlatformUserDatabaseManager:
     """Own lazily-created engines for isolated per-user databases."""
 

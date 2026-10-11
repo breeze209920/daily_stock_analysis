@@ -36,6 +36,7 @@ from api.v1.endpoints import (
     new_stocks,
     news,
     news_link,
+    news_capture,
     notifications,
     platform_activity,
     platform_auth,
@@ -109,6 +110,12 @@ router.include_router(
     platform_favorites.router,
     prefix="/platform/favorites",
     tags=["Platform Favorites"],
+)
+
+router.include_router(
+    news_capture.router,
+    prefix="/news-capture",
+    tags=["News Capture"],
 )
 
 router.include_router(
