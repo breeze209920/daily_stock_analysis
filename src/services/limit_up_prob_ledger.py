@@ -37,6 +37,16 @@ logger = logging.getLogger("LimitUpProbLedger")
 
 _KEEP_DAYS = int(os.getenv("LIMIT_UP_PROB_LEDGER_DAYS", "120") or 120)
 
+#: 概率公式版本。**换公式必须改这个值**：同一 (股票, 目标日) 只留首条，
+#: 若不同代际的样本混在一起拟合倍率，得到的"实测倍率"就是脏的。
+#:   arith-90cap-v1 —— 2026-10-11 之前：基准 × 倍率（算术），`min(90.0, p)` 硬封顶
+#:   odds-v2        —— 2026-10-11 起：基准 × 倍率在**几率尺度**相乘（p' = o'/(1+o')），不封顶
+#:                     同时基准由「只按连板高度」升级为「高度 × 换手档」（细档缺失回退高度）
+PROB_VERSION = os.getenv("LIMIT_UP_PROB_VERSION", "odds-v2").strip() or "odds-v2"
+
+#: 历史遗留行（没有版本戳）统一视为初代公式。
+LEGACY_PROB_VERSION = "arith-90cap-v1"
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS limit_up_prob (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -45,6 +55,7 @@ CREATE TABLE IF NOT EXISTS limit_up_prob (
     as_of_date    TEXT    NOT NULL,
     target_date   TEXT    NOT NULL,
     predicted_at  TEXT    NOT NULL,
+    prob_version  TEXT,
     board_count   INTEGER,
     limit_up_prob REAL,
     base_prob     REAL,
@@ -92,7 +103,17 @@ def _connect() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(_SCHEMA)
+    _ensure_columns(conn)
     return conn
+
+
+def _ensure_columns(conn: sqlite3.Connection) -> None:
+    """老库补列：``CREATE TABLE IF NOT EXISTS`` 不会给已存在的表加列。"""
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(limit_up_prob)")}
+    for name, col_type in (("prob_version", "TEXT"),):
+        if name not in existing:
+            conn.execute(f"ALTER TABLE limit_up_prob ADD COLUMN {name} {col_type}")
+    conn.commit()
 
 
 def _round(value: Any, digits: int = 4) -> Optional[float]:
@@ -166,6 +187,7 @@ def record_ladder(
             as_of,
             target,
             now,
+            PROB_VERSION,
             int(stock.get("board_count") or 0) or None,
             _round(stock.get("limit_up_prob"), 2),
             _round(stock.get("limit_up_prob_base"), 2),
@@ -188,12 +210,12 @@ def record_ladder(
         cur = conn.executemany(
             """
             INSERT OR IGNORE INTO limit_up_prob (
-                stock_code, stock_name, as_of_date, target_date, predicted_at,
+                stock_code, stock_name, as_of_date, target_date, predicted_at, prob_version,
                 board_count, limit_up_prob, base_prob, prior,
                 seal_strength_pct, seal_amount_yi, first_seal_time,
                 broken_count, sector_zt_count, turnover_rate,
                 factors, reasons, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             payload,
         )
@@ -335,6 +357,40 @@ def _rate(rows: Sequence[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     }
 
 
+def _verified_rows(
+    conn: sqlite3.Connection,
+    cutoff: str,
+    *,
+    version: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """窗口内已核对的行；``version`` 给定时只取该公式版本（历史遗留行按初代版本计）。"""
+    sql = (
+        "SELECT *, COALESCE(prob_version, ?) AS prob_version_resolved "
+        "FROM limit_up_prob WHERE as_of_date >= ? AND promoted IS NOT NULL"
+    )
+    params: List[Any] = [LEGACY_PROB_VERSION, cutoff]
+    if version:
+        sql += " AND COALESCE(prob_version, ?) = ?"
+        params += [LEGACY_PROB_VERSION, version]
+    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def version_counts(*, days: Optional[int] = None) -> Dict[str, int]:
+    """各公式版本的已核对样本数（用于发现"跨代混拟合"风险）。"""
+    days = _KEEP_DAYS if days is None else int(days)
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT COALESCE(prob_version, ?) v, COUNT(*) n FROM limit_up_prob "
+            "WHERE as_of_date >= ? AND promoted IS NOT NULL GROUP BY 1",
+            (LEGACY_PROB_VERSION, cutoff),
+        ).fetchall()
+    finally:
+        conn.close()
+    return {str(r["v"]): int(r["n"]) for r in rows}
+
+
 # ── 倍率拟合：把「经验倍率」换成「实测倍率」────────────────────────────────────
 #: 每个因子：台账字段、分档规则（与 ``_limit_up_prob`` 的启发式档位一一对应）、当前经验倍率。
 #: 分档必须与启发式一致，拟合结果才能无缝替换，缺样本时回退原值。
@@ -402,24 +458,26 @@ def factor_bucket(name: str, row: Dict[str, Any]) -> Optional[str]:
         return None
 
 
-def fit_factors(*, days: Optional[int] = None, min_samples: int = 30) -> Dict[str, Any]:
+def fit_factors(
+    *,
+    days: Optional[int] = None,
+    min_samples: int = 30,
+    version: Optional[str] = PROB_VERSION,
+) -> Dict[str, Any]:
     """按已核对样本拟合各因子档位的实测倍率。
 
     倍率 = 该档实测晋级率 ÷ 全体实测晋级率（截断在 [0.5, 2.0]，避免小样本极端值）。
     只有 ``n >= min_samples`` 的档位才标记 ``applied=True``，服务端只采信这些档位，
     其余继续用经验值——即「证据够了才自动接管，不够就保持原样」。
+
+    ``version`` 默认只取**当前概率公式版本**的样本：同一 (股票, 目标日) 只留首条，
+    不同代际的公式混在一起拟合，得到的"实测倍率"就是脏的。传 ``version=None`` 可看全量。
     """
     days = _KEEP_DAYS if days is None else int(days)
     cutoff = (date.today() - timedelta(days=days)).isoformat()
     conn = _connect()
     try:
-        rows = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM limit_up_prob WHERE as_of_date >= ? AND promoted IS NOT NULL",
-                (cutoff,),
-            ).fetchall()
-        ]
+        rows = _verified_rows(conn, cutoff, version=version)
     finally:
         conn.close()
 
@@ -428,6 +486,8 @@ def fit_factors(*, days: Optional[int] = None, min_samples: int = 30) -> Dict[st
         return {
             "generated_at": datetime.now().isoformat(timespec="seconds"),
             "window_days": days, "min_samples": min_samples, "samples": len(rows),
+            "version": version or "all", "current_prob_version": PROB_VERSION,
+            "versions": version_counts(days=days),
             "overall_rate_pct": overall["rate_pct"] if overall else None,
             "factors": {}, "note": "样本不足或全体晋级率为 0，暂不产出拟合倍率",
         }
@@ -457,6 +517,9 @@ def fit_factors(*, days: Optional[int] = None, min_samples: int = 30) -> Dict[st
         "window_days": days,
         "min_samples": min_samples,
         "samples": len(rows),
+        "version": version or "all",
+        "current_prob_version": PROB_VERSION,
+        "versions": version_counts(days=days),
         "overall_rate_pct": overall["rate_pct"],
         "factors": factors,
     }
@@ -470,9 +533,14 @@ def _factor_fit_path() -> Path:
     return here.parents[2] / "data" / "limit_up_factor_fit.json"
 
 
-def write_factor_fit(*, days: Optional[int] = None, min_samples: int = 30) -> Dict[str, Any]:
+def write_factor_fit(
+    *,
+    days: Optional[int] = None,
+    min_samples: int = 30,
+    version: Optional[str] = PROB_VERSION,
+) -> Dict[str, Any]:
     """拟合并把结果落到 ``data/limit_up_factor_fit.json``（服务端按 mtime 读取）。"""
-    payload = fit_factors(days=days, min_samples=min_samples)
+    payload = fit_factors(days=days, min_samples=min_samples, version=version)
     path = _factor_fit_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
@@ -492,23 +560,29 @@ def _prob_bucket(prob: Optional[float]) -> str:
     return ">=60（偏强）"
 
 
-def stats(*, days: Optional[int] = None) -> Dict[str, Any]:
-    """校准汇总：整体、概率分档、连板高度，以及四组启发式倍率的区分度。"""
+def stats(*, days: Optional[int] = None, version: Optional[str] = None) -> Dict[str, Any]:
+    """校准汇总：整体、概率分档、连板高度、四组倍率区分度，以及各公式版本样本数。"""
     days = _KEEP_DAYS if days is None else int(days)
     cutoff = (date.today() - timedelta(days=days)).isoformat()
     conn = _connect()
     try:
-        rows = [
-            dict(r)
+        rows = _verified_rows(conn, cutoff, version=version)
+        versions = {
+            str(r["v"]): int(r["n"])
             for r in conn.execute(
-                "SELECT * FROM limit_up_prob WHERE as_of_date >= ? AND promoted IS NOT NULL",
-                (cutoff,),
+                "SELECT COALESCE(prob_version, ?) v, COUNT(*) n FROM limit_up_prob "
+                "WHERE as_of_date >= ? AND promoted IS NOT NULL GROUP BY 1",
+                (LEGACY_PROB_VERSION, cutoff),
             ).fetchall()
-        ]
+        }
     finally:
         conn.close()
     if not rows:
-        return {"verified": 0, "note": "暂无已核对样本（等待目标交易日收盘后回填）"}
+        return {
+            "verified": 0,
+            "versions": versions,
+            "note": "暂无已核对样本（等待目标交易日收盘后回填）",
+        }
 
     by_prob: Dict[str, Any] = {}
     for key in ("<30（偏弱）", "30~60（中性）", ">=60（偏强）", "无概率"):
@@ -548,6 +622,9 @@ def stats(*, days: Optional[int] = None) -> Dict[str, Any]:
 
     return {
         "verified": len(rows),
+        "version": version or "all",
+        "versions": versions,
+        "current_prob_version": PROB_VERSION,
         "overall": _rate(rows),
         "by_prob": by_prob,
         "by_height": by_height,
@@ -562,6 +639,8 @@ def _main() -> int:
     ap.add_argument("--limit", type=int, default=200)
     ap.add_argument("--min-samples", type=int, default=30, help="档位自动接管所需的最小样本数")
     ap.add_argument("--dry-run", action="store_true", help="fit 时只打印，不落盘")
+    ap.add_argument("--version", default=None, help="只统计该概率公式版本（stats 用；缺省全量）")
+    ap.add_argument("--all-versions", action="store_true", help="fit 时跨公式版本拟合（默认只用当前版本）")
     args = ap.parse_args()
 
     if args.cmd == "ingest":
@@ -574,16 +653,19 @@ def _main() -> int:
         for row in list_recent(days=args.days, limit=args.limit):
             print(json.dumps(row, ensure_ascii=False))
     elif args.cmd == "fit":
+        version = None if args.all_versions else PROB_VERSION
         if args.dry_run:
             print(json.dumps(
-                fit_factors(days=args.days, min_samples=args.min_samples),
+                fit_factors(days=args.days, min_samples=args.min_samples, version=version),
                 ensure_ascii=False, indent=2,
             ))
         else:
-            result = write_factor_fit(days=args.days, min_samples=args.min_samples)
+            result = write_factor_fit(days=args.days, min_samples=args.min_samples, version=version)
             summary = {
                 "path": result.get("path"),
                 "samples": result.get("samples"),
+                "version": result.get("version"),
+                "versions": result.get("versions"),
                 "overall_rate_pct": result.get("overall_rate_pct"),
                 "applied_buckets": sum(
                     1
@@ -594,7 +676,7 @@ def _main() -> int:
             }
             print(json.dumps(summary, ensure_ascii=False))
     else:
-        print(json.dumps(stats(days=args.days), ensure_ascii=False, indent=2))
+        print(json.dumps(stats(days=args.days, version=args.version), ensure_ascii=False, indent=2))
     return 0
 
 

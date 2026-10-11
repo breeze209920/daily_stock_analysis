@@ -152,3 +152,36 @@ def test_fit_factors_marks_only_buckets_with_enough_samples(tmp_path, monkeypatc
     # 样本门槛抬高后不再接管
     strict = ledger.fit_factors(days=3650, min_samples=100)
     assert strict["factors"]["封单强度"]["ge20"]["applied"] is False
+
+
+def test_prob_version_is_stamped_and_fit_only_uses_current_version(tmp_path, monkeypatch):
+    """换公式必须换版本戳：跨代样本混在一起拟合，倍率就是脏的。"""
+    _use_tmp_ledger(tmp_path, monkeypatch)
+    ledger.record_ladder(_synthetic_ladder("strong", 40), as_of_date="2026-10-09", target_date="2026-10-12")
+    ledger.record_ladder(_synthetic_ladder("weak", 40), as_of_date="2026-10-09", target_date="2026-10-12")
+    monkeypatch.setattr(
+        ledger, "_load_actual",
+        lambda code, day: (
+            {"high": 10.0, "close": 10.0, "pct_chg": 10.0} if code.startswith("6000")
+            else {"high": 10.0, "close": 9.0, "pct_chg": -1.0}
+        ),
+    )
+    assert ledger.verify_pending(today=date(2026, 10, 13)) == 80
+    assert {r["prob_version"] for r in ledger.list_recent(days=3650)} == {ledger.PROB_VERSION}
+
+    # 把一半行改标成初代公式（模拟此前留下的旧代际样本）
+    conn = ledger._connect()
+    conn.execute(
+        "UPDATE limit_up_prob SET prob_version = ? WHERE stock_code LIKE '0001%'",
+        (ledger.LEGACY_PROB_VERSION,),
+    )
+    conn.commit()
+    conn.close()
+
+    current = ledger.fit_factors(days=3650, min_samples=30)
+    assert current["version"] == ledger.PROB_VERSION
+    assert current["samples"] == 40                                  # 只用当前版本
+    assert current["versions"][ledger.LEGACY_PROB_VERSION] == 40     # 旧代际如实报出
+
+    everything = ledger.fit_factors(days=3650, min_samples=30, version=None)
+    assert everything["samples"] == 80
