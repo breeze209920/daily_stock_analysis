@@ -416,7 +416,8 @@ describe('T0WatchlistPanel', () => {
     quotesData.value = { items: [quote()] };
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
 
-    fireEvent.click(screen.getByLabelText('设置 600519 价格预警'));
+    fireEvent.click(screen.getByLabelText('600519 功能设置'));
+    fireEvent.click(screen.getByRole('button', { name: /价格预警/ }));
     expect(screen.getByText(/价格预警 · 贵州茅台/)).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText('目标价'), { target: { value: '1850' } });
@@ -496,8 +497,8 @@ describe('T0WatchlistPanel', () => {
     quotesData.value = { items: [quote()] };
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
 
-    const exitBtn = await screen.findByLabelText(/点击单独设置 贵州茅台 离场%个点/);
-    fireEvent.click(exitBtn);
+    fireEvent.click(await screen.findByLabelText('600519 功能设置'));
+    fireEvent.click(screen.getByRole('button', { name: /^离场保护/ }));
     expect(screen.getByText('离场%个点 · 贵州茅台')).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText('如 2.0'), { target: { value: '2.5' } });
@@ -513,7 +514,7 @@ describe('T0WatchlistPanel', () => {
 
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
     expect(await screen.findByText('贵州茅台')).toBeInTheDocument();
-    expect(screen.getByText('⚠ 离场 2%')).toBeInTheDocument();
+    expect(screen.getByText('已触离场保护')).toBeInTheDocument();
   });
 
   it('当股票存在生效预警规则时，卡片 🔔 预警按钮点亮并展示已生效规则列表与删除选项', async () => {
@@ -536,13 +537,12 @@ describe('T0WatchlistPanel', () => {
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
     expect(await screen.findByText('贵州茅台')).toBeInTheDocument();
 
-    // 预警按钮已点亮，显示「预警 (1)」
-    const alertBtn = screen.getByLabelText(/设置 600519 价格预警（预警已点亮）/);
-    expect(alertBtn).toBeInTheDocument();
-    expect(screen.getByText('预警 (1)')).toBeInTheDocument();
+    // 预警已点亮：卡片底部功能条显示「预警 1」
+    expect(screen.getByText('预警 1')).toBeInTheDocument();
 
-    // 点击弹窗展示已生效规则列表
-    fireEvent.click(alertBtn);
+    // 经「功能设置」菜单打开价格预警弹窗，展示已生效规则列表
+    fireEvent.click(screen.getByLabelText('600519 功能设置'));
+    fireEvent.click(screen.getByRole('button', { name: /价格预警/ }));
     expect(screen.getByText('🔔 预警已点亮')).toBeInTheDocument();
     expect(screen.getByText('600519 突破 1850.00')).toBeInTheDocument();
 

@@ -17,6 +17,81 @@ import type { RunFlowSnapshot } from '../types/runFlow';
 
 // ============ API Interfaces ============
 
+/** 台账单条：下一交易日预测（收缩后 + 模型原始）与实际值对照。 */
+export interface NextDayHistoryItem {
+  stockCode: string;
+  stockName?: string | null;
+  asOfDate: string;
+  targetDate: string;
+  anchorClose: number;
+  predOpen?: number | null;
+  predHigh?: number | null;
+  predLow?: number | null;
+  predClose?: number | null;
+  rawClose?: number | null;
+  confidence?: number | null;
+  rangeLow?: number | null;
+  rangeHigh?: number | null;
+  rangeRisk?: string | null;
+  actualOpen?: number | null;
+  actualHigh?: number | null;
+  actualLow?: number | null;
+  actualClose?: number | null;
+  devOpenPct?: number | null;
+  devHighPct?: number | null;
+  devLowPct?: number | null;
+  devClosePct?: number | null;
+  devCloseAbs?: number | null;
+  maxDevField?: string | null;
+  /** 定级：精准 / 标准 / 偏离 / 错误；未核对为 null */
+  grade?: string | null;
+  predictedAt?: string;
+  verifiedAt?: string | null;
+}
+
+/** 单个价位的精准率（keys 经 camelcase-keys 转换，如 hit_1pct -> hit1Pct）。 */
+export interface NextDayFieldStat {
+  label?: string;
+  n: number;
+  mapeMeanPct?: number;
+  mapeMedianPct?: number;
+  hit1Pct?: number;
+  hit25Pct?: number;
+  directionHitRatePct?: number | null;
+  anchorMapeMeanPct?: number | null;
+  /** 仅最高/最低：预测极值把实际极值包住的占比。 */
+  containmentPct?: number;
+  predWidthMeanPct?: number;
+  actualWidthMeanPct?: number;
+  widthRatio?: number | null;
+  bothContainedPct?: number;
+}
+
+/** 台账精度汇总（含四档定级分布 + 四价分字段精准率）。 */
+export interface NextDayHistoryStats {
+  verified: number;
+  mapeMeanPct?: number;
+  mapeMedianPct?: number;
+  hitRatePct?: number;
+  anchorMapeMeanPct?: number | null;
+  directionHitRatePct?: number | null;
+  rangeCoveragePct?: number | null;
+  grades?: Record<string, number>;
+  gradeThresholdsPct?: Record<string, unknown>;
+  fieldThresholdsPct?: { hit1Pct?: number; hit25Pct?: number };
+  /** open / high / low / close / band；未核对对应字段时 n=0。 */
+  fields?: Record<string, NextDayFieldStat>;
+  /** 分板块（main / growth / bse）的四价精准率。 */
+  byMarket?: Record<string, Record<string, NextDayFieldStat>>;
+}
+
+export interface NextDayHistoryPayload {
+  days: number;
+  count: number;
+  items: NextDayHistoryItem[];
+  stats: NextDayHistoryStats;
+}
+
 export const analysisApi = {
   /**
    * Predict future K-lines using Kronos.
@@ -246,6 +321,23 @@ export const analysisApi = {
     );
     return toCamelCase<{ status: string; wasLocked: boolean; message: string }>(response.data);
   },
+
+  /**
+   * 「下一交易日预测」历史留存台账：近 N 天预测 vs 实际对照（含偏离与定级）。
+   * 台账不可修改、滚动保留一周；目标日收盘后由后台自动回填实际值。
+   */
+  nextDayHistory: async (days = 7, code = ''): Promise<NextDayHistoryPayload> => {
+    const response = await apiClient.get<Record<string, unknown>>(
+      '/api/v1/kronos/next-day-history',
+      { params: { days, ...(code ? { code } : {}) } },
+    );
+    const payload = toCamelCase<{ success: boolean; data: NextDayHistoryPayload }>(response.data);
+    return payload.data;
+  },
+
+  /** 台账 CSV 下载地址（供 `<a download>` 直接使用）。 */
+  nextDayHistoryCsvUrl: (days = 7, code = ''): string =>
+    `/api/v1/kronos/next-day-history.csv?days=${days}${code ? `&code=${encodeURIComponent(code)}` : ''}`,
 };
 
 // ============ Custom Error Classes ============

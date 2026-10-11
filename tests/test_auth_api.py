@@ -254,7 +254,7 @@ class AuthApiTestCase(unittest.TestCase):
         with patch("api.middlewares.auth.is_auth_enabled", return_value=True):
             response = asyncio.run(middleware.dispatch(request, AsyncMock(return_value=Response(status_code=200))))
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 401)
         self.assertEqual(response.media_type, "text/event-stream")
 
         async def _collect() -> bytes:

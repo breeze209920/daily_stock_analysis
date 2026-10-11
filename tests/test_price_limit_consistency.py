@@ -92,6 +92,34 @@ def test_listing_date_unknown_is_treated_as_regular(monkeypatch) -> None:
     assert price_limit.limit_prices("300750", 100.0) == (120.0, 80.0)
 
 
+def test_prediction_interval_uses_regular_board_limits_after_new_stock_window() -> None:
+    """601091 after its first five sessions must keep intervals inside the regular ±10% band."""
+    low, high = price_limit.clip_interval_to_price_limits(
+        1.52,
+        55.12,
+        prev_close=27.0,
+        days_ahead=1,
+        limit_rate=0.10,
+        ewma_vol=0.18,
+    )
+
+    assert low == pytest.approx(24.30)
+    assert high == pytest.approx(29.70)
+
+
+def test_prediction_interval_compounds_multiday_limit() -> None:
+    low, high = price_limit.clip_interval_to_price_limits(
+        1.0,
+        100.0,
+        prev_close=10.0,
+        days_ahead=3,
+        limit_rate=0.10,
+    )
+
+    assert low == pytest.approx(10.0 * 0.9 ** 3)
+    assert high == pytest.approx(10.0 * 1.1 ** 3)
+
+
 # ----------------------------------------------------------------------
 # 二、T+1 入场过滤：按板块真实涨停价，不再固定 9.8%
 # ----------------------------------------------------------------------

@@ -1,0 +1,278 @@
+/**
+ * 甲乙综合评分 API（/api/v1/jiayi-score）
+ *
+ * 评分快照由后端后台任务批量预计算并落盘，接口只读缓存（毫秒级）；
+ * 前端按约定用 SWR 定时刷新，即可同时看到「实时更新」与「数据时间」。
+ * 约定：请求参数按后端要求传查询串，响应经 toCamelCase 转为 camelCase。
+ */
+import apiClient from './index';
+import { toCamelCase } from './utils';
+
+const BASE = '/api/v1/jiayi-score';
+
+/** 上涨潜力评级：A 强 / B 较强 / C 一般 / D 偏弱（与后端 RATING_BANDS 对应） */
+export type JiayiRating = 'A' | 'B' | 'C' | 'D';
+
+/** 四个评分维度：预测面 / 技术面 / 资金面 / 基本面 */
+export type JiayiDimensionKey = 'prediction' | 'technical' | 'capital' | 'fundamental';
+
+/** 维度展示顺序（与后端 DIMENSION_LABELS 一致，避免各处硬编码） */
+export const JIAYI_DIMENSION_ORDER: JiayiDimensionKey[] = [
+  'prediction',
+  'technical',
+  'capital',
+  'fundamental',
+];
+
+export const JIAYI_DIMENSION_LABELS: Record<JiayiDimensionKey, string> = {
+  prediction: '预测面',
+  technical: '技术面',
+  capital: '资金面',
+  fundamental: '基本面',
+};
+
+/** 次日预测四价（甲乙K线分析口径） */
+export interface JiayiPrediction {
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  prevClose: number | null;
+  confidence: number | null;
+  probUp: number | null;
+  changePct: number | null;
+  /** panel = Kronos 大模型面板口径；engine = 本地确定性引擎口径 */
+  source: 'panel' | 'engine';
+  /** 模型未收缩的原始开盘价，仅供对照 */
+  rawOpen: number | null;
+  /** 模型未收缩的原始最高价（可表达上行空间） */
+  rawHigh: number | null;
+  /** 模型未收缩的原始最低价，仅供对照 */
+  rawLow: number | null;
+  /** 模型未收缩的原始收盘价，仅供对照 */
+  rawClose: number | null;
+  /** 真实模型原始四价（路径校准前，列表页主显示口径） */
+  modelRawOpen?: number | null;
+  modelRawHigh?: number | null;
+  modelRawLow?: number | null;
+  modelRawClose?: number | null;
+  /** 最终校准四价（锚定 + 收缩后，趋近前收） */
+  calibratedOpen?: number | null;
+  calibratedHigh?: number | null;
+  calibratedLow?: number | null;
+  calibratedClose?: number | null;
+  /** 融合归因：Kronos 原始 + 多维市场支持 + 新闻动态 → 最终展示四价。 */
+  fusion?: {
+    market?: {
+      source?: string;
+      support?: number;
+      gatedSupport?: number;
+      avgScore?: number | null;
+      score?: number | null;
+      used?: string[] | boolean;
+      coverage?: number;
+      confidence?: string;
+      gate?: number;
+      hardVetoes?: string[];
+    };
+    news?: { impact?: number; raw?: number | null; newsCount?: number; factors?: string[] };
+    combinedSupport?: number;
+    adjustPct?: number;
+    atrPct?: number;
+    weights?: Record<string, number>;
+  } | null;
+  /**
+   * 锚点日（四价所依据的最后交易日收盘，YYYY-MM-DD）。
+   * 与四价同源，供详情页渲染「数据截至」——避免日期取自 K 线接口、四价取自
+   * 评分快照而互相打架（实测 2026-10-10：卡片显示「数据截至 09-30 / 预测 10-08」，
+   * 而四价实际锚定 10-09、目标 10-12）。
+   */
+  asOfDate?: string | null;
+  /** 目标交易日（四价所预测的交易日，YYYY-MM-DD），与四价同源 */
+  targetDate?: string | null;
+  /** 口径说明：收盘为展示口径不可用于判断涨停；最高/最低为模型原始输出 */
+  note: string;
+}
+
+/** 单个维度：分值 / 权重 / 依据；proxy=true 表示代理口径（如基本面仅流通市值） */
+export interface JiayiScoreDimension {
+  score: number | null;
+  label: string;
+  weight: number;
+  baseWeight: number;
+  proxy: boolean;
+  reasons: string[];
+}
+
+/**
+ * 结构化基本面指标（真实行情 / 财报口径）。
+ * 仅当基本面维度非代理口径时后端才下发；字段采用「有值才出现」策略，故均可缺省。
+ */
+export interface JiayiFundamentals {
+  /** 净资产收益率（%，年报加权口径） */
+  roe?: number | null;
+  /** ROE 报告期（如 2025-12-31，仅取年报） */
+  roeReportDate?: string | null;
+  /** 动态市盈率 */
+  pe?: number | null;
+  /** 市盈率（TTM）；缺失时前端回落到 pe */
+  peTtm?: number | null;
+  /** 市净率 */
+  pb?: number | null;
+  /** 股息率（%） */
+  dividendYield?: number | null;
+  /** 总市值（亿元） */
+  marketCapYi?: number | null;
+  /** 流通市值（亿元） */
+  circMvYi?: number | null;
+  /** 行情日期（YYYYMMDD） */
+  quoteDate?: string | null;
+  /** 数据来源标识，如 tencent_quote+eastmoney_roe */
+  source?: string | null;
+}
+
+/** 评级档位 */
+export interface JiayiRatingBand {
+  floor: number;
+  rating: string;
+  label: string;
+}
+
+/** 快照覆盖情况 */
+export interface JiayiScoreCounts {
+  total?: number;
+  predictionPanel?: number;
+  predictionEngine?: number;
+  predictionMissing?: number;
+  fundamentalCovered?: number;
+}
+
+/** 快照元信息：数据时间 / 覆盖情况 / TTL / 权重 / 评级档 */
+export interface JiayiScoreMeta {
+  available: boolean;
+  generatedAt: string | null;
+  tradeDate: string | null;
+  counts: JiayiScoreCounts;
+  ttlSeconds: number;
+  weights: Record<string, number>;
+  ratingBands: JiayiRatingBand[];
+}
+
+/** 单只标的的综合评分条目 */
+export interface JiayiScoreItem {
+  code: string;
+  name: string;
+  tradeDate: string | null;
+  /** 0~100；全量四价兜底（未入评分池）时为 null */
+  compositeScore: number | null;
+  rating: JiayiRating | null;
+  ratingLabel: string;
+  prediction: JiayiPrediction | null;
+  /** 结构化基本面指标；代理口径或快照缺失时为 null */
+  fundamentals: JiayiFundamentals | null;
+  dimensions: Partial<Record<JiayiDimensionKey, JiayiScoreDimension>>;
+  /** 归一化后的实际权重（缺失维度不占权重） */
+  weightsUsed: Partial<Record<JiayiDimensionKey, number>>;
+  missingDimensions: JiayiDimensionKey[];
+  missingLabels: string[];
+  /** 各维依据汇总 */
+  reasons: string[];
+}
+
+/** 按代码批量取的结果 */
+export interface JiayiScoreLookup {
+  items: Record<string, JiayiScoreItem>;
+  /** 未收录（快照中不存在）的代码 */
+  missing: string[];
+  meta: JiayiScoreMeta | null;
+}
+
+/**
+ * 列表接口（打板梯队 / 自动选股候选）内联注入的评分字段。
+ * 后端注入是「命中评分快照才写」，故各字段均可缺省（整体也可能不存在）。
+ */
+export interface JiayiScoreInlineFields {
+  prediction?: JiayiPrediction | null;
+  compositeScore?: number | null;
+  rating?: JiayiRating | null;
+  ratingLabel?: string | null;
+  scoreDimensions?: Partial<Record<JiayiDimensionKey, JiayiScoreDimension>> | null;
+  scoreReasons?: string[] | null;
+  missingDimensions?: JiayiDimensionKey[] | null;
+  /** 结构化基本面指标（PE/PB/ROE/股息率/市值） */
+  fundamentals?: JiayiFundamentals | null;
+}
+
+interface JiayiStocksResponse {
+  success: boolean;
+  data: { items: Record<string, JiayiScoreItem>; missing: string[] };
+  meta: JiayiScoreMeta;
+}
+
+/**
+ * 把列表接口内联的评分字段适配成完整条目，便于复用 JiayiScoreCard。
+ * 无综合分且无评级时返回 null（调用方按「暂无评分」降级展示）。
+ */
+export function inlineScoreToItem(
+  fields: JiayiScoreInlineFields | null | undefined,
+  code: string,
+  name = '',
+): JiayiScoreItem | null {
+  if (!fields || (fields.compositeScore == null && !fields.rating)) return null;
+  return {
+    code,
+    name,
+    tradeDate: null,
+    compositeScore: fields.compositeScore ?? 0,
+    rating: fields.rating ?? 'D',
+    ratingLabel: fields.ratingLabel ?? '',
+    prediction: fields.prediction ?? null,
+    fundamentals: fields.fundamentals ?? null,
+    dimensions: fields.scoreDimensions ?? {},
+    weightsUsed: {},
+    missingDimensions: fields.missingDimensions ?? [],
+    missingLabels: [],
+    reasons: fields.scoreReasons ?? [],
+  };
+}
+
+/** 去重 / 去空白，避免同代码重复请求与空查询 */
+const normalizeCodes = (codes: string[]): string[] =>
+  Array.from(new Set(codes.map((code) => String(code || '').trim()).filter(Boolean)));
+
+export const jiayiScoreApi = {
+  /** 按代码批量取综合评分；codes 为空时不发请求，直接返回空结果 */
+  async getStocks(codes: string[]): Promise<JiayiScoreLookup> {
+    const wanted = normalizeCodes(codes);
+    if (wanted.length === 0) {
+      return { items: {}, missing: [], meta: null };
+    }
+    const response = await apiClient.get<Record<string, unknown>>(`${BASE}/stocks`, {
+      params: { codes: wanted.join(',') },
+      silent: true,
+    });
+    const parsed = toCamelCase<JiayiStocksResponse>(response.data);
+    return {
+      items: parsed?.data?.items ?? {},
+      missing: parsed?.data?.missing ?? [],
+      meta: parsed?.meta ?? null,
+    };
+  },
+
+  /** 仅取快照元信息（数据时间 / 覆盖情况 / 权重 / 评级档） */
+  async getMeta(): Promise<JiayiScoreMeta | null> {
+    const response = await apiClient.get<Record<string, unknown>>(`${BASE}/meta`, { silent: true });
+    const parsed = toCamelCase<{ success: boolean; data: JiayiScoreMeta }>(response.data);
+    return parsed?.data ?? null;
+  },
+
+  /** 全量评分快照（含 items，供排障）；一般场景请用 getStocks */
+  async getSnapshot(): Promise<{ items: Record<string, JiayiScoreItem>; meta: JiayiScoreMeta | null }> {
+    const response = await apiClient.get<Record<string, unknown>>(`${BASE}/snapshot`, { silent: true });
+    const parsed = toCamelCase<{ success: boolean; data: JiayiScoreMeta & { items?: Record<string, JiayiScoreItem> } }>(
+      response.data,
+    );
+    const data = parsed?.data ?? null;
+    return { items: data?.items ?? {}, meta: data };
+  },
+};

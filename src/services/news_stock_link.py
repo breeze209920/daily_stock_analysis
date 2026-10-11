@@ -16,7 +16,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -73,6 +75,48 @@ NEGATIVE_WORDS = [
 _CODE_RE = re.compile(r"(?<!\d)([03648]\d{5}|92\d{4})(?!\d)")
 # 带交易所前缀/后缀的代码：600519.SH / 000001.SZ / 920748.BJ
 _PREFIXED_CODE_RE = re.compile(r"(?<!\d)([03648]\d{5}|92\d{4})\.(SH|SZ|BJ)", re.IGNORECASE)
+
+# ── 名称级关联词典 ──────────────────────────────────────────────────────────
+# 2026-10-08：原先只用「个股栏」(TrackedPrediction)，而该表仅由用户「打勾收藏」写入，
+# 实测长期 0 行 → 名称匹配彻底失效，news→个股只能靠正文里的 6 位代码（召回减半：
+# 本地 277 条实测 33/277 → 68/277）。这里并入本地 A 股全市场名录作为回退。
+_UNIVERSE_DICT_CACHE: Optional[List[Dict[str, str]]] = None
+_UNIVERSE_DICT_LOCK = threading.RLock()
+# 回滚开关：设为 0/false 时只保留个股栏词典（恢复改动前的行为）
+_UNIVERSE_DICT_ENABLED = os.getenv("NEWS_LINK_UNIVERSE_DICT", "1").strip().lower() not in {
+    "0", "false", "no", "off",
+}
+
+
+def _load_universe_stocks() -> List[Dict[str, str]]:
+    """本地 A 股全市场名录（code/name），进程级缓存；取不到时返回空表。"""
+    global _UNIVERSE_DICT_CACHE
+    if not _UNIVERSE_DICT_ENABLED:
+        return []
+    if _UNIVERSE_DICT_CACHE is not None:
+        return _UNIVERSE_DICT_CACHE
+    with _UNIVERSE_DICT_LOCK:
+        if _UNIVERSE_DICT_CACHE is not None:
+            return _UNIVERSE_DICT_CACHE
+        items: List[Dict[str, str]] = []
+        try:
+            from src.data.stock_index_loader import get_stock_name_index_map
+
+            seen = set()
+            for key, name in (get_stock_name_index_map() or {}).items():
+                # 索引里同一标的会有裸代码与带后缀代码等多个键，按裸代码去重
+                code = str(key or "").split(".")[0].strip()
+                label = str(name or "").strip()
+                if len(code) != 6 or not code.isdigit():
+                    continue
+                if len(label) < 2 or code in seen:
+                    continue
+                seen.add(code)
+                items.append({"code": code, "name": label})
+        except Exception as exc:  # noqa: BLE001 - 名录不可用时退化为仅代码匹配
+            logger.debug("[NewsStockLink] 加载全市场名录失败: %s", exc)
+        _UNIVERSE_DICT_CACHE = items
+        return items
 
 # 影响范围权重
 SCOPE_WEIGHT = {"stock": 1.0, "sector": 0.7, "market": 0.5}
@@ -225,7 +269,8 @@ class NewsStockLinkEngine:
         events = await self._load_mongo_news(lookback_hours, limit)
         if not events:
             events = await self._load_hot_news()
-        tracked = self._load_tracked_stocks()
+        dictionary = self._load_link_dictionary()
+        by_first = self._index_names_by_first_char(dictionary)
         for ev in events:
             if not ev.factors:
                 ev.factors = self.extract_factors(ev.text)
@@ -234,7 +279,10 @@ class NewsStockLinkEngine:
                 ev.sentiment = label
                 ev.sentiment_score = score
             if not ev.ts_codes:
-                ev.ts_codes = self.match_stock_codes(ev.text, tracked)
+                # 首字预筛后再做名称匹配：避免每条资讯都全量扫描数千个名称
+                ev.ts_codes = self.match_stock_codes(
+                    ev.text, self._name_candidates(ev.text, by_first)
+                )
         return events
 
     @staticmethod
@@ -264,6 +312,53 @@ class NewsStockLinkEngine:
         except Exception as exc:  # noqa: BLE001
             logger.debug("[NewsStockLink] 读取个股栏失败: %s", exc)
             return []
+
+    @classmethod
+    def _load_link_dictionary(cls) -> List[Dict[str, str]]:
+        """名称级关联词典 = 本地全市场名录 ∪ 用户个股栏（个股栏优先）。
+
+        个股栏只有用户「打勾收藏」才有数据（实测长期为空），因此必须并入全市场名录，
+        否则 news→个股 的名称级关联永远命中不到任何标的。
+        """
+        merged: Dict[str, str] = {}
+        for stock in _load_universe_stocks():
+            code = str(stock.get("code") or "").strip()
+            name = str(stock.get("name") or "").strip()
+            if code and name:
+                merged.setdefault(code, name)
+        for stock in cls._load_tracked_stocks():
+            code = str(stock.get("code") or "").strip()
+            name = str(stock.get("name") or "").strip()
+            if code and name:
+                merged[code] = name
+        return [{"code": code, "name": name} for code, name in merged.items()]
+
+    @staticmethod
+    def _index_names_by_first_char(
+        dictionary: List[Dict[str, str]],
+    ) -> Dict[str, List[Dict[str, str]]]:
+        """按名称首字建桶，用于预筛候选（避免 O(文本 × 全部名称) 扫描）。"""
+        by_first: Dict[str, List[Dict[str, str]]] = {}
+        for stock in dictionary:
+            name = str(stock.get("name") or "")
+            if len(name) >= 2:
+                by_first.setdefault(name[0], []).append(stock)
+        return by_first
+
+    @staticmethod
+    def _name_candidates(
+        text: str,
+        by_first: Dict[str, List[Dict[str, str]]],
+    ) -> List[Dict[str, str]]:
+        """取出正文中「首字出现过」的名称候选；实测 3.8x 加速且命中数不变。"""
+        if not by_first or not text:
+            return []
+        candidates: List[Dict[str, str]] = []
+        for ch in set(text):
+            bucket = by_first.get(ch)
+            if bucket:
+                candidates.extend(bucket)
+        return candidates
 
     # ------------------------------------------------------------------
     # NLP 规则处理（可解释、无外部依赖）
@@ -348,8 +443,15 @@ class NewsStockLinkEngine:
         events: List[NewsEvent],
         lookback_hours: int = 24,
         min_abs_impact: float = 5.0,
+        min_mentions: int = 2,
     ) -> List[Dict[str, Any]]:
-        """按股票聚合关联资讯与影响权重，返回按 |影响| 排序的列表。"""
+        """按股票聚合关联资讯与影响权重，返回按 |影响| 排序的列表。
+
+        ``min_abs_impact``：影响权重绝对值下限。
+        ``min_mentions``：同一标的被 >= 该条数资讯提及也纳入（热度兜底，默认 2，
+            与原行为一致）。**传 0 表示关闭该旁路**，此时 ``min_abs_impact`` 是唯一的
+            入选条件 —— 调用方若希望「参数名即口径」应显式传 0。
+        """
         now = datetime.now(timezone.utc)
         aggregated: Dict[str, Dict[str, Any]] = {}
         for ev in events:
@@ -387,7 +489,9 @@ class NewsStockLinkEngine:
         result = []
         for bucket in aggregated.values():
             bucket["impact"] = max(-100.0, min(100.0, round(bucket["impact"], 2)))
-            if abs(bucket["impact"]) >= min_abs_impact or bucket["news_count"] >= 2:
+            if abs(bucket["impact"]) >= min_abs_impact or (
+                min_mentions > 0 and bucket["news_count"] >= min_mentions
+            ):
                 result.append(bucket)
         result.sort(key=lambda b: abs(b["impact"]), reverse=True)
         return result
@@ -458,10 +562,17 @@ class NewsStockLinkEngine:
         lookback_hours: int = 24,
         min_abs_impact: float = 5.0,
         limit: int = 20,
+        min_mentions: int = 2,
     ) -> Dict[str, Any]:
-        """高影响个股聚合列表（全球资讯 → 个股关联）。"""
+        """高影响个股聚合列表（全球资讯 → 个股关联）。
+
+        ``min_mentions`` 透传给 :meth:`aggregate_stock_links`；传 0 时严格按
+        ``min_abs_impact`` 过滤（市场复盘候选池用该口径，避免 0 信号标的占位）。
+        """
         events = await self.load_events(lookback_hours=lookback_hours)
-        stocks = self.aggregate_stock_links(events, lookback_hours, min_abs_impact)[:limit]
+        stocks = self.aggregate_stock_links(
+            events, lookback_hours, min_abs_impact, min_mentions=min_mentions
+        )[:limit]
         posture, score = self.load_global_posture()
         names = {s["code"]: s["name"] for s in self._load_tracked_stocks()}
         for stock in stocks:

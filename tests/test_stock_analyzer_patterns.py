@@ -70,6 +70,11 @@ def test_hammer_and_shooting_star() -> None:
 
     # 射击之星：上影 ≥2×实体，下影 ≤ 实体
     df2 = _base_df()
+    # 避免前一根小实体被最后一根阴线“吞没”，否则组合形态会优先命中。
+    df2.iloc[-2, df2.columns.get_loc("open")] = 19.8
+    df2.iloc[-2, df2.columns.get_loc("close")] = 20.1
+    df2.iloc[-2, df2.columns.get_loc("high")] = 20.2
+    df2.iloc[-2, df2.columns.get_loc("low")] = 19.7
     df2.iloc[-1, df2.columns.get_loc("open")] = 20.0
     df2.iloc[-1, df2.columns.get_loc("close")] = 19.8
     df2.iloc[-1, df2.columns.get_loc("high")] = 20.5

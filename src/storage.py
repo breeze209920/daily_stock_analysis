@@ -1410,6 +1410,8 @@ class TrackedPrediction(Base):
     reason = Column(Text)
     # 来源标识：选股方向标签（妖股/稳步上涨/T+0/自定义），由筛选留存时写入
     screening_tag = Column(String(20), nullable=True)
+    # 结构化预测快照：周期预测、置信度、校准上下文与逐周期验证结果
+    payload = Column(Text, default="{}")
 
     # 验证状态
     is_verified = Column(Boolean, default=False)
@@ -1427,6 +1429,10 @@ class TrackedPrediction(Base):
     updated_at = Column(DateTime, default=utc_naive_now, onupdate=utc_naive_now, index=True)
 
     def to_dict(self) -> Dict[str, Any]:
+        try:
+            payload = json.loads(self.payload or "{}")
+        except Exception:
+            payload = {}
         return {
             "id": self.id,
             "code": self.code,
@@ -1445,6 +1451,7 @@ class TrackedPrediction(Base):
             "secondary_eval_price": self.secondary_eval_price,
             "secondary_status": self.secondary_status,
             "screening_tag": self.screening_tag,
+            "payload": payload if isinstance(payload, dict) else {},
             "created_at": self.created_at.isoformat() if self.created_at else None
         }
 
@@ -2320,6 +2327,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             columns_to_add.append("ADD COLUMN secondary_eval_price FLOAT")
         if "secondary_status" not in existing:
             columns_to_add.append("ADD COLUMN secondary_status VARCHAR(20)")
+        if "payload" not in existing:
+            columns_to_add.append("ADD COLUMN payload TEXT DEFAULT '{}'")
             
         if not columns_to_add:
             return
@@ -3831,7 +3840,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         short_term_prediction: str,
         mid_term_prediction: str,
         reason: str,
-        screening_tag: Optional[str] = None
+        screening_tag: Optional[str] = None,
+        payload: Optional[Dict[str, Any]] = None,
     ) -> TrackedPrediction:
         """
         添加预测追踪记录
@@ -3855,7 +3865,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 short_term_prediction=short_term_prediction,
                 mid_term_prediction=mid_term_prediction,
                 reason=reason,
-                screening_tag=screening_tag
+                screening_tag=screening_tag,
+                payload=json.dumps(payload or {}, ensure_ascii=False, default=str),
             )
             session.add(record)
             session.commit()
@@ -3909,6 +3920,21 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             record.secondary_eval_date = datetime.now()
             record.secondary_eval_price = eval_price
             record.secondary_status = secondary_status
+            session.commit()
+            session.refresh(record)
+            return record
+
+    def update_tracked_prediction_payload(
+        self,
+        prediction_id: int,
+        payload: Dict[str, Any],
+    ) -> Optional[TrackedPrediction]:
+        """覆盖结构化预测/验证快照。"""
+        with self.get_session() as session:
+            record = session.query(TrackedPrediction).filter(TrackedPrediction.id == prediction_id).first()
+            if not record:
+                return None
+            record.payload = json.dumps(payload or {}, ensure_ascii=False, default=str)
             session.commit()
             session.refresh(record)
             return record

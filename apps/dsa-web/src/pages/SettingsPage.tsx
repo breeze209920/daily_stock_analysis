@@ -13,6 +13,7 @@ import { StockCategoryManager } from '../components/category';
 import {
   AuthSettingsCard,
   ChangePasswordCard,
+  ConsoleWatermarkCard,
   GenerationBackendStatusPanel,
   IntelligentImport,
   LLMChannelEditor,
@@ -1051,6 +1052,7 @@ const SettingsPage: React.FC = () => {
     'LITELLM_MODEL',
     'AGENT_LITELLM_MODEL',
     'LITELLM_FALLBACK_MODELS',
+    'AGENT_LITELLM_FALLBACK_MODELS',
     'AIHUBMIX_KEY',
     'DEEPSEEK_API_KEY',
     'DEEPSEEK_API_KEYS',
@@ -1699,7 +1701,7 @@ const SettingsPage: React.FC = () => {
                       {t('settings.versionWebui')}
                     </p>
                     <p className="mt-2 break-all font-mono text-sm text-foreground">
-                      {WEB_BUILD_INFO.version}
+                      Ver {WEB_BUILD_INFO.version}
                     </p>
                   </div>
                   <div className="rounded-2xl border settings-border bg-background/40 px-4 py-3">
@@ -1817,6 +1819,7 @@ const SettingsPage: React.FC = () => {
                 ) : null}
               </SettingsSectionCard>
             ) : null}
+            {activeCategory === 'system' ? <ConsoleWatermarkCard /> : null}
             {activeCategory === 'system' ? (
               <SettingsSectionCard
                 title={t('settings.configBackup')}

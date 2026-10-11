@@ -574,11 +574,18 @@ def _llm_pending_key(call_type: Any, provider: Any, model: Any) -> str:
 
 
 def _flow_status_for_success(success: bool, *, fallback: bool = False, skipped: bool = False) -> str:
+    """单次尝试的流程状态。
+
+    注意：「降级回退」由 fallback 边 + 分组聚合表达，**不在单次尝试上降级**。
+    一次成功的兜底尝试同样是「成功拿到数据」；若在节点上标成 fallback，前端按
+    「失败 + 降级」聚合会把整组判为「失败」（实例：筹码结构 AkshareFetcher 失败 +
+    LocalKlineEstimate 兜底成功 → 整组显示失败），与「数据已获取」的事实不符。
+    `fallback` 参数仅为兼容既有调用签名保留。
+    """
+    _ = fallback
     if skipped:
         return "skipped"
-    if success:
-        return "fallback" if fallback else "success"
-    return "failed"
+    return "success" if success else "failed"
 
 
 def _started_at_from_end_and_duration(end: Any, duration_ms: Optional[int]) -> Optional[str]:

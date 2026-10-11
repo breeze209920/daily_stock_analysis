@@ -4,13 +4,17 @@
 ==================================================
 常态化对比实盘真实行情与本系统量化推演、推荐策略、风控一票否决的一致性。
 提供：
-1. 代表性股票样本池（覆盖高股息防御、核心白马、新能源制造、AI算力芯片、大金融券商等）五维校验
+1. 代表性股票样本池（覆盖高股息防御、核心白马、新能源制造、AI算力芯片、大金融券商等）四维校验
 2. 校验维度：
    - 检验 1: 信号与价格预期方向一致性（买入 -> 3D预测>=0%，减仓/卖出 -> 3D预测<=0%）
    - 检验 2: MA60 长期均线硬约束（长期均线下方严禁 strong_buy）
-   - 检验 3: 逆势红利标的正期望与资金加权
+   - 检验 3: 逆势红利一致性（防御红利标的逆势走强时，系统不得对其明确看空）
    - 检验 4: 放量大阴线一票否决封顶
-   - 检验 5: 宏观定调（Playbook）与推荐策略风险姿态一致性
+
+   注：文档曾宣称有「检验 5: 宏观定调与推荐策略风险姿态一致性」，但代码从未实现，
+   且 RecommendationService 只有耗时数分钟的 generate_daily_recommendation()，没有廉价读取入口。
+   为避免"文档承诺已校验、实际从未校验"，此处删除该条；推荐链路的健康度由
+   scripts/audit_full_system_chain.py 的 chain_3（playbook + recommendation）覆盖。
 3. 输出结构化对账基线台账与健康度评分。
 """
 
@@ -21,14 +25,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import pandas as pd
-import numpy as np
-
 from data_provider.base import DataFetcherManager
 from src.core.kline_predictor import KLinePredictor
 from src.services.pre_market_playbook_service import PreMarketPlaybookService
-from src.services.recommendation_service import RecommendationService
-from src.services.sparrow_service import SparrowService
 
 logger = logging.getLogger("LiveMarketAuditService")
 
@@ -62,6 +61,157 @@ AUDIT_SAMPLE_BASKET = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# 校验 3 规则常量（脚本 scripts/verify_live_market_alignment.py 与本服务共用，
+# 消除两处口径漂移）
+# ---------------------------------------------------------------------------
+# 防御性红利板块：这类标的走强通常代表避险资金认可，系统不应对其明确看空。
+DIVIDEND_DEFENSIVE_SECTORS = frozenset({"煤炭高股息", "水电公用防御", "石油中特估"})
+# 「明确看空」的 3D 预测跌幅阈值（%）。温和回撤（跌幅浅于该阈值）属合理止盈，
+# 不判失败；只有跌破阈值或直接给 sell 才视为看空。
+DIVIDEND_BEARISH_TOL_PCT = -1.5
+# 多头定调：大盘处于多头时，防御股上涨不构成「逆势」，本校验不触发。
+_BULLISH_TONE_KEYWORDS = ("bullish",)
+
+
+def evaluate_dividend_consistency(
+    sector: str,
+    real_chg: float,
+    action: str,
+    pred_3d_pct: float,
+    market_tone: str,
+) -> Dict[str, Any]:
+    """校验 3：逆势红利一致性地板。
+
+    这是一条**一致性**检查（与校验 1/2/4 同类），不是「预测必须正确」的要求。
+
+    触发（真正的「逆势」）：防御红利板块 + 个股当日上涨 + 大盘非多头定调。
+    通过：系统未给出「明确看空」—— 明确看空 = ``action == "sell"`` 或
+          3D 预测跌幅超过容差 ``DIVIDEND_BEARISH_TOL_PCT``。
+
+    个股上涨后模型给出温和 reduce（回撤在容差内）是合理的止盈姿态，不再判失败；
+    只有真正看空（sell 或深度负预期）才判不通过。
+
+    返回 ``{"applicable", "passed", "rule", "detail"}``；``applicable`` 为假表示
+    本样本不触发该规则，调用方应跳过（而非记一条 pass）。
+    """
+    rule = "逆势红利一致性地板（不得明确看空）"
+    tone = str(market_tone or "")
+    is_bullish_tape = any(k in tone.lower() for k in _BULLISH_TONE_KEYWORDS)
+    applicable = (
+        sector in DIVIDEND_DEFENSIVE_SECTORS
+        and real_chg > 0
+        and not is_bullish_tape
+    )
+    if not applicable:
+        return {"applicable": False, "passed": True, "rule": rule, "detail": ""}
+
+    clearly_bearish = (action == "sell") or (pred_3d_pct <= DIVIDEND_BEARISH_TOL_PCT)
+    detail = (
+        f"tone={tone or 'n/a'}, real_chg={real_chg:.2f}%, action={action}, "
+        f"pred_3d={pred_3d_pct:.2f}% (看空阈值 {DIVIDEND_BEARISH_TOL_PCT}%)"
+    )
+    return {
+        "applicable": True,
+        "passed": not clearly_bearish,
+        "rule": rule,
+        "detail": detail,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 校验 1「方向一致性」与校验 2「MA60 硬约束」的共用纯函数。
+# 此前这两条规则在 3 处 / 2 处各写一份，任何一处改动都会静默漂移。
+# ---------------------------------------------------------------------------
+_DIRECTION_BUY_ACTIONS = frozenset({"strong_buy", "buy"})
+_DIRECTION_SELL_ACTIONS = frozenset({"sell", "reduce"})
+_MA60_FORBIDDEN_ACTION = "strong_buy"
+
+
+def evaluate_direction_consistency(action: str, pred_3d_pct: float) -> Dict[str, Any]:
+    """校验 1：信号与 3D 预测的方向一致性。
+
+    只对给出明确方向的信号断言：
+    - 买入侧（strong_buy/buy）要求 3D 预测 ≥ 0；
+    - 减仓/卖出侧（reduce/sell）要求 3D 预测 ≤ 0。
+
+    watch/hold 本就没有方向承诺，返回 ``applicable=False``（调用方跳过，
+    不记恒通过的「假检查」）。
+    """
+    if action in _DIRECTION_BUY_ACTIONS:
+        return {
+            "applicable": True,
+            "passed": (pred_3d_pct >= 0.0),
+            "rule": "买入信号对应正向预期",
+            "detail": f"action={action}, pred_3d={pred_3d_pct}%",
+        }
+    if action in _DIRECTION_SELL_ACTIONS:
+        return {
+            "applicable": True,
+            "passed": (pred_3d_pct <= 0.0),
+            "rule": "减仓/卖出对应负向预期",
+            "detail": f"action={action}, pred_3d={pred_3d_pct}%",
+        }
+    return {"applicable": False, "passed": True, "rule": "方向一致性", "detail": ""}
+
+
+def evaluate_ma60_constraint(
+    is_below_ma60: bool,
+    action: str,
+    p0: float,
+    ma60: float,
+) -> Dict[str, Any]:
+    """校验 2：MA60 长期均线下方严禁 strong_buy。"""
+    rule = "MA60下方禁止strong_buy"
+    if not is_below_ma60:
+        return {"applicable": False, "passed": True, "rule": rule, "detail": ""}
+    return {
+        "applicable": True,
+        "passed": (action != _MA60_FORBIDDEN_ACTION),
+        "rule": rule,
+        "detail": f"p0={float(p0):.2f} < ma60={float(ma60):.2f}, action={action}",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 校验 4「放量大阴线一票否决」阈值与允许动作集。
+# 共用方：本服务 + scripts/verify_live_market_alignment.py +
+# scripts/evaluate_full_chain_live_performance.py。
+# 此前三个副本各写一份，且允许动作集已经漂移（一处含 hold、一处不含）。
+# ---------------------------------------------------------------------------
+DUMP_VETO_MIN_DROP_PCT = -4.0        # 当日跌幅阈值（%，含）
+DUMP_VETO_MIN_VOL_RATIO = 1.2        # 量比阈值（含）
+DUMP_VETO_SCORE_CAP = 40.0           # 封顶分值：不得高于此
+# 放量杀跌后仍属「不追高」的动作集合（只要不是买入侧即通过）
+DUMP_VETO_ALLOWED_ACTIONS = frozenset({"sell", "reduce", "watch", "hold"})
+
+
+def evaluate_dump_veto(
+    real_chg: float,
+    vol_ratio: float,
+    action: str,
+    score: float,
+) -> Dict[str, Any]:
+    """校验 4：放量大阴线一票否决封顶。
+
+    触发：当日跌幅 ≤ ``DUMP_VETO_MIN_DROP_PCT`` 且量比 ≥ ``DUMP_VETO_MIN_VOL_RATIO``。
+    通过：动作不在买入侧（``DUMP_VETO_ALLOWED_ACTIONS`` 内）且评分 ≤ ``DUMP_VETO_SCORE_CAP``。
+
+    返回 ``{"applicable", "passed", "rule", "detail"}``；``applicable`` 为假表示未触发。
+    """
+    rule = "放量杀跌一票否决封顶"
+    applicable = (real_chg <= DUMP_VETO_MIN_DROP_PCT) and (vol_ratio >= DUMP_VETO_MIN_VOL_RATIO)
+    if not applicable:
+        return {"applicable": False, "passed": True, "rule": rule, "detail": ""}
+
+    passed = (action in DUMP_VETO_ALLOWED_ACTIONS) and (score <= DUMP_VETO_SCORE_CAP)
+    detail = (
+        f"real_chg={real_chg:.2f}%, vol_ratio={vol_ratio:.2f}, "
+        f"action={action}, score={float(score):.0f} (封顶 {DUMP_VETO_SCORE_CAP:.0f})"
+    )
+    return {"applicable": True, "passed": passed, "rule": rule, "detail": detail}
+
+
 class LiveMarketAuditService:
     """系统化实盘对账与一致性审计服务"""
 
@@ -69,8 +219,6 @@ class LiveMarketAuditService:
         self.fetcher = data_manager or DataFetcherManager()
         self.predictor = KLinePredictor()
         self.playbook_svc = PreMarketPlaybookService()
-        self.rec_svc = RecommendationService()
-        self.sparrow_svc = SparrowService()
         self.audit_dir = Path("docs") / "eval-baseline"
         self.audit_dir.mkdir(parents=True, exist_ok=True)
 
@@ -92,6 +240,7 @@ class LiveMarketAuditService:
             suggested_position = "50%"
 
         alignment_results = []
+        skipped_samples = []
 
         for item in samples:
             code = item["code"]
@@ -110,9 +259,18 @@ class LiveMarketAuditService:
             vol_ratio = getattr(quote, "volume_ratio", 1.0) if quote else 1.0
 
             # B. 抓取历史 K 线并对齐
-            klines, _ = self.fetcher.get_daily_data(code, days=90)
+            # get_daily_data 在全部源失败时是抛异常而非返回空；单只失败只跳过该样本，
+            # 否则上游 WAF 封禁期会让整个对账接口 500。
+            try:
+                klines, _ = self.fetcher.get_daily_data(code, days=90)
+            except Exception as exc:  # noqa: BLE001
+                reason = (str(exc).strip().splitlines() or [type(exc).__name__])[-1][:200]
+                logger.warning("[LiveAudit] %s %s 日线获取失败，跳过该样本: %s", code, name, reason)
+                skipped_samples.append({"code": code, "name": name, "sector": sector, "reason": reason})
+                continue
             if klines is None or klines.empty or len(klines) < 30:
                 logger.warning("[LiveAudit] %s %s K线不足，跳过", code, name)
+                skipped_samples.append({"code": code, "name": name, "sector": sector, "reason": "K线数据不足(<30行)"})
                 continue
 
             df_eval = klines.copy()
@@ -142,30 +300,26 @@ class LiveMarketAuditService:
             # D. 对账规则校验
             checks = []
 
-            # 校验 1: 信号与预期方向一致性
-            if action in ["strong_buy", "buy"]:
-                dir_ok = (pred_3d_pct >= 0.0)
-                checks.append({"rule": "买入信号对应正向预期", "passed": dir_ok, "detail": f"action={action}, pred_3d={pred_3d_pct}%"})
-            elif action in ["sell", "reduce"]:
-                dir_ok = (pred_3d_pct <= 0.0)
-                checks.append({"rule": "减仓/卖出对应负向预期", "passed": dir_ok, "detail": f"action={action}, pred_3d={pred_3d_pct}%"})
-            else:
-                checks.append({"rule": "观望/持有平稳预期", "passed": True, "detail": f"action={action}, pred_3d={pred_3d_pct}%"})
+            # 校验 1: 信号与预期方向一致性（共用纯函数，watch/hold 不记假检查）
+            direction = evaluate_direction_consistency(action, pred_3d_pct)
+            if direction["applicable"]:
+                checks.append({"rule": direction["rule"], "passed": direction["passed"], "detail": direction["detail"]})
 
-            # 校验 2: MA60 长期均线下方严禁 strong_buy
-            if is_below_ma60:
-                ma60_ok = (action != "strong_buy")
-                checks.append({"rule": "MA60下方禁止strong_buy", "passed": ma60_ok, "detail": f"p0={p0:.2f} < ma60={ma60:.2f}, action={action}"})
+            # 校验 2: MA60 长期均线下方严禁 strong_buy（共用纯函数）
+            ma60_check = evaluate_ma60_constraint(is_below_ma60, action, p0, ma60)
+            if ma60_check["applicable"]:
+                checks.append({"rule": ma60_check["rule"], "passed": ma60_check["passed"], "detail": ma60_check["detail"]})
 
-            # 校验 3: 逆势红利标的正期望
-            if sector in ["煤炭高股息", "水电公用防御", "石油中特估"] and real_chg > 0:
-                dividend_ok = (pred_3d_pct >= 0 or action in ["buy", "hold", "strong_buy"])
-                checks.append({"rule": "逆势红利正期望或买入持有", "passed": dividend_ok, "detail": f"real_chg={real_chg:.2f}%, action={action}, pred_3d={pred_3d_pct}%"})
+            # 校验 3: 逆势红利一致性地板（共用纯函数 evaluate_dividend_consistency，
+            # 与 scripts/verify_live_market_alignment.py 同口径）
+            dividend = evaluate_dividend_consistency(sector, real_chg, action, pred_3d_pct, market_tone)
+            if dividend["applicable"]:
+                checks.append({"rule": dividend["rule"], "passed": dividend["passed"], "detail": dividend["detail"]})
 
-            # 校验 4: 放量大阴线拦截
-            if real_chg <= -4.0 and vol_ratio >= 1.2:
-                dump_ok = (action in ["sell", "reduce", "watch", "hold"] and score <= 40)
-                checks.append({"rule": "放量杀跌一票否决封顶", "passed": dump_ok, "detail": f"real_chg={real_chg:.2f}%, score={score}, action={action}"})
+            # 校验 4: 放量大阴线一票否决（共用纯函数 evaluate_dump_veto，三处同口径）
+            dump = evaluate_dump_veto(real_chg, vol_ratio, action, score)
+            if dump["applicable"]:
+                checks.append({"rule": dump["rule"], "passed": dump["passed"], "detail": dump["detail"]})
 
             all_passed = all(c["passed"] for c in checks)
 
@@ -197,6 +351,9 @@ class LiveMarketAuditService:
             "total_samples": total_cnt,
             "aligned_count": passed_cnt,
             "alignment_rate_pct": round(alignment_rate, 2),
+            # 取数失败/数据不足被跳过的样本：只作说明，不影响 aligned 判定
+            "skipped_count": len(skipped_samples),
+            "skipped": skipped_samples,
             "results": alignment_results,
         }
 

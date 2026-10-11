@@ -388,6 +388,64 @@ def test_system_config_api_adapter_reads_and_writes_only_the_current_user(
         assert get_config().stock_list == ["600519", "300750", "002594"]
 
 
+def test_user_can_save_llm_channel_keys_with_submitted_channel_list(
+    platform_env: tuple[StockPlatformDatabase, PlatformUserDatabaseManager],
+) -> None:
+    """首次保存渠道配置时，渠道键应随本次提交的 LLM_CHANNELS 一并放行。
+
+    回归：validate() 曾只用「已保存」的 LLM_CHANNELS 判定渠道键归属，
+    用户存储为空时会把 LLM_<CHANNEL>_* 全部误判为 not_user_editable，
+    而 update_settings() 用的是合并后的视图，二者语义不一致。
+    """
+    database, _user_databases = platform_env
+    users = PlatformUserService(database)
+    first = users.bootstrap(username="channel-owner", password="password123")
+    config = PlatformUserSystemConfigService(int(first.id))
+
+    validation = config.validate(
+        items=[
+            {"key": "LLM_CHANNELS", "value": "deepseek"},
+            {"key": "LLM_DEEPSEEK_PROTOCOL", "value": "deepseek"},
+            {"key": "LLM_DEEPSEEK_BASE_URL", "value": "https://api.deepseek.com"},
+            {"key": "LLM_DEEPSEEK_ENABLED", "value": "true"},
+            {"key": "LLM_DEEPSEEK_API_KEY", "value": "sk-test-deepseek"},
+            {"key": "LLM_DEEPSEEK_MODELS", "value": "deepseek-v4-flash,deepseek-v4-pro"},
+        ]
+    )
+    rejected = {
+        issue["key"]
+        for issue in validation["issues"]
+        if issue["code"] == "not_user_editable"
+    }
+    assert rejected == set(), validation["issues"]
+
+    # 未在 LLM_CHANNELS 中声明的渠道仍应被拒绝
+    orphan = config.validate(items=[{"key": "LLM_OPENAI_MODELS", "value": "gpt-5.5"}])
+    assert any(
+        issue["key"] == "LLM_OPENAI_MODELS" and issue["code"] == "not_user_editable"
+        for issue in orphan["issues"]
+    )
+
+
+def test_vision_model_is_user_editable(
+    platform_env: tuple[StockPlatformDatabase, PlatformUserDatabaseManager],
+) -> None:
+    """VISION_MODEL 是一等运行时键，不应被判定为不可编辑。
+
+    回归：VISION_MODEL 曾未在 config_registry 注册，恒被判 not_user_editable。
+    """
+    database, _user_databases = platform_env
+    users = PlatformUserService(database)
+    first = users.bootstrap(username="vision-owner", password="password123")
+    config = PlatformUserSystemConfigService(int(first.id))
+
+    validation = config.validate(items=[{"key": "VISION_MODEL", "value": "openai/gpt-5.5"}])
+    assert not any(
+        issue["key"] == "VISION_MODEL" and issue["code"] == "not_user_editable"
+        for issue in validation["issues"]
+    ), validation["issues"]
+
+
 def test_system_config_http_endpoints_never_fall_back_to_the_main_account(
     platform_env: tuple[StockPlatformDatabase, PlatformUserDatabaseManager],
     monkeypatch: pytest.MonkeyPatch,
@@ -552,6 +610,31 @@ def test_second_platform_login_invalidates_the_first_session(
         "/api/v1/platform/auth/heartbeat",
         headers=headers,
     ).status_code == 401
+
+
+def test_platform_heartbeat_report_is_throttled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STOCK_PLATFORM_HEARTBEAT_REPORT_INTERVAL_SECONDS", "60")
+    platform_auth_module._HEARTBEAT_LAST_SENT.clear()
+
+    first = asyncio.run(
+        platform_auth_module._should_report_heartbeat(
+            user_id=7,
+            machine_code="STOCK-HEARTBEAT-THROTTLE-0001",
+            app_code="STOCK",
+        )
+    )
+    second = asyncio.run(
+        platform_auth_module._should_report_heartbeat(
+            user_id=7,
+            machine_code="STOCK-HEARTBEAT-THROTTLE-0001",
+            app_code="STOCK",
+        )
+    )
+
+    assert first is True
+    assert second is False
 
 
 def test_password_change_keeps_the_current_session_active(

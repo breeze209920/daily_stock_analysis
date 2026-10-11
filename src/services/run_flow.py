@@ -61,14 +61,23 @@ _DATA_TYPE_TO_BLOCK_KEY = {
     "chip": "chip",
 }
 
+# ContextFieldStatus → 运行拓扑状态。
+# 与数据质量口径对齐（analysis_context_builder._STATUS_SCORES：
+# AVAILABLE=100 / PARTIAL=75 / ESTIMATED=75 / NOT_SUPPORTED=70 均属「可用」，
+# 只有 FALLBACK=65 / STALE=50 / MISSING=35 / FETCH_FAILED=25 才构成降级）：
+# partial / not_supported / estimated 仅表示「部分字段缺失或该市场不支持」，
+# 块仍产出可用数据，故映射为 success——明细里的 warnings / missing_reasons 不丢。
+# 历史问题：partial 曾映射为 degraded，而技术面块只要有「盘中实时价覆盖」就必然
+# partial（设计内正常行为），导致 ContextPack 节点每次运行都显示「部分降级」，
+# 与 data_quality=91/good 自相矛盾。
 _CONTEXT_STATUS_TO_FLOW = {
     "available": "success",
+    "partial": "success",
+    "not_supported": "success",
+    "estimated": "success",
     "fallback": "fallback",
-    "partial": "degraded",
     "stale": "degraded",
-    "estimated": "degraded",
     "missing": "skipped",
-    "not_supported": "skipped",
     "fetch_failed": "failed",
 }
 

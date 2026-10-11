@@ -1,21 +1,21 @@
 {
-  "audit_timestamp": "2026-08-19T13:38:03.687703",
+  "audit_timestamp": "2026-10-08T23:42:48.465323",
   "chain_1_data_providers": {
     "a50": {
       "ok": true,
       "data": {
-        "symbol": "CHA50CFD",
+        "symbol": "CN",
         "name": "富时中国A50期指",
-        "price": 14705.11,
-        "change_pct": -2.57,
-        "change_val": -387.89,
-        "open": 15097.0,
-        "high": 15108.0,
-        "low": 14686.0,
-        "prev_close": 15093.0,
-        "updated_at": "2026-08-19 13:38:06",
-        "source": "sina_futures",
-        "is_fallback": false
+        "price": 12500.0,
+        "change_pct": 0.0,
+        "change_val": 0.0,
+        "high": 12550.0,
+        "low": 12480.0,
+        "open": 12500.0,
+        "prev_close": 12500.0,
+        "updated_at": "2026-10-08 23:42:57",
+        "source": "fallback_baseline",
+        "is_fallback": true
       }
     },
     "northbound": {
@@ -39,7 +39,7 @@
       "evaluate_ok": true,
       "paths_ok": true,
       "intraday_ok": true,
-      "drift_pct": 0.3525
+      "drift_pct": 0.352
     },
     "boundary_empty": {
       "evaluate_handled": true,
@@ -53,38 +53,39 @@
   "chain_3_business_services": {
     "playbook": {
       "ok": true,
-      "market_tone": "bearish_defense",
+      "market_tone": "neutral_oscillation",
       "min_cash_ratio": 30,
       "scenarios_count": 0
     },
     "recommendation": {
       "ok": true,
-      "stocks_count": 0,
-      "source": "empty",
+      "stocks_count": 3,
+      "source": "scan",
       "market_overview": true
     },
     "sparrow": {
-      "ok": true,
+      "ok": false,
       "candidates_count": 0,
-      "regime": "neutral"
+      "regime": null,
+      "note": "batch_screening_moved_to_screening_service"
     }
   },
   "chain_4_api_endpoints": {
     "playbook_endpoints": {
-      "today_status": 200,
-      "today_ok": true,
-      "history_status": 200,
-      "history_ok": true
+      "today_status": 401,
+      "today_ok": false,
+      "history_status": 401,
+      "history_ok": false
     },
     "recommendation_endpoints": {
-      "daily_status": 200,
-      "daily_ok": true,
-      "picks_status": 200,
-      "picks_ok": true
+      "daily_status": 401,
+      "daily_ok": false,
+      "picks_status": 401,
+      "picks_ok": false
     },
     "screening_endpoint": {
-      "status": 200,
-      "ok": true
+      "status": 401,
+      "ok": false
     }
   }
 }

@@ -95,6 +95,8 @@ export const AuthorizationCapsule: React.FC = () => {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordChanged, setPasswordChanged] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
+  // 改密前强制进入「核对新密码」步骤，避免漏输字符后被静默保存
+  const [passwordVerifyPending, setPasswordVerifyPending] = useState(false);
 
   const loadDetail = useCallback(async (refresh = false) => {
     setLoading(true);
@@ -144,6 +146,7 @@ export const AuthorizationCapsule: React.FC = () => {
     setConfirmPassword('');
     setPasswordError(null);
     setPasswordChanged(false);
+    setPasswordVerifyPending(false);
     setOpen(false);
     setPasswordOpen(true);
   }, []);
@@ -170,6 +173,12 @@ export const AuthorizationCapsule: React.FC = () => {
       return;
     }
 
+    // 校验通过后不直接提交，先展示明文供用户逐字核对
+    setPasswordVerifyPending(true);
+  }, [confirmPassword, currentPassword, newPassword, t]);
+
+  const handleConfirmedChangePassword = useCallback(async () => {
+    setPasswordError(null);
     setChangingPassword(true);
     try {
       await platformApi.changePassword(currentPassword, newPassword);
@@ -177,15 +186,17 @@ export const AuthorizationCapsule: React.FC = () => {
       setNewPassword('');
       setConfirmPassword('');
       setPasswordChanged(true);
+      setPasswordVerifyPending(false);
       await auth?.refreshStatus();
     } catch (err) {
       setPasswordError(
         getParsedApiError(err).message || t('authorization.passwordChangeFailed'),
       );
+      setPasswordVerifyPending(false);
     } finally {
       setChangingPassword(false);
     }
-  }, [auth, confirmPassword, currentPassword, newPassword, t]);
+  }, [auth, currentPassword, newPassword, t]);
 
   if (!auth || (!platformEnabled && !accessInfo)) {
     return null;
@@ -445,10 +456,51 @@ export const AuthorizationCapsule: React.FC = () => {
 
       <Modal
         open={passwordOpen}
-        onCancel={() => setPasswordOpen(false)}
+        onCancel={() => { setPasswordOpen(false); setPasswordVerifyPending(false); }}
         title={t('authorization.changePasswordTitle')}
         footer={null}
       >
+        {passwordVerifyPending ? (
+          <div className="space-y-4">
+            <div className="space-y-3 rounded-xl border border-warning/40 bg-warning/5 p-4">
+              <p className="text-sm font-semibold text-foreground">{t('common.passwordVerifyTitle')}</p>
+              <p className="text-xs leading-5 text-muted-text">{t('common.passwordVerifyHint')}</p>
+              <div className="flex flex-wrap items-baseline gap-2 rounded-lg border border-border/50 bg-background/60 px-3 py-2">
+                <span className="break-all font-mono text-base font-bold text-foreground">{newPassword}</span>
+                <span className="text-xs text-muted-text">
+                  {t('common.passwordVerifyLength', { count: newPassword.length })}
+                </span>
+              </div>
+            </div>
+
+            {passwordError ? (
+              <InlineAlert
+                title={t('authorization.passwordChangeFailed')}
+                message={passwordError}
+                variant="danger"
+              />
+            ) : null}
+
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setPasswordVerifyPending(false)}
+                disabled={changingPassword}
+              >
+                {t('common.passwordVerifyBack')}
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                onClick={handleConfirmedChangePassword}
+                isLoading={changingPassword}
+              >
+                {t('common.passwordVerifyConfirm')}
+              </Button>
+            </div>
+          </div>
+        ) : (
         <form className="space-y-4" onSubmit={handleChangePassword}>
           <Input
             id="authorization-current-password"
@@ -512,6 +564,7 @@ export const AuthorizationCapsule: React.FC = () => {
             </Button>
           </div>
         </form>
+        )}
       </Modal>
     </>
   );

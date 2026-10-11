@@ -7,10 +7,10 @@ from src.core.backtest.engine import VectorBTBacktestEngine
 
 class MACDCrossStrategy:
     """
-    基础量化策略：MACD 金叉死叉策略
+    基础量化策略：MACD 金叉死叉策略（默认参数锁定 10-20-7）
     """
 
-    def __init__(self, fast_window: int = 12, slow_window: int = 26, signal_window: int = 9):
+    def __init__(self, fast_window: int = 10, slow_window: int = 20, signal_window: int = 7):
         self.fast = fast_window
         self.slow = slow_window
         self.signal = signal_window

@@ -102,10 +102,17 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
       drag={!isOpen}
       dragControls={dragControls}
       dragConstraints={{ left: 0, right: window.innerWidth - 60, top: 0, bottom: window.innerHeight - 60 }}
+      /**
+       * 展开态高度必须「连底部偏移一起」算进 85vh：
+       * 面板锚在 bottom（手机 4.5rem / 桌面 3rem，均含底部导航栏避让），若 max-height 仍写 85vh，
+       * 则「面板高 + 底部偏移」会超过视口，矮屏/窄屏上面板被顶出屏幕（内容挤出来）。
+       * 故 max-height = 85vh - 底部偏移 - safe-area，保证整体占地不超过 85vh，宽窄屏表现一致。
+       * 注：不用 dvh——老浏览器不支持时整条 max-height 会被丢弃，反而失去上限；vh 计算始终有效。
+       */
       className={`fixed z-[88] right-6 transition-all duration-300 ${
         !isOpen
-          ? 'bottom-[calc(10.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing'
-          : 'bottom-[calc(3rem+env(safe-area-inset-bottom))] w-[440px] max-w-[92vw] max-h-[85vh] rounded-2xl bg-card/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-primary/30 shadow-2xl flex flex-col overflow-hidden'
+          ? 'bottom-[calc(13.75rem+env(safe-area-inset-bottom))] lg:bottom-[calc(10.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing'
+          : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(3rem+env(safe-area-inset-bottom))] w-[440px] max-w-[92vw] max-h-[calc(85vh-4.5rem-env(safe-area-inset-bottom))] lg:max-h-[calc(85vh-3rem-env(safe-area-inset-bottom))] rounded-2xl bg-card/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-primary/30 shadow-2xl flex flex-col overflow-hidden'
       }`}
       style={{ opacity, touchAction: !isOpen ? 'none' : 'auto' }}
     >

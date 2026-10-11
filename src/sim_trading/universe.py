@@ -25,8 +25,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
+
+import pandas as pd
 
 from src.sim_trading.entry_timing import rank_candidate_timing
 
@@ -41,6 +45,69 @@ DEFAULT_MAX_AMPLITUDE_PCT = float(os.getenv("SIM_TRADING_MAX_AMPLITUDE_PCT", "8.
 DEFAULT_MAX_TURNOVER_RATE = float(os.getenv("SIM_TRADING_MAX_TURNOVER_RATE", "15.0"))
 DEFAULT_MAX_CHANGE_PCT = float(os.getenv("SIM_TRADING_MAX_CHANGE_PCT", "9.5"))
 MAX_SNAPSHOT_AGE_DAYS = float(os.getenv("SIM_TRADING_SNAPSHOT_MAX_AGE_DAYS", "7"))
+# 预测因子精排：先按原分取前 N 名，再对前 N 名计算隔日预测因子重排。
+# 冷启动耗时 ≈ N × 单只预测耗时（面板口径每只约数秒~数十秒，之后命中 120s 进程内 + 5min
+# 服务缓存），故 N 越小越省。取 20 而非「股票池 + 2」的原因：阶段二的空间硬过滤实测会
+# 剔除前 N 名中约 25~30%（现价已贴近预测高位的标的），若只预筛 12 名，剔除后恰好压线在
+# 9~10 只；且 Kronos 非确定性（temperature/sample_count 采样）会让边界标的在保留/排除间
+# 翻转，故留约 2 倍余量取 20。取 N 的下限由 ``max(PRED_PRESELECT, limit)`` 保证：
+# 股票池调大时自动跟随。
+PRED_PRESELECT = int(os.getenv("SIM_TRADING_PRED_PRESELECT", "20"))
+PRED_MIN_FRAME = 60
+# 空间硬过滤：现价距「预测高位（=止盈参考）」空间不足 ``MIN_UPSIDE_PCT``% 的候选**直接排除**。
+# 理由：这类标的买进去几乎立刻触及目标位止盈卖出，只贡献手续费与滑点。
+# 设为 0 或负数即关闭该过滤（回退为只按评分排序）。
+# 注意：过滤在「阶段二」（已算出预测）执行，故剔除后候选数可能少于 limit；
+# 如需补足，调大 SIM_TRADING_PRED_PRESELECT（预筛池）即可。
+MIN_UPSIDE_PCT = float(os.getenv("SIM_TRADING_MIN_UPSIDE_PCT", "1.0"))
+
+# ── 进程内缓存 ──
+# FastAPI 是单进程单事件循环：端点里同步解析 7MB 快照、或对 30 只标的重复做隔日预测，
+# 都会长时间占住 GIL，导致整站（含首页跳转）请求排队数秒。这里做两级缓存：
+#   1) 快照解析缓存（按 mtime/size 失效）
+#   2) 候选精排结果缓存（按快照签名 + 筛选参数缓存，默认 5 分钟）
+_SNAPSHOT_CACHE_LOCK = threading.Lock()
+_SNAPSHOT_CACHE: dict[str, Any] = {"signature": None, "data": None}
+_CANDIDATES_CACHE_LOCK = threading.Lock()
+_CANDIDATES_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_CANDIDATES_TTL_SECONDS = float(os.getenv("SIM_TRADING_CANDIDATES_TTL", "300") or 300.0)
+
+# ── 候选重算的两道闸（节流）──
+# 候选精排要对预筛池里每只标的跑一次隔日预测（Kronos 采样推理 + 多源日线级联），
+# 实测冷启动 24~46 秒。FastAPI 单进程单事件循环，一旦若干请求同时未命中缓存，
+# 每个都会各跑一遍完整重算，把 GIL 占满 N 倍时长，整站（含首页）一起排队。
+#   闸 1 单飞（single-flight）：同一时刻只允许一个线程真正重算，其余等待后复用结果，
+#        把 N 次重算收敛成 1 次；
+#   闸 2 过期先返回旧值 + 后台刷新（stale-while-revalidate）：请求永不等待重算，
+#        旧值最多多服务一个 TTL 周期（候选来自日级快照，本就允许这个量级的陈旧）。
+_CANDIDATES_COMPUTE_LOCK = threading.Lock()
+_CANDIDATES_REFRESH_LOCK = threading.Lock()
+_CANDIDATES_REFRESH_INFLIGHT: set[str] = set()
+_CANDIDATES_REFRESH_POOL: Optional[Any] = None
+_CANDIDATES_REFRESH_POOL_LOCK = threading.Lock()
+
+
+def _refresh_pool() -> Any:
+    """单线程后台刷新池（懒建；只用来跑候选重算，串行即可）。"""
+    global _CANDIDATES_REFRESH_POOL
+    with _CANDIDATES_REFRESH_POOL_LOCK:
+        if _CANDIDATES_REFRESH_POOL is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            _CANDIDATES_REFRESH_POOL = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="sim-candidates-refresh"
+            )
+        return _CANDIDATES_REFRESH_POOL
+
+
+def _snapshot_signature(path: Path) -> tuple[Any, ...]:
+    """(路径, mtime_ns, size)：用于判断快照文件是否已被刷新。"""
+    try:
+        stat = path.stat()
+        return (str(path), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return (str(path), None, None)
+
 
 _BAD_NAME_MARKERS = ("ST", "退", "PT")
 
@@ -59,6 +126,115 @@ def _num(value: Any, default: float = 0.0) -> float:
     except (TypeError, ValueError):
         return default
     return result if result == result else default
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def _read_warehouse_frame(code: str, days: int = 120) -> Optional[pd.DataFrame]:
+    """从本地全市场日线仓库 ``data/warehouse.duckdb`` 读取日线（毫秒级，无网络）。
+
+    仓库缺失/读取失败返回 ``None``，由调用方回退网络取数。返回 ``date`` 升序的
+    ``date/open/high/low/close/volume`` 帧。
+    """
+    try:
+        import duckdb
+        from pathlib import Path
+
+        wh = Path(__file__).resolve().parent.parent.parent / "data" / "warehouse.duckdb"
+        if not wh.is_file():
+            return None
+        conn = duckdb.connect(str(wh), read_only=True)
+        try:
+            df = conn.execute(
+                "SELECT code, trade_date AS date, open, high, low, close, volume, amount "
+                "FROM daily_bars WHERE code = ? ORDER BY trade_date DESC LIMIT ?",
+                [str(code), int(days)],
+            ).fetchdf()
+        finally:
+            conn.close()
+        if df is None or df.empty:
+            return None
+        for col in ("open", "high", "low", "close", "volume"):
+            if col in df.columns:
+                df[col] = pd.to_numeric(df[col], errors="coerce")
+        df = df.sort_values("date").reset_index(drop=True)
+        return df
+    except Exception as exc:  # noqa: BLE001 - 本地仓库不可用则回退网络取数
+        logger.warning("[sim_universe] warehouse 读取失败(%s): %s", code, exc)
+        return None
+
+
+def _next_day_prediction_for_candidate(code: str) -> Optional[dict[str, Any]]:
+    """隔日预测参考：悲观低点 / 乐观高点 / 基准收盘（供候选排序精排与时机评分）。
+
+    口径：**优先取「预测面板」的预测高低点**（``prediction_levels.fetch_levels``，与成交价、
+    买点时机评分、目标位止盈同源）；面板不可用（缺失或降级）时回退引擎 v3.9 隔日预测
+    （悲观路径低点 / 乐观路径高点）。两者都不可用返回 ``None``（fail-open，保持原分排序）。
+
+    面板口径每只标的要走一次预测链路（有 120s 进程内 + 5min 服务缓存），冷启动首轮选股
+    会比纯引擎口径慢；本函数只对预筛后的候选调用（见 ``select_candidates`` 的两段式精排）。
+    """
+    # 1) 面板口径（与前端卡片、成交价、时机评分、止盈参考一致）
+    try:
+        from src.sim_trading.prediction_levels import fetch_levels
+
+        levels = fetch_levels(code)
+        if levels and not levels.get("degraded"):
+            low = _num(levels.get("low"))
+            high = _num(levels.get("high"))
+            if low > 0 and high > 0 and high >= low:
+                base_close = _num(levels.get("base_close"))
+                return {
+                    "pred_low": low,
+                    "pred_high": high,
+                    "pred_base_close": base_close if base_close > 0 else high,
+                    "source": "panel",
+                }
+    except Exception as exc:  # noqa: BLE001 - 面板不可用时回退引擎预测
+        logger.warning("[sim_universe] %s 面板预测取数失败，回退引擎预测: %s", code, exc)
+
+    # 2) 回退：引擎 v3.9 隔日预测（悲观路径低点 / 乐观路径高点）
+    from src.core.kline_predictor import KLinePredictor
+
+    frame = _read_warehouse_frame(code, days=120)
+    if frame is None:
+        from src.sim_trading.pricing import fetch_daily_frame
+
+        frame = fetch_daily_frame(code, days=120)
+    if frame is None or not isinstance(frame, pd.DataFrame) or len(frame) < PRED_MIN_FRAME:
+        return None
+    if not {"open", "high", "low", "close", "volume"}.issubset(frame.columns):
+        return None
+    try:
+        res = KLinePredictor(rr_threshold=1.5).project_paths(
+            frame.reset_index(drop=True),
+            pred_len=1,
+            stock_code=str(code or ""),
+        )
+        pess = res.get("pessimistic")
+        opt = res.get("optimistic")
+        base = res.get("base")
+        if (
+            pess is None or opt is None or base is None
+            or pess.empty or opt.empty or base.empty
+        ):
+            return None
+        low = float(pess["low"].iloc[0])
+        high = float(opt["high"].iloc[0])
+        base_close = float(base["close"].iloc[0])
+        if low <= 0 or high <= 0 or high < low:
+            return None
+    except Exception as exc:  # noqa: BLE001 - 预测失败 fail-open 保持原分
+        logger.warning("[sim_universe] %s 隔日预测失败: %s", code, exc)
+        return None
+    return {
+        "pred_low": low,
+        "pred_high": high,
+        "pred_base_close": base_close,
+        "source": "engine",
+    }
 
 
 def _eligible(
@@ -113,8 +289,17 @@ def risk_limits(params: Optional[dict[str, Any]] = None) -> dict[str, float]:
     }
 
 
-def _rank_score(row: dict[str, Any]) -> float:
-    """综合排序分：优先严格机会/可入场，再按概率、盈亏比、趋势与价值分加权。"""
+def _rank_score(row: dict[str, Any], pred: Optional[dict[str, float]] = None) -> float:
+    """综合排序分：优先严格机会/可入场，再按概率、盈亏比、趋势与价值分加权。
+
+    ``pred`` 为隔日预测（悲观低点/乐观高点/基准收盘，默认取预测面板口径），非空时叠加预测因子：
+    - 上行空间   upside   = min((乐观high/现价 - 1)*100, 10)           -> x1.5
+    - 低位缓冲   support  = min((现价/悲观low - 1)*100, 8)             -> x1.0
+    - 预测方向   direction = sign(基准close - 现价) * 8.0              -> +-8
+    - 总加权压 +-20 分内（激进吃预测，但避免完全淹没原分）。
+    - 空间不足（现价距预测高位 < ``MIN_UPSIDE_PCT``%）的候选不在此扣分，而是由
+      ``select_candidates`` 阶段二**硬过滤直接排除**（属风控，不是加权）。
+    """
     score = 0.0
     if row.get("strict_opportunity"):
         score += 40.0
@@ -126,22 +311,121 @@ def _rank_score(row: dict[str, Any]) -> float:
     score += _num(row.get("next_day_value_score")) * 0.15
     score += min(_num(row.get("amount_yi")), 50.0) * 0.2
     score -= {"低": 0.0, "中": 4.0, "高": 8.0}.get(str(row.get("risk_level") or ""), 4.0)
+    if pred:
+        close = _num(row.get("close"))
+        if close > 0:
+            upside = min((pred["pred_high"] / close - 1.0) * 100.0, 10.0)
+            support = min((close / pred["pred_low"] - 1.0) * 100.0, 8.0)
+            direction = (
+                8.0 if pred["pred_base_close"] > close
+                else (-8.0 if pred["pred_base_close"] < close else 0.0)
+            )
+            score += _clamp(1.5 * upside + 1.0 * support + direction, -20.0, 20.0)
     return score
 
 
+def _upside_room_pct(row: dict[str, Any], pred: Optional[dict[str, Any]]) -> Optional[float]:
+    """现价距「预测高位（=止盈参考）」的空间（%）；预测缺失或现价无效时返回 ``None``。"""
+    if not pred:
+        return None
+    close = _num(row.get("close"))
+    high = _num(pred.get("pred_high"))
+    if close <= 0 or high <= 0:
+        return None
+    return (high / close - 1.0) * 100.0
+
+
+def _room_filtered_out(row: dict[str, Any], pred: Optional[dict[str, Any]]) -> bool:
+    """空间硬过滤：距预测高位空间不足 ``MIN_UPSIDE_PCT``% 则排除。
+
+    ``MIN_UPSIDE_PCT <= 0`` 表示关闭该过滤；预测取不到时 fail-open（保留候选，
+    与模块整体「预测失败不误伤」的口径一致）。
+    """
+    if MIN_UPSIDE_PCT <= 0:
+        return False
+    room = _upside_room_pct(row, pred)
+    return room is not None and room < MIN_UPSIDE_PCT
+
+
 def load_snapshot() -> Optional[dict[str, Any]]:
+    """读取每日量化快照（带 mtime/size 级进程内缓存）。
+
+    快照约 7MB / 5000+ 行，``read_text + json.loads`` 单次约 0.3s。FastAPI 是单进程
+    事件循环，端点里同步解析会把 GIL 占满，导致整站请求（含首页跳转）排队数秒；
+    而一次 ``/sim/account/auto`` 还会重复加载两次。缓存后仅在快照文件真正更新时重新解析。
+    """
     path = snapshot_path()
     if not path.exists():
         logger.warning("[sim_universe] 快照不存在：%s", path)
         return None
+    signature = _snapshot_signature(path)
+    if signature[1] is not None:
+        with _SNAPSHOT_CACHE_LOCK:
+            if _SNAPSHOT_CACHE["signature"] == signature and _SNAPSHOT_CACHE["data"] is not None:
+                return _SNAPSHOT_CACHE["data"]
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except Exception as exc:  # noqa: BLE001
         logger.warning("[sim_universe] 快照解析失败：%s", exc)
         return None
+    with _SNAPSHOT_CACHE_LOCK:
+        _SNAPSHOT_CACHE["signature"] = signature
+        _SNAPSHOT_CACHE["data"] = data
+    return data
 
 
-def select_candidates(
+def _candidates_cache_key(signature: tuple[Any, ...], **params: Any) -> str:
+    return "|".join((
+        str(signature[1]), str(signature[2]),
+        str(int(params["limit"])), str(params["min_amount_yi"]), str(params["price_range"]),
+        str(params["max_amplitude_pct"]), str(params["max_turnover_rate"]), str(params["max_change_pct"]),
+    ))
+
+
+def _schedule_candidates_refresh(cache_key: str, **params: Any) -> None:
+    """后台单飞刷新候选（同一 cache_key 同时只排一个任务）。"""
+    with _CANDIDATES_REFRESH_LOCK:
+        if cache_key in _CANDIDATES_REFRESH_INFLIGHT:
+            return
+        _CANDIDATES_REFRESH_INFLIGHT.add(cache_key)
+
+    def _run() -> None:
+        try:
+            _compute_candidates(cache_key, **params)
+        except Exception:  # noqa: BLE001 - 后台刷新失败不影响已返回的旧值
+            logger.warning("[sim_universe] 候选后台刷新失败", exc_info=True)
+        finally:
+            with _CANDIDATES_REFRESH_LOCK:
+                _CANDIDATES_REFRESH_INFLIGHT.discard(cache_key)
+
+    try:
+        _refresh_pool().submit(_run)
+    except Exception:  # noqa: BLE001 - 线程池不可用时退化为「本次不刷新」，下个请求再试
+        logger.warning("[sim_universe] 候选后台刷新排队失败，跳过本次刷新", exc_info=True)
+        with _CANDIDATES_REFRESH_LOCK:
+            _CANDIDATES_REFRESH_INFLIGHT.discard(cache_key)
+
+
+def _compute_candidates(cache_key: str, **params: Any) -> list[dict[str, Any]]:
+    """单飞重算：并发调用只会真算一次，其余线程等锁后复用同一结果。"""
+    with _CANDIDATES_COMPUTE_LOCK:
+        # 等锁期间可能已被别的线程算好，双检后再决定是否真的重算
+        with _CANDIDATES_CACHE_LOCK:
+            cached = _CANDIDATES_CACHE.get(cache_key)
+        if (
+            cached is not None
+            and _CANDIDATES_TTL_SECONDS > 0
+            and time.time() - cached[0] < _CANDIDATES_TTL_SECONDS
+        ):
+            return list(cached[1])
+        picked = _build_candidates(**params)
+        with _CANDIDATES_CACHE_LOCK:
+            _CANDIDATES_CACHE.clear()
+            _CANDIDATES_CACHE[cache_key] = (time.time(), picked)
+        return picked
+
+
+def _build_candidates(
     *,
     limit: int = DEFAULT_UNIVERSE_SIZE,
     min_amount_yi: float = DEFAULT_MIN_AMOUNT_YI,
@@ -150,7 +434,7 @@ def select_candidates(
     max_turnover_rate: float = DEFAULT_MAX_TURNOVER_RATE,
     max_change_pct: float = DEFAULT_MAX_CHANGE_PCT,
 ) -> list[dict[str, Any]]:
-    """返回按综合分排序的候选标的（含选入理由），取不到快照时返回空列表。"""
+    """候选精排的**纯计算**部分（不含缓存/节流），冷启动 24~46s，只在闸内调用。"""
     snapshot = load_snapshot()
     if not snapshot:
         return []
@@ -174,9 +458,38 @@ def select_candidates(
         scored.append((_rank_score(row), row))
     scored.sort(key=lambda item: item[0], reverse=True)
 
+    # 两段式精排：先按原分预筛前 PRED_PRESELECT，再叠加隔日预测因子重排。
+    # 预测口径取「预测面板」（与成交价/买点时机评分/目标位止盈同源），面板不可用时回退引擎；
+    # 两者都不可用返回 None -> fail-open 保持原分，避免拖慢或误伤。
+    # 阶段二同时做「空间硬过滤」：距预测高位不足 MIN_UPSIDE_PCT% 的候选直接排除。
+    enriched: list[tuple[float, dict[str, Any], Optional[dict[str, float]]]] = []
+    filtered: list[dict[str, Any]] = []
+    for _base_score, row in scored[: max(PRED_PRESELECT, max(1, int(limit)))]:
+        pred = _next_day_prediction_for_candidate(str(row.get("code")))
+        if _room_filtered_out(row, pred):
+            filtered.append(
+                {
+                    "code": str(row.get("code")),
+                    "room_pct": round(_upside_room_pct(row, pred) or 0.0, 3),
+                }
+            )
+            continue
+        enriched.append((_rank_score(row, pred), row, pred))
+    if filtered:
+        logger.info(
+            "[sim_universe] 空间硬过滤排除 %d 只（现价距预测高位 < %s%%）：%s",
+            len(filtered),
+            MIN_UPSIDE_PCT,
+            ", ".join(f"{item['code']}({item['room_pct']}%)" for item in filtered[:8]),
+        )
+    enriched.sort(key=lambda item: item[0], reverse=True)
+
     picked: list[dict[str, Any]] = []
-    for score, row in scored[: max(1, int(limit))]:
-        timing = rank_candidate_timing(row)
+    for score, row, pred in enriched[: max(1, int(limit))]:
+        row_with_pred = {**row}
+        if pred:
+            row_with_pred.update(pred)
+        timing = rank_candidate_timing(row_with_pred)
         picked.append(
             {
                 "code": str(row.get("code")),
@@ -192,6 +505,10 @@ def select_candidates(
                 # 模型预测区间（供「极值反转」策略计算相对高位/低位参考带）
                 "expected_upside_pct": _num(row.get("expected_upside_pct")),
                 "expected_downside_pct": _num(row.get("expected_downside_pct")),
+                # v3.9 隔日预测参考（悲观低点=低位吸筹带 / 乐观高点=目标位出货带）
+                "pred_low": _num(pred.get("pred_low")) if pred else 0.0,
+                "pred_high": _num(pred.get("pred_high")) if pred else 0.0,
+                "pred_base_close": _num(pred.get("pred_base_close")) if pred else 0.0,
                 "risk_level": str(row.get("risk_level") or ""),
                 "grade": str(row.get("opportunity_grade") or ""),
                 "score": round(score, 2),
@@ -202,6 +519,46 @@ def select_candidates(
             }
         )
     return picked
+
+
+def select_candidates(
+    *,
+    limit: int = DEFAULT_UNIVERSE_SIZE,
+    min_amount_yi: float = DEFAULT_MIN_AMOUNT_YI,
+    price_range: tuple[float, float] = (DEFAULT_MIN_PRICE, DEFAULT_MAX_PRICE),
+    max_amplitude_pct: float = DEFAULT_MAX_AMPLITUDE_PCT,
+    max_turnover_rate: float = DEFAULT_MAX_TURNOVER_RATE,
+    max_change_pct: float = DEFAULT_MAX_CHANGE_PCT,
+) -> list[dict[str, Any]]:
+    """返回按综合分排序的候选标的（含选入理由），取不到快照时返回空列表。
+
+    冷启动要给预筛池每只标的跑隔日预测（实测 24~46s），绝不能挂在请求路径上等待：
+    - 缓存新鲜：直接返回；
+    - 缓存过期：**先返回旧值**，同时后台单飞刷新，请求不等待（最多多服务一个 TTL 周期）；
+    - 完全无缓存（进程刚起 / 快照刚换）：同步算一次，并用单飞锁把并发请求收敛成一次重算。
+    """
+    path = snapshot_path()
+    signature = _snapshot_signature(path)
+    params: dict[str, Any] = {
+        "limit": limit,
+        "min_amount_yi": min_amount_yi,
+        "price_range": price_range,
+        "max_amplitude_pct": max_amplitude_pct,
+        "max_turnover_rate": max_turnover_rate,
+        "max_change_pct": max_change_pct,
+    }
+    cache_key = _candidates_cache_key(signature, **params)
+
+    with _CANDIDATES_CACHE_LOCK:
+        cached = _CANDIDATES_CACHE.get(cache_key)
+
+    if cached is not None and _CANDIDATES_TTL_SECONDS > 0:
+        if time.time() - cached[0] < _CANDIDATES_TTL_SECONDS:
+            return list(cached[1])
+        _schedule_candidates_refresh(cache_key, **params)
+        return list(cached[1])
+
+    return _compute_candidates(cache_key, **params)
 
 
 def snapshot_meta() -> dict[str, Any]:

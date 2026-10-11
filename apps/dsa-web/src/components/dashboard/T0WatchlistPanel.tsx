@@ -14,7 +14,7 @@ import { isQuoteStale, pickRefreshMs } from '../../utils/realtime';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
 import {
   X, Bell, BellRing, Activity, ArrowDownRight, ArrowUpRight, ChevronDown, Sparkles, Pin, PinOff,
-  Settings2, ArrowDownAZ, ArrowUpAZ,
+  Settings2, ArrowDownAZ, ArrowUpAZ, ShieldCheck, ShieldAlert, Eye,
 } from 'lucide-react';
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { motion } from 'framer-motion';
@@ -179,48 +179,67 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
   const [alertDir, setAlertDir] = useState<'above' | 'below'>('above');
   const [alertBusy, setAlertBusy] = useState(false);
   const [alertMsg, setAlertMsg] = useState<string | null>(null);
-  const alertBtnRef = useRef<HTMLButtonElement>(null);
   const alertPopupRef = useRef<HTMLDivElement>(null);
 
   // 单卡片离场%个点设置弹窗
   const [exitOpen, setExitOpen] = useState(false);
   const [exitAnchor, setExitAnchor] = useState<{ top: number; right: number } | null>(null);
   const [exitInput, setExitInput] = useState('');
-  const exitBtnRef = useRef<HTMLButtonElement>(null);
   const exitPopupRef = useRef<HTMLDivElement>(null);
 
-  const openExitPopover = (e: React.MouseEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
-    if (exitBtnRef.current) {
-      const rect = exitBtnRef.current.getBoundingClientRect();
-      setExitAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
-    }
-    setExitInput(String(exitAlertPct ?? 2.0));
-    setExitOpen((v) => !v);
-  };
+  // 卡片底部「功能设置」入口（下拉菜单：价格预警 / 离场保护 / 换手预警）
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!exitOpen) return;
     const onDocClick = (e: MouseEvent) => {
       const el = e.target as Node;
       const inPopup = exitPopupRef.current && exitPopupRef.current.contains(el);
-      const inBtn = exitBtnRef.current && exitBtnRef.current.contains(el);
-      if (!inPopup && !inBtn) setExitOpen(false);
+      if (!inPopup) setExitOpen(false);
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [exitOpen]);
 
-  const openAlert = (e: React.MouseEvent<HTMLButtonElement>) => {
+  // 点击「功能设置」菜单外关闭
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      const el = e.target as Node;
+      if (settingsBtnRef.current && settingsBtnRef.current.contains(el)) return;
+      setSettingsOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [settingsOpen]);
+
+  // 功能设置菜单项：分别打开价格预警 / 离场保护 / 换手预警弹窗
+  const openSettingsAlert = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    if (alertBtnRef.current) {
-      const rect = alertBtnRef.current.getBoundingClientRect();
-      setAlertAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
-    }
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setAlertAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
     setAlertPrice(quote?.price != null ? quote.price.toFixed(2) : '');
     setAlertDir('above');
     setAlertMsg(null);
-    setAlertOpen((v) => !v);
+    setAlertOpen(true);
+    setSettingsOpen(false);
+  };
+  const openSettingsExit = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setExitAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
+    setExitInput(String(exitAlertPct ?? 2.0));
+    setExitOpen(true);
+    setSettingsOpen(false);
+  };
+  const openSettingsTurnover = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setTurnoverAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
+    setTurnoverInput(turnoverAlertPct != null ? String(turnoverAlertPct) : '');
+    setTurnoverSettingsOpen(true);
+    setSettingsOpen(false);
   };
 
   // 点击弹窗与按钮外部关闭
@@ -229,8 +248,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
     const onDocClick = (e: MouseEvent) => {
       const el = e.target as Node;
       const inPopup = alertPopupRef.current && alertPopupRef.current.contains(el);
-      const inBtn = alertBtnRef.current && alertBtnRef.current.contains(el);
-      if (!inPopup && !inBtn) setAlertOpen(false);
+      if (!inPopup) setAlertOpen(false);
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
@@ -437,43 +455,29 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         </div>
       </div>
 
-      {/* 徽标行：预警 与 离场 越界也不换行 */}
+      {/* 徽标行：状态提示（入场/离场/观望） + 放量/空间极小，越界也不换行 */}
       <div className="relative z-10 flex flex-nowrap items-center gap-1.5 -mt-1 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
-          <button
-            ref={alertBtnRef}
-            type="button"
-            onClick={openAlert}
-            className={`flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded-sm ring-1 transition-all shrink-0 ${
-              hasActiveAlert
-                ? 'bg-amber-500/20 text-amber-400 ring-amber-500/40 shadow-[0_0_10px_rgba(245,158,11,0.4)] font-bold'
-                : 'bg-sky-500/10 text-sky-400 ring-sky-500/25 hover:bg-sky-500/20'
+        {signal && signalStyle ? (
+          <span
+            data-testid={`t0-status-${code}`}
+            className={`flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-sm ring-1 shrink-0 whitespace-nowrap ${
+              signal.action === 'BUY_T'
+                ? 'bg-success/15 text-success ring-success/40'
+                : signal.action === 'SELL_T'
+                  ? 'bg-danger/20 text-danger ring-danger/40 animate-pulse'
+                  : signal.action === 'HOLD'
+                    ? 'bg-amber-500/15 text-amber-400 ring-amber-500/40'
+                    : 'bg-surface text-muted-text ring-border/40'
             }`}
-            aria-label={`设置 ${code} 价格预警${hasActiveAlert ? '（预警已点亮）' : ''}`}
           >
-            {hasActiveAlert ? (
-              <BellRing className="w-2.5 h-2.5 text-amber-400 animate-pulse" />
-            ) : (
-              <Bell className="w-2.5 h-2.5" />
-            )}
-            <span>{hasActiveAlert ? `预警 (${activeAlertRules.length})` : '预警'}</span>
-          </button>
-
-          <button
-            ref={exitBtnRef}
-            type="button"
-            onClick={openExitPopover}
-            className={`flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded-sm ring-1 transition-all shrink-0 ${
-              isExitReached
-                ? 'bg-danger/20 text-danger ring-danger/40 animate-pulse font-bold'
-                : 'bg-danger/10 text-danger/80 ring-danger/20 hover:bg-danger/20'
-            }`}
-            data-tooltip={`点击单独设置 ${quote?.stockName || code} 离场%个点 (当前: ±${effectiveExitPct}%)`}
-            aria-label={`点击单独设置 ${quote?.stockName || code} 离场%个点 (当前: ±${effectiveExitPct}%)`}
-          >
-            {isExitReached ? '⚠ 离场 ' : '离场 '}{effectiveExitPct}%
-          </button>
-        </div>
+            {signal.action === 'BUY_T' && <><ArrowUpRight className="w-2.5 h-2.5" />可入场</>}
+            {signal.action === 'SELL_T' && <><ArrowDownRight className="w-2.5 h-2.5" />可离场</>}
+            {signal.action === 'HOLD' && <><Eye className="w-2.5 h-2.5" />观望</>}
+            {signal.action === 'WATCH_SPIKE' && <><Activity className="w-2.5 h-2.5" />急冲观察</>}
+            {signal.action === 'BACK_VWAP' && <><Settings2 className="w-2.5 h-2.5" />贴均操作</>}
+            {signal.action === 'NO_TRADE' && '⏸ 休市'}
+          </span>
+        ) : null}
 
         {isHot && (
           <span className="flex items-center gap-0.5 text-[9px] font-medium bg-danger/10 text-danger px-1.5 py-0.5 rounded-sm shrink-0 whitespace-nowrap">
@@ -610,6 +614,35 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           </span>
         ) : (
           <span className="text-muted-text/60 font-mono shrink-0">换手 --</span>
+        )}
+      </div>
+
+      {/* 底部功能键：功能设置入口（预警 / 离场保护 / 换手预警）+ 触发状态徽标 */}
+      <div className="relative z-10 flex flex-wrap items-center gap-1.5 mt-1.5">
+        <button
+          ref={settingsBtnRef}
+          type="button"
+          onClick={(e) => { e.stopPropagation(); setSettingsOpen((v) => !v); }}
+          aria-label={`${code} 功能设置`}
+          className={`flex items-center gap-1 text-[9px] font-semibold px-2 py-1 rounded-md ring-1 transition-all shrink-0 ${
+            settingsOpen
+              ? 'bg-primary/20 text-primary ring-primary/40'
+              : 'bg-primary/10 text-primary/80 ring-primary/20 hover:bg-primary/15'
+          }`}
+        >
+          <Settings2 className="w-3 h-3" />
+          功能设置
+          <ChevronDown className={`w-2.5 h-2.5 transition-transform ${settingsOpen ? 'rotate-180' : ''}`} />
+        </button>
+        {hasActiveAlert && (
+          <span className="flex items-center gap-0.5 text-[9px] font-semibold bg-amber-500/20 text-amber-400 px-1.5 py-0.5 rounded-sm ring-1 ring-amber-500/40 shrink-0">
+            <BellRing className="w-2.5 h-2.5 animate-pulse" /> 预警 {activeAlertRules.length}
+          </span>
+        )}
+        {isExitReached && (
+          <span className="flex items-center gap-0.5 text-[9px] font-semibold bg-danger/20 text-danger px-1.5 py-0.5 rounded-sm ring-1 ring-danger/40 animate-pulse shrink-0">
+            <ShieldAlert className="w-2.5 h-2.5" /> 已触离场保护
+          </span>
         )}
       </div>
 
@@ -787,6 +820,51 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       </div>,
       document.body,
     )}
+
+    {/* 底部「功能设置」下拉菜单 */}
+    {settingsOpen && settingsBtnRef.current
+      ? (() => {
+          const rect = settingsBtnRef.current.getBoundingClientRect();
+          return createPortal(
+            <div
+              className="fixed z-[9999] w-44 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-1.5"
+              style={{ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-2 py-1 text-[9px] font-bold text-muted-text uppercase tracking-wider">
+                功能设置 · {quote?.stockName || code}
+              </div>
+              <button
+                type="button"
+                onClick={openSettingsAlert}
+                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[10px] font-semibold text-foreground/90 hover:bg-sky-500/10"
+              >
+                <Bell className="w-3 h-3 text-sky-400" />
+                价格预警
+                {hasActiveAlert ? <span className="ml-auto text-[9px] text-amber-400">({activeAlertRules.length})</span> : null}
+              </button>
+              <button
+                type="button"
+                onClick={openSettingsExit}
+                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[10px] font-semibold text-foreground/90 hover:bg-danger/10"
+              >
+                <ShieldCheck className="w-3 h-3 text-danger" />
+                离场保护 <span className="font-mono text-muted-text">±{effectiveExitPct}%</span>
+              </button>
+              <button
+                type="button"
+                onClick={openSettingsTurnover}
+                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[10px] font-semibold text-foreground/90 hover:bg-amber-500/10"
+              >
+                <Activity className="w-3 h-3 text-amber-400" />
+                换手率预警
+                {turnoverAlertPct != null ? <span className="ml-auto font-mono text-[9px] text-muted-text">{turnoverAlertPct}%</span> : null}
+              </button>
+            </div>,
+            document.body,
+          );
+        })()
+      : null}
     </>
   );
 });

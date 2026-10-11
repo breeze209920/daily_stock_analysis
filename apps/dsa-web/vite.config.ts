@@ -116,28 +116,67 @@ export default defineConfig(({ mode }) => {
         }
         const entry = moduleScript[1]
         const bootScript = `<script>
-          (function () {
-            function showBootError(error) {
-              var root = document.getElementById('root');
-              var message = error && (error.stack || error.message) ? (error.stack || error.message) : String(error || 'unknown error');
-              if (root) {
-                root.innerHTML = '<div style="padding:24px;font:14px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#fca5a5;background:#111;min-height:100vh">' +
-                  '<strong>应用启动失败</strong><pre style="white-space:pre-wrap;margin-top:12px">' +
-                  message.replace(/[&<>]/g, function (char) { return char === '&' ? '&amp;' : char === '<' ? '&lt;' : '&gt;'; }) +
-                  '</pre></div>';
-              }
-              console.error('Application boot failed', error);
-            }
-            function boot() {
-              import(${JSON.stringify(entry)}).catch(showBootError);
-            }
-            if (document.readyState === 'loading') {
-              document.addEventListener('DOMContentLoaded', boot, { once: true });
-            } else {
-              boot();
-            }
-          })();
-        </script>`
+  (function () {
+    var CLEANED = 'dsa:sw-cleanup-at';
+    function textOf(error) {
+      return error && (error.stack || error.message) ? (error.stack || error.message) : String(error || 'unknown error');
+    }
+    function paint(title, message) {
+      var root = document.getElementById('root');
+      if (!root) { return; }
+      root.innerHTML = '<div style="padding:24px;font:14px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#fca5a5;background:#111;min-height:100vh">' +
+        '<strong>' + title + '</strong><pre style="white-space:pre-wrap;margin-top:12px">' +
+        message.replace(/[&<>]/g, function (char) { return char === '&' ? '&amp;' : char === '<' ? '&lt;' : '&gt;'; }) +
+        '</pre></div>';
+    }
+    var collected = [];
+    function record(label, error) {
+      collected.push(label + ': ' + textOf(error));
+      console.error('[boot] ' + label, error);
+    }
+    window.addEventListener('error', function (event) { record('error', event.error || event.message); });
+    window.addEventListener('unhandledrejection', function (event) { record('unhandledrejection', event.reason); });
+
+    // ① 历史 PWA 缓存自救：仅当设备上确实残留 Service Worker 注册时才重新注册 /sw.js
+    //    （sw.js 会自我注销 + 清空 caches + 重载所有客户端），避免对普通访客造成刷新循环。
+    try {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(function (registrations) {
+          if (!registrations.length) { return; }
+          var stamp = 0;
+          try { stamp = Number(localStorage.getItem(CLEANED) || '0'); } catch (e) { stamp = 0; }
+          if (Date.now() - stamp < 60000) { return; }
+          try { localStorage.setItem(CLEANED, String(Date.now())); } catch (e) {}
+          navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(function () {});
+        }).catch(function () {});
+      }
+    } catch (e) { record('sw cleanup', e); }
+
+    function boot() {
+      import(${JSON.stringify(entry)}).catch(function (error) {
+        record('import', error);
+        paint('应用启动失败', collected.join('\\n\\n'));
+      });
+      // ② 设备侧兜底诊断：根节点 20s 仍为空（白页）才把现场画出来，便于手机端直接截图定位
+      var waited = 0;
+      var timer = window.setInterval(function () {
+        waited += 2000;
+        var root = document.getElementById('root');
+        if ((root && root.childNodes.length > 0) || waited >= 20000) {
+          window.clearInterval(timer);
+          if (root && root.childNodes.length === 0) {
+            paint('应用启动超时', (collected.length ? collected.join('\\n\\n') : '(未捕获到异常，可能是资源未加载或脚本被拦截)') + '\\n\\nUA: ' + navigator.userAgent);
+          }
+        }
+      }, 2000);
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', boot, { once: true });
+    } else {
+      boot();
+    }
+  })();
+</script>`
         return withoutCrossorigin
           .replace(moduleScript[0], '')
           .replace('</body>', `${bootScript}</body>`)

@@ -83,9 +83,12 @@ export const useT0Store = create<T0State>()(
           },
         }));
         // 同步到后端进行打通（若是未持仓股则API可能返回404，静默忽略）
-        import('../api/lockedStocks').then(({ lockedStocksApi }) => {
-          lockedStocksApi.updateThresholds(normCode, pct ?? undefined).catch(() => {});
-        });
+        // .catch 需兜住三段失败：懒加载 chunk 拉取失败（离线 / 发版后 hash 变更）、
+        // 接口 404（未持仓股），以及测试环境在 import 解析完成前被销毁
+        //（原写法只 catch 了内层调用，import() 自身的拒绝会变成未处理的 Promise 拒绝）。
+        import('../api/lockedStocks')
+          .then(({ lockedStocksApi }) => lockedStocksApi.updateThresholds(normCode, pct ?? undefined))
+          .catch(() => {});
       },
       getStockExitAlertPct: (code) => {
         const normCode = normalizeT0Code(code);

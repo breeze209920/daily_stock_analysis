@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import time
 import unittest
+from unittest.mock import patch
 
+from src.services.quant import market_sentiment
 from src.services.quant.market_sentiment import MarketSentimentService
 
 
@@ -63,6 +66,23 @@ class MarketSentimentClassifyTestCase(unittest.TestCase):
             "up_count": 2500, "down_count": 1900,
             "limit_up_count": 50, "limit_down_count": 15})
         self.assertEqual(res_live["stats_source"], "live")
+
+    def test_get_sentiment_timeout_fails_closed(self) -> None:
+        service = MarketSentimentService(ttl_seconds=0)
+        with (
+            patch.object(market_sentiment, "_cache", {}),
+            patch.object(market_sentiment, "_fetch_fail_until", 0.0),
+            patch.object(
+                service,
+                "_fetch_live_stats",
+                side_effect=lambda: (time.sleep(0.2) or {}),
+            ),
+        ):
+            result = service.get_sentiment(timeout_seconds=0.01)
+
+        self.assertEqual(result["level"], "unavailable")
+        self.assertTrue(result["block"])
+        self.assertEqual(result["fallback_reason"], "timeout")
 
 
 if __name__ == "__main__":

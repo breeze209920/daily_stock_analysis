@@ -3,6 +3,7 @@ import { createParsedApiError, getParsedApiError, type ParsedApiError } from '..
 import { systemConfigApi, SystemConfigConflictError, SystemConfigValidationError } from '../api/systemConfig';
 import type {
   ConfigValidationIssue,
+  SystemConfigCategory,
   SystemConfigCategorySchema,
   SystemConfigItem,
   SystemConfigUpdateItem,
@@ -35,6 +36,13 @@ const CATEGORY_DISPLAY_ORDER: Record<string, number> = {
   backtest: 60,
   uncategorized: 99,
 };
+
+/**
+ * 只承载「纯前端卡片」的分类：后端在 system 分类下没有任何配置字段，
+ * 但设置页在该分类下渲染账号认证、版本信息、配置备份、修改密码、中控台水印等卡片。
+ * 分类导航是按配置字段推断出来的，不兜底的话整个「系统设置」分类会从设置页消失。
+ */
+const UI_ONLY_CATEGORIES: readonly SystemConfigCategory[] = ['system'];
 
 function sortItemsByOrder(items: SystemConfigItem[]): SystemConfigItem[] {
   return [...items].sort((a, b) => {
@@ -127,6 +135,20 @@ export function useSystemConfig() {
       categoryMap.get(category)?.fields.push(item.schema);
     }
 
+    // 兜底补上只承载前端卡片的分类（fields 为空，仅提供导航入口）
+    for (const category of UI_ONLY_CATEGORIES) {
+      if (categoryMap.has(category)) {
+        continue;
+      }
+      categoryMap.set(category, {
+        category,
+        title: category.replace('_', ' ').replace(/\b\w/g, (char) => char.toUpperCase()),
+        description: '',
+        displayOrder: CATEGORY_DISPLAY_ORDER[category] ?? 999,
+        fields: [],
+      });
+    }
+
     return [...categoryMap.values()].sort((a, b) => a.displayOrder - b.displayOrder);
   }, [mergedItems]);
 
@@ -211,7 +233,9 @@ export function useSystemConfig() {
 
       const defaultCategory = sorted[0]?.schema?.category || 'base';
       setActiveCategory((current) => {
-        const exists = sorted.some((item) => item.schema?.category === current);
+        const exists =
+          UI_ONLY_CATEGORIES.includes(current as SystemConfigCategory) ||
+          sorted.some((item) => item.schema?.category === current);
         return exists ? current : defaultCategory;
       });
       setValidationIssues([]);

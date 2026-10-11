@@ -213,6 +213,28 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
       </SWRConfig>,
     );
 
+  it('控制区按「评估 → 视图（页签+排序）→ 筛选」顺序排布，且页签收成 5 列 2 行', async () => {
+    renderBar();
+
+    const tabs = await screen.findByTestId('stock-bar-tabs');
+    // 10 个页签：5 列 × 2 行（原先 4 列要占 3 行，是侧栏最大的纵向开销）
+    expect(tabs.className).toContain('grid-cols-5');
+    expect(tabs.querySelectorAll('[role="tab"]')).toHaveLength(10);
+
+    // 排序并入同一张视图卡，不再单独占一行浮条
+    const sortGroup = screen.getByRole('group', { name: '个股排序方式' });
+    expect(tabs.parentElement?.contains(sortGroup)).toBe(true);
+
+    // 视图卡整体排在「实时盯盘」筛选行之前
+    const liveRow = screen.getByText('实时盯盘');
+    const following = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(sortGroup.compareDocumentPosition(liveRow) & following).toBeTruthy();
+
+    // 智能评估状态条仍在视图卡之前（状态 → 视图 → 筛选 → 列表）
+    const assessButton = screen.getByRole('button', { name: '启动全方位个股智能评估' });
+    expect(assessButton.compareDocumentPosition(tabs) & following).toBeTruthy();
+  });
+
   it('今日推荐选项卡展示最新精选池并默认置顶', async () => {
     vi.mocked(screeningApi.getLatestTask).mockResolvedValue({
       _id: 't1',
@@ -751,6 +773,20 @@ describe('StockBar 分段式价值展示（卡片无评级标签）', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(screen.getAllByText('已提交深度分析').length).toBeGreaterThan(0));
   });
+
+  it('不再渲染重复的直达中控台搜索框', () => {
+    render(
+      <StockBar
+        items={items}
+        isLoading={false}
+        onItemClick={vi.fn()}
+        onAddStock={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByPlaceholderText('搜索个股，直达中控台')).not.toBeInTheDocument();
+    expect(screen.queryByText(/选中即进入该股中控台/)).not.toBeInTheDocument();
+  });
 });
 
 describe('StockBar 引擎评分排序', () => {
@@ -858,12 +894,12 @@ describe('StockBar 预警浮窗直达个股控制台', () => {
       </SWRConfig>,
     );
 
-    // 浮窗出现：包含股票与「点击直达」提示
-    const notice = await screen.findByText('🚀 发现个股最佳击球点，赶紧可入场');
-    expect(screen.getAllByText(/点击浮窗直达「贵州茅台」控制台详情/).length).toBeGreaterThanOrEqual(1);
+    // 同类提醒按 groupKey 聚合为一张卡片：标题为分组名「🚀 入场机会」+ 数量
+    expect(await screen.findByText('🚀 入场机会')).toBeInTheDocument();
+    expect(screen.getByText(/^1\s*只$/)).toBeInTheDocument();
 
-    // 点击浮窗 → 触发 onOpenStockConsole(code)
-    fireEvent.click(notice);
+    // 点击分组卡片内的个股条目 → 触发 onOpenStockConsole(code)
+    fireEvent.click(screen.getByRole('button', { name: '直达「贵州茅台 (600519)」控制台详情' }));
     await waitFor(() => expect(onOpenStockConsole).toHaveBeenCalledWith('600519'));
   });
 });

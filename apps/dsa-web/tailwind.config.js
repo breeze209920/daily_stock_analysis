@@ -73,7 +73,8 @@ export default {
           dim: 'hsl(var(--destructive) / 0.8)',
           glow: 'hsl(var(--destructive) / 0.3)',
         },
-        base: 'hsl(var(--background))',
+        /* base 颜色令牌已迁移到 backgroundColor：若保留在此会生成 .text-base 颜色工具，
+           与 Tailwind 内置字号工具 text-base 撞名（响应式变体下会把文字染成背景色导致不可见） */
         elevated: 'hsl(var(--elevated))',
         hover: 'hsl(var(--hover))',
         'secondary-bg': 'hsl(var(--secondary))',
@@ -99,6 +100,7 @@ export default {
         'subtle-hover': 'hsl(var(--border-subtle-raw) / 0.15)',
       },
       backgroundColor: {
+        base: 'hsl(var(--background))',
         subtle: 'hsl(var(--bg-subtle-raw) / 0.05)',
         'subtle-hover': 'hsl(var(--bg-subtle-raw) / 0.1)',
         'subtle-soft': 'hsl(var(--bg-subtle-raw) / 0.03)',
@@ -137,8 +139,12 @@ export default {
         tokenFull: 'var(--radius-full)',
       },
       fontSize: {
-        xxs: '10px',
-        label: '11px',
+        /* 全站提档（与 index.css 顶部 GLOBAL FONT SCALE 一致）：
+           默认档 xs 12→13px、sm 14→15px；裸档 xxs 10→12px、label 11→13px。 */
+        xxs: '12px',
+        label: '13px',
+        xs: '13px',
+        sm: '15px',
         /* === Design Token Foundation 字号别名 === */
         caption: 'var(--font-size-caption)',
         labelToken: 'var(--font-size-label)',

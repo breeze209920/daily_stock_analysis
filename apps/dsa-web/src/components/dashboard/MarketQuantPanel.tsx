@@ -4,6 +4,7 @@ import {
   Activity,
   ArrowUpRight,
   BarChart3,
+  Flame,
   Gauge,
   Radar,
   RefreshCw,
@@ -19,11 +20,37 @@ import {
   YAxis,
 } from 'recharts';
 import { marketQuantApi, type MarketQuantOverview, type MarketQuantStock } from '../../api/marketQuant';
+import { shortTermReviewApi, type BoardStock } from '../../api/shortTermReview';
+import { inlineScoreToItem } from '../../api/jiayiScore';
 import { Button, Tooltip as UiTooltip } from '../common';
-import { formatAmountScale, formatNumber as formatNumberShared } from '../../utils/format';
+import { JiayiPredictionLine, JiayiRoeCell, JiayiScoreCard } from '../common/JiayiScoreCard';
+import { formatAmountScale, formatDateTimeIntl, formatNumber as formatNumberShared } from '../../utils/format';
 
 type RankingKey = keyof MarketQuantOverview['rankings'];
 type PricePreset = 'all' | 'custom' | 'under5' | '5to10' | '10to20' | '20to50' | '50to100' | 'over100';
+/** 打板个股筛选维度：全部 / 连板 / 首板 / 炸板回封 */
+type BoardFilter = 'all' | 'continuous' | 'first' | 'resealed';
+
+const BOARD_FILTERS: Array<{ key: BoardFilter; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'continuous', label: '连板' },
+  { key: 'first', label: '首板' },
+  { key: 'resealed', label: '炸板回封' },
+];
+
+/** 潜力分档位配色：高 / 中 / 低 */
+const promoteClass = (level: string) =>
+  level === '高' ? 'text-red-500' : level === '中' ? 'text-amber-500' : 'text-muted-text';
+
+/** 涨停概率配色：≥60 偏强 / 30~60 中性 / <30 偏弱 */
+const limitUpProbClass = (value: number | null | undefined) =>
+  value == null
+    ? 'text-muted-text'
+    : value >= 60
+      ? 'text-red-500'
+      : value >= 30
+        ? 'text-amber-500'
+        : 'text-emerald-500';
 
 interface MarketQuantPanelProps {
   onSelectStock?: (code: string) => void;
@@ -198,6 +225,30 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
 
   const activeRanking = useMemo(() => data?.rankings?.[ranking] ?? [], [data, ranking]);
   const option = RANKING_OPTIONS.find((item) => item.key === ranking) ?? RANKING_OPTIONS[0];
+
+  // ── 打板个股（连板梯队）：数据源东财涨停池，连板数 ≥ 2 ─────────────
+  // 该接口需实时抓取涨停池，成本高于量化雷达快照；每 5 分钟刷新一次，
+  // 让综合评分/预测四价随后台评分快照一起更新（数据时间见 compositeMeta.generatedAt）。
+  const { data: ladder } = useSWR(
+    'short-term-limit-up-ladder',
+    () => shortTermReviewApi.getLimitUpLadder(),
+    { refreshInterval: 5 * 60 * 1000, revalidateOnFocus: false, dedupingInterval: 5 * 60 * 1000 },
+  );
+  const boardStocks: BoardStock[] = ladder?.boardStocks ?? [];
+  const ladderEntries = useMemo(
+    () =>
+      Object.entries(ladder?.ladder ?? {})
+        .map(([board, count]) => ({ board: Number(board), count }))
+        .sort((a, b) => a.board - b.board),
+    [ladder],
+  );
+  const [boardFilter, setBoardFilter] = useState<BoardFilter>('all');
+  const filteredBoardStocks = useMemo(() => {
+    if (boardFilter === 'first') return boardStocks.filter((s) => s.boardCount === 1);
+    if (boardFilter === 'continuous') return boardStocks.filter((s) => s.boardCount >= 2);
+    if (boardFilter === 'resealed') return boardStocks.filter((s) => s.resealed);
+    return boardStocks;
+  }, [boardStocks, boardFilter]);
 
   const refresh = async () => {
     setIsRefreshing(true);
@@ -649,6 +700,298 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
             </div>
           </div>
         </div>
+      </div>
+
+      {/* 打板个股：全量涨停梯队（数据源东财涨停池，供模拟盘按涨停价打板） */}
+      <div className="border-t border-border/50">
+        <div className="flex flex-wrap items-start justify-between gap-2 px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Flame className="h-4 w-4 text-red-500" />
+            <span className="text-sm font-semibold text-foreground">打板个股 · 全量涨停梯队</span>
+            {ladder?.boardStats ? (
+              <>
+                <span className="rounded bg-red-500/12 px-1.5 py-0.5 text-[10px] font-medium text-red-500">
+                  最高 {ladder.maxContinuousLimit} 连板
+                </span>
+                <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">
+                  连板 {ladder.boardStats.continuous}
+                </span>
+                <span className="rounded bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-medium text-sky-500">
+                  首板 {ladder.boardStats.firstBoard}
+                </span>
+                <UiTooltip
+                  content="今日涨停→炸板→重新封板的个股"
+                  className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+                >
+                  炸板回封 {ladder.boardStats.resealed}
+                </UiTooltip>
+                {ladder.gaps?.length ? (
+                  <UiTooltip
+                    content={`梯队断层：${ladder.gaps.join('、')} 板`}
+                    className="rounded bg-hover px-1.5 py-0.5 text-[10px] text-secondary-text"
+                  >
+                    断层 {ladder.gaps.join('、')} 板
+                  </UiTooltip>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
+            <span>数据源：东财涨停池 · 全量涨停 · 按甲乙综合评分降序</span>
+            {ladder?.compositeMeta?.generatedAt ? (
+              <span>
+                评分数据{' '}
+                <span className="font-mono font-semibold text-foreground/90">
+                  {formatDateTimeIntl(ladder.compositeMeta.generatedAt, {
+                    locale: 'zh-CN',
+                    fields: {
+                      timeZone: 'Asia/Shanghai',
+                      month: '2-digit',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false,
+                    },
+                    empty: '',
+                  })}
+                </span>
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 pb-2.5">
+          {ladderEntries.length ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-muted-text">梯队</span>
+              {ladderEntries.map(({ board, count }) => {
+                const broken = (ladder?.gaps ?? []).includes(board);
+                return (
+                  <span
+                    key={board}
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      broken
+                        ? 'bg-amber-500/12 text-amber-500'
+                        : board >= 3
+                          ? 'bg-red-500/12 text-red-500'
+                          : 'bg-hover text-secondary-text'
+                    }`}
+                  >
+                    {board === 1 ? '首板' : `${board}板`} {count}
+                  </span>
+                );
+              })}
+            </div>
+          ) : null}
+          {ladder?.promotionStats?.length ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <UiTooltip
+                content="昨日 N 板今日晋级为 N+1 板的真实比例，衡量当前打板环境"
+                className="text-[10px] text-muted-text"
+              >
+                昨日晋级率
+              </UiTooltip>
+              {ladder.promotionStats.map((item) => (
+                <span
+                  key={item.fromBoard}
+                  className="rounded bg-background/60 px-1.5 py-0.5 text-[10px] text-secondary-text ring-1 ring-border/50"
+                >
+                  {item.fromBoard}→{item.fromBoard + 1}板 {item.ratePct.toFixed(1)}%（{item.promoted}/{item.total}）
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 px-4 pb-2.5">
+          {BOARD_FILTERS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setBoardFilter(item.key)}
+              className={`rounded-md px-1.5 py-0.5 text-[11px] transition-colors ${
+                boardFilter === item.key
+                  ? 'bg-primary/15 text-primary ring-1 ring-primary/30'
+                  : 'text-secondary-text hover:bg-hover hover:text-foreground'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+          <span className="ml-1 text-[10px] text-muted-text">共 {filteredBoardStocks.length} 只</span>
+        </div>
+
+        {filteredBoardStocks.length === 0 ? (
+          <div className="px-4 pb-3 text-[11px] text-muted-text">
+            {ladder ? '当前筛选下没有符合条件的打板个股。' : '正在加载打板个股…'}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full table-fixed text-left text-xs">
+              <colgroup>
+                <col className="w-[72px]" />
+                <col className="w-[118px]" />
+                <col className="w-[86px]" />
+                <col className="w-[58px]" />
+                <col className="w-[86px]" />
+                <col className="w-[60px]" />
+                <col className="w-[72px]" />
+                <col className="w-[150px]" />
+                <col className="w-[86px]" />
+                <col className="w-[82px]" />
+                <col className="w-[52px]" />
+                <col className="w-[64px]" />
+                <col className="w-[62px]" />
+              </colgroup>
+              <thead className="bg-surface/35 text-[10px] text-muted-text">
+                <tr>
+                  <th className="px-2 py-1.5 font-medium">类型</th>
+                  <th className="px-2 py-1.5 font-medium">个股</th>
+                  <th className="px-2 py-1.5 font-medium">行业</th>
+                  <th className="px-2 py-1.5 text-right font-medium">潜力</th>
+                  <th className="px-2 py-1.5 text-right font-medium">综合分/评级</th>
+                  <th className="px-2 py-1.5 text-right font-medium">ROE</th>
+                  <th className="px-2 py-1.5 text-right font-medium">涨停概率</th>
+                  <th className="px-2 py-1.5 text-center font-medium">预测四价</th>
+                  <th className="px-2 py-1.5 text-right font-medium">封板资金</th>
+                  <th className="px-2 py-1.5 text-center font-medium">首封/末封</th>
+                  <th className="px-2 py-1.5 text-center font-medium">炸板</th>
+                  <th className="px-2 py-1.5 text-center font-medium">涨停统计</th>
+                  <th className="px-2 py-1.5 text-right font-medium">涨幅</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/35">
+                {filteredBoardStocks.map((stock) => (
+                  <tr
+                    key={stock.code}
+                    className={`transition-colors hover:bg-hover/35 ${onSelectStock ? 'cursor-pointer' : ''}`}
+                    onClick={() => onSelectStock?.(stock.code)}
+                  >
+                    <td className="px-2 py-2 align-top">
+                      <span
+                        className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          stock.boardCount >= 5
+                            ? 'bg-red-500/15 text-red-500'
+                            : stock.boardCount >= 2
+                              ? 'bg-amber-500/15 text-amber-500'
+                              : 'bg-sky-500/15 text-sky-500'
+                        }`}
+                      >
+                        {stock.boardCount === 1 ? '首板' : `${stock.boardCount} 连板`}
+                      </span>
+                      {stock.resealed ? (
+                        <div className="mt-0.5">
+                          <UiTooltip content="涨停炸板后重新封板" className="text-[9px] text-amber-500">
+                            炸板回封
+                          </UiTooltip>
+                        </div>
+                      ) : null}
+                    </td>
+                    <td className="px-2 py-2">
+                      <div className="truncate font-medium text-foreground">{stock.name}</div>
+                      <div className="mt-0.5 font-mono text-[10px] text-muted-text">{stock.code}</div>
+                    </td>
+                    <td className="px-2 py-2">
+                      <div className="truncate text-[11px] text-secondary-text">{stock.industry || '--'}</div>
+                      {stock.sectorZtCount >= 2 ? (
+                        <div className="text-[9px] text-muted-text">同板块 {stock.sectorZtCount} 只</div>
+                      ) : null}
+                    </td>
+                    <td className="px-2 py-2 text-right">
+                      <UiTooltip
+                        content={stock.promoteReasons?.join('；') || '暂无依据'}
+                        className="w-full justify-end"
+                      >
+                        <span className={`font-mono text-[13px] font-bold ${promoteClass(stock.promoteLevel)}`}>
+                          {stock.promoteScore.toFixed(0)}
+                        </span>
+                      </UiTooltip>
+                      <div className={`text-[9px] ${promoteClass(stock.promoteLevel)}`}>
+                        {stock.promoteLevel}潜力
+                      </div>
+                    </td>
+                    <td className="px-2 py-2 text-right">
+                      <JiayiScoreCard
+                        item={inlineScoreToItem(stock, stock.code, stock.name)}
+                        compact
+                        className="items-end"
+                      />
+                    </td>
+                    <td className="px-2 py-2 text-right">
+                      <JiayiRoeCell fundamentals={stock.fundamentals} />
+                    </td>
+                    <td className="px-2 py-2 text-right">
+                      {stock.limitUpProb == null ? (
+                        <span className="text-muted-text">--</span>
+                      ) : (
+                        <UiTooltip
+                          className="w-full justify-end"
+                          content={
+                            <div className="space-y-1">
+                              <div className="font-semibold">涨停概率 {stock.limitUpProb.toFixed(1)}%</div>
+                              {stock.limitUpProbFactors?.length ? (
+                                <div>
+                                  {stock.limitUpProbFactors.map((factor) => (
+                                    <div key={factor.name}>
+                                      · {factor.name} {factor.value} ×{factor.multiplier}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : null}
+                              {stock.limitUpProbReasons?.length ? (
+                                <div className="text-muted-text">{stock.limitUpProbReasons.join('；')}</div>
+                              ) : null}
+                            </div>
+                          }
+                        >
+                          <span className={`font-mono font-semibold ${limitUpProbClass(stock.limitUpProb)}`}>
+                            {stock.limitUpProb.toFixed(1)}%
+                          </span>
+                        </UiTooltip>
+                      )}
+                    </td>
+                    <td className="px-2 py-2 text-center">
+                      <JiayiPredictionLine prediction={stock.prediction} compact showUpside />
+                    </td>
+                    <td className="px-2 py-2 text-right font-mono text-[11px] text-foreground">
+                      {stock.sealAmountYi != null ? `${stock.sealAmountYi.toFixed(2)} 亿` : '--'}
+                      {stock.sealStrengthPct != null ? (
+                        <div className="text-[9px] text-muted-text">封单 {stock.sealStrengthPct.toFixed(2)}%</div>
+                      ) : null}
+                    </td>
+                    <td className="px-2 py-2 text-center font-mono text-[11px] text-secondary-text">
+                      <div>{stock.firstSealTime || '--'}</div>
+                      {stock.lastSealTime && stock.lastSealTime !== stock.firstSealTime ? (
+                        <div className="text-[9px] text-amber-500">末 {stock.lastSealTime}</div>
+                      ) : null}
+                    </td>
+                    <td className="px-2 py-2 text-center font-mono text-[11px]">
+                      <span className={stock.brokenCount > 0 ? 'text-amber-500' : 'text-muted-text'}>
+                        {stock.brokenCount}
+                      </span>
+                    </td>
+                    <td className="px-2 py-2 text-center font-mono text-[11px] text-secondary-text">
+                      {stock.limitStat || '--'}
+                    </td>
+                    <td className="px-2 py-2 text-right font-mono text-[11px] text-red-500">
+                      {formatNumber(stock.pctChg, 2, '%')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="px-4 py-2 text-[10px] leading-relaxed text-muted-text">
+          打板对象不限于连板：首板与「涨停→炸板→重新封板」同样是可跟进标的。潜力分由封板时间、封单/流通市值、炸板次数、换手、涨停统计与同板块涨停家数综合得出（悬停分数可见依据），仅供参考。买入价即涨停价，可在「资金管理（模拟盘）」打板。
+        </div>
+        {ladder?.limitUpProbNote ? (
+          <div className="px-4 pb-2 text-[10px] leading-relaxed text-muted-text">
+            <span className="font-medium text-secondary-text">涨停概率口径：</span>
+            {ladder.limitUpProbNote}
+          </div>
+        ) : null}
       </div>
     </section>
   );

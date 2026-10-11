@@ -56,9 +56,16 @@ export const RobotFloatingWidget: React.FC = () => {
       animate={{ opacity: widgetOpacity, scale: 1 }}
       className={clsx(
         "fixed z-[100] right-6 flex flex-col gap-2 transition-all",
-        isCollapsed 
-          ? "bottom-[calc(4.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing" 
-          : "bottom-[calc(4rem+env(safe-area-inset-bottom))] w-72 rounded-2xl bg-white/95 dark:bg-slate-900/95 p-4 shadow-2xl backdrop-blur-xl border border-white/20 dark:border-slate-700/50"
+        // 底部让出右下角「T+0 快速定位浮标」的位置（它改成竖排后高约 91px）：
+        // 收起态上移到 7.75rem，展开态上移到 8rem，两种状态都不与浮标重叠。
+        // 窄屏/移动端底部还多一条 4rem 的导航栏，且 T+0 浮标本身也上移到 4.5rem，
+        // 所以移动端整体再抬高 3.25rem（lg 起恢复桌面偏移），否则助手会压住 T+0 浮标。
+        // 展开态高度上限必须「连底部偏移一起」算进 85vh：本浮标底边距最大（手机 11.25rem / 桌面 8rem），
+        // 若只写 85vh，则「内容高 + 底部偏移」会超过视口、顶部（标题与状态）被顶出屏幕且无法触达。
+        // 故 max-height = 85vh - 底部偏移 - safe-area；配 overflow-y-auto 让超高内容可滚动而不再溢出。
+        isCollapsed
+          ? "bottom-[calc(11rem+env(safe-area-inset-bottom))] lg:bottom-[calc(7.75rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing"
+          : "bottom-[calc(11.25rem+env(safe-area-inset-bottom))] lg:bottom-[calc(8rem+env(safe-area-inset-bottom))] w-72 max-h-[calc(85vh-11.25rem-env(safe-area-inset-bottom))] lg:max-h-[calc(85vh-8rem-env(safe-area-inset-bottom))] overflow-y-auto rounded-2xl bg-white/95 dark:bg-slate-900/95 p-4 shadow-2xl backdrop-blur-xl border border-white/20 dark:border-slate-700/50"
       )}
       style={{ touchAction: 'none' }}
     >

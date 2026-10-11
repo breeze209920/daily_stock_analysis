@@ -28,9 +28,9 @@ class JuejinSource(BaseSource):
     FEED_URL = "https://api.juejin.cn/recommend_api/v1/article/recommend_cate_feed"
 
     # 分类 ID
+    # 2026-10-08：只保留「人工智能」分类。掘金是技术社区，后端/前端编程文章对 A 股
+    # 预测基本是噪声；ai 分类与「AI 算力/概念」有弱相关，噪声最小。
     CATEGORIES = {
-        "backend": "6809637767543259144",   # 后端
-        "frontend": "6809637767543259143",  # 前端
         "ai": "6809637773935378440",        # 人工智能
     }
 
@@ -82,7 +82,10 @@ class JuejinSource(BaseSource):
             # 使用 POST 请求
             payload = {
                 "id_type": 2,
-                "sort_type": 200,  # 热门
+                # 2026-10-08：原为 200（热门），返回的是跨年长尾热门长文（最新一条在
+                # 6 天前），会被采集组的 24 小时时间窗全部过滤 → news 集合入库 0 条。
+                # 改为 300（最新）后实测 20/20 条落在 24h 内。
+                "sort_type": 300,  # 最新
                 "cate_id": cate_id,
                 "cursor": "0",
                 "limit": limit,

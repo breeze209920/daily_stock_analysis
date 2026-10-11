@@ -12,6 +12,8 @@ const {
   swrMock,
   mutateMock,
   analysisApiMock,
+  fetchEventSourceMock,
+  refreshPlatformSessionMock,
 } = vi.hoisted(() => {
   const screeningApiMock = {
     getPrompts: vi.fn(),
@@ -37,7 +39,18 @@ const {
   const swrMock = vi.fn();
   const mutateMock = vi.fn();
   const analysisApiMock = { analyzeAsync: vi.fn() };
-  return { screeningApiMock, weatherApiMock, trackedApiMock, swrMock, mutateMock, analysisApiMock };
+  const fetchEventSourceMock = vi.fn((_url: string, _options: any) => Promise.resolve());
+  const refreshPlatformSessionMock = vi.fn(async () => true);
+  return {
+    screeningApiMock,
+    weatherApiMock,
+    trackedApiMock,
+    swrMock,
+    mutateMock,
+    analysisApiMock,
+    fetchEventSourceMock,
+    refreshPlatformSessionMock,
+  };
 });
 
 vi.mock('../../api/screening', () => ({
@@ -62,6 +75,15 @@ vi.mock('../../components/common/Message', () => ({
 }));
 
 vi.mock('../../api/analysis', () => ({ analysisApi: analysisApiMock }));
+
+vi.mock('@microsoft/fetch-event-source', () => ({
+  fetchEventSource: fetchEventSourceMock,
+}));
+
+vi.mock('../../api', async (importOriginal) => {
+  const actual = (await importOriginal()) as Record<string, unknown>;
+  return { ...actual, refreshPlatformSession: refreshPlatformSessionMock };
+});
 
 vi.mock('swr', () => ({
   __esModule: true,
@@ -176,41 +198,76 @@ const TASK_SUMMARY: any = {
 };
 
 /* ------------------------------------------------------------------ */
-/* EventSource mock                                                    */
+/* fetch-event-source mock helpers                                     */
 /* ------------------------------------------------------------------ */
-class EventSourceMock {
-  static instances: EventSourceMock[] = [];
-  onmessage: ((event: any) => void) | null = null;
-  onerror: ((event: any) => void) | null = null;
-  url: string;
-  closed = false;
-  listeners = new Map<string, Array<(event: any) => void>>();
+type MockSSEOptions = {
+  onopen?: (response: {
+    ok: boolean;
+    status: number;
+    headers: { get: (name: string) => string | null };
+  }) => void | Promise<void>;
+  onmessage?: (msg: { event: string; data: string }) => void;
+  onclose?: () => void;
+  onerror?: (error: unknown) => void;
+  signal?: AbortSignal;
+};
 
-  constructor(url: string) {
-    this.url = url;
-    EventSourceMock.instances.push(this);
+function sseCallCount(): number {
+  return fetchEventSourceMock.mock.calls.length;
+}
+
+function sseOptionsAt(index: number): MockSSEOptions {
+  const call = fetchEventSourceMock.mock.calls[index];
+  if (!call) throw new Error(`fetchEventSource 未被调用（第 ${index} 次）`);
+  return (call[1] ?? {}) as MockSSEOptions;
+}
+
+const firstSSEOptions = () => sseOptionsAt(0);
+const lastSSEOptions = () => sseOptionsAt(sseCallCount() - 1);
+
+/** 模拟服务端推送默认事件（无 event 名） */
+function emitTask(data: unknown, index?: number) {
+  const opts = index === undefined ? lastSSEOptions() : sseOptionsAt(index);
+  opts.onmessage?.({ event: '', data: JSON.stringify(data) });
+}
+
+/** 模拟服务端推送原始 data 字符串（用于非法 JSON 用例） */
+function emitRawData(data: string, index?: number) {
+  const opts = index === undefined ? lastSSEOptions() : sseOptionsAt(index);
+  opts.onmessage?.({ event: '', data });
+}
+
+/** 模拟服务端推送指定事件名的消息（如 event: error） */
+function emitEvent(event: string, data: string, index?: number) {
+  const opts = index === undefined ? lastSSEOptions() : sseOptionsAt(index);
+  opts.onmessage?.({ event, data });
+}
+
+/** 模拟连接失败：触发组件 onerror 的重试/降级逻辑 */
+function failStream(index?: number) {
+  const opts = index === undefined ? lastSSEOptions() : sseOptionsAt(index);
+  try {
+    opts.onerror?.(new Error('sse error'));
+  } catch {
+    // 组件 onerror 会抛出以阻止内置重试，此处忽略
   }
+}
 
-  close() {
-    this.closed = true;
-  }
-
-  addEventListener(type: string, listener: (event: any) => void) {
-    const listeners = this.listeners.get(type) ?? [];
-    listeners.push(listener);
-    this.listeners.set(type, listeners);
-  }
-
-  emit(data: unknown) {
-    this.onmessage?.({ data: JSON.stringify(data) });
-  }
-
-  fail() {
-    this.onerror?.(new Event('error'));
-  }
-
-  emitAuthRequired() {
-    this.listeners.get('auth_required')?.forEach((listener) => listener(new Event('auth_required')));
+/** 模拟服务端以指定状态码打开连接（onopen 失败时回调 onerror） */
+async function openWithStatus(status: number, index?: number) {
+  const opts = index === undefined ? lastSSEOptions() : sseOptionsAt(index);
+  try {
+    await opts.onopen?.({
+      ok: status >= 200 && status < 300,
+      status,
+      headers: { get: () => (status >= 200 && status < 300 ? 'text/event-stream' : null) },
+    });
+  } catch (err) {
+    try {
+      opts.onerror?.(err);
+    } catch {
+      // 同上
+    }
   }
 }
 
@@ -248,10 +305,11 @@ function startScreening(executeResult: any = { task_id: 'task1' }) {
 
 async function completeViaSSE(task: any = COMPLETED_TASK, executeResult: any = { task_id: 'task1' }) {
   startScreening(executeResult);
-  await waitFor(() => expect(EventSourceMock.instances.length).toBe(1));
-  const es = EventSourceMock.instances[0];
-  act(() => es.emit(task));
-  return es;
+  await waitFor(() => expect(sseCallCount()).toBe(1));
+  const opts = firstSSEOptions();
+  const emit = (payload: unknown) => opts.onmessage?.({ event: '', data: JSON.stringify(payload) });
+  act(() => emit(task));
+  return { emit };
 }
 
 /* ------------------------------------------------------------------ */
@@ -260,8 +318,7 @@ async function completeViaSSE(task: any = COMPLETED_TASK, executeResult: any = {
 describe('AgentScreeningPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    EventSourceMock.instances = [];
-    vi.stubGlobal('EventSource', EventSourceMock);
+    refreshPlatformSessionMock.mockResolvedValue(true);
     vi.stubGlobal('confirm', vi.fn(() => true));
     vi.stubGlobal('alert', vi.fn());
     (URL as any).createObjectURL = vi.fn(() => 'blob:mock');
@@ -401,8 +458,8 @@ describe('AgentScreeningPanel', () => {
         'yaogu',
       );
     });
-    await waitFor(() => expect(EventSourceMock.instances.length).toBe(1));
-    expect(EventSourceMock.instances[0].url).toBe('/api/v1/screening/tasks/task9/stream');
+    await waitFor(() => expect(sseCallCount()).toBe(1));
+    expect(fetchEventSourceMock.mock.calls[0][0]).toBe('/api/v1/screening/tasks/task9/stream');
     expect(screen.getByRole('button', { name: /排队中\.\.\./ })).toBeDisabled();
   });
 
@@ -431,11 +488,10 @@ describe('AgentScreeningPanel', () => {
       },
     };
     startScreening();
-    await waitFor(() => expect(EventSourceMock.instances.length).toBe(1));
-    const es = EventSourceMock.instances[0];
+    await waitFor(() => expect(sseCallCount()).toBe(1));
     // processing 状态
     act(() =>
-      es.emit({
+      emitTask({
         _id: 'task1',
         status: 'processing',
         prompt_count: 2,
@@ -449,12 +505,12 @@ describe('AgentScreeningPanel', () => {
     expect(screen.getByText('跳过')).toBeInTheDocument();
     expect(screen.getByText('停止')).toBeInTheDocument();
     // 暂停后出现「继续」
-    act(() => es.emit({ _id: 'task1', status: 'paused', message: '已暂停' }));
+    act(() => emitTask({ _id: 'task1', status: 'paused', message: '已暂停' }));
     expect((await screen.findAllByText('已暂停')).length).toBeGreaterThan(0);
     expect(screen.getByText('继续')).toBeInTheDocument();
 
     // 完成态
-    act(() => es.emit(task));
+    act(() => emitTask(task));
     expect(await screen.findByText('筛选完成')).toBeInTheDocument();
     expect(screen.getByText('100%')).toBeInTheDocument();
     // 步骤列表：含错误步骤的告警样式
@@ -502,20 +558,20 @@ describe('AgentScreeningPanel', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(EventSourceMock.instances.length).toBe(1);
+    expect(sseCallCount()).toBe(1);
     // 依次失败 5 次（每次重试），退避延迟 1s/2s/4s/8s/8s（上限 8s）
     const delays = [1000, 2000, 4000, 8000, 8000];
     for (let i = 0; i < 5; i++) {
-      act(() => EventSourceMock.instances[EventSourceMock.instances.length - 1].fail());
+      act(() => failStream());
       await vi.advanceTimersByTimeAsync(delays[i]);
-      expect(EventSourceMock.instances.length).toBe(i + 2);
+      expect(sseCallCount()).toBe(i + 2);
     }
-    // 第 6 次失败超过 MAX_RETRIES：不再新建 EventSource，也不再要求用户刷新页面
-    act(() => EventSourceMock.instances[EventSourceMock.instances.length - 1].fail());
+    // 第 6 次失败超过 MAX_RETRIES：不再重连，也不再要求用户刷新页面
+    act(() => failStream());
     await act(async () => {
       await Promise.resolve();
     });
-    expect(EventSourceMock.instances.length).toBe(6);
+    expect(sseCallCount()).toBe(6);
     expect(screen.getByText('实时连接中断，已自动切换为轮询（任务仍在后台继续）')).toBeInTheDocument();
     // 轮询接管：首次轮询命中任务状态
     await act(async () => {
@@ -538,10 +594,10 @@ describe('AgentScreeningPanel', () => {
     // 耗尽 SSE 重试，进入轮询模式
     const delays = [1000, 2000, 4000, 8000, 8000];
     for (let i = 0; i < 5; i++) {
-      act(() => EventSourceMock.instances[EventSourceMock.instances.length - 1].fail());
+      act(() => failStream());
       await vi.advanceTimersByTimeAsync(delays[i]);
     }
-    act(() => EventSourceMock.instances[EventSourceMock.instances.length - 1].fail());
+    act(() => failStream());
     await act(async () => {
       await Promise.resolve();
     });
@@ -560,12 +616,54 @@ describe('AgentScreeningPanel', () => {
 
   it('SSE 推送非法 JSON 时静默忽略', async () => {
     startScreening();
-    await waitFor(() => expect(EventSourceMock.instances.length).toBe(1));
-    const es = EventSourceMock.instances[0];
+    await waitFor(() => expect(sseCallCount()).toBe(1));
     act(() => {
-      es.onmessage?.({ data: '{not-json' });
+      emitRawData('{not-json', 0);
     });
     expect(screen.queryByText('筛选完成')).not.toBeInTheDocument();
+  });
+
+  it('SSE 鉴权失败(401)：刷新会话后自动重连', async () => {
+    refreshPlatformSessionMock.mockResolvedValue(true);
+    startScreening();
+    await waitFor(() => expect(sseCallCount()).toBe(1));
+    // 服务端以 401 打开连接 → onopen 抛错 → onerror 走鉴权分支
+    await act(async () => {
+      await openWithStatus(401);
+    });
+    await waitFor(() => expect(refreshPlatformSessionMock).toHaveBeenCalled());
+    // 会话恢复后重新建立连接
+    await waitFor(() => expect(sseCallCount()).toBe(2));
+  });
+
+  it('SSE 鉴权恢复后仍 401：停止重连并提示重新登录', async () => {
+    refreshPlatformSessionMock.mockResolvedValue(true);
+    startScreening();
+    await waitFor(() => expect(sseCallCount()).toBe(1));
+    // 第一次 401：刷新会话并重连
+    await act(async () => {
+      await openWithStatus(401);
+    });
+    await waitFor(() => expect(sseCallCount()).toBe(2));
+    // 第二次 401：鉴权恢复次数已用尽 → 不再重连
+    await act(async () => {
+      await openWithStatus(401);
+    });
+    await waitFor(() => expect(screen.getByText('登录状态已失效，请重新登录')).toBeInTheDocument());
+    expect(sseCallCount()).toBe(2);
+  });
+
+  it('SSE 服务端 error 事件（任务不存在）：停止跟踪并提示', async () => {
+    startScreening();
+    await waitFor(() => expect(sseCallCount()).toBe(1));
+    act(() => {
+      emitEvent('error', JSON.stringify({ error: 'Task not found' }));
+    });
+    await waitFor(() =>
+      expect(screen.getByText('任务状态推送失败：Task not found')).toBeInTheDocument(),
+    );
+    // 确定性故障：不再重连
+    expect(sseCallCount()).toBe(1);
   });
 
   it('控制按钮：暂停/继续/跳过/停止调用 controlTask', async () => {
@@ -1058,7 +1156,7 @@ describe('AgentScreeningPanel', () => {
     fireEvent.click(screen.getByText('Kronos（标准）'));
     fireEvent.click(screen.getByRole('button', { name: /开始筛选/ }));
     await waitFor(() => expect(screeningApiMock.execute).toHaveBeenCalled());
-    await waitFor(() => expect(EventSourceMock.instances.length).toBe(1));
+    await waitFor(() => expect(sseCallCount()).toBe(1));
     const args = screeningApiMock.execute.mock.calls[0];
     expect(args[1]).toBe('kronos');
   });
@@ -1072,6 +1170,6 @@ describe('AgentScreeningPanel', () => {
     await waitFor(() => expect(screeningApiMock.execute).toHaveBeenCalled());
     const args = screeningApiMock.execute.mock.calls[0];
     expect(args[2]).toBeUndefined();
-    await waitFor(() => expect(EventSourceMock.instances.length).toBe(1));
+    await waitFor(() => expect(sseCallCount()).toBe(1));
   });
 });

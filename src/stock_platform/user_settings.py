@@ -152,7 +152,7 @@ class PlatformUserSettingsService:
                     record.is_secret = is_secret
         from src.stock_platform.user_context import clear_cached_user_config
 
-        clear_cached_user_config()
+        clear_cached_user_config(user_id)
         return self.get_settings(user_id, mask_token=mask_token)
 
     def get_decrypted_settings(self, user_id: int) -> Dict[str, str]:
@@ -207,7 +207,7 @@ class PlatformUserSettingsService:
             session.delete(record)
         from src.stock_platform.user_context import clear_cached_user_config
 
-        clear_cached_user_config()
+        clear_cached_user_config(user_id)
         return True
 
     @staticmethod

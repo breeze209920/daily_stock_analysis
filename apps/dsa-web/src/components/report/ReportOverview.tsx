@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import type {
   ForecastSummary,
   ReportDetails as ReportDetailsType,
@@ -7,10 +8,18 @@ import type {
   ReportSummary as ReportSummaryType,
 } from '../../types/analysis';
 import { getSentimentLabel } from '../../types/analysis';
-import { Badge, Card } from '../common';
+import { Badge, Card, Tooltip } from '../common';
 import { formatDateTime } from '../../utils/format';
 import { getMarketPhaseSummaryLabel, getPartialBarLabel } from '../../utils/marketPhase';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
+import { MULTI_DIMENSION_ASK_FLAG } from '../../utils/askStockPrompt';
+import { resolveStockCategoryTag } from '../../utils/stockCategoryHelper';
+import { stockCategoryApi } from '../../api/stockCategory';
+import { callAuctionApi } from '../../api/callAuction';
+import type { CallAuctionEvaluation } from '../../types/callAuction';
+import type { StockCategoryItem, StockCategoryTag as StockCategoryTagType } from '../../types/stockCategory';
+import { StockCategoryTag } from '../category/StockCategoryTag';
+import { CallAuctionBadge } from '../auction/CallAuctionBadge';
 import { useRealtimeQuote } from '../../hooks';
 import { useT0Store } from '../../stores/t0Store';
 import {
@@ -18,6 +27,7 @@ import {
   ArrowUpRight,
   Gauge,
   RefreshCw,
+  Sparkles,
   Target,
   TrendingUp,
 } from 'lucide-react';
@@ -183,13 +193,11 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
       && Number.isFinite(kronosForecast.nextDayClose)
     ) {
       const nextChange = kronosForecast.nextDayChangePct;
+      // 原此处附带「上涨概率 X%」已下线：1 日回测显示 next_day_prob_up 与实际上涨几乎零相关（r≈-0.02）
       parts.push(
         `Kronos 预测下一交易日收 ${kronosForecast.nextDayClose.toFixed(2)}`
         + (nextChange != null
           ? `（${nextChange > 0 ? '+' : ''}${nextChange.toFixed(2)}%）`
-          : '')
-        + (kronosForecast.nextDayProbUp != null
-          ? `，上涨概率 ${kronosForecast.nextDayProbUp.toFixed(0)}%`
           : ''),
       );
     }
@@ -211,8 +219,60 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
     text.noPrediction,
   ]);
 
+  const navigate = useNavigate();
   const { isT0, toggleT0 } = useT0Store();
   const isTracked = isT0(meta.stockCode);
+
+  // ── 分类标签 + 早盘集合竞价形态：与「历史趋势」抽屉同一套取数口径 ──
+  // 把这两项提到控制台标题区，免去「先展开历史趋势才能看到分类/竞价」的多步操作。
+  const isMarketReviewReport = meta.reportType === 'market_review' || meta.stockCode === 'MARKET';
+  const [categoryTag, setCategoryTag] = useState<StockCategoryTagType | null>(null);
+  const [categoryOptions, setCategoryOptions] = useState<StockCategoryItem[]>([]);
+  const [auctionEval, setAuctionEval] = useState<CallAuctionEvaluation | null>(null);
+
+  useEffect(() => {
+    if (isMarketReviewReport || !meta.stockCode) {
+      setCategoryTag(null);
+      setAuctionEval(null);
+      return;
+    }
+    let cancelled = false;
+    stockCategoryApi.getCategories(true).then((cats) => {
+      if (!cancelled && Array.isArray(cats)) setCategoryOptions(cats);
+    }).catch(() => {});
+    stockCategoryApi.getBatchTags([meta.stockCode]).then((tags) => {
+      if (!cancelled && tags?.[meta.stockCode]) setCategoryTag(tags[meta.stockCode]);
+    }).catch(() => {});
+    callAuctionApi.getEvaluation(meta.stockCode).then((res) => {
+      if (!cancelled && res) setAuctionEval(res);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [isMarketReviewReport, meta.stockCode]);
+
+  // 报告元数据里的行业（部分报告类型带），用于分类兜底判归属
+  const reportIndustry = (meta as unknown as Record<string, unknown>)?.industry;
+
+  const resolvedCategoryTag = useMemo(
+    () => resolveStockCategoryTag({
+      stockCode: meta.stockCode,
+      stockName: meta.stockName,
+      industry: typeof reportIndustry === 'string' ? reportIndustry : undefined,
+      categoryTag,
+      categories: categoryOptions,
+    }),
+    [meta.stockCode, meta.stockName, reportIndustry, categoryTag, categoryOptions],
+  );
+
+  /** 一键多维度问股：跳转问股页并自动发送四维分析指令 */
+  const handleMultiDimensionAsk = () => {
+    if (!meta.stockCode) return;
+    const params = new URLSearchParams({
+      stock: meta.stockCode,
+      auto: MULTI_DIMENSION_ASK_FLAG,
+    });
+    if (meta.stockName) params.set('name', meta.stockName);
+    navigate(`/chat?${params.toString()}`);
+  };
 
   return (
     <div className="space-y-4">
@@ -245,6 +305,25 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                   {marketPhaseLabel}
                 </Badge>
               ) : null}
+              {/* 分类 + 竞价：原先只在「历史趋势」抽屉里，现提到标题区（窄屏自动换行） */}
+              {!isMarketReviewReport && resolvedCategoryTag ? (
+                <StockCategoryTag
+                  tag={resolvedCategoryTag}
+                  stockCode={meta.stockCode}
+                  stockName={meta.stockName}
+                  editable={false}
+                  size="xs"
+                  className="shrink-0"
+                />
+              ) : null}
+              {!isMarketReviewReport && auctionEval ? (
+                <CallAuctionBadge
+                  evaluation={auctionEval}
+                  stockCode={meta.stockCode}
+                  size="xs"
+                  className="shrink-0"
+                />
+              ) : null}
               {partialBarLabel ? (
                 <Badge variant="warning" className="shrink-0 shadow-none text-[10px]" aria-label={partialBarLabel}>
                   {partialBarLabel}
@@ -262,6 +341,16 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               >
                 {isTracked ? '已监控' : '+ 入监控'}
               </button>
+              {meta.reportType !== 'market_review' ? (
+                <button
+                  onClick={handleMultiDimensionAsk}
+                  className="shrink-0 inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20"
+                  aria-label="一键多维度问股"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  一键多维度问股
+                </button>
+              ) : null}
               <span className="flex items-center gap-1 text-[10px] text-muted-text">
                 {liveQuote?.updatedAt ? formatDateTime(liveQuote.updatedAt) : formatDateTime(meta.createdAt)}
                 {liveQuote?.updatedAt ? (
@@ -271,15 +360,18 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                   </span>
                 ) : null}
                 {meta.reportType !== 'market_review' ? (
-                  <button
-                    onClick={() => refreshQuote()}
-                    disabled={isQuoteLoading}
-                    className="group/refresh ml-0.5 rounded-md p-0.5 text-muted-text transition-colors hover:bg-background/80 hover:text-foreground"
-                    title="刷新实时盘价"
-                    aria-label="刷新实时盘价"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isQuoteLoading ? 'animate-spin text-primary' : 'group-hover/refresh:text-primary'}`} />
-                  </button>
+                  // 原生 title 已迁移为 Tooltip（悬停提示保留）；ml-0.5 上提到触发元素，
+                  // 因为包裹后由 Tooltip 的 span 参与父级 flex 排布。
+                  <Tooltip content="刷新实时盘价" className="ml-0.5">
+                    <button
+                      onClick={() => refreshQuote()}
+                      disabled={isQuoteLoading}
+                      className="group/refresh rounded-md p-0.5 text-muted-text transition-colors hover:bg-background/80 hover:text-foreground"
+                      aria-label="刷新实时盘价"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${isQuoteLoading ? 'animate-spin text-primary' : 'group-hover/refresh:text-primary'}`} />
+                    </button>
+                  </Tooltip>
                 ) : null}
               </span>
             </div>
@@ -352,9 +444,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               {summary.trendPrediction || text.noPrediction}
             </p>
             <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[9px] text-muted-text">
-              {kronosForecast?.nextDayProbUp != null ? (
-                <span>{text.probabilityUp} <span className="font-mono text-foreground">{kronosForecast.nextDayProbUp.toFixed(0)}%</span></span>
-              ) : null}
+              {/* 原「上涨概率 X%」已下线：1 日回测显示该字段与实际上涨几乎零相关 */}
               {kronosForecast?.nextDayChangePct != null ? (
                 <span>{text.expectedMove} <span className={`font-mono font-semibold ${kronosForecast.nextDayChangePct >= 0 ? 'text-danger' : 'text-success'}`}>
                   {kronosForecast.nextDayChangePct > 0 ? '+' : ''}{kronosForecast.nextDayChangePct.toFixed(2)}%
@@ -404,6 +494,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
           kronosForecast={kronosForecast}
           currentPrice={displayPrice}
           changePct={displayChangePct}
+          industryName={typeof reportIndustry === 'string' ? reportIndustry : undefined}
         />
       </React.Suspense>
 

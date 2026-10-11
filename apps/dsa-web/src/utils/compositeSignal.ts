@@ -317,6 +317,8 @@ function calcChipScore(chip: ChipDistributionInfo | undefined, currentPrice: num
 
 export interface CESInputs {
   action?: string;
+  /** 本系统 K 线引擎动作，用于与 AI 分析动作做跨源方向裁决 */
+  engineAction?: string | null;
   reportTime?: string;
   strategy?: MA5StrategyResult | null;
   indicators?: TechIndicatorInput | null;
@@ -333,8 +335,27 @@ export interface CESInputs {
   open?: number;
 }
 
+/**
+ * 方向裁决（3 日预测）：趋势标签必须与幅度符号一致。
+ * 例：标签「强烈看多」但 3 日期望 -0.19% → 降级为「震荡分歧」，
+ * 避免与「下一交易日 OHLC」及自身幅度互相矛盾。
+ */
+export function reconcileForecastTrend(
+  trend: string | null | undefined,
+  changePct: number | null | undefined,
+): string {
+  const label = (trend || '').trim();
+  if (!label || changePct == null || !Number.isFinite(changePct)) return label || '—';
+  const bullish = label.includes('看多');
+  const bearish = label.includes('看空');
+  if (bullish && changePct <= 0) return '震荡分歧（幅度不支持看多）';
+  if (bearish && changePct > 0) return '震荡分歧（幅度不支持看空）';
+  return label;
+}
+
+
 export function calcCES(inputs: CESInputs): CESResult {
-  const { action, reportTime, strategy, indicators, currentPrice, changePct, volumeRatio, chip, prediction, high, low } = inputs;
+  const { action, engineAction, reportTime, strategy, indicators, currentPrice, changePct, volumeRatio, chip, prediction, high, low } = inputs;
   const pct = changePct ?? 0;
   const vr = volumeRatio ?? 1.0;
   
@@ -418,6 +439,35 @@ export function calcCES(inputs: CESInputs): CESResult {
   const normalizedAction = (action || '').toLowerCase();
   const aiPositive = ['buy', 'add', 'hold'].includes(normalizedAction);
   const aiNegative = ['sell', 'reduce', 'avoid'].includes(normalizedAction);
+  // 方向裁决（展示层门禁）：AI 动作偏空（减仓/卖出/回避）时，禁止输出
+  // 「优质入场 / 可入场」，避免与减仓动作出现在同一张卡上互相冲突。
+  let actionGate = false;
+  if (aiNegative && (verdict === 'prime_entry' || verdict === 'entry_ok')) {
+    verdict = (normalizedAction === 'sell' || normalizedAction === 'avoid') ? 'avoid' : 'standby';
+    actionGate = true;
+    if (!vetoReason) {
+      vetoReason = 'AI 动作偏空（减仓/卖出），与强势形态分歧，暂缓入场';
+    }
+  }
+
+  // 跨源方向裁决：AI 分析偏多但 K 线引擎已经转空时，入场结论让位于引擎。
+  // reduce → 暂缓；sell/strong_sell → 回避，避免顶部出现自相矛盾的入场徽标。
+  const normalizedEngineAction = (engineAction || '').toLowerCase();
+  const engineNegative = ['reduce', 'sell', 'strong_sell'].includes(normalizedEngineAction);
+  let engineActionGate = false;
+  if (engineNegative && (verdict === 'prime_entry' || verdict === 'entry_ok')) {
+    verdict = (normalizedEngineAction === 'sell' || normalizedEngineAction === 'strong_sell')
+      ? 'avoid'
+      : 'standby';
+    engineActionGate = true;
+    if (!vetoReason) {
+      vetoReason = normalizedEngineAction === 'reduce'
+        ? 'K线引擎提示减仓，与入场结论分歧，暂缓入场'
+        : 'K线引擎提示卖出，与入场结论冲突，转为回避';
+    }
+  }
+  const hasActionConflict = actionGate || engineActionGate;
+
   const isAligned =
     (aiPositive && ma5Result.status === 'positive')
     || (aiNegative && ma5Result.status === 'negative')
@@ -433,6 +483,7 @@ export function calcCES(inputs: CESInputs): CESResult {
   }
   else if (isAligned && score >= 65) riskLevel = 'low';
   else riskLevel = 'medium';
+  if (hasActionConflict && riskLevel === 'low') riskLevel = 'medium';
 
   const riskLabel = { low: '低风险', medium: '中风险', high: '高风险' }[riskLevel];
   const timingMap: Record<CESVerdict, string> = {
@@ -445,10 +496,12 @@ export function calcCES(inputs: CESInputs): CESResult {
 
   const confidenceLabel = isVetoed
     ? '🚨 触发风控一票否决'
-    : (isAligned ? (reportAgeHours <= 24 ? '多维共振·高置信' : '多维共振·数据较新') : '信号分歧·谨慎参考');
+    : hasActionConflict
+      ? '⚠️ 动作分歧·谨慎参考'
+      : (isAligned ? (reportAgeHours <= 24 ? '多维共振·高置信' : '多维共振·数据较新') : '信号分歧·谨慎参考');
 
   const effectiveConfidenceLabel =
-    isAligned && score >= 80 && reportAgeHours <= 24
+    !isVetoed && !hasActionConflict && isAligned && score >= 80 && reportAgeHours <= 24
       ? '\u591a\u7ef4\u5171\u632f\u00b7\u6781\u9ad8\u7f6e\u4fe1'
       : confidenceLabel;
 

@@ -911,6 +911,80 @@ class RunFlowTestCase(unittest.TestCase):
         self.assertEqual(snapshot.summary.fallback_count, 0)
         self.assertFalse(any(edge["kind"] in {"fallback", "retry"} for edge in edge_payload))
 
+    def test_partial_context_blocks_do_not_degrade_context_pack(self) -> None:
+        """回归：partial / not_supported / estimated 按数据质量口径不算降级。
+
+        历史问题：partial 被映射为 degraded，而技术面块只要有「盘中实时价覆盖」就必然
+        partial（设计内正常行为），于是 ContextPack 节点每次运行都显示「部分降级」，
+        与 data_quality=91/good 自相矛盾。
+        """
+        context_snapshot = {
+            "diagnostics": _diagnostics(),
+            "analysis_context_pack_overview": _overview(
+                blocks=[
+                    {
+                        "key": "technical",
+                        "label": "技术面",
+                        "status": "partial",
+                        "source": None,
+                        "warnings": ["intraday_realtime_overlay"],
+                        "missing_reasons": [],
+                    },
+                    {
+                        "key": "fundamentals",
+                        "label": "基本面",
+                        "status": "partial",
+                        "source": "realtime_quote",
+                        "warnings": [],
+                        "missing_reasons": [],
+                    },
+                    {
+                        "key": "chip",
+                        "label": "筹码",
+                        "status": "not_supported",
+                        "source": None,
+                        "warnings": [],
+                        "missing_reasons": [],
+                    },
+                ]
+            ),
+        }
+
+        snapshot = build_history_run_flow_snapshot(_history_record(context_snapshot=context_snapshot))
+        nodes = {node.id: node for node in snapshot.nodes}
+
+        self.assertEqual(nodes["context_pack"].status, "success")
+        for node_id in ("context_block_technical", "context_block_fundamentals", "context_block_chip"):
+            self.assertEqual(nodes[node_id].status, "success")
+        # 不再为「部分字段缺失」产生 warning 级事件（真实降级仍会产生）
+        self.assertFalse(
+            any(event.type == "context_block_status" for event in snapshot.events)
+        )
+
+    def test_stale_context_block_still_degrades_context_pack(self) -> None:
+        """真实降级（stale / missing / fetch_failed / fallback）仍必须让 ContextPack 降级。"""
+        context_snapshot = {
+            "diagnostics": _diagnostics(),
+            "analysis_context_pack_overview": _overview(
+                blocks=[
+                    {
+                        "key": "quote",
+                        "label": "行情",
+                        "status": "stale",
+                        "source": "TencentFetcher",
+                        "warnings": [],
+                        "missing_reasons": [],
+                    },
+                ]
+            ),
+        }
+
+        snapshot = build_history_run_flow_snapshot(_history_record(context_snapshot=context_snapshot))
+        nodes = {node.id: node for node in snapshot.nodes}
+
+        self.assertEqual(nodes["context_block_quote"].status, "degraded")
+        self.assertEqual(nodes["context_pack"].status, "degraded")
+
     def test_completed_history_mixed_timezone_event_timestamps_do_not_crash(self) -> None:
         diagnostics = _diagnostics()
         overview = _overview(

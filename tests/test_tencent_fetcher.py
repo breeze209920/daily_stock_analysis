@@ -47,7 +47,7 @@ def test_tencent_fetcher_parses_qfq_daily_response() -> None:
         df = fetcher.get_daily_data("000001", start_date="2026-05-01", end_date="2026-05-10")
 
     assert captured["url"] == "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
-    assert captured["params"]["param"].startswith("sz000001,day,2026-05-01,2026-05-10,")
+    assert captured["params"]["param"].startswith("sz000001,day,2026-05-01,2026-05-11,")
     assert captured["params"]["param"].endswith(",qfq")
     assert list(df.columns) == [
         "date",
@@ -99,7 +99,7 @@ def test_tencent_fetcher_requests_explicit_historical_date_window() -> None:
         df = fetcher.get_daily_data("000001", start_date="2020-05-01", end_date="2020-05-31")
 
     assert captured["url"] == "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
-    assert ",day,2020-05-01,2020-05-31," in captured["params"]["param"]
+    assert ",day,2020-05-01,2020-06-01," in captured["params"]["param"]
     assert captured["params"]["param"].endswith(",qfq")
     assert len(df) == 1
     assert float(df.iloc[0]["close"]) == 8.2
@@ -200,7 +200,7 @@ def test_tencent_fetcher_keeps_short_history_when_cap_not_hit() -> None:
     with patch("data_provider.tencent_fetcher.requests.get", fake_get):
         df = TencentFetcher().get_daily_data("000001", start_date="2020-01-01", end_date="2026-05-10")
 
-    assert ",day,2020-01-01,2026-05-10,800,qfq" in captured["params"]["param"]
+    assert ",day,2020-01-01,2026-05-11,800,qfq" in captured["params"]["param"]
     assert len(df) == 2
     assert float(df.iloc[0]["close"]) == 10.5
 
@@ -236,7 +236,7 @@ def test_tencent_fetcher_keeps_near_cap_short_history_for_new_listing() -> None:
     with patch("data_provider.tencent_fetcher.requests.get", fake_get):
         df = TencentFetcher().get_daily_data("000001", start_date="2020-01-01", end_date="2026-05-10")
 
-    assert ",day,2020-01-01,2026-05-10,800,qfq" in captured["params"]["param"]
+    assert ",day,2020-01-01,2026-05-11,800,qfq" in captured["params"]["param"]
     assert len(df) == 799
     assert float(df.iloc[0]["close"]) == 10.5
 
@@ -272,7 +272,7 @@ def test_tencent_fetcher_keeps_capped_history_when_start_is_weekend() -> None:
     with patch("data_provider.tencent_fetcher.requests.get", fake_get):
         df = TencentFetcher().get_daily_data("000001", start_date="2024-03-02", end_date="2027-05-10")
 
-    assert ",day,2024-03-02,2027-05-10,800,qfq" in captured["params"]["param"]
+    assert ",day,2024-03-02,2027-05-11,800,qfq" in captured["params"]["param"]
     assert len(df) == 800
     assert pd.Timestamp(df.iloc[0]["date"]).strftime("%Y-%m-%d") == "2024-03-04"
 
@@ -308,5 +308,48 @@ def test_tencent_fetcher_rejects_capped_incomplete_history() -> None:
     with patch("data_provider.tencent_fetcher.requests.get", fake_get):
         df = TencentFetcher().get_daily_data("000001", start_date="2020-01-01", end_date="2026-05-10")
 
-    assert ",day,2020-01-01,2026-05-10,800,qfq" in captured["params"]["param"]
+    assert ",day,2020-01-01,2026-05-11,800,qfq" in captured["params"]["param"]
     assert df.empty
+
+
+def test_tencent_fetcher_widens_request_window_end_by_one_day() -> None:
+    """回归：请求窗口右端必须比 end_date 多一个自然日。
+
+    腾讯 fqkline 的带区间请求会丢掉区间右端所在的交易日（实测 2026-10-08：
+    end=2026-10-08 返回止于 2026-09-30）。若不外扩，require_end_date 会永久
+    判定「截止日不足」，进而触发全源熔断（2026-10-08 warehouse 0 行入库）。
+    """
+    payload = {
+        "data": {
+            "sz000001": {
+                "qfqday": [
+                    ["2026-09-30", "10.00", "10.50", "10.80", "9.90", "12345", "67890"],
+                    ["2026-10-08", "10.50", "10.70", "10.90", "10.30", "22345", "77890"],
+                    ["2026-10-09", "10.60", "10.80", "11.00", "10.40", "32345", "87890"],
+                ]
+            }
+        }
+    }
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self):
+            return payload
+
+    captured = {}
+
+    def fake_get(url, **kwargs):
+        captured.update(kwargs)
+        return FakeResponse()
+
+    with patch("data_provider.tencent_fetcher.requests.get", fake_get):
+        df = TencentFetcher().get_daily_data("000001", start_date="2026-09-08", end_date="2026-10-08")
+
+    # 请求右端外扩 1 天（10-09），但越界的 10-09 仍被裁回 <= end_date
+    assert ",day,2026-09-08,2026-10-09," in captured["params"]["param"]
+    assert [pd.Timestamp(x).strftime("%Y-%m-%d") for x in df["date"].tolist()] == [
+        "2026-09-30",
+        "2026-10-08",
+    ]

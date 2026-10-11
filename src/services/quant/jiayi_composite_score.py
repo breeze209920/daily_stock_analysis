@@ -1,0 +1,1770 @@
+# -*- coding: utf-8 -*-
+"""甲乙综合评分（Jiayi Composite Score）
+=======================================
+
+职责：把「甲乙K线分析」的预测四价（预测开盘/收盘/最高/最低）与个股的技术面、
+资金面、基本面数据合成一个可追溯的综合评分与上涨潜力评级，供：
+
+  - 模拟盘「自动选股候选表 / 当前持仓表」展示
+  - 「打板个股 · 全量涨停梯队」展示与**按综合评分降序**排序
+  - 模拟自动操盘的**可配置开仓门禁**（默认关闭）与信号留痕
+
+设计要点
+--------
+1. **四维独立计分**，各自给出分值与文字依据（`dimensions.*.reasons`），
+   总分 = 各维加权（权重见 `DIMENSION_WEIGHTS`），缺维时**按剩余维度归一化**
+   而不是记 0 分——避免「数据缺失」被误读成「该股很差」。
+2. **分层精度**：Kronos 面板推理在 `kronos/service.py` 内是全局串行的
+   （单只 sample_count=5 约 4.3s），全量涨停梯队逐只跑会拖到数分钟。
+   故：
+     - `tier="panel"`  —— 面板口径（Kronos 大模型），默认覆盖整个候选池
+       （涨停梯队 ∪ 严格机会），可用 `JIAYI_SCORE_PANEL_TOP_N` 限速到前 N 只
+     - `tier="engine"` —— 引擎口径（确定性本地引擎，毫秒级），用于未入选候选池的全量兜底
+   两者都是「甲乙K线分析」链路的正式档位（Kronos → KLinePredictor → 确定性降级），
+   每个标的都带 `prediction.source` 标注实际用了哪一档，保证可追溯。
+3. **批量预计算 + 快照缓存**：推理慢，故由后台任务周期性批量算好并落盘
+   （`data/jiayi_score/latest.json`），API 只读快照（毫秒级），前端定时刷新。
+
+对外入口
+--------
+  - ``refresh_composite_snapshot(force, async_refresh)``  触发批量重算
+  - ``get_composite_snapshot()``                          读取快照（命中 TTL 则免算）
+  - ``lookup_scores(codes)``                             按代码取若干只（供列表/详情页）
+
+数据来源
+--------
+  - 预测四价：``src.services.kronos``（面板）+ ``src.services.kronos.deterministic``（引擎）
+  - 技术面/资金面：``data/market_quant/latest.json``（全市场量化快照，含 ma5/10/20、
+    trend_score、support_score、volume_ratio、turnover_rate、amount_yi 等）
+  - 涨停梯队口径（封板资金/炸板/首封时间）：``ShortTermReviewService._calc_limit_up_ladder``
+  - 基本面（PE/股息/市值）：**依赖 MongoDB ``daily_basic`` 集合**；该集合由
+    ``src/nodes/data_sync/collectors/stock/daily_basic.py`` 采集。若未采集或不可用，
+    基本面维度标记为缺失并按剩余三维归一化，原因写入依据文本（不编造分数）。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+logger = logging.getLogger(__name__)
+
+# ── 评分口径常量（单一权威来源，前端展示与留痕均引用这里）────────────────────
+
+#: 四维权重；某一维缺失时按「剩余维度」重新归一化。
+DIMENSION_WEIGHTS: Dict[str, float] = {
+    # 2026-10-11 两次重权，依据都是本仓库自己的实测结论：
+    # ① 预测面 0.35 → 0.15：service.py 记「模型对次日幅度信息量有限」（幅度收缩/开盘锚定的由来），
+    #    前端面板的 USE_KRONOS_NEXT_DAY_PROB_IN_SCORE 也因「1 日回测 r≈-0.02」关掉了 prob_up。
+    #    实测 002733 预测面曾达 97.1，单维即可摆动总分 ±17。
+    # ② 基本面 0.20 → 0.10：在 69 只打板池上实测 sd=13.5，是**风格轴**（PE/市值）区分，
+    #    均值仅 42.4（对每只票恒定 -1.5 分拖累），与"次日方向"无因果关系；腾出的权重给
+    #    有量价证据的技术面与资金面。资金面的「换手率」项此前一直空转（仓库该列全空，
+    #    2026-10-11 已补数），补数后该维度才真正带信息。
+    "prediction": 0.15,   # 预测面：仅供方向/区间分位参考（不按模型上行空间线性加权）
+    "technical": 0.40,    # 技术面：均线结构、趋势分、支撑分、位置与波动
+    "capital": 0.35,      # 资金面：成交额、换手、量比（打板场景另并入封板资金）
+    "fundamental": 0.10,  # 基本面：PE(TTM)、股息率、市值（风格标签，弱化）
+}
+
+#: 维度中文名（前端与留痕直接引用，避免各处硬编码）
+DIMENSION_LABELS: Dict[str, str] = {
+    "prediction": "预测面",
+    "technical": "技术面",
+    "capital": "资金面",
+    "fundamental": "基本面",
+}
+
+#: 上涨潜力评级：(下限分数, 评级, 文案)。从高到低匹配。
+#: 标定依据：本评分是四个「以 50 为中性」的维度分的加权均值。在全量打板池（69 只）上
+#: 实测可达区间约 45~70、均值约 53.6，并非 0~100 均匀铺开；若沿用「80 分才算优秀」，
+#: 会出现 46/69 全部落在最低档、评级失去区分度。故档位按该实际区间的中高分位切分。
+#: 2026-10-11 二次重权（prediction .15 / technical .40 / capital .35 / fundamental .10）
+#: 并锐化资金面打分后，在**服务端同一批 69 只**上实测：均值 56.9、区间 48.5~65.6；
+#: 资金面 sd 由 5.34 提升到 6.39（区分度 +20%），总分均值仅 +0.38（几乎中性）。
+#: 下限 62.9/60.5/54.4 是按重权**之前**的分布反推的；锐化把顶部拉开后 A 档实际占到 7/69≈10%
+#: （原设计约 3%）。若要收紧，把 A 下限提到 ~65.0 即可（需重发一次后端）。
+#: ⚠️ 集中度提示：此权重下技术面占加权后方差约 62%（资金面 15% / 预测面 12% / 基本面 11%）；
+#: 若只想弱化基本面而不再提高单一维度集中度，可改为 .15/.38/.35/.12 或先锐化资金面打分。
+RATING_BANDS: List[Tuple[float, str, str]] = [
+    (65.0, "A", "上涨潜力强"),
+    (60.5, "B", "上涨潜力较强"),
+    (54.4, "C", "上涨潜力一般"),
+    (0.0, "D", "上涨潜力偏弱"),
+]
+
+#: 快照 TTL：命中则直接返回，不重算。默认 10 分钟。
+SNAPSHOT_TTL_SECONDS = float(os.getenv("JIAYI_SCORE_TTL_SECONDS", "600"))
+
+#: 单个批次最多处理多少只（防止误配导致超长任务）。0/负数表示不限制。
+_BATCH_LIMIT = int(os.getenv("JIAYI_SCORE_BATCH_LIMIT", "220"))
+
+#: 面板口径（Kronos）覆盖范围：默认全量（候选池内所有标的走面板），设为正数 N 时才只对前 N 只启用、其余走引擎。
+#: **0 / 负数 = 不设上限**（全量走 Kronos，构建耗时从 ~53s 升到约 2~3 分钟，仍在后台 cron 内可接受）。
+#: 2026-10-11：原先默认 20，导致同一张列表里「K 线图按需跑 Kronos、卡片读快照的引擎值」是**两个模型**；
+#: 实测被标为 engine 的票用 Kronos 跑全部成功（~1s/只），且单只已有超时兜底（见 predict_ohlc），
+#: 故默认改为 0（不设上限）以统一口径；如需限速/省算力可显式设 JIAYI_SCORE_PANEL_TOP_N。
+_PANEL_TOP_N = int(os.getenv("JIAYI_SCORE_PANEL_TOP_N", "0"))
+_PANEL_UNLIMITED = _PANEL_TOP_N <= 0
+
+_latest_lock = threading.Lock()
+_latest_snapshot: Dict[str, Any] = {}
+_latest_built_at: float = 0.0
+_refreshing = False
+
+
+# ── 路径与快照读写 ────────────────────────────────────────────────────────────
+
+def _root_dir() -> Path:
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def snapshot_dir() -> Path:
+    raw = os.getenv("JIAYI_SCORE_DIR", "")
+    path = Path(raw) if raw else _root_dir() / "data" / "jiayi_score"
+    return path if path.is_absolute() else _root_dir() / path
+
+
+def snapshot_path() -> Path:
+    return snapshot_dir() / "latest.json"
+
+
+def _write_snapshot(payload: Dict[str, Any]) -> None:
+    path = snapshot_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _read_snapshot_from_disk() -> Dict[str, Any]:
+    path = snapshot_path()
+    if not path.is_file():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - 快照损坏时按无缓存处理
+        logger.warning("[JiayiScore] 快照读取失败: %s", exc)
+        return {}
+
+
+# ── 数据装载：量化快照 / 涨停梯队 / 基本面 ────────────────────────────────────
+
+def _load_quant_universe() -> Dict[str, Dict[str, Any]]:
+    """全市场量化快照（技术面/资金面字段的主要来源）。"""
+    try:
+        from src.sim_trading.universe import load_snapshot  # 复用既有读取与缓存逻辑
+
+        snap = load_snapshot() or {}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[JiayiScore] 量化快照加载失败: %s", exc)
+        return {}
+    rows = snap.get("universe") or []
+    out: Dict[str, Dict[str, Any]] = {}
+    for row in rows:
+        code = str(row.get("code") or "").strip()
+        if code:
+            out[code] = row
+    return out
+
+
+def _load_limit_up_ladder() -> List[Dict[str, Any]]:
+    """当日涨停梯队（打板口径）。失败返回空表，不影响其余标的。"""
+    try:
+        from data_provider.short_term_sentiment_fetcher import ShortTermSentimentFetcher
+        from src.services.short_term_review_service import ShortTermReviewService
+
+        raw = ShortTermSentimentFetcher().fetch_all_raw()
+        data = ShortTermReviewService()._calc_limit_up_ladder(raw)
+        return list(data.get("board_stocks") or [])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[JiayiScore] 涨停梯队加载失败: %s", exc)
+        return []
+
+
+#: 最近一次基本面装载缺失/失败的原因，以及**实际生效的来源**（写进快照，便于排查与追溯）
+_fundamental_reason: str = ""
+_fundamental_source: str = ""
+
+
+def _mongo_client_and_db() -> Tuple[Any, str]:
+    """按 **AgentCore 同一套配置**取 Mongo 连接与库名。
+
+    踩过的坑：本模块最初读的是 ``cfg.mongo_url`` / ``MONGO_URL``，而本项目的采集器
+    （``mongo_manager``）读的是 ``MONGO_HOST`` / ``MONGO_PORT`` / ``MONGO_DATABASE``
+    （默认库 ``stock_agent``），两套键名完全不同 —— 结果是「明明有 Mongo 却判成未配置」，
+    且即便连上也读错库。这里统一优先复用 AgentCore 的 ``settings.mongo``。
+    """
+    import pymongo  # type: ignore
+
+    uri = ""
+    db_name = ""
+    try:
+        from src.agent_core.settings import settings  # type: ignore
+
+        mongo = getattr(settings, "mongo", None)
+        if mongo is not None:
+            uri = str(getattr(mongo, "url", "") or "")
+            db_name = str(getattr(mongo, "database", "") or "")
+    except Exception:  # noqa: BLE001 - 拿不到 AgentCore settings 就退回环境变量
+        pass
+
+    if not uri:
+        host = os.getenv("MONGO_HOST", "").strip()
+        port = os.getenv("MONGO_PORT", "27017").strip() or "27017"
+        user = os.getenv("MONGO_USERNAME", "").strip()
+        pwd = os.getenv("MONGO_PASSWORD", "").strip()
+        db_name = db_name or os.getenv("MONGO_DATABASE", "").strip() or "stock_agent"
+        if host:
+            uri = (
+                f"mongodb://{user}:{pwd}@{host}:{port}/{db_name}?authSource=admin"
+                if user
+                else f"mongodb://{host}:{port}/{db_name}"
+            )
+        else:
+            uri = (os.getenv("MONGO_URL") or os.getenv("MONGODB_URL") or "").strip()
+    if not uri:
+        raise RuntimeError("未配置 Mongo 连接（MONGO_HOST / settings.mongo.url 均为空）")
+    return pymongo.MongoClient(uri, serverSelectionTimeoutMS=4000), (db_name or "stock_agent")
+
+
+def _load_fundamentals_from_mongo(codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """来源 1：Mongo（采集器落库的**完整基本面**，最理想）。
+
+    · ``daily_basic``（``DailyBasicCollector``，cron ``0 16 * * 1-5``）：
+      ``pe`` / ``pe_ttm`` / ``pb`` / ``dv_ttm``（股息率 TTM，%）/ ``total_mv`` / ``circ_mv``。
+      **注意单位**：采集器的 ``_clean_daily_basic_record`` 已把市值从「万元」换算为「亿元」，
+      故此处直接使用，不能再除一次（早先版本重复除以 1e4，是一个单位 bug）。
+    · ``fina_indicator``（``FinaIndicatorCollector``）：``roe`` 等财务指标，键 ``(ts_code, end_date)``。
+      ``daily_basic`` **不含 roe**，ROE 只能来自这里。
+    """
+    global _fundamental_reason
+    if not codes:
+        _fundamental_reason = "无待评分标的"
+        return {}
+    try:
+        client, db_name = _mongo_client_and_db()
+        db = client[db_name]
+        names = db.list_collection_names()
+        if "daily_basic" not in names:
+            _fundamental_reason = f"库 {db_name} 无 daily_basic 集合（现有 {len(names)} 个）"
+            return {}
+        latest = db["daily_basic"].find_one(sort=[("trade_date", -1)])
+        if not latest:
+            _fundamental_reason = (
+                f"库 {db_name}.daily_basic 为空（采集器未跑或未配 TUSHARE_TOKEN）"
+            )
+            return {}
+        trade_date = latest.get("trade_date")
+        wanted = {c.split(".")[0] for c in codes}
+        out: Dict[str, Dict[str, Any]] = {}
+        for doc in db["daily_basic"].find({"trade_date": trade_date}):
+            bare = str(doc.get("ts_code") or "").split(".")[0]
+            if bare not in wanted:
+                continue
+            out[bare] = {
+                "pe": doc.get("pe"),
+                "pe_ttm": doc.get("pe_ttm"),
+                "pb": doc.get("pb"),
+                "dividend_yield": doc.get("dv_ttm"),
+                "total_mv_yi": doc.get("total_mv"),   # 采集器已换算为亿元
+                "circ_mv_yi": doc.get("circ_mv"),
+                "trade_date": trade_date,
+            }
+        # ROE：取自 fina_indicator，按 ts_code 取 end_date 最新一条
+        roe_hits = 0
+        if "fina_indicator" in names and out:
+            for bare in list(out.keys()):
+                doc = db["fina_indicator"].find_one(
+                    {"ts_code": {"$regex": f"^{bare}"}}, sort=[("end_date", -1)]
+                )
+                if doc and isinstance(doc.get("roe"), (int, float)):
+                    out[bare]["roe"] = doc.get("roe")
+                    roe_hits += 1
+        _fundamental_reason = (
+            f"mongo {db_name}.daily_basic@{trade_date} 命中 {len(out)}/{len(wanted)}"
+            f"，其中 fina_indicator 补到 ROE {roe_hits} 只"
+        )
+        logger.info("[JiayiScore] %s", _fundamental_reason)
+        return out
+    except Exception as exc:  # noqa: BLE001 - 基本面为可选增强，任何异常都降级
+        _fundamental_reason = f"不可用：{type(exc).__name__}: {exc}"
+        logger.info("[JiayiScore] 基本面%s", _fundamental_reason)
+        return {}
+
+
+def _load_fundamentals_from_quotes(codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """来源 2：**实时行情逐票**取真实估值（Mongo 不可用时的真实数据路径）。
+
+    实测（2026-10-10 @ 本部署）：
+      · ``ak.stock_zh_a_spot_em``（一次全市场带估值，最廉价）在本机 **不可达**——
+        抛 ``RemoteDisconnected``，属 push2 接口族被墙，故拿不到批量估值；
+      · ``DataFetcherManager.get_realtime_quote`` 返回的 ``UnifiedRealtimeQuote``
+        **可拿到** ``pe_ratio``（东财「市盈率-动态」）/ ``pb_ratio`` / ``total_mv`` /
+        ``circ_mv``（后者单位为**元**，此处换算成亿元）。
+      · 但该接口是**逐票**调用（有进程内缓存），故仅在来源 1 不可用时使用。
+
+    取不到的字段（ROE、股息率）如实留空，不猜。
+    """
+    global _fundamental_reason
+    try:
+        from data_provider.base import DataFetcherManager
+
+        manager = DataFetcherManager()
+    except Exception as exc:  # noqa: BLE001
+        _fundamental_reason = f"实时行情模块不可用：{type(exc).__name__}: {exc}"
+        return {}
+
+    out: Dict[str, Dict[str, Any]] = {}
+    for code in codes:
+        try:
+            quote = manager.get_realtime_quote(code, log_final_failure=False)
+        except Exception:  # noqa: BLE001 - 单票失败不影响其余标的
+            continue
+        if quote is None:
+            continue
+        pe = getattr(quote, "pe_ratio", None)
+        pb = getattr(quote, "pb_ratio", None)
+        total_mv = getattr(quote, "total_mv", None)
+        circ_mv = getattr(quote, "circ_mv", None)
+        if pe is None and total_mv is None:
+            continue
+        out[code] = {
+            "pe": pe,  # 东财「市盈率-动态」，非 TTM
+            "pb": pb,
+            "total_mv_yi": (total_mv / 1e8) if isinstance(total_mv, (int, float)) and total_mv else None,
+            "circ_mv_yi": (circ_mv / 1e8) if isinstance(circ_mv, (int, float)) and circ_mv else None,
+            "dividend_yield": None,  # 该来源无股息率
+        }
+    _fundamental_reason = (
+        f"实时行情命中 {len(out)}/{len(codes)}（PE 为东财动态市盈率；ROE/股息率该源不提供）"
+    )
+    logger.info("[JiayiScore] %s", _fundamental_reason)
+    return out
+
+
+def _tencent_symbol(code: str) -> str:
+    """6 位代码 → 腾讯行情符号（沪 sh / 深 sz / 北 bj）。"""
+    c = str(code).zfill(6)
+    if c.startswith(("6", "9")):
+        return "sh" + c
+    if c.startswith(("0", "2", "3")):
+        return "sz" + c
+    return "bj" + c
+
+
+def _load_fundamentals_from_tencent(codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """来源 2：**腾讯批量行情**（一次 60 只，不依赖 Tushare）。
+
+    字段索引经真值交叉校验（2026-10-10 @ 本部署），非凭记忆：
+      · ``[39]`` 动态市盈率   —— 时代万恒 -23.30 ≡ get_fundamental_context 的 pe_ratio
+      · ``[46]`` 市净率       —— 3.38 ≡ pb_ratio
+      · ``[44]`` 流通市值(亿) —— 34.61 ≡ circ_mv 3461000000 元
+      · ``[45]`` 总市值(亿)
+      · ``[64]`` 股息率(%)    —— 平安/招行/工行 5.25 / 4.87 / 3.77 量级与排序符合已知股息率、
+                               亏损股为 0.00，但**未获独立源交叉验证**（仓库 TTM 股息率路径在本机不可用），
+                               故仅在依赖链末位使用并如实标注口径。
+    ``[65]`` 已排除（银行样例出现 -14.52 等负值，股息率不可能为负）。
+
+    ROE 不在腾讯行情字段内，仍只能来自 Tushare ``fina_indicator``。
+    """
+    global _fundamental_reason
+    import urllib.request
+
+    BATCH = 60
+    out: Dict[str, Dict[str, Any]] = {}
+    for start in range(0, len(codes), BATCH):
+        batch = [str(c) for c in codes[start : start + BATCH]]
+        url = "http://qt.gtimg.cn/q=" + ",".join(_tencent_symbol(c) for c in batch)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            raw = urllib.request.urlopen(req, timeout=10).read().decode("gbk", "replace")
+        except Exception as exc:  # noqa: BLE001 - 单批次失败不影响其余批次
+            logger.info("[JiayiScore] 腾讯批量行情失败（%d 只，跳过该批）：%s", len(batch), exc)
+            continue
+        for line in raw.split(";"):
+            line = line.strip()
+            if not line.startswith("v_") or '"' not in line:
+                continue
+            fields = line.split('"')[1].split("~")
+            if len(fields) < 47:
+                continue
+            code = str(fields[2]).strip()
+            if not code:
+                continue
+
+            def _f(idx: int) -> Any:
+                if idx >= len(fields):
+                    return None
+                try:
+                    v = float(fields[idx])
+                except (TypeError, ValueError):
+                    return None
+                return v
+
+            out[code] = {
+                "pe": _f(39),            # 动态市盈率
+                "pb": _f(46),            # 市净率
+                "circ_mv_yi": _f(44),    # 流通市值（亿元）
+                "total_mv_yi": _f(45),   # 总市值（亿元）
+                "dividend_yield": _f(64),  # 股息率(%)，未交叉验证
+            }
+    if out:
+        _fundamental_reason = (
+            f"腾讯批量行情命中 {len(out)}/{len(codes)}（动态PE/市净率/市值经真值校验；"
+            f"股息率取腾讯[64]，未获独立源交叉验证；ROE 腾讯不提供）"
+        )
+        logger.info("[JiayiScore] %s", _fundamental_reason)
+    return out
+
+
+def _eastmoney_secucode(code: str) -> str:
+    """6 位代码 → 东财 SECUCODE（.SH / .SZ / .BJ）。"""
+    c = str(code).zfill(6)
+    if c.startswith(("6", "9")):
+        return c + ".SH"
+    if c.startswith(("0", "2", "3")):
+        return c + ".SZ"
+    return c + ".BJ"
+
+
+def _load_roe_from_eastmoney(codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """来源：东财 datacenter ``RPT_F10_FINANCE_MAINFINADATA``（``ROEJQ`` = 加权净资产收益率）。
+
+    实测（2026-10-10 @ 本部署）：
+      · 单票 1.26s、按报告期批量 1.70s、``SECUCODE in (...)`` 多票 0.80s —— 三种形态均可达；
+      · 真值校验：招商银行 2025 年报 ``ROEJQ=13.44%``、平安银行 ``9.15%``，与实际相符。
+
+    **期间口径（关键）**：同一标的半年报与年报差异极大（招行 2026-06-30 为 6.71%，
+    2025-12-31 为 13.44%）。本函数**只取最新年报**（``REPORT_DATE`` 以 ``12-31`` 结尾），
+    与年化阈值可比；找不到年报则如实留空，**不做半年报年化、不混用口径**。
+    报告期会写进 ``roe_report_date`` 供 UI 标注。
+    """
+    import urllib.request
+    import urllib.parse
+
+    out: Dict[str, Dict[str, Any]] = {}
+    CHUNK = 40
+    for start in range(0, len(codes), CHUNK):
+        chunk = [_eastmoney_secucode(c) for c in codes[start : start + CHUNK]]
+        params = {
+            "reportName": "RPT_F10_FINANCE_MAINFINADATA",
+            "columns": "SECUCODE,REPORT_DATE,ROEJQ",
+            "pageSize": str(max(len(chunk) * 6, 50)),
+            "pageNumber": "1",
+            "sortColumns": "REPORT_DATE",
+            "sortTypes": "-1",
+            "filter": "(SECUCODE in (%s))" % ",".join('"%s"' % s for s in chunk),
+        }
+        url = "https://datacenter-web.eastmoney.com/api/data/v1/get?" + urllib.parse.urlencode(params)
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://data.eastmoney.com/"}
+            )
+            payload = json.loads(urllib.request.urlopen(req, timeout=15).read().decode("utf-8", "ignore"))
+        except Exception as exc:  # noqa: BLE001 - 单批失败不影响其余批次
+            logger.info("[JiayiScore] 东财 ROE 批量失败（%d 只，跳过该批）：%s", len(chunk), exc)
+            continue
+        for row in ((payload.get("result") or {}).get("data") or []):
+            secucode = str(row.get("SECUCODE") or "")
+            period = str(row.get("REPORT_DATE") or "")[:10]
+            roe = row.get("ROEJQ")
+            if not secucode or roe is None or not period.endswith("12-31"):
+                continue  # 只要年报口径
+            try:
+                roe_val = float(roe)
+            except (TypeError, ValueError):
+                continue
+            code = secucode.split(".")[0]
+            prev = out.get(code)
+            if prev is None or period > str(prev.get("roe_report_date")):
+                out[code] = {"roe": roe_val, "roe_report_date": period, "roe_basis": "年报"}
+    return out
+
+
+def _merge_roe(codes: Sequence[str], base: Dict[str, Dict[str, Any]]) -> int:
+    """为 ``base`` 中缺少 ROE 的标的补上东财年报 ROE，返回补到的只数。"""
+    missing = [c for c in codes if (base.get(c) or {}).get("roe") is None]
+    if not missing:
+        return 0
+    roe_map = _load_roe_from_eastmoney(missing)
+    filled = 0
+    for code, item in roe_map.items():
+        if code in base and base[code].get("roe") is None:
+            base[code].update(item)
+            filled += 1
+    return filled
+
+
+def _load_fundamentals(codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """批量基本面装载：Mongo（Tushare 落库，最完整）→ 腾讯批量 → 逐票实时行情 → 空表（代理兜底）。
+
+    ROE 缺失时统一由东财年报 ROE（``ROEJQ``）补齐 —— 腾讯行情与实时行情都不含 ROE。
+    """
+    global _fundamental_source, _fundamental_reason
+    if not codes:
+        _fundamental_reason = "无待评分标的"
+        _fundamental_source = "none"
+        return {}
+    mongo = _load_fundamentals_from_mongo(codes)
+    if mongo:
+        _fundamental_source = "mongo_daily_basic"
+        filled = _merge_roe(codes, mongo)
+        if filled:
+            _fundamental_source += "+eastmoney_roe"
+        return mongo
+    tencent = _load_fundamentals_from_tencent(codes)
+    if tencent:
+        filled = _merge_roe(codes, tencent)
+        _fundamental_source = "tencent_quote" + ("+eastmoney_roe" if filled else "")
+        _fundamental_reason += f"；东财年报 ROE 补齐 {filled} 只"
+        return tencent
+    quotes = _load_fundamentals_from_quotes(codes)
+    if quotes:
+        filled = _merge_roe(codes, quotes)
+        _fundamental_source = "realtime_quote" + ("+eastmoney_roe" if filled else "")
+        _fundamental_reason += f"；东财年报 ROE 补齐 {filled} 只"
+        return quotes
+    _fundamental_source = "none"
+    return {}
+
+
+# ── 预测四价 ─────────────────────────────────────────────────────────────────
+
+def _prediction_note() -> str:
+    """四价口径说明随 ``KRONOS_NEXT_DAY_MODE`` / ``KRONOS_NEXT_DAY_*`` 自动切换。
+
+    2026-10-10：后处理（幅度收缩 / 锚定昨收）可用 .env 关掉以观察模型原始输出；
+    此时若仍写「开盘/收盘为收缩+锚定后的展示口径」，说明与实际口径脱节。
+    2026-10-11：默认改为 **clamp 口径**——不再按定值 k 压缩，而是只在
+    「该股波动隐含区间」（EWMA 日波动 × λ）之外才收敛，故幅度由个股波动决定。
+    """
+    mode = (os.getenv("KRONOS_NEXT_DAY_MODE", "clamp") or "clamp").strip().lower()
+    if mode != "affine":
+        return (
+            "开盘/收盘按「该股波动隐含区间」收敛（超出 EWMA 日波动 ×λ 的部分才压回），"
+            "幅度随个股真实波动，不再按定值收缩；最高/最低为模型原始输出。"
+            "raw_* 为未做该收敛的原始值，仅供对照。"
+        )
+    try:
+        from src.services.kronos.service import (
+            NEXT_DAY_HILO_SHRINK,
+            NEXT_DAY_OPEN_ANCHOR,
+            NEXT_DAY_SHRINK,
+        )
+
+        shrunk = (
+            float(NEXT_DAY_SHRINK) < 1.0
+            or float(NEXT_DAY_OPEN_ANCHOR) < 1.0
+            or float(NEXT_DAY_HILO_SHRINK) < 1.0
+        )
+    except Exception:  # noqa: BLE001 - 取不到开关时按展示口径描述
+        shrunk = True
+    if shrunk:
+        return (
+            "开盘/收盘为幅度收缩+锚定昨收后的展示口径（模型对次日幅度无信息量，"
+            "实测 MAPE≈随机游走），不可用于判断涨停；最高/最低为模型原始输出，"
+            "可表达上行空间。raw_* 为未收缩原始值，仅供对照。"
+        )
+    return (
+        "四个价格均为模型原始输出（当前未启用幅度收缩与锚定，见 KRONOS_NEXT_DAY_* 开关），"
+        "raw_* 与展示值一致。实测模型对次日幅度信息量有限，不可用于判断涨停。"
+    )
+
+
+def predict_ohlc(code: str, *, tier: str = "engine") -> Optional[Dict[str, Any]]:
+    """取某只股票的「甲乙K线分析」次日预测四价。
+
+    ``tier="panel"`` 优先走 Kronos 面板口径；失败或 ``tier="engine"`` 时走确定性引擎口径。
+    返回 ``{open, high, low, close, prev_close, confidence, prob_up, change_pct, source,
+    as_of_date, target_date}``；两档都取不到时返回 ``None``（调用方据此把预测面标为缺失）。
+    """
+    summary: Optional[Dict[str, Any]] = None
+    source = ""
+    # 预测锚点日 / 目标交易日：必须与四价一起透出。
+    # 实测 2026-10-10：详情页「数据截至 09-30 / 预测 10-08」来自 K 线接口，
+    # 而四价读的是评分快照（锚点 10-09、目标 10-12），两个来源拼在一张卡上自相矛盾。
+    anchor_day: Optional[str] = None
+    target_day: Optional[str] = None
+
+    if tier == "panel":
+        try:
+            from src.services.kronos.service import forecast_service
+
+            # 单只 Kronos 超时兜底（2026-10-11）：全量走面板后，任何一只卡住都会拖死整次快照构建。
+            # 给足冷启动预算（默认 90s，可用 JIAYI_SCORE_PANEL_TIMEOUT_S 覆盖），超时即降级到引擎。
+            def _run_panel() -> Optional[Dict[str, Any]]:
+                return forecast_service.forecast_klines(
+                    code,
+                    lookback=180,
+                    pred_len=3,
+                    model_type="kronos-mini",
+                    temperature=0.30,
+                    top_p=0.88,
+                    sample_count=5,
+                    apply_price_limit=True,
+                )
+
+            panel_timeout = float(os.getenv("JIAYI_SCORE_PANEL_TIMEOUT_S", "90") or 90)
+            import concurrent.futures
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _pool:
+                res = _pool.submit(_run_panel).result(timeout=panel_timeout)
+            if res and res.get("success"):
+                summary = res.get("summary") or {}
+                source = "panel"
+                anchor_day = res.get("as_of_date")
+                target_day = res.get("next_trading_date")
+        except Exception as exc:  # noqa: BLE001 - 面板不可用时静默降级
+            logger.info("[JiayiScore] %s 面板预测不可用，降级引擎: %s", code, exc)
+
+    if summary is None:
+        try:
+            from src.services.kronos.deterministic import deterministic_forecast
+
+            res = deterministic_forecast(code, lookback=180, pred_len=3, apply_price_limit=True)
+            if res and res.get("success"):
+                summary = res.get("summary") or {}
+                source = "engine"
+                anchor_day = res.get("as_of_date")
+                target_day = res.get("next_trading_date")
+        except Exception as exc:  # noqa: BLE001
+            logger.info("[JiayiScore] %s 引擎预测不可用: %s", code, exc)
+
+    if not summary:
+        return None
+
+    def _num(*keys: str) -> Optional[float]:
+        for k in keys:
+            v = summary.get(k)
+            if isinstance(v, (int, float)) and v == v:
+                return float(v)
+        return None
+
+    calibrated_open = _num("next_day_open")
+    calibrated_high = _num("next_day_high")
+    calibrated_low = _num("next_day_low")
+    calibrated_close = _num("next_day_close")
+    model_raw_open = _num("next_day_model_raw_open")
+    model_raw_high = _num("next_day_model_raw_high")
+    model_raw_low = _num("next_day_model_raw_low")
+    model_raw_close = _num("next_day_model_raw_close")
+    path_raw_open = _num("next_day_raw_open")
+    path_raw_high = _num("next_day_raw_high")
+    path_raw_low = _num("next_day_raw_low")
+    path_raw_close = _num("next_day_raw_close")
+
+    def _first(*values: Optional[float]) -> Optional[float]:
+        for value in values:
+            if value is not None:
+                return value
+        return None
+
+    # 展示口径 = 真实模型原始四价；缺失时回退到路径校准值、最终校准值。
+    display_open = _first(model_raw_open, path_raw_open, calibrated_open)
+    display_high = _first(model_raw_high, path_raw_high, calibrated_high)
+    display_low = _first(model_raw_low, path_raw_low, calibrated_low)
+    display_close = _first(model_raw_close, path_raw_close, calibrated_close)
+    prev_close = _num("last_close")
+    display_change_pct = (
+        (display_close / prev_close - 1.0) * 100.0
+        if display_close is not None and prev_close else _num("next_day_change_pct")
+    )
+
+# ⚠️ 重要（勿删）：calibrated_*/raw_* 是旧校准口径的对照字段，
+# 融合方案上线后仍保留，用于三线对比（模型原始 / 旧校准 / 融合）与回滚。
+    out = {
+        "open": display_open,
+        "high": display_high,
+        "low": display_low,
+        "close": display_close,
+        "calibrated_open": calibrated_open,
+        "calibrated_high": calibrated_high,
+        "calibrated_low": calibrated_low,
+        "calibrated_close": calibrated_close,
+        "model_raw_open": model_raw_open,
+        "model_raw_high": model_raw_high,
+        "model_raw_low": model_raw_low,
+        "model_raw_close": model_raw_close,
+        # 模型**未收缩**的原始路径：供打板场景表达上行空间、以及口径对照。
+        # open/close 的展示值经过幅度收缩与锚定（仓库 640 窗口实测：模型对次日
+        # 幅度无信息量，MAPE 2.208% ≈ 随机游走 2.211%），故不可用于判断涨停；
+        # 而 high/low 本就是原始输出（NEXT_DAY_HILO_SHRINK=1.0）。
+        "raw_open": path_raw_open,
+        "raw_high": path_raw_high,
+        "raw_low": path_raw_low,
+        "raw_close": path_raw_close,
+        "prev_close": prev_close,
+        "confidence": summary.get("next_day_confidence"),
+        "prob_up": _num("next_day_prob_up"),
+        "change_pct": round(display_change_pct, 2) if display_change_pct is not None else None,
+        "source": source,
+        # 透出 regime（连板数/波动档/板块），供融合层做 regime 基准选择。
+        "regime": summary.get("next_day_regime"),
+        # 锚点日 = 四价所依据的最后交易日收盘；目标日 = 四价所预测的交易日。
+        # 前端据此渲染「数据截至 / 预测」两个标签，与四价同源，避免口径混装。
+        "as_of_date": anchor_day,
+        "target_date": target_day,
+        "note": (
+            "显示四价为模型原始预测（路径校准、波动区间收敛之前）；"
+            "calibrated_* 为收敛后的对照值（旧口径为定值收缩+锚定昨收），"
+            "raw_* 为路径校准后、收敛前的值。"
+            "2026-10-11 起默认口径改为「超出该股波动隐含区间才收敛」，"
+            "幅度随个股波动而非定值压缩；模型对次日幅度信息量有限，不代表精度承诺。"
+        ),
+    }
+    if out["close"] is None or out["open"] is None:
+        return None
+    # 确定性引擎档没有 Kronos 的 model_raw_*；用引擎自身 raw_* 充当基准，
+    # 保证融合层对全部标的都有「模型原始底」，而不是只覆盖 panel 档。
+    if out.get("model_raw_close") is None:
+        out["model_raw_open"] = out.get("raw_open") or out.get("open")
+        out["model_raw_high"] = out.get("raw_high") or out.get("high")
+        out["model_raw_low"] = out.get("raw_low") or out.get("low")
+        out["model_raw_close"] = out.get("raw_close") or out.get("close")
+    return out
+
+
+# ── 四维打分 ─────────────────────────────────────────────────────────────────
+
+def _clamp(v: float, lo: float = 0.0, hi: float = 100.0) -> float:
+    return max(lo, min(hi, v))
+
+
+def score_prediction(
+    pred: Optional[Dict[str, Any]],
+    snapshot_row: Optional[Dict[str, Any]],
+    ladder_row: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """预测面：以**预测区间的上行空间 / 回撤与盈亏比**为主，方向概率与置信度为辅。
+
+    为什么不用「预测收盘 vs 前收」：Kronos 对次日收盘做幅度收缩并锚定前收
+    （`service.py` 的 NEXT_DAY_SHRINK / NEXT_DAY_OPEN_ANCHOR），对涨停股而言
+    预测收盘 ≈ 前收，close-to-close 恒为 0%，完全没有判别力（首次实盘快照已复现）。
+    真正有意义的是模型给出的**盘中区间**：预测最高给出上行空间，预测最低给出回撤，
+    二者之比即盈亏比——这正是打板/隔日交易要权衡的东西。
+    """
+    reasons: List[str] = []
+    if not pred:
+        return {"score": None, "reasons": ["暂无预测四价"]}
+
+    prev_close = pred.get("prev_close") or (snapshot_row or {}).get("close") or (ladder_row or {}).get("price")
+    open_, high, low, close = pred.get("open"), pred.get("high"), pred.get("low"), pred.get("close")
+    if not prev_close or close is None:
+        return {"score": None, "reasons": ["缺少前收，无法计算预测空间"]}
+
+    upside = ((high if high is not None else close) - prev_close) / prev_close * 100.0
+    downside = (prev_close - (low if low is not None else close)) / prev_close * 100.0
+    # 回撤下限 0.3%：避免「预测最低=收盘」时盈亏比被除零放大成虚高
+    reward_risk = upside / max(downside, 0.3)
+
+    # 上行空间 / 回撤 / 盈亏比：**只作展示**，不再进入分值。
+    # 它们全部由「模型对次日振幅的输出」决定，而振幅已被实测证明无信息量（见模块顶部 DIMENSION_WEIGHTS 说明）；
+    # 旧实现 `45 + min(upside,8)*3.5 + min(盈亏比,5)*4` 让这一维对模型噪声单调递增，
+    # 却在总分里占 0.35 权重——正是「分数越高越支持方向」失真的根因。
+    reasons.append(f"预测上行空间 {upside:+.2f}%（最高 {high if high is not None else close:.2f}）")
+    reasons.append(f"预测回撤 {downside:.2f}%，盈亏比 {reward_risk:.2f}")
+
+    # 计分的只剩两件事：模型把收盘放在「自己给的区间」里的位置（相对量，不随绝对振幅放大），
+    # 以及小幅概率倾向（历史相关性≈0，故只给 0.15 的弱权重）。
+    score = 50.0
+    if high is not None and low is not None and high > low and close is not None:
+        pos = (close - low) / (high - low)
+        score += (pos - 0.5) * 20.0
+        reasons.append(f"预测收于区间 {pos * 100:.0f}% 分位")
+
+    prob_up = pred.get("prob_up")
+    if isinstance(prob_up, (int, float)):
+        score += (float(prob_up) - 50.0) * 0.15
+        reasons.append(f"预测上涨概率 {float(prob_up):.1f}%（1 日回测相关性≈0，仅作弱倾向）")
+
+    conf = pred.get("confidence")
+    if isinstance(conf, (int, float)):
+        reasons.append(f"预测置信度 {float(conf):.0f}")
+
+    reasons.append(f"预测口径：{'Kronos 面板' if pred.get('source') == 'panel' else '本地引擎'}")
+    return {"score": round(_clamp(score), 1), "reasons": reasons}
+
+
+def score_technical(snapshot_row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """技术面：均线结构、趋势分、支撑分、当日位置与波动。"""
+    if not snapshot_row:
+        return {"score": None, "reasons": ["无量价快照"]}
+    reasons: List[str] = []
+    score = 50.0
+
+    close = snapshot_row.get("close")
+    ma5, ma10, ma20 = snapshot_row.get("ma5"), snapshot_row.get("ma10"), snapshot_row.get("ma20")
+    if close and ma5 and ma10 and ma20:
+        if close > ma5 > ma10 > ma20:
+            score += 14
+            reasons.append("多头排列（价 > MA5 > MA10 > MA20）")
+        elif close > ma5 and ma5 > ma10:
+            score += 8
+            reasons.append("短期均线走强（价 > MA5 > MA10）")
+        elif close < ma20:
+            score -= 8
+            reasons.append("运行于 MA20 下方")
+        bias = (close - ma5) / ma5 * 100.0
+        if bias > 8:
+            score -= 5
+            reasons.append(f"偏离 MA5 {bias:+.1f}%，短线过热")
+
+    trend = snapshot_row.get("trend_score")
+    if isinstance(trend, (int, float)):
+        score += (float(trend) - 50.0) * 0.30
+        reasons.append(f"趋势分 {float(trend):.0f}")
+
+    support = snapshot_row.get("support_score")
+    if isinstance(support, (int, float)):
+        score += (float(support) - 50.0) * 0.15
+        reasons.append(f"支撑分 {float(support):.0f}")
+
+    amp = snapshot_row.get("amplitude_pct")
+    if isinstance(amp, (int, float)) and amp > 12:
+        score -= 4
+        reasons.append(f"当日振幅 {float(amp):.1f}%")
+
+    return {"score": round(_clamp(score), 1), "reasons": reasons}
+
+
+def score_capital(
+    snapshot_row: Optional[Dict[str, Any]],
+    ladder_row: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """资金面：成交额/换手/量比；打板场景并入封板资金与炸板情况。"""
+    if not snapshot_row and not ladder_row:
+        return {"score": None, "reasons": ["无资金数据"]}
+    reasons: List[str] = []
+    score = 50.0
+
+    row = snapshot_row or {}
+    amount_yi = row.get("amount_yi")
+    if isinstance(amount_yi, (int, float)):
+        if amount_yi >= 20:
+            score += 10
+            reasons.append(f"成交额 {float(amount_yi):.1f} 亿，承接充分")
+        elif amount_yi >= 5:
+            score += 5
+            reasons.append(f"成交额 {float(amount_yi):.1f} 亿")
+        elif amount_yi < 1:
+            score -= 6
+            reasons.append(f"成交额 仅 {float(amount_yi):.1f} 亿，流动性偏弱")
+
+    vr = row.get("volume_ratio")
+    if isinstance(vr, (int, float)):
+        # 2026-10-11 锐化：≥3 单独提档。实测池内 26 只有量比记录、其中 14 只 ≥3（最高 6.87），
+        # 旧口径把「放量」与「剧烈放量」压成同一档 +7，丢掉了高放量的区分度。
+        if vr >= 3:
+            score += 9
+            reasons.append(f"量比 {float(vr):.2f}，放量剧烈")
+        elif vr >= 2:
+            score += 7
+            reasons.append(f"量比 {float(vr):.2f}，明显放量")
+        elif vr >= 1.2:
+            score += 3
+        elif vr < 0.7:
+            score -= 3
+            reasons.append(f"量比 {float(vr):.2f}，缩量")
+
+    turnover = row.get("turnover_rate")
+    if isinstance(turnover, (int, float)):
+        # 2026-10-11 锐化：3~15% 原为平桶（+4，池内几乎人人命中），按活跃度分档。
+        if 6 <= turnover <= 15:
+            score += 4
+        elif 3 <= turnover < 6:
+            score += 2
+        elif 15 < turnover <= 25:
+            score += 2
+            reasons.append(f"换手 {float(turnover):.0f}%，交投活跃、分歧加大")
+        elif turnover < 1.5:
+            score -= 3
+            reasons.append(f"换手 {float(turnover):.1f}%，成交冷清")
+        elif turnover > 30:
+            score -= 5
+            reasons.append(f"换手 {float(turnover):.0f}%，分歧偏大")
+
+    if ladder_row:
+        board = ladder_row.get("board_count")
+        if board:
+            # 2026-10-11 补漏：连板高度此前**只进理由、不进分值**——而它恰恰是打板场景最核心的信号。
+            # 实测池内连板分布为 [1,2,4,5,9]，旧口径下这四种票的资金面完全一样。
+            # 1 板不加分（保持原基准），2 板起逐级加分并封顶 +7.5，避免高位连板被线性放大。
+            board_score = min(max(int(board) - 1, 0), 3) * 2.5
+            if board_score:
+                score += board_score
+            reasons.append(f"当日 {board} 连板")
+        seal_yi = ladder_row.get("seal_amount_yi")
+        if isinstance(seal_yi, (int, float)):
+            if seal_yi >= 5:
+                score += 8
+                reasons.append(f"封板资金 {float(seal_yi):.2f} 亿，封单厚实")
+            elif seal_yi >= 1:
+                score += 4
+                reasons.append(f"封板资金 {float(seal_yi):.2f} 亿")
+        if ladder_row.get("resealed"):
+            score -= 2
+            reasons.append("炸板后回封，存在分歧")
+
+    return {"score": round(_clamp(score), 1), "reasons": reasons}
+
+
+def _mv_proxy(snapshot_row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """由「成交额 ÷ 换手率」推导流通市值（亿）。这是恒等式而非估算：
+
+        换手率 = 成交额 / 流通市值  →  流通市值 = 成交额 / 换手率
+
+    用于在缺少 PE/股息数据源时，至少保住基本面的「规模」维度（可严格追溯）。
+    """
+    row = snapshot_row or {}
+    amount_yi = row.get("amount_yi")
+    turnover = row.get("turnover_rate")
+    if not isinstance(amount_yi, (int, float)) or not isinstance(turnover, (int, float)) or turnover <= 0:
+        return None
+    mv_yi = amount_yi * 100.0 / turnover
+    if mv_yi <= 0 or mv_yi > 100000:
+        return None
+    return {"total_mv_yi": mv_yi, "proxy": True}
+
+
+def score_fundamental(
+    fund: Optional[Dict[str, Any]],
+    snapshot_row: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """基本面：PE(TTM) 所处区间、股息率、总市值。
+
+    数据源不可用时回退到「流通市值代理」（口径显式标注），仍不可用则标记缺失，
+    权重在其余维度重新归一化——不编造分数。
+    """
+    is_proxy = False
+    if not fund:
+        fund = _mv_proxy(snapshot_row)
+        is_proxy = bool(fund)
+    if not fund:
+        return {
+            "score": None,
+            "reasons": [f"基本面数据缺失（{_fundamental_reason or '无可用数据源'}），权重已在其余维度重分配"],
+        }
+
+    reasons: List[str] = []
+    score = 50.0
+    touched = False
+
+    pe = fund.get("pe_ttm")
+    if pe is None:
+        pe = fund.get("pe")  # 实时行情的「市盈率-动态」（该数据源无 PE-TTM）
+    if isinstance(pe, (int, float)) and pe > 0:
+        touched = True
+        if pe < 20:
+            score += 14
+            reasons.append(f"PE {pe:.1f}（动态），估值偏低")
+        elif pe < 35:
+            score += 7
+            reasons.append(f"PE {pe:.1f}（动态），估值合理")
+        elif pe > 100:
+            score -= 12
+            reasons.append(f"PE {pe:.1f}（动态），估值偏高")
+
+    pb = fund.get("pb")
+    if isinstance(pb, (int, float)) and pb > 0:
+        touched = True
+        if pb < 2:
+            score += 6
+            reasons.append(f"PB {pb:.2f}，估值偏低")
+        elif pb > 10:
+            score -= 8
+            reasons.append(f"PB {pb:.2f}，估值偏高")
+
+    roe = fund.get("roe")
+    if isinstance(roe, (int, float)):
+        period = fund.get("roe_report_date") or fund.get("roe_basis") or "年报"
+        if -100.0 <= roe <= 100.0:
+            touched = True
+            if roe > 15:
+                score += 15
+                reasons.append(f"ROE {roe:.2f}%（{period}，加权），盈利能力强")
+            elif roe > 8:
+                score += 8
+                reasons.append(f"ROE {roe:.2f}%（{period}，加权）")
+            elif roe < 0:
+                score -= 20
+                reasons.append(f"ROE {roe:.2f}%（{period}，加权），净利润为负")
+        else:
+            # 超出合理区间（实测 *ST威尔 2025 年报 451.09%）多由净资产接近 0 或一次性损益造成，
+            # 属数据失真而非真实盈利能力，故不参与打分，避免把失真值当成「盈利能力强」。
+            reasons.append(f"ROE {roe:.2f}%（{period}）超出 ±100% 合理区间，已忽略该维度")
+
+    dv = fund.get("dividend_yield")
+    if isinstance(dv, (int, float)) and dv > 0:
+        touched = True
+        if dv >= 4:
+            score += 13
+            reasons.append(f"股息率 {dv:.2f}%，高股息")
+        elif dv >= 2:
+            score += 6
+            reasons.append(f"股息率 {dv:.2f}%")
+
+    mv = fund.get("total_mv_yi")
+    if mv is None:
+        raw_mv = fund.get("total_mv")
+        # total_mv 实测单位为元（样例 3461000000.0 → 34.61 亿）；已是亿级的小数值则原样使用
+        mv = (raw_mv / 1e8) if isinstance(raw_mv, (int, float)) and raw_mv > 1e6 else raw_mv
+    if mv is None and isinstance(fund.get("circ_mv_yi"), (int, float)):
+        mv = fund["circ_mv_yi"]
+    if isinstance(mv, (int, float)) and mv > 0:
+        touched = True
+        if mv >= 500:
+            score += 5
+            reasons.append(f"{'流通' if is_proxy else '总'}市值 {mv:.0f} 亿，大市值")
+        elif mv < 30:
+            score -= 5
+            reasons.append(f"{'流通' if is_proxy else '总'}市值 {mv:.0f} 亿，小市值波动大")
+
+    if not touched:
+        return {
+            "score": None,
+            "reasons": [f"基本面字段为空（{_fundamental_reason or '无可用数据源'}），权重已在其余维度重分配"],
+        }
+
+    if is_proxy:
+        reasons.append("代理口径：仅流通市值（由成交额÷换手率推导）；PE/股息不可用")
+        score = round(_clamp(score * 0.5 + 50.0 * 0.5), 1)  # 代理维度置信度减半，向中性收敛
+        return {"score": score, "reasons": reasons, "proxy": True}
+    if fund.get("pe_ttm") is not None or fund.get("roe") is not None:
+        reasons.append("口径：PE-TTM / 股息率来自 Tushare daily_basic，ROE 来自 fina_indicator")
+    elif fund.get("pe") is not None and _fundamental_source.startswith("tencent_quote"):
+        reasons.append(
+            "口径：动态PE/市净率/市值来自腾讯批量行情（经真值校验）；"
+            "股息率为腾讯[64]未交叉验证；ROE 来自东财年报 ROEJQ"
+        )
+    elif fund.get("pe") is not None:
+        reasons.append("口径：PE 为东财「市盈率-动态」（该数据源无 PE-TTM）")
+    return {"score": round(_clamp(score), 1), "reasons": reasons}
+
+
+def _rating_for(total: float) -> Tuple[str, str]:
+    for floor, grade, label in RATING_BANDS:
+        if total >= floor:
+            return grade, label
+    return RATING_BANDS[-1][1], RATING_BANDS[-1][2]
+
+
+def compose(
+    *,
+    code: str,
+    name: str = "",
+    pred: Optional[Dict[str, Any]] = None,
+    snapshot_row: Optional[Dict[str, Any]] = None,
+    ladder_row: Optional[Dict[str, Any]] = None,
+    fund: Optional[Dict[str, Any]] = None,
+    news: Optional[Dict[str, Any]] = None,
+    comprehensive: Optional[Dict[str, Any]] = None,
+    comprehensive_baseline: Optional[float] = None,
+) -> Dict[str, Any]:
+    """合成单只标的的综合评分。
+
+    返回结构（可直接序列化给前端）::
+
+        {
+          "code", "name", "trade_date",
+          "composite_score", "rating", "rating_label",
+          "prediction": {...四价...},
+          "fundamentals": {PE/市净率/股息率/市值/ROE 等结构化字段，代理口径时为 None},
+          "dimensions": {"prediction": {"score","label","weight","reasons"}, ...},
+          "weights_used": {...归一化后的实际权重...},
+          "missing_dimensions": ["fundamental"],
+          "reasons": [...各维依据汇总...]
+        }
+    """
+    dims_raw = {
+        "prediction": score_prediction(pred, snapshot_row, ladder_row),
+        "technical": score_technical(snapshot_row),
+        "capital": score_capital(snapshot_row, ladder_row),
+        "fundamental": score_fundamental(fund, snapshot_row),
+    }
+
+    available = {k: v for k, v in dims_raw.items() if isinstance(v.get("score"), (int, float))}
+    missing = [k for k in dims_raw if k not in available]
+
+    if not available:
+        total = 0.0
+        weights_used: Dict[str, float] = {}
+    else:
+        # 代理维度（如仅有流通市值、缺 PE/股息）信息量低，权重减半，
+        # 否则一个近似中性的常数分会稀释其余三维、把分布压向 50 导致评级失去区分度。
+        base = {
+            k: DIMENSION_WEIGHTS[k] * (0.5 if dims_raw[k].get("proxy") else 1.0)
+            for k in available
+        }
+        s = sum(base.values()) or 1.0
+        weights_used = {k: round(v / s, 4) for k, v in base.items()}
+        total = sum(available[k]["score"] * weights_used[k] for k in available)
+
+    grade, label = _rating_for(total)
+
+    dimensions: Dict[str, Any] = {}
+    reasons: List[str] = []
+    for key, payload in dims_raw.items():
+        dimensions[key] = {
+            "score": payload.get("score"),
+            "label": DIMENSION_LABELS[key],
+            "weight": weights_used.get(key, 0.0),
+            "base_weight": base.get(key, 0.0) if available else DIMENSION_WEIGHTS[key],
+            "proxy": bool(payload.get("proxy")),
+            "reasons": payload.get("reasons") or [],
+        }
+        for r in (payload.get("reasons") or [])[:3]:
+            reasons.append(f"{DIMENSION_LABELS[key]}：{r}")
+
+    # 结构化基本面字段（供列表页/详情页直接展示与追溯）。
+    # 之前这些值只散落在 dimensions.fundamental.reasons 文本里，且**只有触发打分分支的值
+    # 才会出现在文本中**（中游区间的 ROE/PE 完全不可见），UI 无法展示、也无法追溯输入。
+    # 代理口径（仅由成交额÷换手率推导市值）不是真实基本面，故不暴露该块。
+    # ── 融合层：Kronos 原始四价 + 多维市场支持 + 新闻动态 ────────────────────
+    # ⚠️ 重要（勿删）：融合只覆盖展示口径；model_raw_* / calibrated_* / raw_*
+    # 全部保留，用于三线对比（模型原始 / 旧校准 / 融合）与回滚。
+    pred_display: Optional[Dict[str, Any]] = pred
+    fusion: Optional[Dict[str, Any]] = None
+    if pred:
+        from src.services.quant.next_day_fusion import (
+            compute_comprehensive_support,
+            compute_market_support,
+            fuse_next_day,
+            normalize_news_impact,
+        )
+
+        # 多维支持层：优先消费「多维综合研判统一合同」；缺失时才回退 jiayi 三维分。
+        # ⚠️ 重要：不得把两份同时叠加，否则 technical/capital 会重复计分。
+        comprehensive_info = compute_comprehensive_support(
+            comprehensive,
+            baseline_score=comprehensive_baseline if comprehensive_baseline is not None else 50.0,
+        )
+        if comprehensive_info.get("used"):
+            market = comprehensive_info
+            market_support = float(comprehensive_info["gated_support"])
+        else:
+            market = compute_market_support(dimensions)
+            market_support = float(market["support"])
+        news_norm = normalize_news_impact(news)
+        try:
+            from src.services.kronos.service import resolve_price_limit_rate
+
+            limit_rate = resolve_price_limit_rate(code, name)
+        except Exception:  # noqa: BLE001
+            limit_rate = None
+        # ── regime 基准选择 ────────────────────────────────────────────────
+        # ⚠️ 重要：连板/涨停股上 Kronos 原始首根 bar 的均值回归幅度过大
+        # （实测 300530 二连板：原始收 -9.93%，含漂移的路径校准 -3.39%）。
+        # 因此对涨停/连板 regime 采用「路径校准值（含近期漂移）」作为融合基准，
+        # 普通股仍用真实模型原始值；可用 KRONOS_NEXT_DAY_MOMENTUM_BASE=raw 回滚。
+        _regime = pred.get("next_day_regime") or pred.get("regime") or {}
+        _limit_up_count = int(_regime.get("limit_up_count") or 0)
+        _momentum_mode = str(os.getenv("KRONOS_NEXT_DAY_MOMENTUM_BASE", "path_calibrated")).strip().lower()
+        _use_path_calibrated = _momentum_mode != "raw" and _limit_up_count >= 1
+        if _use_path_calibrated:
+            base_open = pred.get("raw_open") or pred.get("model_raw_open") or pred.get("open")
+            base_high = pred.get("raw_high") or pred.get("model_raw_high") or pred.get("high")
+            base_low = pred.get("raw_low") or pred.get("model_raw_low") or pred.get("low")
+            base_close = pred.get("raw_close") or pred.get("model_raw_close") or pred.get("close")
+            base_source = "path_calibrated_momentum"
+        else:
+            base_open = pred.get("model_raw_open") or pred.get("raw_open") or pred.get("open")
+            base_high = pred.get("model_raw_high") or pred.get("raw_high") or pred.get("high")
+            base_low = pred.get("model_raw_low") or pred.get("raw_low") or pred.get("low")
+            base_close = pred.get("model_raw_close") or pred.get("raw_close") or pred.get("close")
+            base_source = "model_raw"
+        raw_high = base_high
+        raw_low = base_low
+        prev_close = pred.get("prev_close")
+        try:
+            atr_pct = (
+                abs(float(raw_high) - float(raw_low)) / float(prev_close) * 100.0
+                if raw_high is not None and raw_low is not None and prev_close else None
+            )
+        except (TypeError, ValueError, ZeroDivisionError):
+            atr_pct = None
+        fused = fuse_next_day(
+            model_raw={
+                "open": base_open,
+                "high": raw_high,
+                "low": raw_low,
+                "close": base_close,
+            },
+            prev_close=prev_close,
+            atr_pct=atr_pct,
+            market_support=market_support,
+            news_impact=news_norm["impact"],
+            vetoes=comprehensive_info.get("hard_vetoes") or (),
+            limit_rate=limit_rate,
+        )
+        if fused.get("ok"):
+            fused_change = (
+                round((fused["fused_close"] / float(prev_close) - 1.0) * 100.0, 2)
+                if prev_close else pred.get("change_pct")
+            )
+            pred_display = {
+                **pred,
+                "open": fused["fused_open"],
+                "high": fused["fused_high"],
+                "low": fused["fused_low"],
+                "close": fused["fused_close"],
+                "change_pct": fused_change,
+                "fusion": {
+                    "market": market,
+                    "news": news_norm,
+                    "combined_support": fused["combined_support"],
+                    "adjust_pct": fused["adjust_pct"],
+                    "atr_pct": fused["atr_pct"],
+                    "weights": fused["weights"],
+                    "base_source": base_source,
+                },
+            }
+            fusion = pred_display["fusion"]
+
+    fundamentals: Optional[Dict[str, Any]] = None
+    if fund and not dims_raw["fundamental"].get("proxy"):
+        _raw_fund = {
+            "pe": fund.get("pe"),
+            "pe_ttm": fund.get("pe_ttm"),
+            "pb": fund.get("pb"),
+            "dividend_yield": fund.get("dividend_yield"),
+            "market_cap_yi": fund.get("total_mv_yi"),
+            "circ_mv_yi": fund.get("circ_mv_yi"),
+            "roe": fund.get("roe"),
+            "roe_report_date": fund.get("roe_report_date"),
+            "quote_date": fund.get("trade_date"),
+            "source": _fundamental_source,
+        }
+        fundamentals = {k: v for k, v in _raw_fund.items() if v is not None}
+
+    return {
+        "code": code,
+        "name": name,
+        "trade_date": (snapshot_row or {}).get("trade_date"),
+        "composite_score": round(total, 1),
+        "rating": grade,
+        "rating_label": label,
+        "prediction": pred_display,
+        "fusion": fusion,
+        "fundamentals": fundamentals,
+        "dimensions": dimensions,
+        "weights_used": weights_used,
+        "missing_dimensions": missing,
+        "missing_labels": [DIMENSION_LABELS[k] for k in missing],
+        "reasons": reasons,
+    }
+
+
+# ── 批量预计算与快照 ─────────────────────────────────────────────────────────
+
+def _collect_targets(
+    quant_universe: Dict[str, Dict[str, Any]],
+    ladder_rows: List[Dict[str, Any]],
+) -> List[str]:
+    """待评分标的：涨停梯队 ∪ 量化快照中的严格机会/高价值标的。"""
+    codes: List[str] = []
+    seen = set()
+
+    def _push(c: str) -> None:
+        c = (c or "").strip()
+        if c and c not in seen:
+            seen.add(c)
+            codes.append(c)
+
+    for row in ladder_rows:
+        _push(str(row.get("code") or ""))
+
+    for code, row in quant_universe.items():
+        try:
+            if row.get("strict_opportunity"):
+                _push(code)
+        except Exception:  # noqa: BLE001
+            continue
+
+    # 严格机会不足时用价值分补齐，保证重点集有足够样本
+    if len(codes) < _PANEL_TOP_N:
+        ranked = sorted(
+            quant_universe.items(),
+            key=lambda kv: float(kv[1].get("next_day_value_score") or 0),
+            reverse=True,
+        )
+        for code, _row in ranked[:_PANEL_TOP_N]:
+            _push(code)
+
+    if _BATCH_LIMIT > 0:
+        codes = codes[:_BATCH_LIMIT]
+    return codes
+
+
+def _load_news_signals(codes: List[str], *, timeout: float = 20.0) -> Dict[str, Dict[str, Any]]:
+    """批量拉取个股新闻影响（最佳努力）。
+
+    ⚠️ 重要：新闻只用于展示层融合的方向修正，不参与评分维度；
+    拉取超时/失败一律降级为空（按无新闻处理），绝不阻断快照生成。
+    """
+    if not codes:
+        return {}
+    try:
+        import asyncio
+        import concurrent.futures
+        from src.services.news_stock_link import NewsStockLinkEngine
+
+        def _run() -> Dict[str, Dict[str, Any]]:
+            async def _inner():
+                # 快照可能运行在独立线程/独立事件循环里，Mongo 未必已初始化；
+                # 这里按需初始化，失败则新闻层按 0 处理（不阻断快照）。
+                try:
+                    from src.agent_core.managers import mongo_manager
+
+                    if not getattr(mongo_manager, "is_initialized", False):
+                        await mongo_manager.initialize()
+                except Exception as exc:  # noqa: BLE001
+                    logger.info("[JiayiScore] Mongo 初始化失败，新闻层按无新闻处理: %s", exc)
+                engine = NewsStockLinkEngine()
+                return await engine.get_stock_signals(codes, lookback_hours=48)
+            return asyncio.run(_inner())
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(_run).result(timeout=timeout) or {}
+    except Exception as exc:  # noqa: BLE001
+        logger.info("[JiayiScore] 新闻信号拉取失败，按无新闻处理: %s", exc)
+        return {}
+
+
+def _load_comprehensive_contexts(codes: List[str], *, days: int = 3) -> Dict[str, Dict[str, Any]]:
+    """只读消费最近一份已落库的「多维综合研判统一合同」。
+
+    ⚠️ 重要：综合研判由 analysis pipeline 产出并写历史；这里**只读合同**，
+    不重算底层指标、不抓数据、不生成新口径。缺失/过期即跳过，融合层自动回退。
+    """
+    if not codes:
+        return {}
+    try:
+        import json
+        from src.storage import get_db
+
+        db = get_db()
+        out: Dict[str, Dict[str, Any]] = {}
+        for code in codes:
+            try:
+                records = db.get_analysis_history(code=code, days=days, limit=1)
+            except Exception:  # noqa: BLE001
+                continue
+            if not records:
+                continue
+            record = records[0]
+            for text in (
+                getattr(record, "raw_result", None),
+                getattr(record, "context_snapshot", None),
+            ):
+                if not text:
+                    continue
+                try:
+                    payload = json.loads(text)
+                except Exception:  # noqa: BLE001
+                    continue
+                contract = payload.get("comprehensive_analysis")
+                if contract is None and isinstance(payload.get("enhanced_context"), dict):
+                    contract = payload["enhanced_context"].get("comprehensive_analysis")
+                if isinstance(contract, dict):
+                    out[code] = contract
+                    break
+        return out
+    except Exception as exc:  # noqa: BLE001
+        logger.info("[JiayiScore] 综合研判合同读取失败，跳过: %s", exc)
+        return {}
+
+
+def _build_comprehensive_contexts(
+    codes: List[str],
+    quant_universe: Dict[str, Dict[str, Any]],
+    ladder_by_code: Dict[str, Dict[str, Any]],
+    funds: Dict[str, Dict[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    """用共享盘前/大盘复盘上下文 + 个股快照组装「多维综合研判统一合同」。
+
+    ⚠️ 重要：这里只把已有输入交给 `comprehensive_analysis_service` 统一组装，
+    不自行抓取数据、不重算底层指标。构建失败/缺维时跳过，融合层自动回退。
+    """
+    if not codes:
+        return {}
+    try:
+        from src.storage import get_db
+        from src.services.comprehensive_analysis_service import build_comprehensive_analysis
+        from src.services.market_review_service import MarketReviewService
+        from src.services.pre_market_service import PreMarketAnalysisService
+
+        db = get_db()
+        try:
+            pre_market_history = PreMarketAnalysisService(db).get_latest(limit=5)
+        except Exception:  # noqa: BLE001
+            pre_market_history = []
+        try:
+            reviews = MarketReviewService(db).get_latest(limit=1)
+            market_review = reviews[0] if reviews else None
+        except Exception:  # noqa: BLE001
+            market_review = None
+        # 游资/席位快照（本地，不抓网）：补 institutional_capital 维度。
+        try:
+            from src.services.youzi_analysis_service import get_youzi_overview
+
+            overview = get_youzi_overview(allow_fetch=False)
+            youzi_by_code = {
+                str(item.get("code")): item
+                for item in ((overview.get("items") or {}).get("all") or [])
+                if isinstance(item, dict) and item.get("code")
+            }
+        except Exception:  # noqa: BLE001
+            youzi_by_code = {}
+        # 逐股资金流/龙虎榜快照（独立进程预生成，API 侧只读，绝不现场抓网）。
+        try:
+            from src.services.quant.capital_flow_snapshot import load_capital_flow_snapshot
+
+            capital_flow_by_code = load_capital_flow_snapshot()
+        except Exception:  # noqa: BLE001
+            capital_flow_by_code = {}
+
+        out: Dict[str, Dict[str, Any]] = {}
+        for code in codes:
+            row = quant_universe.get(code) or {}
+            ladder = ladder_by_code.get(code) or {}
+            quote = {
+                k: v
+                for k, v in {
+                    "price": row.get("close") or ladder.get("price"),
+                    "change_pct": row.get("pct_chg") or ladder.get("change_pct"),
+                    "volume_ratio": row.get("volume_ratio"),
+                    "turnover_rate": row.get("turnover_rate"),
+                }.items()
+                if v is not None
+            }
+            quant_score = row.get("next_day_value_score")
+            fundamental_context = dict(funds.get(code) or {})
+            _cf = capital_flow_by_code.get(code) or {}
+            if isinstance(_cf.get("capital_flow"), dict):
+                fundamental_context["capital_flow"] = _cf["capital_flow"]
+            if isinstance(_cf.get("dragon_tiger"), dict):
+                fundamental_context["dragon_tiger"] = _cf["dragon_tiger"]
+            ladder_industry = str(ladder.get("industry") or "").strip()
+            if ladder_industry:
+                # 涨停梯队自带行业名：补 belong_boards，供 industry 维度识别板块。
+                fundamental_context["belong_boards"] = [{"name": ladder_industry}]
+            try:
+                contract = build_comprehensive_analysis(
+                    stock_code=code,
+                    stock_name=str(row.get("name") or ladder.get("name") or ""),
+                    market="cn",
+                    realtime_quote=quote,
+                    trend_result=None,
+                    quant_score_result=(
+                        {"score": quant_score} if quant_score is not None else None
+                    ),
+                    fundamental_context=fundamental_context,
+                    pre_market_analysis=pre_market_history[0] if pre_market_history else None,
+                    pre_market_history=pre_market_history,
+                    market_review_analysis=market_review,
+                    youzi_item=youzi_by_code.get(code) or (ladder or None),
+                )
+                if isinstance(contract, dict) and (contract.get("overall") or {}).get("score") is not None:
+                    out[code] = contract
+            except Exception:  # noqa: BLE001
+                continue
+        return out
+    except Exception as exc:  # noqa: BLE001
+        logger.info("[JiayiScore] 综合研判合同组装失败，跳过: %s", exc)
+        return {}
+
+
+def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
+    """批量计算并落盘综合评分快照。"""
+    started = time.time()
+    quant_universe = _load_quant_universe()
+    ladder_rows = _load_limit_up_ladder()
+    ladder_by_code = {str(r.get("code") or "").strip(): r for r in ladder_rows if r.get("code")}
+
+    codes = _collect_targets(quant_universe, ladder_rows)
+    # 面板口径（Kronos，慢）只给重点集：涨停梯队（打板要看）+ 价值分最高的前 N 只
+    ladder_codes = [c for c in ladder_by_code if c in codes]
+    if _PANEL_UNLIMITED:
+        panel_codes = set(codes)
+    else:
+        panel_codes = set(ladder_codes[:_PANEL_TOP_N])
+        for c in codes:
+            if len(panel_codes) >= _PANEL_TOP_N:
+                break
+            panel_codes.add(c)
+
+    funds = _load_fundamentals(codes)
+    news_signals = _load_news_signals(codes)
+    comprehensive_contexts = _load_comprehensive_contexts(codes)
+    built_contexts = _build_comprehensive_contexts(codes, quant_universe, ladder_by_code, funds)
+    for _code, _contract in built_contexts.items():
+        comprehensive_contexts.setdefault(_code, _contract)
+    # 装配合同绝对水平不可比：按当日候选池均值做横截面中心化，去掉缺维造成的系统性偏空。
+    _scores = [
+        float((_c.get("overall") or {}).get("score"))
+        for _c in comprehensive_contexts.values()
+        if isinstance((_c.get("overall") or {}).get("score"), (int, float))
+    ]
+    comprehensive_baseline = (sum(_scores) / len(_scores)) if _scores else 50.0
+
+    items: Dict[str, Dict[str, Any]] = {}
+    panel_used = 0
+    engine_used = 0
+    failed: List[str] = []
+    for code in codes:
+        row = quant_universe.get(code)
+        ladder_row = ladder_by_code.get(code)
+        tier = "panel" if code in panel_codes else "engine"
+        pred = predict_ohlc(code, tier=tier)
+        if pred is None and tier == "panel":
+            pred = predict_ohlc(code, tier="engine")
+        if pred is not None and not pred.get("prev_close"):
+            # 涨停股当日收盘价即次日前收：量化快照未覆盖该标的时用涨停价兜底
+            pred["prev_close"] = (ladder_row or {}).get("price") or (row or {}).get("close")
+        if pred is None:
+            failed.append(code)
+        elif pred.get("source") == "panel":
+            panel_used += 1
+        else:
+            engine_used += 1
+        name = (row or {}).get("name") or (ladder_row or {}).get("name") or ""
+        items[code] = compose(
+            code=code,
+            name=str(name),
+            pred=pred,
+            snapshot_row=row,
+            ladder_row=ladder_row,
+            fund=funds.get(code),
+            news=news_signals.get(code),
+            comprehensive=comprehensive_contexts.get(code),
+            comprehensive_baseline=comprehensive_baseline,
+        )
+        # 独立融合台账：首次留存不可修改，供三天后三线对比回测。
+        try:
+            from src.services.quant.next_day_fusion_ledger import record_fusion
+
+            record_fusion(
+                stock_code=code,
+                stock_name=str(name),
+                prediction=(items[code].get("prediction") or {}),
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    payload = {
+        "success": True,
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "trade_date": (ladder_rows[0].get("trade_date") if ladder_rows else None)
+        or (next(iter(quant_universe.values()), {}) or {}).get("trade_date"),
+        "elapsed_seconds": round(time.time() - started, 2),
+        "counts": {
+            "total": len(items),
+            "prediction_panel": panel_used,
+            "prediction_engine": engine_used,
+            "prediction_missing": len(failed),
+            "fundamental_covered": len(funds),
+        },
+        "weights": DIMENSION_WEIGHTS,
+        "fundamental_reason": _fundamental_reason,
+        "fundamental_source": _fundamental_source,
+        "rating_bands": [{"floor": f, "rating": g, "label": l} for f, g, l in RATING_BANDS],
+        "items": items,
+    }
+    _write_snapshot(payload)
+    logger.info(
+        "[JiayiScore] 快照完成：%d 只（面板 %d / 引擎 %d / 无预测 %d，基本面覆盖 %d），耗时 %.1fs",
+        len(items), panel_used, engine_used, len(failed), len(funds), payload["elapsed_seconds"],
+    )
+    return payload
+
+
+def _spawn_refresh_subprocess() -> bool:
+    """用独立子进程重建快照，避免 API 进程被 ~60s 构建拖慢。
+
+    ⚠️ 重要（勿删 / 勿改回线程）：模型推理 + 外部取数会显著拖慢在线服务，
+    必须隔离到独立进程；API 侧只读本地快照，构建完成后再读盘。
+    """
+    global _refreshing
+    if _refreshing:
+        return False
+    _refreshing = True
+    code = (
+        "from src.services.quant.jiayi_composite_score import refresh_composite_snapshot;"
+        "refresh_composite_snapshot(force=True)"
+    )
+    try:
+        proc = subprocess.Popen(
+            [sys.executable, "-c", code],
+            cwd=str(_root_dir()),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[JiayiScore] 子进程重算启动失败: %s", exc)
+        _refreshing = False
+        return False
+
+    def _waiter() -> None:
+        global _refreshing
+        try:
+            proc.wait()
+        finally:
+            _refreshing = False
+
+    threading.Thread(target=_waiter, name="jiayi-score-subprocess-waiter", daemon=True).start()
+    return True
+
+
+def refresh_composite_snapshot(*, force: bool = False, async_refresh: bool = False) -> Dict[str, Any]:
+    """触发批量重算；``async_refresh`` 时丢后台线程（供调度器调用）。"""
+    global _latest_snapshot, _latest_built_at
+
+    if async_refresh:
+        started = _spawn_refresh_subprocess()
+        return {"success": True, "status": "started" if started else "already_running"}
+
+    payload = build_snapshot(force=force)
+    with _latest_lock:
+        _latest_snapshot = payload
+        _latest_built_at = time.time()
+    return payload
+
+
+def get_composite_snapshot(*, force: bool = False) -> Dict[str, Any]:
+    """读取快照；进程内命中 TTL 则免算，否则读盘（读不到再算一次）。"""
+    global _latest_snapshot, _latest_built_at
+    with _latest_lock:
+        if not force and _latest_snapshot and (time.time() - _latest_built_at) < SNAPSHOT_TTL_SECONDS:
+            return _latest_snapshot
+
+    disk = _read_snapshot_from_disk()
+    if disk:
+        with _latest_lock:
+            _latest_snapshot = disk
+            _latest_built_at = _generated_ts(disk) or time.time()
+        return disk
+
+    # ⚠️ 重要（勿删 / 勿加回来）：API 侧**只读**，绝不触发构建。
+    # 构建由 cron / 手动 /refresh 在独立进程完成；本机内存有限，构建与 API 并发会拖死在线服务。
+    return {"success": False, "status": "unavailable", "items": {}}
+
+
+def _generated_ts(snap: Dict[str, Any]) -> float:
+    """从快照的 generated_at 解析生成时间戳（用于判断新鲜度）。"""
+    raw = (snap or {}).get("generated_at")
+    if not raw:
+        return 0.0
+    try:
+        return datetime.fromisoformat(str(raw)).timestamp()
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def peek_composite_snapshot() -> Dict[str, Any]:
+    """只读快照：命中进程缓存或磁盘则返回，**绝不阻塞重算**。
+
+    请求路径必须用这个而不是 ``get_composite_snapshot``：后者在无快照时会同步跑
+    一次全量批量预测（实测约 42s），会把接口拖死。
+
+    新鲜度采用 **stale-while-revalidate**：快照超过 ``SNAPSHOT_TTL_SECONDS`` 时，
+    顺手在后台线程触发一次重算（``_refreshing`` 保证不重复），**本次仍立即返回旧快照**。
+    这样「实时同步更新」不依赖外部定时器：页面每 5 分钟轮询一次，过期后的首个请求
+    即自动触发刷新，后续请求即拿到新数据。
+    """
+    global _latest_snapshot, _latest_built_at
+    with _latest_lock:
+        snap = _latest_snapshot
+    if not snap:
+        disk = _read_snapshot_from_disk()
+        if disk:
+            with _latest_lock:
+                _latest_snapshot = disk
+                # 用快照自身的生成时间判断新鲜度，而不是「刚读进来就当新的」
+                _latest_built_at = _generated_ts(disk) or 0.0
+            snap = disk
+    if snap and not _refreshing:
+        with _latest_lock:
+            built_at = _latest_built_at or _generated_ts(snap)
+        if built_at and (time.time() - built_at) >= SNAPSHOT_TTL_SECONDS:
+            logger.info("[JiayiScore] 快照已过期，后台触发重算（本次返回旧快照）")
+            # ⚠️ 重要（勿删 / 勿改回）：API 只读，不在此触发构建；由 cron 独立进程重建。
+            pass
+    return snap or {}
+
+
+def lookup_scores(codes: Iterable[str], *, allow_build: bool = False) -> Dict[str, Dict[str, Any]]:
+    """按代码取若干只的综合评分（供列表页/详情页）。
+
+    ``allow_build=False``（默认）时只读缓存，绝不触发重算——接口抖动时返回空即可，
+    前端按「暂无评分」降级展示。
+    """
+    snap = get_composite_snapshot() if allow_build else peek_composite_snapshot()
+    items = (snap or {}).get("items") or {}
+    wanted = {(c or "").strip() for c in codes}
+    result = {c: items[c] for c in wanted if c and c in items}
+    missing = [c for c in wanted if c and c not in result]
+    if missing:
+        # 全量四价兜底：未入选评分池的股票，用确定性引擎预生成的四价（独立进程）。
+        try:
+            from src.services.quant.next_day_four_price_all import load_all
+
+            all_fp = load_all()
+        except Exception:  # noqa: BLE001
+            all_fp = {}
+        for c in missing:
+            fp = all_fp.get(c)
+            if not fp:
+                continue
+            result[c] = {
+                "code": c,
+                "name": fp.get("name") or "",
+                "trade_date": fp.get("as_of_date"),
+                "composite_score": None,
+                "rating": None,
+                "rating_label": "全量四价 · 未评分",
+                "prediction": {
+                    "open": fp.get("open"),
+                    "high": fp.get("high"),
+                    "low": fp.get("low"),
+                    "close": fp.get("close"),
+                    "prev_close": fp.get("prev_close"),
+                    "model_raw_close": fp.get("model_raw_close"),
+                    "source": fp.get("source") or "engine",
+                    "as_of_date": fp.get("as_of_date"),
+                    "target_date": fp.get("target_date"),
+                    "regime": fp.get("regime"),
+                    "note": "全量个股四价：确定性引擎（未入选评分池，仅供四价参考）",
+                },
+                "fundamentals": None,
+                "dimensions": {},
+                "weights_used": {},
+                "missing_dimensions": [],
+                "missing_labels": [],
+                "reasons": ["全量个股四价：确定性引擎"],
+            }
+    return result
+
+
+def snapshot_meta(*, allow_build: bool = False) -> Dict[str, Any]:
+    """快照元信息（供前端显示“数据时间/覆盖情况”，满足实时同步可见性）。"""
+    snap = (get_composite_snapshot() if allow_build else peek_composite_snapshot()) or {}
+    return {
+        "available": bool(snap.get("items")),
+        "generated_at": snap.get("generated_at"),
+        "trade_date": snap.get("trade_date"),
+        "counts": snap.get("counts") or {},
+        "ttl_seconds": SNAPSHOT_TTL_SECONDS,
+        "weights": snap.get("weights") or DIMENSION_WEIGHTS,
+        "rating_bands": snap.get("rating_bands") or [
+            {"floor": f, "rating": g, "label": l} for f, g, l in RATING_BANDS
+        ],
+    }

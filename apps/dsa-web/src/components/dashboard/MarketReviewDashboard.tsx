@@ -84,16 +84,25 @@ const SentimentGauge: React.FC<{ score?: number }> = ({ score }) => {
     : s <= 40
     ? { arc: '#22c55e', glow: 'rgba(34,197,94,0.25)', label: '悲观', sub: '偏空防守' }
     : { arc: '#a78bfa', glow: 'rgba(167,139,250,0.25)', label: '中性', sub: '震荡观望' };
-  const cx = 56, cy = 56, r = 40, sa = 210, total = 240;
-  const fa = sa - (s / 100) * total;
-  const nr = ((fa * Math.PI) / 180);
-  const nx = cx + (r - 6) * Math.cos(nr), ny = cy + (r - 6) * Math.sin(nr);
+  const cx = 56, cy = 56, r = 40;
+  // 量表几何：画布 112×72、圆心 (56,56)、半径 40。弧从 210°（左下）起，
+  // 沿角度递增方向经顶部画到 330°（右下），共 120°；0 分落起点、100 分落终点。
+  //
+  // 别再写回 `sa - (s / 100) * 240`：那是按 240° 量表算的，而这里只画 120° 弧，
+  // 于是 score=47 会得到 97.2°（指向正下方）——指针 ny = 56 + 34·sin(97.2°) = 89.7，
+  // 超出 72 的画布高度（进度弧端点 y = 95.7 也被裁掉），表现就是「指针不在圈中」。
+  const START_ANGLE = 210;
+  const SWEEP_ANGLE = 120;
+  const fa = START_ANGLE + (s / 100) * SWEEP_ANGLE;
+  const nr = (fa * Math.PI) / 180;
+  // 指针落在半径 r 的环线上（不是环内侧），端点上看起来就是进度弧末端的圆点
+  const nx = cx + r * Math.cos(nr), ny = cy + r * Math.sin(nr);
   return (
     <div className="flex flex-col items-center">
       <svg width={112} height={72} viewBox="0 0 112 72" aria-hidden="true">
-        <path d={arcPath(cx, cy, r, sa, sa - total)} fill="none" stroke="rgba(100,116,139,0.15)" strokeWidth="7" strokeLinecap="round" />
-        {score !== undefined && <path d={arcPath(cx, cy, r, sa, fa)} fill="none" stroke={theme.arc} strokeWidth="7" strokeLinecap="round" style={{ filter: `drop-shadow(0 0 4px ${theme.glow})` }} />}
-        {score !== undefined && <circle cx={nx} cy={ny} r="4" fill={theme.arc} />}
+        <path d={arcPath(cx, cy, r, START_ANGLE, START_ANGLE + SWEEP_ANGLE)} fill="none" stroke="rgba(100,116,139,0.15)" strokeWidth="7" strokeLinecap="round" />
+        {score !== undefined && <path d={arcPath(cx, cy, r, START_ANGLE, fa)} fill="none" stroke={theme.arc} strokeWidth="7" strokeLinecap="round" style={{ filter: `drop-shadow(0 0 4px ${theme.glow})` }} />}
+        {score !== undefined && <circle data-testid="sentiment-gauge-marker" cx={nx} cy={ny} r="4" fill={theme.arc} />}
         <text x={cx} y={cy + 6} textAnchor="middle" fontSize="16" fontWeight="700" fill={score !== undefined ? theme.arc : '#64748b'}>{score !== undefined ? s : '—'}</text>
       </svg>
       <div className="text-center -mt-1">
@@ -108,19 +117,26 @@ const SentimentGauge: React.FC<{ score?: number }> = ({ score }) => {
 const GlobalMarketRow: React.FC<{ indexGroups?: PreMarketIndexGroup[] }> = ({ indexGroups }) => {
   if (!indexGroups?.length) return <div className="text-xs text-muted-text/60 italic text-center py-3 rounded-xl border border-dashed border-border/40">全球市场数据暂不可用（开盘前研判尚未生成）</div>;
   const flagMap: Record<string, string> = { us: '🇺🇸', a50_fx: '🇨🇳', kr: '🇰🇷', hk: '🇭🇰', jp: '🇯🇵', eu: '🇪🇺' };
+  // 列宽自适应：按容器宽度自动决定能放几列（每列至少 9rem），卡片再等分剩余宽度。
+  // 之前写死 lg:grid-cols-6，而实际只有 5 个市场 → 空出一列、每列被压窄。
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
+    <div
+      data-testid="global-market-row"
+      className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-1.5"
+    >
       {indexGroups.map((g) => (
         <div key={g.region} className="rounded-xl border border-border/40 bg-surface/50 p-2 flex flex-col gap-1 transition-all hover:border-border/70 hover:bg-surface/80">
           <div className="flex items-center justify-between gap-1">
             <span className="text-xs">{flagMap[g.region] ?? '🌐'}</span>
-            <span className={`text-xs font-mono font-bold ${pctColor(g.avg_change_pct)}`}>{signed(g.avg_change_pct)}</span>
+            <span className={`text-xs font-mono font-bold shrink-0 ${pctColor(g.avg_change_pct)}`}>{signed(g.avg_change_pct)}</span>
           </div>
-          <span className="text-[11px] font-semibold text-foreground leading-tight truncate">{g.label}</span>
+          <span className="text-[11px] font-semibold text-foreground leading-tight truncate min-w-0">{g.label}</span>
           <div className="flex flex-col gap-0.5">
             {g.indices.slice(0, 2).map((item) => (
               <div key={item.code} className="flex items-center justify-between text-[10px]">
-                <span className="text-muted-text truncate mr-1">{item.name}</span>
+                {/* 行内 flex 的 truncate 必须再配 min-w-0：flex 子项默认 min-width:auto 不会收缩，
+                    否则「纳斯达克综合指数」这类长名会撑破窄卡，把右侧涨跌幅挤成两行、各行右端错位。 */}
+                <span className="text-muted-text truncate min-w-0 mr-1">{item.name}</span>
                 <span className={`font-mono shrink-0 ${pctColor(item.change_pct)}`}>{signed(item.change_pct)}</span>
               </div>
             ))}
@@ -172,8 +188,9 @@ const IndexCard: React.FC<{ idx: MarketReviewIndexItem; period: PeriodKey }> = (
   return (
     <div className="rounded-xl border border-border/40 bg-surface/50 p-2.5 flex flex-col gap-2 transition-all hover:border-border/70 hover:shadow-md">
       <div className="flex items-center justify-between gap-1">
-        <span className="text-xs font-bold text-foreground truncate">{idx.name}</span>
-        <span className={`text-xs font-mono font-bold ${pctColor(idx.change_pct)}`}>{signed(idx.change_pct)}</span>
+        {/* 同上：行内 truncate 需配 min-w-0，否则长指数名会把右侧涨跌幅挤出卡片右边缘 */}
+        <span className="text-xs font-bold text-foreground truncate min-w-0">{idx.name}</span>
+        <span className={`text-xs font-mono font-bold shrink-0 ${pctColor(idx.change_pct)}`}>{signed(idx.change_pct)}</span>
       </div>
       <div className="flex items-center justify-between">
         <span className="text-sm font-mono font-bold text-foreground">{idx.close.toFixed(2)}</span>
@@ -311,11 +328,8 @@ export const MarketReviewDashboard: React.FC<MarketReviewDashboardProps> = ({
 
   return (
     <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: 'easeOut' }} className="flex flex-col gap-3">
-      {indexReview?.summary ? (
-        <div className="rounded-lg border border-border/40 bg-background/40 px-3 py-2 text-[11px] leading-relaxed text-muted-text">
-          {indexReview.summary}
-        </div>
-      ) : null}
+      {/* 大盘研判摘要框已移除：改由 PreMarketAnalysisPanel 的「大盘研判」行统一渲染一次，
+          否则同一段摘要文字会在这张卡里出现两遍。 */}
       {/* 顶部：周期切换器 + 时间戳 */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex gap-1">

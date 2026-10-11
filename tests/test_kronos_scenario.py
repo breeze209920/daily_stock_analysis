@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import pandas as pd
 
-from src.services.kronos.scenario import build_prediction_scenario
+from src.services.kronos.scenario import (
+    INCLUDE_SCENARIO_TRADING_ACTION,
+    build_prediction_scenario,
+)
 
 
 def _history():
@@ -85,6 +88,22 @@ def test_empty_input_degrades_gracefully():
 
 
 def test_up_direction_yields_bullish_advice():
+    """上涨情景：方向偏好仍为「偏多」，但操作倾向文案受交易语义开关控制。
+
+    - ``advice.bias``（偏多 / 偏空 / 震荡）是**情景形态描述**，由预测方向直接决定，
+      与交易语义开关无关，故恒为「偏多」—— 这一条不随开关变化。
+    - ``advice.action`` / ``advice.reason`` 是**可执行交易动作**：2026-10-07 起随
+      ``scenario.INCLUDE_SCENARIO_TRADING_ACTION = False`` 下线（依据：1 日回测显示
+      次日方向 / 动作无预测力），此后 action 统一为中性观望文案、reason 去掉
+      「预测方向偏多」。开关位置与回滚步骤见 ``docs/交易语义下线开关与回滚指南.md``
+      第 14 项。
+    - 断言按开关分支、而不是写死「永远观望」：该开关是**回滚开关**，翻回 True 即恢复
+      「正T偏好」原文案，写死会让回滚后的测试变成新的红灯。
+      （旧断言 ``"正T" in action`` 自 2026-10-07 下线起一直失败，2026-10-08 修正。）
+    """
+    # 夹具说明：summary 方向取 up；quality 给 80 分高共识（与预测方向一致）；
+    # 预测段 prob_up 用 _predicted_data() 默认的 0.65（偏多）。三者同向，
+    # 保证这里测到的是「上涨情景」本身，而不是被低共识/低 prob_up 抵消后的中性结果。
     res = build_prediction_scenario(
         df=_history(),
         predicted_data=_predicted_data(),
@@ -92,7 +111,17 @@ def test_up_direction_yields_bullish_advice():
         quality={"consensus_score": 80},
     )
     assert res["advice"]["bias"] == "偏多"
-    assert "正T" in res["advice"]["action"]
+    # 动作文案的两套期望值，按开关分支（背景见 docstring）
+    if INCLUDE_SCENARIO_TRADING_ACTION:
+        assert "正T" in res["advice"]["action"]
+    else:
+        # 下线后：动作统一为中性观望，reason 不再出现「预测方向{bias}」
+        assert "正T" not in res["advice"]["action"]
+        assert res["advice"]["action"].startswith("观望")
+        assert "预测方向" not in res["advice"]["reason"]
+        assert "次日方向 / 动作经回测无预测力" in res["advice"]["reason"]
+    # 情景概率：上涨预测下乐观情景概率不得低于悲观情景（与下面 down 用例对称
+    # —— 那侧要靠把 prob_up 压到 0.35 才把 bear 抬起来）。此断言与交易语义开关无关。
     bull = next(s for s in res["scenarios"] if s["tag"] == "bull")
     bear = next(s for s in res["scenarios"] if s["tag"] == "bear")
     assert bull["prob"] >= bear["prob"]

@@ -29,35 +29,50 @@ describe('LoginPage', () => {
     useSearchParamsMock.mockReturnValue([new URLSearchParams('redirect=%2Fsettings')]);
   });
 
-  it('blocks first-time setup when confirmation does not match', async () => {
-    const login = vi.fn();
+  it('blocks registration when the confirmation password does not match', async () => {
+    // 旧「单管理员密码首次设置」分支已停用（见 LoginPage 的 LEGACY_ADMIN_PASSWORD_LOGIN_ENABLED），
+    // 同等校验语义现落在「注册码激活」流程：新密码需 >=8 位且与确认密码一致。
+    const activateWithRegistrationCode = vi.fn();
     useAuthMock.mockReturnValue({
-      login,
+      login: vi.fn(),
+      activateWithRegistrationCode,
+      startTrial: vi.fn(),
       passwordSet: false,
       setupState: 'no_password',
+      platformEnabled: true,
+      registrationRequired: true,
+      machineCode: 'STOCK-AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-FFFFFF',
     });
 
     render(<LoginPage />);
+    fireEvent.click(screen.getByRole('button', { name: '注册码激活' }));
 
-    fireEvent.change(screen.getByLabelText('管理员密码'), { target: { value: 'passwd6' } });
-    fireEvent.change(screen.getByLabelText('确认密码'), { target: { value: 'passwd7' } });
-    fireEvent.click(screen.getByRole('button', { name: '完成设置并登录' }));
+    fireEvent.change(screen.getByLabelText('注册码'), { target: { value: 'STOCK-CODE-123456' } });
+    fireEvent.change(screen.getByLabelText('设置登录账号'), { target: { value: 'stock_user' } });
+    fireEvent.change(screen.getByLabelText('设置登录密码'), { target: { value: 'passwd-66' } });
+    fireEvent.change(screen.getByLabelText('确认密码'), { target: { value: 'passwd-77' } });
+    fireEvent.click(screen.getByRole('button', { name: '激活并创建账号' }));
 
     expect(await screen.findByText('两次输入的密码不一致')).toBeInTheDocument();
-    expect(login).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('管理员密码')).toHaveAttribute('data-appearance', 'login');
+    expect(activateWithRegistrationCode).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('设置登录密码')).toHaveAttribute('data-appearance', 'login');
     expect(screen.getByLabelText('确认密码')).toHaveAttribute('data-appearance', 'login');
   });
 
   it('navigates to redirect after a successful login', async () => {
+    // 平台登录已强制启用：账号密码登录需同时填写用户名与登录密码
     useAuthMock.mockReturnValue({
       login: vi.fn().mockResolvedValue({ success: true }),
+      activateWithRegistrationCode: vi.fn(),
       passwordSet: true,
       setupState: 'enabled',
+      platformEnabled: true,
+      registrationRequired: false,
     });
 
     render(<LoginPage />);
 
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'stock_user' } });
     fireEvent.change(screen.getByLabelText('登录密码'), { target: { value: 'passwd6' } });
     fireEvent.click(screen.getByRole('button', { name: '授权进入工作台' }));
 

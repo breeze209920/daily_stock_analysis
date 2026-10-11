@@ -83,6 +83,49 @@ class StockBasicCollector(BaseCollector):
     def schedule(self) -> str:
         return settings.data_sync.stock_basic_schedule or self.default_schedule
 
+    async def _build_industry_map(self) -> Dict[str, str]:
+        """构建 ``6 位代码 -> 行业`` 词典（新浪行业板块）。
+
+        akshare 的 ``stock_info_a_code_name`` 不返回行业字段，历史上写进 ``stock_basic`` 的
+        ``industry`` 恒为空，导致「全行业分类热力图」全部股票落到「未归行业」。
+        这里改用新浪行业板块补齐：``stock_sector_spot``（约 84 个行业）+ 逐个
+        ``stock_sector_detail`` 取成分股，覆盖沪深北，行业名与证监会分类同名。
+
+        整个过程是纯外网读，失败只记日志、返回空词典，绝不让行业缺失阻断基础信息同步。
+        """
+        import asyncio
+
+        def _fetch() -> Dict[str, str]:
+            import akshare as ak
+
+            mapping: Dict[str, str] = {}
+            spot = ak.stock_sector_spot(indicator="行业")
+            for _, row in spot.iterrows():
+                label = str(row.get("label") or "").strip()
+                industry = str(row.get("板块") or "").strip()
+                if not label or not industry:
+                    continue
+                try:
+                    constituents = ak.stock_sector_detail(sector=label)
+                except Exception as exc:  # noqa: BLE001 - 单个板块失败不影响整体
+                    self.logger.warning(f"行业板块 {industry}({label}) 成分获取失败: {exc}")
+                    continue
+                for _, item in constituents.iterrows():
+                    code = str(item.get("code") or "").strip().zfill(6)
+                    if code and code != "000000":
+                        mapping[code] = industry
+            return mapping
+
+        try:
+            mapping = await asyncio.to_thread(_fetch)
+            self.logger.info(
+                f"新浪行业词典构建完成: {len(mapping)} 只 / {len(set(mapping.values()))} 个行业"
+            )
+            return mapping
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning(f"新浪行业词典构建失败: {exc}")
+            return {}
+
     async def collect(self) -> Dict[str, Any]:
         """执行采集"""
         today = date.today().strftime("%Y%m%d")
@@ -98,6 +141,20 @@ class StockBasicCollector(BaseCollector):
             return {"count": 0, "message": "No data"}
 
         self.logger.info(f"Fetched {len(records)} stocks from {source}")
+
+        # Step 1.5: 补齐行业字段（akshare 的股票列表不含行业，需单独取新浪行业板块）
+        industry_map = await self._build_industry_map()
+        if industry_map:
+            industry_filled = 0
+            for record in records:
+                if record.get("industry"):
+                    continue
+                code = str(record.get("symbol") or "").strip().zfill(6)
+                industry = industry_map.get(code)
+                if industry:
+                    record["industry"] = industry
+                    industry_filled += 1
+            self.logger.info(f"行业字段回填 {industry_filled}/{len(records)} 只")
 
         # Step 2: 获取最新交易日的 daily_basic 数据
         latest_trade_date, _ = await data_source_manager.get_latest_trade_date()

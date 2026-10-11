@@ -1,0 +1,452 @@
+import React from 'react';
+import {
+  JIAYI_DIMENSION_LABELS,
+  JIAYI_DIMENSION_ORDER,
+  type JiayiFundamentals,
+  type JiayiPrediction,
+  type JiayiRating,
+  type JiayiScoreItem,
+} from '../../api/jiayiScore';
+import { cn } from '../../utils/cn';
+import { formatDateTimeIntl } from '../../utils/format';
+import { Tooltip } from './Tooltip';
+
+export interface JiayiScoreCardProps {
+  /** 综合评分条目；为空时渲染「暂无综合评分」空态 */
+  item?: JiayiScoreItem | null;
+  /** 紧凑形态：仅一行「综合分 + 评级」，供表格单元格复用 */
+  compact?: boolean;
+  /** 快照数据时间（composite_meta.generated_at），用于展示新鲜度 */
+  generatedAt?: string | null;
+  className?: string;
+}
+
+/** A/B/C/D 评级配色：A=红（强）→ D=绿（偏弱），沿用 A 股红涨绿跌惯例 */
+const RATING_TONE: Record<JiayiRating, string> = {
+  A: 'border-danger/40 bg-danger/12 text-danger',
+  B: 'border-amber-500/40 bg-amber-500/12 text-amber-500',
+  C: 'border-sky-500/40 bg-sky-500/12 text-sky-500',
+  D: 'border-success/40 bg-success/12 text-success',
+};
+
+const sourceLabel = (source?: JiayiPrediction['source']): string => (
+  source === 'panel' ? 'Kronos 面板' : source === 'engine' ? '本地引擎' : '未知口径'
+);
+
+const fmtPrice = (value?: number | null): string => (
+  typeof value === 'number' && Number.isFinite(value) ? value.toFixed(2) : '--'
+);
+
+/** 数值格式化：无效值统一显示 --（ROE/PE/PB/股息率/市值共用） */
+const fmtNum = (value?: number | null): string => (
+  typeof value === 'number' && Number.isFinite(value) ? value.toFixed(2) : '--'
+);
+
+/** ROE 报告期简写：2025-12-31 → 2025 年报（后端只下发年报口径） */
+const roePeriodLabel = (reportDate?: string | null): string => {
+  const text = (reportDate ?? '').trim();
+  if (!text) return '年报';
+  const year = text.slice(0, 4);
+  return /^\d{4}$/.test(year) ? `${year} 年报` : text;
+};
+
+/** 数据来源可读化：把后端技术标识映射为中文来源名，便于悬停提示直接阅读 */
+const SOURCE_LABELS: Record<string, string> = {
+  tencent_quote: '腾讯行情',
+  eastmoney_roe: '东财年报',
+  mongo: '本地行情库',
+  quote: '实时行情',
+  proxy: '代理口径',
+};
+
+/** `tencent_quote+eastmoney_roe` → `腾讯行情 + 东财年报`；未知标识原样保留 */
+const sourceText = (source?: string | null): string => {
+  const raw = (source ?? '').trim();
+  if (!raw) return '未知来源';
+  return raw
+    .split('+')
+    .map((token) => SOURCE_LABELS[token.trim()] ?? token.trim())
+    .join(' + ');
+};
+
+/** 按 token 过滤来源：PE/PB/股息率来自行情源，ROE 来自财报源，避免提示里张冠李戴 */
+const sourceTextFor = (source: string | null | undefined, allow: string[]): string => {
+  const raw = (source ?? '').trim();
+  if (!raw) return '未知来源';
+  const picked = raw
+    .split('+')
+    .map((token) => token.trim())
+    .filter((token) => allow.includes(token));
+  if (!picked.length) return sourceText(raw);
+  return picked.map((token) => SOURCE_LABELS[token] ?? token).join(' + ');
+};
+
+/** 行情类指标（PE/PB/股息率）Tooltip：具体数值 + 口径 + 行情日期 + 数据来源 */
+const quoteMetricTooltip = (
+  label: string,
+  valueText: string,
+  caliber: string,
+  fund: JiayiFundamentals,
+): string => {
+  const parts = [`${label}：${valueText}`, `口径：${caliber}`];
+  if (fund.quoteDate) parts.push(`行情日期 ${fund.quoteDate}`);
+  parts.push(`数据来源：${sourceTextFor(fund.source, ['tencent_quote', 'quote'])}`);
+  return parts.join('；');
+};
+
+/** 结构化基本面 Tooltip：逐项列出指标 + 报告期 + 数据来源，保证评分输入可追溯 */
+const fundamentalsTooltip = (fund: JiayiFundamentals): string => {
+  const parts: string[] = [];
+  if (fund.roe != null) parts.push(`ROE ${fmtNum(fund.roe)}%（${roePeriodLabel(fund.roeReportDate)}，加权）`);
+  if (fund.roeReportDate) parts.push(`报告期 ${fund.roeReportDate}`);
+  if (fund.pe != null) parts.push(`动态PE ${fmtNum(fund.pe)}`);
+  if (fund.pb != null) parts.push(`PB ${fmtNum(fund.pb)}`);
+  if (fund.dividendYield != null) parts.push(`股息率 ${fmtNum(fund.dividendYield)}%`);
+  if (fund.marketCapYi != null) parts.push(`总市值 ${fmtNum(fund.marketCapYi)} 亿`);
+  if (fund.quoteDate) parts.push(`行情日期 ${fund.quoteDate}`);
+  if (fund.source) parts.push(`数据来源：${sourceText(fund.source)}`);
+  return parts.join('；') || '暂无基本面明细';
+};
+
+/** 上行空间 = 预测最高 / 昨收 − 1（百分数）；缺少任一有效值时返回 null */
+const upsidePct = (high?: number | null, prevClose?: number | null): number | null => (
+  typeof high === 'number' && Number.isFinite(high) && typeof prevClose === 'number' && prevClose > 0
+    ? (high / prevClose - 1) * 100
+    : null
+);
+
+const fmtGeneratedAt = (value?: string | null): string =>
+  formatDateTimeIntl(value, {
+    locale: 'zh-CN',
+    fields: {
+      timeZone: 'Asia/Shanghai',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    },
+    empty: '',
+  });
+
+/** 预测四价一行（开/高/低/收 + 口径）；无预测时显示缺失。 */
+export const JiayiPredictionLine: React.FC<{
+  prediction?: JiayiPrediction | null;
+  compact?: boolean;
+  /** 展示「上行空间 = 预测最高 / 昨收 − 1」，并标注该值取自模型原始最高 */
+  showUpside?: boolean;
+  className?: string;
+}> = ({ prediction, compact = false, showUpside = false, className = '' }) => {
+  if (!prediction) {
+    return <span className={cn('text-[10px] text-muted-text', className)}>预测四价缺失</span>;
+  }
+  const cells: Array<[string, number | null]> = [
+    ['开', prediction.open],
+    ['高', prediction.high],
+    ['低', prediction.low],
+    ['收', prediction.close],
+  ];
+  const upside = upsidePct(prediction.high, prediction.prevClose);
+  // 四价一组；上行空间 + 数据源一组。compact 时拆成两行，避免单行过宽把表格撑爆。
+  const priceGroup = cells.map(([label, value]) => (
+    <span key={label} className="whitespace-nowrap text-muted-text">
+      {label}
+      <b className="ml-0.5 font-bold text-foreground">{fmtPrice(value)}</b>
+    </span>
+  ));
+  const metaGroup = (
+    <>
+      {showUpside && upside != null ? (
+        <Tooltip
+          content={`上行空间 = 预测最高 ${fmtPrice(prediction.high)} / 昨收 ${fmtPrice(prediction.prevClose)} − 1；预测最高为模型未收缩原始输出，可表达上行空间（预测收盘不可用于判断涨停）`}
+        >
+          <span className="whitespace-nowrap rounded border border-danger/40 bg-danger/10 px-1 py-px text-[9px] font-medium text-danger">
+            上行空间 {upside >= 0 ? '+' : ''}{upside.toFixed(2)}%
+            <span className="ml-1 font-normal text-muted-text">模型原始最高</span>
+          </span>
+        </Tooltip>
+      ) : null}
+      <span className="whitespace-nowrap rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium text-muted-text">
+        {sourceLabel(prediction.source)}
+      </span>
+    </>
+  );
+
+  if (compact) {
+    return (
+      <span className={cn('inline-flex flex-col items-center gap-y-0.5 font-mono tabular-nums text-[9px]', className)}>
+        <span className="flex flex-wrap items-center justify-center gap-x-1.5">{priceGroup}</span>
+        <span className="flex flex-wrap items-center justify-center gap-x-1">
+          {metaGroup}
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={cn(
+        'inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono tabular-nums text-[11px]',
+        className,
+      )}
+    >
+      {priceGroup}
+      {metaGroup}
+    </span>
+  );
+};
+
+/**
+ * ROE 单元格：供列表页「ROE」独立列复用（与详情页基本面块同源）。
+ * 无值显示 --；悬停可追溯报告期与数据来源，保证评分输入可追溯。
+ */
+export const JiayiRoeCell: React.FC<{
+  fundamentals?: JiayiFundamentals | null;
+  className?: string;
+}> = ({ fundamentals, className = '' }) => {
+  const roe = fundamentals?.roe;
+  if (!fundamentals || typeof roe !== 'number' || !Number.isFinite(roe)) {
+    // 缺失态也给悬停提示，避免用户以为该列没有说明
+    return (
+      <Tooltip
+        content="暂无 ROE 数据：该标的未命中评分快照，或基本面为代理口径（仅由成交额÷换手率推导市值，不含真实财报）"
+        className={cn('justify-end', className)}
+      >
+        <span className="font-mono text-muted-text">--</span>
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip content={fundamentalsTooltip(fundamentals)} className={cn('justify-end', className)}>
+      <span className={cn('font-mono font-semibold tabular-nums', roe < 0 ? 'text-amber-500' : 'text-foreground')}>
+        {fmtNum(roe)}%
+      </span>
+    </Tooltip>
+  );
+};
+
+export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
+  item,
+  compact = false,
+  generatedAt,
+  className = '',
+}) => {
+  if (!item) {
+    if (compact) {
+      return <span className={cn('text-[10px] text-muted-text', className)}>暂无综合评分</span>;
+    }
+    return (
+      <div
+        className={cn(
+          'flex items-center justify-center rounded-xl border border-dashed border-border/50 bg-background/30 px-3 py-3 text-[11px] text-muted-text',
+          className,
+        )}
+      >
+        暂无综合评分
+      </div>
+    );
+  }
+
+  const ratingTone = RATING_TONE[item.rating] ?? RATING_TONE.D;
+  const missing = item.missingDimensions ?? [];
+  const fundamentals = item.fundamentals ?? null;
+  const predictionNote = item.prediction?.note?.trim() ?? '';
+  const rawClose = item.prediction?.rawClose ?? null;
+  const shownClose = item.prediction?.close ?? null;
+  // 原始收盘与展示收盘存在差异时，用「展示 / 原始」对照如实呈现（原始为未收缩输出）
+  const rawCloseDiffers = rawClose != null && shownClose != null && Math.abs(rawClose - shownClose) >= 0.005;
+
+  if (compact) {
+    return (
+      <div className={cn('flex flex-col gap-0.5', className)}>
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <span className="font-mono text-[13px] font-extrabold tabular-nums text-foreground">
+            {item.compositeScore == null ? '--' : item.compositeScore.toFixed(1)}
+          </span>
+          <span className={cn('rounded border px-1 py-px text-[9px] font-bold', ratingTone)}>
+            {item.rating ?? '--'}
+          </span>
+          {item.ratingLabel ? (
+            <span className="text-[9px] text-muted-text">{item.ratingLabel}</span>
+          ) : null}
+          {predictionNote ? (
+            <Tooltip content={predictionNote} className="shrink-0">
+              <span className="rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium text-muted-text">
+                口径
+              </span>
+            </Tooltip>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  const generatedText = fmtGeneratedAt(generatedAt);
+
+  return (
+    <div
+      data-testid="jiayi-score-card"
+      className={cn('rounded-xl border border-border/45 bg-background/35 px-3 py-3 shadow-sm', className)}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-bold text-muted-text">
+          甲乙综合评分
+        </span>
+        <span className={cn('rounded-md border px-2 py-0.5 text-[11px] font-bold', ratingTone)}>
+          {item.rating ?? '—'} · {item.ratingLabel || '—'}
+        </span>
+        {generatedText ? (
+          <span className="text-[10px] text-muted-text">
+            数据时间 <span className="font-mono font-semibold text-foreground/90">{generatedText}</span>
+          </span>
+        ) : null}
+      </div>
+
+      <div className="mt-2 flex items-end gap-2">
+        <span className="font-mono text-3xl font-extrabold leading-none tabular-nums text-foreground">
+          {item.compositeScore == null ? '--' : item.compositeScore.toFixed(1)}
+        </span>
+        <span className="pb-0.5 text-[10px] text-muted-text">/ 100 综合分</span>
+      </div>
+
+      <div className="mt-2">
+        <JiayiPredictionLine prediction={item.prediction} />
+        {predictionNote ? (
+          <div className="mt-1 flex items-start gap-1 text-[10px] leading-snug text-muted-text">
+            <span className="shrink-0 rounded border border-border/50 bg-background/60 px-1 py-px font-medium">
+              口径
+            </span>
+            <span>{predictionNote}</span>
+          </div>
+        ) : null}
+        {rawCloseDiffers ? (
+          <div className="mt-1 text-[10px] leading-snug text-muted-text">
+            收盘「展示 / 原始」对照：{fmtPrice(shownClose)} / {fmtPrice(rawClose)}
+            （原始为模型未收缩输出，仅供对照）
+          </div>
+        ) : null}
+      </div>
+
+      {fundamentals ? (
+        <div className="mt-2 rounded-md border border-border/40 bg-background/40 px-2 py-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[10px] text-secondary-text">
+            <span className="font-semibold text-muted-text">基本面（真实口径）</span>
+            {fundamentals.roe != null ? (
+              // 与列表页 ROE 列同源：悬停展示具体数值 + 报告期 + 数据来源 + 其它基本面指标
+              <Tooltip content={fundamentalsTooltip(fundamentals)}>
+                <span className="whitespace-nowrap">
+                  ROE
+                  <b
+                    className={cn(
+                      'ml-1 font-mono font-bold',
+                      fundamentals.roe < 0 ? 'text-amber-500' : 'text-foreground',
+                    )}
+                  >
+                    {fmtNum(fundamentals.roe)}%
+                  </b>
+                  <span className="ml-0.5 text-muted-text">({roePeriodLabel(fundamentals.roeReportDate)})</span>
+                </span>
+              </Tooltip>
+            ) : null}
+            {fundamentals.pe != null ? (
+              // 与 ROE 同款悬停口径：具体数值 + 口径说明 + 数据来源
+              <Tooltip
+                content={quoteMetricTooltip(
+                  '动态市盈率（PE）',
+                  fmtNum(fundamentals.pe),
+                  '腾讯行情「动态市盈率」字段',
+                  fundamentals,
+                )}
+              >
+                <span className="whitespace-nowrap">
+                  动态PE<b className="ml-1 font-mono font-bold text-foreground">{fmtNum(fundamentals.pe)}</b>
+                </span>
+              </Tooltip>
+            ) : null}
+            {fundamentals.pb != null ? (
+              <Tooltip
+                content={quoteMetricTooltip(
+                  '市净率（PB）',
+                  fmtNum(fundamentals.pb),
+                  '腾讯行情「市净率」字段',
+                  fundamentals,
+                )}
+              >
+                <span className="whitespace-nowrap">
+                  PB<b className="ml-1 font-mono font-bold text-foreground">{fmtNum(fundamentals.pb)}</b>
+                </span>
+              </Tooltip>
+            ) : null}
+            {fundamentals.dividendYield != null ? (
+              <Tooltip
+                content={quoteMetricTooltip(
+                  '股息率',
+                  `${fmtNum(fundamentals.dividendYield)}%`,
+                  '腾讯行情接口字段（未获独立源交叉验证，如实标注）',
+                  fundamentals,
+                )}
+              >
+                <span className="whitespace-nowrap">
+                  股息率<b className="ml-1 font-mono font-bold text-foreground">{fmtNum(fundamentals.dividendYield)}%</b>
+                </span>
+              </Tooltip>
+            ) : null}
+            {fundamentals.marketCapYi != null ? (
+              <span className="whitespace-nowrap">
+                总市值<b className="ml-1 font-mono font-bold text-foreground">{fmtNum(fundamentals.marketCapYi)}</b>
+                <span className="ml-0.5 text-muted-text">亿</span>
+              </span>
+            ) : null}
+            {fundamentals.source ? (
+              <span className="whitespace-nowrap text-muted-text">数据来源：{sourceText(fundamentals.source)}</span>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+        {JIAYI_DIMENSION_ORDER.map((key) => {
+          const dimension = item.dimensions?.[key];
+          const label = dimension?.label || JIAYI_DIMENSION_LABELS[key];
+          const reasons = dimension?.reasons ?? [];
+          const tooltipContent = reasons.length ? reasons.join('；') : '暂无依据';
+          return (
+            <div
+              key={key}
+              className="min-w-0 rounded-md border border-border/40 bg-background/40 px-2 py-1.5"
+            >
+              <div className="flex items-center justify-between gap-1 text-[10px] text-muted-text">
+                <span>{label}</span>
+                <span className="font-mono">权重 {((dimension?.weight ?? 0) * 100).toFixed(0)}%</span>
+              </div>
+              <Tooltip content={tooltipContent} className="mt-0.5 w-full justify-start">
+                <span
+                  className={cn(
+                    'font-mono text-sm font-bold tabular-nums',
+                    dimension?.score == null ? 'text-muted-text' : 'text-foreground',
+                  )}
+                >
+                  {dimension?.score == null ? '--' : dimension.score.toFixed(1)}
+                </span>
+              </Tooltip>
+              {dimension?.score == null ? (
+                <div className="text-[9px] text-amber-500">数据缺失，权重已重分配</div>
+              ) : dimension?.proxy ? (
+                <div className="text-[9px] text-sky-500">代理口径</div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      {missing.length > 0 ? (
+        <div className="mt-1.5 text-[10px] leading-snug text-amber-500">
+          缺失维度：{missing.map((key) => JIAYI_DIMENSION_LABELS[key] ?? key).join('、')}
+          （数据缺失，权重已在其余维度重分配）
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+export default JiayiScoreCard;

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
@@ -26,7 +27,9 @@ class TencentFetcher(BaseFetcher):
     """Fetch qfq daily K-line data from Tencent's direct quote endpoint."""
 
     name = "TencentFetcher"
-    priority = 0
+    # 与其余源保持一致读环境变量。此前硬编码 0，导致 .env 里的 TENCENT_PRIORITY 从未生效
+    # （死配置）；默认仍为 0（腾讯）保持原行为，仅让配置项真正可调。
+    priority = int(os.getenv("TENCENT_PRIORITY", "0"))
     allow_empty_daily_data = True
 
     _KLINE_ENDPOINT = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
@@ -40,7 +43,12 @@ class TencentFetcher(BaseFetcher):
 
         lookback = _estimate_lookback_days(start_date=start_date, end_date=end_date)
         explicit_start = _format_tencent_date(start_date)
-        explicit_end = _format_tencent_date(end_date)
+        # 腾讯 fqkline 的「带区间」请求会丢掉区间右端所在的交易日：实测 2026-10-08 请求
+        # end=2026-10-08 时序列止于 2026-09-30（上一交易日），而 end=2026-10-09 时才返回
+        # 2026-10-08。这会让 require_end_date 永久判定「截止日不足」，把当日全部数据源
+        # 打成失败并触发熔断（2026-10-08 warehouse 全量刷新因此 0 行入库、6 源全开）。
+        # 故请求区间右端放宽 1 个自然日，由下方 `df["date"] <= end_date` 过滤裁回原语义。
+        explicit_end = _format_tencent_date(_plus_one_calendar_day(end_date))
         explicit_window = (
             f"{explicit_start},{explicit_end}"
             if explicit_start and explicit_end
@@ -183,6 +191,15 @@ def _format_tencent_date(date_text: str) -> Optional[str]:
         return datetime.strptime(date_text, "%Y-%m-%d").strftime("%Y-%m-%d")
     except ValueError:
         return None
+
+
+def _plus_one_calendar_day(date_text: str) -> str:
+    """把请求区间右端放宽一个自然日（原因见 ``_fetch_raw_data``）。"""
+    try:
+        shifted = datetime.strptime(date_text, "%Y-%m-%d") + timedelta(days=1)
+    except (TypeError, ValueError):
+        return date_text
+    return shifted.strftime("%Y-%m-%d")
 
 
 def _volume_to_shares(volume: Any, *, symbol: str) -> Any:

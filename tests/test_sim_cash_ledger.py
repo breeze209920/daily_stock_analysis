@@ -71,3 +71,38 @@ def test_cash_ledger_enriches_freeze_with_order_instrument(tmp_path) -> None:
         assert ledger[0]["event_type"] == "freeze"
     finally:
         SimTradingDatabase.reset_instance()
+
+
+def test_reset_account_rewrites_initial_capital_to_ledger(tmp_path) -> None:
+    SimTradingDatabase.reset_instance()
+    database = SimTradingDatabase(db_url=f"sqlite:///{tmp_path / 'sim-reset-ledger.db'}")
+    try:
+        service = SimAccountService(database)
+        account = service.create_account(
+            user_id=17,
+            name="重置台账测试",
+            initial_capital=100000,
+        )
+        service.deposit(
+            account_id=int(account["id"]),
+            user_id=17,
+            amount=25000,
+            note="测试追加入金",
+        )
+        service.reset_account(
+            account_id=int(account["id"]),
+            user_id=17,
+            initial_capital=120000,
+        )
+
+        invariant = service.verify_invariant(account_id=int(account["id"]), user_id=17)
+        assert invariant["cash_available"] == 120000.0
+        assert invariant["ledger_sum"] == 120000.0
+        assert invariant["consistent"] is True
+
+        ledger = service.list_ledger(account_id=int(account["id"]), user_id=17)
+        assert ledger[0]["event_type"] == "deposit"
+        assert ledger[0]["amount"] == 120000.0
+        assert ledger[0]["note"] == "初始化模拟资金入账"
+    finally:
+        SimTradingDatabase.reset_instance()

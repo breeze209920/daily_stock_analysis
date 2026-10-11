@@ -3,6 +3,28 @@
 /* Tailwind v4 strategy: keep theme extensions in tailwind.config.js via @config until a dedicated @theme/@utility migration. */
 
 /* =========================================
+   0. GLOBAL FONT SCALE OVERRIDE（全站字号提档）
+   -----------------------------------------------------------------------
+   背景：全站字号实际由「1024 处裸 text-[Npx]」+「Tailwind 默认档 text-xs/sm」共同决定；
+        :root 的 --font-size-* 语义 token 仅 27 处引用，单独改它几乎无效。
+   策略：不改动 79 个组件文件里的裸值，改为在此集中提档——单一权威来源，回退只改这一段。
+        小字档（≤11px）+2px；中字档（12–16px）+1px；≥18px 保持不变。
+   注意：用 !important 保证覆盖稳定，不依赖 Tailwind 的 layer 顺序与产物生成顺序。
+   ========================================= */
+.text-\[8px\]     { font-size: 10px !important; }
+.text-\[8\.5px\]  { font-size: 10.5px !important; }
+.text-\[9px\]     { font-size: 11px !important; }
+.text-\[9\.5px\]  { font-size: 11.5px !important; }
+.text-\[10px\]    { font-size: 12px !important; }
+.text-\[10\.5px\] { font-size: 12.5px !important; }
+.text-\[11px\]    { font-size: 13px !important; }
+.text-\[12px\]    { font-size: 13px !important; }
+.text-\[13px\]    { font-size: 14px !important; }
+.text-\[14px\]    { font-size: 15px !important; }
+.text-\[15px\]    { font-size: 16px !important; }
+/* 22px / 26px / 30px 属大字号（统计卡大数字），保持不变 */
+
+/* =========================================
    1. THEME VARIABLES (Base/Classic)
    ========================================= */
 :root {
@@ -17,14 +39,15 @@
      ===================================================================== */
 
   /* ----- 1. TYPOGRAPHY TOKENS ----- */
-  /* 字号阶梯（仅允许以下 9 档，禁止任意 px） */
-  --font-size-caption: 10px;      /* 表格密排数字、徽章角标 → text-caption */
-  --font-size-label:    11px;     /* 次要标签、表头 → text-label */
-  --font-size-xs:        12px;     /* 默认小字、表格正文 */
-  --font-size-sm:        13px;     /* 卡片副文、按钮文字 */
-  --font-size-base:      14px;     /* 正文默认 */
-  --font-size-lg:         15px;     /* 卡片标题、强调正文 */
-  --font-size-xl:         16px;     /* 区块标题 */
+  /* 字号阶梯（仅允许以下 9 档，禁止任意 px）
+     2026-10 全站提档：小字档 +2px、中字档 +1px、≥18px 不变（与文首 GLOBAL FONT SCALE 一致）。 */
+  --font-size-caption: 12px;      /* 表格密排数字、徽章角标 → text-caption */
+  --font-size-label:    13px;     /* 次要标签、表头 → text-label */
+  --font-size-xs:        13px;     /* 默认小字、表格正文 */
+  --font-size-sm:        14px;     /* 卡片副文、按钮文字 */
+  --font-size-base:      15px;     /* 正文默认 */
+  --font-size-lg:         16px;     /* 卡片标题、强调正文 */
+  --font-size-xl:         17px;     /* 区块标题 */
   --font-size-2xl:        18px;     /* 页面/面板 H3 */
   --font-size-3xl:        20px;     /* 页面 H2 */
 
@@ -975,7 +998,7 @@ body {
   align-items: center;
   padding: 4px 10px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -1559,7 +1582,7 @@ textarea {
 }
 
 .history-selection-badge {
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1;
   padding: 3px 8px;
 }
@@ -1567,7 +1590,7 @@ textarea {
 .history-batch-delete-button {
   height: 22px;
   padding: 0 6px;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1;
 }
 
@@ -1607,7 +1630,7 @@ textarea {
   height: 1.625rem;
   padding: 0.6rem 0.6rem;
   cursor: pointer;
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   color: var(--home-action-ai-text);
   background: var(--home-action-ai-bg);
   border: 1px solid var(--home-action-ai-border);
@@ -1653,7 +1676,7 @@ textarea {
 }
 
 .chat-skill-badge {
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1;
 }
 
@@ -1730,7 +1753,7 @@ textarea {
   border-radius: 0.75rem;
   border: 1px solid transparent;
   padding: 0.42rem 0.6rem;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   line-height: 1.45;
   transition:
     border-color 0.2s ease,
@@ -1886,7 +1909,7 @@ textarea {
 }
 
 .home-board-status-badge {
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1;
 }
 
@@ -2097,7 +2120,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.24em;
@@ -2414,17 +2437,17 @@ textarea {
 }
 
 .prose :where(h3) {
-  font-size: 0.9375rem;
+  font-size: 1rem;
 }
 
 .prose :where(h4) {
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 
 .prose :where(p),
 .prose :where(li),
 .prose :where(strong) {
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   line-height: 1.6;
 }
 
@@ -2477,7 +2500,7 @@ textarea {
   --chat-prose-border: var(--home-prose-border);
   --chat-prose-border-strong: var(--home-prose-border-strong);
   color: var(--chat-prose-fg);
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   line-height: 1.6;
 }
 
@@ -2492,8 +2515,8 @@ textarea {
 
 .chat-prose h1 { font-size: 1.125rem; }
 .chat-prose h2 { font-size: 1rem; color: hsl(var(--foreground) / 0.92); }
-.chat-prose h3 { font-size: 0.9375rem; }
-.chat-prose h4 { font-size: 0.875rem; }
+.chat-prose h3 { font-size: 1rem; }
+.chat-prose h4 { font-size: 0.9375rem; }
 
 .chat-prose p {
   margin-bottom: 0.5rem;
@@ -2531,7 +2554,7 @@ textarea {
   background: var(--chat-prose-code-bg);
   padding: 0.125rem 0.25rem;
   border-radius: 0.25rem;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   word-break: break-all;
 }
 
@@ -2572,7 +2595,7 @@ textarea {
 .quick-question-btn {
   padding: 0.375rem 0.75rem;
   border-radius: 9999px;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   background: hsl(var(--card) / 0.7);
   border: 1px solid var(--border);
   color: var(--text-secondary-text);
@@ -2598,7 +2621,7 @@ textarea {
   background: hsl(var(--elevated));
   border: 1px solid var(--border);
   box-shadow: 0 18px 48px rgba(3, 8, 20, 0.22);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   line-height: 1.5;
   color: var(--text-secondary-text);
   pointer-events: none;
@@ -2679,7 +2702,7 @@ textarea {
 
 .session-item .title {
   display: block;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: hsl(var(--foreground) / 0.78);
@@ -2699,7 +2722,7 @@ textarea {
 }
 
 .session-item .meta {
-  font-size: 0.6875rem;
+  font-size: 0.8125rem;
   color: hsl(var(--muted-text) / 0.78);
 }
 
@@ -2781,11 +2804,11 @@ textarea {
   border-bottom: none;
 }
 .backtest-metric-row .label {
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   color: var(--text-secondary-text);
 }
 .backtest-metric-row .value {
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-family: monospace;
   font-weight: 600;
   color: hsl(var(--foreground));
@@ -2812,7 +2835,7 @@ textarea {
   border-radius: 0.5rem;
   border: 1px solid var(--backtest-border-dim);
   background: hsl(var(--elevated));
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-family: monospace;
 }
 .backtest-summary .label {
@@ -2845,7 +2868,7 @@ textarea {
   gap: 0.375rem;
   padding: 0.375rem 0.75rem;
   border-radius: 0.5rem;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 500;
   transition: all 0.2s ease;
   cursor: pointer;
@@ -2918,7 +2941,7 @@ textarea {
 }
 
 .backtest-table-scroll-hint {
-  font-size: 0.6875rem;
+  font-size: 0.8125rem;
   color: var(--text-muted-text);
   text-align: right;
 }
@@ -2938,7 +2961,7 @@ textarea {
   top: 0;
   z-index: 1;
   padding: 0.75rem 0.75rem;
-  font-size: 0.6875rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -2950,7 +2973,7 @@ textarea {
 
 .backtest-table-cell {
   padding: 0.625rem 0.75rem;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   vertical-align: middle;
 }
 
@@ -3046,7 +3069,7 @@ textarea {
   margin-bottom: 0.375rem;
 }
 .backtest-empty-state .desc {
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   color: var(--text-muted-text);
   max-width: 20rem;
 }

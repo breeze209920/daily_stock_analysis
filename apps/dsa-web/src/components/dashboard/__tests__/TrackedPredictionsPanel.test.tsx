@@ -63,12 +63,13 @@ describe('TrackedPredictionsPanel', () => {
   });
 
   it('handles load errors gracefully', async () => {
-    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.mocked(trackedPredictionsApi.getTrackedPredictions).mockRejectedValue(new Error('boom') as never);
     vi.mocked(klineApi.getRealtimeQuotesBatch).mockResolvedValue({ items: [], total: 0, fetchedAt: 'x' } as never);
 
     render(<TrackedPredictionsPanel />);
-    await waitFor(() => expect(consoleSpy).toHaveBeenCalled());
+    expect(await screen.findByRole('alert')).toHaveTextContent('预测台账加载失败，请稍后重试');
+    expect(warnSpy).toHaveBeenCalled();
   });
 
   it('shows empty state when no predictions exist', async () => {
@@ -122,8 +123,7 @@ describe('TrackedPredictionsPanel', () => {
     expect(trackedPredictionsApi.getTrackedPredictions).toHaveBeenCalledTimes(2);
   });
 
-  it('verifies a single pending prediction and alerts when result is still pending', async () => {
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+  it('verifies a single pending prediction and shows an alert when result is still pending', async () => {
     vi.mocked(trackedPredictionsApi.getTrackedPredictions).mockResolvedValue(predictions as never);
     vi.mocked(klineApi.getRealtimeQuotesBatch).mockResolvedValue({ items: [], total: 0, fetchedAt: 'x' } as never);
     vi.mocked(trackedPredictionsApi.verifyPrediction).mockResolvedValue({
@@ -137,11 +137,10 @@ describe('TrackedPredictionsPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '首验待定' }));
     await waitFor(() => expect(trackedPredictionsApi.verifyPrediction).toHaveBeenCalledWith(3));
-    expect(alertSpy).toHaveBeenCalledWith('时间或幅度不足以判定结果');
+    expect(await screen.findByRole('alert')).toHaveTextContent('时间或幅度不足以判定结果');
   });
 
-  it('verifies a single prediction with a final verdict and alerts on failure', async () => {
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+  it('verifies a single prediction with a final verdict and shows an alert on failure', async () => {
     vi.mocked(trackedPredictionsApi.getTrackedPredictions).mockResolvedValue(predictions as never);
     vi.mocked(klineApi.getRealtimeQuotesBatch).mockResolvedValue({ items: [], total: 0, fetchedAt: 'x' } as never);
     vi.mocked(trackedPredictionsApi.verifyPrediction).mockResolvedValue({
@@ -156,7 +155,7 @@ describe('TrackedPredictionsPanel', () => {
 
     vi.mocked(trackedPredictionsApi.verifyPrediction).mockRejectedValue(new Error('verify down') as never);
     fireEvent.click(screen.getAllByRole('button', { name: '首验待定' })[0]);
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('验证失败，请稍后重试'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('验证失败，请稍后重试');
   });
 
   it('deletes a tracked prediction after confirmation', async () => {

@@ -444,11 +444,18 @@ class SimAccountService:
         mode: Optional[str] = None,
         status: Optional[str] = None,
         note: Optional[str] = None,
+        initial_capital: Any = None,
     ) -> dict[str, Any]:
         with self._database.transaction() as session:
             account = self._require_account(session, account_id=account_id, user_id=user_id)
             if name is not None:
                 account.name = (name or "").strip()[:128] or account.name
+            if initial_capital is not None:
+                capital = to_money(initial_capital)
+                if capital <= 0:
+                    raise SimAccountError("invalid_capital", "初始资金必须大于 0")
+                # 只改「初始资金」口径，不动可用资金；可用资金调整请走出入金/初始化
+                account.initial_capital = capital
             if mode is not None:
                 if mode not in ACCOUNT_MODES:
                     raise SimAccountError("invalid_mode", f"不支持的账户模式：{mode}")
@@ -495,6 +502,171 @@ class SimAccountService:
                     sa_delete(model).where(model.account_id == int(account.id))
                 )
             session.delete(account)
+
+    # ---- 初始化（重置资金 + 清交易数据）----
+    def reset_account(
+        self,
+        *,
+        account_id: int,
+        user_id: int,
+        initial_capital: Any = None,
+        stop_auto: bool = True,
+    ) -> dict[str, Any]:
+        """初始化账户：资金回到初始资金、清空全部交易数据；**策略与自动操盘配置保留**。
+
+        口径（不可逆，调用方需二次确认）：
+            - 可用资金 = 初始资金，冻结资金 / 已实现盈亏 / 强平日期清零；
+            - 清空持仓、委托、成交、做T记录、资金流水、自动操盘日志、净值快照、信号、干预记录；
+            - 策略及其参数（含自动操盘、做T 配置）保留，便于直接重新开跑；回测记录保留；
+            - ``stop_auto=True`` 同时关闭自动操盘并把策略置为 stopped，
+              否则清空后下一轮盯盘会立刻按策略重新买入。
+        ``initial_capital`` 传入时一并改写账户初始资金（这是修改初始资金的唯一入口）。
+        """
+        from sqlalchemy import delete as sa_delete
+
+        from src.sim_trading.models import (
+            SimAutoLog,
+            SimBacktestRun,  # noqa: F401 - 显式保留回测记录，仅作可读性说明
+            SimEquitySnapshot,
+            SimIntervention,
+            SimOrder,
+            SimStrategySignal,
+            SimT0Record,
+            SimTrade,
+        )
+
+        with self._database.transaction(immediate=True) as session:
+            account = self._require_account(session, account_id=account_id, user_id=user_id)
+
+            capital = to_money(account.initial_capital)
+            if initial_capital is not None:
+                capital = to_money(initial_capital)
+                if capital <= 0:
+                    raise SimAccountError("invalid_capital", "初始资金必须大于 0")
+                account.initial_capital = capital
+
+            # 清交易数据；策略 / 回测记录不动
+            for model in (
+                SimAutoLog,
+                SimPosition,
+                SimCashLedger,
+                SimOrder,
+                SimTrade,
+                SimT0Record,
+                SimStrategySignal,
+                SimIntervention,
+                SimEquitySnapshot,
+            ):
+                session.execute(sa_delete(model).where(model.account_id == int(account.id)))
+
+            account.cash_available = ZERO
+            account.cash_frozen = to_money(0)
+            account.realized_pnl = to_money(0)
+            _apply_cash_delta(
+                session,
+                account,
+                event_type="deposit",
+                amount=capital,
+                ref_type="account",
+                ref_id=account.id,
+                note="初始化模拟资金入账",
+            )
+            # last_roll_date 为 NOT NULL，保持原值不动：持仓已清空，T+1 结算不受影响
+            account.auto_last_summary = "已初始化（资金重置、交易数据清空）"
+            if stop_auto:
+                account.auto_enabled = False
+                for strategy in session.scalars(
+                    select(SimStrategy).where(SimStrategy.account_id == int(account.id))
+                ).all():
+                    strategy.status = "stopped"
+            session.flush()
+            return serialize_account(account, compute_equity(session, account))
+
+    def reset_all_accounts(
+        self,
+        *,
+        initial_capital: Any = None,
+        stop_auto: bool = True,
+        actor_role: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """批量初始化**全部**账户（跨用户），返回处理清单。
+
+        **仅管理员可调用**：这是跨用户的破坏性操作，``actor_role`` 必须显式传
+        ``"admin"``。接口层已按平台角色校验，这里再拦一道，避免将来别处误调。
+        """
+        if str(actor_role or "").strip().lower() != "admin":
+            raise SimAccountError(
+                "forbidden", "仅管理员可初始化全部账户", status_code=403
+            )
+        with self._database.transaction() as session:
+            rows = list(
+                session.execute(select(SimAccount.id, SimAccount.user_id)).all()
+            )
+        done: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        for account_id, user_id in rows:
+            try:
+                done.append(
+                    self.reset_account(
+                        account_id=int(account_id),
+                        user_id=int(user_id),
+                        initial_capital=initial_capital,
+                        stop_auto=stop_auto,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 - 单账户失败不影响其余账户
+                failed.append({"account_id": int(account_id), "error": str(exc)[:160]})
+        return {"total": len(rows), "reset": done, "failed": failed}
+
+    def set_auto_enabled_all(
+        self, *, enabled: bool, actor_role: Optional[str] = None
+    ) -> dict[str, Any]:
+        """全局启停自动操盘：对所有账户统一置位（不清任何数据）。
+
+        **仅管理员可调用**（跨用户操作），``actor_role`` 必须显式传 ``"admin"``。
+        """
+        if str(actor_role or "").strip().lower() != "admin":
+            raise SimAccountError(
+                "forbidden", "仅管理员可操作全部账户", status_code=403
+            )
+        with self._database.transaction(immediate=True) as session:
+            accounts = list(
+                session.scalars(
+                    select(SimAccount).where(SimAccount.status == "active")
+                ).all()
+            )
+            changed = 0
+            strategies_updated = 0
+            target_status = "running" if enabled else "stopped"
+            for account in accounts:
+                if bool(account.auto_enabled) != bool(enabled):
+                    account.auto_enabled = bool(enabled)
+                    if enabled:
+                        account.auto_started_at = utcnow_naive()
+                        account.auto_last_summary = account.auto_last_summary or "已启动，等待首个盯盘周期"
+                    else:
+                        account.auto_last_summary = "已停止自动操盘"
+                    changed += 1
+                # 账户标志必须与策略状态一致：``SimAutoTrader._load_context`` 只加载
+                # ``status == "running"`` 且 ``auto_trade`` 的策略，只翻账户标志而不置策略，
+                # 会导致「全局启动」看着已开启、实际一轮都不交易（策略数为 0）。
+                for strategy in session.scalars(
+                    select(SimStrategy).where(
+                        SimStrategy.account_id == int(account.id),
+                        SimStrategy.auto_trade.is_(True),
+                    )
+                ).all():
+                    if strategy.status != target_status:
+                        strategy.status = target_status
+                        strategy.error_message = ""
+                        strategies_updated += 1
+            session.flush()
+            return {
+                "total": len(accounts),
+                "changed": changed,
+                "enabled": bool(enabled),
+                "strategies_updated": strategies_updated,
+            }
 
     # ---- 出入金 ----
     def deposit(self, *, account_id: int, user_id: int, amount: Any, note: str = "") -> dict[str, Any]:

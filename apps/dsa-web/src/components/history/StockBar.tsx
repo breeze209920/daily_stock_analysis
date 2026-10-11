@@ -12,13 +12,14 @@ import { calcCES } from '../../utils/compositeSignal';
 import type { CESVerdict } from '../../utils/compositeSignal';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
 import { useT0Store } from '../../stores/t0Store';
+import { useAlertLogStore } from '../../stores/alertLogStore';
 import { TransactionLedgerModal } from '../lockedStocks/TransactionLedgerModal';
 import { StockLockActionModal } from '../lockedStocks/StockLockActionModal';
 import { getStockPriceAlerts, removePriceAlert } from '../../hooks/usePriceAlert';
 import { sendNotification } from '../../utils/notificationUtils';
 import useSWR from 'swr';
 import { LayoutGroup, motion } from 'framer-motion';
-import { RefreshCw, LayoutGrid, Filter, Briefcase, TrendingUp, Activity, TrendingDown, Clock, Newspaper, Sparkles, Zap, UsersRound } from 'lucide-react';
+import { RefreshCw, LayoutGrid, Filter, Briefcase, TrendingUp, Activity, TrendingDown, Clock, Newspaper, Sparkles, Zap, UsersRound, ArrowUpDown } from 'lucide-react';
 import { valueAssessmentApi, type ValueAssessment } from '../../api/valueAssessment';
 import { stocksApi, type EngineSignalItem } from '../../api/stocks';
 import {
@@ -35,6 +36,8 @@ import { screeningApi, type ScreeningTaskStatus } from '../../api/screening';
 import { stockCategoryApi } from '../../api/stockCategory';
 import type { StockCategoryItem, StockCategoryTag } from '../../types/stockCategory';
 import { StockCategoryFilter, StockCategoryManager } from '../category';
+import { industryHeatmapApi } from '../../api/industryHeatmap';
+import { buildCategoryInsights } from '../../utils/categoryMomentum';
 import apiClient from '../../api';
 import { youziApi, type YouziOverviewItem } from '../../api/youzi';
 import { formatDateTimeIntl } from '../../utils/format';
@@ -105,6 +108,7 @@ const FALLBACK_TAB_ORDER: StockBarTab[] = ['today', 'high', 'medium', 'low', 'pe
 
 import { StockBarAlertLogs, type AlertLogItem } from './StockBarAlertLogs';
 import { StockBarLiveFilters } from './StockBarLiveFilters';
+import { StockBarEmptyGuide } from './StockBarEmptyGuide';
 
 interface StockBarProps {
   items: StockBarItemType[];
@@ -147,26 +151,16 @@ export const StockBar: React.FC<StockBarProps> = ({
   const [lockedDetails, setLockedDetails] = useState<Map<string, LockedStock>>(new Map());
   const [ledgerTarget, setLedgerTarget] = useState<LockedStock | null>(null);
   const [lockModalTarget, setLockModalTarget] = useState<{ code: string; name: string } | null>(null);
-  const [alertLogs, setAlertLogs] = useState<AlertLogItem[]>([]);
+  // 今日风控预警日志已提升为全局 store（stores/alertLogStore），
+  // 供「资金管理」等模块与个股栏共写同一份日志（需求：交易记录自动同步）。
+  const alertLogs = useAlertLogStore((s) => s.logs);
+  const clearAlertLogs = useAlertLogStore((s) => s.clearLogs);
   const [alertPrefs] = useState(() => loadAlertPrefs());
   const [pinnedStocks, setPinnedStocks] = useState<Set<string>>(new Set());
   // 记录上一轮价格，用于目标价上穿/下穿判定
   const prevPriceRef = useRef<Record<string, number>>({});
 
-  const addAlertLog = useCallback((code: string, name: string, type: 'entry' | 'profit' | 'loss' | 'crash' | 'surge' | 'plunge' | 'target', message: string) => {
-    const timeStr = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    setAlertLogs((prev) => {
-      const newLog: AlertLogItem = {
-        id: `${code}_${type}_${Date.now()}`,
-        code,
-        name,
-        type,
-        message,
-        time: timeStr
-      };
-      return [newLog, ...prev].slice(0, 20);
-    });
-  }, []);
+  const addAlertLog = useAlertLogStore((s) => s.addLog);
 
   useEffect(() => {
     // 获取当前已锁定的股票列表及其详细信息，用以匹配买入价格
@@ -204,6 +198,18 @@ export const StockBar: React.FC<StockBarProps> = ({
   useEffect(() => {
     fetchCategoryData();
   }, [fetchCategoryData]);
+
+  // ── 分类实时势力：与「行业热力图」同源（60 秒轮询，失败静默回退静态标签）──
+  const { data: categoryHeatmap } = useSWR(
+    'industry-heatmap-category-momentum',
+    async () => (await industryHeatmapApi.get(3)).data ?? null,
+    { refreshInterval: 60_000, revalidateOnFocus: false, errorRetryCount: 1 },
+  );
+  const categoryInsights = useMemo(
+    () => buildCategoryInsights(categories, categoryHeatmap?.industries ?? []),
+    [categories, categoryHeatmap],
+  );
+  const marketAvgChangePct = categoryHeatmap?.stats?.avgChangePct ?? null;
 
   // 当 items 列表变化时，拉取并补齐当前股票的类别标签
   useEffect(() => {
@@ -419,6 +425,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       // 1. 计算个股的多维度 CES 信号（注入 MA5 策略 + 筹码分布，消除「无技术数据」/「筹码数据暂缺」）
       const ces = item.action ? calcCES({
         action: item.action,
+        engineAction: engineSignalsByCode.get(code)?.action ?? undefined,
         reportTime: item.lastAnalysisTime ?? undefined,
         strategy: strategyByCode.get(code) ?? null,
         indicators: indicatorsByCode.get(code) ?? undefined,
@@ -440,6 +447,10 @@ export const StockBar: React.FC<StockBarProps> = ({
         checkCooldownAndNotify(`${code}_entry`, 'entry', `赶紧可入场: ${ces.signals.map(s => s.label).join(', ')}`, () => {
           notification.success({
             message: `🚀 发现个股最佳击球点，赶紧可入场`,
+            groupKey: 'entry',
+            groupLabel: '🚀 入场机会',
+            groupTitle: `${item.stockName} (${code})`,
+            groupDetail: `${ces.signals.map((s) => s.label).join(' | ')} · ${quote.price}元${quote.changePct ? ` ${quote.changePct > 0 ? '+' : ''}${quote.changePct}%` : ''}`,
             description: (
               <div className="space-y-1 mt-1 text-sm">
                 <div className="font-bold text-foreground">{item.stockName} ({code})</div>
@@ -466,6 +477,10 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_profit_15`, 'profit', `浮盈已达 +${profitPct.toFixed(2)}%，赶紧可离场`, () => {
             notification.info({
               message: `💰 持仓股 [强力止盈] 赶紧可离场`,
+              groupKey: 'exit',
+              groupLabel: '🚪 离场提醒',
+              groupTitle: `${item.stockName} (${code})`,
+              groupDetail: `止盈 +${profitPct.toFixed(2)}% · 现价 ${quote.price}元`,
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
@@ -484,6 +499,10 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_profit_8`, 'profit', `浮盈已达 +${profitPct.toFixed(2)}%，触及第一止盈线，赶紧可离场`, () => {
             notification.info({
               message: `💰 持仓股 [触及止盈线] 赶紧可离场`,
+              groupKey: 'exit',
+              groupLabel: '🚪 离场提醒',
+              groupTitle: `${item.stockName} (${code})`,
+              groupDetail: `止盈 +${profitPct.toFixed(2)}% · 现价 ${quote.price}元`,
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
@@ -505,6 +524,10 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_loss_8`, 'loss', `浮亏达 ${profitPct.toFixed(2)}%，触及铁律，赶紧可离场`, () => {
             notification.error({
               message: `⚠️ 持仓股 [铁律止损] 赶紧可离场`,
+              groupKey: 'exit',
+              groupLabel: '🚪 离场提醒',
+              groupTitle: `${item.stockName} (${code})`,
+              groupDetail: `止损 ${profitPct.toFixed(2)}% · 现价 ${quote.price}元`,
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
@@ -523,6 +546,10 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_loss_5`, 'loss', `浮亏达到 ${profitPct.toFixed(2)}%，触及预警，赶紧可离场`, () => {
             notification.error({
               message: `⚠️ 持仓股 [触及止损预警] 控制风险`,
+              groupKey: 'exit',
+              groupLabel: '🚪 离场提醒',
+              groupTitle: `${item.stockName} (${code})`,
+              groupDetail: `止损预警 ${profitPct.toFixed(2)}% · 止损位 ${(buyPrice * 0.92).toFixed(2)}元`,
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
@@ -549,6 +576,10 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_surge`, 'surge', `持仓放量急拉 ${chgPct.toFixed(2)}%（量比 ${volRatio.toFixed(1)}），注意高抛做T或止盈`, () => {
             notification.warning({
               message: `📈 持仓股 [放量急拉] 做T窗口`,
+              groupKey: 'exit',
+              groupLabel: '🚪 离场提醒',
+              groupTitle: `${item.stockName} (${code})`,
+              groupDetail: `放量急拉 +${chgPct.toFixed(2)}% · 量比${volRatio.toFixed(1)}`,
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
@@ -567,6 +598,10 @@ export const StockBar: React.FC<StockBarProps> = ({
           checkCooldownAndNotify(`${code}_plunge`, 'plunge', `持仓放量急杀 ${chgPct.toFixed(2)}%（量比 ${volRatio.toFixed(1)}），谨防破位，控制风险`, () => {
             notification.warning({
               message: `📉 持仓股 [放量急杀] 风险预警`,
+              groupKey: 'exit',
+              groupLabel: '🚪 离场提醒',
+              groupTitle: `${item.stockName} (${code})`,
+              groupDetail: `放量急杀 ${chgPct.toFixed(2)}% · 量比${volRatio.toFixed(1)}`,
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
@@ -589,6 +624,10 @@ export const StockBar: React.FC<StockBarProps> = ({
         checkCooldownAndNotify(`${code}_crash_warn`, 'crash', `日内大跌跌幅已达 ${quote.changePct}%，谨防闪崩破位，赶紧可离场`, () => {
           notification.warning({
             message: `⚡ 盘中闪崩异常警报，赶紧可离场`,
+            groupKey: 'exit',
+            groupLabel: '🚪 离场提醒',
+            groupTitle: `${item.stockName} (${code})`,
+            groupDetail: `闪崩 ${quote.changePct}% · 快速破位风险`,
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
@@ -620,6 +659,10 @@ export const StockBar: React.FC<StockBarProps> = ({
             addAlertLog(code, item.stockName || code, 'target', `价格 ${quote.price.toFixed(2)} 已${dirStr}目标价 ${ta.targetPrice.toFixed(2)}`);
             notification.info({
               message: `🎯 目标价提醒：${item.stockName || code}`,
+              groupKey: 'target',
+              groupLabel: '🎯 目标价提醒',
+              groupTitle: `${item.stockName || code} (${code})`,
+              groupDetail: `${dirStr}目标价 ${ta.targetPrice.toFixed(2)}元 · 现价 ${quote.price.toFixed(2)}元`,
               description: (
                 <div className="space-y-1 mt-1 text-sm">
                   <div className="font-bold text-foreground">{item.stockName} ({code})</div>
@@ -645,7 +688,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onOpenStockConsole 为父级内联箭头函数，身份随父级渲染变化，监听会导致提醒扫描频繁重跑
-  }, [quotes, items, isMarketReview, lockedDetails, addAlertLog, alertPrefs.stopLossPct]);
+  }, [quotes, items, isMarketReview, lockedDetails, addAlertLog, alertPrefs.stopLossPct, engineSignalsByCode]);
 
   // 排序模式：价值（默认）/ 引擎评分 / 实时涨幅
   const [sortMode, setSortMode] = useState<StockBarSortMode>('value');
@@ -1007,6 +1050,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       if (item.action) {
         const ces = calcCES({
           action: item.action,
+          engineAction: engineSignalsByCode.get(item.stockCode)?.action ?? undefined,
           reportTime: item.lastAnalysisTime ?? undefined,
           strategy: strategyByCode.get(item.stockCode) ?? null,
           indicators: indicatorsByCode.get(item.stockCode) ?? undefined,
@@ -1048,7 +1092,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       stopWarnings: stopItems.length,
       stopItems
     };
-  }, [items, quotes, isMarketReview, lockedDetails, alertPrefs.stopLossPct, strategyByCode, chipByCode, indicatorsByCode]);
+  }, [items, quotes, isMarketReview, lockedDetails, alertPrefs.stopLossPct, strategyByCode, chipByCode, indicatorsByCode, engineSignalsByCode]);
 
 
 
@@ -1197,6 +1241,7 @@ export const StockBar: React.FC<StockBarProps> = ({
         if (item.action) {
           const ces = calcCES({
             action: item.action,
+            engineAction: engineSignalsByCode.get(item.stockCode)?.action ?? undefined,
             reportTime: item.lastAnalysisTime ?? undefined,
             strategy: strategyByCode.get(item.stockCode) ?? null,
             indicators: indicatorsByCode.get(item.stockCode) ?? undefined,
@@ -1231,7 +1276,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       holdings: compute(holdingBarItems),
       people: compute(youziBarItems.map((signal) => youziItemByCode.get(signal.code)).filter(Boolean) as StockBarItemType[]),
     };
-  }, [sortedItems, tierSegments, holdingBarItems, youziBarItems, youziItemByCode, quotes, lockedDetails, isMarketReview, alertPrefs.stopLossPct, strategyByCode, chipByCode]);
+  }, [sortedItems, tierSegments, holdingBarItems, youziBarItems, youziItemByCode, quotes, lockedDetails, isMarketReview, alertPrefs.stopLossPct, strategyByCode, chipByCode, indicatorsByCode, engineSignalsByCode]);
 
   // ── 选项卡数量与生效页（当前页为空时回落到第一个非空选项卡） ──
   const tabCounts: Record<StockBarTab, number> = {
@@ -1319,7 +1364,7 @@ export const StockBar: React.FC<StockBarProps> = ({
         )}
 
         {/* 今日风控预警实时日志 */}
-        <StockBarAlertLogs logs={alertLogs} onClear={() => setAlertLogs([])} onSelectLog={onSelectAlertLog} />
+        <StockBarAlertLogs logs={alertLogs} onClear={clearAlertLogs} onSelectLog={onSelectAlertLog} />
 
         {isLoading ? (
           <DashboardStateBlock
@@ -1328,172 +1373,162 @@ export const StockBar: React.FC<StockBarProps> = ({
             title={t('stockBar.loading')}
           />
         ) : items.length === 0 ? (
-          <DashboardStateBlock
-            title={t('stockBar.emptyTitle')}
-            description={addOpen ? t('stockBar.emptyDescription') : '点击上方「添加」按钮搜索股票，或完成首次分析后自动展示'}
-            icon={(
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-            )}
-          />
+          <StockBarEmptyGuide onStartAdd={() => setAddOpen(true)} addOpen={addOpen} />
         ) : (
           <LayoutGroup>
             <div className="space-y-1.5">
-              {/* 智能评估预测引擎控制台：最后更新时间 + 一键高效评估 + 进度与概览 */}
-              <div className="flex flex-col gap-1.5 rounded-xl border border-primary/25 bg-gradient-to-r from-primary/10 via-surface/40 to-primary/5 p-2 shadow-sm">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/20 text-primary shrink-0">
-                      <Zap className="h-3.5 w-3.5" />
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-[10px] font-bold text-foreground truncate flex items-center gap-1">
-                        智能评估预测系统
-                        {refreshingAssessments && (
-                          <span className="inline-block h-1.5 w-1.5 rounded-full bg-primary animate-ping" />
-                        )}
-                      </span>
-                      <span className="text-[9px] font-mono text-muted-text truncate">
-                        {assessProgress
-                          ? `${assessProgress.stage || '评估中'} ${assessProgress.done}/${assessProgress.total}`
-                          : assessmentData?.last_updated_at
-                            ? `已更新 ${formatAssessmentTime(assessmentData.last_updated_at)}${assessmentData.session ? ` (${assessmentData.session === 'open' ? '开盘' : '收盘后'})` : ''}`
-                            : '就绪，点击开始评估'}
-                      </span>
-                    </div>
-                  </div>
+              {/* 智能评估：单行状态 + 动作（原渐变卡精简为细条，省下的纵向空间全部让给列表） */}
+              <div className="rounded-lg border border-primary/20 bg-primary/[0.05] px-2 py-1.5">
+                <div className="flex items-center gap-1.5">
+                  <Zap className="h-3.5 w-3.5 shrink-0 text-primary" />
+                  <span className="flex min-w-0 flex-1 items-center gap-1 truncate text-[10px] font-medium text-muted-text">
+                    {refreshingAssessments && (
+                      <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-primary animate-ping" />
+                    )}
+                    <span className="truncate">
+                      {assessProgress
+                        ? `${assessProgress.stage || '智能评估'} ${assessProgress.done}/${assessProgress.total}`
+                        : assessmentData?.last_updated_at
+                          ? `智能评估 · 已更新 ${formatAssessmentTime(assessmentData.last_updated_at)}${assessmentData.session ? ` (${assessmentData.session === 'open' ? '开盘' : '收盘后'})` : ''}`
+                          : '智能评估 · 就绪'}
+                    </span>
+                  </span>
                   <button
                     type="button"
                     onClick={handleRefreshAssessments}
                     disabled={refreshingAssessments || isAssessing}
                     aria-label="启动全方位个股智能评估"
-                    className="flex items-center gap-1 rounded-lg bg-primary px-2 py-1 text-[10px] font-bold text-primary-foreground shadow-sm hover:brightness-110 active:scale-95 transition-all disabled:opacity-50 shrink-0"
+                    className="flex shrink-0 items-center gap-1 rounded-md bg-primary/15 px-2 py-0.5 text-[10px] font-bold text-primary ring-1 ring-primary/25 transition-colors hover:bg-primary/25 disabled:opacity-50"
                   >
                     <RefreshCw className={`h-3 w-3 ${refreshingAssessments ? 'animate-spin' : ''}`} />
-                    {refreshingAssessments ? '评估中...' : '开始评估'}
+                    {refreshingAssessments ? '评估中' : '开始评估'}
                   </button>
                 </div>
-                {/* 评估进度条 */}
                 {assessProgress && (
-                  <div className="w-full h-1.5 rounded-full bg-primary/15 overflow-hidden">
+                  <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-primary/15">
                     <div
-                      className="h-full bg-gradient-to-r from-primary/80 to-primary rounded-full transition-all duration-300"
+                      className="h-full rounded-full bg-gradient-to-r from-primary/80 to-primary transition-all duration-300"
                       style={{ width: `${assessProgress.total > 0 ? (assessProgress.done / assessProgress.total) * 100 : 0}%` }}
                     />
                   </div>
                 )}
               </div>
 
-              {/* 实时盯盘快捷过滤器：买入时机 / 做T机会 / 触及止损（点击展开对应的个股卡片） */}
-              <StockBarLiveFilters
-                activeSignal={activeSignal}
-                setActiveSignal={setActiveSignal}
-                liveWatchSummary={liveWatchSummary}
-                renderBarItem={renderBarItem}
-              />
-
-              {/* 大盘复盘置顶 */}
-              {sortedItems.filter((item) => isMarketReview(item.stockCode)).map(renderBarItem)}
-
-              {/* 排序模式：价值 / 引擎评分 / 实时涨幅 */}
-              <div className="flex items-center justify-between gap-2 px-2 pt-2 pb-0">
-                <span className="text-[9px] font-semibold text-muted-text/70 uppercase tracking-wider select-none">
-                  排序
-                </span>
-                <div role="group" aria-label="个股排序方式" className="flex gap-1">
-                  {STOCK_BAR_SORTS.map((sm) => {
-                    const active = sortMode === sm.key;
+              {/* 视图卡：页签（5 列 × 2 行）+ 排序合并为一张卡，去掉独立的「排序」浮条 */}
+              <div className="rounded-xl border border-border/40 bg-surface/25 px-1.5 pb-1.5 pt-2">
+                <div
+                  role="tablist"
+                  aria-label="个股栏视图切换"
+                  data-testid="stock-bar-tabs"
+                  className="grid grid-cols-5 gap-x-1 gap-y-2"
+                >
+                  {STOCK_BAR_TABS.map((tab) => {
+                    const active = effectiveTab === tab.key;
+                    const count = tabCounts[tab.key];
                     return (
                       <button
-                        key={sm.key}
+                        key={tab.key}
                         type="button"
-                        aria-label={sm.key === 'engine' ? '按引擎评分降序' : sm.title}
-                        aria-pressed={active}
+                        role="tab"
+                        id={`stock-bar-tab-${tab.key}`}
+                        aria-selected={active}
+                        aria-controls={`stock-bar-panel-${tab.key}`}
                         onClick={() => {
-                          setSortMode(sm.key);
-                          if (sm.key !== 'value') {
-                            setActiveTab('all');
-                            setTabChosen(true);
-                          }
+                          setActiveTab(tab.key);
+                          setTabChosen(true);
                         }}
-                        className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                          active
-                            ? 'bg-primary/15 text-primary ring-1 ring-primary/25'
-                            : 'text-muted-text hover:bg-surface/60 hover:text-foreground ring-1 ring-border/40'
-                        }`}
+                        className="group relative flex flex-col items-center justify-center gap-1 focus:outline-none cursor-pointer select-none"
                       >
-                        {sm.label}
+                        {/* 图标容器 */}
+                        <div
+                          className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition-all duration-200 ${
+                            active
+                              ? 'bg-primary/15 text-primary shadow-xs ring-1 ring-primary/30 scale-105'
+                              : 'bg-surface/60 text-muted-text hover:bg-surface hover:text-foreground ring-1 ring-border/50 hover:ring-border hover:shadow-xs'
+                          }`}
+                        >
+                          <tab.Icon className={`h-4 w-4 transition-transform ${active ? 'scale-105' : 'group-hover:scale-105'}`} />
+
+                          {/* 数量角标 (类似 iOS 通知角标) */}
+                          {count > 0 && (
+                            <div className={`absolute -right-1.5 -top-1.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[8px] font-bold tracking-tighter text-white shadow-xs ring-1.5 ring-background transition-transform ${active ? 'scale-105' : ''}`}
+                                 style={{ backgroundColor: active ? 'hsl(var(--primary))' : 'hsl(var(--danger))' }}>
+                              {count > 99 ? '99+' : count}
+                            </div>
+                          )}
+                        </div>
+                        {/* 文字标签 */}
+                        <span className={`text-[9px] font-medium leading-tight whitespace-nowrap text-center transition-colors ${active ? 'text-primary font-semibold' : 'text-muted-text group-hover:text-foreground'}`}>
+                          {tab.label}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
-              </div>
 
-              {/* 选项卡：4 列等宽规整网格（第一行：全部/今日推荐/持仓/高价值；第二行：中等/低/待评估/资讯） */}
-              <div
-                role="tablist"
-                aria-label="个股栏视图切换"
-                data-testid="stock-bar-tabs"
-                className="grid grid-cols-4 gap-x-1.5 gap-y-2.5 px-1 py-2.5"
-              >
-                {STOCK_BAR_TABS.map((tab) => {
-                  const active = effectiveTab === tab.key;
-                  const count = tabCounts[tab.key];
-                  return (
-                    <button
-                      key={tab.key}
-                      type="button"
-                      role="tab"
-                      id={`stock-bar-tab-${tab.key}`}
-                      aria-selected={active}
-                      aria-controls={`stock-bar-panel-${tab.key}`}
-                      onClick={() => {
-                        setActiveTab(tab.key);
-                        setTabChosen(true);
-                      }}
-                      className="group relative flex flex-col items-center justify-center gap-1 focus:outline-none cursor-pointer select-none"
-                    >
-                      {/* 图标容器 */}
-                      <div
-                        className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition-all duration-200 ${
-                          active
-                            ? 'bg-primary/15 text-primary shadow-xs ring-1 ring-primary/30 scale-105'
-                            : 'bg-surface/60 text-muted-text hover:bg-surface hover:text-foreground ring-1 ring-border/50 hover:ring-border hover:shadow-xs'
-                        }`}
-                      >
-                        <tab.Icon className={`h-4.5 w-4.5 transition-transform ${active ? 'scale-105' : 'group-hover:scale-105'}`} />
-                        
-                        {/* 数量角标 (类似 iOS 通知角标) */}
-                        {count > 0 && (
-                          <div className={`absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[8.5px] font-bold tracking-tighter text-white shadow-xs ring-1.5 ring-background transition-transform ${active ? 'scale-105' : ''}`}
-                               style={{ backgroundColor: active ? 'hsl(var(--primary))' : 'hsl(var(--danger))' }}>
-                            {count > 99 ? '99+' : count}
-                          </div>
-                        )}
-                      </div>
-                      {/* 文字标签 */}
-                      <span className={`text-[10px] font-medium leading-tight whitespace-nowrap text-center transition-colors ${active ? 'text-primary font-semibold' : 'text-muted-text group-hover:text-foreground'}`}>
-                        {tab.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* 股票类别筛选条 */}
-              {Array.isArray(categories) && categories.length > 0 && (
-                <div className="px-2 py-1 bg-surface/20 rounded-xl border border-border/30 mb-1">
-                  <StockCategoryFilter
-                    categories={categories}
-                    selectedCategory={selectedCategory}
-                    onSelectCategory={handleSelectCategory}
-                    categoryCounts={categoryCounts}
-                    totalCount={items.filter((it) => !isMarketReview(it.stockCode)).length}
-                    onOpenManager={() => setIsCategoryManagerOpen(true)}
-                  />
+                {/* 排序：并入同一张视图卡，用细分隔线区隔，不再单独占一行浮条 */}
+                <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/30 pt-1.5">
+                  <span className="flex shrink-0 items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-muted-text/70 select-none">
+                    <ArrowUpDown className="h-3 w-3" />
+                    排序
+                  </span>
+                  <div role="group" aria-label="个股排序方式" className="flex gap-1">
+                    {STOCK_BAR_SORTS.map((sm) => {
+                      const active = sortMode === sm.key;
+                      return (
+                        <button
+                          key={sm.key}
+                          type="button"
+                          aria-label={sm.key === 'engine' ? '按引擎评分降序' : sm.title}
+                          aria-pressed={active}
+                          onClick={() => {
+                            setSortMode(sm.key);
+                            if (sm.key !== 'value') {
+                              setActiveTab('all');
+                              setTabChosen(true);
+                            }
+                          }}
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                            active
+                              ? 'bg-primary/15 text-primary ring-1 ring-primary/25'
+                              : 'text-muted-text hover:bg-surface/60 hover:text-foreground ring-1 ring-border/40'
+                          }`}
+                        >
+                          {sm.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              )}
+              </div>
+
+              {/* 筛选卡：实时盯盘快捷信号 + 股票类别合并为一张卡（原先两个相邻浮块各自带边框） */}
+              <div className="rounded-xl border border-primary/15 bg-primary/[0.03] p-2">
+                <StockBarLiveFilters
+                  activeSignal={activeSignal}
+                  setActiveSignal={setActiveSignal}
+                  liveWatchSummary={liveWatchSummary}
+                  renderBarItem={renderBarItem}
+                  bare
+                />
+                {Array.isArray(categories) && categories.length > 0 && (
+                  <div className="mt-1 border-t border-border/20 px-0.5 pt-1">
+                    <StockCategoryFilter
+                      categories={categories}
+                      selectedCategory={selectedCategory}
+                      onSelectCategory={handleSelectCategory}
+                      categoryCounts={categoryCounts}
+                      totalCount={items.filter((it) => !isMarketReview(it.stockCode)).length}
+                      insights={categoryInsights}
+                      marketAvgChangePct={marketAvgChangePct}
+                      onOpenManager={() => setIsCategoryManagerOpen(true)}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* 大盘复盘置顶：作为列表首项，放在全部控制项之后（原先夹在筛选项与排序之间） */}
+              {sortedItems.filter((item) => isMarketReview(item.stockCode)).map(renderBarItem)}
 
               {/* 内容区 */}
               <div>
@@ -1658,7 +1693,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                               onClick={() => handleRecommendSelect(stock.code)}
                               className={`group cursor-pointer overflow-hidden rounded-lg border ${bgClass} px-2 py-1.5 hover:border-purple-400 hover:shadow-[0_0_8px_rgba(168,85,247,0.15)] transition-all flex items-center justify-between`}
                             >
-                              <span className="text-[11px] font-semibold text-foreground truncate pr-1">
+                              <span className="text-[11px] font-semibold text-foreground truncate min-w-0 pr-1">
                                 {stock.name || stock.code}
                               </span>
                               <span className={`text-[10px] font-mono font-bold shrink-0 ${colorClass}`}>
@@ -1705,7 +1740,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                           >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex min-w-0 items-center gap-1.5">
-                                <span className="truncate text-xs font-bold text-foreground">{stock.name || stock.code}</span>
+                                <span className="truncate text-xs font-bold text-foreground min-w-0">{stock.name || stock.code}</span>
                                 <span className="shrink-0 font-mono text-[10px] text-muted-text">{stock.code}</span>
                               </div>
                               <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${

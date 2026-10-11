@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PreMarketAnalysisPanel } from '../PreMarketAnalysisPanel';
 import type { MarketReviewAnalysis, PreMarketAnalysis } from '../../../api/preMarket';
@@ -361,12 +361,11 @@ describe('PreMarketAnalysisPanel', () => {
     expect(screen.getByText(/部分缺失: DJI/)).toBeInTheDocument();
   });
 
-  it('展开策略建议与风险提示章节', async () => {
+  it('投资策略建议默认展开；风险提示默认折叠，点标题展开', async () => {
     render(<PreMarketAnalysisPanel />);
     await screen.findByText('开盘前市场研判');
 
-    // 默认折叠，点击展开
-    fireEvent.click(screen.getByRole('button', { name: /投资策略建议/ }));
+    // 投资策略建议默认展开
     expect(screen.getByText('核心 40%')).toBeInTheDocument();
     expect(screen.getByText('卫星 35%')).toBeInTheDocument();
     expect(screen.getByText('主题 25%')).toBeInTheDocument();
@@ -374,12 +373,15 @@ describe('PreMarketAnalysisPanel', () => {
     expect(screen.getByText('稳健型：')).toBeInTheDocument();
     expect(screen.getByText('进取型：')).toBeInTheDocument();
 
+    // 风险提示默认折叠
+    expect(screen.queryByText('宏观经济风险')).not.toBeInTheDocument();
+
+    // 数据来源标注始终展示
+    expect(screen.getByText(/数据来源：Yahoo Finance/)).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('button', { name: /风险提示/ }));
     expect(screen.getByText('宏观经济风险')).toBeInTheDocument();
     expect(screen.getByText('国际市场波动风险')).toBeInTheDocument();
-
-    // 数据来源标注
-    expect(screen.getByText(/数据来源：Yahoo Finance/)).toBeInTheDocument();
   });
 
   it('切换概念板块选项卡', async () => {
@@ -389,12 +391,11 @@ describe('PreMarketAnalysisPanel', () => {
     expect(screen.getByText('暂无板块数据')).toBeInTheDocument();
   });
 
-  it('展开大盘复盘与个股分析预测章节', async () => {
+  it('大盘复盘与个股分析预测章节默认展开', async () => {
     render(<PreMarketAnalysisPanel />);
     await screen.findByText('开盘前市场研判');
 
-    // 大盘复盘：三大指数技术面
-    fireEvent.click(screen.getAllByRole('button', { name: /大盘复盘/ })[0]);
+    // 大盘复盘：三大指数技术面（默认展开）
     expect(screen.getByText('大盘研判')).toBeInTheDocument();
     expect(await screen.findByText('上证指数')).toBeInTheDocument();
     expect(screen.getByText('多头排列（上行趋势）')).toBeInTheDocument();
@@ -408,17 +409,18 @@ describe('PreMarketAnalysisPanel', () => {
     expect(screen.getByText(/领涨：半导体/)).toBeInTheDocument();
     expect(screen.getByText(/领跌：煤炭/)).toBeInTheDocument();
 
-    // 个股分析预测
-    fireEvent.click(screen.getByRole('button', { name: /个股分析预测/ }));
-    expect(screen.getByText('贵州茅台')).toBeInTheDocument();
-    expect(screen.getByText('600519')).toBeInTheDocument();
-    expect(screen.getByText(/短 看多/)).toBeInTheDocument();
-    expect(screen.getByText(/中 看多/)).toBeInTheDocument();
-    expect(screen.getByText(/止损 1601.23/)).toBeInTheDocument();
-    expect(screen.getByText(/资讯 2 条 · 影响 \+0.8/)).toBeInTheDocument();
-    expect(screen.getByText('价值 高价值')).toBeInTheDocument();
-    expect(screen.getByText(/RSI 接近超买/)).toBeInTheDocument();
-    expect(screen.getByText(/技术面评分 72/)).toBeInTheDocument();
+    // 个股分析预测（默认展开）
+    // 同一只个股也会出现在「全善庄名单」等其它面板，这里限定在个股卡片作用域内断言，避免跨面板重名歧义
+    const stockCard = screen.getByRole('button', { name: /600519 点击进入中控台/ });
+    expect(within(stockCard).getByText('贵州茅台')).toBeInTheDocument();
+    expect(within(stockCard).getByText('600519')).toBeInTheDocument();
+    expect(within(stockCard).getByText(/短 看多/)).toBeInTheDocument();
+    expect(within(stockCard).getByText(/中 看多/)).toBeInTheDocument();
+    expect(within(stockCard).getByText(/止损 1601.23/)).toBeInTheDocument();
+    expect(within(stockCard).getByText(/资讯 2 条 · 影响 \+0.8/)).toBeInTheDocument();
+    expect(within(stockCard).getByText('价值 高价值')).toBeInTheDocument();
+    expect(within(stockCard).getByText(/RSI 接近超买/)).toBeInTheDocument();
+    expect(within(stockCard).getByText(/技术面评分 72/)).toBeInTheDocument();
   });
 
   it('个股分析预测的个股卡片可点击进入中控台', async () => {
@@ -426,7 +428,7 @@ describe('PreMarketAnalysisPanel', () => {
     render(<PreMarketAnalysisPanel onSelectStock={onSelectStock} />);
     await screen.findByText('开盘前市场研判');
 
-    fireEvent.click(screen.getByRole('button', { name: /个股分析预测/ }));
+    // 个股分析预测默认展开，直接点卡片即可
     fireEvent.click(screen.getByRole('button', { name: /点击进入中控台/ }));
 
     expect(onSelectStock).toHaveBeenCalledWith('600519', '贵州茅台');
@@ -450,18 +452,61 @@ describe('PreMarketAnalysisPanel', () => {
     render(<PreMarketAnalysisPanel />);
     await screen.findByText('开盘前市场研判');
 
-    fireEvent.click(screen.getAllByRole('button', { name: /大盘复盘/ })[0]);
+    // 章节默认展开，无需点击
     expect(screen.queryByText('大盘研判')).not.toBeInTheDocument();
     // 报告自带摘要仍展示，数据源缺失时以文本兜底而非伪温度
     expect(screen.getByText(/上证指数收于 3878\.43/)).toBeInTheDocument();
   });
 
-  it('展开模型可信度章节展示命中率、分桶校准与再校准建议', async () => {
+  it('章节默认展开，点击标题行可折叠', async () => {
     render(<PreMarketAnalysisPanel />);
     await screen.findByText('开盘前市场研判');
 
-    fireEvent.click(screen.getByRole('button', { name: /模型可信度/ }));
-    // 融合预测验证
+    // 默认展开：个股分析预测内容可见
+    expect(screen.getByRole('button', { name: /600519 点击进入中控台/ })).toBeInTheDocument();
+
+    // 点标题行收起后内容消失
+    fireEvent.click(screen.getByRole('button', { name: /个股分析预测/ }));
+    expect(screen.queryByRole('button', { name: /600519 点击进入中控台/ })).not.toBeInTheDocument();
+  });
+
+  it('三张卡按列状布局铺开（两列时最长的一张通栏），顺序为 大盘复盘 → 模型可信度（含投资策略建议/风险提示）→ 个股分析预测', async () => {
+    render(<PreMarketAnalysisPanel />);
+    await screen.findByText('开盘前市场研判');
+
+    // 布局容器：由「大盘复盘」标题行向上找到带 data-testid 的祖先
+    const gridButton = screen.getAllByRole('button', { name: /大盘复盘/ })[0];
+    const layout = gridButton.closest('[data-testid="premarket-layout"]');
+    expect(layout).not.toBeNull();
+
+    const className = (layout as HTMLElement).className;
+    // grid + items-start：卡片各自按内容高度，不被同行拉平（避免大片空白）
+    expect(className).toContain('grid');
+    expect(className).toContain('grid-cols-1');
+    expect(className).toContain('lg:grid-cols-2');
+    expect(className).toContain('2xl:grid-cols-3');
+    expect(className).toContain('items-start');
+    // 不再用 CSS 瀑布列：3 张卡在 2 列下必然是 1 张 vs 2 张分列，两列高度天生悬殊
+    expect(className).not.toContain('columns-');
+
+    // 个股分析预测（最长的一张）在 ≥1024px 时通栏
+    const stockCard = screen.getByRole('button', { name: /个股分析预测/ }).closest('div');
+    expect((stockCard as HTMLElement).className).toContain('lg:col-span-2');
+
+    // 五块都在容器内，且出现顺序与设计一致：
+    // 投资策略建议 / 风险提示 已并入「模型可信度」卡内同框，所以排在「个股分析预测」之前
+    const text = (layout as HTMLElement).textContent ?? '';
+    const positions = ['大盘复盘', '模型可信度', '投资策略建议', '风险提示', '个股分析预测']
+      .map((title) => text.indexOf(title));
+    positions.forEach((pos) => expect(pos).toBeGreaterThanOrEqual(0));
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  });
+
+  it('模型可信度章节默认展开，展示命中率、分桶校准与再校准建议', async () => {
+    render(<PreMarketAnalysisPanel />);
+    await screen.findByText('开盘前市场研判');
+
+    // 默认展开（列状全显示），无需点击
     expect(screen.getByText(/融合预测验证/)).toBeInTheDocument();
     expect(screen.getByText('已验证')).toBeInTheDocument();
     expect(screen.getByText('待验证')).toBeInTheDocument();
@@ -532,5 +577,36 @@ describe('PreMarketAnalysisPanel', () => {
     render(<PreMarketAnalysisPanel />);
     expect(await screen.findByText('加载开盘前分析失败')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /立即分析/ })).toBeInTheDocument();
+  });
+
+  it('外围权重与板块口径都取后端真值：权重用 group.weight（40%/20%，不再是硬编码 35%），并展示口径说明', async () => {
+    render(<PreMarketAnalysisPanel />);
+    await screen.findByText('开盘前市场研判');
+
+    // 权重徽章来自后端 group.weight（us=0.4 → 40%、kr=0.2 → 20%）；
+    // 前端曾硬编码 35%，与后端算分口径（0.40）不一致，这里锁死不要再写回
+    expect(screen.getByText('权重 40%')).toBeInTheDocument();
+    expect(screen.getByText('权重 20%')).toBeInTheDocument();
+    expect(screen.queryByText('权重 35%')).not.toBeInTheDocument();
+
+    // 板块方向口径说明：板块动量 ×0.6 + 外围综合分 ×0.4（解释「外围偏空但板块看涨」）
+    expect(screen.getByText(/板块动量 × 0\.6 \+ 外围综合分 × 0\.4/)).toBeInTheDocument();
+    // 外围对每个板块的贡献 = 全球综合分 1.25 × 0.4 = 0.50
+    expect(screen.getByText('0.50')).toBeInTheDocument();
+  });
+
+  it('所有 truncate 的文本节点都带 min-w-0（flex 子项默认不收缩，只写 truncate 会失效）', async () => {
+    const { container } = render(<PreMarketAnalysisPanel />);
+    await screen.findByText('开盘前市场研判');
+
+    // p 是块级元素（宽度由父级决定），truncate 本身即生效，不需要 min-w-0；这里只查 flex 子项
+    const truncated = Array.from(container.querySelectorAll('span, h3')).filter(
+      (el) => String(el.className).indexOf('truncate') >= 0,
+    );
+    // 至少覆盖：面板标题、市场组名、指数名、板块名、个股名
+    expect(truncated.length).toBeGreaterThanOrEqual(5);
+    truncated.forEach((el) => {
+      expect(String(el.className)).toContain('min-w-0');
+    });
   });
 });

@@ -148,7 +148,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_manager_skips_unconfigured_optional_fetchers(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace(
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, 
             tushare_token="",
             longbridge_app_key="",
             longbridge_app_secret="",
@@ -163,7 +163,14 @@ class TestFetcherSourceOptimization(unittest.TestCase):
                 "LONGBRIDGE_APP_KEY": "",
                 "LONGBRIDGE_APP_SECRET": "",
                 "LONGBRIDGE_ACCESS_TOKEN": "",
+                # 本用例断言的是「默认源列表」的组成，必须与 .env 解耦：
+                # .env 里既有 *_PRIORITY 覆盖、也有 DISABLED_FETCHERS（禁用结构性不可用的源），
+                # 不清空的话结果会随环境漂移。
+                "DISABLED_FETCHERS": "",
             },
+        ), patch(
+            "data_provider.warehouse_fetcher.WarehouseFetcher",
+            return_value=_StubFetcher("WarehouseFetcher", -10),
         ), patch("data_provider.efinance_fetcher.EfinanceFetcher", return_value=_StubFetcher("EfinanceFetcher", 0)), patch(
             "data_provider.tencent_fetcher.TencentFetcher",
             return_value=_StubFetcher("TencentFetcher", 0),
@@ -192,6 +199,8 @@ class TestFetcherSourceOptimization(unittest.TestCase):
         self.assertEqual(
             manager.available_fetchers,
             [
+                # 本地日线仓库已插到队首（零网络、毫秒级；当日那根由 manager 用实时行情补齐）
+                "WarehouseFetcher",
                 "EfinanceFetcher",
                 "TencentFetcher",
                 "AkshareFetcher",
@@ -205,7 +214,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_manager_enables_longbridge_with_oauth_client_id(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace(
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, 
             tushare_token="",
             longbridge_app_key="",
             longbridge_app_secret="",
@@ -244,7 +253,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_us_realtime_route_skips_temporarily_unavailable_longbridge(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace(
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, 
             enable_realtime_quote=True,
             realtime_source_priority="efinance,akshare_em,tushare",
         )
@@ -270,7 +279,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_us_realtime_route_marks_longbridge_fallback_when_secondary_succeeds(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace(
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, 
             enable_realtime_quote=True,
             realtime_source_priority="efinance,akshare_em,tushare",
             realtime_cache_ttl=600,
@@ -300,7 +309,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_us_daily_route_skips_temporarily_unavailable_longbridge(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace(
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, 
             longbridge_app_key="app-key",
             longbridge_app_secret="app-secret",
             longbridge_access_token="access-token",
@@ -327,7 +336,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_hk_daily_route_skips_temporarily_unavailable_longbridge(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace(
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, 
             longbridge_app_key="app-key",
             longbridge_app_secret="app-secret",
             longbridge_access_token="access-token",
@@ -355,7 +364,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_daily_source_health_skips_repeatedly_failing_source(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace()
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, )
         DataFetcherManager.reset_daily_source_health()
         try:
             flaky = MagicMock()
@@ -388,7 +397,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_required_end_date_falls_back_when_first_source_is_stale(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace()
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, )
         DataFetcherManager.reset_daily_source_health()
         try:
             stale = MagicMock()
@@ -423,7 +432,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_bulk_mode_uses_high_threshold_breaker(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace()
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, )
         DataFetcherManager.reset_daily_source_health()
         try:
             primary = MagicMock()
@@ -453,7 +462,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_daily_source_health_does_not_skip_source_after_empty_results(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace()
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, )
         DataFetcherManager.reset_daily_source_health()
         try:
             primary = MagicMock()
@@ -486,7 +495,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_daily_source_health_does_not_preconsume_half_open_fallback(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace()
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, )
         DataFetcherManager.reset_daily_source_health()
         try:
             primary = MagicMock()
@@ -526,7 +535,7 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
     @patch("src.config.get_config")
     def test_daily_source_health_releases_half_open_probe_after_empty_result(self, mock_get_config):
-        mock_get_config.return_value = SimpleNamespace()
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, )
         DataFetcherManager.reset_daily_source_health()
         try:
             primary = MagicMock()
@@ -572,3 +581,62 @@ class TestFetcherSourceOptimization(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_waf_throttle_responses_are_not_counted_as_source_failure() -> None:
+    """回归：被上游 WAF/限流拦截（HTTP 4xx/5xx）不得计入数据源熔断。
+
+    2026-10-08：腾讯 WAF 返回 501（响应体 waf.tencent.com/501page.html），每次都被
+    记成数据源失败，25 次即熔断，随后整轮 5000+ 只全部 CircuitOpen、warehouse 0 行入库。
+    """
+    from data_provider.base import _is_waf_throttled
+
+    assert _is_waf_throttled(
+        "HTTPError",
+        "[TencentFetcher] 000411: 501 Server Error: Not Implemented for url: https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+    )
+    assert _is_waf_throttled("HTTPError", "429 Too Many Requests")
+    assert _is_waf_throttled("HTTPError", "403 Forbidden")
+    assert _is_waf_throttled("HTTPError", "503 Service Unavailable")
+
+    # 真实网络故障与超时仍应计入熔断
+    assert not _is_waf_throttled(
+        "ProtocolError", "Max retries exceeded ... Connection aborted"
+    )
+    assert not _is_waf_throttled(
+        "DataFetchError", "[PytdxFetcher] 单次取数 超时（>0.5s），已放弃等待"
+    )
+    assert not _is_waf_throttled("DataFetchError", "Yahoo Finance 未查询到 605111 的数据")
+
+
+def test_daily_source_throttle_enforces_per_source_min_interval(monkeypatch) -> None:
+    """回归：同一数据源的两次日线取数必须至少间隔配置的最小间隔。
+
+    2026-10-08：全市场刷新以约 50 次/秒提交触发腾讯 WAF（501）与东财 IP 风控，
+    六源熔断、整轮 0 行入库。按源限速从源头避免再次被封。
+    """
+    import time as _time
+
+    import data_provider.base as base_mod
+    from data_provider.base import DataFetcherManager
+
+    class _Fetcher:
+        name = "DummyThrottleFetcher"
+
+    monkeypatch.setattr(base_mod, "_DAILY_SOURCE_MIN_INTERVAL_SECONDS", 0.3, raising=True)
+    monkeypatch.setattr(DataFetcherManager, "_daily_source_next_slot", {}, raising=False)
+
+    started = _time.time()
+    DataFetcherManager._throttle_daily_source(_Fetcher(), "cn")
+    DataFetcherManager._throttle_daily_source(_Fetcher(), "cn")
+    elapsed = _time.time() - started
+
+    assert elapsed >= 0.25, "第二次调用未被限速（elapsed=%.3f）" % elapsed
+
+    # 关闭限速后必须零等待
+    monkeypatch.setattr(base_mod, "_DAILY_SOURCE_MIN_INTERVAL_SECONDS", 0.0, raising=True)
+    monkeypatch.setattr(DataFetcherManager, "_daily_source_next_slot", {}, raising=False)
+    started = _time.time()
+    for _ in range(5):
+        DataFetcherManager._throttle_daily_source(_Fetcher(), "cn")
+    assert _time.time() - started < 0.1

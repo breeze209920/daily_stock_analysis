@@ -5,6 +5,7 @@ import { LineChart, Zap, TrendingUp, RefreshCw, ChevronDown, ChevronUp, AlertCir
 import clsx from 'clsx';
 import api from '../../api/index';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
+import { summarizeDailyPicks, useRecommendationSignalStore } from '../../stores/recommendationSignalStore';
 import { areStockCodesEquivalent, normalizeStockCode } from '../../utils/stockCode';
 import { resolveStockCategoryTag, cleanCategoryOrIndustryName } from '../../utils/stockCategoryHelper';
 import { Tooltip } from '../common';
@@ -247,6 +248,8 @@ export const TodayRecommendWidget: React.FC = () => {
   const navigate = useNavigate();
   const dragControls = useDragControls();
   const pinnedStocks = useStockPoolStore((state) => state.pinnedStocks);
+  // 取数成功后同步给首页「今日信号」概览卡（该卡被动读取，不自己发请求）
+  const setDailySignals = useRecommendationSignalStore((state) => state.setDailySignals);
 
   /* ── fetch ── */
   const fetchData = useCallback(async (cache: boolean) => {
@@ -256,6 +259,17 @@ export const TodayRecommendWidget: React.FC = () => {
       const res = await api.get('/api/v1/recommendation/daily', { params: { use_cache: cache } });
       setData(res.data);
       setFetchedAt(new Date());
+      // 同步首页「今日信号」卡。口径必须与「今日精选」模块一致（妖股 + 稳涨 + 红利三轨合计），
+      // 所以另取一次只读的 /daily-picks（读缓存文件，毫秒级）；不能拿 /daily 的 stocks 顶替
+      // —— 它只聚合妖股 + 稳涨，两轨为空时会把「还有红利股」显示成 0 条。
+      // 单独 try：同步失败不能连带把浮窗本体变成错误态。
+      try {
+        const picks = await api.get('/api/v1/recommendation/daily-picks');
+        const summary = summarizeDailyPicks(picks.data);
+        if (summary) setDailySignals(summary);
+      } catch {
+        /* 同步失败忽略，浮窗自身展示不受影响 */
+      }
       if (res.data?.stocks?.length > 0) {
         setIsMinimized(false);
       }
@@ -266,7 +280,7 @@ export const TodayRecommendWidget: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setDailySignals]);
 
   const openWidget = useCallback(() => {
     setIsMinimized(false);
@@ -322,9 +336,15 @@ export const TodayRecommendWidget: React.FC = () => {
       dragConstraints={{ left: 0, right: window.innerWidth - 60, top: 0, bottom: window.innerHeight - 60 }}
       className={clsx(
         'fixed z-[90] right-6 transition-all duration-300',
+        // 收起态排在右下角浮标栈的**最上方**。自下而上（lg）：
+        //   T+0 快捷 1.25rem（高约 91px）→ 甲乙助手 7.75rem → 全链路权重 10.5rem → 本浮标 13.5rem。
+        // 原来这里是 7.5rem，与甲乙助手（7.75rem）几乎同位，两个 36px 圆钮直接叠住；
+        // 上移到 13.5rem（216px）后，与全链路权重顶边（10.5rem+36px=204px）留 12px 间隙，互不遮挡。
+        // 窄屏/移动端底部还多一条 4rem 导航栏，且 T+0 浮标上移到 4.5rem，故整栈在 <lg 时再抬 3.25rem：
+        //   T+0 4.5rem → 助手 11rem → 全链路权重 13.75rem → 本浮标 16.75rem（lg 起恢复桌面值）。
         isMinimized
-          ? 'bottom-[calc(7.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing'
-          : 'bottom-[calc(4rem+env(safe-area-inset-bottom))] w-[400px] rounded-2xl bg-white/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-amber-500/25 shadow-[0_8px_32px_rgba(0,0,0,0.18)] overflow-hidden flex flex-col max-h-[82vh]',
+          ? 'bottom-[calc(16.75rem+env(safe-area-inset-bottom))] lg:bottom-[calc(13.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing'
+          : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(4rem+env(safe-area-inset-bottom))] w-[400px] rounded-2xl bg-white/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-amber-500/25 shadow-[0_8px_32px_rgba(0,0,0,0.18)] overflow-hidden flex flex-col max-h-[calc(82vh-4.5rem-env(safe-area-inset-bottom))] lg:max-h-[calc(82vh-4rem-env(safe-area-inset-bottom))]',
       )}
       style={{ opacity, touchAction: isMinimized ? 'none' : 'auto' }}
     >

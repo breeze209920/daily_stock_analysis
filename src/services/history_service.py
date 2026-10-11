@@ -45,7 +45,7 @@ from src.utils.data_processing import (
     signal_attribution_has_content,
     signal_attribution_weight_items,
 )
-from src.utils.sniper_points import find_sniper_points
+from src.utils.sniper_points import resolve_sniper_point_values
 
 if TYPE_CHECKING:
     from src.analyzer import AnalysisResult
@@ -554,26 +554,41 @@ class HistoryService:
             return None
         return text
 
-    def _get_display_sniper_points(self, record, raw_result: Any) -> Dict[str, Optional[str]]:
-        """Prefer raw dashboard sniper strings for history display, then fall back to numeric DB columns."""
+    def _get_display_sniper_points(
+        self,
+        record,
+        raw_result: Any,
+        context_snapshot: Any = None,
+    ) -> Dict[str, Optional[str]]:
+        """Resolve history sniper points from raw text, DB columns, then trend data."""
         raw_points: Dict[str, Any] = {}
         if isinstance(raw_result, dict):
             for candidate in (raw_result.get("dashboard"), raw_result):
                 if not isinstance(candidate, dict):
                     continue
-                raw_points = find_sniper_points(candidate) or raw_points
+                candidate_points = candidate.get("sniper_points")
+                if isinstance(candidate_points, dict):
+                    raw_points = candidate_points
+                battle_plan = candidate.get("battle_plan")
+                if isinstance(battle_plan, dict) and isinstance(battle_plan.get("sniper_points"), dict):
+                    raw_points = battle_plan["sniper_points"]
                 if any(raw_points.get(k) is not None for k in ("ideal_buy", "secondary_buy", "stop_loss", "take_profit")):
                     break
 
-        display_points: Dict[str, Optional[str]] = {}
+        seed_points: Dict[str, Any] = {}
         for field in ("ideal_buy", "secondary_buy", "stop_loss", "take_profit"):
             raw_value = self._normalize_display_sniper_value(raw_points.get(field))
             if raw_value is not None:
-                display_points[field] = raw_value
+                seed_points[field] = raw_value
                 continue
             db_value = getattr(record, field, None)
-            display_points[field] = str(db_value) if db_value is not None else None
-        return display_points
+            seed_points[field] = str(db_value) if db_value is not None else None
+        market_fields = self._extract_history_market_fields(context_snapshot)
+        return resolve_sniper_point_values(
+            seed_points,
+            fallback_sources=[raw_result, context_snapshot],
+            current_price=market_fields.get("current_price"),
+        )
 
     @staticmethod
     def _extract_market_review_content(record, raw_result: Any) -> Optional[str]:
@@ -595,13 +610,16 @@ class HistoryService:
         """
         raw_result = parse_json_field(record.raw_result)
 
-        model_used = (raw_result or {}).get("model_used") if isinstance(raw_result, dict) else None
-        model_used = normalize_model_used(model_used)
-        sniper_points = self._get_display_sniper_points(record, raw_result)
-
         context_snapshot = None
         if record.context_snapshot:
             context_snapshot = safe_json_loads(record.context_snapshot, record.context_snapshot)
+        model_used = (raw_result or {}).get("model_used") if isinstance(raw_result, dict) else None
+        model_used = normalize_model_used(model_used)
+        sniper_points = self._get_display_sniper_points(
+            record,
+            raw_result,
+            context_snapshot,
+        )
 
         market_review_content = None
         if getattr(record, "report_type", None) == "market_review":

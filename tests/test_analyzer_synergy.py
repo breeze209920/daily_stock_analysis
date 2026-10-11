@@ -30,7 +30,7 @@ class TestAnalyzerSynergy(unittest.TestCase):
         self.assertTrue(res.success)
         self.assertEqual(res.code, "600519")
         self.assertEqual(res.name, "贵州茅台")
-        self.assertEqual(res.model_used, "local_engine/v4.0_quant")
+        self.assertEqual(res.model_used, "local_engine/v4.1_quant")
         self.assertEqual(res.sentiment_score, 85)
         self.assertEqual(res.decision_type, "buy")
 

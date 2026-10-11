@@ -132,9 +132,17 @@ class TushareAdapter(AsyncDataSourceAdapter):
             self._ts = ts
             self._pro = ts.pro_api()
             self._pro._DataApi__token = token
-            self._pro._DataApi__http_url = 'http://lianghua.nanyangqiankun.top'
+            import os as _os
+
+            # 端点是可配置项：默认走官方 api.tushare.pro（实测本机可达 HTTP 200）。
+            # 原先硬编码的第三方代理 http://lianghua.nanyangqiankun.top 在本机实测返回 403，
+            # 会让经本适配器取数的采集器（daily_basic / fina_indicator 等）静默拿到空表。
+            # 需要走代理时用 TUSHARE_API_URL 覆盖即可。
+            self._pro._DataApi__http_url = (
+                _os.getenv("TUSHARE_API_URL", "").strip() or "http://api.tushare.pro"
+            )
             self._initialized = True
-            self.logger.info("Tushare adapter initialized ✓")
+            self.logger.info("Tushare adapter initialized ✓ (endpoint=%s)", self._pro._DataApi__http_url)
         except Exception as e:
             self.logger.error(f"Failed to initialize Tushare: {e}")
 

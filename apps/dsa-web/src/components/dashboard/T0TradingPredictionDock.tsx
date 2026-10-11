@@ -9,6 +9,7 @@ import { lockedStocksApi } from '../../api/lockedStocks';
 import { useT0Store } from '../../stores/t0Store';
 import { formatNumberGrouped } from '../../utils/format';
 import { Modal } from '../common';
+import { InlineAlert } from '../common/InlineAlert';
 import {
   Activity,
   BarChart3,
@@ -52,6 +53,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'WIN' | 'LOSS' | 'OPEN'>('ALL');
   const [isSettling, setIsSettling] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string>('');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // 新增/管理持仓个股弹窗状态
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -73,18 +75,19 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
   const [stopLossInput, setStopLossInput] = useState('');
   const [isSubmittingTrade, setIsSubmittingTrade] = useState(false);
 
-  // 盘中实时预测 (5秒硬性轮询要求)
+  // 盘中实时预测：原为 5s 硬轮询，2 vCPU 上叠加盯盘行情(5s)过重；
+  // 预测本身按日内节奏变化很慢，降到 30s 足够，需要即时刷新用顶栏的手动刷新按钮。
   const { data: predData, mutate: mutatePred, isValidating: isPredLoading } = useSWR(
     visible ? 't0_dock_predictions' : null,
     () => t0PredictionDockApi.getPredictions(),
-    { refreshInterval: 5000, revalidateOnFocus: true },
+    { refreshInterval: 30000, revalidateOnFocus: true },
   );
 
-  // 结算与历史数据
+  // 结算与历史数据：变化更慢，60s 即可。
   const { data: settleData, mutate: mutateSettle } = useSWR(
     visible ? 't0_dock_settlements' : null,
     () => t0PredictionDockApi.getSettlements(),
-    { refreshInterval: 10000 },
+    { refreshInterval: 60000 },
   );
 
   useEffect(() => {
@@ -146,6 +149,22 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
       data-testid="t0-prediction-dock"
       className="relative flex flex-col gap-3 p-4 rounded-2xl bg-surface/70 backdrop-blur-xl border border-border/60 shadow-xl transition-all duration-300"
     >
+      {actionError ? (
+        <InlineAlert
+          variant="danger"
+          message={actionError}
+          action={
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="rounded-lg border border-border/50 px-2.5 py-1 text-xs text-muted-text transition-colors hover:text-foreground"
+            >
+              关闭
+            </button>
+          }
+        />
+      ) : null}
+
       {/* ── Dock 顶栏：标题、实时状态点、控制器 ── */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/40 pb-3">
         <div className="flex items-center gap-2.5">
@@ -418,16 +437,20 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                           if (!proceed) return;
                           try {
                             if (pred.id) {
+                              // 不再 .catch(()=>{})：删除失败必须让用户看到，否则界面把行移除了、
+                              // 刷新后又会「长回来」，且持仓/预测的删改不一致。
                               if (pred.is_locked_stock) {
-                                await lockedStocksApi.deleteStock(pred.id).catch(() => {});
+                                await lockedStocksApi.deleteStock(pred.id);
                               } else {
-                                await t0PredictionDockApi.deletePrediction(pred.id).catch(() => {});
+                                await t0PredictionDockApi.deletePrediction(pred.id);
                               }
                             }
                             useT0Store.getState().removeT0(pred.code);
                             await Promise.all([mutatePred(), mutateSettle()]);
-                          } catch (_err) {
-                            /* ignore */
+                          } catch (err) {
+                            console.warn('移除持仓预测失败', err);
+                            setActionError(`移除 ${pred.name || pred.code} 失败，请稍后重试`);
+                            await Promise.all([mutatePred(), mutateSettle()]);
                           }
                         }}
                         className="p-1 rounded-md text-muted-text/60 hover:text-danger hover:bg-danger/10 transition-colors shrink-0"
@@ -1008,11 +1031,12 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                       const newVol = oldVol + volVal;
                       const newBuyPrice = roundToTwo(((oldPrice * oldVol) + (priceVal * volVal)) / newVol);
                       if (targetStock.id) {
+                        // 流水写入失败就不改持仓：否则成本/数量已变、交易流水却缺一条，事后对不上账。
                         await lockedStocksApi.addTransaction(targetStock.id, {
                           transaction_type: 'buy',
                           price: priceVal,
                           volume: volVal,
-                        }).catch(() => {});
+                        });
                         await lockedStocksApi.updateStock(targetStock.id, {
                           buy_price: newBuyPrice,
                           volume: newVol,
@@ -1022,11 +1046,12 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                     } else if (tradeModalState.type === 'sell') {
                       const newVol = Math.max(0, oldVol - volVal);
                       if (targetStock.id) {
+                        // 同上：出货流水写失败就中止，避免持仓已减、流水缺失导致对账不平。
                         await lockedStocksApi.addTransaction(targetStock.id, {
                           transaction_type: 'sell',
                           price: priceVal,
                           volume: volVal,
-                        }).catch(() => {});
+                        });
                         await lockedStocksApi.updateStock(targetStock.id, {
                           buy_price: oldPrice,
                           volume: newVol,
@@ -1037,8 +1062,9 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
 
                     await Promise.all([mutatePred(), mutateSettle()]);
                     setTradeModalState({ open: false, stock: null, type: 'buy' });
-                  } catch (_err) {
-                    /* ignore */
+                  } catch (err) {
+                    console.warn('提交交易失败', err);
+                    setActionError('提交交易失败：持仓未变更，请稍后重试');
                   } finally {
                     setIsSubmittingTrade(false);
                   }

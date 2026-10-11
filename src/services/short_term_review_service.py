@@ -273,11 +273,335 @@ class ShortTermReviewService:
             if not high_pos.empty:
                 yesterday_tracking = high_pos[track_cols].to_dict(orient="records")
 
+        # ── 打板个股列表（全量涨停，按次日打板潜力分降序）─────────────────
+        # 打板对象不限于「连板」：首板（连板数=1）与「炸板后回封」同样是有效标的，
+        # 故此处收录全部涨停股，逐只给出可解释的次日潜力分与依据。
+        # 数据源为东财涨停池，封板资金/首末封时间/炸板次数/流通市值均已就绪，无需新增取数。
+        def _num(v: Any):
+            try:
+                f = float(v)
+                return f if f == f else None  # NaN -> None
+            except (TypeError, ValueError):
+                return None
+
+        def _seal_time(v: Any) -> str:
+            """东财首/末封板时间为 HHMMSS 整数（如 92500 表示 09:25:00）。"""
+            s = str(v or "").strip()
+            if s.endswith(".0"):
+                s = s[:-2]
+            if not s.isdigit() or len(s) > 6:
+                return s[:8]
+            s = s.zfill(6)
+            return f"{s[:2]}:{s[2:4]}:{s[4:]}"
+
+        # 同行业当日涨停家数（板块合力）
+        industry_zt: Dict[str, int] = {}
+        if "所属行业" in zt_df.columns:
+            for _ind in zt_df["所属行业"].dropna().astype(str):
+                if _ind:
+                    industry_zt[_ind] = industry_zt.get(_ind, 0) + 1
+
+        def _score(rec: Dict[str, Any]) -> Dict[str, Any]:
+            """次日打板潜力分（0~100，启发式且可解释）。
+
+            三条主线：
+              封得住 —— 封板越早、封单/流通市值越大、炸板越少 → 加分；
+              有承接 —— 换手充分但不过度 → 加分；
+              有合力 —— 同板块涨停家数越多、近期反复涨停 → 加分。
+            高位连板（>=4）本身晋级难度上升，基准分下调，避免一味追高。
+            """
+            board = int(_num(rec.get("连板数")) or 1)
+            broken = int(_num(rec.get("炸板次数")) or 0)
+            first_t = _seal_time(rec.get("首次封板时间"))
+            last_t = _seal_time(rec.get("最后封板时间"))
+            resealed = bool(broken > 0 and first_t and last_t and last_t > first_t)
+
+            # 基准分：首板与 2 板持平——早盘强封 + 厚封单 + 板块合力的首板本就是最主流的
+            # 打板标的（1 进 2 的确定性不输 2 进 3），不应因「板数低」被结构性压分；
+            # 3 板略高体现连板惯性；高位板（>=4）追高风险大，基准回落。
+            score = float({1: 56, 2: 56, 3: 58}.get(board, 48))
+            reasons: List[str] = []
+
+            # 封板时间（越早越强）
+            hhmm = first_t[:5]
+            if hhmm and hhmm <= "09:35":
+                score += 12
+                reasons.append(f"{first_t} 早盘强封")
+            elif hhmm and hhmm <= "10:00":
+                score += 8
+                reasons.append(f"{first_t} 开盘半小时内封板")
+            elif hhmm and hhmm <= "11:30":
+                score += 4
+            elif hhmm and hhmm >= "14:00":
+                score -= 8
+                reasons.append(f"{first_t} 尾盘封板，封板质量偏弱")
+
+            # 封单强度 = 封板资金 / 流通市值
+            seal_amt = _num(rec.get("封板资金"))
+            float_mv = _num(rec.get("流通市值"))
+            strength = (seal_amt / float_mv * 100) if (seal_amt and float_mv) else None
+            if strength is not None:
+                if strength >= 5:
+                    score += 12
+                    reasons.append(f"封单/流通市值 {strength:.1f}%，封单极厚")
+                elif strength >= 2:
+                    score += 8
+                    reasons.append(f"封单/流通市值 {strength:.1f}%")
+                elif strength >= 1:
+                    score += 4
+                elif strength < 0.3:
+                    score -= 6
+                    reasons.append(f"封单/流通市值 仅 {strength:.2f}%，易开板")
+
+            # 炸板与回封（今天涨停→炸板→重新封板，属可跟进的打板情形）
+            if broken == 0:
+                score += 4
+            elif resealed:
+                score -= 2
+                reasons.append(f"炸板 {broken} 次后回封")
+            else:
+                score -= 8
+                reasons.append(f"炸板 {broken} 次未回封，分歧大")
+
+            # 换手（充分但不过度）
+            turnover = _num(rec.get("换手率"))
+            if turnover is not None:
+                if 3 <= turnover <= 15:
+                    score += 3
+                elif turnover > 30:
+                    score -= 5
+                    reasons.append(f"换手 {turnover:.0f}%，分歧偏大")
+
+            # 涨停统计 N/M：近期反复涨停说明有活跃资金反复运作
+            stat = str(rec.get("涨停统计") or "")
+            try:
+                _n, _m = (int(x) for x in stat.split("/")[:2])
+                if _m >= 2 and _n >= 2:
+                    score += 3
+                    reasons.append(f"近 {_m} 日 {_n} 次涨停，资金反复活跃")
+            except (TypeError, ValueError):
+                pass
+
+            # 板块合力
+            sector = str(rec.get("所属行业") or "")
+            sector_n = industry_zt.get(sector, 0) if sector else 0
+            if sector_n >= 5:
+                score += 8
+                reasons.append(f"同板块 {sector_n} 只涨停，板块合力强")
+            elif sector_n >= 3:
+                score += 5
+                reasons.append(f"同板块 {sector_n} 只涨停")
+            elif sector_n >= 2:
+                score += 3
+
+            score = max(0.0, min(100.0, score))
+            if board == 1:
+                reasons.append("首板，次日看承接与板块延续")
+            return {
+                "score": score,
+                # 阈值 74：首板与 2 板同基准后，「高」需真正稀缺才具备筛选意义
+                # （68 时全池 29 只入高、占 42%，区分度被稀释）。
+                "level": "高" if score >= 74 else ("中" if score >= 54 else "低"),
+                "reasons": reasons,
+                "resealed": resealed,
+                "strength": strength,
+                "last_seal_time": last_t,
+                "sector_zt_count": sector_n,
+            }
+
+        board_cols = ["代码", "名称", "连板数", "所属行业", "涨跌幅", "最新价",
+                      "封板资金", "流通市值", "首次封板时间", "最后封板时间",
+                      "炸板次数", "涨停统计", "换手率", "成交额"]
+        board_cols = [c for c in board_cols if c in zt_df.columns]
+        board_stocks: List[Dict[str, Any]] = []
+        for rec in zt_df[board_cols].to_dict(orient="records"):
+            board = int(_num(rec.get("连板数")) or 1)
+            seal_amt = _num(rec.get("封板资金"))
+            sc = _score(rec)
+            strength = sc["strength"]
+            board_stocks.append({
+                "code": str(rec.get("代码", "")).zfill(6),
+                "name": str(rec.get("名称", "")),
+                "board_count": board,
+                "board_type": "首板" if board == 1 else "连板",
+                "industry": str(rec.get("所属行业") or ""),
+                "pct_chg": _num(rec.get("涨跌幅")),
+                "price": _num(rec.get("最新价")),
+                "seal_amount": seal_amt,                                   # 元
+                "seal_amount_yi": (seal_amt / 1e8) if seal_amt else None,   # 亿元
+                "seal_strength_pct": round(strength, 2) if strength is not None else None,
+                "first_seal_time": _seal_time(rec.get("首次封板时间")),
+                "last_seal_time": sc["last_seal_time"],
+                "broken_count": int(_num(rec.get("炸板次数")) or 0),
+                "resealed": sc["resealed"],                                 # 炸板后回封
+                "limit_stat": str(rec.get("涨停统计") or ""),
+                "turnover_rate": _num(rec.get("换手率")),
+                "sector_zt_count": sc["sector_zt_count"],                   # 同板块涨停家数
+                "promote_score": round(sc["score"], 1),                     # 次日打板潜力分
+                "promote_level": sc["level"],                               # 高/中/低
+                "promote_reasons": sc["reasons"],
+            })
+        board_stocks.sort(
+            key=lambda x: (x["promote_score"], x["board_count"]), reverse=True
+        )
+
+        board_stats = {
+            "total": len(board_stocks),
+            "first_board": sum(1 for x in board_stocks if x["board_count"] == 1),
+            "continuous": sum(1 for x in board_stocks if x["board_count"] >= 2),
+            "resealed": sum(1 for x in board_stocks if x["resealed"]),
+        }
+
+        # 真实晋级率（市场层面参考）：昨日 N 板 → 今日 (N+1) 板
+        # 用「昨日涨停今日表现」与当日涨停池按代码交叉，判断打板环境好坏。
+        promotion_stats: List[Dict[str, Any]] = []
+        if not prev_df.empty and "昨日连板数" in prev_df.columns:
+            pv = prev_df.copy()
+            pv["昨日连板数"] = pd.to_numeric(pv["昨日连板数"], errors="coerce").fillna(1).astype(int)
+            today_board = dict(zip(
+                zt_df["代码"].astype(str).str.zfill(6),
+                pd.to_numeric(zt_df["连板数"], errors="coerce").fillna(1).astype(int),
+            ))
+            for n in range(1, max_board + 1):
+                group = pv[pv["昨日连板数"] == n]
+                if group.empty:
+                    continue
+                total = int(len(group))
+                promoted = sum(
+                    1 for code in group["代码"].astype(str).str.zfill(6)
+                    if today_board.get(code) == n + 1
+                )
+                promotion_stats.append({
+                    "from_board": n,
+                    "total": total,
+                    "promoted": int(promoted),
+                    "rate_pct": round(promoted / total * 100, 1) if total else 0.0,
+                })
+
+        # ── 次日涨停/连板概率（经验贝叶斯：真实晋级率为基准 × 封板质量因子）──────
+        # 为什么不用价格模型：本次实测（全量涨停梯队 12 只样本）——Kronos 的**未收缩原始**
+        # 预测收盘区间仅 -3.00%~+1.56%、原始最高最高 +7.31%，够不到 10% 涨停价；
+        # 且仓库自带 640 窗口实测（kronos/service.py:40-43）已证明模型对次日「幅度」
+        # 没有信息量（MAPE 2.208% ≈ 随机游走 2.211%）。故打板场景改用**分类口径**：
+        # 以「昨日同高度→今日晋级」的真实比例为基准，叠加可解释的封板质量倍率。
+        # 注意：倍率为经验取值、未经拟合，仅作相对排序参考，不等于校准概率。
+        _base_rate = {p["from_board"]: p for p in promotion_stats}
+        # 经验贝叶斯收缩：小样本的 0 命中率不能直接当 0 概率。
+        # 实证反例（本会话）：昨日 2 板仅 3 只、今日 0 只晋级 → 朴素频率 0%，
+        # 会把封单强度 23.02%、09:37 封板的楚环科技也判成 0%，明显失真。
+        # 故按标准做法向「全池晋级率」收缩：base = (promoted + α·pool) / (total + α)，
+        # α 为先验强度（默认 3，即约 3 只的样本权重）。
+        _pool_total = sum(int(p.get("total") or 0) for p in promotion_stats)
+        _pool_promoted = sum(int(p.get("promoted") or 0) for p in promotion_stats)
+        _pool_frac = (_pool_promoted / _pool_total) if _pool_total else 0.20
+        _alpha = 3.0
+
+        def _limit_up_prob(stock: Dict[str, Any]) -> Dict[str, Any]:
+            n = int(stock.get("board_count") or 1)
+            stat = _base_rate.get(n)
+            borrowed = False
+            if not (stat and stat.get("total")):
+                # 该高度昨日无样本（如昨日没有 N 板）→ 借低一档作基准，并如实标注
+                stat = _base_rate.get(max(1, n - 1))
+                borrowed = True
+            if not (stat and stat.get("total")):
+                return {"prob": None, "factors": [], "reasons": ["无历史晋级率样本，无法给出概率"]}
+
+            total = int(stat["total"])
+            promoted = int(stat["promoted"])
+            base_frac = (promoted + _alpha * _pool_frac) / (total + _alpha)
+            base = base_frac * 100.0
+            head = (
+                f"基准：昨日 {stat['from_board']} 板→今日晋级率 {stat['rate_pct']}%"
+                f"（{promoted}/{total}）"
+                + ("，该高度无样本、借自低一档" if borrowed else "")
+                + f"；小样本向全池 {_pool_frac * 100:.1f}% 收缩后取 {base:.1f}%"
+            )
+
+            prob = base
+            factors: List[Dict[str, Any]] = []
+            reasons: List[str] = [head]
+
+            # 封单强度 = 封板资金 / 流通市值
+            s = stock.get("seal_strength_pct")
+            if isinstance(s, (int, float)):
+                if s >= 20:
+                    mul = 1.6
+                elif s >= 10:
+                    mul = 1.35
+                elif s >= 5:
+                    mul = 1.15
+                elif s >= 2:
+                    mul = 1.0
+                else:
+                    mul = 0.8
+                prob *= mul
+                factors.append({"name": "封单强度", "value": f"{s:.2f}%", "multiplier": mul})
+                reasons.append(f"封单强度 {s:.2f}% ×{mul}")
+
+            # 首封时间：09:25 集合竞价秒板最强，尾盘封板最弱
+            t = str(stock.get("first_seal_time") or "")
+            if len(t) >= 5:
+                hhmm = t[:5].replace(":", "")
+                if hhmm <= "0925":
+                    mul = 1.35
+                elif hhmm <= "1000":
+                    mul = 1.15
+                elif hhmm <= "1130":
+                    mul = 1.0
+                elif hhmm <= "1400":
+                    mul = 0.9
+                else:
+                    mul = 0.75
+                prob *= mul
+                factors.append({"name": "首封时间", "value": t, "multiplier": mul})
+                reasons.append(f"首封 {t} ×{mul}")
+
+            # 炸板次数（分歧度）
+            b = int(stock.get("broken_count") or 0)
+            if b > 0:
+                mul = 0.75 if b == 1 else 0.55
+                prob *= mul
+                factors.append({"name": "炸板", "value": f"{b} 次", "multiplier": mul})
+                reasons.append(f"炸板 {b} 次 ×{mul}")
+
+            # 板块合力
+            sn = int(stock.get("sector_zt_count") or 0)
+            mul = 1.25 if sn >= 5 else (1.1 if sn >= 3 else (0.9 if sn <= 1 else 1.0))
+            if mul != 1.0:
+                prob *= mul
+                factors.append({"name": "板块合力", "value": f"同板块 {sn} 只", "multiplier": mul})
+                reasons.append(f"同板块 {sn} 只涨停 ×{mul}")
+
+            # 换手过热（分歧加剧）
+            tr = stock.get("turnover_rate")
+            if isinstance(tr, (int, float)) and tr > 30:
+                prob *= 0.85
+                factors.append({"name": "换手过热", "value": f"{tr:.0f}%", "multiplier": 0.85})
+                reasons.append(f"换手 {tr:.0f}% 过热 ×0.85")
+
+            return {"prob": round(max(0.0, min(90.0, prob)), 1), "factors": factors, "reasons": reasons}
+
+        for stock in board_stocks:
+            pr = _limit_up_prob(stock)
+            stock["limit_up_prob"] = pr["prob"]
+            stock["limit_up_prob_factors"] = pr["factors"]
+            stock["limit_up_prob_reasons"] = pr["reasons"]
+
         return {
             "max_continuous_limit": max_board,
             "ladder": ladder,  # {"1": 55, "2": 18, "3": 8, ...}
             "gaps": gaps,       # 断层层级 [4, 6, ...]
             "top_stocks": top_stocks,
+            "board_stocks": board_stocks,  # 打板个股（全量涨停，含类型/潜力分/回封/涨停概率）
+            "board_stats": board_stats,     # 首板/连板/回封家数
+            "promotion_stats": promotion_stats,  # 昨日 N 板 → 今日 N+1 板晋级率
+            "limit_up_prob_note": (
+                "次日涨停概率＝昨日同高度晋级率（真实统计，小样本按拉普拉斯式向全池晋级率收缩）"
+                "× 封板质量/板块/换手启发式倍率；倍率为经验取值、未经拟合，仅作相对排序参考，"
+                "不等于校准概率。价格模型对次日「幅度」无信息量"
+                "（仓库实测 MAPE 2.208% ≈ 随机游走 2.211%），故不用于此处。"
+            ),
             "yesterday_high_pos_tracking": yesterday_tracking,
         }
 

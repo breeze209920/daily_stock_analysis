@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 
 from data_provider.base import DataFetcherManager  # noqa: E402
 from src.services.quant.enhanced_ml_engine import EnhancedMLEngine  # noqa: E402
+from src.utils.data_processing import flatten_fundamental_context  # noqa: E402
 
 # 综合量化得分权重：两条通道分别用于「带 ML 校准」与「纯本地极速」。
 # 二者刻意不同——ML 通道把 0.2 的份额从技术面/基本面让给 ML 预测，
@@ -47,6 +48,10 @@ class QuantScoringAggregator:
         """
         rationale_parts = []
 
+        # 入参可能是「嵌套分块」（pipeline 传入）或「扁平」结构；历史 bug 是读扁平键却收到
+        # 嵌套结构，导致基本面加减分静默失效（fund_score 恒为 50）。统一先过展平。
+        fundamental_context = flatten_fundamental_context(fundamental_context) or (fundamental_context or {})
+
         # 1. 技术面得分 (40% / 60%)
         tech_score = 50
         if trend_result:
@@ -58,7 +63,10 @@ class QuantScoringAggregator:
         fund_score = 50
         if fundamental_context:
             # 简单基本面打分逻辑
+            # pe 为实时行情的「市盈率-动态」（该结构无 PE(TTM)）；pe_ttm 兼容历史扁平入参
             pe_ttm = fundamental_context.get('pe_ttm')
+            if pe_ttm is None:
+                pe_ttm = fundamental_context.get('pe')
             roe = fundamental_context.get('roe')
             dividend_yield = fundamental_context.get('dividend_yield', 0.0)
             if pe_ttm and isinstance(pe_ttm, (int, float)):

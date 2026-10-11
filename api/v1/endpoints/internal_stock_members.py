@@ -128,7 +128,7 @@ async def list_stock_members(
         payload = serialize_user(user)
         machine_code = service.primary_device_machine_code(user)
         token_version = int(user.token_version or 1)
-        active_session_count = sessions.active_session_count(
+        active_session_count = sessions.online_session_count(
             user_id=int(user.id),
             token_version=token_version,
         )

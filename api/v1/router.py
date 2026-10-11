@@ -27,7 +27,9 @@ from api.v1.endpoints import (
     health,
     history,
     internal_stock_members,
+    jiayi_score,
     kline,
+    kronos_ledger,
     market_quant,
     market_review,
     market_watch,
@@ -275,6 +277,11 @@ router.include_router(
     tags=["Short Term Review"],
 )
 router.include_router(
+    jiayi_score.router,
+    prefix="/jiayi-score",
+    tags=["Jiayi Score"],
+)
+router.include_router(
     trend_eval.router,
     prefix="/trend-eval",
     tags=["Trend Eval"],
@@ -293,6 +300,12 @@ router.include_router(
     analysis.router,
     prefix="/analysis",
     tags=["Analysis"]
+)
+
+router.include_router(
+    kronos_ledger.router,
+    prefix="/kronos",
+    tags=["Kronos Ledger"]
 )
 
 router.include_router(

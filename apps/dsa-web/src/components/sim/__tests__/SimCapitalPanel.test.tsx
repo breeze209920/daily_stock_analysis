@@ -1,6 +1,29 @@
-import { describe, expect, it } from 'vitest';
-import type { SimLedgerEntry } from '../../../types/sim';
-import { groupSimLedgerEntries } from '../SimCapitalPanel';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SimAccount, SimLedgerEntry } from '../../../types/sim';
+import { SimCapitalPanel, groupSimLedgerEntries } from '../SimCapitalPanel';
+
+// 当前登录用户角色：由测试用例按需切换（null 表示角色取不到，按非管理员处理）。
+const authState = vi.hoisted(() => ({
+  platformUser: null as null | { role: string },
+}));
+
+vi.mock('../../../contexts/AuthContext', () => ({
+  useOptionalAuth: () => (authState.platformUser ? { platformUser: authState.platformUser } : null),
+}));
+
+vi.mock('../../../api/sim', () => ({
+  simApi: {
+    listLedger: vi.fn().mockResolvedValue([]),
+    deposit: vi.fn(),
+    withdraw: vi.fn(),
+    updateAccount: vi.fn(),
+    initAccount: vi.fn(),
+    initAllAccounts: vi.fn(),
+    setAllAutoEnabled: vi.fn(),
+  },
+}));
 
 const entry = (overrides: Partial<SimLedgerEntry>): SimLedgerEntry => ({
   id: 1,
@@ -98,5 +121,66 @@ describe('groupSimLedgerEntries', () => {
 
     expect(groups[0].typeLabel).toBe('入金');
     expect(groups[1].typeLabel).toBe('买入冻结');
+  });
+});
+
+const account: SimAccount = {
+  id: 7,
+  userId: 1,
+  name: '主账户',
+  mode: 'manual',
+  status: 'active',
+  note: '',
+  initialCapital: 100000,
+  cashAvailable: 100000,
+  cashFrozen: 0,
+  realizedPnl: 0,
+  equity: null,
+};
+
+const renderPanel = () =>
+  render(
+    <MemoryRouter>
+      <SimCapitalPanel account={account} onRefresh={() => undefined} />
+    </MemoryRouter>,
+  );
+
+describe('SimCapitalPanel 全局入口的角色可见性', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authState.platformUser = null;
+  });
+
+  it('管理员可见「全局自动交易」与「全部账户初始化」入口', () => {
+    authState.platformUser = { role: 'admin' };
+    renderPanel();
+
+    expect(screen.getByText('全局自动交易')).toBeInTheDocument();
+    expect(screen.getAllByText('全部账户初始化').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: '全部启动' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '全部暂停' })).toBeInTheDocument();
+    // 每账户自助能力对所有登录用户可见
+    expect(screen.getByText('初始化本账户')).toBeInTheDocument();
+  });
+
+  it('非管理员（viewer）完全不显示全局入口，仅保留本账户自助能力', () => {
+    authState.platformUser = { role: 'viewer' };
+    renderPanel();
+
+    expect(screen.queryByText('全局自动交易')).toBeNull();
+    expect(screen.queryByText('全部账户初始化')).toBeNull();
+    expect(screen.queryByRole('button', { name: '全部启动' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '全部暂停' })).toBeNull();
+    expect(screen.getByText('初始化本账户')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '初始化账户' })).toBeInTheDocument();
+  });
+
+  it('角色取不到（未登录态）时按非管理员处理，不显示全局入口', () => {
+    authState.platformUser = null;
+    renderPanel();
+
+    expect(screen.queryByText('全局自动交易')).toBeNull();
+    expect(screen.queryByText('全部账户初始化')).toBeNull();
+    expect(screen.getByText('初始化本账户')).toBeInTheDocument();
   });
 });

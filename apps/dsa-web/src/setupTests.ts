@@ -1,4 +1,10 @@
 import '@testing-library/jest-dom';
+import { configure } from '@testing-library/react';
+
+// 本机为 2 vCPU，且常与 warehouse 数据构建（16 workers）并发抢 CPU，DOM 渲染与
+// findBy* 轮询会明显变慢；默认 asyncUtilTimeout=1s 会把「慢」误判成「找不到元素」。
+// 放宽到 10s，测试语义不变。
+configure({ asyncUtilTimeout: 10000 });
 
 class MemoryStorageMock implements Storage {
   private readonly values = new Map<string, string>();
@@ -77,3 +83,62 @@ if (!hasLocalStorage) {
     value: new MemoryStorageMock(),
   });
 }
+
+/**
+ * jsdom 环境下 globalThis.WebSocket 会落到 Node 22 自带的 undici 实现：
+ * 组件订阅行情（useRealtimeQuote / RobotFloatingWidget → utils/wsClient.ts）时会真的发起
+ * 连接；连接建立后 undici 通过 Node 的 EventTarget 派发事件，而 jsdom 的 Event 不是
+ * Node 的 Event 实例，于是抛出
+ *   TypeError: The "event" argument must be an instance of Event. Received an instance of Event
+ * 该异常在测试收尾阶段表现为「unhandled error」（Vitest 报 Unhandled Errors）。
+ *
+ * 这里替换为静默桩：不建立连接、不派发任何事件，readyState 恒为 CONNECTING。
+ * 这与 jsdom 中「连接始终未建立」的真实表现一致，行为确定且无副作用；
+ * 需要真实 WebSocket 语义的用例（如 utils/__tests__/wsClient.test.ts）
+ * 会自行在 beforeEach 覆盖该全局、afterEach 还原。
+ */
+class WebSocketMock {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+
+  readonly CONNECTING = 0;
+  readonly OPEN = 1;
+  readonly CLOSING = 2;
+  readonly CLOSED = 3;
+  readonly url: string;
+  readonly protocol = '';
+  readonly extensions = '';
+  readonly binaryType = 'blob';
+  readonly bufferedAmount = 0;
+  readyState: number = WebSocketMock.CONNECTING;
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+
+  constructor(url: string | URL) {
+    this.url = String(url);
+  }
+
+  addEventListener() {}
+
+  removeEventListener() {}
+
+  dispatchEvent() {
+    return true;
+  }
+
+  send() {}
+
+  close() {
+    this.readyState = WebSocketMock.CLOSED;
+  }
+}
+
+Object.defineProperty(globalThis, 'WebSocket', {
+  writable: true,
+  configurable: true,
+  value: WebSocketMock,
+});

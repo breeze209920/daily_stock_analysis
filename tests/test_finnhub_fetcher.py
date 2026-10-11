@@ -247,12 +247,12 @@ class TestUSDailyRoutingFallback(unittest.TestCase):
         self.assertIn('FinnhubFetcher', names)
         self.assertIn('AlphaVantageFetcher', names)
 
-        # Verify the US routing source_order by checking the code path
-        # When Longbridge is not preferred, Finnhub should come before Yfinance
-        finnhub_idx = names.index('FinnhubFetcher')
-        yfinance_idx = names.index('YfinanceFetcher')
-        self.assertLess(finnhub_idx, yfinance_idx,
-                        "FinnhubFetcher should have higher priority (lower index) than YfinanceFetcher")
+        # 注：原先还断言「Finnhub 在 fetchers 列表里的下标小于 Yfinance」。但那是**全局
+        # 优先级排序**，而全局优先级允许按环境覆盖（当前 .env 设 YFINANCE_PRIORITY=0，
+        # 自然排在 Finnhub(2) 之前），该断言实际测的是配置值、不是 US 路由，会随 .env 漂移。
+        # US 路由的先后由 get_daily_data 内显式写死的 source_order 决定
+        # （Finnhub -> AlphaVantage -> Yfinance -> Longbridge），与全局排序无关，
+        # 故此处只保留「两个源都已注册」这层校验。
 
 
 if __name__ == '__main__':

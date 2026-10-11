@@ -7,7 +7,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
@@ -98,6 +101,40 @@ def sim_actor(request: Request) -> _SimActor:
 # 兼容既有 Depends(require_platform_user) 调用签名。
 require_platform_user = sim_actor
 
+# 全局（跨用户）破坏性操作的角色白名单：仅平台管理员
+_GLOBAL_ADMIN_ROLE = "admin"
+
+
+def _ensure_admin_role(actor) -> None:
+    """校验平台会话的身份必须是管理员。
+
+    ``require_admin`` 只校验「已登录」——任何子账户登录都能通过，因此它**不能**用于
+    跨用户操作：否则某个子账户可以把所有用户的模拟盘一键清空。
+    """
+    role = str(getattr(actor, "role", "") or "").strip().lower()
+    if role != _GLOBAL_ADMIN_ROLE:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "platform_forbidden",
+                "message": "仅管理员可执行全部账户的操作",
+            },
+        )
+
+
+def sim_admin_actor(request: Request) -> _SimActor:
+    """全局操作专用鉴权：平台会话必须 role=admin。
+
+    仅开启遗留管理员登录（未启用平台多用户）时不存在「其他用户」，按单用户放行，
+    以保持既有部署可用。
+    """
+    actor = get_platform_actor_optional(request)
+    if actor is None:
+        require_admin(request)
+        return _SimActor(0)
+    _ensure_admin_role(actor)
+    return _SimActor(int(actor.id))
+
 
 def _raise(exc: Exception) -> None:
     raise HTTPException(
@@ -138,6 +175,12 @@ async def get_current_account(actor=Depends(require_platform_user)) -> SimAccoun
 # --------------------------------------------------------------------------- #
 def _auto_strategy(account_id: int, user_id: int) -> Optional[dict]:
     rows = SimStrategyService().list_strategies(account_id=account_id, user_id=user_id)
+    # 账户的自动操盘配置恒为 auto_trade=True；「复制策略」生成的副本为未运行
+    # （auto_trade=False），不能仅因 id 更大就顶替真正的操盘配置，否则启停/改配置
+    # 会作用到副本上，导致原策略失控或重复下单。
+    for row in rows:
+        if row.get("auto_trade"):
+            return row
     return rows[0] if rows else None
 
 
@@ -162,6 +205,11 @@ _AUTO_PARAM_RESERVED = (
     "t0_min_spread_pct",
     "t0_settlement_hhmm",
     "t0_max_rounds",
+    # 甲乙综合评分门禁（默认关闭）
+    "composite_gate_enabled",
+    "composite_min_score",
+    "composite_min_prediction_confidence",
+    "composite_require_prediction",
 )
 
 
@@ -250,6 +298,11 @@ def _upsert_auto_config(
         ("t0_min_spread_pct", body.t0_min_spread_pct),
         ("t0_settlement_hhmm", body.t0_settlement_hhmm),
         ("t0_max_rounds", body.t0_max_rounds),
+        # 甲乙综合评分门禁
+        ("composite_gate_enabled", body.composite_gate_enabled),
+        ("composite_min_score", body.composite_min_score),
+        ("composite_min_prediction_confidence", body.composite_min_prediction_confidence),
+        ("composite_require_prediction", body.composite_require_prediction),
     ):
         if value is not None:
             params[key] = value
@@ -348,9 +401,53 @@ def _auto_status(account_id: int, user_id: int) -> dict:
         "entry_policy": entry_policy,
         "exit_policy": exit_policy,
         "t0": _t0_overview(account_id, user_id),
-        "candidates": [] if configured else select_candidates(limit=universe_size, **limits),
+        "candidates": [] if configured else _attach_composite_to_candidates(
+            select_candidates(limit=universe_size, **limits)
+        ),
         "snapshot": snapshot_meta(),
+        "composite_meta": _composite_meta(),
     }
+
+
+def _composite_meta() -> dict:
+    """甲乙综合评分快照的元信息（只读，不触发重算）。"""
+    try:
+        from src.services.quant.jiayi_composite_score import snapshot_meta as jiayi_meta
+
+        return jiayi_meta()
+    except Exception:  # noqa: BLE001 - 评分模块不可用时前端按“暂无评分”展示
+        return {"available": False}
+
+
+def _attach_composite_to_candidates(candidates: list) -> list:
+    """为自动选股候选补充「甲乙综合评分」与预测四价（只读缓存，不触发重算）。"""
+    if not candidates:
+        return candidates
+    try:
+        from src.services.quant.jiayi_composite_score import lookup_scores
+
+        scores = lookup_scores([str(c.get("code") or "") for c in candidates])
+    except Exception as exc:  # noqa: BLE001 - 评分不可用不影响选股主功能
+        logger.warning("[sim] 综合评分注入失败: %s", exc)
+        return candidates
+    enriched = []
+    for cand in candidates:
+        item = scores.get(str(cand.get("code") or ""))
+        if not item:
+            enriched.append(cand)
+            continue
+        merged = dict(cand)
+        merged["prediction"] = item.get("prediction")
+        merged["composite_score"] = item.get("composite_score")
+        merged["rating"] = item.get("rating")
+        merged["rating_label"] = item.get("rating_label")
+        merged["score_dimensions"] = item.get("dimensions")
+        merged["score_reasons"] = item.get("reasons")
+        merged["missing_dimensions"] = item.get("missing_dimensions")
+        # 结构化基本面（PE/PB/ROE/股息率/市值），供列表页与详情页直接展示与追溯
+        merged["fundamentals"] = item.get("fundamentals")
+        enriched.append(merged)
+    return enriched
 
 
 def _t0_overview(account_id: int, user_id: int) -> dict:
@@ -472,6 +569,9 @@ async def get_account(
 async def update_account(
     account_id: int,
     body: SimAccountUpdateRequest,
+    initial_capital: Optional[float] = Query(
+        None, gt=0, description="同时改写账户初始资金（不改可用资金）"
+    ),
     actor=Depends(require_platform_user),
 ) -> SimAccountItem:
     try:
@@ -482,6 +582,7 @@ async def update_account(
             mode=body.mode,
             status=body.status,
             note=body.note,
+            initial_capital=initial_capital,
         )
     except SimAccountError as exc:
         _raise(exc)
@@ -494,6 +595,59 @@ async def delete_account(account_id: int, actor=Depends(require_platform_user)) 
         SimAccountService().delete_account(account_id=account_id, user_id=int(actor.id))
     except SimAccountError as exc:
         _raise(exc)
+
+
+@router.post("/accounts/{account_id}/init", response_model=SimAccountItem)
+async def init_account(
+    account_id: int,
+    initial_capital: Optional[float] = Query(
+        None, gt=0, description="同时改写初始资金；不传则沿用账户原初始资金"
+    ),
+    stop_auto: bool = Query(True, description="同时关闭自动操盘并把策略置为已停止"),
+    actor=Depends(require_platform_user),
+) -> SimAccountItem:
+    """初始化账户：资金回到初始资金、清空全部交易数据；策略与自动操盘配置保留。
+
+    不可逆操作（前端需二次确认）。清空范围：持仓 / 委托 / 成交 / 做T记录 /
+    资金流水 / 自动操盘日志 / 净值快照 / 信号 / 干预记录；回测记录与策略保留。
+    """
+    try:
+        row = SimAccountService().reset_account(
+            account_id=account_id,
+            user_id=int(actor.id),
+            initial_capital=initial_capital,
+            stop_auto=stop_auto,
+        )
+    except SimAccountError as exc:
+        _raise(exc)
+    return SimAccountItem(**row)
+
+
+@router.post("/accounts/init-all")
+async def init_all_accounts(
+    initial_capital: Optional[float] = Query(
+        None, gt=0, description="统一改写初始资金；不传则各自沿用原初始资金"
+    ),
+    actor=Depends(sim_admin_actor),
+) -> dict:
+    """【仅管理员】一键初始化全部账户（跨用户）。不可逆。
+
+    子账户（viewer/trader/manager）调用返回 403，避免某个子账户把其他用户的
+    模拟盘全部清空。单账户初始化 ``/accounts/{id}/init`` 不受此限，但仍只作用于
+    调用者自己的账户。
+    """
+    return SimAccountService().reset_all_accounts(
+        initial_capital=initial_capital, stop_auto=True, actor_role="admin"
+    )
+
+
+@router.post("/auto/enabled-all")
+async def set_all_auto_enabled(
+    enabled: bool = Query(..., description="true=全部启动自动操盘；false=全部暂停"),
+    actor=Depends(sim_admin_actor),
+) -> dict:
+    """【仅管理员】全局自动交易总开关：统一启停所有在册账户的自动操盘（不清数据）。"""
+    return SimAccountService().set_auto_enabled_all(enabled=enabled, actor_role="admin")
 
 
 @router.post("/accounts/{account_id}/deposit", response_model=SimAccountItem)
@@ -796,6 +950,25 @@ async def create_strategy(
             max_position_pct=body.max_position_pct,
             stop_loss_pct=body.stop_loss_pct,
             take_profit_pct=body.take_profit_pct,
+        )
+    except SimAccountError as exc:
+        _raise(exc)
+    return SimStrategyItem(**row)
+
+
+@router.post(
+    "/accounts/{account_id}/strategies/{strategy_id}/duplicate",
+    response_model=SimStrategyItem,
+)
+async def duplicate_strategy(
+    account_id: int,
+    strategy_id: int,
+    actor=Depends(require_platform_user),
+) -> SimStrategyItem:
+    """复制策略：沿用原策略类型 / 标的 / 参数与风控比例，名称加「-副本」，新建为未运行状态。"""
+    try:
+        row = SimStrategyService().duplicate_strategy(
+            account_id=account_id, user_id=int(actor.id), strategy_id=strategy_id
         )
     except SimAccountError as exc:
         _raise(exc)

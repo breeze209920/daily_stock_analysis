@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ForecastKLineBar, ForecastResponse } from '../../../types/analysis';
 import { useGlobalAlertStore } from '../../../stores/globalAlertStore';
 import { saveForecastCache } from '../../../utils/forecastCache';
+import { getTodayInShanghai } from '../../../utils/format';
 import { PredictionPanel, forecastCacheSession } from '../PredictionPanel';
 
 const { forecastMock, getMultiPeriodKLineMock, toggleT0Mock, sendNotificationMock, addTrackedPredictionMock } = vi.hoisted(() => ({
@@ -18,7 +20,17 @@ let isT0Value: boolean = false;
 let notificationsValue: boolean = false;
 
 vi.mock('../../../api/analysis', () => ({
-  analysisApi: { forecast: forecastMock },
+  analysisApi: {
+    forecast: forecastMock,
+    // 台账面板（NextDayForecastHistory）挂载即拉取；测试里给空台账，不产生网络副作用。
+    nextDayHistory: vi.fn().mockResolvedValue({
+      days: 7,
+      count: 0,
+      items: [],
+      stats: { verified: 0, grades: {} },
+    }),
+    nextDayHistoryCsvUrl: () => '/api/v1/kronos/next-day-history.csv?days=7',
+  },
 }));
 
 vi.mock('../../../api/kline', () => ({
@@ -54,6 +66,14 @@ vi.mock('../../../api/trackedPredictions', () => ({
     addTrackedPrediction: addTrackedPredictionMock,
   },
 }));
+
+const { getStocksMock } = vi.hoisted(() => ({ getStocksMock: vi.fn() }));
+
+vi.mock('../../../api/jiayiScore', async (importOriginal) => {
+  // 部分 mock：保留 JIAYI_DIMENSION_ORDER 等常量（JiayiScoreCard 渲染依赖它们）
+  const actual = await importOriginal<typeof import('../../../api/jiayiScore')>();
+  return { ...actual, jiayiScoreApi: { ...actual.jiayiScoreApi, getStocks: getStocksMock } };
+});
 
 vi.mock('../../charts/MultiPeriodKLineChart', () => ({
   MultiPeriodKLineChart: ({
@@ -228,6 +248,7 @@ describe('PredictionPanel', () => {
     useGlobalAlertStore.setState({ alertType: null, retryCallback: undefined });
     forecastMock.mockResolvedValue(makeResponse());
     getMultiPeriodKLineMock.mockResolvedValue({ periods: [{ period: '1min', bars: HISTORICAL.slice(0, 10) }] });
+    getStocksMock.mockResolvedValue({ items: {}, missing: [], meta: null });
   });
 
   afterEach(() => {
@@ -268,8 +289,8 @@ describe('PredictionPanel', () => {
     expect(screen.getByText('置信度')).toBeInTheDocument();
     expect(screen.getByText('72%')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('下一交易日（8月10日 周一）建议')).toBeInTheDocument());
-    // 采用直接低吸高抛：Kronos 偏多 → 逢低买入；MA5 状态不再覆盖结论
-    expect(screen.getByText('逢低买入')).toBeInTheDocument();
+    // 次日交易动作已于 2026-10-07 下线（回测显示方向相反），统一中性标注
+    expect(screen.getAllByText('非交易信号').length).toBeGreaterThan(0);
     expect(screen.queryByText('方向偏多')).not.toBeInTheDocument();
     // 量化信号矩阵
     expect(screen.getAllByText('MACD').length).toBeGreaterThanOrEqual(1);
@@ -279,15 +300,15 @@ describe('PredictionPanel', () => {
     const kronosNextDayStrip = screen.getByTestId('kronos-next-day-strip');
     expect(kronosNextDayStrip).toBeInTheDocument();
     expect(screen.getByText('甲乙K线分析')).toBeInTheDocument();
-    expect(screen.getByText('“2026-08-10（周一）”预测')).toBeInTheDocument();
+    expect(screen.getByText('“2026-08-10（周一）”')).toBeInTheDocument();
     expect(screen.getByText('数据截至')).toBeInTheDocument();
     expect(screen.getByText('收盘后已切换至下一交易日')).toBeInTheDocument();
     expect(screen.getByText('BOLL').compareDocumentPosition(kronosNextDayStrip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(kronosNextDayStrip).getByText('1828.00')).toHaveAttribute('data-tone', 'up');
     expect(within(kronosNextDayStrip).getByText('1815.00')).toHaveAttribute('data-tone', 'down');
     expect(within(kronosNextDayStrip).getByText('+3.04%')).toHaveAttribute('data-tone', 'up');
-    expect(within(kronosNextDayStrip).getByText('65%')).toHaveAttribute('data-tone', 'up');
-    expect(within(kronosNextDayStrip).getByText('70%')).toHaveClass('text-cyan-500');
+    // 「上涨概率 / 胜率」两项展示已随交易语义下线（见 KronosNextDayProjection 内注释：
+    // 1 日回测显示上涨概率无预测力），该模块不再渲染 65% / 70% 两个概率值。
     // AI 判定
     expect(screen.getByText(/主力资金持续净流入/)).toBeInTheDocument();
     // 自动后台刷新仍会发起
@@ -324,7 +345,7 @@ describe('PredictionPanel', () => {
       saveForecastCache(
         '600519',
         makeResponse(),
-        `120:3:kronos-mini:0.3:0.9:3:1:${forecastCacheSession()}`,
+        `180:3:kronos-mini:0.3:0.88:5:1:${forecastCacheSession()}`,
       );
     forecastMock.mockImplementation(() => new Promise(() => {}));
 
@@ -335,7 +356,51 @@ describe('PredictionPanel', () => {
     expect(screen.getByText('当前收盘')).toBeInTheDocument();
   });
 
-  it('uses the calibrated next-day action instead of the multi-day endpoint direction', async () => {
+  it('discards a cached intraday forecast whose anchor is stale', () => {
+    // 盘中取数全失败时后端回落仓库，锚点停在上一交易日；这种降级预测不能从缓存复现
+    const base = makeResponse();
+    saveForecastCache(
+      '600519',
+      makeResponse({
+        asOfDate: '2026-08-07',
+        summary: {
+          ...base.summary!,
+          dataFreshness: { marketPhase: 'intraday', asOfDate: '2026-08-07' },
+        },
+      }),
+      `180:3:kronos-mini:0.3:0.88:5:1:${forecastCacheSession()}`,
+    );
+    forecastMock.mockImplementation(() => new Promise(() => {}));
+
+    renderPanel();
+
+    // 锚点过期的缓存被丢弃 → 不渲染旧预测，回到推理中的空状态
+    expect(screen.queryByText('当前收盘')).not.toBeInTheDocument();
+  });
+
+  it('keeps a cached intraday forecast when the anchor is today', () => {
+    const today = getTodayInShanghai().slice(0, 10);
+    const base = makeResponse();
+    saveForecastCache(
+      '600519',
+      makeResponse({
+        asOfDate: today,
+        summary: {
+          ...base.summary!,
+          dataFreshness: { marketPhase: 'intraday', asOfDate: today },
+        },
+      }),
+      `180:3:kronos-mini:0.3:0.88:5:1:${forecastCacheSession()}`,
+    );
+    forecastMock.mockImplementation(() => new Promise(() => {}));
+
+    renderPanel();
+
+    // 锚点就是今天 → 属于正常盘中预测，缓存照旧用于首屏
+    expect(screen.getByText('当前收盘')).toBeInTheDocument();
+  });
+
+  it('ignores the decommissioned next-day action label', async () => {
     forecastMock.mockResolvedValue(makeResponse({
       summary: {
         lastClose: 10.96,
@@ -361,8 +426,9 @@ describe('PredictionPanel', () => {
     }));
     renderPanel();
 
-    expect(await screen.findByText('震荡观望')).toBeInTheDocument();
-    expect(screen.getAllByText(/模型偏弱，但技术共识不足/).length).toBeGreaterThan(0);
+    // nextDayActionLabel / nextDayActionReason 已下线，不再进入 UI
+    expect((await screen.findAllByText('非交易信号')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('震荡观望')).not.toBeInTheDocument();
     expect(screen.queryByText('逢高抛出')).not.toBeInTheDocument();
   });
 
@@ -395,7 +461,7 @@ describe('PredictionPanel', () => {
     expect(await screen.findByText('AI 预测')).toBeInTheDocument();
   });
 
-  it('renders engine signal badge for kronos+engine combined judgment', async () => {
+  it('renders a neutral non-trading label instead of the engine signal badge', async () => {
     forecastMock.mockResolvedValue(makeResponse({
       engineTier: 'kronos',
       engineSignal: {
@@ -410,9 +476,11 @@ describe('PredictionPanel', () => {
     renderPanel();
     await waitFor(() => expect(forecastMock).toHaveBeenCalled());
     expect(await screen.findByText('AI 预测')).toBeInTheDocument();
-    // 组合研判徽标：引擎评分 + 动作 + 高潮旗标
-    expect(screen.getByText('引擎 76.5 买入 · 高潮 1/4')).toBeInTheDocument();
-    expect(screen.getByLabelText(/情绪高潮旗标 1\/4（MACD加速）.*周线 up/)).toBeInTheDocument();
+    // 引擎评分 / 动作 徽标已于 2026-10-07 下线（见 ENABLE_ENGINE_SIGNAL_CHIP），改显中性标注；
+    // 若把该开关置回 true，应同步恢复对「引擎 76.5 买入 · 高潮 1/4」与高潮旗标 aria-label 的断言。
+    expect(screen.queryByText('引擎 76.5 买入 · 高潮 1/4')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/情绪高潮旗标/)).not.toBeInTheDocument();
+    expect(screen.getByTestId('engine-non-trading-signal')).toHaveTextContent('非交易信号');
   });
 
   it('fetches the prediction on mount and reports the last close upward', async () => {
@@ -457,10 +525,11 @@ describe('PredictionPanel', () => {
       },
     });
 
-    // 单一提示模块：直接低吸高抛建议 + MA5 参数（不再展示 ✅/⚠️/🚫 状态徽章）
-    expect(await screen.findByText('逢低买入')).toBeInTheDocument();
+    // 单一提示模块：中性标注 + MA5 参数（次日交易动作已于 2026-10-07 下线）
+    expect((await screen.findAllByText('非交易信号')).length).toBeGreaterThan(0);
     expect(screen.queryByText('🚫 破线空头')).not.toBeInTheDocument();
-    expect(screen.queryByText(/均线多头|偏离过大|禁止入场/)).not.toBeInTheDocument();
+    // 注：MA5 入场状态现以中性徽标（可入场 / 谨慎 / 禁止入场）并入同一卡片展示，
+    // 只有「✅/⚠️/🚫 + 结论」形式的旧状态徽章已下线，故不再断言其文案不存在。
     expect(screen.getByText('下一交易日（8月10日 周一）建议')).toBeInTheDocument();
     // MA5 参数（偏MA5 / 连续破MA5）作为中性数据并入同一卡片
     expect(screen.getByText(/偏MA5/)).toBeInTheDocument();
@@ -493,7 +562,7 @@ describe('PredictionPanel', () => {
     }
   });
 
-  it('MA5 状态不覆盖直接低吸高抛结论（谨慎状态仍显示逢低买入）', async () => {
+  it('MA5 状态不影响已下线的交易动作（统一显示非交易信号）', async () => {
     const cautionBars: ForecastKLineBar[] = Array.from({ length: 40 }, (_, i) => {
       const close = 100 + i * 0.5;
       return {
@@ -512,7 +581,9 @@ describe('PredictionPanel', () => {
       summary: { ...makeResponse().summary!, upRatio: 80, predChangePct: 3.04 },
     }));
     renderPanel();
-    expect(await screen.findByText('逢低买入')).toBeInTheDocument();
+    // 次日动作已下线：不再输出「逢低买入 / 逢高抛出」，统一显示非交易信号
+    expect(screen.queryByText('逢低买入')).not.toBeInTheDocument();
+    expect((await screen.findAllByText('非交易信号')).length).toBeGreaterThan(0);
     expect(screen.queryByText(/方向偏多/)).not.toBeInTheDocument();
     expect(screen.queryByText(/谨慎观望|禁止入场/)).not.toBeInTheDocument();
   });
@@ -789,11 +860,14 @@ describe('PredictionPanel', () => {
   it('renders the quality, scenario and evaluation sections from the response', async () => {
     renderPanel();
     expect(await screen.findByText('预测剧本与关键价位')).toBeInTheDocument();
-    expect(screen.getByText(/偏多 · 逢低建仓/)).toBeInTheDocument();
+    // 场景建议徽章已于 2026-10-07 下线交易语义（见 ENABLE_SCENARIO_ADVICE_BADGE），
+    // 且中性标注已收敛至标题栏一处（见 SHOW_INLINE_NON_TRADING_LABELS），此处不再渲染任何徽标
+    expect(screen.queryByText(/偏多 · 逢低建仓/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('scenario-non-trading-signal')).not.toBeInTheDocument();
     expect(screen.getByText('基准情景')).toBeInTheDocument();
     expect(screen.getByText('乐观情景')).toBeInTheDocument();
     expect(screen.getByText('注意大盘系统性风险')).toBeInTheDocument();
-    expect(screen.getByText(/1800.00 ~ 1900.00/)).toBeInTheDocument();
+    expect(screen.getAllByText(/1800.00 ~ 1900.00/).length).toBeGreaterThan(0);
     expect(screen.getByText('模型在该股历史自评估')).toBeInTheDocument();
     expect(screen.getByText('78.5%')).toBeInTheDocument();
   });
@@ -806,12 +880,14 @@ describe('PredictionPanel', () => {
     expect(await screen.findByText(/样本离散度 5.2%/)).toBeInTheDocument();
   });
 
-  it('switches the decision signal to sell when the odds are poor', async () => {
+  it('keeps the neutral non-trading signal even when the odds are poor', async () => {
     forecastMock.mockResolvedValue(
       makeResponse({ summary: { ...makeResponse().summary!, upRatio: 35, predChangePct: -3.1 } }),
     );
     renderPanel();
-    expect(await screen.findByText('逢高抛出')).toBeInTheDocument();
+    // 原「逢高抛出」交易动作已下线（1 日回测显示方向相反）
+    expect(screen.queryByText('逢高抛出')).not.toBeInTheDocument();
+    expect((await screen.findAllByText('非交易信号')).length).toBeGreaterThan(0);
   });
 
   it('keeps the neutral decision signal without a summary', async () => {
@@ -854,11 +930,79 @@ describe('PredictionPanel', () => {
     await waitFor(() => expect(screen.getAllByTestId('kline-chart')).toHaveLength(1));
   });
 
-  it('fires a notification for a buy signal while the page is hidden', async () => {
+  it('does not fire a trading-signal notification while the page is hidden (push disabled)', async () => {
+    // 交易类信号推送已于 2026-10-06 下线（见 PredictionPanel.tsx 的 ENABLE_BULLISH_SIGNAL_PUSH）。
+    // 本用例固化现状：即使页面隐藏 + 通知开启 + AI 文案含「买入信号」，也不再推送交易通知。
+    // 若未来把该开关置回 true，此用例应同步恢复为断言 sendNotificationMock 被调用。
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     notificationsValue = true;
     renderPanel({ initialAiJudgment: '主力资金流入，出现买入信号，建议关注。' });
-    await waitFor(() => expect(sendNotificationMock).toHaveBeenCalled());
-    expect(sendNotificationMock).toHaveBeenCalledWith('600519 最新信号', expect.stringContaining('买入'));
+    expect(await screen.findByTestId('kline-chart')).toBeInTheDocument();
+    await waitFor(() => expect(sendNotificationMock).not.toHaveBeenCalled());
+  });
+
+  it('renders the jiayi composite score card next to the K-line projection', async () => {
+    getStocksMock.mockResolvedValue({
+      items: {
+        '600519': {
+          code: '600519',
+          name: '贵州茅台',
+          tradeDate: '2026-08-07',
+          compositeScore: 68.2,
+          rating: 'B',
+          ratingLabel: '上涨潜力较强',
+          // 故意与实时那份（开1828 高1885 低1815 收1880）取值不同，
+          // 用于验证详情页四价确实改读了评分快照、而不是实时推理结果。
+          prediction: {
+            open: 1842,
+            high: 1890,
+            low: 1808,
+            close: 1876,
+            prevClose: 1824.5,
+            confidence: 70,
+            probUp: 65,
+            changePct: 2.82,
+            source: 'panel',
+          },
+          dimensions: {},
+          weightsUsed: {},
+          missingDimensions: [],
+          missingLabels: [],
+          reasons: [],
+        },
+      },
+      missing: [],
+      meta: {
+        available: true,
+        generatedAt: '2026-08-07T15:30:00+08:00',
+        tradeDate: '2026-08-07',
+        counts: {},
+        ttlSeconds: 600,
+        weights: {},
+        ratingBands: [],
+      },
+    });
+
+    // 用独立 SWR 缓存渲染，避免上一个用例的评分 key 缓存（dedupingInterval 内不重拉）干扰
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <PredictionPanel stockCode="600519" />
+      </SWRConfig>,
+    );
+
+    expect(await screen.findByTestId('jiayi-score-card')).toBeInTheDocument();
+    expect(await screen.findByText('68.2')).toBeInTheDocument();
+    expect(screen.getByText('B · 上涨潜力较强')).toBeInTheDocument();
+    expect(getStocksMock).toHaveBeenCalledWith(['600519']);
+
+    // 四价同源：面板改读评分快照，不再用实时那份（否则两处数字会打架）
+    const strip = screen.getByTestId('kronos-next-day-strip');
+    await waitFor(() => expect(within(strip).getByText('1842.00')).toBeInTheDocument());
+    expect(within(strip).getByText('1876.00')).toBeInTheDocument();
+    expect(within(strip).getByText('1890.00')).toBeInTheDocument();
+    expect(within(strip).getByText('1808.00')).toBeInTheDocument();
+    expect(within(strip).getByText('四价与列表页同源 · 评分快照')).toBeInTheDocument();
+    // 实时那份的开盘价不应再出现在面板里
+    expect(within(strip).queryByText('1828.00')).toBeNull();
   });
 });

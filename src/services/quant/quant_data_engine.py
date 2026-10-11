@@ -74,7 +74,7 @@ class QuantDataEngine:
         for ma_period in [5, 10, 20, 60]:
             df[f"MA{ma_period}"] = close.rolling(window=ma_period).mean()
 
-        # 2. MACD (12, 26, 9)，口径见 src.utils.indicators.macd（柱为 ×2 的国内软件口径）
+        # 2. MACD (10, 20, 7)，口径见 src.utils.indicators.macd（柱为 ×2 的国内软件口径）
         df["MACD_line"], df["MACD_signal"], df["MACD_hist"] = macd(close)
 
         # 3. KDJ (9, 3, 3)

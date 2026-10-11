@@ -25,6 +25,8 @@ describe('ChangePasswordCard', () => {
       fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'new-pass-123' } });
       fireEvent.change(screen.getByLabelText('确认新密码'), { target: { value: 'new-pass-123' } });
       fireEvent.click(screen.getByRole('button', { name: '保存新密码' }));
+      // 改密前强制进入「核对新密码」步骤，需再确认一次才会真正提交
+      fireEvent.click(screen.getByRole('button', { name: '确认无误，提交' }));
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
@@ -93,6 +95,7 @@ describe('ChangePasswordCard', () => {
     fireEvent.change(screen.getByLabelText('新密码'), { target: { value: 'new-pass-123' } });
     fireEvent.change(screen.getByLabelText('确认新密码'), { target: { value: 'new-pass-123' } });
     fireEvent.click(screen.getByRole('button', { name: '保存新密码' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认无误，提交' }));
 
     expect(await screen.findByText('服务端拒绝修改')).toBeInTheDocument();
   });

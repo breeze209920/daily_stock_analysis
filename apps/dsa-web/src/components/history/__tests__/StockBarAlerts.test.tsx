@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notification } from '../../common/Message';
+import { useAlertLogStore } from '../../../stores/alertLogStore';
 import { StockBar } from '../StockBar';
 import type { StockBarItem as StockBarItemType } from '../../../types/analysis';
 
@@ -106,6 +107,8 @@ const renderBar = (items: StockBarItemType[], extraProps: Record<string, unknown
 describe('StockBar 实时风控预警', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // 「今日风控预警日志」已提升为全局 zustand store，跨用例共享，需显式重置
+    useAlertLogStore.setState({ logs: [] });
     quotesRef.value = new Map();
     getLockedStocksMock.mockResolvedValue({ success: true, data: [LOCKED] });
     vi.spyOn(notification, 'info').mockImplementation(() => {});
@@ -247,6 +250,8 @@ describe('StockBar 实时风控预警', () => {
 
   it('点击预警日志个股条目可打开该股控制台详情', async () => {
     const onSelectAlertLog = vi.fn();
+    // 清掉此前用例遗留的模块级分组浮窗，避免同名个股条目干扰查询
+    notification.destroy();
     quotesRef.value = new Map([['600519', { price: 88, changePct: -3, volumeRatio: 1 }]]);
     renderBar([baseItem('600519', '贵州茅台')], { onSelectAlertLog });
 
@@ -255,7 +260,8 @@ describe('StockBar 实时风控预警', () => {
         message: expect.stringContaining('铁律止损'),
       }));
     });
-    const logEntry = await screen.findByRole('button', { name: /贵州茅台 \(600519\)/ });
+    // 同类提醒会聚合为分组浮窗（其中也含同名个股条目），按预警日志行的 title 精确定位
+    const logEntry = await screen.findByTitle('点击打开该股控制台详情');
     fireEvent.click(logEntry);
     expect(onSelectAlertLog).toHaveBeenCalledWith(expect.objectContaining({ code: '600519', name: '贵州茅台' }));
   });

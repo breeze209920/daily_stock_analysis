@@ -498,4 +498,37 @@ describe('useSystemConfig', () => {
     expect(result.current.hasDirty).toBe(true);
   });
 
+  it('always exposes the system category even when the backend returns no system fields', async () => {
+    // 后端在 system 分类下没有任何配置字段（分类导航是按字段推断的），
+    // 不兜底的话「系统设置」会整体消失，账号认证/版本信息/配置备份/中控台水印都看不到。
+    getConfig.mockResolvedValue(sampleConfig);
+
+    const { result } = renderHook(() => useSystemConfig());
+    await act(async () => {
+      await result.current.load();
+    });
+
+    expect(sampleConfig.items.every((item) => item.schema.category !== 'system')).toBe(true);
+    expect(result.current.categories.map((category) => category.category)).toContain('system');
+    expect(result.current.itemsByCategory.system ?? []).toHaveLength(0);
+  });
+
+  it('keeps the system category selected after reloading config', async () => {
+    getConfig.mockResolvedValue(sampleConfig);
+
+    const { result } = renderHook(() => useSystemConfig());
+    await act(async () => {
+      await result.current.load();
+    });
+    act(() => {
+      result.current.setActiveCategory('system');
+    });
+    expect(result.current.activeCategory).toBe('system');
+
+    await act(async () => {
+      await result.current.load();
+    });
+    expect(result.current.activeCategory).toBe('system');
+  });
+
 });

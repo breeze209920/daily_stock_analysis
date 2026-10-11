@@ -14,10 +14,13 @@
 - CircuitBreaker 管理各数据源的熔断状态
 """
 
+import json
 import logging
+import os
 import time
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from threading import RLock
 from typing import Any, Dict, Optional
 
@@ -314,7 +317,8 @@ class CircuitBreaker:
         self,
         failure_threshold: int = 3,       # 连续失败次数阈值
         cooldown_seconds: float = 300.0,  # 冷却时间（秒），默认5分钟
-        half_open_max_calls: int = 1      # 半开状态最大尝试次数
+        half_open_max_calls: int = 1,     # 半开状态最大尝试次数
+        state_file: Optional[str] = None  # 可选：把熔断状态持久化到该文件，跨进程重启保留
     ):
         self.failure_threshold = failure_threshold
         self.cooldown_seconds = cooldown_seconds
@@ -323,6 +327,8 @@ class CircuitBreaker:
         # 各数据源状态 {source_name: {state, failures, last_failure_time, half_open_calls}}
         self._states: Dict[str, Dict[str, Any]] = {}
         self._lock = RLock()
+        self._state_file = Path(state_file) if state_file else None
+        self._state_loaded = False
 
     def _get_state_locked(self, source: str) -> Dict[str, Any]:
         """获取或初始化数据源状态（调用方需持有锁）。"""
@@ -342,6 +348,87 @@ class CircuitBreaker:
         multiplier = min(4, 2 ** extra_failures)
         return float(self.cooldown_seconds) * multiplier
 
+    def _ensure_state_loaded_locked(self) -> None:
+        """首次使用时从磁盘恢复熔断状态（仅 state_file 启用时生效）。
+
+        进程重启（部署 / 崩溃恢复）不该清空「已知不可用数据源」的记忆：否则每次重启后
+        的前 N 次请求都会重新探测同一个已被封禁的源，既白等一次超时，也会在运行拓扑里
+        重新冒出一个红色的「失败」节点。
+        """
+        if self._state_file is None or self._state_loaded:
+            return
+        self._state_loaded = True
+        try:
+            raw = self._state_file.read_text(encoding='utf-8')
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            logger.debug("[熔断器] 读取状态文件失败（忽略）: %s", exc)
+            return
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            logger.debug("[熔断器] 状态文件内容非法，已忽略: %s", self._state_file)
+            return
+        if not isinstance(payload, dict):
+            return
+
+        now = time.time()
+        restored = 0
+        for source, info in payload.items():
+            if not isinstance(info, dict):
+                continue
+            state = str(info.get('state') or self.CLOSED)
+            if state not in {self.CLOSED, self.OPEN, self.HALF_OPEN}:
+                continue
+            failures = max(0, int(info.get('failures') or 0))
+            last_failure_time = float(info.get('last_failure_time') or 0.0)
+            # 冷却早已过期的记录不必恢复：交给正常的半开探测流程即可
+            if state != self.CLOSED and last_failure_time > 0 and (
+                now - last_failure_time
+                >= self._effective_cooldown_seconds({'failures': failures})
+            ):
+                continue
+            if state == self.CLOSED and failures == 0:
+                continue
+            # 半开是「已用掉探测名额」的瞬态，跨重启一律还原为 OPEN 重新计时
+            self._states[source] = {
+                'state': self.OPEN if state == self.HALF_OPEN else state,
+                'failures': failures,
+                'last_failure_time': last_failure_time,
+                'half_open_calls': 0,
+                'last_error': info.get('last_error'),
+            }
+            restored += 1
+        if restored:
+            logger.info(
+                "[熔断器] 已从 %s 恢复 %d 条熔断状态", self._state_file, restored
+            )
+
+    def _persist_state_locked(self) -> None:
+        """把当前熔断状态落盘（best-effort，失败绝不影响主流程）。"""
+        if self._state_file is None:
+            return
+        payload: Dict[str, Dict[str, Any]] = {}
+        for source, info in self._states.items():
+            if info.get('state') == self.CLOSED and int(info.get('failures') or 0) == 0:
+                continue
+            payload[source] = {
+                'state': info.get('state'),
+                'failures': int(info.get('failures') or 0),
+                'last_failure_time': float(info.get('last_failure_time') or 0.0),
+                'last_error': info.get('last_error'),
+            }
+        try:
+            self._state_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self._state_file.with_name(self._state_file.name + '.tmp')
+            tmp_path.write_text(
+                json.dumps(payload, ensure_ascii=False), encoding='utf-8'
+            )
+            tmp_path.replace(self._state_file)
+        except OSError as exc:
+            logger.debug("[熔断器] 写入状态文件失败（忽略）: %s", exc)
+
     def is_available(self, source: str) -> bool:
         """
         检查数据源是否可用
@@ -350,6 +437,7 @@ class CircuitBreaker:
         返回 False 表示应跳过该数据源
         """
         with self._lock:
+            self._ensure_state_loaded_locked()
             state = self._get_state_locked(source)
             current_time = time.time()
 
@@ -396,16 +484,19 @@ class CircuitBreaker:
         CLOSED 状态下为空操作，不影响失败计数。
         """
         with self._lock:
+            self._ensure_state_loaded_locked()
             state = self._get_state_locked(source)
             if state['state'] == self.HALF_OPEN:
                 state['state'] = self.OPEN
                 state['half_open_calls'] = 0
                 state['last_failure_time'] = time.time()
                 logger.info(f"[熔断器] {source} 半开探测结果不确定，重新进入冷却")
+                self._persist_state_locked()
 
     def record_success(self, source: str) -> None:
         """记录成功请求"""
         with self._lock:
+            self._ensure_state_loaded_locked()
             state = self._get_state_locked(source)
 
             if state['state'] == self.HALF_OPEN:
@@ -417,10 +508,12 @@ class CircuitBreaker:
             state['failures'] = 0
             state['half_open_calls'] = 0
             state['last_error'] = None
+            self._persist_state_locked()
 
     def record_failure(self, source: str, error: Optional[str] = None) -> None:
         """记录失败请求"""
         with self._lock:
+            self._ensure_state_loaded_locked()
             state = self._get_state_locked(source)
             current_time = time.time()
 
@@ -443,15 +536,18 @@ class CircuitBreaker:
                               f"(冷却 {cooldown:.0f}s)")
                 if error:
                     logger.warning(f"[熔断器] 最后错误: {error}")
+            self._persist_state_locked()
 
     def get_status(self) -> Dict[str, str]:
         """获取所有数据源状态"""
         with self._lock:
+            self._ensure_state_loaded_locked()
             return {source: info['state'] for source, info in self._states.items()}
 
     def get_snapshot(self) -> Dict[str, Dict[str, Any]]:
         """Return detailed health state for diagnostics and tuning."""
         with self._lock:
+            self._ensure_state_loaded_locked()
             return {
                 source: {
                     "state": info.get("state", self.CLOSED),
@@ -466,11 +562,13 @@ class CircuitBreaker:
     def reset(self, source: Optional[str] = None) -> None:
         """重置熔断器状态"""
         with self._lock:
+            self._ensure_state_loaded_locked()
             if source:
                 if source in self._states:
                     del self._states[source]
             else:
                 self._states.clear()
+            self._persist_state_locked()
 
 
 # 全局熔断器实例（实时行情专用）
@@ -480,11 +578,21 @@ _realtime_circuit_breaker = CircuitBreaker(
     half_open_max_calls=1
 )
 
-# 筹码接口熔断器（更保守的策略，因为该接口更不稳定）
+# 筹码接口熔断器的持久化状态文件：东财筹码源被 IP 级风控封禁时，
+# 部署重启（systemctl restart）不该让熔断记忆清零，否则重启后前 2 次请求
+# 会重新探测同一个被封的源、各白等一次超时，并在运行拓扑里重新亮出红色失败节点。
+# 可用 CHIP_CIRCUIT_STATE_FILE 覆盖路径，设为空字符串则关闭持久化。
+_CHIP_CIRCUIT_STATE_FILE = os.getenv("CHIP_CIRCUIT_STATE_FILE")
+if _CHIP_CIRCUIT_STATE_FILE is None:
+    _CHIP_CIRCUIT_STATE_FILE = str(
+        Path(__file__).resolve().parent.parent / "data" / "chip_circuit_breaker.json"
+    )
+
 _chip_circuit_breaker = CircuitBreaker(
     failure_threshold=2,      # 连续失败2次熔断
     cooldown_seconds=600.0,   # 冷却10分钟
-    half_open_max_calls=1
+    half_open_max_calls=1,
+    state_file=_CHIP_CIRCUIT_STATE_FILE or None,
 )
 
 

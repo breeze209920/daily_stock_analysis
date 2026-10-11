@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { analysisApi, DuplicateTaskError } from '../../api/analysis';
 import { agentApi } from '../../api/agent';
 import { historyApi } from '../../api/history';
+import { industryHeatmapApi } from '../../api/industryHeatmap';
 import { systemConfigApi } from '../../api/systemConfig';
 import { UiLanguageProvider } from '../../contexts/UiLanguageContext';
 import { useStockPoolStore } from '../../stores';
@@ -42,6 +43,11 @@ vi.mock('../../api/analysis', async () => {
   return {
     ...actual,
     analysisApi: {
+      // 先铺开真实实现：本文件只覆盖需要断言的方法。
+      // 若像以前那样「整对象只有 7 个 vi.fn()」，任何新增接口（如 nextDayHistory /
+      // nextDayHistoryCsvUrl）都会在这里缺失，组件渲染或副作用里一调用就
+      // `undefined is not a function`，整棵 HomePage 渲染崩溃 —— 曾导致 18 个用例集体失败。
+      ...actual.analysisApi,
       analyzeAsync: vi.fn(),
       triggerMarketReview: vi.fn(),
       getStatus: vi.fn(),
@@ -49,9 +55,28 @@ vi.mock('../../api/analysis', async () => {
       getTaskFlow: vi.fn(),
       cancelTask: vi.fn(),
       forceReleaseMarketReviewLock: vi.fn(),
+      // 以下默认走真实实现会真的发网络请求（jsdom 下无意义），显式桩化，保持测试静默、确定。
+      nextDayHistory: vi.fn().mockResolvedValue({
+        days: 7,
+        count: 0,
+        items: [],
+        stats: { verified: 0, grades: {} },
+      }),
+      nextDayHistoryCsvUrl: vi.fn().mockReturnValue('/api/v1/kronos/next-day-history.csv?days=7'),
+      getTaskStreamUrl: vi.fn().mockReturnValue(''),
     },
   };
 });
+
+// stockIndexLoader 在 jsdom 下会 fetch 相对路径（/stocks.index.*.json）失败并重试，
+// 每轮 1s+2s 退避 → 每个用例白等约 3s，重负载机器上直接顶到超时。
+// 首页用例不依赖真实索引数据，这里桩掉；返回值保持与真实失败时一致
+// （loaded:false + fallback:true），使 StockAutocomplete 仍走"降级输入框"分支，
+// 行为与原来完全等价，只是省掉 3s 退避。
+vi.mock('../../utils/stockIndexLoader', () => ({
+  loadStockIndex: vi.fn().mockResolvedValue({ data: [], loaded: false, fallback: true }),
+  loadUsStockIndex: vi.fn().mockResolvedValue([]),
+}));
 
 vi.mock('../../api/systemConfig', () => ({
   systemConfigApi: {
@@ -71,6 +96,12 @@ vi.mock('../../api/preMarket', () => ({
     getLatest: vi.fn().mockResolvedValue({ success: true, data: null, message: '今日尚无开盘前分析' }),
     getHistory: vi.fn().mockResolvedValue({ success: true, data: [] }),
     runAnalysis: vi.fn().mockResolvedValue({ success: true, data: null }),
+  },
+}));
+
+vi.mock('../../api/industryHeatmap', () => ({
+  industryHeatmapApi: {
+    get: vi.fn().mockResolvedValue({ success: true, data: null }),
   },
 }));
 
@@ -194,6 +225,19 @@ const runFlowSnapshot: RunFlowSnapshot = {
   ],
 };
 
+/**
+ * 打开「系统控制中心 → 任务面板」抽屉。
+ *
+ * 侧栏内联的「分析任务」面板已隐藏（见 HomePage 的 SHOW_SIDEBAR_TASK_PANEL），
+ * 任务列表与授权入口改由该抽屉承载；天气模块默认收起，需先把主滚动区滚到顶部才会展开。
+ */
+async function openTaskDrawer(): Promise<void> {
+  fireEvent.scroll(screen.getByTestId('home-dashboard-scroll'), { target: { scrollTop: 0 } });
+  // 按钮名带运行中任务数徽标（如「任务面板 1」）故用正则；天气模块桌面/手机各渲染一份，取第一个。
+  const buttons = await screen.findAllByRole('button', { name: /任务面板/ });
+  fireEvent.click(buttons[0]);
+}
+
 describe('HomePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -201,6 +245,7 @@ describe('HomePage', () => {
     window.localStorage.clear();
     useStockPoolStore.getState().resetDashboardState();
     useUIStore.getState().setNotificationsEnabled(false);
+    useUIStore.getState().resetConsoleWatermark();
     vi.mocked(analysisApi.getTasks).mockResolvedValue({
       total: 0,
       pending: 0,
@@ -208,6 +253,7 @@ describe('HomePage', () => {
       tasks: [],
     });
     vi.mocked(agentApi.getSkills).mockResolvedValue({ skills: [], default_skill_id: '' });
+    vi.mocked(historyApi.getStockBarList).mockResolvedValue({ total: 0, items: [] });
     vi.mocked(historyApi.getDiagnostics).mockResolvedValue({
       status: 'unknown',
       statusLabel: '未知',
@@ -344,6 +390,7 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
+    await openTaskDrawer();
     fireEvent.click(await screen.findByRole('button', { name: '查看 贵州茅台 运行流' }));
 
     await waitFor(() => {
@@ -502,6 +549,81 @@ describe('HomePage', () => {
       expect(screen.getByText(/股票 600519 正在分析中/)).toBeInTheDocument();
     });
     expect(screen.getByText(/股票 600519 正在分析中/).closest('[role="alert"]')).toBeInTheDocument();
+  });
+
+  it('top search opens an existing stock-bar item without starting a new analysis', async () => {
+    vi.mocked(historyApi.getStockBarList).mockResolvedValue({
+      total: 1,
+      items: [{
+        id: 11,
+        stockCode: 'AAPL',
+        stockName: 'Apple',
+        reportType: 'detailed',
+        sentimentScore: 72,
+        operationAdvice: '观察',
+        analysisCount: 2,
+        lastAnalysisTime: '2026-03-19T08:00:00Z',
+      }],
+    });
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 0,
+      page: 1,
+      limit: 20,
+      items: [],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue({
+      ...historyReport,
+      meta: {
+        ...historyReport.meta,
+        id: 11,
+        stockCode: 'AAPL',
+        stockName: 'Apple',
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const input = await screen.findByPlaceholderText('输入股票代码或名称，如 600519、贵州茅台、AAPL');
+    fireEvent.change(input, { target: { value: 'AAPL' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(historyApi.getDetail).toHaveBeenCalledWith(11));
+    expect(analysisApi.analyzeAsync).not.toHaveBeenCalled();
+  });
+
+  it('top search starts deep analysis when the stock is not in the stock bar', async () => {
+    vi.mocked(historyApi.getStockBarList).mockResolvedValue({ total: 0, items: [] });
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 0,
+      page: 1,
+      limit: 20,
+      items: [],
+    });
+    vi.mocked(analysisApi.analyzeAsync).mockResolvedValue({
+      taskId: 'task-new-search',
+      status: 'pending',
+    });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const input = await screen.findByPlaceholderText('输入股票代码或名称，如 600519、贵州茅台、AAPL');
+    fireEvent.change(input, { target: { value: '601318' } });
+    fireEvent.click(screen.getByRole('button', { name: '分析' }));
+
+    await waitFor(() => {
+      expect(analysisApi.analyzeAsync).toHaveBeenCalledWith(expect.objectContaining({
+        stockCode: '601318',
+        selectionSource: 'manual',
+      }));
+    });
   });
 
   it('dismisses the duplicate task banner when its close button is clicked', async () => {
@@ -1080,7 +1202,7 @@ describe('HomePage', () => {
     expect(historyCalls[2][0]).not.toHaveProperty('startDate');
   }, 15_000);
 
-  it('renders active task panel content from dashboard state', async () => {
+  it('renders active task content in the task drawer instead of the sidebar', async () => {
     const activeTask = {
       taskId: 'task-1',
       stockCode: '600519',
@@ -1114,6 +1236,12 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
+    // 侧栏不再内联渲染「分析任务」面板（把空间让给个股栏）
+    expect(screen.queryByText('分析任务')).not.toBeInTheDocument();
+    expect(screen.queryByText('正在抓取最新行情')).not.toBeInTheDocument();
+
+    // 任务与授权信息改在「系统控制中心 → 任务面板」抽屉中查看
+    await openTaskDrawer();
     expect(await screen.findByText('分析任务')).toBeInTheDocument();
     expect(screen.getByText('正在抓取最新行情')).toBeInTheDocument();
   });
@@ -1527,6 +1655,7 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
+    await openTaskDrawer();
     fireEvent.click(await screen.findByRole('button', { name: '终止任务' }));
     await waitFor(() => expect(analysisApi.cancelTask).toHaveBeenCalledWith('task-1'));
   });
@@ -1559,6 +1688,14 @@ describe('HomePage', () => {
         </MemoryRouter>,
       );
 
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      // 任务入口已移到抽屉：先让天气模块展开，再点开「任务面板」。
+      await act(async () => {
+        fireEvent.scroll(screen.getByTestId('home-dashboard-scroll'), { target: { scrollTop: 0 } });
+      });
+      fireEvent.click(screen.getAllByRole('button', { name: /任务面板/ })[0]);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
@@ -1616,8 +1753,11 @@ describe('HomePage', () => {
     expect(screen.queryByRole('button', { name: /开盘前研判 · 点击恢复/ })).not.toBeInTheDocument();
   });
 
-  it('开盘前研判固定隐藏后，滚动到子页面顶部自动展开', async () => {
-    window.localStorage.setItem('dsa_pre_market_vis_mode', 'pinned-closed');
+  it('T+0监控固定隐藏后，滚动到子页面顶部自动展开', async () => {
+    // 2026-10-10：中控台默认模块由「开盘前研判」改为「T+0监控」，
+    // 同一段"pinned-closed → 滚回顶部自动展开"的行为验证平移到 T+0 模块上
+    // （t0Vis 默认即为 pinned-closed，且它是默认激活模块，无需先切 TAB）。
+    window.localStorage.setItem('dsa_t0_vis_mode', 'pinned-closed');
     render(
       <MemoryRouter>
         <HomePage />
@@ -1625,17 +1765,17 @@ describe('HomePage', () => {
     );
 
     const dashboard = screen.getByTestId('home-dashboard-scroll');
-    expect(await screen.findByRole('button', { name: /开盘前研判 · 点击恢复/ })).toBeInTheDocument();
-    expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'false');
+    expect(await screen.findByRole('button', { name: /T\+0 矩阵 · 点击恢复/ })).toBeInTheDocument();
+    expect(screen.getByTestId('module-collapse-t0')).toHaveAttribute('data-visible', 'false');
 
     // 停留在内容区（非顶部）：保持收起
     fireEvent.scroll(dashboard, { target: { scrollTop: 800 } });
-    expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'false');
+    expect(screen.getByTestId('module-collapse-t0')).toHaveAttribute('data-visible', 'false');
 
     // 滚动回子页面顶部：自动展开，恢复条消失，无需点击
     fireEvent.scroll(dashboard, { target: { scrollTop: 0 } });
-    expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'true');
-    expect(screen.queryByRole('button', { name: /开盘前研判 · 点击恢复/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId('module-collapse-t0')).toHaveAttribute('data-visible', 'true');
+    expect(screen.queryByRole('button', { name: /T\+0 矩阵 · 点击恢复/ })).not.toBeInTheDocument();
   });
 
   it('开盘前研判（智能跟随）常驻页面滚动流，不随滚动收缩', async () => {
@@ -1645,6 +1785,8 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
+    // 默认模块已改为「T+0监控」，先切到「开盘前研判」再验证其滚动行为
+    fireEvent.click(screen.getByRole('tab', { name: /开盘前研判/ }));
     const dashboard = screen.getByTestId('home-dashboard-scroll');
     expect(await screen.findByTestId('pre-market-panel')).toBeInTheDocument();
 
@@ -1652,6 +1794,90 @@ describe('HomePage', () => {
     fireEvent.scroll(dashboard, { target: { scrollTop: 600 } });
     expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'true');
     expect(screen.getByTestId('pre-market-panel')).toBeInTheDocument();
+  });
+
+  it('天气预测不因滚动折叠：TAB 条上方高度恒定，避免吸顶条跳变与锚定振荡', async () => {
+    // 2026-10-08 真机复现：天气一旦"滚过阈值就折叠"，吸顶 TAB 条会从"未吸顶"被顶成"吸顶"
+    // （反向滚动再弹回），而滚动锚定会把 scrollTop 的补偿值喂回阈值判断形成自激振荡
+    // （实测 scrollTop 在 112↔177 来回、天气高度 110↔176 反复动画）。
+    // 所以天气只保留 useSmartVisibility 的显隐语义，不再做随滚动的折叠。
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const dashboard = screen.getByTestId('home-dashboard-scroll');
+    const weather = await screen.findByTestId('module-collapse-weather');
+
+    // 滚动到顶部：收起态的天气模块自动展开
+    fireEvent.scroll(dashboard, { target: { scrollTop: 0 } });
+    expect(weather).toHaveAttribute('data-visible', 'true');
+
+    // 向下滚动：保持展开（不折叠），TAB 条上方的布局高度不随滚动变化
+    fireEvent.scroll(dashboard, { target: { scrollTop: 400 } });
+    expect(weather).toHaveAttribute('data-visible', 'true');
+
+    fireEvent.scroll(dashboard, { target: { scrollTop: 0 } });
+    expect(weather).toHaveAttribute('data-visible', 'true');
+  });
+
+  it('天气预测锁定显示时无视滚动，不随滚动隐藏', async () => {
+    window.localStorage.setItem('dsa_weather_vis_mode', 'pinned-open');
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const dashboard = screen.getByTestId('home-dashboard-scroll');
+    const weather = await screen.findByTestId('module-collapse-weather');
+
+    fireEvent.scroll(dashboard, { target: { scrollTop: 400 } });
+    expect(weather).toHaveAttribute('data-visible', 'true');
+  });
+
+  it('中控台 TAB 卡片条吸顶固定，便于长页面随时切换模块', async () => {
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const wrapper = (await screen.findByTestId('console-tab-bar')).parentElement as HTMLElement;
+    expect(wrapper.className).toContain('sticky');
+    expect(wrapper.className).toContain('top-0');
+    // 不透明底色 + 模糊：避免下方卡片从半透明 TAB 卡背后透出
+    expect(wrapper.className).toContain('bg-background/95');
+    expect(wrapper.className).toContain('backdrop-blur-sm');
+  });
+
+  it('TAB 条是主滚动区的直接子元素（包含块须覆盖整段内容，否则短内容 TAB 下不吸顶）', async () => {
+    // 2026-10-08 真机复现：TAB 条与各 TAB 模块同处一个 div 时，该 div 的高度取决于当前
+    // TAB 模块内容——切到「庄名单」等短内容 TAB 时整个 div 仅约 560px，一滚过就把 TAB 条
+    // 推出 sticky 包含块、看着像"吸顶失效"。修法是把 TAB 条提为主滚动区的直接子元素。
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const wrapper = (await screen.findByTestId('console-tab-bar')).parentElement as HTMLElement;
+    expect(wrapper.parentElement).toBe(screen.getByTestId('home-dashboard-scroll'));
+  });
+
+  it('快速恢复条吸顶位置避让 TAB 条，两条不互相遮挡', async () => {
+    window.localStorage.setItem('dsa_pre_market_vis_mode', 'pinned-closed');
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const recoverButton = await screen.findByRole('button', { name: /开盘前研判 · 点击恢复/ });
+    const bar = recoverButton.closest('div.sticky') as HTMLElement;
+    // TAB 条占顶 46px，恢复条下移同样的高度
+    expect(bar.style.top).toBe('46px');
   });
 
   it('用户点击个股导航后，滚动定位至控制台页眉并消费滚动请求', async () => {
@@ -1711,6 +1937,319 @@ describe('HomePage', () => {
     await new Promise((resolve) => window.setTimeout(resolve, 80));
     expect(scrollToSpy).not.toHaveBeenCalled();
     expect(useStockPoolStore.getState().consoleNavSeq).toBe(0);
+  });
+
+  it('切换中控台 TAB：替换显示模块，并滚回 TAB 条那一行（不按模块内部锚点定位）', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('趋势维持强势');
+
+    const scrollContainer = screen.getByTestId('home-dashboard-scroll');
+    const anchor = screen.getByTestId('console-tabbar-top');
+    // jsdom 的 getBoundingClientRect 恒为 0，这里给定可区分的矩形，验证滚动的确是「TAB 条那一行」的偏移
+    const rect = (top: number) =>
+      ({ top, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    scrollContainer.getBoundingClientRect = () => rect(100);
+    anchor.getBoundingClientRect = () => rect(460);
+    scrollContainer.scrollTop = 120;
+
+    const scrollToSpy = vi.fn();
+    scrollContainer.scrollTo = scrollToSpy;
+
+    fireEvent.click(screen.getByRole('tab', { name: /选股成果/ }));
+
+    // 460 - 100 + 120 = 480：滚到 TAB 条那一行
+    await waitFor(() => {
+      expect(scrollToSpy).toHaveBeenCalledWith({ top: 480, behavior: 'smooth' });
+    });
+    // 模块是替换显示的：点过的 TAB 变为选中态
+    expect(screen.getByRole('tab', { name: /选股成果/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('中控台新增「行业热力图」TAB：切换后才渲染模块并取数（组件自带取数）', async () => {
+    vi.mocked(industryHeatmapApi.get).mockResolvedValue({
+      success: true,
+      data: {
+        tradeDate: '2026-10-08',
+        generatedAt: '2026-10-08T09:00:00Z',
+        minMembers: 3,
+        universeSize: 5112,
+        matchedCount: 4788,
+        unmatchedCount: 324,
+        industryTotal: 83,
+        totalAmountYi: 18200.5,
+        stats: {
+          industryCount: 1,
+          upIndustries: 1,
+          downIndustries: 0,
+          flatIndustries: 0,
+          avgChangePct: 1.25,
+          medianChangePct: 1.25,
+        },
+        industries: [
+          {
+            name: '货币金融服务',
+            changePct: 1.25,
+            memberCount: 42,
+            upCount: 30,
+            downCount: 10,
+            flatCount: 2,
+            amountYi: 512.3,
+            leader: null,
+            laggard: null,
+          },
+        ],
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByTestId('console-tab-bar');
+
+    // 未选中该 TAB 时不渲染、也不取数（模块是替换显示的）
+    expect(screen.queryByTestId('industry-heatmap-panel')).not.toBeInTheDocument();
+    expect(industryHeatmapApi.get).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('tab', { name: /行业热力图/ }));
+
+    expect(await screen.findByTestId('industry-heatmap-panel')).toBeInTheDocument();
+    expect(await screen.findByText('货币金融服务')).toBeInTheDocument();
+    expect(industryHeatmapApi.get).toHaveBeenCalledWith(3);
+  });
+
+  it('中控台 TAB 条不再显示与「开盘前研判」重复的 板块方向 / 庄名单 / 大盘复盘 按钮', async () => {
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByTestId('console-tab-bar');
+
+    // 已下线的重复 TAB：不得再出现（内容已在「开盘前研判」内）
+    expect(screen.queryByRole('tab', { name: /^板块方向$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^庄名单$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^大盘复盘$/ })).not.toBeInTheDocument();
+
+    // 保留的 TAB 仍在
+    for (const name of [/开盘前研判/, /行业热力图/, /选股成果/, /T\+0监控/, /T\+0预测/, /量化雷达/, /模拟盘/]) {
+      expect(screen.getByRole('tab', { name })).toBeInTheDocument();
+    }
+  });
+
+  it('定位 T+0 监控矩阵：先切到「T+0监控」TAB，再滚动定位（否则模块未渲染、定位会失效）', async () => {
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    const scrollContainer = await screen.findByTestId('home-dashboard-scroll');
+    const scrollToSpy = vi.fn();
+    scrollContainer.scrollTo = scrollToSpy;
+
+    // 默认已停在「T+0监控」（2026-10-10 起）；为复现"矩阵未渲染"的前提，
+    // 先切到「开盘前研判」，再由 markT0Nav 触发切回 T+0 + 定位。
+    expect(screen.getByRole('tab', { name: /T\+0监控/ })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: /开盘前研判/ }));
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /开盘前研判/ })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    await act(async () => {
+      useStockPoolStore.getState().markT0Nav();
+    });
+
+    // ① 先切 TAB
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /T\+0监控/ })).toHaveAttribute('aria-selected', 'true');
+    });
+    // ② 再定位（锚点在模块渲染后才存在，这正是旧实现静默失效的地方）
+    await waitFor(() => {
+      expect(scrollToSpy).toHaveBeenCalled();
+    });
+  });
+
+  it('中控台顶部标识正在浏览的个股，并渲染同名浅水印', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('趋势维持强势');
+
+    const badge = screen.getByTestId('console-current-stock');
+    expect(badge).toHaveTextContent('正在浏览');
+    expect(badge).toHaveTextContent('贵州茅台');
+    expect(badge).toHaveTextContent('600519');
+    // title 已迁移为 Tooltip 组件：改为悬停后断言主题化气泡
+    expect(badge).not.toHaveAttribute('title');
+    fireEvent.mouseOver(badge);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('正在浏览：贵州茅台 600519');
+
+    const watermark = screen.getByTestId('console-stock-watermark');
+    expect(watermark).toHaveTextContent('贵州茅台 600519');
+    // 默认带「甲乙分析」文字前缀（可在设置里自定义或关闭）
+    expect(screen.getAllByTestId('console-stock-watermark-item')[0].textContent).toBe('甲乙分析 贵州茅台 600519');
+    // 水印只做视觉标识：不进无障碍树、不拦截交互
+    expect(watermark).toHaveAttribute('aria-hidden', 'true');
+    expect(watermark.className).toContain('pointer-events-none');
+    expect(watermark.className).toContain('select-none');
+    // 顶层浮层：盖在中控台内容之上（z-40），父级 isolate 把层级锁在中控台内部
+    expect(watermark.className).toContain('z-40');
+    expect(watermark.className).not.toContain('-z-10');
+    expect(watermark.parentElement?.className).toContain('isolate');
+    // 桌面端、窄屏与移动端都要显示（不能是 hidden lg:flex 那种只在桌面端可见）
+    expect(watermark.classList.contains('hidden')).toBe(false);
+    expect(watermark.classList.contains('flex')).toBe(true);
+    // 字号带 length: 类型提示，否则 Tailwind 会把 text-[var(...)] 当成颜色
+    expect(screen.getAllByTestId('console-stock-watermark-item')[0].className).toContain(
+      'lg:text-[length:var(--console-wm-size)]',
+    );
+    // 默认铺满整块中控台：绝对定位覆盖整个区域 + 复制多份
+    expect(watermark.className).toContain('absolute');
+    expect(watermark.className).toContain('inset-0');
+    expect(watermark).toHaveAttribute('data-repeat', 'true');
+    expect(screen.getAllByTestId('console-stock-watermark-item').length).toBeGreaterThan(1);
+  });
+
+  it('中控台水印跟随设置：可关闭、可只在中间显示一处', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+
+    useUIStore.getState().setConsoleWatermark({ repeat: false });
+    const first = render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('趋势维持强势');
+
+    const single = screen.getByTestId('console-stock-watermark');
+    expect(single).toHaveAttribute('data-repeat', 'false');
+    expect(screen.getAllByTestId('console-stock-watermark-item')).toHaveLength(1);
+
+    // 设置里关掉水印后，顶部「正在浏览」标识仍在，但水印层不再渲染
+    act(() => {
+      useUIStore.getState().setConsoleWatermark({ enabled: false });
+    });
+    expect(screen.queryByTestId('console-stock-watermark')).not.toBeInTheDocument();
+    expect(screen.getByTestId('console-current-stock')).toBeInTheDocument();
+
+    first.unmount();
+    useUIStore.getState().resetConsoleWatermark();
+  });
+
+  it('中控台水印的文字前缀可自定义、可单独关闭', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+
+    useUIStore.getState().setConsoleWatermark({ prefix: '自选股' });
+    const view = render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('趋势维持强势');
+
+    expect(screen.getAllByTestId('console-stock-watermark-item')[0].textContent).toBe('自选股 贵州茅台 600519');
+
+    // 关掉前缀后只剩个股名，文案本身仍保留在设置里
+    act(() => {
+      useUIStore.getState().setConsoleWatermark({ prefixEnabled: false });
+    });
+    expect(screen.getAllByTestId('console-stock-watermark-item')[0].textContent).toBe('贵州茅台 600519');
+    expect(useUIStore.getState().consoleWatermark.prefix).toBe('自选股');
+
+    view.unmount();
+    useUIStore.getState().resetConsoleWatermark();
+  });
+
+  it('大盘复盘报告中不显示个股「正在浏览」标识与水印', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [marketReviewHistoryItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(marketReviewHistoryReport);
+    vi.mocked(historyApi.getMarkdown).mockResolvedValue([
+      '# 大盘复盘详情',
+      '',
+      '## 市场情绪与赚钱效应',
+      '',
+      '**赚钱效应** 改善',
+    ].join('\n'));
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('大盘复盘摘要');
+
+    expect(screen.queryByTestId('console-current-stock')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('console-stock-watermark')).not.toBeInTheDocument();
+  });
+
+  it('缺少个股名称时退化为仅显示代码', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue({
+      ...historyReport,
+      meta: { ...historyReport.meta, stockName: undefined },
+    });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('趋势维持强势');
+
+    const badge = screen.getByTestId('console-current-stock');
+    expect(badge).toHaveTextContent('600519');
+    expect(badge).not.toHaveAttribute('title');
+    fireEvent.mouseOver(badge);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('正在浏览：600519');
+    expect(screen.getByTestId('console-stock-watermark')).toHaveTextContent('600519');
   });
 
 });

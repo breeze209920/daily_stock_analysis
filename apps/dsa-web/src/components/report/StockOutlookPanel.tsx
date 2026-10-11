@@ -25,6 +25,9 @@ import {
   type StockOutlook,
 } from '../../utils/stockOutlook';
 import { Tooltip } from '../common';
+import { industryHeatmapApi } from '../../api/industryHeatmap';
+import { jiayiScoreApi } from '../../api/jiayiScore';
+import { newsLinkApi } from '../../api/newsLink';
 
 interface StockOutlookPanelProps {
   stockCode?: string;
@@ -34,6 +37,8 @@ interface StockOutlookPanelProps {
   kronosForecast?: ForecastSummary;
   currentPrice?: number;
   changePct?: number;
+  /** 交易所/东财行业名：用于把行业热力图的当日涨跌对到该股所属行业（与个股栏分类同源） */
+  industryName?: string;
 }
 
 const IMPACT_CLASS: Record<OutlookImpact, string> = {
@@ -71,6 +76,16 @@ const DimensionBar: React.FC<{ item: OutlookDimension }> = ({ item }) => (
       <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-secondary-text">
         <span className={IMPACT_CLASS[item.impact]}>{DIMENSION_ICONS[item.key]}</span>
         <span className="truncate">{item.label}</span>
+        {/* 计权与否必须看得见：面板展示 10 维，但方向分只由计权维（按可用项归一化）决定 */}
+        <span
+          className={`shrink-0 rounded px-1 py-px text-[8px] font-bold ${
+            item.counted
+              ? 'bg-primary/10 text-primary'
+              : 'bg-border/40 text-muted-text'
+          }`}
+        >
+          {item.counted ? `权重 ${Math.round(item.weight * 100)}%` : '仅展示'}
+        </span>
       </span>
       <span className={`font-mono text-[11px] font-bold ${IMPACT_CLASS[item.impact]}`}>
         {item.score}
@@ -190,6 +205,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
   kronosForecast,
   currentPrice,
   changePct,
+  industryName,
 }) => {
   const { data: marketQuant, isLoading: isMarketQuantLoading } = useSWR(
     stockCode ? ['market-quant-stock-outlook', stockCode] : null,
@@ -200,6 +216,35 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
       shouldRetryOnError: false,
     },
   );
+  // ── 打通「未覆盖」的维度：行业（热力图同源）/ 估值（甲乙快照）/ 新闻（个股新闻信号）──
+  // 与个股栏分类 chip 用同一个 SWR key，命中同一份热力图缓存，两处读同一种红绿。
+  // 带 code 拉一次热力图：顺带回传该股所属行业（后端用同一份 code→industry 词典，纯读）。
+  // 这是「行业板块」维度此前"数据未覆盖"的唯一可读来源。
+  const { data: heatmap } = useSWR(
+    stockCode ? ['outlook-industry-heatmap', stockCode] : null,
+    async () => (await industryHeatmapApi.get(3, undefined, stockCode!)).data ?? null,
+    { refreshInterval: 5 * 60_000, revalidateOnFocus: false, errorRetryCount: 1 },
+  );
+  const { data: scoreItem } = useSWR(
+    stockCode ? ['outlook-jiayi-score', stockCode] : null,
+    async () => {
+      const lookup = await jiayiScoreApi.getStocks([stockCode!]);
+      return lookup.items?.[stockCode!] ?? null;
+    },
+    { refreshInterval: 15 * 60 * 1000, revalidateOnFocus: false, shouldRetryOnError: false },
+  );
+  const { data: newsSignal } = useSWR(
+    stockCode ? ['outlook-news-signal', stockCode] : null,
+    async () => (await newsLinkApi.getStockSignal(stockCode!)).data ?? null,
+    { refreshInterval: 15 * 60 * 1000, revalidateOnFocus: false, shouldRetryOnError: false },
+  );
+  const industryChanges = React.useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const item of heatmap?.industries ?? []) {
+      if (item?.name && Number.isFinite(Number(item.changePct))) map[item.name] = Number(item.changePct);
+    }
+    return map;
+  }, [heatmap]);
   const outlook = React.useMemo(() => buildStockOutlook({
     summary,
     strategy,
@@ -210,7 +255,31 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
     marketQuant,
     currentPrice,
     changePct,
-  }), [changePct, currentPrice, details, kronosForecast, marketQuant, strategy, summary]);
+    industryName: industryName ?? heatmap?.stockIndustry?.industry ?? undefined,
+    industryChanges,
+    fundamentals: scoreItem?.fundamentals
+      ? {
+        pe: scoreItem.fundamentals.peTtm ?? scoreItem.fundamentals.pe ?? undefined,
+        pb: scoreItem.fundamentals.pb ?? undefined,
+        roe: scoreItem.fundamentals.roe ?? undefined,
+      }
+      : undefined,
+    newsSignal: newsSignal
+      ? { impact: newsSignal.news_impact, count: newsSignal.news_count, stance: newsSignal.stance, explanation: newsSignal.explanation }
+      : undefined,
+  }), [
+    changePct,
+    currentPrice,
+    details,
+    kronosForecast,
+    marketQuant,
+    strategy,
+    summary,
+    industryName,
+    industryChanges,
+    scoreItem,
+    newsSignal,
+  ]);
   const standard = outlook.marketStandard;
   const standardTone = standard.strictOpportunity
     ? 'border-danger/30 bg-danger/5 text-danger'
@@ -397,7 +466,13 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
         <div className="mb-3 flex items-center gap-2">
           <BarChart3 className="h-4 w-4 text-primary" />
           <span className="text-xs font-semibold text-foreground">多维市场数据整合</span>
-          <span className="text-[9px] text-muted-text">分数越高，对未来方向越支持</span>
+          {/* 口径写清楚：方向分 = 计权维度按"有数据的那些"归一化；波动/成交额/估值只作风险与质量标签 */}
+          <span className="text-[9px] text-muted-text">
+            方向分仅由计权维度按「已有数据的那些」归一化得出（缺口降权，不用 50 分替它们投票）
+          </span>
+          <span className="ml-auto shrink-0 rounded-full border border-border/50 bg-background/50 px-2 py-0.5 text-[9px] text-muted-text">
+            方向维已用 {outlook.usableDimensionCount}/{outlook.countedDimensionCount} · 覆盖 {outlook.directionCoverage}%
+          </span>
         </div>
         <div className="grid gap-x-5 gap-y-3 md:grid-cols-2 xl:grid-cols-3">
           {outlook.dimensions.map((item) => (

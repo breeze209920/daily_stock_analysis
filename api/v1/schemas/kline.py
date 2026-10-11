@@ -10,6 +10,12 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
+class ChipPricePoint(BaseModel):
+    """单个价格档位的筹码占比"""
+    price: float = Field(..., description="价格（桶中心）")
+    ratio: float = Field(..., description="该价位筹码占比(0-1)，全档位归一化和≈1")
+
+
 class ChipDistributionInfo(BaseModel):
     """筹码分布摘要（用于 K 线图叠加显示）"""
     avg_cost: Optional[float] = Field(None, description="平均持仓成本")
@@ -24,6 +30,7 @@ class ChipDistributionInfo(BaseModel):
     main_force_trend: Optional[str] = Field(None, description="主力持仓动向：accumulating/distributing/neutral")
     main_force_desc: Optional[str] = Field(None, description="主力持仓动向描述")
     main_force_score: Optional[float] = Field(None, description="主力动向评分：-1（派发）~ +1（吸筹）")
+    distribution: Optional[List[ChipPricePoint]] = Field(None, description="筹码分布直方图（价格→占比），用于 K 线图右侧叠加")
 
 class KLineBar(BaseModel):
     """单根 K 线数据"""

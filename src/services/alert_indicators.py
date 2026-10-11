@@ -60,15 +60,16 @@ def normalize_indicator_parameters(alert_type: str, parameters: Dict[str, Any]) 
         }
         return _ensure_required_bars_fetchable(alert_type, normalized)
     if alert_type == "macd_cross":
-        fast_period = _int_in_range(parameters.get("fast_period"), "fast_period", default=12)
-        slow_period = _int_in_range(parameters.get("slow_period"), "slow_period", default=26)
+        # 默认参数已锁定 10-20-7（与 src.utils.indicators.macd 一致）
+        fast_period = _int_in_range(parameters.get("fast_period"), "fast_period", default=10)
+        slow_period = _int_in_range(parameters.get("slow_period"), "slow_period", default=20)
         if fast_period >= slow_period:
             raise ValueError("fast_period must be < slow_period")
         normalized = {
             "direction": _direction(parameters.get("direction"), CROSS_DIRECTIONS, default="bullish_cross"),
             "fast_period": fast_period,
             "slow_period": slow_period,
-            "signal_period": _int_in_range(parameters.get("signal_period"), "signal_period", default=9),
+            "signal_period": _int_in_range(parameters.get("signal_period"), "signal_period", default=7),
         }
         return _ensure_required_bars_fetchable(alert_type, normalized)
     if alert_type == "kdj_cross":

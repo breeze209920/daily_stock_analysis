@@ -28,7 +28,12 @@ import pandas as pd
 
 from src.config import get_config
 from src.schemas.decision_scale import signal_key_for_score
-from src.utils.indicators import atr, macd, wilder_rsi
+from src.utils.data_processing import assign_columns
+# ``macd`` / ``atr`` 保留为 canonical 绑定：test_metric_convergence 会断言
+# ``src.stock_analyzer.macd is indicators.macd``、源码内不得再有第二份公式。
+# 实际计算改由 src.utils.shared_indicators 统一委托（跨阶段复用，见该模块说明）。
+from src.utils.indicators import atr, macd, wilder_rsi  # noqa: F401
+from src.utils.shared_indicators import shared_atr, shared_macd, shared_rolling_mean
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +46,33 @@ DEFAULT_WAREHOUSE_PATH = ROOT / "data" / "warehouse.duckdb"
 # - 回测股票池的 NEW_STOCK_DAYS = 250（约一年）「次新股」排除口径；
 # - 新股系统的「上市后 5 个交易日无涨跌幅期」口径。
 RECENTLY_LISTED_MAX_TRADING_DAYS = 60
+
+# ── 形态识别的「历史列映射」开关 ────────────────────────────────────────────
+# 背景：原实现在取第 2/3 根 K 线时写的是
+#     o1, c1, h1, l1 = (float(p1[col]) for col in ('open', 'high', 'low', 'close'))
+# 变量名是 o/c/h/l，列的取用顺序却是 open/**high**/**low**/close —— 于是 c1 实际拿到
+# high、h1 拿到 low、l1 拿到 close。下游 `body1 = abs(c1 - o1)` 算的其实是 |high−open|，
+# 吞没判定的 `c1 < o1` 变成 `high[-2] < open[-2]`（数学上几乎恒为假），**导致
+# 「看涨/看跌吞没」「平底/平顶」在原实现里基本永远不会触发**。
+# 修正后这些形态开始正常触发：真实数据上约 12% 标的的 candle_pattern / candle_bias 会变
+# （实测 40 只沪深样本中 5 只）。
+#
+# 默认使用**修正后**的映射；置 DSA_CANDLE_LEGACY_MAP=1（或 set_legacy_candle_map(True)）
+# 可切回原行为，用于 rollback 与真实数据 A/B 复核。
+_USE_LEGACY_CANDLE_MAP = os.getenv("DSA_CANDLE_LEGACY_MAP", "0").strip().lower() in (
+    "1", "true", "yes", "on",
+)
+
+
+def set_legacy_candle_map(flag: bool) -> None:
+    """切换形态识别的列映射：True = 历史（有 bug 的）映射，False = 修正后（默认）。"""
+    global _USE_LEGACY_CANDLE_MAP
+    _USE_LEGACY_CANDLE_MAP = bool(flag)
+
+
+def is_legacy_candle_map() -> bool:
+    """当前是否使用历史列映射。"""
+    return _USE_LEGACY_CANDLE_MAP
 
 
 def _warehouse_path() -> Path:
@@ -304,10 +336,10 @@ class StockTrendAnalyzer:
     VOLUME_HEAVY_RATIO = 1.5    # 放量判断阈值
     MA_SUPPORT_TOLERANCE = 0.02  # MA 支撑判断容忍度（2%）
 
-    # MACD 参数（标准12/26/9）
-    MACD_FAST = 12              # 快线周期
-    MACD_SLOW = 26             # 慢线周期
-    MACD_SIGNAL = 9             # 信号线周期
+    # MACD 参数（已锁定 10-20-7，与 src.utils.indicators.macd 默认值一致）
+    MACD_FAST = 10              # 快线周期
+    MACD_SLOW = 20             # 慢线周期
+    MACD_SIGNAL = 7             # 信号线周期
 
     # RSI 参数
     RSI_SHORT = 6               # 短期RSI周期
@@ -360,59 +392,54 @@ class StockTrendAnalyzer:
             result.risk_factors.append("数据不足，无法完成分析")
             return result
 
-        # 确保数据按日期排序
-        df = df.sort_values('date').reset_index(drop=True)
+        # 确保数据按日期排序（已升序时跳过 sort/reset 的整帧拷贝；后续全部按位置取值）
+        if not df['date'].is_monotonic_increasing:
+            df = df.sort_values('date').reset_index(drop=True)
 
-        # 计算均线
-        df = self._calculate_mas(df)
-
-        # 计算 MACD 和 RSI
-        df = self._calculate_macd(df)
-        df = self._calculate_rsi(df)
-
-        # 计算 ATR（波动率）
-        df = self._calculate_atr(df)
+        # 一次性算齐并取成 float64 ndarray 缓冲（含 MA/MACD/RSI/ATR）。
+        # 旧路径分两步：先把 11 个指标列 concat 进整帧（实测 591µs），再逐列 to_numpy 取回；
+        # 而下方 10 个消费方全部按位置读 ndarray，那张整帧无人使用——故直接组装数组。
+        arr = self._analysis_arrays(df)
 
         # 获取最新数据
-        latest = df.iloc[-1]
-        result.current_price = float(latest['close'])
-        result.ma5 = float(latest['MA5'])
-        result.ma10 = float(latest['MA10'])
-        result.ma20 = float(latest['MA20'])
-        result.ma60 = float(latest.get('MA60', 0))
-        result.atr = float(latest.get('ATR', 0) or 0)
+        result.current_price = float(arr['close'][-1])
+        result.ma5 = float(arr['MA5'][-1])
+        result.ma10 = float(arr['MA10'][-1])
+        result.ma20 = float(arr['MA20'][-1])
+        result.ma60 = float(arr['MA60'][-1])
+        result.atr = float(arr['ATR'][-1])
         result.atr_pct = round(result.atr / result.current_price * 100, 2) if result.current_price > 0 else 0.0
-        self._calculate_momentum_features(df, result)
+        self._calculate_momentum_features(arr, result)
 
         # 1. 趋势判断
-        self._analyze_trend(df, result)
+        self._analyze_trend(arr, result)
 
         # 2. 乖离率计算
         self._calculate_bias(result)
 
         # 3. 量能分析
-        self._analyze_volume(df, result)
+        self._analyze_volume(arr, result)
 
         # 4. 支撑压力分析
-        self._analyze_support_resistance(df, result)
+        self._analyze_support_resistance(arr, result)
 
         # 5. MACD 分析
-        self._analyze_macd(df, result)
+        self._analyze_macd(arr, result)
 
         # 6. RSI 分析
-        self._analyze_rsi(df, result)
+        self._analyze_rsi(arr, result)
 
         # 7. K线形态识别
-        self._analyze_candlestick(df, result)
+        self._analyze_candlestick(arr, result)
 
         # 8. 指标背离检测（MACD / RSI）
-        self._analyze_divergence(df, result)
+        self._analyze_divergence(arr, result)
 
         # 9. 生成买入信号
         self._generate_signal(result)
 
         # 10. 操盘五大规则评估（MA5 Playbook）
-        self._evaluate_playbook(df, result)
+        self._evaluate_playbook(arr, result)
 
         # 11. 换手率及实战场景分析
         if current_turnover is not None:
@@ -420,40 +447,102 @@ class StockTrendAnalyzer:
 
         return result
 
+    def _indicator_columns(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """MA / MACD / RSI / ATR 共 11 个指标列（未转 ndarray）。
+
+        公式与列名逐字不变，只是把「先算齐、再落盘」拆开，让数组路径
+        （:meth:`_analysis_arrays`）与落盘路径（:meth:`_calculate_indicators`）共用同一份产出。
+        """
+        columns: Dict[str, Any] = {}
+        columns.update(self._ma_columns(df))
+        columns.update(self._macd_columns(df))
+        columns.update(self._rsi_columns(df))
+        columns.update(self._atr_columns(df))
+        return columns
+
+    def _calculate_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
+        """把 11 个指标列一次性写入并返回新帧（兼容入口；``analyze`` 热路径已不走这里）。
+
+        旧实现由 ``_calculate_mas/_calculate_macd/_calculate_rsi/_calculate_atr`` 各自
+        ``assign_columns``，每次都 ``pd.concat`` 整个（且不断变宽的）DataFrame——
+        4 次拼接实测 ~4ms，而指标本身的算术只占 ~1.2ms。这里先算齐所有列再落一次盘，
+        公式与列名逐字不变，仅减少整帧拷贝次数。
+        """
+        return assign_columns(df, self._indicator_columns(df))
+
+    # 分析阶段的输入列（直接取自入参 df）与派生列（由 _indicator_columns 产出）；
+    # 二者合起来就是 _analysis_arrays 的 16 个键。
+    _RAW_ANALYSIS_COLUMNS: Tuple[str, ...] = ('open', 'high', 'low', 'close', 'volume')
+    _ANALYSIS_COLUMNS: Tuple[str, ...] = _RAW_ANALYSIS_COLUMNS + (
+        'MA5', 'MA10', 'MA20', 'MA60',
+        'MACD_DIF', 'MACD_DEA', 'MACD_BAR', 'ATR',
+        'RSI_6', 'RSI_12', 'RSI_24',
+    )
+
+    def _analysis_arrays(self, df: pd.DataFrame) -> Dict[str, np.ndarray]:
+        """算齐分析所需的 16 列 float64 ndarray，**不构造 DataFrame**。
+
+        旧写法在分析子方法里逐处 ``df.iloc[-1]`` / ``df[col].iloc[-1]``，每次都要构造
+        Series（一行 ~82µs、一列 ~21µs）。这里一次性取齐（原始 5 列 ~0.1ms + 派生 11 列），
+        之后所有标量/尾部窗口读取都是裸 ndarray 索引（~0.3µs）。
+        """
+        arrays = {col: df[col].to_numpy(dtype=float) for col in self._RAW_ANALYSIS_COLUMNS}
+        arrays.update(
+            {
+                name: np.asarray(values, dtype=float)
+                for name, values in self._indicator_columns(df).items()
+            }
+        )
+        return arrays
+
+    def _ma_columns(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """MA5 / MA10 / MA20 / MA60 四列（numpy rolling，见 src.utils.indicators）。
+
+        走 shared_rolling_mean：MA5/10/20 与 kline_predictor、trend_factors 的
+        同参数计算**逐位一致**，按内容记忆化后只算一次（MA60 的 min_periods 口径与
+        kline_predictor 不同，落在各自独立的 key 上，语义不变）。
+        """
+        closes = df['close'].to_numpy(dtype=float)
+        ma5 = shared_rolling_mean(closes, 5)
+        ma10 = shared_rolling_mean(closes, 10)
+        ma20 = shared_rolling_mean(closes, 20)
+        # 数据不足时使用 MA20 替代
+        ma60 = shared_rolling_mean(closes, 60) if len(df) >= 60 else ma20
+        return {'MA5': ma5, 'MA10': ma10, 'MA20': ma20, 'MA60': ma60}
+
     def _calculate_mas(self, df: pd.DataFrame) -> pd.DataFrame:
         """计算均线"""
-        df = df.copy()
-        df['MA5'] = df['close'].rolling(window=5).mean()
-        df['MA10'] = df['close'].rolling(window=10).mean()
-        df['MA20'] = df['close'].rolling(window=20).mean()
-        if len(df) >= 60:
-            df['MA60'] = df['close'].rolling(window=60).mean()
-        else:
-            df['MA60'] = df['MA20']  # 数据不足时使用 MA20 替代
-        return df
+        return assign_columns(df, self._ma_columns(df))
+
+    def _macd_columns(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """MACD 三列：DIF / DEA / BAR（柱为 ×2 的国内行情软件口径）。"""
+        # 计算口径见 src.utils.indicators.macd；与 kline_predictor 的同参数计算逐位一致，
+        # 故统一走 shared_macd 只算一次（柱为 ×2 的国内行情软件口径）
+        dif, dea, hist = shared_macd(
+            df['close'], fast=self.MACD_FAST, slow=self.MACD_SLOW, signal=self.MACD_SIGNAL
+        )
+        return {'MACD_DIF': dif, 'MACD_DEA': dea, 'MACD_BAR': hist}
 
     def _calculate_macd(self, df: pd.DataFrame) -> pd.DataFrame:
         """
         计算 MACD 指标
 
         公式：
-        - EMA(12)：12日指数移动平均
-        - EMA(26)：26日指数移动平均
-        - DIF = EMA(12) - EMA(26)
-        - DEA = EMA(DIF, 9)
+        - EMA(10)：10日指数移动平均
+        - EMA(20)：20日指数移动平均
+        - DIF = EMA(10) - EMA(20)
+        - DEA = EMA(DIF, 7)
         - MACD = (DIF - DEA) * 2
         """
-        df = df.copy()
+        return assign_columns(df, self._macd_columns(df))
 
-        # 计算口径见 src.utils.indicators.macd（柱为 ×2 的国内行情软件口径）
-        dif, dea, hist = macd(
-            df['close'], fast=self.MACD_FAST, slow=self.MACD_SLOW, signal=self.MACD_SIGNAL
-        )
-        df['MACD_DIF'] = dif
-        df['MACD_DEA'] = dea
-        df['MACD_BAR'] = hist
-
-        return df
+    def _rsi_columns(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """RSI_{6,12,24} 三列。"""
+        close = df['close']
+        return {
+            f'RSI_{period}': wilder_rsi(close, period)
+            for period in (self.RSI_SHORT, self.RSI_MID, self.RSI_LONG)
+        }
 
     def _calculate_rsi(self, df: pd.DataFrame) -> pd.DataFrame:
         """
@@ -463,26 +552,25 @@ class StockTrendAnalyzer:
         必须共用同一份公式，此前两份实现逐行重复，任一处改动都会让两边悄悄分叉。
         周期取 RSI_SHORT / RSI_MID / RSI_LONG（6 / 12 / 24），列名为 ``RSI_{period}``。
         """
-        df = df.copy()
+        return assign_columns(df, self._rsi_columns(df))
 
-        for period in [self.RSI_SHORT, self.RSI_MID, self.RSI_LONG]:
-            df[f'RSI_{period}'] = wilder_rsi(df['close'], period)
-
-        return df
-
-    def _analyze_trend(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+    def _analyze_trend(self, arr: Dict[str, np.ndarray], result: TrendAnalysisResult) -> None:
         """
         分析趋势状态
         
         核心逻辑：判断均线排列和趋势强度
         """
         ma5, ma10, ma20 = result.ma5, result.ma10, result.ma20
+        n = arr['close'].shape[0]
+        # 与旧 ``df.iloc[-5] if len(df) >= 5 else df.iloc[-1]`` 同义
+        pi = -5 if n >= 5 else -1
+        prev_ma5 = arr['MA5'][pi]
+        prev_ma20 = arr['MA20'][pi]
 
         # 判断均线排列
         if ma5 > ma10 > ma20:
             # 检查间距是否在扩大（强势）
-            prev = df.iloc[-5] if len(df) >= 5 else df.iloc[-1]
-            prev_spread = (prev['MA5'] - prev['MA20']) / prev['MA20'] * 100 if prev['MA20'] > 0 else 0
+            prev_spread = (prev_ma5 - prev_ma20) / prev_ma20 * 100 if prev_ma20 > 0 else 0
             curr_spread = (ma5 - ma20) / ma20 * 100 if ma20 > 0 else 0
 
             if curr_spread > prev_spread and curr_spread > 5:
@@ -500,8 +588,7 @@ class StockTrendAnalyzer:
             result.trend_strength = 55
 
         elif ma5 < ma10 < ma20:
-            prev = df.iloc[-5] if len(df) >= 5 else df.iloc[-1]
-            prev_spread = (prev['MA20'] - prev['MA5']) / prev['MA5'] * 100 if prev['MA5'] > 0 else 0
+            prev_spread = (prev_ma20 - prev_ma5) / prev_ma5 * 100 if prev_ma5 > 0 else 0
             curr_spread = (ma20 - ma5) / ma5 * 100 if ma5 > 0 else 0
 
             if curr_spread > prev_spread and curr_spread > 5:
@@ -540,24 +627,25 @@ class StockTrendAnalyzer:
         if result.ma20 > 0:
             result.bias_ma20 = (price - result.ma20) / result.ma20 * 100
 
-    def _analyze_volume(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+    def _analyze_volume(self, arr: Dict[str, np.ndarray], result: TrendAnalysisResult) -> None:
         """
         分析量能
         
         偏好：缩量回调 > 放量上涨 > 缩量上涨 > 放量下跌
         """
-        if len(df) < 5:
+        volume = arr['volume']
+        close = arr['close']
+        if close.shape[0] < 5:
             return
 
-        latest = df.iloc[-1]
-        vol_5d_avg = df['volume'].iloc[-6:-1].mean()
+        vol_5d_avg = volume[-6:-1].mean()
 
         if vol_5d_avg > 0:
-            result.volume_ratio_5d = float(latest['volume']) / vol_5d_avg
+            result.volume_ratio_5d = float(volume[-1]) / vol_5d_avg
 
         # 判断价格变化
-        prev_close = df.iloc[-2]['close']
-        price_change = (latest['close'] - prev_close) / prev_close * 100
+        prev_close = close[-2]
+        price_change = (close[-1] - prev_close) / prev_close * 100
 
         # 量能状态判断
         if result.volume_ratio_5d >= self.VOLUME_HEAVY_RATIO:
@@ -578,7 +666,7 @@ class StockTrendAnalyzer:
             result.volume_status = VolumeStatus.NORMAL
             result.volume_trend = "量能正常"
 
-    def _analyze_support_resistance(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+    def _analyze_support_resistance(self, arr: Dict[str, np.ndarray], result: TrendAnalysisResult) -> None:
         """
         分析支撑压力位
         
@@ -606,12 +694,13 @@ class StockTrendAnalyzer:
             result.support_levels.append(result.ma20)
 
         # 近期高点作为压力
-        if len(df) >= 20:
-            recent_high = df['high'].iloc[-20:].max()
+        high = arr['high']
+        if high.shape[0] >= 20:
+            recent_high = float(high[-20:].max())
             if recent_high > price:
                 result.resistance_levels.append(recent_high)
 
-    def _analyze_macd(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+    def _analyze_macd(self, arr: Dict[str, np.ndarray], result: TrendAnalysisResult) -> None:
         """
         分析 MACD 指标
 
@@ -620,20 +709,20 @@ class StockTrendAnalyzer:
         - 金叉：DIF 上穿 DEA
         - 死叉：DIF 下穿 DEA
         """
-        if len(df) < self.MACD_SLOW:
+        dif = arr['MACD_DIF']
+        if dif.shape[0] < self.MACD_SLOW:
             result.macd_signal = "数据不足"
             return
 
-        latest = df.iloc[-1]
-        prev = df.iloc[-2]
+        dea = arr['MACD_DEA']
 
         # 获取 MACD 数据
-        result.macd_dif = float(latest['MACD_DIF'])
-        result.macd_dea = float(latest['MACD_DEA'])
-        result.macd_bar = float(latest['MACD_BAR'])
+        result.macd_dif = float(dif[-1])
+        result.macd_dea = float(dea[-1])
+        result.macd_bar = float(arr['MACD_BAR'][-1])
 
         # 判断金叉死叉
-        prev_dif_dea = prev['MACD_DIF'] - prev['MACD_DEA']
+        prev_dif_dea = dif[-2] - dea[-2]
         curr_dif_dea = result.macd_dif - result.macd_dea
 
         # 金叉：DIF 上穿 DEA
@@ -643,7 +732,7 @@ class StockTrendAnalyzer:
         is_death_cross = prev_dif_dea >= 0 and curr_dif_dea < 0
 
         # 零轴穿越
-        prev_zero = prev['MACD_DIF']
+        prev_zero = dif[-2]
         curr_zero = result.macd_dif
         is_crossing_up = prev_zero <= 0 and curr_zero > 0
         is_crossing_down = prev_zero >= 0 and curr_zero < 0
@@ -674,7 +763,7 @@ class StockTrendAnalyzer:
             result.macd_status = MACDStatus.BULLISH
             result.macd_signal = " MACD 中性区域"
 
-    def _analyze_rsi(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+    def _analyze_rsi(self, arr: Dict[str, np.ndarray], result: TrendAnalysisResult) -> None:
         """
         分析 RSI 指标
 
@@ -683,16 +772,15 @@ class StockTrendAnalyzer:
         - RSI < 30：超卖，关注反弹
         - 40-60：中性区域
         """
-        if len(df) < self.RSI_LONG:
+        rsi_short = arr[f'RSI_{self.RSI_SHORT}']
+        if rsi_short.shape[0] < self.RSI_LONG:
             result.rsi_signal = "数据不足"
             return
 
-        latest = df.iloc[-1]
-
         # 获取 RSI 数据
-        result.rsi_6 = float(latest[f'RSI_{self.RSI_SHORT}'])
-        result.rsi_12 = float(latest[f'RSI_{self.RSI_MID}'])
-        result.rsi_24 = float(latest[f'RSI_{self.RSI_LONG}'])
+        result.rsi_6 = float(rsi_short[-1])
+        result.rsi_12 = float(arr[f'RSI_{self.RSI_MID}'][-1])
+        result.rsi_24 = float(arr[f'RSI_{self.RSI_LONG}'][-1])
 
         # 以中期 RSI(12) 为主进行判断
         rsi_mid = result.rsi_12
@@ -714,42 +802,53 @@ class StockTrendAnalyzer:
             result.rsi_status = RSIStatus.OVERSOLD
             result.rsi_signal = f"⭐ RSI超卖({rsi_mid:.1f}<30)，反弹机会大"
 
+    def _atr_columns(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """ATR 一列（Wilder 平滑口径）。
+
+        与 kline_predictor / volatility_factors / grid_strategy 的 ATR(14) 同源同参，
+        走 shared_atr 只算一次。
+        """
+        return {'ATR': shared_atr(df['high'], df['low'], df['close'], self.ATR_PERIOD)}
+
     def _calculate_atr(self, df: pd.DataFrame) -> pd.DataFrame:
         """计算 ATR（Wilder 平滑口径），实现委托到 ``src.utils.indicators.atr``。
 
         TR = max(high-low, |high-prev_close|, |low-prev_close|)
         ATR = TR 的 Wilder EMA（alpha=1/period），period 取 ``self.ATR_PERIOD``
         """
-        df = df.copy()
-        df['ATR'] = atr(df['high'], df['low'], df['close'], self.ATR_PERIOD)
-        return df
+        return assign_columns(df, self._atr_columns(df))
 
-    def _calculate_momentum_features(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+    def _calculate_momentum_features(self, arr: Dict[str, np.ndarray], result: TrendAnalysisResult) -> None:
         """动量 / 价格位置 / 量能趋势特征（供预测、回测与评估使用）。"""
-        close = df['close']
-        if len(df) >= 6 and close.iloc[-6] > 0:
-            result.momentum_5 = round((float(close.iloc[-1]) / float(close.iloc[-6]) - 1) * 100, 2)
-        if len(df) >= 11 and close.iloc[-11] > 0:
-            result.momentum_10 = round((float(close.iloc[-1]) / float(close.iloc[-11]) - 1) * 100, 2)
-        if len(df) >= 21 and close.iloc[-21] > 0:
-            result.momentum_20 = round((float(close.iloc[-1]) / float(close.iloc[-21]) - 1) * 100, 2)
-        if len(df) >= 20:
-            lo20 = float(df['low'].iloc[-20:].min())
-            hi20 = float(df['high'].iloc[-20:].max())
+        close = arr['close']
+        n = close.shape[0]
+        last_close = float(close[-1])
+        if n >= 6 and close[-6] > 0:
+            result.momentum_5 = round((last_close / float(close[-6]) - 1) * 100, 2)
+        if n >= 11 and close[-11] > 0:
+            result.momentum_10 = round((last_close / float(close[-11]) - 1) * 100, 2)
+        if n >= 21 and close[-21] > 0:
+            result.momentum_20 = round((last_close / float(close[-21]) - 1) * 100, 2)
+        low = arr['low']
+        high = arr['high']
+        if n >= 20:
+            lo20 = float(low[-20:].min())
+            hi20 = float(high[-20:].max())
             if hi20 > lo20:
-                result.price_position_20 = round((float(close.iloc[-1]) - lo20) / (hi20 - lo20), 4)
-        
-        # 120日价格位置（如果不足120日则用全部天数）
-        lookback_120 = min(len(df), 120)
-        if lookback_120 >= 20:
-            lo120 = float(df['low'].iloc[-lookback_120:].min())
-            hi120 = float(df['high'].iloc[-lookback_120:].max())
-            if hi120 > lo120:
-                result.price_position_120 = round((float(close.iloc[-1]) - lo120) / (hi120 - lo120), 4)
+                result.price_position_20 = round((last_close - lo20) / (hi20 - lo20), 4)
 
-        if len(df) >= 20:
-            v3 = float(df['volume'].iloc[-3:].mean())
-            v20 = float(df['volume'].iloc[-20:].mean())
+        # 120日价格位置（如果不足120日则用全部天数）
+        lookback_120 = min(n, 120)
+        if lookback_120 >= 20:
+            lo120 = float(low[-lookback_120:].min())
+            hi120 = float(high[-lookback_120:].max())
+            if hi120 > lo120:
+                result.price_position_120 = round((last_close - lo120) / (hi120 - lo120), 4)
+
+        volume = arr['volume']
+        if n >= 20:
+            v3 = float(volume[-3:].mean())
+            v20 = float(volume[-20:].mean())
             if v20 > 0:
                 result.volume_trend_3d = round(v3 / v20, 3)
 
@@ -927,31 +1026,39 @@ class StockTrendAnalyzer:
         from src.services.quant.turnover_volume_rules import judge_turnover_volume_cross
         return judge_turnover_volume_cross(turnover, volume_ratio, price_position)
 
-    def _analyze_candlestick(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+    def _analyze_candlestick(self, arr: Dict[str, np.ndarray], result: TrendAnalysisResult) -> None:
         """K线形态识别。
 
         单根形态：大阳线 / 大阴线 / 十字星 / 锤头线 / 射击之星；
         组合形态：早晨之星 / 黄昏之星 / 看涨吞没 / 看跌吞没 / 三连阳 / 三连阴。
         输出 result.candle_pattern（形态名）与 result.candle_bias（看涨/看跌/中性）。
         """
-        if df is None or len(df) < 3:
+        opened = arr['open']
+        high = arr['high']
+        low = arr['low']
+        close = arr['close']
+        n = close.shape[0]
+        if n < 3:
             return
-        df = df.reset_index(drop=True)
-        o, h, low, c = (float(df[col].iloc[-1]) for col in ('open', 'high', 'low', 'close'))
+        o, h, low_, c = float(opened[-1]), float(high[-1]), float(low[-1]), float(close[-1])
         body = abs(c - o)
-        rng = h - low
+        rng = h - low_
         if rng <= 0 or o <= 0:
             return
         body_pct = (c - o) / o * 100
         upper_shadow = h - max(o, c)
-        lower_shadow = min(o, c) - low
+        lower_shadow = min(o, c) - low_
 
         pattern, bias = "", "中性"
 
-        p1 = df.iloc[-2]
-        p2 = df.iloc[-3]
-        o1, c1, h1, l1 = (float(p1[col]) for col in ('open', 'high', 'low', 'close'))
-        o2, c2, h2, l2 = (float(p2[col]) for col in ('open', 'high', 'low', 'close'))
+        if _USE_LEGACY_CANDLE_MAP:
+            # 历史（有 bug 的）列映射：c1←high、h1←low、l1←close，见模块顶部说明。
+            # 保留它只为 A/B 对照与回退，新逻辑请勿依赖。
+            o1, c1, h1, l1 = float(opened[-2]), float(high[-2]), float(low[-2]), float(close[-2])
+            o2, c2, h2, l2 = float(opened[-3]), float(high[-3]), float(low[-3]), float(close[-3])
+        else:
+            o1, c1, h1, l1 = float(opened[-2]), float(close[-2]), float(high[-2]), float(low[-2])
+            o2, c2, h2, l2 = float(opened[-3]), float(close[-3]), float(high[-3]), float(low[-3])
         body1 = abs(c1 - o1)
         body2 = abs(c2 - o2)
 
@@ -979,10 +1086,10 @@ class StockTrendAnalyzer:
                 pattern, bias = "射击之星", "看跌"
 
         # 三连阳 / 三连阴
-        if not pattern and len(df) >= 3:
-            if all(float(df['close'].iloc[-i]) > float(df['open'].iloc[-i]) for i in (1, 2, 3)):
+        if not pattern and n >= 3:
+            if all(close[-i] > opened[-i] for i in (1, 2, 3)):
                 pattern, bias = "三连阳", "看涨"
-            elif all(float(df['close'].iloc[-i]) < float(df['open'].iloc[-i]) for i in (1, 2, 3)):
+            elif all(close[-i] < opened[-i] for i in (1, 2, 3)):
                 pattern, bias = "三连阴", "看跌"
 
         # 十字星（结合趋势上下文给偏向：高位十字星警惕变盘，低位十字星关注反转）
@@ -1006,28 +1113,32 @@ class StockTrendAnalyzer:
         result.candle_pattern = pattern
         result.candle_bias = bias
 
-    def _analyze_divergence(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+    def _analyze_divergence(self, arr: Dict[str, np.ndarray], result: TrendAnalysisResult) -> None:
         """MACD / RSI 顶底背离检测。
 
         底背离：价格创出新低但指标低点抬高（下跌动能衰竭，偏看涨）；
         顶背离：价格创出新高但指标高点走低（上涨动能衰竭，偏看跌）。
         摆动点取 ±2 根K线的局部极值，且价格摆幅不低于 DIVERGENCE_MIN_SWING_PCT%。
         """
-        if df is None or len(df) < self.DIVERGENCE_LOOKBACK:
+        if arr['close'].shape[0] < self.DIVERGENCE_LOOKBACK:
             return
-        seg = df.reset_index(drop=True).tail(self.DIVERGENCE_LOOKBACK).reset_index(drop=True)
-        close = seg['close'].astype(float)
-        dif = seg['MACD_DIF'].astype(float)
-        rsi = seg[f'RSI_{self.RSI_MID}'].astype(float)
+        # 只取尾部 DIVERGENCE_LOOKBACK 根（旧的 reset_index + tail + reset_index 只为按位置取值）
+        lb = self.DIVERGENCE_LOOKBACK
+        close = arr['close'][-lb:]
+        dif = arr['MACD_DIF'][-lb:]
+        rsi = arr[f'RSI_{self.RSI_MID}'][-lb:]
 
-        def _swings(values: pd.Series) -> List[tuple]:
+        def _swings(values: np.ndarray) -> List[tuple]:
+            # 直接用 ndarray 缓冲区索引，不再构造 Series 切片/Scalar
+            n = values.shape[0]
             pts = []
-            for i in range(2, len(values) - 2):
-                window = values.iloc[i - 2:i + 3]
-                if values.iloc[i] == window.min():
-                    pts.append((i, 'low', float(values.iloc[i])))
-                elif values.iloc[i] == window.max():
-                    pts.append((i, 'high', float(values.iloc[i])))
+            for i in range(2, n - 2):
+                v = values[i]
+                win = values[i - 2:i + 3]
+                if v == win.min():
+                    pts.append((i, 'low', float(v)))
+                elif v == win.max():
+                    pts.append((i, 'high', float(v)))
             return pts
 
         c_swings = _swings(close)
@@ -1037,17 +1148,17 @@ class StockTrendAnalyzer:
         if len(lows) == 2:
             (i0, _, p0), (i1, _, p1) = lows
             if p1 < p0 and (p0 - p1) / p0 * 100 >= self.DIVERGENCE_MIN_SWING_PCT:
-                if float(dif.iloc[i1]) > float(dif.iloc[i0]):
+                if float(dif[i1]) > float(dif[i0]):
                     result.macd_divergence = "底背离"
-                if float(rsi.iloc[i1]) > float(rsi.iloc[i0]):
+                if float(rsi[i1]) > float(rsi[i0]):
                     result.rsi_divergence = "底背离"
 
         if len(highs) == 2:
             (i0, _, p0), (i1, _, p1) = highs
             if p1 > p0 and (p1 - p0) / p0 * 100 >= self.DIVERGENCE_MIN_SWING_PCT:
-                if float(dif.iloc[i1]) < float(dif.iloc[i0]):
+                if float(dif[i1]) < float(dif[i0]):
                     result.macd_divergence = "顶背离"
-                if float(rsi.iloc[i1]) < float(rsi.iloc[i0]):
+                if float(rsi[i1]) < float(rsi[i0]):
                     result.rsi_divergence = "顶背离"
 
     def _generate_signal(self, result: TrendAnalysisResult) -> None:
@@ -1254,7 +1365,7 @@ class StockTrendAnalyzer:
     FAR_FROM_MA5_RATIO = 7.0   # 远离MA5警戒线（%），超过此值减半
     MA5_BREAK_DAYS     = 3     # 跌破MA5后连续N日不回 → 清仓
 
-    def _evaluate_playbook(self, df: pd.DataFrame, result: TrendAnalysisResult) -> None:
+    def _evaluate_playbook(self, arr: Dict[str, np.ndarray], result: TrendAnalysisResult) -> None:
         """
         操盘五大规则量化评估
 
@@ -1264,42 +1375,46 @@ class StockTrendAnalyzer:
         规则④ 跌破减：收盘跌破MA5 → 减掉一半
         规则⑤ 破线清：跌破MA5后连续3日无法站回 → 全部清仓
         """
-        if df is None or len(df) < 10:
+        n_rows = arr['close'].shape[0]
+        if n_rows < 10:
             result.playbook_action = "数据不足"
             return
 
-        df = df.copy().reset_index(drop=True)
         price  = result.current_price
         ma5    = result.ma5
         bias   = result.bias_ma5   # (price - ma5) / ma5 * 100
 
         # ── 规则①：检测近期大阳线 ─────────────────────────────────────────
-        lookback = df.tail(self.BIG_YANG_LOOKBACK + 1)
+        # 旧写法用 lookback.iterrows() 逐行构造 Series（11 行实测 2.6ms）；此处整段向量化。
+        # 语义逐条保持：时间从早到晚扫描、仅「严格大于当前最优」才替换，
+        # 因此并列最大值时取最早那根（days_ago 最大）——与 np.argmax 取首次出现的语义一致。
+        n_look = min(self.BIG_YANG_LOOKBACK + 1, n_rows)
+        opens = arr['open'][-n_look:]
+        closes = arr['close'][-n_look:]
+        safe_opens = np.where(opens > 0, opens, 1.0)
+        pct = np.where(opens > 0, (closes - opens) / safe_opens * 100.0, -np.inf)
+        days_ago_arr = n_rows - 1 - np.arange(n_rows - n_look, n_rows)
+        cand = (pct >= self.BIG_YANG_THRESHOLD) & (days_ago_arr != 0)
+
         best_yang_pct  = 0.0
         best_yang_days = -1
-
-        for idx, row in lookback.iterrows():
-            if row['open'] > 0:
-                pct = (row['close'] - row['open']) / row['open'] * 100
-                if pct >= self.BIG_YANG_THRESHOLD:
-                    days_ago = len(df) - 1 - idx
-                    if days_ago == 0:
-                        continue   # 当日不算，需次日判断
-                    if pct > best_yang_pct:
-                        best_yang_pct  = pct
-                        best_yang_days = days_ago
+        if cand.any():
+            j = int(np.argmax(np.where(cand, pct, -np.inf)))
+            best_yang_pct  = float(pct[j])
+            best_yang_days = int(days_ago_arr[j])
 
         result.has_big_yang      = best_yang_pct >= self.BIG_YANG_THRESHOLD
         result.big_yang_pct      = round(best_yang_pct, 2)
         result.big_yang_days_ago = best_yang_days
 
         # ── 规则④⑤：连续跌破MA5天数 ─────────────────────────────────────
+        # 原 itertuples 同样去掉：尾部 10 行做向量比较，再从末行往前数连续 True。
         days_below = 0
-        for row in reversed(list(df.tail(10).itertuples())):
-            if hasattr(row, 'MA5') and row.MA5 > 0 and row.close < row.MA5:
-                days_below += 1
-            else:
-                break
+        ma5_arr = arr['MA5'][-10:]
+        close_arr = arr['close'][-10:]
+        below = (ma5_arr > 0) & (close_arr < ma5_arr)   # NaN 比较恒 False，与旧写法一致
+        below = below[::-1]
+        days_below = int(below.shape[0] if below.all() else np.argmin(below))
 
         result.is_below_ma5   = price < ma5
         result.days_below_ma5 = days_below

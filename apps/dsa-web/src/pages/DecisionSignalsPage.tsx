@@ -2,7 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, BarChart3, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { decisionSignalsApi } from '../api/decisionSignals';
-import { formatNumberTrim, formatPercent } from '../utils/format';
+import { formatPercent } from '../utils/format';
 import { getParsedApiError, type ParsedApiError } from '../api/error';
 import {
   ApiErrorAlert,
@@ -207,8 +207,6 @@ function toTimelineParams(filters: TimelineFilters): DecisionSignalListParams {
     pageSize: TIMELINE_PAGE_SIZE,
   };
 }
-
-const formatStatNumber = (value: number | null | undefined): string => formatNumberTrim(value);
 
 const formatStatPercent = (value: number | null | undefined): string => formatPercent(value);
 

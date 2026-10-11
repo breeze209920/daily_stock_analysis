@@ -3,6 +3,7 @@ import { Layers, SlidersHorizontal, Sparkles, Tag as TagIcon, TrendingUp, Trendi
 import { Popover } from '../common';
 import type { CategoryInsightItem, StockCategoryItem, CategoryTrendItem } from '../../types/stockCategory';
 import { DEFAULT_CATEGORY_TRENDS } from '../../utils/stockCategoryHelper';
+import { MOMENTUM_TONE_TEXT, formatSignedPct, momentumTone } from '../../utils/categoryMomentum';
 import { Tooltip } from '../common';
 
 interface StockCategoryFilterProps {
@@ -19,6 +20,8 @@ interface StockCategoryFilterProps {
   onToggleSubTag?: (tag: string) => void;
   // 分类行情概览雷达数据
   insights?: CategoryInsightItem[];
+  /** 全市场当日平均涨跌（%），用于「全部」chip 的实时口径；缺省时不显示 */
+  marketAvgChangePct?: number | null;
   onOpenManager?: () => void;
   className?: string;
 }
@@ -34,6 +37,7 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
   selectedSubTags = [],
   onToggleSubTag,
   insights = [],
+  marketAvgChangePct = null,
   onOpenManager,
   className = '',
 }) => {
@@ -70,8 +74,6 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
     const isAvgUp = insight.avg_change_pct > 0;
     const isAvgDown = insight.avg_change_pct < 0;
 
-    const trend = trends?.[cat.code] || DEFAULT_CATEGORY_TRENDS[cat.code];
-
     return (
       <div className="p-1 text-xs space-y-2 max-w-[260px] text-foreground">
         <div className="flex items-center justify-between border-b border-border/40 pb-1.5">
@@ -82,30 +84,13 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
           <span className="text-[10px] text-muted-text">{insight.stock_count} 只标的</span>
         </div>
 
-        {/* 全球联动趋势态势 */}
-        {trend && (
-          <div className="p-1.5 rounded bg-amber-500/10 border border-amber-500/25 space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[10.5px] font-bold text-amber-600 dark:text-amber-400">大盘与外围联动</span>
-              <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-500">
-                {trend.trend_label}
-              </span>
-            </div>
-            {trend.trend_reason && (
-              <div className="text-[10px] text-secondary-text leading-tight">
-                {trend.trend_reason}
-              </div>
-            )}
-          </div>
-        )}
-
         {/* 行情涨跌指标 */}
         <div className="grid grid-cols-2 gap-2 bg-muted/20 p-1.5 rounded">
           <div>
             <div className="text-[10px] text-muted-text">平均涨跌</div>
             <div
               className={`text-xs font-semibold font-mono flex items-center gap-0.5 ${
-                isAvgUp ? 'text-emerald-500' : isAvgDown ? 'text-rose-500' : 'text-muted-text'
+                isAvgUp ? 'text-danger' : isAvgDown ? 'text-success' : 'text-muted-text'
               }`}
             >
               {isAvgUp ? <TrendingUp className="w-3 h-3" /> : isAvgDown ? <TrendingDown className="w-3 h-3" /> : null}
@@ -115,9 +100,9 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
           <div>
             <div className="text-[10px] text-muted-text">涨/跌家数</div>
             <div className="text-xs font-medium font-mono">
-              <span className="text-emerald-500">{insight.up_count}</span>
+              <span className="text-danger">{insight.up_count}</span>
               <span className="text-muted-text mx-0.5">/</span>
-              <span className="text-rose-500">{insight.down_count}</span>
+              <span className="text-success">{insight.down_count}</span>
             </div>
           </div>
         </div>
@@ -125,12 +110,31 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
         {/* 领涨强势股 */}
         {insight.strong_stocks && Array.isArray(insight.strong_stocks) && insight.strong_stocks.length > 0 && (
           <div className="space-y-1">
-            <div className="text-[10px] text-muted-text font-medium">板块领涨标的：</div>
+            <div className="text-[10px] text-muted-text font-medium">代表标的（领涨 / 领跌）：</div>
             <div className="space-y-0.5">
               {insight.strong_stocks.map((st) => (
                 <div key={st.code} className="flex items-center justify-between text-[11px]">
                   <span className="text-foreground">{st.name}</span>
-                  <span className="font-mono text-emerald-500 font-medium">+{st.change_pct}%</span>
+                  <span className={`font-mono font-medium ${st.change_pct >= 0 ? 'text-danger' : 'text-success'}`}>
+                    {formatSignedPct(st.change_pct)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 覆盖行业：与「行业热力图（势力图）」同一份数据，逐条对上，红涨绿跌 */}
+        {Array.isArray(insight.matched_industries) && insight.matched_industries.length > 0 && (
+          <div className="space-y-1 border-t border-border/40 pt-1.5">
+            <div className="text-[10px] text-muted-text font-medium">覆盖行业（与「行业热力图」同源）：</div>
+            <div className="space-y-0.5">
+              {insight.matched_industries.map((row) => (
+                <div key={row.name} className="flex items-center justify-between text-[11px]">
+                  <span className="min-w-0 truncate text-foreground">{row.name}</span>
+                  <span className={`ml-2 shrink-0 font-mono font-medium ${row.change_pct >= 0 ? 'text-danger' : 'text-success'}`}>
+                    {formatSignedPct(row.change_pct)}
+                  </span>
                 </div>
               ))}
             </div>
@@ -142,24 +146,38 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
 
   return (
     <div className={`space-y-1.5 ${className}`}>
-      {/* 1. 一级主分类筛选条：自动换行平铺全显示，不使用横向滚动 */}
+      {/* 1. 一级分类筛选条：单行横向滚动。
+          2026-10-11 改：原先「自动换行平铺全显示」在分类变多（现 10 个 + 全部 + 题材 + 规则管理）
+          后会折成 4~6 行，把个股列表整段挤下去；改成单行滚动后高度恒定、不随分类增减跳动。
+          每枚 chip 直接给当日实时涨跌（与「行业热力图」同源，A 股口径：红涨绿跌）。 */}
       <div
         data-testid="stock-category-filter-bar"
-        className="flex flex-wrap items-center gap-1.5 py-1 px-0.5"
+        className="grid grid-cols-[repeat(auto-fill,minmax(76px,1fr))] gap-1 px-0.5 py-1"
       >
         {/* "全部" 选项 */}
         <button
           type="button"
           data-testid="category-filter-all"
           onClick={() => onSelectCategory('all')}
-          className={`relative flex items-center gap-1.5 pl-2 pr-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 shrink-0 border ${
+          className={`relative flex min-w-0 flex-col gap-0.5 rounded-lg border px-1.5 py-1 text-left font-medium transition-all duration-200 ${
             selectedCategory === 'all'
-              ? 'bg-primary text-primary-foreground border-primary shadow-md scale-[1.02]'
+              ? 'bg-primary text-primary-foreground border-primary shadow-md'
               : 'bg-surface/80 hover:bg-surface border-border/60 text-secondary-text hover:text-foreground'
           }`}
         >
-          <Layers className="w-3.5 h-3.5 opacity-80" />
-          <span className="tracking-wide">全部</span>
+          <span className="flex min-w-0 items-center gap-1">
+            <Layers className="h-3 w-3 shrink-0 opacity-80" />
+            <span className="truncate text-[10.5px] tracking-wide">全部</span>
+          </span>
+          <span
+            data-testid="category-momentum-all"
+            className={`truncate font-mono text-[10px] font-bold leading-none ${
+              selectedCategory === 'all' ? 'text-white/90' : MOMENTUM_TONE_TEXT[momentumTone(marketAvgChangePct)]
+            }`}
+            aria-label={marketAvgChangePct != null ? `全市场当日平均涨跌 ${formatSignedPct(marketAvgChangePct)}` : '全市场当日平均涨跌 暂无数据'}
+          >
+            {marketAvgChangePct != null ? formatSignedPct(marketAvgChangePct) : '—'}
+          </span>
           {typeof totalCount === 'number' && (
             <span
               className={`absolute -top-1.5 -right-1.5 text-[9px] min-w-[16px] h-[16px] px-1 flex items-center justify-center rounded-full font-bold shadow-sm border ${
@@ -179,15 +197,19 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
           const isSelected = selectedCategory === cat.code;
           const count = safeCategoryCounts[cat.code] ?? cat.stock_count ?? 0;
           const trend = trends?.[cat.code] || DEFAULT_CATEGORY_TRENDS[cat.code];
+          // 当日实时势力（行业热力图折算）；无数据时回退到静态 trend 标签，绝不编造行情
+          const liveInsight = insightMap.get(cat.code);
+          const liveChangePct = liveInsight ? liveInsight.avg_change_pct : null;
+          const liveTone = momentumTone(liveChangePct);
 
           const btn = (
             <button
               type="button"
               data-testid={`category-filter-${cat.code}`}
               onClick={() => onSelectCategory(cat.code)}
-              className={`relative flex items-center gap-1.5 pl-2 pr-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 shrink-0 border ${
+              className={`relative flex min-w-0 flex-col gap-0.5 rounded-lg border px-1.5 py-1 text-left font-medium transition-all duration-200 ${
                 isSelected
-                  ? 'border-transparent text-white shadow-md font-semibold scale-[1.02]'
+                  ? 'border-transparent text-white shadow-md font-semibold'
                   : 'bg-surface/80 hover:bg-surface border-border/60 text-secondary-text hover:text-foreground'
               }`}
               style={{
@@ -195,18 +217,33 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
                 borderColor: !isSelected ? `${cat.color}40` : undefined,
               }}
             >
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${isSelected ? 'bg-white' : ''}`}
-                style={{ backgroundColor: isSelected ? '#ffffff' : cat.color }}
-              />
-              <span className="tracking-wide">{cat.name}</span>
-              {trend && (
+              {/* 上行：分类名（+分类色点）；下行：当日实时涨跌。两行结构让同一列宽下名称再长也不挤压涨跌 */}
+              <span className="flex min-w-0 items-center gap-1">
                 <span
-                  className="text-[14px] leading-none shrink-0 opacity-90"
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${isSelected ? 'bg-white' : ''}`}
+                  style={{ backgroundColor: isSelected ? '#ffffff' : cat.color }}
+                />
+                <span className="truncate text-[10.5px] tracking-wide">{cat.name}</span>
+              </span>
+              {liveChangePct != null ? (
+                <span
+                  data-testid={`category-momentum-${cat.code}`}
+                  className={`truncate font-mono text-[10px] font-bold leading-none ${
+                    isSelected ? 'text-white/90' : MOMENTUM_TONE_TEXT[liveTone]
+                  }`}
+                  aria-label={`${cat.name} 当日 ${formatSignedPct(liveChangePct)}，涨 ${liveInsight?.up_count ?? 0} / 跌 ${liveInsight?.down_count ?? 0}`}
+                >
+                  {formatSignedPct(liveChangePct)}
+                </span>
+              ) : trend ? (
+                <span
+                  className={`truncate text-[10px] leading-none ${isSelected ? 'text-white/90' : 'opacity-90'}`}
                   aria-label={`${trend.trend_label}：${trend.trend_reason}`}
                 >
-                  {Array.from(trend.trend_label)[0]}
+                  {trend.trend_label}
                 </span>
+              ) : (
+                <span className="truncate text-[10px] leading-none text-muted-text">—</span>
               )}
               {count > 0 && (
                 <span
@@ -229,13 +266,17 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
             </Popover>
           );
         })}
+      </div>
 
+      {/* 次级动作：题材/标签（左）+ 规则管理（右）。独立成行，不占分类网格的格子
+          （否则会出现「最后一格孤零零占一行」的残行）。 */}
+      <div className="flex items-center justify-between gap-1.5 px-0.5">
         {/* 题材概念/个性标签切换开关 */}
         {safeSubTags.length > 0 && (
           <button
             type="button"
             onClick={() => setShowSubTags(!showSubTags)}
-            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs border transition-colors shrink-0 ${
+            className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs transition-colors shrink-0 ${
               showSubTags || safeSelectedSubTags.length > 0
                 ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
                 : 'text-muted-text hover:text-foreground bg-surface/50 border-border/50'
@@ -256,10 +297,10 @@ export const StockCategoryFilter: React.FC<StockCategoryFilterProps> = ({
               type="button"
               data-testid="open-category-manager-btn"
               onClick={onOpenManager}
-              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-muted-text hover:text-foreground hover:bg-surface border border-border/50 transition-colors shrink-0 ml-auto"
+              aria-label="规则管理"
+              className="flex items-center justify-center rounded-lg border border-border/50 p-1.5 text-muted-text transition-colors shrink-0 hover:bg-surface hover:text-foreground"
             >
-              <SlidersHorizontal className="w-3 h-3" />
-              <span className="text-[11px]">规则管理</span>
+              <SlidersHorizontal className="w-3.5 h-3.5" />
             </button>
           </Tooltip>
         )}

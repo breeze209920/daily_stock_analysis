@@ -171,6 +171,8 @@ describe('AuthorizationCapsule', () => {
       target: { value: 'new-password-88' },
     });
     fireEvent.click(screen.getByRole('button', { name: '保存新密码' }));
+    // 改密前强制进入「核对新密码」步骤，需再确认一次才会真正提交
+    fireEvent.click(screen.getByRole('button', { name: '确认无误，提交' }));
 
     await waitFor(() => expect(changePasswordMock).toHaveBeenCalledWith(
       'old-password',

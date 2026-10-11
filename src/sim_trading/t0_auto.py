@@ -38,6 +38,7 @@ from src.sim_trading.accounts import (
 from src.sim_trading.database import get_sim_database
 from src.sim_trading.models import SimStrategy, SimT0Record, iso_utc, utcnow_naive
 from src.sim_trading.orders import SimOrderError, SimOrderService
+from src.sim_trading.prediction_levels import aligned_limit, fetch_levels
 from src.sim_trading.pricing import fetch_quote
 
 logger = logging.getLogger(__name__)
@@ -297,28 +298,39 @@ class SimT0Trader:
             return "skip", cash
         percentile = intraday_percentile(quote.price, quote.high, quote.low)
 
+        # 做 T 的买卖严格以「该股下一交易日预测的最高/最低」为准：
+        #   触及预测最高附近 → 高抛；触及预测最低附近 → 低吸。
+        # 预测取不到（或降级）时不新开仓，只保留尾盘纪律强平。
+        levels = fetch_levels(code)
+        high_limit = aligned_limit("sell", levels)
+        low_limit = aligned_limit("buy", levels)
+        price = float(quote.price)
+
         if record is None:
             if forced or percentile is None:
                 return "skip", cash
             if self._rounds_today(account_id=account_id, symbol=code, today=today) >= conf["max_rounds"]:
                 return "skip", cash
-            if percentile >= float(conf["high_pct"]):
+            if high_limit is None or low_limit is None:
+                return "skip", cash
+            if price >= high_limit:
                 return self._open(account_id=account_id, user_id=user_id, position=position,
                                   code=code, quote=quote, percentile=percentile, cash=cash,
-                                  direction="sell_first", today=today, conf=conf)
-            if percentile <= float(conf["low_pct"]):
+                                  direction="sell_first", today=today, conf=conf, levels=levels)
+            if price <= low_limit:
                 return self._open(account_id=account_id, user_id=user_id, position=position,
                                   code=code, quote=quote, percentile=percentile, cash=cash,
-                                  direction="buy_first", today=today, conf=conf)
+                                  direction="buy_first", today=today, conf=conf, levels=levels)
             return "skip", cash
 
         return self._close(account_id=account_id, user_id=user_id, position=position,
                            record=record, quote=quote, percentile=percentile,
-                           conf=conf, forced=forced, cash=cash)
+                           conf=conf, forced=forced, cash=cash, levels=levels)
 
     def _open(
         self, *, account_id: int, user_id: int, position: dict[str, Any], code: str,
         quote, percentile: float, cash, direction: str, today: str, conf: dict[str, Any],
+        levels: Optional[dict[str, Any]] = None,
     ) -> tuple[str, Any]:
         price = float(quote.price)
         if direction == "sell_first":
@@ -340,10 +352,22 @@ class SimT0Trader:
                 return "skip", cash
 
         label = "高抛" if side == "sell" else "低吸"
+        # 限价 = 预测最高×(1−tol) / 预测最低×(1+tol)：触发时价格已在区间内，故立即成交，
+        # 同时给成交价加了一道「不优于预测值」的硬约束。
+        limit_price = aligned_limit(side, levels) or 0.0
+        level_text = ""
+        if levels:
+            level_text = (
+                f"，预测 {levels.get('low'):.2f}~{levels.get('high'):.2f}"
+                if isinstance(levels.get("low"), (int, float))
+                and isinstance(levels.get("high"), (int, float))
+                else ""
+            )
         order = self._orders.place_order(
             account_id=account_id, user_id=user_id, symbol=code, side=side, quantity=qty,
-            order_type="market", source="auto",
-            reason=f"自动做T {label}（日内分位 {percentile:.0%}）",
+            order_type="limit" if limit_price > 0 else "market", limit_price=limit_price,
+            source="auto",
+            reason=f"自动做T {label}（预测价位{level_text or '—'}）",
         )
         if order.get("status") != "filled":
             return "skip", cash
@@ -367,18 +391,22 @@ class SimT0Trader:
     def _close(
         self, *, account_id: int, user_id: int, position: dict[str, Any], record: SimT0Record,
         quote, percentile: Optional[float], conf: dict[str, Any], forced: bool, cash,
+        levels: Optional[dict[str, Any]] = None,
     ) -> tuple[str, Any]:
         price = float(quote.price)
         min_spread = float(conf["min_spread_pct"])
         open_price = to_float(record.open_price)
 
         if record.direction == "sell_first":
-            # 高抛后等回落：分位回到低位、或已让出目标价差、或到尾盘纪律时间
-            target = percentile is not None and percentile <= float(conf["low_pct"])
+            # 高抛后等回落到预测最低附近再回补；保底：已让出目标价差
+            buy_limit = aligned_limit("buy", levels)
+            target = buy_limit is not None and price <= buy_limit
             target = target or price <= open_price * (1 - min_spread / 100.0)
             close_side = "buy"
         else:
-            target = percentile is not None and percentile >= float(conf["high_pct"])
+            # 低吸后等冲到预测最高附近再平掉；保底：已让出目标价差
+            sell_limit = aligned_limit("sell", levels)
+            target = sell_limit is not None and price >= sell_limit
             target = target or price >= open_price * (1 + min_spread / 100.0)
             close_side = "sell"
 
@@ -395,9 +423,12 @@ class SimT0Trader:
 
         label = "低吸回补" if close_side == "buy" else "高抛平仓"
         why = "尾盘纪律强平" if forced and not target else "触及目标位"
+        # 非纪律强平一律走「对齐预测价位」的限价单；尾盘强平走市价，保证当日闭环。
+        close_limit = 0.0 if (forced and not target) else (aligned_limit(close_side, levels) or 0.0)
         order = self._orders.place_order(
             account_id=account_id, user_id=user_id, symbol=record.symbol, side=close_side,
-            quantity=qty, order_type="market", source="auto",
+            quantity=qty, order_type="limit" if close_limit > 0 else "market",
+            limit_price=close_limit, source="auto",
             reason=f"自动做T {label}（{why}）",
         )
         if order.get("status") != "filled":

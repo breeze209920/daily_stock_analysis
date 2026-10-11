@@ -4848,6 +4848,66 @@ class SystemConfigService:
                     }
                 )
 
+            agent_fallback_models = [
+                model.strip()
+                for model in (effective_map.get("AGENT_LITELLM_FALLBACK_MODELS") or "").split(",")
+                if model.strip()
+            ]
+            invalid_agent_fallbacks = [
+                model for model in agent_fallback_models
+                if not SystemConfigService._has_runtime_source_for_model(model, effective_map)
+            ]
+            if invalid_agent_fallbacks:
+                issues.append(
+                    {
+                        "key": "AGENT_LITELLM_FALLBACK_MODELS",
+                        "code": "missing_runtime_source",
+                        "message": (
+                            "Some Agent fallback models do not have an enabled channel "
+                            "or matching API key available"
+                        ),
+                        "severity": "error",
+                        "expected": "enabled channel models or matching legacy API keys",
+                        "actual": ", ".join(invalid_agent_fallbacks[:3]),
+                    }
+                )
+            hermes_agent_fallbacks = [
+                model for model in agent_fallback_models
+                if _matches_route_set(model, hermes_route_set)
+            ]
+            if hermes_agent_fallbacks:
+                issues.append(
+                    {
+                        "key": "AGENT_LITELLM_FALLBACK_MODELS",
+                        "code": "hermes_agent_fallback_unsupported",
+                        "message": (
+                            "Hermes routes are not usable as Agent fallbacks in Phase 3; "
+                            "the Agent runtime filters them out. Choose Agent-safe routes."
+                        ),
+                        "severity": "error",
+                        "expected": "Agent-safe routes with at least one non-Hermes deployment",
+                        "actual": ", ".join(hermes_agent_fallbacks[:3]),
+                    }
+                )
+            hermes_global_fallbacks = [
+                model for model in fallback_models
+                if _matches_route_set(model, hermes_route_set)
+            ]
+            if hermes_global_fallbacks:
+                issues.append(
+                    {
+                        "key": "LITELLM_FALLBACK_MODELS",
+                        "code": "hermes_fallback_filtered_for_agent",
+                        "message": (
+                            "这些备选模型是 Hermes-only 路由：普通分析可用，"
+                            "但 Agent 链路会自动过滤它们。如需 Agent 也降级到这些模型，请改用 Agent-safe 路由。"
+                        ),
+                        "severity": "warning",
+                        "expected": "Agent-safe fallback routes",
+                        "actual": ", ".join(hermes_global_fallbacks[:3]),
+                    }
+                )
+
             vision_model = (effective_map.get("VISION_MODEL") or "").strip()
             if vision_model and _matches_route_set(vision_model, hermes_route_set):
                 issues.append(
@@ -4999,6 +5059,67 @@ class SystemConfigService:
                     "severity": "error",
                     "expected": ",".join(available_models[:6]),
                     "actual": ", ".join(invalid_fallbacks[:3]),
+                }
+            )
+
+        agent_fallback_models = [
+            model.strip()
+            for model in (effective_map.get("AGENT_LITELLM_FALLBACK_MODELS") or "").split(",")
+            if model.strip()
+        ]
+        invalid_agent_fallbacks = [
+            model for model in agent_fallback_models
+            if not _matches_exact_route(model, available_model_set)
+            and not _uses_direct_env_provider(model)
+        ]
+        if invalid_agent_fallbacks:
+            issues.append(
+                {
+                    "key": "AGENT_LITELLM_FALLBACK_MODELS",
+                    "code": "unknown_model",
+                    "message": (
+                        "Agent fallback models include entries that are not declared by the current "
+                        "enabled channels or advanced model routing config"
+                    ),
+                    "severity": "error",
+                    "expected": ",".join(available_models[:6]),
+                    "actual": ", ".join(invalid_agent_fallbacks[:3]),
+                }
+            )
+        hermes_agent_fallbacks = [
+            model for model in agent_fallback_models
+            if _matches_route_set(model, hermes_route_set)
+        ]
+        if hermes_agent_fallbacks:
+            issues.append(
+                {
+                    "key": "AGENT_LITELLM_FALLBACK_MODELS",
+                    "code": "hermes_agent_fallback_unsupported",
+                    "message": (
+                        "Hermes routes are not usable as Agent fallbacks in Phase 3; "
+                        "the Agent runtime filters them out. Choose Agent-safe routes."
+                    ),
+                    "severity": "error",
+                    "expected": "Agent-safe routes with at least one non-Hermes deployment",
+                    "actual": ", ".join(hermes_agent_fallbacks[:3]),
+                }
+            )
+        hermes_global_fallbacks = [
+            model for model in fallback_models
+            if _matches_route_set(model, hermes_route_set)
+        ]
+        if hermes_global_fallbacks:
+            issues.append(
+                {
+                    "key": "LITELLM_FALLBACK_MODELS",
+                    "code": "hermes_fallback_filtered_for_agent",
+                    "message": (
+                        "这些备选模型是 Hermes-only 路由：普通分析可用，"
+                        "但 Agent 链路会自动过滤它们。如需 Agent 也降级到这些模型，请改用 Agent-safe 路由。"
+                    ),
+                    "severity": "warning",
+                    "expected": "Agent-safe fallback routes",
+                    "actual": ", ".join(hermes_global_fallbacks[:3]),
                 }
             )
 

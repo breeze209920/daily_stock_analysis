@@ -204,3 +204,51 @@ def limit_prices(
     if rate is None:
         return None, None
     return round(prev_close * (1 + rate), 4), round(prev_close * (1 - rate), 4)
+
+
+def effective_prediction_limit_rate(
+    limit_rate: Optional[float],
+    ewma_vol: Optional[float] = None,
+) -> Optional[float]:
+    """Return the per-day prediction cap, optionally tightened by historical volatility."""
+    if limit_rate is None or limit_rate <= 0:
+        return None
+    effective = float(limit_rate)
+    try:
+        vol = float(ewma_vol) if ewma_vol is not None else 0.0
+    except (TypeError, ValueError):
+        vol = 0.0
+    if vol > 0:
+        effective = min(effective, max(vol * 3.0, 0.03))
+    return max(0.001, effective)
+
+
+def clip_interval_to_price_limits(
+    lower: float,
+    upper: float,
+    *,
+    prev_close: float,
+    days_ahead: int = 1,
+    limit_rate: Optional[float] = None,
+    ewma_vol: Optional[float] = None,
+) -> Tuple[float, float]:
+    """Clip a forecast interval to the cumulative A-share price-limit envelope.
+
+    A single day is bounded by ``prev_close * (1 +/- limit_rate)``. Multi-day
+    close intervals compound the daily limit from the same anchor, which is the
+    tightest valid envelope for a close price on the target day.
+    """
+    if prev_close <= 0:
+        return float(lower), float(upper)
+    effective = effective_prediction_limit_rate(limit_rate, ewma_vol)
+    if effective is None:
+        return float(lower), float(upper)
+
+    horizon = max(1, int(days_ahead or 1))
+    upper_cap = float(prev_close) * ((1.0 + effective) ** horizon)
+    lower_cap = max(0.01, float(prev_close) * ((1.0 - effective) ** horizon))
+    clipped_lower = max(float(lower), lower_cap)
+    clipped_upper = min(float(upper), upper_cap)
+    if clipped_lower > clipped_upper:
+        clipped_lower, clipped_upper = clipped_upper, clipped_lower
+    return clipped_lower, clipped_upper

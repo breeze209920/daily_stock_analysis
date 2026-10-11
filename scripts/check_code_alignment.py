@@ -14,6 +14,7 @@ Sensitive environment values are never printed.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -36,7 +37,17 @@ APP = "/root/daily_stock_analysis"
 MANIFEST_SCHEMA = 1
 
 CODE_PATHS = (
+    ".claude",
+    ".dockerignore",
     ".env.example",
+    ".gitattributes",
+    ".github",
+    ".gitignore",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "LICENSE",
+    "README.md",
+    "SKILL.md",
     "main.py",
     "server.py",
     "api",
@@ -46,9 +57,37 @@ CODE_PATHS = (
     "agent_config",
     "templates",
     "strategies",
+    "scripts",
+    "docs",
+    "tests",
+    "docker",
+    "clickhouse_users.xml",
+    "deployment_audit.md",
+    "docker-compose.stock-platform.yml",
+    "memory_config.xml",
+    "memory_users.xml",
+    "pyproject.toml",
+    "remote-docker-compose.yml",
     "requirements.txt",
     "requirements-ml.txt",
     "requirements-broker.txt",
+    "setup.cfg",
+    "stock_analysis.spec",
+    "clear_all.py",
+    "clear_auto_stocks.py",
+    "find_unused.py",
+    "fix_build.py",
+    "fix_db.py",
+    "fix_lint.py",
+    "fix_manager.py",
+    "fix_medium_pymongo.py",
+    "fix_medium_rating.py",
+    "fix_medium_sqlite.py",
+    "fix_notification.py",
+    "fix_shims.py",
+    "fix_stockbar.py",
+    "list_stocks.py",
+    "rewrite_styles.py",
     "apps/dsa-web/index.html",
     "apps/dsa-web/package.json",
     "apps/dsa-web/package-lock.json",
@@ -58,12 +97,11 @@ CODE_PATHS = (
     "apps/dsa-web/tsconfig.app.json",
     "apps/dsa-web/tsconfig.node.json",
     "apps/dsa-web/src",
-    "scripts/deploy.py",
-    "scripts/deploy_frontend.py",
-    "scripts/deploy_workspace.py",
-    "scripts/deploy_hook_post_receive.sh",
-    "scripts/check_code_alignment.py",
-    "docs/version-sync.md",
+    "apps/dsa-web/tests",
+    "apps/dsa-web/public",
+    "apps/dsa-desktop/package.json",
+    "apps/dsa-desktop/package-lock.json",
+    "apps/dsa-desktop/src",
 )
 
 EXCLUDED_PARTS = {
@@ -75,6 +113,8 @@ EXCLUDED_PARTS = {
     "node_modules",
     "dist",
     "coverage",
+    "test-results",
+    "playwright-report",
 }
 
 
@@ -91,7 +131,12 @@ def _sha256_file(path: Path) -> str:
 
 def _is_excluded(path: Path, root: Path) -> bool:
     relative = path.relative_to(root)
-    return any(part in EXCLUDED_PARTS for part in relative.parts)
+    if any(part in EXCLUDED_PARTS for part in relative.parts):
+        return True
+    return any(
+        ".bak" in part
+        for part in relative.parts
+    )
 
 
 def collect_files(root: Path, paths: Iterable[str]) -> dict[str, str]:
@@ -177,6 +222,7 @@ def remote(client: "paramiko.SSHClient", command: str, timeout: int = 300) -> tu
 def collect_remote_files(client: "paramiko.SSHClient") -> dict[str, str]:
     script = textwrap.dedent(
         f"""
+        import base64
         import hashlib
         import json
         import pathlib
@@ -195,10 +241,13 @@ def collect_remote_files(client: "paramiko.SSHClient") -> dict[str, str]:
             relative = item.relative_to(root)
             if any(part in excluded for part in relative.parts):
                 continue
+            if any(".bak" in part for part in relative.parts):
+                continue
             data = item.read_bytes()
             if b"\\x00" not in data:
                 data = data.replace(b"\\r\\n", b"\\n")
-            print(hashlib.sha256(data).hexdigest(), relative.as_posix())
+            name = relative.as_posix().encode("utf-8", "surrogateescape")
+            print(hashlib.sha256(data).hexdigest(), base64.b64encode(name).decode("ascii"))
         """
     ).strip()
     command = f"{shlex.quote(APP + '/.venv/bin/python')} - <<'PY'\n{script}\nPY"
@@ -207,10 +256,11 @@ def collect_remote_files(client: "paramiko.SSHClient") -> dict[str, str]:
         raise RuntimeError(output.strip())
     result: dict[str, str] = {}
     for line in output.splitlines():
-        match = re.match(r"^([0-9a-f]{64})\s+(.+)$", line.strip())
+        match = re.match(r"^([0-9a-f]{64})\s+([A-Za-z0-9+/=]+)$", line.strip())
         if not match:
             continue
-        digest, path = match.groups()
+        digest, encoded = match.groups()
+        path = base64.b64decode(encoded).decode("utf-8", "surrogateescape")
         result[path.removeprefix("./")] = digest
     return result
 

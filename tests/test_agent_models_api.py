@@ -274,6 +274,50 @@ class AgentModelsEndpointTestCase(unittest.TestCase):
         self.assertTrue(payload["models"][1]["is_fallback"])
         self.assertNotIn("api_key", str(payload))
 
+    def test_endpoint_reports_availability_and_fallback_source(self) -> None:
+        config = _build_config()
+
+        with patch("api.v1.endpoints.agent.get_config", return_value=config):
+            payload = asyncio.run(agent.get_agent_models()).model_dump()
+
+        self.assertTrue(payload["available"])
+        self.assertEqual(payload["reason"], "")
+        self.assertEqual(payload["reason_label"], "")
+        # 未配置 Agent 专属备选 → 继承全局 LITELLM_FALLBACK_MODELS
+        self.assertEqual(payload["fallback_source"], "global_inherited")
+
+    def test_endpoint_reports_agent_explicit_fallback_source(self) -> None:
+        config = _build_config(agent_litellm_fallback_models=["openai/gpt-4o-mini"])
+
+        with patch("api.v1.endpoints.agent.get_config", return_value=config):
+            payload = asyncio.run(agent.get_agent_models()).model_dump()
+
+        self.assertEqual(payload["fallback_source"], "agent_explicit")
+
+    def test_endpoint_reports_reason_label_when_agent_route_is_unavailable(self) -> None:
+        config = _build_config(
+            litellm_model="openai/hermes-agent",
+            litellm_fallback_models=[],
+            llm_model_list=[
+                {
+                    "model_name": "openai/hermes-agent",
+                    "litellm_params": {
+                        "model": "openai/hermes-agent",
+                        "api_key": "sk-hermes",
+                        "api_base": "http://127.0.0.1:8642/v1",
+                    },
+                    "model_info": {"dsa_channel": "hermes"},
+                }
+            ],
+        )
+
+        with patch("api.v1.endpoints.agent.get_config", return_value=config):
+            payload = asyncio.run(agent.get_agent_models()).model_dump()
+
+        self.assertFalse(payload["available"])
+        self.assertEqual(payload["reason"], "hermes_primary_not_agent_safe")
+        self.assertTrue(payload["reason_label"])
+
 
 class AgentSkillsEndpointTestCase(unittest.TestCase):
     def test_skills_endpoint_returns_skill_metadata_shape(self) -> None:

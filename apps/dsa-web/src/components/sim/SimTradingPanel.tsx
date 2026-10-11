@@ -1,11 +1,14 @@
 import type React from 'react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import useSWR from 'swr';
 import { ArrowLeftRight, History, RefreshCw, ScrollText, WalletCards } from 'lucide-react';
 import { simApi } from '../../api/sim';
+import { jiayiScoreApi } from '../../api/jiayiScore';
 import { Button } from '../common/Button';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { InlineAlert } from '../common/InlineAlert';
 import { Input } from '../common/Input';
+import { JiayiPredictionLine, JiayiRoeCell, JiayiScoreCard } from '../common/JiayiScoreCard';
 import { Select } from '../common/Select';
 import { formatDateTime, formatNumber } from '../../utils/format';
 import type { SimOrder, SimPosition, SimTrade } from '../../types/sim';
@@ -75,6 +78,18 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  // ── 甲乙综合评分（按持仓代码批量取）：5 分钟定时刷新；持仓为空时不发请求 ──
+  const positionCodes = useMemo(
+    () => Array.from(new Set(positions.map((item) => item.symbol).filter(Boolean))).sort(),
+    [positions],
+  );
+  const { data: scoreLookup } = useSWR(
+    accountId && positionCodes.length ? ['jiayi-score-stocks', positionCodes.join(',')] : null,
+    () => jiayiScoreApi.getStocks(positionCodes),
+    { refreshInterval: 5 * 60 * 1000, dedupingInterval: 5 * 60 * 1000, revalidateOnFocus: false },
+  );
+  const scores = scoreLookup?.items ?? {};
 
   const submitOrder = async () => {
     if (!accountId || !pending) return;
@@ -295,10 +310,10 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
         </div>
         {recordTab === 'positions' ? (
           <DataTable
-            head={['代码', '名称', '持仓', '可卖', '成本', '现价', '市值', '浮动盈亏', '盈亏比例', '快捷操作']}
+            head={['代码', '名称', '持仓', '可卖', '成本', '现价', '市值', '浮动盈亏', '盈亏比例', '综合分/评级', 'ROE', '预测四价', '快捷操作']}
             isEmpty={!positions.length}
             empty="暂无持仓，可先在上方提交买入委托"
-            minWidthClass="min-w-[940px]"
+            minWidthClass="min-w-[1240px]"
           >
             {positions.map((item) => (
               <Row key={item.id}>
@@ -311,6 +326,15 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
                 <Cell>{formatNumber(item.marketValue)}</Cell>
                 <Cell className={pnlClass(item.unrealizedPnl)}>{formatNumber(item.unrealizedPnl)}</Cell>
                 <Cell className={pnlClass(item.pnlPct)}>{item.pnlPct.toFixed(2)}%</Cell>
+                <Cell>
+                  <JiayiScoreCard item={scores[item.symbol]} compact />
+                </Cell>
+                <Cell>
+                  <JiayiRoeCell fundamentals={scores[item.symbol]?.fundamentals} />
+                </Cell>
+                <Cell>
+                  <JiayiPredictionLine prediction={scores[item.symbol]?.prediction} compact />
+                </Cell>
                 <Cell>
                   <div className="flex items-center gap-1.5">
                     <Button

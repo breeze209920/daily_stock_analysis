@@ -72,15 +72,21 @@ def _is_sse_request(request: Request) -> bool:
 def _auth_failure_response(request: Request, error: str, message: str):
     """Build auth failure response.
 
-    EventSource 要求响应 Content-Type 为 text/event-stream，否则浏览器会以
-    "MIME type mismatch" 中止连接并触发无限重连。对 SSE 请求返回流式
-    auth_required 事件，让前端能识别「未登录/会话过期」并停止重连、引导登录。
+    对 SSE 请求（EventSource / fetchEventSource）返回 **401**，且 Content-Type
+    保持 text/event-stream（否则原生 EventSource 会以 "MIME type mismatch"
+    中止并无限重连）：
+    - fetch 系客户端（@microsoft/fetch-event-source）能读到 401 状态码，
+      直接走 onopen 的鉴权分支；
+    - 原生 EventSource 读不到状态码，会在 onerror 后按既有逻辑重试/降级轮询，
+      最终由 axios 全局 401 拦截器统一接管（会话刷新 / 引导登录）。
+    同时保留 ``auth_required`` 事件体，便于能读取响应体的客户端拿到失败原因。
     """
     if _is_sse_request(request):
         payload = json.dumps({"error": error, "message": message}, ensure_ascii=False)
         body = f"event: auth_required\ndata: {payload}\n\n"
         return StreamingResponse(
             iter([body]),
+            status_code=401,
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",

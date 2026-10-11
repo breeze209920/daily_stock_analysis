@@ -21,7 +21,7 @@
 环境变量
     DSA_DEPLOY_PW     服务器口令（必需）
     DSA_DEPLOY_HOST   服务器地址（默认 47.236.85.107）
-    DSA_STATIC_ASSET_KEEP_MINUTES  资产保留窗口（分钟，默认 240 = 4h）
+    DSA_STATIC_ASSET_KEEP_MINUTES  资产保留窗口（分钟，默认 1440 = 24h）
     DSA_KEEP_BACKUPS  静态备份保留份数（默认 3）
 """
 from __future__ import annotations
@@ -34,6 +34,11 @@ import tarfile
 import tempfile
 import time
 from pathlib import Path
+
+for _stream in (sys.stdout, sys.stderr):
+    reconfigure = getattr(_stream, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8", errors="replace")
 
 try:
     import paramiko
@@ -53,9 +58,9 @@ REMOTE_TAR = "/root/dsa_static_new.tar.gz"
 BACKUP_DIR = "/root/dsa_static_backup"
 KEEP_BACKUPS = int(os.environ.get("DSA_KEEP_BACKUPS", "3"))
 # 资产清理保留窗口（分钟）：保留当前构建的资源，以及窗口内的历史资源；
-# 窗口外的历史哈希资源会被删除。默认 240 分钟（4h），足够覆盖部署瞬间
-# 正在浏览旧页面的会话；可通过环境变量调整。
-ASSET_KEEP_MINUTES = int(os.environ.get("DSA_STATIC_ASSET_KEEP_MINUTES", "240"))
+# 窗口外的历史哈希资源会被删除。默认 1440 分钟（24h），覆盖「昨天打开、今天
+# 再切路由」的旧标签页；可通过环境变量调整（每次构建约 26MB，24h 窗口会累积多版）。
+ASSET_KEEP_MINUTES = int(os.environ.get("DSA_STATIC_ASSET_KEEP_MINUTES", "1440"))
 
 
 def connect() -> "paramiko.SSHClient":

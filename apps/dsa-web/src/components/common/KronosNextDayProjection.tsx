@@ -1,30 +1,26 @@
 import React from 'react';
-import { ArrowDownRight, ArrowUpRight, TrendingUp } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, ChevronDown, ChevronUp, Info, TrendingUp } from 'lucide-react';
 import type { ForecastSummary } from '../../types/analysis';
 import { formatDateTimeIntl } from '../../utils/format';
+import { formatTradingDateLabel } from '../../utils/nextDayProjection';
+import { Tooltip } from './Tooltip';
 
 interface KronosNextDayProjectionProps {
   summary?: ForecastSummary;
   nextTradingDate?: string;
   asOfDate?: string;
   generatedAt?: string;
+  /**
+   * 四价口径来源徽章。详情页面板与列表页必须同源，命中评分快照时由调用方
+   * 传入说明文案（如「四价与列表页同源 · 评分快照」），避免同一只票两处数字打架。
+   */
+  sourceBadge?: string;
   className?: string;
 }
 
 const formatPrice = (value?: number): string => (
   Number.isFinite(value) ? Number(value).toFixed(2) : '--'
 );
-
-const formatDateLabel = (value?: string): string => {
-  const text = String(value || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return text || '待定';
-  const weekday = formatDateTimeIntl(`${text}T00:00:00Z`, {
-    locale: 'zh-CN',
-    fields: { timeZone: 'UTC', weekday: 'short' },
-    empty: '',
-  });
-  return `${text}（${weekday}）`;
-};
 
 const formatGeneratedAt = (value?: string): string =>
   formatDateTimeIntl(value, {
@@ -56,39 +52,40 @@ const directionClass: Record<DirectionTone, string> = {
   unknown: 'text-foreground',
 };
 
-const directionBadgeClass: Record<DirectionTone, string> = {
-  up: 'border-danger/25 bg-danger/10 text-danger',
-  down: 'border-success/25 bg-success/10 text-success',
-  flat: 'border-border/50 bg-background/60 text-muted-text',
-  unknown: 'border-border/50 bg-background/60 text-foreground',
-};
+/** 涨跌徽章配色（涨=红、跌=绿、平/未知=中性），供开盘/收盘并排卡共用。 */
+const toneBadgeClass = (tone: DirectionTone): string => (
+  tone === 'up'
+    ? 'border-danger/30 bg-danger/10 text-danger'
+    : tone === 'down'
+      ? 'border-success/30 bg-success/10 text-success'
+      : 'border-border/50 bg-background/60 text-muted-text'
+);
+
+// 模块内「非交易信号」标注是否渲染。
+// 2026-10-07 置 false：收敛为仅在 PredictionPanel 标题栏保留一处全局声明，
+// 避免同一面板出现多个重复标签。summary 数据仍保留，未删除。
+// 采用开关而非删除以保留回滚能力；置 true 即可恢复原标注。
+const SHOW_NON_TRADING_LABEL = false;
 
 export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = ({
   summary,
   nextTradingDate,
   asOfDate,
   generatedAt,
+  sourceBadge,
   className = '',
 }) => {
   const hasQuote = [
+    summary?.nextDayModelRawOpen,
+    summary?.nextDayModelRawHigh,
+    summary?.nextDayModelRawLow,
+    summary?.nextDayModelRawClose,
     summary?.nextDayOpen,
     summary?.nextDayHigh,
     summary?.nextDayLow,
     summary?.nextDayClose,
   ].some((value) => Number.isFinite(value));
-  const changePct = summary?.nextDayChangePct;
-  const changeTone: DirectionTone = changePct == null
-    ? 'unknown'
-    : changePct > 0
-      ? 'up'
-      : changePct < 0
-        ? 'down'
-        : 'flat';
-  const probabilityTone = summary?.nextDayProbUp == null || summary.nextDayProbUp === 50
-    ? 'flat'
-    : summary.nextDayProbUp > 50
-      ? 'up'
-      : 'down';
+  const calibratedChangePct = summary?.nextDayChangePct;
   const confidence = summary?.nextDayConfidence;
   const confidenceClass = confidence == null
     ? 'text-muted-text'
@@ -97,130 +94,421 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
       : confidence >= 40
         ? 'text-amber-500 bg-amber-500/10'
         : 'text-orange-500 bg-orange-500/10';
-  const actionLabel = summary?.nextDayActionLabel || '';
-  const actionClass = /买|多|涨/.test(actionLabel)
-    ? 'border-danger/25 bg-danger/10 text-danger'
-    : /卖|空|跌/.test(actionLabel)
-      ? 'border-success/25 bg-success/10 text-success'
-      : 'border-amber-500/25 bg-amber-500/10 text-amber-500';
-  const cells = [
-    { label: '开盘', value: summary?.nextDayOpen },
-    { label: '最高', value: summary?.nextDayHigh },
-    { label: '最低', value: summary?.nextDayLow },
-    { label: '收盘', value: summary?.nextDayClose },
-  ];
-  const predictionDateText = formatDateLabel(nextTradingDate);
-  const dataDateText = formatDateLabel(asOfDate);
+  // ── 三层结构所需口径：全部相对「前收盘」比较，使涨跌在每个字段上都可直读 ──
+  const lastClose = summary?.lastClose;
+  const rawOpenVal = summary?.nextDayRawOpen;
+  const rawCloseVal = summary?.nextDayRawClose;
+  const modelRawOpenVal = summary?.nextDayModelRawOpen;
+  const modelRawHighVal = summary?.nextDayModelRawHigh;
+  const modelRawLowVal = summary?.nextDayModelRawLow;
+  const modelRawCloseVal = summary?.nextDayModelRawClose;
+  const nextDayRegime = summary?.nextDayRegime;
+  const fusion = summary?.nextDayFusion;
+  // 主显示 = 融合最终四价（Kronos 原始 + 多维市场支持 + 新闻动态）；缺失时回退到模型原始值。
+  const openVal = summary?.nextDayOpen ?? modelRawOpenVal ?? rawOpenVal;
+  const highVal = summary?.nextDayHigh ?? modelRawHighVal;
+  const lowVal = summary?.nextDayLow ?? modelRawLowVal;
+  const closeVal = summary?.nextDayClose ?? modelRawCloseVal ?? rawCloseVal;
+  const referenceOpenVal = modelRawOpenVal;
+  const referenceCloseVal = modelRawCloseVal;
+  const changePct = (closeVal != null && Number.isFinite(lastClose) && Number(lastClose) !== 0)
+    ? (Number(closeVal) - Number(lastClose)) / Number(lastClose) * 100
+    : calibratedChangePct;
+  const changeTone: DirectionTone = changePct == null
+    ? 'unknown'
+    : changePct > 0
+      ? 'up'
+      : changePct < 0
+        ? 'down'
+        : 'flat';
+  const openTone = directionTone(openVal, lastClose);
+  const highTone = directionTone(highVal, lastClose);
+  const lowTone = directionTone(lowVal, lastClose);
+  const closeTone = directionTone(closeVal, lastClose);
+
+  /** 相对前收盘的涨跌幅文案（+/- 前缀，无法计算时为 --）。 */
+  const pctText = (value?: number): string => {
+    if (!Number.isFinite(value) || !Number.isFinite(lastClose) || Number(lastClose) === 0) return '--';
+    const diff = (Number(value) - Number(lastClose!)) / Number(lastClose!) * 100;
+    return `${diff > 0 ? '+' : ''}${diff.toFixed(2)}%`;
+  };
+
+  // 次日「盘中」区间条：最低 → 最高，并标出预测收盘的落点
+  const rangeSpan = Number.isFinite(highVal) && Number.isFinite(lowVal)
+    ? Number(highVal) - Number(lowVal)
+    : 0;
+  const closePos = rangeSpan > 0 && Number.isFinite(closeVal)
+    ? Math.min(1, Math.max(0, (Number(closeVal) - Number(lowVal)) / rangeSpan))
+    : 0.5;
+
+  const predictionDateText = formatTradingDateLabel(nextTradingDate, { dateOnly: true });
+  const dataDateText = formatTradingDateLabel(asOfDate, { dateOnly: true });
   const generatedText = formatGeneratedAt(generatedAt);
   const switchedToNextDay = Boolean(
     nextTradingDate
     && asOfDate
     && String(nextTradingDate).slice(0, 10) > String(asOfDate).slice(0, 10),
   );
+  // 数据状态文案：优先采用后端 marketPhase（盘中/盘前/盘后）。
+  // 盘中预测已注入当日实时 bar（锚点=最新实时），此时「目标日 > 数据日」仍成立，
+  // 但绝不能说成「收盘后已切换至下一交易日」——那是盘后语义。
+  const marketPhase = summary?.dataFreshness?.marketPhase;
+  // 盘中降级：联网全源失败后 _prepare_history_df 静默回退仓库，锚点停在上一交易日。
+  // 此时不能沿用「已含当日实时行情」的乐观文案，否则用户会误以为锚点是最新价。
+  const intradayDegraded = Boolean(summary?.dataFreshness?.intradayDegraded);
+  const freshnessLabel = marketPhase === 'intraday'
+    ? (intradayDegraded
+        ? '盘中实时取数失败，锚点已回落至上一交易日收盘'
+        : '盘中，已含当日实时行情（未收盘）')
+    : marketPhase === 'premarket'
+      ? '盘前，采用上一交易日收盘数据'
+      : marketPhase === 'postclose'
+        ? '收盘后已切换至下一交易日'
+        : switchedToNextDay
+          ? '收盘后已切换至下一交易日'
+          : '采用最近交易日收盘数据';
+  const freshnessTone = intradayDegraded
+    ? 'font-bold text-amber-500'
+    : marketPhase === 'intraday'
+      ? 'font-bold text-amber-500'
+      : switchedToNextDay
+        ? 'font-bold text-danger'
+        : 'font-semibold';
+  const [showDetails, setShowDetails] = React.useState(false);
+
+  // 详情面板明细项（仅展示有值的字段）
+  // 注：原「方向 / 动作依据 / 方向降级」三项已下线——1 日回测显示其无预测力且方向相反，
+  // 为避免误导用户不再展示（数据字段仍保留在 summary 中）。
+  const detailItems: Array<{ label: string; value: string }> = [
+    summary?.nextDayConsensusScore != null ? { label: '共识分', value: `${summary.nextDayConsensusScore.toFixed(0)} 分` } : null,
+    summary?.nextDayDataQualityScore != null ? { label: '数据质量', value: `${summary.nextDayDataQualityScore.toFixed(0)} 分` } : null,
+    summary?.nextDayGapPct != null ? { label: '跳空幅度', value: `${summary.nextDayGapPct > 0 ? '+' : ''}${summary.nextDayGapPct.toFixed(2)}%` } : null,
+    summary?.maxIntradayAmplitudePct != null ? { label: '最大日内振幅', value: `${summary.maxIntradayAmplitudePct.toFixed(2)}%` } : null,
+    summary?.expectedProfitRatio != null ? { label: '预期收益', value: `${summary.expectedProfitRatio > 0 ? '+' : ''}${summary.expectedProfitRatio.toFixed(2)}%` } : null,
+    summary?.reliableHorizon != null ? { label: '可靠天数', value: `${summary.reliableHorizon} 天` } : null,
+    summary?.dispersionPct != null ? { label: '样本离散度', value: `${summary.dispersionPct.toFixed(1)}%` } : null,
+    summary?.dataSource ? { label: '数据源', value: summary.dataSource } : null,
+  ].filter((item): item is { label: string; value: string } => item != null);
 
   return (
     <div
       data-testid="kronos-next-day-strip"
-      className={`rounded-xl border border-border/45 bg-background/35 px-3 py-2.5 shadow-sm ${className}`}
+      className={`rounded-xl border border-border/45 bg-background/35 px-3 py-3 shadow-sm ${className}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <TrendingUp className="h-3.5 w-3.5 shrink-0 text-primary" />
-          <span className="text-[11px] font-semibold text-foreground">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <TrendingUp className="h-4 w-4 shrink-0 text-primary" />
+          <span className="text-sm font-extrabold tracking-wide text-foreground">
             甲乙K线分析
           </span>
-          <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-            “{predictionDateText}”预测
+          <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-bold leading-none text-violet-500">
+            <span className="h-1 w-1 rounded-full bg-violet-500" />
+            预测
+          </span>
+          <span className="rounded-md border border-primary/30 bg-primary/15 px-2 py-0.5 text-xs font-bold text-primary">
+            “{predictionDateText}”
           </span>
         </div>
-        <div className="flex items-center gap-1.5 text-[9px] text-muted-text">
-          {summary?.nextDayProbUp != null ? (
-            <span
-              data-tone={probabilityTone}
-              className={`rounded border px-1.5 py-0.5 font-mono font-semibold ${directionBadgeClass[probabilityTone]}`}
+        <div className="flex items-center gap-1.5 text-[10px] text-muted-text">
+          {summary && detailItems.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setShowDetails((v) => !v)}
+              aria-expanded={showDetails}
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                showDetails
+                  ? 'border-violet-500/30 bg-violet-500/15 text-violet-500'
+                  : 'border-border/50 bg-background/60 text-muted-text hover:text-foreground hover:border-border'
+              }`}
             >
-              {summary.nextDayProbUp.toFixed(0)}%
-            </span>
+              {showDetails ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+              详情
+            </button>
           ) : null}
         </div>
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] text-muted-text">
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
         <span>
-          数据截至 <span className="font-mono text-foreground/85">{dataDateText}</span>
+          数据截至 <span className="font-mono font-semibold text-foreground/90">{dataDateText}</span>
         </span>
         {generatedText ? (
           <span>
-            生成 <span className="font-mono text-foreground/85">{generatedText}</span>
+            生成 <span className="font-mono font-semibold text-foreground/90">{generatedText}</span>
           </span>
         ) : null}
-        <span className={switchedToNextDay ? 'font-semibold text-danger' : ''}>
-          {switchedToNextDay ? '收盘后已切换至下一交易日' : '采用最近交易日收盘数据'}
+        <span className={freshnessTone}>
+          {freshnessLabel}
         </span>
       </div>
 
+      {/* 盘中降级提示：联网取数全失败后回落仓库，锚点停在上一交易日。
+          这是「开盘预测比实际高很多」的已知成因之一，必须显式告知，
+          且此类结果不写入预测台账（见 service.py / next_day_ledger.py）。 */}
+      {intradayDegraded ? (
+        <div
+          data-testid="kronos-intraday-degraded-hint"
+          className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-snug text-amber-500"
+        >
+          ⚠ 本次为降级预测：盘中实时取数失败，已回落至
+          <span className="font-mono font-bold">{dataDateText}</span>
+          收盘价作为锚点（非当日实时价），开盘/收盘预测可能明显偏离实际；该结果不计入预测台账。
+        </div>
+      ) : null}
+
       {hasQuote ? (
         <>
-          <div className="mt-2 grid grid-cols-4 divide-x divide-border/35 overflow-hidden">
-            {cells.map((cell) => {
-              const tone = directionTone(cell.value, summary?.lastClose);
-              return (
-                <div key={cell.label} className="min-w-0 px-1 first:pl-0 last:pr-0">
-                  <div className="text-[9px] text-muted-text">{cell.label}</div>
+          <div className="mt-2 flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold text-primary">
+              下一交易日
+            </span>
+            <span className="text-[10px] text-muted-text">预测 OHLC</span>
+            {sourceBadge ? (
+              <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-[9px] font-medium text-violet-500">
+                {sourceBadge}
+              </span>
+            ) : null}
+            <span className="text-[9px] text-muted-text/70">口径：次日盘中高低点（含影线）</span>
+          </div>
+
+          {/* ── ① 判决层：次日开盘（左） | 次日收盘（右），合并为同一卡片 ── */}
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+            <div className="rounded-lg border border-primary/30 bg-card/70 px-3 py-2 ring-1 ring-inset ring-primary/10">
+              <div className="grid grid-cols-2 gap-3">
+                {/* 开盘（左） */}
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold tracking-wider text-muted-text">
+                    开盘（融合预测）
+                  </div>
                   <div
-                    data-tone={tone}
-                    className={`mt-0.5 truncate font-mono text-[13px] font-bold tabular-nums ${directionClass[tone]}`}
+                    data-tone={openTone}
+                    className={`mt-1 font-mono text-3xl font-extrabold leading-none tabular-nums sm:text-4xl ${directionClass[openTone]}`}
                   >
-                    {formatPrice(cell.value)}
+                    {formatPrice(openVal)}
+                    <span className="ml-1 align-baseline text-xs font-bold text-muted-text">元</span>
+                  </div>
+                  <div className="mt-2">
+                    <span
+                      data-tone={openTone}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-base font-extrabold tabular-nums ${toneBadgeClass(openTone)}`}
+                    >
+                      {pctText(openVal)}
+                    </span>
+                    {referenceOpenVal != null
+                      && (openVal == null || Math.abs(referenceOpenVal - openVal) >= 0.005) ? (
+                      <div data-testid="kronos-model-raw-open" className="mt-1 text-[10px] text-muted-text">
+                        模型原始{' '}
+                        <span className="font-mono text-foreground/80">{formatPrice(referenceOpenVal)}</span>
+                        <span className="ml-1 font-mono text-foreground/80">{pctText(referenceOpenVal)}</span>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
-              );
-            })}
+                {/* 收盘（右） */}
+                <div className="min-w-0 border-l border-border/30 pl-3">
+                  <div className="text-[10px] font-bold tracking-wider text-muted-text">
+                    收盘（融合预测）
+                  </div>
+                  <div
+                    data-tone={closeTone}
+                    className={`mt-1 font-mono text-3xl font-extrabold leading-none tabular-nums sm:text-4xl ${directionClass[closeTone]}`}
+                  >
+                    {formatPrice(closeVal)}
+                    <span className="ml-1 align-baseline text-xs font-bold text-muted-text">元</span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span
+                      data-tone={changeTone}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-base font-extrabold tabular-nums ${toneBadgeClass(changeTone)}`}
+                    >
+                      {changePct != null && changePct > 0 ? <ArrowUpRight className="h-4 w-4" /> : null}
+                      {changePct != null && changePct < 0 ? <ArrowDownRight className="h-4 w-4" /> : null}
+                      {changePct == null ? '--' : `${changePct > 0 ? '+' : ''}${changePct.toFixed(2)}%`}
+                    </span>
+                  </div>
+                  {referenceCloseVal != null
+                    && (closeVal == null || Math.abs(referenceCloseVal - closeVal) >= 0.005) ? (
+                    <div data-testid="kronos-model-raw-close" className="mt-1 text-[10px] text-muted-text">
+                      模型原始{' '}
+                      <span className="font-mono text-foreground/80">{formatPrice(referenceCloseVal)}</span>
+                      <span className="ml-1 font-mono text-foreground/80">{pctText(referenceCloseVal)}</span>
+                    </div>
+                  ) : null}
+                  <div className="mt-1 text-[10px] text-muted-text">
+                    较前收盘{' '}
+                    <span className="font-mono font-semibold text-foreground/90">{formatPrice(lastClose)}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* ── ② 区间层：次日最高/最低（上/下）+ 盘中区间条与收盘落点 ── */}
+            <div className="rounded-lg border border-border/40 bg-background/40 px-3 py-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">最高</span>
+                <span
+                  data-tone={highTone}
+                  className={`ml-auto font-mono text-xl font-extrabold leading-none tabular-nums sm:text-2xl ${directionClass[highTone]}`}
+                >
+                  {formatPrice(highVal)}
+                </span>
+                <span
+                  data-tone={highTone}
+                  className={`w-16 shrink-0 text-right font-mono text-xs font-bold tabular-nums ${directionClass[highTone]}`}
+                >
+                  {pctText(highVal)}
+                </span>
+              </div>
+              {rangeSpan > 0 ? (
+                <div className="relative mt-2 h-1.5 rounded-full bg-gradient-to-r from-success/35 via-border/50 to-danger/35">
+                  <span
+                    className="absolute top-1/2 h-3.5 w-[3px] -translate-y-1/2 rounded-full bg-foreground shadow-sm"
+                    style={{ left: `calc(${(closePos * 100).toFixed(1)}% - 1.5px)` }}
+                  />
+                </div>
+              ) : null}
+              <div className="mt-2 flex items-baseline justify-between gap-2">
+                <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">最低</span>
+                <span
+                  data-tone={lowTone}
+                  className={`ml-auto font-mono text-xl font-extrabold leading-none tabular-nums sm:text-2xl ${directionClass[lowTone]}`}
+                >
+                  {formatPrice(lowVal)}
+                </span>
+                <span
+                  data-tone={lowTone}
+                  className={`w-16 shrink-0 text-right font-mono text-xs font-bold tabular-nums ${directionClass[lowTone]}`}
+                >
+                  {pctText(lowVal)}
+                </span>
+              </div>
+            </div>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/30 pt-2 text-[9px]">
-            <span
-              data-tone={changeTone}
-              className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 font-mono font-bold ${
-                changeTone === 'up'
-                  ? 'border-danger/25 bg-danger/10 text-danger'
-                  : changeTone === 'down'
-                    ? 'border-success/25 bg-success/10 text-success'
-                    : 'border-border/50 bg-background/60 text-muted-text'
-              }`}
-            >
-              {changePct != null
-                ? changePct > 0
-                  ? <ArrowUpRight className="h-3 w-3" />
-                  : changePct < 0
-                    ? <ArrowDownRight className="h-3 w-3" />
-                    : null
-                : null}
-              {changePct == null ? '--' : `${changePct > 0 ? '+' : ''}${changePct.toFixed(2)}%`}
-            </span>
+
+          {/* ── ③ 辅助层：置信度 / 预测区间（降级为小字，不与上面争视觉）；开盘已上移至 ① 与收盘并排 ── */}
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/30 pt-2 text-[10px]">
             {summary?.nextDayConfidence != null ? (
-              <span className="text-muted-text">
-                置信度 <span className={`rounded px-1 py-0.5 font-mono font-semibold ${confidenceClass}`}>{summary.nextDayConfidence.toFixed(0)}%</span>
+              <span className="font-medium text-muted-text">
+                置信度 <span className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-extrabold ${confidenceClass}`}>{summary.nextDayConfidence.toFixed(0)}%</span>
+              </span>
+            ) : null}
+            {nextDayRegime ? (
+              <span className="font-medium text-muted-text">
+                口径{' '}
+                <span className="font-mono font-bold text-foreground">
+                  {nextDayRegime.board || '--'}
+                  {nextDayRegime.volBucket ? ` · ${nextDayRegime.volBucket}` : ''}
+                  {nextDayRegime.limitUpCount ? ` · ${nextDayRegime.limitUpCount}连板` : ''}
+                </span>
+              </span>
+            ) : null}
+            {fusion ? (
+              <span data-testid="kronos-fusion" className="font-medium text-muted-text">
+                融合{' '}
+                <span className="font-mono font-bold text-foreground">
+                  {fusion.market?.source === 'comprehensive' ? '综合研判' : '三维分'}
+                  {fusion.market?.score != null ? ` ${fusion.market.score}` : ''}
+                  {fusion.market?.coverage != null ? ` · 覆盖 ${(fusion.market.coverage * 100).toFixed(0)}%` : ''}
+                  {fusion.combinedSupport != null
+                    ? ` · 支持 ${fusion.combinedSupport > 0 ? '+' : ''}${fusion.combinedSupport.toFixed(2)}`
+                    : ''}
+                  {fusion.news?.impact != null && fusion.news.impact !== 0
+                    ? ` · 新闻 ${fusion.news.impact > 0 ? '+' : ''}${fusion.news.impact.toFixed(2)}`
+                    : ''}
+                  {fusion.adjustPct != null
+                    ? ` · 修正 ${fusion.adjustPct > 0 ? '+' : ''}${fusion.adjustPct.toFixed(2)}%`
+                    : ''}
+                </span>
+              </span>
+            ) : null}
+            {fusion?.market?.hardVetoes && fusion.market.hardVetoes.length > 0 ? (
+              <span
+                data-testid="kronos-fusion-veto"
+                className="rounded-md border border-danger/30 bg-danger/10 px-1.5 py-0.5 text-[10px] font-bold text-danger"
+              >
+                硬风险 {fusion.market.hardVetoes.length} 项 · 已限制上修
               </span>
             ) : null}
             {summary?.nextDayRangeLow != null && summary?.nextDayRangeHigh != null ? (
-              <span className="text-muted-text">
-                预测区间 <span className="font-mono text-foreground">{formatPrice(summary.nextDayRangeLow)}~{formatPrice(summary.nextDayRangeHigh)}</span>
+              <span className="font-medium text-muted-text">
+                预测区间 <span className="font-mono font-bold text-foreground">{formatPrice(summary.nextDayRangeLow)}~{formatPrice(summary.nextDayRangeHigh)}</span>
               </span>
             ) : null}
-            {summary?.nextDayActionLabel ? (
-              <span
-                data-action-tone={actionClass.includes('danger') ? 'up' : actionClass.includes('success') ? 'down' : 'neutral'}
-                className={`ml-auto rounded border px-1.5 py-0.5 font-semibold ${actionClass}`}
+            {/* 原「动作」徽章（逢低买入/逢高抛出）已下线：1 日回测显示其方向相反；
+                中性「非交易信号」标注亦已收敛至标题栏一处（见 SHOW_NON_TRADING_LABEL），
+                数据字段仍保留在 summary 中。 */}
+            {SHOW_NON_TRADING_LABEL && (
+              <Tooltip
+                content="1 日回测（100 只 / 792 条）显示「上涨概率 / 方向 / 动作」无预测力，方向甚至相反，故已下线。本预测仅供研究参考，不构成交易信号。"
+                className="ml-auto"
               >
-                {summary.nextDayActionLabel}
-              </span>
-            ) : null}
+                <span
+                  data-testid="kronos-non-trading-signal"
+                  className="rounded-md border border-border/50 bg-background/60 px-2 py-1 text-[11px] font-bold text-muted-text"
+                >
+                  非交易信号
+                </span>
+              </Tooltip>
+            )}
           </div>
+          {/* 高波动提示：模型预测的盘中区间明显窄于该股近期实际振幅时给出。
+              判定在服务端完成（近 20 日实际振幅中位 ÷ 预测振幅 ≥ 1.35，
+              见 src/services/kronos/service.py 的 AMPLITUDE_RISK_RATIO）；
+              这里只做展示，不改动任何预测价。 */}
+          {summary?.nextDayRangeRisk === 'high'
+            && summary?.nextDayRecentAmplitudePct != null
+            && summary?.nextDayPredAmplitudePct != null ? (
+            <div
+              data-testid="kronos-amplitude-risk-hint"
+              className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-snug text-amber-500"
+            >
+              ⚠ 波动超出模型区间：近 20 日实际振幅中位{' '}
+              <span className="font-mono font-bold">{summary.nextDayRecentAmplitudePct.toFixed(2)}%</span>
+              ，模型预测振幅仅{' '}
+              <span className="font-mono font-bold">{summary.nextDayPredAmplitudePct.toFixed(2)}%</span>
+              {summary.nextDayAmplitudeRatio != null
+                ? `（${summary.nextDayAmplitudeRatio.toFixed(1)} 倍）`
+                : ''}
+              。预测最高/最低容易被实际影线击穿，不宜当作次日价格上限/下限使用。
+            </div>
+          ) : null}
+          {/* 两条长说明（口径 + 台账差异）不再各占一整段：合并成一行脚注 + 悬停展开，
+             把省下的 5~6 行小字还给列表。文本一字未删，只是改成按需阅读。 */}
+          <Tooltip
+            className="mt-1.5"
+            content={[
+              '口径说明（非精度承诺）：本卡的「最高/最低」为模型输出的次日盘中高低点（含影线）；「预测最高/最低」卡取多日「收盘价」极值——盘中最高可高于多日最高收盘，两者口径不同、并不矛盾。',
+              '与本卡的差异说明：本卡展示的是最新一轮重算结果；下方「近一周预测 vs 实际」台账按设计只在收盘后首次留存一次、不再覆盖（保留「当时到底给了什么」）。Kronos 是采样模型，同一天两次重算的高/低/区间本就不会完全一致，所以两处数字不同属正常口径差异，不是数据错误。',
+            ].join('\n\n')}
+          >
+            <div
+              data-testid="kronos-intraday-range-explainer"
+              className="inline-flex items-center gap-1 text-[9px] leading-none text-muted-text/70"
+            >
+              <Info className="h-3 w-3 shrink-0" />
+              <span>口径与台账差异说明（悬停查看）</span>
+            </div>
+          </Tooltip>
         </>
       ) : (
         <div className="mt-3 flex items-center justify-center rounded-lg border border-dashed border-border/50 py-3 text-[10px] text-muted-text">
           等待 Kronos 预测
         </div>
       )}
+
+      {/* ── 预测详情（点击「预测详情」展开） ── */}
+      {showDetails && detailItems.length > 0 ? (
+        <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5 border-t border-border/30 pt-2.5">
+          {detailItems.map((item) => (
+            <div
+              key={item.label}
+              className="rounded-md border border-border/40 bg-background/40 px-2 py-1.5 min-w-0"
+            >
+              <div className="text-[9px] font-bold tracking-wider text-muted-text uppercase">{item.label}</div>
+              <div className="mt-0.5 truncate text-[11px] font-bold text-foreground">{item.value}</div>
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 };

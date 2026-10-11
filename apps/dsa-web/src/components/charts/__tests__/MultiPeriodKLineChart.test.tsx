@@ -480,6 +480,114 @@ describe('MultiPeriodKLineChart', () => {
     expect(titles).toContain('支撑 10.40');
   });
 
+  it('筹码面板展示本地估算徽标与样本量提示（样本偏少高亮）', async () => {
+    render(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={DAY_PERIODS}
+        chip={{
+          avgCost: 4.28,
+          source: 'estimated_from_kline',
+          mainForceDesc:
+            '东方财富同款CYQ算法基于本地日线仓库估算（真实换手率衰减），未含主力资金明细，动向中性；仅 9 根日线，样本偏少、估算精度有限',
+        }}
+      />,
+    );
+    await flush();
+
+    const note = screen.getByTestId('chip-data-note');
+    expect(note.textContent).toContain('样本偏少、估算精度有限');
+    expect(note.textContent).toContain('本地估算');
+    // 样本偏少时整行转为琥珀色高亮，避免被当成精确筹码
+    expect(note.className).toContain('text-amber-500');
+  });
+
+  it('筹码面板在样本充足时使用常规样式且不显示估算徽标', async () => {
+    render(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={DAY_PERIODS}
+        chip={{
+          avgCost: 11.2,
+          source: 'akshare',
+          mainForceDesc: '筹码成本与获利比例变化平稳，主力动向中性',
+        }}
+      />,
+    );
+    await flush();
+
+    const note = screen.getByTestId('chip-data-note');
+    expect(note.textContent).toContain('主力动向中性');
+    expect(note.textContent).not.toContain('本地估算');
+    expect(note.className).not.toContain('text-amber-500');
+  });
+
+  it('无筹码说明文案时渲染器不输出筹码提示行', async () => {
+    render(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={DAY_PERIODS}
+        chip={{ avgCost: 11.2, cost90High: 12.0, cost90Low: 10.4 }}
+      />,
+    );
+    await flush();
+
+    expect(screen.queryByTestId('chip-data-note')).not.toBeInTheDocument();
+  });
+
+  it('仅命中「精度有限」时同样高亮提示', async () => {
+    render(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={DAY_PERIODS}
+        chip={{ avgCost: 11.2, mainForceDesc: '本地日线估算精度有限，请结合更多周期判断' }}
+      />,
+    );
+    await flush();
+
+    const note = screen.getByTestId('chip-data-note');
+    expect(note.textContent).toContain('精度有限');
+    expect(note.className).toContain('text-amber-500');
+  });
+
+  it('本地估算来源即使样本充足也显示「本地估算」徽标（徽标与高亮相互独立）', async () => {
+    render(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={DAY_PERIODS}
+        chip={{
+          avgCost: 11.2,
+          source: 'estimated_from_kline',
+          mainForceDesc: '筹码成本与获利比例变化平稳，主力动向中性',
+        }}
+      />,
+    );
+    await flush();
+
+    const note = screen.getByTestId('chip-data-note');
+    expect(note.textContent).toContain('本地估算');
+    expect(note.className).not.toContain('text-amber-500');
+  });
+
+  it('预测模式下不输出筹码提示行', async () => {
+    render(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={[]}
+        historicalData={[]}
+        predictedData={[]}
+        chip={{
+          avgCost: 11.2,
+          source: 'estimated_from_kline',
+          mainForceDesc: '仅 9 根日线，样本偏少、估算精度有限',
+        }}
+      />,
+    );
+    await flush();
+
+    expect(screen.queryByTestId('chip-data-note')).not.toBeInTheDocument();
+  });
+
   it('十字光标悬浮展示tooltip，点击触发注解跳转', async () => {
     const onAnnotationClick = vi.fn();
     render(

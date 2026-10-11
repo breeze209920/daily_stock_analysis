@@ -10,6 +10,8 @@ export interface TrackPredictionRequest {
   reason: string;
   /** 选股方向标签（妖股/稳步上涨/T+0/自定义），留存时贴标 */
   screeningTag?: string;
+  /** 结构化预测快照：周期预测、校准上下文和后续验证结果 */
+  payload?: Record<string, unknown>;
 }
 
 export const trackedPredictionsApi = {
@@ -23,7 +25,8 @@ export const trackedPredictionsApi = {
       short_term_prediction: data.shortTermPrediction,
       mid_term_prediction: data.midTermPrediction,
       reason: data.reason,
-      screening_tag: data.screeningTag
+      screening_tag: data.screeningTag,
+      payload: data.payload,
     };
     const response = await apiClient.post('/api/v1/predictions/track/', payload);
     return response.data;

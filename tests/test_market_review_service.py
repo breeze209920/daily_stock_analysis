@@ -225,6 +225,12 @@ def test_run_analysis_degraded_blue_chip_fallback(db_manager, monkeypatch):
     service = MarketReviewService(db_manager=db_manager)
     _patch_collectors(monkeypatch, service)
     monkeypatch.setattr(service, "_collect_stock_candidates", lambda: [])
+    # 一级兜底（本地仓库全市场初筛）置空，验证二级「固定蓝筹」兜底仍然生效
+    monkeypatch.setattr(
+        MarketReviewService,
+        "_select_warehouse_fallback_candidates",
+        staticmethod(lambda limit=None: []),
+    )
 
     result = service.run_analysis(record_date=_date(2026, 8, 5), force=True)
     stock_section = result["report"]["stock_section"]
@@ -237,6 +243,33 @@ def test_run_analysis_degraded_blue_chip_fallback(db_manager, monkeypatch):
     assert "技术面初筛" in stock_section["summary"]
     assert any("降级为蓝筹技术面初筛" in m for m in result["data_status"]["missing"])
     assert result["data_status"]["overall"] == "partial"
+
+
+def test_run_analysis_degraded_prefers_warehouse_screen(db_manager, monkeypatch):
+    """个股池为空时：一级兜底优先用「本地仓库全市场技术面初筛」，而非固定 8 只蓝筹。
+
+    2026-10-08：原兜底恒为 BLUE_CHIP_FALLBACK_POOL，连续降级日的分析横截面为零；
+    改为先在本地仓库做流动性 + 技术面筛选，只有仓库不可用才退到固定蓝筹。
+    """
+    from datetime import date as _date
+
+    service = MarketReviewService(db_manager=db_manager)
+    _patch_collectors(monkeypatch, service)
+    monkeypatch.setattr(service, "_collect_stock_candidates", lambda: [])
+    monkeypatch.setattr(
+        MarketReviewService,
+        "_select_warehouse_fallback_candidates",
+        staticmethod(lambda limit=None: [{"code": "600001", "name": "邯郸钢铁"}]),
+    )
+
+    result = service.run_analysis(record_date=_date(2026, 8, 5), force=True)
+    stock_section = result["report"]["stock_section"]
+    assert stock_section["degraded"] is True
+    assert [s["code"] for s in stock_section["stocks"]] == ["600001"]
+    assert "全市场技术面初筛" in stock_section["summary"]
+    assert any(
+        "降级为全市场技术面初筛" in m for m in result["data_status"]["missing"]
+    )
 
 
 def test_run_analysis_not_degraded_when_pool_present(db_manager, monkeypatch):
@@ -272,3 +305,130 @@ def test_compute_period_changes():
     assert isinstance(month_changes, list)
     assert len(month_changes) > 0
 
+
+
+def test_warehouse_fallback_picks_liquid_multihead_stocks(tmp_path, monkeypatch):
+    """降级兜底：本地仓库初筛须过滤低流动性、并把多头排列者排在前面。
+
+    2026-10-08：原兜底是固定 8 只蓝筹，连续降级日的分析横截面为零。改为仓库全市场筛选。
+    """
+    import duckdb
+
+    from src.services.market_review_service import MarketReviewService
+
+    warehouse = tmp_path / "warehouse.duckdb"
+    con = duckdb.connect(str(warehouse))
+    con.execute(
+        "CREATE TABLE daily_bars ("
+        "trade_date DATE, code VARCHAR, close DOUBLE, amount DOUBLE, pct_chg DOUBLE, "
+        "ma5 DOUBLE, ma10 DOUBLE, ma20 DOUBLE, volume_ratio DOUBLE)"
+    )
+    con.executemany(
+        "INSERT INTO daily_bars VALUES (?,?,?,?,?,?,?,?,?)",
+        [
+            # 多头排列 + 放量 + 上涨 → 应排第一
+            ("2026-10-08", "600001", 10.0, 2e8, 1.0, 9.5, 9.0, 8.5, 2.0),
+            # 空头排列 + 缩量 + 下跌 → 分数低
+            ("2026-10-08", "600002", 10.0, 2e8, -1.0, 10.5, 11.0, 12.0, 0.5),
+            # 成交额不足 1 亿 → 应被流动性过滤
+            ("2026-10-08", "600003", 10.0, 1e6, 5.0, 9.9, 9.8, 9.7, 3.0),
+            # 更早的交易日不应参与
+            ("2026-09-30", "600004", 10.0, 5e8, 9.0, 9.0, 8.0, 7.0, 5.0),
+        ],
+    )
+    con.close()
+
+    monkeypatch.setenv("MARKET_QUANT_WAREHOUSE_PATH", str(warehouse))
+    picked = MarketReviewService._select_warehouse_fallback_candidates(limit=5)
+    codes = [item["code"] for item in picked]
+
+    assert codes[0] == "600001"
+    assert "600002" in codes
+    assert "600003" not in codes        # 流动性不足被过滤
+    assert "600004" not in codes        # 非最新交易日被排除
+
+
+def test_warehouse_fallback_returns_empty_when_warehouse_missing(tmp_path, monkeypatch):
+    """仓库缺失时必须返回空表，让调用方退到固定蓝筹兜底。"""
+    from src.services.market_review_service import MarketReviewService
+
+    monkeypatch.setenv("MARKET_QUANT_WAREHOUSE_PATH", str(tmp_path / "nope.duckdb"))
+    assert MarketReviewService._select_warehouse_fallback_candidates(limit=5) == []
+
+
+def test_collect_stock_candidates_filters_special_treatment(db_manager, monkeypatch):
+    """ST/*ST/退市整理 标的不得进入个股池（与 sim_trading 同一约定）。"""
+    import asyncio
+
+    from src.services.news_stock_link import NewsStockLinkEngine
+
+    async def fake_links(self, lookback_hours=24, min_abs_impact=5.0, limit=20, min_mentions=2):
+        return {
+            "stocks": [
+                {"code": "000911", "name": "*ST广糖"},
+                {"code": "600001", "name": "邯郸钢铁"},
+                {"code": "000002", "name": "退市海润"},
+                {"code": "600002", "name": "PT水仙"},
+            ]
+        }
+
+    monkeypatch.setattr(NewsStockLinkEngine, "get_stock_links", fake_links)
+    # 同步执行协程，避免依赖常驻后台事件循环
+    monkeypatch.setattr(
+        "src.services.market_review_service._run_async_safe",
+        lambda coro: asyncio.run(coro),
+    )
+
+    service = MarketReviewService(db_manager=db_manager)
+    codes = [c["code"] for c in service._collect_stock_candidates()]
+    assert codes == ["600001"]
+
+
+def test_warehouse_fallback_filters_special_treatment(tmp_path, monkeypatch):
+    """仓库初筛同样剔除 ST 标的（仓库刷新已排除，仍做二次防御）。"""
+    import duckdb
+
+    from src.services.market_review_service import MarketReviewService
+
+    warehouse = tmp_path / "warehouse.duckdb"
+    con = duckdb.connect(str(warehouse))
+    con.execute(
+        "CREATE TABLE daily_bars ("
+        "trade_date DATE, code VARCHAR, close DOUBLE, amount DOUBLE, pct_chg DOUBLE, "
+        "ma5 DOUBLE, ma10 DOUBLE, ma20 DOUBLE, volume_ratio DOUBLE)"
+    )
+    con.executemany(
+        "INSERT INTO daily_bars VALUES (?,?,?,?,?,?,?,?,?)",
+        [
+            # ST 标的分数最高，但必须被剔除
+            ("2026-10-08", "000911", 50.0, 5e8, 9.0, 40.0, 30.0, 20.0, 5.0),
+            ("2026-10-08", "600001", 10.0, 2e8, 1.0, 9.5, 9.0, 8.5, 2.0),
+        ],
+    )
+    con.close()
+
+    monkeypatch.setenv("MARKET_QUANT_WAREHOUSE_PATH", str(warehouse))
+    monkeypatch.setattr(
+        "src.data.stock_index_loader.get_index_stock_name",
+        lambda code: {"000911": "*ST广糖", "600001": "邯郸钢铁"}.get(str(code), ""),
+    )
+
+    codes = [
+        item["code"]
+        for item in MarketReviewService._select_warehouse_fallback_candidates(limit=5)
+    ]
+    assert "000911" not in codes
+    assert codes == ["600001"]
+
+
+def test_is_special_treatment_name_markers():
+    """ST 判定覆盖 ST/*ST/退市整理/PT，且不影响正常名称。"""
+    from src.services.market_review_service import _is_special_treatment_name
+
+    assert _is_special_treatment_name("*ST广糖")
+    assert _is_special_treatment_name("ST广糖")
+    assert _is_special_treatment_name("退市海润")
+    assert _is_special_treatment_name("PT水仙")
+    assert not _is_special_treatment_name("宁德时代")
+    assert not _is_special_treatment_name("")
+    assert not _is_special_treatment_name("稳健医疗")

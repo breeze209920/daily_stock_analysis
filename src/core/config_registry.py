@@ -277,6 +277,7 @@ WEB_SETTINGS_HIDDEN_FROM_UI = {
     'MARKET_QUANT_STRICT_MAX_VOLUME_RATIO',
     'MARKET_QUANT_STRICT_MIN_AMOUNT',
     'MARKET_QUANT_STRICT_MIN_EXPECTED_RETURN',
+    'MARKET_QUANT_STRICT_MIN_MARKET_BREADTH',
     'MARKET_QUANT_STRICT_MIN_PROBABILITY',
     'MARKET_QUANT_STRICT_MIN_QUALITY_SCORE',
     'MARKET_QUANT_STRICT_MIN_RISK_REWARD',
@@ -289,6 +290,11 @@ WEB_SETTINGS_HIDDEN_FROM_UI = {
     'WAREHOUSE_REFRESH_STARTUP_CATCH_UP',
     'WAREHOUSE_REFRESH_TIME',
     'WAREHOUSE_REFRESH_WORKERS',
+    # 多用户平台内部键（.env 管理，不对 Web 设置暴露）
+    'STOCK_PLATFORM_ADMIN_BRIDGE_TOKEN',
+    'STOCK_PLATFORM_HEARTBEAT_REPORT_INTERVAL_SECONDS',
+    'STOCK_PLATFORM_LICENSE_STATUS_CACHE_SECONDS',
+    'STOCK_PLATFORM_USER_DB_CACHE_SIZE',
 }
 
 _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
@@ -577,6 +583,36 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
             },
         ],
         "warning_codes": ["inherits_primary_when_empty"],
+    },
+    "AGENT_LITELLM_FALLBACK_MODELS": {
+        "title": "Agent Fallback Models",
+        "description": "Comma-separated fallback models used only by the Agent pipeline when the Agent primary model fails. When empty, Agent inherits LITELLM_FALLBACK_MODELS.",
+        "category": "ai_model",
+        "data_type": "string",
+        "ui_control": "text",
+        "is_sensitive": False,
+        "is_required": False,
+        "is_editable": True,
+        "default_value": None,
+        "options": [],
+        "validation": {},
+        "display_order": 2,
+        "help_key": "settings.ai_model.AGENT_LITELLM_FALLBACK_MODELS",
+        "examples": [
+            "AGENT_LITELLM_FALLBACK_MODELS=deepseek/deepseek-v4-pro",
+            "AGENT_LITELLM_FALLBACK_MODELS=gemini/gemini-3-flash-preview",
+        ],
+        "docs": [
+            {
+                "label": "LLM 配置指南",
+                "href": "https://github.com/ZhuLinsen/daily_stock_analysis/blob/main/docs/LLM_CONFIG_GUIDE.md",
+            },
+            {
+                "label": "完整指南：AI 模型配置",
+                "href": "https://github.com/ZhuLinsen/daily_stock_analysis/blob/main/docs/full-guide.md#ai-模型配置",
+            },
+        ],
+        "warning_codes": ["inherits_global_fallback_when_empty"],
     },
     "LITELLM_FALLBACK_MODELS": {
         "title": "Fallback Models",
@@ -1683,6 +1719,20 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "is_required": False,
         "is_editable": True,
         "default_value": "gpt-5.5",
+        "options": [],
+        "validation": {},
+        "display_order": 60,
+    },
+    "VISION_MODEL": {
+        "title": "Vision Model",
+        "description": "LiteLLM model string for image understanding. Fallback chain: VISION_MODEL -> OPENAI_VISION_MODEL -> built-in default.",
+        "category": "ai_model",
+        "data_type": "string",
+        "ui_control": "text",
+        "is_sensitive": False,
+        "is_required": False,
+        "is_editable": True,
+        "default_value": None,
         "options": [],
         "validation": {},
         "display_order": 60,
@@ -4666,6 +4716,15 @@ _FIELD_HELP_METADATA: Dict[str, Dict[str, Any]] = {
         "examples": [
             "OPENAI_MODEL=gpt-5.5",
             "LITELLM_MODEL=openai/gpt-5.5",
+        ],
+        "docs": _DOC_LLM_CONFIG,
+        "warning_codes": ["legacy_provider_setting"],
+    },
+    "VISION_MODEL": {
+        "help_key": "settings.ai_model.legacy_provider_params",
+        "examples": [
+            "VISION_MODEL=openai/gpt-5.5",
+            "VISION_MODEL=gemini/gemini-3-flash-preview",
         ],
         "docs": _DOC_LLM_CONFIG,
         "warning_codes": ["legacy_provider_setting"],

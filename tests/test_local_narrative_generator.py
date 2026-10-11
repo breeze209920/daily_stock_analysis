@@ -64,7 +64,7 @@ class TestLocalNarrativeGenerator(unittest.TestCase):
         self.assertIn("56.00", narrative["trend_analysis"])
         self.assertIn("62.00", narrative["trend_analysis"])
         self.assertIn("基准情景", narrative["short_term_outlook"])
-        self.assertEqual(narrative["model_used"], "local_engine/v4.0_quant")
+        self.assertEqual(narrative["model_used"], "local_engine/v4.1_quant")
         self.assertIsNotNone(narrative["dashboard"])
         self.assertEqual(narrative["dashboard"]["version"], "4.0_local_engine")
 

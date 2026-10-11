@@ -13,7 +13,11 @@ from tests.litellm_stub import ensure_litellm_stub
 
 ensure_litellm_stub()
 
-from data_provider.akshare_fetcher import AkshareFetcher, _akshare_call_with_timeout
+from data_provider.akshare_fetcher import (
+    AkshareFetcher,
+    _AKSHARE_TIMEOUT_PROCESS_START_METHOD,
+    _akshare_call_with_timeout,
+)
 
 
 def _sleep_for(seconds: float) -> None:
@@ -24,7 +28,7 @@ def _return_value(value):
     return value
 
 
-def test_akshare_call_with_timeout_uses_spawn_context(monkeypatch) -> None:
+def test_akshare_call_with_timeout_uses_platform_context(monkeypatch) -> None:
     requested_methods = []
     call_order = []
 
@@ -100,7 +104,7 @@ def test_akshare_call_with_timeout_uses_spawn_context(monkeypatch) -> None:
     )
 
     assert result == "ok"
-    assert requested_methods == ["spawn"]
+    assert requested_methods == [_AKSHARE_TIMEOUT_PROCESS_START_METHOD]
     assert call_order == ["freeze_support", "get_context"]
 
 

@@ -24,6 +24,7 @@ __all__ = [
     "grid",
     "health",
     "history",
+    "jiayi_score",
     "kline",
     "market_review",
     "market_quant",

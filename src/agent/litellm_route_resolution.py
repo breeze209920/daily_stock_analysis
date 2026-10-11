@@ -68,6 +68,8 @@ def resolve_agent_litellm_route(config: Any) -> AgentLiteLLMRouteResolution:
 
     primary_route = route_deployment_origins(model_list, primary)
     if primary_route is not None and primary_route.has_hermes and not primary_route.has_non_hermes:
+        # 注意：unavailable 时仍保留 primary_model，供错误诊断使用；
+        # 调用方必须以 available/reason 判断，不得只读 primary_model。
         return AgentLiteLLMRouteResolution(
             False,
             primary_model=primary,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -57,7 +58,10 @@ class PlatformLicenseGuard:
     _cache: Dict[str, _CacheEntry] = {}
     _resolution_cache: Dict[str, _Resolution] = {}
     _lock = threading.Lock()
-    _cache_seconds = 5.0
+    _cache_seconds = max(
+        5.0,
+        float(os.getenv("STOCK_PLATFORM_LICENSE_STATUS_CACHE_SECONDS", "30") or 30),
+    )
     _network_grace_seconds = 900.0
     _update_grace_seconds = 300.0
     _started_at = time.monotonic()

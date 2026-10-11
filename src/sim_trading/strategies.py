@@ -447,6 +447,33 @@ class SimStrategyService:
             session.flush()
             return serialize_strategy(row)
 
+    def duplicate_strategy(
+        self, *, account_id: int, user_id: int, strategy_id: int
+    ) -> dict[str, Any]:
+        """复制策略：沿用原策略类型 / 标的 / 参数与风控比例，名称追加「-副本」。
+
+        复用 ``create_strategy`` 落库（自动补齐默认参数），副本初始即为未运行状态
+        （``status='stopped'``、``auto_trade=False``），不会影响原策略的运行状态。
+        """
+        with self._database.transaction() as session:
+            row = self._require_strategy(session, account_id, user_id, strategy_id)
+            source = serialize_strategy(row)
+        base_name = source["name"] or STRATEGY_CATALOG.get(
+            source["strategy_type"], {}
+        ).get("label", source["strategy_type"])
+        return self.create_strategy(
+            account_id=account_id,
+            user_id=user_id,
+            name=f"{base_name}-副本",
+            strategy_type=source["strategy_type"],
+            symbols=source["symbols"],
+            params=source["params"],
+            auto_trade=False,
+            max_position_pct=source["max_position_pct"],
+            stop_loss_pct=source["stop_loss_pct"],
+            take_profit_pct=source["take_profit_pct"],
+        )
+
     def update_strategy(
         self,
         *,

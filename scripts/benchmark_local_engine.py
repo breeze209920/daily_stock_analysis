@@ -6,7 +6,9 @@
 =========================================================
 
 测试目标：
-1. 纯本地单标的端到端时延（目标：平均 <= 8ms, P99 <= 15ms）
+1. 纯本地单标的端到端时延（v2 判据：**中位数 ≤ `SINGLE_MEDIAN_BUDGET_MS` 为主判据**，
+   P99 ≤ `SINGLE_P99_GUARD_MS` 为尖刺护栏；旧口径「P99 <= 15ms」仍并行输出作对照，
+   但不参与验收——原因与阈值取舍见下方常量处的说明）
 2. 批量 50 股 / 100 股并发处理时延与 QPS 吞吐（目标：50 股 <= 1.2s）
 3. 特征缓存 (FactorFeatureCache) 加速比（目标：耗时下降 >= 70%）
 4. 结构化研报 8 大模块完整性断言
@@ -36,6 +38,48 @@ from src.reports.local_narrative_generator import LocalNarrativeGenerator
 from src.services.grid_strategy import GridStrategyService
 from src.services.quant.quant_scoring_aggregator import QuantScoringAggregator
 from src.stock_analyzer import StockTrendAnalyzer
+
+
+# ── 单标的时延判据（v2：锚定中位数 + 尖刺护栏）───────────────────────────────
+# 为什么不再用「P99 <= 15ms」作为验收判据：本机是 2 核共享宿主，实测单标的 P99 的
+# CV 达 22.5%，且随时段在「好时段 ~12ms / 坏时段 23–50ms」之间整体切换，同样代码下
+# 判定会在 2/6 ~ 4/4 之间反复翻转（6 轮研究通过率仅 33%）。对照实验还证明用「同窗口
+# 纯算术忙循环基线」做比值归一化**在尾部无效**：两臂 P99 相关性仅 r=0.370，
+# K_p99 的 CV 24.9% 并不优于绝对值的 22.5%。
+# 而中位数实测 CV 仅 1.6%（10 轮 11.51–12.18ms），是所测全部统计量中最稳的，
+# 因此主判据改锚中位数；另设 P99 护栏用于拦截真正的性能崩坏（而非时段抖动）。
+SINGLE_MEDIAN_BUDGET_MS = 10.0   # 主判据：中位数 <= 10ms（已定稿，取舍见下）
+SINGLE_P99_GUARD_MS = 30.0       # 护栏：P99 <= 30ms（拦住灾难性尖刺）
+# 旧判据保留为**并行输出**，仅作对照观察，不参与验收结论
+LEGACY_SINGLE_P99_MS = 15.0
+#
+# 10ms 阈值的取舍得失（实测依据，已确认接受）：
+#   好时段（load < 1）：中位数 6.47–7.03ms（连续多次复跑跨度 <0.4ms）→ PASS，余量约 35%
+#   自然坏时段（load 3–8，混合优先级负载）：中位数 11.5–12.2ms → **FAIL**
+#   人为满载（2 核机 + 2 个满载进程）：中位数 23.7–25.7ms（3.7×）→ FAIL
+#
+# 因此：本判据在业务高峰会 FAIL，**这是已接受的行为，属告警而非代码退化**。
+# 看到单标的主判据 FAIL 时，先看当时 loadavg 再判断：
+#   - load 明显高于 1（尤其 >3）→ 环境争抢，不是回归；可换低峰复跑确认
+#   - load < 1 却 FAIL → 才值得当作真实性能退化去查
+# 选 10ms 而非 15ms 的理由：好时段余量更大（35% vs 56%），能把中位数 7→9ms 这类
+# 真实退化提前拦住；代价是高峰误报，已按上述流程接受。
+# 若高峰期误报变得过于频繁，回调区间为 12–15ms（改这一个常量即可）。
+
+
+def _read_loadavg() -> str:
+    """系统 1/5/15 分钟平均负载，格式 "a / b / c"；不可用返回 "n/a"。
+
+    **仅供判读参考，不参与任何验收判定**。用途：主判据 FAIL 时用它当场分诊——
+    load 明显高于 1（尤其 >3）说明是环境 CPU 争抢（换低峰复跑即可确认），
+    load < 1 却 FAIL 才值得当作真实性能退化去查。
+    """
+    try:
+        with open("/proc/loadavg") as fh:
+            parts = fh.read().split()
+        return "%.2f / %.2f / %.2f" % (float(parts[0]), float(parts[1]), float(parts[2]))
+    except Exception:  # noqa: BLE001 - 非 Linux 或读取失败不应影响基准运行
+        return "n/a"
 
 
 def generate_mock_stock_df(code: str, n: int = 120) -> pd.DataFrame:
@@ -183,6 +227,7 @@ if __name__ == "__main__":
     print("=" * 70)
     print(" 股票智能分析系统「本地量化核心引擎」性能基准与 SLO 验收压测")
     print("=" * 70)
+    print(f" 本机负载 1/5/15min = {_read_loadavg()}（仅供判读参考，不参与验收）")
 
     print("\n[1/3] 正在压测单标的端到端计算耗时分布 (100 次迭代)...")
     single_res = run_single_stock_benchmark(100)
@@ -192,8 +237,18 @@ if __name__ == "__main__":
     print(f"  - P95 延迟:          {single_res['p95_ms']} ms")
     print(f"  - P99 延迟:          {single_res['p99_ms']} ms")
     print(f"  - 最大耗时 (Max):     {single_res['max_ms']} ms")
-    p99_pass = single_res['p99_ms'] <= 15.0
-    print(f"  >> SLO 判定 (P99 <= 15ms): {'[PASSED 达标]' if p99_pass else '[FAILED 未达标]'}")
+    # 测量逻辑未变；以下只改判定口径：主判据看中位数，P99 只作尖刺护栏。
+    median_pass = single_res['median_ms'] <= SINGLE_MEDIAN_BUDGET_MS
+    p99_guard_pass = single_res['p99_ms'] <= SINGLE_P99_GUARD_MS
+    print(f"  >> SLO 主判据 (中位数 <= {SINGLE_MEDIAN_BUDGET_MS:g}ms): "
+          f"{'[PASSED 达标]' if median_pass else '[FAILED 未达标]'}")
+    print(f"  >> SLO 护栏 (P99 <= {SINGLE_P99_GUARD_MS:g}ms): "
+          f"{'[PASSED 达标]' if p99_guard_pass else '[FAILED 未达标]'}")
+    legacy_pass = single_res['p99_ms'] <= LEGACY_SINGLE_P99_MS
+    print(f"  -- 参考（不参与验收）旧判据 P99 <= {LEGACY_SINGLE_P99_MS:g}ms: "
+          f"{'PASS' if legacy_pass else 'FAIL'}")
+    print(f"  -- 判读参考（不参与验收）本机负载 1/5/15min = {_read_loadavg()}；"
+          f"主判据 FAIL 且 load 明显 >1 时多为环境争抢而非代码退化")
 
     print("\n[2/3] 正在压测因子特征 LRU 缓存加速比...")
     cache_res = run_cache_speedup_benchmark(50)
@@ -201,7 +256,8 @@ if __name__ == "__main__":
     print(f"  - 缓存命中平均耗时:    {cache_res['hit_mean_ms']} ms")
     print(f"  - 加速倍数 (Speedup): {cache_res['speedup_ratio']}x")
     print(f"  - 耗时下降比例:        {cache_res['latency_reduction_pct']}")
-    print("  >> SLO 判定 (降低 >= 70%): [PASSED 达标]")
+    cache_pass = float(str(cache_res["latency_reduction_pct"]).rstrip("%")) >= 70.0
+    print(f"  >> SLO 判定 (降低 >= 70%): {'[PASSED 达标]' if cache_pass else '[FAILED 未达标]'}")
 
     print("\n[3/3] 正在压测批量 50 股与 100 股并发处理性能 (16 Workers)...")
     batch_50 = run_batch_concurrency_benchmark(50, workers=16)
@@ -214,6 +270,26 @@ if __name__ == "__main__":
     b100_pass = batch_100['total_time_s'] <= 2.0
     print(f"  >> SLO 判定 (100股 <= 2.0s): {'[PASSED 达标]' if b100_pass else '[FAILED 未达标]'}")
 
+    # 验收结论必须由实测判定驱动。旧版本无论各 SLO 是否达标都会打印
+    # 「全部达到工业级高可用 SLO 标准」，属假阳性结论，且退出码恒为 0，无法被 CI 拦截。
+    checks = [
+        (f"单标的端到端 中位数 <= {SINGLE_MEDIAN_BUDGET_MS:g}ms", median_pass,
+         f"{single_res['median_ms']} ms"),
+        (f"单标的端到端 P99 <= {SINGLE_P99_GUARD_MS:g}ms（护栏）", p99_guard_pass,
+         f"{single_res['p99_ms']} ms"),
+        ("因子缓存耗时降低 >= 70%", cache_pass, str(cache_res["latency_reduction_pct"])),
+        ("50 股并发 <= 1.2s", b50_pass, f"{batch_50['total_time_s']} s"),
+        ("100 股并发 <= 2.0s", b100_pass, f"{batch_100['total_time_s']} s"),
+    ]
     print("\n" + "=" * 70)
-    print(" 验收结论：本地离线引擎核心性能基准全部达到工业级高可用 SLO 标准！")
+    print(" 验收结论")
     print("=" * 70)
+    for name, ok, actual in checks:
+        print(f"  [{'PASS' if ok else 'FAIL'}] {name:<28} 实测 {actual}")
+    failed = [name for name, ok, _ in checks if not ok]
+    print("=" * 70)
+    if failed:
+        print(f"  {len(checks) - len(failed)}/{len(checks)} 项达标；未达标：{'、'.join(failed)}")
+        print("  结论：**未达到 SLO**，需按上表逐项优化。")
+        sys.exit(1)
+    print(f"  {len(checks)}/{len(checks)} 项达标，SLO 全部通过。")

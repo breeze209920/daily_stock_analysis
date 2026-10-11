@@ -141,14 +141,14 @@ class IntradayQuantEngine:
         # RSI(6) Wilder（除零兜底由 canonical 实现承担）
         df["rsi6"] = wilder_rsi(close, 6)
 
-        # MACD(12,26,9)：柱按国内行情软件口径，见 src/utils/indicators.py 的 MACD_HIST_SCALE
+        # MACD(10,20,7)：柱按国内行情软件口径，见 src/utils/indicators.py 的 MACD_HIST_SCALE
         macd_dif, macd_dea, macd_hist = macd(close)
         df["macd_dif"] = macd_dif
         df["macd_dea"] = macd_dea
         df["macd_hist"] = macd_hist
 
         # 布林带 %B（20 根）
-        boll_std = close.rolling(20).std()
+        boll_std = close.rolling(20).std(ddof=0)
         df["boll_pct_b"] = np.where(
             (2 * boll_std).replace(0, np.nan) == 0,
             0.5,

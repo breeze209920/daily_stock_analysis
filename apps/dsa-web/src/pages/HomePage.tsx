@@ -4,6 +4,7 @@ import { motion } from 'motion/react';
 import { BarChart3, Check, SlidersHorizontal, X, BellRing, BellOff } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { getParsedApiError, type ParsedApiError } from '../api/error';
+import api from '../api/index';
 import { analysisApi } from '../api/analysis';
 import { historyApi } from '../api/history';
 import { agentApi, type SkillInfo } from '../api/agent';
@@ -11,11 +12,17 @@ import { systemConfigApi } from '../api/systemConfig';
 import { ApiErrorAlert, Button, Drawer, EmptyState, InlineAlert, ErrorBoundary, ThemeToggle, Tooltip } from '../components/common';
 import { UiLanguageToggle } from '../components/i18n/UiLanguageToggle';
 import {
+  AllGoodZhuangPanel,
+  ConsoleTabBar,
   DashboardStateBlock,
+  FundManagementPanel,
+  HomeOverviewCards,
+  IndustryHeatmapPanel,
   LatestScreeningPanel,
   MarketWeatherRadar,
   MarketQuantPanel,
   PreMarketAnalysisPanel,
+  SectorHeatmap,
   SystemControlCenter,
   T0WatchlistPanel,
   T0TradingPredictionDock,
@@ -42,8 +49,9 @@ import { useSmartVisibility } from '../hooks/useSmartVisibility';
 import { useOptionalAuth } from '../contexts/AuthContext';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { useStockPoolStore } from '../stores/stockPoolStore';
+import { isSignalsWaitActive, setSignalsWaitActive, summarizeDailyPicks, useRecommendationSignalStore } from '../stores/recommendationSignalStore';
 import { useT0Store } from '../stores/t0Store';
-import { useUIStore } from '../stores/uiStore';
+import { useUIStore, CONSOLE_WATERMARK_REPEAT_COUNT } from '../stores/uiStore';
 import { requestNotificationPermission, sendNotification } from '../utils/notificationUtils';
 import { areStockCodesEquivalent } from '../utils/stockCode';
 import type { SetupStatusResponse } from '../types/systemConfig';
@@ -57,6 +65,14 @@ type MarketReviewNotice = {
   message: string;
 } | null;
 
+/** 中控台默认展示的模块：每次进入首页都显示「T+0监控」，不做持久化 */
+const DEFAULT_CONSOLE_TAB = 't0';
+
+/** 「今日信号」后台扫描的轮询间隔 */
+const SIGNALS_SCAN_POLL_MS = 5000;
+/** 「今日信号」后台扫描最长等待（超时则保持占位，不误导成「0 条信号」） */
+const SIGNALS_SCAN_MAX_WAIT_MS = 8 * 60 * 1000;
+
 type RunFlowDrawerState =
   | { open: false }
   | { open: true; source: RunFlowSnapshotSource; title: string };
@@ -69,6 +85,23 @@ type StockAnalysisNavigationState = {
 };
 
 const DUPLICATE_BANNER_AUTO_DISMISS_MS = 5000;
+
+/**
+ * 侧栏「分析任务」面板是否内联显示。
+ *
+ * 2026-10-11 置 false 并默认永久隐藏：该面板在有授权时**常驻**（AuthorizationCapsule
+ * 显示「永久有效」即来自这里），占掉侧栏上半屏，挤压下方的个股栏。其全部内容——任务排队
+ * 与授权入口（AuthorizationCapsule）——在「大盘天气 → 系统控制中心 → 任务面板」抽屉
+ * （TaskDrawer 首项即授权胶囊）中完整保留，故这里不再重复占位。
+ *
+ * 采用开关而非删除以保留回滚能力；置 true 即可恢复侧栏内联展示。
+ */
+const SHOW_SIDEBAR_TASK_PANEL = false;
+
+/** 吸顶 TAB 卡片条的高度（px）= ConsoleTabBar 的 p-1.5(12) + 按钮 h-8(32) + 上下边框(2)。
+ * 页面下方的「快速恢复条」同样吸顶，用这个值下移，避免两条叠在一起互相遮挡。
+ */
+const CONSOLE_TAB_BAR_STICKY_HEIGHT = 46;
 
 /**
  * 模块折叠容器：隐藏时 CSS 折叠（grid-rows 0fr）而非卸载，
@@ -176,11 +209,107 @@ const HomePage: React.FC = () => {
   const [setupStatus, setSetupStatus] = useState<SetupStatusResponse | null>(null);
   // 天气雷达 / T+0 矩阵智能显隐（auto 随滚动显隐，pinned 手动锁定）
   const weatherVis = useSmartVisibility('dsa_weather_vis_mode');
+  // 【不要】再给天气加"随滚动折叠"：它在吸顶 TAB 条的**上方**，折叠会改变 TAB 条的
+  // 静态偏移，从而把吸顶条从"未吸顶"直接顶到"吸顶"（或反向），看着就是 TAB 条上下跳。
+  // 2026-10-08 真机复现：auto 模式 + 阈值 160 时，滚动锚定会把 scrollTop 的补偿值再喂回
+  // 阈值判断，形成自激振荡 —— 实测 scrollTop 在 112↔177 之间来回、天气高度在 110↔176
+  // 之间反复动画、永不停止（旧注释里"锚定方向一致所以不抖动"的判断是错的）。
+  // 天气现在就像普通模块一样随页面滚出视口，TAB 条滚过它后自然吸顶，布局不会跳。
   const t0Vis = useSmartVisibility('dsa_t0_vis_mode');
   // 最新选股成果默认智能跟随滚动（不锁定，避免挡住下方内容）；用户可固定/隐藏
   const screeningVis = useSmartVisibility('dsa_screening_vis_mode', 'auto');
   // 开盘前市场研判：默认跟随智能显隐，位于天气模块正下方
   const preMarketVis = useSmartVisibility('dsa_pre_market_vis_mode', 'auto');
+  // 资金管理模块（位于 T+0 实时监控矩阵下方）：默认跟随智能显隐
+  const fundVis = useSmartVisibility('dsa_fund_management_vis_mode', 'auto');
+
+  // ── 中控台 TAB：默认只显示「T+0监控」，切换 TAB 时替换显示 ──
+  // 模块自身仍保留钉住开关（pinned-closed 可强制隐藏当前模块）。
+  // 不做持久化：每次进入首页都回到默认模块，避免上次停留的模块让默认视图不确定。
+  const [activeConsoleTab, setActiveConsoleTab] = useState<string>(DEFAULT_CONSOLE_TAB);
+
+  // 大盘复盘产出（或切到历史复盘）后自动切到 review 视图：
+  // review 区块受 activeConsoleTab 门控，不自动切换结果会被当前模块挡住看不见。
+  // 该视图已不再占 TAB 条按钮（避免与「开盘前研判」内的大盘复盘卡重复），
+  // 仍可通过顶部「指数速览」概览卡（moduleId="review"）打开。
+  useEffect(() => {
+    if (marketReviewReport || marketReviewPayload) {
+      setActiveConsoleTab('review');
+    }
+  }, [marketReviewReport, marketReviewPayload]);
+
+  // 中控台功能模块，顺序即卡片条顺序（「T+0监控」居首并作默认模块）
+  const consoleTabs = useMemo(
+    () => [
+      { id: 't0', label: 'T+0监控' },
+      { id: 'pre-market', label: '开盘前研判' },
+      { id: 'industry', label: '行业热力图' },
+      { id: 'screening', label: '选股成果' },
+      { id: 't0-prediction', label: 'T+0预测' },
+      { id: 'quant', label: '量化雷达' },
+      { id: 'fund', label: '模拟盘' },
+    ],
+    [],
+  );
+
+  // 中控台锚点（TAB 条那一行）：切 TAB 后回到这里。
+  // 与「按模块内部锚点定位」不同，这个位置在所有 TAB 下都一致（模块是替换显示的），
+  // 所以不会出现滚到过期偏移的「错误切点」；锚在 TAB 条上还能让切完后仍看得见 TAB 条。
+  const tabBarTopRef = useRef<HTMLDivElement | null>(null);
+
+  // 各 TAB 的模块锚点。TAB 已改为「替换显示」而非「滚动定位」，所以这里不再用于滚动；
+  // 保留锚点与下面的 setConsoleModuleRef（禁用而不是删除，便于需要时恢复定位能力）。
+  // T+0 预测 / 量化雷达与监控矩阵同属一块，共用一个锚点。
+  const consoleModuleRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const setConsoleModuleRef = useCallback(
+    (id: string) => (node: HTMLDivElement | null) => {
+      consoleModuleRefs.current[id] = node;
+    },
+    [],
+  );
+
+  /**
+   * 切到某个功能模块：替换当前显示 + 解除该模块的固定隐藏 + 滚回 TAB 条那一行。
+   *
+   * 定位用的是「TAB 条」这个跨 TAB 稳定的位置，而不是各模块自己的锚点：
+   * 模块是替换显示的，上方被收起的内容一换，模块内部锚点的偏移量就会过期，跳错位置。
+   * 锚在 TAB 条上还能让切完后仍看得见 TAB 条与模块开头。
+   */
+  const openConsoleTab = (id: string) => {
+    setActiveConsoleTab(id);
+    if (id === 'pre-market' && preMarketVis.mode === 'pinned-closed' && !preMarketVis.visible) {
+      preMarketVis.backToAuto();
+    }
+    if ((id === 't0' || id === 't0-prediction' || id === 'quant')
+      && t0Vis.mode === 'pinned-closed' && !t0Vis.visible) {
+      t0Vis.backToAuto();
+    }
+    if (id === 'screening' && screeningVis.mode === 'pinned-closed' && !screeningVis.visible) {
+      screeningVis.backToAuto();
+    }
+    if (id === 'fund' && fundVis.mode === 'pinned-closed' && !fundVis.visible) {
+      fundVis.backToAuto();
+    }
+    // 双 rAF：等换上去的模块渲染完再量高度，否则会按旧布局算偏移
+    window.requestAnimationFrame(() =>
+      window.requestAnimationFrame(() => {
+        const scrollContainer = dashboardScrollRef.current;
+        const anchor = tabBarTopRef.current;
+        if (!scrollContainer || !anchor) return;
+        const top = Math.max(
+          0,
+          anchor.getBoundingClientRect().top
+            - scrollContainer.getBoundingClientRect().top
+            + scrollContainer.scrollTop,
+        );
+        if (typeof scrollContainer.scrollTo === 'function') {
+          scrollContainer.scrollTo({ top, behavior: 'smooth' });
+        } else {
+          scrollContainer.scrollTop = top;
+        }
+      }),
+    );
+  };
   const {
     query,
     inputError,
@@ -273,18 +402,25 @@ const HomePage: React.FC = () => {
     return () => window.cancelAnimationFrame(raf);
   }, [consoleNavSeq, selectedReport, consumeConsoleNav]);
 
-  // 右下角浮标 / 全局通知：滚动定位到 T+0 实时监控矩阵
+  /**
+   * 右下角浮标 / 全局通知：**先切到「T+0监控」TAB，再滚动定位到 T+0 实时监控矩阵**。
+   *
+   * 监控矩阵受 TAB 门控（只有 activeConsoleTab === 't0' 才渲染），所以必须先切 TAB：
+   * 旧实现直接按 t0SectionRef 定位，矩阵没渲染时 ref 为 null，函数静默 return，
+   * 表现成「点了没反应 / 跳到错误位置」。
+   */
   const jumpToT0Matrix = useCallback(() => {
-    const scrollContainer = dashboardScrollRef.current;
-    const target = t0SectionRef.current;
-    if (!scrollContainer || !target) {
-      return;
-    }
-    if (t0Vis.mode === 'pinned-closed' && !t0Vis.visible) {
-      t0Vis.backToAuto();
-    }
-    // 双 rAF：等被收起模块展开后的下一帧再定位，避免滚到 0 高度位置
+    // 1) 先切 TAB（openConsoleTab 内部会同时解除该模块的固定隐藏）
+    openConsoleTab('t0');
+    // 2) 双 rAF：等切过来的矩阵渲染完、量到真实高度后再定位。
+    //    与 openConsoleTab 自己那次「滚到 TAB 条」的双 rAF 落在同一帧、且本回调后注册，
+    //    因此最终生效的是这里的矩阵定位。
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+      const scrollContainer = dashboardScrollRef.current;
+      const target = t0SectionRef.current;
+      if (!scrollContainer || !target) {
+        return;
+      }
       const top = target.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top + scrollContainer.scrollTop;
       if (typeof scrollContainer.scrollTo === 'function') {
         scrollContainer.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
@@ -292,7 +428,7 @@ const HomePage: React.FC = () => {
         scrollContainer.scrollTop = Math.max(0, top);
       }
     }));
-  }, [t0Vis.mode, t0Vis.visible, t0Vis.backToAuto]);
+  }, [openConsoleTab]);
 
   useEffect(() => {
     if (t0NavSeq <= 0) {
@@ -427,6 +563,35 @@ const HomePage: React.FC = () => {
   const liveMarketReviewLanguage = normalizeReportLanguage(marketReviewPayload?.language);
   const isMarketReviewHistoryReport = selectedReport?.meta.reportType === 'market_review';
   const isHistoryTrendUnavailable = !selectedReport || !selectedReport.meta.stockCode;
+
+  // 中控台「正在浏览」标识：个股名 + 代码（市场复盘不适用）。
+  // 中控台内容很长，滚动后容易忘了当前看的是哪只票，所以顶部常驻一个标识 + 一层浅水印。
+  const consoleStockName = (selectedReport?.meta.stockName || '').trim();
+  const consoleStockCode = (selectedReport?.meta.stockCode || '').trim();
+  const consoleStockLabel =
+    isMarketReviewHistoryReport || (!consoleStockName && !consoleStockCode)
+      ? ''
+      : [consoleStockName, consoleStockCode].filter(Boolean).join(' ');
+
+  // 水印外观来自「设置 → 系统 → 中控台水印」，改完即时生效（无需刷新）
+  const consoleWatermark = useUIStore((state) => state.consoleWatermark);
+
+  // 水印文字 = 可选自定义前缀 + 个股名，例如「正在浏览 华谊集团 600623」
+  const consoleWatermarkText = useMemo(() => {
+    const prefix = consoleWatermark.prefixEnabled ? consoleWatermark.prefix.trim() : '';
+    return prefix ? `${prefix} ${consoleStockLabel}` : consoleStockLabel;
+  }, [consoleStockLabel, consoleWatermark.prefix, consoleWatermark.prefixEnabled]);
+  // 字号走 CSS 变量 + 断点类：窄屏按比例缩小，避免大字号水印糊住手机屏
+  const consoleWatermarkStyle = useMemo(
+    () =>
+      ({
+        opacity: consoleWatermark.opacity / 100,
+        transform: `rotate(${consoleWatermark.rotate}deg) translate(${consoleWatermark.offsetX}%, ${consoleWatermark.offsetY}%)`,
+        '--console-wm-size': `${consoleWatermark.size}px`,
+      }) as React.CSSProperties,
+    [consoleWatermark],
+  );
+  const consoleWatermarkCount = consoleWatermark.repeat ? CONSOLE_WATERMARK_REPEAT_COUNT : 1;
 
   useEffect(() => {
     if (!isHistoryTrendUnavailable || !isHistoryTrendOpen) {
@@ -922,14 +1087,27 @@ const HomePage: React.FC = () => {
   }, [clearMarketReviewState, selectHistoryItem]);
 
   /**
-   * T+0 监控矩阵点击行为：
-   * - 该股已在个股栏 → 不重新分析，直接极速加载分析报告快照
-   * - 不在个股栏 → 必然先分析再看结果
+   * 首页统一选股入口：
+   * - 已在个股栏 → 直接打开已有中控台，不重复分析
+   * - 不在个股栏 → 提交深度分析，完成后自动进入中控台
    */
-  const handleT0SelectStock = useCallback(
-    (code: string) => {
+  const handleOpenOrAnalyzeStock = useCallback(
+    (
+      stockCode: string,
+      stockName?: string,
+      selectionSource?: 'manual' | 'autocomplete' | 'import' | 'image',
+    ) => {
+      const queryText = (stockCode || '').trim();
+      if (!queryText) return;
+      const normalizedName = (stockName || '').trim().toLowerCase();
+      const normalizedQuery = queryText.toLowerCase();
       const item = mergedStockBarItems.find(
-        (i) => i.stockCode !== 'MARKET' && areStockCodesEquivalent(i.stockCode, code),
+        (i) => {
+          if (i.stockCode === 'MARKET') return false;
+          if (areStockCodesEquivalent(i.stockCode, queryText)) return true;
+          const itemName = (i.stockName || '').trim().toLowerCase();
+          return itemName !== '' && (itemName === normalizedQuery || itemName === normalizedName);
+        },
       );
       if (item) {
         clearMarketReviewState();
@@ -938,9 +1116,8 @@ const HomePage: React.FC = () => {
         setSidebarOpen(false);
         return;
       }
-      // 未分析股票：先触发分析，报告生成后自动选中并定位控制台页眉
       useStockPoolStore.getState().markConsoleNav();
-      handleSubmitAnalysis(code, '', 'manual');
+      handleSubmitAnalysis(queryText, stockName ?? '', selectionSource ?? 'manual');
     },
     [clearMarketReviewState, handleSubmitAnalysis, mergedStockBarItems, selectHistoryItem],
   );
@@ -953,6 +1130,122 @@ const HomePage: React.FC = () => {
     [mergedStockBarItems],
   );
 
+  // 首页「自选持仓」卡：总数 + 今日已分析只数。
+  // lastAnalysisTime 是 UTC ISO 串，必须转成本地日期再比较，否则跨零点的记录会被算错一天。
+  const overviewWatchlist = useMemo(() => {
+    const nonMarketItems = mergedStockBarItems.filter((item) => item.stockCode !== 'MARKET');
+    const now = new Date();
+    const analyzedToday = nonMarketItems.filter((item) => {
+      if (!item.lastAnalysisTime) return false;
+      const parsed = new Date(item.lastAnalysisTime);
+      if (Number.isNaN(parsed.getTime())) return false;
+      return (
+        parsed.getFullYear() === now.getFullYear()
+        && parsed.getMonth() === now.getMonth()
+        && parsed.getDate() === now.getDate()
+      );
+    }).length;
+    return { total: nonMarketItems.length, analyzedToday };
+  }, [mergedStockBarItems]);
+
+  // 首页「今日信号」卡：口径与「今日精选」模块一致（妖股 + 稳涨 + 红利三轨合计）。
+  // 数据有两条来路，都写进同一份 store：
+  //   1) 进首页读一次 /daily-picks 的当日缓存（只读端点，不触发重算）：刷新页面、
+  //      从别的页面切回来都能直接显示当天结果，不需要再点一次取数；
+  //   2) 用户点「点一下取数」触发全市场扫描，扫完自动落库（见 loadDailySignals）。
+  // 刻意不在加载时请求旧版 /api/v1/recommendation/daily：它冷缓存时会同步跑 3-5 分钟的
+  // generate_daily_recommendation（三路候选池 + 逐股预测），进首页就触发会拖慢这台
+  // 只有 2 核的机器。
+  const dailySignals = useRecommendationSignalStore((state) => state.dailySignals);
+  const setDailySignals = useRecommendationSignalStore((state) => state.setDailySignals);
+  const signalsLoading = useRecommendationSignalStore((state) => state.dailySignalsLoading);
+  const setSignalsLoading = useRecommendationSignalStore((state) => state.setDailySignalsLoading);
+
+  // 等待扫描完成期间是否继续轮询。用模块级标志而不是组件内的 ref：
+  // 首页一旦卸载（切页 / 会话刷新 / chunk 重载），组件 ref 会被 cleanup 置为 false
+  // 且不再复原，等了 4 分钟的扫描结果会被静默丢弃。
+  useEffect(() => {
+    setSignalsWaitActive(true);
+    return () => {
+      setSignalsWaitActive(false);
+    };
+  }, []);
+
+  // 进首页先读一次当日精选缓存，让卡片自己带上当天结果（即「自动刷新」）。
+  // 只读端点：实测空闲 10-250ms，扫描期间受 CPU 抢占会到数秒，但绝不同步重算。
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await api.get('/api/v1/recommendation/daily-picks');
+        if (cancelled) return;
+        if (!(res.data?.scanned_at ?? '')) return; // 当天还没扫过：保持占位，等用户点取数
+        const summary = summarizeDailyPicks(res.data);
+        if (summary) setDailySignals(summary);
+      } catch {
+        /* 未登录或接口异常时保持占位，不影响首页其它内容 */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [setDailySignals]);
+
+  /**
+   * 用户主动点击「今日信号」卡时按需取数。
+   *
+   * 不能直接等 `/recommendation/daily`：冷缓存时它会同步跑 3-5 分钟的全市场重算，
+   * 而网关 proxy_read_timeout 只有 30s（比前端的 90s 还短），放宽前端超时也没用。
+   * 因此改为后端既有的非阻塞流程：
+   *   1) 先读一次 /daily-picks 记下当前 scanned_at，作为「本轮是否落盘」的基线
+   *   2) POST /refresh       → 后台线程启动全量扫描，立即返回（实测 10.4ms；已在扫描则返回 already_scanning）
+   *   3) 轮询 /daily-picks   → 只读缓存，绝不同步重算；scanned_at 变化即代表新一轮已写完
+   */
+  const loadDailySignals = async () => {
+    if (signalsLoading) return;
+    setSignalsLoading(true);
+    try {
+      // 完成判定用「扫描落盘时间戳变化」，不能用「精选条数 > 0」：
+      // 三轨可能同时为空（实测 2026-10-07 那轮 total_scanned=5327、total_passed=396，
+      // 但 yaogu=0、steady=0、只有 dividend=4），按条数判定会一路轮询到超时才放弃。
+      let baselineScannedAt = '';
+      try {
+        const before = await api.get('/api/v1/recommendation/daily-picks');
+        baselineScannedAt = before.data?.scanned_at ?? '';
+      } catch {
+        /* 读基线失败不阻塞：下面照样会等到 scanned_at 与空基线不同 */
+      }
+
+      await api.post('/api/v1/recommendation/refresh');
+
+      const deadline = Date.now() + SIGNALS_SCAN_MAX_WAIT_MS;
+      let freshPayload: unknown = null;
+      while (Date.now() < deadline) {
+        if (!isSignalsWaitActive()) return; // 已离开首页：停止轮询
+        try {
+          const picks = await api.get('/api/v1/recommendation/daily-picks');
+          const scannedAt: string = picks.data?.scanned_at ?? '';
+          if (scannedAt && scannedAt !== baselineScannedAt) {
+            freshPayload = picks.data;
+            break;
+          }
+        } catch {
+          /* 单次轮询失败（会话刷新竞态、网关抖动）不作废整轮等待，下一轮继续 */
+        }
+        await new Promise((resolve) => setTimeout(resolve, SIGNALS_SCAN_POLL_MS));
+      }
+      if (!freshPayload) return; // 超时：保持占位，不写成 0 条
+
+      // 结果写全局 store：即使此刻已经切走页面也照写，用户切回来能直接看到，不白等一轮扫描
+      const summary = summarizeDailyPicks(freshPayload);
+      if (summary) setDailySignals(summary);
+    } catch {
+      /* 未登录、扫描失败或接口异常时保持占位，不影响首页其它内容 */
+    } finally {
+      setSignalsLoading(false);
+    }
+  };
+
   const sidebarContent = useMemo(
     () => (
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
@@ -961,17 +1254,19 @@ const HomePage: React.FC = () => {
             <ApiErrorAlert error={deleteStockError} />
           </div>
         )}
-        <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">任务面板加载失败</div>}>
-          <div className="task-panel-container shrink-0">
-            <TaskPanel
-              tasks={activeTasks}
-              authorization={authorizationEnabled ? <AuthorizationCapsule /> : undefined}
-              emptyState={<MembershipNotice />}
-              onOpenRunFlow={openTaskRunFlow}
-              onCancelTask={handleCancelTask}
-            />
-          </div>
-        </ErrorBoundary>
+        {SHOW_SIDEBAR_TASK_PANEL ? (
+          <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">任务面板加载失败</div>}>
+            <div className="task-panel-container shrink-0">
+              <TaskPanel
+                tasks={activeTasks}
+                authorization={authorizationEnabled ? <AuthorizationCapsule /> : undefined}
+                emptyState={<MembershipNotice />}
+                onOpenRunFlow={openTaskRunFlow}
+                onCancelTask={handleCancelTask}
+              />
+            </div>
+          </ErrorBoundary>
+        ) : null}
         <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">股票列表加载失败</div>}>
           <StockBar
             items={mergedStockBarItems}
@@ -982,8 +1277,8 @@ const HomePage: React.FC = () => {
             onDeleteStock={handleDeleteStock}
             onReanalyzeStock={handleReanalyzeStockBarItem}
             onAddStock={(code, name, source) => handleSubmitAnalysis(code, name ?? '', source ?? 'manual')}
-            onSelectAlertLog={(log) => handleT0SelectStock(log.code)}
-            onOpenStockConsole={(code) => handleT0SelectStock(code)}
+            onSelectAlertLog={(log) => handleOpenOrAnalyzeStock(log.code)}
+            onOpenStockConsole={(code) => handleOpenOrAnalyzeStock(code)}
             isDeleting={isDeletingStock}
             className="flex-1 overflow-hidden min-h-0"
           />
@@ -1004,7 +1299,7 @@ const HomePage: React.FC = () => {
       selectedReport?.meta.stockCode,
       selectedReport?.meta.id,
       deleteStockError,
-      handleT0SelectStock,
+      handleOpenOrAnalyzeStock,
       authorizationEnabled,
     ],
   );
@@ -1110,9 +1405,7 @@ const HomePage: React.FC = () => {
                 <StockAutocomplete
                   value={query}
                   onChange={setQuery}
-                  onSubmit={(stockCode, stockName, selectionSource) => {
-                    handleSubmitAnalysis(stockCode, stockName, selectionSource);
-                  }}
+                  onSubmit={handleOpenOrAnalyzeStock}
                   placeholder={t('home.placeholder')}
                   disabled={isAnalyzing}
                   className={inputError ? 'border-danger/50' : undefined}
@@ -1214,7 +1507,7 @@ const HomePage: React.FC = () => {
               </Button>
               <button
                 type="button"
-                onClick={() => handleSubmitAnalysis()}
+                onClick={() => handleOpenOrAnalyzeStock(query)}
                 disabled={!query || isAnalyzing}
                 className="btn-primary flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-4"
               >
@@ -1332,6 +1625,7 @@ const HomePage: React.FC = () => {
               t0Vis.handleScroll(currentScrollY);
               screeningVis.handleScroll(currentScrollY);
               preMarketVis.handleScroll(currentScrollY);
+              fundVis.handleScroll(currentScrollY);
             }}
           >
             {/* 功能模块区：并入主滚动流（连续页面），收起模块 CSS 折叠、保持挂载；
@@ -1342,51 +1636,178 @@ const HomePage: React.FC = () => {
                   {marketWeatherRadarWidget}
                 </div>
               </ModuleCollapse>
-              <ModuleCollapse name="pre-market" visible={preMarketVis.visible}>
-                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+              {/* 中控台锚点：零高度标记，切 TAB 后滚到 TAB 条这一行。
+                  锚在这里而不是模块区顶部，是为了切完还能看见 TAB 条；
+                  它在所有 TAB 下位置一致，所以不会像模块内部锚点那样滚到过期偏移。 */}
+              <div ref={tabBarTopRef} data-testid="console-tabbar-top" aria-hidden="true" />
+            </div>
+            {/* 中控台 TAB 卡片条：**必须是主滚动区(home-dashboard-scroll)的直接子元素**。
+                sticky 只能在自己的包含块（父元素内容盒）内粘住：此前 TAB 条与各 TAB 模块
+                同处一个 div，切到内容很短的 TAB（如庄名单，整个 div 仅约 560px）时，一旦滚过
+                就把 TAB 条推出包含块、看起来像"不吸顶 / 消失"——只有开盘前研判那种长模块才正常。
+                -mt/pt 成对抵消，吸顶时上沿留 4px 呼吸区且不改变原有布局高度；
+                底色用不透明背景 + 模糊，避免下方卡片从半透明 TAB 卡背后透出。
+                **不变量**：TAB 条上方只允许"高度不随滚动变化"的内容（当前只有天气模块，
+                且它已不再做滚动折叠）。任何在滚动过程中改变 TAB 条上方高度的逻辑，都会让
+                吸顶条在"未吸顶 ⇄ 吸顶"之间跳变，并可能与浏览器滚动锚定互相喂回形成振荡。 */}
+            <div
+              className={`sticky top-0 z-40 -mt-1 pt-1 md:-mt-1.5 md:pt-1.5 mb-2 md:mb-3 bg-background/95 backdrop-blur-sm ${
+                isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"
+              }`}
+            >
+              <ConsoleTabBar
+                tabs={consoleTabs}
+                activeId={activeConsoleTab}
+                onChange={openConsoleTab}
+              />
+            </div>
+            {/* TAB 条以下：首页核心概览卡 + 各 TAB 模块 */}
+            <div className="shrink-0 pt-0">
+              <div className={`mb-2 md:mb-3 ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+                <HomeOverviewCards
+                  market={{
+                    score: typeof marketScore === 'number' ? marketScore : null,
+                    trend:
+                      marketTrend === 'up'
+                        ? '偏多'
+                        : marketTrend === 'down'
+                          ? '偏空'
+                          : marketTrend === 'flat'
+                            ? '中性'
+                            : null,
+                    history: marketHistoryScores,
+                  }}
+                  watchlist={overviewWatchlist}
+                  signals={dailySignals ?? { total: null, topPick: null }}
+                  onLoadSignals={loadDailySignals}
+                  onOpenTopPick={(pick) => handleOpenOrAnalyzeStock(pick.code, pick.name ?? undefined)}
+                  signalsLoading={signalsLoading}
+                  tasks={{
+                    running: activeTasks.length,
+                    failed: activeTasks.filter((task) => task.status === 'failed').length,
+                  }}
+                  onOpenModule={openConsoleTab}
+                />
+              </div>
+              {/* 板块方向：TAB 按钮已下线（与「开盘前研判」内的 A股板块方向研判重复）；
+                  模块渲染块保留（禁用而非删除），便于需要时恢复 TAB 直达 */}
+              {activeConsoleTab === 'sector' ? (
+                <div
+                  ref={setConsoleModuleRef('sector')}
+                  className={`mb-2 md:mb-3 ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}
+                >
+                  <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">板块方向加载失败</div>}>
+                    {marketSectors ? (
+                      <SectorHeatmap sectors={marketSectors} />
+                    ) : (
+                      <p className="rounded-xl border border-border/60 bg-card p-4 text-center text-xs text-muted-text">
+                        暂无板块数据，完成一次大盘复盘后查看。
+                      </p>
+                    )}
+                  </ErrorBoundary>
+                </div>
+              ) : null}
+              {/* 全行业分类热力图：中控台 TAB 直达模块（组件自带取数） */}
+              {activeConsoleTab === 'industry' ? (
+                <div
+                  ref={setConsoleModuleRef('industry')}
+                  className={`mb-2 md:mb-3 ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}
+                >
+                  <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">全行业热力图加载失败</div>}>
+                    <IndustryHeatmapPanel />
+                  </ErrorBoundary>
+                </div>
+              ) : null}
+              {/* 全善庄名单：TAB 按钮已下线（与「开盘前研判」内的全善庄名单重复）；
+                  模块渲染块保留（禁用而非删除），便于需要时恢复 TAB 直达 */}
+              {activeConsoleTab === 'zhuang' ? (
+                <div
+                  ref={setConsoleModuleRef('zhuang')}
+                  className={`mb-2 md:mb-3 ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}
+                >
+                  <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">全善庄名单加载失败</div>}>
+                    <AllGoodZhuangPanel onSelectStock={handleOpenOrAnalyzeStock} />
+                  </ErrorBoundary>
+                </div>
+              ) : null}
+              <ModuleCollapse name="pre-market" visible={activeConsoleTab === 'pre-market' && preMarketVis.visible}>
+                <div ref={setConsoleModuleRef('pre-market')} className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">开盘前市场研判加载失败</div>}>
                     <PreMarketAnalysisPanel
                       visibilityMode={preMarketVis.mode}
                       onToggleVisibility={preMarketVis.togglePin}
-                      onSelectStock={handleT0SelectStock}
+                      onSelectStock={handleOpenOrAnalyzeStock}
                     />
                   </ErrorBoundary>
                 </div>
               </ModuleCollapse>
-              <ModuleCollapse name="screening" visible={screeningVis.visible}>
-                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+              {/* 最新选股成果：中控台 TAB「选股成果」 */}
+              <ModuleCollapse name="screening" visible={activeConsoleTab === 'screening' && screeningVis.visible}>
+                <div ref={setConsoleModuleRef('screening')} className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
                   <LatestScreeningPanel
-                    onSelectStock={handleT0SelectStock}
-                    visible={screeningVis.visible}
+                    onSelectStock={handleOpenOrAnalyzeStock}
+                    visible={activeConsoleTab === 'screening' && screeningVis.visible}
                     visibilityMode={screeningVis.mode}
                     onToggleVisibility={screeningVis.togglePin}
                   />
                 </div>
               </ModuleCollapse>
-              <ModuleCollapse name="t0" visible={t0Vis.visible}>
-                <div ref={t0SectionRef} className={`pb-2 md:pb-3 flex flex-col gap-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+              {/* T+0 实时监控矩阵：中控台 TAB「T+0监控」 */}
+              <ModuleCollapse name="t0" visible={activeConsoleTab === 't0' && t0Vis.visible}>
+                <div
+                  ref={(node) => {
+                    t0SectionRef.current = node;
+                    consoleModuleRefs.current.t0 = node;
+                  }}
+                  className={`pb-2 md:pb-3 flex flex-col gap-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}
+                >
                   <T0WatchlistPanel
-                    onSelectStock={handleT0SelectStock}
+                    onSelectStock={handleOpenOrAnalyzeStock}
                     isTracked={isStockTracked}
-                    visible={t0Vis.visible}
+                    visible={activeConsoleTab === 't0' && t0Vis.visible}
                     visibilityMode={t0Vis.mode}
                     onToggleVisibility={t0Vis.togglePin}
                   />
+                </div>
+              </ModuleCollapse>
+              {/* T+0 个股交易分析与预测 DOCK：中控台 TAB「T+0预测」 */}
+              <ModuleCollapse name="t0-prediction" visible={activeConsoleTab === 't0-prediction'}>
+                <div ref={setConsoleModuleRef('t0-prediction')} className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
                   <T0TradingPredictionDock
-                    onSelectStock={handleT0SelectStock}
-                    visible={t0Vis.visible}
+                    onSelectStock={handleOpenOrAnalyzeStock}
+                    visible={activeConsoleTab === 't0-prediction'}
                   />
+                </div>
+              </ModuleCollapse>
+              {/* 全市场量化雷达：中控台 TAB「量化雷达」 */}
+              <ModuleCollapse name="quant" visible={activeConsoleTab === 'quant'}>
+                <div ref={setConsoleModuleRef('quant')} className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
                   <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">全市场量化雷达加载失败</div>}>
-                    <MarketQuantPanel onSelectStock={handleT0SelectStock} />
+                    <MarketQuantPanel onSelectStock={handleOpenOrAnalyzeStock} />
+                  </ErrorBoundary>
+                </div>
+              </ModuleCollapse>
+              {/* 资金管理模块：位于「T+0 实时监控矩阵」下方，独立模块（可独立显隐/折叠） */}
+              <ModuleCollapse name="fund-management" visible={activeConsoleTab === 'fund' && fundVis.visible}>
+                <div ref={setConsoleModuleRef('fund')} className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+                  <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">资金管理模块加载失败</div>}>
+                    <FundManagementPanel
+                      onSelectStock={handleOpenOrAnalyzeStock}
+                      visible={fundVis.visible}
+                      visibilityMode={fundVis.mode}
+                      onToggleVisibility={fundVis.togglePin}
+                    />
                   </ErrorBoundary>
                 </div>
               </ModuleCollapse>
             </div>
             {/* 快速恢复条（sticky 置顶）：个股栏被隐藏 / 模块被手动锁定收起时出现。
-                原先两条各自渲染，同时命中会叠成两条占高度，这里合并为一条。 */}
+                原先两条各自渲染，同时命中会叠成两条占高度，这里合并为一条。
+                吸顶位置下移到 TAB 条下方，否则两条同为 top-0 会互相遮挡。 */}
             {hasCollapsedModule || !stockBarVisible ? (
               <div
-                className={`sticky top-0 z-30 mb-2 ${
+                style={{ top: CONSOLE_TAB_BAR_STICKY_HEIGHT }}
+                className={`sticky z-30 mb-2 ${
                   hasCollapsedModule ? 'flex flex-wrap' : 'hidden lg:flex'
                 } items-center gap-1.5 rounded-xl border border-amber-500/25 bg-background/95 backdrop-blur-md px-2.5 py-1.5 text-[11px] text-muted-text shadow-sm`}
               >
@@ -1417,7 +1838,10 @@ const HomePage: React.FC = () => {
                     {preMarketVis.mode === 'pinned-closed' && !preMarketVis.visible ? (
                       <button
                         type="button"
-                        onClick={preMarketVis.backToAuto}
+                        onClick={() => {
+                          preMarketVis.backToAuto();
+                          openConsoleTab('pre-market');
+                        }}
                         className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
                       >
                         🌐 开盘前研判 · 点击恢复
@@ -1426,7 +1850,10 @@ const HomePage: React.FC = () => {
                     {screeningVis.mode === 'pinned-closed' && !screeningVis.visible ? (
                       <button
                         type="button"
-                        onClick={screeningVis.backToAuto}
+                        onClick={() => {
+                          screeningVis.backToAuto();
+                          openConsoleTab('screening');
+                        }}
                         className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
                       >
                         🎯 最新选股成果 · 点击恢复
@@ -1435,7 +1862,10 @@ const HomePage: React.FC = () => {
                     {t0Vis.mode === 'pinned-closed' && !t0Vis.visible ? (
                       <button
                         type="button"
-                        onClick={t0Vis.backToAuto}
+                        onClick={() => {
+                          t0Vis.backToAuto();
+                          openConsoleTab('t0');
+                        }}
                         className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
                       >
                         🎯 T+0 矩阵 · 点击恢复
@@ -1492,8 +1922,8 @@ const HomePage: React.FC = () => {
               </div>
             ) : null}
 
-            {(marketReviewReport || marketReviewPayload) ? (
-              <motion.div
+            {activeConsoleTab === 'review' && (marketReviewReport || marketReviewPayload) ? (
+                <motion.div
                 initial={{ opacity: 0, scale: 0.98 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ duration: 0.3 }}
@@ -1521,9 +1951,53 @@ const HomePage: React.FC = () => {
             ) : !marketReviewReport && selectedReport ? (
               <div
                 ref={consoleSectionRef}
-                className={isHistoryTrendOpen ? "space-y-4 pb-0 transition-all max-w-none" : "space-y-4 pb-0 transition-all max-w-[100rem]"}
+                className={`relative isolate ${isHistoryTrendOpen ? "space-y-4 pb-0 transition-all max-w-none" : "space-y-4 pb-0 transition-all max-w-[100rem]"}`}
               >
+                {/* 正在浏览的个股浅水印：半透明浮层，盖在中控台内容之上（isolate + z-40），
+                    铺满整块中控台（可关为只显示一处）；
+                    不可交互、不可选中、不进无障碍树；桌面端与窄屏/移动端都显示。
+                    父级 isolate 把层级锁在中控台内部，不会盖住顶部导航/侧边栏/弹窗。
+                    开关 / 大小 / 不透明度 / 旋转 / 左右上下位置 在「设置 → 系统 → 中控台水印」调整 */}
+                {consoleStockLabel && consoleWatermark.enabled ? (
+                  <div
+                    aria-hidden="true"
+                    data-testid="console-stock-watermark"
+                    data-repeat={consoleWatermark.repeat ? 'true' : 'false'}
+                    className={`pointer-events-none absolute inset-0 z-40 flex select-none flex-col items-center overflow-hidden ${
+                      consoleWatermark.repeat ? 'justify-between py-10 sm:py-16' : 'justify-center'
+                    }`}
+                  >
+                    {Array.from({ length: consoleWatermarkCount }).map((_, index) => (
+                      <span
+                        key={index}
+                        data-testid="console-stock-watermark-item"
+                        className="whitespace-nowrap font-black leading-none tracking-tighter text-foreground text-[length:calc(var(--console-wm-size)*0.45)] sm:text-[length:calc(var(--console-wm-size)*0.7)] lg:text-[length:var(--console-wm-size)]"
+                        style={consoleWatermarkStyle}
+                      >
+                        {consoleWatermarkText}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
                 <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2">
+                  {/* 正在浏览：顶部常驻标识（个股名 + 代码），与右侧操作按钮同一行 */}
+                  {consoleStockLabel ? (
+                    <Tooltip content={`正在浏览：${consoleStockLabel}`} className="mr-auto min-w-0 max-w-full">
+                      <span
+                        data-testid="console-current-stock"
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-background/70 px-2.5 py-1 text-[11px] leading-none text-muted-text backdrop-blur-sm"
+                      >
+                      <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-primary/70" aria-hidden="true" />
+                      <span className="shrink-0">正在浏览</span>
+                      {consoleStockName ? (
+                        <span className="truncate text-[12px] font-semibold text-foreground">{consoleStockName}</span>
+                      ) : null}
+                      {consoleStockCode ? (
+                          <span className="shrink-0 font-mono text-[11px] text-secondary-text">{consoleStockCode}</span>
+                        ) : null}
+                      </span>
+                    </Tooltip>
+                  ) : null}
                   {!isMarketReviewHistoryReport ? (
                     <>
                       <Button
@@ -1679,7 +2153,7 @@ const HomePage: React.FC = () => {
       <T0QuickNavDock
         codes={t0Watchlist}
         currentCode={selectedReport?.meta.reportType === 'market_review' ? undefined : selectedReport?.meta.stockCode}
-        onSelectStock={handleT0SelectStock}
+        onSelectStock={handleOpenOrAnalyzeStock}
         onJumpToMatrix={jumpToT0Matrix}
       />
 

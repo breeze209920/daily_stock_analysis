@@ -23,6 +23,10 @@ import starlette.testclient
 from anyio._backends import _asyncio
 
 os.environ.setdefault("DSA_DISABLE_STARTUP_CLEANUP", "1")
+# API contract tests exercise routes without a platform browser session by
+# default. Keep the multi-user gate off inside pytest; platform-auth tests
+# explicitly enable it in their own fixtures.
+os.environ.setdefault("STOCK_PLATFORM_ENABLED", "false")
 
 T = TypeVar("T")
 
@@ -54,8 +58,19 @@ def _restore_env_file_isolation() -> None:
     永久写入 os.environ，污染其余测试（如 system_config 系列）。
     这里在每次测试结束后强制恢复隔离文件，保证会话级不变量成立。
     """
+    os.environ["ADMIN_AUTH_ENABLED"] = "false"
+    os.environ["STOCK_PLATFORM_ENABLED"] = "false"
+    from src.config import Config
+    import src.auth as auth
+
+    Config._instance = None
+    auth._auth_enabled = None
     yield
     os.environ["ENV_FILE"] = _ENV_ISOLATION_FILE.name
+    os.environ["ADMIN_AUTH_ENABLED"] = "false"
+    os.environ["STOCK_PLATFORM_ENABLED"] = "false"
+    Config._instance = None
+    auth._auth_enabled = None
 
 _original_call_soon_threadsafe = asyncio.BaseEventLoop.call_soon_threadsafe
 

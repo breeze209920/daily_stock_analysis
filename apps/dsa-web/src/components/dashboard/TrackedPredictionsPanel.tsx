@@ -3,9 +3,11 @@ import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import { Trash2, ScanLine, Activity } from 'lucide-react';
 import { klineApi } from '../../api/kline';
 import { Modal } from '../common';
+import { InlineAlert } from '../common/InlineAlert';
 
 export const TrackedPredictionsPanel: React.FC = () => {
   const [predictions, setPredictions] = useState<any[]>([]);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sortedPredictions, setSortedPredictions] = useState<any[]>([]);
   const [isSortLocked, setIsSortLocked] = useState(true);
   
@@ -26,7 +28,8 @@ export const TrackedPredictionsPanel: React.FC = () => {
       setPredictions(data);
       calculateWinRate(data);
     } catch (err) {
-      console.error(err);
+      console.warn('Failed to load tracked predictions', err);
+      setErrorMsg('预测台账加载失败，请稍后重试');
     }
   }, [calculateWinRate]);
 
@@ -36,16 +39,18 @@ export const TrackedPredictionsPanel: React.FC = () => {
 
   // 高频轮询实时行情
   useEffect(() => {
+    let alive = true;
     let isFetching = false;
     let timeoutId: ReturnType<typeof setTimeout>;
 
     const fetchQuotes = async () => {
-      if (predictions.length === 0) return;
+      if (!alive || predictions.length === 0) return;
       if (isFetching) return;
       isFetching = true;
       const codes = predictions.map(p => p.code);
       try {
         const resp = await klineApi.getRealtimeQuotesBatch(codes);
+        if (!alive) return;
         if (resp && resp.items) {
           const quotesMap: Record<string, number> = {};
           resp.items.forEach(q => {
@@ -59,12 +64,17 @@ export const TrackedPredictionsPanel: React.FC = () => {
         console.warn('Failed to fetch realtime quotes in TrackedPredictionsPanel', err);
       } finally {
         isFetching = false;
-        timeoutId = setTimeout(fetchQuotes, 10000);
+        // 关键：卸载后不再续排。否则请求在飞时卸载，finally 会再排一个 setTimeout，
+        // 而 cleanup 已经跑过，新定时器无人回收 —— 会一直每 10s 请求并对已卸载组件 setState。
+        if (alive) timeoutId = setTimeout(fetchQuotes, 10000);
       }
     };
-    
+
     fetchQuotes();
-    return () => clearTimeout(timeoutId);
+    return () => {
+      alive = false;
+      clearTimeout(timeoutId);
+    };
   }, [predictions]);
 
   // 排序核心计算器：根据当前时价或结算价的涨幅，从高到低进行降序排列
@@ -108,7 +118,8 @@ export const TrackedPredictionsPanel: React.FC = () => {
       await trackedPredictionsApi.verifyAll();
       await fetchData();
     } catch (err) {
-      console.error(err);
+      console.warn('Failed to verify tracked predictions', err);
+      setErrorMsg('批量验证失败，请稍后重试');
     } finally {
       setIsVerifying(false);
     }
@@ -120,13 +131,13 @@ export const TrackedPredictionsPanel: React.FC = () => {
       const res = await trackedPredictionsApi.verifyPrediction(id);
       if (res.status === 'success') {
         if (res.hit_status === 'pending') {
-          alert(res.message || '时间或幅度不足以判定结果');
+          setErrorMsg(res.message || '时间或幅度不足以判定结果');
         }
         await fetchData();
       }
     } catch (err) {
-      console.error(err);
-      alert('验证失败，请稍后重试');
+      console.warn('Failed to verify prediction', err);
+      setErrorMsg('验证失败，请稍后重试');
     } finally {
       setVerifyingId(null);
     }
@@ -137,7 +148,8 @@ export const TrackedPredictionsPanel: React.FC = () => {
       await trackedPredictionsApi.deleteTrackedPrediction(id);
       await fetchData();
     } catch (err) {
-      console.error('Failed to delete prediction', err);
+      console.warn('Failed to delete prediction', err);
+      setErrorMsg('删除失败，请稍后重试');
     }
   };
 
@@ -168,6 +180,24 @@ export const TrackedPredictionsPanel: React.FC = () => {
           </label>
         </div>
       </div>
+
+      {errorMsg ? (
+        <div className="px-6 pt-4">
+          <InlineAlert
+            variant="danger"
+            message={errorMsg}
+            action={
+              <button
+                type="button"
+                onClick={() => setErrorMsg(null)}
+                className="rounded-lg border border-border/50 px-2.5 py-1 text-xs text-muted-text transition-colors hover:text-foreground"
+              >
+                关闭
+              </button>
+            }
+          />
+        </div>
+      ) : null}
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
@@ -269,6 +299,25 @@ export const TrackedPredictionsPanel: React.FC = () => {
                         <div className="text-xs text-blue-400 max-w-[120px] truncate" aria-label={p.short_term_prediction}>
                           {p.short_term_prediction || '-'}
                         </div>
+                        {p.payload?.horizon_forecasts?.['3d'] ? (
+                          <div
+                            className="mt-1 text-[9px] text-muted-text"
+                            data-testid={`tracked-horizon-${p.id}`}
+                          >
+                            3日预测 <span className="font-mono">{Number(p.payload.horizon_forecasts['3d'].pred_close).toFixed(2)}</span>
+                            {p.payload.horizon_forecasts['3d'].confidence != null ? (
+                              <span className="ml-1">· 置信 {Number(p.payload.horizon_forecasts['3d'].confidence).toFixed(0)}%</span>
+                            ) : null}
+                            {p.payload?.verification?.horizons?.['3'] ? (
+                              <div className={p.payload.verification.horizons['3'].direction_hit ? 'text-red-400' : 'text-green-400'}>
+                                实 {Number(p.payload.verification.horizons['3'].actual_close).toFixed(2)}
+                                {' · '}
+                                {p.payload.verification.horizons['3'].direction_hit ? '方向命中' : '方向偏离'}
+                                {p.payload.verification.horizons['3'].covered_86 === false ? ' · 出区间' : ''}
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </td>
 
                       <td className="px-3 py-3">

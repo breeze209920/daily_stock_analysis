@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,8 @@ SENTIMENT_LABELS = {
 }
 
 _cache: Dict[str, Any] = {}
+_fetch_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="market-sentiment")
+_fetch_fail_until = 0.0
 
 
 class MarketSentimentService:
@@ -77,19 +80,56 @@ class MarketSentimentService:
                 "limit_up_ratio": round(limit_ratio, 4),
                 "stats_source": stats.get("stats_source", "live"), "fallback": False}
 
-    def get_sentiment(self) -> Dict[str, Any]:
-        """实时情绪（模块级 TTL 缓存，失败 fail-open 返回中性不干预）。"""
+    def get_sentiment(self, *, timeout_seconds: float = 6.0) -> Dict[str, Any]:
+        """实时情绪（模块级 TTL 缓存；采集超时退回缓存或防守状态）。"""
+        global _fetch_fail_until
         now = time.monotonic()
         cached = _cache.get("payload")
         if cached and now - _cache.get("at", 0) < self.ttl_seconds:
             return cached
+        if now < _fetch_fail_until:
+            return self._fallback_payload(cached, reason="cooldown")
         try:
-            from data_provider.base import DataFetcherManager
-
-            stats = DataFetcherManager().get_market_stats(purpose="intraday_exec")
+            future = _fetch_executor.submit(self._fetch_live_stats)
+            stats = future.result(timeout=max(0.05, float(timeout_seconds)))
             result = self.classify(stats)
+            result["stale"] = False
             _cache.update({"payload": result, "at": now})
             return result
+        except FutureTimeoutError:
+            _fetch_fail_until = now + 300.0
+            logger.warning("[MarketSentiment] 实时统计超时，进入 300 秒防守冷却")
+            return self._fallback_payload(cached, reason="timeout")
         except Exception as exc:  # noqa: BLE001 - fail-open
+            _fetch_fail_until = now + 60.0
             logger.warning("[MarketSentiment] 市场情绪获取失败: %s", exc)
-            return self.classify(None)
+            return self._fallback_payload(cached, reason="error")
+
+    @staticmethod
+    def _fetch_live_stats() -> Optional[Dict[str, Any]]:
+        from data_provider.base import DataFetcherManager
+
+        return DataFetcherManager().get_market_stats(purpose="intraday_exec")
+
+    @staticmethod
+    def _fallback_payload(
+        cached: Optional[Dict[str, Any]],
+        *,
+        reason: str,
+    ) -> Dict[str, Any]:
+        if cached:
+            payload = dict(cached)
+            payload["stale"] = True
+            payload["fallback_reason"] = reason
+            return payload
+        payload = MarketSentimentService.classify(None)
+        payload.update(
+            {
+                "level": "unavailable",
+                "label": "市场情绪数据不可用",
+                "block": True,
+                "stale": True,
+                "fallback_reason": reason,
+            }
+        )
+        return payload

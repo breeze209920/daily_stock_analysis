@@ -274,6 +274,33 @@ class ForecastSummary(BaseModel):
     next_day_prob_up: Optional[float] = Field(None, description="下一交易日上涨概率（%）")
     next_day_direction: Optional[str] = Field(None, description="下一交易日方向：up/down/range")
     next_day_confidence: Optional[float] = Field(None, description="下一交易日置信度（0-100）")
+    next_day_raw_open: Optional[float] = Field(
+        None, description="模型原始开盘价（未锚定，供与展示价归因对比）"
+    )
+    next_day_raw_high: Optional[float] = Field(
+        None, description="模型原始最高价（未收缩）"
+    )
+    next_day_raw_low: Optional[float] = Field(
+        None, description="模型原始最低价（未收缩）"
+    )
+    next_day_raw_close: Optional[float] = Field(
+        None, description="模型原始收盘价（未收缩，供与展示价归因对比）"
+    )
+    next_day_model_raw_open: Optional[float] = Field(
+        None, description="路径校准前的真实模型原始开盘价"
+    )
+    next_day_model_raw_high: Optional[float] = Field(
+        None, description="路径校准前的真实模型原始最高价"
+    )
+    next_day_model_raw_low: Optional[float] = Field(
+        None, description="路径校准前的真实模型原始最低价"
+    )
+    next_day_model_raw_close: Optional[float] = Field(
+        None, description="路径校准前的真实模型原始收盘价"
+    )
+    next_day_regime: Optional[Dict[str, Any]] = Field(
+        None, description="预测时的 regime 标签（板块 / 波动档 / 连板数）"
+    )
     next_day_confidence_components: Optional[Dict[str, Any]] = Field(
         None,
         description="下一交易日置信度的证据分解",
@@ -285,6 +312,18 @@ class ForecastSummary(BaseModel):
     next_day_range_high: Optional[float] = Field(None, description="下一交易日置信区间上沿")
     next_day_consensus_score: Optional[float] = Field(None, description="下一交易日技术面共识评分")
     next_day_data_quality_score: Optional[float] = Field(None, description="下一交易日输入数据质量评分")
+    next_day_pred_amplitude_pct: Optional[float] = Field(
+        None, description="下一交易日预测盘中振幅 (高-低)/开（%）"
+    )
+    next_day_recent_amplitude_pct: Optional[float] = Field(
+        None, description="近 20 个交易日实际盘中振幅中位数（%），取预测起点之前，无未来函数"
+    )
+    next_day_amplitude_ratio: Optional[float] = Field(
+        None, description="近 20 日振幅中位 ÷ 预测振幅；>1 表示实际波动超出模型区间"
+    )
+    next_day_range_risk: Optional[str] = Field(
+        None, description="次日高低点区间风险：high=实际波动显著超出模型区间（仅提示，不改预测价）"
+    )
     direction_revised: Optional[bool] = Field(
         None, description="主/次日方向是否被技术面共识否决而降级为震荡观望"
     )
@@ -366,6 +405,10 @@ class ForecastResponse(BaseModel):
     data_freshness: Optional[Dict[str, Any]] = Field(
         None,
         description="历史数据新鲜度、有效交易日和收盘后切换状态",
+    )
+    inference_params: Optional[Dict[str, Any]] = Field(
+        None,
+        description="本次推理的请求参数、实际生效参数与自动质量下限调整",
     )
     error: Optional[str] = None
 

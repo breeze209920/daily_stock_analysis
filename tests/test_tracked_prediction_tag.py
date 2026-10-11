@@ -56,12 +56,14 @@ class TrackedPredictionTagTestCase(unittest.TestCase):
             mid_term_prediction="看涨",
             reason="妖股方向龙头",
             screening_tag="妖股",
+            payload={"version": 1, "horizon_forecasts": {"3d": {"pred_close": 12.3}}},
         )
         assert record.screening_tag == "妖股"
         payload = db.get_tracked_predictions(limit=10)
         assert len(payload) == 1
         assert payload[0]["screening_tag"] == "妖股"
         assert payload[0]["code"] == "600519"
+        assert payload[0]["payload"]["horizon_forecasts"]["3d"]["pred_close"] == 12.3
 
     def test_legacy_db_gets_column_migrated(self):
         # 预置旧版表结构（无 screening_tag 列），再初始化 DatabaseManager
@@ -92,6 +94,7 @@ class TrackedPredictionTagTestCase(unittest.TestCase):
         with db.get_session():
             columns = [c["name"] for c in __import__("sqlalchemy").inspect(db._engine).get_columns(TrackedPrediction.__tablename__)]
         assert "screening_tag" in columns
+        assert "payload" in columns
         record = db.add_tracked_prediction(
             code="000001",
             name="平安银行",

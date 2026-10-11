@@ -146,6 +146,17 @@ const settingsHelpZhCN: SettingsHelpMap = {
     impact: ['影响 Agent 问答、策略选择和相关工具调用的模型选择。'],
     notes: ['请确认该模型存在于已启用渠道、YAML 路由或 legacy provider key 可达范围内。'],
   },
+  'settings.ai_model.AGENT_LITELLM_FALLBACK_MODELS': {
+    title: 'Agent 备选模型',
+    summary: 'Agent 主模型失败时按顺序尝试的备选模型列表。',
+    usage: '多个模型使用英文逗号分隔，推荐 provider/model 格式；留空时继承全局「备用模型」列表。',
+    valueNotes: [
+      '仅作用于 Agent 链路，不会改变普通个股分析的备用模型。',
+      '留空时沿用全局 LITELLM_FALLBACK_MODELS，保持既有行为不变。',
+    ],
+    impact: ['提升 Agent 链路在模型失败、超时或限流时的可用性。'],
+    notes: ['不要把 Agent 主模型重复加入该列表。'],
+  },
   'settings.ai_model.LITELLM_FALLBACK_MODELS': {
     title: '备用模型',
     summary: '主模型失败时按顺序尝试的备用模型列表。',
@@ -773,6 +784,14 @@ const settingsHelpZhCN: SettingsHelpMap = {
     impact: ['影响问股、策略 Agent 和相关工具调用。'],
     notes: ['Agent 模型可比普通分析模型更强，但成本和延迟也可能更高。'],
   },
+  'settings.llm_channel.agent_fallback_models': {
+    title: 'Agent 备选模型',
+    summary: 'Agent 主模型失败时使用的备用模型集合。',
+    usage: '勾选一个或多个 Agent-safe 模型；留空时继承「备选模型」。',
+    valueNotes: ['保存后写入 AGENT_LITELLM_FALLBACK_MODELS。'],
+    impact: ['仅影响 Agent 链路在模型失败/限流时的降级。'],
+    notes: ['Hermes-only 路由无法用于 Agent，会被自动过滤。'],
+  },
   'settings.llm_channel.fallback_models': {
     title: '备选模型',
     summary: '主模型失败时使用的备用模型集合。',
@@ -1318,6 +1337,14 @@ const settingsHelpEnUS: SettingsHelpMap = {
     valueNotes: ['Useful when Agent needs stronger reasoning or longer context.', 'Only affects Agent flows.'],
     impact: ['Affects Agent chat, strategy selection, and Agent tool calls.'],
     notes: ['Make sure the model is reachable through enabled channels, YAML routing, or legacy provider keys.'],
+  },
+  'settings.ai_model.AGENT_LITELLM_FALLBACK_MODELS': {
+    title: 'Agent Fallback Models',
+    summary: 'Models tried in order when the Agent primary model fails.',
+    usage: 'Comma-separated provider/model values. Empty inherits the global fallback list.',
+    valueNotes: ['Only affects Agent flows.', 'Empty inherits LITELLM_FALLBACK_MODELS to preserve previous behavior.'],
+    impact: ['Improves Agent availability on model failure, timeout, or rate limiting.'],
+    notes: ['Do not duplicate the Agent primary model in this list.'],
   },
   'settings.ai_model.LITELLM_FALLBACK_MODELS': {
     title: 'Fallback Models',
@@ -1911,6 +1938,14 @@ const settingsHelpEnUS: SettingsHelpMap = {
     valueNotes: ['Saving writes AGENT_LITELLM_MODEL.'],
     impact: ['Affects Agent chat, strategy workflows, and tool calls.'],
     notes: ['A stronger Agent model can also increase cost and latency.'],
+  },
+  'settings.llm_channel.agent_fallback_models': {
+    title: 'Agent Fallback Models',
+    summary: 'Backup models used when the Agent primary model fails.',
+    usage: 'Check one or more Agent-safe models; leave empty to inherit the global fallback list.',
+    valueNotes: ['Saving writes AGENT_LITELLM_FALLBACK_MODELS.'],
+    impact: ['Only affects Agent fallback when the primary model fails or is rate-limited.'],
+    notes: ['Hermes-only routes cannot be used by Agent and are filtered out automatically.'],
   },
   'settings.llm_channel.fallback_models': {
     title: 'Fallback Models',

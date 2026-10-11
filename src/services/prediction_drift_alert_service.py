@@ -63,6 +63,11 @@ class PredictionDriftAlertService:
         try:
             from src.storage import StockPredictionRecord
             from sqlalchemy import select
+
+            # 取值口径必须与写入方一致：写入方落库的是 {"hit": bool, ...}。
+            # 此前只认 {"outcome": "hit"/"miss"}，两边永不匹配，导致 daily 恒为空、
+            # detect_drift 永远返回「暂无台账数据」——漂移告警事实上从未生效过。
+            from src.services.prediction_verification_service import _entry_hit
             start = date.today() - timedelta(days=days + 14)
             with self.db.get_session() as session:
                 rows = list(
@@ -88,8 +93,8 @@ class PredictionDriftAlertService:
                 entry = vh.get(horizon_key) or vh.get(f"{horizon}d")
                 if not entry:
                     continue
-                outcome = entry.get("outcome") if isinstance(entry, dict) else entry
-                if outcome not in ("hit", "miss"):
+                hit = _entry_hit(entry)
+                if hit is None:
                     continue
                 rd = row.record_date
                 if isinstance(rd, str):
@@ -98,7 +103,7 @@ class PredictionDriftAlertService:
                     except Exception:
                         continue
                 bucket = daily.setdefault(rd, {"hit": 0, "miss": 0})
-                bucket["hit" if outcome == "hit" else "miss"] += 1
+                bucket["hit" if hit else "miss"] += 1
 
             result = []
             for d, counts in sorted(daily.items()):

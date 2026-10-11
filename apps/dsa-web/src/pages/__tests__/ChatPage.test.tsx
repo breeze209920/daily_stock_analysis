@@ -6,6 +6,7 @@ import { historyApi } from '../../api/history';
 import type { Message, ProgressStep } from '../../stores/agentChatStore';
 import ChatPage from '../ChatPage';
 import { extractStockCodeFromMessage, extractStockCodesFromMessage } from '../../utils/chatStockCode';
+import { MULTI_DIMENSION_ASK_FLAG, buildMultiDimensionAskPrompt } from '../../utils/askStockPrompt';
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -1528,6 +1529,50 @@ describe('ChatPage', () => {
     fireEvent.click(jumpButton);
 
     expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
+  });
+
+  it('auto-sends the multi-dimension ask prompt for auto=dims links', async () => {
+    render(
+      <MemoryRouter
+        initialEntries={[
+          `/chat?stock=600519&name=%E8%B4%B5%E5%B7%9E%E8%8C%85%E5%8F%B0&auto=${MULTI_DIMENSION_ASK_FLAG}`,
+        ]}
+      >
+        <ChatPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(mockStartStream).toHaveBeenCalledTimes(1);
+    });
+
+    expect(mockStartStream).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: buildMultiDimensionAskPrompt('贵州茅台', '600519'),
+        context: {
+          stock_code: '600519',
+          stock_name: '贵州茅台',
+        },
+      }),
+      expect.objectContaining({
+        skillName: '趋势分析',
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText(/分析 600519/)).toHaveValue('');
+    });
+  });
+
+  it('does not auto-send for plain follow-up links without auto=dims', async () => {
+    render(
+      <MemoryRouter initialEntries={['/chat?stock=600519&name=%E8%B4%B5%E5%B7%9E%E8%8C%85%E5%8F%B0']}>
+        <ChatPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByDisplayValue('请深入分析 贵州茅台(600519)')).toBeInTheDocument();
+    expect(mockStartStream).not.toHaveBeenCalled();
   });
 });
 

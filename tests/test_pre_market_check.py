@@ -103,6 +103,38 @@ class PreMarketCheckTestCase(unittest.TestCase):
         self.assertEqual(c.status, "fail")
         self.assertIn("读取失败", c.detail)
 
+    def test_warehouse_before_close_expects_previous_completed_day(self) -> None:
+        wh = self.dir / "warehouse.duckdb"
+        _make_warehouse(wh)
+        with patch(
+            "src.core.trading_calendar.get_effective_trading_date",
+            return_value=date(2026, 8, 14),
+        ) as effective_date:
+            c = _MOD.check_warehouse(
+                wh,
+                date(2026, 8, 15),
+                now=datetime(2026, 8, 15, 10, 0),
+            )
+
+        self.assertEqual(c.status, "ok")
+        self.assertEqual(effective_date.call_args.kwargs["current_time"].hour, 10)
+
+    def test_warehouse_after_close_expects_current_trading_day(self) -> None:
+        wh = self.dir / "warehouse.duckdb"
+        _make_warehouse(wh)
+        with patch(
+            "src.core.trading_calendar.get_effective_trading_date",
+            return_value=date(2026, 8, 15),
+        ):
+            c = _MOD.check_warehouse(
+                wh,
+                date(2026, 8, 15),
+                now=datetime(2026, 8, 15, 16, 0),
+            )
+
+        self.assertEqual(c.status, "fail")
+        self.assertIn("2026-08-15", c.detail)
+
     # --- 台账文件 ---
     def test_ledger_stats_missing_tuning_missing_is_ok(self) -> None:
         c = _MOD.check_ledger(self.dir / "stats.json", self.dir / "tuning.json")

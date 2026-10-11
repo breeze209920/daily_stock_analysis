@@ -37,7 +37,17 @@ KEEP_BACKUPS = 5
 LOCAL_PACKAGE = Path(tempfile.gettempdir()) / "dsa_workspace_deploy.tar.gz"
 
 RUNTIME_PATHS = (
+    ".claude",
+    ".dockerignore",
     ".env.example",
+    ".gitattributes",
+    ".github",
+    ".gitignore",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "LICENSE",
+    "README.md",
+    "SKILL.md",
     "main.py",
     "server.py",
     "api",
@@ -47,9 +57,37 @@ RUNTIME_PATHS = (
     "agent_config",
     "templates",
     "strategies",
+    "scripts",
+    "docs",
+    "tests",
+    "docker",
+    "clickhouse_users.xml",
+    "deployment_audit.md",
+    "docker-compose.stock-platform.yml",
+    "memory_config.xml",
+    "memory_users.xml",
+    "pyproject.toml",
+    "remote-docker-compose.yml",
     "requirements.txt",
     "requirements-ml.txt",
     "requirements-broker.txt",
+    "setup.cfg",
+    "stock_analysis.spec",
+    "clear_all.py",
+    "clear_auto_stocks.py",
+    "find_unused.py",
+    "fix_build.py",
+    "fix_db.py",
+    "fix_lint.py",
+    "fix_manager.py",
+    "fix_medium_pymongo.py",
+    "fix_medium_rating.py",
+    "fix_medium_sqlite.py",
+    "fix_notification.py",
+    "fix_shims.py",
+    "fix_stockbar.py",
+    "list_stocks.py",
+    "rewrite_styles.py",
     "apps/dsa-web/index.html",
     "apps/dsa-web/package.json",
     "apps/dsa-web/package-lock.json",
@@ -59,12 +97,11 @@ RUNTIME_PATHS = (
     "apps/dsa-web/tsconfig.app.json",
     "apps/dsa-web/tsconfig.node.json",
     "apps/dsa-web/src",
-    "scripts/deploy.py",
-    "scripts/deploy_frontend.py",
-    "scripts/deploy_workspace.py",
-    "scripts/deploy_hook_post_receive.sh",
-    "scripts/check_code_alignment.py",
-    "docs/version-sync.md",
+    "apps/dsa-web/tests",
+    "apps/dsa-web/public",
+    "apps/dsa-desktop/package.json",
+    "apps/dsa-desktop/package-lock.json",
+    "apps/dsa-desktop/src",
 )
 
 SKIP_PARTS = {
@@ -73,7 +110,23 @@ SKIP_PARTS = {
     ".mypy_cache",
     ".ruff_cache",
     ".DS_Store",
+    ".git",
+    ".venv",
+    "node_modules",
+    "dist",
+    "coverage",
+    "test-results",
+    "playwright-report",
 }
+
+# 运行期产物目录：由定时任务/请求写入或重建，**绝不能随代码发布覆盖线上**。
+#   src/data/jiayi_score/  甲乙评分快照（jiayi_composite_score.refresh_composite_snapshot 写入）
+# 注意 src/data/ 下同时有代码（data_warehouse_sync.py 等），只能按子路径排除，不能整目录跳过。
+# 背景：2026-10-11 排查发现「甲乙K线分析预测」卡片的生成时间回退到旧快照——
+# 就是因为一次后端发布把仓库里那份 10/10 的 src/data/jiayi_score/latest.json 推上了线。
+SKIP_SUBPATHS = (
+    "src/data/jiayi_score",
+)
 
 
 def connect() -> "paramiko.SSHClient":
@@ -108,7 +161,13 @@ def remote(
 
 
 def _should_include(path: Path) -> bool:
-    return not any(part in SKIP_PARTS for part in path.parts)
+    if any(part in SKIP_PARTS for part in path.parts):
+        return False
+    if any(sub in path.as_posix() for sub in SKIP_SUBPATHS):
+        return False
+    if any(".bak" in part for part in path.parts):
+        return False
+    return path.name not in {".env", ".env_remote", "server.log", "server.pid"}
 
 
 def build_package(source_dir: Path | None = None) -> None:

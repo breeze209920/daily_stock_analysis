@@ -22,6 +22,8 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from src.core.price_limit import clip_interval_to_price_limits
+
 logger = logging.getLogger(__name__)
 
 
@@ -30,6 +32,93 @@ def _forecast_cache_session_key() -> str:
     now = datetime.now(ZoneInfo("Asia/Shanghai"))
     session = "postclose" if now.hour >= 15 else "preclose"
     return f"{now.strftime('%Y-%m-%d')}:{session}"
+
+
+def _env_flag(name: str, default: bool = True) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _apply_inference_profile_floor(
+    *,
+    lookback: int,
+    pred_len: int,
+    temperature: float,
+    top_p: float,
+    sample_count: int,
+) -> tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    """把短周期默认参数抬到周期配置的最低质量线。
+
+    只调整调用方明显偏低且仍处于"常规质量"区间的参数：
+    - lookback >= 100 时不低于周期建议值；
+    - sample_count >= 3 时不低于周期建议值；
+    - 显式传入的极短 lookback / 单次采样保留，便于快速调试。
+    """
+    requested = {
+        "lookback": int(lookback),
+        "pred_len": int(pred_len),
+        "temperature": round(float(temperature), 4),
+        "top_p": round(float(top_p), 4),
+        "sample_count": int(sample_count),
+    }
+    effective = dict(requested)
+    adjustments: Dict[str, Any] = {}
+    if not _env_flag("KRONOS_INFERENCE_PROFILE_FLOOR", True):
+        return effective, requested, adjustments
+    try:
+        from src.services.kronos.horizon_intelligence import resolve_horizon_profile
+
+        profile = resolve_horizon_profile(int(pred_len))
+    except Exception:  # noqa: BLE001 - 配置不可用时保持调用方参数
+        return effective, requested, adjustments
+
+    if 100 <= int(lookback) < int(profile.lookback):
+        effective["lookback"] = int(profile.lookback)
+        adjustments["lookback"] = {
+            "requested": int(lookback),
+            "effective": int(profile.lookback),
+            "reason": "周期上下文不足",
+        }
+    if 3 <= int(sample_count) < int(profile.sample_count):
+        effective["sample_count"] = int(profile.sample_count)
+        adjustments["sample_count"] = {
+            "requested": int(sample_count),
+            "effective": int(profile.sample_count),
+            "reason": "中位数集成样本不足",
+        }
+    return effective, requested, adjustments
+
+
+# 次日点预测的「幅度收缩」系数（0=完全锚定昨收，1=模型原始输出）。
+# 依据：2026-10-09 用 640 个真实滚动窗口（40 只 × 16 步）做的收缩网格实测——
+#   k=1.0（原始）MAPE 2.630% / 命中率 29.69%
+#   k=0.1        MAPE 2.208%（最优）/ 命中率 31.25%
+#   k=0.0（随机游走）MAPE 2.211%
+# 结论：模型对次日「幅度」没有信息量（相当于在锚点上叠加噪声），但方向 sign 不受收缩影响，
+# 故只收缩幅度、保留方向与区间。设 1.0 可回滚到原始行为。
+# ⚠️ 重要（勿删）：全局收缩/开盘锚定/高低收缩是 2026-10 的实盘基线。
+# 融合方案（模型原始 + 多维支持 + 新闻）上线后，这条链路仍保留作为对照与回滚，
+# 不得删除或改写历史语义；只允许新增并列字段。
+NEXT_DAY_SHRINK = float(os.getenv("KRONOS_NEXT_DAY_SHRINK", "0.1") or 0.1)
+
+# 次日「开盘」的锚定系数：0=直接取前收（默认），1=保留上面的收缩结果。
+# 依据 2026-10-09 用 640 个真实滚动窗口做的逐字段实测（40 只 × 16 步）：
+#   开盘缺口方向命中率仅 43.4%（低于 50%，即模型的"高开/低开"判断不如瞎猜）；
+#   开盘幅度用模型 MAE 1.491%，而"直接用昨收"只有 0.803%——恰好等于该样本的
+#   平均绝对跳空幅度 0.802%，即已达理论最优。
+# 结论：模型对次日开盘（水平 + 幅度）零信息量，故默认完全锚定昨收。
+# 设 1.0 可回滚；开盘锚定后 high/low 的包络会在吸附环节自动重建，保证
+# low <= open <= high 不被破坏。
+NEXT_DAY_OPEN_ANCHOR = float(os.getenv("KRONOS_NEXT_DAY_OPEN_ANCHOR", "0") or 0.0)
+
+# 次日「最高/最低」的收缩系数：默认 1.0 = **保持模型原始输出**。
+# 与收盘不同，高/低是「极值」而非「水平」：用 MAE 评价本就不合适，且收缩会把
+# 预测的日内波动系统性压扁，与面板「口径：次日盘中高低点（含影线）」的说明相冲突。
+# 实测 k=0.1（跟随收盘）时展示幅度被压到约 ±0.3%，而原始输出更能表达"明天可能有多少波动"。
+# 若日后想收敛，可设 0<=k<1（实测 k=0.3/0.5 对 MAE 略有帮助），可随时回滚。
+NEXT_DAY_HILO_SHRINK = float(os.getenv("KRONOS_NEXT_DAY_HILO_SHRINK", "1") or 1.0)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -124,6 +213,34 @@ def _ewma_volatility(closes: pd.Series, span: int = 20) -> float:
         return 0.02
 
 
+# 次日盘中区间风险阈值：近 20 日实际振幅中位 ÷ 模型预测振幅 >= 该比值，
+# 视为「该股实际波动超出模型区间」，UI 给出提示。
+# 阈值来自 635 组走查标定（80 只 × 8 窗口，seed=20261006）：该组「实际最高价不超过
+# 预测最高价」的比例为 41.9%，其余样本为 56.7%，区分度 15pp。
+# ⚠️ 不能用「该股近 20 日绝对振幅高」打标：实测按绝对振幅分档（4~6% / 6~8%）并不单调
+# （6~8% 档上界不破率反而最高），即「结构性高波动」并不能预测次日区间会不会被击穿；
+# 有区分度的是「相对该股模型区间」的缺口。
+AMPLITUDE_RISK_RATIO = 1.35
+
+
+def _recent_intraday_amplitude_pct(df: pd.DataFrame, window: int = 20) -> Optional[float]:
+    """近 ``window`` 个交易日的实际盘中振幅 ``(high-low)/open`` 中位数（%）。
+
+    与预测侧同口径（分母同为开盘价），且只取「预测起点之前」的 K 线，不含未来数据。
+    数据不足 / 缺列 / 空表时返回 None（上层据此不展示风险提示）。
+    """
+    try:
+        tail = df.tail(window)
+        opens = tail["open"].astype(float)
+        amps = (tail["high"].astype(float) - tail["low"].astype(float)) / opens.replace(0, np.nan)
+        amps = amps[np.isfinite(amps)]
+        if not len(amps):
+            return None
+        return round(float(amps.median()) * 100.0, 2)
+    except Exception:  # noqa: BLE001 - 缺列/空表一律按不可用处理
+        return None
+
+
 def _apply_price_limit(
     pred_df: pd.DataFrame,
     last_close: float,
@@ -200,6 +317,41 @@ def _snap_to_tick(price: float, tick: float) -> float:
     return round(round(float(price) / tick) * tick, 10)
 
 
+def _finite_price(value: Any, fallback: float) -> float:
+    """把可能为 None / NaN / 非正数的模型输出收敛到可用价格。"""
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return float(fallback)
+    if not np.isfinite(parsed) or parsed <= 0:
+        return float(fallback)
+    return parsed
+
+
+def _extract_first_bar_ohlc(pred_df: pd.DataFrame, last_close: float) -> Dict[str, Any]:
+    """提取原始首根 bar，并单独标记物理约束问题。
+
+    原始值刻意**不擅自修复**：``model_raw_*`` 的价值在于保留模型真实输出，
+    用于归因"收缩/锚定/裁剪分别改变了多少"。物理非法、涨跌停越界等问题
+    只作为诊断标记透出，修复留给后续独立步骤。
+    """
+    if pred_df is None or pred_df.empty or last_close <= 0:
+        return {}
+    first = pred_df.iloc[0]
+    open_v = _finite_price(first.get("open"), last_close)
+    close_v = _finite_price(first.get("close"), last_close)
+    high_v = _finite_price(first.get("high"), max(open_v, close_v))
+    low_v = _finite_price(first.get("low"), min(open_v, close_v))
+    physical_invalid = bool(high_v < max(open_v, close_v) or low_v > min(open_v, close_v))
+    return {
+        "open": open_v,
+        "high": high_v,
+        "low": low_v,
+        "close": close_v,
+        "physical_invalid": physical_invalid,
+    }
+
+
 def _snap_pred_frame_to_tick(
     pred_df: pd.DataFrame,
     tick: float,
@@ -249,6 +401,42 @@ def _snap_pred_frame_to_tick(
             ref = float(work.at[i, "close"])
     work.index = original_index
     return work
+
+
+# ⚠️ 重要（勿删）：路径校准（按技术共识收缩整条路径）是旧展示口径的第一层。
+# 融合方案不会删除它：保留用于对照、回测归因与回滚。
+def _seed_prediction_rng(*parts: Any) -> int:
+    """为一次预测设置确定性随机种子。
+
+    同一 (股票, 锚点日, 采样参数) 重算时，``torch.multinomial`` 的采样结果一致，
+    解决「同一标的两次重算数字不同」的采样方差问题。种子由参数哈希得到，
+    不同股票/不同日期仍各自独立。
+    """
+    import hashlib
+
+    key = "|".join(str(p) for p in parts)
+    seed = int(hashlib.sha256(key.encode("utf-8")).hexdigest()[:8], 16)
+    try:
+        import random
+
+        random.seed(seed)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import numpy as _np
+
+        _np.random.seed(seed)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import torch
+
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+    except Exception:  # noqa: BLE001
+        pass
+    return seed
 
 
 def _calibrate_prediction_path(
@@ -418,6 +606,8 @@ def _build_summary(
     }
 
 
+# ⚠️ 重要（勿删）：次日四价的校准与 raw_*/model_raw_* 透出是归因基础。
+# 融合方案只在展示层叠加，不覆盖这里的语义。
 def _build_next_day_forecast(
     last_close: float,
     pred_df: pd.DataFrame,
@@ -431,16 +621,57 @@ def _build_next_day_forecast(
     width_multiplier: float = 1.0,
     stock_code: str = "",
     volatility_pct: Optional[float] = None,
+    limit_rate: Optional[float] = None,
+    recent_amplitude_pct: Optional[float] = None,
+    first_bar_dispersion_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Build a next-trading-day recommendation from the first predicted bar and sample distribution."""
     if pred_df is None or pred_df.empty or last_close <= 0:
         return {}
 
-    first = pred_df.iloc[0]
-    next_open = float(first.get("open", last_close) or last_close)
-    next_high = float(first.get("high", next_open) or next_open)
-    next_low = float(first.get("low", next_open) or next_open)
-    next_close = float(first.get("close", last_close) or last_close)
+    first_bar = _extract_first_bar_ohlc(pred_df, last_close)
+    next_open = _finite_price(first_bar.get("open"), last_close)
+    next_high = _finite_price(first_bar.get("high"), max(next_open, last_close))
+    next_low = _finite_price(first_bar.get("low"), min(next_open, last_close))
+    next_close = _finite_price(first_bar.get("close"), last_close)
+
+    # 次日四价构造（2026-10-11 重构）。raw_* 始终保留模型原始预测，供诊断/台账反推。
+    #
+    # 旧口径（现降级为回滚模式 KRONOS_NEXT_DAY_MODE=affine）：
+    #   收盘 = 昨收 + 0.1×(模型收盘−昨收)、开盘 = 昨收（完全锚定）、高/低保留原始。
+    #   问题：k 是与个股波动无关的**定值压缩**，任何标的都被压向昨收——
+    #   实测 002912 涨停后次日开 −0.06% / 收 0.00%，等于用常数定义结果。
+    #
+    # 新口径（默认 clamp）：**信任模型输出，只在超出该股「波动隐含区间」时收敛**。
+    #   σ = EWMA 日波动（%）；开盘允许 |偏离| ≤ λo×σ、收盘 ≤ λc×σ（默认 0.4 / 0.6σ）。
+    #   于是「幅度」由该股真实波动决定：波动大的票四价自然打得开，波动小的票自然收敛，
+    #   而模型给出的方向与相对幅度被完整保留（不再乘一个 0.1 的定值）。
+    #   高/低仍按 KRONOS_NEXT_DAY_HILO_SHRINK 处理（默认 1.0 保持原始极值）。
+    raw_open, raw_high, raw_low, raw_close = next_open, next_high, next_low, next_close
+
+    def _next_day_lambda(name: str, default: float) -> float:
+        try:
+            return max(0.0, float(os.getenv(name, str(default)) or default))
+        except (TypeError, ValueError):
+            return default
+
+    if (os.getenv("KRONOS_NEXT_DAY_MODE", "clamp") or "clamp").strip().lower() == "affine":
+        if 0.0 <= NEXT_DAY_SHRINK < 1.0:
+            next_close = last_close + NEXT_DAY_SHRINK * (next_close - last_close)
+        if 0.0 <= NEXT_DAY_OPEN_ANCHOR < 1.0:
+            next_open = last_close + NEXT_DAY_OPEN_ANCHOR * (next_open - last_close)
+    else:
+        sigma_pct = max(0.2, float(ewma_vol or 0.02) * 100.0)
+        # 2026-10-11 二调：λ 放宽（开 0.4→0.8σ、收 0.6→1.2σ）——只在上限处兜底，
+        # 让引擎/模型真实的日内幅度能完整透出（否则 6% 级 ATR 的票开盘仍被削平）。
+        open_cap = _next_day_lambda("KRONOS_NEXT_DAY_OPEN_LAMBDA", 0.8) * sigma_pct
+        close_cap = _next_day_lambda("KRONOS_NEXT_DAY_CLOSE_LAMBDA", 1.2) * sigma_pct
+        next_open = last_close + max(-open_cap, min(open_cap, next_open - last_close))
+        next_close = last_close + max(-close_cap, min(close_cap, next_close - last_close))
+    if 0.0 <= NEXT_DAY_HILO_SHRINK < 1.0:
+        next_high = last_close + NEXT_DAY_HILO_SHRINK * (next_high - last_close)
+        next_low = last_close + NEXT_DAY_HILO_SHRINK * (next_low - last_close)
+
     change_pct = (next_close - last_close) / last_close * 100.0
 
     sample_count = 0
@@ -472,7 +703,7 @@ def _build_next_day_forecast(
             raw_confidence=raw_confidence,
             pred_len=1,
             up_ratio=prob_up * 100.0,
-            dispersion_pct=dispersion_pct,
+            dispersion_pct=first_bar_dispersion_pct if first_bar_dispersion_pct is not None else dispersion_pct,
             sample_count=sample_count,
             consensus_score=consensus,
             data_quality_score=quality,
@@ -545,6 +776,16 @@ def _build_next_day_forecast(
         samples_close=(samples_close[:, 0] if sample_count else None),
         width_multiplier=width_multiplier,
     )
+    lower, upper = clip_interval_to_price_limits(
+        lower,
+        upper,
+        prev_close=last_close,
+        days_ahead=1,
+        limit_rate=limit_rate,
+        ewma_vol=ewma_vol,
+    )
+    lower = min(lower, next_close)
+    upper = max(upper, next_close)
 
     # 次日价位吸附到报价网格，并用吸附后的收盘价重算涨跌幅，
     # 保证「展示价」与「展示涨跌幅」自洽。
@@ -558,6 +799,21 @@ def _build_next_day_forecast(
     s_range_low = min(max(_snap_to_tick(lower, tick_size), tick_size), s_close)
     s_range_high = max(_snap_to_tick(upper, tick_size), s_close)
     change_pct = (s_close - last_close) / last_close * 100.0
+
+    # 盘中区间风险：预测振幅相对该股近 20 日实际振幅的缺口。
+    # 只做提示，不改动任何预测价（区间自适应缩放是后续独立议题）。
+    # 注意：振幅必须用**模型原始预测**（raw_*）计算，而非收缩后的展示价——
+    # 它表达"模型认为次日盘中会有多大波动"，是风险提示的比较基准；
+    # 用收缩价会把该提示变成常态误报（k=0.1 时振幅被压到约 1/10，ratio 虚高）。
+    _a_high = _snap_to_tick(max(raw_high, raw_open, raw_close), tick_size)
+    _a_low = _snap_to_tick(min(raw_low, raw_open, raw_close), tick_size)
+    _a_open = _snap_to_tick(max(raw_open, tick_size), tick_size)
+    pred_amplitude_pct = round((_a_high - _a_low) / _a_open * 100.0, 2) if _a_open > 0 else None
+    amplitude_ratio = None
+    range_risk = None
+    if recent_amplitude_pct and pred_amplitude_pct and pred_amplitude_pct > 0:
+        amplitude_ratio = round(float(recent_amplitude_pct) / pred_amplitude_pct, 2)
+        range_risk = "high" if amplitude_ratio >= AMPLITUDE_RISK_RATIO else "normal"
 
     return {
         "next_day_open": s_open,
@@ -576,7 +832,66 @@ def _build_next_day_forecast(
         "next_day_range_high": s_range_high,
         "next_day_consensus_score": round(consensus, 1),
         "next_day_data_quality_score": round(quality, 1),
+        "next_day_pred_amplitude_pct": pred_amplitude_pct,
+        "next_day_recent_amplitude_pct": recent_amplitude_pct,
+        "next_day_amplitude_ratio": amplitude_ratio,
+        "next_day_range_risk": range_risk,
+        # 模型原始预测（未收缩/未锚定）：供台账逐字段归因（如"开盘锚定后 MAE 降了多少"）。
+        # ForecastSummary 未设 extra="forbid"，这些额外键会被 HTTP 响应忽略、不进前端。
+        "next_day_raw_open": round(raw_open, 3),
+        "next_day_raw_high": round(raw_high, 3),
+        "next_day_raw_low": round(raw_low, 3),
+        "next_day_raw_close": round(raw_close, 3),
     }
+
+
+def _align_pred_path_to_next_day(
+    pred_df: Optional[pd.DataFrame],
+    next_day_summary: Optional[Dict[str, Any]],
+) -> Optional[pd.DataFrame]:
+    """把预测路径对齐到「下一交易日」卡片口径：首根逐字段一致，其余整体平移保持连续。
+
+    ``predicted_data``（K 线图）直接取自 ``pred_df`` —— 路径校准 + 报价网格吸附后的模型
+    输出，**未**做次日分量处理；而卡片展示的是 ``next_day_*``（开盘锚定昨收、收盘按
+    NEXT_DAY_SHRINK 收缩、高/低保持模型原始）。同屏两者会打架，实测 600641 2026-10-09：
+    图首根 open 44.75 / 卡片 45.00、收盘 43.66 / 44.87。
+
+    两步处理：
+
+    1. 首根改写为卡片四个价 —— 图上「下一交易日」那一根与卡片逐字段一致；
+    2. 其余 K 线按首根收盘的位移整体平移（``delta = 卡片收盘 − 原始首根收盘``）。
+       恒定位移保持所有**绝对差**不变，因此原路径上「上一根收盘 → 下一根开盘」的衔接
+       关系被原样保留：输入连续则输出仍连续，对齐本身不会新增跳空。路径自身若存在细微
+       缺口（``_calibrate_prediction_path`` 是逐根各自缩放，理论上会引入不连续），平移后
+       仍是同样大小的缺口，既不被放大也不被抹平。
+       OHLC 同位移 ⇒ 每根 K 线的实体/影线形状完全保留，图上只是整体抬升/下压（注意恒定
+       位移保持的是绝对差，不是涨跌幅百分比）。
+
+    注意：本函数只改 K 线图用的 ``pred_df``。``summary`` 的「预测终值 / 最高最低收盘」
+    由 _build_summary 在平移之前算好，仍是模型原始口径（高/低保留原始输出是既定要求）。
+    """
+    if pred_df is None or pred_df.empty:
+        return pred_df
+    price_columns = [c for c in ("open", "high", "low", "close") if c in pred_df.columns]
+    if len(price_columns) != 4:
+        return pred_df
+    summary = next_day_summary or {}
+    keys = ("next_day_open", "next_day_high", "next_day_low", "next_day_close")
+    values = [summary.get(key) for key in keys]
+    if not all(isinstance(v, (int, float)) and np.isfinite(v) and v > 0 for v in values):
+        return pred_df
+
+    aligned = pred_df.copy()
+    positions = [aligned.columns.get_loc(column) for column in price_columns]
+    first_close = float(aligned.iloc[0, aligned.columns.get_loc("close")])
+    aligned.iloc[0, positions] = [float(value) for value in values]
+
+    delta = float(values[3]) - first_close
+    if delta != 0.0 and len(aligned) > 1:
+        aligned.iloc[1:, positions] = (
+            pred_df.iloc[1:][price_columns].to_numpy(dtype=float) + delta
+        )
+    return aligned
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -626,7 +941,12 @@ def _load_warehouse_history(stock_code: str) -> Optional[pd.DataFrame]:
 
         from data_provider.base import normalize_stock_code
 
-        warehouse_path = Path(__file__).resolve().parents[3] / "data" / "warehouse.duckdb"
+        # 允许离线长任务指向仓库快照（KRONOS_WAREHOUSE_PATH）。
+        # 盘后增量刷新（runtime_scheduler，默认 15:35）会独占写锁，与这里的 read_only
+        # 打开冲突，使整批股票被静默跳过——2026-10-07 实测 180 只里 156 只因此失败，
+        # 且残缺结果仍被判为 active。未设置该环境变量时行为完全不变。
+        override = os.environ.get("KRONOS_WAREHOUSE_PATH")
+        warehouse_path = Path(override) if override else Path(__file__).resolve().parents[3] / "data" / "warehouse.duckdb"
         if not warehouse_path.is_file():
             return None
 
@@ -658,28 +978,89 @@ def _warehouse_history_is_fresh(
     *,
     stock_code: str,
     min_rows: int = 20,
+    require_intraday: bool = False,
 ) -> bool:
-    """Return whether warehouse history covers the latest reusable trading day."""
+    """Return whether warehouse history covers the latest reusable trading day.
+
+    ``require_intraday=True``（**仅预测路径**）时，若当前处于交易时段，则要求仓库覆盖到
+    **今天**。盘中仓库不可能有当日 bar（盘后 15:35 才增量刷新），于是必然回退到联网分支，
+    由 ``get_daily_data`` 注入当日实时 bar。
+
+    否则预测锚点会停在上一收盘日、而目标日被算成"今天"，与实时价严重偏离——
+    实测 2026-10-09 盘中 600641：锚点 10-08 收 45.32，实时已 42.13(-7.04%)，
+    面板却显示"次日开盘 46.28(+2.12%)"。
+
+    验证/回放路径（evaluation）必须保持 ``False``：它按"已完成交易日"口径核对，
+    注入未完成的当日 bar 会污染验证样本。
+    """
     if frame is None or frame.empty or len(frame) < min_rows:
         return False
     try:
         dates = pd.to_datetime(frame["date"], errors="coerce").dropna()
         if dates.empty:
             return False
-        from src.core.trading_calendar import get_effective_trading_date
+        from src.core.trading_calendar import (
+            get_effective_trading_date,
+            get_market_now,
+            is_market_open,
+        )
 
         market = resolve_market_for_timestamps(stock_code)
-        effective_date = get_effective_trading_date(market)
-        return dates.max().date() >= effective_date
+        required_date = get_effective_trading_date(market)
+        if require_intraday:
+            market_today = get_market_now(market).date()
+            if is_market_open(market, market_today):
+                required_date = max(required_date, market_today)
+        return dates.max().date() >= required_date
     except Exception as exc:  # noqa: BLE001 - fail back to network
         logger.debug("[Kronos] warehouse freshness check failed for %s: %s", stock_code, exc)
         return False
+
+
+def _anchor_bar_volume(df: pd.DataFrame, quote: Any) -> Optional[float]:
+    """实时锚点 bar 的成交量（股），缺失时前向携带历史量。
+
+    实时报价的 ``volume`` 可能是 ``None`` / ``0``（部分行情源只给价不给量，或集合竞价、
+    停牌阶段尚无成交）。此处**不能**写 0：Kronos 把成交量一并 token 化，而锚点 bar 是
+    决定下一根预测最强的那个 token，写 0 等于告诉模型「今日量能崩塌」，会系统性拉偏
+    原始首根 bar。
+
+    历史上最后一个有效量前向携带可保持量级连续；历史本身无量时返回 ``None``，
+    交由预测器内部的 ffill/bfill 处理。
+    """
+    try:
+        raw = getattr(quote, "volume", None)
+        value = float(raw) if raw is not None else 0.0
+    except (TypeError, ValueError):
+        value = 0.0
+    if np.isfinite(value) and value > 0:
+        return float(value)
+    if "volume" in df.columns:
+        history = pd.to_numeric(df["volume"], errors="coerce")
+        history = history[np.isfinite(history) & (history > 0)]
+        if len(history):
+            return float(history.iloc[-1])
+    return None
+
+
+def _anchor_bar_amount(quote: Any, price: float, volume: Optional[float]) -> float:
+    """实时锚点 bar 的成交额（元）：优先取报价，缺失时用 ``价 × 量`` 兜底。"""
+    try:
+        raw = float(getattr(quote, "amount", None) or 0.0)
+    except (TypeError, ValueError):
+        raw = 0.0
+    if np.isfinite(raw) and raw > 0:
+        return float(raw)
+    if volume is not None and np.isfinite(volume) and volume > 0:
+        return float(price) * float(volume)
+    return float("nan")
 
 
 def _prepare_history_df(
     stock_code: str,
     lookback: int,
     manager: Optional[Any] = None,
+    require_intraday: bool = False,
 ) -> tuple[Optional[pd.DataFrame], str]:
     """
     获取并预处理历史日 K 线，返回 (清洗后的 DataFrame, 数据源名)。
@@ -689,6 +1070,10 @@ def _prepare_history_df(
     2. 列名统一 / 类型转换 / amount 补全
     3. StandardDataCleaner 标准化清洗（缺失插值、毛刺平滑、物理约束）
     4. 截取最近 lookback 根
+
+    ``require_intraday=True``：预测路径专用。交易时段内要求数据覆盖到今日，
+    从而绕过仓库捷径、走联网分支拿到注入的当日实时 bar（见
+    ``_warehouse_history_is_fresh``）。验证/回放路径保持默认 False。
     """
     if manager is None:
         from data_provider.base import DataFetcherManager  # noqa: PLC0415
@@ -696,7 +1081,9 @@ def _prepare_history_df(
         manager = DataFetcherManager()
 
     warehouse_df = _load_warehouse_history(stock_code)
-    if _warehouse_history_is_fresh(warehouse_df, stock_code=stock_code, min_rows=20):
+    if _warehouse_history_is_fresh(
+        warehouse_df, stock_code=stock_code, min_rows=20, require_intraday=require_intraday
+    ):
         df = warehouse_df
         data_source = "warehouse.duckdb"
     else:
@@ -754,6 +1141,45 @@ def _prepare_history_df(
     except Exception as e:
         logger.error("[DataCleaner] 数据清洗失败: %s", e)
         # 清洗失败不阻断预测流程，继续使用原 DataFrame
+
+    # 数据未覆盖「今天」时，用实时行情补一根当日 bar 作为锚点。
+    #
+    # 触发场景：联网 EOD 尚未发布 / 被限流（Tencent 501、Yahoo 延迟），且仓库增量刷新
+    # 还没跑（默认 15:35）或失败。实测 2026-10-09 15:1x：仓库最新仅 10-08（刷新服务前一晚
+    # 因 DuckDB 锁冲突失败），锚点停在 10-08 收 45.32，而当日实际开 44.20 —— 次日卡因此
+    # 凭空偏高 +2.5%。此时实时行情是可用的：同一次请求里 K 线源 501，但
+    # ``get_realtime_quote`` 能正常返回当日 OHLC。
+    if require_intraday and df is not None and not df.empty and "timestamps" in df.columns:
+        try:
+            from src.core.trading_calendar import get_market_now, is_market_open
+
+            _rt_market = resolve_market_for_timestamps(stock_code)
+            _rt_today = get_market_now(_rt_market).date()
+            _rt_last = pd.to_datetime(df["timestamps"].iloc[-1]).date()
+            if is_market_open(_rt_market, _rt_today) and _rt_last < _rt_today:
+                _quote = manager.get_realtime_quote(stock_code)
+                _price = getattr(_quote, "price", None)
+                if _price is not None and float(_price) > 0:
+                    _price = float(_price)
+                    _volume = _anchor_bar_volume(df, _quote)
+                    _bar: Dict[str, Any] = {col: np.nan for col in df.columns}
+                    _bar["timestamps"] = pd.Timestamp(_rt_today)
+                    _bar["open"] = float(getattr(_quote, "open_price", None) or _price)
+                    _bar["high"] = float(getattr(_quote, "high", None) or _price)
+                    _bar["low"] = float(getattr(_quote, "low", None) or _price)
+                    _bar["close"] = _price
+                    if "volume" in df.columns and _volume is not None:
+                        _bar["volume"] = _volume
+                    if "amount" in df.columns:
+                        _bar["amount"] = _anchor_bar_amount(_quote, _price, _volume)
+                    df = pd.concat([df, pd.DataFrame([_bar])], ignore_index=True)
+                    data_source = f"{data_source}+realtime" if data_source else "realtime"
+                    logger.warning(
+                        "[Kronos] %s 历史未覆盖今日(%s)，已用实时行情补当日 bar 作锚点（收 %.2f）",
+                        stock_code, _rt_today, _price,
+                    )
+        except Exception as exc:  # noqa: BLE001 - 补 bar 失败不阻断预测
+            logger.debug("[Kronos] 实时补当日 bar 失败（忽略）: %s", exc)
 
     return df.tail(lookback).reset_index(drop=True), data_source
 
@@ -1125,6 +1551,18 @@ class ForecastService:
             dict: success / stock_code / stock_name / model_type /
                   historical_data / predicted_data / summary / error
         """
+        effective_params, requested_params, param_adjustments = _apply_inference_profile_floor(
+            lookback=lookback,
+            pred_len=pred_len,
+            temperature=temperature,
+            top_p=top_p,
+            sample_count=sample_count,
+        )
+        lookback = int(effective_params["lookback"])
+        pred_len = int(effective_params["pred_len"])
+        temperature = float(effective_params["temperature"])
+        top_p = float(effective_params["top_p"])
+        sample_count = int(effective_params["sample_count"])
         cache_key = (
             str(stock_code).upper(),
             int(lookback),
@@ -1157,8 +1595,59 @@ class ForecastService:
             # 2. 获取历史 K 线（统一预处理管线，与自评估共用同一数据底座）
             manager = self._get_manager()
             data_started = time.perf_counter()
-            df, data_source = _prepare_history_df(stock_code, lookback=lookback, manager=manager)
+            # 预测路径：盘中要求数据覆盖到今日，以便注入当日实时 bar（锚点不过期）
+            df, data_source = _prepare_history_df(
+                stock_code, lookback=lookback, manager=manager, require_intraday=True
+            )
             data_seconds = time.perf_counter() - data_started
+
+            # 盘中降级检测：交易时段内要求**最终数据日覆盖到「今天」**，否则锚点已过期。
+            #
+            # 判定只看「最终数据日」，不看 data_source 字符串——回退路径有三种形态：
+            #   · 纯仓库            data_source == "warehouse.duckdb"
+            #   · 联网+仓库混合      data_source == "YfinanceFetcher+warehouse.duckdb"
+            #                        （联网有返回但不足 20 行，且同样没有当日 bar）
+            #   · 联网成功但没今天    data_source == "YfinanceFetcher"
+            # 只判第一种会漏掉后两种：实测 2026-10-09 14:23 的 600641 就是这样漏掉的
+            # （台账 id=41：锚点停在 10-08 收 45.32，而当日实际开 44.20）。
+            # 收盘后仓库本就有当日数据，那时数据日 == 今天，自然不判降级。
+            intraday_degraded = False
+            data_last_date = None
+            session_in_progress = False
+            if df is not None and not df.empty and "timestamps" in df.columns:
+                try:
+                    from src.core.trading_calendar import (
+                        MarketPhase,
+                        get_market_now,
+                        infer_market_phase,
+                        is_market_open,
+                    )
+
+                    _degrade_market = resolve_market_for_timestamps(stock_code)
+                    _market_now = get_market_now(_degrade_market)
+                    _market_today = _market_now.date()
+                    # 注意：``is_market_open`` 只判「是不是交易日」（当天整天为 True），
+                    # 要区分「此刻是否在盘中」必须用 ``infer_market_phase``（时段感知）。
+                    session_in_progress = infer_market_phase(_degrade_market, _market_now) in (
+                        MarketPhase.INTRADAY,
+                        MarketPhase.LUNCH_BREAK,
+                        MarketPhase.CLOSING_AUCTION,
+                    )
+                    data_last_date = pd.to_datetime(df["timestamps"].iloc[-1]).date()
+                    intraday_degraded = bool(
+                        is_market_open(_degrade_market, _market_today)
+                        and data_last_date < _market_today
+                    )
+                except Exception:  # noqa: BLE001 - 判定失败时不误报降级、也不误封留存
+                    intraday_degraded = False
+                    session_in_progress = False
+            if intraday_degraded:
+                logger.warning(
+                    "[Kronos] %s 盘中数据未覆盖今日（数据截止 %s，来源 %s），锚点过期，本次预测标记为降级",
+                    stock_code,
+                    data_last_date,
+                    data_source,
+                )
 
             if df is None or df.empty:
                 return {
@@ -1207,6 +1696,8 @@ class ForecastService:
             samples_close: Optional[np.ndarray] = None
             sample_std_pct_series: Optional[pd.Series] = None
             with self._lock:
+                # 确定性采样种子：同一 (股票, 锚点日, 参数) 重算结果一致。
+                _seed_prediction_rng(stock_code, last_ts, pred_len, temperature, top_p, sample_count)
                 if sample_count > 1:
                     # 集成采样：中位数路径作为点预测，同时获得经验不确定性
                     uncertainty = self._predictor.predict_with_uncertainty(
@@ -1248,6 +1739,9 @@ class ForecastService:
                 stock_name = None
             ewma_volatility = _ewma_volatility(df["close"])
             limit_rate: Optional[float] = None
+            # 原始模型首根 bar：必须在涨跌停裁剪、路径校准、tick 吸附之前采集，
+            # 否则 ``model_raw_*`` 记录的是后处理结果，无法做三层归因。
+            model_raw_first = _extract_first_bar_ohlc(pred_df, last_close)
 
             # 6.1 个股区间宽度校正（离线标定，fail-open：无标定 / 文件失效时恒为 1.0）。
             # 每次请求只取一次并向下透传，避免在逐根 K 线循环里重复查表。
@@ -1280,12 +1774,16 @@ class ForecastService:
 
             # 8. 样本离散度与预测质量校验（提前执行，供 K 线标注可靠期限）───
             dispersion_pct = None
+            first_bar_dispersion_pct = None
             if sample_std_pct_series is not None and not sample_std_pct_series.dropna().empty:
-                dispersion_pct = float(sample_std_pct_series.dropna().mean() * 100)
+                valid_dispersion = sample_std_pct_series.dropna()
+                dispersion_pct = float(valid_dispersion.mean() * 100)
+                first_bar_dispersion_pct = float(valid_dispersion.iloc[0] * 100)
             elif ewma_volatility > 0:
                 # sampleCount=1 时无真实离散度；用 EWMA 历史波动率的一半作为保守估计，
                 # 避免单次采样因 dispersion_pct=None 而跳过扣分，出现置信度"倒挂"现象。
                 dispersion_pct = ewma_volatility * 100 * 0.5
+                first_bar_dispersion_pct = dispersion_pct
             summary = _build_summary(last_close, pred_df, dispersion_pct=dispersion_pct)
             quality = None
             reliable_horizon = pred_len
@@ -1366,6 +1864,7 @@ class ForecastService:
                     market=market,
                     stock_code=stock_code,
                     volatility_pct=ewma_volatility * 100.0,
+                    limit_rate=limit_rate,
                 )
                 if quality is not None:
                     quality["raw_adjusted_confidence"] = quality.get("adjusted_confidence")
@@ -1389,8 +1888,96 @@ class ForecastService:
                 width_multiplier=band_multiplier,
                 stock_code=stock_code,
                 volatility_pct=ewma_volatility * 100.0,
+                limit_rate=limit_rate,
+                recent_amplitude_pct=_recent_intraday_amplitude_pct(df),
+                first_bar_dispersion_pct=first_bar_dispersion_pct,
             )
+            if model_raw_first and next_day_summary:
+                next_day_summary["next_day_model_raw_open"] = round(model_raw_first["open"], 3)
+                next_day_summary["next_day_model_raw_high"] = round(model_raw_first["high"], 3)
+                next_day_summary["next_day_model_raw_low"] = round(model_raw_first["low"], 3)
+                next_day_summary["next_day_model_raw_close"] = round(model_raw_first["close"], 3)
+                next_day_summary["next_day_model_raw_physical_invalid"] = bool(
+                    model_raw_first.get("physical_invalid")
+                )
+                raw_open = float(model_raw_first["open"])
+                raw_high = float(model_raw_first["high"])
+                raw_low = float(model_raw_first["low"])
+                raw_close = float(model_raw_first["close"])
+                next_day_summary["next_day_model_raw_gap_pct"] = round(
+                    (raw_open - last_close) / last_close * 100.0, 3
+                )
+                raw_amplitude_high = max(raw_high, raw_open, raw_close)
+                raw_amplitude_low = min(raw_low, raw_open, raw_close)
+                next_day_summary["next_day_model_raw_amplitude_pct"] = round(
+                    (raw_amplitude_high - raw_amplitude_low) / last_close * 100.0, 3
+                )
+                raw_limit_clipped = False
+                if limit_rate is not None and limit_rate > 0:
+                    upper = last_close * (1 + limit_rate)
+                    lower = last_close * (1 - limit_rate)
+                    raw_limit_clipped = any(
+                        value > upper or value < lower
+                        for value in (raw_open, raw_high, raw_low, raw_close)
+                    )
+                next_day_summary["next_day_model_raw_limit_clipped"] = raw_limit_clipped
+                next_day_summary["next_day_model_raw_first_bar_dispersion_pct"] = (
+                    round(first_bar_dispersion_pct, 3)
+                    if first_bar_dispersion_pct is not None
+                    else None
+                )
+                if model_raw_first.get("physical_invalid"):
+                    logger.warning(
+                        "[Kronos] %s 原始首根 bar OHLC 非物理，已原样留存用于归因：%s",
+                        stock_code,
+                        model_raw_first,
+                    )
+                if raw_limit_clipped:
+                    logger.info(
+                        "[Kronos] %s 原始首根 bar 触发涨跌停边界诊断（未改动原始值）",
+                        stock_code,
+                    )
+            if next_day_summary:
+                try:
+                    closes = pd.to_numeric(df["close"], errors="coerce")
+                    highs = pd.to_numeric(df["high"], errors="coerce")
+                    rets = closes.pct_change()
+                    limit_up_count = 0
+                    if limit_rate:
+                        for idx in range(len(df) - 1, 0, -1):
+                            ret = rets.iloc[idx]
+                            if (
+                                pd.notna(ret)
+                                and float(ret) >= float(limit_rate) - 0.005
+                                and float(closes.iloc[idx]) >= float(highs.iloc[idx]) * 0.999
+                            ):
+                                limit_up_count += 1
+                            else:
+                                break
+                    code = str(stock_code).split(".")[0]
+                    if code.startswith("30"):
+                        board = "growth"
+                    elif code.startswith("68"):
+                        board = "star"
+                    elif code.startswith(("4", "8", "92")):
+                        board = "bse"
+                    else:
+                        board = "main"
+                    vol_pct = float(ewma_volatility or 0.02) * 100.0
+                    vol_bucket = "low" if vol_pct < 1.5 else "mid" if vol_pct < 3.0 else "high"
+                    next_day_summary["next_day_regime"] = {
+                        "board": board,
+                        "limit_up_count": limit_up_count,
+                        "is_limit_up": limit_up_count > 0,
+                        "vol_bucket": vol_bucket,
+                    }
+                except Exception as _regime_exc:  # noqa: BLE001
+                    logger.debug("[Kronos] regime 归因计算失败: %s", _regime_exc)
             summary.update(next_day_summary)
+
+            # 8.6 对齐 K 线图口径：首根 = 卡片四个价，其余整体平移保持路径连续
+            # （见 _align_pred_path_to_next_day 的说明）。
+            pred_df = _align_pred_path_to_next_day(pred_df, next_day_summary)
 
             # Reuse the already-prepared daily history for the independent engine
             # signal. This removes a second 120-day market-data fetch from the
@@ -1484,6 +2071,22 @@ class ForecastService:
                     samples_close=samples_close_at_h,
                     width_multiplier=band_multiplier,
                 )
+                lower_bound, upper_bound = clip_interval_to_price_limits(
+                    lower_bound,
+                    upper_bound,
+                    prev_close=last_close,
+                    days_ahead=idx + 1,
+                    limit_rate=limit_rate,
+                    ewma_vol=ewma_volatility,
+                )
+                lower_bound_95, upper_bound_95 = clip_interval_to_price_limits(
+                    lower_bound_95,
+                    upper_bound_95,
+                    prev_close=last_close,
+                    days_ahead=idx + 1,
+                    limit_rate=limit_rate,
+                    ewma_vol=ewma_volatility,
+                )
                 # 区间同样吸附到报价网格，并把吸附后的包含关系重新固定为
                 # 95% 界 ⊇ 86% 界 ⊇ 点估计 ⊇ 下界，避免吸附造成跨界。
                 _tick = _tick_size_for(stock_code)
@@ -1555,6 +2158,19 @@ class ForecastService:
                 logger.warning("[Kronos] 预测剧本构建失败: %s", e)
 
             # 12. 组装返回结果（stock_name 已在步骤 6 获取）─────────────────
+            # 盘中降级标记：require_intraday=True 本应走联网分支拿当日实时 bar；但若 6 个
+            # 数据源全失败，_prepare_history_df 会静默回退到仓库 —— 锚点停在上一交易日，
+            # 且 ``is_stale`` 拿"上一交易日 vs 上一交易日"比较仍为 False，全链路无任何信号
+            # （实测 2026-10-09 13:38：腾讯 501 + 东财断连 + Yahoo 无数据 + Pydtx 无服务器
+            #  + Baostock 黑名单 → 回退仓库，锚点 10-08 收 45.32，而当日实际开 44.20）。
+            # 这里显式标出，并**阻断台账写入**，避免把降级预测当成真实预测参与回测定级。
+            if intraday_degraded and isinstance(summary.get("data_freshness"), dict):
+                summary["data_freshness"]["intraday_degraded"] = True
+                summary["data_freshness"]["intraday_degraded_reason"] = (
+                    "盘中实时取数失败，已回落至上一交易日收盘"
+                )
+                summary["next_day_intraday_degraded"] = True
+
             result = {
                 "success":         True,
                 "stock_code":      stock_code,
@@ -1572,7 +2188,36 @@ class ForecastService:
                     y_timestamp[0].strftime("%Y-%m-%d") if len(y_timestamp) > 0 else None
                 ),
                 "data_freshness": summary.get("data_freshness"),
+                "inference_params": {
+                    "requested": requested_params,
+                    "effective": effective_params,
+                    "adjustments": param_adjustments,
+                },
             }
+            if param_adjustments:
+                summary["inference_param_adjustments"] = param_adjustments
+            # 历史留存（不可修改，滚动保留一周），供日后核对与调参；留存失败绝不能影响预测主链路。
+            #
+            # 只留「正式次日预测」= 非交易时段生成的（锚点就是最近交易日的收盘价）。
+            # 盘中快照不入库，原因有二：
+            #   1. 锚点随价移动 —— 实测 600641 2026-10-09 12:37 锚点 42.13，当日收盘 44.66，
+            #      行内预测价整体偏低 5.9%，作为「次日预测」对照会凭空放大偏离；
+            #   2. 旧 ``UNIQUE(stock_code, target_date)`` + ``INSERT OR IGNORE`` 保留首条，
+            #      这条盘中行会**挡住**收盘后的正式行（600641 15:04 那次就被丢弃）。
+            if not intraday_degraded and not session_in_progress:
+                try:
+                    from src.services.kronos.next_day_ledger import record_forecast
+
+                    record_forecast(
+                        stock_code=stock_code,
+                        stock_name=stock_name,
+                        as_of_date=last_ts,
+                        target_date=(y_timestamp[0] if len(y_timestamp) > 0 else None),
+                        summary=summary,
+                        market=resolve_market_for_timestamps(stock_code),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[Kronos] 次日预测留存失败 %s: %s", stock_code, exc)
             result["summary"]["performance"]["total_seconds"] = round(
                 time.perf_counter() - request_started, 3
             )

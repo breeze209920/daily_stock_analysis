@@ -5,11 +5,16 @@ import {
   ArrowUpFromLine,
   ChevronDown,
   ChevronUp,
+  Power,
+  PowerOff,
   RefreshCw,
+  RotateCcw,
   ScrollText,
   WalletCards,
+  Wrench,
 } from 'lucide-react';
 import { simApi } from '../../api/sim';
+import { useOptionalAuth } from '../../contexts/AuthContext';
 import { Button } from '../common/Button';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { InlineAlert } from '../common/InlineAlert';
@@ -164,6 +169,16 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
+  const [capitalDraft, setCapitalDraft] = useState('');
+  const [confirmInitAccount, setConfirmInitAccount] = useState(false);
+  const [confirmInitAll, setConfirmInitAll] = useState(false);
+  const [maintainBusy, setMaintainBusy] = useState(false);
+  const [maintainNotice, setMaintainNotice] = useState<string | null>(null);
+
+  // 当前登录用户的平台角色：只有管理员才渲染跨账户的全局入口（全部账户初始化 / 全局自动交易）。
+  // 角色取不到（未登录或状态未就绪）时按非管理员处理，不渲染任何全局入口。
+  const auth = useOptionalAuth();
+  const isAdmin = auth?.platformUser?.role === 'admin';
 
   const loadLedger = async (accountId: number) => {
     try {
@@ -179,6 +194,10 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
     }, 0);
     return () => window.clearTimeout(timer);
   }, [account.id]);
+
+  useEffect(() => {
+    setCapitalDraft(account.initialCapital != null ? String(account.initialCapital) : '');
+  }, [account.id, account.initialCapital]);
 
   const confirmCash = async () => {
     if (pendingCash === null) return;
@@ -200,6 +219,92 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
       setPendingCash(null);
     } finally {
       setBusy(false);
+    }
+  };
+
+  /** 修改初始资金：只改口径，不动可用资金 */
+  const saveInitialCapital = async () => {
+    const value = Number(capitalDraft);
+    if (!Number.isFinite(value) || value <= 0) {
+      setError('初始资金必须大于 0');
+      return;
+    }
+    setMaintainBusy(true);
+    setError(null);
+    setMaintainNotice(null);
+    try {
+      await simApi.updateAccount(account.id, {}, { initialCapital: value });
+      setMaintainNotice(`初始资金已更新为 ${formatNumber(value)}（仅修改口径，不改变可用资金）`);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '修改初始资金失败');
+    } finally {
+      setMaintainBusy(false);
+    }
+  };
+
+  /** 初始化本账户（不可逆），成功后刷新账户与流水 */
+  const resetAccount = async () => {
+    setMaintainBusy(true);
+    setError(null);
+    setMaintainNotice(null);
+    try {
+      await simApi.initAccount(account.id, { stopAuto: true });
+      setConfirmInitAccount(false);
+      setMaintainNotice(
+        '账户已初始化：资金恢复初始资金，交易数据已清空（策略与自动操盘配置保留，自动操盘已关闭）',
+      );
+      await onRefresh();
+      await loadLedger(account.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '账户初始化失败');
+      setConfirmInitAccount(false);
+    } finally {
+      setMaintainBusy(false);
+    }
+  };
+
+  /** 一键初始化全部账户（管理员），展示处理清单摘要 */
+  const resetAllAccounts = async () => {
+    setMaintainBusy(true);
+    setError(null);
+    setMaintainNotice(null);
+    try {
+      const result = await simApi.initAllAccounts();
+      setConfirmInitAll(false);
+      const failedText = result.failed.length
+        ? `，失败 ${result.failed.length} 个（${result.failed
+            .map((item) => `#${item.accountId} ${item.error}`)
+            .join('；')}）`
+        : '';
+      setMaintainNotice(
+        `全部账户初始化完成：共 ${result.total} 个，成功 ${result.reset.length} 个${failedText}`,
+      );
+      await onRefresh();
+      await loadLedger(account.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '全部账户初始化失败');
+      setConfirmInitAll(false);
+    } finally {
+      setMaintainBusy(false);
+    }
+  };
+
+  /** 全局自动交易总开关（管理员），展示变更数量 */
+  const toggleAllAuto = async (enabled: boolean) => {
+    setMaintainBusy(true);
+    setError(null);
+    setMaintainNotice(null);
+    try {
+      const result = await simApi.setAllAutoEnabled(enabled);
+      setMaintainNotice(
+        `全局自动交易已${enabled ? '启动' : '暂停'}：共 ${result.total} 个账户，实际变更 ${result.changed} 个`,
+      );
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '全局自动交易开关操作失败');
+    } finally {
+      setMaintainBusy(false);
     }
   };
 
@@ -292,6 +397,107 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
         <p className="mt-3 text-xs leading-5 text-secondary-text">
           出入金只改变模拟账户可用资金；后续买入、费用、冻结与释放都会按订单归并留痕。
         </p>
+      </SimSection>
+
+      <SimSection
+        title="账户维护与全局操作"
+        subtitle="初始化会清空账户交易数据（不可逆）；带「全部」的操作对所有账户生效，请谨慎使用"
+        icon={Wrench}
+        tone="warning"
+      >
+        {maintainNotice ? <InlineAlert variant="success" message={maintainNotice} /> : null}
+
+        <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[220px_auto_1fr] lg:items-end">
+          <Input
+            label="初始资金（元）"
+            type="number"
+            min="0"
+            step="1000"
+            value={capitalDraft}
+            onChange={(event) => setCapitalDraft(event.target.value)}
+            hint="仅修改初始资金口径，不改变可用资金"
+          />
+          <Button
+            variant="secondary"
+            onClick={() => void saveInitialCapital()}
+            isLoading={maintainBusy}
+          >
+            保存初始资金
+          </Button>
+          <div className="text-xs leading-5 text-muted-text lg:pb-2">
+            当前初始资金 {formatNumber(account.initialCapital)} · 可用资金{' '}
+            {formatNumber(account.equity?.cashAvailable ?? account.cashAvailable)}
+          </div>
+        </div>
+
+        <div className={`mt-4 grid grid-cols-1 gap-3 ${isAdmin ? 'md:grid-cols-3' : 'md:grid-cols-1'}`}>
+          <div className="rounded-lg border border-danger/40 bg-danger/5 p-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-danger">
+              <RotateCcw className="h-4 w-4" /> 初始化本账户
+            </div>
+            <p className="mt-1 text-caption leading-4 text-secondary-text">
+              资金恢复初始资金，清空持仓 / 委托 / 成交 / 做T / 流水 / 日志 / 净值 / 信号 / 干预；保留策略与自动操盘配置，并自动停止自动操盘。
+            </p>
+            <Button
+              size="sm"
+              variant="danger-subtle"
+              className="mt-2"
+              onClick={() => setConfirmInitAccount(true)}
+              disabled={maintainBusy}
+            >
+              初始化账户
+            </Button>
+          </div>
+
+          {isAdmin ? (
+            <>
+              <div className="rounded-lg border border-border/55 bg-background/25 p-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <Power className="h-4 w-4" /> 全局自动交易
+                </div>
+                <p className="mt-1 text-caption leading-4 text-secondary-text">
+                  统一启停所有账户的自动操盘，不清理任何数据（管理员操作）。
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void toggleAllAuto(true)}
+                    disabled={maintainBusy}
+                  >
+                    <Power className="h-3.5 w-3.5" /> 全部启动
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void toggleAllAuto(false)}
+                    disabled={maintainBusy}
+                  >
+                    <PowerOff className="h-3.5 w-3.5" /> 全部暂停
+                  </Button>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-danger/40 bg-danger/5 p-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-danger">
+                  <RotateCcw className="h-4 w-4" /> 全部账户初始化
+                </div>
+                <p className="mt-1 text-caption leading-4 text-secondary-text">
+                  跨用户初始化全部账户（管理员操作，不可逆），影响所有账户的交易数据。
+                </p>
+                <Button
+                  size="sm"
+                  variant="danger-subtle"
+                  className="mt-2"
+                  onClick={() => setConfirmInitAll(true)}
+                  disabled={maintainBusy}
+                >
+                  全部账户初始化
+                </Button>
+              </div>
+            </>
+          ) : null}
+        </div>
       </SimSection>
 
       <SimSection
@@ -413,6 +619,32 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
         onCancel={() => setPendingCash(null)}
         onConfirm={() => void confirmCash()}
       />
+
+      <ConfirmDialog
+        isOpen={confirmInitAccount}
+        title="初始化本账户（不可逆）"
+        message={`将把账户「${account.name}」的资金恢复到初始资金 ${formatNumber(
+          account.initialCapital,
+        )} 元，并清空全部交易数据：持仓、委托、成交、做T记录、资金流水、自动操盘日志、净值快照、信号与干预记录。策略与自动操盘配置会保留，但自动操盘将被关闭。此操作不可逆，确认继续？`}
+        confirmText={maintainBusy ? '处理中...' : '确认初始化'}
+        cancelText="取消"
+        isDanger
+        onCancel={() => setConfirmInitAccount(false)}
+        onConfirm={() => void resetAccount()}
+      />
+
+      {isAdmin ? (
+        <ConfirmDialog
+          isOpen={confirmInitAll}
+          title="全部账户初始化（不可逆）"
+          message="将初始化系统中全部账户（跨用户）：资金恢复到各自初始资金，并清空所有账户的交易数据（持仓、委托、成交、做T、流水、日志、净值、信号、干预）。策略与自动操盘配置保留，自动操盘将被关闭。此操作影响所有账户且不可逆，确认继续？"
+          confirmText={maintainBusy ? '处理中...' : '确认全部初始化'}
+          cancelText="取消"
+          isDanger
+          onCancel={() => setConfirmInitAll(false)}
+          onConfirm={() => void resetAllAccounts()}
+        />
+      ) : null}
     </div>
   );
 };

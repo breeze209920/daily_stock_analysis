@@ -194,15 +194,8 @@ export const T0SignalPanel: React.FC<T0SignalPanelProps> = React.memo(
             className="mt-1 flex flex-wrap items-center gap-1.5 text-muted-text"
           >
             <span className="shrink-0 font-semibold tracking-wide text-primary">预测联动</span>
-            <span className="rounded bg-primary/10 px-1 py-px text-primary">
-              {predictionSummary.nextDayActionLabel || (
-                predictionSummary.direction === 'up'
-                  ? '偏多'
-                  : predictionSummary.direction === 'down'
-                    ? '偏空'
-                    : '震荡'
-              )}
-            </span>
+            {/* 原「偏多/偏空/震荡」标签（next_day_action_label 回退 direction）已下线：
+                1 日回测显示次日方向/动作无预测力、方向甚至相反 */}
             {predictionSummary.confidence != null && (
               <span className="rounded bg-foreground/5 px-1 py-px">
                 校准置信度 {predictionSummary.confidence.toFixed(0)}%

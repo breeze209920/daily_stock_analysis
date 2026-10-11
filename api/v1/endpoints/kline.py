@@ -25,11 +25,13 @@ from threading import RLock, Thread
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
+import numpy as np
 from fastapi import APIRouter, Body, HTTPException, Path, Query
 from starlette.concurrency import run_in_threadpool
 
 from api.v1.schemas.kline import (
     ChipDistributionInfo,
+    ChipPricePoint,
     KLineBar,
     KLinePeriodData,
     MultiPeriodKLineResponse,
@@ -707,8 +709,49 @@ def _get_stock_name(stock_code: str) -> Optional[str]:
         return None
 
 
+def _estimate_chip_distribution(df: pd.DataFrame, bins: int = 60) -> Optional[List[Dict[str, float]]]:
+    """基于日K线估算筹码分布直方图（价格→占比，通达信筹码峰样式）。
+
+    复用 data_provider.base.estimate_cyq_distribution —— 东方财富 CYQCalculator 同款算法
+    （150 桶 + 换手衰减 + 上下三角叠加 + 一字板矩形），与 chip 字段（avg_cost/获利比例/
+    90/70 区间与集中度）完全同口径，避免直方图与筹码指标口径不一致。返回 [{price, ratio}]
+    升序，ratio 归一化。无有效数据时返回 None（接口保持向后兼容）。
+    """
+    if df is None or df.empty or "low" not in df.columns or "high" not in df.columns:
+        return None
+    try:
+        from data_provider.base import estimate_cyq_distribution as _est_cyq
+        res = _est_cyq(
+            df["open"].astype(float).tolist(),
+            df["close"].astype(float).tolist(),
+            df["high"].astype(float).tolist(),
+            df["low"].astype(float).tolist(),
+            df["volume"].astype(float).tolist(),
+        )
+    except Exception:
+        return None
+    if res is None:
+        return None
+    yrange, xdata, total = res
+    if total <= 0:
+        return None
+    return [
+        {
+            "price": round(float(yrange[i]), 2),
+            "ratio": round(float(xdata[i]) / total, 4),
+        }
+        for i in range(len(yrange))
+        if xdata[i] > 0
+    ]
+
+
 def _fetch_chip_data(stock_code: str) -> Optional[ChipDistributionInfo]:
-    """并发获取筹码分布数据（带 10 分钟缓存与 0.8 秒超时，防主接口阻塞）"""
+    """并发获取筹码分布数据（带 10 分钟缓存与 10 秒超时，防主接口阻塞）。
+
+    注意：akshare 筹码源常失败（RemoteDisconnected），走本地 K 线估算兜底需约 7s，
+    0.8s 的历史超时会让 K 线接口永远丢弃 chip，前端筹码峰始终不显示（2026-10-02 实测修复）。
+    K 线 full 链路属后台增强，不阻塞首屏渲染；首次慢、缓存 10 分钟内秒回。
+    """
     cache_key = f"chip:{stock_code}"
     cached = _cache_get(cache_key)
     if cached is not None:
@@ -755,7 +798,7 @@ def _fetch_chip_data(stock_code: str) -> Optional[ChipDistributionInfo]:
     # 改用 daemon 线程 + join 硬超时，超时即遗弃该线程。
     worker = Thread(target=_runner, name=f"kline-chip-{stock_code}", daemon=True)
     worker.start()
-    worker.join(0.8)
+    worker.join(10.0)
 
     if worker.is_alive():
         logger.debug("[KLine] 筹码数据超时 %s", stock_code)
@@ -816,6 +859,7 @@ def get_multi_period_kline(
     latest_change_pct: Optional[float] = None
     recommended_entry_price: Optional[float] = None
     best_target_price: Optional[float] = None
+    day_df: Optional[pd.DataFrame] = None
 
     # 获取一次盘中实时行情
     rt_quote = None
@@ -925,6 +969,9 @@ def get_multi_period_kline(
             fetched_at=datetime.now().isoformat(),
             is_partial=used_local_fast,
         ))
+        # 保留完整日线供筹码分布直方图估算（fast 模式裁剪后不参与，chip 本身也只走 full 链路）
+        if period == "day" and df is not None and not df.empty:
+            day_df = df
 
     # 最新 AI 分析摘要
     latest_report_id: Optional[int] = None
@@ -945,6 +992,14 @@ def get_multi_period_kline(
     market_str = _detect_market(code)
     if market_str == 'cn' and not fast:
         chip_info = _fetch_chip_data(code)
+        # 基于完整日K线估算筹码分布直方图（价格→占比），供前端 K 线图右侧叠加筹码峰
+        if chip_info is not None and day_df is not None:
+            try:
+                dist = _estimate_chip_distribution(day_df)
+                if dist:
+                    chip_info.distribution = [ChipPricePoint(**p) for p in dist]
+            except Exception:
+                pass
 
     return MultiPeriodKLineResponse(
         stock_code=code,

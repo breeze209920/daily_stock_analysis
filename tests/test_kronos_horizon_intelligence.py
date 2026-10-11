@@ -143,6 +143,29 @@ def test_horizon_forecasts_include_3_5_7_day_cycles() -> None:
     assert forecasts["7d"]["interval_low"] <= forecasts["7d"]["interval_high"]
 
 
+def test_horizon_forecasts_respect_compounded_price_limit_boundary() -> None:
+    pred = _pred_df(7)
+    samples = np.vstack(
+        [
+            pred["close"].to_numpy(dtype=float) * factor
+            for factor in (0.05, 0.8, 1.0, 1.4, 8.0)
+        ]
+    )
+    forecasts = build_horizon_forecasts(
+        last_close=27.0,
+        pred_df=pred,
+        samples_close=samples,
+        base_confidence=70,
+        limit_rate=0.10,
+        volatility_pct=18.0,
+    )
+
+    assert forecasts["1d"]["interval_low"] >= 24.30
+    assert forecasts["1d"]["interval_high"] <= 29.70
+    assert forecasts["3d"]["interval_low"] == pytest.approx(27.0 * 0.9 ** 3, abs=1e-4)
+    assert forecasts["3d"]["interval_high"] == pytest.approx(27.0 * 1.1 ** 3, abs=1e-4)
+
+
 def test_data_freshness_reports_lag_and_switching(monkeypatch) -> None:
     monkeypatch.setattr(
         "src.core.trading_calendar.get_effective_trading_date",

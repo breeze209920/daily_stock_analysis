@@ -337,17 +337,20 @@ describe('StockHistoryTrendDrawer', () => {
       />,
     );
 
+    // 首屏走 fast 通道（无标注、优先返回），随后再补齐完整数据
     await waitFor(() => {
       expect(getMultiPeriodKLine).toHaveBeenCalledWith('600519', {
         periods: ['1min', 'day'],
-        withAnnotations: true,
+        withAnnotations: false,
+        fast: true,
       });
     });
 
+    // 切换周期时按需加载该周期（loadPeriod）
     fireEvent.click(screen.getByRole('button', { name: '5分' }));
     await waitFor(() => {
       expect(getMultiPeriodKLine).toHaveBeenCalledWith('600519', {
-        periods: ['1min', 'day', '5min'],
+        periods: ['5min'],
         withAnnotations: true,
       });
     });

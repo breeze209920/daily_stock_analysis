@@ -53,7 +53,7 @@ def _write_payload(path: Path) -> None:
     )
 
 
-def test_empirical_calibration_applies_bucket_correction(tmp_path, monkeypatch) -> None:
+def test_empirical_calibration_applies_band_and_bias_correction(tmp_path, monkeypatch) -> None:
     path = tmp_path / "horizon.json"
     _write_payload(path)
     monkeypatch.setenv("KRONOS_HORIZON_CALIBRATION_FILE", str(path))
@@ -65,7 +65,7 @@ def test_empirical_calibration_applies_bucket_correction(tmp_path, monkeypatch) 
         volatility_pct=2.0,
         trend="up",
     )
-    assert correction["confidence_factor"] < 0.7
+    assert correction["confidence_factor"] == 1.0
     assert correction["band_multiplier"] > 1.2
     assert correction["bias_correction_pct"] > 0
 
@@ -80,8 +80,8 @@ def test_empirical_calibration_applies_bucket_correction(tmp_path, monkeypatch) 
         direction="up",
         stock_code="600519",
     )
-    assert raw_conf < 70
-    assert components["empirical"]["confidence_factor"] < 0.7
+    assert raw_conf >= 70
+    assert components["empirical"]["confidence_factor"] == 1.0
 
     adjusted_band = adaptive_band_scale(
         pred_len=3,
@@ -106,13 +106,13 @@ def test_build_payload_aggregates_global_and_bucket_metrics() -> None:
             {
                 "success": True,
                 "stock_code": "600519",
-                "horizons": {"3d": {"samples": 10, "direction_accuracy": 40, "coverage_86": 80, "bias_pct": -1}},
-                "contexts": {"3d": {"mid_vol|up": {"samples": 10, "direction_accuracy": 40, "coverage_86": 80, "bias_pct": -1}}},
+                "horizons": {"3d": {"samples": 10, "direction_samples": 10, "direction_accuracy": 40, "coverage_86": 80, "bias_pct": -1}},
+                "contexts": {"3d": {"mid_vol|up": {"samples": 10, "direction_samples": 10, "direction_accuracy": 40, "coverage_86": 80, "bias_pct": -1}}},
             },
             {
                 "success": True,
                 "stock_code": "300750",
-                "horizons": {"3d": {"samples": 20, "direction_accuracy": 55, "coverage_86": 90, "bias_pct": 0.5}},
+                "horizons": {"3d": {"samples": 20, "direction_samples": 20, "direction_accuracy": 55, "coverage_86": 90, "bias_pct": 0.5}},
             },
         ]
     )

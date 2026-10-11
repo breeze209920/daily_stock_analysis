@@ -25,6 +25,7 @@ from .collectors import (
     LimitListCollector,
     MoneyflowConceptCollector,
     MoneyflowIndustryCollector,
+    MultiSourceCollector,
     ReviewDataCollector,
     StockBasicCollector,
     StockDailyCollector,
@@ -155,7 +156,12 @@ class DataSyncNode(BaseNode):
             StockNewsCollector,
             FinaIndicatorCollector,
             HotNewsCollector,
-            # MultiSourceCollector,
+            # 2026-10-08：恢复多源资讯采集。此前本行被注释，而 StockNewsCollector 的
+            # collect() 首行又硬编码 return {"count": 0, "message": "skip"}，于是两条
+            # 写 news 集合的链路同时失效 —— 个股预测的资讯维度（news_count/news_impact）
+            # 恒为 0，融合模型退化为纯技术面。实测 9 个源中 8 个可用，落库走
+            # save_batch(generate_vectors=False)，不依赖本机未部署的 Milvus。
+            MultiSourceCollector,
 
             # 复盘数据采集
             ThsSectorCollector,     # 同花顺板块数据 (每周日 20:00)

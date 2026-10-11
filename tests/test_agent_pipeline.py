@@ -900,6 +900,52 @@ class TestAgentResultConversion(unittest.TestCase):
         self.assertEqual(result.dashboard["intelligence"]["risk_alerts"], ["跌破 MA20 需止损"])
         self.assertEqual(result.dashboard["battle_plan"]["sniper_points"]["stop_loss"], 112.3)
 
+    def test_convert_empty_dashboard_derives_all_sniper_points(self):
+        """Missing Agent sniper points should be derived from current trend context."""
+        pipeline = self._make_pipeline()
+
+        from src.agent.executor import AgentResult
+        from src.enums import ReportType
+        from src.stock_analyzer import BuySignal, TrendAnalysisResult, TrendStatus
+
+        agent_result = AgentResult(
+            success=True,
+            content="{}",
+            dashboard={},
+            provider="gemini",
+        )
+        trend_result = TrendAnalysisResult(
+            code="600519",
+            trend_status=TrendStatus.BULL,
+            buy_signal=BuySignal.BUY,
+            signal_score=68,
+            current_price=100.0,
+            atr=2.0,
+            ma20=95.0,
+            support_levels=[95.0, 98.0],
+            resistance_levels=[105.0, 110.0],
+        )
+
+        result = pipeline._agent_result_to_analysis_result(
+            agent_result,
+            "600519",
+            "贵州茅台",
+            ReportType.SIMPLE,
+            "q-empty-sniper-points",
+            trend_result=trend_result,
+        )
+
+        sniper_points = result.dashboard["battle_plan"]["sniper_points"]
+        self.assertEqual(
+            sniper_points,
+            {
+                "ideal_buy": 98.0,
+                "secondary_buy": 95.0,
+                "stop_loss": 95.0,
+                "take_profit": 105.0,
+            },
+        )
+
     def test_convert_dict_operation_advice_missing_decision_type_preserves_buy_signal(self):
         """When operation_advice is dict without decision_type, preserve dict-derived buy/sell hint."""
         pipeline = self._make_pipeline()

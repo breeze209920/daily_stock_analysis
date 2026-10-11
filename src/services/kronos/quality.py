@@ -65,12 +65,13 @@ def _rsi(closes: pd.Series, window: int = 14) -> float:
 
 
 def _macd_signal(closes: pd.Series) -> Optional[float]:
-    if len(closes) < 26:
+    # 参数锁定 10-20-7（与 src.utils.indicators.macd 默认值一致）
+    if len(closes) < 20:
         return None
-    ema12 = _ema(closes, 12)
-    ema26 = _ema(closes, 26)
-    macd_line = ema12 - ema26
-    signal = _ema(macd_line, 9)
+    ema10 = _ema(closes, 10)
+    ema20 = _ema(closes, 20)
+    macd_line = ema10 - ema20
+    signal = _ema(macd_line, 7)
     return float(signal.iloc[-1])
 
 

@@ -1,0 +1,136 @@
+{
+  "audit_timestamp": "2026-10-09T11:46:02.528568",
+  "chain_timeout_seconds": {
+    "chain_1_data_providers": 240,
+    "chain_2_core_quant": 120,
+    "chain_3_business_services": 600,
+    "chain_4_api_endpoints": 240
+  },
+  "chain_1_data_providers": {
+    "a50": {
+      "ok": false,
+      "degraded": true,
+      "degraded_reason": "返回合成基线（上游未取到真实期指）",
+      "source": "fallback_baseline",
+      "data": {
+        "symbol": "CN",
+        "name": "富时中国A50期指",
+        "price": 12500.0,
+        "change_pct": 0.0,
+        "change_val": 0.0,
+        "high": 12550.0,
+        "low": 12480.0,
+        "open": 12500.0,
+        "prev_close": 12500.0,
+        "updated_at": "2026-10-09 11:46:11",
+        "source": "fallback_baseline",
+        "is_fallback": true
+      }
+    },
+    "northbound": {
+      "ok": false,
+      "degraded": true,
+      "degraded_reason": "返回中性兜底：非盘中时段无北向数据（盘后出现属预期）",
+      "source": "default_neutral",
+      "data": {
+        "net_flow_w": 0.0,
+        "net_flow_str": "0.00 亿元",
+        "direction": "neutral",
+        "intensity_label": "中性平稳",
+        "source": "default_neutral"
+      }
+    },
+    "leaders": {
+      "ok": true,
+      "tech_cnt": 8,
+      "weight_cnt": 6
+    },
+    "_elapsed_sec": 98.8
+  },
+  "chain_2_core_quant": {
+    "normal_kline": {
+      "evaluate_ok": true,
+      "paths_ok": true,
+      "intraday_ok": true,
+      "drift_pct": 0.352
+    },
+    "boundary_empty": {
+      "evaluate_handled": true,
+      "paths_handled": true
+    },
+    "boundary_short": {
+      "evaluate_handled": true,
+      "paths_handled": true
+    },
+    "_elapsed_sec": 3.8
+  },
+  "chain_3_business_services": {
+    "playbook": {
+      "ok": true,
+      "market_tone": "bearish_defense",
+      "min_cash_ratio": 30,
+      "scenarios_count": 0
+    },
+    "recommendation": {
+      "ok": true,
+      "stocks_count": 3,
+      "source": "scan",
+      "market_overview": true
+    },
+    "sparrow": {
+      "ok": null,
+      "skipped": true,
+      "candidates_count": null,
+      "regime": null,
+      "note": "已迁移：src/services/screening_service.py::_run_sparrow_screening_async"
+    },
+    "_elapsed_sec": 70.5
+  },
+  "chain_4_api_endpoints": {
+    "route_contract": {
+      "ok": true,
+      "route_count": 331,
+      "detail": {
+        "/api/v1/playbook/today": true,
+        "/api/v1/playbook/history": true,
+        "/api/v1/recommendation/daily": true,
+        "/api/v1/recommendation/daily-picks": true,
+        "/api/v1/screening/stats": true
+      }
+    },
+    "playbook_endpoints": {
+      "auth_gated": true,
+      "today_status": 401,
+      "today_ok": true,
+      "history_status": 401,
+      "history_ok": true,
+      "ok": true,
+      "unverified_body": true
+    },
+    "recommendation_endpoints": {
+      "auth_gated": true,
+      "daily_status": 401,
+      "daily_ok": true,
+      "picks_status": 401,
+      "picks_ok": true,
+      "ok": true,
+      "unverified_body": true
+    },
+    "screening_endpoint": {
+      "auth_gated": true,
+      "stats_status": 401,
+      "stats_ok": true,
+      "ok": true,
+      "unverified_body": true
+    },
+    "_elapsed_sec": 20.8
+  },
+  "verdict": {
+    "passed": true,
+    "failed_checks": [],
+    "warnings": [
+      "chain_1_data_providers.a50 降级: 返回合成基线（上游未取到真实期指）",
+      "chain_1_data_providers.northbound 降级: 返回中性兜底：非盘中时段无北向数据（盘后出现属预期）"
+    ]
+  }
+}

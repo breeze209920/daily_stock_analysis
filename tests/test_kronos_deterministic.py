@@ -268,6 +268,9 @@ class TestFallbackPriceLimit:
             float(result["predicted_data"][0]["close"]) / float(df["close"].iloc[-1]) - 1.0
         ) * 100.0
         assert abs(first_change - cap_pct) < 1e-3  # 确实触顶，而非未被裁剪
+        # 对外价格会吸附到 0.01 报价网格，边界比较保留 2 个最小变动单位容差。
+        assert result["summary"]["next_day_range_low"] >= df["close"].iloc[-1] * (1.0 - cap_pct / 100.0) - 0.02
+        assert result["summary"]["next_day_range_high"] <= df["close"].iloc[-1] * (1.0 + cap_pct / 100.0) + 0.02
 
     def test_apply_price_limit_flag_is_live(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """``apply_price_limit`` 不再是死参数：关掉后退化为 30% 兜底上限。"""

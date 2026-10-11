@@ -94,6 +94,8 @@ export interface ChipDistributionInfo {
   mainForceDesc?: string;
   /** 主力动向评分：-1（派发）~ +1（吸筹） */
   mainForceScore?: number;
+  /** 筹码分布直方图（价格→占比，升序），用于 K 线图右侧叠加筹码峰 */
+  distribution?: Array<{ price: number; ratio: number }>;
 }
 
 export interface MultiPeriodKLineResponse {

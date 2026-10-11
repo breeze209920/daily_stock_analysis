@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """开盘前综合研判（市场研判 + MARKET REVIEW + 大盘复盘 + 个股分析预测）API。
 
-- GET  /market-review/latest  最近一次综合研判报告
-- GET  /market-review/history 历史报告列表
-- POST /market-review/run     手动触发/强制刷新当日综合研判
+- GET  /market-review/latest             最近一次综合研判报告
+- GET  /market-review/history            历史报告列表
+- GET  /market-review/industry-heatmap   全行业分类热力图（行业等权涨跌幅）
+- POST /market-review/run                手动触发/强制刷新当日综合研判
 """
 
 from datetime import date
@@ -12,6 +13,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from src.services.industry_heatmap_service import build_industry_heatmap
 from src.services.market_review_service import MarketReviewAsOfError, MarketReviewService
 
 router = APIRouter()
@@ -45,6 +47,25 @@ async def get_market_review_history(
 ):
     limit = max(1, min(int(limit), 30))
     return {"success": True, "data": service.get_latest(limit=limit)}
+
+
+@router.get("/industry-heatmap")
+async def get_industry_heatmap(
+    trade_date: Optional[date] = None,
+    min_members: int = 3,
+    code: str = "",
+):
+    """全行业分类热力图：仓库日线全市场逐票行情按 ``stock_basic`` 行业等权聚合。
+
+    ``min_members`` 过滤成分股过少的行业（默认 3），``trade_date`` 缺省取仓库最新交易日。
+    ``code`` 可选：顺带回传该股所属行业（供控制台「行业板块」维度使用，纯读同一份词典）。
+    仓库被盘后写入占用 / 词典不可用时返回 ``success=False`` 而不抛错，前端渲染提示文案。
+    """
+    return await build_industry_heatmap(
+        trade_date=trade_date.isoformat() if trade_date else None,
+        min_members=min_members,
+        stock_code=code or "",
+    )
 
 
 @router.post("/run")

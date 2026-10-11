@@ -78,10 +78,51 @@ export interface ForecastSummary {
   nextDayAction?: 'buy' | 'sell' | 'hold';
   nextDayActionLabel?: string;
   nextDayActionReason?: string;
+  nextDayRawOpen?: number;
+  nextDayRawHigh?: number;
+  nextDayRawLow?: number;
+  nextDayRawClose?: number;
+  nextDayModelRawOpen?: number;
+  nextDayModelRawHigh?: number;
+  nextDayModelRawLow?: number;
+  nextDayModelRawClose?: number;
+  nextDayRegime?: {
+    board?: string;
+    limitUpCount?: number;
+    isLimitUp?: boolean;
+    volBucket?: string;
+  } | null;
+  nextDayFusion?: {
+    market?: {
+      source?: string;
+      support?: number;
+      gatedSupport?: number;
+      avgScore?: number | null;
+      score?: number | null;
+      used?: string[] | boolean;
+      coverage?: number;
+      confidence?: string;
+      gate?: number;
+      hardVetoes?: string[];
+    };
+    news?: { impact?: number; raw?: number | null; newsCount?: number; factors?: string[] };
+    combinedSupport?: number;
+    adjustPct?: number;
+    atrPct?: number;
+    weights?: Record<string, number>;
+  } | null;
   nextDayRangeLow?: number;
   nextDayRangeHigh?: number;
   nextDayConsensusScore?: number;
   nextDayDataQualityScore?: number;
+  /** 次日预测盘中振幅 (高-低)/开（%） */
+  nextDayPredAmplitudePct?: number;
+  /** 近 20 个交易日实际盘中振幅中位数（%，取预测起点之前） */
+  nextDayRecentAmplitudePct?: number;
+  /** 近 20 日振幅中位 ÷ 预测振幅；>1 表示实际波动超出模型区间 */
+  nextDayAmplitudeRatio?: number;
+  /** 次日高低点区间风险：high = 实际波动显著超出模型区间（仅提示，不改预测价） */
+  nextDayRangeRisk?: 'high' | 'normal' | null;
   pathCalibrated?: boolean;
   pathCalibrationFactor?: number;
   bullBearRatio?: number;
@@ -125,6 +166,10 @@ export interface ForecastSummary {
     marketPhase?: string;
     switchedToNextTradingDay?: boolean;
     generatedAt?: string;
+    /** 盘中实时取数失败、已回落至上一交易日收盘（锚点过期）；此时预测被标记为降级 */
+    intradayDegraded?: boolean | null;
+    /** 降级原因文案（未降级时为 null） */
+    intradayDegradedReason?: string | null;
   };
   performance?: {
     dataSeconds?: number;
@@ -273,6 +318,24 @@ export interface ForecastResponse {
   /** 下一交易日（预测区间首个交易日，跳过周末与节假日） */
   nextTradingDate?: string;
   dataFreshness?: ForecastSummary['dataFreshness'];
+  /** 原始模型推理参数：请求值、实际生效值与质量下限调整 */
+  inferenceParams?: {
+    requested?: {
+      lookback?: number;
+      predLen?: number;
+      temperature?: number;
+      topP?: number;
+      sampleCount?: number;
+    };
+    effective?: {
+      lookback?: number;
+      predLen?: number;
+      temperature?: number;
+      topP?: number;
+      sampleCount?: number;
+    };
+    adjustments?: Record<string, { requested?: number; effective?: number; reason?: string }>;
+  } | null;
   error?: string;
 }
 

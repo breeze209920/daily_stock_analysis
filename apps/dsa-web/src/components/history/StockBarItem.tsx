@@ -11,7 +11,7 @@ import type { ValueAssessment } from '../../api/valueAssessment';
 import type { EngineSignalItem } from '../../api/stocks';
 import type { TrendForecastItem, DividendOpportunityItem } from '../../api/stockForecast';
 import { motion } from 'framer-motion';
-import { calcCES } from '../../utils/compositeSignal';
+import { calcCES, reconcileForecastTrend } from '../../utils/compositeSignal';
 import { calcT0WatchlistSignal } from '../../utils/t0WatchlistSignal';
 import { isQuoteStale } from '../../utils/realtime';
 import { IntradayMiniChart } from '../charts/IntradayMiniChart';
@@ -154,6 +154,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   const ces = React.useMemo(() => {
     return item.action ? calcCES({
       action: item.action,
+      engineAction: engineSignal?.action,
       reportTime: item.lastAnalysisTime ?? undefined,
       strategy: strategy ?? null,    // 由父组件批量预取传入，非 null 时使用真实 MA5 形态
       indicators: indicators ?? undefined, // MA5 缺失时用 MACD/RSI/KDJ 真实数值降级
@@ -162,7 +163,7 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
       volumeRatio: quote?.volumeRatio,
       chip: chip,                    // 由父组件批量预取传入，有值时使用真实筹码分布
     }) : null;
-  }, [item.action, item.lastAnalysisTime, quote?.price, quote?.changePct, quote?.volumeRatio, strategy, chip, indicators]);
+  }, [item.action, item.lastAnalysisTime, quote?.price, quote?.changePct, quote?.volumeRatio, strategy, chip, indicators, engineSignal?.action]);
 
   // 角标文字：评分 + 结论（精简版）
   const verdictShortMap: Record<string, string> = {
@@ -223,6 +224,8 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
     if (chip.concentration90 != null) parts.push(`集中${(chip.concentration90 * 100).toFixed(1)}%`);
     if (chip.mainForceTrend === 'accumulating') parts.push('主力吸筹');
     else if (chip.mainForceTrend === 'distributing') parts.push('主力派发');
+    // 日线样本偏少时给出显式提示，避免把粗估当成精确筹码
+    if (/样本偏少|精度有限/.test(chip.mainForceDesc ?? '')) parts.push('⚠样本少');
     return parts.join(' ');
   }, [chip]);
 
@@ -850,8 +853,15 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   </span>
                 </span>
               </Tooltip>
-              <span className="text-[9px] text-muted-text font-medium truncate max-w-[100px]">
-                {forecast.forecast_trend}
+              {/* 周期标识：这里的方向是「未来 3 个交易日」预测，必须与中控台的
+                  「下一交易日 OHLC」区分开，否则会被误读成同一周期的矛盾结论。 */}
+              <span className="flex items-center gap-1 text-[9px] text-muted-text font-medium truncate max-w-[130px]">
+                <span className="shrink-0 rounded bg-sky-500/10 px-1 py-0.2 text-[8px] font-bold text-sky-300">
+                  3日预测
+                </span>
+                <span className="truncate">
+                  {reconcileForecastTrend(forecast.forecast_trend, forecast.predicted_change_pct_3d)}
+                </span>
               </span>
             </div>
           )}

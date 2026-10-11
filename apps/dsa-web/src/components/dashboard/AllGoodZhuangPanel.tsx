@@ -167,6 +167,29 @@ function fallbackItemFromDragon(stock: DragonCatchCandidate): YouziOverviewItem 
   };
 }
 
+/** 合并同一代码的多来源条目（如某只股票同时命中「牛散」与「私募」），避免「全部」列表重复渲染同一只股票。 */
+function mergeItemsByCode(items: YouziOverviewItem[]): YouziOverviewItem[] {
+  const merged = new Map<string, YouziOverviewItem>();
+  items.forEach((item) => {
+    const existing = merged.get(item.code);
+    if (!existing) {
+      merged.set(item.code, { ...item, categories: [...item.categories], tags: [...item.tags] });
+      return;
+    }
+    const categories = Array.from(new Set([...existing.categories, ...item.categories]));
+    const tags = Array.from(new Set([...existing.tags, ...item.tags]));
+    const preferred = (item.score ?? 0) > (existing.score ?? 0) ? item : existing;
+    merged.set(item.code, {
+      ...preferred,
+      categories,
+      tags,
+      consensus: existing.consensus || item.consensus,
+      divergence: existing.divergence || item.divergence,
+    });
+  });
+  return Array.from(merged.values());
+}
+
 function buildFallbackItems(
   dragonStocks: DragonCatchCandidate[],
   quantSnapshot: MarketQuantOverview | null,
@@ -223,7 +246,7 @@ function buildFallbackItems(
       ),
       reason: `技术面 ${stock.tech_score.toFixed(0)} 分 · 资讯影响 ${stock.news_impact > 0 ? '+' : ''}${stock.news_impact.toFixed(0)}`,
     }));
-  const all = [...hotMoney, ...marketForce, ...veteran, ...privateFund];
+  const all = mergeItemsByCode([...hotMoney, ...marketForce, ...veteran, ...privateFund]);
   return {
     all,
     hotMoney,
@@ -469,8 +492,8 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate text-xs font-bold text-foreground">{item.name}</span>
-                  <span className="font-mono text-[10px] text-muted-text">{item.code}</span>
+                  <span className="truncate text-xs font-bold text-foreground min-w-0">{item.name}</span>
+                  <span className="shrink-0 font-mono text-[10px] text-muted-text">{item.code}</span>
                   {item.direction !== '待核验' ? (
                     <span className={`rounded px-1 py-px text-[9px] font-semibold ${
                       item.direction === '偏多'
@@ -492,7 +515,7 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
                   ) : null}
                 </span>
                 <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[9px] text-muted-text">
-                  <span className="truncate">{item.reason}</span>
+                  <span className="truncate min-w-0">{item.reason}</span>
                   {item.system.available ? (
                     <>
                       <span className="shrink-0 font-mono">概率 {item.system.probability?.toFixed(1) ?? '--'}%</span>

@@ -16,6 +16,10 @@ MIN_SESSIONS = 1
 MAX_SESSIONS = 20
 DEFAULT_SESSIONS = 1
 
+# 会话被判定为“在线”所需的最近心跳窗口（秒）。
+# 浏览器端约每 5s、桌面端约每 30s 上报一次心跳，窗口需容忍少量丢包。
+SESSION_ONLINE_WINDOW_SECONDS = 120
+
 
 def normalize_session_limit(value: object) -> int:
     try:
@@ -123,6 +127,33 @@ class PlatformSessionService:
                 PlatformSession.user_id == int(user_id),
                 PlatformSession.revoked_at.is_(None),
                 PlatformSession.expires_at > now,
+            )
+            if token_version is not None:
+                statement = statement.where(
+                    PlatformSession.token_version == int(token_version)
+                )
+            return int(session.scalar(statement) or 0)
+
+    def online_session_count(
+        self,
+        *,
+        user_id: int,
+        token_version: int | None = None,
+    ) -> int:
+        """统计仍在心跳（真正在线）的会话数。
+
+        会话有效期（expires_at）长达 7 天，会员关闭客户端后会话不会立即失效；
+        仅凭 expires_at 判断会导致离线会员长期显示“在线”。因此只统计最近
+        SESSION_ONLINE_WINDOW_SECONDS 秒内仍有心跳的会话。
+        """
+        now = utcnow_naive()
+        online_since = now - timedelta(seconds=SESSION_ONLINE_WINDOW_SECONDS)
+        with self.db.session() as session:
+            statement = select(func.count(PlatformSession.session_id)).where(
+                PlatformSession.user_id == int(user_id),
+                PlatformSession.revoked_at.is_(None),
+                PlatformSession.expires_at > now,
+                PlatformSession.last_seen_at >= online_since,
             )
             if token_version is not None:
                 statement = statement.where(

@@ -67,6 +67,12 @@ DEFAULT_POOL_TTL_HOURS = 12  # 股票池缓存有效期（小时），DSA_WAREHO
 
 
 MIN_BARS = 120          # 已入库样本足够且覆盖目标交易日后跳过（断点续传）
+# 仓库写连接遇 DuckDB 文件锁冲突时的重试（见 _duck_connect_with_retry）
+DUCK_LOCK_RETRY_ATTEMPTS = int(os.getenv("WAREHOUSE_LOCK_RETRY_ATTEMPTS", "8") or 8)
+DUCK_LOCK_RETRY_BASE_DELAY = float(
+    os.getenv("WAREHOUSE_LOCK_RETRY_BASE_DELAY", "0.5") or 0.5
+)
+
 DEFAULT_RETRY_ATTEMPTS = 2
 DEFAULT_RETRY_BASE_DELAY = 2.0
 COMPLETE_COVERAGE_RATIO = 0.8
@@ -225,10 +231,45 @@ def build_a_share_pool(force: bool = False) -> List[Dict[str, str]]:
     return dedup
 
 
+def _is_duck_lock_conflict(exc: Exception) -> bool:
+    """是否 DuckDB 文件锁冲突（单写多读：其它进程持有读连接时会挡住写连接）。"""
+    text = str(exc)
+    return "Conflicting lock" in text or "Could not set lock" in text
+
+
+def _duck_connect_with_retry():
+    """建立仓库写连接；被其它进程占用时按指数退避有界重试。
+
+    DuckDB 是「单写多读」的文件级锁：任何进程只要持有读连接（如预测校验器
+    15:05-23:59 每 300s 读仓库，窗口与 15:35 的刷新写入重叠），写连接就会抛
+    ``IOException("Conflicting lock is held in ...")``。刷新每 100 只落库一次、
+    落库点极多，实测 2026-10-08 补跑因此在 4700/4771 处整轮崩溃。
+    """
+    import duckdb
+
+    attempts = max(1, DUCK_LOCK_RETRY_ATTEMPTS)
+    for attempt in range(attempts):
+        try:
+            return duckdb.connect(str(WAREHOUSE_PATH))
+        except Exception as exc:  # noqa: BLE001
+            if not _is_duck_lock_conflict(exc) or attempt == attempts - 1:
+                raise
+            delay = DUCK_LOCK_RETRY_BASE_DELAY * (2 ** attempt)
+            logger.warning(
+                "仓库写锁被其它进程占用，%.1fs 后重试（第 %d/%d 次）: %s",
+                delay,
+                attempt + 1,
+                attempts,
+                exc,
+            )
+            time.sleep(delay)
+    raise RuntimeError("unreachable")  # pragma: no cover
+
+
 def _duck_conn():
     import duckdb
     os.makedirs(WAREHOUSE_PATH.parent, exist_ok=True)
-    con = duckdb.connect(str(WAREHOUSE_PATH))
+    con = _duck_connect_with_retry()
     con.execute("""
         CREATE TABLE IF NOT EXISTS daily_bars (
             code VARCHAR, trade_date DATE,
@@ -439,12 +480,115 @@ def _existing_progress(con) -> Dict[str, Dict[str, Any]]:
     return {r[0]: {"bars": r[1], "max_date": r[2]} for r in rows}
 
 
+def _guard_volume_amount(con, code: str, d: pd.DataFrame) -> pd.DataFrame:
+    """写入前互校 volume / amount，拦住 ±100 倍量纲坏行（2026-10-10 新增）。
+
+    不变量：均价 ``amount / volume`` 应接近 ``close``。单看该比值无法区分
+    「amount 偏大」与「volume 偏小」，故用该股**库内近期成交量/额中位数**做量级参照。
+    - 量级差约 100 倍 -> 就地修正并 WARNING（打印修正前后值，可审计）
+    - 修正后仍不自洽 -> ERROR 并丢弃这些行（宁可不写，也不写坏数据）
+    可用 ``WAREHOUSE_VOLUME_GUARD_ENABLED=false`` 关闭。
+
+    事故背景：2026-10-09 排查发现 3.4 万行 volume/amount 存在 ±100 倍量纲错误
+    （组 L 偏大 29,334 行、组 S 偏小 4,242 行），全部来自数据源且此前无任何校验。
+    """
+    if os.getenv("WAREHOUSE_VOLUME_GUARD_ENABLED", "true").strip().lower() in {
+        "0", "false", "no", "off",
+    }:
+        return d
+    if d is None or d.empty:
+        return d
+
+    vol = pd.to_numeric(d["volume"], errors="coerce").fillna(0.0)
+    amt = pd.to_numeric(d["amount"], errors="coerce").fillna(0.0)
+    close = pd.to_numeric(d["close"], errors="coerce")
+    usable = (vol > 0) & (amt > 0) & (close > 0)
+    if not bool(usable.any()):
+        return d
+    px_ratio = (amt / vol) / close
+    bad_mask = usable & ((px_ratio < 0.5) | (px_ratio > 2))
+    if not bool(bad_mask.any()):
+        return d
+
+    ref_vol = ref_amt = None
+    try:
+        row = con.execute(
+            "SELECT median(volume), median(amount) FROM ("
+            " SELECT volume, amount FROM daily_bars"
+            " WHERE code = ? AND volume > 0 ORDER BY trade_date DESC LIMIT 20)",
+            [code],
+        ).fetchone()
+        if row:
+            ref_vol = float(row[0]) if row[0] else None
+            ref_amt = float(row[1]) if row[1] else None
+    except Exception:  # noqa: BLE001 - 参照取不到时退化为「丢弃不自洽行」
+        logger.debug("[量纲互校] %s 取量级参照失败", code)
+
+    vol_fixed = list(vol)
+    amt_fixed = list(amt)
+    positions = list(d.index)
+    drop_vals = []
+    for pos, idx in enumerate(positions):
+        if not bool(bad_mask.iloc[pos]):
+            continue
+        v, a, c = float(vol.iloc[pos]), float(amt.iloc[pos]), float(close.iloc[pos])
+        nv, na = v, a
+        fixed = False
+        if ref_vol and ref_vol > 0:
+            r = v / ref_vol
+            if 0.005 <= r <= 0.02:
+                nv, fixed = v * 100, True
+            elif 50 <= r <= 200:
+                nv, fixed = v / 100, True
+        if not fixed and ref_amt and ref_amt > 0:
+            r = a / ref_amt
+            if 0.005 <= r <= 0.02:
+                na, fixed = a * 100, True
+            elif 50 <= r <= 200:
+                na, fixed = a / 100, True
+        ok = nv > 0 and na > 0 and 0.5 <= (na / nv) / c <= 2
+        if fixed and ok:
+            vol_fixed[pos], amt_fixed[pos] = nv, na
+            logger.warning(
+                "[量纲互校] %s %s 修正 volume %.0f->%.0f, amount %.0f->%.0f（参照量级 volume中位=%s）",
+                code, d["trade_date"].iloc[pos], v, nv, a, na,
+                ("%.0f" % ref_vol) if ref_vol else "无",
+            )
+        else:
+            drop_vals.append(idx)
+
+    if any(vol_fixed[i] != float(vol.iloc[i]) or amt_fixed[i] != float(amt.iloc[i]) for i in range(len(positions))):
+        d = d.copy()
+        d["volume"] = vol_fixed
+        d["amount"] = amt_fixed
+    if drop_vals:
+        logger.error(
+            "[量纲互校] %s 丢弃 %d 行无法自洽的数据（volume/amount 与 close 量级不符，来源需排查）",
+            code, len(drop_vals),
+        )
+        d = d.drop(index=drop_vals)
+    return d
+
+
 def _upsert_batch(con, df: pd.DataFrame, code: str) -> int:
     if df is None or df.empty:
         return 0
     d = df.copy()
     d["code"] = code
     d["trade_date"] = pd.to_datetime(d["date"]).dt.date
+    # 批内去重（2026-10-10 新增）：数据源可能对同一交易日重复返回（例如实时 bar 与收盘 bar
+    # 同日期），而 DuckDB 的 ON CONFLICT 只判定「表内已有行」，**同一批次内的重复键不会
+    # 互相消解**，会被原样插入，形成 (code, trade_date) 完全相同、字段一模一样的重复记录。
+    # 实测 2026-10-10：300267/300265/002830/002629/300284/300303 共 138 行重复即由此产生，
+    # 并进而把 volume_ratio 的 5 日窗口算歪（177 行偏差）。
+    # 保留每个交易日的最后一条（通常是最接近收盘的版本）。
+    _before = len(d)
+    d = d.drop_duplicates(subset=["trade_date"], keep="last").reset_index(drop=True)
+    if len(d) != _before:
+        logger.warning(
+            "[批内去重] %s 同批次出现 %d 行重复交易日期，已按日期保留最后一条（丢弃 %d 行）",
+            code, _before - len(d), _before - len(d),
+        )
     
     # ---------------------------------------------------------
     # 修复全量建仓的数据对齐问题 (QFQ Basis Shift Alignment)
@@ -478,6 +622,11 @@ def _upsert_batch(con, df: pd.DataFrame, code: str) -> int:
     for col in ("open", "high", "low", "close", "volume", "amount", "pct_chg", "turnover_rate"):
         if col not in d.columns:
             d[col] = np.nan
+    # 写入前量纲互校：拦住数据源带来的 ±100 倍 volume/amount 坏行（必须在算指标之前）
+    d = _guard_volume_amount(con, code, d)
+    if d.empty:
+        logger.warning("[量纲互校] %s 全部行被丢弃，跳过本次写入", code)
+        return 0
     # 指标预计算（DuckDB 筛选依赖）
     close = pd.to_numeric(d["close"], errors="coerce")
     d["ma5"] = close.rolling(5).mean()
@@ -1569,6 +1718,16 @@ def run_incremental_refresh(
         )
     stats = _merge_fetch_stats(stats_parts)
     _log_baostock_summary(float(stats["elapsed"]))
+
+    # 换手率随日线一起刷新（腾讯批量口径，替代已被服务端拉黑的 Baostock）。
+    # 只补最近 TURNOVER_INCREMENTAL_LOOKBACK_DAYS 天以控制单轮请求量（每 60 只 1 次请求）；
+    # 更早的历史缺口交给 `--backfill-turnover` 单独跑。失败不影响日线结果。
+    try:
+        _since = (target_date - timedelta(days=TURNOVER_INCREMENTAL_LOOKBACK_DAYS)).isoformat()
+        _run_turnover_tencent_backfill(since=_since)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("腾讯换手率增量回填失败（不影响日线结果）: %s", exc)
+
     st = warehouse_status()
     logger.info(
         "[增量] 完成: 成功 %d / 失败 %d / 重试成功 %d / 轮次 %d，累计K线 %d，耗时 %.0fs；"
@@ -1593,6 +1752,181 @@ def run_incremental_refresh(
     }
 
 
+# ---------------------------------------------------------------------------
+# 换手率主源（腾讯实时行情 · 批量 · 流通股本口径）
+# ---------------------------------------------------------------------------
+# 2026-10-09：Baostock 把本机 IP 拉黑（error_code=10001011 黑名单用户），换手率主源失效
+# （实测近 5 交易日仅 ~10% 有值）。改接腾讯行情接口：
+#   * ``qt.gtimg.cn/q=`` 支持逗号批量（实测一次上百只），请求数比逐只源少两个数量级；
+#   * 字段 3=最新价、38=换手率(%)、44=流通市值(亿) -> 流通股本 = 44*1e8/3；
+#   * 用「日成交量 / 流通股本」反推逐日换手率，已用仓库既有 Baostock 值交叉校验：
+#     000932 / 000938 / 600062 等 6 个样本**逐位吻合到小数点后 4 位**，口径一致。
+# 说明：反推用的是「当前」流通股本，若缺失日之后发生增发/解禁会有微小偏差，因此
+# 只回补 turnover_rate IS NULL 的行、绝不覆盖已有值；最新交易日则直接用字段 38（最准）。
+TENCENT_QUOTE_ENDPOINT = "http://qt.gtimg.cn/q="
+TENCENT_TURNOVER_BATCH = 60
+# 增量刷新时向前回补的换手率天数（覆盖节假日与偶发缺口，同时限制单轮请求量）
+TURNOVER_INCREMENTAL_LOOKBACK_DAYS = 30
+
+
+def _to_float(value: object, default: float = 0.0) -> float:
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+
+
+def _fetch_tencent_circ_shares(codes: List[str]) -> tuple:
+    """批量取 (流通股本{code:股}, 最新换手率{code:%})。失败批次跳过，不中断整轮。"""
+    import urllib.request
+
+    circ: Dict[str, float] = {}
+    latest: Dict[str, float] = {}
+    interval = _turnover_fallback_interval()
+    for start in range(0, len(codes), TENCENT_TURNOVER_BATCH):
+        batch = [str(c) for c in codes[start : start + TENCENT_TURNOVER_BATCH]]
+        url = TENCENT_QUOTE_ENDPOINT + ",".join(_turnover_symbol(c) for c in batch)
+        try:
+            raw = urllib.request.urlopen(url, timeout=10).read().decode("gbk", "replace")
+        except Exception as exc:  # noqa: BLE001 - 单批次失败不影响其余批次
+            logger.warning("腾讯换手率批量取数失败（%d 只，跳过该批）: %s", len(batch), exc)
+            continue
+        for line in raw.split(";"):
+            line = line.strip()
+            if not line.startswith("v_") or '"' not in line:
+                continue
+            fields = line.split('"')[1].split("~")
+            if len(fields) < 4:
+                continue
+            code = str(fields[2]).strip()
+            if not code:
+                continue
+            price = _to_float(fields[3])
+            circ_mv_yi = _to_float(fields[44]) if len(fields) > 44 else 0.0
+            if price > 0 and circ_mv_yi > 0:
+                circ[code] = circ_mv_yi * 1e8 / price
+            if len(fields) > 38:
+                tr = _to_float(fields[38])
+                if tr > 0:
+                    latest[code] = tr
+        if interval > 0:
+            time.sleep(interval)
+    return circ, latest
+
+
+def _run_turnover_tencent_backfill(since: str = "", limit: int = 0, dry_run: bool = False) -> int:
+    """供增量刷新内部调用：不依赖 argparse.Namespace 的薄封装。"""
+    from types import SimpleNamespace
+
+    return _backfill_turnover_tencent_main(
+        SimpleNamespace(since=since, limit=limit, dry_run=dry_run)
+    )
+
+
+def _backfill_turnover_tencent_main(args) -> int:
+
+    """腾讯口径换手率回填：批量取流通股本后，按「成交量/流通股本」逐日回补缺失行。
+
+    - ``--since``：只补该日期之后的缺失；``--limit``：只处理前 N 只（测试用）；
+    - ``--dry-run``：只统计待补标的与行数，不发请求。
+    断点续传：只选 ``turnover_rate IS NULL`` 的行，已补好的天然跳过。
+    """
+    since = str(getattr(args, "since", "") or "").strip()
+    if since:
+        try:
+            date.fromisoformat(since)
+        except ValueError:
+            logger.error("--since 需要 YYYY-MM-DD 格式，收到: %s", since)
+            return 2
+    limit = int(getattr(args, "limit", 0) or 0)
+    dry_run = bool(getattr(args, "dry_run", False))
+
+    con = _duck_conn()
+    t0 = time.time()
+    try:
+        targets = _missing_turnover_targets(con, since or None)
+        codes = sorted(targets)
+        if limit > 0:
+            codes = codes[:limit]
+        missing_rows = sum(int(targets[c].get("missing_rows", 0)) for c in codes) if codes else 0
+
+        if dry_run:
+            logger.info(
+                "[dry-run] 腾讯口径待补 %d 只 / 缺失 %d 行 / 预计请求 %d 次（每批 %d 只），未发起任何请求",
+                len(codes),
+                missing_rows,
+                (len(codes) + TENCENT_TURNOVER_BATCH - 1) // TENCENT_TURNOVER_BATCH if codes else 0,
+                TENCENT_TURNOVER_BATCH,
+            )
+            return 0
+        if not codes:
+            logger.info("换手率无需补数（缺失行 0 行%s）", f"，since={since}" if since else "")
+            return 0
+
+        circ, latest = _fetch_tencent_circ_shares(codes)
+        logger.info(
+            "腾讯换手率：取到流通股本 %d 只 / 最新换手率 %d 只（分 %d 批）",
+            len(circ),
+            len(latest),
+            (len(codes) + TENCENT_TURNOVER_BATCH - 1) // TENCENT_TURNOVER_BATCH,
+        )
+
+        updates: List[tuple] = []
+        no_ref = 0
+        for code in codes:
+            base = circ.get(code)
+            if not base:
+                no_ref += 1
+                continue
+            sql = (
+                "SELECT trade_date, volume FROM daily_bars "
+                "WHERE code = ? AND turnover_rate IS NULL AND volume > 0"
+            )
+            params: List[object] = [code]
+            if since:
+                sql += " AND trade_date >= ?"
+                params.append(since)
+            fetched = con.execute(sql, params).fetchall()
+            if not fetched:
+                continue
+            max_date = max((r[0] for r in fetched), default=None)
+            tr_latest = latest.get(code)
+            for trade_date, volume in fetched:
+                if tr_latest and trade_date == max_date:
+                    value = float(tr_latest)  # 最新交易日：直接用交易所口径字段
+                else:
+                    value = float(volume or 0.0) / base * 100.0
+                updates.append((value, code, trade_date))
+
+        if not updates:
+            logger.info(
+                "换手率无需补数（取到行情 %d 只，无缺失行可写%s）",
+                len(circ),
+                f"，{no_ref} 只未取到流通股本" if no_ref else "",
+            )
+            return 0
+
+        con.execute("CREATE OR REPLACE TEMP TABLE _turnover_updates (turnover_rate DOUBLE, code VARCHAR, trade_date DATE)")
+        con.executemany("INSERT INTO _turnover_updates VALUES (?, ?, ?)", updates)
+        con.execute(
+            "UPDATE daily_bars AS d SET turnover_rate = u.turnover_rate "
+            "FROM _turnover_updates AS u "
+            "WHERE d.code = u.code AND d.trade_date = u.trade_date"
+        )
+        con.execute("DROP TABLE _turnover_updates")
+        logger.info(
+            "腾讯换手率回填完成：写入 %d 行 / 覆盖 %d 只，耗时 %.0fs%s",
+            len(updates),
+            len({u[1] for u in updates}),
+            time.time() - t0,
+            f"（{no_ref} 只未取到流通股本）" if no_ref else "",
+        )
+        _log_turnover_coverage(con)
+        return 0
+    finally:
+        con.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="全市场日K数据仓构建")
     parser.add_argument("--days", type=int, default=250, help="每只股票拉取自然日窗口（默认250）")
@@ -1607,6 +1941,8 @@ def main() -> int:
                         help="换手率回填起始日期 YYYY-MM-DD（只补该日之后的缺失）")
     parser.add_argument("--budget", type=int, default=0,
                         help="本次最多 Baostock 请求数（0=DSA_BAOSTOCK_MAX_REQUESTS，默认3000）")
+    parser.add_argument("--turnover-source", choices=["tencent", "baostock"], default="tencent",
+                        help="换手率回填数据源（默认 tencent；Baostock 已被服务端拉黑，仅作回滚保留）")
     parser.add_argument("--dry-run", action="store_true",
                         help="换手率回填只统计待补标的与预计请求数，不发请求")
     parser.add_argument("--incremental", action="store_true",
@@ -1633,7 +1969,10 @@ def main() -> int:
         return 0
 
     if args.backfill_turnover:
-        return _backfill_turnover_main(args)
+        # 默认走腾讯批量口径；Baostock 已被服务端拉黑（10001011），保留仅为可回滚
+        if str(getattr(args, "turnover_source", "tencent")) == "baostock":
+            return _backfill_turnover_main(args)
+        return _backfill_turnover_tencent_main(args)
 
     if args.refresh_pool:
         pool = build_a_share_pool(force=True)
@@ -1650,7 +1989,35 @@ def main() -> int:
             retry_base_delay=args.retry_delay,
             limit=args.limit,
         )
-        return 0 if not result["warehouse"]["refresh_required"] else 1
+        # 退出码语义修正（2026-10-09）：本模式是「幂等 + 断点续传」，timer 每天跑
+        # 15:35 / 18:30 两轮，而 15:35 那轮 EOD 往往尚未发布；只要本轮确实取到了数据，
+        # 就不该判失败 —— 否则 systemctl 长期红着，真故障反而被淹没。
+        # 实测 2026-10-09：成功 3397 只 / 失败 1986 只（数据源全熔断所致），数据仓已刷到
+        # 最新完整交易日，却仍被判 FAILED；而 10-09 当天的 3397/5383 少于 80% 覆盖线
+        # 4300，所以 refresh_required 会长期为真。
+        # 故只在「本轮颗粒无收 且 仓库仍未达标」时判失败，即 2026-10-08「0 行入库」
+        # 那类事故特征；其余情况返回 0，余下由下一轮 timer 续传。
+        st = result.get("warehouse") or {}
+        # 「颗粒无收」只有在**确实有待办**时才是故障信号：todo=0（全部已达标）属正常空跑，
+        # 此时 ok=0 但不该判失败（实测 2026-10-09 --limit 20 全部已达标即误报 FAILED）。
+        attempted = int(result.get("ok") or 0) + int(result.get("fail") or 0)
+        if st.get("refresh_required") and attempted > 0 and not result.get("ok"):
+            logger.error(
+                "本轮有待办 %d 只但颗粒无收，且数据仓未达标（最新完整交易日=%s / 期望=%s），判定为失败",
+                attempted,
+                st.get("latest_complete_date"),
+                st.get("expected_trade_date"),
+            )
+            return 1
+        if st.get("refresh_required"):
+            logger.warning(
+                "数据仓尚未达标（最新完整交易日=%s / 期望=%s），本轮已产出 %s 只，"
+                "余下由下一轮 timer 续传",
+                st.get("latest_complete_date"),
+                st.get("expected_trade_date"),
+                result.get("ok"),
+            )
+        return 0
 
     pool = build_a_share_pool()
     if args.limit > 0:

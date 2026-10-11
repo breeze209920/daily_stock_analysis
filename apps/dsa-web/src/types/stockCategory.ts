@@ -150,6 +150,11 @@ export interface CategoryInsightItem {
   up_count: number;
   down_count: number;
   strong_stocks: StrongStockItem[];
+  /**
+   * 该分类命中的行业明细（与「行业热力图」同一份数据）。
+   * 用于把分类的加权涨跌与势力图里的方块逐条对上，避免两处口径各说各话。
+   */
+  matched_industries?: Array<{ name: string; change_pct: number; member_count: number }>;
 }
 
 export interface CategoryInsightsResponse {

@@ -42,6 +42,7 @@ from __future__ import annotations
 
 from typing import Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
 # MACD 柱的缩放因子。
@@ -52,22 +53,252 @@ import pandas as pd
 MACD_HIST_SCALE = 2
 
 
+# ── 滚动窗口原语（numpy 实现）──────────────────────────────────────────────
+# 用途：替掉热路径上的 ``Series.rolling(w).mean()/std()/sum()``。
+# pandas 每次调用都要构造 Window 对象并做一轮 dtype/索引校验，120 行实测固定开销
+# ~120–275µs，而 120 行的算术本身只有几微秒。
+#
+# **数值口径差异（务必知悉）**：pandas 的 ``roll_mean/roll_std`` 用「滑动累计 + 补偿」
+# 逐点更新，本实现用前缀和（满窗无 NaN）或窗口视图逐窗求和，两者不逐位相等：
+# mean/sum 相对偏差 ≤4 ULP（实测 3.0e-15），std 实测 6.0e-14。
+# 该量级远低于任何业务阈值（价格 ~50 元时绝对差 ~1e-13），且已由
+# tests/test_metric_convergence.py 的 drift-bound 用例锁定上限。
+# 含 NaN 时走窗口视图 + 有效样本计数，与 pandas 的 skipna/min_periods 语义一致。
+#
+# 快路径选择：mean/sum 用前缀和（满窗无 NaN）；std 用窗口视图上的 ``ndarray.var(axis=1)``
+# （满窗无 NaN，numpy 的 var 同样两趟）；min/max 用补 ±inf 的窗口视图一次 C 归约。
+# 三者的 ramp-up 位次与非无 NaN 场景才落回逐窗显式计算——实测该组合比 pandas 的
+# `Window` 逐次构造快 2 倍以上。
+
+
+def _rolling_window_view(x: np.ndarray, window: int) -> np.ndarray:
+    """第 i 行 = 以 i 结尾的 window 长窗口（窗口不足处补 NaN）。"""
+    padded = np.concatenate((np.full(window - 1, np.nan, dtype=float), x))
+    return np.lib.stride_tricks.sliding_window_view(padded, window)
+
+
+def _full_window_fast_path(x: np.ndarray, window: int, min_periods: int) -> bool:
+    """满窗 + 无 NaN + 序列够长时可用前缀和快路径。"""
+    return min_periods == window and x.shape[0] >= window and not np.isnan(x).any()
+
+
+def rolling_mean(values, window: int, min_periods: Optional[int] = None) -> np.ndarray:
+    """``Series.rolling(window, min_periods).mean()`` 的 numpy 实现。"""
+    x = np.asarray(values, dtype=float)
+    n = x.shape[0]
+    out = np.full(n, np.nan, dtype=float)
+    if n == 0 or window <= 0:
+        return out
+    if min_periods is None:
+        min_periods = window
+    if _full_window_fast_path(x, window, min_periods):
+        cs = np.concatenate(([0.0], np.cumsum(x)))
+        out[window - 1:] = (cs[window:] - cs[:-window]) / window
+        return out
+    win = _rolling_window_view(x, window)
+    valid = ~np.isnan(win)
+    counts = valid.sum(axis=1)
+    sums = np.where(valid, win, 0.0).sum(axis=1)
+    means = sums / np.where(counts == 0, 1, counts)
+    return np.where(counts >= min_periods, means, np.nan)
+
+
+def rolling_sum(values, window: int, min_periods: Optional[int] = None) -> np.ndarray:
+    """``Series.rolling(window, min_periods).sum()`` 的 numpy 实现。"""
+    x = np.asarray(values, dtype=float)
+    n = x.shape[0]
+    out = np.full(n, np.nan, dtype=float)
+    if n == 0 or window <= 0:
+        return out
+    if min_periods is None:
+        min_periods = window
+    if _full_window_fast_path(x, window, min_periods):
+        cs = np.concatenate(([0.0], np.cumsum(x)))
+        out[window - 1:] = cs[window:] - cs[:-window]
+        return out
+    win = _rolling_window_view(x, window)
+    valid = ~np.isnan(win)
+    counts = valid.sum(axis=1)
+    sums = np.where(valid, win, 0.0).sum(axis=1)
+    return np.where(counts >= min_periods, sums, np.nan)
+
+
+def rolling_std(values, window: int, ddof: int = 1, min_periods: Optional[int] = None) -> np.ndarray:
+    """``Series.rolling(window, min_periods).std(ddof=ddof)`` 的 numpy 实现。
+
+    窗口已填满且无 NaN 时走零拷贝窗口视图上的 ``ndarray.var(axis=1)``：numpy 的 var 同样是
+    两趟算法（先窗内均值、再偏差平方和），与下方逐窗两趟同量级，不会退化成
+    ``E[x²]-E[x]²`` 在价格量级上的 1e-11 级灾难性抵消；含 NaN、或窗口未填满的位次仍走逐窗两趟。
+    """
+    x = np.asarray(values, dtype=float)
+    n = x.shape[0]
+    out = np.full(n, np.nan, dtype=float)
+    if n == 0 or window <= 0:
+        return out
+    if min_periods is None:
+        min_periods = window
+    if min_periods < window:
+        rows = min(window - 1, n)
+        if rows > 0:
+            out[:rows] = _two_pass_std(_rolling_window_view(x, window)[:rows], ddof, min_periods)
+    if n < window:
+        return out
+    if not np.isnan(x).any():
+        if window > ddof:
+            view = np.lib.stride_tricks.sliding_window_view(x, window)
+            out[window - 1:] = np.sqrt(view.var(axis=1, ddof=ddof))
+    else:
+        out[window - 1:] = _two_pass_std(_rolling_window_view(x, window)[window - 1:], ddof, min_periods)
+    return out
+
+
+def _two_pass_std(win: np.ndarray, ddof: int, min_periods: int) -> np.ndarray:
+    """对 ``(m, window)`` 窗口矩阵逐窗做两趟标准差（NaN 按 skipna 处理，整窗全 NaN → NaN）。"""
+    valid = ~np.isnan(win)
+    counts = valid.sum(axis=1)
+    filled = np.where(valid, win, 0.0)
+    means = filled.sum(axis=1) / np.where(counts == 0, 1, counts)
+    dev2 = np.where(valid, (filled - means[:, None]) ** 2, 0.0).sum(axis=1)
+    denom = counts - ddof
+    ok = (counts >= min_periods) & (denom > 0)
+    return np.where(ok, np.sqrt(dev2 / np.where(denom == 0, 1, denom)), np.nan)
+
+
+def rolling_extreme(values, window: int, mode: str, min_periods: int = 1) -> np.ndarray:
+    """``Series.rolling(window, min_periods).min()/.max()`` 的 numpy 实现。
+
+    ``mode`` 取 ``"min"`` / ``"max"``。无 NaN 时把窗口视图前置补 ``±inf`` 后一次 C 归约，
+    ramp-up 阶段的短窗口自动退化为「前缀极值」（与 ``min_periods=1`` 一致），
+    ``min_periods`` 大于 1 时裁掉前 ``min_periods-1`` 个位次。
+    含 NaN 时走逐窗掩码归约，按 skipna 处理（与 pandas 一致；整窗全 NaN 结果为 NaN）。
+    """
+    x = np.asarray(values, dtype=float)
+    n = x.shape[0]
+    if n == 0 or window <= 0:
+        return np.full(n, np.nan, dtype=float)
+    if not np.isnan(x).any():
+        pad = np.inf if mode == "min" else -np.inf
+        padded = np.concatenate((np.full(window - 1, pad, dtype=float), x))
+        view = np.lib.stride_tricks.sliding_window_view(padded, window)
+        reduced = view.min(axis=1) if mode == "min" else view.max(axis=1)
+        if min_periods > 1:
+            reduced[:min_periods - 1] = np.nan
+        return reduced
+    win = _rolling_window_view(x, window)
+    counts = (~np.isnan(win)).sum(axis=1)
+    if mode == "min":
+        reduced = np.fmin.reduce(np.where(np.isnan(win), np.inf, win), axis=1)
+    else:
+        reduced = np.fmax.reduce(np.where(np.isnan(win), -np.inf, win), axis=1)
+    ok = (counts >= min_periods) & (counts > 0)
+    return np.where(ok, reduced, np.nan)
+
+
+def rolling_min(values, window: int, min_periods: int = 1) -> np.ndarray:
+    """``Series.rolling(window, min_periods).min()`` 的 numpy 实现。"""
+    return rolling_extreme(values, window, "min", min_periods)
+
+
+def rolling_max(values, window: int, min_periods: int = 1) -> np.ndarray:
+    """``Series.rolling(window, min_periods).max()`` 的 numpy 实现。"""
+    return rolling_extreme(values, window, "max", min_periods)
+
+
+def rolling_shift(values, periods: int) -> np.ndarray:
+    """``Series.shift(periods)`` 的 numpy 实现（前置补 NaN）。"""
+    x = np.asarray(values, dtype=float)
+    n = x.shape[0]
+    out = np.full(n, np.nan, dtype=float)
+    if n == 0 or periods <= 0:
+        return x.copy() if periods == 0 else out
+    if periods < n:
+        out[periods:] = x[:n - periods]
+    return out
+
+
+def _ewma_adjust_false(values, alpha: float) -> np.ndarray:
+    """``ewm(alpha=alpha, adjust=False).mean()`` 的 numpy 递推实现（纯数组，不建 Series）。
+
+    - 递推式与 pandas cython 的同名分支形式相同：``acc = acc * (1 - alpha) + alpha * x[i]``。
+      **但并非逐位相同**：实测与 ``pandas.ewm(adjust=False)`` 在无 NaN 序列上仍有
+      1e-16～3e-13（几个 ULP）的差异（27 个无 NaN 组合中 12 个有差）——pandas 的
+      cython 分支在 alpha 换算与中途舍入点上与本实现不同。既有的 MACD / ATR 与 pandas
+      对照用例走 ``assert_series_equal`` 默认容差（rtol=1e-5），守的是**量级**而非逐位。
+    - **NaN 语义**：此处实现等价于 pandas ``ignore_na=True``（遇 NaN 跳过并保持当前 acc）。
+      pandas 默认的 ``ignore_na=False`` 会按「位置加权」（NaN 也要推进衰减）且公式随 alpha 变化，
+      与跳过语义不同。含 NaN 的调用点**不要**用本函数——由调用方在入口判 NaN 后回退
+      pandas 原生口径（见 :func:`macd` / :func:`atr`）。:func:`wilder_rsi` 的 gain/loss
+      经 ``where(..., 0)`` 后天然无 NaN，可直接用本函数。
+    - pandas ``ewm`` 每次调用要构造 Window 对象（120 行实测 ~150µs），此实现只做纯算术。
+    - **实现细节**：先转成 Python float 列表再递推。numpy 标量的每次算术都要走 ufunc
+      派发并产生 np.float64 装箱，120 行单次实测 67µs；换成 Python float 后 35µs（1.9×）。
+      IEEE754 下 Python float 与 np.float64 的 double 运算逐位一致，且表达式树
+      （``(acc * one_minus) + (alpha * v)``）与求值顺序完全不变，因此**与改写前的本实现
+      逐位相同**（15 类输入数组 × 3 个 alpha 共 45 组合实测 0 差异，含前导/中间/全 NaN 与 Inf）。
+    """
+    arr = np.asarray(values, dtype=float)
+    n = arr.shape[0]
+    if n == 0:
+        return np.full(0, np.nan, dtype=float)
+    x = arr.tolist()
+    # 未 started 的位次保持 NaN（与 ``np.full(n, np.nan)`` 版语义一致）
+    out = [float("nan")] * n
+    acc = 0.0
+    started = False
+    one_minus = 1.0 - alpha
+    for i in range(n):
+        v = x[i]
+        if v == v:  # 非 NaN；用自比较避开 np.isnan 的每条调用开销
+            if started:
+                acc = acc * one_minus + alpha * v
+            else:
+                acc = v
+                started = True
+        if started:
+            out[i] = acc
+    return np.array(out, dtype=float)
+
+
+def _to_series(arr: np.ndarray, like) -> pd.Series:
+    """把 numpy 结果包回 Series，沿用入参 index（调用方按 index 与 df 对齐）。"""
+    return pd.Series(arr, index=getattr(like, "index", None))
+
+
 def macd(
     close: pd.Series,
-    fast: int = 12,
-    slow: int = 26,
-    signal: int = 9,
+    fast: int = 10,
+    slow: int = 20,
+    signal: int = 7,
 ) -> Tuple[pd.Series, pd.Series, pd.Series]:
     """MACD 三线，返回 ``(dif, dea, hist)``。
 
+    默认参数已锁定为 10-20-7（快线 10 / 慢线 20 / 信号线 7），全站统一口径；
+    调用方如需覆盖必须显式传参，不应依赖旧默认 12-26-9。
+
     ``hist`` 按国内行情软件口径取 ``(dif - dea) * MACD_HIST_SCALE``；
-    ``dif`` 与 ``dea`` 不受缩放影响。快慢线、信号线一律用 ``ewm(adjust=False)`` 平滑。
+    ``dif`` 与 ``dea`` 不受缩放影响。快慢线、信号线一律用 ``ewm(adjust=False)`` 平滑
+    （span → alpha 的换算与 pandas 一致：``alpha = 2 / (span + 1)``）。
     """
-    ema_fast = close.ewm(span=fast, adjust=False).mean()
-    ema_slow = close.ewm(span=slow, adjust=False).mean()
+    arr = np.asarray(close, dtype=float)
+    if np.isnan(arr).any():
+        # 罕见分支：close 含 NaN 时回退 pandas 原生 ewm（ignore_na=False 的位置加权），
+        # 保证与改写前的数值口径逐位一致。生产链路 close 由行情源给出，无 NaN，
+        # 因此热路径永远走下面的 numpy 递推。
+        s = pd.Series(arr, index=getattr(close, "index", None))
+        ema_fast = s.ewm(span=fast, adjust=False).mean()
+        ema_slow = s.ewm(span=slow, adjust=False).mean()
+        dif = ema_fast - ema_slow
+        dea = dif.ewm(span=signal, adjust=False).mean()
+        return dif, dea, (dif - dea) * MACD_HIST_SCALE
+    ema_fast = _ewma_adjust_false(arr, 2.0 / (fast + 1))
+    ema_slow = _ewma_adjust_false(arr, 2.0 / (slow + 1))
     dif = ema_fast - ema_slow
-    dea = dif.ewm(span=signal, adjust=False).mean()
-    return dif, dea, (dif - dea) * MACD_HIST_SCALE
+    dea = _ewma_adjust_false(dif, 2.0 / (signal + 1))
+    return (
+        _to_series(dif, close),
+        _to_series(dea, close),
+        _to_series((dif - dea) * MACD_HIST_SCALE, close),
+    )
 
 
 def wilder_rsi(close: pd.Series, period: int) -> pd.Series:
@@ -79,13 +310,28 @@ def wilder_rsi(close: pd.Series, period: int) -> pd.Series:
     序列开头样本不足时结果为 NaN，统一以中性值 50 兜底；分母为 0（区间内无下跌）时
     由 ``rs = inf`` 天然得到 100，与 50 的中性兜底不冲突。
     """
-    delta = close.diff()
-    gain = delta.where(delta > 0, 0)
-    loss = -delta.where(delta < 0, 0)
-    avg_gain = gain.ewm(alpha=1 / period, adjust=False).mean()
-    avg_loss = loss.ewm(alpha=1 / period, adjust=False).mean()
-    rs = avg_gain / avg_loss
-    return (100 - (100 / (1 + rs))).fillna(50)
+    arr = np.asarray(close, dtype=float)
+    n = arr.shape[0]
+    if n == 0:
+        return _to_series(arr, close)
+    delta = np.empty(n, dtype=float)
+    delta[0] = np.nan
+    if n > 1:
+        np.subtract(arr[1:], arr[:-1], out=delta[1:])
+    # 与 pandas ``delta.where(delta > 0, 0)`` / ``-delta.where(delta < 0, 0)`` 等价：
+    # 首元素 delta 为 NaN，两个条件均为 False → gain/loss 均为 0.0（不是 NaN）。
+    with np.errstate(invalid="ignore"):
+        gain = np.where(delta > 0, delta, 0.0)
+        loss = np.where(delta < 0, -delta, 0.0)
+    alpha = 1.0 / period
+    avg_gain = _ewma_adjust_false(gain, alpha)
+    avg_loss = _ewma_adjust_false(loss, alpha)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rs = avg_gain / avg_loss
+        rsi = 100.0 - 100.0 / (1.0 + rs)
+    np.copyto(rsi, 50.0, where=np.isnan(rsi))  # fillna(50)
+    return _to_series(rsi, close)
+
 
 # 年化因子：一年交易日数。仓内此前并用 244 / 252，现统一为 252。
 # 注意：A 股实际年均交易日约 243-244 天，改用它会使数值整体乘 sqrt(244/252)≈0.9841；
@@ -160,15 +406,22 @@ def atr(
     ``ATR_wilder / ATR_sma`` 中位数 1.0123、均值 1.0272（p5 0.830 / p95 1.263），
     两种平滑的**量级几乎相同**，差别只在响应速度。因此「k × ATR」的 k 保持原值。
     """
-    prev_close = close.shift(1)
-    tr = pd.concat(
-        [
-            high - low,
-            (high - prev_close).abs(),
-            (low - prev_close).abs(),
-        ],
-        axis=1,
-    ).max(axis=1)
-    return tr.ewm(alpha=1.0 / period, adjust=False).mean()
+    h = np.asarray(high, dtype=float)
+    low_arr = np.asarray(low, dtype=float)
+    c = np.asarray(close, dtype=float)
+    n = c.shape[0]
+    if n == 0:
+        return _to_series(c, close)
+    prev_close = np.empty(n, dtype=float)
+    prev_close[0] = np.nan
+    if n > 1:
+        prev_close[1:] = c[:-1]
+    # np.fmax 与 pandas ``DataFrame.max(axis=1)``（skipna=True）等价：忽略 NaN 取最大，
+    # 三项全为 NaN 时才是 NaN。TR 三项由同一批数组直接相减得到，无 Series 构造开销。
+    tr = np.fmax(np.fmax(h - low_arr, np.abs(h - prev_close)), np.abs(low_arr - prev_close))
+    if np.isnan(tr).any():
+        # 罕见分支：high/low/close 同一根全缺时 TR 为 NaN，回退 pandas 原生口径。
+        return pd.Series(tr, index=getattr(close, "index", None)).ewm(alpha=1.0 / period, adjust=False).mean()
+    return _to_series(_ewma_adjust_false(tr, 1.0 / period), close)
 
 

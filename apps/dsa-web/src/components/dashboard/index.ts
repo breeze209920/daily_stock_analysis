@@ -13,3 +13,7 @@ export { MarketReviewDashboard } from './MarketReviewDashboard';
 export { MarketQuantPanel } from './MarketQuantPanel';
 export { AllGoodZhuangPanel } from './AllGoodZhuangPanel';
 export { T0QuickNavDock } from './T0QuickNavDock';
+export { FundManagementPanel } from './FundManagementPanel';
+export { ConsoleTabBar } from './ConsoleTabBar';
+export { HomeOverviewCards } from './HomeOverviewCards';
+export { IndustryHeatmapPanel } from './IndustryHeatmapPanel';

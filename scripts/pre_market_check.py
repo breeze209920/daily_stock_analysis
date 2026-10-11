@@ -75,7 +75,12 @@ class Check:
         return f"{_STATUS_TEXT.get(self.status, '[??]  ')} {self.name}：{self.detail}"
 
 
-def check_warehouse(path: Path, today: date) -> Check:
+def check_warehouse(
+    path: Path,
+    today: date,
+    *,
+    now: Optional[datetime] = None,
+) -> Check:
     """日线仓库：文件存在 + 完整覆盖最新已完成交易日。"""
     name = "日线仓库"
     if not path.exists():
@@ -121,9 +126,13 @@ def check_warehouse(path: Path, today: date) -> Check:
     try:
         from src.core.trading_calendar import get_effective_trading_date
 
+        # A pre-market check must not require today's completed daily bar before
+        # the market has closed. Use the current clock (caller-injectable in
+        # tests) so the expected date advances only after the close.
+        current_time = now or datetime.combine(today, datetime.now().time())
         expected = get_effective_trading_date(
             "cn",
-            current_time=datetime.combine(today, datetime.min.time()).replace(hour=16),
+            current_time=current_time,
         )
     except Exception:  # noqa: BLE001 - 日历不可用时退化为传入日期
         expected = today
@@ -323,7 +332,7 @@ def run_all(db: Path, warehouse: Path, snapshot: Path, stats: Path,
     today = date.today()
     now = datetime.now()
     checks = [
-        check_warehouse(warehouse, today),
+        check_warehouse(warehouse, today, now=now),
         check_ledger(stats, tuning),
         check_watch_pool(db),
         check_index_snapshot(snapshot, now),

@@ -10,6 +10,7 @@ from src.services.quant.turnover_volume_rules import (
     TURNOVER_PANIC,
     TURNOVER_ULTRA_HIGH,
 )
+from src.utils.data_processing import flatten_fundamental_context
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,9 @@ class RiskControlService:
                 
         # 3. 极值过滤 (基于基本面数据，市值/PE等)
         if fundamental_context:
+            # 入参为 pipeline 的「嵌套分块」结构，必须先展平，否则下面两个 get 恒为 None
+            # （市值过滤与 PE 异常预警此前实际从未生效）。
+            fundamental_context = flatten_fundamental_context(fundamental_context) or fundamental_context
             # 市值过滤 (假设单位是亿)
             market_cap = fundamental_context.get('market_cap')
             if market_cap is not None:
@@ -63,8 +67,10 @@ class RiskControlService:
                 except (ValueError, TypeError):
                     pass
             
-            # 市盈率异常过滤
+            # 市盈率异常过滤（pe 为实时行情「市盈率-动态」；pe_ttm 兼容历史扁平入参）
             pe_ttm = fundamental_context.get('pe_ttm')
+            if pe_ttm is None:
+                pe_ttm = fundamental_context.get('pe')
             if pe_ttm is not None:
                 try:
                     pe_val = float(pe_ttm)

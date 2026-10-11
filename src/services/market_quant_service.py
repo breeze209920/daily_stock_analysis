@@ -45,7 +45,8 @@ STRICT_FILTER_DEFAULTS = {
     "min_amount": 100_000_000.0,
     "min_probability": 60.0,
     "min_expected_return": 0.20,
-    "min_risk_reward": 1.20,
+    "min_risk_reward": 1.50,
+    "min_market_breadth": 0.35,
     "max_abs_change": 7.0,
     "max_amplitude": 8.0,
     "min_turnover": 0.30,
@@ -510,6 +511,12 @@ def _strict_filter_config() -> Dict[str, float]:
             low=0.5,
             high=5.0,
         ),
+        "min_market_breadth": _env_float(
+            "MARKET_QUANT_STRICT_MIN_MARKET_BREADTH",
+            STRICT_FILTER_DEFAULTS["min_market_breadth"],
+            low=0.0,
+            high=1.0,
+        ),
         "max_abs_change": _env_float(
             "MARKET_QUANT_STRICT_MAX_ABS_CHANGE",
             STRICT_FILTER_DEFAULTS["max_abs_change"],
@@ -661,6 +668,7 @@ def _apply_opportunity_standard(
     probability = series("next_day_probability")
     expected_return = series("expected_return_pct")
     risk_reward = series("risk_reward_ratio")
+    market_breadth = series("market_breadth", 0.5)
     change = series("pct_chg").abs()
     amplitude = series("amplitude_pct")
     turnover = series("turnover_rate")
@@ -683,6 +691,7 @@ def _apply_opportunity_standard(
         "概率不足": probability < config["min_probability"],
         "期望收益不足": expected_return < config["min_expected_return"],
         "盈亏比不足": risk_reward < config["min_risk_reward"],
+        "市场宽度不足": market_breadth < config["min_market_breadth"],
         "当日波动过大": change > config["max_abs_change"],
         "振幅过大": amplitude > config["max_amplitude"],
         "换手率过低": turnover < config["min_turnover"],

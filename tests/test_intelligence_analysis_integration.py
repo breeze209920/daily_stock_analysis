@@ -23,6 +23,11 @@ class PersistedIntelligenceAnalysisIntegrationTestCase(unittest.TestCase):
         os.environ["DATABASE_PATH"] = os.path.join(self._temp_dir.name, "intel_analysis.db")
         Config._instance = None
         DatabaseManager.reset_instance()
+        self._dynamic_news_patcher = patch(
+            "src.services.intelligence_service.IntelligenceService.search_dynamic_news",
+            return_value=[],
+        )
+        self._dynamic_news_patcher.start()
         self.config = get_config()
         repo = IntelligenceRepository()
         now = datetime.now()
@@ -56,6 +61,7 @@ class PersistedIntelligenceAnalysisIntegrationTestCase(unittest.TestCase):
         ])
 
     def tearDown(self) -> None:
+        self._dynamic_news_patcher.stop()
         DatabaseManager.reset_instance()
         Config._instance = None
         os.environ.pop("DATABASE_PATH", None)

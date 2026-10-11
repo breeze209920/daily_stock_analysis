@@ -17,6 +17,7 @@ RSI 实现，以及 9 处对 MACD 柱是否乘 2 各执一词的实现（同一�
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -125,10 +126,12 @@ def test_macd_histogram_uses_domestic_scale_and_leaves_dif_dea_untouched():
     dif, dea, hist = macd(close)
 
     assert MACD_HIST_SCALE == 2
-    ema_fast = close.ewm(span=12, adjust=False).mean()
-    ema_slow = close.ewm(span=26, adjust=False).mean()
+    # canonical 默认参数已锁定 10-20-7（见 src/utils/indicators.macd 的 docstring）；
+    # 12-26-9 是迁移前的旧默认，此处必须按现默认复算，否则断言的是已废弃口径。
+    ema_fast = close.ewm(span=10, adjust=False).mean()
+    ema_slow = close.ewm(span=20, adjust=False).mean()
     expected_dif = ema_fast - ema_slow
-    expected_dea = expected_dif.ewm(span=9, adjust=False).mean()
+    expected_dea = expected_dif.ewm(span=7, adjust=False).mean()
 
     pd.testing.assert_series_equal(dif, expected_dif, check_names=False)
     pd.testing.assert_series_equal(dea, expected_dea, check_names=False)
@@ -386,6 +389,52 @@ def test_atr_sites_delegate_to_the_canonical_helper():
         assert getattr(module, "atr") is canonical, module_name
 
 
+def test_shared_indicators_delegate_to_canonical_and_are_actually_used():
+    """守卫必须指向**真实调用路径**，而不只是「模块里有个 canonical 绑定」。
+
+    背景：接入 ``src.utils.shared_indicators``（跨阶段复用）后，各站点改调
+    ``shared_atr`` / ``shared_macd``，模块级 ``atr`` / ``macd`` 导入就退化为
+    「仅为满足上面的绑定断言而存在」的空绑定——上面的用例仍会通过，却不再约束真实计算。
+    本用例补上两件事：
+    ① 共享层自身必须直接绑定 canonical 实现（复用不能变成第二份公式）；
+    ② 各站点源码必须真的出现 ``shared_*`` 调用，且**不再残留裸 ``atr(`` / ``macd(``**
+       （用负向断言钉住，避免以后有人绕过共享层另起一份计算）。
+    """
+    import importlib
+    import inspect
+    import re
+
+    from src.utils import shared_indicators as si
+    from src.utils.indicators import atr as canonical_atr
+    from src.utils.indicators import macd as canonical_macd
+    from src.utils.indicators import rolling_mean as canonical_rm
+    from src.utils.indicators import rolling_std as canonical_rs
+
+    # ① 共享层 = canonical 的转调，不新造公式
+    assert si.atr is canonical_atr
+    assert si.macd is canonical_macd
+    assert si.rolling_mean is canonical_rm
+    assert si.rolling_std is canonical_rs
+
+    # ② 各站点的真实调用路径
+    # 注意 ``\b`` 保证 ``_atr_columns(`` 不误命中；``(?<!shared_)`` 排除共享层自身调用。
+    bare_atr = re.compile(r"(?<!shared_)\batr\(")
+    bare_macd = re.compile(r"(?<!shared_)\bmacd\(")
+    expected = {
+        "src.stock_analyzer": ("shared_atr(", "shared_macd("),
+        "src.core.kline_predictor": ("shared_atr(", "shared_macd("),
+        "src.core.factors.trend_factors": ("shared_atr(",),
+        "src.core.factors.volatility_factors": ("shared_atr(",),
+        "src.services.grid_strategy": ("shared_atr(",),
+    }
+    for name, needles in expected.items():
+        source = inspect.getsource(importlib.import_module(name))
+        for needle in needles:
+            assert needle in source, f"{name} 未走共享层：缺少 {needle}"
+        assert not bare_atr.search(source), f"{name} 仍残留裸 atr( 调用，绕过了共享层"
+        assert not bare_macd.search(source), f"{name} 仍残留裸 macd( 调用，绕过了共享层"
+
+
 def _two_regime_df(rows: int = 60) -> pd.DataFrame:
     """前半段窄幅、后半段宽幅，使 Wilder 与 rolling-SMA 的 ATR 明显分离。
 
@@ -437,11 +486,44 @@ def test_atr_batch2_sites_use_wilder_not_rolling_sma():
     assert vol["atr14"] == pytest.approx(round(wilder14, 2))
     assert vol["atr14"] != pytest.approx(round(legacy14, 2))
 
-    hl2_last = float(((high + low) / 2.0).iloc[-1])
     trend = TrendFactorProvider().compute(df)
-    assert trend["supertrend_direction"] == "bullish"
-    assert trend["supertrend_line"] == pytest.approx(hl2_last - 3.0 * wilder10, abs=0.01)
-    assert trend["supertrend_line"] != pytest.approx(hl2_last - 3.0 * legacy10, abs=0.01)
+
+    # SuperTrend 的跟踪线是「最终带」逐根 ratcheting 的结果，不再是裸的 HL2 ∓ k·ATR：
+    # 这里用同一套递推独立复算，分别喂入 Wilder ATR 与 legacy rolling-SMA ATR，
+    # 既钉住算法，又能证明喂进去的确实是 Wilder 口径（两者结果必须不同）。
+    def _track(atr_series):
+        hl2 = (high + low) / 2.0
+        ub = (hl2 + 3.0 * atr_series).to_numpy(dtype=float)
+        lb = (hl2 - 3.0 * atr_series).to_numpy(dtype=float)
+        c = close.to_numpy(dtype=float)
+        n = len(c)
+        fu = np.full(n, np.nan)
+        fl = np.full(n, np.nan)
+        tr = np.ones(n, dtype=int)
+        start = 0
+        while start < n and (np.isnan(ub[start]) or np.isnan(lb[start])):
+            start += 1
+        fu[start], fl[start] = ub[start], lb[start]
+        for i in range(start + 1, n):
+            fu[i] = min(ub[i], fu[i - 1]) if c[i - 1] <= fu[i - 1] else ub[i]
+            fl[i] = max(lb[i], fl[i - 1]) if c[i - 1] >= fl[i - 1] else lb[i]
+            if tr[i - 1] == 1:
+                tr[i] = -1 if c[i] < fl[i] else 1
+            else:
+                tr[i] = 1 if c[i] > fu[i] else -1
+        return ("bullish" if tr[-1] == 1 else "bearish"), float(fl[-1] if tr[-1] == 1 else fu[-1])
+
+    # ATR 口径改用「模块级绑定」守卫（与上方 MACD 的 delegate 守卫同款）：
+    # ratcheting 后的最终带会把 Wilder 与 SMA 两种平滑的差异压掉（本用例数据上两者
+    # 末值完全相同），因此单看跟踪线已无法分辨口径，必须直接钉住依赖来源。
+    from src.core.factors import trend_factors as trend_module
+    from src.utils.indicators import atr as canonical_atr
+
+    assert trend_module.atr is canonical_atr, "SuperTrend 必须绑定 canonical ATR，不得自写一份"
+
+    expected_dir, expected_line = _track(canonical(high, low, close, 10))
+    assert trend["supertrend_direction"] == expected_dir
+    assert trend["supertrend_line"] == pytest.approx(expected_line, abs=0.01)
 
 
 # ============================================================
@@ -623,3 +705,125 @@ def test_market_regime_amplitude_feature_is_not_named_atr():
     source = inspect.getsource(market_regime)
     assert "amplitude_pct20" in source
     assert "atr_pct20" not in source
+
+
+# ============================================================
+# 滚动窗口原语的数值漂移上限（numpy rolling vs pandas rolling）
+# ============================================================
+#
+# 热路径上的 ``Series.rolling(w).mean()/sum()/std()`` 已改为
+# ``src.utils.indicators`` 里的 numpy 原语（省掉每次调用的 Window 构造与 dtype/索引校验，
+# 120 行实测固定开销 120–275µs）。两种实现**不可能逐位一致**：pandas 的 ``roll_mean`` /
+# ``roll_std`` 用「滑动累计 + 补偿」逐点更新，numpy 版用前缀和（满窗无 NaN）或窗口视图逐窗求和。
+#
+# 本用例的作用不是「证明相等」，而是**把漂移上限钉死**：一旦有人把前缀和换成
+# ``E[x²]-E[x]²`` 之类的写法，std 会退化到 1e-11 级的灾难性抵消，这里立即失败。
+# 实测上限：mean/sum 相对偏差 ≈3e-15，std ≈6e-14。
+
+_ROLL_SERIES = pd.Series(
+    [50.0 + 2.5 * np.sin(i / 3.0) + 0.4 * ((i % 7) - 3) for i in range(120)], dtype="float64"
+)
+_ROLL_SERIES_HOLED = _ROLL_SERIES.copy()
+_ROLL_SERIES_HOLED.iloc[[5, 6, 40, 77, 78, 79]] = np.nan
+
+
+def _max_rel_diff(got: np.ndarray, ref: pd.Series) -> float:
+    """逐点相对偏差的最大值；先断言 NaN 分布（有效位）与 pandas 完全一致。"""
+    got_arr = np.asarray(got, dtype=float)
+    ref_arr = ref.to_numpy(dtype=float)
+    assert got_arr.shape == ref_arr.shape, (got_arr.shape, ref_arr.shape)
+    assert np.array_equal(np.isnan(got_arr), np.isnan(ref_arr)), "NaN 分布必须与 pandas 一致"
+    mask = ~np.isnan(ref_arr)
+    if not mask.any():
+        return 0.0
+    denom = np.where(np.abs(ref_arr) == 0.0, 1.0, np.abs(ref_arr))
+    return float(np.max(np.abs(got_arr[mask] - ref_arr[mask]) / denom[mask]))
+
+
+def test_rolling_mean_and_sum_drift_is_bounded():
+    """前缀和（满窗快路径）与窗口视图两条分支都不得偏离 pandas 超过 1e-13。"""
+    from src.utils.indicators import rolling_mean, rolling_sum
+
+    for label, series in (("plain", _ROLL_SERIES), ("holed", _ROLL_SERIES_HOLED)):
+        for window, min_periods in ((5, None), (20, None), (20, 1), (60, 20)):
+            tag = (label, window, min_periods)
+            got_mean = rolling_mean(series, window, min_periods=min_periods)
+            ref_mean = series.rolling(window, min_periods=min_periods).mean()
+            assert _max_rel_diff(got_mean, ref_mean) < 1e-13, tag
+
+            got_sum = rolling_sum(series, window, min_periods=min_periods)
+            ref_sum = series.rolling(window, min_periods=min_periods).sum()
+            assert _max_rel_diff(got_sum, ref_sum) < 1e-13, tag
+
+
+def test_rolling_std_drift_is_bounded_even_on_price_scale():
+    """std 一律走两趟算法：价格量级下相对偏差仍须 < 1e-12（避免 E[x²]-E[x]² 的抵消）。"""
+    from src.utils.indicators import rolling_std
+
+    for label, series in (("plain", _ROLL_SERIES), ("holed", _ROLL_SERIES_HOLED)):
+        for window, min_periods in ((20, None), (20, 1), (60, 20)):
+            for ddof in (0, 1):
+                tag = (label, window, min_periods, ddof)
+                got = rolling_std(series, window, ddof=ddof, min_periods=min_periods)
+                ref = series.rolling(window, min_periods=min_periods).std(ddof=ddof)
+                assert _max_rel_diff(got, ref) < 1e-12, tag
+
+
+def test_ewma_adjust_false_drift_is_bounded():
+    """``_ewma_adjust_false`` 与 pandas ``ewm(adjust=False)`` 形式同源，**但不逐位相同**。
+
+    实测：无 NaN 序列上两者相差 1e-16～3e-13（几个 ULP）——pandas 的 cython 分支在
+    alpha 换算与中途舍入点上与本实现不同。既有 MACD / ATR 与 pandas 的对照用例走
+    ``assert_series_equal`` 默认容差（rtol=1e-5），只守量级，不守逐位。
+
+    本用例把漂移上限钉在 1e-12：若有人把它换成闭式解（cumprod / 卷积展开），
+    长序列下误差会被放大到可见量级，这里立即失败。
+    含 NaN 的序列不在此列——本实现在 NaN 上等价于 ``ignore_na=True``（跳过），
+    与 pandas 默认的 ``ignore_na=False``（位置加权）语义本就不同。
+    """
+    from src.utils.indicators import _ewma_adjust_false
+
+    for alpha in (1 / 6, 1 / 12, 1 / 24, 2 / 21):
+        got = _ewma_adjust_false(_ROLL_SERIES.to_numpy(), alpha)
+        ref = _ROLL_SERIES.ewm(alpha=alpha, adjust=False).mean()
+        assert _max_rel_diff(got, ref) < 1e-12, alpha
+
+
+def test_rolling_extremes_and_shift_match_pandas_exactly():
+    """min/max/shift 只做「选取」，不含算术，必须与 pandas 逐位一致（含 min_periods 语义）。"""
+    from src.utils.indicators import rolling_max, rolling_min, rolling_shift
+
+    for label, series in (("plain", _ROLL_SERIES), ("holed", _ROLL_SERIES_HOLED)):
+        for window, min_periods in ((9, 1), (5, 3), (20, 20)):
+            tag = (label, window, min_periods)
+            np.testing.assert_array_equal(
+                rolling_min(series, window, min_periods=min_periods),
+                series.rolling(window, min_periods=min_periods).min().to_numpy(),
+                err_msg=str(tag),
+            )
+            np.testing.assert_array_equal(
+                rolling_max(series, window, min_periods=min_periods),
+                series.rolling(window, min_periods=min_periods).max().to_numpy(),
+                err_msg=str(tag),
+            )
+        for periods in (1, 3, 11):
+            np.testing.assert_array_equal(
+                rolling_shift(series, periods),
+                series.shift(periods).to_numpy(),
+                err_msg=str((label, periods)),
+            )
+
+
+def test_rolling_primitives_return_nan_past_the_series_end_and_before_ramp_up():
+    """窗口不足 / min_periods 未满足时一律 NaN，与 pandas 的 ramp-up 语义一致。"""
+    from src.utils.indicators import rolling_mean, rolling_std
+
+    short = pd.Series([10.0, 11.0, 12.0], dtype="float64")
+    assert np.all(np.isnan(rolling_mean(short, 5)))
+    assert np.all(np.isnan(rolling_mean(short, 5, min_periods=5)))
+    np.testing.assert_array_equal(
+        rolling_mean(short, 5, min_periods=2),
+        short.rolling(5, min_periods=2).mean().to_numpy(),
+    )
+    assert np.isnan(rolling_std(short, 1, ddof=1)[0])  # counts=1 <= ddof → NaN
+    assert rolling_std(short, 1, ddof=0)[0] == 0.0

@@ -7,10 +7,26 @@ const {
   update,
   testLLMChannel,
   discoverLLMChannelModels,
+  getAgentModels,
 } = vi.hoisted(() => ({
   update: vi.fn(),
   testLLMChannel: vi.fn(),
   discoverLLMChannelModels: vi.fn(),
+  getAgentModels: vi.fn(),
+}));
+
+const agentModelsAvailable = () => ({
+  models: [],
+  available: true,
+  reason: '',
+  reason_label: '',
+  fallback_source: 'global_inherited',
+});
+
+vi.mock('../../../api/agent', () => ({
+  agentApi: {
+    getModels: (...args: unknown[]) => getAgentModels(...args),
+  },
 }));
 
 vi.mock('../../../api/systemConfig', () => ({
@@ -26,6 +42,8 @@ describe('LLMChannelEditor', () => {
     update.mockReset();
     testLLMChannel.mockReset();
     discoverLLMChannelModels.mockReset();
+    getAgentModels.mockReset();
+    getAgentModels.mockResolvedValue(agentModelsAvailable());
   });
 
   function selectOptionValues(label: string): string[] {
@@ -1333,6 +1351,37 @@ describe('LLMChannelEditor', () => {
         expect.objectContaining({ key: 'LITELLM_FALLBACK_MODELS', value: 'deepseek/deepseek-old' }),
       ]),
     );
+  });
+
+  it('shows backend reason label when the Agent route is unavailable', async () => {
+    getAgentModels.mockResolvedValue({
+      models: [],
+      available: false,
+      reason: 'no_safe_agent_models',
+      reason_label: '过滤 Hermes-only 路由后没有可用的 Agent 模型。',
+      fallback_source: 'global_inherited',
+    });
+
+    render(
+      <LLMChannelEditor
+        items={[
+          { key: 'LLM_CHANNELS', value: 'deepseek' },
+          { key: 'LLM_DEEPSEEK_PROTOCOL', value: 'deepseek' },
+          { key: 'LLM_DEEPSEEK_BASE_URL', value: 'https://api.deepseek.com' },
+          { key: 'LLM_DEEPSEEK_ENABLED', value: 'true' },
+          { key: 'LLM_DEEPSEEK_API_KEY', value: 'sk-test' },
+          { key: 'LLM_DEEPSEEK_MODELS', value: 'deepseek-v4-flash' },
+          { key: 'LITELLM_MODEL', value: 'deepseek/deepseek-v4-flash' },
+        ]}
+        configVersion="v1"
+        maskToken="******"
+        onSaved={() => {}}
+      />,
+    );
+
+    expect(
+      await screen.findByText('过滤 Hermes-only 路由后没有可用的 Agent 模型。'),
+    ).toBeInTheDocument();
   });
 
   it('keeps runtime selections while channel models are edited temporarily', async () => {

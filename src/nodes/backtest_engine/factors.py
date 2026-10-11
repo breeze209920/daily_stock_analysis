@@ -223,7 +223,7 @@ class FactorData:
         计算并添加到 technical_factors:
         - MA5, MA10, MA20, MA60
         - RSI (14日)
-        - MACD (12, 26, 9)
+        - MACD (10, 20, 7)
         - 布林带
         """
         if self.price_data is None:
@@ -253,7 +253,7 @@ class FactorData:
 
         # 布林带
         indicators["boll_mid"] = close.rolling(20).mean()
-        indicators["boll_std"] = close.rolling(20).std()
+        indicators["boll_std"] = close.rolling(20).std(ddof=0)
         indicators["boll_upper"] = indicators["boll_mid"] + 2 * indicators["boll_std"]
         indicators["boll_lower"] = indicators["boll_mid"] - 2 * indicators["boll_std"]
 

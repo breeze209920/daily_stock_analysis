@@ -8,8 +8,9 @@ MongoDB 管理器
 - 聚合查询
 """
 
+import asyncio
 from datetime import datetime
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 from pymongo import ASCENDING, DESCENDING, IndexModel, UpdateOne
@@ -32,12 +33,39 @@ class MongoManager(BaseManager):
 
     def __init__(self):
         super().__init__()
-        self._client: Optional[AsyncIOMotorClient] = None
-        self._db: Optional[AsyncIOMotorDatabase] = None
+        # 每个事件循环一份客户端：motor 的 Future 绑定「创建它的事件循环」，
+        # 跨循环复用会抛 got Future ... attached to a different loop。
+        # 2026-10-08 事故：主循环里 initialize() 的客户端被后台调度线程
+        # （经 _run_async_safe -> asyncio.run 新建循环）复用，导致个股价值评级
+        # 读取/写入与资讯读取全部静默失败。按循环隔离后各上下文各自可用。
+        self._clients: Dict[int, AsyncIOMotorClient] = {}
         self._config = settings.mongo
 
+    @staticmethod
+    def _loop_key() -> int:
+        """当前事件循环的键；无运行中的循环时退化为 0（同步上下文）。"""
+        try:
+            return id(asyncio.get_running_loop())
+        except RuntimeError:
+            return 0
+
+    def _client_for_current_loop(self) -> AsyncIOMotorClient:
+        """取得（必要时创建）绑定到「当前事件循环」的 motor 客户端。"""
+        key = self._loop_key()
+        client = self._clients.get(key)
+        if client is None:
+            client = AsyncIOMotorClient(
+                self._config.url,
+                maxPoolSize=self._config.max_pool_size,
+            )
+            self._clients[key] = client
+        return client
+
+    def _db_for_current_loop(self) -> AsyncIOMotorDatabase:
+        return self._client_for_current_loop()[self._config.database]
+
     async def initialize(self) -> None:
-        """初始化 MongoDB 连接"""
+        """初始化 MongoDB 连接（在当前事件循环上）"""
         if self._initialized:
             return
 
@@ -46,15 +74,11 @@ class MongoManager(BaseManager):
             f"(pool_size={self._config.max_pool_size})"
         )
 
-        self._client = AsyncIOMotorClient(
-            self._config.url,
-            maxPoolSize=self._config.max_pool_size,
-        )
-        self._db = self._client[self._config.database]
+        client = self._client_for_current_loop()
 
         try:
             # 测试连接
-            await self._client.admin.command("ping")
+            await client.admin.command("ping")
 
             # 创建索引
             await self._ensure_indexes()
@@ -63,16 +87,17 @@ class MongoManager(BaseManager):
             self.logger.info("MongoDB connected ✓")
         except Exception as e:
             self.logger.warning(f"Failed to connect to MongoDB (it may not be required for basic API): {e}")
-            self._client = None
-            self._db = None
+            self._clients.pop(self._loop_key(), None)
             self._initialized = True
 
     async def shutdown(self) -> None:
-        """关闭连接"""
-        if self._client:
-            self._client.close()
-            self._client = None
-            self._db = None
+        """关闭连接（关闭所有事件循环上的客户端）"""
+        for client in list(self._clients.values()):
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001 - 关停阶段尽力而为
+                pass
+        self._clients.clear()
 
         self._initialized = False
         self.logger.info("MongoDB disconnected")
@@ -80,8 +105,9 @@ class MongoManager(BaseManager):
     async def health_check(self) -> bool:
         """健康检查"""
         try:
-            if self._client:
-                await self._client.admin.command("ping")
+            client = self._client_for_current_loop()
+            if client:
+                await client.admin.command("ping")
                 return True
         except Exception:
             pass
@@ -89,9 +115,14 @@ class MongoManager(BaseManager):
 
     @property
     def db(self) -> AsyncIOMotorDatabase:
-        """获取数据库实例"""
+        """获取数据库实例（始终绑定当前运行的事件循环）"""
         self._ensure_initialized()
         return self._db
+
+    @property
+    def _db(self) -> AsyncIOMotorDatabase:
+        """内部既有用法兼容：返回绑定当前事件循环的数据库句柄。"""
+        return self._db_for_current_loop()
 
     async def _safe_create_indexes(self, collection_name: str, indexes: List[IndexModel]) -> None:
         """安全创建索引，处理索引冲突

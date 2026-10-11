@@ -7,7 +7,9 @@ import pandas as pd
 
 from api.v1.endpoints.sim import _upsert_auto_config
 from api.v1.schemas.sim import SimAutoConfigRequest
+from src.sim_trading import auto_trader as auto_trader_module
 from src.sim_trading.accounts import SimAccountService
+from src.sim_trading.auto_trader import SimAutoTrader
 from src.sim_trading.database import SimTradingDatabase
 from src.sim_trading.entry_timing import evaluate_entry_timing
 from src.sim_trading.exit_policy import evaluate_exit_decision
@@ -68,6 +70,161 @@ def test_entry_timing_prefers_pullback_and_blocks_chasing() -> None:
     )
     assert chasing_intraday["passed"] is False
     assert any("日内分位" in item for item in chasing_intraday["blockers"])
+
+
+def test_prediction_bands_are_mutually_exclusive() -> None:
+    """预测档位必须互斥（按现价在预测区间内的相对位置划档）。
+
+    旧实现用「现价 <= 低×1.08」与「现价 >= 高×0.90」两个独立 if；次日预测振幅
+    通常 2%~6%，于是几乎总能同时命中，同一现价既拿「靠近预测低位 +6/+10」又吃
+    「距预测高位较近 -5/-12」。本用例用窄区间（高/低 = 1.03，旧实现下必然重叠）
+    逐点钉死「一把阶梯、最多一个档位命中」，并覆盖高位两档（-5 带与硬拦截带）。
+    """
+    from src.sim_trading.entry_timing import prediction_band_adjustment
+
+    low, high = 10.00, 10.30  # span 0.30
+    cases = [
+        (9.90, 10.0, "贴近预测低位"),     # pos 0.00（低于预测低位，夹到 0）
+        (10.03, 10.0, "贴近预测低位"),    # pos 0.10
+        (10.09, 6.0, "靠近预测低位"),     # pos 0.30
+        (10.12, 0.0, None),               # pos 0.40 → 中段
+        (10.15, 0.0, None),               # pos 0.50 → 中段（旧实现此处同时命中 +6 与 -5）
+        (10.20, -5.0, "距预测高位较近"),  # pos 0.67 → 落在 -5 带（0.60~0.75）
+        (10.22, -5.0, "距预测高位较近"),  # pos 0.73 → 仍在 -5 带
+        (10.24, -12.0, "已接近预测高位"),  # pos 0.80 → 越过 0.75 硬拦截线
+        (10.28, -12.0, "已接近预测高位"),  # pos 0.93
+        (10.40, -12.0, "已接近预测高位"),  # 高于预测高位 → pos 夹到 1
+    ]
+    # 注：档位边界不做「恰好等于阈值」的断言 —— 0.18/0.30 这类计算在 IEEE754 下会得到
+    # 0.5999999999999999，钉死边界值会让用例变成浮点脆弱测试；边界语义（>=）看实现即可。
+    for current, delta, keyword in cases:
+        got_delta, reasons, blockers = prediction_band_adjustment(current, low, high)
+        assert got_delta == delta, (current, got_delta)
+        # 命中档位数 = max(理由, 拦截)：-12 档会把这同一条说明同时写进理由与拦截，
+        # 所以按 max 而不是 sum 计；旧实现下这里会是 2（一条加分 + 一条扣分）。
+        assert max(len(reasons), len(blockers)) <= 1, (current, reasons, blockers)
+        if keyword is None:
+            assert not reasons and not blockers, (current, reasons, blockers)
+        else:
+            assert any(keyword in item for item in reasons + blockers), (current, reasons, blockers)
+        if delta == -12.0:
+            assert blockers, (current, blockers)
+
+
+def test_entry_timing_scores_prediction_once() -> None:
+    """引擎次日预测（pred_low/pred_high）在开仓评分里只能计一次。
+
+    回归背景：``rank_candidate_timing`` 内部已含同一套 pred 加扣分，而
+    ``evaluate_entry_timing`` 先调它起分、之后又自己计了一遍，导致同一预测信号
+    净权重 2×（开仓门禁比候选排序更严，实测 603979 曾被多出的那一次扣分从
+    92 压到 80 并拦下）。修正方式是起分前剥离 pred 字段。
+    这里用「开仓分增量 == 选股分增量」把口径钉死：若再退回重复计入，本用例会
+    读到 -24.0 ≠ -12.0 而变红。
+    """
+    from src.sim_trading.entry_timing import rank_candidate_timing
+
+    # _frame() 末根收盘 = 11.58，作为 current；预测区间 11.00~11.60（span 0.60）
+    # → pos = 0.58/0.60 = 0.967 >= 0.90 → 「已接近预测高位」-12 并进拦截。
+    row = {"close": 11.58, "next_day_probability_pct": 62.0, "risk_reward_ratio": 1.6}
+    row_pred = {**row, "pred_low": 11.00, "pred_high": 11.60}
+
+    rank_delta = round(
+        rank_candidate_timing(row_pred)["entry_score"] - rank_candidate_timing(row)["entry_score"], 1)
+    assert rank_delta == -12.0
+
+    entry_base = evaluate_entry_timing(frame=_frame(), candidate=row)
+    entry_pred = evaluate_entry_timing(frame=_frame(), candidate=row_pred)
+    assert round(entry_pred["entry_score"] - entry_base["entry_score"], 1) == rank_delta
+
+    # 去重不能顺手丢掉「不宜追高」的硬拦截语义
+    assert any("已接近预测高位" in item for item in entry_pred["blockers"])
+
+
+def test_entry_timing_blocks_new_positions_in_panic_or_downtrend() -> None:
+    candidate = {
+        "next_day_probability_pct": 72.0,
+        "risk_reward_ratio": 1.8,
+        "trend_score": 70.0,
+        "strict_opportunity": True,
+        "change_pct": 1.2,
+    }
+    base = {
+        "frame": _frame(),
+        "candidate": candidate,
+        "day_gain_pct": 0.8,
+        "percentile": 0.22,
+    }
+
+    allowed = evaluate_entry_timing(**base)
+    panic = evaluate_entry_timing(
+        **base,
+        market_context={
+            "sentiment": {"level": "panic", "block": True},
+            "regime": {"regime": "range", "score": -3.5},
+        },
+    )
+    downtrend = evaluate_entry_timing(
+        **base,
+        market_context={
+            "sentiment": {"level": "neutral", "block": False},
+            "regime": {"regime": "trend_down", "score": -42.0},
+        },
+    )
+
+    assert allowed["passed"] is True
+    assert panic["passed"] is False
+    assert panic["market_gate"]["allowed"] is False
+    assert any("恐慌" in item for item in panic["blockers"])
+    assert downtrend["passed"] is False
+    assert any("下行趋势" in item for item in downtrend["blockers"])
+
+
+def test_auto_trader_passes_market_context_to_entry_timing(monkeypatch) -> None:
+    captured = {}
+
+    monkeypatch.setattr(auto_trader_module, "fetch_daily_frame", lambda *_a, **_k: _frame())
+    monkeypatch.setattr(auto_trader_module, "fetch_quote", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        auto_trader_module,
+        "evaluate_signal",
+        lambda **_kwargs: {"action": "buy", "reason": "test", "indicators": {}},
+    )
+
+    def fake_entry_timing(**kwargs):
+        captured.update(kwargs)
+        return {
+            "passed": False,
+            "entry_score": 50.0,
+            "blockers": ["市场情绪恐慌普跌，禁止新开仓"],
+            "reasons": [],
+            "low_buy_price": None,
+            "high_buy_price": None,
+        }
+
+    monkeypatch.setattr(auto_trader_module, "evaluate_entry_timing", fake_entry_timing)
+    market_context = {"sentiment": {"level": "panic", "block": True}}
+    plan = SimAutoTrader.__new__(SimAutoTrader)._plan_strategy(
+        strategy={
+            "id": 1,
+            "strategy_type": "momentum_follow",
+            "symbols": ["600519"],
+            "params": {"entry_timing_enabled": 1},
+            "max_position_pct": 0.2,
+            "stop_loss_pct": 0.08,
+            "take_profit_pct": 0.2,
+        },
+        symbols=["600519"],
+        equity={"equity": 100_000.0},
+        positions={},
+        frames_cache={},
+        quotes_cache={},
+        symbol_meta={},
+        market_context=market_context,
+    )
+
+    assert captured["market_context"] == market_context
+    assert plan[0]["side"] == "hold"
+    assert "恐慌" in plan[0]["reason"]
 
 
 def test_exit_policy_supports_stop_fixed_profit_and_trailing_profit() -> None:

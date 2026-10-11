@@ -196,8 +196,11 @@ def test_manager_records_local_kline_fallback_when_all_chip_sources_fail():
     assert flow_events[2]["node_id"] == "provider_chip_localklineestimate_2"
 
 
-def test_manager_skips_local_kline_record_when_estimate_unavailable():
-    """本地K线不足导致估算失败时不得伪造 fallback 记录，仍然返回 None。"""
+def test_manager_records_estimate_failure_without_faking_success():
+    """本地K线不足导致估算失败时：如实记录一条估算失败，绝不伪造成功/降级记录。
+
+    兜底失败同样要可见，否则运行拓扑里只剩「远端失败」，看不出估算为何也没产出。
+    """
     get_chip_circuit_breaker().reset()
     failing_fetcher = _FailingChipFetcher("AkshareFetcher", 0, RuntimeError("RemoteDisconnected"))
     manager = DataFetcherManager(fetchers=[failing_fetcher])
@@ -207,8 +210,11 @@ def test_manager_skips_local_kline_record_when_estimate_unavailable():
 
     assert chip is None
     provider_runs = diagnostics["provider_runs"]
-    assert [run["provider"] for run in provider_runs] == ["AkshareFetcher"]
+    assert [run["provider"] for run in provider_runs] == ["AkshareFetcher", "LocalKlineEstimate"]
     assert provider_runs[0]["success"] is False
+    assert provider_runs[1]["success"] is False
+    assert provider_runs[1]["error_type"] == "estimate_failed"
+    assert provider_runs[1]["fallback_from"] == "AkshareFetcher"
 
 
 def test_akshare_chip_call_returns_quickly_when_upstream_hangs():
@@ -223,6 +229,10 @@ def test_akshare_chip_call_returns_quickly_when_upstream_hangs():
 
     import data_provider.akshare_fetcher as ak_module
     from data_provider.akshare_fetcher import AkshareFetcher
+    from data_provider.realtime_types import get_chip_circuit_breaker
+
+    # 硬超时会被上报为一次传输层失败，先重置，避免污染同文件/后续文件的熔断状态
+    get_chip_circuit_breaker().reset()
 
     def _hanging_cyq(symbol: str, **kwargs):
         _time.sleep(3)
@@ -241,6 +251,139 @@ def test_akshare_chip_call_returns_quickly_when_upstream_hangs():
 
     assert chip is None
     assert elapsed < 1.5, f"筹码调用未被硬超时约束，实际耗时 {elapsed:.2f}s"
+    get_chip_circuit_breaker().reset()
+
+
+def test_akshare_chip_transport_failure_trips_chip_circuit_breaker():
+    """回归：筹码接口的传输层失败必须计入筹码熔断器。
+
+    历史故障：ak.stock_cyq_em 的风控异常（RemoteDisconnected / 硬超时）被
+    get_chip_distribution 吞成 None 返回，DataFetcherManager 拿不到异常，只能调用
+    record_inconclusive——而它在 CLOSED 态是空操作，于是熔断器永远触发不了，
+    每次筹码请求都要白等一整个硬超时（约 3.1s）才降级回本地估算。
+    """
+    import sys
+    import types
+
+    from data_provider.akshare_fetcher import AkshareFetcher
+    from data_provider.realtime_types import get_chip_circuit_breaker
+
+    breaker = get_chip_circuit_breaker()
+    breaker.reset()
+    try:
+        def _reject(symbol: str, **kwargs):
+            raise RuntimeError("RemoteDisconnected: Remote end closed connection without response")
+
+        stub_akshare = types.ModuleType("akshare")
+        stub_akshare.stock_cyq_em = _reject
+
+        fetcher = AkshareFetcher(sleep_min=0.0, sleep_max=0.0)
+        with patch.dict(sys.modules, {"akshare": stub_akshare}), patch(
+            "data_provider.akshare_fetcher.time.sleep", lambda *_: None
+        ):
+            assert fetcher.get_chip_distribution("600519") is None
+            assert fetcher.get_chip_distribution("600520") is None
+
+        # 筹码熔断器默认 failure_threshold=2：连续两次传输层失败后应熔断该数据源
+        assert breaker.is_available("akshare_chip") is False
+    finally:
+        breaker.reset()
+
+
+def test_manager_skips_remote_chip_source_when_breaker_open():
+    """熔断开启后应直接走本地K线估算，不再触碰远端筹码源（保证快速降级）。"""
+    from data_provider.realtime_types import get_chip_circuit_breaker
+
+    breaker = get_chip_circuit_breaker()
+    breaker.reset()
+    try:
+        breaker.record_failure("akshare_chip", "RemoteDisconnected")
+        breaker.record_failure("akshare_chip", "RemoteDisconnected")
+        assert breaker.is_available("akshare_chip") is False
+
+        remote = _ChipFetcher("AkshareFetcher", 0, result=None)
+        manager = DataFetcherManager(fetchers=[remote])
+        estimated_chip = ChipDistribution(
+            code="600519",
+            profit_ratio=0.484,
+            avg_cost=90.05,
+            concentration_90=0.096,
+            source="estimated_from_kline",
+        )
+
+        with patch.object(manager, "_estimate_chip_from_local_kline", return_value=estimated_chip):
+            chip, diagnostics, _flow_events = _run_with_chip_diagnostics(manager)
+
+        # 远端数据源被熔断跳过：一次都没有被调用
+        assert remote.calls == 0
+        assert chip is estimated_chip
+        assert [run["provider"] for run in diagnostics["provider_runs"]] == ["LocalKlineEstimate"]
+        assert diagnostics["provider_runs"][0]["success"] is True
+    finally:
+        breaker.reset()
+
+
+def test_local_estimate_reason_reports_actual_bar_count_for_new_listings():
+    """新股（本地日线仅 4 根）必须报出真实根数，而不是笼统的「0 根」。"""
+    manager = DataFetcherManager(fetchers=[_ChipFetcher("StubFetcher", 0, None)])
+    four = ([1.0, 1.1, 1.2, 1.3], [1.0, 1.1, 1.2, 1.3], [1.0, 1.1, 1.2, 1.3], [1.0, 1.1, 1.2, 1.3], [1.0] * 4, [None] * 4)
+
+    with patch.object(DataFetcherManager, "_load_local_daily_bars", return_value=four):
+        reason: dict = {}
+        chip = manager._estimate_chip_from_local_kline("920201", reason_out=reason)
+
+    assert chip is None
+    assert "4 根" in reason["reason"]
+    assert "≥5" in reason["reason"]
+
+
+def test_local_estimate_reason_distinguishes_missing_data_from_short_history():
+    """仓库完全没有该股时，原因文案应与「有数据但太少」区分开。"""
+    manager = DataFetcherManager(fetchers=[_ChipFetcher("StubFetcher", 0, None)])
+
+    with patch.object(DataFetcherManager, "_load_local_daily_bars", return_value=None):
+        reason: dict = {}
+        chip = manager._estimate_chip_from_local_kline("999999", reason_out=reason)
+
+    assert chip is None
+    assert "无该股数据" in reason["reason"]
+
+
+def _synthetic_daily_bars(count: int):
+    """构造一段单调上行的日线，保证 CYQ 估算可用。"""
+    closes = [10.0 + i * 0.05 for i in range(count)]
+    return (
+        [c - 0.02 for c in closes],
+        closes,
+        [c + 0.06 for c in closes],
+        [c - 0.06 for c in closes],
+        [10000.0 + i for i in range(count)],
+        [0.02] * count,
+    )
+
+
+def test_local_estimate_flags_low_sample_in_description():
+    """日线不足 60 根时，估算描述必须带样本量提示（前端据此显示「⚠样本少」）。"""
+    manager = DataFetcherManager(fetchers=[_ChipFetcher("StubFetcher", 0, None)])
+
+    with patch.object(DataFetcherManager, "_load_local_daily_bars", return_value=_synthetic_daily_bars(10)):
+        chip = manager._estimate_chip_from_local_kline("600519")
+
+    assert chip is not None
+    assert "样本偏少" in chip.main_force_desc
+    assert "仅 10 根日线" in chip.main_force_desc
+
+
+def test_local_estimate_omits_sample_flag_once_history_is_sufficient():
+    """日线达到 60 根后不再追加样本量提示（阈值边界 60）。"""
+    manager = DataFetcherManager(fetchers=[_ChipFetcher("StubFetcher", 0, None)])
+
+    with patch.object(DataFetcherManager, "_load_local_daily_bars", return_value=_synthetic_daily_bars(60)):
+        chip = manager._estimate_chip_from_local_kline("600519")
+
+    assert chip is not None
+    assert "样本偏少" not in chip.main_force_desc
+    assert chip.main_force_desc.endswith("动向中性")
 
 
 def test_akshare_chip_call_maps_stock_cyq_em_columns_and_units():

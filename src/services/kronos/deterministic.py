@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from src.core.price_limit import clip_interval_to_price_limits
 from src.utils.data_processing import safe_float
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ def _load_service_helpers() -> Dict[str, Any]:
         _make_trading_timestamps,
         _prepare_history_df,
         _prob_up_series,
+        _recent_intraday_amplitude_pct,
         _tick_size_for,
         resolve_market_for_timestamps,
     )
@@ -60,6 +62,7 @@ def _load_service_helpers() -> Dict[str, Any]:
         "bands": _build_confidence_bands,
         "summary": _build_summary,
         "next_day": _build_next_day_forecast,
+        "recent_amplitude": _recent_intraday_amplitude_pct,
         "turn_points": _detect_turn_points,
         "ewma_vol": _ewma_volatility,
         "timestamps": _make_trading_timestamps,
@@ -75,7 +78,10 @@ def _load_service_helpers() -> Dict[str, Any]:
 def _prepare_inputs(stock_code: str, lookback: int, helpers: Dict[str, Any]):
     """拉取并清洗历史日线，返回 (df, data_source, stock_name)。"""
     manager = helpers["manager"]()
-    df, data_source = helpers["history"](stock_code, lookback=lookback, manager=manager)
+    # 确定性降级也是"预测"路径：盘中需要注入当日实时 bar，避免锚点过期。
+    df, data_source = helpers["history"](
+        stock_code, lookback=lookback, manager=manager, require_intraday=True
+    )
     if df is None or df.empty:
         return None, data_source, None
     try:
@@ -160,9 +166,18 @@ def _format_output(
     ai_judgment: str,
     helpers: Dict[str, Any],
     pred_len: int,
+    apply_price_limit: bool = True,
 ) -> Dict[str, Any]:
     """将引擎/兜底路径格式化为与 Kronos 一致的响应结构。"""
     last_close = float(df["close"].iloc[-1])
+    limit_rate: Optional[float] = None
+    if apply_price_limit:
+        try:
+            from src.services.kronos.service import resolve_price_limit_rate
+
+            limit_rate = resolve_price_limit_rate(stock_code, stock_name)
+        except Exception:
+            limit_rate = None
 
     historical_data: List[Dict[str, Any]] = [
         {
@@ -268,6 +283,26 @@ def _format_output(
             sample_std_pct=dispersion_pct / 100.0,
             width_multiplier=band_multiplier,
         )
+        lower_bound, upper_bound = clip_interval_to_price_limits(
+            lower_bound,
+            upper_bound,
+            prev_close=last_close,
+            days_ahead=idx + 1,
+            limit_rate=limit_rate,
+            ewma_vol=ewma_volatility,
+        )
+        lower_bound_95, upper_bound_95 = clip_interval_to_price_limits(
+            lower_bound_95,
+            upper_bound_95,
+            prev_close=last_close,
+            days_ahead=idx + 1,
+            limit_rate=limit_rate,
+            ewma_vol=ewma_volatility,
+        )
+        upper_bound = max(upper_bound, close_price)
+        upper_bound_95 = max(upper_bound_95, upper_bound)
+        lower_bound = min(lower_bound, close_price)
+        lower_bound_95 = min(lower_bound_95, lower_bound)
 
         predicted_data.append(
             {
@@ -306,6 +341,7 @@ def _format_output(
             market=market,
             stock_code=stock_code,
             volatility_pct=ewma_volatility * 100.0,
+            limit_rate=limit_rate,
         )
         if quality is not None:
             quality["raw_adjusted_confidence"] = quality.get("adjusted_confidence")
@@ -327,6 +363,8 @@ def _format_output(
             width_multiplier=band_multiplier,
             stock_code=stock_code,
             volatility_pct=ewma_volatility * 100.0,
+            limit_rate=limit_rate,
+            recent_amplitude_pct=helpers["recent_amplitude"](df),
         )
         summary.update(next_day_summary)
 
@@ -467,6 +505,7 @@ def engine_forecast(
             ai_judgment=ai_judgment,
             helpers=helpers,
             pred_len=pred_len,
+            apply_price_limit=apply_price_limit,
         )
     except Exception as exc:
         logger.error("[engine] 预测异常 %s: %s", stock_code, exc, exc_info=True)
@@ -606,6 +645,7 @@ def fallback_forecast(
             ai_judgment=ai_judgment,
             helpers=helpers,
             pred_len=pred_len,
+            apply_price_limit=apply_price_limit,
         )
     except Exception as exc:
         logger.error("[fallback] 预测异常 %s: %s", stock_code, exc, exc_info=True)

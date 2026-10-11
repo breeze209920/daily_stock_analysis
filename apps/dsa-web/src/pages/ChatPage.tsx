@@ -24,6 +24,7 @@ import {
   sanitizeFollowUpStockCode,
   sanitizeFollowUpStockName,
 } from '../utils/chatFollowUp';
+import { MULTI_DIMENSION_ASK_FLAG, buildMultiDimensionAskPrompt } from '../utils/askStockPrompt';
 import { isNearBottom } from '../utils/chatScroll';
 import { getReportText } from '../utils/reportLanguage';
 import { extractStockCodesFromMessage } from '../utils/chatStockCode';
@@ -196,6 +197,7 @@ const ChatPage: React.FC = () => {
   const [watchlistMessage, setWatchlistMessage] = useState<string | null>(null);
   const [activeStockCode, setActiveStockCode] = useState<string | null>(null);
   const [activeStockContext, setActiveStockContext] = useState<ActiveStockContext | null>(null);
+  const [pendingAutoAsk, setPendingAutoAsk] = useState<string | null>(null);
   const watchlistMessageTimerRef = useRef<number | null>(null);
   const copyResetTimerRef = useRef<Partial<Record<string, number>>>({});
   const messagesViewportRef = useRef<HTMLDivElement>(null);
@@ -204,6 +206,7 @@ const ChatPage: React.FC = () => {
   const sendToastTimerRef = useRef<number | null>(null);
   const followUpHydrationTokenRef = useRef(0);
   const followUpContextRef = useRef<ChatFollowUpContext | null>(null);
+  const autoAskDispatchRef = useRef(false);
   const shouldStickToBottomRef = useRef(true);
   const pendingScrollBehaviorRef = useRef<ScrollBehavior>('auto');
 
@@ -541,10 +544,12 @@ const ChatPage: React.FC = () => {
   }, [deleteConfirmId, sessionId, loadSessions, handleStartNewChat]);
 
   // Handle follow-up from report page: ?stock=600519&name=贵州茅台&recordId=xxx
+  // 一键多维度问股同走此通道，额外带 ?auto=dims 触发自动发送
   useEffect(() => {
     const stock = sanitizeFollowUpStockCode(searchParams.get('stock'));
     const name = sanitizeFollowUpStockName(searchParams.get('name'));
     const recordId = parseFollowUpRecordId(searchParams.get('recordId'));
+    const shouldAutoAsk = searchParams.get('auto') === MULTI_DIMENSION_ASK_FLAG;
 
     if (!stock) {
       setSearchParams({}, { replace: true });
@@ -552,7 +557,8 @@ const ChatPage: React.FC = () => {
     }
 
     const hydrationToken = ++followUpHydrationTokenRef.current;
-    setInput(buildFollowUpPrompt(stock, name));
+    autoAskDispatchRef.current = false;
+    setInput(shouldAutoAsk ? buildMultiDimensionAskPrompt(name, stock) : buildFollowUpPrompt(stock, name));
     setActiveStockCode(stock);
     setActiveStockContext({
       stock_code: stock,
@@ -577,6 +583,9 @@ const ChatPage: React.FC = () => {
     }).finally(() => {
       if (isMountedRef.current && followUpHydrationTokenRef.current === hydrationToken) {
         setIsFollowUpContextLoading(false);
+        if (shouldAutoAsk) {
+          setPendingAutoAsk(buildMultiDimensionAskPrompt(name, stock));
+        }
       }
     });
     setSearchParams({}, { replace: true });
@@ -622,6 +631,14 @@ const ChatPage: React.FC = () => {
     },
     [activeStockContext, getSkillNames, input, loading, normalizeSelectedSkillIds, requestScrollToBottom, selectedSkillIds, sessionId, startStream],
   );
+
+  // 一键多维度问股：follow-up 上下文 hydration 完成后自动发送一次
+  useEffect(() => {
+    if (!pendingAutoAsk || autoAskDispatchRef.current) return;
+    autoAskDispatchRef.current = true;
+    setPendingAutoAsk(null);
+    void handleSend(pendingAutoAsk);
+  }, [pendingAutoAsk, handleSend]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {

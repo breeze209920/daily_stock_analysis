@@ -14,7 +14,10 @@ from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from src.config import get_config
-from src.services.agent_model_service import list_agent_model_deployments
+from src.services.agent_model_service import (
+    get_agent_model_availability,
+    list_agent_model_deployments,
+)
 from src.stock_platform.user_context import (
     get_user_session_prefix,
     scope_user_session_id,
@@ -102,14 +105,20 @@ class AgentModelDeployment(BaseModel):
 
 class AgentModelsResponse(BaseModel):
     models: List[AgentModelDeployment]
+    available: bool = True
+    reason: str = ""
+    reason_label: str = ""
+    fallback_source: str = "global_inherited"
 
 
 @router.get("/models", response_model=AgentModelsResponse)
 async def get_agent_models():
     """Get configured Agent model deployments for frontend selection."""
     config = get_config()
+    availability = get_agent_model_availability(config)
     return AgentModelsResponse(
-        models=[AgentModelDeployment(**item) for item in list_agent_model_deployments(config)]
+        models=[AgentModelDeployment(**item) for item in list_agent_model_deployments(config)],
+        **availability,
     )
 
 

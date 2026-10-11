@@ -44,6 +44,165 @@ logger = logging.getLogger(__name__)
 _CN_TZ = timezone(timedelta(hours=8))
 
 
+def _normalize_turnover(raw: Any, volume: float, mean_vol: float) -> float:
+    """归一化单日换手率到 0~1。
+
+    优先使用真实换手率（本地日线仓库的 turnover_rate，兼容百分数/小数两种口径）；
+    缺失时回退到「成交量相对窗口均量 × 假设平均换手 5%」的近似。
+    """
+    if raw is not None:
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = 0.0
+        if value > 0:
+            if value > 1.0:  # 百分数口径（如 3.2 表示 3.2%）
+                value /= 100.0
+            return min(1.0, value)
+    if mean_vol > 0 and volume > 0:
+        return min(1.0, 0.05 * volume / mean_vol)
+    return 0.05
+
+
+def _prepare_local_daily_rows(rows, min_rows: int = 5) -> Optional[Tuple[
+    List[float], List[float], List[float], List[float], List[float], List[Any]
+]]:
+    """把 (open, close, high, low, volume, turnover) 行序列整理为 CYQ 算法入参（旧→新）。
+
+    无效行（价格缺失/非正）直接跳过；有效根数不足 min_rows 返回 None。
+    默认 5 根是 CYQ 估算下限；只想知道「实际拿到多少根」用于诊断时传 min_rows=1。
+    """
+    opens: List[float] = []
+    closes: List[float] = []
+    highs: List[float] = []
+    lows: List[float] = []
+    volumes: List[float] = []
+    turnovers: List[Any] = []
+    for row in rows:
+        values = list(row) + [None] * 6
+        o, c, h, l, v, t = values[:6]
+        try:
+            o_f, c_f, h_f, l_f = float(o), float(c), float(h), float(l)
+        except (TypeError, ValueError):
+            continue
+        if min(o_f, c_f, h_f, l_f) <= 0:
+            continue
+        vol_f = 0.0
+        try:
+            candidate = float(v)
+            if candidate > 0:
+                vol_f = candidate
+        except (TypeError, ValueError):
+            vol_f = 0.0
+        opens.append(o_f)
+        closes.append(c_f)
+        highs.append(h_f)
+        lows.append(l_f)
+        volumes.append(vol_f)
+        turnovers.append(t)
+    if len(opens) < max(1, int(min_rows)):
+        return None
+    return opens, closes, highs, lows, volumes, turnovers
+
+
+def estimate_cyq_distribution(
+    opens,
+    closes,
+    highs,
+    lows,
+    volumes,
+    factor: int = 150,
+    range_n: int = 120,
+    turnovers=None,
+) -> Optional[Tuple[List[float], List[float], float]]:
+    """东方财富同款筹码分布算法（忠实复刻 akshare stock_cyq_em 内嵌的 CYQCalculator）。
+
+    参数按 K 线顺序（旧→新）传入；内部只取最近 range_n 根。
+    turnovers 为可选的真实换手率序列（与 K 线等长，百分数或小数均可）；
+    缺失时用「成交量相对窗口均值 × 假设平均换手 5%」近似。
+
+    Returns:
+        (yrange 价格轴, xdata 每价位筹码量, total_chips)；数据不足返回 None。
+    """
+    import math
+
+    if not opens or not closes or not highs or not lows or not volumes:
+        return None
+    n = min(len(closes), len(opens), len(highs), len(lows), len(volumes), range_n)
+    if n < 3:
+        return None
+    opens = [float(x) for x in opens[-n:]]
+    closes = [float(x) for x in closes[-n:]]
+    highs = [float(x) for x in highs[-n:]]
+    lows = [float(x) for x in lows[-n:]]
+    volumes = [float(x) for x in volumes[-n:]]
+    # 真实换手率需与 K 线窗口对齐；长度不足时整体回退到近似口径
+    turnover_seq = list(turnovers) if turnovers is not None else []
+    turnovers = turnover_seq[-n:] if len(turnover_seq) >= n else [None] * n
+
+    maxprice = max(highs)
+    minprice = min(lows)
+    if not (maxprice > minprice):
+        return None
+
+    accuracy = max(0.01, (maxprice - minprice) / (factor - 1))
+    yrange = [minprice + accuracy * i for i in range(factor)]
+    xdata = [0.0] * factor
+
+    mean_vol = sum(volumes) / n if n else 0.0
+    for i in range(n):
+        o, c, h, l = opens[i], closes[i], highs[i], lows[i]
+        v = volumes[i]
+        # h < l 才是脏数据；h == l（一字板）必须按矩形堆叠，不能在这里跳过
+        if v <= 0 or h < l:
+            continue
+        turnover = _normalize_turnover(turnovers[i], v, mean_vol)
+        if turnover <= 0:
+            continue
+        avg = (o + c + h + l) / 4.0
+        H = math.floor((h - minprice) / accuracy)
+        L = math.ceil((l - minprice) / accuracy)
+        H = min(H, factor - 1)
+        L = max(L, 0)
+        # 衰减：旧筹码按本日换手率衰减
+        for k in range(factor):
+            xdata[k] *= (1.0 - turnover)
+        if h == l:
+            # 一字板：矩形面积是三角形的 2 倍
+            g1 = int((avg - minprice) / accuracy)
+            g1 = max(0, min(g1, factor - 1))
+            xdata[g1] += (factor - 1) * turnover / 2.0
+        else:
+            g0 = 2.0 / (h - l)
+            for j in range(L, H + 1):
+                cur = minprice + accuracy * j
+                if cur <= avg:
+                    if abs(avg - l) < 1e-8:
+                        xdata[j] += g0 * turnover
+                    else:
+                        xdata[j] += (cur - l) / (avg - l) * g0 * turnover
+                else:
+                    if abs(h - avg) < 1e-8:
+                        xdata[j] += g0 * turnover
+                    else:
+                        xdata[j] += (h - cur) / (h - avg) * g0 * turnover
+
+    total_chips = sum(xdata)
+    if total_chips <= 0:
+        return None
+    return yrange, xdata, total_chips
+
+
+def _cyq_get_cost_by_chip(xdata, yrange, accuracy, minprice, chip) -> float:
+    """获取累计筹码达到 chip 时的价格（东财 getCostByChip，返回桶下界价）。"""
+    total = 0.0
+    for i, x in enumerate(xdata):
+        if total + x > chip:
+            return minprice + i * accuracy
+        total += x
+    return float(yrange[-1])
+
+
 def _cn_is_trading_session(now: Optional[datetime] = None) -> bool:
     """北京时间周一至周五 09:15-15:05 视为交易时段（含集合竞价与收盘）。"""
     now = now or datetime.now(_CN_TZ)
@@ -724,6 +883,60 @@ _DAILY_SOURCE_TIMEOUT_SECONDS = float(os.getenv("DAILY_SOURCE_TIMEOUT_SECONDS", 
 # 「预算 + 一次后处理」而不是预算本身。超时即跳过对齐，直接用数据源原值返回（行数不变）。
 _REALTIME_ALIGN_TIMEOUT_SECONDS = float(os.getenv("REALTIME_ALIGN_TIMEOUT_SECONDS", "3") or 3)
 
+# 上游 WAF / 限流拦截的响应特征。2026-10-08 事故：全市场刷新（5382 只 × 16 并发）
+# 触发腾讯 WAF，接口返回 501（响应体是 waf.tencent.com/501page.html）。这类响应是
+# 「被拦截」而不是「数据源坏了」，若照常计入熔断失败数，25 次即熔断，随后整轮
+# 数千只全部 CircuitOpen 秒失败、warehouse 0 行入库（越忙越熔断，熔断后整轮归零）。
+_WAF_THROTTLE_MARKERS = (
+    "Too Many Requests",    # HTTP 429
+    "Forbidden",            # HTTP 403
+    "Server Error",         # HTTP 5xx（含腾讯 WAF 的 501）
+    "Service Unavailable",  # HTTP 503
+)
+
+
+def _is_waf_throttled(error_type: str, error_reason: str) -> bool:
+    """本次取数失败是否属于「被上游 WAF/限流拦截」而非数据源自身故障。"""
+    if str(error_type or "") != "HTTPError":
+        return False
+    text = str(error_reason or "")
+    return any(marker in text for marker in _WAF_THROTTLE_MARKERS)
+
+# 每个数据源两次日线取数之间的最小间隔（秒）。0 表示不限速。
+# 免费行情接口对同一出口 IP 的 QPS 极敏感：2026-10-08 全市场刷新以约 50 次/秒提交，
+# 触发腾讯 WAF 返回 501 并封禁出口 IP，整轮数据仓刷新归零。默认 0.2 即每源 5 次/秒，
+# 可用环境变量覆盖；设 0 可完全关闭（回滚用）。
+_DAILY_SOURCE_MIN_INTERVAL_SECONDS = float(
+    os.getenv("DAILY_SOURCE_MIN_INTERVAL_SECONDS", "0.2") or 0.0
+)
+
+
+def _disabled_fetcher_names() -> "set[str]":
+    """结构性不可用的数据源名单（逗号分隔，``DISABLED_FETCHERS``，默认空）。
+
+    2026-10-09 实测本机房：东财 push2his/push2 连接即失败（IP 封禁，强制 v4/v6、带
+    浏览器头均无效）、通达信行情端口不通（单次取数超时）、Baostock 服务端拉黑
+    （error_code=10001011 黑名单用户）。这三家留在队列里不会成功，只会让每次取数
+    逐个超时、把整轮预算耗光，因此按需禁用。
+
+    这里默认空集合，实际禁用名单放在 ``.env``，便于随时清空恢复（不删代码）。
+    """
+    raw = os.getenv("DISABLED_FETCHERS", "") or ""
+    return {name.strip() for name in raw.split(",") if name.strip()}
+
+# WAF/限流「源级冷却」：同一源连续 `_WAF_COOLDOWN_TRIGGER` 次被 4xx/5xx 拦截后，
+# 在 `_WAF_COOLDOWN_SECONDS` 内**直接跳过该源**（不再逐只重试），到期自动重试一次探测恢复。
+#
+# 为什么需要它：`_is_waf_throttled` 让被拦截的失败「不计入熔断」，避免了整轮熔断归零；
+# 但代价是该源**永远不冷却**——2026-10-09 盘中腾讯 fqkline 被 501 封禁时，全市场
+# 5382 只每一只都还会先去打一次被封的腾讯，既是纯浪费，也持续蹭在封禁上。
+# 该冷却与 `_daily_source_health` 熔断器正交：熔断器判「源坏了」（阈值高、冷却长、
+# 需重试恢复），这里只判「源此刻在拦我」（阈值低、冷却短、且**不改变熔断器计数**）。
+# 连续计数在任一成功后清零，故偶发 501 不会触发冷却。
+# 设 `DAILY_WAF_COOLDOWN_TRIGGER=0` 可整体关闭该机制（回滚用）。
+_WAF_COOLDOWN_TRIGGER = int(os.getenv("DAILY_WAF_COOLDOWN_TRIGGER", "3") or 0)
+_WAF_COOLDOWN_SECONDS = float(os.getenv("DAILY_WAF_COOLDOWN_SECONDS", "120") or 120)
+
 
 class DataFetcherManager:
     """
@@ -755,6 +968,11 @@ class DataFetcherManager:
     }
     _daily_source_health = CircuitBreaker(failure_threshold=3, cooldown_seconds=300.0)
     _bulk_daily_source_health = CircuitBreaker(failure_threshold=25, cooldown_seconds=90.0)
+    # 按源限速用的令牌桶（key = daily_data:<market>:<fetcher>，value = 下一个可用时间戳）
+    _daily_source_slot_lock = RLock()
+    _daily_source_next_slot: Dict[str, float] = {}
+    # WAF/限流源级冷却（key = daily_data:<market>:<fetcher>，value = (连续拦截次数, 冷却截止时间戳)）
+    _daily_waf_cooldown: Dict[str, Tuple[int, float]] = {}
     _CONCEPT_RANKINGS_CACHE_TTL_SECONDS = 300.0
     _CONCEPT_RANKINGS_EMPTY_CACHE_TTL_SECONDS = 30.0
     _concept_rankings_cache_lock = RLock()
@@ -828,6 +1046,10 @@ class DataFetcherManager:
             self._stock_name_cache = {}
         if not hasattr(self, "_stock_name_cache_lock") or self._stock_name_cache_lock is None:
             self._stock_name_cache_lock = RLock()
+        if not hasattr(self, "_daily_source_slot_lock") or self._daily_source_slot_lock is None:
+            self._daily_source_slot_lock = RLock()
+        if not hasattr(self, "_daily_waf_cooldown") or self._daily_waf_cooldown is None:
+            self._daily_waf_cooldown = {}
 
     def _get_fetchers_snapshot(self) -> List[BaseFetcher]:
         self._ensure_concurrency_guards()
@@ -998,6 +1220,69 @@ class DataFetcherManager:
     @classmethod
     def _daily_health_key(cls, fetcher: BaseFetcher, market: str) -> str:
         return f"daily_data:{market}:{fetcher.name}"
+
+    @classmethod
+    def _throttle_daily_source(cls, fetcher: BaseFetcher, market: str) -> None:
+        """按源限速：同一数据源两次取数至少间隔 ``_DAILY_SOURCE_MIN_INTERVAL_SECONDS``。
+
+        必须在 ``attempt_start`` 之前调用，否则等待时间会被算进单源超时预算。
+        """
+        interval = _DAILY_SOURCE_MIN_INTERVAL_SECONDS
+        if interval <= 0:
+            return
+        # 本地源（如 warehouse.duckdb）没有上游 QPS 概念，节流只会白白增加延迟
+        if getattr(fetcher, "is_local_source", False):
+            return
+        key = cls._daily_health_key(fetcher, market)
+        with cls._daily_source_slot_lock:
+            now = time.time()
+            slot = cls._daily_source_next_slot.get(key, 0.0)
+            if slot <= now:
+                cls._daily_source_next_slot[key] = now + interval
+                return
+            cls._daily_source_next_slot[key] = slot + interval
+            wait = slot - now
+        if wait > 0:
+            time.sleep(wait)
+
+    @classmethod
+    def _waf_cooldown_remaining(cls, fetcher: BaseFetcher, market: str) -> float:
+        """该源因被上游 WAF/限流拦截而进入的冷却剩余秒数；0 表示不在冷却中。"""
+        if _WAF_COOLDOWN_TRIGGER <= 0:
+            return 0.0
+        key = cls._daily_health_key(fetcher, market)
+        with cls._daily_source_slot_lock:
+            entry = cls._daily_waf_cooldown.get(key)
+        if not entry:
+            return 0.0
+        remaining = entry[1] - time.time()
+        return remaining if remaining > 0 else 0.0
+
+    @classmethod
+    def _record_waf_throttle(cls, fetcher: BaseFetcher, market: str) -> None:
+        """记一次「被上游 WAF/限流拦截」。连续次数达阈值即进入冷却期。
+
+        只维护本冷却表，**不动熔断器计数**——保持「WAF 不计熔断」的既有语义。
+        """
+        if _WAF_COOLDOWN_TRIGGER <= 0:
+            return
+        key = cls._daily_health_key(fetcher, market)
+        with cls._daily_source_slot_lock:
+            count, until = cls._daily_waf_cooldown.get(key, (0, 0.0))
+            count += 1
+            if count >= _WAF_COOLDOWN_TRIGGER:
+                until = time.time() + _WAF_COOLDOWN_SECONDS
+                count = 0  # 冷却结束后重新计数，避免一次封禁永久拉黑
+            cls._daily_waf_cooldown[key] = (count, until)
+
+    @classmethod
+    def _clear_waf_cooldown(cls, fetcher: BaseFetcher, market: str) -> None:
+        """该源取数成功，清零其 WAF 连续拦截计数并退出冷却。"""
+        if _WAF_COOLDOWN_TRIGGER <= 0:
+            return
+        key = cls._daily_health_key(fetcher, market)
+        with cls._daily_source_slot_lock:
+            cls._daily_waf_cooldown.pop(key, None)
 
     @classmethod
     def _is_daily_source_available(
@@ -1386,6 +1671,13 @@ class DataFetcherManager:
         """
         from src.config import get_config
 
+        # 必须**先加载配置再 import 各 Fetcher**：每个 Fetcher 的 priority 都是类体级的
+        # `int(os.getenv("XXX_PRIORITY", ...))`，在模块首次 import 时就求值。get_config()
+        # 会 load_dotenv() 把 .env 写入 os.environ；若 import 早于它，.env 里的 *_PRIORITY
+        # 全部失效、静默退回代码默认值 —— systemd 单元有 EnvironmentFile 时看不出问题，
+        # 但 `python scripts/xxx.py` 手工直跑就会踩到（实测 2026-10-09 冒烟：YfinanceFetcher
+        # 仍停在 P4 队尾，WAF 期兜底落回 Akshare 而不是快源）。
+        config = get_config()
         from .akshare_fetcher import AkshareFetcher
         from .baostock_fetcher import BaostockFetcher
         from .efinance_fetcher import EfinanceFetcher
@@ -1394,9 +1686,12 @@ class DataFetcherManager:
         from .tencent_fetcher import TencentFetcher
         from .tickflow_fetcher import TickFlowFetcher
         from .tushare_fetcher import TushareFetcher
+        from .warehouse_fetcher import WarehouseFetcher
         from .yfinance_fetcher import YfinanceFetcher
-        config = get_config()
         # 创建所有数据源实例（优先级在各 Fetcher 的 __init__ 中确定）
+        # 本地日线仓库排在所有联网源之前：毫秒级、零网络、覆盖全市场，
+        # 当日那一根由 manager 用实时行情补齐（见 [数据源对齐]）。
+        warehouse = WarehouseFetcher()
         efinance = EfinanceFetcher()
         tencent = TencentFetcher()
         akshare = AkshareFetcher()
@@ -1446,16 +1741,30 @@ class DataFetcherManager:
 
         # 初始化数据源列表
         self._ensure_concurrency_guards()
+        candidates: List[BaseFetcher] = [
+            warehouse,
+            efinance,
+            tencent,
+            akshare,
+            pytdx,
+            baostock,
+            yfinance,
+            *optional_fetchers,
+        ]
+        disabled_names = _disabled_fetcher_names()
+        if disabled_names:
+            skipped = [f.name for f in candidates if f.name in disabled_names]
+            if skipped:
+                logger.warning(
+                    "[数据源初始化] DISABLED_FETCHERS 已禁用 %d 个结构性不可用的源: %s"
+                    "（避免每次取数逐个超时耗光预算）",
+                    len(skipped),
+                    ", ".join(skipped),
+                )
+            candidates = [f for f in candidates if f.name not in disabled_names]
+
         with self._fetchers_lock:
-            self._fetchers = [
-                efinance,
-                tencent,
-                akshare,
-                pytdx,
-                baostock,
-                yfinance,
-                *optional_fetchers,
-            ]
+            self._fetchers = candidates
 
             # 按优先级排序（Tushare 如果配置了 Token 且初始化成功，优先级为 0）
             self._fetchers.sort(key=lambda f: f.priority)
@@ -1572,6 +1881,17 @@ class DataFetcherManager:
                     if not self._is_daily_source_available(fetcher, market, bulk_mode=bulk_mode):
                         errors.append(self._daily_source_unavailable_error(fetcher))
                         break
+                    waf_remaining = self._waf_cooldown_remaining(fetcher, market)
+                    if waf_remaining > 0:
+                        logger.info(
+                            "[数据源冷却] [%s] %s 近期被上游 WAF/限流拦截，跳过（剩余 %.0fs）",
+                            fetcher.name,
+                            stock_code,
+                            waf_remaining,
+                        )
+                        errors.append(f"[{fetcher.name}] WAF 冷却中，跳过（剩余 {waf_remaining:.0f}s）")
+                        break
+                    self._throttle_daily_source(fetcher, market)
                     attempt_start = time.time()
                     try:
                         role = "首选" if src_name == source_order[0] else "兜底"
@@ -1636,6 +1956,7 @@ class DataFetcherManager:
                                 f"rows={len(df)}, elapsed={elapsed:.2f}s"
                             )
                             self._record_daily_source_success(fetcher, market, bulk_mode=bulk_mode)
+                            self._clear_waf_cooldown(fetcher, market)
                             return df, fetcher.name
                         duration_ms = int((time.time() - attempt_start) * 1000)
                         record_provider_run(
@@ -1669,7 +1990,16 @@ class DataFetcherManager:
                             f"[数据源失败 {attempt}/{total_fetchers}] [{fetcher.name}] {stock_code}: "
                             f"error_type={error_type}, reason={error_reason}"
                         )
-                        self._record_daily_source_failure(fetcher, market, error_reason, bulk_mode=bulk_mode)
+                        if _is_waf_throttled(error_type, error_reason):
+                            logger.info(
+                                "[数据源限流] [%s] %s 被上游限流/WAF 拦截，不计入熔断: %s",
+                                fetcher.name,
+                                stock_code,
+                                error_reason,
+                            )
+                            self._record_waf_throttle(fetcher, market)
+                        else:
+                            self._record_daily_source_failure(fetcher, market, error_reason, bulk_mode=bulk_mode)
                         errors.append(error_msg)
                     break
 
@@ -1692,6 +2022,16 @@ class DataFetcherManager:
             if not self._is_daily_source_available(fetcher, market, bulk_mode=bulk_mode):
                 errors.append(self._daily_source_unavailable_error(fetcher))
                 continue
+            waf_remaining = self._waf_cooldown_remaining(fetcher, market)
+            if waf_remaining > 0:
+                logger.info(
+                    "[数据源冷却] [%s] %s 近期被上游 WAF/限流拦截，跳过（剩余 %.0fs）",
+                    fetcher.name,
+                    stock_code,
+                    waf_remaining,
+                )
+                errors.append(f"[{fetcher.name}] WAF 冷却中，跳过（剩余 {waf_remaining:.0f}s）")
+                continue
             used_seconds = time.time() - request_start
             if used_seconds >= _DAILY_FETCH_BUDGET_SECONDS:
                 skipped = total_fetchers - attempt + 1
@@ -1707,6 +2047,8 @@ class DataFetcherManager:
                     f"{_DAILY_FETCH_BUDGET_SECONDS:.0f}s），跳过剩余 {skipped} 个数据源"
                 )
                 break
+            # 按源限速：等待不计入单源预算，故必须置于 attempt_start 之前
+            self._throttle_daily_source(fetcher, market)
             attempt_start = time.time()
             fallback_to = fetchers[attempt].name if attempt < total_fetchers else None
             try:
@@ -1770,7 +2112,23 @@ class DataFetcherManager:
                         rt_quote = None
                         # 显式请求历史日期时不能把当前实时报价伪装成该日 K 线。
                         # 尤其周末补跑会因此生成不存在的周六行情。
-                        if not requested_end or requested_end == today_str:
+                        # 非交易日不得追加实时行情：休市日的实时报价恒等于上一交易日收盘，
+                        # 追加会克隆出一根「今日」假 K 线（实测 2026-10-06 的 OHLC 与成交量
+                        # 与 09-30 完全相同、volume 仅差 36），既污染所有「最近 N 根」指标，
+                        # 又让预测验证把休市日误计为交易日、窗口整体错位。
+                        _trading_day = True
+                        try:
+                            from datetime import date as _date
+
+                            from src.core.trading_calendar import is_market_open
+                            from src.services.market_symbol_utils import get_suffix_market
+
+                            _mkt = get_suffix_market(stock_code) or "cn"
+                            _y, _mo, _d = (int(x) for x in today_str.split("-"))
+                            _trading_day = bool(is_market_open(_mkt, _date(_y, _mo, _d)))
+                        except Exception as _exc:  # noqa: BLE001 - 判定不可用时按交易日处理，保持原行为
+                            logger.debug("[数据源对齐] 交易日判定失败，按交易日处理: %s", _exc)
+                        if (not requested_end or requested_end == today_str) and _trading_day:
                             rt_quote = self._call_with_deadline(
                                 _REALTIME_ALIGN_TIMEOUT_SECONDS,
                                 lambda: self.get_realtime_quote(stock_code, log_final_failure=False),
@@ -1847,6 +2205,7 @@ class DataFetcherManager:
                         f"rows={len(df)}, elapsed={elapsed:.2f}s"
                     )
                     self._record_daily_source_success(fetcher, market, bulk_mode=bulk_mode)
+                    self._clear_waf_cooldown(fetcher, market)
 
                     return df, fetcher.name
                 duration_ms = int((time.time() - attempt_start) * 1000)
@@ -1882,7 +2241,16 @@ class DataFetcherManager:
                     f"[数据源失败 {attempt}/{total_fetchers}] [{fetcher.name}] {stock_code}: "
                     f"error_type={error_type}, reason={error_reason}"
                 )
-                self._record_daily_source_failure(fetcher, market, error_reason, bulk_mode=bulk_mode)
+                if _is_waf_throttled(error_type, error_reason):
+                    logger.info(
+                        "[数据源限流] [%s] %s 被上游限流/WAF 拦截，不计入熔断: %s",
+                        fetcher.name,
+                        stock_code,
+                        error_reason,
+                    )
+                    self._record_waf_throttle(fetcher, market)
+                else:
+                    self._record_daily_source_failure(fetcher, market, error_reason, bulk_mode=bulk_mode)
                 errors.append(error_msg)
                 if attempt < total_fetchers:
                     next_fetcher = fetchers[attempt]
@@ -2768,7 +3136,9 @@ class DataFetcherManager:
         logger.warning(f"[筹码分布] {stock_code} 所有数据源均失败，尝试本地K线估算兜底")
         last_attempted_provider = candidate_fetchers[-1][1] if candidate_fetchers else None
         estimate_start = time.time()
-        estimated = self._estimate_chip_from_local_kline(stock_code)
+        estimate_reason: Dict[str, str] = {}
+        estimated = self._estimate_chip_from_local_kline(stock_code, reason_out=estimate_reason)
+        estimate_latency_ms = int((time.time() - estimate_start) * 1000)
         if _is_meaningful_chip_distribution(estimated):
             # 兜底成功同样要上报诊断，否则界面只显示远端源“失败”，与实际已拿到估算筹码不一致
             record_provider_run(
@@ -2776,100 +3146,204 @@ class DataFetcherManager:
                 provider="LocalKlineEstimate",
                 operation="estimate_chip_from_kline",
                 success=True,
-                latency_ms=int((time.time() - estimate_start) * 1000),
+                latency_ms=estimate_latency_ms,
                 fallback_from=last_attempted_provider,
                 record_count=1,
             )
             logger.info(f"[筹码分布] {stock_code} 已使用本地K线估算结果兜底")
+        else:
+            # 兜底失败也必须上报，否则拓扑只剩「远端失败」，看不出估算为何也没产出
+            record_provider_run(
+                data_type="chip",
+                provider="LocalKlineEstimate",
+                operation="estimate_chip_from_kline",
+                success=False,
+                latency_ms=estimate_latency_ms,
+                error_type="estimate_failed",
+                error_message=estimate_reason.get("reason") or "本地日线估算未产出有效筹码",
+                fallback_from=last_attempted_provider,
+                record_count=0,
+            )
+            logger.warning(
+                "[筹码分布] %s 本地K线估算兜底同样失败：%s",
+                stock_code,
+                estimate_reason.get("reason") or "未知原因",
+            )
         return estimated
 
-    def _estimate_chip_from_local_kline(self, stock_code: str) -> "Optional[ChipDistribution]":
-        """
-        当所有远程筹码接口均不可用时，基于本地数据库已有的K线数据进行统计估算。
+    @staticmethod
+    def _load_local_daily_bars(
+        stock_code: str,
+        limit: int = 200,
+        min_rows: int = 5,
+    ) -> "Optional[Tuple[List[float], List[float], List[float], List[float], List[float], List[Any]]]":
+        """读取本地日线（旧→新），返回 (open, close, high, low, volume, turnover)。
 
-        估算逻辑（简化版流通筹码模型）：
-        - 取最近 60 个交易日的换手率与收盘价，对每日成本按换手权重加权
-        - 推算当前的平均持仓成本（avg_cost）
-        - 推算获利比例（当前价高于持仓成本的筹码占比）
-        - 推算集中度（以价格区间幅度估算）
-        注意：这是估算值，会在 source 字段注明 'estimated_from_kline'。
+        优先全市场日线仓库 data/warehouse.duckdb 的 daily_bars（毫秒级、覆盖全市场、
+        自带真实换手率 turnover_rate）；仓库不可用或该股缺失时回退 SQLite stock_daily
+        （无换手率字段，返回 None 序列 → 算法退回量比近似）。无有效数据返回 None。
+
+        min_rows: 有效根数下限（默认 5，CYQ 估算下限）。传 1 可拿到「实际有多少根」，
+        供调用方区分「仓库完全无此股数据」与「新股仅 N 个交易日」。
         """
-        from .realtime_types import ChipDistribution
+        window = max(5, int(limit))
+
+        # ── 1. 优先：本地全市场日线仓库（duckdb，191 万行量级，毫秒级） ──
+        try:
+            import duckdb
+
+            warehouse_path = Path(__file__).resolve().parent.parent / "data" / "warehouse.duckdb"
+            if warehouse_path.is_file():
+                connection = duckdb.connect(str(warehouse_path), read_only=True)
+                try:
+                    rows = connection.execute(
+                        """
+                        SELECT open, close, high, low, volume, turnover_rate
+                        FROM daily_bars
+                        WHERE code = ?
+                        ORDER BY trade_date DESC
+                        LIMIT ?
+                        """,
+                        [stock_code, window],
+                    ).fetchall()
+                finally:
+                    connection.close()
+                if rows:
+                    prepared = _prepare_local_daily_rows(list(reversed(rows)), min_rows=min_rows)
+                    if prepared is not None:
+                        return prepared
+        except Exception as exc:
+            logger.debug("[筹码估算] %s 读取本地日线仓库失败，回退 SQLite: %s", stock_code, exc)
+
+        # ── 2. 回退：SQLite stock_daily ──
         try:
             from datetime import date, timedelta
-
-            import numpy as np
 
             from src.storage import DatabaseManager
 
             db = DatabaseManager.get_instance()
             today = date.today()
-            start = today - timedelta(days=90)
-            bars = db.get_data_range(stock_code, start, today)
-            if not bars or len(bars) < 3:
-                logger.debug(f"[筹码估算] {stock_code} 本地K线不足，跳过估算")
+            bars = db.get_data_range(stock_code, today - timedelta(days=window * 2), today)
+            if not bars:
+                return None
+            rows = []
+            for bar in list(bars)[-window:]:
+                rows.append((
+                    getattr(bar, "open", None),
+                    getattr(bar, "close", None) or getattr(bar, "closing_price", None),
+                    getattr(bar, "high", None),
+                    getattr(bar, "low", None),
+                    getattr(bar, "volume", None),
+                    None,
+                ))
+            return _prepare_local_daily_rows(rows, min_rows=min_rows)
+        except Exception as exc:
+            logger.debug("[筹码估算] %s 读取 SQLite 日线失败: %s", stock_code, exc)
+            return None
+
+    def _estimate_chip_from_local_kline(
+        self,
+        stock_code: str,
+        reason_out: "Optional[Dict[str, str]]" = None,
+    ) -> "Optional[ChipDistribution]":
+        """
+        当所有远程筹码接口均不可用时，基于本地日线数据进行估算。
+
+        数据来源优先级：
+        1. 全市场日线仓库 data/warehouse.duckdb（daily_bars：毫秒级、覆盖全市场、
+           含真实换手率 turnover_rate）——远端筹码接口被风控时这是唯一可靠兜底；
+        2. 回退 SQLite stock_daily（DatabaseManager.get_data_range）。
+
+        2026-10-02 升级：忠实复刻东方财富 CYQ 筹码算法（akshare stock_cyq_em 内嵌
+        JS），以「每价位筹码堆叠 + 换手率衰减」替代原先的「收盘价加权平均」：
+        - 最近 120 根日K，150 个价位桶，按 (open+close+high+low)/4 为峰做上下三角叠加
+        - 旧筹码按日换手率衰减（优先仓库真实 turnover_rate，缺失时按量比近似）
+        - avg_cost=中位成本（50% 筹码分位），获利比例=现价下方筹码占比，
+          90/70 区间与集中度按东财 computePercentChips 公式
+        注意：这是估算值，会在 source 字段注明 'estimated_from_kline'。
+        """
+        from .realtime_types import ChipDistribution
+        try:
+            from datetime import date
+
+            today = date.today()
+            # min_rows=1：先拿到「实际有多少根」，以便区分「仓库完全无此股」与
+            # 「新股仅几个交易日」（后者原先统一报 0 根，看不出真实原因）
+            bars = self._load_local_daily_bars(stock_code, min_rows=1)
+            bar_count = len(bars[0]) if bars else 0
+            if bar_count < 5:
+                if reason_out is not None:
+                    reason_out["reason"] = (
+                        f"本地日线仅 {bar_count} 根（CYQ 估算需 ≥5 根），无法估算筹码"
+                        if bar_count
+                        else "本地日线仓库无该股数据（0 根），无法估算筹码"
+                    )
+                logger.debug(f"[筹码估算] {stock_code} 本地K线不足（{bar_count} 根），跳过估算")
                 return None
 
-            # 构建价格与换手率序列
-            closes = []
-            turnovers = []
-            for bar in bars:
-                c = getattr(bar, "close", None) or getattr(bar, "closing_price", None)
-                t = getattr(bar, "turnover_rate", None)
-                if c and c > 0:
-                    closes.append(float(c))
-                    # 若无换手率，用均等权重 (=1)
-                    turnovers.append(float(t) if (t and float(t) > 0) else 1.0)
-
-            if len(closes) < 5:
+            opens, closes, highs, lows, volumes, turnovers = bars
+            result = estimate_cyq_distribution(
+                opens, closes, highs, lows, volumes, turnovers=turnovers,
+            )
+            if result is None:
+                if reason_out is not None:
+                    reason_out["reason"] = "本地日线价格区间无效，无法估算筹码"
+                logger.debug(f"[筹码估算] {stock_code} 价格区间无效，跳过估算")
                 return None
+            yrange, xdata, total_chips = result
+            accuracy = max(0.01, (yrange[-1] - yrange[0]) / (max(1, len(yrange)) - 1))
+            minprice = yrange[0]
+            current_price = closes[-1]
 
-            closes_arr = np.array(closes)
-            weights_arr = np.array(turnovers)
-            weights_arr = weights_arr / weights_arr.sum()  # 归一化
+            # 获利比例：现价以下（≤现价）的筹码占比（东财 getBenefitPart）
+            profit_ratio = sum(
+                x for i, x in enumerate(xdata) if minprice + i * accuracy <= current_price
+            ) / total_chips
 
-            # 加权平均成本
-            avg_cost = float(np.dot(closes_arr, weights_arr))
-            current_price = closes[-1]  # 最新收盘价
-
-            # 估算获利比例：成本低于当前价的加权筹码量
-            profit_mask = closes_arr <= current_price
-            profit_ratio = float(weights_arr[profit_mask].sum())
-
-            # 估算集中度（90%、70%）：按加权标准差近似
-            # concentration = (high - low) / avg_cost
-            price_std = float(np.sqrt(np.dot(weights_arr, (closes_arr - avg_cost) ** 2)))
-            concentration_90 = min(1.0, float(2 * price_std / avg_cost)) if avg_cost > 0 else 0.5
-            concentration_70 = min(1.0, float(1.4 * price_std / avg_cost)) if avg_cost > 0 else 0.4
-
-            cost_90_low = max(0.0, avg_cost - price_std)
-            cost_90_high = avg_cost + price_std
-            cost_70_low = max(0.0, avg_cost - 0.7 * price_std)
-            cost_70_high = avg_cost + 0.7 * price_std
+            # 中位成本 / 90% / 70% 区间与集中度（东财 computePercentChips）
+            avg_cost = _cyq_get_cost_by_chip(xdata, yrange, accuracy, minprice, total_chips * 0.5)
+            cost_90_low = _cyq_get_cost_by_chip(xdata, yrange, accuracy, minprice, total_chips * 0.05)
+            cost_90_high = _cyq_get_cost_by_chip(xdata, yrange, accuracy, minprice, total_chips * 0.95)
+            cost_70_low = _cyq_get_cost_by_chip(xdata, yrange, accuracy, minprice, total_chips * 0.15)
+            cost_70_high = _cyq_get_cost_by_chip(xdata, yrange, accuracy, minprice, total_chips * 0.85)
+            concentration_90 = 0.0 if (cost_90_low + cost_90_high) == 0 else \
+                (cost_90_high - cost_90_low) / (cost_90_low + cost_90_high)
+            concentration_70 = 0.0 if (cost_70_low + cost_70_high) == 0 else \
+                (cost_70_high - cost_70_low) / (cost_70_low + cost_70_high)
 
             chip = ChipDistribution(
                 code=stock_code,
                 date=str(today),
                 source="estimated_from_kline",
-                profit_ratio=round(profit_ratio, 4),
-                avg_cost=round(avg_cost, 2),
-                cost_90_low=round(cost_90_low, 2),
-                cost_90_high=round(cost_90_high, 2),
-                concentration_90=round(concentration_90, 4),
-                cost_70_low=round(cost_70_low, 2),
-                cost_70_high=round(cost_70_high, 2),
-                concentration_70=round(concentration_70, 4),
+                profit_ratio=round(min(1.0, max(0.0, profit_ratio)), 4),
+                avg_cost=round(float(avg_cost), 2),
+                cost_90_low=round(float(cost_90_low), 2),
+                cost_90_high=round(float(cost_90_high), 2),
+                concentration_90=round(float(concentration_90), 4),
+                cost_70_low=round(float(cost_70_low), 2),
+                cost_70_high=round(float(cost_70_high), 2),
+                concentration_70=round(float(concentration_70), 4),
                 main_force_trend="neutral",
-                main_force_desc="本地K线估算筹码，未含主力资金明细，动向中性",
+                main_force_desc=(
+                    "东方财富同款CYQ算法基于本地日线仓库估算（真实换手率衰减），"
+                    "未含主力资金明细，动向中性"
+                    + (
+                        f"；仅 {len(closes)} 根日线，样本偏少、估算精度有限"
+                        if len(closes) < 60
+                        else ""
+                    )
+                ),
                 main_force_score=0.0,
             )
             logger.info(
-                f"[筹码估算] {stock_code} 本地K线估算成功（{len(closes)}根K线）: "
+                f"[筹码估算] {stock_code} 本地K线估算成功（{len(closes)}根K线, 东财CYQ算法）: "
                 f"获利比例={chip.profit_ratio:.1%}, 平均成本={chip.avg_cost}, "
-                f"90%集中度={chip.concentration_90:.2%}"
+                f"90%区间=[{chip.cost_90_low},{chip.cost_90_high}], 90%集中度={chip.concentration_90:.2%}"
             )
             return chip
         except Exception as e:
+            if reason_out is not None:
+                reason_out["reason"] = f"本地筹码估算异常：{e}"
             logger.debug(f"[筹码估算] {stock_code} 本地估算失败（fail-open）: {e}")
             return None
 

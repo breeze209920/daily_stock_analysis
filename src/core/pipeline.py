@@ -95,6 +95,7 @@ from src.services.run_diagnostics import (
 from src.services.social_sentiment_service import SocialSentimentService
 from src.stock_analyzer import StockTrendAnalyzer, TrendAnalysisResult
 from src.storage import get_db
+from src.utils.sniper_points import derive_sniper_points
 
 logger = logging.getLogger(__name__)
 
@@ -2420,21 +2421,49 @@ class StockAnalysisPipeline:
             if not isinstance(sniper_points, dict):
                 sniper_points = {}
                 battle["sniper_points"] = sniper_points
-            if self._is_agent_field_missing(sniper_points.get("stop_loss"), scalar=True):
-                sniper_points["stop_loss"] = self._stop_loss_fallback_from_trend(
-                    trend_result,
-                    report_language,
-                )
+            for key, fallback in self._sniper_points_from_trend(
+                trend_result,
+                report_language,
+            ).items():
+                if self._is_agent_field_missing(sniper_points.get(key), scalar=True):
+                    sniper_points[key] = fallback
 
     @staticmethod
     def _stop_loss_fallback_from_trend(
         trend_result: Optional[TrendAnalysisResult],
         report_language: str,
     ) -> Any:
-        levels = getattr(trend_result, "support_levels", None) if trend_result else None
-        if levels:
-            return levels[0]
-        return get_placeholder_text(report_language)
+        return StockAnalysisPipeline._sniper_points_from_trend(
+            trend_result,
+            report_language,
+        ).get("stop_loss") or get_placeholder_text(report_language)
+
+    @staticmethod
+    def _sniper_points_from_trend(
+        trend_result: Optional[TrendAnalysisResult],
+        report_language: str,
+    ) -> Dict[str, Any]:
+        """从趋势支撑压力 + ATR 生成四类可执行点位。"""
+        placeholder = get_placeholder_text(report_language)
+        if trend_result is None:
+            return {
+                "ideal_buy": placeholder,
+                "secondary_buy": placeholder,
+                "stop_loss": placeholder,
+                "take_profit": placeholder,
+            }
+
+        derived = derive_sniper_points(
+            current_price=getattr(trend_result, "current_price", None),
+            atr=getattr(trend_result, "atr", None),
+            ma20=getattr(trend_result, "ma20", None),
+            support_levels=getattr(trend_result, "support_levels", None),
+            resistance_levels=getattr(trend_result, "resistance_levels", None),
+        )
+        return {
+            key: derived.get(key) if derived.get(key) is not None else placeholder
+            for key in ("ideal_buy", "secondary_buy", "stop_loss", "take_profit")
+        }
 
     @staticmethod
     def _apply_trend_fallback(
@@ -2922,20 +2951,6 @@ class StockAnalysisPipeline:
                 seen_titles.add(t)
                 return False
 
-            # --- 动态资讯增强：实时获取个股及 AI 行业动态 ---
-            try:
-                # 实时抓取个股动态和最新消息，使用布尔逻辑组合查询以减少网络请求
-                dynamic_items = service.search_dynamic_news(f"{stock_name} (AI OR 最新消息 OR 重大突破 OR 业绩)", limit=6)
-                for item in dynamic_items:
-                    url = str(item.get("url") or "")
-                    title = str(item.get("title") or "")
-                    if url and url not in seen_urls:
-                        if not is_duplicate_title(title):
-                            seen_urls.add(url)
-                            collected.append(item)
-            except Exception as exc:
-                logger.warning("动态个股资讯抓取失败（fail-open）: %s", exc)
-
             symbol_filters = [
                 {"scope_type": "symbol", "scope_value": scope_value, "market": market}
                 for scope_value in _symbol_scope_lookup_values(code, market)
@@ -2954,6 +2969,25 @@ class StockAnalysisPipeline:
                         break
                 if len(collected) >= limit:
                     break
+
+            # 动态外部资讯只用于补足空位：先保留本地持久化、按个股范围校验过的证据，
+            # 避免泛化搜索结果挤掉已落库的确定性资讯。
+            if len(collected) < limit:
+                try:
+                    dynamic_items = service.search_dynamic_news(
+                        f"{stock_name} (AI OR 最新消息 OR 重大突破 OR 业绩)",
+                        limit=limit - len(collected),
+                    )
+                    for item in dynamic_items:
+                        url = str(item.get("url") or "")
+                        title = str(item.get("title") or "")
+                        if url and url not in seen_urls and not is_duplicate_title(title):
+                            seen_urls.add(url)
+                            collected.append(item)
+                            if len(collected) >= limit:
+                                break
+                except Exception as exc:
+                    logger.warning("动态个股资讯抓取失败（fail-open）: %s", exc)
 
             if not collected:
                 return None

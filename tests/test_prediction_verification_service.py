@@ -23,7 +23,14 @@ from src.storage import DatabaseManager, MarketReviewAnalysis, StockPredictionRe
 
 
 @pytest.fixture
-def pv_db():
+def pv_db(monkeypatch):
+    # 隔离本地日线仓库。本文件的用例都用 monkeypatch 注入 DataFetcherManager 来控制日线，
+    # 而 _verify_records_for_code 现已改为「本地 warehouse.duckdb 优先、外部源兜底」——
+    # 若不隔离，真实仓库（含全市场 160 根日线）会绕过注入点，使这些用例失去确定性
+    # （例如「record_date 之后只有 1 个交易日」的构造会被真实日线淹没）。
+    # 这里用项目既有的覆盖变量把仓库指向不存在的文件，强制回落被注入的取数器，
+    # 从而保持用例原本「日线完全由 fixture 控制」的语义；断言不变。
+    monkeypatch.setenv("MARKET_QUANT_WAREHOUSE_PATH", "/nonexistent/warehouse.duckdb")
     DatabaseManager.reset_instance()
     Config.reset_instance()
     db = DatabaseManager(db_url="sqlite:///:memory:")

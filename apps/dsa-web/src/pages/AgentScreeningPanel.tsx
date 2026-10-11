@@ -17,6 +17,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useMarketColor } from '../hooks';
 import { StockKLineDrawer } from '../components/charts/StockKLineDrawer';
 import useSWR, { mutate } from 'swr';
+import { fetchEventSource } from '@microsoft/fetch-event-source';
 
 const MODEL_OPTIONS = [
   { value: 'auto', label: '系统默认（自动分配）' },
@@ -477,7 +478,12 @@ export const AgentScreeningPanel: React.FC = () => {
     setPolling(true);
     let retryCount = 0;
     const MAX_RETRIES = 5;
-    let eventSource: EventSource | null = null;
+    // 鉴权恢复（刷新会话）尝试上限：用尽后停止重连，交由全局鉴权流程引导登录
+    const MAX_AUTH_RECOVERIES = 1;
+    let authRecoveryCount = 0;
+    let abortController: AbortController | null = null;
+    // 任务进入终态后置位：避免服务端正常结束流（onclose）时再触发重连
+    let terminated = false;
     // SSE 重试耗尽后降级为轮询：服务重启期间旧进程仍接受连接但线程池已关闭，
     // 会连续抛 "cannot schedule new futures after shutdown"，长连接必然失败；
     // 而任务本身仍在后端继续执行，降级轮询可自动恢复，无需用户刷新页面。
@@ -489,14 +495,15 @@ export const AgentScreeningPanel: React.FC = () => {
     let disposed = false;
 
     const stopAll = () => {
-      eventSource?.close();
-      eventSource = null;
+      abortController?.abort();
+      abortController = null;
       if (pollTimer !== null) { clearTimeout(pollTimer); pollTimer = null; }
       if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
     };
 
     // 终态统一处理：SSE 与轮询两条路径共用，保证行为一致
     const handleTerminal = (data: ScreeningTaskStatus) => {
+      terminated = true;
       setTaskStatus(data);
       stopAll();
       setPolling(false);
@@ -534,50 +541,109 @@ export const AgentScreeningPanel: React.FC = () => {
       pollTimer = window.setTimeout(poll, POLL_INTERVAL_MS);
     };
 
+    // 退避重试耗尽后降级轮询（终态或已销毁时不再触发）
+    const scheduleRetryOrPoll = () => {
+      if (disposed || terminated) return;
+      if (retryCount < MAX_RETRIES) {
+        retryCount++;
+        // 指数退避重试: 1s, 2s, 4s...
+        const delay = Math.min(1000 * Math.pow(2, retryCount - 1), 8000);
+        retryTimer = window.setTimeout(connect, delay);
+      } else {
+        setActionError('实时连接中断，已自动切换为轮询（任务仍在后台继续）');
+        poll();
+      }
+    };
+
     const connect = () => {
+      if (disposed || terminated) return;
       const baseUrl = API_BASE_URL || '';
-      eventSource = new EventSource(`${baseUrl}/api/v1/screening/tasks/${activeTaskId}/stream`);
+      const controller = new AbortController();
+      abortController = controller;
+      let authFailed = false;
 
-      eventSource.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data) as ScreeningTaskStatus;
-          setTaskStatus(data);
-          // stopped 和 failed 都属于终止状态
-          if (data.status === 'completed' || data.status === 'failed' || data.status === 'stopped') {
-            handleTerminal(data);
+      void fetchEventSource(`${baseUrl}/api/v1/screening/tasks/${activeTaskId}/stream`, {
+        method: 'GET',
+        headers: { Accept: 'text/event-stream' },
+        signal: controller.signal,
+        // 页签隐藏时保持连接，避免误判断流（与 useTaskStream 一致）
+        openWhenHidden: true,
+        onopen(response) {
+          if (response.ok && response.headers.get('content-type')?.includes('text/event-stream')) {
+            // 连接健康：重置鉴权恢复计数，允许后续再次会话失时效恢复一次
+            authRecoveryCount = 0;
+            return;
           }
-        } catch (err) {
-          console.error('Failed to parse SSE data', err);
-        }
-      };
-
-      eventSource.onerror = (err) => {
-        // Chrome 扩展消息通道关闭或网络波动可能触发此回调，先小重试几次；
-        // 重试耗尽后不再要求用户刷新页面，而是降级轮询继续跟踪任务。
-        console.warn('[Screening] SSE error, will retry if task still active', err);
-        eventSource?.close();
-        eventSource = null;
-
-        if (retryCount < MAX_RETRIES) {
-          retryCount++;
-          // 指数退避重试: 1s, 2s, 4s...
-          const delay = Math.min(1000 * Math.pow(2, retryCount - 1), 8000);
-          retryTimer = window.setTimeout(connect, delay);
-        } else {
-          setActionError('实时连接中断，已自动切换为轮询（任务仍在后台继续）');
-          poll();
-        }
-      };
-
-      eventSource.addEventListener('auth_required', () => {
-        stopAll();
-        setPolling(false);
-        void refreshPlatformSession().then((recovered) => {
-          if (recovered && !disposed) {
-            setPolling(true);
-            connect();
+          if (response.status === 401 || response.status === 403) {
+            authFailed = true;
           }
-        });
+          throw new Error(`SSE connection failed: ${response.status}`);
+        },
+        onmessage(msg) {
+          // 服务端首帧 padding 注释会产生空消息，直接忽略
+          if (!msg.data) return;
+          if (msg.event === 'error') {
+            // 服务端明确报错（如任务不存在）属确定性故障：立即停止跟踪，不再重试
+            console.warn('[Screening] SSE server error event', msg.data);
+            let detail = msg.data;
+            try {
+              detail = (JSON.parse(msg.data) as { error?: string })?.error ?? msg.data;
+            } catch {
+              // 解析失败则保留原始文本
+            }
+            terminated = true;
+            stopAll();
+            setPolling(false);
+            setActionError(`任务状态推送失败：${detail}`);
+            return;
+          }
+          try {
+            const data = JSON.parse(msg.data) as ScreeningTaskStatus;
+            setTaskStatus(data);
+            // stopped 和 failed 都属于终止状态
+            if (data.status === 'completed' || data.status === 'failed' || data.status === 'stopped') {
+              handleTerminal(data);
+            }
+          } catch (err) {
+            console.error('Failed to parse SSE data', err);
+          }
+        },
+        onclose() {
+          // 服务端正常结束流（终态 break）：非终态时按既有策略重连
+          if (abortController === controller) abortController = null;
+          scheduleRetryOrPoll();
+        },
+        onerror(err) {
+          if (abortController === controller) abortController = null;
+          if (authFailed) {
+            authFailed = false;
+            stopAll();
+            setPolling(false);
+            if (authRecoveryCount >= MAX_AUTH_RECOVERIES) {
+              // 刷新会话后仍被判未授权：停止重连，由全局鉴权流程引导重新登录
+              setActionError('登录状态已失效，请重新登录');
+              throw err;
+            }
+            authRecoveryCount++;
+            // 尝试刷新会话后重连；刷新失败时 AuthProvider 会驱动路由跳登录
+            void refreshPlatformSession().then((recovered) => {
+              if (recovered && !disposed && !terminated) {
+                setPolling(true);
+                connect();
+              }
+            });
+            // 抛出以阻止 fetchEventSource 内置重试
+            throw err;
+          }
+          // Chrome 扩展消息通道关闭或网络波动可能触发此回调，先小重试几次；
+          // 重试耗尽后不再要求用户刷新页面，而是降级轮询继续跟踪任务。
+          console.warn('[Screening] SSE error, will retry if task still active', err);
+          scheduleRetryOrPoll();
+          // 抛出以阻止 fetchEventSource 内置重试，改由本组件的退避/降级策略接管
+          throw err;
+        },
+      }).catch(() => {
+        // onopen/onerror 已处理重连与降级，这里吞掉 reject 避免未捕获的 Promise 异常
       });
     };
 

@@ -16,6 +16,10 @@ export interface OutlookDimension {
   summary: string;
   impact: OutlookImpact;
   available: boolean;
+  /** 该维度在「方向分」里的基础权重（0 表示只展示、不计入方向分）。 */
+  weight: number;
+  /** 是否计入方向分：波动/成交额/估值是风险与质量标签，与次日方向无关，故不计分。 */
+  counted: boolean;
 }
 
 export interface ShortTermOutlook {
@@ -65,6 +69,11 @@ export interface OutlookMarketStandard {
 export interface StockOutlook {
   asOf: string;
   completeness: number;
+  /** 方向分实际用到的权重覆盖率（0-100）：只统计「计权维度」里已有数据的那些。 */
+  directionCoverage: number;
+  /** 参与方向计算的维度数 / 计权维度总数。 */
+  usableDimensionCount: number;
+  countedDimensionCount: number;
   dimensions: OutlookDimension[];
   shortTerm: ShortTermOutlook;
   longTerm: LongTermOutlook;
@@ -87,6 +96,17 @@ interface BuildStockOutlookInput {
   marketQuant?: MarketQuantStockDetail;
   currentPrice?: number;
   changePct?: number;
+  // ── 以下为「打通缺失维度」补的外部数据源（都可用真实接口填；缺则保持未覆盖并降权）──
+  /** 交易所/东财行业名，用于把行业热力图的当日涨跌对到该股所属行业 */
+  industryName?: string;
+  /** 行业名 → 当日等权涨跌幅（%），来自「行业热力图」 */
+  industryChanges?: Record<string, number>;
+  /** 实时换手率（%） */
+  turnoverRate?: number;
+  /** 实时估值：PE / PB / ROE(%) */
+  fundamentals?: { pe?: number; pb?: number; roe?: number };
+  /** 新闻信号：影响分（-1..1）、条数、立场文案 */
+  newsSignal?: { impact?: number; count?: number; stance?: string; explanation?: string };
 }
 
 type AnyRecord = Record<string, any>;
@@ -146,6 +166,7 @@ function dimension(
   value: string,
   summary: string,
   available = true,
+  weight = 0,
 ): OutlookDimension {
   const normalized = clamp(Math.round(score));
   return {
@@ -156,6 +177,8 @@ function dimension(
     summary,
     impact: impactFromScore(normalized),
     available,
+    weight,
+    counted: weight > 0,
   };
 }
 
@@ -240,6 +263,7 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
     realtime.turnover_rate,
     trend.turnover_result?.turnover_rate,
     marketQuantStock.turnoverRate,
+    input.turnoverRate,
   );
   const amountYiFromMarketQuant = asNumber(marketQuantStock.amountYi);
   const amount = asNumber(
@@ -256,9 +280,9 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
   );
   const profitRatio = asNumber(chip.profit_ratio, chipStructure.profit_ratio);
   const concentration = asNumber(chip.concentration_90, chipStructure.concentration);
-  const pe = asNumber(valuation.pe_ratio, realtime.pe_ratio, fundData.pe_ttm);
-  const pb = asNumber(valuation.pb_ratio, realtime.pb_ratio, fundData.pb);
-  const roe = asNumber(fundamental.growth?.data?.roe, fundData.roe);
+  const pe = asNumber(input.fundamentals?.pe, valuation.pe_ratio, realtime.pe_ratio, fundData.pe_ttm);
+  const pb = asNumber(input.fundamentals?.pb, valuation.pb_ratio, realtime.pb_ratio, fundData.pb);
+  const roe = asNumber(input.fundamentals?.roe, fundamental.growth?.data?.roe, fundData.roe);
   const roeValue = roe && Math.abs(roe) <= 1 ? roe * 100 : roe;
 
   const trendBase = asNumber(
@@ -315,6 +339,16 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
     + (/利好|增长|突破|中标|增持|positive|bullish/i.test(newsText) ? 8 : 0)
     - (/利空|减持|下滑|亏损|处罚|risk|bearish/i.test(newsText) ? 8 : 0),
   );
+  // 报告内没有消息面时，用 /news-link 的个股新闻信号兜底（影响分 -1..1 或立场文案），
+  // 把「新闻情绪」从"未覆盖"变成真实读数；仍无信号则保持未覆盖并降权。
+  const externalNews = input.newsSignal;
+  const externalStanceScore = externalNews?.stance === '偏多关注' ? 62 : externalNews?.stance === '偏空警惕' ? 38 : undefined;
+  const externalNewsScore = externalNews?.impact !== undefined && Number.isFinite(externalNews.impact)
+    ? clamp(50 + externalNews.impact * 40)
+    : externalStanceScore;
+  const hasInternalNews = positiveNews + negativeNews > 0 || Boolean(newsText);
+  const resolvedNewsScore = hasInternalNews ? newsScore : (externalNewsScore ?? 50);
+  const resolvedNewsAvailable = newsAvailable || (externalNews?.count ?? 0) > 0 || externalNewsScore !== undefined;
 
   const boardNames = new Set(
     (Array.isArray(fundamental.belong_boards) ? fundamental.belong_boards : [])
@@ -332,6 +366,19 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
   const sectorScore = matchedSectorPct.length > 0
     ? clamp(50 + matchedSectorPct.reduce((sum, pct) => sum + pct, 0) / matchedSectorPct.length * 6)
     : scoreFromText(sectorText, /领涨|强势|景气|龙头|bullish/i, /领跌|弱势|承压|下行|bearish/i);
+
+  // 行业热力图兜底：报告未带 sectorRankings 时，用「行业热力图」里该股所属行业的当日涨跌补上，
+  // 与个股栏分类 chip 同源（同一接口、同一刷新节奏），两处读同一种红绿。
+  const industryName = textOf(input.industryName, sectorText);
+  const industryChanges = input.industryChanges ?? {};
+  const matchedIndustry = industryName
+    ? Object.keys(industryChanges).find((name) => name && (name === industryName || name.includes(industryName) || industryName.includes(name)))
+    : undefined;
+  const heatmapSectorPct = matchedIndustry !== undefined ? industryChanges[matchedIndustry] : undefined;
+  const resolvedSectorScore = matchedSectorPct.length === 0 && heatmapSectorPct !== undefined
+    ? clamp(50 + heatmapSectorPct * 6)
+    : sectorScore;
+  const resolvedSectorAvailable = sectorAvailable || heatmapSectorPct !== undefined;
 
   const volatilityScore = amplitude === undefined
     ? 50
@@ -397,11 +444,28 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
   const momentum5 = asNumber(trend.momentum_5, marketSnapshot.momentum_5, marketMomentum(5));
   const momentum20 = asNumber(trend.momentum_20, marketSnapshot.momentum_20, marketMomentum(20));
   const momentum60 = asNumber(trend.momentum_60, marketSnapshot.momentum_60);
+  // 相对位置口径（替换原「过去涨幅」口径）。
+  // 原实现用 20/60 日累计涨幅，基准常落在加速段的涨停柱上——实测 601086 的 20 日基准是 9/3 涨停收 12.21
+  // （14.94/12.21 = +22.36%），于是在见顶回撤 −31% 之后仍给出「看多」读数，与次日方向负相关。
+  // 改为「当前价在近 20 日区间的位置 + 距 60 日高点回撤」：位置越低、回撤越深，分数越低。
+  const recentCloses = marketPriceCloses.slice(-60);
+  const windowCloses = recentCloses.slice(-20);
+  const latestClose = marketPriceCloses.length ? marketPriceCloses[marketPriceCloses.length - 1] : undefined;
+  const rangeHigh = windowCloses.length ? Math.max(...windowCloses) : undefined;
+  const rangeLow = windowCloses.length ? Math.min(...windowCloses) : undefined;
+  const rangeSpan = rangeHigh !== undefined && rangeLow !== undefined ? rangeHigh - rangeLow : 0;
+  const rangePosition = latestClose !== undefined && rangeSpan > 0 && rangeLow !== undefined
+    ? clamp((latestClose - rangeLow) / rangeSpan, 0, 1)
+    : undefined;
+  const peakClose = recentCloses.length ? Math.max(...recentCloses) : undefined;
+  const drawdownPct = latestClose !== undefined && peakClose !== undefined && peakClose > 0
+    ? (latestClose / peakClose - 1) * 100
+    : undefined;
   const performanceScore = clamp(
-    50
-    + (momentum5 ?? 0) * 1.2
-    + (momentum20 ?? 0) * 0.8
-    + (momentum60 ?? 0) * 0.45,
+    rangePosition !== undefined
+      ? 50 + (rangePosition - 0.5) * 40 + (drawdownPct ?? 0) * 0.3
+      // 没有区间数据时退回 20 日涨跌的弱化近似，避免该维度凭空消失
+      : 50 + (momentum20 ?? 0) * 0.4,
   );
 
   const dimensions: OutlookDimension[] = [
@@ -411,6 +475,8 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
       technicalScore,
       textOf(maText, `量化分 ${Math.round(trendBase)}`),
       textOf(oscillator.oscillator_meaning, trend.macd_signal, '均线与震荡指标综合判断'),
+      true,
+      0.26,
     ),
     dimension(
       'volume',
@@ -419,6 +485,7 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
       volumeRatio !== undefined ? `量比 ${volumeRatio.toFixed(2)}` : '数据未覆盖',
       changePct >= 0 ? '量价配合情况' : '放量下跌风险',
       volumeRatio !== undefined,
+      0.16,
     ),
     dimension(
       'turnover',
@@ -427,6 +494,7 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
       turnoverRate !== undefined ? `${turnoverRate.toFixed(2)}%` : '数据未覆盖',
       turnoverRate !== undefined && turnoverRate > 15 ? '交易过热，波动风险升高' : '衡量筹码活跃度与流动性',
       turnoverRate !== undefined,
+      0.10,
     ),
     dimension(
       'capital',
@@ -435,22 +503,42 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
       mainNetPct !== undefined ? `主力净流入 ${mainNetPct.toFixed(2)}%` : '数据未覆盖',
       mainNetPct === undefined ? '资金流源缺失，按中性处理' : mainNetPct >= 0 ? '主力资金偏流入' : '主力资金偏流出',
       capitalAvailable,
+      0.18,
     ),
     dimension(
       'news',
       '新闻情绪',
-      newsScore,
-      positiveNews + negativeNews > 0 ? `利好 ${positiveNews} / 风险 ${negativeNews}` : '数据未覆盖',
-      textOf(intelligence.sentiment_summary, '消息面影响按中性处理'),
-      newsAvailable,
+      resolvedNewsScore,
+      hasInternalNews
+        ? `利好 ${positiveNews} / 风险 ${negativeNews}`
+        : externalNews?.count
+          ? `近讯 ${externalNews.count} 条 · ${textOf(externalNews.stance, '观望')}`
+          : '数据未覆盖',
+      textOf(
+        intelligence.sentiment_summary,
+        externalNews?.explanation,
+        externalNewsScore !== undefined ? '个股新闻信号按影响打分' : undefined,
+        '消息面影响按中性处理',
+      ),
+      resolvedNewsAvailable,
+      0.10,
     ),
     dimension(
       'sector',
       '行业板块',
-      sectorScore,
-      matchedSectorPct.length > 0 ? `关联板块均幅 ${(matchedSectorPct.reduce((a, b) => a + b, 0) / matchedSectorPct.length).toFixed(2)}%` : textOf(sectorText, '数据未覆盖'),
-      matchedSectorPct.length > 0 ? '关联板块相对市场强弱' : '行业表现与板块联动',
-      sectorAvailable,
+      resolvedSectorScore,
+      matchedSectorPct.length > 0
+        ? `关联板块均幅 ${(matchedSectorPct.reduce((a, b) => a + b, 0) / matchedSectorPct.length).toFixed(2)}%`
+        : heatmapSectorPct !== undefined
+          ? `${textOf(matchedIndustry, industryName)} 当日 ${heatmapSectorPct >= 0 ? '+' : ''}${heatmapSectorPct.toFixed(2)}%（热力图）`
+          : textOf(sectorText, '数据未覆盖'),
+      matchedSectorPct.length > 0
+        ? '关联板块相对市场强弱'
+        : heatmapSectorPct !== undefined
+          ? '行业热力图同源口径：红涨绿跌'
+          : '行业表现与板块联动',
+      resolvedSectorAvailable,
+      0.10,
     ),
     dimension(
       'volatility',
@@ -459,6 +547,7 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
       amplitude !== undefined ? `振幅 ${amplitude.toFixed(2)}%` : '数据未覆盖',
       amplitude !== undefined && amplitude > 8 ? '波动偏高，仓位应更保守' : '波动率处于可控区间',
       amplitude !== undefined,
+      0,
     ),
     dimension(
       'liquidity',
@@ -467,14 +556,24 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
       amountYi !== undefined ? `${amountYi.toFixed(2)} 亿元` : '数据未覆盖',
       amountYi !== undefined && amountYi < 0.3 ? '成交额偏低，流动性风险较高' : '衡量资金承载能力与交易活跃度',
       amountYi !== undefined,
+      0,
     ),
     dimension(
       'performance',
-      '收益表现',
+      '相对位置',
       performanceScore,
-      momentum20 !== undefined ? `20日 ${momentum20 >= 0 ? '+' : ''}${momentum20.toFixed(2)}%` : '数据未覆盖',
-      textOf((momentum5 ?? 0) >= 0 ? '短线动量保持正向' : '短线动量仍偏弱', '历史收益表现'),
-      momentum5 !== undefined || momentum20 !== undefined || momentum60 !== undefined,
+      rangePosition !== undefined
+        ? `20日区间 ${Math.round(rangePosition * 100)}% · 距60日高 ${(drawdownPct ?? 0).toFixed(1)}%`
+        : momentum20 !== undefined ? `20日 ${momentum20 >= 0 ? '+' : ''}${momentum20.toFixed(2)}%` : '数据未覆盖',
+      textOf(
+        rangePosition !== undefined
+          ? `${rangePosition < 0.34 ? '位于近 20 日区间下沿' : rangePosition > 0.66 ? '位于近 20 日区间上沿' : '位于近 20 日区间中部'}，距 60 日高点回撤 ${Math.abs(drawdownPct ?? 0).toFixed(1)}%`
+          : undefined,
+        (momentum5 ?? 0) >= 0 ? '短线动量保持正向' : '短线动量仍偏弱',
+        '历史收益表现',
+      ),
+      rangePosition !== undefined || momentum5 !== undefined || momentum20 !== undefined || momentum60 !== undefined,
+      0.10,
     ),
     dimension(
       'valuation',
@@ -485,6 +584,7 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
         : '数据未覆盖',
       valuationAvailable ? '估值与盈利质量综合判断' : '基本面数据缺失，按中性处理',
       valuationAvailable,
+      0,
     ),
   ];
 
@@ -492,20 +592,32 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
   const completeness = Math.round(availableCount / dimensions.length * 100);
   const dimensionScore = (key: string) => dimensions.find((item) => item.key === key)?.score ?? 50;
 
-  const shortScore = clamp(
-    dimensionScore('technical') * 0.26
-    + dimensionScore('volume') * 0.16
-    + dimensionScore('capital') * 0.18
-    + dimensionScore('news') * 0.10
-    + dimensionScore('sector') * 0.10
-    + dimensionScore('volatility') * 0.08
-    + dimensionScore('liquidity') * 0.12,
-  );
+  // ── 方向分：只在「计权且已有数据」的维度上按权重归一化 ──
+  // 旧实现把缺失维度塞成 50 分再按固定权重加权 —— 等于让空白也投票：实测 601086 有 5/10 维度空白，
+  // 权重 0.38 被 50 分填满，总分必然被拽回 50（"看起来不表态"，其实是没说话）。
+  // 同时把「价格波动 / 成交金额 / 估值质量」移出方向分（它们是风险、流动性与质量标签，与次日方向无关）。
+  const countedDims = dimensions.filter((item) => item.counted);
+  const usableDims = countedDims.filter((item) => item.available && item.weight > 0);
+  const usableWeight = usableDims.reduce((sum, item) => sum + item.weight, 0);
+  const totalCountedWeight = countedDims.reduce((sum, item) => sum + item.weight, 0);
+  const directionCoverage = totalCountedWeight > 0 ? Math.round(usableWeight / totalCountedWeight * 100) : 0;
+  const shortScore = usableWeight > 0
+    ? clamp(usableDims.reduce((sum, item) => sum + item.score * item.weight, 0) / usableWeight)
+    : 50;
+  // 次日上涨概率是否参与「成功概率」融合评分。
+  // 2026-10-06 置 false：1 日回测（100 只 / 792 条）显示 next_day_prob_up 与实际上涨几乎零相关
+  // （r ≈ -0.02，且高概率档实际上涨率反而更低），故停止其数值影响，
+  // 改用原代码在「字段缺失」时的中性基线（50 * 0.30）。
+  // 采用开关而非删除以保留回滚能力；置 true 即可恢复原 0.45 权重。
+  const USE_KRONOS_NEXT_DAY_PROB_IN_SCORE = false;
   const nextDayProbability = asNumber(input.kronosForecast?.nextDayProbUp);
   const blendedSuccessProbability = clamp(
     (0.55 + (shortScore - 50) / 100) * 70
-    + (nextDayProbability !== undefined ? nextDayProbability * 0.45 : 50 * 0.30)
-    + completeness * 0.08,
+    + (USE_KRONOS_NEXT_DAY_PROB_IN_SCORE && nextDayProbability !== undefined
+      ? nextDayProbability * 0.45
+      : 50 * 0.30)
+    // 用「方向维覆盖度」而非全维度覆盖度：涨停/波动等标签维不该抬高方向概率
+    + directionCoverage * 0.08,
     8,
     92,
   );
@@ -588,7 +700,8 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
       : undefined,
     `技术${technicalScore >= 58 ? '偏强' : technicalScore <= 42 ? '偏弱' : '中性'}（${Math.round(technicalScore)}）`,
     volumeRatio !== undefined ? `量比 ${volumeRatio.toFixed(2)}` : undefined,
-    nextDayProbability !== undefined ? `Kronos 次日上涨概率 ${nextDayProbability.toFixed(0)}%` : undefined,
+    // 「Kronos 次日上涨概率 X%」文案已下线：1 日回测显示该字段与实际上涨几乎零相关。
+    // 注：nextDayProbability 仍参与 shortScore 的数值计算，此处仅移除展示文案。
     sectorAvailable ? `板块评分 ${Math.round(sectorScore)}` : undefined,
   ], '等待更多实时数据确认');
   const longReasons = mergeReasons([
@@ -625,6 +738,9 @@ export function buildStockOutlook(input: BuildStockOutlookInput): StockOutlook {
   return {
     asOf: textOf(snapshot.market_phase_summary?.market_local_time, raw.created_at, new Date().toISOString()),
     completeness,
+    directionCoverage,
+    usableDimensionCount: usableDims.length,
+    countedDimensionCount: countedDims.length,
     dimensions,
     shortTerm: {
       score: Math.round(shortScore),

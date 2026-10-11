@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
@@ -45,12 +46,53 @@ MEDIUM_VERIFY_HORIZON = 10
 # 反向偏离判定阈值：预测方向与真实走势显著相反（%）时计入「反向偏离」，
 # 用于门禁监控（反向偏离率较基线上升 >2pp 即判定劣化）
 REVERSE_DEVIATION_PCT = 3.0
+# 「震荡」命中口径：
+#   - "market_median"：跑赢同期全市场收益中位数（相对基准，随机标的理论命中率≈50%）
+#   - "absolute"：|未来收益| <= 1%（旧口径，仅在基准不可用时回退）
+OSCILLATION_BASIS_MARKET_MEDIAN = "market_median"
+OSCILLATION_BASIS_ABSOLUTE = "absolute"
+# 旧绝对口径的震荡带（±%）
+OSCILLATION_ABSOLUTE_BAND_PCT = 1.0
+
+# 预测分值分档（区分度单调性检验用）。边界按重归一化后的分值（-1~1）设定：
+# 技术面归一化 (score-50)/50，在 A 股常见评分区间 30-70 下取值约 ±0.4，
+# 故 ±0.05 / ±0.15 足以把「弱信号」与「强信号」分开。
+SCORE_BUCKETS: Tuple[Tuple[str, float, float], ...] = (
+    ("≤-0.15", -1.0001, -0.15),
+    ("-0.15~-0.05", -0.15, -0.05),
+    ("-0.05~0.05", -0.05, 0.05),
+    ("0.05~0.15", 0.05, 0.15),
+    (">0.15", 0.15, 1.0001),
+)
 # 调度配置
 PRED_VERIFY_ENABLED_ENV = "PRED_VERIFY_ENABLED"
 PRED_VERIFY_START_TIME_ENV = "PRED_VERIFY_START_TIME"
 PRED_VERIFY_END_TIME_ENV = "PRED_VERIFY_END_TIME"
 DEFAULT_VERIFY_START_TIME = "15:05"
 DEFAULT_VERIFY_END_TIME = "23:59"
+
+
+def _entry_hit(entry: Any) -> Optional[bool]:
+    """从 ``verify_horizons`` 的单个 horizon 条目取命中标记：True / False / None（无法判定）。
+
+    写入方 :meth:`PredictionVerificationService._verify_records_for_code` 落库的字段是
+    ``{"fwd_return", "hit": bool, "actual_close", "mfe", "mae", "bench_median", "bench_basis"}``，
+    而此前两个读取方（``get_stock_hit_rate`` / ``get_hit_rate_map``）只认
+    ``entry["outcome"] in ("hit", "miss")`` —— 与写入方的 ``hit`` 永不匹配，
+    于是命中率恒为空、``KLinePredictor._recent_hit_rate`` 永远拿不到值。
+    这里统一取值口径，并兼容 ``outcome`` 的历史/外部写法。
+    """
+    if isinstance(entry, dict):
+        hit = entry.get("hit")
+        if isinstance(hit, bool):
+            return hit
+        outcome = entry.get("outcome")
+        if outcome in ("hit", "miss"):
+            return outcome == "hit"
+        return None
+    if entry in ("hit", "miss"):
+        return entry == "hit"
+    return None
 
 
 def _json_default(obj: Any) -> Any:
@@ -63,6 +105,13 @@ class PredictionVerificationService:
     """开盘前综合研判个股预测的方向验证与命中率台账。"""
 
     FETCH_TIMEOUT_SECONDS = 60.0
+    # 结算所需的历史长度（与原实现 ``get_daily_data(days=160)`` 保持一致）
+    HISTORY_DAYS = 160
+    # 复权基准一致性容差：base 与数据源收盘的偏差超过此值即认定「基准不同」。
+    # 相对 0.1% 保证远小于 hit 阈值（FRICTION_COST_PCT=0.0015）；再叠加一个「一个
+    # 最小价格变动 0.01 + 余量」的绝对下限，避免低价股（如 2 元）仅因分位舍入误判。
+    BASIS_TOLERANCE_PCT = 0.001
+    BASIS_TOLERANCE_ABS = 0.011
 
     def __init__(
         self,
@@ -71,6 +120,8 @@ class PredictionVerificationService:
     ):
         self.horizons = tuple(int(h) for h in horizons)
         self.db = db_manager or DatabaseManager.get_instance()
+        # 全市场「按交易日涨跌幅中位数」序列：单次扫描仓库后进程内缓存
+        self._median_series: Optional[List[Tuple[date, float]]] = None
         self._ensure_prediction_columns()
 
     @staticmethod
@@ -286,11 +337,87 @@ class PredictionVerificationService:
             logger.warning("[PredVerify] 查询 %s 快照失败: %s", record_date, exc)
             return False
 
+    # ------------------------------------------------------------------
+    # 震荡基准：同期全市场收益中位数
+    # ------------------------------------------------------------------
+    def _load_market_median_series(self) -> List[Tuple[date, float]]:
+        """加载「按交易日的全市场涨跌幅中位数」序列（单次扫描，进程内缓存）。
+
+        数据源为日线仓库 ``daily_bars``（duckdb），与市场统计对齐模块同一份数据，
+        因此不依赖外部行情接口、可离线复算任意历史窗口。
+        """
+        if self._median_series is not None:
+            return self._median_series
+
+        series: List[Tuple[date, float]] = []
+        try:
+            import duckdb
+
+            from src.services.market_stats_alignment import DEFAULT_WAREHOUSE_PATH
+
+            path = Path(DEFAULT_WAREHOUSE_PATH)
+            if path.is_file():
+                con = duckdb.connect(str(path), read_only=True)
+                try:
+                    rows = con.execute(
+                        "SELECT trade_date, median(pct_chg) AS m FROM daily_bars "
+                        "WHERE pct_chg IS NOT NULL GROUP BY trade_date ORDER BY trade_date"
+                    ).fetchall()
+                finally:
+                    con.close()
+                series = [(r[0], float(r[1])) for r in rows if r[0] is not None and r[1] is not None]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[PredVerify] 全市场中位数序列加载失败，震荡基准回退绝对口径: %s", exc)
+            series = []
+
+        self._median_series = series
+        logger.debug("[PredVerify] 全市场中位数序列 %d 个交易日", len(series))
+        return series
+
+    def _market_median_cum_return_for_dates(self, forward_dates: Sequence[date]) -> Optional[float]:
+        """给定「未来交易日序列」，返回**同期**全市场收益中位数（逐日中位数复利）。
+
+        用显式日期而非「预测日 + N」是刻意的：个股可能停牌/缺根，验证窗口用的是该股自己的
+        日线序列；基准必须按同一批日期取中位数才能保证「同期」。任一日期缺基准数据即返回
+        ``None``，由调用方回退绝对口径，绝不用错位日期凑基准。
+        """
+        if not forward_dates:
+            return None
+        series = self._load_market_median_series()
+        if not series:
+            return None
+        by_date = dict(series)
+        cum = 1.0
+        for day in forward_dates:
+            median_pct = by_date.get(day)
+            if median_pct is None:
+                return None
+            cum *= 1.0 + median_pct / 100.0
+        return cum - 1.0
+
+    def _market_median_cum_return(self, record_date: date, horizon: int) -> Optional[float]:
+        """预测日之后第 ``horizon`` 个交易日的全市场**累计**收益中位数（0.012 表示 +1.2%）。
+
+        口径说明：以「全市场当日涨跌幅中位数」逐日复利累乘近似同期持有全市场等权组合的
+        中位收益。严格意义上，h 日横截面收益中位数需对每只股票各自累计后取中位数（成本极高）；
+        逐日中位数复利是同一基准的稳定近似，且对任意历史窗口可离线复算。
+
+        历史窗口未满（后续交易日数据尚未入库）时返回 ``None``，由调用方回退绝对口径。
+        """
+        series = self._load_market_median_series()
+        if not series:
+            return None
+        forward = [d for d, _ in series if d > record_date][:horizon]
+        if len(forward) < horizon:
+            return None
+        return self._market_median_cum_return_for_dates(forward)
+
     @staticmethod
     def _is_hit(
         row: "StockPredictionRecord",
         horizon: int,
         verify_data: Dict[str, Any],
+        benchmark_median: Optional[float] = None,
     ) -> Optional[bool]:
         """P2 改进版方向命中判定（引入路径依赖与止损熔断）。
 
@@ -331,45 +458,192 @@ class PredictionVerificationService:
         if direction == "看空":
             return fwd_return < -FRICTION_COST_PCT
         if direction in ("看震荡", "震荡", "横盘"):
-            # 震荡命中：绝对收益率在 ±1% 以内
-            return abs(fwd_return) <= 0.01
+            # 震荡命中：跑赢同期全市场收益中位数（相对基准）。
+            # 旧口径「|未来收益| <= 1%」是绝对的，存在基准率虚高——市场整体平静时任何标的
+            # 都会被判命中，命中率因此失去区分度。改为相对基准后，随机标的理论命中率≈50%，
+            # 命中率本身即可读作「是否具备择时/选股能力」。
+            # 基准不可用（仓库缺该窗口数据）时回退旧绝对口径，并在 verify 明细里标注 basis。
+            if benchmark_median is not None:
+                return fwd_return > benchmark_median
+            return abs(fwd_return) <= (OSCILLATION_ABSOLUTE_BAND_PCT / 100.0)
         # 无法识别的方向标签，剔除
         return None
 
+
+    # ── 日线取数：本地仓库优先，外部数据源兜底 ────────────────────────────────
+    # 背景：结算原先只走 ``DataFetcherManager().get_daily_data()``（外部源）。实测在
+    # 2026-10-06 一次运行中四个源全部失败（腾讯 501 + 熔断、东财 RemoteDisconnected、
+    # akShare >15s 超时、efinance >10s 超时，600036 直接耗尽 25s 预算被跳过），
+    # 22 条记录只有 13 条拿到数据——而当日线已经落在本地 ``warehouse.duckdb daily_bars``
+    # 里（每日 15:35 由 dsa-warehouse-refresh.timer 增量刷新）。改为仓库优先后，
+    # 结算既快又不受外部源风控/熔断影响，外部源仅在仓库不可用时兜底。
+    @staticmethod
+    def _warehouse_path() -> Path:
+        """本地全市场日线仓库路径（``MARKET_QUANT_WAREHOUSE_PATH`` 可覆盖，与其它模块同约定）。"""
+        raw = os.getenv("MARKET_QUANT_WAREHOUSE_PATH", "")
+        root = Path(__file__).resolve().parent.parent.parent
+        path = Path(raw) if raw else root / "data" / "warehouse.duckdb"
+        return path if path.is_absolute() else root / path
+
+    def _read_warehouse_bars(self, code: str, days: int) -> Optional[pd.DataFrame]:
+        """从本地日线仓库读该标的最近 ``days`` 根日线；不可用返回 ``None``。
+
+        返回形如 ``date`` 升序的 ``date/open/high/low/close/volume`` 帧，与
+        ``src/sim_trading/universe._read_warehouse_frame`` 同源同形（此处内联一份，
+        避免验证链路反向依赖横截面选股包——该包导入约 1.3s）。
+        仓库缺失、读取异常、行数不足一律返回 ``None``，由调用方回退外部数据源。
+        """
+        try:
+            import duckdb
+
+            wh = self._warehouse_path()
+            if not wh.is_file():
+                return None
+            conn = duckdb.connect(str(wh), read_only=True)
+            try:
+                df = conn.execute(
+                    "SELECT trade_date AS date, open, high, low, close, volume "
+                    "FROM daily_bars WHERE code = ? ORDER BY trade_date DESC LIMIT ?",
+                    [str(code), int(days)],
+                ).fetchdf()
+            finally:
+                conn.close()
+            if df is None or df.empty:
+                return None
+            for col in ("open", "high", "low", "close", "volume"):
+                df[col] = pd.to_numeric(df[col], errors="coerce")
+            return df.sort_values("date").reset_index(drop=True)
+        except Exception as exc:  # noqa: BLE001 - 仓库不可用则回退网络取数
+            logger.debug("[PredVerify] %s 本地仓库读取失败，回退外部数据源: %s", code, exc)
+            return None
+
+    @staticmethod
+    def _prepare_bars(source: str, df: Optional[pd.DataFrame]):
+        """把一次取数结果规整为结算所需结构 ``(source, dates, closes, highs, lows)``。
+
+        不可用（``None``／缺 ``date`` 列／行数 < 3）返回 ``None``。
+        """
+        if df is None or len(df) < 3:
+            return None
+        if "date" not in df.columns:
+            return None
+        df = df.copy()
+        df["date"] = pd.to_datetime(df["date"]).dt.date
+        df = df.sort_values("date").reset_index(drop=True)
+        return (
+            source,
+            list(df["date"]),
+            pd.to_numeric(df["close"], errors="coerce"),
+            pd.to_numeric(df["high"], errors="coerce"),
+            pd.to_numeric(df["low"], errors="coerce"),
+        )
+
+    def _locate_base(self, dates, closes, record_date: date, base_price) -> Tuple[Optional[int], bool]:
+        """返回 ``(base_idx, basis_ok)``。
+
+        - ``base_idx``：``base`` 在序列中的位次，同时也是**结算 h 的起算位**。
+        - ``basis_ok``：该位次处收盘与 ``base`` 的差在容差内（即该数据源与 base 同复权基准）。
+
+        为什么起点不是 ``record_date`` 当天：预测由**盘前**综合研判生成（见类 docstring），
+        ``base`` 取的是**前一个交易日收盘**，实测 22/22 条均满足 ``base == close[前一天]``。
+        原实现用「最后一根 <= record_date」（即 record_date 当天）当起点，等于把每个 h
+        都多算了一根 K 线——h=1 量的是两天涨跌，「3 日」量的是 4 个交易日。本方法把起点
+        锚到 base 所在那根，使 h 名副其实。
+        """
+        if not base_price or base_price <= 0:
+            return None, False
+        idx0: Optional[int] = None
+        for i, d in enumerate(dates):
+            if d <= record_date:
+                idx0 = i
+            else:
+                break
+        if idx0 is None:
+            return None, False
+        tol = max(self.BASIS_TOLERANCE_ABS, self.BASIS_TOLERANCE_PCT * float(base_price))
+        # 先验「前一根」（盘前生成的预期位置），再容忍「当天」（若上游改成盘后生成）
+        for j in (idx0 - 1, idx0):
+            if j < 0:
+                continue
+            c = closes.iloc[j]
+            if c and c > 0 and abs(float(c) - float(base_price)) <= tol:
+                return j, True
+        # 基准对不上：退化为「record_date 的前一根」作为起点，交由调用方告警
+        return (idx0 - 1 if idx0 >= 1 else idx0), False
+
+    def _fetch_external_bars(self, code: str) -> Optional[pd.DataFrame]:
+        """外部数据源兜底取数；保留原有超时与失败日志语义，失败返回 ``None``。"""
+        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import TimeoutError as FuturesTimeoutError
+
+        from data_provider.base import DataFetcherManager
+
+        # 不用 `with ThreadPoolExecutor(...) as pool`：退出时 shutdown(wait=True) 会 join
+        # 工作线程，使 future.result(timeout) 无法真正限时（超时后仍要等底层跑完）。
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            future = pool.submit(
+                lambda: DataFetcherManager().get_daily_data(code, days=self.HISTORY_DAYS)
+            )
+            df, _source = future.result(timeout=self.FETCH_TIMEOUT_SECONDS)
+        except FuturesTimeoutError:
+            logger.warning("[PredVerify] %s 日线拉取超时（>%ss），跳过验证", code, self.FETCH_TIMEOUT_SECONDS)
+            return None
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[PredVerify] %s 日线获取失败: %s", code, exc)
+            return None
+        finally:
+            pool.shutdown(wait=False)
+        return df
 
     def _verify_records_for_code(
         self,
         code: str,
         rows: List[StockPredictionRecord],
     ) -> Tuple[int, int]:
-        """用该代码日线验证全部待验证记录（按 code 一次拉取，省请求）。"""
-        from concurrent.futures import ThreadPoolExecutor
-        from concurrent.futures import TimeoutError as FuturesTimeoutError
+        """用该代码日线验证全部待验证记录（按 code 一次取数，省请求）。
 
-        from data_provider.base import DataFetcherManager
+        取数顺序：本地 ``warehouse.duckdb`` 优先，``DataFetcherManager`` 兜底。
 
-        try:
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(lambda: DataFetcherManager().get_daily_data(code, days=160))
-                df, _source = future.result(timeout=self.FETCH_TIMEOUT_SECONDS)
-        except FuturesTimeoutError:
-            logger.warning("[PredVerify] %s 日线拉取超时（>%ss），跳过验证", code, self.FETCH_TIMEOUT_SECONDS)
-            return 0, 0
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[PredVerify] %s 日线获取失败: %s", code, exc)
-            return 0, 0
-        if df is None or len(df) < 3:
-            return 0, 0
+        **复权基准一致性检查**：结算式是 ``actual / base - 1``，其中 ``base`` 来自预测当时
+        的快照（``row.close``），未来收盘来自本次取数的序列；两者必须**同复权基准**，
+        否则整段收益会被基准差整体缩放。实测同一区间内 warehouse 与外部源（都声明 qfq）
+        对 601318 相差 **2.07%**，远超 ``FRICTION_COST_PCT``(0.0015) 的命中阈值，
+        足以翻转 hit/miss。因此这里反过来在序列中定位 ``base`` 的位次：取
+        ``record_date`` 当天或前一个交易日（预测在盘前生成，base 通常取前收盘），
+        收盘与 ``base`` 的差需落在容差内才认为该数据源基准可用；优先选用基准一致的
+        数据源，仅在仓库与外部源**都对不上**时才带着告警继续（避免结算停摆）。
 
-        df = df.reset_index(drop=True)
-        if "date" not in df.columns:
+        定位到的位次同时作为 **h 的起算位**（见 :meth:`_locate_base`）：原实现以
+        ``record_date`` 当天为起点，使 h=1 实际度量两天、h=3 实际度量四个交易日。
+        该口径修正会让已结算记录被重算——本台账仅有 22 条、且引擎侧消费端此前因字段名
+        不一致恒为空，故不存在需要保护的历史基线，现在修正代价最低。
+        """
+        datasets = []
+        wh_ds = self._prepare_bars("warehouse", self._read_warehouse_bars(code, self.HISTORY_DAYS))
+        if wh_ds is not None:
+            datasets.append(wh_ds)
+
+        # 需要外部源：仓库不可用；或存在「仓库基准对不上 base」的记录
+        need_external = not datasets
+        if not need_external:
+            for row in rows:
+                base = row.close
+                if not base or base <= 0:
+                    continue
+                _, ok = self._locate_base(wh_ds[1], wh_ds[2], row.record_date, base)
+                if not ok:
+                    need_external = True
+                    break
+        if need_external:
+            ext_ds = self._prepare_bars("external", self._fetch_external_bars(code))
+            if ext_ds is not None:
+                datasets.append(ext_ds)
+            elif not datasets:
+                return 0, 0
+        if not datasets:
             return 0, 0
-        df["date"] = pd.to_datetime(df["date"]).dt.date
-        df = df.sort_values("date").reset_index(drop=True)
-        closes = pd.to_numeric(df["close"], errors="coerce")
-        highs = pd.to_numeric(df["high"], errors="coerce")
-        lows = pd.to_numeric(df["low"], errors="coerce")
-        dates = list(df["date"])
+        logger.debug("[PredVerify] %s 可选数据源=%s", code, [d[0] for d in datasets])
 
         verified = 0
         completed = 0
@@ -377,23 +651,37 @@ class PredictionVerificationService:
             base = row.close
             if not base or base <= 0:
                 continue
-            idx0: Optional[int] = None
-            for i, d in enumerate(dates):
-                if d <= row.record_date:
-                    idx0 = i
-                else:
+            picked = None
+            for ds in datasets:
+                b_i, ok = self._locate_base(ds[1], ds[2], row.record_date, base)
+                if b_i is None:
+                    continue
+                if ok:
+                    picked = (ds, b_i, True)
                     break
-            if idx0 is None:
+                if picked is None:
+                    picked = (ds, b_i, False)   # 备选：基准不一致，仅在没有一致源时用
+            if picked is None:
                 continue
+            ds, base_idx, basis_ok = picked
+            source, dates, closes, highs, lows = ds
+            if not basis_ok:
+                tol = max(self.BASIS_TOLERANCE_ABS, self.BASIS_TOLERANCE_PCT * float(base))
+                logger.warning(
+                    "[PredVerify] %s @%s base=%s 与数据源 %s 的复权基准不一致（容差 %.4f），"
+                    "仍按该源结算但命中可能失真",
+                    code, row.record_date, base, source, tol,
+                )
             verify: Dict[str, Dict[str, Any]] = {}
             for h in self.horizons:
-                fwd_idx = idx0 + int(h)
+                # h 从 base 所在那根起算（base_idx），使「h 日」恰为 h 个交易日的涨跌
+                fwd_idx = base_idx + int(h)
                 if fwd_idx < len(dates):
                     actual = float(closes.iloc[fwd_idx])
                     
-                    if fwd_idx > idx0:
-                        period_highs = highs.iloc[idx0 + 1 : fwd_idx + 1]
-                        period_lows = lows.iloc[idx0 + 1 : fwd_idx + 1]
+                    if fwd_idx > base_idx:
+                        period_highs = highs.iloc[base_idx + 1 : fwd_idx + 1]
+                        period_lows = lows.iloc[base_idx + 1 : fwd_idx + 1]
                         highest = float(period_highs.max())
                         lowest = float(period_lows.min())
                     else:
@@ -410,9 +698,20 @@ class PredictionVerificationService:
             if not verify:
                 continue
             # 仅在全部验证窗口数据齐备时标记已验证；否则保留部分结果等待后续补验
-            complete = (idx0 + max(self.horizons)) < len(dates)
+            complete = (base_idx + max(self.horizons)) < len(dates)
             for h, v in verify.items():
-                v["hit"] = self._is_hit(row, int(h), v)
+                horizon = int(h)
+                # 基准窗口严格取该记录自己那 h 根未来交易日（起点同为 base_idx，与 fwd_idx 同源），
+                # 再按同一批日期去全市场中位数序列取值，确保「同期」。
+                fwd_idx_end = min(base_idx + horizon, len(dates) - 1)
+                bench_median = self._market_median_cum_return_for_dates(dates[base_idx + 1 : fwd_idx_end + 1])
+                v["bench_median"] = round(bench_median, 4) if bench_median is not None else None
+                v["bench_basis"] = (
+                    OSCILLATION_BASIS_MARKET_MEDIAN
+                    if bench_median is not None
+                    else OSCILLATION_BASIS_ABSOLUTE
+                )
+                v["hit"] = self._is_hit(row, horizon, v, bench_median)
             try:
                 with self.db.get_session() as session:
                     obj = session.execute(
@@ -489,6 +788,34 @@ class PredictionVerificationService:
             ),
             "avg_return": round(sum(returns) / len(returns), 4) if returns else None,
         }
+
+    def _pool_metrics_by_score_bucket(
+        self,
+        rows: Sequence[StockPredictionRecord],
+        horizon: int,
+    ) -> Dict[str, Dict[str, Any]]:
+        """按预测分值分档聚合，用于检验方向区分度。
+
+        「区分度」的可验证定义是**单调性**：分值越高（越看多）命中率应越高。
+        当前只有「方向分组命中率」，无法证伪——看多组的命中率高低可能只是行情
+        恰好涨了。分档后即可看出分值是否具备排序能力，并据此校准
+        ``market_review_service.DIRECTION_THRESHOLD``。
+
+        注意：分值口径在 2026-10 做过一次修正（缺失维度剔除后重归一化），
+        跨该时点的历史分档会有口径差异；方向标签不受影响（判定留在校准口径）。
+        """
+        field = "short_score" if horizon < MEDIUM_VERIFY_HORIZON else "medium_score"
+        buckets: Dict[str, List[Any]] = {label: [] for label, _lo, _hi in SCORE_BUCKETS}
+        for row in rows:
+            score = getattr(row, field, None)
+            if score is None:
+                continue
+            value = float(score)
+            for label, low, high in SCORE_BUCKETS:
+                if low <= value < high:
+                    buckets[label].append(row)
+                    break
+        return {label: self._pool_metrics(bucket, horizon) for label, bucket in buckets.items()}
 
     def _pool_metrics_by_direction(
         self,
@@ -584,7 +911,13 @@ class PredictionVerificationService:
         until: Optional[date] = None,
         weeks: int = 4,
     ) -> Dict[str, Any]:
-        """按自然周聚合已验证预测（默认最近 4 周），并给出累计口径。"""
+        """按自然周聚合已结算预测（默认最近 4 周），并给出累计口径。
+
+        样本口径为「该记录的 ``verify_horizons`` 已产出」（至少一个窗口结算完成），
+        而**不是** ``verified_at``：后者要求 ``max(horizons)=10`` 个交易日全部齐备才落，
+        会把 3 日短期命中率一并阻塞到第 10 个交易日之后；长假一断更是长期为 null。
+        实测 9/28-9/30 的 22 条预测即因该口径 + 休市停摆，短期/中期命中率全部为 null。
+        """
         from src.services.pre_market_service import today_cn
 
         until_date = until or today_cn()
@@ -596,13 +929,22 @@ class PredictionVerificationService:
                         select(StockPredictionRecord).where(
                             StockPredictionRecord.record_date >= start,
                             StockPredictionRecord.record_date <= until_date,
+                            StockPredictionRecord.verify_horizons.is_not(None),
+                        )
+                    ).scalars().all()
+                )
+                fully_verified = len(
+                    session.execute(
+                        select(StockPredictionRecord.id).where(
+                            StockPredictionRecord.record_date >= start,
+                            StockPredictionRecord.record_date <= until_date,
                             StockPredictionRecord.verified_at.is_not(None),
                         )
                     ).scalars().all()
                 )
         except Exception as exc:  # noqa: BLE001
             logger.warning("[PredVerify] 汇总查询失败: %s", exc)
-            return {"weekly": [], "cumulative": {}, "verified": 0, "pending": 0}
+            return {"weekly": [], "cumulative": {}, "verified": 0, "fully_verified": 0, "pending": 0}
 
         by_week: Dict[Tuple[int, int], List[StockPredictionRecord]] = {}
         for row in rows:
@@ -630,8 +972,18 @@ class PredictionVerificationService:
                     "short_term": self._pool_metrics_by_direction(rows, SHORT_VERIFY_HORIZON),
                     "medium_term": self._pool_metrics_by_direction(rows, MEDIUM_VERIFY_HORIZON),
                 },
+                # 分值分档：区分度的可验证定义就是「分值越高 → 命中率越高」，
+                # 只看总体命中率或方向命中率都无法证伪。样本积累后可据此校准
+                # market_review_service.DIRECTION_THRESHOLD。
+                "by_score_bucket": {
+                    "short_term": self._pool_metrics_by_score_bucket(rows, SHORT_VERIFY_HORIZON),
+                    "medium_term": self._pool_metrics_by_score_bucket(rows, MEDIUM_VERIFY_HORIZON),
+                },
             },
+            # verified = 已进入聚合的样本数（verify_horizons 已产出）
+            # fully_verified = 全部窗口齐备、verified_at 已落的记录数
             "verified": len(rows),
+            "fully_verified": fully_verified,
             "pending": self._count_pending(),
         }
 
@@ -665,10 +1017,20 @@ class PredictionVerificationService:
         if not self.is_enabled():
             return False, "disabled"
         try:
-            if not is_market_open("cn", today):
-                return False, "not_trading_day"
+            trading = bool(is_market_open("cn", today))
         except Exception as exc:  # noqa: BLE001 - 交易日历异常时 fail-open 继续
             logger.warning("[PredVerify] 交易日判断失败，按交易日处理: %s", exc)
+            trading = True
+
+        pending = self._count_pending()
+
+        # 休市日：今日既无新预测可同步，也不存在「未收盘的当日 K 线」，但历史待验证记录
+        # 仍可用已收盘日线完成结算，因此只要有积压就照常补齐。
+        # 否则长假整段停摆：实测 2026-10-01~10-07 连续 not_trading_day，22 条预测全部积压，
+        # 命中率闭环无法恢复。
+        if not trading:
+            return (True, "backfill_holiday") if pending > 0 else (False, "not_trading_day")
+
         start = _normalize_window(os.getenv(PRED_VERIFY_START_TIME_ENV, ""), DEFAULT_VERIFY_START_TIME)
         end = _normalize_window(os.getenv(PRED_VERIFY_END_TIME_ENV, ""), DEFAULT_VERIFY_END_TIME)
         if not _is_in_window(now, start, end):
@@ -687,7 +1049,7 @@ class PredictionVerificationService:
                 try:
                     ok, reason = self.should_run_now()
                     if ok:
-                        logger.info("[PredVerify] 到达预测验证窗口，开始同步与验证")
+                        logger.info("[PredVerify] 开始同步与验证（触发原因=%s）", reason)
                         try:
                             started = time.time()
                             result = self.run_daily()
@@ -757,10 +1119,10 @@ class PredictionVerificationService:
                 entry = vh.get(horizon_key) or vh.get(f"{horizon}d")
                 if not entry:
                     continue
-                outcome = entry.get("outcome") if isinstance(entry, dict) else entry
-                if outcome in ("hit", "miss"):
+                h = _entry_hit(entry)
+                if h is not None:
                     total += 1
-                    if outcome == "hit":
+                    if h:
                         hit += 1
 
             if total < 5:
@@ -769,6 +1131,64 @@ class PredictionVerificationService:
         except Exception as exc:  # noqa: BLE001
             logger.debug("[PredVerify] get_stock_hit_rate %s 失败: %s", code, exc)
             return None
+
+    def get_hit_rate_map(
+        self,
+        horizon: int = 3,
+        window_days: int = 30,
+        min_samples: int = 5,
+    ) -> Dict[str, float]:
+        """一次性取回「样本达标的个股命中率」映射，口径与 :meth:`get_stock_hit_rate` 一致。
+
+        批量分析时逐标的调用 ``get_stock_hit_rate`` 的固定开销会随标的数线性放大
+        （实测单标的查询 6.7ms，5000 只约 33s）；这里改为一次全表查询后在内存分组，
+        把 N 次查询压成 1 次。未达 ``min_samples`` 的标的直接不出现，等价于返回 None。
+        """
+        result: Dict[str, float] = {}
+        try:
+            from datetime import date as _date, timedelta
+
+            start = _date.today() - timedelta(days=window_days)
+            with self.db.get_session() as session:
+                rows = list(
+                    session.execute(
+                        select(
+                            StockPredictionRecord.code,
+                            StockPredictionRecord.verify_horizons,
+                        ).where(
+                            StockPredictionRecord.record_date >= start,
+                            StockPredictionRecord.verify_horizons.isnot(None),
+                        )
+                    ).all()
+                )
+
+            horizon_key = str(horizon)
+            tally: Dict[str, List[int]] = {}
+            for code, vh in rows:
+                if isinstance(vh, str):
+                    try:
+                        vh = json.loads(vh)
+                    except Exception:
+                        continue
+                if not isinstance(vh, dict):
+                    continue
+                entry = vh.get(horizon_key) or vh.get(f"{horizon}d")
+                if not entry:
+                    continue
+                h = _entry_hit(entry)
+                if h is None:
+                    continue
+                bucket = tally.setdefault(code, [0, 0])
+                bucket[1] += 1
+                if h:
+                    bucket[0] += 1
+
+            for code, (hit, total) in tally.items():
+                if total >= min_samples:
+                    result[code] = round(hit / total, 3)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[PredVerify] get_hit_rate_map 失败: %s", exc)
+        return result
 
 
 # ------------------------------------------------------------------

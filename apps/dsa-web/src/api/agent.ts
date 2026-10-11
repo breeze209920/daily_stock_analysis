@@ -55,6 +55,29 @@ export interface ChatSessionMessage {
   created_at: string | null;
 }
 
+export interface AgentModelDeployment {
+  deployment_id: string;
+  model: string;
+  provider: string;
+  source: string;
+  api_base: string | null;
+  deployment_name: string | null;
+  is_primary: boolean;
+  is_fallback: boolean;
+}
+
+export interface AgentModelsResponse {
+  models: AgentModelDeployment[];
+  /** 是否存在可用的 Agent 模型 */
+  available: boolean;
+  /** 不可用原因码（机器可读） */
+  reason: string;
+  /** 不可用原因的中文说明（可直接展示） */
+  reason_label: string;
+  /** agent_explicit: 使用 Agent 专属备选；global_inherited: 继承全局备选 */
+  fallback_source: string;
+}
+
 export const agentApi = {
   async chat(payload: ChatRequest): Promise<ChatResponse> {
     const response = await apiClient.post<ChatResponse>('/api/v1/agent/chat', payload, {
@@ -69,6 +92,10 @@ export const agentApi = {
       skills: Array.isArray(data.skills) ? (data.skills as SkillInfo[]) : [],
       default_skill_id: (data.default_skill_id as string) || ''
     };
+  },
+  async getModels(): Promise<AgentModelsResponse> {
+    const response = await apiClient.get<AgentModelsResponse>('/api/v1/agent/models', { silent: true });
+    return response.data;
   },
   async getChatSessions(limit = 50): Promise<ChatSessionItem[]> {
     const response = await apiClient.get<{ sessions: ChatSessionItem[] }>('/api/v1/agent/chat/sessions', { params: { limit } });

@@ -1201,6 +1201,38 @@ class AnalysisHistoryTestCase(unittest.TestCase):
         self.assertEqual(detail.get("stop_loss"), "110.0")
         self.assertEqual(detail.get("take_profit"), "150.0")
 
+    def test_history_detail_derives_missing_sniper_points_from_trend_context(self) -> None:
+        """Legacy reports without four sniper fields should expose derived executable points."""
+        result = self._build_result()
+        result.current_price = 100.0
+        result.dashboard = {
+            "battle_plan": {"sniper_points": {}},
+            "trend_data": {
+                "atr": 2.0,
+                "ma20": 95.0,
+                "support_levels": [95.0, 98.0],
+                "resistance_levels": [105.0, 110.0],
+            },
+        }
+        saved = self.db.save_analysis_history(
+            result=result,
+            query_id="query_007_derived",
+            report_type="simple",
+            news_content="新闻摘要",
+            context_snapshot=None,
+            save_snapshot=False,
+        )
+        self.assertGreater(saved, 0)
+
+        service = HistoryService(self.db)
+        detail = service.get_history_detail_by_id(saved)
+
+        self.assertIsNotNone(detail)
+        self.assertEqual(detail.get("ideal_buy"), "98.0")
+        self.assertEqual(detail.get("secondary_buy"), "95.0")
+        self.assertEqual(detail.get("stop_loss"), "95.0")
+        self.assertEqual(detail.get("take_profit"), "105.0")
+
     def test_history_detail_uses_fundamental_snapshot_fallback_when_context_missing(self) -> None:
         """When context_snapshot is disabled, detail API should fallback to fundamental_snapshot."""
         if get_history_detail is None:

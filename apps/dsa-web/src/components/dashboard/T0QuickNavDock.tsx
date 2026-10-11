@@ -2,7 +2,6 @@ import React from 'react';
 import { ChevronLeft, ChevronRight, Crosshair } from 'lucide-react';
 import { Tooltip } from '../common';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
-import { useRobotStore } from '../../stores/robotStore';
 
 interface T0QuickNavDockProps {
   /** T+0 实时监控矩阵里的股票代码（按监控顺序） */
@@ -29,9 +28,6 @@ export const T0QuickNavDock: React.FC<T0QuickNavDockProps> = ({
   onSelectStock,
   onJumpToMatrix,
 }) => {
-  // 甲乙智能助手浮标隐藏时，本浮标自动贴回最右侧，避免右侧留下突兀的空档
-  const isAgentWidgetVisible = useRobotStore((state) => state.isWidgetVisible);
-
   if (codes.length === 0) {
     return null;
   }
@@ -45,15 +41,15 @@ export const T0QuickNavDock: React.FC<T0QuickNavDockProps> = ({
 
   return (
     /**
-     * 位置：桌面端贴在「甲乙智能助手」浮标正下方（助手 4.5rem，本浮标 1.25rem）；
-     * 移动端底部 4rem 是导航栏，无法再往下，改为与助手同一行、紧贴其左侧，同样不重叠；
-     * 助手浮标隐藏时，移动端自动贴回最右侧，不留空档。
-     * 尺寸：图标化紧凑版（原来带「T+0」文字最宽约 150px，现在约 106px）。
+     * 位置：与宽屏一致，固定在右侧浮标竖列（right-6）的**最底格**，其余浮标依次向上排：
+     *   桌面端 bottom 1.25rem（助手 7.75rem 在其上方，间隔 10px）；
+     *   窄屏 bottom 4.5rem（底部 4rem 是 DOCK 导航栏，留 8px；助手 11rem 在其上方，间隔 10px）。
+     * 曾有一版窄屏为避开助手而横向偏移到 right-[4.5rem]/right-3，结果脱离竖列、与其它浮标不在一条线上；
+     * 现统一 right-6 同列竖排——助手是否可见都不再改变本浮标位置。
+     * 排版：竖列（横排约 106px 宽改为一列），三个按钮在上、数量「x 只」在下，宽约 28px、高约 94px。
      */
     <div
-      className={`fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] ${
-        isAgentWidgetVisible ? 'right-[4.5rem]' : 'right-3'
-      } z-[95] flex items-center gap-px rounded-full border border-border/60 bg-background/90 p-0.5 shadow-lg backdrop-blur-md lg:bottom-[calc(1.25rem+env(safe-area-inset-bottom))] lg:right-6`}
+      className="fixed right-6 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[95] flex flex-col items-center gap-px rounded-full border border-border/60 bg-background/90 p-0.5 shadow-lg backdrop-blur-md lg:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]"
     >
       <Tooltip content="定位到 T+0 实时监控矩阵" side="left">
         <button
@@ -75,7 +71,6 @@ export const T0QuickNavDock: React.FC<T0QuickNavDockProps> = ({
           <ChevronLeft className="h-3 w-3" />
         </button>
       </Tooltip>
-      <span className="min-w-[2rem] text-center font-mono text-[9px] text-muted-text">{position}</span>
       <Tooltip content="下一只监控个股" side="left">
         <button
           type="button"
@@ -86,6 +81,7 @@ export const T0QuickNavDock: React.FC<T0QuickNavDockProps> = ({
           <ChevronRight className="h-3 w-3" />
         </button>
       </Tooltip>
+      <span className="w-full py-0.5 text-center font-mono text-[9px] leading-none text-muted-text">{position}</span>
     </div>
   );
 };

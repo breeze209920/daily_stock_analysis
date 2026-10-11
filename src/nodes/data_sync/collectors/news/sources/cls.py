@@ -15,6 +15,16 @@ from src.nodes.data_sync.collector.sources.base import BaseSource
 from src.nodes.data_sync.collector.types import NewsCategory, NewsItem, NewsSource, SourcePriority
 
 
+import hashlib as _hashlib
+import urllib.parse as _urlparse
+
+
+def _cls_sign(params: dict) -> str:
+    """财联社接口签名：md5(sha1(按 key 排序的 "k=v&k=v" 查询串))。"""
+    query = _urlparse.urlencode(sorted((str(k), str(v)) for k, v in params.items()))
+    return _hashlib.md5(_hashlib.sha1(query.encode()).hexdigest().encode()).hexdigest()
+
+
 class CLSSource(BaseSource):
     """
     财联社采集器
@@ -45,7 +55,8 @@ class CLSSource(BaseSource):
     priority = SourcePriority.P3_PRO_MEDIA
 
     # API 地址
-    TELEGRAPH_URL = "https://www.cls.cn/nodeapi/updateTelegraphList"
+    # 2026-10-08：nodeapi/updateTelegraphList 已 404，改用 v1/roll/get_roll_list（需签名）
+    TELEGRAPH_URL = "https://www.cls.cn/v1/roll/get_roll_list"
     ROLL_NEWS_URL = "https://www.cls.cn/nodeapi/roll_news"
     HEADS_URL = "https://www.cls.cn/nodeapi/content/home/heads"
     ARTICLE_DETAIL_URL = "https://www.cls.cn/nodeapi/content/detail"
@@ -101,6 +112,8 @@ class CLSSource(BaseSource):
                 "os": "web",
                 "sv": "8.4.6",
             }
+            # 财联社要求签名，缺失或错误时返回 errno!=0 / 空数据
+            params["sign"] = _cls_sign(params)
 
             data = await self.fetch_json(self.TELEGRAPH_URL, params=params)
 

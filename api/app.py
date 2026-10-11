@@ -32,6 +32,7 @@ from urllib.parse import unquote
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
@@ -54,6 +55,15 @@ _FRONTEND_INDEX_NO_CACHE_HEADERS = {
     "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
     "Pragma": "no-cache",
     "Expires": "0",
+}
+
+# 构建产物长缓存：vite 产出的 /assets/* 文件名自带内容 hash（如 index-<hash>.js），
+# 内容一变文件名就变，因此可以安全地给一年 immutable。
+# 价值在跨网络链路上尤其明显：此前静态资源只带 ETag，浏览器每次访问都要发一次
+# 条件请求，而跨境往返本身就是 200ms 起步；加长缓存后回访基本不再触碰网络。
+# 只作用于 /assets/*（全部带 hash）；index.html 与 sw.js 仍走上面的 no-cache。
+_FRONTEND_ASSET_LONG_CACHE_HEADERS = {
+    "Cache-Control": "public, max-age=31536000, immutable",
 }
 
 # PWA 更新保障：sw.js / registerSW.js 永不缓存，否则浏览器可能复用旧
@@ -110,10 +120,14 @@ async def _static_file_response(
     )
     response_headers = dict(headers or {})
     response_headers["ETag"] = etag
-    response_headers["Content-Length"] = str(len(payload))
 
+    # 304 不可携带 Content-Length：响应无 body，若声明了长度，uvicorn 会因为
+    # 「已发送字节数(0) 小于声明值」抛 "Response content shorter than
+    # Content-Length"。故仅在 200/HEAD 分支才补 Content-Length。
     if request is not None and request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=response_headers)
+
+    response_headers["Content-Length"] = str(len(payload))
     if request is not None and request.method.upper() == "HEAD":
         # HEAD 只回头、不带体（Starlette 的 FileResponse 也是这么做的，
         # 基类 Response 不会替我们剥离，必须显式处理）
@@ -394,6 +408,82 @@ async def _market_quant_precompute_loop() -> None:
             logger.warning("[MarketQuant] 开盘前预计算失败: %s", exc)
 
 
+async def _daily_analysis_loop() -> None:
+    """每个交易日 15:40 对自选股（STOCK_LIST）跑一次完整分析 —— 落库并推送通知。
+
+    为什么另起一个循环、而不是打开全局运行时调度（`SCHEDULE_ENABLED=true`）：
+    后者会连带启用麻雀尾盘跑池、推荐推送、机器人、playbook 等一整串附加任务，
+    而这里只需要「每个交易日收盘后把自选股的分析报告刷新一遍」这一件事，避免副作用。
+
+    复用 `RuntimeSchedulerService` 的理由：
+    1. 它自带全局分析锁（`_RUNTIME_ANALYSIS_LOCK`），与手动「重新分析」互斥，
+       不会出现两份分析同时写 `analysis_history`；
+    2. 它构造的参数与 Web 端一致；这里显式用 `no_notify=False`，即分析完成后
+       按已配置的通知渠道推送（若要静默，把该值改回 True 即可）。
+
+    配置（均为可选，缺省即启用）::
+
+        DAILY_ANALYSIS_ENABLED=1        # 0/false/no/off 关闭
+        DAILY_ANALYSIS_TIME=15:40       # 触发时间（交易日；收盘后）
+    """
+    enabled = str(os.getenv("DAILY_ANALYSIS_ENABLED", "1")).strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+    if not enabled:
+        logger.info("[DailyAnalysis] 每日自动分析未启用（DAILY_ANALYSIS_ENABLED=0）")
+        return
+
+    from zoneinfo import ZoneInfo
+
+    from src.core.trading_calendar import is_market_open
+    from src.services.runtime_scheduler import RuntimeSchedulerService
+
+    raw_time = str(os.getenv("DAILY_ANALYSIS_TIME", "15:40") or "15:40").strip()
+    try:
+        hour, minute = (int(part) for part in raw_time.split(":", 1))
+    except (TypeError, ValueError):
+        logger.warning("[DailyAnalysis] DAILY_ANALYSIS_TIME=%r 非法，回退 15:40", raw_time)
+        hour, minute = 15, 40
+    due_minutes = hour * 60 + minute
+
+    service = RuntimeSchedulerService(schedule_args_overrides={"no_notify": False})
+    logger.info(
+        "[DailyAnalysis] 每日自动分析调度已启动（交易日 %02d:%02d；标的=自选股 STOCK_LIST；含通知推送）",
+        hour,
+        minute,
+    )
+
+    last_run_keys: set[str] = set()
+    while True:
+        await asyncio.sleep(60)
+        try:
+            now = datetime.now(ZoneInfo("Asia/Shanghai"))
+            if now.hour * 60 + now.minute < due_minutes:
+                continue
+            run_key = now.date().isoformat()
+            if run_key in last_run_keys:
+                continue
+            if not is_market_open("cn", now.date()):
+                # 非交易日不跑，但要标记当日已判，避免每分钟空转
+                last_run_keys.add(run_key)
+                continue
+            # 抢不到分析锁（此刻正在手动分析/其它调度）时返回 False，
+            # 不标记 run_key，下一分钟自然重试。
+            started = await run_in_threadpool(service._run_analysis_once, None)
+            if started:
+                last_run_keys.add(run_key)
+                logger.info("[DailyAnalysis] 收盘后自选股分析已触发（落库 + 通知推送）（%s）", run_key)
+            if len(last_run_keys) > 32:
+                last_run_keys = set(sorted(last_run_keys)[-16:])
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 分析失败不阻断 API
+            logger.warning("[DailyAnalysis] 每日自动分析失败: %s", exc)
+
+
 def _schedule_stock_index_background_refresh(app: FastAPI, reason: str) -> None:
     task = getattr(app.state, "stock_index_refresh_task", None)
     if task is not None and not task.done():
@@ -607,6 +697,18 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[IntradayEval] 分钟级台账调度启动失败: %s", exc)
 
+    # --- 「下一交易日预测」收盘后回测调度（交易日 18:40 起，每个交易日一次）---
+    # 回填真实 OHLC 与逐字段偏离、汇总精度与定级（精准/标准/偏离/错误），
+    # 并导出当日 CSV 快照。台账不可修改、滚动保留一周。
+    try:
+        from src.services.kronos import next_day_ledger as _next_day_ledger
+
+        if _next_day_ledger.is_backtest_enabled():
+            app.state.next_day_backtest_scheduler_thread = _next_day_ledger.start_backtest_scheduler()
+            logger.info("[NDL] 下一交易日预测回测调度已启动（交易日 18:40 起）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[NDL] 下一交易日预测回测调度启动失败: %s", exc)
+
     # --- 分钟级动态预测执行调度（交易日盘中 09:30-11:30 / 13:00-15:00）---
     # 周期轮询盯盘池（锁仓 + INTRADAY_WATCH_CODES），生成入场/离场/止损/止盈信号并推送。
     try:
@@ -707,6 +809,8 @@ async def app_lifespan(app: FastAPI):
     app.state.market_quant_precompute_task = asyncio.create_task(
         _market_quant_precompute_loop()
     )
+    # 每交易日 15:40 刷新一遍自选股分析报告（静默落库，不推送）
+    app.state.daily_analysis_task = asyncio.create_task(_daily_analysis_loop())
     # WebSocket 实时行情推送循环：订阅股票 → 批量拉取 → 广播推送
     from src.nodes.web.market_ticker import market_ticker_loop
 
@@ -757,6 +861,11 @@ async def app_lifespan(app: FastAPI):
             market_quant_task.cancel()
             with suppress(asyncio.CancelledError):
                 await market_quant_task
+        daily_analysis_task = getattr(app.state, "daily_analysis_task", None)
+        if daily_analysis_task is not None and not daily_analysis_task.done():
+            daily_analysis_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await daily_analysis_task
         if hasattr(app.state, "system_config_service"):
             delattr(app.state, "system_config_service")
         runtime_scheduler = getattr(app.state, "runtime_scheduler_service", None)
@@ -834,15 +943,23 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     # GZip Compression (Skip for SSE streams)
     # ============================================================
     class SSECompatibleGZipMiddleware:
+        """GZip 中间件：对 SSE(text/event-stream) 流式响应跳过压缩。
+
+        判定改为「请求 Accept 头 + 响应 Content-Type」，不再依赖 URL 子串
+        （/stream、/tasks/）——后者会漏掉 /api/v1/platform/events 这类名称
+        不含关键字的 SSE 端点。命中 SSE 时完全透传，避免流式响应被 GZip
+        缓冲/改写 Content-Length；其余响应仍由 GZipMiddleware 压缩，其内部
+        已按响应 Content-Type 排除 text/event-stream。
+        """
+
         def __init__(self, app, minimum_size: int = 500):
             self.app = app
             self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
 
         async def __call__(self, scope, receive, send):
             if scope["type"] == "http":
-                # Check if it's a known streaming endpoint
-                path = scope.get("path", "")
-                if "/stream" in path or "/tasks/" in path:
+                accept = dict(scope.get("headers") or ()).get(b"accept", b"").decode("latin-1")
+                if "text/event-stream" in accept.lower():
                     await self.app(scope, receive, send)
                     return
             await self.gzip(scope, receive, send)
@@ -981,6 +1098,32 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             headers=_STOCK_INDEX_HEADERS,
         )
 
+    def custom_openapi():
+        if app.openapi_schema:
+            return app.openapi_schema
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+        components = schema.setdefault("components", {})
+        components.setdefault("securitySchemes", {})["AdminSessionCookie"] = {
+            "type": "apiKey",
+            "in": "cookie",
+            "name": "dsa_session",
+        }
+        for path, path_item in schema.get("paths", {}).items():
+            if not path.startswith("/api/v1/decision-signals"):
+                continue
+            for operation in path_item.values():
+                if isinstance(operation, dict):
+                    operation["security"] = [{"AdminSessionCookie": []}]
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = custom_openapi
+
     # 按市场切分的索引分片：core = 非美股，us = 美股。
     # 前端首屏只拉 core，美股部分在用户聚焦搜索框时再拉，避免首屏就付整包。
     # 之所以在后端过滤而不是拆数据文件：索引由上游仓库每 48 小时刷新覆盖
@@ -1048,9 +1191,11 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             )
         headers = dict(_STOCK_INDEX_HEADERS)
         headers["ETag"] = etag
-        headers["Content-Length"] = str(len(payload))
+        # 304 无响应体，不得携带 Content-Length（否则 uvicorn 抛
+        # "Response content shorter than Content-Length"）。
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=headers)
+        headers["Content-Length"] = str(len(payload))
         if request.method == "HEAD":
             return Response(status_code=200, headers=headers)
         return Response(content=payload, media_type="application/json", headers=headers)
@@ -1088,6 +1233,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
                     file_path,
                     request=request,
                     media_type=_frontend_asset_media_type(asset_path),
+                    headers=_FRONTEND_ASSET_LONG_CACHE_HEADERS,
                 )
             return Response(
                 content="asset not found",

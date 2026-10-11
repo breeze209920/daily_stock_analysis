@@ -235,4 +235,73 @@ describe('buildStockOutlook', () => {
     expect(outlook.shortTerm.entryStatus).toBe('备选观察 · 等待确认');
     expect(outlook.marketStandard.hardFilterReasons).toEqual(['盈亏比不足']);
   });
+
+  it('缺口维度降权而不是用 50 分替它们投票', () => {
+    // 只把「趋势指标」喂成高分，其余维度全缺
+    const outlook = buildStockOutlook({
+      summary: { ...summary, sentimentScore: 80, trendPrediction: '强势' },
+      currentPrice: 10,
+      changePct: 1.2,
+    });
+
+    // 旧口径：0.26×80 + 其余按 50 固定权重加权 → 被拽回 ~58、覆盖率虚高
+    // 新口径：只在「计权且已有数据」的维度上归一化 → 方向分直接等于趋势维得分
+    expect(outlook.shortTerm.score).toBeGreaterThan(70);
+    // 覆盖率只统计"计权且已有数据"的维度，绝不会因为缺口被 50 分填满而虚高到 100%
+    expect(outlook.directionCoverage).toBeLessThanOrEqual(40);
+    expect(outlook.usableDimensionCount).toBeLessThan(outlook.countedDimensionCount);
+  });
+
+  it('波动/成交额/估值只作标签，不计入方向分', () => {
+    const outlook = buildStockOutlook({ summary, currentPrice: 10, changePct: 1 });
+    const byKey = (key: string) => outlook.dimensions.find((item) => item.key === key);
+    expect(byKey('volatility')?.counted).toBe(false);
+    expect(byKey('liquidity')?.counted).toBe(false);
+    expect(byKey('valuation')?.counted).toBe(false);
+    // 方向维：趋势/量比/换手/资金/新闻/行业/相对位置
+    for (const key of ['technical', 'volume', 'turnover', 'capital', 'news', 'sector', 'performance']) {
+      expect(byKey(key)?.counted).toBe(true);
+    }
+  });
+
+  it('收益表现改为相对位置：见顶回撤后不再给"看多"读数', () => {
+    const close = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 25, 24, 23, 22, 21, 20, 19, 14];
+    const outlook = buildStockOutlook({
+      summary,
+      currentPrice: 14,
+      changePct: -2,
+      marketQuant: {
+        success: true,
+        code: '601086',
+        tradeDate: '2026-10-09',
+        stock: {
+          code: '601086',
+          name: '国芳集团',
+          tradeDate: '2026-10-09',
+          reasons: [],
+          priceHistory: close.map((value, index) => ({ date: `2026-09-${String(index + 1).padStart(2, '0')}`, close: value })),
+        },
+      },
+    });
+    const performance = outlook.dimensions.find((item) => item.key === 'performance');
+    expect(performance?.label).toBe('相对位置');
+    // 距 60 日高点 −44%、位于区间下沿 → 应显著低于中性，而不是"过去涨得多"的高分
+    expect(performance?.score).toBeLessThan(40);
+    expect(performance?.value).toContain('距60日高');
+  });
+
+  it('行业热力图兜底：报告无板块榜时也能给出行业当日涨跌', () => {
+    const outlook = buildStockOutlook({
+      summary,
+      currentPrice: 10,
+      changePct: 1,
+      industryName: '电子元件',
+      industryChanges: { 电子元件: 3.5, 银行: -0.4 },
+    });
+    const sector = outlook.dimensions.find((item) => item.key === 'sector');
+    expect(sector?.available).toBe(true);
+    // 50 + 3.5×6 = 71（红涨绿跌口径，与热力图同源）
+    expect(sector?.score).toBe(71);
+    expect(sector?.value).toContain('热力图');
+  });
 });

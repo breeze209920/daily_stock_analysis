@@ -15,6 +15,10 @@ from fastapi import APIRouter, HTTPException, Query
 
 from src.services.short_term_review_service import ShortTermReviewService
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
 
 
@@ -73,9 +77,47 @@ async def get_limit_up_ladder(
         raw = fetcher.fetch_all_raw(date=date)
         svc = _get_service()
         ladder_data = svc._calc_limit_up_ladder(raw)
+        _attach_composite_scores(ladder_data)
         return {"success": True, "date": date, "data": ladder_data}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+def _attach_composite_scores(ladder_data: dict) -> None:
+    """为打板个股注入「甲乙综合评分」并按综合评分降序重排。
+
+    评分快照由后台任务批量预计算（批量预测很慢，不能在请求里现算），此处**只读缓存**；
+    快照不可用时保持原有「潜力分」顺序，不影响梯队主功能。
+    """
+    boards = ladder_data.get("board_stocks")
+    if not boards:
+        return
+    try:
+        from src.services.quant.jiayi_composite_score import lookup_scores, snapshot_meta
+
+        scores = lookup_scores([str(b.get("code") or "") for b in boards])
+        for board in boards:
+            item = scores.get(str(board.get("code") or ""))
+            if not item:
+                continue
+            board["prediction"] = item.get("prediction")
+            board["composite_score"] = item.get("composite_score")
+            board["rating"] = item.get("rating")
+            board["rating_label"] = item.get("rating_label")
+            board["score_dimensions"] = item.get("dimensions")
+            board["score_reasons"] = item.get("reasons")
+            board["missing_dimensions"] = item.get("missing_dimensions")
+            # 结构化基本面（PE/PB/ROE/股息率/市值），供列表页与详情页直接展示与追溯
+            board["fundamentals"] = item.get("fundamentals")
+        # 综合评分优先、潜力分兜底：保证「按综合评分从高到低」且未评分标的排在后面
+        boards.sort(
+            key=lambda x: (x.get("composite_score") if x.get("composite_score") is not None else -1,
+                           x.get("promote_score") or 0),
+            reverse=True,
+        )
+        ladder_data["composite_meta"] = snapshot_meta()
+    except Exception as exc:  # noqa: BLE001 - 评分不可用不得影响梯队主功能
+        logger.warning("[short-term-review] 综合评分注入失败，保持原排序: %s", exc)
 
 
 @router.get("/dragon-tiger")

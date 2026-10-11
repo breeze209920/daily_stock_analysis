@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { calcCES, calcTradingAgeHours, describeIndicators } from '../compositeSignal';
+import { calcCES, calcTradingAgeHours, describeIndicators, reconcileForecastTrend } from '../compositeSignal';
 import type { MA5StrategyResult } from '../ma5Strategy';
 
 const positiveMa5: MA5StrategyResult = {
@@ -117,6 +117,63 @@ describe('calcCES', () => {
       volumeRatio: 1.0,
     });
     expect(res.isAligned).toBe(false);
+  });
+
+  it('downgrades prime entry when K-line engine reports reduce', () => {
+    const res = calcCES({
+      action: 'buy',
+      engineAction: 'reduce',
+      reportTime: '2026-08-04T09:30:00+08:00',
+      strategy: positiveMa5,
+      currentPrice: 10.5,
+      changePct: 2.0,
+      volumeRatio: 1.8,
+      high: 10.6,
+      low: 10.1,
+      chip: { avgCost: 10.0, profitRatio: 60 },
+      prediction: { model_confidence: 0.9, drawdown: 5 },
+    });
+
+    expect(res.score).toBeGreaterThanOrEqual(80);
+    expect(res.verdict).toBe('standby');
+    expect(res.riskLevel).toBe('medium');
+    expect(res.confidenceLabel).toContain('动作分歧');
+    expect(res.confidenceLabel).not.toContain('极高置信');
+    expect(res.timingAdvice).toContain('K线引擎提示减仓');
+  });
+
+  it('turns a K-line engine sell conflict into avoid', () => {
+    const res = calcCES({
+      action: 'buy',
+      engineAction: 'strong_sell',
+      reportTime: '2026-08-04T09:30:00+08:00',
+      strategy: positiveMa5,
+      currentPrice: 10.5,
+      changePct: 2.0,
+      volumeRatio: 1.8,
+      high: 10.6,
+      low: 10.1,
+      chip: { avgCost: 10.0, profitRatio: 60 },
+    });
+
+    expect(res.verdict).toBe('avoid');
+    expect(res.color).toBe('#ef4444');
+    expect(res.timingAdvice).toContain('K线引擎提示卖出');
+  });
+});
+
+describe('reconcileForecastTrend', () => {
+  it('marks a bullish label with non-positive 3d change as conflicting', () => {
+    expect(reconcileForecastTrend('强烈看多', -0.19)).toContain('震荡分歧');
+  });
+
+  it('marks a bearish label with positive 3d change as conflicting', () => {
+    expect(reconcileForecastTrend('看空', 0.8)).toContain('震荡分歧');
+  });
+
+  it('keeps the label when direction and magnitude agree', () => {
+    expect(reconcileForecastTrend('看多', 1.2)).toBe('看多');
+    expect(reconcileForecastTrend('看空', -1.2)).toBe('看空');
   });
 });
 

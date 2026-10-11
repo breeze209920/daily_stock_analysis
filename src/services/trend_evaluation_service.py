@@ -387,17 +387,21 @@ class TrendEvaluationService:
             return manager.get_daily_data(code, days=days)
 
         for code in codes[:limit]:
+            # 不用 `with ThreadPoolExecutor(...) as pool`：退出时 shutdown(wait=True) 会 join
+            # 工作线程，使 future.result(timeout) 无法真正限时——逐只串行会放大成 N×超时。
+            pool = ThreadPoolExecutor(max_workers=1)
             try:
-                with ThreadPoolExecutor(max_workers=1) as pool:
-                    future = pool.submit(_fetch, code)
-                    try:
-                        df, _source = future.result(timeout=self.FETCH_TIMEOUT_SECONDS)
-                    except FuturesTimeoutError:
-                        logger.warning("[TrendEval] %s 数据拉取超时（>%ss），跳过", code, self.FETCH_TIMEOUT_SECONDS)
-                        continue
+                future = pool.submit(_fetch, code)
+                try:
+                    df, _source = future.result(timeout=self.FETCH_TIMEOUT_SECONDS)
+                except FuturesTimeoutError:
+                    logger.warning("[TrendEval] %s 数据拉取超时（>%ss），跳过", code, self.FETCH_TIMEOUT_SECONDS)
+                    continue
             except Exception as exc:  # noqa: BLE001 - 单只失败不影响整体
                 logger.warning("[TrendEval] %s 数据获取失败: %s", code, exc)
                 continue
+            finally:
+                pool.shutdown(wait=False)
             if df is None or len(df) < self.warmup + 2:
                 logger.warning("[TrendEval] %s 历史数据不足（%s 根）", code, 0 if df is None else len(df))
                 continue
@@ -409,14 +413,44 @@ class TrendEvaluationService:
     # ------------------------------------------------------------------
     # 每日台账（个股池回放 → 落库）
     # ------------------------------------------------------------------
-    def _collect_candidates(self) -> List[Dict[str, str]]:
-        """个股池：个股栏（TrackedPrediction）+ 持仓（LockedStock），去重排序。"""
+    def _platform_user_ids(self) -> List[int]:
+        """平台用户 id 列表（无用户上下文的定时任务用，取各自自选的并集）。"""
+        try:
+            from src.stock_platform.models import PlatformUser
+
+            with self.db.get_session() as session:
+                rows = session.execute(
+                    select(PlatformUser.id).where(PlatformUser.status == "active")
+                ).scalars().all()
+            return [int(r) for r in rows]
+        except Exception as exc:  # noqa: BLE001 - 枚举失败时退回旧表兜底
+            logger.warning("[TrendEval] 枚举平台用户失败: %s", exc)
+            return []
+
+    def _collect_candidates(self, user_id: Optional[int] = None) -> List[Dict[str, str]]:
+        """个股池：平台用户自选（与前端「自选持仓」同一数据源）+ 个股栏（TrackedPrediction）+ 持仓（LockedStock），去重排序。
+
+        user_id 是首选来源：多用户平台下自选存在用户专属库（data/stock_platform_users/user_<id>.db），
+        而 TrackedPrediction / LockedStock 这两张旧表在本部署里一直是空的，只作兜底，避免老环境行为变化。
+        """
         seen: Dict[str, str] = {}
 
         def _add(code: str, name: str) -> None:
             code = (code or "").strip()
             if code and code not in seen:
                 seen[code] = name or ""
+
+        # 有用户上下文（前端点「生成」）= 该用户自选；无上下文（收盘后的定时任务）= 所有平台用户自选并集。
+        # 台账按 code+date 全局存储，取并集才不会漏掉其它用户自选里的票。
+        for uid in ([int(user_id)] if user_id is not None else self._platform_user_ids()):
+            try:
+                from src.stock_platform.user_watchlist import PlatformUserWatchlistService
+
+                for row in PlatformUserWatchlistService().list_all(int(uid)):
+                    item = row if isinstance(row, dict) else {}
+                    _add(str(item.get("symbol") or item.get("code") or ""), str(item.get("name") or ""))
+            except Exception as exc:  # noqa: BLE001 - 读取失败不阻塞批处理
+                logger.debug("[TrendEval] 读取平台自选失败(user_id=%s): %s", uid, exc)
 
         try:
             from src.storage import TrackedPrediction
@@ -549,10 +583,12 @@ class TrendEvaluationService:
         force: bool = False,
         days: int = 250,
         limit: Optional[int] = None,
+        user_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """每日批量回放：个股池逐只拉取 → walk-forward 回放 → 落台账。
 
         同日去重：非 force 且当日已有台账时直接返回缓存汇总。
+        user_id：平台用户自选作为首选股票池（手动触发时由接口传入当前登录用户）。
         """
         from concurrent.futures import ThreadPoolExecutor
         from concurrent.futures import TimeoutError as FuturesTimeoutError
@@ -567,7 +603,7 @@ class TrendEvaluationService:
             summary["cached"] = True
             return summary
 
-        candidates = self._collect_candidates()
+        candidates = self._collect_candidates(user_id)
         if limit:
             candidates = candidates[: int(limit)]
         if not candidates:
@@ -584,17 +620,20 @@ class TrendEvaluationService:
         results: List[Dict[str, Any]] = []
         for cand in candidates:
             code = cand.get("code", "")
+            # 同上：不用 `with ThreadPoolExecutor(...)`，否则超时无法真正限时。
+            pool = ThreadPoolExecutor(max_workers=1)
             try:
-                with ThreadPoolExecutor(max_workers=1) as pool:
-                    future = pool.submit(lambda c=code: manager.get_daily_data(c, days=days))
-                    try:
-                        df, _source = future.result(timeout=self.FETCH_TIMEOUT_SECONDS)
-                    except FuturesTimeoutError:
-                        logger.warning("[TrendEval] %s 数据拉取超时（>%ss），跳过", code, self.FETCH_TIMEOUT_SECONDS)
-                        continue
+                future = pool.submit(lambda c=code: manager.get_daily_data(c, days=days))
+                try:
+                    df, _source = future.result(timeout=self.FETCH_TIMEOUT_SECONDS)
+                except FuturesTimeoutError:
+                    logger.warning("[TrendEval] %s 数据拉取超时（>%ss），跳过", code, self.FETCH_TIMEOUT_SECONDS)
+                    continue
             except Exception as exc:  # noqa: BLE001 - 单只失败不影响整体
                 logger.warning("[TrendEval] %s 数据获取失败: %s", code, exc)
                 continue
+            finally:
+                pool.shutdown(wait=False)
             if df is None or len(df) < self.warmup + 2:
                 logger.warning("[TrendEval] %s 历史数据不足（%s 根），跳过", code, 0 if df is None else len(df))
                 continue

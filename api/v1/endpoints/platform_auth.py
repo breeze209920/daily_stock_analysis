@@ -90,6 +90,45 @@ def _request_id(request: Request) -> str:
     return str(getattr(request.state, "request_id", "") or "")
 
 
+_HEARTBEAT_RATE_LOCK = asyncio.Lock()
+_HEARTBEAT_LAST_SENT: dict[tuple[int, str, str], float] = {}
+
+
+def _heartbeat_report_interval_seconds() -> float:
+    try:
+        return max(
+            0.0,
+            float(
+                os.getenv(
+                    "STOCK_PLATFORM_HEARTBEAT_REPORT_INTERVAL_SECONDS",
+                    "60",
+                )
+                or 60
+            ),
+        )
+    except (TypeError, ValueError):
+        return 60.0
+
+
+async def _should_report_heartbeat(
+    *,
+    user_id: int,
+    machine_code: str,
+    app_code: str,
+) -> bool:
+    interval = _heartbeat_report_interval_seconds()
+    if interval <= 0:
+        return True
+    key = (int(user_id), str(machine_code).strip(), str(app_code).strip().upper())
+    now = time.monotonic()
+    async with _HEARTBEAT_RATE_LOCK:
+        last = _HEARTBEAT_LAST_SENT.get(key, 0.0)
+        if now - last < interval:
+            return False
+        _HEARTBEAT_LAST_SENT[key] = now
+    return True
+
+
 def _secure_request(request: Request) -> bool:
     forwarded = (request.headers.get("X-Forwarded-Proto") or "").lower()
     if forwarded:
@@ -493,10 +532,10 @@ def _load_published_notice(
     url_env_name: str,
 ) -> PlatformMembershipNoticeResponse:
     configured = (os.getenv(env_name) or "").strip()
-    candidates = [
-        Path(configured) if configured else None,
-        Path(default_path),
-    ]
+    # 显式配置了发布文件时**只**读该文件；内置默认路径仅在未配置时作为兜底。
+    # 原实现无论是否配置都会把默认路径一并作为候选，于是服务器上真实存在的默认文件
+    # 会按 mtime 压过显式配置/远端更新（"远程更新"永远不生效，测试与运维都不可预期）。
+    candidates = [Path(configured)] if configured else [Path(default_path)]
     payload = None
     payload_freshness = 0.0
     for notice_file in candidates:
@@ -867,7 +906,8 @@ async def _report_heartbeat(user, machine_code: str) -> None:
     try:
         from src.stock_platform.license_guard import PlatformLicenseGuard
 
-        resolution = PlatformLicenseGuard().resolve_entitlement(
+        resolution = await asyncio.to_thread(
+            PlatformLicenseGuard().resolve_entitlement,
             user,
             current_machine_code=machine_code,
         )
@@ -881,6 +921,12 @@ async def _report_heartbeat(user, machine_code: str) -> None:
         )
     except LicenseActivationError:
         pass
+    if not await _should_report_heartbeat(
+        user_id=int(user.id),
+        machine_code=machine_code,
+        app_code=app_code,
+    ):
+        return
     await license_service.heartbeat(
         machine_code=machine_code,
         user_name=user.display_name or user.username,
@@ -891,7 +937,7 @@ async def _report_heartbeat(user, machine_code: str) -> None:
 
 @router.post("/heartbeat", status_code=204)
 async def platform_heartbeat(request: Request) -> Response:
-    user = _current_user(request, force_guard=True)
+    user = await asyncio.to_thread(_current_user, request, force_guard=False)
     if user is None:
         raise HTTPException(
             status_code=401,

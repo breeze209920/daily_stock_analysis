@@ -74,7 +74,7 @@ class T0Engine:
         df['cum_v'] = volume.groupby(date_group).cumsum()
         df['VWAP'] = df['cum_vp'] / (df['cum_v'] + 1e-8)
         
-        # 2. 分钟级 MACD (12, 26, 9)，口径见 src.utils.indicators.macd（柱为 ×2 的国内软件口径）
+        # 2. 分钟级 MACD (10, 20, 7)，口径见 src.utils.indicators.macd（柱为 ×2 的国内软件口径）
         df['MACD_line'], df['MACD_signal'], df['MACD_hist'] = macd(close)
         
         # 3. 分钟级 RSI (14)

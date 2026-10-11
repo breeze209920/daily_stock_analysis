@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 
 const enabled = process.env.DSA_NAV_SMOKE === '1';
 const baseURL = process.env.DSA_NAV_BASE_URL;
@@ -20,6 +20,13 @@ type SlowRequest = {
   method: string;
   url: string;
 };
+
+async function dismissDeviceNoticeIfPresent(page: import('@playwright/test').Page) {
+  const confirm = page.getByRole('button', { name: /我已知晓|Got it/ });
+  if (await confirm.isVisible({ timeout: 1_500 }).catch(() => false)) {
+    await confirm.click();
+  }
+}
 
 test('navigation timings and runtime issues', async ({ page }, testInfo) => {
   const machineCode = process.env.DSA_NAV_SMOKE_MACHINE || 'STOCK-SMOKE-NAV-20260926';
@@ -107,6 +114,7 @@ test('navigation timings and runtime issues', async ({ page }, testInfo) => {
     () => page.goto('/').then(() => undefined),
     page.getByPlaceholder(/输入股票代码或名称/),
   );
+  await dismissDeviceNoticeIfPresent(page);
   await measure('问股', () => clickNav('问股'), page.getByTestId('chat-workspace'));
   await measure('关注 / 持仓', () => clickNav('关注 / 持仓'), page.getByRole('heading', { name: '资产与战术中控台' }));
   await measure('模拟量化交易', () => clickNav('模拟量化交易'), page.getByRole('heading', { name: '股票量化分析与模拟操盘系统' }));

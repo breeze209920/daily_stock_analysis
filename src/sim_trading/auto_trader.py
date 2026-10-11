@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from typing import Any, Optional
 
@@ -31,6 +32,7 @@ from src.sim_trading.exit_policy import evaluate_exit_decision
 from src.sim_trading.models import SimPosition, SimStrategy, utcnow_naive
 from src.sim_trading.orders import SimOrderError, SimOrderService
 from src.sim_trading.performance import record_equity_snapshot
+from src.sim_trading.prediction_levels import aligned_limit, fetch_levels
 from src.sim_trading.pricing import fetch_daily_frame, fetch_quote
 from src.sim_trading.strategies import (
     evaluate_signal,
@@ -49,6 +51,8 @@ logger = logging.getLogger(__name__)
 
 LOT_SIZE = 100
 FRAME_DAYS = 180
+# 买点时机评分采用的高低点口径：panel=预测面板卡片（默认） / engine=引擎隔日预测
+ENTRY_TIMING_PREDICTION = str(os.getenv("SIM_ENTRY_TIMING_PREDICTION", "panel") or "panel").strip().lower()
 
 
 def _loads(value: str, default: Any) -> Any:
@@ -71,6 +75,105 @@ def _lot_quantity(budget: float, price: float) -> int:
     if price <= 0 or budget <= 0:
         return 0
     return int(budget // (price * LOT_SIZE)) * LOT_SIZE
+
+
+def _load_market_entry_context() -> dict[str, Any]:
+    """Load the system-level market conditions shared by all strategy entries."""
+    context: dict[str, Any] = {}
+    try:
+        from src.services.quant.market_sentiment import MarketSentimentService
+
+        context["sentiment"] = MarketSentimentService().get_sentiment(timeout_seconds=5.0)
+    except Exception as exc:  # noqa: BLE001 - quote/strategy flow remains fail-open
+        logger.warning("[sim_auto] market sentiment unavailable: %s", exc)
+        context["sentiment"] = {
+            "level": "unavailable",
+            "label": "市场情绪数据不可用",
+            "block": True,
+            "fallback": True,
+        }
+    try:
+        from src.services.quant.market_regime import MarketRegimeService
+
+        context["regime"] = MarketRegimeService().get_regime()
+    except Exception as exc:  # noqa: BLE001 - quote/strategy flow remains fail-open
+        logger.warning("[sim_auto] market regime unavailable: %s", exc)
+    return context
+
+
+def _flag(value: Any, default: bool = False) -> bool:
+    """宽松布尔解析（params 的值可能来自 JSON 布尔、字符串或 1/0）。"""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _composite_gate(params: dict, code: str) -> dict:
+    """甲乙综合评分门禁：读取批量预计算快照（**只读**，绝不触发重算）。
+
+    默认关闭（``composite_gate_enabled`` 缺省为 false），开启后三条判定：
+      · ``composite_require_prediction``（默认 true）且无预测四价 → 不开新仓
+      · ``composite_min_score``（默认 58）之下 → 不开新仓
+      · ``composite_min_prediction_confidence`` > 0 且预测置信度低于它 → 不开新仓
+
+    判定过程整体写入信号 ``indicators.composite_gate``，满足「采纳可追溯」。
+    评分快照未覆盖该标的时**放行**（不因缺数据阻断交易），并在 detail 中说明原因。
+    """
+    decision: dict[str, Any] = {
+        "enabled": _flag(params.get("composite_gate_enabled"), False),
+        "code": code,
+        "min_score": _num(params.get("composite_min_score"), 58.0),
+        "min_confidence": _num(params.get("composite_min_prediction_confidence"), 0.0),
+        "require_prediction": _flag(params.get("composite_require_prediction"), True),
+        "score": None,
+        "rating": "",
+        "rating_label": "",
+        "confidence": None,
+        "prediction_source": None,
+        "passed": True,
+        "blockers": [],
+        "detail": "未启用",
+    }
+    if not decision["enabled"]:
+        return decision
+    try:
+        from src.services.quant.jiayi_composite_score import lookup_scores
+
+        item = lookup_scores([code]).get(code)
+    except Exception as exc:  # noqa: BLE001 - 评分模块异常不得阻断交易
+        decision["detail"] = f"评分模块不可用，放行：{exc}"
+        return decision
+    if not item:
+        decision["detail"] = "评分快照未覆盖该标的，放行"
+        return decision
+
+    pred = item.get("prediction") or {}
+    score = item.get("composite_score")
+    confidence = pred.get("confidence")
+    decision.update(
+        score=score,
+        rating=item.get("rating") or "",
+        rating_label=item.get("rating_label") or "",
+        confidence=confidence,
+        prediction_source=pred.get("source"),
+    )
+    blockers: list[str] = []
+    if decision["require_prediction"] and not pred.get("close"):
+        blockers.append("无预测四价")
+    if isinstance(score, (int, float)) and score < decision["min_score"]:
+        blockers.append(f"综合评分 {score} < 阈值 {decision['min_score']}")
+    if (
+        decision["min_confidence"] > 0
+        and isinstance(confidence, (int, float))
+        and confidence < decision["min_confidence"]
+    ):
+        blockers.append(f"预测置信度 {confidence} < 阈值 {decision['min_confidence']}")
+    decision["blockers"] = blockers
+    decision["passed"] = not blockers
+    decision["detail"] = "通过" if not blockers else "；".join(blockers)
+    return decision
 
 
 class SimAutoTrader:
@@ -130,11 +233,14 @@ class SimAutoTrader:
 
         frames_cache: dict[str, pd.DataFrame] = {}
         quotes_cache: dict[str, Any] = {}
+        pred_cache: dict[str, Optional[dict[str, Any]]] = {}
+        levels_cache: dict[str, Optional[dict[str, Any]]] = {}
         executed: list[dict[str, Any]] = []
         signals: list[dict[str, Any]] = []
         errors: list[dict[str, Any]] = []
         order_map: dict[tuple[int, str], int] = {}
         auto_selected: list[dict[str, Any]] = []
+        market_context = _load_market_entry_context()
         held_codes = sorted(context["positions"].keys())
         allocation_state = {
             "used": sum(
@@ -157,7 +263,10 @@ class SimAutoTrader:
                 frames_cache=frames_cache,
                 quotes_cache=quotes_cache,
                 symbol_meta=symbol_meta,
+                market_context=market_context,
                 allocation_state=allocation_state,
+                pred_cache=pred_cache,
+                levels_cache=levels_cache,
             )
             for placement in placements:
                 if placement.get("action") == "hold":
@@ -170,7 +279,8 @@ class SimAutoTrader:
                         symbol=placement["symbol"],
                         side=placement["side"],
                         quantity=placement["quantity"],
-                        order_type="market",
+                        order_type=placement.get("order_type", "market"),
+                        limit_price=placement.get("limit_price", 0),
                         source="auto",
                         strategy_id=strategy["id"],
                         reason=placement["reason"],
@@ -293,6 +403,45 @@ class SimAutoTrader:
         return {"strategies": strategies, "positions": positions, "equity": equity}
 
     # ---- 信号 + 风控 + 下单计划 ----
+    def _next_day_prediction(self, symbol: str, frame: Optional[pd.DataFrame]) -> Optional[dict[str, Any]]:
+        """用 KLinePredictor 生成隔日预测参考：悲观路径低点（低位吸筹）与乐观路径高点（目标位出货）。
+
+        失败或数据不足返回 None（fail-open，不影响原策略流程）。帧要求含 open/high/low/close/volume。
+        """
+        if frame is None or not isinstance(frame, pd.DataFrame) or len(frame) < 60:
+            return None
+        if not {"open", "high", "low", "close", "volume"}.issubset(frame.columns):
+            return None
+        try:
+            from src.core.kline_predictor import KLinePredictor
+
+            res = KLinePredictor(rr_threshold=1.5).project_paths(
+                frame.reset_index(drop=True),
+                pred_len=1,
+                stock_code=str(symbol or ""),
+            )
+            pess = res.get("pessimistic")
+            opt = res.get("optimistic")
+            base = res.get("base")
+            if (
+                pess is None or opt is None or base is None
+                or pess.empty or opt.empty or base.empty
+            ):
+                return None
+            low = float(pess["low"].iloc[0])
+            high = float(opt["high"].iloc[0])
+            base_close = float(base["close"].iloc[0])
+            if low <= 0 or high <= 0 or high < low:
+                return None
+            return {
+                "low": round(low, 3),
+                "high": round(high, 3),
+                "base_close": round(base_close, 3) if base_close and base_close > 0 else None,
+            }
+        except Exception as exc:  # noqa: BLE001 - 预测失败不阻断自动操盘
+            logger.debug("[sim_auto] 隔日预测失败 %s: %s", symbol, exc)
+            return None
+
     def _plan_strategy(
         self,
         *,
@@ -303,10 +452,15 @@ class SimAutoTrader:
         frames_cache: dict[str, pd.DataFrame],
         quotes_cache: dict[str, Any],
         symbol_meta: Optional[dict[str, dict[str, Any]]] = None,
+        market_context: Optional[dict[str, Any]] = None,
         allocation_state: Optional[dict[str, float]] = None,
+        pred_cache: Optional[dict[str, Optional[dict[str, Any]]]] = None,
+        levels_cache: Optional[dict[str, Optional[dict[str, Any]]]] = None,
     ) -> list[dict[str, Any]]:
         symbol_meta = symbol_meta or {}
         allocation_state = allocation_state if allocation_state is not None else {"used": 0.0}
+        pred_cache = pred_cache if pred_cache is not None else {}
+        levels_cache = levels_cache if levels_cache is not None else {}
         plan: list[dict[str, Any]] = []
         for symbol in symbols:
             frame = frames_cache.get(symbol)
@@ -328,6 +482,42 @@ class SimAutoTrader:
                     prev_close = float(quote.prev_close)
                 percentile = intraday_percentile(quote.price, quote.high, quote.low)
             meta = symbol_meta.get(symbol) or {}
+            # 选股时记录的预测高低点（universe.select_candidates 的候选元数据）：
+            # pred_low=低位吸筹参考、pred_high=目标位出货参考。**买入限价与止盈目标位都直接
+            # 采用这里记录的值**，使「选股看到的价位」与「实际下单/止盈的价位」严格同值，
+            # 不受后续重新取数时的采样差异影响（缺失时才回退本 tick 取的面板/引擎预测）。
+            selected_pred_low = _num(meta.get("pred_low"), 0.0)
+            selected_pred_high = _num(meta.get("pred_high"), 0.0)
+            pred = pred_cache.get(symbol)
+            if pred is None:
+                pred = self._next_day_prediction(symbol, frame)
+                pred_cache[symbol] = pred
+
+            # 买点时机评分的高低点口径：panel = 「预测面板」卡片同源的预测高低点（默认），
+            # engine = 原引擎隔日预测（乐观路径高点 / 悲观路径低点）。
+            # 面板口径与用户看到的卡片一致，但每只标的要走一次预测链路（有缓存）；
+            # 若嫌盯盘一轮过慢，把 SIM_ENTRY_TIMING_PREDICTION 设为 engine 即可回退。
+            levels = levels_cache.get(symbol)
+            if levels is None:
+                levels = fetch_levels(symbol)
+                levels_cache[symbol] = levels
+            panel_usable = bool(levels) and not levels.get("degraded")
+            if ENTRY_TIMING_PREDICTION == "panel" and panel_usable:
+                meta = {
+                    **meta,
+                    "pred_low": levels["low"],
+                    "pred_high": levels["high"],
+                    "pred_base_close": levels.get("base_close"),
+                    "prediction_source": "panel",
+                }
+            elif pred:
+                meta = {
+                    **meta,
+                    "pred_low": pred["low"],
+                    "pred_high": pred["high"],
+                    "pred_base_close": pred.get("base_close"),
+                    "prediction_source": "engine",
+                }
             extreme_context = {
                 "percentile": percentile,
                 "prev_close": prev_close,
@@ -356,24 +546,41 @@ class SimAutoTrader:
                 candidate=meta,
                 day_gain_pct=day_gain_pct,
                 percentile=percentile,
+                market_context=market_context,
             )
 
             side = signal["action"]
             reason = signal["reason"]
             quantity = 0.0
+            risk_exit = False
 
             # 风控优先：固定止损、固定止盈、盈利回撤止盈。
             if position and position["quantity"] > 0 and position["avg_cost"] > 0 and price > 0:
+                exit_params = dict(strategy["params"] or {})
+                # 目标位止盈的取值优先级：
+                #   ① 选股时记录的 pred_high（严格同值，选股看到的目标位就是止盈位）
+                #   ② 本 tick 取的面板预测最高（持仓不在本次候选内，或选股时预测缺失）
+                #   ③ 引擎预测高点（面板不可用时的兜底）
+                if selected_pred_high > 0:
+                    exit_params["pred_high"] = selected_pred_high
+                    exit_params["pred_high_source"] = "selection"
+                elif panel_usable:
+                    exit_params["pred_high"] = levels["high"]
+                    exit_params["pred_high_source"] = "panel"
+                elif pred:
+                    exit_params["pred_high"] = pred["high"]
+                    exit_params["pred_high_source"] = "engine"
                 exit_decision = evaluate_exit_decision(
                     frame=frame,
                     avg_cost=position["avg_cost"],
                     current_price=price,
                     stop_loss_pct=strategy["stop_loss_pct"],
                     take_profit_pct=strategy["take_profit_pct"],
-                    params=strategy["params"],
+                    params=exit_params,
                 )
                 if exit_decision.get("triggered"):
                     side, quantity = "sell", position["available_quantity"]
+                    risk_exit = True
                     reason = str(exit_decision.get("reason") or "触发风控卖出")
             else:
                 exit_decision = {"triggered": False}
@@ -385,6 +592,49 @@ class SimAutoTrader:
                     f"等待低位买点（时机分 {entry_decision['entry_score']:.1f}）"
                     + (f"：{detail}" if detail else "")
                 )
+
+            # ---- 甲乙综合评分门禁（默认关闭；开启后按综合评分/预测置信度拦截开新仓）----
+            # 只读后台预计算的评分快照，不在 tick 里现算；判定结果随信号落库，可追溯。
+            composite_gate = _composite_gate(strategy["params"], symbol)
+            if side == "buy" and composite_gate["enabled"] and not composite_gate["passed"]:
+                side = "hold"
+                reason = (
+                    f"综合评分门禁拦截（评分 {composite_gate['score']}，"
+                    f"要求 ≥{composite_gate['min_score']}）：{composite_gate['detail']}"
+                )
+
+            # ---- 成交价严格对齐该股「下一交易日」预测的最高/最低（限价单）----
+            # 面板卡片就是这套价：买在预测最低附近、卖在预测最高附近，只有价格走到预测值
+            # 附近才成交，不再是市价随行就市。限价按 SIM_PRED_TOL_PCT（默认 0.3%）向可成交
+            # 侧内缩，避免正好压在预测值上而永远等不到成交。
+            # · 无可用预测（或预测降级）→ 不开新仓；风控类卖出仍走市价，保证能出。
+            order_type = "market"
+            limit_price = 0.0
+            limit_price_source: Optional[str] = None
+            trade_levels: Optional[dict[str, Any]] = None
+            if side in ("buy", "sell"):
+                trade_levels = levels
+                # 买入限价固定成「选股时记录的低点」、卖出限价固定成「选股时记录的高点」：
+                # 选股看到的那两条线就是实际下单/止盈用的线，不受后续重新取数的采样差异影响。
+                # 候选里没有（固定标的策略、或选股时预测缺失）才回退本 tick 取的面板/引擎预测。
+                if side == "buy" and selected_pred_low > 0:
+                    planned_limit = aligned_limit("buy", {"low": selected_pred_low})
+                    limit_price_source = "selection"
+                elif side == "sell" and selected_pred_high > 0:
+                    planned_limit = aligned_limit("sell", {"high": selected_pred_high})
+                    limit_price_source = "selection"
+                else:
+                    planned_limit = aligned_limit(side, trade_levels)
+                    if planned_limit is not None:
+                        limit_price_source = "panel" if panel_usable else "engine"
+                if side == "buy":
+                    if planned_limit is None:
+                        side = "hold"
+                        reason = f"{reason}；无可用隔日预测（或预测降级），不开新仓"
+                    else:
+                        order_type, limit_price = "limit", planned_limit
+                elif planned_limit is not None and not risk_exit:
+                    order_type, limit_price = "limit", planned_limit
 
             if side == "buy" and quantity == 0.0:
                 # max_position_pct 是「单标的仓位上限」，不按候选数量摊薄：
@@ -420,6 +670,8 @@ class SimAutoTrader:
                     "quantity": quantity,
                     "reason": reason,
                     "action": "hold" if side == "hold" else side,
+                    "order_type": order_type,
+                    "limit_price": limit_price,
                     "signal": {
                         "strategy_id": strategy["id"],
                         "symbol": symbol,
@@ -431,6 +683,14 @@ class SimAutoTrader:
                             **(signal.get("indicators") or {}),
                             "entry_timing": entry_decision,
                             "exit_decision": exit_decision,
+                            "composite_gate": composite_gate,
+                            "prediction": pred,
+                            "prediction_levels": trade_levels,
+                            "order_type": order_type,
+                            "limit_price": round(limit_price, 4) if limit_price else None,
+                            "limit_price_source": limit_price_source,
+                            "selected_pred_low": selected_pred_low or None,
+                            "selected_pred_high": selected_pred_high or None,
                             "decision_price": round(price, 4),
                         },
                     },

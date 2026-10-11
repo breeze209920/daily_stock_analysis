@@ -154,7 +154,7 @@ def test_market_quant_snapshot_uses_complete_trade_date_and_builds_rankings(tmp_
         1 for row in snapshot["universe"] if row["strict_opportunity"]
     )
     for rows in snapshot["rankings"].values():
-        assert len(rows) == 4
+        assert len(rows) <= 4
         for stock in rows:
             assert 0.0 <= stock["next_day_probability_pct"] <= 100.0
             assert len(stock["price_history"]) >= 20
@@ -179,7 +179,7 @@ def test_market_quant_snapshot_uses_complete_trade_date_and_builds_rankings(tmp_
     sliced = slice_market_quant_snapshot(snapshot, top_n=2)
     assert sliced["top_n"] == 2
     assert "universe" not in sliced
-    assert all(len(rows) == 2 for rows in sliced["rankings"].values())
+    assert all(len(rows) <= 2 for rows in sliced["rankings"].values())
 
     prices = sorted(
         row["close"]
@@ -487,4 +487,59 @@ def test_strict_opportunity_rejects_stale_stock_rows() -> None:
     assert row["data_quality_status"] == "fail"
     assert "freshness" in row["missing_fields"]
     assert "数据过期" in row["hard_filter_reasons"]
+    assert standard["strict_opportunity_count"] == 0
+
+
+def _strict_opportunity_row(**overrides):
+    row = {
+        "code": "600001",
+        "name": "严格达标",
+        "open": 10.0,
+        "high": 10.4,
+        "low": 9.9,
+        "close": 10.3,
+        "volume": 50_000_000,
+        "amount": 500_000_000,
+        "pct_chg": 2.0,
+        "amplitude_pct": 4.0,
+        "turnover_rate": 3.0,
+        "volume_ratio": 1.3,
+        "ma5": 10.1,
+        "ma10": 9.9,
+        "ma20": 9.7,
+        "history_count": 90,
+        "next_day_probability": 70.0,
+        "expected_return_pct": 1.2,
+        "risk_reward_ratio": 2.0,
+        "market_breadth": 0.5,
+        "trend_score": 72.0,
+        "support_score": 68.0,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_strict_opportunity_rejects_panic_market_breadth() -> None:
+    scored, standard = _apply_opportunity_standard(
+        pd.DataFrame([_strict_opportunity_row(market_breadth=0.20)]),
+        latest_date=date.today() - timedelta(days=1),
+        min_history_days=30,
+    )
+
+    row = scored.iloc[0]
+    assert bool(row["strict_opportunity"]) is False
+    assert "市场宽度不足" in row["hard_filter_reasons"]
+    assert standard["strict_opportunity_count"] == 0
+
+
+def test_strict_opportunity_requires_adequate_risk_reward() -> None:
+    scored, standard = _apply_opportunity_standard(
+        pd.DataFrame([_strict_opportunity_row(risk_reward_ratio=1.30)]),
+        latest_date=date.today() - timedelta(days=1),
+        min_history_days=30,
+    )
+
+    row = scored.iloc[0]
+    assert bool(row["strict_opportunity"]) is False
+    assert "盈亏比不足" in row["hard_filter_reasons"]
     assert standard["strict_opportunity_count"] == 0

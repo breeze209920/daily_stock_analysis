@@ -156,12 +156,46 @@ export interface TrendEvalSummaryResponse {
   message?: string;
 }
 
+export interface TrendEvalRunResponse {
+  success: boolean;
+  /** started | already_running */
+  status: string;
+  user_id?: number;
+  started_at?: string;
+  message?: string;
+}
+
+export interface TrendEvalRunStatusResponse {
+  success: boolean;
+  data: {
+    running: boolean;
+    started_at: string;
+    finished_at: string;
+    user_id: number | null;
+    result: unknown;
+    error: string | null;
+  };
+}
+
 export const trendEvalApi = {
   getSummary: async (weeks = 4): Promise<TrendEvalSummaryResponse> => {
     const { data } = await apiClient.get('/api/v1/trend-eval/summary', {
       params: { weeks },
       silent: true,
     });
+    return data;
+  },
+  /**
+   * 手动触发一次台账回放（后台线程，接口立即返回）。
+   * 股票池取自当前登录用户的平台自选；limit 可只跑前 N 只（控成本/调试）。
+   */
+  run: async (params?: { force?: boolean; limit?: number }): Promise<TrendEvalRunResponse> => {
+    const { data } = await apiClient.post('/api/v1/trend-eval/run', null, { params });
+    return data;
+  },
+  /** 查询上一轮手动触发的状态（running / 结果 / 错误） */
+  runStatus: async (): Promise<TrendEvalRunStatusResponse> => {
+    const { data } = await apiClient.get('/api/v1/trend-eval/run-status', { silent: true });
     return data;
   },
 };

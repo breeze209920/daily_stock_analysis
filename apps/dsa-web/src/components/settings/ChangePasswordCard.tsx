@@ -18,6 +18,8 @@ export const ChangePasswordCard: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | ParsedApiError | null>(null);
   const [success, setSuccess] = useState(false);
+  // 改密前强制进入「核对新密码」步骤，避免漏输字符后被静默保存
+  const [verifyPending, setVerifyPending] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,17 +43,25 @@ export const ChangePasswordCard: React.FC = () => {
       return;
     }
 
+    // 校验通过后不直接提交，先展示明文供用户逐字核对
+    setVerifyPending(true);
+  };
+
+  const handleConfirmedSubmit = async () => {
+    setError(null);
     setIsSubmitting(true);
     try {
       const result = await changePassword(currentPassword, newPassword, newPasswordConfirm);
       if (result.success) {
         setSuccess(true);
+        setVerifyPending(false);
         setCurrentPassword('');
         setNewPassword('');
         setNewPasswordConfirm('');
         setTimeout(() => setSuccess(false), 4000);
       } else {
         setError(result.error ?? t('settings.changePasswordFailure'));
+        setVerifyPending(false);
       }
     } finally {
       setIsSubmitting(false);
@@ -63,6 +73,40 @@ export const ChangePasswordCard: React.FC = () => {
       title={t('settings.changePasswordTitle')}
       description={t('settings.changePasswordDescription')}
     >
+      {verifyPending ? (
+        <div className="space-y-3">
+          <div className="rounded-xl border border-warning/40 bg-warning/5 p-4 space-y-3">
+            <p className="text-sm font-semibold text-foreground">{t('common.passwordVerifyTitle')}</p>
+            <p className="text-xs leading-5 text-muted-text">{t('common.passwordVerifyHint')}</p>
+            <div className="flex flex-wrap items-baseline gap-2 rounded-lg border border-border/50 bg-background/60 px-3 py-2">
+              <span className="break-all font-mono text-base font-bold text-foreground">{newPassword}</span>
+              <span className="text-xs text-muted-text">
+                {t('common.passwordVerifyLength', { count: newPassword.length })}
+              </span>
+            </div>
+          </div>
+
+          {error
+            ? isParsedApiError(error)
+              ? <SettingsAlert title={t('settings.changePasswordFailure')} message={error.message} variant="error" />
+              : <SettingsAlert title={t('settings.changePasswordFailure')} message={error} variant="error" />
+            : null}
+
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setVerifyPending(false)}
+              disabled={isSubmitting}
+            >
+              {t('common.passwordVerifyBack')}
+            </Button>
+            <Button type="button" variant="primary" onClick={handleConfirmedSubmit} isLoading={isSubmitting}>
+              {t('common.passwordVerifyConfirm')}
+            </Button>
+          </div>
+        </div>
+      ) : (
       <form onSubmit={handleSubmit} className="space-y-3">
         {/* Hidden username field for accessibility / password managers */}
         <input  name="username" defaultValue="admin" autoComplete="username" style={{ display: 'none' }} />
@@ -127,6 +171,7 @@ export const ChangePasswordCard: React.FC = () => {
           {t('settings.changePasswordSave')}
         </Button>
       </form>
+      )}
     </SettingsSectionCard>
   );
 };

@@ -78,6 +78,12 @@ describe('analysisApi', () => {
           report: {
             meta: { query_id: 'q-1', stock_code: '600519', stock_name: '贵州茅台', report_type: 'detailed', created_at: '2026-08-04T09:00:00' },
             summary: { analysis_summary: 's', operation_advice: 'o', trend_prediction: 't', sentiment_score: 0.8 },
+            strategy: {
+              ideal_buy: '98-99元附近',
+              secondary_buy: '95.0',
+              stop_loss: '95.0',
+              take_profit: '105.0',
+            },
           },
         },
       },
@@ -105,6 +111,12 @@ describe('analysisApi', () => {
     expect(raw.status).toBe('success');
     expect(raw.result?.report?.meta?.stockCode).toBe('600519');
     expect(raw.result?.report?.meta?.reportType).toBe('detailed');
+    expect((raw.result?.report as { strategy?: { idealBuy?: string; secondaryBuy?: string } })?.strategy).toEqual({
+      idealBuy: '98-99元附近',
+      secondaryBuy: '95.0',
+      stopLoss: '95.0',
+      takeProfit: '105.0',
+    });
   });
 
   it('analyzes with notify included when defined', async () => {

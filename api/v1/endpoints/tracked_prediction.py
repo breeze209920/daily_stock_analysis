@@ -4,6 +4,7 @@ Tracked Predictions API Endpoints
 """
 
 import logging
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException
@@ -30,6 +31,135 @@ class TrackPredictionRequest(BaseModel):
     mid_term_prediction: str
     reason: str
     screening_tag: Optional[str] = None
+    payload: Optional[Dict[str, Any]] = None
+
+
+def _history_for_codes(codes: List[str]) -> Dict[str, List[Dict[str, Any]]]:
+    """批量获取近 40 个自然日日线，用于逐周期验证。"""
+    import concurrent.futures
+
+    from src.services.stock_service import StockService
+
+    histories: Dict[str, List[Dict[str, Any]]] = {}
+
+    def _fetch(code: str) -> Tuple[str, List[Dict[str, Any]]]:
+        try:
+            history = StockService().get_history_data(code, period="daily", days=40)
+            rows = list(history.get("data") or [])
+            rows.sort(key=lambda item: str(item.get("date") or ""))
+            return code, rows
+        except Exception as exc:
+            logger.warning("Failed to fetch horizon history for %s: %s", code, exc)
+            return code, []
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+        future_to_code = {executor.submit(_fetch, code): code for code in codes}
+        for future in concurrent.futures.as_completed(future_to_code):
+            code, rows = future.result()
+            histories[code] = rows
+    return histories
+
+
+def _evaluate_horizon_forecasts(
+    p: Dict[str, Any],
+    bars: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """按结构化 1/3/5/7 日预测逐周期计算真实结果。"""
+    payload = p.get("payload")
+    if not isinstance(payload, dict):
+        return {}
+    forecasts = payload.get("horizon_forecasts")
+    if not isinstance(forecasts, dict) or not forecasts:
+        return {}
+    pred_date = _as_date(p.get("prediction_date"))
+    if pred_date is None:
+        return {}
+
+    eligible: List[Dict[str, Any]] = []
+    for bar in bars:
+        bar_date = _as_date(bar.get("date"))
+        if bar_date is not None and bar_date > pred_date:
+            close = float(bar.get("close") or 0.0)
+            if close > 0:
+                eligible.append({"date": bar_date.isoformat(), "close": close})
+
+    results: Dict[str, Any] = {}
+    for horizon_key, forecast in forecasts.items():
+        if not isinstance(forecast, dict):
+            continue
+        digits = "".join(ch for ch in str(horizon_key) if ch.isdigit())
+        if not digits:
+            continue
+        horizon = int(digits)
+        if len(eligible) < horizon:
+            continue
+        actual_close = float(eligible[horizon - 1]["close"])
+        predicted_close = float(forecast.get("pred_close") or 0.0)
+        actual_change_pct = (
+            (actual_close / float(p.get("prediction_price") or 0.0) - 1.0) * 100.0
+            if float(p.get("prediction_price") or 0.0) > 0
+            else 0.0
+        )
+        predicted_change_pct = float(forecast.get("change_pct") or 0.0)
+        predicted_direction = (
+            "up" if predicted_change_pct > 0.5
+            else "down" if predicted_change_pct < -0.5
+            else "range"
+        )
+        actual_direction = (
+            "up" if actual_change_pct > 0.5
+            else "down" if actual_change_pct < -0.5
+            else "range"
+        )
+        interval_low = float(forecast.get("interval_low") or actual_close)
+        interval_high = float(forecast.get("interval_high") or actual_close)
+        results[str(horizon)] = {
+            "actual_date": eligible[horizon - 1]["date"],
+            "actual_close": round(actual_close, 4),
+            "actual_change_pct": round(actual_change_pct, 2),
+            "predicted_close": predicted_close,
+            "predicted_change_pct": predicted_change_pct,
+            "direction": predicted_direction,
+            "direction_hit": predicted_direction == actual_direction,
+            "price_error": round(predicted_close - actual_close, 4) if predicted_close > 0 else None,
+            "price_error_pct": (
+                round((predicted_close - actual_close) / actual_close * 100.0, 4)
+                if predicted_close > 0 and actual_close > 0
+                else None
+            ),
+            "covered_86": interval_low <= actual_close <= interval_high,
+        }
+    return results
+
+
+def _horizon_summary(predictions: List[Dict[str, Any]]) -> Dict[str, Any]:
+    buckets: Dict[str, Dict[str, Any]] = {}
+    for prediction in predictions:
+        payload = prediction.get("payload") or {}
+        verification = payload.get("verification") if isinstance(payload, dict) else {}
+        horizons = (verification or {}).get("horizons") or {}
+        for horizon, item in horizons.items():
+            bucket = buckets.setdefault(horizon, {"samples": 0, "hits": 0, "coverage": 0, "errors": []})
+            bucket["samples"] += 1
+            if item.get("direction_hit"):
+                bucket["hits"] += 1
+            if item.get("covered_86"):
+                bucket["coverage"] += 1
+            error = item.get("price_error_pct")
+            if error is not None:
+                bucket["errors"].append(float(error))
+    return {
+        f"{horizon}d": {
+            "samples": values["samples"],
+            "direction_accuracy": round(values["hits"] / values["samples"] * 100.0, 1)
+            if values["samples"] else None,
+            "coverage_86": round(values["coverage"] / values["samples"] * 100.0, 1)
+            if values["samples"] else None,
+            "avg_error_pct": round(sum(values["errors"]) / len(values["errors"]), 4)
+            if values["errors"] else None,
+        }
+        for horizon, values in sorted(buckets.items(), key=lambda item: int(item[0]))
+    }
 
 
 def _verify_price_for_codes(codes: List[str]) -> Dict[str, float]:
@@ -165,7 +295,8 @@ def add_tracked_prediction(req: TrackPredictionRequest) -> Dict[str, Any]:
             short_term_prediction=req.short_term_prediction,
             mid_term_prediction=req.mid_term_prediction,
             reason=req.reason,
-            screening_tag=req.screening_tag
+            screening_tag=req.screening_tag,
+            payload=req.payload,
         )
         return record.to_dict()
     except Exception as e:
@@ -210,7 +341,15 @@ def verify_tracked_predictions() -> Dict[str, Any]:
         if not unique_codes:
             return {"status": "success", "verified_count": 0, "secondary_count": 0, "stats": compute_prediction_stats([])}
 
-        prices = _verify_price_for_codes(unique_codes)
+        histories = _history_for_codes(unique_codes)
+        prices = {
+            code: float(rows[-1].get("close") or 0.0)
+            for code, rows in histories.items()
+            if rows and float(rows[-1].get("close") or 0.0) > 0
+        }
+        missing_price_codes = [code for code in unique_codes if code not in prices]
+        if missing_price_codes:
+            prices.update(_verify_price_for_codes(missing_price_codes))
 
         verified_count = 0
         secondary_count = 0
@@ -230,6 +369,14 @@ def verify_tracked_predictions() -> Dict[str, Any]:
                     verification_price=verify_price,
                 )
                 verified_count += 1
+            horizon_results = _evaluate_horizon_forecasts(p, histories.get(code) or [])
+            if horizon_results:
+                payload = dict(p.get("payload") or {})
+                payload["verification"] = {
+                    "horizons": horizon_results,
+                    "verified_at": datetime.now().isoformat(timespec="seconds"),
+                }
+                db.update_tracked_prediction_payload(int(p["id"]), payload)
             evaluated.append(result)
             
         # 2. 二次对账（后期跟踪可入手性）
@@ -245,6 +392,14 @@ def verify_tracked_predictions() -> Dict[str, Any]:
                 eval_price=verify_price,
             )
             secondary_count += 1
+            horizon_results = _evaluate_horizon_forecasts(p, histories.get(code) or [])
+            if horizon_results:
+                payload = dict(p.get("payload") or {})
+                payload["verification"] = {
+                    "horizons": horizon_results,
+                    "verified_at": datetime.now().isoformat(timespec="seconds"),
+                }
+                db.update_tracked_prediction_payload(int(p["id"]), payload)
 
         stats = compute_prediction_stats(evaluated)
         return {
@@ -252,6 +407,7 @@ def verify_tracked_predictions() -> Dict[str, Any]:
             "verified_count": verified_count,
             "secondary_count": secondary_count,
             "stats": stats,
+            "horizon_stats": _horizon_summary(db.get_tracked_predictions(limit=500)),
         }
     except Exception as e:
         logger.exception("Failed to verify predictions")
@@ -268,8 +424,12 @@ def verify_single_tracked_prediction(prediction_id: int) -> Dict[str, Any]:
             raise HTTPException(status_code=404, detail="Prediction not found")
 
         code = p["code"]
-        prices = _verify_price_for_codes([code])
-        verify_price = prices.get(code, 0.0)
+        histories = _history_for_codes([code])
+        bars = histories.get(code) or []
+        verify_price = float(bars[-1].get("close") or 0.0) if bars else 0.0
+        if verify_price <= 0:
+            prices = _verify_price_for_codes([code])
+            verify_price = prices.get(code, 0.0)
         if verify_price <= 0:
             raise HTTPException(status_code=400, detail=f"无法获取 {code} 的验证价格数据")
 
@@ -285,6 +445,14 @@ def verify_single_tracked_prediction(prediction_id: int) -> Dict[str, Any]:
                 secondary_status=secondary_status,
                 eval_price=verify_price,
             )
+            horizon_results = _evaluate_horizon_forecasts(p, bars)
+            if horizon_results:
+                payload = dict(p.get("payload") or {})
+                payload["verification"] = {
+                    "horizons": horizon_results,
+                    "verified_at": datetime.now().isoformat(timespec="seconds"),
+                }
+                db.update_tracked_prediction_payload(int(p["id"]), payload)
             change_pct = (verify_price - float(p["prediction_price"])) / float(p["prediction_price"]) * 100
             return {
                 "status": "success",
@@ -293,6 +461,7 @@ def verify_single_tracked_prediction(prediction_id: int) -> Dict[str, Any]:
                 "verification_price": verify_price,
                 "change_pct": round(change_pct, 2),
                 "direction": infer_prediction_direction(p.get("short_term_prediction")),
+                "horizon_verification": horizon_results,
                 "message": f"已完成后期对账: {'仍在可入手范围' if secondary_status == 'tradable' else '已超出可入手范围，建议放弃收藏'}"
             }
 
@@ -309,6 +478,14 @@ def verify_single_tracked_prediction(prediction_id: int) -> Dict[str, Any]:
             # 首验完成后顺带更新一下二次验证状态
             sec_status = _evaluate_secondary_prediction(p, verify_price)
             db.update_tracked_prediction_secondary_eval(p["id"], sec_status, verify_price)
+            horizon_results = _evaluate_horizon_forecasts(p, bars)
+            if horizon_results:
+                payload = dict(p.get("payload") or {})
+                payload["verification"] = {
+                    "horizons": horizon_results,
+                    "verified_at": datetime.now().isoformat(timespec="seconds"),
+                }
+                db.update_tracked_prediction_payload(int(p["id"]), payload)
             
             return {
                 "status": "success",
@@ -318,6 +495,7 @@ def verify_single_tracked_prediction(prediction_id: int) -> Dict[str, Any]:
                 "change_pct": result["change_pct"],
                 "direction": result["direction"],
                 "direction_correct": result["direction_correct"],
+                "horizon_verification": horizon_results,
             }
 
         return {

@@ -1,6 +1,7 @@
 /**
  * 量化模拟交易模块类型（对应后端 /api/v1/sim，响应已由 api 层转为 camelCase）
  */
+import type { JiayiScoreInlineFields, JiayiScoreMeta } from '../api/jiayiScore';
 
 export type SimAccountMode = 'manual' | 'auto' | 'hybrid';
 
@@ -33,6 +34,26 @@ export interface SimAccount {
   createdAt?: string | null;
   updatedAt?: string | null;
   equity?: SimEquity | null;
+}
+
+/** 单个账户初始化失败记录（管理员批量初始化返回） */
+export interface SimAccountInitFailure {
+  accountId: number;
+  error: string;
+}
+
+/** 一键初始化全部账户的结果（管理员） */
+export interface SimInitAllResult {
+  total: number;
+  reset: SimAccount[];
+  failed: SimAccountInitFailure[];
+}
+
+/** 全局自动交易总开关结果（管理员） */
+export interface SimAutoEnabledAllResult {
+  total: number;
+  changed: number;
+  enabled: boolean;
 }
 
 export interface SimLedgerEntry {
@@ -246,8 +267,8 @@ export interface SimAutoRunResult {
   equity: Partial<SimEquity>;
 }
 
-/** 自动选股候选（来自每日量化快照） */
-export interface SimAutoCandidate {
+/** 自动选股候选（来自每日量化快照）+ 甲乙综合评分（后端注入，命中快照才有） */
+export interface SimAutoCandidate extends JiayiScoreInlineFields {
   code: string;
   name: string;
   close: number;
@@ -291,6 +312,8 @@ export interface SimAutoStatus {
   t0: { config: SimT0Config; stats: SimT0Stats };
   candidates: SimAutoCandidate[];
   snapshot: SimAutoSnapshotMeta;
+  /** 甲乙综合评分快照元信息（数据时间 / 覆盖情况） */
+  compositeMeta?: JiayiScoreMeta | null;
 }
 
 export interface SimAutoLog {
@@ -458,6 +481,10 @@ export interface SimAutoConfig {
   t0MinSpreadPct?: number;
   t0SettlementHhmm?: string;
   t0MaxRounds?: number;
+  compositeGateEnabled?: boolean;
+  compositeMinScore?: number;
+  compositeMinPredictionConfidence?: number;
+  compositeRequirePrediction?: boolean;
 }
 
 export interface SimAnalysis {

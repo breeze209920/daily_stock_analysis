@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import threading
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Any, Iterator, Optional
@@ -16,6 +19,16 @@ _current_user_config: ContextVar[Optional[tuple[int, Any]]] = ContextVar(
     "stock_platform_user_data_config",
     default=None,
 )
+
+# ── 进程级用户配置缓存 ──
+# ``_current_user_config`` 是 ContextVar（**请求级**），即每个 HTTP 请求都会重建整份
+# 用户配置：``PlatformUserSettingsService.build_config`` 需要读库、解密，并按 179 个
+# 注册字段做覆盖，实测单次约 0.23s（进程冷启动首次约 1.7s），而一次请求会多次调用
+# ``get_config()``。FastAPI 单进程下这会长时间占住 GIL，把「首页跳转」拖到数秒。
+# 这里再加一层进程级 TTL 缓存；设置变更时用 ``clear_cached_user_config(user_id)`` 立即失效。
+_USER_CONFIG_TTL_SECONDS = float(os.getenv("PLATFORM_USER_CONFIG_CACHE_TTL", "60") or 60.0)
+_user_config_cache: dict[int, tuple[float, Any]] = {}
+_user_config_lock = threading.Lock()
 
 
 def get_user_data_user_id() -> Optional[int]:
@@ -37,21 +50,38 @@ def reset_user_data_user_id(token: Token) -> None:
 
 
 def get_cached_user_config(user_id: int) -> Optional[Any]:
-    """Return the cached Config object for one user in this request context."""
+    """返回该用户的 Config：先查请求级缓存，再查进程级 TTL 缓存。"""
     cached = _current_user_config.get()
-    if cached is None or int(cached[0]) != int(user_id):
+    if cached is not None and int(cached[0]) == int(user_id):
+        return cached[1]
+    if _USER_CONFIG_TTL_SECONDS <= 0:
         return None
-    return cached[1]
+    entry = _user_config_cache.get(int(user_id))
+    if entry is None:
+        return None
+    stored_at, config = entry
+    if time.time() - stored_at >= _USER_CONFIG_TTL_SECONDS:
+        return None
+    # 命中进程级缓存后回填请求级缓存，避免同一请求内重复查表
+    _current_user_config.set((int(user_id), config))
+    return config
 
 
 def set_cached_user_config(user_id: int, config: Any) -> None:
-    """Cache one user's Config object for the current request context."""
+    """写入请求级 + 进程级（TTL）用户配置缓存。"""
     _current_user_config.set((int(user_id), config))
+    with _user_config_lock:
+        _user_config_cache[int(user_id)] = (time.time(), config)
 
 
-def clear_cached_user_config() -> None:
-    """Invalidate the request-local user Config cache after settings changes."""
+def clear_cached_user_config(user_id: Optional[int] = None) -> None:
+    """失效用户配置缓存；不传 user_id 时清空全部。"""
     _current_user_config.set(None)
+    with _user_config_lock:
+        if user_id is None:
+            _user_config_cache.clear()
+        else:
+            _user_config_cache.pop(int(user_id), None)
 
 
 def get_user_session_prefix(user_id: Optional[int] = None) -> Optional[str]:

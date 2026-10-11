@@ -88,6 +88,7 @@ from src.services.name_to_code_resolver import resolve_name_to_code
 from src.services.run_diagnostics import build_run_diagnostic_summary
 from src.services.run_flow import build_task_run_flow_snapshot
 from src.services.stock_code_utils import is_code_like, resolve_index_stock_code_for_analysis
+from src.utils.sniper_points import resolve_sniper_point_values
 from src.services.task_queue import (
     TaskStatus as TaskStatusEnum,
 )
@@ -107,6 +108,33 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _SUPPORTED_FREE_TEXT_RE = re.compile(r"^[A-Za-z0-9.*\-+\u3400-\u9fff\s]+$")
+
+
+def _actor_user_id(actor: Any) -> Optional[int]:
+    """Return a real platform user id; direct function calls may pass Depends()."""
+    raw_id = getattr(actor, "id", None)
+    if raw_id is None:
+        return None
+    try:
+        return int(raw_id)
+    except (TypeError, ValueError):
+        return None
+
+
+def _task_owner_user_id(task: Any) -> Optional[int]:
+    raw_id = getattr(task, "owner_user_id", None)
+    if raw_id is None:
+        return None
+    try:
+        return int(raw_id)
+    except (TypeError, ValueError):
+        return None
+
+
+def _task_is_visible_to_actor(task: Any, actor_user_id: Optional[int]) -> bool:
+    if actor_user_id is None:
+        return True
+    return _task_owner_user_id(task) == actor_user_id
 
 
 def _get_task_trace_id(task: Any) -> Optional[str]:
@@ -376,7 +404,7 @@ def trigger_analysis(
         stock_codes,
         request,
         config=config,
-        owner_user_id=int(actor.id) if actor is not None else None,
+        owner_user_id=_actor_user_id(actor),
     )
 
 
@@ -713,8 +741,12 @@ def get_task_list(
 
     # 获取所有任务
     all_tasks = task_queue.list_all_tasks(limit=100)
-    if actor is not None:
-        all_tasks = [task for task in all_tasks if task.owner_user_id == int(actor.id)]
+    actor_user_id = _actor_user_id(actor)
+    if actor_user_id is not None:
+        all_tasks = [
+            task for task in all_tasks
+            if _task_owner_user_id(task) == actor_user_id
+        ]
     all_tasks = all_tasks[:limit]
 
     # 状态筛选
@@ -788,6 +820,8 @@ async def task_stream(actor=Depends(get_platform_actor_optional)):
     Returns:
         StreamingResponse: SSE 事件流
     """
+    actor_user_id = _actor_user_id(actor)
+
     async def event_generator():
         task_queue = get_task_queue()
         event_queue: asyncio.Queue = asyncio.Queue()
@@ -798,7 +832,7 @@ async def task_stream(actor=Depends(get_platform_actor_optional)):
         # 发送当前进行中的任务
         pending_tasks = task_queue.list_pending_tasks()
         for task in pending_tasks:
-            if actor is not None and task.owner_user_id != int(actor.id):
+            if not _task_is_visible_to_actor(task, actor_user_id):
                 continue
             yield _format_sse_event("task_created", task.to_dict())
 
@@ -812,9 +846,9 @@ async def task_stream(actor=Depends(get_platform_actor_optional)):
                     # 缩短到 5s 以应对各种代理（Nginx/SLB）默认闲置连接超时（往往是15s或更短）的情形
                     # 确保代理层或浏览器在检测到无字节传输之前就能收到心跳，避免触发 ERR_INCOMPLETE_CHUNKED_ENCODING。
                     event = await asyncio.wait_for(event_queue.get(), timeout=5)
-                    if actor is not None:
+                    if actor_user_id is not None:
                         payload = event.get("data") if isinstance(event, dict) else None
-                        if not isinstance(payload, dict) or payload.get("owner_user_id") != int(actor.id):
+                        if not isinstance(payload, dict) or payload.get("owner_user_id") != actor_user_id:
                             continue
                     yield _format_sse_event(event["type"], event["data"])
                 except asyncio.TimeoutError:
@@ -906,9 +940,10 @@ def get_task_run_flow(
     """
     task_queue = get_task_queue()
     task = task_queue.get_task(task_id)
+    actor_user_id = _actor_user_id(actor)
 
     if task:
-        if actor is not None and task.owner_user_id != int(actor.id):
+        if not _task_is_visible_to_actor(task, actor_user_id):
             raise api_error(404, "not_found", f"任务 {task_id} 不存在或已过期")
         if task.status == TaskStatusEnum.COMPLETED:
             task_report_type = _history_report_type_for_task_flow(
@@ -927,7 +962,7 @@ def get_task_run_flow(
                 return history_snapshot
         return build_task_run_flow_snapshot(task)
 
-    if actor is not None:
+    if actor_user_id is not None:
         raise api_error(404, "not_found", f"任务 {task_id} 不存在或已过期")
 
     try:
@@ -1160,9 +1195,10 @@ def get_analysis_status(
     # 1. 先从任务队列查询
     task_queue = get_task_queue()
     task = task_queue.get_task(task_id)
+    actor_user_id = _actor_user_id(actor)
 
     if task:
-        if actor is not None and task.owner_user_id != int(actor.id):
+        if not _task_is_visible_to_actor(task, actor_user_id):
             raise api_error(404, "not_found", f"任务 {task_id} 不存在或已过期")
         result: Optional[AnalysisResultResponse] = None
         market_review_report = None
@@ -1201,7 +1237,7 @@ def get_analysis_status(
             skills=getattr(task, "skills", None),
         )
 
-    if actor is not None:
+    if actor_user_id is not None:
         raise api_error(404, "not_found", f"任务 {task_id} 不存在或已过期")
 
     # 2. 从数据库查询已完成的记录
@@ -1332,11 +1368,15 @@ def get_analysis_status(
                     trend_prediction=record.trend_prediction,
                     analysis_summary=record.analysis_summary,
                 ),
-                strategy=ReportStrategy(
-                    ideal_buy=_stringify_report_strategy_value(getattr(record, 'ideal_buy', None)),
-                    secondary_buy=_stringify_report_strategy_value(getattr(record, 'secondary_buy', None)),
-                    stop_loss=_stringify_report_strategy_value(getattr(record, 'stop_loss', None)),
-                    take_profit=_stringify_report_strategy_value(getattr(record, 'take_profit', None)),
+                strategy=_build_report_strategy(
+                    {
+                        "ideal_buy": getattr(record, 'ideal_buy', None),
+                        "secondary_buy": getattr(record, 'secondary_buy', None),
+                        "stop_loss": getattr(record, 'stop_loss', None),
+                        "take_profit": getattr(record, 'take_profit', None),
+                    },
+                    current_price=current_price,
+                    fallback_sources=[raw_dict, context_snapshot],
                 ),
                 comprehensive_analysis=comprehensive_analysis,
                 details=details,
@@ -1402,10 +1442,11 @@ def cancel_task(
     """
     task_queue = get_task_queue()
     task = task_queue.get_task(task_id)
+    actor_user_id = _actor_user_id(actor)
 
     if not task:
         raise api_error(404, "not_found", "任务不存在")
-    if actor is not None and task.owner_user_id != int(actor.id):
+    if not _task_is_visible_to_actor(task, actor_user_id):
         raise api_error(404, "not_found", "任务不存在")
 
     # 如果任务已经处于结束状态，直接返回当前状态
@@ -1470,12 +1511,19 @@ def _load_sync_fundamental_sources(
         return None, None
 
 
-def _stringify_report_strategy_value(value: Any) -> Optional[str]:
-    if value is None:
-        return None
-    if isinstance(value, str):
-        return value
-    return str(value)
+def _build_report_strategy(
+    strategy_data: Optional[Dict[str, Any]],
+    *,
+    current_price: Any = None,
+    fallback_sources: Optional[list[Any]] = None,
+) -> ReportStrategy:
+    """构造策略点位，模型值优先，缺失时用趋势/ATR/支撑压力补齐。"""
+    values = resolve_sniper_point_values(
+        strategy_data,
+        fallback_sources=fallback_sources,
+        current_price=current_price,
+    )
+    return ReportStrategy(**values)
 
 
 def _build_analysis_report(
@@ -1574,14 +1622,11 @@ def _build_analysis_report(
         sentiment_label=summary_data.get("sentiment_label")
     )
 
-    strategy = None
-    if strategy_data:
-        strategy = ReportStrategy(
-            ideal_buy=_stringify_report_strategy_value(strategy_data.get("ideal_buy")),
-            secondary_buy=_stringify_report_strategy_value(strategy_data.get("secondary_buy")),
-            stop_loss=_stringify_report_strategy_value(strategy_data.get("stop_loss")),
-            take_profit=_stringify_report_strategy_value(strategy_data.get("take_profit"))
-        )
+    strategy = _build_report_strategy(
+        strategy_data,
+        current_price=current_price,
+        fallback_sources=[raw_result_data, details_data, context_snapshot],
+    )
 
     extracted_fundamental = extract_fundamental_detail_fields(
         context_snapshot=context_snapshot,
@@ -1636,6 +1681,26 @@ def _is_kronos_dependency_missing(error: str) -> bool:
 # 25s 足够正常调用（秒级返回）；LLM 网关不稳时快速降级，避免拖长 forecast 响应。
 _AI_JUDGMENT_TIMEOUT_S = 25
 
+# 次日「方向 / 上涨概率 / 动作」是否进入 AI 综合趋势判定的核心结论与涨跌驱动力。
+# 2026-10-07 置 False：1 日回测（100 只 / 792 条）显示 next_day_prob_up 与实际上涨几乎零相关
+# （r ≈ -0.02）、next_day_direction 标签甚至反向，故不再作为交易建议对外表述。
+# 采用开关而非删除以保留回滚能力；置 True 即可恢复原「{action_label}。{action_reason}。」
+# 结论结构与「Kronos 下一交易日方向X」「上涨概率 X%」两项驱动力。
+ENABLE_NEXT_DAY_TRADING_SEMANTICS_IN_JUDGMENT = False
+
+# 引擎 v3.x「评分 / 动作 / 方向偏置」是否进入 AI 综合趋势判定（含确定性正文与 LLM 提示词）。
+# 2026-10-07 置 False：与次日方向同属交易语义，为避免继续输出可执行交易建议，统一从对外表述下线。
+# 注意：engine_signal 数据本身仍保留在 /forecast 响应中，前端历史列表与选股面板另经
+# /engine-signals 接口独立消费，不受本开关影响。
+# 采用开关而非删除以保留回滚能力；置 True 即可恢复原「引擎评分 X / 动作 Y」及提示词引擎段。
+ENABLE_ENGINE_SIGNAL_IN_JUDGMENT = False
+
+# 开盘前作战指引的「行动指引」(open_action) 是否注入 AI 综合趋势判定提示词。
+# 2026-10-07 置 False：该文本含「高抛低吸」等可执行交易动作，故仅保留「大盘基调」作为市场环境上下文，
+# 不再把行动指引喂给 LLM。Pre-Market Playbook 功能本身、其推送文案与交易手册页面均不受影响。
+# 采用开关而非删除以保留回滚能力；置 True 即可恢复原「- 开盘动作指引: ...」行。
+INCLUDE_PLAYBOOK_OPEN_ACTION_IN_PROMPT = False
+
 
 def _build_deterministic_forecast_judgment(
     summary_raw: dict,
@@ -1652,10 +1717,15 @@ def _build_deterministic_forecast_judgment(
     calibrated = bool(summary_raw.get("path_calibrated"))
 
     direction_label = {"up": "偏多", "down": "偏弱", "range": "震荡"}.get(direction, "震荡")
-    driver_parts = [f"Kronos 下一交易日方向{direction_label}"]
+    # 方向 / 上涨概率 已于 2026-10-07 从对外表述中下线，见 ENABLE_NEXT_DAY_TRADING_SEMANTICS_IN_JUDGMENT。
+    driver_parts = (
+        [f"Kronos 下一交易日方向{direction_label}"]
+        if ENABLE_NEXT_DAY_TRADING_SEMANTICS_IN_JUDGMENT
+        else []
+    )
     if summary_raw.get("next_day_change_pct") is not None:
         driver_parts.append(f"预测涨跌幅 {float(summary_raw['next_day_change_pct']):+.2f}%")
-    if probability is not None:
+    if ENABLE_NEXT_DAY_TRADING_SEMANTICS_IN_JUDGMENT and probability is not None:
         driver_parts.append(f"上涨概率 {float(probability):.0f}%")
     if confidence is not None:
         driver_parts.append(f"置信度 {float(confidence):.0f}")
@@ -1664,7 +1734,7 @@ def _build_deterministic_forecast_judgment(
     if calibrated:
         driver_parts.append("原始极值路径已按技术共识收敛")
 
-    if engine_signal:
+    if ENABLE_ENGINE_SIGNAL_IN_JUDGMENT and engine_signal:
         driver_parts.append(
             f"引擎评分 {engine_signal.get('score', '--')} / 动作 {engine_signal.get('action_cn', '--')}"
         )
@@ -1690,10 +1760,17 @@ def _build_deterministic_forecast_judgment(
     if not risk_parts:
         risk_parts.append("预测仍受盘中量价与突发消息影响，严格按预设价位控制风险")
 
+    # 方向 / 动作 下线后核心结论改为中性表述；同时 driver_parts 可能为空（如引擎降级），需跳过该段。
+    conclusion = (
+        f"{action_label}。{action_reason}。"
+        if ENABLE_NEXT_DAY_TRADING_SEMANTICS_IN_JUDGMENT
+        else "次日方向 / 动作经 1 日回测无预测力（方向甚至相反），已不作为交易建议，本判定仅供研究参考。"
+    )
+    driver_text = "；".join(driver_parts)
     return (
-        f"**核心结论**：{action_label}。{action_reason}。\n\n"
-        f"**涨跌驱动力**：{'；'.join(driver_parts)}。\n\n"
-        f"**潜在风险提示**：{'；'.join(risk_parts)}。"
+        f"**核心结论**：{conclusion}\n\n"
+        + (f"**涨跌驱动力**：{driver_text}。\n\n" if driver_text else "")
+        + f"**潜在风险提示**：{'；'.join(risk_parts)}。"
     )
 
 
@@ -1739,8 +1816,10 @@ def _generate_ai_judgment(
     confidence = summary_raw.get('confidence')
     dispersion = summary_raw.get('dispersion_pct')
 
+    # 引擎 v3.x 段与「结论须给交易动作」的强制要求已于 2026-10-07 下线，
+    # 见 ENABLE_ENGINE_SIGNAL_IN_JUDGMENT / ENABLE_NEXT_DAY_TRADING_SEMANTICS_IN_JUDGMENT。
     engine_section = ""
-    if engine_signal:
+    if ENABLE_ENGINE_SIGNAL_IN_JUDGMENT and engine_signal:
         engine_section = (
             f"【本系统引擎信号快照】（KLinePredictor v3.x 技术规则评分，独立于 Kronos）\n"
             f"- 引擎评分(0-100): {engine_signal['score']}，动作: {engine_signal['action_cn']}，"
@@ -1748,6 +1827,46 @@ def _generate_ai_judgment(
             f"- 情绪高潮旗标: {engine_signal['climax_flags']}/4（{engine_signal['climax_detail']}），"
             f"周线趋势: {engine_signal.get('weekly_trend') or '未知'}\n\n"
         )
+    engine_purpose_clause = (
+        "，并结合本系统量化引擎的技术信号" if ENABLE_ENGINE_SIGNAL_IN_JUDGMENT else ""
+    )
+    if ENABLE_ENGINE_SIGNAL_IN_JUDGMENT:
+        driver_requirement = (
+            "优先基于模型统计量本身解读（如多空比、涨跌幅、区间位置），"
+            "并以引擎信号（评分/旗标）作为技术面印证或反证，不虚构外部因素；"
+        )
+    else:
+        driver_requirement = (
+            "仅基于模型统计量本身解读（如多空比、涨跌幅、区间位置），"
+            "不得引用或编造本系统未提供的技术信号，不虚构外部因素；"
+        )
+    if ENABLE_NEXT_DAY_TRADING_SEMANTICS_IN_JUDGMENT:
+        conclusion_requirement = (
+            "你的『核心结论』必须直接给出下一交易日可执行的明确动作："
+            "『逢低买入（低吸）』/『逢高抛出（高抛）』/『观望』三者之一，"
+            "不得使用『方向偏多/方向偏空/多空分歧』等模糊表述替代动作。\n"
+        )
+        output_conclusion = (
+            "直接给出『逢低买入（低吸）/逢高抛出（高抛）/观望』的明确动作"
+            "（依据模型统计量方向：偏多→低吸、偏空→高抛、分歧→观望），并结合置信度与离散度说明确定性；"
+            "若引擎信号与 Kronos 统计量方向不一致，需明确指出分歧并给出审慎的中间结论；"
+        )
+    else:
+        conclusion_requirement = (
+            "你的『核心结论』须给出中性的趋势研判，"
+            "不得输出『逢低买入（低吸）/逢高抛出（高抛）』等可执行交易动作"
+            "（次日方向 / 动作经 1 日回测无预测力）。\n"
+        )
+        output_conclusion = (
+            "给出中性的趋势研判，不得输出『逢低买入（低吸）/逢高抛出（高抛）』等可执行交易动作"
+            "（次日方向 / 动作经 1 日回测无预测力），并结合置信度与离散度说明确定性；"
+        )
+
+    risk_requirement = (
+        "结合置信区间宽窄、离散度、方向分歧与情绪高潮旗标，指出预测不确定性风险。"
+        if ENABLE_ENGINE_SIGNAL_IN_JUDGMENT
+        else "结合置信区间宽窄、离散度与数据质量，指出预测不确定性风险。"
+    )
 
     ma5_section = ""
     if ma5_strategy:
@@ -1761,8 +1880,7 @@ def _generate_ai_judgment(
             f"- 当前价偏离MA5: {bias_text}，连续跌破MA5: {consecutive_text}\n"
             f"- 规则理由: {reason}\n\n"
             f"【结论要求】\n"
-            f"你的『核心结论』必须直接给出下一交易日可执行的明确动作：『逢低买入（低吸）』/『逢高抛出（高抛）』/『观望』三者之一，"
-            f"不得使用『方向偏多/方向偏空/多空分歧』等模糊表述替代动作。\n"
+            f"{conclusion_requirement}"
             f"MA5 参数仅作辅助参考：价格明显偏离MA5 或连续跌破时，在『潜在风险提示』中补充"
             f"『等待回踩/站回MA5』的风控说明即可，不得因 MA5 状态而否定模型统计量的方向结论。\n\n"
         )
@@ -1774,10 +1892,17 @@ def _generate_ai_judgment(
         if playbook and "market_tone" in playbook:
             market_tone = playbook.get("tone_label", "")
             open_action = playbook.get("open_action", "")
+            # 行动指引含「高抛低吸」等可执行交易动作，已于 2026-10-07 从提示词下线
+            # （见 INCLUDE_PLAYBOOK_OPEN_ACTION_IN_PROMPT），仅保留大盘基调作为环境上下文。
+            open_action_line = (
+                f"- 开盘动作指引: {open_action}\n"
+                if INCLUDE_PLAYBOOK_OPEN_ACTION_IN_PROMPT
+                else ""
+            )
             playbook_section = (
                 f"【开盘前 30 分钟操盘作战指引 (Pre-Market Playbook)】\n"
                 f"- 大盘基调: {market_tone}\n"
-                f"- 开盘动作指引: {open_action}\n"
+                f"{open_action_line}"
                 f"特别注意：如果该个股存在多连跌风险，且当前市场多空分歧、暂无明确方向（震荡观望），"
                 f"必须结合对齐此作战指引的基调来对多连跌加以分析预测。\n\n"
             )
@@ -1786,8 +1911,8 @@ def _generate_ai_judgment(
 
     prompt = (
         f"你是一个资深的量化交易分析师。\n"
-        f"请基于以下时序预测大模型（Kronos）对股票 {stock_code} 的真实输出统计量，"
-        f"并结合本系统量化引擎的技术信号，给出“综合趋势判定”。\n"
+        f"请基于以下时序预测大模型（Kronos）对股票 {stock_code} 的真实输出统计量"
+        f"{engine_purpose_clause}，给出“综合趋势判定”。\n"
         f"禁止编造资金流、市场情绪、成交量预测等模型未提供的信息；数据不足的维度应明确说明“无法从当前数据判断”。\n\n"
         f"{engine_section}"
         f"{ma5_section}"
@@ -1801,12 +1926,9 @@ def _generate_ai_judgment(
         f"- 最后收盘价: {summary_raw.get('last_close')}，预测终点价: {summary_raw.get('pred_final_close')}\n\n"
         f"【输出要求】\n"
         f"请严格按照以下三个小标题输出分析内容，语言专业且简练：\n"
-        f"1. **核心结论**：直接给出『逢低买入（低吸）/逢高抛出（高抛）/观望』的明确动作"
-        f"（依据模型统计量方向：偏多→低吸、偏空→高抛、分歧→观望），并结合置信度与离散度说明确定性；"
-        f"若引擎信号与 Kronos 统计量方向不一致，需明确指出分歧并给出审慎的中间结论；\n"
-        f"2. **涨跌驱动力**：优先基于模型统计量本身解读（如多空比、涨跌幅、区间位置），"
-        f"并以引擎信号（评分/旗标）作为技术面印证或反证，不虚构外部因素；\n"
-        f"3. **潜在风险提示**：结合置信区间宽窄、离散度、方向分歧与情绪高潮旗标，指出预测不确定性风险。\n"
+        f"1. **核心结论**：{output_conclusion}\n"
+        f"2. **涨跌驱动力**：{driver_requirement}\n"
+        f"3. **潜在风险提示**：{risk_requirement}\n"
         f"注意：语气客观，不加任何免责声明，严格遵循小标题格式。"
     )
 

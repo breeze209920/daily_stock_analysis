@@ -23,6 +23,54 @@ SIGNAL_ATTRIBUTION_SIGNAL_KEYS: Tuple[str, ...] = (
 )
 
 
+def assign_columns(df: Any, new_cols: Dict[str, Any]) -> Any:
+    """一次性写入多列并返回新的 DataFrame（不改动入参）。
+
+    背景：``df[col] = series`` 每写一列都会重建一次 BlockManager。实测在 120 行 × 10 列
+    的 K 线帧上，逐列赋值 5.03ms，改为一次 ``pd.concat`` 后 0.73ms（**6.9×**）；
+    K 线指标计算单次就要写十几列，是本地量化引擎的主要热点之一。
+
+    安全回退：新列长度与 ``df`` 不一致、或 ``df.index`` 含重复标签时，退回逐列赋值
+    （concat 按标签对齐会在重复标签下把行数放大）。
+
+    重名列：``df`` 中已存在与 ``new_cols`` 同名的列时，先剔除旧列再 concat。
+    否则会产生重复列，下游用 ``last.get("ma20")`` 取列会得到 Series 而非标量，
+    在真值判断处抛 ``ValueError: truth value of a Series is ambiguous``。
+    """
+    if not new_cols:
+        return df
+
+    import numpy as np
+    import pandas as pd
+
+    length = len(df)
+    arrays: Dict[str, Any] = {}
+    for key, value in new_cols.items():
+        arr = np.asarray(value)
+        if arr.ndim != 1 or len(arr) != length:
+            return _assign_columns_sequential(df, new_cols)
+        arrays[key] = arr
+
+    if df.index.has_duplicates:
+        return _assign_columns_sequential(df, new_cols)
+
+    block = pd.DataFrame(arrays, index=df.index)
+    # 新列语义上应覆盖 df 中的同名旧列：先剔除旧列，避免 concat 产生重复列。
+    # （修复前此处直接 concat，遇到 df 已有 ma5/ma10/ma20 时会产出重复列，
+    #   使 project_paths 内 last.get("ma20") 返回 Series 并抛 ValueError，
+    #   最终导致 K线预测/周期标定 全线静默失败。）
+    overlap = [col for col in arrays if col in df.columns]
+    base = df.drop(columns=overlap) if overlap else df
+    return pd.concat([base, block], axis=1)
+
+
+def _assign_columns_sequential(df: Any, new_cols: Dict[str, Any]) -> Any:
+    out = df.copy()
+    for key, value in new_cols.items():
+        out[key] = value
+    return out
+
+
 def normalize_model_used(value: Any) -> Optional[str]:
     """Normalize placeholder/empty model values to None."""
     if value is None:
@@ -259,6 +307,66 @@ def _deep_merge_dicts(*values: Any) -> Optional[Dict[str, Any]]:
             else:
                 merged[key] = item
     return merged if has_value else None
+
+
+def flatten_fundamental_context(context: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """把 ``get_fundamental_context`` 的**嵌套分块**结构展平成扁平键。
+
+    背景（本仓一个真实存在的静默失效点）：``QuantScoringAggregator``（打分）与
+    ``RiskControlService``（风控）读的都是顶层扁平键（``pe_ttm`` / ``roe`` /
+    ``dividend_yield`` / ``market_cap``），而 ``pipeline`` 传进来的是
+
+        {"valuation": {"data": {...}}, "growth": {"data": {...}}, "earnings": {"data": {...}}}
+
+    这样的分块结构 —— 两边层级对不上，取到的永远是 ``None``，于是
+    **基本面加减分从未生效**（``fund_score`` 恒为默认 50，市值过滤恒不触发）。
+    本函数是唯一权威的展平映射，两个调用方都应先过这里。
+
+    入参**已是扁平结构时原样返回**（不做二次展平），因此对两类调用方都安全。
+
+    字段口径（如实标注，不张冠李戴）：
+      · ``pe``：实时行情的「市盈率-动态」；该结构里**没有** PE(TTM)，故不伪造 ``pe_ttm``。
+      · ``dividend_yield``：TTM 股息率（TTM 每股股利 ÷ 最新价）。
+      · ``market_cap``：由 ``total_mv`` 换算为**亿元**。实测 ``total_mv`` 单位为元
+        （样例：3461000000.0 → 34.61 亿），故除以 1e8。
+    """
+    if not isinstance(context, Mapping):
+        return {}
+    blocks = ("valuation", "growth", "earnings", "market", "institution")
+    if not any(
+        isinstance(context.get(b), Mapping) and "data" in context[b]  # type: ignore[operator]
+        for b in blocks
+    ):
+        return dict(context)
+
+    def _block(name: str) -> Dict[str, Any]:
+        blk = context.get(name)
+        if not isinstance(blk, Mapping):
+            return {}
+        data = blk.get("data")
+        return dict(data) if isinstance(data, Mapping) else {}
+
+    valuation, growth, earnings = _block("valuation"), _block("growth"), _block("earnings")
+    dividend = earnings.get("dividend") if isinstance(earnings.get("dividend"), Mapping) else {}
+    financial = earnings.get("financial_report") if isinstance(earnings.get("financial_report"), Mapping) else {}
+
+    total_mv = valuation.get("total_mv")
+    flat: Dict[str, Any] = {}
+    for key, value in (
+        ("pe", valuation.get("pe_ratio")),
+        ("pb", valuation.get("pb_ratio")),
+        ("total_mv", total_mv),
+        ("circ_mv", valuation.get("circ_mv")),
+        ("market_cap", (total_mv / 1e8) if isinstance(total_mv, (int, float)) and total_mv else None),
+        ("roe", growth.get("roe") or financial.get("roe")),
+        ("revenue_yoy", growth.get("revenue_yoy")),
+        ("net_profit_yoy", growth.get("net_profit_yoy")),
+        ("gross_margin", growth.get("gross_margin")),
+        ("dividend_yield", (dividend or {}).get("ttm_dividend_yield_pct")),
+    ):
+        if value is not None:
+            flat[key] = value
+    return flat
 
 
 def extract_fundamental_context(

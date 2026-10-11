@@ -1,0 +1,55 @@
+# -*- coding: utf-8 -*-
+"""「下一交易日预测」历史留存台账 API。
+
+- ``GET /kronos/next-day-history``      近 N 天「预测 vs 实际」对照（含偏离、定级）+ 汇总统计
+- ``GET /kronos/next-day-history.csv``  导出 CSV（utf-8-sig，Excel 可直接打开）
+
+台账本身由 ``src/services/kronos/next_day_ledger.py`` 维护：不可修改、滚动保留一周，
+目标交易日收盘后由后台自动回测回填真实 OHLC 与偏离。
+"""
+
+from fastapi import APIRouter, Query, Response
+
+from src.services.kronos.next_day_ledger import list_recent, render_csv
+from src.services.kronos.next_day_ledger import stats as ledger_stats
+
+router = APIRouter()
+
+
+@router.get("/next-day-history", summary="下一交易日预测 vs 实际（近一周偏离对照）")
+async def get_next_day_history(
+    days: int = Query(7, ge=1, le=30, description="回看天数（台账最多保留一周）"),
+    code: str = Query("", description="可选：按标的过滤"),
+    limit: int = Query(200, ge=1, le=1000, description="返回条数上限"),
+):
+    """返回留存记录 + 精度汇总。
+
+    每条记录含：预测 OHLC（收缩后）与模型原始 OHLC、区间上下界、置信度、
+    实际 OHLC（未收盘前为 null）、逐字段偏离%、偏离最大字段、以及**定级**
+    （精准 / 标准 / 偏离 / 错误）。
+    """
+    items = list_recent(code=code or None, days=days, limit=limit)
+    return {
+        "success": True,
+        "data": {
+            "days": days,
+            "count": len(items),
+            "items": items,
+            "stats": ledger_stats(days=days, code=code or None),
+        },
+    }
+
+
+@router.get("/next-day-history.csv", summary="导出下一交易日预测台账 CSV")
+async def export_next_day_history_csv(
+    days: int = Query(7, ge=1, le=30, description="回看天数"),
+    code: str = Query("", description="可选：按标的过滤"),
+):
+    """导出 CSV 文本（带 BOM），可直接用 Excel/脚本打开做本地分析。"""
+    text = "\ufeff" + render_csv(days=days, code=code or None)
+    filename = f"kronos_next_day_ledger_{days}d.csv"
+    return Response(
+        content=text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

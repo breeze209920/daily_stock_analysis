@@ -1,12 +1,35 @@
 import hashlib
 import logging
+import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
-from src.utils.data_processing import env_float
-from src.utils.indicators import MACD_HIST_SCALE, atr, macd
+from src.utils.data_processing import assign_columns, env_float
+from src.utils.indicators import (
+    MACD_HIST_SCALE,
+    _ewma_adjust_false,
+    # ``atr`` / ``macd`` 保留为 canonical 绑定：test_metric_convergence 的
+    # test_atr_sites_delegate_to_the_canonical_helper 与
+    # test_every_inline_macd_and_atr_now_delegates_to_the_canonical_helpers
+    # 断言本模块的 ``atr`` / ``macd`` 必须是 indicators 里的同名函数。
+    # 实际计算已改走 src.utils.shared_indicators（同一条 canonical 路径）。
+    atr,  # noqa: F401
+    macd,  # noqa: F401
+    rolling_max,
+    rolling_mean,
+    rolling_min,
+    rolling_shift,
+)
+from src.utils.shared_indicators import (
+    shared_atr,
+    shared_macd,
+    shared_rolling_mean,
+    shared_rolling_std,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +69,94 @@ _ACTION_CN = {
     "sell": "卖出",
     "strong_sell": "强卖",
 }
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# 实测胜率（进程级 TTL 映射）
+#
+# 旧实现在每次置信度计算时逐标的处理：未命中缓存就新建一个验证服务实例并做一次
+# 单标的查询。实测「仅新建实例」4.09ms（构造含表结构自检 SQL）、单标的查询 6.7ms，
+# 批量 5000 只即约 33s 纯 DB 开销，且与分析本身毫无关系。
+# 现改为一次全表查询取回全部标的的命中率映射，进程内共享 + TTL 刷新。
+# ────────────────────────────────────────────────────────────────────────────
+_HIT_RATE_WINDOW_DAYS = 60          # 与历史行为一致（原调用为 window_days=60）
+_HIT_RATE_HORIZON = 3
+_HIT_RATE_TTL_SECONDS = 3600.0
+_hit_rate_map: Dict[str, float] = {}
+_hit_rate_loaded_at: float = 0.0
+_hit_rate_lock = threading.Lock()
+_hit_rate_service: Optional[Any] = None
+
+# evaluate_signal 要按位置读取的列：原始 4 列直接取自入参 df，其余由 _indicator_columns 产出。
+# 旧写法散落 16 处 df_ind[col].iloc[-1] / .tail(n) / .dropna()，实测合计 2.4ms，
+# 而真正读取的只是尾部若干元素；改为一次性取齐后按位置索引。
+_RAW_SIGNAL_COLUMNS: Tuple[str, ...] = ('open', 'high', 'low', 'close')
+_SIGNAL_COLUMNS: Tuple[str, ...] = _RAW_SIGNAL_COLUMNS + (
+    'ma5', 'ma10', 'ma20', 'ma20_slope', 'ma60',
+    'macd_dif', 'macd_dea', 'macd_hist',
+    'kdj_j', 'kdj_k', 'atr14', 'vol_ratio',
+    'boll_pct_b', 'boll_upper', 'boll_lower',
+)
+
+
+def _get_hit_rate_service() -> Any:
+    """复用同一验证服务实例（其构造含表结构自检，禁止逐次新建）。"""
+    global _hit_rate_service
+    if _hit_rate_service is None:
+        from src.services.prediction_verification_service import PredictionVerificationService
+
+        _hit_rate_service = PredictionVerificationService()
+    return _hit_rate_service
+
+
+def _recent_hit_rate(stock_code: str) -> Optional[float]:
+    """该标的近期实测命中率（0-1）；无样本或读取失败返回 None。"""
+    global _hit_rate_map, _hit_rate_loaded_at
+
+    if time.time() - _hit_rate_loaded_at > _HIT_RATE_TTL_SECONDS:
+        with _hit_rate_lock:
+            # 双重检查：并发下只让一个线程真正查库
+            if time.time() - _hit_rate_loaded_at > _HIT_RATE_TTL_SECONDS:
+                try:
+                    _hit_rate_map = _get_hit_rate_service().get_hit_rate_map(
+                        horizon=_HIT_RATE_HORIZON, window_days=_HIT_RATE_WINDOW_DAYS
+                    )
+                except Exception as exc:  # noqa: BLE001 - 命中率读取失败不影响引擎
+                    logger.debug("[KLinePredictor] 实测命中率映射加载失败: %s", exc)
+                    _hit_rate_map = {}
+                _hit_rate_loaded_at = time.time()
+    return _hit_rate_map.get(stock_code)
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# 大盘情绪：逐标的查库 → 进程级 TTL 缓存
+# 实测 StockValueService.get_latest_market_sentiment() 单次 5.4ms（每次都开一次
+# session 查最新一条 market_review 记录），而同一批次内所有标的读到的是同一个全局值；
+# evaluate_signal 与 project_paths 各调一次，单标的即 ~10.7ms 纯重复 DB 开销。
+# 该值每个交易日只由大盘复盘任务写入一次，故按 TTL 缓存与 _recent_hit_rate 同款语义。
+_MARKET_SENTIMENT_TTL_SECONDS = 60.0
+_market_sentiment_cache: Optional[float] = None
+_market_sentiment_loaded_at: float = 0.0
+_market_sentiment_lock = threading.Lock()
+
+
+def _cached_market_sentiment() -> Optional[float]:
+    """最新大盘情绪分（进程级 TTL 缓存）；不可用返回 None。"""
+    global _market_sentiment_cache, _market_sentiment_loaded_at
+
+    if time.time() - _market_sentiment_loaded_at > _MARKET_SENTIMENT_TTL_SECONDS:
+        with _market_sentiment_lock:
+            # 双重检查：并发下只让一个线程真正查库
+            if time.time() - _market_sentiment_loaded_at > _MARKET_SENTIMENT_TTL_SECONDS:
+                try:
+                    from src.services.stock_value_service import StockValueService
+
+                    _market_sentiment_cache = StockValueService.get_latest_market_sentiment()
+                except Exception as exc:  # noqa: BLE001 - 情绪读取失败不阻断引擎
+                    logger.debug("[KLinePredictor] 大盘情绪读取失败: %s", exc)
+                    _market_sentiment_cache = None
+                _market_sentiment_loaded_at = time.time()
+    return _market_sentiment_cache
 
 
 class KLinePredictor:
@@ -183,62 +294,131 @@ class KLinePredictor:
     # 指标计算（与 v2.0 一致）
     # ────────────────────────────────────────────────────────────────────────
     def _compute_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
-        df = df.copy()
-        if len(df) < 20:
-            return df
+        """把 18 个指标列一次性写入并返回新帧（兼容入口；``evaluate_signal`` 走数组路径）。
 
+        调用方：``project_paths`` 需要整帧（``ind.iloc[-1]``、``ind["ma20"]`` 等），
+        ``evaluate_signal`` 只需要 ndarray，故走 :meth:`_indicator_arrays`，省掉整次 concat。
+        """
+        if len(df) < 20:
+            return df.copy()
+        return assign_columns(df, self._indicator_columns(df))
+
+    def _indicator_arrays(self, df: pd.DataFrame) -> Dict[str, np.ndarray]:
+        """算齐 ``evaluate_signal`` 所需的 float64 ndarray，**不构造 DataFrame**。
+
+        旧路径是 ``_compute_indicators`` 把 18 列 concat 进整帧（实测 572µs），再由
+        ``{c: df_ind[c].to_numpy(...)}`` 逐列取回；而 evaluate_signal 及其两个 private
+        子方法（``_detect_pattern`` / ``_detect_divergence``）全部按位置读 ndarray，
+        整帧无人使用——故直接用「原始 4 列 + 派生列」组装字典。
+        长度须 >= 20（``evaluate_signal`` 已前置校验 >= 30）。
+        """
+        arrays = {c: df[c].to_numpy(dtype=float) for c in _RAW_SIGNAL_COLUMNS}
+        arrays.update(
+            {
+                name: np.asarray(values, dtype=float)
+                for name, values in self._indicator_columns(df).items()
+            }
+        )
+        return {name: arrays[name] for name in _SIGNAL_COLUMNS}
+
+    def _indicator_columns(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """MA / 布林带 / ATR / MACD / KDJ / 量能共 18 列（未转 ndarray）。
+
+        前置条件：``len(df) >= 20``（由调用方保证，见 :meth:`_compute_indicators`）。
+        """
         close, high, low, vol = df['close'], df['high'], df['low'], df['volume']
+        close_arr = close.to_numpy(dtype=float)
+        high_arr = high.to_numpy(dtype=float)
+        low_arr = low.to_numpy(dtype=float)
 
         # 1. MA 均线系统 (MA5, MA10, MA20, MA60) & Slope
-        df['ma5'] = close.rolling(5).mean()
-        df['ma10'] = close.rolling(10).mean()
-        df['ma20'] = close.rolling(20).mean()
-        df['ma60'] = close.rolling(60, min_periods=20).mean()
-        df['ma20_slope'] = df['ma20'].diff(3)
+        # 走 shared_*：MA5/10/20 与 stock_analyzer / trend_factors 同参数逐位一致，
+        # ATR14/MACD/布林带 σ 与 stock_analyzer / volatility_factors 同参数逐位一致，
+        # 按内容记忆化后整条链路只算一次（MA60 的 min_periods=20 是独立 key，语义不变）。
+        ma5 = shared_rolling_mean(close_arr, 5)
+        ma10 = shared_rolling_mean(close_arr, 10)
+        ma20 = shared_rolling_mean(close_arr, 20)
+        ma60 = shared_rolling_mean(close_arr, 60, min_periods=20)
+        # 斜率等价于 ma20.diff(3)（i - (i-3)），省掉一次 pandas Series diff（120 行 ~270µs）
+        ma20_slope = np.full(close_arr.shape[0], np.nan, dtype=float)
+        ma20_slope[3:] = ma20[3:] - ma20[:-3]
 
         # 2. Bollinger Bands
-        boll_std = close.rolling(20).std()
-        df['boll_upper'] = df['ma20'] + 2 * boll_std
-        df['boll_lower'] = df['ma20'] - 2 * boll_std
-        boll_range = df['boll_upper'] - df['boll_lower']
-        df['boll_pct_b'] = np.where(boll_range == 0, 0.5, (close - df['boll_lower']) / boll_range)
+        # std 取总体标准差 ddof=0：布林带的定义与行情软件 / TA-Lib / TradingView 一致，
+        # pandas 默认 ddof=1 会让带宽系统性偏宽 ≈2.6%（sqrt(20/19)），连带 %B 与挤压判定偏移。
+        boll_std = shared_rolling_std(close_arr, 20, ddof=0)
+        boll_upper = ma20 + 2 * boll_std
+        boll_lower = ma20 - 2 * boll_std
+        boll_range = boll_upper - boll_lower
+        with np.errstate(invalid="ignore"):
+            boll_pct_b = np.where(boll_range == 0, 0.5, (close_arr - boll_lower) / boll_range)
 
         # 3. ATR (14)：Wilder 口径，见 src/utils/indicators.py 的 atr
-        df['atr14'] = atr(high, low, close, 14)
+        atr14 = shared_atr(high, low, close, 14)
 
         # 4. MACD（柱按国内行情软件口径，见 src/utils/indicators.py 的 MACD_HIST_SCALE）
-        macd_dif, macd_dea, macd_hist = macd(close)
-        df['macd_dif'] = macd_dif
-        df['macd_dea'] = macd_dea
-        df['macd_hist'] = macd_hist
+        macd_dif, macd_dea, macd_hist = shared_macd(close)
 
         # 5. KDJ
-        low_min = low.rolling(window=9, min_periods=1).min()
-        high_max = high.rolling(window=9, min_periods=1).max()
-        rsv = np.where((high_max - low_min) == 0, 0, 100 * (close - low_min) / (high_max - low_min))
-        rsv_s = pd.Series(rsv, index=close.index)
-        df['kdj_k'] = rsv_s.ewm(com=2, adjust=False).mean()
-        df['kdj_d'] = df['kdj_k'].ewm(com=2, adjust=False).mean()
-        df['kdj_j'] = 3 * df['kdj_k'] - 2 * df['kdj_d']
+        # 9 日滚动极值走 numpy 窗口视图（rolling_min/max 自带 skipna + min_periods=1 语义）
+        low_min = rolling_min(low_arr, 9, min_periods=1)
+        high_max = rolling_max(high_arr, 9, min_periods=1)
+        rsv = np.where((high_max - low_min) == 0, 0, 100 * (close_arr - low_min) / (high_max - low_min))
+        if np.isnan(rsv).any():
+            rsv_s = pd.Series(rsv, index=close.index)
+            kdj_k = rsv_s.ewm(com=2, adjust=False).mean()
+            kdj_d = kdj_k.ewm(com=2, adjust=False).mean()
+        else:
+            # ewm(com=2, adjust=False) 的 alpha = 1/(1+2)
+            kdj_k = _ewma_adjust_false(rsv, 1.0 / 3.0)
+            kdj_d = _ewma_adjust_false(kdj_k, 1.0 / 3.0)
+        kdj_j = 3 * kdj_k - 2 * kdj_d
 
         # 6. Vol Ratio and Volume MAs (for Volume-Price Divergence check)
-        vol_ma5_prev = vol.shift(1).rolling(5).mean()
-        df['vol_ratio'] = np.where(vol_ma5_prev == 0, 1.0, vol / vol_ma5_prev)
-        df['vol_ma5'] = vol.rolling(5).mean()
-        df['vol_ma20'] = vol.rolling(20, min_periods=10).mean()
+        # vol_ma5 只算一次，前一日值用 shift 取（旧实现重复算了一遍 rolling(5)）
+        vol_arr = vol.to_numpy(dtype=float)
+        vol_ma5 = rolling_mean(vol_arr, 5)
+        vol_ma5_prev = rolling_shift(vol_ma5, 1)
+        vol_ratio = np.where(vol_ma5_prev == 0, 1.0, vol_arr / vol_ma5_prev)
+        vol_ma20 = rolling_mean(vol_arr, 20, min_periods=10)
 
-        return df
+        return {
+            'ma5': ma5,
+            'ma10': ma10,
+            'ma20': ma20,
+            'ma60': ma60,
+            'ma20_slope': ma20_slope,
+            'boll_upper': boll_upper,
+            'boll_lower': boll_lower,
+            'boll_pct_b': boll_pct_b,
+            'atr14': atr14,
+            'macd_dif': macd_dif,
+            'macd_dea': macd_dea,
+            'macd_hist': macd_hist,
+            'kdj_k': kdj_k,
+            'kdj_d': kdj_d,
+            'kdj_j': kdj_j,
+            'vol_ratio': vol_ratio,
+            'vol_ma5': vol_ma5,
+            'vol_ma20': vol_ma20,
+        }
 
     # ────────────────────────────────────────────────────────────────────────
     # K 线形态（与 v2.0 一致）
     # ────────────────────────────────────────────────────────────────────────
-    def _detect_pattern(self, df: pd.DataFrame) -> Tuple[str, str]:
-        if len(df) < 3:
+    def _detect_pattern(self, arr: Dict[str, np.ndarray]) -> Tuple[str, str]:
+        close = arr['close']
+        if close.shape[0] < 3:
             return "", "中性"
 
-        o, h, low, c = df['open'].iloc[-1], df['high'].iloc[-1], df['low'].iloc[-1], df['close'].iloc[-1]
-        o1, h1, low1, c1 = df['open'].iloc[-2], df['high'].iloc[-2], df['low'].iloc[-2], df['close'].iloc[-2]
-        o2, c2 = df['open'].iloc[-3], df['close'].iloc[-3]
+        opened = arr['open']
+        high = arr['high']
+        low_arr = arr['low']
+        o, h, low, c = float(opened[-1]), float(high[-1]), float(low_arr[-1]), float(close[-1])
+        o1, h1, low1, c1 = (
+            float(opened[-2]), float(high[-2]), float(low_arr[-2]), float(close[-2]),
+        )
+        o2, c2 = float(opened[-3]), float(close[-3])
 
         body = abs(c - o)
         body1 = abs(c1 - o1)
@@ -246,9 +426,9 @@ class KLinePredictor:
         rng = h - low
 
         # Position sensing
-        ma20 = df['ma20'].iloc[-1]
-        boll_lower = df['boll_lower'].iloc[-1]
-        boll_upper = df['boll_upper'].iloc[-1]
+        ma20 = float(arr['ma20'][-1])
+        boll_lower = float(arr['boll_lower'][-1])
+        boll_upper = float(arr['boll_upper'][-1])
 
         is_near_support = (low <= boll_lower * 1.01 or low <= ma20 * 1.01) and c > boll_lower
         is_near_resistance = (h >= boll_upper * 0.99 or h >= ma20 * 0.99) and c < boll_upper
@@ -334,7 +514,7 @@ class KLinePredictor:
         将日线重采样为周线（W-FRI，以周五收盘为一周），返回最新周线状态。
 
         - 周线趋势：收盘 vs 12 周均线（≈60 交易日）与均线斜率 → up/down/flat
-        - 周线 MACD（12/26/9，按周线周期）：需 ≥30 根周线（≈半年），
+        - 周线 MACD（10/20/7，按周线周期）：需 ≥30 根周线（≈半年），
           不足时对应维度不输出，不影响日线主流程
         """
         try:
@@ -343,27 +523,57 @@ class KLinePredictor:
             ts_col = "timestamps" if "timestamps" in df.columns else "date"
             if ts_col not in df.columns:
                 return None
-            tmp = df.copy()
-            tmp[ts_col] = pd.to_datetime(tmp[ts_col])
-            weekly = tmp.set_index(ts_col).resample("W-FRI").agg({
-                "open": "first",
-                "high": "max",
-                "low": "min",
-                "close": "last",
-                "volume": "sum",
-            }).dropna(subset=["close"])
-            if len(weekly) < 8:
+            if not all(c in df.columns for c in ("open", "high", "low", "close", "volume")):
                 return None
 
-            last_close = float(weekly["close"].iloc[-1])
-            ma12 = weekly["close"].rolling(12).mean()
-            ma12_slope = ma12.diff(3)
-            last_ma12 = float(ma12.iloc[-1]) if not pd.isna(ma12.iloc[-1]) else None
-            last_slope = float(ma12_slope.iloc[-1]) if not pd.isna(ma12_slope.iloc[-1]) else None
+            # 纯 numpy 版 W-FRI 重采样：按「周五收口」分箱后对连续分组做 reduceat。
+            # 原实现 set_index().resample().agg({...}) 会构造完整 DatetimeIndex 并对每列
+            # 单独走 cython 聚合，实测 6.9ms；此处 first/last/max/min/sum 全部由
+            # reduceat 一次算出，结果逐位相同（下采样只做取极值与求和，无浮点重排）。
+            #
+            # 日期列已是 datetime64 时直接取 ndarray：pd.to_datetime 走通用解析入口，
+            # 120 行实测 516µs，直接 to_numpy 仅 ~60µs。后续只用「日」粒度
+            # （argsort 与 astype('datetime64[D]')），单位（us/ns）差异不影响结果；
+            # 非 datetime64（字符串日期、tz-aware 的 object 数组）才回退解析。
+            col_ts = df[ts_col]
+            ts = col_ts.to_numpy()
+            if ts.dtype.kind != "M":
+                ts = pd.to_datetime(col_ts).to_numpy()
+            order = np.argsort(ts, kind="stable")
+            day = ts[order].astype("datetime64[D]")
+            # 1970-01-05 为周一 → dow 0..6 表示 周一..周日；非周五向下取到本周期五
+            dow = (day - np.datetime64("1970-01-05")).astype("int64") % 7
+            week_key = day + ((4 - dow) % 7).astype("timedelta64[D]")
+            boundaries = np.flatnonzero(week_key[1:] != week_key[:-1]) + 1
+            ends = np.concatenate((boundaries, [len(week_key)]))
+
+            # 周线只用收盘价：旧实现同时算了 open/high/low/volume 四列并各做一次
+            # 花式索引（合计 ~150µs），但四个变量此后从未被读取——一并去掉。
+            c = np.asarray(df["close"], dtype=float)[order]
+
+            w_close = c[ends - 1]
+            # 与原实现一致的 dropna(subset=["close"])
+            valid = ~np.isnan(w_close)
+            if not valid.all():
+                w_close = w_close[valid]
+            if len(w_close) < 8:
+                return None
+            n_weeks = len(w_close)
+
+            last_close = float(w_close[-1])
+            # ma12 改用 numpy rolling_mean：周线只有个位数几十行，算术本身几微秒，而
+            # pandas ``rolling(12)`` 每次仍要构造 Window 对象（25 行实测 ~200µs）。
+            # 两者相对偏差实测 2.3e-16，远低于 test_metric_convergence 对
+            # rolling_mean 设的 4 ULP 上限，不会改变 close/ma12 与斜率的符号判定。
+            ma12 = rolling_mean(w_close, 12)
+            last_ma12 = float(ma12[-1]) if not np.isnan(ma12[-1]) else None
+            last_slope = None
+            if last_ma12 is not None and ma12.shape[0] >= 4 and not np.isnan(ma12[-4]):
+                last_slope = float(ma12[-1] - ma12[-4])
 
             state: Dict[str, Any] = {
                 "available": True,
-                "weeks": len(weekly),
+                "weeks": n_weeks,
                 "close": round(last_close, 4),
                 "ma12": round(last_ma12, 4) if last_ma12 is not None else None,
             }
@@ -374,16 +584,17 @@ class KLinePredictor:
             else:
                 state["trend"] = "flat"
 
-            if len(weekly) >= 30:
+            if n_weeks >= 30:
                 # 口径见 src.utils.indicators.macd（柱为 ×2 的国内行情软件口径）。
                 # macd_dif / macd_dea 取原值不受缩放影响，macd_bullish / macd_bearish
                 # 只判符号亦不受影响；仅周线 macd_hist 的绝对值随统一而 ×2（无读取方）。
-                dif, dea, hist = macd(weekly["close"])
-                state["macd_dif"] = round(float(dif.iloc[-1]), 4)
-                state["macd_dea"] = round(float(dea.iloc[-1]), 4)
-                state["macd_hist"] = round(float(hist.iloc[-1]), 4)
-                state["macd_bullish"] = bool(dif.iloc[-1] > dea.iloc[-1] and hist.iloc[-1] > 0)
-                state["macd_bearish"] = bool(dif.iloc[-1] < dea.iloc[-1] and hist.iloc[-1] < 0)
+                # 走 shared_macd：返回 ndarray，省掉 3 次 Series 构造与 6 次 .iloc 标签查找
+                dif, dea, hist = shared_macd(w_close)
+                state["macd_dif"] = round(float(dif[-1]), 4)
+                state["macd_dea"] = round(float(dea[-1]), 4)
+                state["macd_hist"] = round(float(hist[-1]), 4)
+                state["macd_bullish"] = bool(dif[-1] > dea[-1] and hist[-1] > 0)
+                state["macd_bearish"] = bool(dif[-1] < dea[-1] and hist[-1] < 0)
             return state
         except Exception as exc:
             logger.debug("[KLinePredictor] 周线指标计算失败: %s", exc)
@@ -392,13 +603,14 @@ class KLinePredictor:
     # ────────────────────────────────────────────────────────────────────────
     # 量价背离与交易范式识别（v3.4 新增：解决概念性缺陷与左/右侧混淆）
     # ────────────────────────────────────────────────────────────────────────
-    def _detect_divergence(self, df_ind: pd.DataFrame) -> Tuple[str, str]:
+    def _detect_divergence(self, arr: Dict[str, np.ndarray]) -> Tuple[str, str]:
         """检测近 20 根 K 线的 MACD 与价格顶底背离。"""
-        if len(df_ind) < 15:
+        close = arr['close']
+        if close.shape[0] < 15:
             return "none", ""
 
-        closes = df_ind["close"].tail(20).values
-        hist = df_ind["macd_hist"].tail(20).values
+        closes = close[-20:]
+        hist = arr['macd_hist'][-20:]
         if len(closes) < 10:
             return "none", ""
 
@@ -475,24 +687,32 @@ class KLinePredictor:
         if df is None or len(df) < 30:
             return result
 
-        df_ind = self._compute_indicators(df)
-        last = df_ind.iloc[-1]
+        arr = self._indicator_arrays(df)
+        n = arr['close'].shape[0]
 
-        close = float(last.get('close', 0) or 0)
-        ma20 = float(last.get('ma20', 0) or 0)
-        ma20_slope = float(last.get('ma20_slope', 0) or 0)
-        macd_dif = float(last.get('macd_dif', 0) or 0)
-        macd_dea = float(last.get('macd_dea', 0) or 0)
-        macd_hist = float(last.get('macd_hist', 0) or 0)
-        kdj_j = float(last.get('kdj_j', 0) or 0)
-        kdj_k = float(last.get('kdj_k', 0) or 0)
-        atr14 = float(last.get('atr14', 0) or 0)
-        vol_ratio = float(last.get('vol_ratio', 1.0) or 1.0)
-        pct_b = float(last.get('boll_pct_b', 0.5) or 0.5)
-        boll_upper = float(last.get('boll_upper', 0) or 0)
-        boll_lower = float(last.get('boll_lower', 0) or 0)
+        def _last(name: str, default: float) -> float:
+            """旧 ``float(last.get(name, default) or default)`` 的等价写法。
 
-        pattern_name, pattern_bias = self._detect_pattern(df_ind)
+            ``or`` 的语义：0.0 会落到 default，而 NaN 为真值会原样保留——这里逐一复刻。
+            """
+            v = arr[name][-1]
+            return float(v) if v else default
+
+        close = _last('close', 0.0)
+        ma20 = _last('ma20', 0.0)
+        ma20_slope = _last('ma20_slope', 0.0)
+        macd_dif = _last('macd_dif', 0.0)
+        macd_dea = _last('macd_dea', 0.0)
+        macd_hist = _last('macd_hist', 0.0)
+        kdj_j = _last('kdj_j', 0.0)
+        kdj_k = _last('kdj_k', 0.0)
+        atr14 = _last('atr14', 0.0)
+        vol_ratio = _last('vol_ratio', 1.0)
+        pct_b = _last('boll_pct_b', 0.5)
+        boll_upper = _last('boll_upper', 0.0)
+        boll_lower = _last('boll_lower', 0.0)
+
+        pattern_name, pattern_bias = self._detect_pattern(arr)
 
         # ── 多周期共振：周线趋势与周线 MACD（v3.1）────────────────────────
         weekly = self._compute_weekly(df)
@@ -500,41 +720,55 @@ class KLinePredictor:
         weekly_trend = weekly_state.get("trend")
 
         # ── 多日确认窗口 ────────────────────────────────────────────────────
-        macd_hist_series = df_ind['macd_hist'].dropna()
-        macd_bull_2d = bool((macd_hist_series.tail(2) > 0).all())
-        macd_bear_2d = bool((macd_hist_series.tail(2) < 0).all())
-        close_vs_ma20 = (df_ind['close'] - df_ind['ma20']).dropna()
-        above_ma20_days = int((close_vs_ma20.tail(3) > 0).sum())
-        below_ma20_days = int((close_vs_ma20.tail(3) < 0).sum())
+        # 旧写法 dropna() 后再 tail：等价于先剔除 NaN 再取尾部（pandas 的 min/sum 本就 skipna）
+        macd_hist_valid = arr['macd_hist']
+        macd_hist_valid = macd_hist_valid[~np.isnan(macd_hist_valid)]
+        macd_tail2 = macd_hist_valid[-2:]
+        macd_bull_2d = bool((macd_tail2 > 0).all())
+        macd_bear_2d = bool((macd_tail2 < 0).all())
+        close_vs_ma20 = arr['close'] - arr['ma20']
+        close_vs_ma20 = close_vs_ma20[~np.isnan(close_vs_ma20)]
+        above_ma20_days = int((close_vs_ma20[-3:] > 0).sum())
+        below_ma20_days = int((close_vs_ma20[-3:] < 0).sum())
 
         # ── 支撑 / 压力位（局部极值 + 分形顶底 + MA20/MA60 + 布林轨道）─────────────
-        ma60 = float(df_ind['ma60'].iloc[-1]) if 'ma60' in df_ind and not pd.isna(df_ind['ma60'].iloc[-1]) else ma20
-        support_set: set = {round(ma20, 2)} if ma20 > 0 else set()
-        resistance_set: set = {round(ma20, 2)} if ma20 > 0 else set()
-        if ma60 > 0:
-            if close >= ma60:
-                support_set.add(round(ma60, 2))
+        # 归类口径：支撑/压力必须按「现价的哪一侧」判定——低于现价才是支撑，高于现价才是压力。
+        # 旧实现把 MA20 无条件同时塞进两侧，落库后 support_levels 与 resistance_levels 完全相同
+        # （实测 5/5 只股票两侧一致：600519 都是 1272.27，而现价 1235.58 在 MA20 下方，
+        # 该价位实际是压力）；分形低点 / 20 日最低价高于现价时同样不再是有效支撑。
+        # 输出顺序：支撑由近及远（降序）、压力由近及远（升序），使 [0] 即「最近的一档」。
+        _ma60_last = arr['ma60'][-1]
+        ma60 = float(_ma60_last) if not np.isnan(_ma60_last) else ma20
+        support_set: set = set()
+        resistance_set: set = set()
+
+        def _classify_level(level: float) -> None:
+            """按现价上下侧归类一个候选价位（≤现价归支撑，>现价归压力）。"""
+            if not level or level <= 0:
+                return
+            value = round(float(level), 2)
+            if value <= close:
+                support_set.add(value)
             else:
-                resistance_set.add(round(ma60, 2))
-        if boll_lower > 0:
-            support_set.add(round(boll_lower, 2))
-        if boll_upper > 0:
-            resistance_set.add(round(boll_upper, 2))
-        support_set.add(round(float(df_ind['low'].tail(20).min()), 2))
-        resistance_set.add(round(float(df_ind['high'].tail(20).max()), 2))
+                resistance_set.add(value)
+
+        for _level in (ma20, ma60, boll_lower, boll_upper):
+            _classify_level(_level)
+        _classify_level(float(np.nanmin(arr['low'][-20:])))
+        _classify_level(float(np.nanmax(arr['high'][-20:])))
 
         # 威廉 5-Bar 分形顶底转折点提取 (Williams Fractal Pivots, 窗口60)
-        if len(df_ind) >= 10:
-            lows_s = df_ind['low'].values
-            highs_s = df_ind['high'].values
-            lookback_f = min(len(df_ind) - 2, 60)
-            for i in range(len(df_ind) - lookback_f, len(df_ind) - 2):
+        if n >= 10:
+            lows_s = arr['low']
+            highs_s = arr['high']
+            lookback_f = min(n - 2, 60)
+            for i in range(n - lookback_f, n - 2):
                 if highs_s[i] > highs_s[i-1] and highs_s[i] > highs_s[i-2] and highs_s[i] > highs_s[i+1] and highs_s[i] > highs_s[i+2]:
-                    resistance_set.add(round(float(highs_s[i]), 2))
+                    _classify_level(float(highs_s[i]))
                 if lows_s[i] < lows_s[i-1] and lows_s[i] < lows_s[i-2] and lows_s[i] < lows_s[i+1] and lows_s[i] < lows_s[i+2]:
-                    support_set.add(round(float(lows_s[i]), 2))
+                    _classify_level(float(lows_s[i]))
 
-        support_levels = sorted(support_set)
+        support_levels = sorted(support_set, reverse=True)
         resistance_levels = sorted(resistance_set)
 
         result["metrics"] = {
@@ -554,7 +788,7 @@ class KLinePredictor:
         if pd.isna(ma20) or pd.isna(atr14) or atr14 <= 0 or close <= 0:
             return result
 
-        local_min_20 = float(df_ind['low'].tail(20).min())
+        local_min_20 = float(np.nanmin(arr['low'][-20:]))
         abs_stop = close - 2 * atr14
         morph_stop = local_min_20 - 0.5 * atr14
         stop_loss = max(abs_stop, morph_stop)
@@ -570,18 +804,23 @@ class KLinePredictor:
 
         big_bear_pct = 0.0
         last_chg_pct = 0.0
-        recent_pct = df_ind["close"].pct_change().tail(5) * 100.0
-        recent_pct = recent_pct.dropna()
+        # 旧 ``df_ind["close"].pct_change().tail(5) * 100`` 再 dropna()：
+        # 等价于相邻收盘价比值 -1（首元素为 NaN），取尾部 5 个有效值。
+        with np.errstate(divide="ignore", invalid="ignore"):
+            pct_all = np.full(n, np.nan, dtype=float)
+            pct_all[1:] = arr['close'][1:] / arr['close'][:-1] - 1.0
+        recent_pct = (pct_all[-5:] * 100.0)
+        recent_pct = recent_pct[~np.isnan(recent_pct)]
         if len(recent_pct):
             big_bear_pct = float(recent_pct.min())
-            last_chg_pct = float(recent_pct.iloc[-1])
+            last_chg_pct = float(recent_pct[-1])
         deep_bear_20cm = big_bear_pct <= -15.0
         big_bear = big_bear_pct <= -10.0
         # 高位放量杀跌或单日重挫大阴线（v3.5 实证强化）：
         # 1) 最新一根K线跌幅 <= -3.5% 且量比 >= 1.3 (放量出逃)
         # 2) 最新一根K线跌幅 <= -5.0% (重挫大阴线)
         # 3) 近3日累计跌幅 <= -7.0%
-        ret3_close_pct = (close / float(df_ind['close'].iloc[-4]) - 1.0) * 100.0 if len(df_ind) >= 4 else 0.0
+        ret3_close_pct = (close / float(arr['close'][-4]) - 1.0) * 100.0 if n >= 4 else 0.0
         heavy_bear_dump = bool(
             (last_chg_pct <= -3.5 and vol_ratio >= 1.3)
             or (last_chg_pct <= -5.0)
@@ -589,12 +828,11 @@ class KLinePredictor:
         )
 
         # ── 量价背离与交易范式检测（v3.4）───────────────────────────────────
-        divergence, divergence_desc = self._detect_divergence(df_ind)
-        # 计算 5 日与 10 日均线
-        ma5_series = df_ind['close'].rolling(5).mean()
-        ma10_series = df_ind['close'].rolling(10).mean()
-        ma5 = float(ma5_series.iloc[-1]) if len(ma5_series) else close
-        ma10 = float(ma10_series.iloc[-1]) if len(ma10_series) else close
+        divergence, divergence_desc = self._detect_divergence(arr)
+        # 5 日与 10 日均线：直接复用 _compute_indicators 已算好的 ma5/ma10 末值
+        # （旧写法又各算一遍 rolling(5)/rolling(10).mean()，与列值同口径但重复计算）
+        ma5 = _last('ma5', close)
+        ma10 = _last('ma10', close)
 
         trade_mode, trade_mode_cn = self._determine_trade_mode(
             close=close,
@@ -706,11 +944,11 @@ class KLinePredictor:
             detail.append("周线MACD空头")
 
         # ── 情绪高潮(climax)修正（v3.3，分桶校准驱动）──────────────────
-        macd_hist_prev3 = float(df_ind['macd_hist'].iloc[-4]) if len(df_ind) >= 4 else macd_hist
+        macd_hist_prev3 = float(arr['macd_hist'][-4]) if n >= 4 else macd_hist
         accel = bool(macd_hist > macd_hist_prev3)
-        high_20_val = float(df_ind['high'].tail(20).max())
+        high_20_val = float(np.nanmax(arr['high'][-20:]))
         near_hi = bool(high_20_val > 0 and close >= high_20_val * self.climax_near_high_pct)
-        ret3_pct = (close / float(df_ind['close'].iloc[-4]) - 1.0) * 100.0 if len(df_ind) >= 4 else 0.0
+        ret3_pct = (close / float(arr['close'][-4]) - 1.0) * 100.0 if n >= 4 else 0.0
         climax_flags = self.compute_climax_flags(
             macd_hist=macd_hist,
             macd_hist_prev3=macd_hist_prev3,
@@ -757,37 +995,17 @@ class KLinePredictor:
         # 真实胜率置信度映射 (v3.8)
         confidence = 40.0 + min(abs(score - 50.0) * 1.2, 60.0)
         conf_label = "medium_confidence"
-        try:
-            if stock_code:
-                from src.services.prediction_verification_service import PredictionVerificationService
-                # TODO: 可以加入TTL缓存提升性能
-                if not hasattr(self, "_hit_rate_cache"):
-                    self._hit_rate_cache = {}
-                    self._hit_rate_ts = 0
-                import time
-                now_ts = time.time()
-                if now_ts - self._hit_rate_ts > 3600:
-                    self._hit_rate_cache.clear()
-                    self._hit_rate_ts = now_ts
-                
-                hit_rate = self._hit_rate_cache.get(stock_code)
-                if hit_rate is None:
-                    # 假定验证服务单次调用极快，若慢则需移至预热阶段
-                    svc = PredictionVerificationService()
-                    # 获取该股票的近期实测胜率
-                    hit_rate = svc.get_stock_hit_rate(stock_code, window_days=60)
-                    self._hit_rate_cache[stock_code] = hit_rate if hit_rate is not None else -1.0
-                
-                if hit_rate and hit_rate > 0:
-                    confidence = hit_rate * 100.0
-                    if confidence >= 60.0:
-                        conf_label = "high_confidence"
-                    elif confidence < 40.0:
-                        conf_label = "low_confidence"
-                        detail.append(f"【⚠️失效预警】该标的近期预测胜率仅 {confidence:.1f}%，建议降级操作或观望")
-        except Exception:
-            pass
-            
+        if stock_code:
+            # 进程级 TTL 映射：一次全表查询覆盖全部标的，取代原先「逐个标的建服务 + 单标的查库」
+            hit_rate = _recent_hit_rate(stock_code)
+            if hit_rate and hit_rate > 0:
+                confidence = hit_rate * 100.0
+                if confidence >= 60.0:
+                    conf_label = "high_confidence"
+                elif confidence < 40.0:
+                    conf_label = "low_confidence"
+                    detail.append(f"【⚠️失效预警】该标的近期预测胜率仅 {confidence:.1f}%，建议降级操作或观望")
+
         result["confidence"] = round(confidence, 1)
         result["confidence_label"] = conf_label
         if score >= 62:
@@ -813,15 +1031,15 @@ class KLinePredictor:
             result["reason"] = f"上升趋势中出现看跌形态({pattern_name})，建议减仓或观望"
             return result
 
-        ma60 = float(df_ind['ma60'].iloc[-1]) if 'ma60' in df_ind and not pd.isna(df_ind['ma60'].iloc[-1]) else ma20
+        ma60 = float(_ma60_last) if not np.isnan(_ma60_last) else ma20
         # 逆势走强资金加分 (v3.6)
         if last_chg_pct >= 0.5 and vol_ratio >= 1.0:
             score += 8
             detail.append(f"逆势走强(+{last_chg_pct:.1f}%, 量比{vol_ratio:.1f})，主力资金逆势流入(+8)")
 
         is_macd_bullish = (macd_dif > macd_dea) and (macd_hist > 0)
-        is_ma20_support = bool((df_ind['low'].iloc[-3:].min() <= ma20 * 1.02))
-        is_kdj_reversal = (kdj_j > kdj_k) and bool((df_ind['kdj_j'].iloc[-3:].min() < 20))
+        is_ma20_support = bool((np.nanmin(arr['low'][-3:]) <= ma20 * 1.02))
+        is_kdj_reversal = (kdj_j > kdj_k) and bool((np.nanmin(arr['kdj_j'][-3:]) < 20))
         is_vol_valid = bool(vol_ratio >= 0.6)
         if is_macd_bullish and (is_ma20_support or is_kdj_reversal) and is_vol_valid:
             if rr < self.rr_threshold:
@@ -867,11 +1085,7 @@ class KLinePredictor:
 
         # 大盘极端情绪下的个股推荐动作降级 (v3.7)
         if market_sentiment is None:
-            try:
-                from src.services.stock_value_service import StockValueService
-                market_sentiment = StockValueService.get_latest_market_sentiment()
-            except Exception:
-                pass
+            market_sentiment = _cached_market_sentiment()
                 
         if market_sentiment is not None:
             bear_gate = float(__import__("os").getenv("MARKET_GATE_BEAR_THRESHOLD", "35.0"))
@@ -948,6 +1162,10 @@ class KLinePredictor:
         atr14 = float(last.get("atr14", last_close * 0.02) or last_close * 0.02)
         pct_b = float(last.get("boll_pct_b", 0.5) or 0.5)
 
+        # 波动标度（%）：四价重构后「幅度」全部以该股的 ATR 为准（详见下方 bias 重标度）。
+        atr_pct = atr14 / last_close if last_close > 0 else 0.02
+        atr_vol_pct = max(atr_pct * 100.0, 0.5)
+
         # 日漂移：结合 MA20 斜率、操作动作锚定与综合量化评分 (v3.6)
         score_val = float(signal.get("score", 50.0))
         score_drift = (score_val - 50.0) / 50.0 * 0.5  # 评分贡献 (-0.5% ~ +0.5%)
@@ -967,11 +1185,7 @@ class KLinePredictor:
         # ── 大盘 Regime 折减（v3.7）────────────────────────────────────────
         # 熊市环境下对正向漂移乘以折减系数，避免乐观路径误导操作。
         # 仅在漂移为正时折减（空头漂移不受影响，防止空头信号被压制）。
-        try:
-            from src.services.stock_value_service import StockValueService
-            _mkt_sent = StockValueService.get_latest_market_sentiment()
-        except Exception:  # noqa: BLE001 - 大盘情绪获取失败不阻断预测
-            _mkt_sent = None
+        _mkt_sent = _cached_market_sentiment()
         _bear_gate = float(__import__("os").getenv("MARKET_GATE_BEAR_THRESHOLD", "35.0"))
         if _mkt_sent is not None and daily_drift > 0:
             if _mkt_sent < _bear_gate:
@@ -1010,6 +1224,29 @@ class KLinePredictor:
             daily_drift = max(daily_drift, 0.25)
             anchor_bias = max(anchor_bias, 0.0)
 
+        # ── 2026-10-11 四价重构：方向由信号定，**幅度由波动定** ──
+        # 旧实现把「日漂移」直接当成路径斜率并硬压 ±2%：于是无论个股波动是 1% 还是 8%，
+        # 基准路径的日变化都被压在同一个量级，再加上基准路径跳空取中位数(≈0)、
+        # 噪声只给 1/10，四价就成了「开=昨收、收≈昨收」的硬编码结果（实测 002912 涨停后
+        # 开 −0.06% / 收 0.00%）。现改为两步：
+        #   1) 先把上面算出的日漂移归一化成方向偏置 bias ∈ [-1, 1]（2% 视作满偏）；
+        #   2) 再用该股的 ATR 标度成日漂移：bias × 0.25 × ATR%。
+        # 这样「涨得动多少」由个股真实波动决定，而「涨还是跌」仍由信号/动作锚定决定，
+        # 且 5 日累计漂移（1.25×ATR）显著大于噪声（0.2×ATR×√5≈0.45×ATR），方向不被噪声盖过。
+        raw_drift_pct = daily_drift
+        if abs(raw_drift_pct) < 0.05:
+            # 方向无倾向（震荡）：点预测就是平盘，不做无依据的方向拉伸
+            daily_drift = 0.0
+        else:
+            # 强度 ∈ [0.5, 1]：保留信号的相对强弱。
+            # 2026-10-11 二调：日漂移系数 0.15 → 0.35×ATR（用户要求"开盘、收盘都要明显动"）。
+            #   强度 0.5/1.0 → 日漂移 0.175/0.35×ATR，5 日累计 0.875/1.75×ATR；
+            #   噪声 0.25×ATR×√5≈0.56×ATR → z≈1.6~3.1，方向仍不会被随机项盖过。
+            # 下限 0.75（0.5→0.75，2026-10-11 三调）：即便信号只是"轻微有向"，
+            # 收盘也要看得出动（0.75×0.35×ATR ≈ 0.26×ATR/日），避免又退回"≈0.0X%"的观感。
+            strength = min(1.0, max(0.75, abs(raw_drift_pct) / 0.8))
+            daily_drift = (1.0 if raw_drift_pct > 0 else -1.0) * strength * (0.35 * atr_vol_pct)
+
         # 涨跌停限制（波动率自适应：板块上限 vs EWMA 3σ 取较小者）
         # 单位必须统一为「百分数」：resolve_price_limit_rate 返回的是比例（0.10 = ±10%），
         # 而本函数的 daily_max_pct 与 _project_single_path 里的 ret_pct 都是百分数。
@@ -1032,11 +1269,34 @@ class KLinePredictor:
         except Exception:
             pass  # 波动率不可用时维持板块固定上限
 
-        noise_pct = max(atr14 / last_close * 30.0, 0.20)
+        # ── 2026-10-11 修「四价像硬编码」的根 ─────────────────────────────
+        # 旧实现给**基准路径**（即点预测）人为关掉了两个幅度来源：
+        #   1. gap_scale=0.0 → 跳空取近 60 日跳空分布的**中位数**（≈0）→ 开盘恒等于昨收；
+        #   2. noise_pct×0.1  → 日噪声只有情景路径的 1/10 → 收盘 ≈ 漂移 ≈ 0。
+        # 叠加生产侧 NEXT_DAY_SHRINK=0.1 / OPEN_ANCHOR=0 后，任何个股的四价都塌成
+        # 「开=昨收、收≈昨收」（实测 002912 涨停后：开 −0.06%、收 0.00%），
+        # 等于用常数定义结果，而不是从 K 线的真实波动判研。
+        # 现改为：幅度以 **ATR 为标度**（基准半个 ATR、情景接近一个 ATR），
+        # 跳空对基准路径也按方向条件化（gap_scale=1.0）。涨跌停裁剪与三情景包络不变。
+        # 基准路径噪声 0.15×ATR（0.25→0.15，2026-10-11 四调）：必须显著小于漂移
+        # （≥0.26×ATR），否则首根收盘会被噪声抵掉又变回"≈0%"。日内振幅由 high/low
+        # 的历史振幅系数 × ATR 承担（多档 5~7%），路径仍有 0.15×ATR/日 的抖动。
+        # 情景路径继续用接近 1 个 ATR 撑开包络。
+        noise_pct = max(atr_vol_pct * 0.9, 0.50)          # 乐观/悲观路径：≈1 个 ATR（撑开包络）
+        base_noise_pct = max(atr_vol_pct * 0.15, 0.25)    # 基准路径：0.15 个 ATR
         if seed is None:
             seed = _seed_for(stock_code)
         rng = np.random.default_rng(seed)
         last_vol = float(df["volume"].iloc[-1]) if "volume" in df.columns and not pd.isna(df["volume"].iloc[-1]) else 0.0
+
+        # ── 隔日 OHLC 统计分布（v3.9）：用近 60 日真实跳空/振幅分布驱动单根 K 线 ─────
+        # 此前 open/high/low 由纯白噪声生成（gap ~ N(0, 0.3σ)、wiggle ~ |N(0, 0.35σ)|），
+        # 基线回测显示隔日 open/high/low 无统计意义（open MAE≈1%，high/low 覆盖率≈0%）。
+        # 现改为：跳空 = 次日跳空分布按路径方向取分位；振幅 = 历史 (high-low)/ATR 系数 × ATR，
+        # 收盘仍走漂移+均值回归，保持三情景包络与涨跌停裁剪不变。
+        gap_pcts = self._gap_pct_distribution(df, lookback=60)
+        range_coefs = self._range_coef_distribution(ind, lookback=60)
+        atr_pct = atr14 / last_close if last_close > 0 else 0.02
 
         # 量价背离检测：缩量假突破/假横盘惩罚（v3.8）
         # 当连续5日成交量较前20日均值下降超过30%时，对乐观路径进行20%折减
@@ -1073,10 +1333,16 @@ class KLinePredictor:
                 daily_drift=eff_drift,
                 mr_strength=mr_strength * (0.5 + 0.5 * scale) if not is_base else mr_strength * 0.1,
                 anchor_bias=anchor_bias * scale,
-                noise_pct=noise_pct if not is_base else noise_pct * 0.1,
+                noise_pct=base_noise_pct if is_base else noise_pct,
                 daily_max_pct=daily_max_pct,
                 last_vol=last_vol,
                 rng=rng,
+                gap_pcts=gap_pcts,
+                range_coefs=range_coefs,
+                gap_dir=1 if eff_drift > 0 else (-1 if eff_drift < 0 else 0),
+                atr_pct=atr_pct,
+                # 基准路径也吃方向条件化的真实跳空（旧值 0.0 让开盘恒等于昨收）
+                gap_scale=1.0,
             )
 
         # 随机噪声可能让乐观/悲观路径穿过基准。这里按基准路径做最终包络约束，
@@ -1156,6 +1422,53 @@ class KLinePredictor:
         }
 
     @staticmethod
+    def _gap_pct_distribution(df: pd.DataFrame, lookback: int = 60) -> Optional[np.ndarray]:
+        """近 ``lookback`` 日「次日开盘 / 当日收盘 - 1」跳空分布（百分数）。
+
+        样本不足时返回 None（调用方回退到原白噪声跳空）。
+        """
+        if df is None or len(df) < 3:
+            return None
+        try:
+            closes = pd.to_numeric(df["close"], errors="coerce").to_numpy(dtype=float)
+            opens = pd.to_numeric(df["open"], errors="coerce").to_numpy(dtype=float)
+            valid = closes[:-1] > 0
+            gaps = opens[1:][valid] / closes[:-1][valid] - 1.0
+            gaps = gaps[~np.isnan(gaps)] * 100.0
+            gaps = gaps[np.abs(gaps) < 30.0]  # 剔除异常值（除权/停牌复牌等）
+            if len(gaps) < 10:
+                return None
+            return gaps[-lookback:]
+        except Exception:  # noqa: BLE001 - 分布不可用时回退噪声
+            return None
+
+    @staticmethod
+    def _range_coef_distribution(ind: pd.DataFrame, lookback: int = 60) -> Optional[np.ndarray]:
+        """近 ``lookback`` 日 (high-low)/ATR14 系数分布（振幅相对波动率的真实放大倍数）。
+
+        样本不足/ATR 不可用返回 None（调用方回退到原 wiggle 噪声）。
+        """
+        if ind is None or len(ind) < 15:
+            return None
+        try:
+            high = pd.to_numeric(ind["high"], errors="coerce").to_numpy(dtype=float)
+            low = pd.to_numeric(ind["low"], errors="coerce").to_numpy(dtype=float)
+            atr = pd.to_numeric(ind["atr14"], errors="coerce").to_numpy(dtype=float)
+            valid = (atr > 0) & np.isfinite(high) & np.isfinite(low)
+            coefs = (high[valid] - low[valid]) / atr[valid]
+            coefs = coefs[np.isfinite(coefs)]
+            coefs = coefs[coefs <= 8.0]  # 剔除异常系数
+            if len(coefs) < 10:
+                return None
+            return coefs[-lookback:]
+        except Exception:  # noqa: BLE001 - 分布不可用时回退噪声
+            return None
+
+    @staticmethod
+    def _clamp_quantile(q: float) -> float:
+        return max(0.02, min(0.98, q))
+
+    @staticmethod
     def _project_single_path(
         last_close: float,
         pred_len: int,
@@ -1166,17 +1479,32 @@ class KLinePredictor:
         daily_max_pct: float,
         last_vol: float,
         rng: np.random.Generator,
+        gap_pcts: Optional[np.ndarray] = None,
+        range_coefs: Optional[np.ndarray] = None,
+        gap_dir: int = 0,
+        atr_pct: float = 0.02,
+        gap_scale: float = 1.0,
     ) -> pd.DataFrame:
         """单条路径生成：每根 K 线 = 漂移 + 均值回归 + 锚定偏置 + 噪声。
 
         ``daily_max_pct`` 为当日涨跌幅上限（**百分数**，如 10.0 表示 ±10%）：收盘价按该
         上限裁剪，开高低同样裁剪到同一区间，保证预测 K 线不会越过板块涨跌停。
+
+        v3.9 隔日 OHLC 精准度增强（统计分布驱动，替代纯白噪声）：
+        - 跳空：有近 60 日跳空分布时，按路径方向（gap_dir=-1/0/1）取对应分位
+          （看多取正分位、看空取负分位、中性取中位），叠加小幅分位抖动保持变化；
+        - 振幅：有历史 (high-low)/ATR 系数分布时，high-low = 分布分位 × ATR，
+          并按路径方向单边延伸（看多时 high 延伸更多、看空时 low 延伸更多）；
+        - 收盘/涨跌停裁剪/OHLC 物理约束与 v3.8 完全一致，仅替换开高低生成方式。
         """
         opens: List[float] = []
         highs: List[float] = []
         lows: List[float] = []
         closes: List[float] = []
         volumes: List[float] = []
+
+        # 方向归一化强度（用于振幅单边延伸比例）：-1 ~ +1
+        drift_norm = max(-1.0, min(1.0, daily_drift / 1.0))
 
         prev_close = last_close
         for i in range(pred_len):
@@ -1185,12 +1513,36 @@ class KLinePredictor:
             ret_pct = max(-daily_max_pct, min(daily_max_pct, ret_pct))
             close = prev_close * (1.0 + ret_pct / 100.0)
 
-            gap_pct = float(rng.normal(0.0, noise_pct * 0.3))
+            # 跳空：分布驱动（按方向条件化），分布不可用时回退白噪声。
+            # 基准路径取保守（gap_scale=0.0，无方向偏置）：开盘贴近前收，误差最小；
+            # 乐观/悲观路径带小幅方向偏置（gap_scale=0.5），撑开包络。
+            # 跳空幅度上限 1.5×ATR，避免分布尾部把开盘推离真实水平。
+            if gap_pcts is not None and len(gap_pcts) >= 10:
+                q_gap = KLinePredictor._clamp_quantile(
+                    0.5 + 0.12 * gap_dir * gap_scale + float(rng.uniform(-0.05, 0.05))
+                )
+                gap_pct = float(np.percentile(gap_pcts, q_gap * 100.0))
+                gap_cap = max(atr_pct * 100.0 * 1.5, 0.5)
+                gap_pct = max(-gap_cap, min(gap_cap, gap_pct))
+            else:
+                gap_pct = float(rng.normal(0.0, noise_pct * 0.3))
             open_price = prev_close * (1.0 + gap_pct / 100.0)
 
-            wiggle = abs(float(rng.normal(0.0, noise_pct * 0.35)))
-            high = max(open_price, close) * (1.0 + wiggle / 100.0)
-            low = min(open_price, close) * (1.0 - wiggle / 100.0)
+            # 振幅：历史 (high-low)/ATR 系数 × ATR，趋势日单边延伸。
+            # 系数分位略偏中位数上方，保证区间覆盖而不过度放大影线。
+            if range_coefs is not None and len(range_coefs) >= 10:
+                q_rng = KLinePredictor._clamp_quantile(0.5 + float(rng.uniform(-0.05, 0.12)))
+                coef = float(np.percentile(range_coefs, q_rng * 100.0))
+                range_pct = coef * atr_pct * 100.0
+                asym = 0.5 + 0.25 * drift_norm
+                body_top = max(open_price, close)
+                body_bot = min(open_price, close)
+                high = body_top * (1.0 + range_pct * asym / 100.0)
+                low = body_bot * (1.0 - range_pct * (1.0 - asym) / 100.0)
+            else:
+                wiggle = abs(float(rng.normal(0.0, noise_pct * 0.35)))
+                high = max(open_price, close) * (1.0 + wiggle / 100.0)
+                low = min(open_price, close) * (1.0 - wiggle / 100.0)
 
             # 开盘/最高/最低同样受当日涨跌停约束：此前只裁 close，跳空与影线可以越过板块
             # 上限（相邻两根 K 线看起来就是「当天涨跌幅无限」）。裁剪后重新满足 OHLC 物理

@@ -62,6 +62,37 @@ MARKET_STATS_TIMEOUT_SECONDS = 35.0
 
 # 个股池规模上限
 MAX_STOCK_CANDIDATES = 10
+
+# 降级兜底筛选：成交额下限（元），用于剔除流动性不足的标的
+FALLBACK_SCREEN_MIN_AMOUNT = float(
+    os.getenv("MARKET_REVIEW_FALLBACK_MIN_AMOUNT", "1e8") or 1e8
+)
+
+# 特殊处理标的的名称标记（与 src/sim_trading/universe.py 同约定）：
+# ST / *ST / 退市整理 / PT 不进个股池。实测 2026-10-08 候选池里出现过 000911 *ST广糖
+# （来自资讯关联这一路；本地仓库刷新本身已排除 ST）。
+_SPECIAL_TREATMENT_MARKERS = ("ST", "退", "PT")
+
+
+def _is_special_treatment_name(name: str) -> bool:
+    """名称是否属于特殊处理标的（ST/*ST/退市整理/PT）。"""
+    text = str(name or "").strip().upper()
+    if not text:
+        return False
+    return any(marker in text for marker in _SPECIAL_TREATMENT_MARKERS)
+
+
+def _resolve_stock_name(code: str, name: str = "") -> str:
+    """个股名称：优先用调用方给的，缺失时回退本地股票索引。"""
+    label = str(name or "").strip()
+    if label:
+        return label
+    try:
+        from src.data.stock_index_loader import get_index_stock_name
+
+        return get_index_stock_name(str(code or "")) or ""
+    except Exception:  # noqa: BLE001 - 名称不可得不影响主流程
+        return ""
 # MACD 状态：分析器输出中文枚举值，这里映射为英文机器枚举（与 /kline 端点口径一致），
 # 中文展示文案由 macd_signal 字段单独承载，避免前端把中文枚举当作机器状态解析。
 _MACD_STATUS_EN = {
@@ -95,28 +126,66 @@ MEDIUM_TERM_WEIGHTS = {"tech": 0.60, "news": 0.20, "value": 0.20}
 # direction accuracy on the latest pending prediction sample.
 DIRECTION_THRESHOLD = 0.08
 
+# 降级运行门禁（个股池为空 → 仅蓝筹技术面初筛，资讯/价值维度全缺）：
+# 降级日证据面本就残缺，若仍按「剔除缺失维度后重归一化」放大分值，会得到
+# 「证据越少、信号越极端」的反向结果。实测 2026-10-08（data_status=partial、
+# 当日原为「资讯面缺失、basis 0.65」校准口径）|score| 均值由 0.09 飙至 0.195，
+# 并产出「000333 看空 -0.42」这类极端结论，方向命中随之崩坏。
+# 因此降级日：① 分值绝对值封顶 DEGRADED_SCORE_CAP；② 方向阈值放大 DEGRADED_DIRECTION_FACTOR 倍。
+DEGRADED_SCORE_CAP = 0.15
+DEGRADED_DIRECTION_FACTOR = 2.0
+
 
 # ---------------------------------------------------------------------------
 # 工具函数
 # ---------------------------------------------------------------------------
 
-def _run_async_safe(coro: Any) -> Any:
-    """安全地运行协程：有现有事件循环时用 run_until_complete，否则用 asyncio.run()。
+# 常驻后台事件循环。本模块的异步调用同时来自 FastAPI 请求线程与后台调度线程：
+# 旧实现每次 asyncio.run() 都新建一个事件循环，既让 motor 客户端跨循环复用报
+# 「got Future ... attached to a different loop」（2026-10-08：价值评级读取/写入、
+# 资讯读取全部静默失败），又每次新建连接池。改为所有调用都派发到同一个常驻循环。
+_BACKGROUND_LOOP: Optional[asyncio.AbstractEventLoop] = None
+_BACKGROUND_LOOP_LOCK = threading.Lock()
+_ASYNC_SAFE_TIMEOUT_SECONDS = float(
+    os.getenv("MARKET_REVIEW_ASYNC_TIMEOUT_SECONDS", "30") or 30
+)
 
-    asyncio.run() 在已有事件循环（如 FastAPI 路由）的上下文中调用会触发
-    RuntimeError: This event loop is already running。本函数统一处理两种情况。
+
+def _get_background_loop() -> asyncio.AbstractEventLoop:
+    """取得（必要时创建）模块级常驻后台事件循环。"""
+    global _BACKGROUND_LOOP
+    loop = _BACKGROUND_LOOP
+    if loop is not None and not loop.is_closed():
+        return loop
+    with _BACKGROUND_LOOP_LOCK:
+        if _BACKGROUND_LOOP is None or _BACKGROUND_LOOP.is_closed():
+            new_loop = asyncio.new_event_loop()
+            threading.Thread(
+                target=new_loop.run_forever,
+                name="market-review-async-loop",
+                daemon=True,
+            ).start()
+            _BACKGROUND_LOOP = new_loop
+        return _BACKGROUND_LOOP
+
+
+def _run_async_safe(coro: Any) -> Any:
+    """安全地运行协程（统一派发到常驻后台事件循环并等待结果）。
+
+    与旧实现的语义一致（同步阻塞等待），但不新建事件循环，因此其中的
+    Mongo / 其它异步客户端始终在同一个循环上，不会跨循环失效。
     """
+    loop = _get_background_loop()
     try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            # 已在事件循环中（如 FastAPI / uvicorn），在线程池中运行避免冲突
-            import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(asyncio.run, coro)
-                return future.result(timeout=30)
-        return loop.run_until_complete(coro)
+        running = asyncio.get_running_loop()
     except RuntimeError:
+        running = None
+    if running is loop:
+        # 已在常驻循环内：不能阻塞等待自身，退回新建临时循环（实测不出现）
         return asyncio.run(coro)
+    return asyncio.run_coroutine_threadsafe(coro, loop).result(
+        timeout=_ASYNC_SAFE_TIMEOUT_SECONDS
+    )
 
 
 def _tech_norm(signal_score: float) -> float:
@@ -158,22 +227,87 @@ def _value_norm(value: Optional[Dict[str, Any]]) -> float:
     return {"high": 0.45, "medium": 0.0, "low": -0.35}.get(rating or "", 0.0)
 
 
-def _direction_label(score: float) -> str:
-    if score >= DIRECTION_THRESHOLD:
+def _dimension_available(name: str, block: Optional[Dict[str, Any]]) -> bool:
+    """该维度是否**真的带数据**。
+
+    「有字典」不等于「有数据」：实测 22/22 条预测的资讯块都是
+    ``{"news_count": 0, "news_impact": 0.0}``，若只判断块是否存在，就会把它当成
+    「有效的中性证据」继续吃掉 0.35 权重——这正是融合分被系统性压缩的原因。
+    """
+    if not block:
+        return False
+    if name == "news":
+        count = safe_float(block.get("news_count"), 0.0)
+        impact = safe_float(block.get("news_impact"), 0.0)
+        return count > 0 or abs(impact) > 0.0
+    if name == "value":
+        return block.get("rating") is not None or block.get("score") is not None
+    return True
+
+
+def _fuse_evidence(
+    tech_score: float,
+    news: Optional[Dict],
+    value: Optional[Dict],
+    weights: Dict[str, float],
+) -> Tuple[float, float]:
+    """返回 ``(加权和, 参与加权的权重基数)``；缺失维度整体剔除，不投「中性票」。"""
+    entries = (
+        ("tech", weights.get("tech", 0.0), _tech_norm(tech_score), True),
+        ("news", weights.get("news", 0.0), _news_norm(news), _dimension_available("news", news)),
+        ("value", weights.get("value", 0.0), _value_norm(value), _dimension_available("value", value)),
+    )
+    weighted_sum = 0.0
+    basis = 0.0
+    for _name, weight, normed, available in entries:
+        if not available or weight <= 0:
+            continue
+        weighted_sum += weight * normed
+        basis += weight
+    return weighted_sum, basis
+
+
+def _normalized_score(weighted_sum: float, basis: float, cap: float = 1.0) -> float:
+    """按实际可用证据重归一化的融合分（-1~1）。
+
+    ``cap`` 为降级运行的封顶值（默认 1.0 表示不封顶）：证据不足时禁止把分值推到极端
+    （见 ``DEGRADED_SCORE_CAP``）。默认参数下与历史行为完全一致。
+    """
+    if basis <= 0:
+        return 0.0
+    score = weighted_sum / basis
+    if cap < 1.0:
+        score = max(-cap, min(cap, score))
+    return round(max(-1.0, min(1.0, score)), 3)
+
+
+def _direction_label(weighted_sum: float, threshold_scale: float = 1.0) -> str:
+    """方向判定（入参为**未重归一化**的加权和）。
+
+    阈值 ``DIRECTION_THRESHOLD = 0.08`` 是在「资讯面缺失、权重基数 0.65」的口径下
+    实盘校准的（见常量注释），因此判定必须作用在同一口径上——这样无论可用维度
+    如何变化（资讯源接入 / 断开），判定基准都与校准当时一致，不会漂移。
+    与 ``_fuse_score`` 分开的意义即在此：分值做重归一化，判定留在校准口径。
+    """
+    # threshold_scale > 1 用于降级运行提高门槛（更保守）；默认 1.0 保持校准口径不变。
+    threshold = DIRECTION_THRESHOLD * max(1.0, float(threshold_scale))
+    score = round(weighted_sum, 3)
+    if score >= threshold:
         return "看多"
-    if score <= -DIRECTION_THRESHOLD:
+    if score <= -threshold:
         return "看空"
     return "震荡"
 
 
 def _fuse_score(tech_score: float, news: Optional[Dict], value: Optional[Dict], weights: Dict[str, float]) -> float:
-    """加权融合：技术面 × 资讯面 × 价值面 → -1~1。"""
-    fused = (
-        weights["tech"] * _tech_norm(tech_score)
-        + weights["news"] * _news_norm(news)
-        + weights["value"] * _value_norm(value)
-    )
-    return max(-1.0, min(1.0, round(fused, 3)))
+    """加权融合：技术面 × 资讯面 × 价值面 → -1~1，按**实际可用证据**重归一化。
+
+    旧实现把缺失维度当 0 分继续参与加权：本部署资讯源未接入（``news_count`` 恒为 0），
+    0.35 的短期资讯权重等于恒定投给 0 分，tech_score=82（技术面归一化 +0.64）融合后
+    只剩 0.32，分数被压缩掉一半，且压缩幅度随资讯可用性变化。
+    """
+    weighted_sum, basis = _fuse_evidence(tech_score, news, value, weights)
+    return _normalized_score(weighted_sum, basis)
 
 
 def _compute_change_pct(df: pd.DataFrame) -> float:
@@ -294,6 +428,23 @@ def _as_of_precision(moment: datetime) -> str:
         return "eod"
     clock = now.time()
     return "live" if any(start <= clock < end for start, end in _INTRADAY_WINDOWS) else "eod"
+
+
+def _market_review_catchup_enabled() -> bool:
+    """窗口外补跑开关（MARKET_REVIEW_CATCHUP_ENABLED，默认开；置 0/false 可回滚为旧行为）。"""
+    return os.getenv("MARKET_REVIEW_CATCHUP_ENABLED", "true").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
+def _is_after_window(now: datetime, end: str) -> bool:
+    """当前时刻是否已过窗口结束时间（按 HH:MM 比较；解析失败当作未过，保守不补跑）。"""
+    try:
+        parts = str(end).strip().split(":")
+        hh, mm = int(parts[0]), int(parts[1])
+    except (ValueError, IndexError):
+        return False
+    return (now.hour, now.minute) > (hh, mm)
 
 
 class MarketReviewService:
@@ -417,13 +568,19 @@ class MarketReviewService:
             from data_provider.base import DataFetcherManager
 
             manager = DataFetcherManager()
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(manager.get_market_stats, purpose="market_review")
-                try:
-                    stats = future.result(timeout=MARKET_STATS_TIMEOUT_SECONDS)
-                except TimeoutError:
-                    logger.warning("[MarketReview] 市场统计采集超时（>%ss），降级跳过", MARKET_STATS_TIMEOUT_SECONDS)
-                    return None
+            # 不能用 `with ThreadPoolExecutor(...) as pool`：上下文退出会执行
+            # shutdown(wait=True) —— **join 工作线程**，于是 future.result(timeout) 抛超时后
+            # 仍要等底层调用真正跑完。实测 2026-10-09：预算 35s，实际耗时 61.88s。
+            # 改为显式 shutdown(wait=False)：超时立即返回，工作线程自行结束（无法强杀）。
+            pool = ThreadPoolExecutor(max_workers=1)
+            future = pool.submit(manager.get_market_stats, purpose="market_review")
+            try:
+                stats = future.result(timeout=MARKET_STATS_TIMEOUT_SECONDS)
+            except TimeoutError:
+                logger.warning("[MarketReview] 市场统计采集超时（>%ss），降级跳过", MARKET_STATS_TIMEOUT_SECONDS)
+                return None
+            finally:
+                pool.shutdown(wait=False)
             if not stats:
                 return None
             return {
@@ -498,8 +655,15 @@ class MarketReviewService:
 
         def _add(code: str, name: str) -> None:
             code = (code or "").strip()
-            if code and code not in seen:
-                seen[code] = name or ""
+            if not code or code in seen:
+                return
+            label = _resolve_stock_name(code, name)
+            if _is_special_treatment_name(label):
+                # ST/*ST/退市整理/PT 不进个股池：涨跌幅限制与流动性异于常规标的，
+                # 且本地仓库刷新本就排除它们，纳入只会引入数据缺口与噪声。
+                logger.debug("[MarketReview] 个股池剔除特殊处理标的: %s %s", code, label)
+                return
+            seen[code] = label
 
         # 1) 个股栏（TrackedPrediction）
         try:
@@ -534,6 +698,9 @@ class MarketReviewService:
                 lookback_hours=int(os.getenv("MARKET_REVIEW_NEWS_LOOKBACK", "24")),
                 min_abs_impact=int(os.getenv("MARKET_REVIEW_NEWS_MIN_IMPACT", "5")),
                 limit=int(os.getenv("MARKET_REVIEW_NEWS_LIMIT", "15")),
+                # 0 = 关闭「被提及 >=2 次即入池」的热度旁路：候选池只收真正有资讯信号的
+                # 标的，避免 impact=0 的标的占用名额（实测聚合 82 只里有 29 只 impact==0）。
+                min_mentions=int(os.getenv("MARKET_REVIEW_NEWS_MIN_MENTIONS", "0")),
             ))
             for stock in linked.get("stocks", []):
                 _add(stock.get("code", ""), stock.get("name", ""))
@@ -541,6 +708,92 @@ class MarketReviewService:
             logger.debug("[MarketReview] 读取资讯高影响个股失败: %s", exc)
 
         return [{"code": c, "name": n} for c, n in seen.items()][:MAX_STOCK_CANDIDATES]
+
+    @staticmethod
+    def _warehouse_path():
+        """本地全市场日线仓库路径（``MARKET_QUANT_WAREHOUSE_PATH`` 可覆盖，与其它模块同约定）。"""
+        from pathlib import Path
+
+        raw = os.getenv("MARKET_QUANT_WAREHOUSE_PATH", "")
+        root = Path(__file__).resolve().parent.parent.parent
+        path = Path(raw) if raw else root / "data" / "warehouse.duckdb"
+        return path if path.is_absolute() else root / path
+
+    @staticmethod
+    def _select_warehouse_fallback_candidates(
+        limit: int = MAX_STOCK_CANDIDATES,
+    ) -> List[Dict[str, str]]:
+        """个股池为空时的降级兜底：本地仓库全市场「流动性 + 技术面」初筛 top-N。
+
+        原兜底是固定的 8 只蓝筹（``BLUE_CHIP_FALLBACK_POOL``），任何降级日都只分析这 8 只，
+        横截面为零。改为在本地日线仓库上做一次可解释筛选：先按成交额过滤流动性，再按
+        「多头排列 + 量比 + 当日强度」打分取前 N。
+
+        仓库缺失、被刷新进程占用写锁、无数据等情况一律返回空表，由调用方继续退到固定蓝筹。
+        """
+        try:
+            import duckdb
+
+            warehouse = MarketReviewService._warehouse_path()
+            if not warehouse.is_file():
+                return []
+            conn = duckdb.connect(str(warehouse), read_only=True)
+            try:
+                latest = conn.execute("SELECT max(trade_date) FROM daily_bars").fetchone()
+                if not latest or latest[0] is None:
+                    return []
+                rows = conn.execute(
+                    """
+                    SELECT code, close, pct_chg, ma5, ma10, ma20, volume_ratio
+                    FROM daily_bars
+                    WHERE trade_date = ?
+                      AND amount IS NOT NULL AND amount >= ?
+                      AND close IS NOT NULL AND close > 0
+                    """,
+                    [latest[0], float(FALLBACK_SCREEN_MIN_AMOUNT)],
+                ).fetchall()
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001 - 仓库不可用则继续退到固定蓝筹
+            logger.debug("[MarketReview] 降级兜底：本地仓库不可用: %s", exc)
+            return []
+
+        scored: List[Tuple[float, str]] = []
+        for code, close, pct_chg, ma5, ma10, ma20, volume_ratio in rows:
+            score = 0.0
+            # 多头排列三层，每层 12 分
+            if ma5 is not None and close > ma5:
+                score += 12.0
+            if ma5 is not None and ma10 is not None and ma5 > ma10:
+                score += 12.0
+            if ma10 is not None and ma20 is not None and ma10 > ma20:
+                score += 12.0
+            # 量比封顶 3 倍，每倍 5 分（最高 15）
+            if volume_ratio is not None:
+                score += 5.0 * min(max(float(volume_ratio), 0.0), 3.0)
+            # 当日强度：±6% 封顶后按百分点计分
+            if pct_chg is not None:
+                score += max(-6.0, min(6.0, float(pct_chg)))
+            scored.append((score, str(code)))
+
+        scored.sort(key=lambda item: item[0], reverse=True)
+        picked = scored[: max(1, int(limit))]
+        if not picked:
+            return []
+
+        try:
+            from src.data.stock_index_loader import get_index_stock_name
+        except Exception:  # noqa: BLE001 - 名称不可得时留空，不影响筛选
+            get_index_stock_name = None  # type: ignore[assignment]
+
+        result: List[Dict[str, str]] = []
+        for _, code in picked:
+            label = (get_index_stock_name(code) or "") if get_index_stock_name else ""
+            if _is_special_treatment_name(label):
+                # 与个股池同一约定：仓库刷新虽已排除 ST，这里仍做二次防御
+                continue
+            result.append({"code": code, "name": label})
+        return result
 
     @staticmethod
     def _analyze_stock_technical(code: str) -> Optional[Dict[str, Any]]:
@@ -596,13 +849,21 @@ class MarketReviewService:
         tech: Optional[Dict[str, Any]],
         news: Optional[Dict[str, Any]],
         value: Optional[Dict[str, Any]],
+        degraded: bool = False,
     ) -> Dict[str, Any]:
         """融合技术面 × 资讯面 × 价值面，输出短期/中期预测与关键价位。"""
         tech_score = safe_float((tech or {}).get("signal_score"), 50.0)
-        short_score = _fuse_score(tech_score, news, value, SHORT_TERM_WEIGHTS)
-        medium_score = _fuse_score(tech_score, news, value, MEDIUM_TERM_WEIGHTS)
-        short_dir = _direction_label(short_score)
-        medium_dir = _direction_label(medium_score)
+        # 分值按实际可用证据重归一化；方向判定留在阈值校准口径（见 _direction_label 说明），
+        # 两者刻意分开，避免「分值口径」与「判定口径」互相污染。
+        short_weighted, short_basis = _fuse_evidence(tech_score, news, value, SHORT_TERM_WEIGHTS)
+        medium_weighted, medium_basis = _fuse_evidence(tech_score, news, value, MEDIUM_TERM_WEIGHTS)
+        # 降级运行门禁：证据不足时封顶分值、抬高方向门槛，禁止输出极端信号
+        score_cap = DEGRADED_SCORE_CAP if degraded else 1.0
+        dir_scale = DEGRADED_DIRECTION_FACTOR if degraded else 1.0
+        short_score = _normalized_score(short_weighted, short_basis, cap=score_cap)
+        medium_score = _normalized_score(medium_weighted, medium_basis, cap=score_cap)
+        short_dir = _direction_label(short_weighted, threshold_scale=dir_scale)
+        medium_dir = _direction_label(medium_weighted, threshold_scale=dir_scale)
 
         # 关键价位：支撑 / 压力 / 参考止损
         support = (tech or {}).get("support_levels") or []
@@ -663,7 +924,9 @@ class MarketReviewService:
             "news": news,
         }
 
-    def _analyze_stocks(self, candidates: List[Dict[str, str]]) -> List[Dict[str, Any]]:
+    def _analyze_stocks(
+        self, candidates: List[Dict[str, str]], degraded: bool = False
+    ) -> List[Dict[str, Any]]:
         """并行分析个股池：技术面（线程池）+ 资讯/价值（异步一次采集）。"""
         if not candidates:
             return []
@@ -704,6 +967,7 @@ class MarketReviewService:
             code, name = cand["code"], cand["name"]
             forecasts.append(self._build_stock_forecast(
                 code, name, tech_map.get(code), news_map.get(code), value_map.get(code),
+                degraded=degraded,
             ))
         # 排序：有技术面者优先，其次按 |短期得分| 降序
         forecasts.sort(key=lambda f: (f.get("close") or 0) > 0, reverse=True)
@@ -721,6 +985,7 @@ class MarketReviewService:
         stock_forecasts: List[Dict[str, Any]],
         collected_at: str,
         degraded_stock_pool: bool = False,
+        degraded_reason: str = "",
     ) -> Dict[str, Any]:
         src = f"数据来源：akshare 新浪财经 / 腾讯行情 / 东方财富 / Yahoo Finance，采集时间：{collected_at}（北京时间）"
 
@@ -753,7 +1018,9 @@ class MarketReviewService:
         stock_section = {
             "title": "个股分析预测",
             "stocks": stock_forecasts,
-            "summary": self._build_stock_summary(stock_forecasts, degraded=degraded_stock_pool),
+            "summary": self._build_stock_summary(
+                stock_forecasts, degraded=degraded_stock_pool, degraded_reason=degraded_reason
+            ),
             "degraded": degraded_stock_pool,
         }
 
@@ -835,7 +1102,11 @@ class MarketReviewService:
         return result
 
     @staticmethod
-    def _build_stock_summary(forecasts: List[Dict[str, Any]], degraded: bool = False) -> str:
+    def _build_stock_summary(
+        forecasts: List[Dict[str, Any]],
+        degraded: bool = False,
+        degraded_reason: str = "",
+    ) -> str:
         if not forecasts:
             return "暂无个股池数据，未能生成个股预测。"
         bullish = sum(1 for f in forecasts if f["short_term"]["direction"] == "看多")
@@ -843,7 +1114,11 @@ class MarketReviewService:
         names = "、".join(f"{f['name'] or f['code']}({f['short_term']['direction']})" for f in forecasts[:5])
         text = f"共研判 {len(forecasts)} 只个股：短期看多 {bullish} 只、看空 {bearish} 只、震荡 {len(forecasts) - bullish - bearish} 只。代表标的：{names}。"
         if degraded:
-            text += " 提示：个股池为空，本次为蓝筹技术面初筛（未含 AI 资讯与价值评级），结论仅供参考。"
+            label = degraded_reason or "蓝筹技术面初筛"
+            text += (
+                f" 提示：个股池为空，本次为{label}"
+                "（未含 AI 资讯与价值评级），结论仅供参考。"
+            )
         return text
 
     @staticmethod
@@ -1013,20 +1288,33 @@ class MarketReviewService:
         # 3) 个股分析预测
         candidates = self._collect_stock_candidates()
         degraded_stock_pool = False
+        degraded_reason = ""
         if not candidates:
-            logger.warning("[MarketReview] 个股池为空，降级为蓝筹技术面初筛")
-            candidates = [
-                {"code": code, "name": name}
-                for code, name in BLUE_CHIP_FALLBACK_POOL
-            ]
+            # 一级兜底：本地仓库全市场「流动性 + 技术面」初筛（保有横截面）
+            candidates = self._select_warehouse_fallback_candidates()
+            if candidates:
+                degraded_reason = "全市场技术面初筛"
+            else:
+                # 二级兜底：仓库不可用（缺失 / 被刷新进程占用写锁）→ 固定蓝筹
+                candidates = [
+                    {"code": code, "name": name}
+                    for code, name in BLUE_CHIP_FALLBACK_POOL
+                ]
+                degraded_reason = "蓝筹技术面初筛"
             degraded_stock_pool = True
-        stock_forecasts = self._analyze_stocks(candidates)
+            logger.warning(
+                "[MarketReview] 个股池为空，降级为%s（%d 只）",
+                degraded_reason,
+                len(candidates),
+            )
+        stock_forecasts = self._analyze_stocks(candidates, degraded=degraded_stock_pool)
 
         posture = (pre_market or {}).get("risk_posture", "neutral")
         global_score = safe_float((pre_market or {}).get("global_score"))
         report = self._build_report(
             pre_market, index_technicals, sentiment, stock_forecasts, collected_at,
             degraded_stock_pool=degraded_stock_pool,
+            degraded_reason=degraded_reason,
         )
         report["market_regime"] = self._market_regime_for(target_date)
 
@@ -1038,6 +1326,7 @@ class MarketReviewService:
             "data_status": self._build_data_status(
                 index_technicals, sentiment, stock_forecasts,
                 degraded_stock_pool=degraded_stock_pool,
+                degraded_reason=degraded_reason,
             ),
             "collected_at": collected_at,
         }
@@ -1090,6 +1379,7 @@ class MarketReviewService:
         sentiment: Dict[str, Any],
         stock_forecasts: List[Dict[str, Any]],
         degraded_stock_pool: bool = False,
+        degraded_reason: str = "",
     ) -> Dict[str, Any]:
         missing: List[str] = []
         if len(index_technicals) < len(A_SHARE_INDICES):
@@ -1106,7 +1396,10 @@ class MarketReviewService:
         if sentiment.get("northbound") is None:
             missing.append("北向资金（数据源未开放，以成交额与融资融券替代监测）")
         if degraded_stock_pool:
-            missing.append("个股池为空，已降级为蓝筹技术面初筛（未含 AI 资讯/价值评级，仅供参考）")
+            label = degraded_reason or "蓝筹技术面初筛"
+            missing.append(
+                f"个股池为空，已降级为{label}（未含 AI 资讯/价值评级，仅供参考）"
+            )
         elif not stock_forecasts:
             missing.append("个股池为空（个股栏/持仓/资讯关联暂无数据）")
         overall = "ok" if not missing else "partial" if len(missing) < 4 else "unavailable"
@@ -1135,11 +1428,18 @@ class MarketReviewService:
             logger.warning("[MarketReview] 交易日判断失败，按交易日处理: %s", exc)
         start = _normalize_window(os.getenv("MARKET_REVIEW_START_TIME", ""), "08:05")
         end = _normalize_window(os.getenv("MARKET_REVIEW_END_TIME", ""), "09:30")
-        if not _is_in_window(now, start, end):
-            return False, "outside_window"
+        # 先判「当天是否已复盘」：已复盘一律跳过（窗口内外都一样）
         if self._get_by_date(today) is not None:
             return False, "already_done"
-        return True, "ready"
+        if _is_in_window(now, start, end):
+            return True, "ready"
+        # 补跑（2026-10-09 新增）：交易日当天已过窗口结束、且当天还没有复盘记录时补一次。
+        # 场景：服务在 09:30 之后才启动/当天首次使用 —— 整天都不在 08:05-09:30 窗口内，
+        # 原逻辑只会永远返回 outside_window，导致当天大盘复盘整天缺失。
+        # 窗口「之前」（如 07:00）仍不补跑：那时当日数据尚未就绪，跑出来是空复盘。
+        if _market_review_catchup_enabled() and _is_after_window(now, end):
+            return True, "catchup"
+        return False, "outside_window"
 
     def start_background_scheduler(self, interval_seconds: int = 60) -> threading.Thread:
         """启动背景守护线程：窗口内每分钟检查一次，同一交易日只执行一次。"""

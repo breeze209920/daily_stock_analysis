@@ -9,16 +9,19 @@ import type {
   SimAccount,
   SimAnalysis,
   SimAutoConfig,
+  SimAutoEnabledAllResult,
   SimAutoLog,
   SimAutoStatus,
   SimBacktest,
   SimEquityCurve,
+  SimInitAllResult,
   SimIntervention,
   SimInterventionReport,
   SimLedgerEntry,
   SimOrder,
   SimPerformance,
   SimPosition,
+  SimStrategy,
   SimStrategyCatalogItem,
   SimStrategySignal,
   SimStrategyTuneResult,
@@ -58,6 +61,66 @@ export const simApi = {
       { params: { limit } },
     );
     return toCamelCase<SimLedgerEntry[]>(res.data);
+  },
+
+  /** 修改账户信息；传入 initialCapital 时只改写「初始资金」口径，不改可用资金 */
+  async updateAccount(
+    accountId: number,
+    payload: { name?: string; mode?: string; status?: string; note?: string } = {},
+    options?: { initialCapital?: number },
+  ): Promise<SimAccount> {
+    const res = await apiClient.patch<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}`,
+      {
+        name: payload.name,
+        mode: payload.mode,
+        status: payload.status,
+        note: payload.note,
+      },
+      { params: { initial_capital: options?.initialCapital } },
+    );
+    return toCamelCase<SimAccount>(res.data);
+  },
+
+  /**
+   * 初始化账户（不可逆）：资金回到初始资金、清空全部交易数据，保留策略与自动操盘配置。
+   * 默认 stopAuto=true，同时关闭自动操盘并把策略置为已停止。
+   */
+  async initAccount(
+    accountId: number,
+    options?: { initialCapital?: number; stopAuto?: boolean },
+  ): Promise<SimAccount> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/init`,
+      undefined,
+      {
+        params: {
+          initial_capital: options?.initialCapital,
+          stop_auto: options?.stopAuto ?? true,
+        },
+      },
+    );
+    return toCamelCase<SimAccount>(res.data);
+  },
+
+  /** 【管理员】一键初始化全部账户（跨用户，不可逆，不清除策略） */
+  async initAllAccounts(initialCapital?: number): Promise<SimInitAllResult> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/init-all`,
+      undefined,
+      { params: { initial_capital: initialCapital } },
+    );
+    return toCamelCase<SimInitAllResult>(res.data);
+  },
+
+  /** 【管理员】全局自动交易总开关：统一启停所有账户自动操盘（不清数据） */
+  async setAllAutoEnabled(enabled: boolean): Promise<SimAutoEnabledAllResult> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/auto/enabled-all`,
+      undefined,
+      { params: { enabled } },
+    );
+    return toCamelCase<SimAutoEnabledAllResult>(res.data);
   },
 
   // ---- 持仓 / 订单 / 成交 ----
@@ -230,6 +293,10 @@ export const simApi = {
       t0_min_spread_pct: config.t0MinSpreadPct,
       t0_settlement_hhmm: config.t0SettlementHhmm,
       t0_max_rounds: config.t0MaxRounds,
+      composite_gate_enabled: config.compositeGateEnabled,
+      composite_min_score: config.compositeMinScore,
+      composite_min_prediction_confidence: config.compositeMinPredictionConfidence,
+      composite_require_prediction: config.compositeRequirePrediction,
     });
     return toCamelCase<SimAutoStatus>(res.data);
   },
@@ -263,6 +330,10 @@ export const simApi = {
         t0_min_spread_pct: config?.t0MinSpreadPct,
         t0_settlement_hhmm: config?.t0SettlementHhmm,
         t0_max_rounds: config?.t0MaxRounds,
+        composite_gate_enabled: config?.compositeGateEnabled,
+        composite_min_score: config?.compositeMinScore,
+        composite_min_prediction_confidence: config?.compositeMinPredictionConfidence,
+        composite_require_prediction: config?.compositeRequirePrediction,
       },
     );
     return toCamelCase<SimAutoStatus>(res.data);
@@ -315,6 +386,14 @@ export const simApi = {
       },
     );
     return toCamelCase<SimStrategyTuneResult>(res.data);
+  },
+
+  /** 复制策略：沿用原策略类型 / 标的 / 参数与风控比例，名称追加「-副本」，新建为未运行状态 */
+  async duplicateStrategy(accountId: number, strategyId: number): Promise<SimStrategy> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/strategies/${strategyId}/duplicate`,
+    );
+    return toCamelCase<SimStrategy>(res.data);
   },
 
   // ---- 分析 / 回测 ----

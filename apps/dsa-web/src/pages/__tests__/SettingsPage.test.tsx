@@ -124,6 +124,7 @@ vi.mock('../../utils/constants', async () => {
 vi.mock('../../components/settings', () => ({
   AuthSettingsCard: () => <div>认证与登录保护</div>,
   ChangePasswordCard: () => <div>修改密码</div>,
+  ConsoleWatermarkCard: () => <div>中控台水印</div>,
   IntelligentImport: ({ onMerged }: { onMerged: (value: string) => void }) => (
     <button type="button" onClick={() => onMerged('SZ000001,SZ000002')}>
       merge stock list
@@ -825,7 +826,8 @@ describe('SettingsPage', () => {
     render(<SettingsPage />);
 
     expect(await screen.findByRole('heading', { name: '版本信息' })).toBeInTheDocument();
-    expect(screen.getByText('3.11.0')).toBeInTheDocument();
+    // 版本号单元格渲染为「Ver x.y.z」，断言需带上前缀
+    expect(screen.getByText('Ver 3.11.0')).toBeInTheDocument();
     expect(screen.getByText('build-20260329-021530Z')).toBeInTheDocument();
     expect(screen.getByText('2026-03-29T02:15:30.000Z')).toBeInTheDocument();
   });
@@ -914,7 +916,9 @@ describe('SettingsPage', () => {
 
     expect(await screen.findByRole('heading', { name: '版本信息' })).toBeInTheDocument();
     expect(screen.getByText(/当前 package\.json 仍为占位版本 0\.0\.0/)).toBeInTheDocument();
-    expect(screen.getAllByText('build-20260329-021530Z')).toHaveLength(2);
+    // 版本号单元格带「Ver 」前缀，构建号单元格为纯文本，各出现一次
+    expect(screen.getByText('Ver build-20260329-021530Z')).toBeInTheDocument();
+    expect(screen.getByText('build-20260329-021530Z')).toBeInTheDocument();
   });
 
   it('resets local drafts from the page header button', () => {

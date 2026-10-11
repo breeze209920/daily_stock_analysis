@@ -3497,9 +3497,9 @@ class GeminiAnalyzer:
 
         enhancement_status = narrative.get('enhancement_status', 'local_baseline')
         if enhancement_status and enhancement_status != "local_baseline":
-            model_used_str = f"local_engine/v4.0_quant({enhancement_status})"
+            model_used_str = f"local_engine/v4.1_quant({enhancement_status})"
         else:
-            model_used_str = "local_engine/v4.0_quant"
+            model_used_str = "local_engine/v4.1_quant"
 
         return AnalysisResult(
             code=code,

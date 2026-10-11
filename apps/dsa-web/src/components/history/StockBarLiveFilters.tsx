@@ -16,6 +16,11 @@ interface StockBarLiveFiltersProps {
   setActiveSignal: React.Dispatch<React.SetStateAction<'buy' | 't0' | 'stop' | null>>;
   liveWatchSummary: LiveWatchSummary;
   renderBarItem: (item: StockBarItemType) => React.ReactNode;
+  /**
+   * 由父级容器统一提供边框/底色时置 true：只渲染内容，不再自带卡片外壳。
+   * 个股栏把「实时盯盘」与「股票类别」合并成同一张筛选卡，避免了两个相邻浮块。
+   */
+  bare?: boolean;
 }
 
 export const StockBarLiveFilters: React.FC<StockBarLiveFiltersProps> = ({
@@ -23,9 +28,10 @@ export const StockBarLiveFilters: React.FC<StockBarLiveFiltersProps> = ({
   setActiveSignal,
   liveWatchSummary,
   renderBarItem,
+  bare = false,
 }) => {
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-primary/15 bg-primary/[0.04] p-2">
+    <div className={bare ? 'flex flex-col gap-2' : 'flex flex-col gap-2 rounded-lg border border-primary/15 bg-primary/[0.04] p-2'}>
       <div className="flex flex-wrap items-center gap-3 text-[10px] leading-none">
         <span className="flex items-center gap-1 font-bold text-primary/90">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />

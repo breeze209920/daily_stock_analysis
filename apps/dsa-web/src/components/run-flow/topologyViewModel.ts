@@ -110,12 +110,15 @@ const groupStatus = (nodes: RunFlowNode[], edges: RunFlowEdge[]): RunFlowStatus 
   if (statuses.includes('cancel_requested')) return 'cancel_requested';
   if (statuses.some((status) => status === 'running' || status === 'pending')) return 'running';
   if (statuses.every((status) => status === 'success')) return 'success';
-  const hasSuccess = statuses.includes('success');
+  // 「降级回退」表示该次尝试**成功拿到数据**（只是走了兜底来源），聚合时按成功口径参与判断。
+  // 否则「远端失败 + 本地兜底成功」会被聚合为「失败」，与实际已拿到数据的事实不符。
+  const hasProduced = statuses.some((status) => status === 'success' || status === 'fallback');
   const hasFailedOrTimeout = statuses.some((status) => status === 'failed' || status === 'timeout');
   const hasFallbackAttempt = statuses.includes('fallback');
   const hasRecoveryTransition = edges.some((edge) => edge.kind === 'fallback' || edge.kind === 'retry');
-  if (hasSuccess && (hasFailedOrTimeout || hasFallbackAttempt) && hasRecoveryTransition) return 'fallback';
-  if (hasSuccess && statuses.some((status) => ['failed', 'timeout', 'degraded', 'fallback'].includes(status))) return 'degraded';
+  if (hasProduced && (hasFailedOrTimeout || hasFallbackAttempt) && hasRecoveryTransition) return 'fallback';
+  if (hasProduced && hasFallbackAttempt) return 'fallback';
+  if (hasProduced && statuses.some((status) => ['failed', 'timeout', 'degraded'].includes(status))) return 'degraded';
   return statuses.reduce<RunFlowStatus>((winner, status) => (
     statusRank(status) > statusRank(winner) ? status : winner
   ), 'unknown');

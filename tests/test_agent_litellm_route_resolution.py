@@ -187,6 +187,39 @@ def test_agent_resolver_preserves_direct_model_without_preflight_credentials() -
     ]
 
 
+def test_agent_resolver_prefers_agent_specific_fallbacks() -> None:
+    """AGENT_LITELLM_FALLBACK_MODELS 应取代全局 LITELLM_FALLBACK_MODELS 作为 Agent 降级链。"""
+    resolution = resolve_agent_litellm_route(
+        _config(
+            litellm_model="gemini/gemini-2.5-flash",
+            litellm_fallback_models=["anthropic/claude-3-5-sonnet-20241022"],
+            agent_litellm_fallback_models=["cohere/command-r-plus"],
+        )
+    )
+
+    assert resolution.available
+    assert resolution.models_to_try == [
+        "gemini/gemini-2.5-flash",
+        "cohere/command-r-plus",
+    ]
+
+
+def test_agent_resolver_inherits_global_fallbacks_when_agent_list_empty() -> None:
+    """未配置 Agent 专属备选时继承全局列表，保持既有行为。"""
+    resolution = resolve_agent_litellm_route(
+        _config(
+            litellm_model="gemini/gemini-2.5-flash",
+            litellm_fallback_models=["anthropic/claude-3-5-sonnet-20241022"],
+        )
+    )
+
+    assert resolution.available
+    assert resolution.models_to_try == [
+        "gemini/gemini-2.5-flash",
+        "anthropic/claude-3-5-sonnet-20241022",
+    ]
+
+
 @pytest.mark.parametrize("generation_backend", LOCAL_CLI_BACKENDS)
 def test_agent_auto_ignores_local_generation_backend_when_litellm_route_exists(
     generation_backend: str,

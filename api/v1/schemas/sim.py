@@ -313,6 +313,11 @@ class SimAutoConfigRequest(BaseModel):
     t0_min_spread_pct: Optional[float] = Field(None, gt=0, le=20)
     t0_settlement_hhmm: Optional[str] = Field(None, min_length=4, max_length=5)
     t0_max_rounds: Optional[int] = Field(None, ge=1, le=10)
+    # 甲乙综合评分门禁（默认关闭；启用后按综合评分/预测置信度决定是否开新仓）
+    composite_gate_enabled: Optional[bool] = None
+    composite_min_score: Optional[float] = Field(None, ge=0, le=100)
+    composite_min_prediction_confidence: Optional[float] = Field(None, ge=0, le=100)
+    composite_require_prediction: Optional[bool] = None
 
 
 class SimT0RecordItem(BaseModel):
@@ -367,6 +372,15 @@ class SimAutoCandidateItem(BaseModel):
     entry_label: str = ""
     entry_reasons: list[str] = Field(default_factory=list)
     reason: str = ""
+    # ── 甲乙综合评分（后台批量预计算；快照不可用时字段为空）──
+    prediction: Optional[dict[str, Any]] = None   # 预测四价 开/高/低/收 + 口径 + 置信度
+    composite_score: Optional[float] = None
+    rating: Optional[str] = None
+    rating_label: Optional[str] = None
+    score_dimensions: dict[str, Any] = Field(default_factory=dict)
+    score_reasons: list[str] = Field(default_factory=list)
+    missing_dimensions: list[str] = Field(default_factory=list)
+    fundamentals: Optional[dict[str, Any]] = None   # PE/PB/ROE/股息率/市值等结构化基本面
 
 
 class SimAutoStatusResponse(BaseModel):

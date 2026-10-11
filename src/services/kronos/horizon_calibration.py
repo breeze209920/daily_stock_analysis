@@ -26,6 +26,24 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PATH = "data/kronos_horizon_calibration.json"
 STALE_DAYS = 45
+# confidence_factor 只允许在「可判方向的样本」足够多时才偏离 1.0。
+# 样本不足时小样本的 0%/100% 方向准确率会把系数直接顶到 0.55 / 1.10 两个极端，
+# 与「无证据 → 不打折」的失败开放原则一致，这里保持 1.0。
+MIN_DIRECTION_SAMPLES_FOR_FACTOR = 50
+# confidence_factor（置信度打折）默认关闭。
+#
+# 依据（2026-10-07，174 只 / 7160 条逐窗口明细，见 /root/_analyze_1d.py）：
+# 方向准确率在时间维度上高度聚集 —— ICC(按窗口位置)=0.8334，而 ICC(按股票)=0.4763
+# 恰好等于二项噪声底（0.2493），说明横截面差异全是抽样噪声。有效独立周期仅 12 个，
+# 按周期重抽样（而非按股票）的 95%CI=[42.34, 52.73] **包含 50%**，设计效应 deff=4.88
+# （等效样本量约 320，而非 1559）。即：在当前历史跨度下该指标不可辨识，
+# 继续补股票数无法改善，用它推出的打折值只会把一段 5 个月行情的运气写进生产。
+#
+# 相比之下 coverage_86 与 bias_pct 在同样几轮运行间稳定（1d coverage 75.3/75.8/76.3，
+# 3d 79.7/81.7/81.3），故 band_multiplier 与 bias_correction_pct 保留。
+# 要真正恢复该指标，需要扩仓库日线跨度（现仅 366 根，扣掉 250 根上下文只剩约 105 根可走查）。
+ENABLE_EMPIRICAL_CONFIDENCE_DISCOUNT = False
+
 _cache: Dict[str, Any] = {}
 
 
@@ -105,9 +123,15 @@ def derive_correction(metrics: Dict[str, Any]) -> Dict[str, float]:
     coverage = float(metrics.get("coverage_86") or 0.0)
     bias = float(metrics.get("bias_pct") or 0.0)
     samples = int(metrics.get("samples") or 0)
+    direction_samples = int(metrics.get("direction_samples") or 0)
 
     confidence_factor = 1.0
-    if samples > 0 and accuracy > 0:
+    if (
+        ENABLE_EMPIRICAL_CONFIDENCE_DISCOUNT
+        and samples > 0
+        and accuracy > 0
+        and direction_samples >= MIN_DIRECTION_SAMPLES_FOR_FACTOR
+    ):
         confidence_factor = max(0.55, min(1.10, accuracy / 55.0))
 
     band_multiplier = 1.0
@@ -120,6 +144,7 @@ def derive_correction(metrics: Dict[str, Any]) -> Dict[str, float]:
         "band_multiplier": round(band_multiplier, 4),
         "bias_correction_pct": round(bias_correction_pct, 4),
         "direction_accuracy": round(accuracy, 2),
+        "direction_samples": direction_samples,
         "coverage_86": round(coverage, 2),
         "bias_pct": round(bias, 4),
         "samples": samples,
@@ -131,11 +156,11 @@ def _weighted_metrics(items: list[Dict[str, Any]]) -> Dict[str, Any]:
     if total_samples <= 0:
         return {}
 
-    def weighted(key: str, default: float = 0.0) -> float:
+    def weighted(key: str, default: float = 0.0, weight_key: str = "samples") -> float:
         numerator = 0.0
         weight_sum = 0.0
         for item in items:
-            samples = max(0, int(item.get("samples") or 0))
+            samples = max(0, int(item.get(weight_key) or 0))
             value = item.get(key)
             if samples <= 0 or value is None:
                 continue
@@ -145,7 +170,12 @@ def _weighted_metrics(items: list[Dict[str, Any]]) -> Dict[str, Any]:
 
     metrics = {
         "samples": total_samples,
-        "direction_accuracy": weighted("direction_accuracy"),
+        "direction_samples": sum(
+            max(0, int(item.get("direction_samples") or 0)) for item in items
+        ),
+        # direction_accuracy 是「可判方向样本」上的比例，须按方向样本数加权，
+        # 否则同一只股票的不可判样本会稀释它的权重。
+        "direction_accuracy": weighted("direction_accuracy", weight_key="direction_samples"),
         "mae": weighted("mae"),
         "mape_pct": weighted("mape_pct"),
         "bias_pct": weighted("bias_pct"),

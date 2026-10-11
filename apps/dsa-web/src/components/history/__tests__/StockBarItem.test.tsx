@@ -448,4 +448,90 @@ describe('StockBarItemComponent', () => {
 
     expect(screen.queryByText('72')).not.toBeInTheDocument();
   });
+
+  it('K线引擎减仓时把顶部优质入场徽标降级为暂缓', () => {
+    render(
+      <StockBarItemComponent
+        item={{
+          ...issue1600Item,
+          action: 'buy',
+          actionLabel: '买入',
+          lastAnalysisTime: new Date().toISOString(),
+        }}
+        isViewing={false}
+        onClick={vi.fn()}
+        quote={{ ...tradingQuote, changePct: 2.0, volumeRatio: 1.8, high: 1515, low: 1490 }}
+        strategy={{ entryStatus: 'allowed', entryReason: 'MA5多头支撑' } as any}
+        engineSignal={{
+          stock_code: '600519',
+          available: true,
+          score: 98,
+          bias: '看空',
+          action: 'reduce',
+          action_label: '减仓',
+          weekly_trend: 'down',
+        }}
+      />,
+    );
+
+    const badge = screen.getByTestId('history-card-badge');
+    expect(within(badge).getByText(/暂缓/)).toBeInTheDocument();
+    expect(within(badge).queryByText(/优质入场/)).not.toBeInTheDocument();
+    expect(within(badge).queryByText(/可入场/)).not.toBeInTheDocument();
+    expect(screen.getByText('减仓')).toBeInTheDocument();
+  });
+
+  it('筹码行在日线样本偏少时追加「⚠样本少」提示', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        chip={{
+          avgCost: 4.28,
+          profitRatio: 0.62,
+          concentration90: 0.085,
+          source: 'estimated_from_kline',
+          mainForceDesc:
+            '东方财富同款CYQ算法基于本地日线仓库估算（真实换手率衰减），未含主力资金明细，动向中性；仅 9 根日线，样本偏少、估算精度有限',
+        }}
+      />,
+    );
+
+    const chipLine = screen.getByText(/均成本4\.28/);
+    expect(chipLine.textContent).toContain('获利62%');
+    expect(chipLine.textContent).toContain('集中8.5%');
+    expect(chipLine.textContent).toContain('⚠样本少');
+  });
+
+  it('筹码行在样本充足时不追加样本提示', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        chip={{
+          avgCost: 4.28,
+          profitRatio: 0.62,
+          mainForceDesc: '筹码成本与获利比例变化平稳，主力动向中性',
+        }}
+      />,
+    );
+
+    const chipLine = screen.getByText(/均成本4\.28/);
+    expect(chipLine.textContent).not.toContain('⚠样本少');
+  });
+
+  it('筹码行在仅命中「精度有限」时同样追加「⚠样本少」', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        chip={{ avgCost: 4.28, mainForceDesc: '本地日线估算精度有限，仅供参考' }}
+      />,
+    );
+
+    expect(screen.getByText(/均成本4\.28/).textContent).toContain('⚠样本少');
+  });
 });

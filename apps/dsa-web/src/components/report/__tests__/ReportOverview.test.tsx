@@ -1,7 +1,22 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReportOverview } from '../ReportOverview';
 import { RelatedBoardsSection } from '../RelatedBoardsSection';
+import { MULTI_DIMENSION_ASK_FLAG } from '../../../utils/askStockPrompt';
+
+const { mockNavigate } = vi.hoisted(() => ({ mockNavigate: vi.fn() }));
+
+vi.mock('react-router-dom', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-router-dom')>();
+  return {
+    ...actual,
+    useNavigate: () => mockNavigate,
+  };
+});
+
+beforeEach(() => {
+  mockNavigate.mockReset();
+});
 
 const baseMeta = {
   queryId: 'q-1',
@@ -281,5 +296,30 @@ describe('ReportOverview', () => {
     expect(screen.getByText('白酒')).toBeInTheDocument();
     expect(screen.getByText('领跌')).toBeInTheDocument();
     expect(screen.getByText('-2.50%')).toBeInTheDocument();
+  });
+
+  it('navigates to the chat page with the multi-dimension auto flag', () => {
+    render(<ReportOverview meta={baseMeta} summary={baseSummary} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '一键多维度问股' }));
+
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    const target = mockNavigate.mock.calls[0][0] as string;
+    expect(target.startsWith('/chat?')).toBe(true);
+    const params = new URLSearchParams(target.slice('/chat?'.length));
+    expect(params.get('stock')).toBe('600519');
+    expect(params.get('name')).toBe('贵州茅台');
+    expect(params.get('auto')).toBe(MULTI_DIMENSION_ASK_FLAG);
+  });
+
+  it('hides the multi-dimension ask button for market review reports', () => {
+    render(
+      <ReportOverview
+        meta={{ ...baseMeta, reportType: 'market_review' }}
+        summary={baseSummary}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: '一键多维度问股' })).not.toBeInTheDocument();
   });
 });

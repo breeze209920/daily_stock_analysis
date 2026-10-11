@@ -123,14 +123,26 @@ class PlatformUserSystemConfigService:
     ) -> Dict[str, Any]:
         issues = self._service.validate(items=items, mask_token=mask_token)["issues"]
         existing = self.settings.get_decrypted_settings(self.user_id)
+        # 与 PlatformUserSettingsService.update_settings 保持一致：先把本次提交合并进现有
+        # 配置，再据此判定渠道键归属。否则用户首次保存渠道配置时，会因已保存的
+        # LLM_CHANNELS 为空而把所有 LLM_<CHANNEL>_* 误判为不可编辑。
+        effective = dict(existing)
+        for item in items:
+            key = str(item.get("key") or "").strip().upper()
+            if not key:
+                continue
+            value = str(item.get("value") or "")
+            if value == mask_token and key in existing:
+                continue
+            effective[key] = value
         channel_names = PlatformUserSettingsService._llm_channel_names(
-            existing.get("LLM_CHANNELS", "")
+            effective.get("LLM_CHANNELS", "")
         )
         for item in items:
             key = str(item.get("key") or "").strip().upper()
             if key and not self._is_user_key(
                 key,
-                existing=existing,
+                existing=effective,
                 channel_names=channel_names,
             ):
                 issues.append(self._invalid_key_issue(key))

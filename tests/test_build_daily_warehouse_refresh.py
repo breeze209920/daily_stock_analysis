@@ -154,7 +154,7 @@ def test_fetch_loop_batches_network_results_into_single_writer(
                     "low": [0.9],
                     "close": [1.0],
                     "volume": [100.0],
-                    "amount": [1000.0],
+                    "amount": [100.0],
                     "pct_chg": [0.0],
                 }
             ),

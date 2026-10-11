@@ -3,6 +3,7 @@ import type React from 'react';
 import type { ParsedApiError } from '../../api/error';
 import { getParsedApiError } from '../../api/error';
 import { systemConfigApi } from '../../api/systemConfig';
+import { agentApi } from '../../api/agent';
 import type { LLMCapabilityCheck, LLMCapabilityCheckResult } from '../../types/systemConfig';
 import { ApiErrorAlert, Badge, Button, InlineAlert, Input, Select, StatusDot, Tooltip } from '../common';
 import type { ChannelProtocol } from './llmProviderTemplates';
@@ -150,6 +151,7 @@ interface RuntimeConfig {
   primaryModel: string;
   agentPrimaryModel: string;
   fallbackModels: string[];
+  agentFallbackModels: string[];
   visionModel: string;
   temperature: string;
 }
@@ -1282,12 +1284,14 @@ function sanitizeRuntimeConfigForSave(
     ? ''
     : runtimeConfig.visionModel;
   const fallbackModels = runtimeConfig.fallbackModels.filter((model) => isRuntimeModelAvailable(model, generationModels, itemMap));
+  const agentFallbackModels = runtimeConfig.agentFallbackModels.filter((model) => isRuntimeModelAvailable(model, agentSafeModels, itemMap));
 
   return {
     ...runtimeConfig,
     primaryModel,
     agentPrimaryModel,
     fallbackModels,
+    agentFallbackModels,
     visionModel,
   };
 }
@@ -1297,7 +1301,8 @@ function runtimeConfigsAreEqual(left: RuntimeConfig, right: RuntimeConfig): bool
     && left.agentPrimaryModel === right.agentPrimaryModel
     && left.visionModel === right.visionModel
     && left.temperature === right.temperature
-    && left.fallbackModels.join(',') === right.fallbackModels.join(',');
+    && left.fallbackModels.join(',') === right.fallbackModels.join(',')
+    && left.agentFallbackModels.join(',') === right.agentFallbackModels.join(',');
 }
 
 function runtimeConfigChangedKeys(left: RuntimeConfig, right: RuntimeConfig): Set<string> {
@@ -1310,6 +1315,9 @@ function runtimeConfigChangedKeys(left: RuntimeConfig, right: RuntimeConfig): Se
   }
   if (left.fallbackModels.join(',') !== right.fallbackModels.join(',')) {
     changed.add('LITELLM_FALLBACK_MODELS');
+  }
+  if (left.agentFallbackModels.join(',') !== right.agentFallbackModels.join(',')) {
+    changed.add('AGENT_LITELLM_FALLBACK_MODELS');
   }
   if (left.temperature !== right.temperature) {
     changed.add('LLM_TEMPERATURE');
@@ -1364,6 +1372,7 @@ function parseRuntimeConfigFromItems(items: Array<{ key: string; value: string }
     primaryModel: itemMap.get('LITELLM_MODEL') || '',
     agentPrimaryModel: normalizeAgentPrimaryModel(itemMap.get('AGENT_LITELLM_MODEL') || ''),
     fallbackModels: splitModels(itemMap.get('LITELLM_FALLBACK_MODELS') || ''),
+    agentFallbackModels: splitModels(itemMap.get('AGENT_LITELLM_FALLBACK_MODELS') || ''),
     visionModel: itemMap.get('VISION_MODEL') || '',
     temperature: resolveTemperatureFromItems(itemMap),
   };
@@ -1411,6 +1420,7 @@ function channelsToUpdateItems(
     updates.push({ key: 'LITELLM_MODEL', value: runtimeConfig.primaryModel });
     updates.push({ key: 'AGENT_LITELLM_MODEL', value: runtimeConfig.agentPrimaryModel });
     updates.push({ key: 'LITELLM_FALLBACK_MODELS', value: runtimeConfig.fallbackModels.join(',') });
+    updates.push({ key: 'AGENT_LITELLM_FALLBACK_MODELS', value: runtimeConfig.agentFallbackModels.join(',') });
     updates.push({ key: 'VISION_MODEL', value: runtimeConfig.visionModel });
     updates.push({ key: 'LLM_TEMPERATURE', value: runtimeConfig.temperature });
   }
@@ -1604,6 +1614,8 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [addPreset, setAddPreset] = useState('aihubmix');
+  // 后端 Agent 路由不可用时的精确原因（来自 /agent/models）
+  const [agentRouteIssue, setAgentRouteIssue] = useState('');
   const addChannelIdRef = useRef(0);
   const lastDraftFingerprintRef = useRef<string | null>(null);
   const onDraftItemsChangeRef = useRef(onDraftItemsChange);
@@ -1615,6 +1627,22 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
   const discoveryRequestIdRef = useRef(0);
   const capabilityNonceRef = useRef<Record<string, number>>({});
   const capabilityRequestIdRef = useRef(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void agentApi
+      .getModels()
+      .then((payload) => {
+        if (cancelled) return;
+        setAgentRouteIssue(payload.available ? '' : (payload.reason_label || '当前没有可用于 Agent 的模型。'));
+      })
+      .catch(() => {
+        if (!cancelled) setAgentRouteIssue('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [configVersion]);
 
   useEffect(() => {
     if (prevChannelsRef.current === channelsFingerprint && prevRuntimeRef.current === runtimeFingerprint) {
@@ -1693,6 +1721,7 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
       || runtimeConfig.visionModel !== initialRuntimeConfig.visionModel
       || runtimeConfig.temperature !== initialRuntimeConfig.temperature
       || runtimeConfig.fallbackModels.join(',') !== initialRuntimeConfig.fallbackModels.join(',')
+      || runtimeConfig.agentFallbackModels.join(',') !== initialRuntimeConfig.agentFallbackModels.join(',')
     );
 
     if (runtimeChanged || channels.length !== initialChannels.length) {
@@ -1931,6 +1960,14 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
       );
       if (invalidFallbackModel) {
         setSaveMessage({ type: 'local-error', text: '存在无效的备选模型，请重新选择。' });
+        return;
+      }
+
+      const invalidAgentFallbackModel = runtimeConfigForSave.agentFallbackModels.some(
+        (model) => !isRuntimeModelAvailable(model, agentSafeModels, savedItemMap),
+      );
+      if (invalidAgentFallbackModel) {
+        setSaveMessage({ type: 'local-error', text: '存在无效的 Agent 备选模型（需为 Agent-safe 路由），请重新选择。' });
         return;
       }
 
@@ -2227,6 +2264,18 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
     });
   };
 
+  const toggleAgentFallbackModel = (model: string) => {
+    setRuntimeConfig((previous) => {
+      const alreadySelected = previous.agentFallbackModels.includes(model);
+      return {
+        ...previous,
+        agentFallbackModels: alreadySelected
+          ? previous.agentFallbackModels.filter((item) => item !== model)
+          : [...previous.agentFallbackModels, model],
+      };
+    });
+  };
+
   return (
     <div className="space-y-4">
       <button
@@ -2382,10 +2431,14 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
                     <Select
                       id="runtime-agent-primary-model"
                       value={runtimeConfig.agentPrimaryModel}
-                      onChange={(value) => setRuntimeConfig((previous) => ({
-                        ...previous,
-                        agentPrimaryModel: normalizeAgentPrimaryModel(value),
-                      }))}
+                      onChange={(value) => {
+                        const nextAgentPrimary = normalizeAgentPrimaryModel(value);
+                        setRuntimeConfig((previous) => ({
+                          ...previous,
+                          agentPrimaryModel: nextAgentPrimary,
+                          agentFallbackModels: previous.agentFallbackModels.filter((model) => model !== nextAgentPrimary),
+                        }));
+                      }}
                       options={buildModelOptions(
                         agentSafeModels,
                         agentSelectedModelForOptions,
@@ -2394,6 +2447,44 @@ export const LLMChannelEditor: React.FC<LLMChannelEditorProps> = ({
                       disabled={busy}
                       placeholder=""
                     />
+                  </div>
+
+                  {managesRuntimeConfig && (agentRouteIssue || agentSafeModels.length === 0) && (
+                    <InlineAlert
+                      variant="warning"
+                      message={
+                        agentRouteIssue
+                        || '当前没有可用于 Agent 的模型：Hermes-only 路由会被 Agent 自动过滤。请启用包含非 Hermes 部署的渠道模型，或为 Agent 单独选择 Agent-safe 主模型。'
+                      }
+                      className="rounded-[1.35rem] px-4 py-3 text-xs shadow-none"
+                    />
+                  )}
+
+                  <div>
+                    <HelpLabel
+                      label="Agent 备选模型"
+                      fieldKey="AGENT_LITELLM_FALLBACK_MODELS"
+                      helpKey="settings.llm_channel.agent_fallback_models"
+                      examples={['AGENT_LITELLM_FALLBACK_MODELS=deepseek/deepseek-v4-pro']}
+                      compact
+                    />
+                    <div className="space-y-2 rounded-xl border settings-border-strong settings-surface-overlay-soft p-3">
+                      {agentSafeModels.map((model) => (
+                        <label key={model} className="flex items-center gap-2 text-sm text-secondary-text">
+                          <input
+                            type="checkbox"
+                            checked={runtimeConfig.agentFallbackModels.includes(model)}
+                            disabled={busy || model === runtimeConfig.agentPrimaryModel}
+                            onChange={() => toggleAgentFallbackModel(model)}
+                            className="settings-input-checkbox h-4 w-4 rounded border-border/70 bg-base"
+                          />
+                          <span>{`Agent 降级 · ${model}`}</span>
+                        </label>
+                      ))}
+                    </div>
+                    <p className="mt-1 text-[11px] text-secondary-text">
+                      仅作用于 Agent 链路；留空时继承上方「备选模型」。Agent 主模型不会重复加入该列表。
+                    </p>
                   </div>
 
                   <div>

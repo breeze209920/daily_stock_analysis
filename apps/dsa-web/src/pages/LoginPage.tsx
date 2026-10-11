@@ -30,10 +30,26 @@ const LoginPage: React.FC = () => {
     activateWithRegistrationCode,
     passwordSet,
     setupState,
-    platformEnabled,
+    // [已禁用] 旧的“简单管理员密码登录”分支不再展示；此处仅保留后端返回值。
+    // 实际渲染统一走平台登录，见下方 LEGACY_ADMIN_PASSWORD_LOGIN_ENABLED 开关。
+    platformEnabled: platformEnabledFromAuth,
     registrationRequired,
     machineCode,
   } = useAuth();
+
+  // ===================== [已禁用] 旧版“简单管理员密码登录” =====================
+  // 背景：平台多用户登录（账号密码 / 激活码激活）已全面启用，旧的“单管理员密码”
+  // 登录界面属于历史遗留的冗余入口。为保持行为可预测：**不删除任何代码**，
+  // 仅通过下面这个显式开关，把登录页固定为「平台登录」分支。
+  //
+  // 兼容性说明：
+  //   - 后端 legacy 接口（/api/v1/auth/*）、AuthContext 旧字段与相关组件代码均保留未动；
+  //   - 如需临时回退旧界面：把开关改为 true，并确保后端 STOCK_PLATFORM_ENABLED=false，
+  //     否则仍会走平台登录（平台登录优先级更高）。
+  const LEGACY_ADMIN_PASSWORD_LOGIN_ENABLED = false;
+  const platformEnabled = LEGACY_ADMIN_PASSWORD_LOGIN_ENABLED
+    ? platformEnabledFromAuth
+    : true;
   const { t } = useUiLanguage();
   const navigate = useNavigate();
 

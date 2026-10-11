@@ -38,6 +38,12 @@ logger = logging.getLogger(__name__)
 CN_TZ = ZoneInfo("Asia/Shanghai")
 PLAYBOOK_STORAGE_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "playbook"
 
+# 推送通知正文是否包含「⚡ 行动指引」（含高抛低吸等可执行交易动作）。
+# 2026-10-07 置 False：与预测链路口径对齐——次日方向 / 动作经回测无预测力，推送不再给出可执行交易动作。
+# 注意：仅影响推送模板文案；playbook 数据记录与前端交易手册页面不受影响。
+# 采用开关而非删除以保留回滚能力；置 True 即可恢复原「⚡ 行动指引」行。
+INCLUDE_ACTION_GUIDE_IN_PUSH = False
+
 # 科技龙头面与权重龙头面的融合权重：阶段三的「龙头协同」与「承接健康度」
 # 两处打分此前各写一遍 0.6/0.4，收敛为同一常量，避免任一处单独改动后分叉。
 TECH_WEIGHT_BLEND: Dict[str, float] = {"tech": 0.6, "weight": 0.4}
@@ -557,7 +563,11 @@ class PreMarketPlaybookService:
                 f"**📅 操盘日期**：{date_str}",
                 f"**🎯 市场基调**：{tone_label}",
                 f"**💼 建议仓位**：{playbook_data.get('suggested_position', '40%~50%')}（保留至少 30% 机动现金）",
-                f"**⚡ 行动指引**：{open_action}",
+            ]
+            # 「⚡ 行动指引」已于 2026-10-07 从推送下线（见 INCLUDE_ACTION_GUIDE_IN_PUSH）
+            if INCLUDE_ACTION_GUIDE_IN_PUSH:
+                lines.append(f"**⚡ 行动指引**：{open_action}")
+            lines += [
                 "",
                 "**🔍 核心时间节点规则**：",
                 "1. **09:15-09:25 集合竞价**：观察北向意向与 A50，确认开盘溢价真实性；",

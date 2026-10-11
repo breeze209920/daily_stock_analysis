@@ -34,7 +34,7 @@ class TestLocalEngineFallback(unittest.TestCase):
 
             mock_llm.assert_not_called()
             self.assertTrue(result.success)
-            self.assertEqual(result.model_used, "local_engine/v4.0_quant")
+            self.assertEqual(result.model_used, "local_engine/v4.1_quant")
             self.assertEqual(result.sentiment_score, 75)
             self.assertIn("1780.00", result.trend_analysis)
 
@@ -47,7 +47,7 @@ class TestLocalEngineFallback(unittest.TestCase):
             result = analyzer.analyze(self.context)
 
             self.assertTrue(result.success)
-            self.assertEqual(result.model_used, "local_engine/v4.0_quant")
+            self.assertEqual(result.model_used, "local_engine/v4.1_quant")
             self.assertIn("贵州茅台", result.analysis_summary)
 
     def test_llm_exception_local_engine_fallback(self):
@@ -60,7 +60,7 @@ class TestLocalEngineFallback(unittest.TestCase):
             result = analyzer.analyze(self.context)
 
             self.assertTrue(result.success)
-            self.assertEqual(result.model_used, "local_engine/v4.0_quant")
+            self.assertEqual(result.model_used, "local_engine/v4.1_quant")
             self.assertIn("本地量化引擎", result.analysis_summary)
 
 

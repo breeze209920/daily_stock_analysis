@@ -70,6 +70,10 @@ const SECTOR_TABS: { key: 'industry' | 'concept' | 'region'; label: string }[] =
 const pctColor = (value: number) => (value > 0 ? 'text-red-500' : value < 0 ? 'text-green-500' : 'text-gray-500');
 const signed = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
 
+/** 「模型可信度」手动触发回放后的等待参数：逐只拉 250 日 K 线，30 只规模约需数分钟 */
+const TRUST_RUN_POLL_MS = 10_000;
+const TRUST_RUN_MAX_WAIT_MS = 15 * 60 * 1000;
+
 export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
   visibilityMode = 'auto',
   onToggleVisibility,
@@ -81,16 +85,19 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
   const [activeTab, setActiveTab] = useState<'industry' | 'concept' | 'region'>('industry');
   const [error, setError] = useState<string | null>(null);
   const [showAssessment, setShowAssessment] = useState(false);
-  const [showStrategy, setShowStrategy] = useState(false);
+  // 大盘复盘、模型可信度、投资策略建议默认展开（这几块是主体，展开才有内容）；
+  // 风险提示收在「模型可信度」卡内、默认折叠以免模块过长，点标题即可展开。
+  const [showStrategy, setShowStrategy] = useState(true);
   const [showRisks, setShowRisks] = useState(false);
-  const [showIndexReview, setShowIndexReview] = useState(false);
-  const [showStockReview, setShowStockReview] = useState(false);
-  const [showTrustPanel, setShowTrustPanel] = useState(false);
+  const [showIndexReview, setShowIndexReview] = useState(true);
+  const [showStockReview, setShowStockReview] = useState(true);
+  const [showTrustPanel, setShowTrustPanel] = useState(true);
   const [marketReview, setMarketReview] = useState<MarketReviewAnalysis | null>(null);
   const [marketReviewLoading, setMarketReviewLoading] = useState(true);
   const [marketReviewRunning, setMarketReviewRunning] = useState(false);
   const [trustSummary, setTrustSummary] = useState<TrendEvalSummary | null>(null);
   const [trustLoading, setTrustLoading] = useState(true);
+  const [trustRunning, setTrustRunning] = useState(false);
 
   const fetchLatest = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -139,6 +146,32 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
       setTrustLoading(false);
     }
   }, []);
+
+  const handleRunTrust = useCallback(async () => {
+    if (trustRunning) return;
+    setTrustRunning(true);
+    try {
+      // force=true：手动点「生成」就是要重算当日台账，避免被同日去重挡成「没反应」
+      const res = await trendEvalApi.run({ force: true });
+      // already_running：已有回放在跑，直接等它，不再重复触发
+      if (res.status !== 'started' && res.status !== 'already_running') return;
+      const deadline = Date.now() + TRUST_RUN_MAX_WAIT_MS;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, TRUST_RUN_POLL_MS));
+        try {
+          const status = await trendEvalApi.runStatus();
+          if (!status.data?.running) break;
+        } catch {
+          /* 单次查询失败继续等，不中断整轮 */
+        }
+      }
+      await fetchTrustSummary();
+    } catch {
+      /* 触发失败保持原值，不打断面板其它内容 */
+    } finally {
+      setTrustRunning(false);
+    }
+  }, [trustRunning, fetchTrustSummary]);
 
   useEffect(() => {
     void fetchLatest();
@@ -211,7 +244,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-foreground truncate">开盘前市场研判</h3>
+              <h3 className="text-sm font-bold text-foreground truncate min-w-0">开盘前市场研判</h3>
               {analysis?.record_date ? (
                 <span className="text-xs text-muted-text whitespace-nowrap">{analysis.record_date}</span>
               ) : null}
@@ -354,15 +387,11 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
               {(analysis.index_groups || []).map((group) => {
                 const status = (analysis.data_status?.groups ?? []).find((g) => g.region === group.region);
-                const regionMeta: Record<string, { flag: string; badge: string }> = {
-                  us: { flag: '🇺🇸', badge: '权重 35%' },
-                  a50_fx: { flag: '🇨🇳', badge: '权重 20%' },
-                  kr: { flag: '🇰🇷', badge: '权重 15%' },
-                  hk: { flag: '🇭🇰', badge: '权重 15%' },
-                  jp: { flag: '🇯🇵', badge: '权重 10%' },
-                  eu: { flag: '🇪🇺', badge: '权重 5%' },
-                };
-                const rMeta = regionMeta[group.region] || { flag: '🌐', badge: `权重 ${(group.weight * 100).toFixed(0)}%` };
+                // 权重一律取后端返回的 group.weight（后端口径：美 0.40 / 韩 0.20 / 港 0.15 / 日 0.15 / 欧 0.10）。
+                // 这里原本硬编码 35/20/15/15/10/5%，与后端算分实际用的权重不一致，展示与计算对不上。
+                const flagMap: Record<string, string> = { us: '🇺🇸', a50_fx: '🇨🇳', kr: '🇰🇷', hk: '🇭🇰', jp: '🇯🇵', eu: '🇪🇺' };
+                const flag = flagMap[group.region] ?? '🌐';
+                const badge = `权重 ${(group.weight * 100).toFixed(0)}%`;
 
                 return (
                   <div
@@ -372,10 +401,10 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                     <div>
                       <div className="flex items-center justify-between mb-2 pb-1.5 border-b border-border/20">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-sm">{rMeta.flag}</span>
-                          <span className="text-xs font-bold text-foreground truncate">{group.label}</span>
+                          <span className="text-sm">{flag}</span>
+                          <span className="text-xs font-bold text-foreground truncate min-w-0">{group.label}</span>
                           <span className="text-[9px] px-1 py-0.2 rounded bg-muted/40 text-muted-text border border-border/40 shrink-0">
-                            {rMeta.badge}
+                            {badge}
                           </span>
                         </div>
                         <span className={`text-xs font-mono font-bold shrink-0 ${pctColor(group.avg_change_pct)}`}>
@@ -388,7 +417,10 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                             key={item.code}
                             className="flex items-center justify-between gap-1 text-[11px] px-1.5 py-1 rounded bg-background/50 border border-border/20"
                           >
-                            <span className="text-muted-text truncate">{item.name}</span>
+                            {/* flex 子项默认 min-width:auto 不收缩，truncate 必须再配 min-w-0 才生效：
+                                否则窄卡（lg 五列时每张约 200px）下「纳斯达克综合指数」「恒生科技指数」
+                                这类长名会撑破整行，把右侧点位/涨跌幅挤到下一行，各行右端就对不齐了。 */}
+                            <span className="text-muted-text truncate min-w-0">{item.name}</span>
                             <div className="flex items-center gap-1.5 shrink-0 font-mono">
                               {item.current !== undefined && item.current !== null && (
                                 <span className="text-foreground text-[10px]">
@@ -531,7 +563,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
 
           {/* A股板块方向研判 */}
           <div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-1.5">
               <div className="flex items-center gap-1.5">
                 <TrendingDown className="w-3.5 h-3.5 text-primary" />
                 <span className="text-xs font-bold text-foreground">A股板块方向研判（多维加权综合指标）</span>
@@ -546,6 +578,33 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                     🛡️ 承压调整 {sectorGroup.bottom.filter(b => b.direction === 'down').length}
                   </span>
                 </div>
+              ) : null}
+            </div>
+
+            {/* 口径说明：把「外围偏空、板块却看涨」讲清楚。
+                后端口径为 板块预期分 = 板块自身涨跌 × 0.6 + 外围综合分 × 0.4，
+                外围只占 0.4、是拖累项而非决定项，领涨榜自带的强势动量（+7% 量级）仍会把预期分顶过 +0.3 → 判「看涨」。
+                另：外围是隔夜实时行情，A 股休市/盘前时板块只能取最近交易日收盘，两者时点天然不同。 */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-2 text-[10px] text-muted-text">
+              <span>口径：板块动量 × 0.6 + 外围综合分 × 0.4</span>
+              <span className="text-muted-text/50">|</span>
+              <span>
+                外围
+                <span className={`mx-1 font-mono font-semibold ${pctColor(analysis.global_score)}`}>
+                  {signed(analysis.global_score)}
+                </span>
+                ，对每个板块的贡献
+                <span className={`mx-1 font-mono font-semibold ${pctColor(analysis.global_score)}`}>
+                  {(analysis.global_score * 0.4).toFixed(2)}
+                </span>
+              </span>
+              {analysis.data_status?.collected_at ? (
+                <>
+                  <span className="text-muted-text/50">|</span>
+                  <span>
+                    外围为隔夜实时；A股板块取最近交易日收盘（采集于 {analysis.data_status.collected_at.slice(11, 16)}）
+                  </span>
+                </>
               ) : null}
             </div>
 
@@ -583,7 +642,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                         <div key={board.name} className="px-3 py-2.5 hover:bg-surface/60 transition-colors">
                           <div className="flex items-center justify-between gap-2 mb-1.5">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-xs font-bold text-foreground truncate">{board.name}</span>
+                              <span className="text-xs font-bold text-foreground truncate min-w-0">{board.name}</span>
                               {board.style_name && (
                                 <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary border border-primary/20 shrink-0 font-medium">
                                   {board.style_name}
@@ -648,7 +707,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                         <div key={board.name} className="px-3 py-2.5 hover:bg-surface/60 transition-colors">
                           <div className="flex items-center justify-between gap-2 mb-1.5">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-xs font-bold text-foreground truncate">{board.name}</span>
+                              <span className="text-xs font-bold text-foreground truncate min-w-0">{board.name}</span>
                               {board.style_name && (
                                 <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary border border-primary/20 shrink-0 font-medium">
                                   {board.style_name}
@@ -710,7 +769,15 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
           {/* 全善庄名单：紧随 A 股板块方向研判 */}
           <AllGoodZhuangPanel marketReview={marketReview} onSelectStock={onSelectStock} />
 
-
+          {/* 大盘复盘 + 模型可信度（已并入 投资策略建议 / 风险提示 同框）+ 个股分析预测。
+              布局：grid + items-start（卡片各自按内容高度，不被同行拉平 → 不会出现大片空白）；
+              · ≥1024px 两列：上行「大盘复盘 | 模型可信度」，个股分析预测（最长，股票卡列表）通栏落下；
+              · ≥1536px 三列：各占一列。
+              不用 CSS 瀑布列（columns）：3 张卡在 2 列下必然是 1 张 vs 2 张分列，两列高度天生悬殊。 */}
+          <div
+            data-testid="premarket-layout"
+            className="grid grid-cols-1 items-start gap-2.5 lg:grid-cols-2 2xl:grid-cols-3"
+          >
           {/* 大盘复盘（MarketReviewDashboard：全球联动+情绪仪表盘+指数卡+板块热力表）*/}
           <div className="rounded-xl border border-border/40 bg-background/40 overflow-hidden">
             <div className="flex w-full items-center justify-between px-3 py-2">
@@ -750,11 +817,20 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                 大盘复盘（三大指数技术面）尚未生成
               </div>
             ) : null}
-            {indexReview?.indices?.length ? (
-              <div className="border-t border-border/30 px-3 py-2 text-[11px] leading-relaxed text-muted-text">
-                <span className="mr-2 font-semibold text-foreground">大盘研判</span>
-                <span>{indexReview.summary}</span>
-              </div>
+            {/* 大盘研判只在这里渲染一次：MarketReviewDashboard 里那份同名摘要框已删除，
+                否则同一段上证/深证/创业板文字会出现两遍。
+                指数缺失时不显示带「大盘研判」标签的 banner（避免空数据误导），退化为不带标签的纯文本兜底。 */}
+            {indexReview?.summary ? (
+              indexReview.indices?.length ? (
+                <div className="border-t border-border/30 px-3 py-2 text-[11px] leading-relaxed text-muted-text">
+                  <span className="mr-2 font-semibold text-foreground">大盘研判</span>
+                  <span>{indexReview.summary}</span>
+                </div>
+              ) : (
+                <div className="border-t border-border/30 px-3 py-2 text-[11px] leading-relaxed text-muted-text">
+                  {indexReview.summary}
+                </div>
+              )
             ) : null}
             {showIndexReview ? (
               <div className="px-3 pb-3">
@@ -782,127 +858,44 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
 
 
 
-          {/* 个股分析预测（短期 1-3 日 · 中期 1-2 周）（折叠） */}
-          {stockSection ? (
-            <div className="rounded-xl border border-border/40 bg-background/40 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setShowStockReview((v) => !v)}
-                aria-expanded={showStockReview}
-                className="flex w-full items-center justify-between px-3 py-2 text-left"
-              >
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
-                  <LineChart className="w-3.5 h-3.5" />
-                  个股分析预测（短期1-3日 · 中期1-2周）
-                  {stockSection.degraded ? (
-                    <span className="inline-flex px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-[9px] font-bold text-amber-500">
-                      技术面降级
-                    </span>
-                  ) : null}
-                </span>
-                <span className="flex items-center gap-1.5">
-                  {marketReviewLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">加载中...</span> : null}
-                  <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showStockReview ? 'rotate-180' : ''}`} />
-                </span>
-              </button>
-              {showStockReview ? (
-                <div className="px-3 pb-3 flex flex-col gap-2">
-                  <p className="text-xs text-muted-text leading-relaxed">{stockSection.summary}</p>
-                  <div className="flex flex-col gap-2">
-                    {stockSection.stocks.map((stock) => {
-                      const short = STOCK_DIRECTION_META[stock.short_term.direction] ?? STOCK_DIRECTION_META['震荡'];
-                      const medium = STOCK_DIRECTION_META[stock.medium_term.direction] ?? STOCK_DIRECTION_META['震荡'];
-                      return (
-                        <div
-                          key={stock.code}
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`${stock.name} ${stock.code} 点击进入中控台`}
-                          onClick={() => onSelectStock?.(stock.code, stock.name)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              onSelectStock?.(stock.code, stock.name);
-                            }
-                          }}
-                          className="group cursor-pointer rounded-xl border border-border/30 bg-muted/20 p-2.5 flex flex-col gap-1.5 transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-xs font-semibold text-foreground truncate">{stock.name}</span>
-                              <span className="text-[10px] text-muted-text font-mono">{stock.code}</span>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${short.className}`} aria-label={`短期评分 ${stock.short_term.score}`}>短 {short.label}</span>
-                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${medium.className}`} aria-label={`中期评分 ${stock.medium_term.score}`}>中 {medium.label}</span>
-                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-text transition-colors group-hover:text-primary" />
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-text">
-                            <span>现价 <span className="font-mono text-foreground">{stock.close > 0 ? stock.close.toFixed(2) : '—'}</span></span>
-                            <span>技术分 <span className="font-mono">{stock.tech_score}</span></span>
-                            <span className="text-green-500">支撑 {(stock.support_levels || []).join('/') || '—'}</span>
-                            <span className="text-red-500">压力 {(stock.resistance_levels || []).join('/') || '—'}</span>
-                            <span className="text-amber-500">止损 {stock.stop_loss ?? '—'}</span>
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {stock.news_count > 0 ? (
-                              <span className="text-[10px] rounded px-1 py-0.5 bg-blue-500/10 text-blue-500 border border-blue-500/25">资讯 {stock.news_count} 条 · 影响 {stock.news_impact > 0 ? '+' : ''}{stock.news_impact}</span>
-                            ) : null}
-                            {stock.value_rating_label ? (
-                              <span className="text-[10px] rounded px-1 py-0.5 bg-violet-500/10 text-violet-500 border border-violet-500/25">价值 {stock.value_rating_label}</span>
-                            ) : null}
-                          </div>
-                          {stock.risk_factors && stock.risk_factors.length > 0 ? (
-                            <ul className="flex flex-col gap-0.5">
-                              {stock.risk_factors.map((rf) => (
-                                <li key={rf} className="text-[10px] text-red-500/80 leading-snug">· {rf}</li>
-                              ))}
-                            </ul>
-                          ) : null}
-                          {stock.explanation ? <p className="text-[10px] text-muted-text/80 leading-snug">{stock.explanation}</p> : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          ) : (
-            <div className="rounded-xl border border-dashed border-border/40 bg-background/40 px-3 py-2.5 flex items-center justify-between gap-2">
-              <span className="text-[11px] text-muted-text">个股分析预测（短期/中期走势研判）尚未生成</span>
-              <button
-                type="button"
-                onClick={() => void handleRunMarketReview()}
-                disabled={marketReviewRunning}
-                className="flex h-6 items-center gap-1 rounded-full bg-elevated border border-border/50 px-2.5 text-[10px] font-medium text-muted-text hover:text-violet-500 hover:border-violet-500/40 transition-all disabled:opacity-50"
-              >
-                <Zap className={`w-3 h-3 ${marketReviewRunning ? 'animate-pulse' : ''}`} />
-                {marketReviewRunning ? '生成中...' : '立即生成'}
-              </button>
-            </div>
-          )}
-
           {/* 模型可信度（预测命中率 · 分桶校准 · 再校准建议）（折叠） */}
           <div className="rounded-xl border border-border/40 bg-background/40 overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowTrustPanel((v) => !v)}
-              aria-expanded={showTrustPanel}
-              className="flex w-full items-center justify-between px-3 py-2 text-left"
-            >
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
-                <Gauge className="w-3.5 h-3.5" />
-                模型可信度（预测命中率 · 分桶校准 · 再校准建议）
-              </span>
+            {/* 标题行结构与「大盘复盘」卡保持一致：折叠按钮与右侧动作按钮是兄弟节点，
+                避免 button 嵌套 button（无效 HTML 且伤可达性）。 */}
+            <div className="flex w-full items-center justify-between px-3 py-2">
+              <button
+                type="button"
+                onClick={() => setShowTrustPanel((v) => !v)}
+                aria-expanded={showTrustPanel}
+                className="flex min-w-0 flex-1 items-center text-left"
+              >
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
+                  <Gauge className="w-3.5 h-3.5" />
+                  模型可信度（预测命中率 · 分桶校准 · 再校准建议）
+                </span>
+              </button>
               <span className="flex items-center gap-1.5">
                 {trustLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">加载中...</span> : null}
+                <button
+                  type="button"
+                  onClick={() => void handleRunTrust()}
+                  disabled={trustRunning}
+                  aria-label="立即生成台账回放"
+                  title="按当前登录用户的自选股回放 K 线台账（后台运行，约数分钟）"
+                  className="flex h-5 items-center gap-1 rounded-full bg-elevated border border-border/50 px-2 text-[10px] font-medium text-muted-text hover:text-violet-500 hover:border-violet-500/40 transition-all disabled:opacity-50"
+                >
+                  <Zap className={`w-2.5 h-2.5 ${trustRunning ? 'animate-pulse' : ''}`} />
+                  {trustRunning ? '回放中...' : '生成'}
+                </button>
                 <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showTrustPanel ? 'rotate-180' : ''}`} />
               </span>
-            </button>
+            </div>
             {showTrustPanel ? (
               <div className="px-3 pb-3 flex flex-col gap-2">
-                {trustSummary ? (
+                {/* 本分区现在默认展开，台账 / 预测验证字段缺失时必须退回空态文案：
+                    之前折叠着从没暴露，一展开就会整块面板抛
+                    TypeError: Cannot read properties of undefined (reading 'verified')。 */}
+                {trustSummary?.prediction_verification?.cumulative && trustSummary.trend_eval?.buckets ? (
                   <>
                     {/* 融合预测验证（短期 3 日 · 中期 10 日） */}
                     <div className="rounded-xl border border-border/30 bg-muted/20 p-2.5 flex flex-col gap-1.5">
@@ -1154,11 +1147,9 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                 )}
               </div>
             ) : null}
-          </div>
-
-          {/* 投资策略建议（折叠） */}
+          {/* 投资策略建议（已并入「模型可信度」卡内同框：只加分隔线，不再套一层卡片，避免卡里套卡） */}
           {report?.strategy ? (
-            <div className="rounded-xl border border-border/40 bg-background/40 overflow-hidden">
+            <div className="border-t border-border/30">
               <button
                 type="button"
                 onClick={() => setShowStrategy((v) => !v)}
@@ -1202,9 +1193,9 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
             </div>
           ) : null}
 
-          {/* 风险提示（折叠） */}
+          {/* 风险提示（已并入「模型可信度」卡内同框：只加分隔线，不再套一层卡片，避免卡里套卡） */}
           {report?.risk_disclosure ? (
-            <div className="rounded-xl border border-border/40 bg-background/40 overflow-hidden">
+            <div className="border-t border-border/30">
               <button
                 type="button"
                 onClick={() => setShowRisks((v) => !v)}
@@ -1234,6 +1225,111 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               ) : null}
             </div>
           ) : null}
+          </div>
+
+          {/* 个股分析预测（短期 1-3 日 · 中期 1-2 周）（折叠）
+              这张卡最长（一列股票卡），≥1024px 时通栏占满两列宽度；≥1536px 回到单列。 */}
+          {stockSection ? (
+            <div className="rounded-xl border border-border/40 bg-background/40 overflow-hidden lg:col-span-2 2xl:col-span-1">
+              <button
+                type="button"
+                onClick={() => setShowStockReview((v) => !v)}
+                aria-expanded={showStockReview}
+                className="flex w-full items-center justify-between px-3 py-2 text-left"
+              >
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-text">
+                  <LineChart className="w-3.5 h-3.5" />
+                  个股分析预测（短期1-3日 · 中期1-2周）
+                  {stockSection.degraded ? (
+                    <span className="inline-flex px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-[9px] font-bold text-amber-500">
+                      技术面降级
+                    </span>
+                  ) : null}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  {marketReviewLoading ? <span className="text-[10px] text-muted-text/60 animate-pulse">加载中...</span> : null}
+                  <ChevronDown className={`w-3.5 h-3.5 text-muted-text transition-transform ${showStockReview ? 'rotate-180' : ''}`} />
+                </span>
+              </button>
+              {showStockReview ? (
+                <div className="px-3 pb-3 flex flex-col gap-2">
+                  <p className="text-xs text-muted-text leading-relaxed">{stockSection.summary}</p>
+                  <div className="flex flex-col gap-2">
+                    {stockSection.stocks.map((stock) => {
+                      const short = STOCK_DIRECTION_META[stock.short_term.direction] ?? STOCK_DIRECTION_META['震荡'];
+                      const medium = STOCK_DIRECTION_META[stock.medium_term.direction] ?? STOCK_DIRECTION_META['震荡'];
+                      return (
+                        <div
+                          key={stock.code}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`${stock.name} ${stock.code} 点击进入中控台`}
+                          onClick={() => onSelectStock?.(stock.code, stock.name)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              onSelectStock?.(stock.code, stock.name);
+                            }
+                          }}
+                          className="group cursor-pointer rounded-xl border border-border/30 bg-muted/20 p-2.5 flex flex-col gap-1.5 transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-xs font-semibold text-foreground truncate min-w-0">{stock.name}</span>
+                              <span className="text-[10px] text-muted-text font-mono">{stock.code}</span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${short.className}`} aria-label={`短期评分 ${stock.short_term.score}`}>短 {short.label}</span>
+                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${medium.className}`} aria-label={`中期评分 ${stock.medium_term.score}`}>中 {medium.label}</span>
+                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-text transition-colors group-hover:text-primary" />
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-text">
+                            <span>现价 <span className="font-mono text-foreground">{stock.close > 0 ? stock.close.toFixed(2) : '—'}</span></span>
+                            <span>技术分 <span className="font-mono">{stock.tech_score}</span></span>
+                            <span className="text-green-500">支撑 {(stock.support_levels || []).join('/') || '—'}</span>
+                            <span className="text-red-500">压力 {(stock.resistance_levels || []).join('/') || '—'}</span>
+                            <span className="text-amber-500">止损 {stock.stop_loss ?? '—'}</span>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {stock.news_count > 0 ? (
+                              <span className="text-[10px] rounded px-1 py-0.5 bg-blue-500/10 text-blue-500 border border-blue-500/25">资讯 {stock.news_count} 条 · 影响 {stock.news_impact > 0 ? '+' : ''}{stock.news_impact}</span>
+                            ) : null}
+                            {stock.value_rating_label ? (
+                              <span className="text-[10px] rounded px-1 py-0.5 bg-violet-500/10 text-violet-500 border border-violet-500/25">价值 {stock.value_rating_label}</span>
+                            ) : null}
+                          </div>
+                          {stock.risk_factors && stock.risk_factors.length > 0 ? (
+                            <ul className="flex flex-col gap-0.5">
+                              {stock.risk_factors.map((rf) => (
+                                <li key={rf} className="text-[10px] text-red-500/80 leading-snug">· {rf}</li>
+                              ))}
+                            </ul>
+                          ) : null}
+                          {stock.explanation ? <p className="text-[10px] text-muted-text/80 leading-snug">{stock.explanation}</p> : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-border/40 bg-background/40 px-3 py-2.5 flex items-center justify-between gap-2">
+              <span className="text-[11px] text-muted-text">个股分析预测（短期/中期走势研判）尚未生成</span>
+              <button
+                type="button"
+                onClick={() => void handleRunMarketReview()}
+                disabled={marketReviewRunning}
+                className="flex h-6 items-center gap-1 rounded-full bg-elevated border border-border/50 px-2.5 text-[10px] font-medium text-muted-text hover:text-violet-500 hover:border-violet-500/40 transition-all disabled:opacity-50"
+              >
+                <Zap className={`w-3 h-3 ${marketReviewRunning ? 'animate-pulse' : ''}`} />
+                {marketReviewRunning ? '生成中...' : '立即生成'}
+              </button>
+            </div>
+          )}
+
+          </div>
 
           {/* 数据来源标注 */}
           {report?.source ? (

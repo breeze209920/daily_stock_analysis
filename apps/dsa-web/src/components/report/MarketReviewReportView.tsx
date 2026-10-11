@@ -735,6 +735,8 @@ const displayTitle = marketReviewPayload?.rootTitle || marketReviewPayload?.titl
           </div>
         </Card>
       ) : sections.length > 0 ? (
+        /* 分区恢复单列堆叠（space-y-4）：这份报告是线性的「Overview → 一、盘面总览 → …
+           七、风险提示」，铺成 2/3 列会把章节并排错位，观感就是乱排。 */
         <div data-testid="market-review-report" className="space-y-4">
           {sections.map(({ id, title, content: sectionContent, icon: Icon }) => (
             <Card key={id} variant="bordered" padding="md" className="home-panel-card text-left">

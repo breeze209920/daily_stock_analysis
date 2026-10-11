@@ -1,13 +1,9 @@
 import React from 'react';
+import type { AlertLogItem, AlertLogType } from '../../stores/alertLogStore';
 
-export interface AlertLogItem {
-  id: string;
-  code: string;
-  name: string;
-  type: 'entry' | 'profit' | 'loss' | 'crash' | 'surge' | 'plunge' | 'target';
-  message: string;
-  time: string;
-}
+// 类型定义已提升到全局 store（供资金管理等模块共写同一份日志）；
+// 这里继续对外导出，保持既有 `import { type AlertLogItem } from './StockBarAlertLogs'` 可用。
+export type { AlertLogItem, AlertLogType };
 
 interface StockBarAlertLogsProps {
   logs: AlertLogItem[];
@@ -15,6 +11,46 @@ interface StockBarAlertLogsProps {
   /** 点击日志个股：打开该股控制台详情（无回调时条目仅 hover 展示） */
   onSelectLog?: (log: AlertLogItem) => void;
 }
+
+/** 类型 → 徽标样式 */
+const BADGE_STYLE: Record<AlertLogType, string> = {
+  entry: 'bg-red-500/10 text-red-400 border-red-500/20',
+  profit: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
+  loss: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
+  crash: 'bg-red-600/10 text-red-500 border-red-600/20',
+  surge: 'bg-orange-500/10 text-orange-400 border-orange-500/20',
+  plunge: 'bg-red-700/10 text-red-400 border-red-700/20',
+  target: 'bg-primary/10 text-primary border-primary/25',
+  // [资金管理] 新增类型
+  buy: 'bg-red-500/10 text-red-400 border-red-500/25',
+  sell: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25',
+  signal: 'bg-sky-500/10 text-sky-400 border-sky-500/25',
+};
+
+/** 类型 → 中文标签 */
+const TYPE_LABEL: Record<AlertLogType, string> = {
+  entry: '最佳入场',
+  profit: '持仓止盈',
+  loss: '触及止损',
+  crash: '盘中闪崩',
+  surge: '放量急拉',
+  plunge: '放量急杀',
+  target: '目标价',
+  // [资金管理] 新增类型
+  buy: '买入',
+  sell: '卖出',
+  signal: '交易信号',
+};
+
+const fmtMoney = (value?: number) =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? `${value > 0 ? '+' : ''}${value.toFixed(2)}`
+    : '';
+
+const fmtPct = (value?: number) =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
+    : '';
 
 export const StockBarAlertLogs: React.FC<StockBarAlertLogsProps> = ({ logs, onClear, onSelectLog }) => {
   if (logs.length === 0) return null;
@@ -38,25 +74,19 @@ export const StockBarAlertLogs: React.FC<StockBarAlertLogsProps> = ({ logs, onCl
       </div>
       <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 scrollbar-thin">
         {logs.map((log) => {
-          const badgeStyle = {
-            entry: 'bg-red-500/10 text-red-400 border-red-500/20',
-            profit: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
-            loss: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
-            crash: 'bg-red-600/10 text-red-500 border-red-600/20',
-            surge: 'bg-orange-500/10 text-orange-400 border-orange-500/20',
-            plunge: 'bg-red-700/10 text-red-400 border-red-700/20',
-            target: 'bg-primary/10 text-primary border-primary/25',
-          }[log.type];
-
-          const typeLabel = {
-            entry: '最佳入场',
-            profit: '持仓止盈',
-            loss: '触及止损',
-            crash: '盘中闪崩',
-            surge: '放量急拉',
-            plunge: '放量急杀',
-            target: '目标价',
-          }[log.type];
+          const badgeStyle = BADGE_STYLE[log.type] ?? BADGE_STYLE.target;
+          const typeLabel = TYPE_LABEL[log.type] ?? log.type;
+          // [资金管理] 交易明细行：价格 / 数量 / 盈亏
+          const hasTradeDetail =
+            typeof log.price === 'number' ||
+            typeof log.quantity === 'number' ||
+            typeof log.pnl === 'number';
+          const pnlColor =
+            typeof log.pnl === 'number' && log.pnl !== 0
+              ? log.pnl > 0
+                ? 'text-danger'
+                : 'text-success'
+              : 'text-secondary-text';
 
           return (
             <div
@@ -78,6 +108,21 @@ export const StockBarAlertLogs: React.FC<StockBarAlertLogsProps> = ({ logs, onCl
                 <span className={`px-1 rounded border text-[8px] font-bold ${badgeStyle}`}>{typeLabel}</span>
                 <span className="text-secondary-text truncate flex-1">{log.message}</span>
               </div>
+              {hasTradeDetail && (
+                <div className="flex items-center gap-2 text-[9px] font-mono">
+                  {typeof log.price === 'number' && (
+                    <span className="text-secondary-text">价 {log.price.toFixed(2)}</span>
+                  )}
+                  {typeof log.quantity === 'number' && (
+                    <span className="text-secondary-text">量 {log.quantity}</span>
+                  )}
+                  {typeof log.pnl === 'number' && (
+                    <span className={pnlColor}>
+                      盈亏 {fmtMoney(log.pnl)} ({fmtPct(log.pnlPct)})
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           );
         })}

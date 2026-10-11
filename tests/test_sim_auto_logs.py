@@ -1,10 +1,26 @@
 from __future__ import annotations
 
+from api.v1.schemas.sim import SimAutoCandidateItem, SimAutoStatusResponse
 from src.sim_trading.accounts import SimAccountService
 from src.sim_trading.auto_logs import SimAutoLogService
 from src.sim_trading.auto_trader import SimAutoTrader
 from src.sim_trading.database import SimTradingDatabase
 from src.sim_trading.models import utcnow_naive
+
+
+def test_auto_status_accepts_missing_composite_rating() -> None:
+    payload = SimAutoStatusResponse(
+        candidates=[
+            SimAutoCandidateItem(
+                code="600519",
+                rating=None,
+                rating_label=None,
+            )
+        ]
+    )
+
+    assert payload.candidates[0].rating is None
+    assert payload.candidates[0].rating_label is None
 
 
 def _database(tmp_path) -> SimTradingDatabase:

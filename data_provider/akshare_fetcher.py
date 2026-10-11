@@ -29,6 +29,7 @@ import os
 import random
 import time
 from datetime import datetime
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -103,8 +104,12 @@ _AKSHARE_TIMEOUT_PROCESS_JOIN_GRACE = 1.0
 # 网络取数并立即退出，且 CPython 自 3.7 起为 logging 等模块注册了 at-fork 处理，风险有界。
 # Windows 没有 fork，保持 spawn 的既有行为不变。
 _AKSHARE_TIMEOUT_PROCESS_START_METHOD = "fork" if hasattr(os, "fork") else "spawn"
-# 筹码分布（ak.stock_cyq_em）单次调用的硬超时，超时后立即放弃并触发本地K线估算兜底
-_AKSHARE_CHIP_CALL_TIMEOUT = 8.0
+# 筹码分布（ak.stock_cyq_em）单次调用的硬超时，超时后立即放弃并触发本地K线估算兜底。
+# 2026-10-02 实测东财 push2his kline/get 对本服务器 IP 级风控（0.22s 秒断 RemoteDisconnected），
+# 8s 会让任务队列空等近 7.4s 才降级。2026-10-05 复核发现：风控表现为「快速秒断」与
+# 「无响应挂死」两种，后者会让 3.0s 硬超时贴到 3.1s 降级预算上限；而本地 K 线估算兜底
+# 又快又稳（约 0.2s），故默认收紧到 1.5s，可用 AKSHARE_CHIP_CALL_TIMEOUT 覆盖。
+_AKSHARE_CHIP_CALL_TIMEOUT = max(0.2, float(os.getenv("AKSHARE_CHIP_CALL_TIMEOUT", "1.5") or 1.5))
 
 
 # User-Agent 池，用于随机轮换
@@ -122,17 +127,23 @@ USER_AGENTS = [
 # - 批量分析场景：通常 30 只股票在 5 分钟内分析完，20 分钟足够覆盖
 # - 实时性要求：股票分析不需要秒级实时数据，20 分钟延迟可接受
 # - 防封禁：减少 API 调用频率
+# 注意：**只有成功拿到非空快照**才允许用这个长 TTL；失败/空结果必须改用短负缓存，
+# 否则一次瞬时失败会把整个东财快照源污染 20 分钟（历史故障：15:54 一次
+# RemoteDisconnected 把空 DataFrame 写入缓存，导致 15:59 全体个股「无可用数据源」）。
+_REALTIME_FULL_CACHE_TTL = 1200
+_REALTIME_EMPTY_CACHE_TTL = 30
+
 _realtime_cache: Dict[str, Any] = {
     'data': None,
     'timestamp': 0,
-    'ttl': 1200  # 20分钟缓存有效期
+    'ttl': _REALTIME_FULL_CACHE_TTL  # 20分钟缓存有效期
 }
 
 # ETF 实时行情缓存
 _etf_realtime_cache: Dict[str, Any] = {
     'data': None,
     'timestamp': 0,
-    'ttl': 1200  # 20分钟缓存有效期
+    'ttl': _REALTIME_FULL_CACHE_TTL  # 20分钟缓存有效期
 }
 
 
@@ -283,10 +294,35 @@ def _to_sina_tx_symbol(stock_code: str) -> str:
     return f"sz{base}"
 
 
+def _realtime_get_with_deadline(url: str, headers: dict, timeout_total: float = 3.0) -> "requests.Response":
+    """总时长受限的 requests.get。
+
+    腾讯/新浪行情接口偶发「持续慢流」（每段数据间隔 < read 超时，但总耗时 3~5s，
+    2026-10-04 线上实测 600623/688678 等 2.8~4.8s），requests 的 read 超时无法限制
+    总时长，会让批量行情轮询串行卡死事件循环（health 也排队 4s+）。
+    这里用守护线程强制到点抛错，让调用方快速失败降级到下一数据源。
+    """
+    outcome: dict = {}
+
+    def _runner() -> None:
+        try:
+            outcome["response"] = requests.get(url, headers=headers, timeout=timeout_total)
+        except BaseException as exc:  # noqa: BLE001 - 原样回抛给调用方
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=_runner, daemon=True)
+    thread.start()
+    thread.join(timeout_total + 0.2)
+
+    if thread.is_alive():
+        raise requests.exceptions.ReadTimeout(f"实时行情总耗时超过 {timeout_total:.0f}s，强制降级")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["response"]
+
+
 def _classify_realtime_http_error(exc: Exception) -> Tuple[str, str]:
-    """
-    Classify Sina/Tencent realtime quote failures into stable categories.
-    """
+    """Classify Sina/Tencent realtime quote failures into stable categories."""
     detail = str(exc).strip() or type(exc).__name__
     lowered = detail.lower()
 
@@ -445,6 +481,8 @@ class AkshareFetcher(BaseFetcher):
         self.sleep_max = (
             float(os.getenv("AKSHARE_SLEEP_MAX", "5.0") or 5.0) if sleep_max is None else sleep_max
         )
+        # 实时行情轻量节流的上次请求时间（腾讯/新浪高频轮询场景）
+        self._last_realtime_request_time: Optional[float] = None
         self._last_request_time: Optional[float] = None
         self._history_call_timeout = _AKSHARE_HISTORY_CALL_TIMEOUT
         # 东财补丁开启才执行打补丁操作
@@ -466,6 +504,19 @@ class AkshareFetcher(BaseFetcher):
             logger.debug(f"设置 User-Agent: {random_ua[:50]}...")
         except Exception as e:
             logger.debug(f"设置 User-Agent 失败: {e}")
+
+    def _enforce_realtime_rate_limit(self) -> None:
+        """实时行情轻量节流（腾讯/新浪高频轮询专用）。
+
+        统一 _enforce_rate_limit 默认每次 random_sleep(2~5s)，批量行情轮询时
+        每只股票都要睡 2~5 秒，串行拖垮事件循环（health 排队 4s+、点击跳转卡顿）。
+        实时行情接口轻量且 T+0 矩阵 3s 轮询，这里收敛到 0.3s 间隔即可。
+        """
+        if self._last_realtime_request_time is not None:
+            elapsed = time.time() - self._last_realtime_request_time
+            if elapsed < 0.3:
+                time.sleep(0.3 - elapsed)
+        self._last_realtime_request_time = time.time()
 
     def _enforce_rate_limit(self) -> None:
         """
@@ -938,7 +989,7 @@ class AkshareFetcher(BaseFetcher):
                     try:
                         # 防封禁策略
                         self._set_random_user_agent()
-                        self._enforce_rate_limit()
+                        self._enforce_realtime_rate_limit()
 
                         logger.info(f"[API调用] ak.stock_zh_a_spot_em() 获取A股实时行情... (attempt {attempt}/2)")
                         import time as _time
@@ -962,7 +1013,17 @@ class AkshareFetcher(BaseFetcher):
                     df = pd.DataFrame()
                 _realtime_cache['data'] = df
                 _realtime_cache['timestamp'] = current_time
-                logger.info(f"[缓存更新] A股实时行情(东财) 缓存已刷新，TTL={_realtime_cache['ttl']}s")
+                # 空/失败结果只做短负缓存：既避免同一轮任务反复打接口，又能让上游恢复后
+                # 30s 内自愈，不会把整个东财源污染 20 分钟
+                is_empty = df is None or df.empty
+                _realtime_cache['ttl'] = (
+                    _REALTIME_EMPTY_CACHE_TTL if is_empty else _REALTIME_FULL_CACHE_TTL
+                )
+                logger.info(
+                    "[缓存更新] A股实时行情(东财) 缓存已刷新，TTL=%ss%s",
+                    _realtime_cache['ttl'],
+                    "（空结果负缓存，30s 后自动重试）" if is_empty else "",
+                )
 
             if df is None or df.empty:
                 logger.info(f"[实时行情] A股实时行情数据为空，跳过 {stock_code}")
@@ -1036,8 +1097,9 @@ class AkshareFetcher(BaseFetcher):
                 f"[API调用] 新浪财经接口获取 {stock_code} 实时行情: endpoint={SINA_REALTIME_ENDPOINT}, symbol={symbol}"
             )
 
-            self._enforce_rate_limit()
-            response = requests.get(url, headers=headers, timeout=10)
+            self._enforce_realtime_rate_limit()
+            # 新浪行情接口总时长限 3s 快速失败（持续慢流时掐断，避免批量串行卡顿）
+            response = _realtime_get_with_deadline(url, headers, timeout_total=3.0)
             response.encoding = 'gbk'
             api_elapsed = time.time() - api_start
 
@@ -1187,8 +1249,9 @@ class AkshareFetcher(BaseFetcher):
                 f"[API调用] 腾讯财经接口获取 {stock_code} 实时行情: endpoint={TENCENT_REALTIME_ENDPOINT}, symbol={symbol}"
             )
 
-            self._enforce_rate_limit()
-            response = requests.get(url, headers=headers, timeout=10)
+            self._enforce_realtime_rate_limit()
+            # 腾讯行情接口总时长限 3s 快速失败（2026-10-04 线上实测持续慢流 2.8~4.8s）
+            response = _realtime_get_with_deadline(url, headers, timeout_total=3.0)
             response.encoding = 'gbk'
             api_elapsed = time.time() - api_start
 
@@ -1345,7 +1408,7 @@ class AkshareFetcher(BaseFetcher):
                     try:
                         # 防封禁策略
                         self._set_random_user_agent()
-                        self._enforce_rate_limit()
+                        self._enforce_realtime_rate_limit()
 
                         logger.info(f"[API调用] ak.fund_etf_spot_em() 获取ETF实时行情... (attempt {attempt}/2)")
                         import time as _time
@@ -1368,6 +1431,10 @@ class AkshareFetcher(BaseFetcher):
                     df = pd.DataFrame()
                 _etf_realtime_cache['data'] = df
                 _etf_realtime_cache['timestamp'] = current_time
+                # 同 A股：空/失败结果只做 30s 短负缓存，避免污染整条 ETF 行情链路
+                _etf_realtime_cache['ttl'] = (
+                    _REALTIME_EMPTY_CACHE_TTL if (df is None or df.empty) else _REALTIME_FULL_CACHE_TTL
+                )
 
             if df is None or df.empty:
                 logger.info(f"[实时行情] ETF实时行情数据为空，跳过 {stock_code}")
@@ -1532,6 +1599,24 @@ class AkshareFetcher(BaseFetcher):
             circuit_breaker.record_failure(sina_key, str(e))
             return None
 
+    def _report_chip_transport_failure(self, reason: str) -> None:
+        """把筹码接口的传输层失败上报给筹码熔断器（上报失败不得影响主流程）。
+
+        为什么要在 fetcher 内部上报：ak.stock_cyq_em 的异常会被 get_chip_distribution
+        吞成 None 返回，DataFetcherManager 拿不到异常，只能走 record_inconclusive——
+        而它在 CLOSED 态是空操作，于是熔断器永远触发不了，每次请求都要白等一整个硬超时
+        （历史故障：几乎每次筹码都耗时 ~3.1s 才降级回本地估算）。
+        熔断器 key 必须与 DataFetcherManager.get_chip_distribution 的生成规则一致：
+        f"{fetcher.name.replace('Fetcher', '').lower()}_chip"。
+        """
+        try:
+            from .realtime_types import get_chip_circuit_breaker
+
+            source_key = f"{self.name.replace('Fetcher', '').lower()}_chip"
+            get_chip_circuit_breaker().record_failure(source_key, reason)
+        except Exception:  # noqa: BLE001 - 熔断器上报失败绝不能影响筹码主流程
+            logger.debug("[筹码分布] 筹码熔断器上报失败（忽略）", exc_info=True)
+
     def get_chip_distribution(self, stock_code: str) -> Optional[ChipDistribution]:
         """
         获取筹码分布数据
@@ -1567,7 +1652,9 @@ class AkshareFetcher(BaseFetcher):
         try:
             # 防封禁策略
             self._set_random_user_agent()
-            self._enforce_rate_limit()
+            # 筹码接口每次分析只调用一次，且东财 stock_cyq_em 常被风控快速拒绝；
+            # 这里用轻量节流替代默认 random_sleep(2~5s)，避免每次分析白等 2~5 秒
+            self._enforce_realtime_rate_limit()
 
             logger.info(f"[API调用] ak.stock_cyq_em(symbol={stock_code}) 获取筹码分布...")
             import threading as _threading
@@ -1616,6 +1703,12 @@ class AkshareFetcher(BaseFetcher):
 
             if df is None or df.empty:
                 logger.warning(f"[API返回] ak.stock_cyq_em 返回空数据或最终失败, 耗时 {api_elapsed:.2f}s, error: {last_error}")
+                if last_error:
+                    # 传输层失败（硬超时 / 连接被风控秒断）：主动上报筹码熔断器，
+                    # 连续失败达阈值后直接跳过远端、走本地估算，避免每次白等硬超时。
+                    # last_error 为 None 表示接口正常返回了空表（如新上市无筹码数据），
+                    # 这种情况不计入熔断，避免误伤。
+                    self._report_chip_transport_failure(str(last_error))
                 return None
 
             logger.info(f"[API返回] ak.stock_cyq_em 成功: 返回 {len(df)} 天数据, 耗时 {api_elapsed:.2f}s")

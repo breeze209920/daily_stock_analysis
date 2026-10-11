@@ -5,6 +5,7 @@ from huggingface_hub import PyTorchModelHubMixin
 from tqdm import trange
 
 from .module import *
+from ..ohlc_guard import _enforce_price_ohlc, _enforce_sample_ohlc
 
 
 class KronosTokenizer(nn.Module, PyTorchModelHubMixin):
@@ -563,7 +564,7 @@ class KronosPredictor:
         preds = preds * (x_std + 1e-5) + x_mean
 
         pred_df = pd.DataFrame(preds, columns=self.price_cols + [self.vol_col, self.amt_vol], index=y_timestamp)
-        return pred_df
+        return _enforce_price_ohlc(pred_df)
 
 
     def predict_with_uncertainty(self, df, x_timestamp, y_timestamp, pred_len, T=1.0, top_k=0, top_p=0.9, sample_count=5, verbose=True):
@@ -630,6 +631,7 @@ class KronosPredictor:
         # (batch=1, sample_count, pred_len, feat)
         samples = samples[0]
         samples = samples * (x_std + 1e-5) + x_mean
+        samples = _enforce_sample_ohlc(samples)
 
         point = np.median(samples, axis=0)
         mean = np.mean(samples, axis=0)
@@ -637,8 +639,8 @@ class KronosPredictor:
 
         columns = self.price_cols + [self.vol_col, self.amt_vol]
         return {
-            "point": pd.DataFrame(point, columns=columns, index=y_timestamp),
-            "mean": pd.DataFrame(mean, columns=columns, index=y_timestamp),
+            "point": _enforce_price_ohlc(pd.DataFrame(point, columns=columns, index=y_timestamp)),
+            "mean": _enforce_price_ohlc(pd.DataFrame(mean, columns=columns, index=y_timestamp)),
             "std": pd.DataFrame(std, columns=columns, index=y_timestamp),
             "samples": samples,
         }

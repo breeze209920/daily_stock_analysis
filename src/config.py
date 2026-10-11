@@ -633,6 +633,43 @@ def normalize_agent_litellm_model(
     return normalized_model
 
 
+def normalize_agent_litellm_fallbacks(
+    raw: str,
+    configured_models: Optional[set[str]] = None,
+) -> List[str]:
+    """Parse and normalize AGENT_LITELLM_FALLBACK_MODELS (comma-separated)."""
+    normalized_models: List[str] = []
+    for item in (raw or "").split(","):
+        if not item.strip():
+            continue
+        normalized = normalize_agent_litellm_model(item, configured_models=configured_models)
+        if normalized:
+            normalized_models.append(normalized)
+    return normalized_models
+
+
+def get_effective_agent_fallback_models(config: "Config") -> List[str]:
+    """Return the effective Agent fallback list.
+
+    优先使用 Agent 专属的 ``AGENT_LITELLM_FALLBACK_MODELS``；未配置时继承全局
+    ``LITELLM_FALLBACK_MODELS``，保持既有行为不变。
+    """
+    agent_fallbacks = getattr(config, "agent_litellm_fallback_models", None)
+    if isinstance(agent_fallbacks, (list, tuple)) and agent_fallbacks:
+        return [str(model).strip() for model in agent_fallbacks if str(model or "").strip()]
+    return [
+        str(model).strip()
+        for model in (getattr(config, "litellm_fallback_models", []) or [])
+        if str(model or "").strip()
+    ]
+
+
+def is_agent_fallback_explicit(config: "Config") -> bool:
+    """Whether ``AGENT_LITELLM_FALLBACK_MODELS`` was explicitly configured."""
+    agent_fallbacks = getattr(config, "agent_litellm_fallback_models", None)
+    return isinstance(agent_fallbacks, (list, tuple)) and bool(agent_fallbacks)
+
+
 def get_effective_agent_primary_model(config: "Config") -> str:
     """Return the effective Agent primary model with fallback inheritance."""
     configured_router_models = set(
@@ -648,13 +685,11 @@ def get_effective_agent_primary_model(config: "Config") -> str:
 
 
 def get_effective_agent_models_to_try(config: "Config") -> List[str]:
-    """Return Agent model try-order: primary + global fallbacks (deduped)."""
+    """Return Agent model try-order: agent primary + agent fallbacks (deduped)."""
     configured_router_models = set(
         get_configured_llm_models(getattr(config, "llm_model_list", []) or [])
     )
-    raw_models = [get_effective_agent_primary_model(config)] + (
-        getattr(config, "litellm_fallback_models", []) or []
-    )
+    raw_models = [get_effective_agent_primary_model(config)] + get_effective_agent_fallback_models(config)
     seen = set()
     ordered_models: List[str] = []
     for model in raw_models:
@@ -865,6 +900,7 @@ class Config:
     kronos_top_p: float = 0.9
     kronos_sample_count: int = 3  # 默认多次采样取中位数，输出经验置信区间
     agent_litellm_model: str = ""  # Optional Agent-only primary model; empty inherits LITELLM_MODEL
+    agent_litellm_fallback_models: List[str] = field(default_factory=list)  # Optional Agent-only fallbacks; empty inherits LITELLM_FALLBACK_MODELS
     agent_mode: bool = False
     _agent_mode_explicit: bool = False  # True when AGENT_MODE was explicitly set in env
     agent_max_steps: int = AGENT_MAX_STEPS_DEFAULT
@@ -1560,6 +1596,10 @@ class Config:
             os.getenv('AGENT_LITELLM_MODEL', ''),
             configured_models=set(get_configured_llm_models(llm_model_list)),
         )
+        agent_litellm_fallback_models = normalize_agent_litellm_fallbacks(
+            os.getenv('AGENT_LITELLM_FALLBACK_MODELS', ''),
+            configured_models=set(get_configured_llm_models(llm_model_list)),
+        )
         agent_context_compression_profile = normalize_agent_context_compression_profile(
             os.getenv('AGENT_CONTEXT_COMPRESSION_PROFILE')
         )
@@ -1819,6 +1859,7 @@ class Config:
             bias_threshold=parse_env_float(os.getenv('BIAS_THRESHOLD'), 5.0, field_name='BIAS_THRESHOLD', minimum=1.0),
             agent_generation_backend=agent_generation_backend,
             agent_litellm_model=agent_litellm_model,
+            agent_litellm_fallback_models=agent_litellm_fallback_models,
             agent_mode=os.getenv('AGENT_MODE', 'false').lower() == 'true',
             _agent_mode_explicit=os.getenv('AGENT_MODE') is not None,
             agent_max_steps=parse_env_int(
@@ -3251,6 +3292,56 @@ class Config:
                         f"{', '.join(invalid_fallbacks[:3])}"
                     ),
                     field="LITELLM_FALLBACK_MODELS",
+                ))
+
+            # Agent 专属备选模型（AGENT_LITELLM_FALLBACK_MODELS）：仅校验显式配置项，
+            # 未配置时继承全局 LITELLM_FALLBACK_MODELS（上面已校验）。
+            agent_fallback_models = [
+                model for model in (self.agent_litellm_fallback_models or []) if model
+            ]
+            mixed_agent_fallbacks = [
+                model for model in agent_fallback_models
+                if route_deployment_origins(self.llm_model_list, model).is_mixed
+            ]
+            if mixed_agent_fallbacks:
+                issues.append(ConfigIssue(
+                    severity="error",
+                    message=(
+                        "Hermes/non-Hermes mixed generation routes are not supported as Agent fallback models in Phase 3: "
+                        f"{', '.join(mixed_agent_fallbacks[:3])}"
+                    ),
+                    field="AGENT_LITELLM_FALLBACK_MODELS",
+                    code="mixed_hermes_route_unsupported",
+                ))
+
+            hermes_agent_fallbacks = [
+                model for model in agent_fallback_models
+                if route_deployment_origins(self.llm_model_list, model).is_hermes_only
+            ]
+            if hermes_agent_fallbacks:
+                issues.append(ConfigIssue(
+                    severity="error",
+                    message=(
+                        "Hermes-only route 不能作为 Agent 备选模型（Agent 运行时会自动过滤）："
+                        f"{', '.join(hermes_agent_fallbacks[:3])}"
+                    ),
+                    field="AGENT_LITELLM_FALLBACK_MODELS",
+                    code="hermes_agent_fallback_unsupported",
+                ))
+
+            invalid_agent_fallbacks = [
+                model for model in agent_fallback_models
+                if not _matches_exact_route(model, available_router_model_set)
+                and not _uses_direct_env_provider(model)
+            ]
+            if invalid_agent_fallbacks:
+                issues.append(ConfigIssue(
+                    severity="warning",
+                    message=(
+                        "Agent 备选模型中包含未在当前渠道或高级模型路由配置中声明的模型："
+                        f"{', '.join(invalid_agent_fallbacks[:3])}"
+                    ),
+                    field="AGENT_LITELLM_FALLBACK_MODELS",
                 ))
 
             if (

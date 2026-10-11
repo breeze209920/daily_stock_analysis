@@ -1,0 +1,122 @@
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import type { ForecastSummary } from '../../../types/analysis';
+import { KronosNextDayProjection } from '../KronosNextDayProjection';
+
+/** 面板已展示的次日 OHLC（大连圣亚 600593 的线上样例）。 */
+const baseSummary: ForecastSummary = {
+  lastClose: 48.97,
+  nextDayOpen: 48.45,
+  nextDayHigh: 50.28,
+  nextDayLow: 48.1,
+  nextDayClose: 48.81,
+  nextDayChangePct: -0.33,
+};
+
+/**
+ * 「波动超出模型区间」提示的渲染契约（服务端判定见
+ * src/services/kronos/service.py 的 AMPLITUDE_RISK_RATIO）。
+ *
+ * 提示是**有证据才打扰**：必须同时满足
+ *   ① summary.nextDayRangeRisk === 'high'（服务端已判定模型区间窄于该股近期实际振幅）
+ *   ② 近 20 日振幅与预测振幅两个字段都有值（提示要带出真实数字，不能只说"有风险"）
+ * 任一不满足都不渲染 —— 因此下面的用例里"不展示"占三例，它们防的是误报与空提示。
+ */
+describe('KronosNextDayProjection 高波动提示', () => {
+  it('nextDayRangeRisk=high 时展示「波动超出模型区间」，并带上两个振幅与倍数', () => {
+    render(
+      <KronosNextDayProjection
+        summary={{
+          ...baseSummary,
+          nextDayRangeRisk: 'high',
+          nextDayRecentAmplitudePct: 7.38,
+          nextDayPredAmplitudePct: 3.91,
+          nextDayAmplitudeRatio: 1.89,
+        }}
+      />,
+    );
+
+    // 除文案外还要断言两个活数据与倍数：提示必须给出"为什么说它波动超出区间"的依据
+    const hint = screen.getByTestId('kronos-amplitude-risk-hint');
+    expect(hint).toBeInTheDocument();
+    expect(hint.textContent).toContain('波动超出模型区间');
+    expect(hint.textContent).toContain('7.38%');
+    expect(hint.textContent).toContain('3.91%');
+    expect(hint.textContent).toContain('1.9 倍');
+    expect(hint.textContent).toContain('容易被实际影线击穿');
+  });
+
+  it('nextDayRangeRisk=normal 时不展示提示', () => {
+    // normal = 预测区间已覆盖该股近期实际波动，此时提示属于误报
+    render(
+      <KronosNextDayProjection
+        summary={{
+          ...baseSummary,
+          nextDayRangeRisk: 'normal',
+          nextDayRecentAmplitudePct: 3.0,
+          nextDayPredAmplitudePct: 3.9,
+          nextDayAmplitudeRatio: 0.77,
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId('kronos-amplitude-risk-hint')).not.toBeInTheDocument();
+  });
+
+  it('缺风险字段（旧数据 / 确定性兜底引擎）时不展示提示', () => {
+    // 这两个振幅字段是 2026-10-08 新增的：此前生成的报告 payload 里没有它们，
+    // 确定性兜底引擎在拿不到历史 K 线时也会给出 None → 都按"不展示"处理
+    render(<KronosNextDayProjection summary={baseSummary} />);
+
+    expect(screen.queryByTestId('kronos-amplitude-risk-hint')).not.toBeInTheDocument();
+  });
+
+  it('risk=high 但振幅字段缺失时不展示（避免出现没有数据的提示）', () => {
+    // 字段齐备性守卫：只判 risk 会让提示退化成一句没有数字的空话
+    render(<KronosNextDayProjection summary={{ ...baseSummary, nextDayRangeRisk: 'high' }} />);
+
+    expect(screen.queryByTestId('kronos-amplitude-risk-hint')).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * 「盘中降级（锚点过期）」提示的渲染契约。
+ *
+ * 成因：盘中 require_intraday=True 本应走联网分支注入当日实时 bar，但 6 个数据源全失败时
+ * _prepare_history_df 会**静默回退仓库**，锚点停在上一交易日 —— 这正是
+ * 「开盘预测比实际高很多」的成因（实测 600641 2026-10-09 13:38：锚点 10-08 收 45.32，
+ * 次日实际开 44.20）。因此必须显式告知，且此类结果不写入预测台账。
+ */
+describe('KronosNextDayProjection 盘中降级提示', () => {
+  it('dataFreshness.intradayDegraded=true 时展示降级提示，并改写数据状态文案', () => {
+    render(
+      <KronosNextDayProjection
+        summary={{
+          ...baseSummary,
+          dataFreshness: { marketPhase: 'intraday', intradayDegraded: true, asOfDate: '2026-10-08' },
+        }}
+        asOfDate="2026-10-08"
+      />,
+    );
+
+    const hint = screen.getByTestId('kronos-intraday-degraded-hint');
+    expect(hint).toBeInTheDocument();
+    expect(hint.textContent).toContain('本次为降级预测');
+    expect(hint.textContent).toContain('不计入预测台账');
+    // 状态文案必须改为「取数失败」：绝不能在锚点过期时还说成「已含当日实时行情」
+    expect(screen.getByText('盘中实时取数失败，锚点已回落至上一交易日收盘')).toBeInTheDocument();
+    expect(screen.queryByText('盘中，已含当日实时行情（未收盘）')).not.toBeInTheDocument();
+  });
+
+  it('未降级时不展示降级提示，保留原有的盘中乐观文案', () => {
+    render(
+      <KronosNextDayProjection
+        summary={{ ...baseSummary, dataFreshness: { marketPhase: 'intraday' } }}
+      />,
+    );
+
+    expect(screen.queryByTestId('kronos-intraday-degraded-hint')).not.toBeInTheDocument();
+    expect(screen.getByText('盘中，已含当日实时行情（未收盘）')).toBeInTheDocument();
+  });
+});

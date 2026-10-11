@@ -10,7 +10,7 @@ from concurrent.futures import Future
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 _ORIGINAL_ENVIRON = dict(os.environ)
 _MODULE_TEMP_DIR = tempfile.TemporaryDirectory()
@@ -1474,6 +1474,42 @@ class AnalysisApiContractTestCase(unittest.TestCase):
         self.assertEqual(report.strategy.stop_loss, "9.5")
         self.assertEqual(report.strategy.take_profit, "11.6")
 
+    def test_build_analysis_report_preserves_raw_and_derives_missing_strategy_fields(self) -> None:
+        if _build_analysis_report is None:
+            self.skipTest("analysis endpoint helpers unavailable in this environment")
+
+        report = _build_analysis_report(
+            report_data={
+                "meta": {"current_price": 100},
+                "summary": {},
+                "strategy": {
+                    "ideal_buy": "98-99元附近",
+                    "secondary_buy": None,
+                    "stop_loss": "",
+                    "take_profit": None,
+                },
+                "details": {
+                    "raw_result": {
+                        "dashboard": {
+                            "trend_data": {"atr": 2, "ma20": 95},
+                        },
+                        "support_levels": [95, 98],
+                        "resistance_levels": [105, 110],
+                    },
+                },
+            },
+            query_id="q1",
+            stock_code="600519",
+            stock_name="贵州茅台",
+            context_snapshot=None,
+            fallback_fundamental_payload=None,
+        )
+
+        self.assertEqual(report.strategy.ideal_buy, "98-99元附近")
+        self.assertEqual(report.strategy.secondary_buy, "95.0")
+        self.assertEqual(report.strategy.stop_loss, "95.0")
+        self.assertEqual(report.strategy.take_profit, "105.0")
+
     def test_build_analysis_report_extracts_related_board_fields_from_snapshot(self) -> None:
         if _build_analysis_report is None:
             self.skipTest("analysis endpoint helpers unavailable in this environment")
@@ -2419,6 +2455,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             analysis_phase="auto",
             force_refresh=False,
             notify=True,
+            config=ANY,
         )
 
     def test_trigger_analysis_resolves_bare_code_from_stock_index_before_default_market(self) -> None:
@@ -2458,6 +2495,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             analysis_phase="auto",
             force_refresh=False,
             notify=True,
+            config=ANY,
         )
 
     def test_trigger_analysis_resolves_bare_4_digit_jp_code_before_name_resolution(self) -> None:
@@ -2498,6 +2536,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             analysis_phase="auto",
             force_refresh=False,
             notify=True,
+            config=ANY,
         )
 
     def test_trigger_analysis_accepts_camel_case_report_language_alias(self) -> None:
@@ -2533,6 +2572,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             force_refresh=False,
             notify=True,
             report_language="en",
+            config=ANY,
         )
 
     def test_trigger_analysis_async_passes_and_returns_analysis_phase(self) -> None:
@@ -2576,6 +2616,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             analysis_phase="intraday",
             force_refresh=False,
             notify=True,
+            config=ANY,
         )
 
     def test_trigger_analysis_accepts_hk_suffix_code_from_autocomplete(self) -> None:
@@ -2613,6 +2654,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             analysis_phase="auto",
             force_refresh=False,
             notify=True,
+            config=ANY,
         )
 
     def test_trigger_analysis_accepts_bse_suffix_code_from_autocomplete(self) -> None:
@@ -2651,6 +2693,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             analysis_phase="auto",
             force_refresh=False,
             notify=True,
+            config=ANY,
         )
 
     def test_trigger_analysis_rejects_non_bse_code_with_bj_exchange_hint(self) -> None:
@@ -2720,6 +2763,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             analysis_phase="auto",
             force_refresh=False,
             notify=True,
+            config=ANY,
         )
 
     def test_trigger_analysis_allows_stock_names_with_star_and_hyphen(self) -> None:
@@ -2757,6 +2801,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             analysis_phase="auto",
             force_refresh=False,
             notify=True,
+            config=ANY,
         )
 
     def test_trigger_analysis_accepts_resolvable_free_text_input(self) -> None:
@@ -2794,6 +2839,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             analysis_phase="auto",
             force_refresh=False,
             notify=True,
+            config=ANY,
         )
 
     def test_trigger_analysis_preserves_batch_metadata(self) -> None:
@@ -2830,6 +2876,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             analysis_phase="auto",
             force_refresh=False,
             notify=True,
+            config=ANY,
         )
 
     def test_trigger_analysis_rejects_cross_request_duplicate_for_equivalent_code_shapes(self) -> None:
@@ -2924,6 +2971,7 @@ class AnalysisApiContractTestCase(unittest.TestCase):
             analysis_phase="auto",
             force_refresh=False,
             notify=True,
+            config=ANY,
         )
 
     def test_spa_fallback_returns_json_404_for_bare_api_path(self) -> None:
@@ -3145,8 +3193,7 @@ class BatchTaskQueueContractTestCase(unittest.TestCase):
         self.assertEqual(accepted[0].portfolio_context["quantity"], 100)
         self.assertEqual(accepted[0].copy().portfolio_context["quantity"], 100)
         self.assertEqual(accepted[0].skills, ["growth_quality"])
-        self.assertIs(executor.calls[0][1][5], accepted[0].skills)
-        self.assertIsNone(executor.calls[0][1][6])
+        self.assertEqual(executor.calls[0][1], ())
 
         service_instance = MagicMock()
         service_instance.analyze_stock.return_value = {"stock_name": "贵州茅台"}

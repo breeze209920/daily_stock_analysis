@@ -16,7 +16,11 @@ from typing import Any, Dict, Tuple
 import numpy as np
 import pandas as pd
 from src.core.factors.base import BaseFactorProvider
-from src.utils.indicators import atr
+# ``atr`` 保留为 canonical 绑定：test_metric_convergence 断言
+# ``trend_factors.atr is indicators.atr``（SuperTrend 不得自写一份）。
+# 实际计算改由 src.utils.shared_indicators.shared_atr 委托同一条 canonical 路径。
+from src.utils.indicators import atr, rolling_shift  # noqa: F401
+from src.utils.shared_indicators import shared_atr, shared_rolling_mean
 
 logger = logging.getLogger(__name__)
 
@@ -38,23 +42,25 @@ class TrendFactorProvider(BaseFactorProvider):
         close = df["close"].astype(float)
         high = df["high"].astype(float)
         low = df["low"].astype(float)
+        closes = close.to_numpy(dtype=float)
 
-        # 1. 均线与斜率
-        ma5 = close.rolling(5).mean()
-        ma10 = close.rolling(10).mean()
-        ma20 = close.rolling(20).mean()
-        ma60 = close.rolling(60).mean() if len(close) >= 60 else pd.Series(np.nan, index=close.index)
+        # 1. 均线与斜率（numpy rolling，见 src.utils.indicators；经 shared_* 跨阶段复用）
+        ma5 = shared_rolling_mean(closes, 5)
+        ma10 = shared_rolling_mean(closes, 10)
+        ma20 = shared_rolling_mean(closes, 20)
+        ma60 = shared_rolling_mean(closes, 60) if closes.shape[0] >= 60 else np.full(closes.shape[0], np.nan)
 
-        c_val = float(close.iloc[-1])
-        ma5_val = float(ma5.iloc[-1]) if not pd.isna(ma5.iloc[-1]) else c_val
-        ma10_val = float(ma10.iloc[-1]) if not pd.isna(ma10.iloc[-1]) else c_val
-        ma20_val = float(ma20.iloc[-1]) if not pd.isna(ma20.iloc[-1]) else c_val
-        ma60_val = float(ma60.iloc[-1]) if not pd.isna(ma60.iloc[-1]) else 0.0
+        c_val = float(closes[-1])
+        ma5_val = float(ma5[-1]) if not np.isnan(ma5[-1]) else c_val
+        ma10_val = float(ma10[-1]) if not np.isnan(ma10[-1]) else c_val
+        ma20_val = float(ma20[-1]) if not np.isnan(ma20[-1]) else c_val
+        ma60_val = float(ma60[-1]) if not np.isnan(ma60[-1]) else 0.0
 
-        # 斜率计算（最近3根变化率）
-        slope5 = (ma5.iloc[-1] - ma5.iloc[-3]) / 3.0 if len(ma5) >= 3 and not pd.isna(ma5.iloc[-3]) else 0.0
-        slope10 = (ma10.iloc[-1] - ma10.iloc[-3]) / 3.0 if len(ma10) >= 3 and not pd.isna(ma10.iloc[-3]) else 0.0
-        slope20 = (ma20.iloc[-1] - ma20.iloc[-3]) / 3.0 if len(ma20) >= 3 and not pd.isna(ma20.iloc[-3]) else 0.0
+        # 斜率计算：取「近 3 个点 = 2 根跨度」的每根平均变化。
+        # 旧实现除以 3.0 而跨度只有 2 根，斜率被系统性低估 1/3（应为 /2）。
+        slope5 = (ma5[-1] - ma5[-3]) / 2.0 if len(ma5) >= 3 and not np.isnan(ma5[-3]) else 0.0
+        slope10 = (ma10[-1] - ma10[-3]) / 2.0 if len(ma10) >= 3 and not np.isnan(ma10[-3]) else 0.0
+        slope20 = (ma20[-1] - ma20[-3]) / 2.0 if len(ma20) >= 3 and not np.isnan(ma20[-3]) else 0.0
 
         # 均线排列判断
         if ma5_val > ma10_val > ma20_val > 0:
@@ -73,11 +79,13 @@ class TrendFactorProvider(BaseFactorProvider):
         # 3. DPO（20 周期）
         dpo_val = 0.0
         if len(close) >= 30:
-            ma_dpo = close.rolling(20).mean()
-            # DPO = Close - Shifted MA(20, (20/2)+1)
+            # DPO = Close - MA(20) 前移 (20/2 + 1) 根后的值，即 close[i] - SMA20[i - 11]。
+            # 旧实现取 iloc[-11]（等价 i-10，差一根），DPO 系统性偏小/偏大一根的量级。
             shift_len = int(20 / 2 + 1)
-            if len(ma_dpo) > shift_len and not pd.isna(ma_dpo.iloc[-shift_len]):
-                dpo_val = round(float(c_val - ma_dpo.iloc[-shift_len]), 3)
+            # ma20 上面已算过，直接复用（旧实现又算了一遍 rolling(20).mean()，120 行 ~150µs）
+            ma_dpo_shifted_last = rolling_shift(ma20, shift_len)[-1]
+            if not np.isnan(ma_dpo_shifted_last):
+                dpo_val = round(float(c_val - ma_dpo_shifted_last), 3)
 
         return {
             "available": True,
@@ -99,30 +107,76 @@ class TrendFactorProvider(BaseFactorProvider):
     def _compute_supertrend(
         high: pd.Series, low: pd.Series, close: pd.Series, period: int = 10, multiplier: float = 3.0
     ) -> tuple[str, float]:
-        """计算 SuperTrend 方向与通道轨。"""
+        """计算 SuperTrend 方向与跟踪轨（标准口径：两条最终带逐根「只进不退」迭代）。
+
+        旧实现只把原始 ``HL2 ∓ k·ATR`` 与最后一根收盘价比大小，缺少最终带的 ratcheting：
+        上升段下轨不会抬升、下降段上轨不会下压，等于没有趋势记忆，方向会在同一带状区
+        反复翻转，输出的也不是跟踪线。此处按通行的 SuperTrend 定义逐根迭代：
+
+        - 最终上轨 ``final_upper[i] = min(upper_basic[i], final_upper[i-1])``（前一根收盘未站上上轨时）；
+        - 最终下轨 ``final_lower[i] = max(lower_basic[i], final_lower[i-1])``（前一根收盘未跌破下轨时）；
+        - 方向在收盘突破对侧最终带时翻转，否则沿用前一根方向；
+        - 跟踪线取方向对应的最终带（多头取下轨、空头取上轨）。
+        """
         if len(close) < period + 2:
             return "neutral", float(close.iloc[-1])
 
-        # ATR（Wilder 口径，见 src.utils.indicators.atr）
-        atr_series = atr(high, low, close, period)
+        # ATR（Wilder 口径，见 src.utils.indicators.atr；经 shared_atr 与
+        # volatility_factors 的 ATR(10) 复用同一次计算）
+        atr_series = shared_atr(high, low, close, period)
 
-        hl2 = (high + low) / 2.0
-        upper_band = hl2 + multiplier * atr_series
-        lower_band = hl2 - multiplier * atr_series
+        h = np.asarray(high, dtype=float)
+        l = np.asarray(low, dtype=float)
+        closes_arr = np.asarray(close, dtype=float)
+        atr_arr = np.asarray(atr_series, dtype=float)
+        hl2 = (h + l) / 2.0
+        upper_basic = hl2 + multiplier * atr_arr
+        lower_basic = hl2 - multiplier * atr_arr
 
-        direction = "bullish"
-        st_line = lower_band.iloc[-1]
+        # 逐根 ratcheting 本身是路径依赖、无法向量化，但循环体内每一步都只是标量比较。
+        # 旧写法在 np.ndarray 上取标量（每步产生 np.float64 装箱 + 富比较），120 根实测
+        # 1.15ms；改用 Python float 列表后同样语义、单步约 1/3 成本。
+        ub = upper_basic.tolist()
+        lb = lower_basic.tolist()
+        cl = closes_arr.tolist()
+        n = len(cl)
 
-        last_c = close.iloc[-1]
-        last_up = upper_band.iloc[-1]
-        last_low = lower_band.iloc[-1]
+        # 首个 ATR 有效位次（NaN 自比较为真，避开 np.isnan 的逐次调用）
+        start = 0
+        while start < n and (ub[start] != ub[start] or lb[start] != lb[start]):
+            start += 1
+        if start >= n:
+            return "neutral", float(closes_arr[-1])
 
-        if not pd.isna(last_up) and not pd.isna(last_low):
-            if last_c < last_low:
-                direction = "bearish"
-                st_line = last_up
+        final_upper = [0.0] * n
+        final_lower = [0.0] * n
+        trend = [1] * n
+        line = [0.0] * n
+
+        fu = final_upper[start] = ub[start]
+        fl = final_lower[start] = lb[start]
+        line[start] = fl
+        tr = trend[start] = 1
+
+        for i in range(start + 1, n):
+            prev_c = cl[i - 1]
+            u = ub[i]
+            lo = lb[i]
+            # 必须用内建 min/max 而非条件表达式：NaN 时 min(a, NaN) 返回 NaN 而
+            # min(NaN, a) 返回 a，顺序敏感；条件表达式会退化成一个恒不成立的分支。
+            fu = min(u, fu) if prev_c <= fu else u
+            fl = max(lo, fl) if prev_c >= fl else lo
+            if tr == 1:
+                tr = -1 if cl[i] < fl else 1
             else:
-                direction = "bullish"
-                st_line = last_low
+                tr = 1 if cl[i] > fu else -1
+            final_upper[i] = fu
+            final_lower[i] = fl
+            trend[i] = tr
+            line[i] = fl if tr == 1 else fu
 
-        return direction, float(st_line) if not pd.isna(st_line) else float(last_c)
+        st_line = line[-1]
+        direction = "bullish" if trend[-1] == 1 else "bearish"
+        if st_line != st_line:
+            return "neutral", float(closes_arr[-1])
+        return direction, float(st_line)

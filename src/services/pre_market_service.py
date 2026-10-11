@@ -239,11 +239,20 @@ class PreMarketAnalysisService:
                 logger.warning("[PreMarket] 获取 %s 指数失败: %s", region, exc)
                 return []
 
-        for region, _meta in INDEX_GROUPS.items():
+        for region, meta in INDEX_GROUPS.items():
             if region == "eu":
-                collected[region] = self._fetch_european_indices()
+                rows = self._fetch_european_indices()
             else:
-                collected[region] = _fetch(region)
+                rows = _fetch(region)
+            # 按分组白名单过滤：数据源的 us 区域会额外带出 VIX 恐慌指数等非成分行，
+            # 若不按 INDEX_GROUPS[region]["indices"] 过滤就会被等权平均进「隔夜美股」，
+            # 把组均值符号拉反（实测三大指数 -0.64/-0.82/-1.04 全跌，混入 VIX +4.20 后
+            # 组均值变成 +0.52，global_score 与风险姿态随之反转）。顺带固定输出顺序。
+            allow = meta.get("indices") or []
+            if allow:
+                picked = {str(r.get("code") or "").upper(): r for r in rows}
+                rows = [picked[c] for c in allow if c in picked]
+            collected[region] = rows
         return collected
 
     def _fetch_european_indices(self) -> List[Dict[str, Any]]:

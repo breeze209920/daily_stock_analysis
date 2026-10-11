@@ -24,9 +24,14 @@ from src.nodes.data_sync.collector.types import CollectResult
 
 from .sources import (
     CLSSource,
+    EastMoneySource,
     GovSource,
+    Jin10Source,
+    JuejinSource,
     MIITSource,
     ThePaperSource,
+    WallstreetcnSource,
+    XueqiuSource,
 )
 
 
@@ -40,16 +45,21 @@ class _MultiSourceNewsCollector(BaseNewsCollector):
     SOURCE_CLASSES: Dict[str, Type[BaseSource]] = {
         # 财经快讯 (高频)
         "cls": CLSSource,
-        # "wallstreetcn": WallstreetcnSource,
-        # "jin10": Jin10Source,
+        # 2026-10-08：以下 5 个源此前被注释，但 SOURCE_GROUPS 仍引用其 id，导致
+        # finance_flash / finance_discuss 两组采集时只报 "Unknown source"、实际空转，
+        # news 集合因此只有政策/综合类资讯、没有任何带个股代码的财经资讯，
+        # 个股预测的资讯维度（news_count/news_impact）恒为 0。
+        # 实测这 5 个源可用（华尔街见闻 61 / 金十 49 / 雪球 30 / 东财 50 / 掘金 40 条）。
+        "wallstreetcn": WallstreetcnSource,
+        "jin10": Jin10Source,
         # 财经讨论 (中频)
-        # "xueqiu": XueqiuSource,
-        # "eastmoney": EastMoneySource,
+        "xueqiu": XueqiuSource,
+        "eastmoney": EastMoneySource,
         # 政策文件 (低频)
         "miit": MIITSource,
         "gov": GovSource,
         # 科技/综合 (中频)
-        # "juejin": JuejinSource,
+        "juejin": JuejinSource,
         "thepaper": ThePaperSource,
     }
 

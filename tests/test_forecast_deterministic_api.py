@@ -130,7 +130,15 @@ class TestIsKronosDependencyMissing:
         assert not _is_kronos_dependency_missing("无法获取 600519 的历史数据")
 
 
-def test_deterministic_next_day_judgment_uses_calibrated_action() -> None:
+def test_deterministic_next_day_judgment_neutralizes_trading_semantics() -> None:
+    """方向 / 上涨概率 / 动作 / 引擎评分 于 2026-10-07 从 AI 综合趋势判定中下线。
+
+    见 api/v1/endpoints/analysis.py 的
+    ENABLE_NEXT_DAY_TRADING_SEMANTICS_IN_JUDGMENT 与 ENABLE_ENGINE_SIGNAL_IN_JUDGMENT。
+    本用例固化「核心结论中性化 + 方向/上涨概率/引擎评分不再出现 + 量化驱动力保留」的现状；
+    若把这两个开关置回 True，应同步恢复对「震荡观望」「Kronos 下一交易日方向偏弱」
+    「上涨概率 28%」「引擎评分 38 / 动作 观望」的断言。
+    """
     text = _build_deterministic_forecast_judgment(
         {
             "next_day_action_label": "震荡观望",
@@ -145,10 +153,20 @@ def test_deterministic_next_day_judgment_uses_calibrated_action() -> None:
         },
         engine_signal={"score": 38, "action_cn": "观望"},
     )
-    assert "震荡观望" in text
+    # 已下线：动作标签、动作依据、方向标签、上涨概率
+    assert "震荡观望" not in text
+    assert "模型偏弱但技术共识不足" not in text
+    assert "Kronos 下一交易日方向" not in text
+    assert "上涨概率" not in text
+    # 中性核心结论
+    assert "1 日回测无预测力" in text
+    # 保留的量化驱动力
     assert "预测涨跌幅 -1.20%" in text
     assert "技术共识 32 分" in text
     assert "原始极值路径已按技术共识收敛" in text
+    # 引擎评分 / 动作 已于 2026-10-07 下线（见 ENABLE_ENGINE_SIGNAL_IN_JUDGMENT）
+    assert "引擎评分" not in text
+    assert "动作 观望" not in text
 
 
 def test_forecast_reuses_precomputed_engine_signal() -> None:
@@ -196,8 +214,11 @@ def test_forecast_reuses_precomputed_engine_signal() -> None:
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
+    # engine_signal 数据本身仍保留在响应中（前端另经 /engine-signals 独立消费），
+    # 但已于 2026-10-07 不再写入 ai_judgment 正文（见 ENABLE_ENGINE_SIGNAL_IN_JUDGMENT）。
     assert body["engine_signal"]["score"] == 88.0
-    assert "引擎评分 88.0 / 动作 买入" in body["ai_judgment"]
+    assert "引擎评分" not in body["ai_judgment"]
+    assert "动作 买入" not in body["ai_judgment"]
 
 
 def test_forecast_falls_back_to_deterministic() -> None:
@@ -303,9 +324,12 @@ def test_forecast_ai_judgment_generated_via_analyzer_backend() -> None:
     assert "短线看涨" in resp.json()["ai_judgment"]
 
 
-def test_forecast_ma5_strategy_referenced_with_direct_action_requirement() -> None:
-    """回归：前端 MA5 参数快照注入 LLM 综合趋势判定，作为辅助参考；
-    结论必须直接给出『逢低买入（低吸）/逢高抛出（高抛）/观望』，禁止『方向偏多』等模糊表述。
+def test_forecast_ma5_strategy_referenced_without_action_requirement() -> None:
+    """回归：前端 MA5 参数快照仍注入 LLM 综合趋势判定，作为辅助参考。
+
+    但「引擎评分 / 动作」与「结论必须给出逢低买入/逢高抛出/观望」的强制要求
+    已于 2026-10-07 下线（见 ENABLE_ENGINE_SIGNAL_IN_JUDGMENT 与
+    ENABLE_NEXT_DAY_TRADING_SEMANTICS_IN_JUDGMENT）。
     """
     if create_app is None:  # pragma: no cover
         return
@@ -348,11 +372,16 @@ def test_forecast_ma5_strategy_referenced_with_direct_action_requirement() -> No
             },
         })
     assert resp.status_code == 200, resp.text
-    assert "逢低买入" in resp.json()["ai_judgment"]
+    assert "逢低买入" in resp.json()["ai_judgment"]  # mock LLM 文本原样透传
     prompt = captured["prompt"]
     assert "MA5 参数参考" in prompt
     assert "近期无大阳线，主力未进场，建议短线回避" in prompt
-    assert "逢低买入（低吸）" in prompt
-    assert "不得使用『方向偏多" in prompt
+    # 交易语义已于 2026-10-07 下线：不再注入引擎段，也不再强制交易动作结论
+    assert "引擎评分" not in prompt
+    assert "必须直接给出下一交易日可执行的明确动作" not in prompt
+    assert "不得输出『逢低买入（低吸）/逢高抛出（高抛）』等可执行交易动作" in prompt
+    # Playbook 的「开盘动作指引」（含「高抛低吸」等可执行动作）亦已从提示词下线，
+    # 仅保留「大盘基调」作为市场环境上下文（见 INCLUDE_PLAYBOOK_OPEN_ACTION_IN_PROMPT）。
+    assert "开盘动作指引" not in prompt
     assert "强制协调约束" not in prompt
     assert "禁止入场（破线空头）" not in prompt

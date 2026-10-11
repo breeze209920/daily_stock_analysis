@@ -127,7 +127,10 @@ describe('GenerationBackendStatusPanel', () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: /JSON 冒烟测试/ }));
+    // 先等首次预览请求（400ms 防抖）落地：该请求会重置冒烟结果，
+    // 否则点击过早时结果会被随后的自动刷新清空（真实用户不会在面板加载瞬间点击）
+    await waitFor(() => expect(previewGenerationBackendStatus).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: /JSON 冒烟测试/ }));
 
     await waitFor(() => {
       expect(testGenerationBackend).toHaveBeenCalledWith({

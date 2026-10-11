@@ -22,6 +22,7 @@ import { useUIStore } from '../../stores/uiStore';
 import { useRealtimeQuote } from '../../hooks';
 import { buildMa5Markers, computeVwapSeries, fmtVolume } from '../../utils/klineChartShared';
 import { barDisplayKey, isMinutePeriod, normalizeKLineTime } from '../../utils/klineNormalize';
+import { formatTradingDateLabel } from '../../utils/nextDayProjection';
 import { Maximize, Minimize, Eye, EyeOff, Bell, BellOff, AlertTriangle, TrendingUp, TrendingDown, X, ChevronDown, ChevronUp } from 'lucide-react';
 
 function getCSSColor(varName: string, defaultColor: string): string {
@@ -382,6 +383,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   }, [showTaoT]);
   const activePeriod = activePeriodProp ?? (periods[0]?.period as KLinePeriod) ?? 'day';
   const [selectedPeriod, setSelectedPeriod] = useState<KLinePeriod>(activePeriod);
+  /** 主图右侧价格轴当前可见价格范围，用于筹码分布直方图按价格对齐叠加 */
+  const [chipPriceRange, setChipPriceRange] = useState<{ min: number; max: number } | null>(null);
   const [tooltip, setTooltip] = useState<{
     date: string;
     open: number;
@@ -407,6 +410,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     volume?: number;
     changePct?: number;
     isUp: boolean;
+    isPrediction: boolean;
   } | null>(null);
 
   const isT0Enabled = useT0Store(s => s.isT0(stockCode));
@@ -1068,6 +1072,65 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       }
     } catch {/**/}
   }, [quote, activePData, selectedPeriod, upColor, downColor, isPredictionMode]);
+
+  // 筹码分布直方图：订阅主图右侧价格轴可见范围变化，让筹码峰随缩放/平移跟随价格对齐
+  useEffect(() => {
+    const chart = chartRef.current;
+    const isNonMinute = selectedPeriod === 'day' || selectedPeriod === 'week' || selectedPeriod === 'month';
+    const hasDist = Boolean(chip?.distribution?.length);
+    if (!chart || isPredictionMode || !isNonMinute || !hasDist) {
+      setChipPriceRange(null);
+      return;
+    }
+    let alive = true;
+    const read = () => {
+      if (!alive || !chartRef.current) return;
+      try {
+        const range = chartRef.current.priceScale('right').getVisiblePriceRange();
+        if (range && typeof range.minValue === 'number' && typeof range.maxValue === 'number') {
+          setChipPriceRange({ min: range.minValue, max: range.maxValue });
+        }
+      } catch { /* 图表尚未稳定时忽略，等下一事件 */ }
+    };
+    read();
+    let sub: { unsubscribe?: (h: () => void) => void } | null = null;
+    try {
+      sub = ((chart.priceScale('right').onVisiblePriceRangeChange?.(read) as any) ?? null) as { unsubscribe?: (h: () => void) => void } | null;
+    } catch { sub = null; }
+    return () => {
+      alive = false;
+      try { sub?.unsubscribe?.(read); } catch { /* 图表已销毁 */ }
+    };
+  }, [chip, selectedPeriod, isPredictionMode]);
+
+  // 筹码分布直方图 bar 集合：把价格→占比映射到主图右侧 overlay 的横向柱
+  // （价格低于均成本=获利盘绿、高于=套牢盘红，随可见价格范围对齐）
+  const chipHistBars = useMemo(() => {
+    const dist = chip?.distribution;
+    if (!dist || dist.length === 0 || !chipPriceRange) return null;
+    const { min, max } = chipPriceRange;
+    const span = Math.max(max - min, 1e-6);
+    const pts = [...dist].sort((a, b) => a.price - b.price);
+    const maxRatio = Math.max(...pts.map((p) => p.ratio || 0));
+    const avg = chip?.avgCost;
+    return pts.map((p, i) => {
+      const hiRef = i + 1 < pts.length
+        ? pts[i + 1].price
+        : (i > 0 ? p.price + (p.price - pts[i - 1].price) : p.price + span * 0.02);
+      const heightPct = Math.max(0.5, ((hiRef - p.price) / span) * 100);
+      const yPct = ((p.price - min) / span) * 100;
+      const widthPct = Math.max(4, ((p.ratio || 0) / maxRatio) * 100);
+      const isProfit = avg != null && p.price < avg;
+      return {
+        key: i,
+        price: p.price,
+        yPct,
+        heightPct,
+        widthPct,
+        color: isProfit ? 'rgba(16,185,129,0.6)' : 'rgba(239,68,68,0.6)',
+      };
+    });
+  }, [chip, chipPriceRange]);
 
   // 成交量副图渲染（多周期模式）
   useEffect(() => {
@@ -1838,6 +1901,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             volume: bar.volume,
             changePct,
             isUp: closePrice >= refPrice,
+            isPrediction: barIdx >= histData.length,
           });
         } else {
           setPredHoveredBar(null);
@@ -2238,7 +2302,12 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
             {/* OHLC 悬浮信息 */}
             {predHoveredBar && (
               <div className="flex items-center gap-2.5 text-[11px] font-mono tracking-tight bg-card/60 px-2 py-0.5 rounded shadow-sm backdrop-blur-md border border-border/50">
-                <span className="font-semibold text-foreground">{predHoveredBar.time}</span>
+                {predHoveredBar.isPrediction ? (
+                  <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-[9px] font-bold text-violet-500">
+                    预测
+                  </span>
+                ) : null}
+                <span className="font-semibold text-foreground">{formatTradingDateLabel(predHoveredBar.time)}</span>
                 <span>
                   <span className="text-secondary-text mr-1">开</span>
                   <span style={{ color: predHoveredBar.isUp ? predTextUpColor : predTextDownColor }}>{predHoveredBar.open.toFixed(2)}</span>
@@ -2589,9 +2658,49 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         ))}
       </div>
 
+      {/* 筹码数据说明：来源与样本量提示（样本偏少时高亮，避免误读估算精度） */}
+      {!isPredictionMode && chip?.mainForceDesc ? (
+        <div
+          data-testid="chip-data-note"
+          className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md border px-1.5 py-1 text-[10px] leading-snug ${
+            /样本偏少|精度有限/.test(chip.mainForceDesc)
+              ? 'border-amber-500/35 bg-amber-500/10 text-amber-500'
+              : 'border-border/30 bg-background/40 text-muted-text/80'
+          }`}
+        >
+          <span className="shrink-0 font-bold">筹码</span>
+          {chip.source === 'estimated_from_kline' ? (
+            <span className="shrink-0 rounded-full border border-border/40 bg-background/60 px-1.5 py-px font-bold">
+              本地估算
+            </span>
+          ) : null}
+          <span className="min-w-0">{chip.mainForceDesc}</span>
+        </div>
+      ) : null}
+
       {/* 主图区域 */}
       <div className={`relative overflow-hidden rounded-xl border border-border/50 ${isFullscreen ? 'flex-1' : ''}`}>
         <div ref={containerRef} style={{ height: isFullscreen ? '100%' : height }} />
+        {/* 筹码分布直方图（筹码峰）：右侧横向柱叠加，随价格轴范围对齐 */}
+        {!isPredictionMode && chipHistBars && (
+          <div className="absolute inset-y-0 right-0 z-[5] w-12 sm:w-14 pointer-events-none select-none" aria-hidden="true">
+            {chipHistBars.map((b) => (
+              <div
+                key={b.key}
+                data-tooltip={`${b.price.toFixed(2)}`}
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  bottom: `${b.yPct}%`,
+                  height: `${b.heightPct}%`,
+                  width: `${b.widthPct}%`,
+                  background: `linear-gradient(to left, ${b.color}, ${b.color.replace(/0\.6\)$/, '0.15)')})`,
+                  borderLeft: `1px solid ${b.color.replace(/0\.6\)$/, '0.8)')}`,
+                }}
+              />
+            ))}
+          </div>
+        )}
         {/* 股票名称水印：右上角固定显示，方便随时确认当前标的 */}
         {(stockName || stockCode) && (
           <div className="absolute right-2 top-2 z-10 pointer-events-none select-none flex items-center gap-1.5 rounded-lg bg-card/60 backdrop-blur-sm px-2 py-1 border border-border/30">

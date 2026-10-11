@@ -20,6 +20,12 @@ except ValueError:
 if not json_repair_available and "json_repair" not in sys.modules:
     sys.modules["json_repair"] = MagicMock()
 
+# 预热导入：data_provider.akshare_fetcher 在导入期执行 'from src.config import get_config'
+# 并固化函数引用。若它的首次导入发生在某个用例 patch('src.config.get_config') 期间，
+# 模块会永久持有那个 Mock，跨文件污染后续构造真实 Fetcher 的用例
+# （test_chip_distribution_manager 会报 AttributeError: enable_eastmoney_patch）。
+# 在收集期（任何 patch 之前）完成导入即可从源头消除该污染。
+import data_provider.akshare_fetcher  # noqa: F401
 from data_provider.base import DataFetcherManager
 from data_provider.realtime_types import RealtimeSource, UnifiedRealtimeQuote
 from src.core.pipeline import StockAnalysisPipeline
@@ -250,3 +256,58 @@ def test_pipeline_logs_disabled_realtime_once_without_fetching_quote(caplog):
         if "历史收盘价继续分析" in record.message
     ]
     assert downgrade_logs == ["贵州茅台(600519) 实时行情已禁用，使用历史收盘价继续分析"]
+
+
+def test_em_snapshot_failure_uses_short_negative_cache():
+    """回归：东财全市场快照抓取失败时，空结果只能做短负缓存。
+
+    历史故障：15:54 一次 RemoteDisconnected 把空 DataFrame 以 1200s TTL 写入缓存，
+    导致随后 20 分钟内全体个股「无可用数据源」（实时行情系统性中断）。
+    """
+    import types
+
+    import pandas as pd
+
+    import data_provider.akshare_fetcher as ak_module
+    from data_provider.akshare_fetcher import AkshareFetcher
+    from data_provider.realtime_types import get_realtime_circuit_breaker
+
+    get_realtime_circuit_breaker().reset()
+    ak_module._realtime_cache.update(
+        {'data': None, 'timestamp': 0, 'ttl': ak_module._REALTIME_FULL_CACHE_TTL}
+    )
+
+    def _boom():
+        raise RuntimeError("RemoteDisconnected")
+
+    stub = types.ModuleType("akshare")
+    stub.stock_zh_a_spot_em = _boom
+
+    with patch.dict(sys.modules, {"akshare": stub}), patch(
+        'data_provider.akshare_fetcher.time.sleep', lambda *_: None
+    ), patch(
+        'data_provider.akshare_fetcher.get_config',
+        return_value=SimpleNamespace(enable_eastmoney_patch=False),
+    ):
+        fetcher = AkshareFetcher(sleep_min=0.0, sleep_max=0.0)
+        quote = fetcher._get_stock_realtime_quote_em("600519")
+
+    assert quote is None
+    # 关键：空结果不得进入 20 分钟长缓存，必须走 30s 短负缓存
+    assert ak_module._realtime_cache['ttl'] == ak_module._REALTIME_EMPTY_CACHE_TTL
+    assert ak_module._realtime_cache['ttl'] < ak_module._REALTIME_FULL_CACHE_TTL
+
+    # 上游恢复后（负缓存过期）应立即取到数据并恢复长 TTL
+    frame = pd.DataFrame([{"代码": "600519", "名称": "贵州茅台", "最新价": 1688.0, "涨跌幅": 1.2}])
+    stub.stock_zh_a_spot_em = lambda: frame
+    ak_module._realtime_cache['timestamp'] = 0
+    with patch.dict(sys.modules, {"akshare": stub}), patch(
+        'data_provider.akshare_fetcher.time.sleep', lambda *_: None
+    ), patch(
+        'data_provider.akshare_fetcher.get_config',
+        return_value=SimpleNamespace(enable_eastmoney_patch=False),
+    ):
+        recovered = fetcher._get_stock_realtime_quote_em("600519")
+
+    assert recovered is not None
+    assert ak_module._realtime_cache['ttl'] == ak_module._REALTIME_FULL_CACHE_TTL

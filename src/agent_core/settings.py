@@ -316,6 +316,12 @@ class DataSyncSettings(BaseSettings):
 
     # 股票日线数据采集时间 (默认: 每个交易日 15:30)
     stock_daily_schedule: Optional[str] = None
+    # 注意：这两个字段此前缺失 —— `DailyBasicCollector.schedule` /
+    # `FinaIndicatorCollector.schedule` 用 getattr(settings.data_sync, 'daily_basic_schedule', None)
+    # 读取，字段不存在时恒为 None，导致 SYNC_DAILY_BASIC_SCHEDULE / SYNC_FINA_INDICATOR_SCHEDULE
+    # 这两个写在文档与 .env.example 里的环境变量**从未生效**。
+    daily_basic_schedule: Optional[str] = None
+    fina_indicator_schedule: Optional[str] = None
 
     # 指数基础信息采集时间 (默认: 每个交易日 9:00)
     index_basic_schedule: Optional[str] = None

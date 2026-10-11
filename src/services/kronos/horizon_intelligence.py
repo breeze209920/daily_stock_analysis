@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from src.core.price_limit import clip_interval_to_price_limits
 from src.utils.data_processing import safe_float
 
 
@@ -323,6 +324,7 @@ def build_horizon_forecasts(
     stock_code: str = "",
     volatility_pct: Optional[float] = None,
     trend: Optional[str] = None,
+    limit_rate: Optional[float] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """输出 1/3/5/7 日标准周期预测，便于高级模式对比。"""
     if last_close <= 0 or pred_df is None or pred_df.empty:
@@ -382,6 +384,19 @@ def build_horizon_forecasts(
                 "low": round(max(0.01, close - interval_half_width), 4),
                 "high": round(close + interval_half_width, 4),
             }
+        interval_low, interval_high = clip_interval_to_price_limits(
+            float(interval["low"]),
+            float(interval["high"]),
+            prev_close=last_close,
+            days_ahead=horizon,
+            limit_rate=limit_rate,
+            ewma_vol=(
+                float(volatility_pct) / 100.0
+                if volatility_pct is not None
+                else None
+            ),
+        )
+        interval = {"low": round(interval_low, 4), "high": round(interval_high, 4)}
         confidence = round(
             max(
                 0.0,
@@ -451,6 +466,15 @@ def build_data_freshness(
             lag_trading_days = max(0, len(pd.bdate_range(source_date + pd.Timedelta(days=1), effective_date)))
 
     market_phase = "postclose" if shanghai_now.hour >= 15 else "intraday" if shanghai_now.hour >= 9 else "premarket"
+    # 非交易日不报「盘中」：仅按小时判定会把周末/节假日的 10:00 误标成
+    # 「已含当日实时行情」，进而误导预测锚点判定与前端文案。
+    try:
+        from src.core.trading_calendar import is_market_open as _is_market_open
+
+        if not _is_market_open(market or "cn", shanghai_now.date()):
+            market_phase = "postclose"
+    except Exception:  # noqa: BLE001 - 日历不可用时保留按时段的粗判
+        pass
     return {
         "as_of_date": source_date.isoformat() if source_date else None,
         "effective_trading_date": effective_date.isoformat() if effective_date else None,
@@ -477,6 +501,7 @@ def enrich_summary(
     generated_at: Optional[datetime] = None,
     stock_code: str = "",
     volatility_pct: Optional[float] = None,
+    limit_rate: Optional[float] = None,
 ) -> Dict[str, Any]:
     """统一给 Kronos/确定性引擎摘要补充周期智能字段。"""
     if not summary:
@@ -507,6 +532,7 @@ def enrich_summary(
         stock_code=stock_code,
         volatility_pct=volatility_pct,
         trend=str(summary.get("direction") or "range"),
+        limit_rate=limit_rate,
     )
     summary["empirical_calibration"] = {
         horizon: {

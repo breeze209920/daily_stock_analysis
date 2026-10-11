@@ -376,3 +376,73 @@ def test_get_stock_links_resolves_names_via_market_index(monkeypatch):
     # 单股接口同样补全名称
     signal = asyncio.run(ENGINE().get_stock_signal("301091"))
     assert signal["name"] == "深城交"
+
+
+def test_link_dictionary_falls_back_to_universe_when_bar_is_empty(monkeypatch):
+    """回归：个股栏为空时，名称级关联必须回退到全市场名录。
+
+    2026-10-08：TrackedPrediction（个股栏）实测 0 行，导致 news→个股 的名称匹配
+    完全失效，只能靠正文 6 位代码（本地 277 条实测命中 33 → 补名录后 68）。
+    """
+    monkeypatch.setattr(ENGINE, "_load_tracked_stocks", staticmethod(lambda: []))
+    monkeypatch.setattr(
+        "src.services.news_stock_link._UNIVERSE_DICT_CACHE",
+        [{"code": "300750", "name": "宁德时代"}, {"code": "000001", "name": "平安银行"}],
+    )
+
+    dictionary = ENGINE._load_link_dictionary()
+    assert {"code": "300750", "name": "宁德时代"} in dictionary
+
+    by_first = ENGINE._index_names_by_first_char(dictionary)
+    candidates = ENGINE._name_candidates("宁德时代回暖，平安银行走弱", by_first)
+    codes = ENGINE.match_stock_codes("宁德时代回暖，平安银行走弱", candidates)
+    assert "300750" in codes
+    assert "000001" in codes
+
+
+def test_link_dictionary_prefers_bar_names_over_universe(monkeypatch):
+    """个股栏的名称应覆盖同名全市场名录条目（个股栏优先）。"""
+    monkeypatch.setattr(
+        ENGINE, "_load_tracked_stocks",
+        staticmethod(lambda: [{"code": "300750", "name": "宁德时代(自选)"}]),
+    )
+    monkeypatch.setattr(
+        "src.services.news_stock_link._UNIVERSE_DICT_CACHE",
+        [{"code": "300750", "name": "宁德时代"}],
+    )
+
+    dictionary = {s["code"]: s["name"] for s in ENGINE._load_link_dictionary()}
+    assert dictionary["300750"] == "宁德时代(自选)"
+
+
+def test_name_candidates_only_returns_first_char_matches():
+    """首字预筛：未出现的首字不得进入候选，避免无谓扫描。"""
+    dictionary = [{"code": "300750", "name": "宁德时代"}, {"code": "000001", "name": "平安银行"}]
+    by_first = ENGINE._index_names_by_first_char(dictionary)
+
+    assert ENGINE._name_candidates("宁德时代", by_first) == [{"code": "300750", "name": "宁德时代"}]
+    assert ENGINE._name_candidates("毫无关联的文本", by_first) == []
+
+
+def test_aggregate_stock_links_min_mentions_controls_threshold_bypass():
+    """min_abs_impact 必须可被严格化：min_mentions=0 时 0 影响标的不再因提及次数入池。"""
+    events = [
+        _event(id="n1", title="某公司 平稳经营", ts_codes=["600001"]),
+        _event(id="n2", title="某公司 再发公告", ts_codes=["600001"]),
+    ]
+    # 默认口径（min_mentions=2）：中性情感 → impact=0，但被提及 2 次 → 入池
+    default_codes = [b["code"] for b in ENGINE.aggregate_stock_links(events, 24, 5.0)]
+    assert default_codes == ["600001"]
+    # 严格口径（min_mentions=0）：|impact|=0 < 5 → 不入池
+    assert ENGINE.aggregate_stock_links(events, 24, 5.0, min_mentions=0) == []
+
+
+def test_aggregate_stock_links_keeps_high_impact_under_strict_mode():
+    """严格口径下，真正的高影响标的仍应入池。"""
+    events = [
+        _event(id="p1", title="重大利好", sentiment="positive", sentiment_score=0.8,
+               source_priority=5, impact_scope="stock", ts_codes=["600001"]),
+    ]
+    strict = ENGINE.aggregate_stock_links(events, 24, 5.0, min_mentions=0)
+    assert [b["code"] for b in strict] == ["600001"]
+    assert abs(strict[0]["impact"]) >= 5.0

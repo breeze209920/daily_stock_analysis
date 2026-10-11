@@ -1,0 +1,150 @@
+# -*- coding: utf-8 -*-
+"""模拟交易用的「预测高低点」取数与限价换算（与预测面板「下一交易日」卡片同口径）。
+
+背景
+    自动操盘原先一律用市价单成交，成交价随行就市，与个股预测无关；预测高低点只进了
+    「买点时机评分 / 止盈参考」，没参与真实成交。本模块把两者打通：所有自动买卖都
+    换算成**以预测高低点为准的限价单**，只有价格走到预测值附近才成交。
+
+数据来源
+    ``forecast_service.forecast_klines``（与前端面板完全相同的链路与缓存），因此这里取到的
+    ``next_day_high`` / ``next_day_low`` 就是用户在面板上看到的「最高 / 最低」。
+    取不到（推理失败、数据不足）返回 ``None``——调用方据此**不开新仓**。
+
+价位口径（关键）
+    用户要求「不能直接打在预测值上，否则等不到成交」，因此限价要向可成交侧内缩一段容差::
+
+        买入限价 = 预测最低 × (1 + tol)     # 略高于预测最低 → 价格靠近低点即可成交
+        卖出限价 = 预测最高 × (1 − tol)     # 略低于预测最高 → 价格靠近高点即可成交
+
+    ``tol`` 由 ``SIM_PRED_TOL_PCT`` 控制（默认 0.3，即 0.3%）；取整到 0.01 元报价网格。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
+
+# 容差（百分比）：向「可成交」方向内缩，避免限价正好压在预测值上永远不成交
+DEFAULT_TOL_PCT = float(os.getenv("SIM_PRED_TOL_PCT", "0.3") or 0.3)
+# 进程内缓存 TTL：forecast_service 自身有 5 分钟结果缓存，这里再挡一层重复调用
+_CACHE_TTL_SECONDS = float(os.getenv("SIM_PRED_CACHE_TTL_SECONDS", "120") or 120)
+_CACHE_MAX = 256
+
+_cache: dict[str, tuple[float, Optional[dict[str, Any]]]] = {}
+_lock = threading.Lock()
+
+
+def _round_tick(value: float) -> float:
+    """A 股报价网格：0.01 元。"""
+    return round(float(value) + 1e-9, 2)
+
+
+def _positive(value: Any) -> Optional[float]:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    if result != result or result <= 0:  # NaN / 非正
+        return None
+    return result
+
+
+def fetch_levels(symbol: str, *, use_cache: bool = True) -> Optional[dict[str, Any]]:
+    """取该标的「下一交易日」预测的最高 / 最低。
+
+    Returns:
+        ``{"low": float, "high": float, "base_close": float|None, "target_date": str|None,
+        "source": str}``；取不到或不可用时返回 ``None``。
+    """
+    code = str(symbol or "").strip()
+    if not code:
+        return None
+
+    now = time.monotonic()
+    if use_cache:
+        with _lock:
+            hit = _cache.get(code)
+        if hit is not None and now - hit[0] < _CACHE_TTL_SECONDS:
+            return hit[1]
+
+    levels = _fetch_from_forecast(code)
+
+    with _lock:
+        if len(_cache) >= _CACHE_MAX:
+            oldest = sorted(_cache.items(), key=lambda item: item[1][0])[: _CACHE_MAX // 2]
+            for key, _ in oldest:
+                _cache.pop(key, None)
+        _cache[code] = (now, levels)
+    return levels
+
+
+def _fetch_from_forecast(code: str) -> Optional[dict[str, Any]]:
+    try:
+        from src.services.kronos.service import forecast_service
+
+        result = forecast_service.forecast_klines(
+            code, lookback=180, pred_len=3, model_type="kronos-mini",
+            temperature=0.30, top_p=0.88, sample_count=5, apply_price_limit=True,
+        )
+    except Exception as exc:  # noqa: BLE001 - 预测失败不允许中断自动操盘
+        logger.warning("[sim_pred] %s 预测取数失败: %s", code, exc)
+        return None
+    if not result or not result.get("success"):
+        return None
+
+    summary = result.get("summary") or {}
+    low = _positive(summary.get("next_day_low"))
+    high = _positive(summary.get("next_day_high"))
+    if low is None or high is None or high < low:
+        return None
+    base_close = _positive(summary.get("next_day_close")) or _positive(summary.get("last_close"))
+    freshness = summary.get("data_freshness") or {}
+    return {
+        "low": round(low, 3),
+        "high": round(high, 3),
+        "base_close": round(base_close, 3) if base_close else None,
+        "target_date": result.get("next_trading_date"),
+        "as_of_date": result.get("as_of_date"),
+        "market_phase": freshness.get("market_phase"),
+        # 降级（锚点过期）时不参与成交决策：那组高低点本身就是错口径
+        "degraded": bool(freshness.get("intraday_degraded")),
+        "source": summary.get("data_source") or "",
+    }
+
+
+def aligned_limit(
+    side: str,
+    levels: Optional[dict[str, Any]],
+    *,
+    tol_pct: Optional[float] = None,
+) -> Optional[float]:
+    """把预测高低点换算成可成交侧的限价。
+
+    - 买入：``预测最低 × (1 + tol)``（略高于低点，价格靠近即成交）
+    - 卖出：``预测最高 × (1 − tol)``（略低于高点，价格靠近即成交）
+    - 预测缺失 / 降级 → ``None``
+    """
+    if not levels or levels.get("degraded"):
+        return None
+    tol = DEFAULT_TOL_PCT if tol_pct is None else float(tol_pct)
+    tol = max(0.0, tol) / 100.0
+    clean_side = str(side or "").strip().lower()
+    if clean_side == "buy":
+        raw = _positive(levels.get("low"))
+        return _round_tick(raw * (1.0 + tol)) if raw is not None else None
+    if clean_side == "sell":
+        raw = _positive(levels.get("high"))
+        return _round_tick(raw * (1.0 - tol)) if raw is not None else None
+    return None
+
+
+def clear_cache() -> None:
+    """测试/排障用：清空进程内缓存。"""
+    with _lock:
+        _cache.clear()

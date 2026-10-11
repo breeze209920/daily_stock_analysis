@@ -63,7 +63,7 @@ def _compute_indicators(frame: pd.DataFrame) -> dict[str, Any]:
 
     if len(close) >= 20:
         mid = close.rolling(20).mean()
-        std = close.rolling(20).std()
+        std = close.rolling(20).std(ddof=0)
         indicators["boll"] = {
             "upper": _round(mid.iloc[-1] + 2 * std.iloc[-1]),
             "mid": _round(mid.iloc[-1]),

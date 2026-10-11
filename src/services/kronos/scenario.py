@@ -140,6 +140,13 @@ def _scenarios(
     return scenarios
 
 
+# 情景建议是否输出可执行交易动作（低吸 / 高抛 / 减仓 / 接回等）。
+# 2026-10-07 置 False：1 日回测显示次日方向 / 动作无预测力，故情景卡不再给出交易动作建议。
+# bias（偏多 / 偏空 / 震荡）作为情景形态描述仍保留，结构化字段 advice 不删除。
+# 采用开关而非删除以保留回滚能力；置 True 即可恢复原文案。
+INCLUDE_SCENARIO_TRADING_ACTION = False
+
+
 def _advice(
     direction: str,
     consensus: Optional[float],
@@ -171,7 +178,15 @@ def _advice(
         bias = "震荡"
         action = "观望：区间操作，高抛低吸不做趋势仓"
 
-    reason_parts = [f"预测方向{bias}"]
+    # 交易动作文案已于 2026-10-07 下线（见 INCLUDE_SCENARIO_TRADING_ACTION）
+    if not INCLUDE_SCENARIO_TRADING_ACTION:
+        action = "观望：次日方向 / 动作经回测无预测力，本情景仅供研究参考"
+
+    reason_parts = (
+        [f"预测方向{bias}"]
+        if INCLUDE_SCENARIO_TRADING_ACTION
+        else ["次日方向 / 动作经回测无预测力"]
+    )
     if consensus is not None:
         reason_parts.append(f"共识评分 {consensus:.0f}")
     if profit_ratio is not None and profit_ratio >= 1.2:

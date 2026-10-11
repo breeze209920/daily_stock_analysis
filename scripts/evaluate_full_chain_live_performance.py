@@ -25,6 +25,11 @@ from src.services.market_scan_service import _yaogu_filter, _steady_filter, _div
 from src.services.pre_market_playbook_service import PreMarketPlaybookService
 from src.services.quant.quant_scoring_aggregator import QuantScoringAggregator
 from src.services.sparrow_service import SparrowService
+# 方向一致性 / 放量大阴线一票否决 与其余两处共用同一批纯函数，消除口径漂移
+from src.services.live_market_audit_service import (
+    evaluate_direction_consistency,
+    evaluate_dump_veto,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("FullChainLiveEval")
@@ -136,20 +141,16 @@ def run_full_chain_evaluation():
         # 维度 3：预测一致性（Base 路径方向与 Action 绝对对齐，且价格分布在 95% 波动扩散包络内）
         checks = []
 
-        # 检查项 A: 预测方向与动作一致性
-        if action in ["strong_buy", "buy"]:
-            dir_ok = (pred_3d_pct >= 0.0)
-            checks.append({"item": "买入对应正向推演", "passed": dir_ok, "detail": f"action={action}, 3D={pred_3d_pct}%"})
-        elif action in ["sell", "reduce"]:
-            dir_ok = (pred_3d_pct <= 0.0)
-            checks.append({"item": "卖出减仓对应负向推演", "passed": dir_ok, "detail": f"action={action}, 3D={pred_3d_pct}%"})
-        else:
-            checks.append({"item": "观望平稳推演", "passed": True, "detail": f"action={action}, 3D={pred_3d_pct}%"})
+        # 检查项 A: 预测方向与动作一致性（共用纯函数，与其余两处同口径）
+        direction = evaluate_direction_consistency(action, pred_3d_pct)
+        if direction["applicable"]:
+            checks.append({"item": direction["rule"], "passed": direction["passed"], "detail": direction["detail"]})
 
-        # 检查项 B: 暴跌放量杀跌一票否决
-        if real_chg <= -4.0 and vol_ratio >= 1.2:
-            veto_ok = (action in ["sell", "reduce", "watch"] and score <= 40)
-            checks.append({"item": "放量杀跌一票否决", "passed": veto_ok, "detail": f"chg={real_chg:.1f}%, score={score}, action={action}"})
+        # 检查项 B: 放量大阴线一票否决（共用纯函数 evaluate_dump_veto，与其余两处同口径；
+        # 此前这里的允许动作集不含 hold，与 verify_live_market_alignment.py 漂移）
+        dump = evaluate_dump_veto(real_chg, vol_ratio, action, score)
+        if dump["applicable"]:
+            checks.append({"item": dump["rule"], "passed": dump["passed"], "detail": dump["detail"]})
 
         # 检查项 C: 波动扩散包络合理性 (3D Base 价格必须位于 95% 置信区间内部)
         cone_ok = (cone_lower_3d <= p3 <= cone_upper_3d)

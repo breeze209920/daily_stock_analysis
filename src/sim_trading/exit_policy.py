@@ -70,6 +70,30 @@ def evaluate_exit_decision(
             "pnl_pct": round(pnl_pct * 100, 4),
         }
 
+    # 目标位止盈（auto_trader 注入 params.pred_high）：现价触及「预测高位」即高位出货，
+    # 实现「低位吸入、高位出」，默认启用、可关闭。
+    # 口径：pred_high 优先取「选股时记录」的目标位（selection，与选股看到的严格同值），
+    # 其次是本 tick 取的面板预测最高（panel），面板不可用时回退引擎预测（engine）；
+    # 来源由 pred_high_source 标注，仅用于可解释性。
+    pred_high = _num(raw.get("pred_high"), 0.0)
+    pred_high_source = str(raw.get("pred_high_source") or "").strip().lower()
+    pred_target_enabled = _as_bool(raw.get("pred_target_take_profit_enabled"), True)
+    if pred_target_enabled and pred_high > 0 and current_price >= pred_high * 0.995:
+        origin = (
+            "选股时预测" if pred_high_source == "selection"
+            else "面板预测" if pred_high_source == "panel"
+            else "引擎预测" if pred_high_source == "engine"
+            else "预测"
+        )
+        return {
+            "triggered": True,
+            "condition": "pred_target_take_profit",
+            "reason": f"触及{origin}高位 {pred_high:.2f}，目标位止盈（浮盈 {pnl_pct * 100:.2f}%）",
+            "pnl_pct": round(pnl_pct * 100, 4),
+            "pred_high": round(pred_high, 4),
+            "pred_high_source": pred_high_source or None,
+        }
+
     trailing_enabled = _as_bool(raw.get("trailing_take_profit_enabled"), True)
     trigger_pct = _clamp(
         _num(raw.get("trailing_take_profit_trigger_pct"), DEFAULT_TRAILING_TRIGGER_PCT),

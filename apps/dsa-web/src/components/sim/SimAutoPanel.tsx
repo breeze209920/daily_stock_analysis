@@ -5,6 +5,7 @@ import {
   Bot,
   ChevronDown,
   ChevronUp,
+  Copy,
   Gauge,
   Play,
   RefreshCw,
@@ -13,13 +14,15 @@ import {
   Square,
 } from 'lucide-react';
 import { simApi } from '../../api/sim';
+import { inlineScoreToItem } from '../../api/jiayiScore';
 import { Button } from '../common/Button';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { InlineAlert } from '../common/InlineAlert';
 import { Input } from '../common/Input';
+import { JiayiPredictionLine, JiayiRoeCell, JiayiScoreCard } from '../common/JiayiScoreCard';
 import { Select } from '../common/Select';
 import { Tag } from '../common/Tag';
-import { formatDateTime, formatNumber } from '../../utils/format';
+import { formatDateTime, formatDateTimeIntl, formatNumber } from '../../utils/format';
 import { withModelEstimate } from '../../utils/modelEstimate';
 import type {
   SimAutoConfig,
@@ -60,6 +63,8 @@ const RISK_PARAM_KEYS = [
   'max_position_pct',
   't0_enabled', 't0_high_pct', 't0_low_pct', 't0_ratio',
   't0_min_spread_pct', 't0_settlement_hhmm', 't0_max_rounds',
+  'composite_gate_enabled', 'composite_min_score',
+  'composite_min_prediction_confidence', 'composite_require_prediction',
 ];
 // 响应侧 toCamelCase 会把 params 的键也转成驼峰，比较保留键前先归一为 snake_case
 const toSnakeKey = (key: string) => key.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`);
@@ -100,6 +105,10 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
   const [t0MinSpreadPct, setT0MinSpreadPct] = useState('0.8');
   const [t0SettlementHhmm, setT0SettlementHhmm] = useState('14:40');
   const [t0MaxRounds, setT0MaxRounds] = useState('1');
+  const [compositeGateEnabled, setCompositeGateEnabled] = useState(false);
+  const [compositeMinScore, setCompositeMinScore] = useState('58');
+  const [compositeMinPredictionConfidence, setCompositeMinPredictionConfidence] = useState('0');
+  const [compositeRequirePrediction, setCompositeRequirePrediction] = useState(true);
   const [confirmStart, setConfirmStart] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
   const [configExpanded, setConfigExpanded] = useState(false);
@@ -188,6 +197,22 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
     setT0MinSpreadPct(String(t0?.minSpreadPct ?? 0.8));
     setT0SettlementHhmm(t0?.settlementHhmm || '14:40');
     setT0MaxRounds(String(t0?.maxRounds ?? 1));
+    setCompositeGateEnabled(
+      Boolean(rawParams.composite_gate_enabled ?? rawParams.compositeGateEnabled ?? false),
+    );
+    setCompositeMinScore(
+      String(rawParams.composite_min_score ?? rawParams.compositeMinScore ?? 58),
+    );
+    setCompositeMinPredictionConfidence(
+      String(
+        rawParams.composite_min_prediction_confidence
+          ?? rawParams.compositeMinPredictionConfidence
+          ?? 0,
+      ),
+    );
+    setCompositeRequirePrediction(
+      Boolean(rawParams.composite_require_prediction ?? rawParams.compositeRequirePrediction ?? true),
+    );
   }, []);
 
   useEffect(() => {
@@ -246,6 +271,10 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
     t0MinSpreadPct: Number(t0MinSpreadPct) || 0.8,
     t0SettlementHhmm: t0SettlementHhmm || '14:40',
     t0MaxRounds: Number(t0MaxRounds) || 1,
+    compositeGateEnabled,
+    compositeMinScore: Number(compositeMinScore) || 58,
+    compositeMinPredictionConfidence: Number(compositeMinPredictionConfidence) || 0,
+    compositeRequirePrediction,
   });
 
   const start = async () => {
@@ -354,6 +383,27 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
       setError(err instanceof Error ? err.message : '参数寻优失败');
     } finally {
       setTuneBusy(false);
+    }
+  };
+
+  /** 复制当前操盘策略：沿用其类型 / 标的 / 参数与风控比例，新建一个「-副本」（未运行） */
+  const duplicateStrategy = async () => {
+    const strategyId = status?.strategy?.id;
+    if (!accountId || !strategyId) {
+      setError('尚未建立操盘策略，无法复制');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await simApi.duplicateStrategy(accountId, strategyId);
+      setNotice(`已复制策略「${created.name}」（未运行状态，未启用自动下单）`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '复制策略失败');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -484,6 +534,14 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
             <Tag color="processing">
               {selectedMeta?.label || strategyType || '待配置'} · 自动选股 {universeSize} 只
             </Tag>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void duplicateStrategy()}
+              disabled={!status?.strategy || busy}
+            >
+              <Copy className="h-4 w-4" /> 复制策略
+            </Button>
             <Button
               size="sm"
               variant="ghost"
@@ -737,6 +795,55 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
             value={t0MaxRounds}
             onChange={(event) => setT0MaxRounds(event.target.value)}
           />
+          <div className="col-span-2 lg:col-span-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-secondary-text">甲乙综合评分门禁</span>
+              <span className="text-caption text-muted-text">
+                默认关闭，不影响现有交易；开启后按综合评分/预测置信度拦截开新仓，判定依据会写入信号留痕
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Select
+                label="启用综合评分门禁"
+                value={compositeGateEnabled ? 'on' : 'off'}
+                onChange={(value) => setCompositeGateEnabled(value === 'on')}
+                options={[
+                  { value: 'off', label: '关闭' },
+                  { value: 'on', label: '开启' },
+                ]}
+              />
+              <Input
+                label="最小综合评分"
+                type="number"
+                min="0"
+                max="100"
+                value={compositeMinScore}
+                disabled={!compositeGateEnabled}
+                onChange={(event) => setCompositeMinScore(event.target.value)}
+                hint="综合评分低于该值不开新仓"
+              />
+              <Input
+                label="最小预测置信度"
+                type="number"
+                min="0"
+                max="100"
+                value={compositeMinPredictionConfidence}
+                disabled={!compositeGateEnabled}
+                onChange={(event) => setCompositeMinPredictionConfidence(event.target.value)}
+                hint="预测置信度低于该值不开新仓，0 表示不限制"
+              />
+              <Select
+                label="必须存在预测四价"
+                value={compositeRequirePrediction ? 'on' : 'off'}
+                onChange={(value) => setCompositeRequirePrediction(value === 'on')}
+                disabled={!compositeGateEnabled}
+                options={[
+                  { value: 'on', label: '要求（无预测四价不放行）' },
+                  { value: 'off', label: '不要求' },
+                ]}
+              />
+            </div>
+          </div>
           {Object.keys(params).map((key) => (
             <Input
               key={key}
@@ -794,34 +901,65 @@ export const SimAutoPanel: React.FC<SimAutoPanelProps> = ({ accountId, onChanged
           status?.universeMode === 'manual' ? (
             <InlineAlert variant="info" message="当前为「指定标的」模式，不使用自动选股。清空「指定标的」即可启用。" />
           ) : (
-            <DataTable
-              head={['代码', '名称', '现价', withModelEstimate('次日概率'), '买点分', '买点判断', '盈亏比', '趋势分', '成交额(亿)', '振幅%', '换手%', '入选理由', '综合分']}
-              isEmpty={!status?.candidates?.length}
-              empty="暂无候选，可能量化快照未就绪或全部被风控过滤"
-              minWidthClass="min-w-[1280px]"
-            >
-              {(status?.candidates ?? []).map((item) => (
-                <Row key={item.code}>
-                  <Cell><SymbolLink code={item.code} name={item.name} /></Cell>
-                  <Cell className="text-secondary-text">{item.name}</Cell>
-                  <Cell>{formatNumber(item.close)}</Cell>
-                  <Cell>{item.probabilityPct.toFixed(1)}%</Cell>
-                  <Cell>{(item.entryScore ?? 0).toFixed(1)}</Cell>
-                  <Cell>
-                    <Tag color={(item.entryScore ?? 0) >= 75 ? 'success' : (item.entryScore ?? 0) >= 55 ? 'processing' : 'default'}>
-                      {item.entryLabel || '时机未到'}
-                    </Tag>
-                  </Cell>
-                  <Cell>{item.riskRewardRatio.toFixed(2)}</Cell>
-                  <Cell>{item.trendScore.toFixed(1)}</Cell>
-                  <Cell>{formatNumber(item.amountYi)}</Cell>
-                  <Cell>{formatNumber(item.amplitudePct)}</Cell>
-                  <Cell>{formatNumber(item.turnoverRate)}</Cell>
-                  <Cell className="max-w-[280px] truncate text-secondary-text">{item.reason}</Cell>
-                  <Cell>{item.score}</Cell>
-                </Row>
-              ))}
-            </DataTable>
+            <>
+              {status?.compositeMeta?.generatedAt ? (
+                <div className="mb-2 text-[10px] text-muted-text">
+                  甲乙综合评分数据时间{' '}
+                  <span className="font-mono font-semibold text-foreground/90">
+                    {formatDateTimeIntl(status.compositeMeta.generatedAt, {
+                      locale: 'zh-CN',
+                      fields: {
+                        timeZone: 'Asia/Shanghai',
+                        month: '2-digit',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: false,
+                      },
+                      empty: '',
+                    })}
+                  </span>
+                  {' '}（每 5 分钟随评分快照刷新）
+                </div>
+              ) : null}
+              <DataTable
+                head={['代码', '名称', '现价', withModelEstimate('次日概率'), '买点分', '买点判断', '盈亏比', '趋势分', '成交额(亿)', '振幅%', '换手%', '入选理由', '综合分', '甲乙综合分/评级', 'ROE', '预测四价']}
+                isEmpty={!status?.candidates?.length}
+                empty="暂无候选，可能量化快照未就绪或全部被风控过滤"
+                minWidthClass="min-w-[1620px]"
+              >
+                {(status?.candidates ?? []).map((item) => (
+                  <Row key={item.code}>
+                    <Cell><SymbolLink code={item.code} name={item.name} /></Cell>
+                    <Cell className="text-secondary-text">{item.name}</Cell>
+                    <Cell>{formatNumber(item.close)}</Cell>
+                    <Cell>{item.probabilityPct.toFixed(1)}%</Cell>
+                    <Cell>{(item.entryScore ?? 0).toFixed(1)}</Cell>
+                    <Cell>
+                      <Tag color={(item.entryScore ?? 0) >= 75 ? 'success' : (item.entryScore ?? 0) >= 55 ? 'processing' : 'default'}>
+                        {item.entryLabel || '时机未到'}
+                      </Tag>
+                    </Cell>
+                    <Cell>{item.riskRewardRatio.toFixed(2)}</Cell>
+                    <Cell>{item.trendScore.toFixed(1)}</Cell>
+                    <Cell>{formatNumber(item.amountYi)}</Cell>
+                    <Cell>{formatNumber(item.amplitudePct)}</Cell>
+                    <Cell>{formatNumber(item.turnoverRate)}</Cell>
+                    <Cell className="max-w-[280px] truncate text-secondary-text">{item.reason}</Cell>
+                    <Cell>{item.score}</Cell>
+                    <Cell>
+                      <JiayiScoreCard item={inlineScoreToItem(item, item.code, item.name)} compact />
+                    </Cell>
+                    <Cell>
+                      <JiayiRoeCell fundamentals={item.fundamentals} />
+                    </Cell>
+                    <Cell>
+                      <JiayiPredictionLine prediction={item.prediction} compact />
+                    </Cell>
+                  </Row>
+                ))}
+              </DataTable>
+            </>
           )
         ) : null}
 

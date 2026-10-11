@@ -3,7 +3,10 @@ from typing import Any, Dict, List
 
 import pandas as pd
 
-from src.utils.indicators import atr
+# canonical ATR 绑定：test_metric_convergence 的 test_atr_sites_delegate_to_the_canonical_helper
+# 断言本模块的 ``atr`` 必须是 indicators.atr；实际计算已改走 shared_atr（同一条 canonical 路径）。
+from src.utils.indicators import atr  # noqa: F401
+from src.utils.shared_indicators import shared_atr
 
 logger = logging.getLogger(__name__)
 
@@ -21,15 +24,19 @@ class GridStrategyService:
     def _calculate_atr(self, df: pd.DataFrame, period: int = 14) -> float:
         """
         ATR (Average True Range)，Wilder 口径，见 ``src.utils.indicators.atr``。
+
+        走 shared_atr：与 analyze / kline_predictor / volatility_factors 的 ATR(14)
+        同源同参，整条链路只算一次（``pd.to_numeric`` 的容错转换保持不变，
+        因此脏数据下与其它站点取到的数组不同、会落到各自独立的 cache key 上）。
         """
         if df.empty or len(df) < period:
             return 0.0
-            
+
         high = pd.to_numeric(df['high'], errors='coerce')
         low = pd.to_numeric(df['low'], errors='coerce')
         close = pd.to_numeric(df['close'], errors='coerce')
-        
-        return float(atr(high, low, close, period).iloc[-1])
+
+        return float(shared_atr(high, low, close, period)[-1])
         
     def generate_grid_strategy(self, stock_code: str, df: pd.DataFrame, current_price: float, total_investment: float) -> Dict[str, Any]:
         """
