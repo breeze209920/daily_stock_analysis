@@ -24,6 +24,8 @@ import {
   AlertTriangle,
   Bot,
   Briefcase,
+  ChevronDown,
+  ChevronUp,
   Flame,
   PlugZap,
   Radio,
@@ -44,6 +46,7 @@ import type { SimAutoCandidate, SimOrder, SimPosition } from '../../types/sim';
 import { useRealtimeQuotesBatch } from '../../hooks';
 import { useCapitalStrategy } from '../../hooks/useCapitalStrategy';
 import { formatDateTimeIntl } from '../../utils/format';
+import { BOARD_LADDER_EXPANDED_KEY, readPersistedFlag, writePersistedFlag } from '../../utils/persistedFlag';
 import {
   calcT0WatchlistSignal,
   type T0CardAction,
@@ -276,6 +279,14 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
   );
   const boardStocks: BoardStock[] = boardLadder?.boardStocks ?? [];
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all');
+  // 打板梯队默认只露 4~5 行（否则一张 69 只的表把整屏撑满），可滚动、可一键展开；偏好与量化雷达共用。
+  const [boardExpanded, setBoardExpanded] = useState(() => readPersistedFlag(BOARD_LADDER_EXPANDED_KEY, false));
+  const toggleBoardExpanded = () => {
+    setBoardExpanded((prev) => {
+      writePersistedFlag(BOARD_LADDER_EXPANDED_KEY, !prev);
+      return !prev;
+    });
+  };
   const filteredBoardStocks = useMemo(() => {
     if (boardFilter === 'first') return boardStocks.filter((s) => s.boardCount === 1);
     if (boardFilter === 'continuous') return boardStocks.filter((s) => s.boardCount >= 2);
@@ -1004,6 +1015,16 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
             </button>
           ))}
           <span className="ml-1 text-[10px] text-muted-text">共 {filteredBoardStocks.length} 只</span>
+          <button
+            type="button"
+            onClick={toggleBoardExpanded}
+            aria-expanded={boardExpanded}
+            aria-controls="fund-board-ladder-table"
+            className="ml-1 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
+          >
+            {boardExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            {boardExpanded ? '收起' : `展开全部 ${filteredBoardStocks.length} 只`}
+          </button>
         </div>
         {boardNotice ? (
           <div className="mb-2 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1.5 text-[10px] text-primary">
@@ -1015,9 +1036,14 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
             {boardLadder ? '当前筛选下没有符合条件的打板个股。' : '正在加载打板个股…'}
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-border/50">
+          <div
+            id="fund-board-ladder-table"
+            className={`rounded-xl border border-border/50 ${
+              boardExpanded ? 'overflow-x-auto' : 'max-h-[236px] overflow-auto'
+            }`}
+          >
             <table className="w-full min-w-[1260px] border-collapse text-[11px]">
-              <thead className="bg-background/50 text-muted-text">
+              <thead className={`${boardExpanded ? 'bg-background/50' : 'sticky top-0 z-10 bg-card'} text-muted-text`}>
                 <tr>
                   <th className="px-2 py-1.5 text-left font-medium">类型</th>
                   <th className="px-2 py-1.5 text-left font-medium">个股</th>

@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BarChart3,
+  ChevronDown,
+  ChevronUp,
   Flame,
   Gauge,
   Radar,
@@ -26,6 +28,7 @@ import { inlineScoreToItem } from '../../api/jiayiScore';
 import { Button, Tooltip as UiTooltip } from '../common';
 import { JiayiPredictionLine, JiayiRoeCell, JiayiScoreCard } from '../common/JiayiScoreCard';
 import { formatAmountScale, formatDateTimeIntl, formatNumber as formatNumberShared } from '../../utils/format';
+import { BOARD_LADDER_EXPANDED_KEY, readPersistedFlag, writePersistedFlag } from '../../utils/persistedFlag';
 
 type RankingKey = keyof MarketQuantOverview['rankings'];
 type PricePreset = 'all' | 'custom' | 'under5' | '5to10' | '10to20' | '20to50' | '50to100' | 'over100';
@@ -244,6 +247,14 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
     [ladder],
   );
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all');
+  // 打板梯队默认只露 4~5 行（超长会顶掉下方内容），可滚动查看，也可一键展开全部；偏好持久化。
+  const [boardExpanded, setBoardExpanded] = useState(() => readPersistedFlag(BOARD_LADDER_EXPANDED_KEY, false));
+  const toggleBoardExpanded = () => {
+    setBoardExpanded((prev) => {
+      writePersistedFlag(BOARD_LADDER_EXPANDED_KEY, !prev);
+      return !prev;
+    });
+  };
   const filteredBoardStocks = useMemo(() => {
     if (boardFilter === 'first') return boardStocks.filter((s) => s.boardCount === 1);
     if (boardFilter === 'continuous') return boardStocks.filter((s) => s.boardCount >= 2);
@@ -820,6 +831,16 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
             </button>
           ))}
           <span className="ml-1 text-[10px] text-muted-text">共 {filteredBoardStocks.length} 只</span>
+          <button
+            type="button"
+            onClick={toggleBoardExpanded}
+            aria-expanded={boardExpanded}
+            aria-controls="market-quant-board-table"
+            className="ml-1 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
+          >
+            {boardExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            {boardExpanded ? '收起' : `展开全部 ${filteredBoardStocks.length} 只`}
+          </button>
         </div>
 
         {filteredBoardStocks.length === 0 ? (
@@ -827,7 +848,10 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
             {ladder ? '当前筛选下没有符合条件的打板个股。' : '正在加载打板个股…'}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div
+            id="market-quant-board-table"
+            className={boardExpanded ? 'overflow-x-auto' : 'max-h-[236px] overflow-auto'}
+          >
             <table className="w-full table-fixed text-left text-xs">
               <colgroup>
                 <col className="w-[72px]" />
@@ -844,7 +868,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                 <col className="w-[64px]" />
                 <col className="w-[62px]" />
               </colgroup>
-              <thead className="bg-surface/35 text-[10px] text-muted-text">
+              <thead className={`${boardExpanded ? 'bg-surface/35' : 'sticky top-0 z-10 bg-card'} text-[10px] text-muted-text`}>
                 <tr>
                   <th className="px-2 py-1.5 font-medium">类型</th>
                   <th className="px-2 py-1.5 font-medium">个股</th>

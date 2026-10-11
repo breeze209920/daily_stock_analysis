@@ -342,6 +342,11 @@ describe('MarketQuantPanel', () => {
     expect(screen.getByText(/预测最高/)).toBeInTheDocument();
     expect(screen.getByLabelText('四价与涨停概率不一致')).toBeInTheDocument();
     expect(screen.getByText('幅度参考')).toBeInTheDocument();
+    // 默认限高只露 4~5 行，可展开/收起
+    const expandToggle = screen.getByRole('button', { name: /展开全部/ });
+    expect(document.getElementById('market-quant-board-table')?.className).toContain('max-h-[236px]');
+    fireEvent.click(expandToggle);
+    expect(document.getElementById('market-quant-board-table')?.className).not.toContain('max-h-[236px]');
     expect(screen.getByText(/涨停概率口径/)).toBeInTheDocument();
 
     // 新增「ROE」独立列（年报加权，与详情页基本面块同源）

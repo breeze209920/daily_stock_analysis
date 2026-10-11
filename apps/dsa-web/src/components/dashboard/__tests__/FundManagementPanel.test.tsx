@@ -637,6 +637,11 @@ describe('FundManagementPanel 资金管理（模拟盘）', () => {
     expect(screen.getByLabelText('四价与涨停概率不一致')).toBeInTheDocument();
     // 打板行只给「幅度参考」（高低 + 上行空间），开/收收进悬停
     expect(screen.getByText('幅度参考')).toBeInTheDocument();
+    // 默认限高只露 4~5 行，可展开/收起
+    const expandToggle = screen.getByRole('button', { name: /展开全部/ });
+    expect(document.getElementById('fund-board-ladder-table')?.className).toContain('max-h-[236px]');
+    fireEvent.click(expandToggle);
+    expect(document.getElementById('fund-board-ladder-table')?.className).not.toContain('max-h-[236px]');
 
     // 新增「ROE」独立列（年报加权，与详情页基本面块同源）
     expect(screen.getByText('ROE')).toBeInTheDocument();
