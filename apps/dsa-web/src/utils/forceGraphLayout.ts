@@ -102,11 +102,22 @@ const MIN_CHILD_RADIUS = 2.4;
 const CHILD_GAP = 1.8;
 
 /** 悬停放大镜：指针处最大放大倍数、最大推开距离，以及作用半径（按画布大小自适应）。 */
-export const LENS_MAX_SCALE = 1.85;
-export const LENS_MAX_PUSH = 26;
-const LENS_RADIUS_RATIO = 0.17;
-const LENS_RADIUS_MIN = 56;
-const LENS_RADIUS_MAX = 130;
+export const LENS_MAX_SCALE = 3.4;
+export const LENS_MAX_PUSH = 46;
+/**
+ * 二级子行业在镜片里的「可读半径下限」与放大上限。
+ *
+ * 圈内小点常态只有 2~15px，若按一级同样的倍数放大，仍然只有几个像素、看不清；
+ * 所以二级按「补到可读半径」反推倍数：越小的点放大越狠（上限 8 倍），
+ * 大点仍走常规倍数，既不夸张也不会放大到糊住邻居。
+ */
+export const LENS_MIN_READABLE_RADIUS = 19;
+export const LENS_MAX_SCALE_CHILD = 8;
+/** 二级节点被放得够大时才顺带写出名字，避免镜片边缘又糊成一片。 */
+export const LENS_LABEL_SCALE = 2;
+const LENS_RADIUS_RATIO = 0.2;
+const LENS_RADIUS_MIN = 60;
+const LENS_RADIUS_MAX = 150;
 
 /** 默认自转速度：约 150 秒一圈，慢到能看清、又不至于像静止。 */
 export const DEFAULT_SPIN = (Math.PI * 2) / 150;
@@ -377,11 +388,16 @@ export function nodeRenderState(state: GraphState, node: GraphNode): NodeRenderS
     if (distance < state.lensRadius) {
       const t = distance / state.lensRadius;
       const falloff = (1 - t) * (1 - t);   // 到镜片边缘平滑归零 → 不出现跳变
-      scale = 1 + (LENS_MAX_SCALE - 1) * falloff;
+      // 小点补到可读半径、大点走常规倍数；倍数只取决于节点自身大小，与指针位置无关 → 依旧连续
+      const maxScale = node.level === 2
+        ? clamp(LENS_MIN_READABLE_RADIUS / Math.max(node.r, 0.1), LENS_MAX_SCALE, LENS_MAX_SCALE_CHILD)
+        : LENS_MAX_SCALE;
+      scale = 1 + (maxScale - 1) * falloff;
       if (distance > 0.001) {
-        // 推开量在「镜片中心」也归零：指针底下的节点原地放大，
-        // 四周的邻居被撑开。若中心不归零，指针下的节点会在 1px 内被弹走 → 抖。
-        const push = LENS_MAX_PUSH * 4 * t * (1 - t);
+        // 推开曲线用 t²(1-t)²（归一化到峰值 = LENS_MAX_PUSH）：
+        // 中心和镜片边缘的斜率都是 0，所以指针挪 1 像素时附近节点只平移不到 1 像素，
+        // 既不会像「中心不归零」那样把指针下的节点瞬间弹走，也不会在边缘突然发力。
+        const push = LENS_MAX_PUSH * 16 * t * t * (1 - t) * (1 - t);
         x += (dx / distance) * push;
         y += (dy / distance) * push;
       }
@@ -458,7 +474,8 @@ export function hitTest(state: GraphState, x: number, y: number, padding = 3): G
     const disp = nodeRenderState(state, node);
     const dx = disp.x - x;
     const dy = disp.y - y;
-    const radius = disp.r + padding;
+    // 二级小点常态只有几像素：给一个最小命中半径，否则鼠标根本落不上去
+    const radius = Math.max(disp.r + padding, node.level === 2 ? 9 : 0);
     if (dx * dx + dy * dy <= radius * radius) return node;
   }
   return null;

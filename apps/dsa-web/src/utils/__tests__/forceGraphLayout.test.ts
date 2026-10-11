@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SPIN,
   LENS_MAX_SCALE,
+  LENS_MAX_SCALE_CHILD,
+  LENS_MIN_READABLE_RADIUS,
   MARKET_NODE_ID,
   averageChange,
   colorFor,
@@ -369,17 +371,56 @@ describe('forceGraphLayout', () => {
       return nodeRenderState(state, node);
     };
 
-    for (const offset of [0, 10, 20, 30, 40, 60, 90, 120, 150]) {
+    // 镜片中心附近最容易「弹飞」，这里每像素的位移必须几乎不可见
+    for (const offset of [0, 1, 2, 3]) {
       const a = sample(offset);
       const b = sample(offset + 1);
-      // 相邻像素之间的几何变化极小：不会出现「一格跳过去」的抖动
-      expect(Math.abs(a.r - b.r)).toBeLessThan(0.6);
-      expect(Math.abs(a.x - b.x)).toBeLessThan(1.2);
-      expect(Math.abs(a.y - b.y)).toBeLessThan(0.6);
+      expect(Math.abs(a.x - b.x)).toBeLessThan(0.8);
+      // 半径变化按「相对量」看：大节点绝对值天然更大，4%/px 属于平滑放大而非跳变
+      expect(Math.abs(a.r - b.r)).toBeLessThan(a.r * 0.06);
+    }
+    // 整段扫过去每像素的变化都是有界的：是连续放大，不是跳变
+    for (const offset of [0, 5, 10, 20, 30, 45, 60, 80, 100, 118, 119]) {
+      const a = sample(offset);
+      const b = sample(offset + 1);
+      expect(Math.abs(a.r - b.r)).toBeLessThan(a.r * 0.08 + 0.2);
+      expect(Math.abs(a.x - b.x)).toBeLessThan(2.2);
+      expect(Math.abs(a.y - b.y)).toBeLessThan(0.8);
     }
     // 同一个输入得到同一个输出（纯函数，无累积状态）
     state.pointer = { x: node.x + 12, y: node.y };
     expect(nodeRenderState(state, node)).toEqual(nodeRenderState(state, node));
+  });
+
+  it('圈内小点（二级子行业）也能被放大到看得清', () => {
+    // 造一个「同父节点下一大一小」的二级点：小的那个常态只有几像素
+    const parent = level1({
+      code: '801010.SI',
+      name: '农林牧渔',
+      children: [
+        child({ code: '801016.SI', name: '种植业', amountYi: 300 }),
+        child({ code: '801015.SI', name: '渔业', amountYi: 1 }),
+      ],
+    });
+    const state = layoutGraph(null, [parent, ...INDUSTRIES.slice(1)], new Set(['801010.SI']), 800, 600);
+    settle(state, 400);
+    state.rotation = 0;
+    state.spin = 0;
+    const dot = state.nodeIndex.get('801010.SI::801015.SI')!;
+    expect(dot.r).toBeLessThan(8);            // 常态就是个小点
+    const big = state.nodeIndex.get('801010.SI::801016.SI')!;
+    expect(big.r).toBeGreaterThan(dot.r);
+
+    const plain = nodeRenderState(state, dot);
+    state.pointer = { x: dot.x, y: dot.y };
+    const magnified = nodeRenderState(state, dot);
+
+    expect(magnified.r).toBeGreaterThanOrEqual(LENS_MIN_READABLE_RADIUS - 0.01);
+    expect(magnified.r).toBeGreaterThan(plain.r * 3);
+    expect(magnified.scale).toBeLessThanOrEqual(LENS_MAX_SCALE_CHILD);
+    // 小点在镜片边缘依旧回到原样
+    state.pointer = { x: dot.x + state.lensRadius * 1.2, y: dot.y };
+    expect(nodeRenderState(state, dot).scale).toBe(1);
   });
 
   it('标签在竖直方向附近淡出：自转经过正上 / 正下时不出现跳边', () => {

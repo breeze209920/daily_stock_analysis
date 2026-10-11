@@ -90,6 +90,8 @@ const IndustryTile: React.FC<{ item: IndustryHeatmapItem; span: number }> = ({ i
 interface IndustryHeatmapPanelProps {
   /** 外部（测试）注入的初始口径；默认 ≥3 只。 */
   initialMinMembers?: number;
+  /** 点势力图圆心「大盘」时交给上层打开大盘视图。 */
+  onOpenMarket?: () => void;
 }
 
 /**
@@ -102,6 +104,7 @@ interface IndustryHeatmapPanelProps {
  */
 export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
   initialMinMembers = 3,
+  onOpenMarket,
 }) => {
   const [minMembers, setMinMembers] = useState(initialMinMembers);
   /** 势力图（申万两级，可展开收起）为主视图；热力图保留为并列视图。 */
@@ -306,7 +309,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
               {forceMessage || '暂无行业势力图数据'}
             </p>
           ) : (
-            <IndustryForceGraph industries={forceIndustries} />
+            <IndustryForceGraph industries={forceIndustries} onOpenMarket={onOpenMarket} />
           )
         ) : loading && industries.length === 0 ? (
           <p className="py-6 text-center text-xs text-muted-text">行业热力图加载中…</p>

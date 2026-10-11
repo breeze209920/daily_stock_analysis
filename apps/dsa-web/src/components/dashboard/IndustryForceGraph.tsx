@@ -1,7 +1,10 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
+import { Tooltip } from '../common/Tooltip';
 import {
   MARKET_NODE_ID,
+  LENS_LABEL_SCALE,
   colorFor,
   computeMetrics,
   drawOrder,
@@ -29,6 +32,8 @@ const LEVEL1_LABEL_LIMIT = 10;
 
 interface IndustryForceGraphProps {
   industries: ForceNodeInput[];
+  /** 点圆心「大盘」时的动作：交给上层打开大盘视图（复盘 / 大盘模块）。 */
+  onOpenMarket?: () => void;
   className?: string;
 }
 
@@ -40,7 +45,11 @@ interface IndustryForceGraphProps {
  * 交互（悬停高亮、点击展开/收起、点选看明细）同帧响应，
  * 停稳后自动停掉 rAF，不空转。
  */
-export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industries, className = '' }) => {
+export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({
+  industries,
+  onOpenMarket,
+  className = '',
+}) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef<GraphState | null>(null);
@@ -192,6 +201,7 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
       const isFocused = focused?.id === node.id;
       const disp = nodeRenderState(state, node);
       const radius = disp.r * (isFocused ? 1.08 : 1);
+      const pctText = formatSignedPct(node.data.changePct);
 
       ctx.beginPath();
       ctx.arc(disp.x, disp.y, radius, 0, Math.PI * 2);
@@ -203,29 +213,46 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
         : `rgba(15, 23, 42, ${0.55 * nodeAlpha})`;
       ctx.stroke();
 
-      // 节点自带数值：够大才写字，避免小圆点糊成一团
-      if (node.level <= 1 && radius >= 17) {
-        ctx.fillStyle = `rgba(255, 255, 255, ${0.94 * nodeAlpha})`;
-        ctx.font = `600 ${radius >= 26 ? 11 : 10}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-        ctx.fillText(formatSignedPct(node.data.changePct), disp.x, disp.y);
-      }
-
       const showLabel =
         isFocused
         || (node.level === 1 && labelledRef.current.has(node.id))
         || (node.level === 2
-          && state.expanded.has(node.parentId ?? '')
-          && (node.parentId ? (state.nodeIndex.get(node.parentId)?.data.children?.length ?? 0) <= CHILD_LABEL_LIMIT : false));
-      if (!showLabel) return;
+          && (disp.scale >= LENS_LABEL_SCALE                     // 被放大镜放得够大：顺带把名字写出来
+            || (state.expanded.has(node.parentId ?? '')
+              && (node.parentId ? (state.nodeIndex.get(node.parentId)?.data.children?.length ?? 0) <= CHILD_LABEL_LIMIT : false))));
+
+      if (!showLabel) {
+        // 外圈没挂名称的节点：把涨跌直接打在节点里（够大）或紧贴节点下方，保证每个行业都看得到涨跌
+        if (node.level > 1) return;
+        const insidePct = radius >= 15;
+        const text = pctText;
+        ctx.font = `600 ${insidePct && radius >= 26 ? 11 : 10}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+        const textWidth = ctx.measureText(text).width;
+        const textY = insidePct ? disp.y : disp.y + radius + 8;
+        if (!insidePct) {
+          ctx.fillStyle = `rgba(15, 23, 42, ${0.6 * nodeAlpha})`;
+          ctx.fillRect(disp.x - textWidth / 2 - 3, textY - 5.5, textWidth + 6, 11);
+        }
+        ctx.textAlign = 'center';
+        ctx.fillStyle = insidePct
+          ? `rgba(255, 255, 255, ${0.95 * nodeAlpha})`
+          : dim
+            ? `rgba(226, 232, 240, ${0.5 * node.alpha})`
+            : `rgba(241, 245, 249, ${0.95 * nodeAlpha})`;
+        ctx.fillText(text, disp.x, textY);
+        return;
+      }
+
+      // 有名称的节点：一级把涨跌并进这句标签里（一个节点只写一次涨跌），二级只写名字
+      const label = node.level === 1 ? `${node.name} ${pctText}` : node.name;
       ctx.font = `${node.level === 1 ? 11 : 9}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-      const label = node.name;
       const textWidth = ctx.measureText(label).width;
       const spot = labelPlacement({ ...node, x: disp.x, y: disp.y, r: disp.r }, metrics.centerX, metrics.centerY);
       const labelAlpha = nodeAlpha * spot.alpha * (isFocused ? 1 : 0.95);
       if (labelAlpha <= 0.02) return;
       ctx.textAlign = spot.align;
       const backdropX = spot.align === 'left' ? spot.x - 3 : spot.align === 'right' ? spot.x - textWidth - 3 : spot.x - textWidth / 2 - 3;
-      ctx.fillStyle = `rgba(15, 23, 42, ${0.55 * labelAlpha})`;
+      ctx.fillStyle = `rgba(15, 23, 42, ${0.6 * labelAlpha})`;
       ctx.fillRect(backdropX, spot.y - 6, textWidth + 6, 12);
       ctx.fillStyle = dim ? `rgba(226, 232, 240, ${0.45 * node.alpha})` : `rgba(241, 245, 249, ${0.95 * labelAlpha})`;
       ctx.fillText(label, spot.x, spot.y);
@@ -403,13 +430,8 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
       return;
     }
     if (node.id === MARKET_NODE_ID) {
-      // 中枢：一次展开/收起所有一级行业，方便极速对照
-      setExpandedOverride(
-        expanded.size
-          ? new Set()
-          : new Set(state.nodes.filter((item) => item.level === 1).map((item) => item.id)),
-      );
-      ensureLoop();
+      // 圆心的大盘节点：点它看大盘（展开 / 收起全部挪到画布右上角的小按钮）
+      onOpenMarket?.();
       return;
     }
     if (node.level === 1) {
@@ -424,7 +446,19 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
     selectedIdRef.current = node.id;
     setFocusSnapshot({ node, x: node.x, y: node.y });
     ensureLoop();
-  }, [toLocal, ensureLoop, expanded]);
+  }, [toLocal, ensureLoop, expanded, onOpenMarket]);
+
+  /** 展开 / 收起全部二级行业（原先把这件事放在圆心，圆心让给「看大盘」了）。 */
+  const toggleAllExpanded = useCallback(() => {
+    const state = stateRef.current;
+    setExpandedOverride((prev) => {
+      const current = prev ?? new Set(defaultExpanded);
+      if (current.size) return new Set();
+      const all = state ? state.nodes.filter((item) => item.level === 1).map((item) => item.id) : [];
+      return new Set(all);
+    });
+    ensureLoop();
+  }, [defaultExpanded, ensureLoop]);
 
   const focusNode = focusSnapshot?.node ?? null;
   const focusX = focusSnapshot?.x ?? 0;
@@ -509,6 +543,24 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
         />
         <span>涨幅</span>
         <span className="ml-1">圆面积 = 成交额</span>
+      </div>
+
+      <div className="absolute right-1 top-1 flex items-center gap-1">
+        <Tooltip content={expanded.size ? '收起全部二级行业' : '展开全部二级行业'}>
+          <button
+            type="button"
+            onClick={toggleAllExpanded}
+            aria-label={expanded.size ? '收起全部二级行业' : '展开全部二级行业'}
+            data-testid="industry-force-toggle-all"
+            className="rounded-lg border border-border/50 bg-elevated/80 p-1 text-muted-text transition-colors hover:border-sky-500/40 hover:text-sky-500"
+          >
+            {expanded.size ? (
+              <ChevronsDownUp className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronsUpDown className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+        </Tooltip>
       </div>
     </div>
   );

@@ -1088,6 +1088,21 @@ const HomePage: React.FC = () => {
   }, [clearMarketReviewState, selectHistoryItem]);
 
   /**
+   * 势力图圆心「大盘」入口：直接看最近一次大盘复盘。
+   *
+   * 复用「点历史记录打开报告」这条既有链路（MARKET 记录会走大盘复盘的加载与渲染），
+   * 没有历史复盘时退回控制台的复盘区块，至少不会停在无内容的页面。
+   */
+  const handleOpenMarketOverview = useCallback(() => {
+    const latest = marketReviewHistoryItems?.[0];
+    if (latest?.id) {
+      handleHistoryItemClick(latest.id);
+      return;
+    }
+    openConsoleTab('review');
+  }, [marketReviewHistoryItems, handleHistoryItemClick, openConsoleTab]);
+
+  /**
    * 首页统一选股入口：
    * - 已在个股栏 → 直接打开已有中控台，不重复分析
    * - 不在个股栏 → 提交深度分析，完成后自动进入中控台
@@ -1716,7 +1731,7 @@ const HomePage: React.FC = () => {
                   className={`mb-2 md:mb-3 ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}
                 >
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">全行业热力图加载失败</div>}>
-                    <IndustryHeatmapPanel />
+                    <IndustryHeatmapPanel onOpenMarket={handleOpenMarketOverview} />
                   </ErrorBoundary>
                 </div>
               ) : null}
