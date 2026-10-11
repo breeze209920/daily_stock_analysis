@@ -141,18 +141,23 @@ def select_hist_prior(
     *,
     min_samples: int = 30,
 ) -> Optional[Dict[str, Any]]:
-    """挑选历史先验：优先「连板高度 × 换手档」，再退「只按高度」，最后退「全体晋级率」。
+    """挑选历史先验：依次退档 ——「连板高度 × 换手档」→「只按高度」→「只按换手」→「全体晋级率」。
 
     换手率是可从仓库直接复算的第二维，实测区分度极大（2 板缩量 <2% 晋级 58.4% vs
     高度基准 30.2%），故先验优先取细档；细档样本不足时退回高度口径，保证 fail-open。
+    再往后加一档「只按换手」：给「该高度历史样本不足」的尾部标的（如 9 板）兜底，
+    实测把这批样本的 Brier 从 0.3766 降到 0.3079（−18%），优于一律退回全体晋级率。
 
     **不再采用」当日观测的「昨日 N 板→今日晋级率」**：250 日回测（18,893 个样本）
     显示把它揉进基准会让 Brier 从 0.1395 恶化到 0.1678（LogLoss 0.449→0.601），
     因为它只有 2~8 个样本、逐日在 0%~100% 间跳，是噪声不是信息。
+    同理，5 日/20 日观测收缩（Brier 0.1688 / 0.1694）与全池 5 日比值调节（0.1468）
+    也都劣于纯先验——时间维度在该粒度上没有可用信息，不要再加回来。
     """
     calib = calibration or {}
     by_height = calib.get("by_height") or {}
     by_fine = calib.get("by_height_turnover") or {}
+    by_turnover = calib.get("by_turnover") or {}
 
     def _entry(payload: Any) -> Optional[Dict[str, Any]]:
         if not isinstance(payload, dict):
@@ -187,6 +192,18 @@ def select_hist_prior(
             "tier": "height",
             "label": f"历史同高度晋级率 {base['rate_pct']:.1f}%（{base['n']} 样本）",
         }
+    if key:
+        turnover_only = _entry(by_turnover.get(key))
+        if turnover_only:
+            return {
+                **turnover_only,
+                "fine": False,
+                "tier": "turnover",
+                "label": (
+                    f"历史换手 {key}% 晋级率 {turnover_only['rate_pct']:.1f}%"
+                    f"（{turnover_only['n']} 样本，该连板高度历史样本不足）"
+                ),
+            }
     overall = _entry({"n": calib.get("events"), "rate_pct": calib.get("overall_rate_pct")})
     if overall:
         return {

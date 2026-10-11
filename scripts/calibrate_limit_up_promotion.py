@@ -128,6 +128,20 @@ def build_calibration(window_trading_days: int = 250) -> Dict[str, Any]:
                     "rate_pct": round(promoted / n * 100.0, 1),
                 }
 
+    # 第三档兜底：只按换手（不分高度）。用于「该高度历史样本不足」的尾部标的
+    # （如 9 板这种极少出现的高度），实测把它们的 Brier 从 0.3766 降到 0.3079（−18%），
+    # 好过一律退回全体晋级率。
+    by_turnover: Dict[str, Dict[str, Any]] = {}
+    if "turnover_rate" in events.columns:
+        for key in TURNOVER_BUCKETS:
+            low, high = TURNOVER_BUCKET_RANGES[key]
+            sub = events[(events["turnover_rate"] >= low) & (events["turnover_rate"] < high)]
+            n = int(len(sub))
+            if not n:
+                continue
+            promoted = int(sub["next_sealed"].sum())
+            by_turnover[key] = {"n": n, "promoted": promoted, "rate_pct": round(promoted / n * 100.0, 1)}
+
     return {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "window_trading_days": int(window_trading_days),
@@ -138,6 +152,7 @@ def build_calibration(window_trading_days: int = 250) -> Dict[str, Any]:
         "by_height": by_height,
         "turnover_buckets": list(TURNOVER_BUCKETS),
         "by_height_turnover": by_height_turnover,
+        "by_turnover": by_turnover,
     }
 
 

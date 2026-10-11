@@ -25,7 +25,10 @@ def test_select_hist_prior_prefers_fine_then_height():
 
 def test_select_hist_prior_falls_back_to_overall_rate():
     """细档与高度都没有样本时，退到标定表的全体晋级率，而不是当日那个 2~8 只的小样本。"""
-    calib = {"by_height": {}, "by_height_turnover": {}, "events": 18893, "overall_rate_pct": 18.5}
+    calib = {
+        "by_height": {}, "by_height_turnover": {}, "by_turnover": {},
+        "events": 18893, "overall_rate_pct": 18.5,
+    }
     prior = svc.select_hist_prior(9, 4.0, calib, min_samples=30)
     assert prior is not None and prior["tier"] == "overall"
     assert abs(prior["frac"] - 0.185) < 1e-9
@@ -34,6 +37,24 @@ def test_select_hist_prior_falls_back_to_overall_rate():
     # 标定表整体不可用 → 不产出先验（调用方据此不给概率）
     assert svc.select_hist_prior(9, 4.0, {}, min_samples=30) is None
     assert svc.select_hist_prior(9, 4.0, None, min_samples=30) is None
+
+
+def test_select_hist_prior_uses_turnover_tier_for_thin_heights():
+    """该高度历史样本不足时，先退「只按换手」，而不是一刀切全体晋级率。"""
+    calib = {
+        "by_height": {},                      # 9 板没有足够样本
+        "by_height_turnover": {},
+        "by_turnover": {"2~5": {"n": 4513, "rate_pct": 13.8}},
+        "events": 18893, "overall_rate_pct": 18.5,
+    }
+    prior = svc.select_hist_prior(9, 4.0, calib, min_samples=30)
+    assert prior is not None and prior["tier"] == "turnover"
+    assert abs(prior["frac"] - 0.138) < 1e-9
+    assert "换手 2~5%" in prior["label"]
+
+    # 连换手档也不足 → 才退全体
+    thin = dict(calib, by_turnover={"2~5": {"n": 5, "rate_pct": 40.0}})
+    assert svc.select_hist_prior(9, 4.0, thin, min_samples=30)["tier"] == "overall"
 
 
 def test_load_promotion_calibration_reads_file_and_fails_open(tmp_path, monkeypatch):
