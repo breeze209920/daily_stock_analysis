@@ -94,7 +94,7 @@ vi.mock('../../../utils/t0WatchlistSignal', () => ({
 vi.mock('../../../utils/brokerBridge', () => ({
   getTradeBridge: () => ({
     channel: 'tonghuashun',
-    capabilities: { label: '同花顺（预留，未接入）', supportsAutoWatch: false, supportsAutoTrade: false },
+    capabilities: { label: '同花顺', supportsAutoWatch: false, supportsAutoTrade: false },
   }),
   TRADE_CHANNEL_TONGHUASHUN: 'tonghuashun',
 }));

@@ -86,7 +86,7 @@ export interface TradeBridge {
 
 const NOT_IMPLEMENTED_CAPABILITIES: TradeBridgeCapabilities = {
   channel: 'tonghuashun',
-  label: '同花顺（预留，未接入）',
+  label: '同花顺',
   supportsAutoWatch: false,
   supportsAutoTrade: false,
   requiresManualConfirm: true,
