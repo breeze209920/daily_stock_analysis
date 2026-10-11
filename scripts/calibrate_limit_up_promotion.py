@@ -36,6 +36,10 @@ from typing import Any, Dict
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.core.price_limit import limit_up_sealed_mask  # noqa: E402 - 需先补 sys.path
 
 
 def _warehouse_path() -> Path:
@@ -48,15 +52,6 @@ def _out_path() -> Path:
     raw = os.getenv("LIMIT_UP_PROMOTION_CALIBRATION_PATH", "")
     path = Path(raw) if raw else ROOT / "data" / "limit_up_promotion_calibration.json"
     return path if path.is_absolute() else ROOT / path
-
-
-def _rate_of(code: str) -> float:
-    """板块涨跌幅上限：双创 20% / 北交所 30% / 其余主板 10%（ST 由 5% 口径兜底）。"""
-    if code.startswith(("300", "301", "688", "689")):
-        return 0.20
-    if code.startswith(("4", "8", "92")):
-        return 0.30
-    return 0.10
 
 
 def build_calibration(window_trading_days: int = 250) -> Dict[str, Any]:
@@ -92,12 +87,8 @@ def build_calibration(window_trading_days: int = 250) -> Dict[str, Any]:
     if df.empty:
         raise SystemExit("窗口内无 A 股日线数据")
 
-    df["rate"] = [_rate_of(str(c)) for c in df["code"]]
-    at_high = df["close"] >= df["high"] * 0.999
-    sealed = at_high & (df["pct_chg"] >= df["rate"] * 100 - 0.3)
-    # 仓库无 ST 标记：主板按 5% 封板口径补齐（涨幅落在 4.7%~9.7% 且收在最高）。
-    st_like = (df["rate"] == 0.10) & at_high & (df["pct_chg"] >= 4.7) & (df["pct_chg"] < 9.7)
-    df["sealed"] = sealed | st_like
+    # 涨停判定走统一口径（src/core/price_limit.py），与打板概率台账共用同一套规则。
+    df["sealed"] = limit_up_sealed_mask(df["code"], df["high"], df["close"], df["pct_chg"])
 
     block = (~df["sealed"]).groupby(df["code"]).cumsum()
     df["height"] = df["sealed"].groupby([df["code"], block]).cumsum().astype(int)

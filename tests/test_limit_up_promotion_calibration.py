@@ -69,10 +69,17 @@ def test_load_promotion_calibration_reads_file_and_fails_open(tmp_path, monkeypa
     assert svc.load_promotion_calibration() == {}
 
 
-def test_calibration_script_rate_of_matches_board_rules():
-    from scripts.calibrate_limit_up_promotion import _rate_of
+def test_limit_up_mask_and_scalar_agree_across_boards():
+    from src.core.price_limit import is_limit_up_close, limit_up_sealed_mask
 
-    assert _rate_of("600000") == 0.10
-    assert _rate_of("300750") == 0.20
-    assert _rate_of("688048") == 0.20
-    assert _rate_of("920748") == 0.30
+    codes = ["600000", "300750", "688048", "920748", "600001", "300750"]
+    highs = [10.0, 20.0, 30.0, 40.0, 10.0, 20.0]
+    closes = [10.0, 20.0, 30.0, 40.0, 10.0, 20.0]
+    # 主板 10% / 双创 20% / 北交所 30% 封板；600001 用 5% 走主板 ST 兜底；最后一条涨幅不足
+    pcts = [10.0, 20.0, 20.0, 30.0, 5.0, 10.0]
+    expected = [True, True, True, True, True, False]
+
+    mask = limit_up_sealed_mask(codes, highs, closes, pcts)
+    assert [bool(x) for x in mask] == expected
+    for i, code in enumerate(codes):
+        assert is_limit_up_close(code=code, high=highs[i], close=closes[i], pct_chg=pcts[i]) == expected[i]

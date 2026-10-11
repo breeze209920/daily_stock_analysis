@@ -252,3 +252,69 @@ def clip_interval_to_price_limits(
     if clipped_lower > clipped_upper:
         clipped_lower, clipped_upper = clipped_upper, clipped_lower
     return clipped_lower, clipped_upper
+
+
+#: 主板 ST（±5%）的涨幅兜底区间：仓库/台账常拿不到股票名称，用涨幅近似 ST 涨停。
+_ST_PCT_LOW = 4.7
+_ST_PCT_HIGH = 9.7
+
+
+def is_limit_up_close(
+    *,
+    code: str,
+    high: Optional[float],
+    close: Optional[float],
+    pct_chg: Optional[float],
+    name: str = "",
+) -> bool:
+    """单条记录：**收盘是否封在涨停价**（板块自适应；给名字时按 ST ±5%）。
+
+    与 ``limit_up_sealed_mask`` 同一口径，供「连板晋级率标定」与「打板概率台账」共用，
+    避免各处各写一套涨停判定。
+    """
+    try:
+        h = float(high)
+        c = float(close)
+        p = float(pct_chg)
+    except (TypeError, ValueError):
+        return False
+    if h <= 0 or c <= 0 or c < h * 0.999:
+        return False
+    rate = board_limit_rate(code, name)
+    if rate is None:
+        return False
+    if p >= rate * 100 - 0.3:
+        return True
+    # 主板 ST（±5%）：无 ST 标记时用「涨幅 4.7%~9.7% 且收在最高」兜底。
+    return rate == 0.10 and _ST_PCT_LOW <= p < _ST_PCT_HIGH
+
+
+def limit_up_sealed_mask(codes, highs, closes, pct_chgs):
+    """向量化的 :func:`is_limit_up_close`（按板块前缀取涨跌幅上限），返回布尔数组。
+
+    标定脚本要遍历百万级日线，逐行调用 :func:`board_limit_rate` 太慢，故在此提供同一口径的
+    向量实现；两处规则必须保持一致（同文件、同常量）。
+    """
+    import numpy as np
+
+    code_arr = np.asarray([str(c) for c in codes])
+    high = np.asarray(highs, dtype=float)
+    close = np.asarray(closes, dtype=float)
+    pct = np.asarray(pct_chgs, dtype=float)
+    rate = np.full(len(code_arr), 0.10, dtype=float)
+    growth = (
+        np.char.startswith(code_arr, "300")
+        | np.char.startswith(code_arr, "301")
+        | np.char.startswith(code_arr, "688")
+        | np.char.startswith(code_arr, "689")
+    )
+    rate[growth] = 0.20
+    bse = (
+        np.char.startswith(code_arr, "4")
+        | np.char.startswith(code_arr, "8")
+        | np.char.startswith(code_arr, "92")
+    )
+    rate[bse] = 0.30
+    at_high = (close > 0) & (high > 0) & (close >= high * 0.999)
+    main_st = (rate == 0.10) & (pct >= _ST_PCT_LOW) & (pct < _ST_PCT_HIGH)
+    return at_high & ((pct >= rate * 100 - 0.3) | main_st)

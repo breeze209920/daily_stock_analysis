@@ -708,7 +708,10 @@ class ShortTermReviewService:
                 hist_hint=_hist_hint(n),
             )
             if resolved is None:
-                return {"prob": None, "factors": [], "reasons": ["无历史晋级率样本，无法给出概率"]}
+                return {
+                    "prob": None, "factors": [], "base_prob": None, "prior": None,
+                    "reasons": ["无历史晋级率样本，无法给出概率"],
+                }
             base = resolved["base_frac"] * 100.0
             head = f"基准：{resolved['observed']}；向{resolved['prior_label']}收缩后取 {base:.1f}%"
 
@@ -774,13 +777,22 @@ class ShortTermReviewService:
                 factors.append({"name": "换手过热", "value": f"{tr:.0f}%", "multiplier": 0.85})
                 reasons.append(f"换手 {tr:.0f}% 过热 ×0.85")
 
-            return {"prob": round(max(0.0, min(90.0, prob)), 1), "factors": factors, "reasons": reasons}
+            return {
+                "prob": round(max(0.0, min(90.0, prob)), 1),
+                "factors": factors,
+                "reasons": reasons,
+                "base_prob": round(base, 1),
+                "prior": resolved["prior"],
+            }
 
         for stock in board_stocks:
             pr = _limit_up_prob(stock)
             stock["limit_up_prob"] = pr["prob"]
             stock["limit_up_prob_factors"] = pr["factors"]
             stock["limit_up_prob_reasons"] = pr["reasons"]
+            # 基准与先验来源单独留存：台账要靠它区分「基准的贡献」与「启发式倍率的贡献」。
+            stock["limit_up_prob_base"] = pr.get("base_prob")
+            stock["limit_up_prob_prior"] = pr.get("prior")
 
         return {
             "max_continuous_limit": max_board,
