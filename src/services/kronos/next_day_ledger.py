@@ -408,9 +408,28 @@ def list_recent(
         rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
     finally:
         conn.close()
+
+    # 展示口径四价（融合后）：面板/卡片显示的就是这一套，可能 ≠ 本台账留存的
+    # 收缩后(pred_*)/模型原始(model_raw_*)值。这里并列透出，让「历史留存」与
+    # 「当前展示」在同一行可对照，而不是让用户看到两个莫名其妙的数字。
+    display = {}
+    try:
+        from src.services.quant.next_day_fusion_ledger import display_by_target
+
+        display = display_by_target(days=max(days, _LEDGER_KEEP_DAYS))
+    except Exception as exc:  # noqa: BLE001 - 融合台账不可用时按无展示口径处理
+        logger.info("[NDL] 展示口径四价不可用: %s", exc)
+
     for r in rows:
         r["max_dev_field"] = _max_dev_field(r)
         r["grade"] = grade_row(r)["grade"]
+        key = f"{str(r.get('stock_code') or '').strip().upper().split('.')[0]}|{str(r.get('target_date'))[:10]}"
+        shown = display.get(key)
+        r["display_open"] = shown.get("open") if shown else None
+        r["display_high"] = shown.get("high") if shown else None
+        r["display_low"] = shown.get("low") if shown else None
+        r["display_close"] = shown.get("close") if shown else None
+        r["display_source"] = "fusion" if shown else None
     return rows
 
 
@@ -629,6 +648,7 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
 # CSV 导出列（顺序固定，便于本地表格/脚本直接消费）
 _CSV_COLUMNS = [
     "stock_code", "stock_name", "as_of_date", "target_date", "market",
+    "display_open", "display_high", "display_low", "display_close", "display_source",
     "anchor_close", "pred_open", "pred_high", "pred_low", "pred_close",
     "raw_open", "raw_high", "raw_low", "raw_close",
     "model_raw_open", "model_raw_high", "model_raw_low", "model_raw_close",

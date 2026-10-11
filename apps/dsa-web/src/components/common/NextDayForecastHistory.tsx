@@ -120,7 +120,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
               </span>
             </Tooltip>
           ) : null}
-          <Tooltip content="台账只在收盘后首次留存一次、不再覆盖；与上方卡片「最新一轮重算」的数字可能不同（采样模型两次重算本就不完全一致）">
+          <Tooltip content="台账在盘后首次留存、不再覆盖；四价已对齐卡片的展示口径（融合后、按涨跌停裁剪）。同一目标日重复重算会因采样（sample_count=5）产生细微差别，故仍可能与「最新一轮重算」略有出入。">
             <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-text">
               首次盘后留存 · 不可修改 · 保留 {days} 天
             </span>
@@ -266,7 +266,11 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                 <th rowSpan={2} className="px-1.5 py-1 text-left align-bottom font-semibold">标的</th>
                 <th rowSpan={2} className="px-1.5 py-1 text-left align-bottom font-semibold">目标日</th>
                 <th rowSpan={2} className="px-1.5 py-1 text-right align-bottom font-semibold">前收</th>
-                <th colSpan={4} className="border-b border-border/30 px-1.5 py-1 text-center font-semibold text-primary/90">预测 OHLC</th>
+                <th colSpan={4} className="border-b border-border/30 px-1.5 py-1 text-center font-semibold text-primary/90">
+                  <Tooltip content="与卡片一致：展示口径（融合后，已按该股板块涨跌停裁剪）。台账同时保留「收缩后」与「模型原始」两套值用于归因；同一目标日重复重算因采样本就会有细微差别。">
+                    <span>预测 OHLC</span>
+                  </Tooltip>
+                </th>
                 <th colSpan={4} className="border-b border-border/30 px-1.5 py-1 text-center font-semibold">实际 OHLC</th>
                 <th rowSpan={2} className="px-1.5 py-1 text-right align-bottom font-semibold">偏离</th>
                 <th rowSpan={2} className="px-1.5 py-1 text-left align-bottom font-semibold">偏离最大</th>
@@ -292,10 +296,10 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                   </td>
                   <td className="px-1.5 py-1 text-left font-mono text-muted-text">{it.targetDate}</td>
                   <td className="px-1.5 py-1 text-right font-mono text-muted-text">{fmt(it.anchorClose)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.predOpen)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.predHigh)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.predLow)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono font-semibold">{fmt(it.predClose)}</td>
+                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.displayOpen ?? it.predOpen)}</td>
+                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.displayHigh ?? it.predHigh)}</td>
+                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.displayLow ?? it.predLow)}</td>
+                  <td className="px-1.5 py-1 text-right font-mono font-semibold">{fmt(it.displayClose ?? it.predClose)}</td>
                   <td className="px-1.5 py-1 text-right font-mono">{fmt(it.actualOpen)}</td>
                   <td className="px-1.5 py-1 text-right font-mono">{fmt(it.actualHigh)}</td>
                   <td className="px-1.5 py-1 text-right font-mono">{fmt(it.actualLow)}</td>

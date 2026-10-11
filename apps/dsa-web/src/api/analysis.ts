@@ -17,13 +17,24 @@ import type { RunFlowSnapshot } from '../types/runFlow';
 
 // ============ API Interfaces ============
 
-/** 台账单条：下一交易日预测（收缩后 + 模型原始）与实际值对照。 */
+/**
+ * 台账单条：下一交易日预测与实际值对照。
+ *
+ * `display*` 是**展示口径**（融合后、已按涨跌停裁剪）——面板/卡片显示的就是这一套；
+ * `pred*` 是留存时的收缩后口径，`modelRaw*` 为模型原始，三者并列用于归因。
+ */
 export interface NextDayHistoryItem {
   stockCode: string;
   stockName?: string | null;
   asOfDate: string;
   targetDate: string;
   anchorClose: number;
+  /** 展示口径四价（与卡片一致）；融合台账缺失时为 null，前端回退 pred* */
+  displayOpen?: number | null;
+  displayHigh?: number | null;
+  displayLow?: number | null;
+  displayClose?: number | null;
+  displaySource?: string | null;
   predOpen?: number | null;
   predHigh?: number | null;
   predLow?: number | null;

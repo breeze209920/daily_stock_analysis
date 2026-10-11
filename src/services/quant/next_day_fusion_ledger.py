@@ -290,6 +290,38 @@ def stats(*, days: Optional[int] = None) -> Dict[str, Any]:
     }
 
 
+def display_by_target(*, days: Optional[int] = None) -> Dict[str, Dict[str, Any]]:
+    """展示口径四价（融合后、已按涨跌停裁剪），键为 ``"CODE|target_date"``。
+
+    面板/卡片显示的就是这一套；次日预测台账据此把「留存」对齐到「展示」，
+    同时继续保留 ``model_raw_*`` / ``calibrated_*`` 做三线对照。
+    """
+    days = _KEEP_DAYS if days is None else int(days)
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            """
+            SELECT stock_code, target_date, fused_open, fused_high, fused_low, fused_close
+            FROM next_day_fusion
+            WHERE as_of_date >= ? AND fused_close IS NOT NULL
+            """,
+            (cutoff,),
+        ).fetchall()
+    finally:
+        conn.close()
+    out: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        code = str(r["stock_code"]).strip().upper().split(".")[0]
+        out[f"{code}|{str(r['target_date'])[:10]}"] = {
+            "open": r["fused_open"],
+            "high": r["fused_high"],
+            "low": r["fused_low"],
+            "close": r["fused_close"],
+        }
+    return out
+
+
 def list_recent(*, days: Optional[int] = None, code: Optional[str] = None, limit: int = 500) -> List[Dict[str, Any]]:
     days = _KEEP_DAYS if days is None else int(days)
     cutoff = (date.today() - timedelta(days=days)).isoformat()

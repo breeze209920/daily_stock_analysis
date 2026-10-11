@@ -6,6 +6,7 @@ import sqlite3
 from datetime import date
 
 from src.services.kronos import next_day_ledger as ndl
+from src.services.quant import next_day_fusion_ledger as fusion_ledger
 
 
 def _insert_row(conn: sqlite3.Connection, **kw) -> None:
@@ -167,3 +168,47 @@ def test_record_forecast_stores_attribution(tmp_path, monkeypatch):
     assert row["consensus_score"] == 0.0
     assert row["path_calibration_factor"] == 0.55
     assert "limit_up_count" in (row["regime"] or "")
+
+
+def test_list_recent_attaches_display_four_prices_from_fusion_ledger(tmp_path, monkeypatch):
+    """留存行要带上「展示口径」四价（融合后），否则历史视图与卡片同一天两个数。"""
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "ledger.db"))
+    monkeypatch.setenv("KRONOS_NEXT_DAY_FUSION_LEDGER_PATH", str(tmp_path / "fusion.db"))
+    today = date.today().isoformat()
+    summary = {
+        "last_close": 10.0,
+        "next_day_open": 10.1, "next_day_high": 10.5, "next_day_low": 9.8, "next_day_close": 10.2,
+    }
+    assert ndl.record_forecast(
+        stock_code="600001", stock_name="A",
+        as_of_date=today, target_date=today, summary=summary, market="cn",
+    )
+    assert fusion_ledger.record_fusion(
+        stock_code="600001", stock_name="A",
+        prediction={
+            "as_of_date": today, "target_date": today,
+            "open": 10.15, "high": 10.6, "low": 9.75, "close": 10.35,
+            "fusion": {"combined_support": 0.1, "adjust_pct": 0.12, "atr_pct": 1.0},
+        },
+    )
+
+    row = ndl.list_recent(days=7, code="600001")[0]
+    assert row["display_source"] == "fusion"
+    assert row["display_close"] == 10.35
+    assert row["pred_close"] == 10.2  # 收缩后口径仍保留，供三线对照
+
+
+def test_list_recent_without_fusion_row_leaves_display_empty(tmp_path, monkeypatch):
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "ledger.db"))
+    monkeypatch.setenv("KRONOS_NEXT_DAY_FUSION_LEDGER_PATH", str(tmp_path / "fusion.db"))
+    today = date.today().isoformat()
+    assert ndl.record_forecast(
+        stock_code="600002", stock_name="B",
+        as_of_date=today, target_date=today,
+        summary={"last_close": 10.0, "next_day_open": 10.0, "next_day_high": 10.3,
+                 "next_day_low": 9.9, "next_day_close": 10.1},
+        market="cn",
+    )
+    row = ndl.list_recent(days=7, code="600002")[0]
+    assert row["display_close"] is None
+    assert row["display_source"] is None
