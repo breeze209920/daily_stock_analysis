@@ -417,9 +417,12 @@ test('findAvailablePort listens on requested bind host', async (t) => {
   };
   const mainModule = loadMainModule(t, { platform: 'win32', net: fakeNet });
 
-  const port = await mainModule.findAvailablePort(8123, 8123, '0.0.0.0');
+  // findAvailablePort 返回 { port, isExisting }（main.js 的调用方即按此解构），
+  // 早期断言直接比较数字，属于测试没跟上返回值形状变更。
+  const result = await mainModule.findAvailablePort(8123, 8123, '0.0.0.0');
 
-  assert.equal(port, 8123);
+  assert.equal(result.port, 8123);
+  assert.equal(result.isExisting, false);
   assert.equal(listenedHost, '0.0.0.0');
 });
 
@@ -1206,6 +1209,9 @@ test('createWindow startup path does not throw ReferenceError after restore resu
       isDestroyed: () => false,
       setBackgroundColor: () => undefined,
       once: () => undefined,
+      // createWindow 会订阅 close（最小化到托盘）；真实 BrowserWindow 两者都有，
+      // 假窗口漏了 on 会让这条用例以 "mainWindow.on is not a function" 失败。
+      on: () => undefined,
       webContents: {
         on: () => undefined,
         setWindowOpenHandler: () => undefined,
