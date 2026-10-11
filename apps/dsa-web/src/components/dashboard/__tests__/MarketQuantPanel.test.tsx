@@ -327,10 +327,10 @@ describe('MarketQuantPanel', () => {
     expect(screen.getByText(/按甲乙综合评分降序/)).toBeInTheDocument();
     expect(screen.getByText(/评分数据/)).toBeInTheDocument();
 
-    // 新增「涨停概率」列 + 上行空间（模型原始最高）+ 概率口径说明
+    // 新增「涨停概率」列 + 上行空间（预测最高，融合口径）+ 概率口径说明
     expect(screen.getByText('涨停概率')).toBeInTheDocument();
     expect(screen.getByText('46.9%')).toBeInTheDocument();
-    expect(screen.getByText(/模型原始最高/)).toBeInTheDocument();
+    expect(screen.getByText(/预测最高/)).toBeInTheDocument();
     expect(screen.getByText(/涨停概率口径/)).toBeInTheDocument();
 
     // 新增「ROE」独立列（年报加权，与详情页基本面块同源）

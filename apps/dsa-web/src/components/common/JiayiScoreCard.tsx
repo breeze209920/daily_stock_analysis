@@ -133,7 +133,7 @@ const fmtGeneratedAt = (value?: string | null): string =>
 export const JiayiPredictionLine: React.FC<{
   prediction?: JiayiPrediction | null;
   compact?: boolean;
-  /** 展示「上行空间 = 预测最高 / 昨收 − 1」，并标注该值取自模型原始最高 */
+  /** 展示「上行空间 = 预测最高 / 昨收 − 1」（预测最高为融合口径、已按涨跌停裁剪） */
   showUpside?: boolean;
   className?: string;
 }> = ({ prediction, compact = false, showUpside = false, className = '' }) => {
@@ -158,11 +158,11 @@ export const JiayiPredictionLine: React.FC<{
     <>
       {showUpside && upside != null ? (
         <Tooltip
-          content={`上行空间 = 预测最高 ${fmtPrice(prediction.high)} / 昨收 ${fmtPrice(prediction.prevClose)} − 1；预测最高为模型未收缩原始输出，可表达上行空间（预测收盘不可用于判断涨停）`}
+          content={`上行空间 = 预测最高 ${fmtPrice(prediction.high)} / 昨收 ${fmtPrice(prediction.prevClose)} − 1；四价为融合口径（Kronos 基准 + 多维市场/新闻修正），已按该股板块涨跌停裁剪到 [跌停, 涨停]，故不会出现物理上不可能的价位。模型对次日幅度信息量有限，不构成精度承诺。`}
         >
           <span className="whitespace-nowrap rounded border border-danger/40 bg-danger/10 px-1 py-px text-[9px] font-medium text-danger">
             上行空间 {upside >= 0 ? '+' : ''}{upside.toFixed(2)}%
-            <span className="ml-1 font-normal text-muted-text">模型原始最高</span>
+            <span className="ml-1 font-normal text-muted-text">预测最高</span>
           </span>
         </Tooltip>
       ) : null}

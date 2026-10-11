@@ -538,47 +538,6 @@ def _load_fundamentals(codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
 
 # ── 预测四价 ─────────────────────────────────────────────────────────────────
 
-def _prediction_note() -> str:
-    """四价口径说明随 ``KRONOS_NEXT_DAY_MODE`` / ``KRONOS_NEXT_DAY_*`` 自动切换。
-
-    2026-10-10：后处理（幅度收缩 / 锚定昨收）可用 .env 关掉以观察模型原始输出；
-    此时若仍写「开盘/收盘为收缩+锚定后的展示口径」，说明与实际口径脱节。
-    2026-10-11：默认改为 **clamp 口径**——不再按定值 k 压缩，而是只在
-    「该股波动隐含区间」（EWMA 日波动 × λ）之外才收敛，故幅度由个股波动决定。
-    """
-    mode = (os.getenv("KRONOS_NEXT_DAY_MODE", "clamp") or "clamp").strip().lower()
-    if mode != "affine":
-        return (
-            "开盘/收盘按「该股波动隐含区间」收敛（超出 EWMA 日波动 ×λ 的部分才压回），"
-            "幅度随个股真实波动，不再按定值收缩；最高/最低为模型原始输出。"
-            "raw_* 为未做该收敛的原始值，仅供对照。"
-        )
-    try:
-        from src.services.kronos.service import (
-            NEXT_DAY_HILO_SHRINK,
-            NEXT_DAY_OPEN_ANCHOR,
-            NEXT_DAY_SHRINK,
-        )
-
-        shrunk = (
-            float(NEXT_DAY_SHRINK) < 1.0
-            or float(NEXT_DAY_OPEN_ANCHOR) < 1.0
-            or float(NEXT_DAY_HILO_SHRINK) < 1.0
-        )
-    except Exception:  # noqa: BLE001 - 取不到开关时按展示口径描述
-        shrunk = True
-    if shrunk:
-        return (
-            "开盘/收盘为幅度收缩+锚定昨收后的展示口径（模型对次日幅度无信息量，"
-            "实测 MAPE≈随机游走），不可用于判断涨停；最高/最低为模型原始输出，"
-            "可表达上行空间。raw_* 为未收缩原始值，仅供对照。"
-        )
-    return (
-        "四个价格均为模型原始输出（当前未启用幅度收缩与锚定，见 KRONOS_NEXT_DAY_* 开关），"
-        "raw_* 与展示值一致。实测模型对次日幅度信息量有限，不可用于判断涨停。"
-    )
-
-
 def predict_ohlc(code: str, *, tier: str = "engine") -> Optional[Dict[str, Any]]:
     """取某只股票的「甲乙K线分析」次日预测四价。
 
@@ -713,11 +672,13 @@ def predict_ohlc(code: str, *, tier: str = "engine") -> Optional[Dict[str, Any]]
         "as_of_date": anchor_day,
         "target_date": target_day,
         "note": (
-            "显示四价为模型原始预测（路径校准、波动区间收敛之前）；"
-            "calibrated_* 为收敛后的对照值（旧口径为定值收缩+锚定昨收），"
-            "raw_* 为路径校准后、收敛前的值。"
-            "2026-10-11 起默认口径改为「超出该股波动隐含区间才收敛」，"
-            "幅度随个股波动而非定值压缩；模型对次日幅度信息量有限，不代表精度承诺。"
+            "显示四价为**融合口径**：以 Kronos 原始首根 bar 为基准"
+            "（连板/涨停标的改用含近期漂移的路径校准值，见 fusion.base_source），"
+            "叠加多维市场与新闻的方向修正（幅度以 ATR% 为量纲），"
+            "并按该股板块涨跌停裁剪到 [跌停, 涨停]。"
+            "model_raw_* 为模型原始、calibrated_* 为旧收敛口径、raw_* 为路径校准值，"
+            "均只作对照与回滚，不再作为展示口径。"
+            "模型对次日幅度信息量有限（实测 MAPE≈随机游走），不构成精度承诺。"
         ),
     }
     if out["close"] is None or out["open"] is None:
@@ -1056,6 +1017,48 @@ def _rating_for(total: float) -> Tuple[str, str]:
     return RATING_BANDS[-1][1], RATING_BANDS[-1][2]
 
 
+def _clip_display_to_price_limits(
+    pred_display: Optional[Dict[str, Any]],
+    *,
+    limit_rate: Optional[float],
+    prev_close: Optional[float],
+) -> Optional[Dict[str, Any]]:
+    """把展示四价钳到该股板块的 [跌停, 涨停]；无涨跌幅限制的标的原样返回。
+
+    融合层 ``fuse_next_day`` 在拿到 ``limit_rate`` 时已裁剪一次，这里是**单一权威兜底**：
+    融合被跳过、``limit_rate`` 缺失、或日后新增展示来源时，四价仍不会越过物理上限。
+    钳制是单调的，故原有的 low ≤ open/close ≤ high 关系不会被破坏；收盘价被改动时
+    同步重算 ``change_pct``。
+    """
+    if not pred_display or not limit_rate or float(limit_rate) <= 0:
+        return pred_display
+    try:
+        base = float(prev_close) if prev_close is not None else float(pred_display.get("prev_close"))
+    except (TypeError, ValueError):
+        return pred_display
+    if base <= 0:
+        return pred_display
+    upper = base * (1.0 + float(limit_rate))
+    lower = base * (1.0 - float(limit_rate))
+    out = dict(pred_display)
+    clipped = False
+    for key in ("open", "high", "low", "close"):
+        raw = out.get(key)
+        if raw is None:
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        bounded = min(max(value, lower), upper)
+        if abs(bounded - value) > 1e-9:
+            clipped = True
+        out[key] = round(bounded, 3)
+    if clipped and out.get("close") is not None:
+        out["change_pct"] = round((float(out["close"]) / base - 1.0) * 100.0, 2)
+    return out
+
+
 def compose(
     *,
     code: str,
@@ -1132,6 +1135,7 @@ def compose(
     # 全部保留，用于三线对比（模型原始 / 旧校准 / 融合）与回滚。
     pred_display: Optional[Dict[str, Any]] = pred
     fusion: Optional[Dict[str, Any]] = None
+    limit_rate: Optional[float] = None
     if pred:
         from src.services.quant.next_day_fusion import (
             compute_comprehensive_support,
@@ -1227,6 +1231,14 @@ def compose(
                 },
             }
             fusion = pred_display["fusion"]
+
+    # 展示四价的涨跌停兜底（单一权威）：无论走融合还是回退到原始值，
+    # 对外四价都不会越过该股板块的 [跌停, 涨停]，避免出现物理上不可能的价位。
+    pred_display = _clip_display_to_price_limits(
+        pred_display,
+        limit_rate=limit_rate,
+        prev_close=(pred or {}).get("prev_close"),
+    )
 
     fundamentals: Optional[Dict[str, Any]] = None
     if fund and not dims_raw["fundamental"].get("proxy"):

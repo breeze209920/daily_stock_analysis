@@ -243,10 +243,10 @@ describe('JiayiScoreCard', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(/不可用于判断涨停/);
   });
 
-  it('showUpside 时展示「上行空间 = 预测最高 / 昨收 − 1」并标注模型原始最高', () => {
+  it('showUpside 时展示「上行空间 = 预测最高 / 昨收 − 1」并标注预测最高（融合口径）', () => {
     render(<JiayiPredictionLine prediction={item.prediction} showUpside />);
     expect(screen.getByText(/上行空间 \+6\.11%/)).toBeInTheDocument();
-    expect(screen.getByText('模型原始最高')).toBeInTheDocument();
+    expect(screen.getByText('预测最高')).toBeInTheDocument();
     expect(screen.getByText('7.12')).toBeInTheDocument();
   });
 

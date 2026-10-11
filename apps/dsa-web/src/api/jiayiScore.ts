@@ -31,7 +31,7 @@ export const JIAYI_DIMENSION_LABELS: Record<JiayiDimensionKey, string> = {
   fundamental: '基本面',
 };
 
-/** 次日预测四价（甲乙K线分析口径） */
+/** 次日预测四价（甲乙K线分析口径；open/high/low/close 为融合后展示值，已按涨跌停裁剪） */
 export interface JiayiPrediction {
   open: number | null;
   high: number | null;
@@ -43,20 +43,20 @@ export interface JiayiPrediction {
   changePct: number | null;
   /** panel = Kronos 大模型面板口径；engine = 本地确定性引擎口径 */
   source: 'panel' | 'engine';
-  /** 模型未收缩的原始开盘价，仅供对照 */
+  /** 路径校准后的原始开盘价（收敛前），仅供对照 */
   rawOpen: number | null;
-  /** 模型未收缩的原始最高价（可表达上行空间） */
+  /** 路径校准后的原始最高价（收敛前），仅供对照 */
   rawHigh: number | null;
-  /** 模型未收缩的原始最低价，仅供对照 */
+  /** 路径校准后的原始最低价（收敛前），仅供对照 */
   rawLow: number | null;
-  /** 模型未收缩的原始收盘价，仅供对照 */
+  /** 路径校准后的原始收盘价（收敛前），仅供对照 */
   rawClose: number | null;
-  /** 真实模型原始四价（路径校准前，列表页主显示口径） */
+  /** 模型原始四价（涨跌停裁剪/路径校准前），仅供对照与归因 */
   modelRawOpen?: number | null;
   modelRawHigh?: number | null;
   modelRawLow?: number | null;
   modelRawClose?: number | null;
-  /** 最终校准四价（锚定 + 收缩后，趋近前收） */
+  /** 旧收敛口径四价（clamp/定值收缩后），仅供对照与回滚 */
   calibratedOpen?: number | null;
   calibratedHigh?: number | null;
   calibratedLow?: number | null;
@@ -90,7 +90,7 @@ export interface JiayiPrediction {
   asOfDate?: string | null;
   /** 目标交易日（四价所预测的交易日，YYYY-MM-DD），与四价同源 */
   targetDate?: string | null;
-  /** 口径说明：收盘为展示口径不可用于判断涨停；最高/最低为模型原始输出 */
+  /** 口径说明：四价为融合口径（Kronos 基准 + 市场/新闻修正，已按涨跌停裁剪） */
   note: string;
 }
 
