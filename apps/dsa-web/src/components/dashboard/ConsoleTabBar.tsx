@@ -19,6 +19,8 @@ interface ConsoleTabBarProps {
   onChange: (id: string) => void;
   /** tabpanel 的 id 前缀，用于 aria-controls 关联 */
   panelIdPrefix?: string;
+  /** 卡片右端的常驻动作区（如「桌面端」下载）：不参与 TAB 键盘循环，也不随 TAB 条横向滚动。 */
+  trailing?: React.ReactNode;
   className?: string;
 }
 
@@ -36,6 +38,7 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
   activeId,
   onChange,
   panelIdPrefix = 'console-tabpanel',
+  trailing,
   className = '',
 }) => {
   const listRef = useRef<HTMLDivElement>(null);
@@ -73,50 +76,57 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
 
   return (
     <div
-      ref={listRef}
-      role="tablist"
-      aria-label="中控台功能模块"
-      onKeyDown={handleKeyDown}
       data-testid="console-tab-bar"
       className={cn(
-        'flex w-full items-center gap-1.5 overflow-x-auto overscroll-x-contain rounded-xl border border-border/60 bg-card/80 p-1.5',
-        '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        'flex w-full items-center gap-1.5 overflow-hidden rounded-xl border border-border/60 bg-card/80 p-1.5',
         className,
       )}
     >
-      {tabs.map((tab) => {
-        const active = tab.id === activeId;
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            id={`${panelIdPrefix}-tab-${tab.id}`}
-            aria-selected={active}
-            aria-controls={`${panelIdPrefix}-${tab.id}`}
-            data-console-tab-active={active ? 'true' : 'false'}
-            disabled={tab.disabled}
-            // 漫游 tabIndex：仅选中项可 Tab 聚焦，组内移动靠方向键
-            tabIndex={active ? 0 : -1}
-            onClick={() => onChange(tab.id)}
-            className={cn(
-              'relative flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs transition-colors duration-200',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              active
-                ? 'border-primary/60 bg-hover font-semibold text-primary'
-                : 'border-transparent text-muted-text hover:bg-hover hover:text-foreground',
-              tab.disabled && 'cursor-not-allowed opacity-45 hover:bg-transparent hover:text-muted-text',
-            )}
-          >
-            <span className="whitespace-nowrap">{tab.label}</span>
-            {typeof tab.badge === 'number' && tab.badge > 0 ? (
-              <span className="rounded-full bg-primary/15 px-1.5 font-mono text-[10px] leading-4 text-primary">
-                {tab.badge > 99 ? '99+' : tab.badge}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
+      <div
+        ref={listRef}
+        role="tablist"
+        aria-label="中控台功能模块"
+        onKeyDown={handleKeyDown}
+        className={cn(
+          'flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto overscroll-x-contain',
+          '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        )}
+      >
+        {tabs.map((tab) => {
+          const active = tab.id === activeId;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              id={`${panelIdPrefix}-tab-${tab.id}`}
+              aria-selected={active}
+              aria-controls={`${panelIdPrefix}-${tab.id}`}
+              data-console-tab-active={active ? 'true' : 'false'}
+              disabled={tab.disabled}
+              // 漫游 tabIndex：仅选中项可 Tab 聚焦，组内移动靠方向键
+              tabIndex={active ? 0 : -1}
+              onClick={() => onChange(tab.id)}
+              className={cn(
+                'relative flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs transition-colors duration-200',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                active
+                  ? 'border-primary/60 bg-hover font-semibold text-primary'
+                  : 'border-transparent text-muted-text hover:bg-hover hover:text-foreground',
+                tab.disabled && 'cursor-not-allowed opacity-45 hover:bg-transparent hover:text-muted-text',
+              )}
+            >
+              <span className="whitespace-nowrap">{tab.label}</span>
+              {typeof tab.badge === 'number' && tab.badge > 0 ? (
+                <span className="rounded-full bg-primary/15 px-1.5 font-mono text-[10px] leading-4 text-primary">
+                  {tab.badge > 99 ? '99+' : tab.badge}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+      {trailing ? <div className="flex shrink-0 items-center">{trailing}</div> : null}
     </div>
   );
 };

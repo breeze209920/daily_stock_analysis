@@ -15,5 +15,6 @@ export { AllGoodZhuangPanel } from './AllGoodZhuangPanel';
 export { T0QuickNavDock } from './T0QuickNavDock';
 export { FundManagementPanel } from './FundManagementPanel';
 export { ConsoleTabBar } from './ConsoleTabBar';
+export { DesktopDownloadButton } from './DesktopDownloadButton';
 export { HomeOverviewCards } from './HomeOverviewCards';
 export { IndustryHeatmapPanel } from './IndustryHeatmapPanel';

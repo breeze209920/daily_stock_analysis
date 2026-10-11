@@ -15,6 +15,7 @@ import {
   AllGoodZhuangPanel,
   ConsoleTabBar,
   DashboardStateBlock,
+  DesktopDownloadButton,
   FundManagementPanel,
   HomeOverviewCards,
   IndustryHeatmapPanel,
@@ -1659,6 +1660,7 @@ const HomePage: React.FC = () => {
                 tabs={consoleTabs}
                 activeId={activeConsoleTab}
                 onChange={openConsoleTab}
+                trailing={<DesktopDownloadButton />}
               />
             </div>
             {/* TAB 条以下：首页核心概览卡 + 各 TAB 模块 */}

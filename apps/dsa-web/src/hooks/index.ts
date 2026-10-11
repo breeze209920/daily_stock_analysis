@@ -16,6 +16,8 @@ export { useMarketColor } from './useMarketColor';
 export { useMarketReview } from './useMarketReview';
 export { useMobileUpdate } from './useMobileUpdate';
 export type { MobileUpdateState } from './useMobileUpdate';
+export { useDesktopRelease, __resetDesktopReleaseCache } from './useDesktopRelease';
+export type { DesktopReleaseState, DesktopReleaseStatus } from './useDesktopRelease';
 export { useStockBarTechnicalData } from './useStockBarTechnicalData';
 export type { StockBarTechnicalData } from './useStockBarTechnicalData';
 export { useScreenMode } from './useScreenMode';

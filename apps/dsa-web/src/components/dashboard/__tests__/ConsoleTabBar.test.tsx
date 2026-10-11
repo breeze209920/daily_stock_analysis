@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { ConsoleTabBar, type ConsoleTab } from '../ConsoleTabBar';
 
@@ -95,5 +95,30 @@ describe('ConsoleTabBar', () => {
     );
     fireEvent.keyDown(screen.getByRole('tablist'), { key: 'ArrowRight' });
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('尾部动作区渲染在 tablist 之外，不参与 TAB 键盘循环', () => {
+    const onChange = vi.fn();
+    render(
+      <ConsoleTabBar
+        tabs={TABS}
+        activeId="sector"
+        onChange={onChange}
+        trailing={<button type="button" data-testid="trailing-action">桌面端</button>}
+      />,
+    );
+
+    const tablist = screen.getByRole('tablist');
+    const trailing = screen.getByTestId('trailing-action');
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(4);
+    expect(tablist.contains(trailing)).toBe(false);
+
+    fireEvent.keyDown(trailing, { key: 'ArrowRight' });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('不传尾部动作区时只渲染 TAB', () => {
+    render(<ConsoleTabBar tabs={TABS} activeId="sector" onChange={() => {}} />);
+    expect(screen.getByTestId('console-tab-bar').childElementCount).toBe(1);
   });
 });

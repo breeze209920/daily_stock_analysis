@@ -17,7 +17,7 @@ import {
 } from '../../api/newsCapture';
 import { useNewsCaptureStore } from '../../stores/newsCaptureStore';
 import { useStockPoolStore } from '../../stores';
-import { notification } from '../common';
+import { notification, Tooltip } from '../common';
 
 const formatBytes = (value: number | null | undefined): string => {
   if (!value || value <= 0) return '--';
@@ -482,16 +482,16 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
               <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-border/40 pt-1.5">
                 <span className="text-[10px] text-muted-text">关联个股</span>
                 {active.stocks.map((stock) => (
-                  <button
-                    key={stock.code}
-                    type="button"
-                    title="点击加入个股栏"
-                    onClick={() => void addToStockPool(stock)}
-                    className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20"
-                  >
-                    {stock.name || stock.code}
-                    <span className="ml-1 font-mono opacity-70">{stock.code}</span>
-                  </button>
+                  <Tooltip key={stock.code} content="点击加入个股栏">
+                    <button
+                      type="button"
+                      onClick={() => void addToStockPool(stock)}
+                      className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20"
+                    >
+                      {stock.name || stock.code}
+                      <span className="ml-1 font-mono opacity-70">{stock.code}</span>
+                    </button>
+                  </Tooltip>
                 ))}
               </div>
             ) : null}
