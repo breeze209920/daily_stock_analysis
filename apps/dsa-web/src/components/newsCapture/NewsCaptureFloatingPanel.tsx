@@ -12,9 +12,11 @@ import {
 import {
   newsCaptureApi,
   type NewsCaptureItem,
+  type NewsCaptureStock,
   type NewsCaptureStructured,
 } from '../../api/newsCapture';
 import { useNewsCaptureStore } from '../../stores/newsCaptureStore';
+import { useStockPoolStore } from '../../stores';
 import { notification } from '../common';
 
 const formatBytes = (value: number | null | undefined): string => {
@@ -108,6 +110,17 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [toggle, setOpen]);
+
+  // 桌面壳入口：系统级热键 / 托盘菜单触发（浏览器里没有这个桥，静默跳过）
+  useEffect(() => {
+    const bridge = (window as unknown as {
+      dsaDesktop?: { onNewsCaptureToggle?: (listener: () => void) => (() => void) | void };
+    }).dsaDesktop;
+    const off = bridge?.onNewsCaptureToggle?.(() => toggle());
+    return () => {
+      if (typeof off === 'function') off();
+    };
+  }, [toggle]);
 
   useEffect(() => () => {
     if (previewRef.current) window.URL.revokeObjectURL(previewRef.current);
@@ -255,6 +268,24 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
       notification.success({ message: '已复制提取文字' });
     } catch {
       notification.warning({ message: '复制失败', description: '浏览器未授权剪贴板写入' });
+    }
+  }, []);
+
+  /** 把识别出的个股交给个股栏：复用既有的分析提交通道，不新增接口。 */
+  const addToStockPool = useCallback(async (stock: NewsCaptureStock) => {
+    try {
+      await useStockPoolStore.getState().submitAnalysis({
+        stockCode: stock.code,
+        stockName: stock.name || undefined,
+        selectionSource: 'manual',
+        notify: true,
+      });
+      notification.success({ message: `已加入个股栏：${stock.name || stock.code}` });
+    } catch (err) {
+      notification.error({
+        message: '加入个股栏失败',
+        description: err instanceof Error ? err.message : String(err),
+      });
     }
   }, []);
 
@@ -433,7 +464,10 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
         {active?.ocr_text ? (
           <div className="rounded-lg border border-border/50 bg-background/50 p-2">
             <div className="mb-1 flex items-center justify-between text-[10px] font-semibold text-muted-text">
-              <span>截图文字 · {OCR_STATUS_TEXT[active.ocr_status] ?? active.ocr_status}</span>
+              <span>
+                截图文字 · {OCR_STATUS_TEXT[active.ocr_status] ?? active.ocr_status}
+                {active.ocr_engine === 'tesseract' ? '（本地离线）' : active.ocr_engine === 'vision' ? '（视觉模型）' : ''}
+              </span>
               {active.original_bytes > 0 ? (
                 <span className="font-normal">
                   {formatBytes(active.original_bytes)} → {formatBytes(active.image_bytes)}
@@ -444,6 +478,23 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
             <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-[10px] leading-relaxed text-foreground/90">
               {active.ocr_text}
             </pre>
+            {active.stocks?.length ? (
+              <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-border/40 pt-1.5">
+                <span className="text-[10px] text-muted-text">关联个股</span>
+                {active.stocks.map((stock) => (
+                  <button
+                    key={stock.code}
+                    type="button"
+                    title="点击加入个股栏"
+                    onClick={() => void addToStockPool(stock)}
+                    className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20"
+                  >
+                    {stock.name || stock.code}
+                    <span className="ml-1 font-mono opacity-70">{stock.code}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : null}
 

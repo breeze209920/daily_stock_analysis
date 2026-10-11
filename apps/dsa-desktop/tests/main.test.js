@@ -19,7 +19,15 @@ function loadMainModule(t, options = {}) {
     whenReady: () => ({ then: () => undefined }),
     on: () => undefined,
     quit: () => undefined,
+    // main.js 在 whenReady 之前就调用 app.commandLine.appendSwitch 绕过系统代理，
+    // mock 缺这个属性会让整个模块 require 失败（此前桌面端测试就是因此整片挂掉）。
+    commandLine: { appendSwitch: () => undefined },
     ...(options.app || {}),
+  };
+  const fakeGlobalShortcut = {
+    register: () => true,
+    unregisterAll: () => undefined,
+    ...(options.globalShortcut || {}),
   };
   const fakeDialog = {
     showMessageBox: async () => ({ response: 0 }),
@@ -65,6 +73,7 @@ function loadMainModule(t, options = {}) {
         ipcMain: fakeIpcMain,
         shell: fakeShell,
         nativeTheme: fakeNativeTheme,
+        globalShortcut: fakeGlobalShortcut,
       };
     }
     if (request === 'http' && options.http) {

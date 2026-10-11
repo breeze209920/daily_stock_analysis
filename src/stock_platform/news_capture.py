@@ -22,11 +22,13 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import Column, DateTime, Integer, String, Text, select
+from sqlalchemy import Column, DateTime, Integer, String, Text, select, text as sa_text
 
 from src.stock_platform.models import utcnow_naive
 from src.stock_platform.sync_event_hub import SyncEvent, SyncEventHub
@@ -37,6 +39,9 @@ from src.stock_platform.user_data import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: 已经确认过列结构的用户（每进程一次），避免每次调用都跑 PRAGMA。
+_SCHEMA_READY: set = set()
 
 #: 长边上限 / 压缩质量：再大对「看清文字」没有边际收益，只会把体积推上去。
 MAX_EDGE_PX = 1600
@@ -62,6 +67,19 @@ OCR_PROMPT = (
     "5) 画面里没有文字时返回空字符串。"
 )
 
+#: 从任意文本里挑股票代码：A 股/北交所 6 位、港股 5 位（前面补 0 后 5 位）、美股 1~5 字母。
+#: 只做「像代码」的初筛，真正的合法性交给 ``_normalize_code``。
+_CN_CODE_RE = re.compile(r"(?<!\d)(\d{6})(?!\d)")
+_HK_CODE_RE = re.compile(r"(?<![\dA-Za-z])(\d{5})(?!\d)")
+_US_CODE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z]{1,5})(?:\.([A-Z]))?(?![A-Za-z0-9])")
+#: 只保留像 A 股/北交所的号段，避免把金额、时间、手机号误当代码。
+_CN_PREFIXES = ("600", "601", "603", "605", "688", "689", "000", "001", "002", "003", "300", "301",
+                "430", "830", "831", "832", "833", "834", "835", "836", "837", "838", "839",
+                "870", "871", "872", "873", "874", "875", "876", "877", "920")
+#: 明显不是股票名的常见词（出现在代码前后的时间/单位等），用来避免把噪声当名字。
+_NAME_STOPWORDS = {"涨幅", "跌幅", "现价", "涨跌", "成交量", "成交额", "换手", "换手率", "时间",
+                   "代码", "名称", "买入", "卖出", "均价", "最新", "总手", "金额", "量比", "振幅"}
+
 
 class UserNewsCaptureRecord(UserDataBase):
     __tablename__ = "user_news_captures"
@@ -75,6 +93,8 @@ class UserNewsCaptureRecord(UserDataBase):
     structured = Column(Text, default="")
     ocr_text = Column(Text, default="")
     ocr_status = Column(String(24), default="none")
+    ocr_engine = Column(String(24), default="")
+    stocks = Column(Text, default="")
     image_path = Column(String(512), default="")
     thumb_path = Column(String(512), default="")
     image_mime = Column(String(32), default="")
@@ -199,12 +219,38 @@ def prepare_ocr_image(raw: bytes) -> bytes:
     return encoded
 
 
-def extract_text_from_image(raw: bytes) -> Tuple[str, str]:
-    """截图 → 文字。返回 ``(text, status)``，status ∈ ok / empty / unavailable / failed。
+def _clean_ocr_text(text: Any) -> str:
+    return "\n".join(line.rstrip() for line in str(text or "").splitlines()).strip()
 
-    走产品既有的 Vision 路由（Gemini→Anthropic→OpenAI）；未配置密钥时返回
-    ``("", "unavailable")`` 而不抛错——截图照常保存，之后可补做 OCR。
+
+def _ocr_with_tesseract(raw: bytes) -> Optional[str]:
+    """本地 OCR（离线兜底）：装了 ``pytesseract`` + tesseract 二进制时才可用。
+
+    语言包默认 ``chi_sim+eng``（可用 ``NEWS_CAPTURE_OCR_LANGS`` 覆盖）；缺中文包时退到 ``eng``，
+    保证「有引擎就尽量出字」，而不是整条链路失败。
     """
+    try:
+        import pytesseract
+        from PIL import Image
+    except Exception:  # noqa: BLE001 - 没装本地引擎就走视觉模型
+        return None
+    try:
+        image = Image.open(io.BytesIO(raw))
+        if getattr(image, "is_animated", False):
+            image.seek(0)
+        image = image.convert("RGB")
+        langs = os.getenv("NEWS_CAPTURE_OCR_LANGS", "chi_sim+eng") or "chi_sim+eng"
+        try:
+            return pytesseract.image_to_string(image, lang=langs)
+        except Exception:  # noqa: BLE001 - 语言包缺失等情况退到英文
+            return pytesseract.image_to_string(image, lang="eng")
+    except Exception as exc:  # noqa: BLE001 - 本地引擎异常不应阻断视觉兜底
+        logger.info("[NewsCapture] 本地 OCR 不可用: %s", exc)
+        return None
+
+
+def _ocr_with_vision(raw: bytes) -> Tuple[str, str]:
+    """走产品既有的 Vision 路由（Gemini→Anthropic→OpenAI）提取文字。"""
     try:
         from src.services.image_stock_extractor import call_vision_prompt
     except Exception as exc:  # noqa: BLE001 - 视觉链路不可用时如实标注
@@ -219,8 +265,76 @@ def extract_text_from_image(raw: bytes) -> Tuple[str, str]:
     except Exception as exc:  # noqa: BLE001 - 模型/网络失败不影响留存
         logger.warning("[NewsCapture] OCR 调用失败: %s", exc)
         return "", "failed"
-    cleaned = "\n".join(line.rstrip() for line in str(text or "").splitlines()).strip()
+    cleaned = _clean_ocr_text(text)
     return cleaned, ("ok" if cleaned else "empty")
+
+
+def extract_text_from_image(raw: bytes) -> Tuple[str, str, str]:
+    """截图 → 文字。返回 ``(text, status, engine)``。
+
+    status ∈ ok / empty / unavailable / failed；engine ∈ tesseract / vision / ""。
+
+    链路顺序：**本地 OCR（tesseract，离线、免费、不依赖密钥）→ 视觉模型**。
+    用 ``NEWS_CAPTURE_OCR_ENGINE`` 可固定为 ``tesseract`` 或 ``vision``（默认 auto）。
+    两条链路都拿不到字时如实返回 unavailable / failed，截图照常保存、之后可「重提取」。
+    """
+    mode = (os.getenv("NEWS_CAPTURE_OCR_ENGINE", "auto") or "auto").strip().lower()
+    if mode in ("auto", "tesseract"):
+        text = _ocr_with_tesseract(raw)
+        if text is not None:
+            cleaned = _clean_ocr_text(text)
+            if cleaned:
+                return cleaned, "ok", "tesseract"
+            if mode == "tesseract":
+                return "", "empty", "tesseract"
+    text, status = _ocr_with_vision(raw)
+    return text, status, ("vision" if status in ("ok", "empty") else "")
+
+
+def extract_stocks_from_text(text: str, *, limit: int = 12) -> List[Dict[str, str]]:
+    """从任意文本（OCR 结果 / 备注 / 网页片段）里挑出股票代码与就近名称。
+
+    只做**保守**识别：A 股/北交所按号段前缀过滤（避免把金额、时间、手机号当代码），
+    港股 5 位需带 0 开头或前一位非数字；名称取代码左侧最近的 2~8 个中文字符，
+    命中停用词（涨幅/现价/时间…）时判为无名称。用于把资讯和个股打通，
+    误判的代价是"多一个待确认的关联"，比漏掉更低。
+    """
+    import re as _re
+
+    found: Dict[str, Dict[str, str]] = {}
+    if not text:
+        return []
+
+    def _name_before(index: int) -> Optional[str]:
+        window = text[max(0, index - 16): index]
+        candidates = _re.findall(r"[\u4e00-\u9fa5A-Za-z]{2,8}", window)
+        for candidate in reversed(candidates):
+            if candidate in _NAME_STOPWORDS or any(word in candidate for word in _NAME_STOPWORDS):
+                continue
+            return candidate
+        return None
+
+    for match in _CN_CODE_RE.finditer(text):
+        code = match.group(1)
+        if not code.startswith(_CN_PREFIXES):
+            continue
+        name = _name_before(match.start())
+        found.setdefault(code, {"code": code, "name": name or "", "market": "cn"})
+
+    for match in _HK_CODE_RE.finditer(text):
+        code = match.group(1)
+        if not code.startswith("0"):
+            continue
+        name = _name_before(match.start())
+        found.setdefault(code, {"code": code, "name": name or "", "market": "hk"})
+
+    for match in _US_CODE_RE.finditer(text):
+        code = match.group(1) + (f".{match.group(2)}" if match.group(2) else "")
+        if code in _NAME_STOPWORDS or len(code) < 2:
+            continue
+        found.setdefault(code, {"code": code, "name": _name_before(match.start()) or "", "market": "us"})
+
+    return list(found.values())[: int(limit)]
 
 
 def fetch_page_structured(url: str, *, timeout: float = 12.0, snippet_chars: int = 800) -> Dict[str, Any]:
@@ -292,6 +406,39 @@ class PlatformUserNewsCaptureService:
     def __init__(self, database: Optional[PlatformUserDatabaseManager] = None):
         self.db = database or PlatformUserDatabaseManager.get_instance()
 
+    def _ensure_schema(self, user_id: int) -> None:
+        """老库补列（``create_all`` 不会给已存在的表加列）；每进程每用户只做一次。"""
+        key = int(user_id)
+        if key in _SCHEMA_READY:
+            return
+        try:
+            with self.db.transaction(key, immediate=True) as session:
+                rows = session.execute(sa_text("PRAGMA table_info(user_news_captures)")).fetchall()
+                existing = {str(row[1]) for row in rows}
+                for name, col_type in (
+                    ("ocr_engine", "VARCHAR(24) DEFAULT ''"),
+                    ("stocks", "TEXT DEFAULT ''"),
+                ):
+                    if name not in existing:
+                        session.execute(sa_text(f"ALTER TABLE user_news_captures ADD COLUMN {name} {col_type}"))
+        except Exception as exc:  # noqa: BLE001 - 补列失败不阻断主流程
+            logger.warning("[NewsCapture] 补列失败 user=%s: %s", key, exc)
+        _SCHEMA_READY.add(key)
+
+    @contextmanager
+    def _session(self, user_id: int):
+        """只读会话：进入前确保列结构就绪（老库缺列时会 SELECT 失败）。"""
+        self._ensure_schema(int(user_id))
+        with self.db.session(int(user_id)) as session:
+            yield session
+
+    @contextmanager
+    def _transaction(self, user_id: int, *, immediate: bool = False):
+        """写事务：进入前确保列结构就绪。"""
+        self._ensure_schema(int(user_id))
+        with self.db.transaction(int(user_id), immediate=immediate) as session:
+            yield session
+
     # ── 同步 ────────────────────────────────────────────────────────────────
     def _publish(self, user_id: int) -> None:
         SyncEventHub.get_instance().publish(
@@ -299,7 +446,7 @@ class PlatformUserNewsCaptureService:
         )
 
     def version(self, user_id: int) -> str:
-        with self.db.session(int(user_id)) as session:
+        with self._session(int(user_id)) as session:
             record = session.scalar(
                 select(UserNewsCaptureRecord)
                 .order_by(UserNewsCaptureRecord.updated_at.desc())
@@ -321,7 +468,7 @@ class PlatformUserNewsCaptureService:
         ocr_text: Optional[str] = None,
         ocr_status: Optional[str] = None,
     ) -> Dict[str, Any]:
-        with self.db.transaction(int(user_id), immediate=True) as session:
+        with self._transaction(int(user_id), immediate=True) as session:
             record = UserNewsCaptureRecord(
                 title=(title or "")[:512],
                 url=url or "",
@@ -340,7 +487,7 @@ class PlatformUserNewsCaptureService:
 
     def list_recent(self, user_id: int, *, limit: int = 50, keyword: str = "") -> List[Dict[str, Any]]:
         keyword = (keyword or "").strip().lower()
-        with self.db.session(int(user_id)) as session:
+        with self._session(int(user_id)) as session:
             records = list(
                 session.scalars(
                     select(UserNewsCaptureRecord)
@@ -360,7 +507,7 @@ class PlatformUserNewsCaptureService:
         return out
 
     def get(self, user_id: int, capture_id: int) -> Optional[Dict[str, Any]]:
-        with self.db.session(int(user_id)) as session:
+        with self._session(int(user_id)) as session:
             record = session.get(UserNewsCaptureRecord, int(capture_id))
             return self._serialize(record, with_text=True) if record else None
 
@@ -373,7 +520,7 @@ class PlatformUserNewsCaptureService:
         note: Optional[str] = None,
         tags: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
-        with self.db.transaction(int(user_id), immediate=True) as session:
+        with self._transaction(int(user_id), immediate=True) as session:
             record = session.get(UserNewsCaptureRecord, int(capture_id))
             if record is None:
                 return None
@@ -390,7 +537,7 @@ class PlatformUserNewsCaptureService:
         return payload
 
     def delete(self, user_id: int, capture_id: int) -> bool:
-        with self.db.transaction(int(user_id), immediate=True) as session:
+        with self._transaction(int(user_id), immediate=True) as session:
             record = session.get(UserNewsCaptureRecord, int(capture_id))
             if record is None:
                 return False
@@ -400,7 +547,7 @@ class PlatformUserNewsCaptureService:
         return True
 
     def clear(self, user_id: int) -> int:
-        with self.db.transaction(int(user_id), immediate=True) as session:
+        with self._transaction(int(user_id), immediate=True) as session:
             records = list(session.scalars(select(UserNewsCaptureRecord)).all())
             for record in records:
                 self._unlink_files(user_id, record)
@@ -426,11 +573,11 @@ class PlatformUserNewsCaptureService:
         image_file = media_dir / f"{int(capture_id)}.{extension}"
         thumb_file = media_dir / f"{int(capture_id)}.thumb.webp"
 
-        ocr_text, ocr_status = ("", "none")
+        ocr_text, ocr_status, ocr_engine = ("", "none", "")
         if run_ocr:
-            ocr_text, ocr_status = extract_text_from_image(raw)
+            ocr_text, ocr_status, ocr_engine = extract_text_from_image(raw)
 
-        with self.db.transaction(int(user_id), immediate=True) as session:
+        with self._transaction(int(user_id), immediate=True) as session:
             record = session.get(UserNewsCaptureRecord, int(capture_id))
             if record is None:
                 for path in (image_file, thumb_file):
@@ -454,6 +601,11 @@ class PlatformUserNewsCaptureService:
             if run_ocr:
                 record.ocr_text = ocr_text or record.ocr_text or ""
                 record.ocr_status = ocr_status
+                record.ocr_engine = ocr_engine or record.ocr_engine or ""
+                if ocr_text:
+                    record.stocks = json.dumps(
+                        extract_stocks_from_text(ocr_text), ensure_ascii=False
+                    )
             record.updated_at = utcnow_naive()
             session.flush()
             payload = self._serialize(record, with_text=True)
@@ -468,16 +620,42 @@ class PlatformUserNewsCaptureService:
         }
         return payload
 
-    def set_ocr_text(self, user_id: int, capture_id: int, text: str, status: str = "ok") -> bool:
-        with self.db.transaction(int(user_id), immediate=True) as session:
+    def set_ocr_text(
+        self,
+        user_id: int,
+        capture_id: int,
+        text: str,
+        status: str = "ok",
+        engine: str = "",
+    ) -> bool:
+        with self._transaction(int(user_id), immediate=True) as session:
             record = session.get(UserNewsCaptureRecord, int(capture_id))
             if record is None:
                 return False
             record.ocr_text = text or ""
             record.ocr_status = status
+            if engine:
+                record.ocr_engine = engine
+            if text:
+                record.stocks = json.dumps(extract_stocks_from_text(text), ensure_ascii=False)
             record.updated_at = utcnow_naive()
         self._publish(user_id)
         return True
+
+    def extract_stocks(self, user_id: int, capture_id: int) -> Optional[List[Dict[str, str]]]:
+        """按已保存的文字（OCR + 标题 + 备注）重新识别关联个股，并落回记录。"""
+        with self._transaction(int(user_id), immediate=True) as session:
+            record = session.get(UserNewsCaptureRecord, int(capture_id))
+            if record is None:
+                return None
+            haystack = "\n".join(
+                part for part in (record.ocr_text, record.title, record.note, record.tags) if part
+            )
+            stocks = extract_stocks_from_text(haystack)
+            record.stocks = json.dumps(stocks, ensure_ascii=False)
+            record.updated_at = utcnow_naive()
+        self._publish(user_id)
+        return stocks
 
     def image_file(self, user_id: int, capture_id: int, *, thumb: bool = False) -> Optional[Path]:
         record = self.get(user_id, capture_id)
@@ -518,6 +696,10 @@ class PlatformUserNewsCaptureService:
             structured = json.loads(record.structured) if record.structured else None
         except Exception:  # noqa: BLE001 - 脏数据按无结构化处理
             structured = None
+        try:
+            stocks = json.loads(record.stocks) if record.stocks else []
+        except Exception:  # noqa: BLE001 - 脏数据按无关联个股处理
+            stocks = []
         ocr_text = record.ocr_text or ""
         return {
             "id": int(record.id),
@@ -527,7 +709,9 @@ class PlatformUserNewsCaptureService:
             "note": record.note or "",
             "tags": record.tags or "",
             "structured": structured,
+            "stocks": stocks,
             "ocr_status": record.ocr_status or "none",
+            "ocr_engine": record.ocr_engine or "",
             "ocr_text": ocr_text if with_text else ocr_text[:280],
             "has_image": bool(record.image_path),
             "image_path": record.image_path or "",

@@ -143,12 +143,57 @@ def test_ocr_status_is_honest_when_vision_unavailable(service, monkeypatch):
         raise RuntimeError("no vision route")
 
     monkeypatch.setattr(extractor, "call_vision_prompt", _boom)
-    text, status = extract_text_from_image(_png_bytes(400, 200))
-    assert text == "" and status == "failed"
+    monkeypatch.setattr("src.stock_platform.news_capture._ocr_with_tesseract", lambda _raw: None)
+    text, status, engine = extract_text_from_image(_png_bytes(400, 200))
+    assert text == "" and status == "failed" and engine == ""
 
     monkeypatch.setattr(extractor, "call_vision_prompt", lambda *a, **k: "  标题  \n\n 600519 贵州茅台  ")
-    text, status = extract_text_from_image(_png_bytes(400, 200))
-    assert status == "ok" and "600519 贵州茅台" in text
+    text, status, engine = extract_text_from_image(_png_bytes(400, 200))
+    assert status == "ok" and engine == "vision" and "600519 贵州茅台" in text
+
+
+def test_ocr_prefers_local_engine_over_vision(monkeypatch):
+    """装了本地 tesseract 就先用它：离线、免费，不依赖密钥。"""
+    import src.services.image_stock_extractor as extractor
+    from src.stock_platform import news_capture as module
+
+    called = {"vision": 0}
+
+    def _vision(*_a, **_k):
+        called["vision"] += 1
+        return "vision text"
+
+    monkeypatch.setattr(extractor, "call_vision_prompt", _vision)
+    monkeypatch.setattr(module, "_ocr_with_tesseract", lambda _raw: "  本地 OCR 文字  ")
+    monkeypatch.delenv("NEWS_CAPTURE_OCR_ENGINE", raising=False)
+
+    text, status, engine = module.extract_text_from_image(_png_bytes(400, 200))
+    assert (text, status, engine) == ("本地 OCR 文字", "ok", "tesseract")
+    assert called["vision"] == 0
+
+    # 显式指定 vision 时不走本地
+    monkeypatch.setenv("NEWS_CAPTURE_OCR_ENGINE", "vision")
+    text, status, engine = module.extract_text_from_image(_png_bytes(400, 200))
+    assert (text, status, engine) == ("vision text", "ok", "vision")
+    assert called["vision"] == 1
+
+
+def test_extract_stocks_from_text_links_codes_and_names():
+    from src.stock_platform.news_capture import extract_stocks_from_text
+
+    text = (
+        "白酒板块异动：贵州茅台 600519 涨 3.21%，五粮液 000858 跟涨；\n"
+        "港股方面 腾讯控股 00700 走强；美股 NVDA 新高。\n"
+        "成交额 60051900 元，时间 09:31:02，手机号 13800001111 不应被当作代码。"
+    )
+    stocks = {item["code"]: item for item in extract_stocks_from_text(text)}
+    assert stocks["600519"]["name"] == "贵州茅台"
+    assert stocks["600519"]["market"] == "cn"
+    assert stocks["000858"]["name"] == "五粮液"
+    assert stocks["00700"]["market"] == "hk"
+    assert "NVDA" in stocks and stocks["NVDA"]["market"] == "us"
+    # 时间/手机号/长数字串不算代码
+    assert "13800001111" not in stocks and "60051900" not in stocks
 
 
 def test_fetch_page_structured_parses_og_tags(monkeypatch):

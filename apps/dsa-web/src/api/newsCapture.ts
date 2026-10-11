@@ -21,6 +21,14 @@ export interface NewsCaptureStructured {
   fetched_at?: string;
 }
 
+/** 从资讯文字里识别出的关联个股 */
+export interface NewsCaptureStock {
+  code: string;
+  name: string;
+  /** cn / hk / us */
+  market?: string;
+}
+
 /** 单条资讯记录 */
 export interface NewsCaptureItem {
   id: number;
@@ -30,7 +38,11 @@ export interface NewsCaptureItem {
   note: string;
   tags: string;
   structured: NewsCaptureStructured | null;
+  /** 从文字里识别出的关联个股（代码 + 就近名称 + 市场） */
+  stocks?: NewsCaptureStock[];
   ocr_text: string;
+  /** tesseract（本地离线）/ vision（视觉模型）/ 空 */
+  ocr_engine?: string;
   /** ok / empty / unavailable / failed / none */
   ocr_status: string;
   has_image: boolean;
@@ -111,6 +123,11 @@ export const newsCaptureApi = {
     const response = await apiClient.post<unknown>(`${BASE}/${id}/ocr`, {});
     return (response as { data?: { success: boolean; ocr_status: string; ocr_text?: string } }).data
       ?? { success: false, ocr_status: 'unknown' };
+  },
+
+  extractStocks: async (id: number): Promise<NewsCaptureStock[]> => {
+    const response = await apiClient.post<unknown>(`${BASE}/${id}/stocks/extract`, {});
+    return unwrap<{ stocks: NewsCaptureStock[] }>(response)?.stocks ?? [];
   },
 
   imageUrl: (id: number, thumb = false): string =>

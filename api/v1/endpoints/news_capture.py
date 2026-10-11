@@ -158,12 +158,24 @@ def rerun_ocr(capture_id: int, actor=Depends(require_platform_user)) -> Dict[str
     path = service.image_file(user_id, capture_id)
     if path is None:
         raise HTTPException(status_code=404, detail={"error": "no_screenshot"})
-    text, status = extract_text_from_image(path.read_bytes())
+    text, status, engine = extract_text_from_image(path.read_bytes())
     if status in {"unavailable", "failed"}:
         # 不覆盖已有文本，只如实回报状态，让前端提示"稍后重试/需配置视觉模型"。
         return {"success": False, "ocr_status": status, "message": "文字提取不可用"}
-    service.set_ocr_text(user_id, capture_id, text, status)
-    return {"success": True, "ocr_status": status, "ocr_text": text}
+    service.set_ocr_text(user_id, capture_id, text, status, engine)
+    return {"success": True, "ocr_status": status, "ocr_engine": engine, "ocr_text": text}
+
+
+@router.post("/{capture_id}/stocks/extract", summary="从已保存的文字里重新识别关联个股")
+async def extract_capture_stocks(
+    capture_id: int,
+    actor=Depends(require_platform_user),
+) -> Dict[str, Any]:
+    service = PlatformUserNewsCaptureService()
+    stocks = service.extract_stocks(int(actor.id), capture_id)
+    if stocks is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    return {"success": True, "stocks": stocks}
 
 
 @router.get("/{capture_id}/image", summary="读取截图（压缩版）")
