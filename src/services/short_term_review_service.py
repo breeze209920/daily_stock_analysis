@@ -84,6 +84,26 @@ def _promotion_calibration_path() -> Path:
     return path if path.is_absolute() else ROOT / path
 
 
+def compose_limit_up_prob(base_frac: float, multipliers: Sequence[float]) -> float:
+    """把基准晋级率与该票的各因子倍率合成为最终概率（百分数）。
+
+    倍率是**似然比**，故在**几率(odds)尺度**上相乘再换回概率：``p' = o'/(1+o')``。
+    这样结果天然落在 (0, 100)，不会像原先 ``min(90.0, p)`` 那样被硬封顶成常数——
+    线上实测 69 只梯队里曾有 3 只恰好 =90.0，看着"最强"，其实只是撞了天花板，
+    而其中两只正是被判"四价与概率矛盾"的票（等于自证）。
+    """
+    base = max(1e-6, min(1.0 - 1e-6, float(base_frac)))
+    odds = base / (1.0 - base)
+    for mul in multipliers:
+        try:
+            value = float(mul)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            odds *= value
+    return max(0.0, min(100.0, odds / (1.0 + odds) * 100.0))
+
+
 def resolve_promotion_base(
     *,
     board_count: int,
@@ -207,6 +227,7 @@ def evaluate_four_price_consistency(
     name: str = "",
     limit_up_prob: Optional[float],
     prediction: Optional[Dict[str, Any]],
+    base_prob: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
     """交叉校验「展示四价（融合口径）」与「次日涨停概率」，供打板表显式标注。
 
@@ -254,22 +275,28 @@ def evaluate_four_price_consistency(
 
     level: Optional[str] = None
     note = ""
+    base_hint = ""
+    try:
+        if base_prob is not None:
+            base_hint = f"；基准 {float(base_prob):.1f}%"
+    except (TypeError, ValueError):
+        base_hint = ""
     if prob >= _FOUR_PRICE_PROB_STRONG and close is not None and close < prev_close:
         level = "conflict"
         note = (
-            f"涨停概率 {prob:.1f}%（偏强）但四价预测收盘 {close_pct:+.2f}%（低于昨收 {prev_close:.2f}）："
+            f"涨停概率 {prob:.1f}%（偏强{base_hint}）但四价预测收盘 {close_pct:+.2f}%（低于昨收 {prev_close:.2f}）："
             "两者矛盾。封板/断板请以涨停概率与连板晋级率为准，四价是连续价格口径、不作封板依据。"
         )
     elif prob <= _FOUR_PRICE_PROB_WEAK and close is not None and close >= limit_up_price * 0.999:
         level = "conflict"
         note = (
-            f"涨停概率 {prob:.1f}%（偏弱）但四价预测收盘已达涨停价 {limit_up_price:.2f}（{close_pct:+.2f}%）："
+            f"涨停概率 {prob:.1f}%（偏弱{base_hint}）但四价预测收盘已达涨停价 {limit_up_price:.2f}（{close_pct:+.2f}%）："
             "两者矛盾。请以涨停概率为准——四价对次日幅度实测无信息量。"
         )
     elif prob >= _FOUR_PRICE_PROB_STRONG and high is not None and not reaches:
         level = "weak"
         note = (
-            f"涨停概率 {prob:.1f}%（偏强）但四价预测最高 {high:.2f} 未达涨停价 {limit_up_price:.2f}："
+            f"涨停概率 {prob:.1f}%（偏强{base_hint}）但四价预测最高 {high:.2f} 未达涨停价 {limit_up_price:.2f}："
             "四价未给出封板空间，封板判断以涨停概率为准。"
         )
 
@@ -779,9 +806,12 @@ class ShortTermReviewService:
                     "reasons": ["无历史晋级率样本，无法给出概率"],
                 }
             base = resolved["base_frac"] * 100.0
-            head = f"基准：{resolved['observed']}；向{resolved['prior_label']}收缩后取 {base:.1f}%"
+            head = (
+                f"基准：{resolved['observed']}；向{resolved['prior_label']}收缩后取 {base:.1f}%"
+                "；各因子按似然比在几率尺度相乘（不再封顶 90）"
+            )
 
-            prob = base
+            mults: List[float] = []
             factors: List[Dict[str, Any]] = []
             reasons: List[str] = [head]
 
@@ -799,7 +829,7 @@ class ShortTermReviewService:
                 else:
                     mul = 0.8
                 mul, mul_src = _factor_multiplier("封单强度", stock, mul)
-                prob *= mul
+                mults.append(mul)
                 factors.append({"name": "封单强度", "value": f"{s:.2f}%", "multiplier": mul, "source": mul_src})
                 reasons.append(f"封单强度 {s:.2f}% ×{mul}")
 
@@ -818,7 +848,7 @@ class ShortTermReviewService:
                 else:
                     mul = 0.75
                 mul, mul_src = _factor_multiplier("首封时间", stock, mul)
-                prob *= mul
+                mults.append(mul)
                 factors.append({"name": "首封时间", "value": t, "multiplier": mul, "source": mul_src})
                 reasons.append(f"首封 {t} ×{mul}")
 
@@ -827,7 +857,7 @@ class ShortTermReviewService:
             if b > 0:
                 mul = 0.75 if b == 1 else 0.55
                 mul, mul_src = _factor_multiplier("炸板", stock, mul)
-                prob *= mul
+                mults.append(mul)
                 factors.append({"name": "炸板", "value": f"{b} 次", "multiplier": mul, "source": mul_src})
                 reasons.append(f"炸板 {b} 次 ×{mul}")
 
@@ -836,19 +866,20 @@ class ShortTermReviewService:
             mul = 1.25 if sn >= 5 else (1.1 if sn >= 3 else (0.9 if sn <= 1 else 1.0))
             if mul != 1.0:
                 mul, mul_src = _factor_multiplier("板块合力", stock, mul)
-                prob *= mul
+                mults.append(mul)
                 factors.append({"name": "板块合力", "value": f"同板块 {sn} 只", "multiplier": mul, "source": mul_src})
                 reasons.append(f"同板块 {sn} 只涨停 ×{mul}")
 
             # 换手过热（分歧加剧）
             tr = stock.get("turnover_rate")
             if isinstance(tr, (int, float)) and tr > 30:
-                prob *= 0.85
+                mults.append(0.85)
                 factors.append({"name": "换手过热", "value": f"{tr:.0f}%", "multiplier": 0.85})
                 reasons.append(f"换手 {tr:.0f}% 过热 ×0.85")
 
+            prob = compose_limit_up_prob(resolved["base_frac"], mults)
             return {
-                "prob": round(max(0.0, min(90.0, prob)), 1),
+                "prob": round(prob, 1),
                 "factors": factors,
                 "reasons": reasons,
                 "base_prob": round(base, 1),
@@ -876,7 +907,10 @@ class ShortTermReviewService:
                 "次日涨停概率＝昨日同高度晋级率（真实统计；单日样本常只有 3~8 只，故按拉普拉斯式"
                 "向**历史同高度晋级率标定表**收缩，标定表由 scripts/calibrate_limit_up_promotion.py "
                 "从仓库日线按板块涨跌停口径统计；标定表缺失时回退为向全池晋级率收缩）"
-                "× 封板质量/板块/换手启发式倍率；倍率为经验取值、未经拟合，仅作相对排序参考，"
+                "× 封板质量/板块/换手启发式倍率；倍率按似然比在**几率尺度**相乘"
+                "（p' = o'/(1+o')），结果天然落在 (0,100)，不再有 90 的硬封顶"
+                "（此前实测 69 只里有 3 只恰好卡在 90.0，看似最强、实为撞上限）。"
+                "倍率当前为经验取值、未经拟合，仅作相对排序参考，"
                 "不等于校准概率。价格模型对次日「幅度」无信息量"
                 "（仓库实测 MAPE 2.208% ≈ 随机游走 2.211%），故不用于此处。"
                 "打板表的「预测四价」来自 Kronos 融合链路（连续价格、已按涨跌停裁剪），"

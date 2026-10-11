@@ -135,17 +135,25 @@ export const JiayiPredictionLine: React.FC<{
   compact?: boolean;
   /** 展示「上行空间 = 预测最高 / 昨收 − 1」（预测最高为融合口径、已按涨跌停裁剪） */
   showUpside?: boolean;
+  /**
+   * 打板行专用：只给「最高/最低」这组**幅度参考**，开/收移入悬停。
+   * 打板场景判断的是「封板与否」这一离散事件（由涨停概率与连板晋级率给出），
+   * 连续价格口径的「预测收盘」并排摆着容易被当成封板结论。
+   */
+  boardMode?: boolean;
   className?: string;
-}> = ({ prediction, compact = false, showUpside = false, className = '' }) => {
+}> = ({ prediction, compact = false, showUpside = false, boardMode = false, className = '' }) => {
   if (!prediction) {
     return <span className={cn('text-[10px] text-muted-text', className)}>预测四价缺失</span>;
   }
-  const cells: Array<[string, number | null]> = [
-    ['开', prediction.open],
-    ['高', prediction.high],
-    ['低', prediction.low],
-    ['收', prediction.close],
-  ];
+  const cells: Array<[string, number | null]> = boardMode
+    ? [['高', prediction.high], ['低', prediction.low]]
+    : [
+        ['开', prediction.open],
+        ['高', prediction.high],
+        ['低', prediction.low],
+        ['收', prediction.close],
+      ];
   const upside = upsidePct(prediction.high, prediction.prevClose);
   // 四价一组；上行空间 + 数据源一组。compact 时拆成两行，避免单行过宽把表格撑爆。
   const priceGroup = cells.map(([label, value]) => (
@@ -156,6 +164,15 @@ export const JiayiPredictionLine: React.FC<{
   ));
   const metaGroup = (
     <>
+      {boardMode ? (
+        <Tooltip
+          content={`幅度参考：开盘 ${fmtPrice(prediction.open)} · 收盘 ${fmtPrice(prediction.close)}（连续价格口径，不作封板依据）。${prediction.note}`}
+        >
+          <span className="whitespace-nowrap rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium text-muted-text">
+            幅度参考
+          </span>
+        </Tooltip>
+      ) : null}
       {showUpside && upside != null ? (
         <Tooltip
           content={`上行空间 = 预测最高 ${fmtPrice(prediction.high)} / 昨收 ${fmtPrice(prediction.prevClose)} − 1；四价为融合口径（Kronos 基准 + 多维市场/新闻修正），已按该股板块涨跌停裁剪到 [跌停, 涨停]，故不会出现物理上不可能的价位。模型对次日幅度信息量有限，不构成精度承诺。`}

@@ -108,6 +108,7 @@ def _attach_composite_scores(ladder_data: dict) -> None:
                 code=str(board.get("code") or ""),
                 name=str(board.get("name") or ""),
                 limit_up_prob=board.get("limit_up_prob"),
+                base_prob=board.get("limit_up_prob_base"),
                 prediction=item.get("prediction"),
             )
             if check:

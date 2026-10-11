@@ -963,7 +963,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
                       ) : null}
                     </td>
                     <td className="px-2 py-2 text-center">
-                      <JiayiPredictionLine prediction={stock.prediction} compact showUpside />
+                      <JiayiPredictionLine prediction={stock.prediction} compact showUpside boardMode />
                     </td>
                     <td className="px-2 py-2 text-right font-mono text-[11px] text-foreground">
                       {stock.sealAmountYi != null ? `${stock.sealAmountYi.toFixed(2)} 亿` : '--'}

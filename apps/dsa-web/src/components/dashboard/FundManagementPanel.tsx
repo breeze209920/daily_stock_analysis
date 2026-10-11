@@ -1129,7 +1129,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                         ) : null}
                       </td>
                       <td className="px-2 py-1.5 text-center">
-                        <JiayiPredictionLine prediction={s.prediction} compact showUpside />
+                        <JiayiPredictionLine prediction={s.prediction} compact showUpside boardMode />
                       </td>
                       <td className="px-2 py-1.5 text-right font-mono text-danger">{fmt2(s.price)}</td>
                       <td className="px-2 py-1.5 text-right font-mono text-secondary-text">

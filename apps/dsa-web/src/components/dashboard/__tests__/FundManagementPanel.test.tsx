@@ -635,6 +635,8 @@ describe('FundManagementPanel 资金管理（模拟盘）', () => {
     expect(screen.getByText(/预测最高/)).toBeInTheDocument();
     // 四价 × 涨停概率矛盾时显式标注（⚠）
     expect(screen.getByLabelText('四价与涨停概率不一致')).toBeInTheDocument();
+    // 打板行只给「幅度参考」（高低 + 上行空间），开/收收进悬停
+    expect(screen.getByText('幅度参考')).toBeInTheDocument();
 
     // 新增「ROE」独立列（年报加权，与详情页基本面块同源）
     expect(screen.getByText('ROE')).toBeInTheDocument();

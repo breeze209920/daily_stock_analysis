@@ -108,3 +108,19 @@ def test_limit_up_mask_and_scalar_agree_across_boards():
     assert [bool(x) for x in mask] == expected
     for i, code in enumerate(codes):
         assert is_limit_up_close(code=code, high=highs[i], close=closes[i], pct_chg=pcts[i]) == expected[i]
+
+
+def test_compose_limit_up_prob_uses_odds_scale_and_never_saturates():
+    """倍率是似然比：在几率尺度相乘，不再被 min(90, p) 硬封顶成常数。"""
+    strong = svc.compose_limit_up_prob(0.492, [1.6, 1.35, 1.25])
+    naive = 49.2 * 1.6 * 1.35 * 1.25
+    assert naive > 90.0            # 旧实现会直接撞 90 的天花板
+    assert 60.0 < strong < 90.0    # 新实现给出真实数值，不再恰好等于 90
+    assert strong < naive
+
+    # 弱票保持低概率（封单弱/尾盘封/炸板多/无板块合力）
+    assert svc.compose_limit_up_prob(0.151, [0.8, 0.75, 0.55, 0.9]) < 10.0
+
+    # 倍率为空时回到基准本身；基数越高结果越高（单调）
+    assert abs(svc.compose_limit_up_prob(0.30, []) - 30.0) < 1e-6
+    assert svc.compose_limit_up_prob(0.40, [1.2]) > svc.compose_limit_up_prob(0.20, [1.2])

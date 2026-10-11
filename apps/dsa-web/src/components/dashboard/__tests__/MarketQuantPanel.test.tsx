@@ -341,6 +341,7 @@ describe('MarketQuantPanel', () => {
     expect(screen.getByText('46.9%')).toBeInTheDocument();
     expect(screen.getByText(/预测最高/)).toBeInTheDocument();
     expect(screen.getByLabelText('四价与涨停概率不一致')).toBeInTheDocument();
+    expect(screen.getByText('幅度参考')).toBeInTheDocument();
     expect(screen.getByText(/涨停概率口径/)).toBeInTheDocument();
 
     // 新增「ROE」独立列（年报加权，与详情页基本面块同源）
