@@ -137,6 +137,16 @@ def test_turnover_bucket_covers_boundaries_and_missing_values():
     assert svc.turnover_bucket(float("nan")) is None
 
 
+def test_calibration_script_selects_turnover_column():
+    """细档（高度×换手）依赖 SQL 真的把 turnover_rate 选出来——漏选会静默产出空表。"""
+    import inspect
+
+    from scripts import calibrate_limit_up_promotion as script
+
+    sql = inspect.getsource(script.build_calibration)
+    assert "turnover_rate" in sql
+
+
 def test_select_hist_prior_prefers_height_x_turnover_and_falls_back():
     calib = {
         "by_height": {"2": {"n": 2231, "rate_pct": 30.2}},

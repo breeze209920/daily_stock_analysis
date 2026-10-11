@@ -78,7 +78,7 @@ def build_calibration(window_trading_days: int = 250) -> Dict[str, Any]:
         date_from, date_to = min(dates), max(dates)
         df = con.execute(
             """
-            select code, trade_date, high, close, pct_chg
+            select code, trade_date, high, close, pct_chg, turnover_rate
             from daily_bars
             where regexp_matches(code, '^[0-9]{6}') and trade_date >= ?
             order by code, trade_date
