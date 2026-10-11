@@ -40,6 +40,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.core.price_limit import limit_up_sealed_mask  # noqa: E402 - 需先补 sys.path
+from src.services.short_term_review_service import (  # noqa: E402 - 分档口径单点定义在服务层
+    TURNOVER_BUCKET_RANGES,
+    TURNOVER_BUCKETS,
+)
 
 
 def _warehouse_path() -> Path:
@@ -105,6 +109,25 @@ def build_calibration(window_trading_days: int = 250) -> Dict[str, Any]:
             "rate_pct": round(promoted / n * 100.0, 1) if n else None,
         }
 
+    # 第二维：换手率。实测（250 日 / 18,893 事件）缩量涨停的晋级率远高于放量：
+    #   2 板 <2% 58.4% vs 基准 30.2%；3 板 <2% 71.2% vs 44.0%；放量（>=20%）反而更低。
+    # 该维度可从仓库直接复算、覆盖全市场，故并入基准（细档样本不足时回退只按高度）。
+    by_height_turnover: Dict[str, Dict[str, Any]] = {}
+    if "turnover_rate" in events.columns:
+        for height, group in events.groupby("height"):
+            for key in TURNOVER_BUCKETS:
+                low, high = TURNOVER_BUCKET_RANGES[key]
+                sub = group[(group["turnover_rate"] >= low) & (group["turnover_rate"] < high)]
+                n = int(len(sub))
+                if not n:
+                    continue
+                promoted = int(sub["next_sealed"].sum())
+                by_height_turnover[f"{int(height)}|{key}"] = {
+                    "n": n,
+                    "promoted": promoted,
+                    "rate_pct": round(promoted / n * 100.0, 1),
+                }
+
     return {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "window_trading_days": int(window_trading_days),
@@ -113,6 +136,8 @@ def build_calibration(window_trading_days: int = 250) -> Dict[str, Any]:
         "events": int(len(events)),
         "overall_rate_pct": round(float(events["next_sealed"].mean()) * 100.0, 1) if len(events) else None,
         "by_height": by_height,
+        "turnover_buckets": list(TURNOVER_BUCKETS),
+        "by_height_turnover": by_height_turnover,
     }
 
 

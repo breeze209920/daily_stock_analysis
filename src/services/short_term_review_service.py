@@ -137,10 +137,11 @@ def resolve_promotion_base(
         prior_frac = hist_prior["frac"]
         base_frac = prior_frac
         observed = f"昨日 {board_count} 板无当日样本"
-    prior_label = (
-        f"历史同高度晋级率 {hist_prior['rate_pct']:.1f}%（{hist_prior['n']} 样本）" if hist_prior
-        else f"全池 {pool_frac * 100:.1f}%（{hist_hint or '历史标定表不可用'}）"
-    )
+    if hist_prior:
+        prior_label = str(hist_prior.get("label") or
+                          f"历史同高度晋级率 {hist_prior['rate_pct']:.1f}%（{hist_prior['n']} 样本）")
+    else:
+        prior_label = f"全池 {pool_frac * 100:.1f}%（{hist_hint or '历史标定表不可用'}）"
     return {
         "base_frac": base_frac,
         "observed": observed,
@@ -150,6 +151,83 @@ def resolve_promotion_base(
 
 
 _PROMOTION_CALIBRATION_CACHE: Dict[str, Any] = {"mtime": None, "data": {}}
+
+
+#: 换手率分档（基准的第二维）。阈值取自 250 日实测分布，与"缩量一字板 / 放量换手板"的打板口径一致。
+#: 实测晋级率（1/2/3/4 板）：<2% → 20.2% / 58.4% / 71.2% / 69.9%；>=20% → 14.1% / 20.1% / 32.0% / 22.9%。
+TURNOVER_BUCKETS = ("<2", "2~5", "5~10", "10~20", ">=20")
+TURNOVER_BUCKET_RANGES: Dict[str, tuple] = {
+    "<2": (float("-inf"), 2.0),
+    "2~5": (2.0, 5.0),
+    "5~10": (5.0, 10.0),
+    "10~20": (10.0, 20.0),
+    ">=20": (20.0, float("inf")),
+}
+
+
+def turnover_bucket(value: Any) -> Optional[str]:
+    """换手率 → 档位键；缺值/NaN 返回 None（调用方回退到只按连板高度的基准）。"""
+    try:
+        rate = float(value)
+    except (TypeError, ValueError):
+        return None
+    if rate != rate:  # NaN
+        return None
+    for key in TURNOVER_BUCKETS:
+        low, high = TURNOVER_BUCKET_RANGES[key]
+        if low <= rate < high:
+            return key
+    return None
+
+
+def select_hist_prior(
+    board_count: int,
+    turnover_rate: Any,
+    calibration: Optional[Dict[str, Any]],
+    *,
+    min_samples: int = 30,
+) -> Optional[Dict[str, Any]]:
+    """挑选历史先验：优先「连板高度 × 换手档」，样本不足或缺换手时回退「只按高度」。
+
+    换手率是可从仓库直接复算的第二维，实测区分度极大（2 板缩量 <2% 晋级 58.4% vs
+    高度基准 30.2%），故先验优先取细档；细档样本不足时退回高度口径，保证 fail-open。
+    """
+    calib = calibration or {}
+    by_height = calib.get("by_height") or {}
+    by_fine = calib.get("by_height_turnover") or {}
+
+    def _entry(payload: Any) -> Optional[Dict[str, Any]]:
+        if not isinstance(payload, dict):
+            return None
+        try:
+            count = int(payload.get("n") or 0)
+            rate_pct = float(payload.get("rate_pct"))
+        except (TypeError, ValueError):
+            return None
+        if count < min_samples:
+            return None
+        return {"n": count, "rate_pct": rate_pct, "frac": rate_pct / 100.0}
+
+    key = turnover_bucket(turnover_rate)
+    if key:
+        fine = _entry(by_fine.get(f"{int(board_count)}|{key}"))
+        if fine:
+            return {
+                **fine,
+                "fine": True,
+                "label": (
+                    f"历史 {int(board_count)} 板 × 换手 {key}% 晋级率 "
+                    f"{fine['rate_pct']:.1f}%（{fine['n']} 样本）"
+                ),
+            }
+    base = _entry(by_height.get(str(int(board_count))))
+    if base:
+        return {
+            **base,
+            "fine": False,
+            "label": f"历史同高度晋级率 {base['rate_pct']:.1f}%（{base['n']} 样本）",
+        }
+    return None
 
 
 def _factor_fit_path() -> Path:
@@ -737,22 +815,28 @@ class ShortTermReviewService:
         _calib = load_promotion_calibration()
         _calib_min_samples = int(os.getenv("LIMIT_UP_PROMOTION_MIN_SAMPLES", "30") or 30)
 
-        def _hist_prior(n: int) -> Optional[Dict[str, Any]]:
-            entry = (_calib.get("by_height") or {}).get(str(int(n)))
-            if not isinstance(entry, dict):
-                return None
-            try:
-                count = int(entry.get("n") or 0)
-                rate_pct = float(entry.get("rate_pct"))
-            except (TypeError, ValueError):
-                return None
-            if count < _calib_min_samples:
-                return None
-            return {"n": count, "rate_pct": rate_pct, "frac": rate_pct / 100.0}
+        def _hist_prior(n: int, turnover: Any = None) -> Optional[Dict[str, Any]]:
+            return select_hist_prior(n, turnover, _calib, min_samples=_calib_min_samples)
 
-        def _hist_hint(n: int) -> str:
-            """历史先验不可用时的原因（用于把「表缺失」与「该高度样本不足」区分开）。"""
-            entry = (_calib.get("by_height") or {}).get(str(int(n)))
+        def _hist_hint(n: int, turnover: Any = None) -> str:
+            """历史先验不可用时的原因（区分：表缺失 / 细档样本不足 / 该高度样本不足）。"""
+            calib = _calib or {}
+            if not calib:
+                return "历史标定表缺失"
+            by_fine = calib.get("by_height_turnover") or {}
+            by_height = calib.get("by_height") or {}
+            key = turnover_bucket(turnover)
+            if key:
+                fine = by_fine.get(f"{int(n)}|{key}")
+                if isinstance(fine, dict):
+                    try:
+                        count = int(fine.get("n") or 0)
+                    except (TypeError, ValueError):
+                        count = 0
+                    if count >= _calib_min_samples:
+                        return ""
+                    return f"细档（{int(n)}板×换手{key}%）样本不足（{count}<{_calib_min_samples}）"
+            entry = by_height.get(str(int(n)))
             if not isinstance(entry, dict):
                 return "历史标定表无该高度样本"
             try:
@@ -795,10 +879,10 @@ class ShortTermReviewService:
                 board_count=n,
                 today_stat=stat,
                 borrowed=borrowed,
-                hist_prior=_hist_prior(n),
+                hist_prior=_hist_prior(n, stock.get("turnover_rate")),
                 pool_frac=_pool_frac,
                 alpha=_alpha,
-                hist_hint=_hist_hint(n),
+                hist_hint=_hist_hint(n, stock.get("turnover_rate")),
             )
             if resolved is None:
                 return {

@@ -124,3 +124,38 @@ def test_compose_limit_up_prob_uses_odds_scale_and_never_saturates():
     # 倍率为空时回到基准本身；基数越高结果越高（单调）
     assert abs(svc.compose_limit_up_prob(0.30, []) - 30.0) < 1e-6
     assert svc.compose_limit_up_prob(0.40, [1.2]) > svc.compose_limit_up_prob(0.20, [1.2])
+
+
+def test_turnover_bucket_covers_boundaries_and_missing_values():
+    assert svc.turnover_bucket(0.5) == "<2"
+    assert svc.turnover_bucket(2.0) == "2~5"
+    assert svc.turnover_bucket(4.99) == "2~5"
+    assert svc.turnover_bucket(5.0) == "5~10"
+    assert svc.turnover_bucket(19.99) == "10~20"
+    assert svc.turnover_bucket(20.0) == ">=20"
+    assert svc.turnover_bucket(None) is None
+    assert svc.turnover_bucket(float("nan")) is None
+
+
+def test_select_hist_prior_prefers_height_x_turnover_and_falls_back():
+    calib = {
+        "by_height": {"2": {"n": 2231, "rate_pct": 30.2}},
+        "by_height_turnover": {
+            "2|<2": {"n": 329, "rate_pct": 58.4},
+            "2|5~10": {"n": 12, "rate_pct": 20.0},
+        },
+    }
+    fine = svc.select_hist_prior(2, 1.2, calib, min_samples=30)
+    assert fine is not None and fine["fine"] is True
+    assert abs(fine["frac"] - 0.584) < 1e-9 and "换手 <2%" in fine["label"]
+
+    # 细档样本不足（12 < 30）→ 回退到只按高度
+    coarse = svc.select_hist_prior(2, 6.0, calib, min_samples=30)
+    assert coarse is not None and coarse["fine"] is False
+    assert abs(coarse["frac"] - 0.302) < 1e-9
+
+    # 该股缺换手率 → 同样回退高度
+    assert svc.select_hist_prior(2, None, calib, min_samples=30)["fine"] is False
+
+    # 高度与细档都没有足够样本 → 不产出先验
+    assert svc.select_hist_prior(9, 1.0, {"by_height": {}, "by_height_turnover": {}}) is None
