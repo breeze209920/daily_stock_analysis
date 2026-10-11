@@ -1,0 +1,67 @@
+# -*- coding: utf-8 -*-
+"""连板晋级率：历史标定表读取 + 基准收缩（打板概率的先验）。"""
+from __future__ import annotations
+
+import json
+
+from src.services import short_term_review_service as svc
+
+
+def test_resolve_promotion_base_shrinks_towards_historical_prior():
+    # 昨日 2 板仅 3 只、今日 0 只晋级：没有先验时被压到 10%，有历史先验(32.5%)时回升
+    stat = {"from_board": 2, "total": 3, "promoted": 0, "rate_pct": 0.0}
+    pool_only = svc.resolve_promotion_base(
+        board_count=2, today_stat=stat, borrowed=False, hist_prior=None, pool_frac=0.20,
+    )
+    assert pool_only is not None and pool_only["prior"] == "pool"
+    assert abs(pool_only["base_frac"] - 0.10) < 1e-9
+
+    with_hist = svc.resolve_promotion_base(
+        board_count=2, today_stat=stat, borrowed=False,
+        hist_prior={"n": 3348, "rate_pct": 32.5, "frac": 0.325}, pool_frac=0.20,
+    )
+    assert with_hist is not None and with_hist["prior"] == "historical"
+    assert abs(with_hist["base_frac"] - (0 + 3 * 0.325) / (3 + 3)) < 1e-9
+    assert with_hist["base_frac"] > pool_only["base_frac"]
+    assert "32.5%" in with_hist["prior_label"]
+
+
+def test_resolve_promotion_base_uses_history_when_today_has_no_sample():
+    resolved = svc.resolve_promotion_base(
+        board_count=6, today_stat=None, borrowed=True,
+        hist_prior={"n": 200, "rate_pct": 55.9, "frac": 0.559}, pool_frac=0.20,
+    )
+    assert resolved is not None
+    assert abs(resolved["base_frac"] - 0.559) < 1e-9
+    assert "6" in resolved["observed"]
+
+
+def test_resolve_promotion_base_returns_none_without_any_sample():
+    assert svc.resolve_promotion_base(
+        board_count=9, today_stat=None, borrowed=True, hist_prior=None, pool_frac=0.20,
+    ) is None
+
+
+def test_load_promotion_calibration_reads_file_and_fails_open(tmp_path, monkeypatch):
+    payload = {
+        "generated_at": "2026-10-11T18:00:00",
+        "by_height": {"1": {"n": 21688, "promoted": 3356, "rate_pct": 15.5}},
+    }
+    path = tmp_path / "calibration.json"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("LIMIT_UP_PROMOTION_CALIBRATION_PATH", str(path))
+    loaded = svc.load_promotion_calibration()
+    assert loaded["by_height"]["1"]["rate_pct"] == 15.5
+
+    # 文件不存在 → 返回空表（fail-open，不抛异常）
+    monkeypatch.setenv("LIMIT_UP_PROMOTION_CALIBRATION_PATH", str(tmp_path / "missing.json"))
+    assert svc.load_promotion_calibration() == {}
+
+
+def test_calibration_script_rate_of_matches_board_rules():
+    from scripts.calibrate_limit_up_promotion import _rate_of
+
+    assert _rate_of("600000") == 0.10
+    assert _rate_of("300750") == 0.20
+    assert _rate_of("688048") == 0.20
+    assert _rate_of("920748") == 0.30
