@@ -88,3 +88,67 @@ def test_stats_reports_prob_height_and_factor_lift(tmp_path, monkeypatch):
     assert report["by_height"]["9"]["n"] == 1
     lift = report["by_factor"]["封单强度"]
     assert lift["boost_gt1"]["n"] == 1 and lift["neutral_or_cut_le1"]["n"] == 1
+
+
+def test_factor_bucket_mapping_matches_heuristic_buckets():
+    assert ledger.factor_bucket("封单强度", {"seal_strength_pct": 25}) == "ge20"
+    assert ledger.factor_bucket("封单强度", {"seal_strength_pct": 1}) == "lt2"
+    assert ledger.factor_bucket("首封时间", {"first_seal_time": "09:25:00"}) == "le0925"
+    assert ledger.factor_bucket("首封时间", {"first_seal_time": "14:40:00"}) == "gt1400"
+    assert ledger.factor_bucket("炸板", {"broken_count": 0}) == "lt1"
+    assert ledger.factor_bucket("炸板", {"broken_count": 3}) == "ge2"
+    assert ledger.factor_bucket("板块合力", {"sector_zt_count": 6}) == "ge5"
+    assert ledger.factor_bucket("板块合力", {"sector_zt_count": 1}) == "lt2"
+    assert ledger.factor_bucket("封单强度", {"seal_strength_pct": None}) is None
+
+
+def _synthetic_ladder(strength: str, count: int):
+    strong = strength == "strong"
+    rows = []
+    for i in range(count):
+        rows.append({
+            "code": f"{'6000' if strong else '0001'}{i:02d}",
+            "name": f"{'强' if strong else '弱'}{i}",
+            "board_count": 2,
+            "limit_up_prob": 40.0 if strong else 10.0,
+            "seal_strength_pct": 25.0 if strong else 1.0,
+            "first_seal_time": "09:25:00" if strong else "14:40:00",
+            "broken_count": 0 if strong else 2,
+            "sector_zt_count": 6 if strong else 1,
+            "turnover_rate": 3.0,
+            "limit_up_prob_factors": [],
+        })
+    return {"date": "20261009", "board_stocks": rows}
+
+
+def test_fit_factors_marks_only_buckets_with_enough_samples(tmp_path, monkeypatch):
+    _use_tmp_ledger(tmp_path, monkeypatch)
+    monkeypatch.setenv("LIMIT_UP_FACTOR_FIT_PATH", str(tmp_path / "fit.json"))
+    ledger.record_ladder(_synthetic_ladder("strong", 40), as_of_date="2026-10-09", target_date="2026-10-12")
+    ledger.record_ladder(_synthetic_ladder("weak", 40), as_of_date="2026-10-09", target_date="2026-10-12")
+    monkeypatch.setattr(
+        ledger, "_load_actual",
+        lambda code, day: (
+            {"high": 10.0, "close": 10.0, "pct_chg": 10.0} if code.startswith("6000")
+            else {"high": 10.0, "close": 9.0, "pct_chg": -1.0}
+        ),
+    )
+    assert ledger.verify_pending(today=date(2026, 10, 13)) == 80
+
+    fit = ledger.fit_factors(days=3650, min_samples=30)
+    assert fit["samples"] == 80
+    assert fit["overall_rate_pct"] == 50.0
+    strength = fit["factors"]["封单强度"]
+    assert strength["ge20"]["applied"] is True
+    assert strength["ge20"]["multiplier"] == 2.0  # 100% / 50% = 2.0（上限截断）
+    assert strength["lt2"]["applied"] is True
+    assert strength["lt2"]["multiplier"] == 0.5  # 0% / 50% = 0 → 下限截断
+    assert fit["factors"]["炸板"]["ge2"]["multiplier"] == 0.5
+    assert fit["factors"]["板块合力"]["ge5"]["multiplier"] == 2.0
+
+    written = ledger.write_factor_fit(days=3650, min_samples=30)
+    assert written["path"].endswith("fit.json")
+
+    # 样本门槛抬高后不再接管
+    strict = ledger.fit_factors(days=3650, min_samples=100)
+    assert strict["factors"]["封单强度"]["ge20"]["applied"] is False

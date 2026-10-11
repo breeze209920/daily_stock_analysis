@@ -84,6 +84,8 @@ export interface LimitUpProbFactor {
   name: string;
   value: string;
   multiplier: number;
+  /** fitted = 采信台账拟合出的实测倍率；heuristic = 经验取值（缺样本时的默认） */
+  source?: 'fitted' | 'heuristic';
 }
 
 /** 打板家数概览 */

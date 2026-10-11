@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
 from src.services import short_term_review_service as svc
 
@@ -67,6 +68,30 @@ def test_load_promotion_calibration_reads_file_and_fails_open(tmp_path, monkeypa
     # 文件不存在 → 返回空表（fail-open，不抛异常）
     monkeypatch.setenv("LIMIT_UP_PROMOTION_CALIBRATION_PATH", str(tmp_path / "missing.json"))
     assert svc.load_promotion_calibration() == {}
+
+
+def test_load_factor_fit_reads_fresh_table_and_expires_stale_one(tmp_path, monkeypatch):
+    path = tmp_path / "fit.json"
+    now = datetime.now()
+    payload = {
+        "generated_at": now.isoformat(timespec="seconds"),
+        "samples": 120,
+        "factors": {"封单强度": {"ge20": {"applied": True, "multiplier": 1.8}}},
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("LIMIT_UP_FACTOR_FIT_PATH", str(path))
+    svc._FACTOR_FIT_CACHE.update({"mtime": None, "data": {}})
+    assert svc.load_factor_fit()["factors"]["封单强度"]["ge20"]["multiplier"] == 1.8
+
+    payload["generated_at"] = (now - timedelta(days=40)).isoformat(timespec="seconds")
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    svc._FACTOR_FIT_CACHE.update({"mtime": None, "data": {}})
+    monkeypatch.setenv("LIMIT_UP_FACTOR_FIT_MAX_AGE_DAYS", "21")
+    assert svc.load_factor_fit() == {}
+
+    monkeypatch.setenv("LIMIT_UP_FACTOR_FIT_PATH", str(tmp_path / "missing.json"))
+    svc._FACTOR_FIT_CACHE.update({"mtime": None, "data": {}})
+    assert svc.load_factor_fit() == {}
 
 
 def test_limit_up_mask_and_scalar_agree_across_boards():

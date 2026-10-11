@@ -1101,6 +1101,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                                     {s.limitUpProbFactors.map((factor) => (
                                       <div key={factor.name}>
                                         · {factor.name} {factor.value} ×{factor.multiplier}
+                                        {factor.source === 'fitted' ? '（实测）' : ''}
                                       </div>
                                     ))}
                                   </div>

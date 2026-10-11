@@ -335,6 +335,153 @@ def _rate(rows: Sequence[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     }
 
 
+# ── 倍率拟合：把「经验倍率」换成「实测倍率」────────────────────────────────────
+#: 每个因子：台账字段、分档规则（与 ``_limit_up_prob`` 的启发式档位一一对应）、当前经验倍率。
+#: 分档必须与启发式一致，拟合结果才能无缝替换，缺样本时回退原值。
+def _time_bucket(value: Any) -> Optional[str]:
+    text = str(value or "")
+    if len(text) < 5:
+        return None
+    hhmm = text[:5].replace(":", "")
+    if not hhmm.isdigit():
+        return None
+    if hhmm <= "0925":
+        return "le0925"
+    if hhmm <= "1000":
+        return "le1000"
+    if hhmm <= "1130":
+        return "le1130"
+    if hhmm <= "1400":
+        return "le1400"
+    return "gt1400"
+
+
+def _num_bucket(value: Any, thresholds: Sequence[float]) -> Optional[str]:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    for threshold in thresholds:
+        if v >= threshold:
+            return f"ge{threshold:g}"
+    return f"lt{thresholds[-1]:g}"
+
+
+FACTOR_BUCKETS: Dict[str, Dict[str, Any]] = {
+    "封单强度": {
+        "field": "seal_strength_pct",
+        "bucket_of": lambda row: _num_bucket(row.get("seal_strength_pct"), (20.0, 10.0, 5.0, 2.0)),
+        "heuristic": {"ge20": 1.6, "ge10": 1.35, "ge5": 1.15, "ge2": 1.0, "lt2": 0.8},
+    },
+    "首封时间": {
+        "field": "first_seal_time",
+        "bucket_of": lambda row: _time_bucket(row.get("first_seal_time")),
+        "heuristic": {"le0925": 1.35, "le1000": 1.15, "le1130": 1.0, "le1400": 0.9, "gt1400": 0.75},
+    },
+    "炸板": {
+        "field": "broken_count",
+        "bucket_of": lambda row: _num_bucket(row.get("broken_count"), (2.0, 1.0)),
+        "heuristic": {"ge2": 0.55, "ge1": 0.75, "lt1": 1.0},
+    },
+    "板块合力": {
+        "field": "sector_zt_count",
+        "bucket_of": lambda row: _num_bucket(row.get("sector_zt_count"), (5.0, 3.0, 2.0)),
+        "heuristic": {"ge5": 1.25, "ge3": 1.1, "ge2": 1.0, "lt2": 0.9},
+    },
+}
+
+
+def factor_bucket(name: str, row: Dict[str, Any]) -> Optional[str]:
+    """某只票在指定因子上落在哪个档位（无有效值返回 None）。供台账拟合与服务复用。"""
+    spec = FACTOR_BUCKETS.get(name)
+    if not spec:
+        return None
+    try:
+        return spec["bucket_of"](row)  # type: ignore[index]
+    except Exception:  # noqa: BLE001 - 脏数据按无档位处理
+        return None
+
+
+def fit_factors(*, days: Optional[int] = None, min_samples: int = 30) -> Dict[str, Any]:
+    """按已核对样本拟合各因子档位的实测倍率。
+
+    倍率 = 该档实测晋级率 ÷ 全体实测晋级率（截断在 [0.5, 2.0]，避免小样本极端值）。
+    只有 ``n >= min_samples`` 的档位才标记 ``applied=True``，服务端只采信这些档位，
+    其余继续用经验值——即「证据够了才自动接管，不够就保持原样」。
+    """
+    days = _KEEP_DAYS if days is None else int(days)
+    cutoff = (date.today() - timedelta(days=days)).isoformat()
+    conn = _connect()
+    try:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM limit_up_prob WHERE as_of_date >= ? AND promoted IS NOT NULL",
+                (cutoff,),
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+
+    overall = _rate(rows)
+    if not overall or not overall["rate_pct"]:
+        return {
+            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "window_days": days, "min_samples": min_samples, "samples": len(rows),
+            "overall_rate_pct": overall["rate_pct"] if overall else None,
+            "factors": {}, "note": "样本不足或全体晋级率为 0，暂不产出拟合倍率",
+        }
+    base = float(overall["rate_pct"])
+    factors: Dict[str, Any] = {}
+    for name, spec in FACTOR_BUCKETS.items():
+        buckets: Dict[str, Any] = {}
+        for key, heuristic in (spec["heuristic"] or {}).items():
+            group = [r for r in rows if factor_bucket(name, r) == key]
+            entry: Dict[str, Any] = {"heuristic": heuristic}
+            if group:
+                stat = _rate(group) or {}
+                rate_pct = float(stat.get("rate_pct") or 0.0)
+                entry.update({
+                    "n": stat.get("n"),
+                    "promoted": stat.get("promoted"),
+                    "rate_pct": stat.get("rate_pct"),
+                    "multiplier": round(min(2.0, max(0.5, rate_pct / base)), 3) if base else None,
+                    "applied": bool(stat.get("n", 0) >= min_samples),
+                })
+            else:
+                entry.update({"n": 0, "applied": False})
+            buckets[key] = entry
+        factors[name] = buckets
+    return {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "window_days": days,
+        "min_samples": min_samples,
+        "samples": len(rows),
+        "overall_rate_pct": overall["rate_pct"],
+        "factors": factors,
+    }
+
+
+def _factor_fit_path() -> Path:
+    override = os.getenv("LIMIT_UP_FACTOR_FIT_PATH")
+    if override:
+        return Path(override)
+    here = Path(__file__).resolve()
+    return here.parents[2] / "data" / "limit_up_factor_fit.json"
+
+
+def write_factor_fit(*, days: Optional[int] = None, min_samples: int = 30) -> Dict[str, Any]:
+    """拟合并把结果落到 ``data/limit_up_factor_fit.json``（服务端按 mtime 读取）。"""
+    payload = fit_factors(days=days, min_samples=min_samples)
+    path = _factor_fit_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+    payload["path"] = str(path)
+    return payload
+
+
 def _prob_bucket(prob: Optional[float]) -> str:
     if prob is None:
         return "无概率"
@@ -410,9 +557,11 @@ def stats(*, days: Optional[int] = None) -> Dict[str, Any]:
 
 def _main() -> int:
     ap = argparse.ArgumentParser(description="打板次日涨停概率台账")
-    ap.add_argument("cmd", choices=["ingest", "verify", "prune", "list", "stats"])
+    ap.add_argument("cmd", choices=["ingest", "verify", "prune", "list", "stats", "fit"])
     ap.add_argument("--days", type=int, default=None)
     ap.add_argument("--limit", type=int, default=200)
+    ap.add_argument("--min-samples", type=int, default=30, help="档位自动接管所需的最小样本数")
+    ap.add_argument("--dry-run", action="store_true", help="fit 时只打印，不落盘")
     args = ap.parse_args()
 
     if args.cmd == "ingest":
@@ -424,6 +573,26 @@ def _main() -> int:
     elif args.cmd == "list":
         for row in list_recent(days=args.days, limit=args.limit):
             print(json.dumps(row, ensure_ascii=False))
+    elif args.cmd == "fit":
+        if args.dry_run:
+            print(json.dumps(
+                fit_factors(days=args.days, min_samples=args.min_samples),
+                ensure_ascii=False, indent=2,
+            ))
+        else:
+            result = write_factor_fit(days=args.days, min_samples=args.min_samples)
+            summary = {
+                "path": result.get("path"),
+                "samples": result.get("samples"),
+                "overall_rate_pct": result.get("overall_rate_pct"),
+                "applied_buckets": sum(
+                    1
+                    for buckets in (result.get("factors") or {}).values()
+                    for entry in buckets.values()
+                    if entry.get("applied")
+                ),
+            }
+            print(json.dumps(summary, ensure_ascii=False))
     else:
         print(json.dumps(stats(days=args.days), ensure_ascii=False, indent=2))
     return 0

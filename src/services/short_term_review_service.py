@@ -132,6 +132,52 @@ def resolve_promotion_base(
 _PROMOTION_CALIBRATION_CACHE: Dict[str, Any] = {"mtime": None, "data": {}}
 
 
+def _factor_fit_path() -> Path:
+    raw = os.getenv("LIMIT_UP_FACTOR_FIT_PATH", "")
+    path = Path(raw) if raw else ROOT / "data" / "limit_up_factor_fit.json"
+    return path if path.is_absolute() else ROOT / path
+
+
+_FACTOR_FIT_CACHE: Dict[str, Any] = {"mtime": None, "data": {}}
+
+
+def load_factor_fit() -> Dict[str, Any]:
+    """读取「倍率拟合表」（``limit_up_prob_ledger fit`` 产出，按 mtime 缓存）。
+
+    拟合表缺失、损坏或超过 ``LIMIT_UP_FACTOR_FIT_MAX_AGE_DAYS``（默认 21 天）一律返回 ``{}``，
+    调用方回退经验倍率；服务端只采信其中 ``applied=True``（样本达标）的档位。
+    """
+    max_age_days = float(os.getenv("LIMIT_UP_FACTOR_FIT_MAX_AGE_DAYS", "21") or 21)
+    path = _factor_fit_path()
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return {}
+    if _FACTOR_FIT_CACHE.get("mtime") == mtime:
+        return _FACTOR_FIT_CACHE.get("data") or {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 - 拟合不可用时按无拟合处理
+        logger.warning("short_term_review: 倍率拟合表读取失败: %s", exc)
+        return {}
+    if not isinstance(payload, dict):
+        payload = {}
+    if payload and max_age_days > 0:
+        try:
+            generated = datetime.fromisoformat(str(payload.get("generated_at") or ""))
+            age_days = (datetime.now() - generated).total_seconds() / 86400.0
+            if age_days > max_age_days:
+                logger.info(
+                    "short_term_review: 倍率拟合表已过期 %.1f 天（>%.0f），回退经验倍率",
+                    age_days, max_age_days,
+                )
+                payload = {}
+        except ValueError:
+            payload = {}
+    _FACTOR_FIT_CACHE.update({"mtime": mtime, "data": payload})
+    return payload
+
+
 def load_promotion_calibration() -> Dict[str, Any]:
     """读取连板晋级率历史标定表（``scripts/calibrate_limit_up_promotion.py`` 产出）。
 
@@ -690,6 +736,26 @@ class ShortTermReviewService:
                 return f"历史该高度样本不足（{count}<{_calib_min_samples}）"
             return ""
 
+        # 倍率来源：优先采用台账拟合出的**实测**倍率（只采信样本达标且未过期的档位），
+        # 否则回退经验值。这样「证据够了才自动接管」，且每行都能追溯到用了哪一套。
+        _factor_fit = load_factor_fit()
+
+        def _factor_multiplier(name: str, stock: Dict[str, Any], heuristic: float) -> tuple:
+            entry = (_factor_fit.get("factors") or {}).get(name)
+            if isinstance(entry, dict) and entry:
+                try:
+                    from src.services.limit_up_prob_ledger import factor_bucket
+
+                    key = factor_bucket(name, stock)
+                except Exception:  # noqa: BLE001 - 台账不可用时按经验倍率
+                    key = None
+                bucket = entry.get(key) if key else None
+                if isinstance(bucket, dict) and bucket.get("applied"):
+                    value = bucket.get("multiplier")
+                    if isinstance(value, (int, float)) and value > 0:
+                        return float(value), "fitted"
+            return float(heuristic), "heuristic"
+
         def _limit_up_prob(stock: Dict[str, Any]) -> Dict[str, Any]:
             n = int(stock.get("board_count") or 1)
             stat = _base_rate.get(n)
@@ -732,8 +798,9 @@ class ShortTermReviewService:
                     mul = 1.0
                 else:
                     mul = 0.8
+                mul, mul_src = _factor_multiplier("封单强度", stock, mul)
                 prob *= mul
-                factors.append({"name": "封单强度", "value": f"{s:.2f}%", "multiplier": mul})
+                factors.append({"name": "封单强度", "value": f"{s:.2f}%", "multiplier": mul, "source": mul_src})
                 reasons.append(f"封单强度 {s:.2f}% ×{mul}")
 
             # 首封时间：09:25 集合竞价秒板最强，尾盘封板最弱
@@ -750,24 +817,27 @@ class ShortTermReviewService:
                     mul = 0.9
                 else:
                     mul = 0.75
+                mul, mul_src = _factor_multiplier("首封时间", stock, mul)
                 prob *= mul
-                factors.append({"name": "首封时间", "value": t, "multiplier": mul})
+                factors.append({"name": "首封时间", "value": t, "multiplier": mul, "source": mul_src})
                 reasons.append(f"首封 {t} ×{mul}")
 
             # 炸板次数（分歧度）
             b = int(stock.get("broken_count") or 0)
             if b > 0:
                 mul = 0.75 if b == 1 else 0.55
+                mul, mul_src = _factor_multiplier("炸板", stock, mul)
                 prob *= mul
-                factors.append({"name": "炸板", "value": f"{b} 次", "multiplier": mul})
+                factors.append({"name": "炸板", "value": f"{b} 次", "multiplier": mul, "source": mul_src})
                 reasons.append(f"炸板 {b} 次 ×{mul}")
 
             # 板块合力
             sn = int(stock.get("sector_zt_count") or 0)
             mul = 1.25 if sn >= 5 else (1.1 if sn >= 3 else (0.9 if sn <= 1 else 1.0))
             if mul != 1.0:
+                mul, mul_src = _factor_multiplier("板块合力", stock, mul)
                 prob *= mul
-                factors.append({"name": "板块合力", "value": f"同板块 {sn} 只", "multiplier": mul})
+                factors.append({"name": "板块合力", "value": f"同板块 {sn} 只", "multiplier": mul, "source": mul_src})
                 reasons.append(f"同板块 {sn} 只涨停 ×{mul}")
 
             # 换手过热（分歧加剧）
