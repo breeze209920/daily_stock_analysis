@@ -92,6 +92,10 @@ vi.mock('./pages/ToolsPage', () => ({
   default: () => <div data-testid="tools-page">Tools</div>,
 }));
 
+vi.mock('./pages/NotepadPage', () => ({
+  default: () => <div data-testid="notepad-page">Notepad</div>,
+}));
+
 function makeAuthState(overrides: Partial<AuthState> = {}): AuthState {
   return {
     authEnabled: false,
@@ -178,6 +182,15 @@ describe('App routing behavior', () => {
 
     expect(await screen.findByTestId('tools-page')).toBeInTheDocument();
     expect(setCurrentRoute).toHaveBeenCalledWith('/tools');
+  });
+
+  it('routes /notepad to the notepad page after auth is ready', async () => {
+    window.history.pushState({}, '', '/notepad');
+
+    render(<App />);
+
+    expect(await screen.findByTestId('notepad-page')).toBeInTheDocument();
+    expect(setCurrentRoute).toHaveBeenCalledWith('/notepad');
   });
 
   it('routes /decision-signals to the AI signals page after auth is ready', async () => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart3, BriefcaseBusiness, Home, LogOut, MessageSquareQuote, NotebookPen, RotateCcw, Search, Settings2, Sparkles, Wallet, Wrench } from 'lucide-react';
+import { BarChart3, BriefcaseBusiness, Home, LogOut, MessageSquareQuote, NotebookPen, NotepadText, RotateCcw, Search, Settings2, Sparkles, Wallet, Wrench } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { ALPHASIFT_CONFIG_CHANGED_EVENT, SYSTEM_CONFIG_CHANGED_EVENT, alphasiftApi } from '../../api/alphasift';
 import { useAuth } from '../../contexts/AuthContext';
@@ -34,6 +34,7 @@ const NAV_ITEMS: NavItem[] = [
   { key: 'screening', labelKey: 'layout.nav.screening', to: '/screening', icon: Search },
   { key: 'portfolio', labelKey: 'layout.nav.portfolio', to: '/portfolio', icon: BriefcaseBusiness },
   { key: 'sim', labelKey: 'layout.nav.simTrading', to: '/sim', icon: Wallet },
+  { key: 'notepad', labelKey: 'layout.nav.notepad', to: '/notepad', icon: NotepadText },
   { key: 'tools', labelKey: 'layout.nav.tools', to: '/tools', icon: Wrench },
   { key: 'settings', labelKey: 'layout.nav.settings', to: '/settings', icon: Settings2 },
 ];

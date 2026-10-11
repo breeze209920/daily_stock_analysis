@@ -572,6 +572,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - [测试] **桌面端测试套件恢复全绿（48/48）**：修掉两处过期断言——`findAvailablePort` 早已返回 `{port, isExisting}`（调用方即按此解构），测试还在按数字比较；`createWindow` 用例的假窗口缺 `on()`（真实 BrowserWindow 同时有 `once`/`on`）。此前该套件因 `app.commandLine` 缺失在 require 阶段即崩，等于 0 通过、无法当门禁；现在 48 项全过。另新增 `onNewsCaptureToggle` 的订阅/退订用例（系统级热键唤起速记的桥）。
 - [新功能] **中控台 TAB 卡片新增「桌面端」下载入口**：首页中控台 TAB 卡片右端常驻一个桌面端按钮，按当前系统从 GitHub Releases 匹配安装包并一键下载 / 打开——Windows 取安装版 `exe`（跳过卸载器），macOS 优先 `arm64.dmg`、其次 `x64`，其余平台（Linux / 移动端等）退到 Release 页，避免点了 404；iOS 的 UA 里同样含 "like Mac OS X"，已单独排除，不会给手机推 dmg。匹配口径是「能确定就直下、不确定就交回发布页」，不做猜测；版本信息带 30 分钟缓存，多个入口共用同一次请求。TAB 卡片新增的尾部动作区不参与 TAB 左右键循环、不随 TAB 条横向滚动，卡片高度保持 46px，首页吸顶偏移量不变。
 - [修复] **资讯速记「关联个股」提示改用统一 Tooltip**：该按钮原先用浏览器原生 `title`，与仓库「交互元素统一走 Tooltip 组件」的治理守卫冲突（`tests/ui_governance.test.ts` 因此长期为红）；现改用 `Tooltip` 组件，悬停 / 聚焦提示与全局样式一致，按钮的可访问名仍是股票名称本身。
+- [新功能] **独立记事本（网页端）**：新增与「资讯速记」并列的纯文字记事本，入口在侧边栏「模拟量化交易」之后，路由 `/notepad`。左侧列表支持搜索、条数与置顶排序，右侧是标题 + 正文编辑器，边写边存——停笔 700ms 落库，切换笔记或离开页面立即冲刷，写完就走不会丢字；支持置顶与二次确认删除。后端新增 `src/stock_platform/notepad.py` 与 `/api/v1/notepad`（列表 / 新建 / 详情 / 修改 / 删除 / 清空），数据落在登录用户各自的 per-user SQLite（表 `user_notepad_notes`），变更走既有 `SyncEventHub`（`domain="notepad"`）推给同账号其它设备，账号之间互不可见。新增后端 8 例、前端 8 例回归测试。
 <!-- 新条目格式：- [类型] 描述（类型取值：新功能/改进/修复/文档/测试/chore）-->
 <!-- 每条独立一行追加到本段末尾，无需分类标题，合并时冲突最小 -->
 

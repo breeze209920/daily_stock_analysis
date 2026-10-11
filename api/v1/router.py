@@ -37,6 +37,7 @@ from api.v1.endpoints import (
     news,
     news_link,
     news_capture,
+    notepad,
     notifications,
     platform_activity,
     platform_auth,
@@ -116,6 +117,12 @@ router.include_router(
     news_capture.router,
     prefix="/news-capture",
     tags=["News Capture"],
+)
+
+router.include_router(
+    notepad.router,
+    prefix="/notepad",
+    tags=["Notepad"],
 )
 
 router.include_router(
