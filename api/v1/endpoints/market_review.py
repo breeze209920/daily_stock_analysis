@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from src.services.industry_heatmap_service import build_industry_heatmap
+from src.services.industry_hierarchy_service import build_industry_force_graph
 from src.services.market_review_service import MarketReviewAsOfError, MarketReviewService
 
 router = APIRouter()
@@ -65,6 +66,22 @@ async def get_industry_heatmap(
         trade_date=trade_date.isoformat() if trade_date else None,
         min_members=min_members,
         stock_code=code or "",
+    )
+
+
+@router.get("/industry-force-graph")
+async def get_industry_force_graph(
+    trade_date: Optional[date] = None,
+    min_members: int = 3,
+):
+    """行业势力图：申万一级 -> 二级行业层级 x 仓库日线当日行情。
+
+    与 ``industry-heatmap`` 的口径（等权涨跌幅 / 成交额 / 涨跌家数 / 领涨领跌）一致，
+    只是改走具备父子层级的申万分类；层级词典缺失或仓库不可用时返回 ``success=False``。
+    """
+    return await build_industry_force_graph(
+        trade_date=trade_date.isoformat() if trade_date else None,
+        min_members=min_members,
     )
 
 

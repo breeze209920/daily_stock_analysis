@@ -5,6 +5,7 @@ import { analysisApi, DuplicateTaskError } from '../../api/analysis';
 import { agentApi } from '../../api/agent';
 import { historyApi } from '../../api/history';
 import { industryHeatmapApi } from '../../api/industryHeatmap';
+import { industryForceGraphApi } from '../../api/industryForceGraph';
 import { systemConfigApi } from '../../api/systemConfig';
 import { UiLanguageProvider } from '../../contexts/UiLanguageContext';
 import { useStockPoolStore } from '../../stores';
@@ -101,6 +102,12 @@ vi.mock('../../api/preMarket', () => ({
 
 vi.mock('../../api/industryHeatmap', () => ({
   industryHeatmapApi: {
+    get: vi.fn().mockResolvedValue({ success: true, data: null }),
+  },
+}));
+
+vi.mock('../../api/industryForceGraph', () => ({
+  industryForceGraphApi: {
     get: vi.fn().mockResolvedValue({ success: true, data: null }),
   },
 }));
@@ -2012,6 +2019,63 @@ describe('HomePage', () => {
         ],
       },
     });
+    vi.mocked(industryForceGraphApi.get).mockResolvedValue({
+      success: true,
+      data: {
+        tradeDate: '2026-10-08',
+        generatedAt: '2026-10-08T09:00:00Z',
+        minMembers: 3,
+        levelScheme: '申万',
+        source: 'akshare:sw_index_first_info',
+        hierarchyUpdatedAt: '2026-10-08T08:00:00Z',
+        universeSize: 5112,
+        matchedCount: 42,
+        unmatchedCount: 12,
+        totalAmountYi: 18200.5,
+        stats: {
+          industryCount: 1,
+          subIndustryCount: 1,
+          upIndustries: 1,
+          downIndustries: 0,
+          flatIndustries: 0,
+          avgChangePct: 1.25,
+          medianChangePct: 1.25,
+        },
+        industries: [
+          {
+            code: '801780.SI',
+            name: '银行',
+            changePct: 1.25,
+            amountYi: 512.3,
+            memberCount: 42,
+            memberTotal: 42,
+            upCount: 30,
+            downCount: 10,
+            flatCount: 2,
+            leader: null,
+            laggard: null,
+            childrenCount: 1,
+            children: [
+              {
+                code: '801782.SI',
+                name: '国有大型银行',
+                changePct: 1.1,
+                amountYi: 300,
+                memberCount: 6,
+                memberTotal: 6,
+                upCount: 5,
+                downCount: 1,
+                flatCount: 0,
+                leader: null,
+                laggard: null,
+                childrenCount: 0,
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+    });
 
     render(
       <MemoryRouter>
@@ -2023,12 +2087,14 @@ describe('HomePage', () => {
     // 未选中该 TAB 时不渲染、也不取数（模块是替换显示的）
     expect(screen.queryByTestId('industry-heatmap-panel')).not.toBeInTheDocument();
     expect(industryHeatmapApi.get).not.toHaveBeenCalled();
+    expect(industryForceGraphApi.get).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('tab', { name: /行业热力图/ }));
 
     expect(await screen.findByTestId('industry-heatmap-panel')).toBeInTheDocument();
-    expect(await screen.findByText('货币金融服务')).toBeInTheDocument();
-    expect(industryHeatmapApi.get).toHaveBeenCalledWith(3);
+    // 面板默认是「势力图」视图（申万两级），热力图仍可切换
+    expect(await screen.findByTestId('industry-force-canvas')).toBeInTheDocument();
+    expect(industryForceGraphApi.get).toHaveBeenCalledWith(3);
   });
 
   it('中控台 TAB 条不再显示与「开盘前研判」重复的 板块方向 / 庄名单 / 大盘复盘 按钮', async () => {

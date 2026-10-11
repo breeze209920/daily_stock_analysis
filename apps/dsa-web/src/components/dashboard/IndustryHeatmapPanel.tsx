@@ -1,13 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { LayoutGrid, RefreshCw } from 'lucide-react';
+import { LayoutGrid, Network, RefreshCw } from 'lucide-react';
 
 import { Tooltip } from '../common/Tooltip';
+import { IndustryForceGraph } from './IndustryForceGraph';
 
 import {
   industryHeatmapApi,
   type IndustryHeatmapData,
   type IndustryHeatmapItem,
 } from '../../api/industryHeatmap';
+import {
+  industryForceGraphApi,
+  type IndustryForceGraphData,
+} from '../../api/industryForceGraph';
 
 /** 成分股下限口径：默认 ≥3 只，避免 1~2 只票的行业制造噪声；「全部」= 1 只。 */
 const MEMBER_FILTERS: Array<{ value: number; label: string }> = [
@@ -99,9 +104,14 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
   initialMinMembers = 3,
 }) => {
   const [minMembers, setMinMembers] = useState(initialMinMembers);
+  /** 势力图（申万两级，可展开收起）为主视图；热力图保留为并列视图。 */
+  const [view, setView] = useState<'force' | 'grid'>('force');
   const [data, setData] = useState<IndustryHeatmapData | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [forceData, setForceData] = useState<IndustryForceGraphData | null>(null);
+  const [forceMessage, setForceMessage] = useState<string | null>(null);
+  const [forceLoading, setForceLoading] = useState(false);
 
   const fetchData = useCallback(async (members: number) => {
     setLoading(true);
@@ -132,13 +142,54 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
     return () => window.clearInterval(timer);
   }, [fetchData, minMembers]);
 
+  const fetchForce = useCallback(async (members: number) => {
+    setForceLoading(true);
+    try {
+      const response = await industryForceGraphApi.get(members);
+      if (!response.success || !response.data) {
+        setForceData(null);
+        setForceMessage(response.message || '行业势力图数据不可用');
+        return;
+      }
+      setForceData(response.data);
+      setForceMessage(null);
+    } catch {
+      setForceData(null);
+      setForceMessage('行业势力图加载失败');
+    } finally {
+      setForceLoading(false);
+    }
+  }, []);
+
+  // 势力图按需取数：切到该视图才拉，并与热力图同一节奏（60s）刷新
+  useEffect(() => {
+    if (view !== 'force') return undefined;
+    void fetchForce(minMembers);
+    const timer = window.setInterval(() => { void fetchForce(minMembers); }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [view, minMembers, fetchForce]);
+
+  const refreshActive = useCallback(() => {
+    if (view === 'force') void fetchForce(minMembers);
+    else void fetchData(minMembers);
+  }, [view, minMembers, fetchForce, fetchData]);
+
   // 按成交额降序：行业位置逐日稳定，颜色变化才是「今天发生了什么」
   const industries = useMemo(
     () => [...(data?.industries ?? [])].sort((left, right) => right.amountYi - left.amountYi),
     [data],
   );
 
-  const stats = data?.stats;
+  const forceIndustries = forceData?.industries ?? [];
+  const forceStats = forceData?.stats;
+  const gridStats = data?.stats;
+  const activeStats = view === 'force' ? forceStats : gridStats;
+  const badgeText = view === 'force'
+    ? (forceStats ? `${forceStats.industryCount} 一级 · ${forceStats.subIndustryCount} 二级` : '--')
+    : (gridStats ? `${gridStats.industryCount} 个行业` : '--');
+  const activeTradeDate = (view === 'force' ? forceData?.tradeDate : data?.tradeDate) ?? '';
+  const activeUniverse = (view === 'force' ? forceData?.universeSize : data?.universeSize) ?? 0;
+  const refreshing = view === 'force' ? forceLoading : loading;
 
   return (
     <div
@@ -148,24 +199,50 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/30 px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-sky-500/15 text-sky-500">
-            <LayoutGrid className="h-3.5 w-3.5" />
+            {view === 'force' ? <Network className="h-3.5 w-3.5" /> : <LayoutGrid className="h-3.5 w-3.5" />}
           </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold text-foreground">全行业分类热力图</span>
-              <span className="rounded-full border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-sky-500">
-                {stats ? `${stats.industryCount} 个行业` : '--'}
+              <span className="text-xs font-bold text-foreground">
+                {view === 'force' ? '行业势力图' : '全行业分类热力图'}
               </span>
-              {data?.tradeDate ? (
-                <span className="text-[9px] text-muted-text">数据 {data.tradeDate}</span>
+              <span className="rounded-full border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-sky-500">
+                {badgeText}
+              </span>
+              {activeTradeDate ? (
+                <span className="text-[9px] text-muted-text">数据 {activeTradeDate}</span>
               ) : null}
             </div>
             <p className="text-[10px] text-muted-text">
-              方块面积 ∝ 成交额（按成交额排序） · 颜色 = 行业等权涨跌幅 · 全市场 {data?.universeSize ?? 0} 只
+              {view === 'force'
+                ? `申万一级 → 二级两层层级 · 圆面积 ∝ 成交额 · 颜色 = 等权涨跌幅 · 全市场 ${activeUniverse} 只`
+                : `方块面积 ∝ 成交额（按成交额排序） · 颜色 = 行业等权涨跌幅 · 全市场 ${activeUniverse} 只`}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-1.5">
+          <div className="flex items-center rounded-full border border-border/50 bg-elevated p-0.5">
+            {([
+              { key: 'force' as const, label: '势力图', Icon: Network },
+              { key: 'grid' as const, label: '热力图', Icon: LayoutGrid },
+            ]).map(({ key, label, Icon }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setView(key)}
+                aria-pressed={view === key}
+                data-testid={`industry-view-${key}`}
+                className={`flex h-5 items-center gap-1 rounded-full px-2 text-[10px] transition-colors ${
+                  view === key
+                    ? 'bg-sky-500/15 font-semibold text-sky-500'
+                    : 'text-muted-text hover:text-foreground'
+                }`}
+              >
+                <Icon className="h-3 w-3" />
+                {label}
+              </button>
+            ))}
+          </div>
           {MEMBER_FILTERS.map((filter) => (
             <button
               key={filter.value}
@@ -182,44 +259,56 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
           ))}
           <button
             type="button"
-            onClick={() => void fetchData(minMembers)}
-            disabled={loading}
+            onClick={refreshActive}
+            disabled={refreshing}
             className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-[10px] text-muted-text transition-colors hover:border-sky-500/40 hover:text-sky-500 disabled:opacity-50"
           >
-            <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
             刷新
           </button>
         </div>
       </div>
 
-      {stats ? (
+      {activeStats ? (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-border/25 px-3 py-2 text-[10px]">
           {/* 语义色与个股栏分类 chip 对齐：danger=涨（红）、success=跌（绿），两处读同一种红绿 */}
           <span className="rounded-full border border-danger/30 bg-danger/10 px-2 py-0.5 font-semibold text-danger">
-            上涨行业 {stats.upIndustries}
+            上涨行业 {activeStats.upIndustries}
           </span>
           <span className="rounded-full border border-success/30 bg-success/10 px-2 py-0.5 font-semibold text-success">
-            下跌行业 {stats.downIndustries}
+            下跌行业 {activeStats.downIndustries}
           </span>
           <span className="rounded-full border border-border/45 bg-surface/40 px-2 py-0.5 text-muted-text">
-            平均 <span className="font-mono">{formatPct(stats.avgChangePct)}</span>
+            平均 <span className="font-mono">{formatPct(activeStats.avgChangePct)}</span>
           </span>
           <span className="rounded-full border border-border/45 bg-surface/40 px-2 py-0.5 text-muted-text">
-            中位 <span className="font-mono">{formatPct(stats.medianChangePct)}</span>
+            中位 <span className="font-mono">{formatPct(activeStats.medianChangePct)}</span>
           </span>
           <span className="rounded-full border border-border/45 bg-surface/40 px-2 py-0.5 text-muted-text">
-            总成交 <span className="font-mono">{formatAmountYi(data?.totalAmountYi)}</span>
+            总成交 <span className="font-mono">{formatAmountYi((view === 'force' ? forceData : data)?.totalAmountYi)}</span>
           </span>
-          {data && data.unmatchedCount > 0 ? (
+          {(view === 'force' ? forceData?.unmatchedCount : data?.unmatchedCount) ? (
             <span className="text-[9px] text-muted-text/80">
-              未归行业 {data.unmatchedCount} 只（stock_basic 缺行业字段）
+              {view === 'force'
+                ? `未归行业 ${forceData?.unmatchedCount} 只（不在申万分类内）`
+                : `未归行业 ${data?.unmatchedCount} 只（stock_basic 缺行业字段）`}
             </span>
           ) : null}
         </div>
       ) : null}
 
       <div className="p-3">
-        {loading && industries.length === 0 ? (
+        {view === 'force' ? (
+          forceLoading && forceIndustries.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted-text">行业势力图加载中…</p>
+          ) : forceIndustries.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted-text">
+              {forceMessage || '暂无行业势力图数据'}
+            </p>
+          ) : (
+            <IndustryForceGraph industries={forceIndustries} />
+          )
+        ) : loading && industries.length === 0 ? (
           <p className="py-6 text-center text-xs text-muted-text">行业热力图加载中…</p>
         ) : industries.length === 0 ? (
           <p className="py-6 text-center text-xs text-muted-text">
