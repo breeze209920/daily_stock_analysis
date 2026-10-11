@@ -1984,7 +1984,7 @@ describe('HomePage', () => {
     expect(screen.getByRole('tab', { name: /选股成果/ })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('中控台新增「行业热力图」TAB：切换后才渲染模块并取数（组件自带取数）', async () => {
+  it('中控台新增「行业势力图」TAB：切换后才渲染模块并取数（组件自带取数）', async () => {
     vi.mocked(industryHeatmapApi.get).mockResolvedValue({
       success: true,
       data: {
@@ -2089,7 +2089,7 @@ describe('HomePage', () => {
     expect(industryHeatmapApi.get).not.toHaveBeenCalled();
     expect(industryForceGraphApi.get).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('tab', { name: /行业热力图/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /行业势力图/ }));
 
     expect(await screen.findByTestId('industry-heatmap-panel')).toBeInTheDocument();
     // 面板默认是「势力图」视图（申万两级），热力图仍可切换
@@ -2111,7 +2111,7 @@ describe('HomePage', () => {
     expect(screen.queryByRole('tab', { name: /^大盘复盘$/ })).not.toBeInTheDocument();
 
     // 保留的 TAB 仍在
-    for (const name of [/开盘前研判/, /行业热力图/, /选股成果/, /T\+0监控/, /T\+0预测/, /量化雷达/, /模拟盘/]) {
+    for (const name of [/开盘前研判/, /行业势力图/, /选股成果/, /T\+0监控/, /T\+0预测/, /量化雷达/, /模拟盘/]) {
       expect(screen.getByRole('tab', { name })).toBeInTheDocument();
     }
   });

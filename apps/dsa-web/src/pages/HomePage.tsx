@@ -244,7 +244,7 @@ const HomePage: React.FC = () => {
     () => [
       { id: 't0', label: 'T+0监控' },
       { id: 'pre-market', label: '开盘前研判' },
-      { id: 'industry', label: '行业热力图' },
+      { id: 'industry', label: '行业势力图' },
       { id: 'screening', label: '选股成果' },
       { id: 't0-prediction', label: 'T+0预测' },
       { id: 'quant', label: '量化雷达' },
