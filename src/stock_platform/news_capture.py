@@ -314,7 +314,11 @@ def extract_stocks_from_text(text: str, *, limit: int = 12) -> List[Dict[str, st
         window = text[max(0, index - 16): index]
         candidates = _re.findall(r"[\u4e00-\u9fa5A-Za-z]{2,8}", window)
         for candidate in reversed(candidates):
-            if candidate in _NAME_STOPWORDS or any(word in candidate for word in _NAME_STOPWORDS):
+            if (
+                candidate in _NAME_STOPWORDS
+                or candidate.upper() in _US_STOPWORDS
+                or any(word in candidate for word in _NAME_STOPWORDS)
+            ):
                 continue
             return candidate
         return None

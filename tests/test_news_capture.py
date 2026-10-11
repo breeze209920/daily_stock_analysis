@@ -203,6 +203,9 @@ def test_extract_stocks_ignores_market_jargon_words():
     text = "PRICE 1234.56 HIGH 1250.00 LOW 1200.00 VOL 123456 RATIO 1.82 NVDA 新高"
     codes = {item["code"] for item in extract_stocks_from_text(text)}
     assert codes == {"NVDA"}
+    # 代码左侧的行情术语也不能被当成「股票名」
+    named = {item["code"]: item["name"] for item in extract_stocks_from_text("VOL 123456 000858")}
+    assert named["000858"] == ""
 
 
 def test_fetch_page_structured_parses_og_tags(monkeypatch):
