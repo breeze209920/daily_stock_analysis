@@ -151,3 +151,40 @@ def test_select_hist_prior_prefers_height_x_turnover_and_falls_back():
 
     # 高度与细档都没有足够样本 → 不产出先验
     assert svc.select_hist_prior(9, 1.0, {"by_height": {}, "by_height_turnover": {}}) is None
+
+
+def test_limit_up_ladder_uses_historical_prior_only(tmp_path, monkeypatch):
+    """端到端冒烟：梯队跑完必须给出概率（此前一次改名漏改 tail，这里锁住）。"""
+    import pandas as pd
+
+    calib = {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "events": 18893,
+        "overall_rate_pct": 18.5,
+        "by_height": {"2": {"n": 2231, "rate_pct": 30.2}},
+        "by_height_turnover": {"2|<2": {"n": 329, "rate_pct": 58.4}},
+    }
+    path = tmp_path / "calib.json"
+    path.write_text(json.dumps(calib, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("LIMIT_UP_PROMOTION_CALIBRATION_PATH", str(path))
+    svc._PROMOTION_CALIBRATION_CACHE.update({"mtime": None, "data": {}})
+
+    zt = pd.DataFrame([
+        {"代码": "600001", "名称": "甲", "连板数": 2, "最新价": 10.0, "所属行业": "测试",
+         "封板资金": 1e8, "流通市值": 1e9, "首次封板时间": 92500, "最后封板时间": 92500,
+         "炸板次数": 0, "换手率": 1.5, "涨停统计": "2/2", "涨跌幅": 10.0},
+        {"代码": "600002", "名称": "乙", "连板数": 2, "最新价": 10.0, "所属行业": "测试",
+         "封板资金": 1e7, "流通市值": 1e9, "首次封板时间": 143000, "最后封板时间": 143000,
+         "炸板次数": 3, "换手率": 25.0, "涨停统计": "2/2", "涨跌幅": 10.0},
+    ])
+    prev = pd.DataFrame([{"代码": "600001", "昨日连板数": 1}])
+
+    ladder = svc.ShortTermReviewService()._calc_limit_up_ladder({"limit_up": zt, "prev_limit_up": prev})
+    rows = {r["code"]: r for r in ladder["board_stocks"]}
+
+    # 缩量 2 板取细档 58.4%；放量 25% 无细档 → 回退只按高度 30.2%
+    assert rows["600001"]["limit_up_prob_base"] == 58.4
+    assert rows["600002"]["limit_up_prob_base"] == 30.2
+    assert rows["600001"]["limit_up_prob"] is not None and rows["600001"]["limit_up_prob"] > 0
+    head = rows["600001"]["limit_up_prob_reasons"][0]
+    assert "换手 <2%" in head and "不参与基准" in head

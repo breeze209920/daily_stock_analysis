@@ -908,13 +908,13 @@ class ShortTermReviewService:
                 factors.append({"name": "换手过热", "value": f"{tr:.0f}%", "multiplier": 0.85})
                 reasons.append(f"换手 {tr:.0f}% 过热 ×0.85")
 
-            prob = compose_limit_up_prob(resolved["base_frac"], mults)
+            prob = compose_limit_up_prob(prior["frac"], mults)
             return {
                 "prob": round(prob, 1),
                 "factors": factors,
                 "reasons": reasons,
                 "base_prob": round(base, 1),
-                "prior": resolved["prior"],
+                "prior": prior.get("tier"),
             }
 
         for stock in board_stocks:
