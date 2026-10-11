@@ -42,6 +42,17 @@ def test_resolve_promotion_base_returns_none_without_any_sample():
     ) is None
 
 
+def test_hist_hint_distinguishes_thin_height_from_missing_table():
+    resolved = svc.resolve_promotion_base(
+        board_count=9,
+        today_stat={"from_board": 9, "total": 2, "promoted": 1, "rate_pct": 50.0},
+        borrowed=False, hist_prior=None, pool_frac=0.28,
+        hist_hint="历史该高度样本不足（17<30）",
+    )
+    assert resolved is not None
+    assert "历史该高度样本不足" in resolved["prior_label"]
+
+
 def test_load_promotion_calibration_reads_file_and_fails_open(tmp_path, monkeypatch):
     payload = {
         "generated_at": "2026-10-11T18:00:00",

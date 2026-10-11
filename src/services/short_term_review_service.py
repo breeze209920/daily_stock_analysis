@@ -92,6 +92,7 @@ def resolve_promotion_base(
     hist_prior: Optional[Dict[str, Any]],
     pool_frac: float,
     alpha: float = 3.0,
+    hist_hint: str = "",
 ) -> Optional[Dict[str, Any]]:
     """把「当日同高度晋级率」向先验收缩，得到打板概率的基准。
 
@@ -118,7 +119,7 @@ def resolve_promotion_base(
         observed = f"昨日 {board_count} 板无当日样本"
     prior_label = (
         f"历史同高度晋级率 {hist_prior['rate_pct']:.1f}%（{hist_prior['n']} 样本）" if hist_prior
-        else f"全池 {pool_frac * 100:.1f}%（历史标定表不可用）"
+        else f"全池 {pool_frac * 100:.1f}%（{hist_hint or '历史标定表不可用'}）"
     )
     return {
         "base_frac": base_frac,
@@ -676,6 +677,19 @@ class ShortTermReviewService:
                 return None
             return {"n": count, "rate_pct": rate_pct, "frac": rate_pct / 100.0}
 
+        def _hist_hint(n: int) -> str:
+            """历史先验不可用时的原因（用于把「表缺失」与「该高度样本不足」区分开）。"""
+            entry = (_calib.get("by_height") or {}).get(str(int(n)))
+            if not isinstance(entry, dict):
+                return "历史标定表无该高度样本"
+            try:
+                count = int(entry.get("n") or 0)
+            except (TypeError, ValueError):
+                count = 0
+            if count < _calib_min_samples:
+                return f"历史该高度样本不足（{count}<{_calib_min_samples}）"
+            return ""
+
         def _limit_up_prob(stock: Dict[str, Any]) -> Dict[str, Any]:
             n = int(stock.get("board_count") or 1)
             stat = _base_rate.get(n)
@@ -691,6 +705,7 @@ class ShortTermReviewService:
                 hist_prior=_hist_prior(n),
                 pool_frac=_pool_frac,
                 alpha=_alpha,
+                hist_hint=_hist_hint(n),
             )
             if resolved is None:
                 return {"prob": None, "factors": [], "reasons": ["无历史晋级率样本，无法给出概率"]}
