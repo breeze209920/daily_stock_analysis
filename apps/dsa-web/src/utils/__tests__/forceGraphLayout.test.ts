@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_SPIN,
+  LENS_MAX_SCALE,
   MARKET_NODE_ID,
   averageChange,
   colorFor,
@@ -10,7 +12,10 @@ import {
   labelPlacement,
   layoutGraph,
   nodeRadius,
+  nodeRenderState,
   stepGraph,
+  toLayoutPoint,
+  toScreenPoint,
   type ForceNodeInput,
   type GraphState,
 } from '../forceGraphLayout';
@@ -50,6 +55,8 @@ const INDUSTRIES = [
 ];
 
 const settle = (state: GraphState, frames = 240): GraphState => {
+  // 自转会让循环永远「还在动」，平滑位置相关断言先停转，避免把旋转算进去
+  state.spin = 0;
   for (let index = 0; index < frames; index += 1) stepGraph(state, 1 / 60);
   return state;
 };
@@ -270,5 +277,128 @@ describe('forceGraphLayout', () => {
     const childSpot = labelPlacement(childNode, metrics.centerX, metrics.centerY);
     expect(childSpot.align).toBe('center');
     expect(childSpot.y).toBeCloseTo(childNode.y + childNode.r + 8, 6);
+  });
+
+  it('自转：spin>0 时角度持续推进并保持循环在跑，spin=0 时静止', () => {
+    const state = layoutGraph(null, INDUSTRIES, new Set(), 800, 600);
+    expect(state.spin).toBeCloseTo(DEFAULT_SPIN, 6);
+
+    const before = state.rotation;
+    expect(stepGraph(state, 0.5)).toBe(true);
+    expect(state.rotation).toBeGreaterThan(before);
+    // 一整圈之后回到原点，不会无限增长
+    for (let i = 0; i < 400; i += 1) stepGraph(state, 0.5);
+    expect(Math.abs(state.rotation)).toBeLessThan(Math.PI * 2 + 1e-6);
+
+    state.spin = 0;
+    const frozen = state.rotation;
+    settle(state, 400);
+    expect(state.rotation).toBe(frozen);
+  });
+
+  it('自转只改「看得见的坐标」：布局目标与命中判定都跟着转', () => {
+    const state = layoutGraph(null, INDUSTRIES, new Set(), 800, 600);
+    settle(state, 400);
+    const node = state.nodeIndex.get('801080.SI')!;
+    const layout = { x: node.x, y: node.y };
+
+    state.rotation = Math.PI / 2;
+    const rotated = nodeRenderState(state, node);
+    expect(Math.hypot(rotated.x - state.centerX, rotated.y - state.centerY)).toBeCloseTo(
+      Math.hypot(layout.x - state.centerX, layout.y - state.centerY),
+      6,
+    );
+    expect(node.x).toBeCloseTo(layout.x, 6);   // 布局目标本身没被改写
+
+    // 命中测试按旋转后的位置判定，所以点「看到的地方」能选中
+    expect(hitTest(state, rotated.x, rotated.y)?.id).toBe(node.id);
+    // 反解回布局坐标也应能对上（指针换算用）
+    const back = toLayoutPoint(state, rotated.x, rotated.y);
+    expect(back.x).toBeCloseTo(layout.x, 6);
+    expect(back.y).toBeCloseTo(layout.y, 6);
+    // toScreenPoint 与 nodeRenderState 在同一旋转下一致
+    const screen = toScreenPoint(state, layout.x, layout.y);
+    expect(screen.x).toBeCloseTo(rotated.x, 6);
+    expect(screen.y).toBeCloseTo(rotated.y, 6);
+  });
+
+  it('悬停放大镜：指针处放大到最大、镜片外不放大，且把附近节点向外推开', () => {
+    const state = layoutGraph(null, INDUSTRIES, new Set(), 800, 600);
+    settle(state, 400);
+    state.rotation = 0;
+    state.spin = 0;
+    const node = state.nodeIndex.get('801080.SI')!;
+
+    const plain = nodeRenderState(state, node);
+    expect(plain.scale).toBe(1);
+    expect(plain.r).toBeCloseTo(node.r, 6);
+
+    // 指针正好落在节点上：最大放大、不位移
+    state.pointer = { x: node.x, y: node.y };
+    const magnified = nodeRenderState(state, node);
+    expect(magnified.scale).toBeCloseTo(LENS_MAX_SCALE, 6);
+    expect(magnified.r).toBeGreaterThan(plain.r * 1.5);
+    expect(magnified.x).toBeCloseTo(node.x, 3);
+
+    // 指针旁边（仍在镜片内）：既放大又被推离指针
+    state.pointer = { x: node.x - state.lensRadius * 0.4, y: node.y };
+    const pushed = nodeRenderState(state, node);
+    expect(pushed.scale).toBeGreaterThan(1);
+    expect(pushed.scale).toBeLessThan(LENS_MAX_SCALE);
+    expect(pushed.x).toBeGreaterThan(node.x - 0.001);   // 往远离指针的方向挪
+
+    // 镜片之外：完全不受影响
+    state.pointer = { x: node.x + state.lensRadius * 2, y: node.y };
+    const outside = nodeRenderState(state, node);
+    expect(outside.scale).toBe(1);
+    expect(outside.x).toBeCloseTo(node.x, 6);
+
+    // 指针移开就恢复
+    state.pointer = null;
+    expect(nodeRenderState(state, node).scale).toBe(1);
+  });
+
+  it('放大是连续的：指针移动 1px 不会造成跳变（不会抖）', () => {
+    const state = layoutGraph(null, INDUSTRIES, new Set(), 800, 600);
+    settle(state, 400);
+    state.rotation = 0;
+    state.spin = 0;
+    const node = state.nodeIndex.get('801080.SI')!;
+    const sample = (offset: number) => {
+      state.pointer = { x: node.x + offset, y: node.y };
+      return nodeRenderState(state, node);
+    };
+
+    for (const offset of [0, 10, 20, 30, 40, 60, 90, 120, 150]) {
+      const a = sample(offset);
+      const b = sample(offset + 1);
+      // 相邻像素之间的几何变化极小：不会出现「一格跳过去」的抖动
+      expect(Math.abs(a.r - b.r)).toBeLessThan(0.6);
+      expect(Math.abs(a.x - b.x)).toBeLessThan(1.2);
+      expect(Math.abs(a.y - b.y)).toBeLessThan(0.6);
+    }
+    // 同一个输入得到同一个输出（纯函数，无累积状态）
+    state.pointer = { x: node.x + 12, y: node.y };
+    expect(nodeRenderState(state, node)).toEqual(nodeRenderState(state, node));
+  });
+
+  it('标签在竖直方向附近淡出：自转经过正上 / 正下时不出现跳边', () => {
+    const state = layoutGraph(null, INDUSTRIES, new Set(), 800, 600);
+    settle(state, 400);
+    const metrics = computeMetrics(800, 600);
+    const radius = metrics.ringRadius;
+
+    const atTop = layoutGraph(null, INDUSTRIES, new Set(), 800, 600).nodes.find((node) => node.level === 1)!;
+    atTop.x = metrics.centerX;
+    atTop.y = metrics.centerY - radius;
+    expect(labelPlacement(atTop, metrics.centerX, metrics.centerY).alpha).toBe(0);
+
+    const atRight = { ...atTop, x: metrics.centerX + radius, y: metrics.centerY };
+    expect(labelPlacement(atRight, metrics.centerX, metrics.centerY).alpha).toBe(1);
+
+    const slightlyOff = { ...atTop, x: metrics.centerX + radius * Math.sin(0.2), y: metrics.centerY - radius * Math.cos(0.2) };
+    const partial = labelPlacement(slightlyOff, metrics.centerX, metrics.centerY).alpha;
+    expect(partial).toBeGreaterThanOrEqual(0);
+    expect(partial).toBeLessThanOrEqual(1);
   });
 });

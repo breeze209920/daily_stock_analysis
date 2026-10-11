@@ -10,7 +10,11 @@ import {
   hitTest,
   labelPlacement,
   layoutGraph,
+  nodeRenderState,
+  DEFAULT_SPIN,
   stepGraph,
+  toLayoutPoint,
+  toScreenPoint,
   type ForceNodeInput,
   type GraphNode,
   type GraphState,
@@ -46,6 +50,11 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
   const selectedIdRef = useRef<string | null>(null);
   /** 常驻显示名称的一级行业 id 集合（按成交额取头部）。 */
   const labelledRef = useRef<Set<string>>(new Set());
+  /** 拖拽自转：按住拖动时用指针相对圆心的角度增量改自转角。 */
+  const dragRef = useRef<{ angle: number; moved: number } | null>(null);
+  /** 本次按下是否拖动了（拖动过就把随后的 click 当成「转图」而非「点节点」）。 */
+  const draggedRef = useRef(false);
+  const reducedMotionRef = useRef(false);
 
   const [size, setSize] = useState({ width: 720, height: 420 });
   /** 展开集合的「手动覆盖」：为空表示还没交互过，此时用默认展开的头部几个大类。 */
@@ -75,6 +84,20 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
         .map((item) => item.code),
     );
   }, [industries]);
+
+  // 尊重系统的「减少动态效果」：关掉自转，放大镜保留（它是交互反馈，不是装饰动画）
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const apply = () => {
+      reducedMotionRef.current = query.matches;
+      const state = stateRef.current;
+      if (state) state.spin = query.matches || state.pointer ? 0 : DEFAULT_SPIN;
+    };
+    apply();
+    query.addEventListener?.('change', apply);
+    return () => query.removeEventListener?.('change', apply);
+  }, []);
 
   // 尺寸自适应（含 DPR），容器变了才重算
   useEffect(() => {
@@ -139,11 +162,13 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
       if (!source || !target) return;
       const alpha = Math.min(source.alpha, target.alpha);
       if (alpha <= 0.02) return;
+      const from = nodeRenderState(state, source);
+      const to = nodeRenderState(state, target);
       const isRelated = related.has(edge.sourceId) && related.has(edge.targetId);
       const highlight = focused ? isRelated : edge.level === 1;
       ctx.beginPath();
-      ctx.moveTo(source.x, source.y);
-      ctx.lineTo(target.x, target.y);
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
       if (focused) {
         ctx.strokeStyle = highlight
           ? `rgba(226, 232, 240, ${0.55 * alpha})`
@@ -165,10 +190,11 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
       const dim = focused ? !related.has(node.id) : false;
       const nodeAlpha = node.alpha * (dim ? 0.32 : 1);
       const isFocused = focused?.id === node.id;
-      const radius = node.r * (isFocused ? 1.14 : 1);
+      const disp = nodeRenderState(state, node);
+      const radius = disp.r * (isFocused ? 1.08 : 1);
 
       ctx.beginPath();
-      ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
+      ctx.arc(disp.x, disp.y, radius, 0, Math.PI * 2);
       ctx.fillStyle = colorFor(node.data.changePct, nodeAlpha);
       ctx.fill();
       ctx.lineWidth = isFocused ? 2 : 1;
@@ -181,7 +207,7 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
       if (node.level <= 1 && radius >= 17) {
         ctx.fillStyle = `rgba(255, 255, 255, ${0.94 * nodeAlpha})`;
         ctx.font = `600 ${radius >= 26 ? 11 : 10}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-        ctx.fillText(formatSignedPct(node.data.changePct), node.x, node.y);
+        ctx.fillText(formatSignedPct(node.data.changePct), disp.x, disp.y);
       }
 
       const showLabel =
@@ -194,15 +220,36 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
       ctx.font = `${node.level === 1 ? 11 : 9}px system-ui, -apple-system, "Segoe UI", sans-serif`;
       const label = node.name;
       const textWidth = ctx.measureText(label).width;
-      const spot = labelPlacement(node, metrics.centerX, metrics.centerY);
+      const spot = labelPlacement({ ...node, x: disp.x, y: disp.y, r: disp.r }, metrics.centerX, metrics.centerY);
+      const labelAlpha = nodeAlpha * spot.alpha * (isFocused ? 1 : 0.95);
+      if (labelAlpha <= 0.02) return;
       ctx.textAlign = spot.align;
       const backdropX = spot.align === 'left' ? spot.x - 3 : spot.align === 'right' ? spot.x - textWidth - 3 : spot.x - textWidth / 2 - 3;
-      ctx.fillStyle = `rgba(15, 23, 42, ${0.55 * nodeAlpha})`;
+      ctx.fillStyle = `rgba(15, 23, 42, ${0.55 * labelAlpha})`;
       ctx.fillRect(backdropX, spot.y - 6, textWidth + 6, 12);
-      ctx.fillStyle = dim ? `rgba(226, 232, 240, ${0.45 * node.alpha})` : `rgba(241, 245, 249, ${0.95 * nodeAlpha})`;
+      ctx.fillStyle = dim ? `rgba(226, 232, 240, ${0.45 * node.alpha})` : `rgba(241, 245, 249, ${0.95 * labelAlpha})`;
       ctx.fillText(label, spot.x, spot.y);
       ctx.textAlign = 'center';
     });
+
+    // 放大镜镜片：给悬停一个「看得见的作用范围」，也让放大这件事一眼可懂
+    if (state.pointer) {
+      const lens = toScreenPoint(state, state.pointer.x, state.pointer.y);
+      const gradient = ctx.createRadialGradient(lens.x, lens.y, state.lensRadius * 0.25, lens.x, lens.y, state.lensRadius);
+      gradient.addColorStop(0, 'rgba(148, 163, 184, 0.16)');
+      gradient.addColorStop(1, 'rgba(148, 163, 184, 0)');
+      ctx.beginPath();
+      ctx.arc(lens.x, lens.y, state.lensRadius, 0, Math.PI * 2);
+      ctx.fillStyle = gradient;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(lens.x, lens.y, state.lensRadius, 0, Math.PI * 2);
+      ctx.setLineDash([2, 4]);
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }, []);
 
   const syncFocus = useCallback(() => {
@@ -233,8 +280,11 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
       const moving = stepGraph(state, dt);
       draw();
       syncFocus();
-      // 悬停时保持刷新，让提示卡跟着节点走；停稳且没有悬停就停掉循环
-      if (moving || hoverIdRef.current) {
+      // 观测点：自转角（供端到端校验「确实在转 / 悬停会停」）
+      wrapRef.current?.setAttribute('data-rotation', state.rotation.toFixed(3));
+      wrapRef.current?.setAttribute('data-lens', state.pointer ? 'on' : 'off');
+      // 自转 / 悬停（放大镜要跟着指针走）时保持刷新，其余情况停掉循环不空转
+      if (moving || hoverIdRef.current || state.pointer) {
         rafRef.current = window.requestAnimationFrame(tickRef.current);
       } else {
         rafRef.current = null;
@@ -282,9 +332,26 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
       const state = stateRef.current;
       if (!state) return;
       const { x, y } = toLocal(event);
+
+      // 拖拽转动：按住拖动时按「指针相对圆心的角度增量」改自转角
+      const drag = dragRef.current;
+      if (drag) {
+        const angle = Math.atan2(y - state.centerY, x - state.centerX);
+        let delta = angle - drag.angle;
+        if (delta > Math.PI) delta -= Math.PI * 2;
+        if (delta < -Math.PI) delta += Math.PI * 2;
+        state.rotation = (state.rotation + delta) % (Math.PI * 2);
+        drag.angle = angle;
+        drag.moved += Math.abs(delta) * Math.max(state.centerX, state.centerY) * 0.5;
+      }
+
+      // 放大镜：指针换算回布局坐标后交给纯函数做局部放大，指针在图上时停转便于点选
+      state.pointer = toLayoutPoint(state, x, y);
+      if (state.spin !== 0) state.spin = 0;
+
       const node = hitTest(state, x, y);
       const nextId = node ? node.id : null;
-      if (nextId === hoverIdRef.current) return;
+      if (nextId === hoverIdRef.current && !drag) return;
       hoverIdRef.current = nextId;
       ensureLoop();
     },
@@ -292,12 +359,40 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
   );
 
   const handlePointerLeave = useCallback(() => {
-    if (hoverIdRef.current === null) return;
+    const state = stateRef.current;
+    if (state) {
+      state.pointer = null;
+      if (!reducedMotionRef.current) state.spin = DEFAULT_SPIN;
+    }
+    dragRef.current = null;
     hoverIdRef.current = null;
     ensureLoop();
   }, [ensureLoop]);
 
+  const handlePointerDown = useCallback(
+    (event: React.PointerEvent<HTMLCanvasElement>) => {
+      const state = stateRef.current;
+      if (!state) return;
+      const { x, y } = toLocal(event);
+      dragRef.current = { angle: Math.atan2(y - state.centerY, x - state.centerX), moved: 0 };
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    },
+    [toLocal],
+  );
+
+  const handlePointerUp = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+    const moved = dragRef.current?.moved ?? 0;
+    dragRef.current = null;
+    // 拖动过就不算点击：避免「转一下图」被误判成展开 / 收起
+    draggedRef.current = moved > 6;
+  }, []);
+
   const handleClick = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (draggedRef.current) {
+      draggedRef.current = false;
+      return;
+    }
     const state = stateRef.current;
     if (!state) return;
     const { x, y } = toLocal(event);
@@ -359,6 +454,8 @@ export const IndustryForceGraph: React.FC<IndustryForceGraphProps> = ({ industri
         data-testid="industry-force-canvas"
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUp}
         onClick={handleClick}
         className="h-full w-full cursor-pointer touch-none select-none"
         style={{ width: size.width, height: size.height }}

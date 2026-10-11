@@ -70,6 +70,14 @@ export interface GraphState {
   height: number;
   centerX: number;
   centerY: number;
+  /** 整图自转角（弧度）：只影响「看得见的坐标」，不影响布局目标，所以不会与动画互相打架。 */
+  rotation: number;
+  /** 自转角速度（弧度/秒）。指针落在图上时置 0（停转），松手/移开再转。 */
+  spin: number;
+  /** 指针位置（已反解旋转的布局坐标）；null = 没有悬停。 */
+  pointer: { x: number; y: number } | null;
+  /** 放大镜半径（布局坐标下的像素）。 */
+  lensRadius: number;
 }
 
 export interface LayoutMetrics {
@@ -92,6 +100,16 @@ const SETTLE_ALPHA = 0.01;
 /** 二级节点的最小半径与最小间隙：放射堆叠时按这两个值算一圈能放几个。 */
 const MIN_CHILD_RADIUS = 2.4;
 const CHILD_GAP = 1.8;
+
+/** 悬停放大镜：指针处最大放大倍数、最大推开距离，以及作用半径（按画布大小自适应）。 */
+export const LENS_MAX_SCALE = 1.85;
+export const LENS_MAX_PUSH = 26;
+const LENS_RADIUS_RATIO = 0.17;
+const LENS_RADIUS_MIN = 56;
+const LENS_RADIUS_MAX = 130;
+
+/** 默认自转速度：约 150 秒一圈，慢到能看清、又不至于像静止。 */
+export const DEFAULT_SPIN = (Math.PI * 2) / 150;
 
 export function nodeRadius(amountYi: number, maxAmountYi: number, level: 0 | 1 | 2): number {
   const safeMax = maxAmountYi > 0 ? maxAmountYi : 1;
@@ -298,7 +316,83 @@ export function layoutGraph(
     height,
     centerX: metrics.centerX,
     centerY: metrics.centerY,
+    // 布局目标只算一次，旋转/放大在绘制时叠加：位置逐日稳定，也不会因为自转而重算。
+    rotation: previous?.rotation ?? 0,
+    spin: previous?.spin ?? DEFAULT_SPIN,
+    // 重算布局（展开 / 改尺寸）时保留指针：放大镜不该因为一次重排就消失
+    pointer: previous?.pointer ?? null,
+    lensRadius: clamp(Math.min(width, height) * LENS_RADIUS_RATIO, LENS_RADIUS_MIN, LENS_RADIUS_MAX),
   };
+}
+
+/** 屏幕坐标 → 布局坐标（反解自转），用于把指针换算回布局空间。 */
+export function toLayoutPoint(state: GraphState, x: number, y: number): { x: number; y: number } {
+  const cos = Math.cos(-state.rotation);
+  const sin = Math.sin(-state.rotation);
+  const dx = x - state.centerX;
+  const dy = y - state.centerY;
+  return {
+    x: state.centerX + dx * cos - dy * sin,
+    y: state.centerY + dx * sin + dy * cos,
+  };
+}
+
+/** 布局坐标 → 屏幕坐标（叠加自转），用于把镜片画在指针处。 */
+export function toScreenPoint(state: GraphState, x: number, y: number): { x: number; y: number } {
+  const cos = Math.cos(state.rotation);
+  const sin = Math.sin(state.rotation);
+  const dx = x - state.centerX;
+  const dy = y - state.centerY;
+  return {
+    x: state.centerX + dx * cos - dy * sin,
+    y: state.centerY + dx * sin + dy * cos,
+  };
+}
+
+export interface NodeRenderState {
+  x: number;
+  y: number;
+  r: number;
+  /** 放大倍数（1 = 未放大），供绘制光晕/标签时区分层次。 */
+  scale: number;
+}
+
+/**
+ * 节点「看得见的几何」= 布局位置经放大镜形变，再整体旋转。
+ *
+ * 放大镜用的是经典鱼眼思路：离指针越近，半径越大、并被向外推开，
+ * 于是指针附近自然被「撑开」——既放大了节点，也把挤在一起的标签拉开。
+ * 全部是纯函数、无累积状态，指针每动一像素结果都是连续的，不会抖。
+ */
+export function nodeRenderState(state: GraphState, node: GraphNode): NodeRenderState {
+  let x = node.x;
+  let y = node.y;
+  let scale = 1;
+
+  const pointer = state.pointer;
+  if (pointer && state.lensRadius > 0) {
+    const dx = x - pointer.x;
+    const dy = y - pointer.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < state.lensRadius) {
+      const t = distance / state.lensRadius;
+      const falloff = (1 - t) * (1 - t);   // 到镜片边缘平滑归零 → 不出现跳变
+      scale = 1 + (LENS_MAX_SCALE - 1) * falloff;
+      if (distance > 0.001) {
+        // 推开量在「镜片中心」也归零：指针底下的节点原地放大，
+        // 四周的邻居被撑开。若中心不归零，指针下的节点会在 1px 内被弹走 → 抖。
+        const push = LENS_MAX_PUSH * 4 * t * (1 - t);
+        x += (dx / distance) * push;
+        y += (dy / distance) * push;
+      }
+    }
+  }
+
+  const cos = Math.cos(state.rotation);
+  const sin = Math.sin(state.rotation);
+  const rx = state.centerX + (x - state.centerX) * cos - (y - state.centerY) * sin;
+  const ry = state.centerY + (x - state.centerX) * sin + (y - state.centerY) * cos;
+  return { x: rx, y: ry, r: node.r * scale, scale };
 }
 
 export function averageChange(industries: ForceNodeInput[]): number {
@@ -316,6 +410,12 @@ export function stepGraph(state: GraphState, dtSeconds: number): boolean {
   const positionEase = 1 - Math.exp(-POSITION_K * dt);
   const alphaEase = 1 - Math.exp(-ALPHA_K * dt);
   let moving = false;
+
+  // 自转：只是显示层的角度，布局目标不动；指针在图上时 spin=0 自然停转
+  if (state.spin !== 0) {
+    state.rotation = (state.rotation + state.spin * dt) % (Math.PI * 2);
+    moving = true;
+  }
 
   for (const node of state.nodes) {
     const dx = node.tx - node.x;
@@ -350,14 +450,15 @@ export function stepGraph(state: GraphState, dtSeconds: number): boolean {
   return moving;
 }
 
-/** 命中测试：从最上层（后画的）往前找，先命中小的二级节点。 */
+/** 命中测试：按「看得见的几何」判定，所以自转、放大之后点哪就是哪。 */
 export function hitTest(state: GraphState, x: number, y: number, padding = 3): GraphNode | null {
   for (let index = state.nodes.length - 1; index >= 0; index -= 1) {
     const node = state.nodes[index];
     if (node.alpha < 0.25) continue;
-    const dx = node.x - x;
-    const dy = node.y - y;
-    const radius = node.r + padding;
+    const disp = nodeRenderState(state, node);
+    const dx = disp.x - x;
+    const dy = disp.y - y;
+    const radius = disp.r + padding;
     if (dx * dx + dy * dy <= radius * radius) return node;
   }
   return null;
@@ -383,6 +484,8 @@ export interface LabelPlacement {
   x: number;
   y: number;
   align: 'left' | 'right' | 'center';
+  /** 绘制透明度系数：自转到竖直方向附近时淡出，避免左右对齐突然翻转造成的跳字。 */
+  alpha: number;
 }
 
 /**
@@ -394,15 +497,20 @@ export interface LabelPlacement {
  */
 export function labelPlacement(node: GraphNode, centerX: number, centerY: number): LabelPlacement {
   if (node.level !== 1) {
-    return { x: node.x, y: node.y + node.r + 8, align: 'center' };
+    return { x: node.x, y: node.y + node.r + 8, align: 'center', alpha: 1 };
   }
   const dirX = node.x - centerX;
   const dirY = node.y - centerY;
   const length = Math.hypot(dirX, dirY) || 1;
   const offset = node.r + 7;
+  // 越接近正上/正下（±90°）越淡，到 6° 以内彻底不画：自转时不出现「跳边」
+  const angle = Math.atan2(dirY, dirX);
+  const fromVertical = Math.abs(Math.abs(angle) - Math.PI / 2);
+  const alpha = clamp((fromVertical - 0.1) / 0.14, 0, 1);
   return {
     x: node.x + (dirX / length) * offset,
     y: node.y + (dirY / length) * offset,
     align: dirX >= 0 ? 'left' : 'right',
+    alpha,
   };
 }
