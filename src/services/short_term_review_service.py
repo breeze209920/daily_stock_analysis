@@ -104,52 +104,6 @@ def compose_limit_up_prob(base_frac: float, multipliers: Sequence[float]) -> flo
     return max(0.0, min(100.0, odds / (1.0 + odds) * 100.0))
 
 
-def resolve_promotion_base(
-    *,
-    board_count: int,
-    today_stat: Optional[Dict[str, Any]],
-    borrowed: bool,
-    hist_prior: Optional[Dict[str, Any]],
-    pool_frac: float,
-    alpha: float = 3.0,
-    hist_hint: str = "",
-) -> Optional[Dict[str, Any]]:
-    """把「当日同高度晋级率」向先验收缩，得到打板概率的基准。
-
-    先验优先取**历史同高度晋级率**（多日标定，样本数百）；标定表不可用时退回「全池晋级率」。
-    经验贝叶斯收缩 ``base = (promoted + alpha*prior) / (total + alpha)``，避免「昨日该高度只有
-    3 只、今日 0 只晋级」这类小样本把概率直接打成 0。
-
-    返回 ``None`` 表示当日无样本且无任何先验（调用方据此不给出概率）。
-    """
-    total = int(today_stat["total"]) if (today_stat and today_stat.get("total")) else 0
-    promoted = int(today_stat["promoted"]) if total else 0
-    if not total and hist_prior is None:
-        return None
-    if total and today_stat is not None:
-        prior_frac = hist_prior["frac"] if hist_prior else pool_frac
-        base_frac = (promoted + alpha * prior_frac) / (total + alpha)
-        observed = (
-            f"昨日 {today_stat['from_board']} 板→今日晋级率 {today_stat['rate_pct']}%（{promoted}/{total}）"
-            + ("，该高度无样本、借自低一档" if borrowed else "")
-        )
-    else:
-        prior_frac = hist_prior["frac"]
-        base_frac = prior_frac
-        observed = f"昨日 {board_count} 板无当日样本"
-    if hist_prior:
-        prior_label = str(hist_prior.get("label") or
-                          f"历史同高度晋级率 {hist_prior['rate_pct']:.1f}%（{hist_prior['n']} 样本）")
-    else:
-        prior_label = f"全池 {pool_frac * 100:.1f}%（{hist_hint or '历史标定表不可用'}）"
-    return {
-        "base_frac": base_frac,
-        "observed": observed,
-        "prior_label": prior_label,
-        "prior": "historical" if hist_prior else "pool",
-    }
-
-
 _PROMOTION_CALIBRATION_CACHE: Dict[str, Any] = {"mtime": None, "data": {}}
 
 
@@ -187,10 +141,14 @@ def select_hist_prior(
     *,
     min_samples: int = 30,
 ) -> Optional[Dict[str, Any]]:
-    """挑选历史先验：优先「连板高度 × 换手档」，样本不足或缺换手时回退「只按高度」。
+    """挑选历史先验：优先「连板高度 × 换手档」，再退「只按高度」，最后退「全体晋级率」。
 
     换手率是可从仓库直接复算的第二维，实测区分度极大（2 板缩量 <2% 晋级 58.4% vs
     高度基准 30.2%），故先验优先取细档；细档样本不足时退回高度口径，保证 fail-open。
+
+    **不再采用」当日观测的「昨日 N 板→今日晋级率」**：250 日回测（18,893 个样本）
+    显示把它揉进基准会让 Brier 从 0.1395 恶化到 0.1678（LogLoss 0.449→0.601），
+    因为它只有 2~8 个样本、逐日在 0%~100% 间跳，是噪声不是信息。
     """
     calib = calibration or {}
     by_height = calib.get("by_height") or {}
@@ -215,6 +173,7 @@ def select_hist_prior(
             return {
                 **fine,
                 "fine": True,
+                "tier": "height_turnover",
                 "label": (
                     f"历史 {int(board_count)} 板 × 换手 {key}% 晋级率 "
                     f"{fine['rate_pct']:.1f}%（{fine['n']} 样本）"
@@ -225,7 +184,16 @@ def select_hist_prior(
         return {
             **base,
             "fine": False,
+            "tier": "height",
             "label": f"历史同高度晋级率 {base['rate_pct']:.1f}%（{base['n']} 样本）",
+        }
+    overall = _entry({"n": calib.get("events"), "rate_pct": calib.get("overall_rate_pct")})
+    if overall:
+        return {
+            **overall,
+            "fine": False,
+            "tier": "overall",
+            "label": f"历史全体晋级率 {overall['rate_pct']:.1f}%（{overall['n']} 样本）",
         }
     return None
 
@@ -800,52 +768,19 @@ class ShortTermReviewService:
         # 没有信息量（MAPE 2.208% ≈ 随机游走 2.211%）。故打板场景改用**分类口径**：
         # 以「昨日同高度→今日晋级」的真实比例为基准，叠加可解释的封板质量倍率。
         # 注意：倍率为经验取值、未经拟合，仅作相对排序参考，不等于校准概率。
+        # 基准只用**历史标定先验**（高度 × 换手 → 高度 → 全体），不再采信「昨日一天」的
+        # 同高度晋级率：250 日回测（18,893 样本）显示把它揉进基准会让 Brier 从 0.1395
+        # 恶化到 0.1678、LogLoss 从 0.449 到 0.601（单日样本只有 2~8 只，是噪声不是信息）。
+        # 当日观测仍会写进 reasons 供人工对照，但不参与计算。
         _base_rate = {p["from_board"]: p for p in promotion_stats}
-        # 经验贝叶斯收缩：小样本的 0 命中率不能直接当 0 概率。
-        # 实证反例（本会话）：昨日 2 板仅 3 只、今日 0 只晋级 → 朴素频率 0%，
-        # 会把封单强度 23.02%、09:37 封板的楚环科技也判成 0%，明显失真。
-        # 故按标准做法向「全池晋级率」收缩：base = (promoted + α·pool) / (total + α)，
-        # α 为先验强度（默认 3，即约 3 只的样本权重）。
         _pool_total = sum(int(p.get("total") or 0) for p in promotion_stats)
         _pool_promoted = sum(int(p.get("promoted") or 0) for p in promotion_stats)
-        _pool_frac = (_pool_promoted / _pool_total) if _pool_total else 0.20
-        _alpha = 3.0
-        # 历史标定先验（多日同高度晋级率）：单日样本常只有 3~8 只、逐日在 0%~71% 摆动，
-        # 用它当收缩目标等于抽签；有标定表时改向「历史同高度晋级率」收缩。
+        _pool_frac = (_pool_promoted / _pool_total) if _pool_total else 0.0
         _calib = load_promotion_calibration()
         _calib_min_samples = int(os.getenv("LIMIT_UP_PROMOTION_MIN_SAMPLES", "30") or 30)
 
         def _hist_prior(n: int, turnover: Any = None) -> Optional[Dict[str, Any]]:
             return select_hist_prior(n, turnover, _calib, min_samples=_calib_min_samples)
-
-        def _hist_hint(n: int, turnover: Any = None) -> str:
-            """历史先验不可用时的原因（区分：表缺失 / 细档样本不足 / 该高度样本不足）。"""
-            calib = _calib or {}
-            if not calib:
-                return "历史标定表缺失"
-            by_fine = calib.get("by_height_turnover") or {}
-            by_height = calib.get("by_height") or {}
-            key = turnover_bucket(turnover)
-            if key:
-                fine = by_fine.get(f"{int(n)}|{key}")
-                if isinstance(fine, dict):
-                    try:
-                        count = int(fine.get("n") or 0)
-                    except (TypeError, ValueError):
-                        count = 0
-                    if count >= _calib_min_samples:
-                        return ""
-                    return f"细档（{int(n)}板×换手{key}%）样本不足（{count}<{_calib_min_samples}）"
-            entry = by_height.get(str(int(n)))
-            if not isinstance(entry, dict):
-                return "历史标定表无该高度样本"
-            try:
-                count = int(entry.get("n") or 0)
-            except (TypeError, ValueError):
-                count = 0
-            if count < _calib_min_samples:
-                return f"历史该高度样本不足（{count}<{_calib_min_samples}）"
-            return ""
 
         # 倍率来源：优先采用台账拟合出的**实测**倍率（只采信样本达标且未过期的档位），
         # 否则回退经验值。这样「证据够了才自动接管」，且每行都能追溯到用了哪一套。
@@ -872,27 +807,39 @@ class ShortTermReviewService:
             stat = _base_rate.get(n)
             borrowed = False
             if not (stat and stat.get("total")):
-                # 该高度昨日无样本（如昨日没有 N 板）→ 借低一档作基准，并如实标注
+                # 仅用于 reasons 展示：该高度当日无样本时借低一档
                 stat = _base_rate.get(max(1, n - 1))
                 borrowed = True
-            resolved = resolve_promotion_base(
-                board_count=n,
-                today_stat=stat,
-                borrowed=borrowed,
-                hist_prior=_hist_prior(n, stock.get("turnover_rate")),
-                pool_frac=_pool_frac,
-                alpha=_alpha,
-                hist_hint=_hist_hint(n, stock.get("turnover_rate")),
-            )
-            if resolved is None:
-                return {
-                    "prob": None, "factors": [], "base_prob": None, "prior": None,
-                    "reasons": ["无历史晋级率样本，无法给出概率"],
+            prior = _hist_prior(n, stock.get("turnover_rate"))
+            if prior is None:
+                # 标定表缺失时的降级口径：当日**全池**晋级率（跨高度，样本比单高度大一个量级）。
+                if not _pool_total:
+                    return {
+                        "prob": None, "factors": [], "base_prob": None, "prior": None,
+                        "reasons": [
+                            "历史晋级率标定表缺失（scripts/calibrate_limit_up_promotion.py 未生成），"
+                            "且当日无晋级率样本，无法给出基准概率"
+                        ],
+                    }
+                prior = {
+                    "frac": _pool_frac,
+                    "rate_pct": round(_pool_frac * 100.0, 1),
+                    "n": _pool_total,
+                    "tier": "pool_fallback",
+                    "label": f"当日全池晋级率 {_pool_frac * 100:.1f}%（{_pool_total} 样本，标定表缺失的降级口径）",
                 }
-            base = resolved["base_frac"] * 100.0
+            base = prior["frac"] * 100.0
+            observed_text = ""
+            if isinstance(stat, dict) and stat.get("total"):
+                observed_text = (
+                    f"；当日观测：昨日 {stat['from_board']} 板→今日 {stat['rate_pct']}%"
+                    f"（{int(stat['promoted'])}/{int(stat['total'])}）"
+                    + ("，借自低一档" if borrowed else "")
+                    + "，样本过小仅作参照、不参与基准"
+                )
             head = (
-                f"基准：{resolved['observed']}；向{resolved['prior_label']}收缩后取 {base:.1f}%"
-                "；各因子按似然比在几率尺度相乘（不再封顶 90）"
+                f"基准：{prior['label']}"
+                f"；各因子按似然比在几率尺度相乘（不封顶）{observed_text}"
             )
 
             mults: List[float] = []
@@ -988,12 +935,15 @@ class ShortTermReviewService:
             "board_stats": board_stats,     # 首板/连板/回封家数
             "promotion_stats": promotion_stats,  # 昨日 N 板 → 今日 N+1 板晋级率
             "limit_up_prob_note": (
-                "次日涨停概率＝昨日同高度晋级率（真实统计；单日样本常只有 3~8 只，故按拉普拉斯式"
-                "向**历史同高度晋级率标定表**收缩，标定表由 scripts/calibrate_limit_up_promotion.py "
-                "从仓库日线按板块涨跌停口径统计；标定表缺失时回退为向全池晋级率收缩）"
+                "次日涨停概率＝**历史晋级率标定先验**（按「连板高度 × 换手档」取档，样本不足依次"
+                "回退「只按高度」→「全体晋级率」；标定表由 scripts/calibrate_limit_up_promotion.py "
+                "从仓库日线按板块涨跌停口径统计）"
                 "× 封板质量/板块/换手启发式倍率；倍率按似然比在**几率尺度**相乘"
                 "（p' = o'/(1+o')），结果天然落在 (0,100)，不再有 90 的硬封顶"
                 "（此前实测 69 只里有 3 只恰好卡在 90.0，看似最强、实为撞上限）。"
+                "**不再采用「昨日一天的同高度晋级率」**：250 日回测（18,893 个样本）显示把它揉进基准"
+                "会让 Brier 从 0.1395 恶化到 0.1678、LogLoss 从 0.449 到 0.601——单日样本只有 2~8 只，"
+                "是噪声不是信息；当日观测仍写进每条的「依据」里供人工对照。"
                 "倍率当前为经验取值、未经拟合，仅作相对排序参考，"
                 "不等于校准概率。价格模型对次日「幅度」无信息量"
                 "（仓库实测 MAPE 2.208% ≈ 随机游走 2.211%），故不用于此处。"

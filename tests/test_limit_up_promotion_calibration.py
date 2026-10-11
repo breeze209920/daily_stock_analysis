@@ -8,50 +8,32 @@ from datetime import datetime, timedelta
 from src.services import short_term_review_service as svc
 
 
-def test_resolve_promotion_base_shrinks_towards_historical_prior():
-    # 昨日 2 板仅 3 只、今日 0 只晋级：没有先验时被压到 10%，有历史先验(32.5%)时回升
-    stat = {"from_board": 2, "total": 3, "promoted": 0, "rate_pct": 0.0}
-    pool_only = svc.resolve_promotion_base(
-        board_count=2, today_stat=stat, borrowed=False, hist_prior=None, pool_frac=0.20,
-    )
-    assert pool_only is not None and pool_only["prior"] == "pool"
-    assert abs(pool_only["base_frac"] - 0.10) < 1e-9
+def test_select_hist_prior_prefers_fine_then_height():
+    """基准只用历史标定：细档（高度×换手）→ 只按高度。"""
+    calib = {
+        "by_height": {"2": {"n": 2231, "rate_pct": 30.2}},
+        "by_height_turnover": {"2|<2": {"n": 329, "rate_pct": 58.4}},
+    }
+    fine = svc.select_hist_prior(2, 1.5, calib, min_samples=30)
+    assert fine is not None and fine["tier"] == "height_turnover"
+    assert abs(fine["frac"] - 0.584) < 1e-9
 
-    with_hist = svc.resolve_promotion_base(
-        board_count=2, today_stat=stat, borrowed=False,
-        hist_prior={"n": 3348, "rate_pct": 32.5, "frac": 0.325}, pool_frac=0.20,
-    )
-    assert with_hist is not None and with_hist["prior"] == "historical"
-    assert abs(with_hist["base_frac"] - (0 + 3 * 0.325) / (3 + 3)) < 1e-9
-    assert with_hist["base_frac"] > pool_only["base_frac"]
-    assert "32.5%" in with_hist["prior_label"]
+    coarse = svc.select_hist_prior(2, 12.0, calib, min_samples=30)
+    assert coarse is not None and coarse["tier"] == "height"
+    assert abs(coarse["frac"] - 0.302) < 1e-9
 
 
-def test_resolve_promotion_base_uses_history_when_today_has_no_sample():
-    resolved = svc.resolve_promotion_base(
-        board_count=6, today_stat=None, borrowed=True,
-        hist_prior={"n": 200, "rate_pct": 55.9, "frac": 0.559}, pool_frac=0.20,
-    )
-    assert resolved is not None
-    assert abs(resolved["base_frac"] - 0.559) < 1e-9
-    assert "6" in resolved["observed"]
+def test_select_hist_prior_falls_back_to_overall_rate():
+    """细档与高度都没有样本时，退到标定表的全体晋级率，而不是当日那个 2~8 只的小样本。"""
+    calib = {"by_height": {}, "by_height_turnover": {}, "events": 18893, "overall_rate_pct": 18.5}
+    prior = svc.select_hist_prior(9, 4.0, calib, min_samples=30)
+    assert prior is not None and prior["tier"] == "overall"
+    assert abs(prior["frac"] - 0.185) < 1e-9
+    assert "全体" in prior["label"]
 
-
-def test_resolve_promotion_base_returns_none_without_any_sample():
-    assert svc.resolve_promotion_base(
-        board_count=9, today_stat=None, borrowed=True, hist_prior=None, pool_frac=0.20,
-    ) is None
-
-
-def test_hist_hint_distinguishes_thin_height_from_missing_table():
-    resolved = svc.resolve_promotion_base(
-        board_count=9,
-        today_stat={"from_board": 9, "total": 2, "promoted": 1, "rate_pct": 50.0},
-        borrowed=False, hist_prior=None, pool_frac=0.28,
-        hist_hint="历史该高度样本不足（17<30）",
-    )
-    assert resolved is not None
-    assert "历史该高度样本不足" in resolved["prior_label"]
+    # 标定表整体不可用 → 不产出先验（调用方据此不给概率）
+    assert svc.select_hist_prior(9, 4.0, {}, min_samples=30) is None
+    assert svc.select_hist_prior(9, 4.0, None, min_samples=30) is None
 
 
 def test_load_promotion_calibration_reads_file_and_fails_open(tmp_path, monkeypatch):
