@@ -196,6 +196,15 @@ def test_extract_stocks_from_text_links_codes_and_names():
     assert "13800001111" not in stocks and "60051900" not in stocks
 
 
+def test_extract_stocks_ignores_market_jargon_words():
+    """行情界面常见大写词（PRICE/HIGH/VOL…）不是美股代码——本地 OCR 实测踩过这个坑。"""
+    from src.stock_platform.news_capture import extract_stocks_from_text
+
+    text = "PRICE 1234.56 HIGH 1250.00 LOW 1200.00 VOL 123456 RATIO 1.82 NVDA 新高"
+    codes = {item["code"] for item in extract_stocks_from_text(text)}
+    assert codes == {"NVDA"}
+
+
 def test_fetch_page_structured_parses_og_tags(monkeypatch):
     html = """
     <html><head>

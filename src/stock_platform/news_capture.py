@@ -79,6 +79,11 @@ _CN_PREFIXES = ("600", "601", "603", "605", "688", "689", "000", "001", "002", "
 #: 明显不是股票名的常见词（出现在代码前后的时间/单位等），用来避免把噪声当名字。
 _NAME_STOPWORDS = {"涨幅", "跌幅", "现价", "涨跌", "成交量", "成交额", "换手", "换手率", "时间",
                    "代码", "名称", "买入", "卖出", "均价", "最新", "总手", "金额", "量比", "振幅"}
+#: 行情界面里常见的大写英文词，避免被当成美股代码（实测 "PRICE 1234.56" 会误判成 PRICE）。
+_US_STOPWORDS = {"PRICE", "HIGH", "LOW", "OPEN", "CLOSE", "VOL", "VOLUME", "TIME", "DATE",
+                 "CHANGE", "CHG", "RATIO", "TOTAL", "AMOUNT", "MARKET", "STOCK", "NEWS", "BUY",
+                 "SELL", "RISE", "FALL", "UP", "DOWN", "CODE", "NAME", "PE", "PB", "ROE",
+                 "EPS", "ATR", "USD", "CNY", "HKD", "ETF", "IPO", "AI"}
 
 
 class UserNewsCaptureRecord(UserDataBase):
@@ -330,7 +335,7 @@ def extract_stocks_from_text(text: str, *, limit: int = 12) -> List[Dict[str, st
 
     for match in _US_CODE_RE.finditer(text):
         code = match.group(1) + (f".{match.group(2)}" if match.group(2) else "")
-        if code in _NAME_STOPWORDS or len(code) < 2:
+        if code.split(".")[0] in _US_STOPWORDS or len(code) < 2:
             continue
         found.setdefault(code, {"code": code, "name": _name_before(match.start()) or "", "market": "us"})
 
