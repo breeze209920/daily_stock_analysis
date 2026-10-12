@@ -250,6 +250,9 @@ def evaluate_entry_timing(
     blockers: list[str] = []
     market_gate = _market_entry_gate(market_context)
     blockers.extend(market_gate["blockers"])
+    # 情绪不可用是「没有门禁数据」，不是「市场恐慌」：只作说明，不拦截。
+    # 放在最前面是为了不被下面 [:5] 的 reasons 截断。
+    reasons = list(market_gate.get("notes") or []) + reasons
 
     current = _num(technical.get("current"), 0.0)
     ma5 = _num(technical.get("ma5"), current)
@@ -356,6 +359,14 @@ def _market_entry_gate(
     if bool(sentiment.get("block")) or sentiment_level == "panic":
         blockers.append("市场情绪恐慌普跌，禁止新开仓")
 
+    notes: list[str] = []
+    if bool(sentiment.get("unavailable")) or sentiment_level == "unavailable":
+        notes.append("市场情绪数据不可用，本轮未做情绪门禁")
+    elif bool(sentiment.get("stale")):
+        notes.append(
+            f"沿用上一份市场情绪（{sentiment.get('label') or '未知'}，未按实时值门禁）"
+        )
+
     regime_name = str(regime.get("regime") or "").strip().lower()
     gate_mode = str(context.get("market_gate_mode") or "").strip().lower()
     if regime_name == "trend_down":
@@ -366,7 +377,10 @@ def _market_entry_gate(
     return {
         "allowed": not blockers,
         "blockers": list(dict.fromkeys(blockers)),
+        "notes": notes,
         "sentiment_level": sentiment_level or None,
+        "sentiment_stale": bool(sentiment.get("stale")),
+        "sentiment_fallback_reason": str(sentiment.get("fallback_reason") or "") or None,
         "regime": regime_name or None,
         "market_gate_mode": gate_mode or None,
     }

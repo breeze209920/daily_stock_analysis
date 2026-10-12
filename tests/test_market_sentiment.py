@@ -67,11 +67,18 @@ class MarketSentimentClassifyTestCase(unittest.TestCase):
             "limit_up_count": 50, "limit_down_count": 15})
         self.assertEqual(res_live["stats_source"], "live")
 
-    def test_get_sentiment_timeout_fails_closed(self) -> None:
+    def test_get_sentiment_timeout_does_not_freeze_entries(self) -> None:
+        """读侧超时不再把「情绪取不到」当成恐慌封盘。
+
+        2026-10-12 盘中全市场统计要 45~80 秒（东财直连被拒、新浪兜底很慢），
+        而读侧只等 5 秒 —— 旧实现把超时结果丢掉并返回 block=True，
+        于是自动操盘整段没有一笔成交。现在超时只标注不可用，不封锁开仓。
+        """
         service = MarketSentimentService(ttl_seconds=0)
         with (
             patch.object(market_sentiment, "_cache", {}),
             patch.object(market_sentiment, "_fetch_fail_until", 0.0),
+            patch.object(market_sentiment, "_fetch_future", None),
             patch.object(
                 service,
                 "_fetch_live_stats",
@@ -81,8 +88,56 @@ class MarketSentimentClassifyTestCase(unittest.TestCase):
             result = service.get_sentiment(timeout_seconds=0.01)
 
         self.assertEqual(result["level"], "unavailable")
-        self.assertTrue(result["block"])
+        self.assertFalse(result["block"])          # 关键：不再封锁新开仓
+        self.assertTrue(result["unavailable"])
         self.assertEqual(result["fallback_reason"], "timeout")
+
+    def test_late_background_stats_fill_cache(self) -> None:
+        """迟到的全市场统计要落进缓存：下一刻的读侧就能用上真实情绪，而不是一直不可用。"""
+        service = MarketSentimentService(ttl_seconds=0.05)
+        cache: dict = {}
+        with (
+            patch.object(market_sentiment, "_cache", cache),
+            patch.object(market_sentiment, "_fetch_fail_until", 0.0),
+            patch.object(market_sentiment, "_fetch_future", None),
+            patch.object(
+                service,
+                "_fetch_live_stats",
+                side_effect=lambda: (
+                    time.sleep(0.25)
+                    or {
+                        "up_count": 3300,
+                        "down_count": 900,
+                        "limit_up_count": 80,
+                        "limit_down_count": 5,
+                    }
+                ),
+            ),
+        ):
+            first = service.get_sentiment(timeout_seconds=0.01)
+            self.assertFalse(first["block"])
+            time.sleep(0.6)  # 等后台那次采集跑完（回调写缓存）
+            self.assertEqual(cache.get("payload", {}).get("level"), "optimistic")
+
+            second = service.get_sentiment(timeout_seconds=0.01)
+
+        self.assertEqual(second["level"], "optimistic")
+        self.assertFalse(second["block"])
+
+    def test_unavailable_sentiment_is_not_a_blocker_but_panic_is(self) -> None:
+        """入场门禁：情绪不可用只作说明；真恐慌仍然拦截。"""
+        from src.sim_trading.entry_timing import _market_entry_gate
+
+        unavailable = _market_entry_gate(
+            {"sentiment": {"level": "unavailable", "block": False, "unavailable": True, "stale": True}}
+        )
+        self.assertTrue(unavailable["allowed"])
+        self.assertEqual(unavailable["blockers"], [])
+        self.assertTrue(any("不可用" in note for note in unavailable["notes"]))
+
+        panic = _market_entry_gate({"sentiment": {"level": "panic", "block": True}})
+        self.assertFalse(panic["allowed"])
+        self.assertEqual(panic["blockers"], ["市场情绪恐慌普跌，禁止新开仓"])
 
 
 if __name__ == "__main__":

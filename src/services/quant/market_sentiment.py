@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from concurrent.futures import Future
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,27 @@ SENTIMENT_LABELS = {
 _cache: Dict[str, Any] = {}
 _fetch_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="market-sentiment")
 _fetch_fail_until = 0.0
+#: 在飞的全市场统计任务（单飞：同一时刻只允许一个，避免慢源把线程池排队堆满）
+_fetch_future: Optional[Future] = None
+
+
+def _store_finished_stats(future: "Future") -> None:
+    """后台采集完成后把结果写进缓存。
+
+    关键点：读侧只有几秒预算，而全市场统计实测要 45~80 秒（东财直连被拒后走新浪兜底）。
+    若超时就把结果丢掉，缓存永远填不上，情绪将一直处于「不可用」——2026-10-12 盘中
+    自动操盘整段没有成交就是这么来的。所以这里让迟到的结果也落进缓存。
+    """
+    try:
+        stats = future.result()
+    except Exception:  # noqa: BLE001 - 采集失败由读侧的超时/冷却分支负责
+        return
+    try:
+        payload = MarketSentimentService.classify(stats)
+        payload["stale"] = False
+        _cache.update({"payload": payload, "at": time.monotonic()})
+    except Exception:  # noqa: BLE001 - 解析失败不影响读侧
+        return
 
 
 class MarketSentimentService:
@@ -81,16 +103,22 @@ class MarketSentimentService:
                 "stats_source": stats.get("stats_source", "live"), "fallback": False}
 
     def get_sentiment(self, *, timeout_seconds: float = 6.0) -> Dict[str, Any]:
-        """实时情绪（模块级 TTL 缓存；采集超时退回缓存或防守状态）。"""
-        global _fetch_fail_until
+        """实时情绪（模块级 TTL 缓存；采集超时仅在「有陈旧值」时才降级拦截）。
+
+        读到新鲜缓存直接返回；否则确保后台在采（迟到的结果会写进缓存），
+        本次只用几秒等一等：等到了就用实时值，等不到就退回上一份陈旧值，
+        连陈旧值都没有时返回 ``unavailable`` 且 **block=False**——
+        情绪数据缺失不该把整段行情的开仓权限一并封掉（真正的普跌仍由 panic 分桶拦截）。
+        """
+        global _fetch_fail_until, _fetch_future
         now = time.monotonic()
         cached = _cache.get("payload")
         if cached and now - _cache.get("at", 0) < self.ttl_seconds:
             return cached
         if now < _fetch_fail_until:
             return self._fallback_payload(cached, reason="cooldown")
+        future = self._ensure_fetch_started()
         try:
-            future = _fetch_executor.submit(self._fetch_live_stats)
             stats = future.result(timeout=max(0.05, float(timeout_seconds)))
             result = self.classify(stats)
             result["stale"] = False
@@ -98,12 +126,24 @@ class MarketSentimentService:
             return result
         except FutureTimeoutError:
             _fetch_fail_until = now + 300.0
-            logger.warning("[MarketSentiment] 实时统计超时，进入 300 秒防守冷却")
+            logger.warning(
+                "[MarketSentiment] 全市场统计 %.0fs 内未返回（后台继续采集），"
+                "本轮用上一份情绪值放行，不封锁开仓",
+                float(timeout_seconds),
+            )
             return self._fallback_payload(cached, reason="timeout")
         except Exception as exc:  # noqa: BLE001 - fail-open
             _fetch_fail_until = now + 60.0
             logger.warning("[MarketSentiment] 市场情绪获取失败: %s", exc)
             return self._fallback_payload(cached, reason="error")
+
+    def _ensure_fetch_started(self) -> "Future":
+        """确保有一个在飞的全市场统计任务，并保证它的结果会落进缓存（单飞、幂等）。"""
+        global _fetch_future
+        if _fetch_future is None or _fetch_future.done():
+            _fetch_future = _fetch_executor.submit(self._fetch_live_stats)
+            _fetch_future.add_done_callback(_store_finished_stats)
+        return _fetch_future
 
     @staticmethod
     def _fetch_live_stats() -> Optional[Dict[str, Any]]:
@@ -127,7 +167,10 @@ class MarketSentimentService:
             {
                 "level": "unavailable",
                 "label": "市场情绪数据不可用",
-                "block": True,
+                # 取不到情绪数据 ≠ 市场恐慌：这里不再封锁开仓，只如实标注不可用。
+                # （真的普跌会由 panic 分桶拦；大盘下行由 regime 门禁拦。）
+                "block": False,
+                "unavailable": True,
                 "stale": True,
                 "fallback_reason": reason,
             }

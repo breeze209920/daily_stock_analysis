@@ -89,8 +89,13 @@ def _load_market_entry_context() -> dict[str, Any]:
         context["sentiment"] = {
             "level": "unavailable",
             "label": "市场情绪数据不可用",
-            "block": True,
+            # 取不到情绪 ≠ 市场恐慌：只标注不可用，不封锁新开仓
+            # （2026-10-12 盘中整段没有成交的根因之一）。
+            "block": False,
+            "unavailable": True,
+            "stale": True,
             "fallback": True,
+            "fallback_reason": "exception",
         }
     try:
         from src.services.quant.market_regime import MarketRegimeService

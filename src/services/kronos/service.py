@@ -1000,16 +1000,26 @@ def _warehouse_history_is_fresh(
         if dates.empty:
             return False
         from src.core.trading_calendar import (
+            MarketPhase,
             get_effective_trading_date,
             get_market_now,
-            is_market_open,
+            infer_market_phase,
         )
 
         market = resolve_market_for_timestamps(stock_code)
         required_date = get_effective_trading_date(market)
         if require_intraday:
-            market_today = get_market_now(market).date()
-            if is_market_open(market, market_today):
+            market_now = get_market_now(market)
+            market_today = market_now.date()
+            # 同上：必须按「此刻是否在盘中」判断，不能只判「今天是不是交易日」。
+            # 否则凌晨 0 点（当天是交易日但尚未开盘）也会把 requirement 抬到「今天」，
+            # 逼预测走联网分支、并可能拿到一根日期为「今天」的占位 bar。
+            session_live = infer_market_phase(market, market_now) in (
+                MarketPhase.INTRADAY,
+                MarketPhase.LUNCH_BREAK,
+                MarketPhase.CLOSING_AUCTION,
+            )
+            if session_live:
                 required_date = max(required_date, market_today)
         return dates.max().date() >= required_date
     except Exception as exc:  # noqa: BLE001 - fail back to network
@@ -1151,12 +1161,27 @@ def _prepare_history_df(
     # ``get_realtime_quote`` 能正常返回当日 OHLC。
     if require_intraday and df is not None and not df.empty and "timestamps" in df.columns:
         try:
-            from src.core.trading_calendar import get_market_now, is_market_open
+            from src.core.trading_calendar import (
+                MarketPhase,
+                get_market_now,
+                infer_market_phase,
+            )
 
             _rt_market = resolve_market_for_timestamps(stock_code)
-            _rt_today = get_market_now(_rt_market).date()
+            _rt_now = get_market_now(_rt_market)
+            _rt_today = _rt_now.date()
             _rt_last = pd.to_datetime(df["timestamps"].iloc[-1]).date()
-            if is_market_open(_rt_market, _rt_today) and _rt_last < _rt_today:
+            # ⚠️ 这里必须用 ``infer_market_phase``（时段感知），不能用 ``is_market_open``：
+            # 后者只判「当天是不是交易日」，整天都是 True。实测 2026-10-12 00:11（周一凌晨、
+            # 尚未开盘）就被它放行，用隔夜陈旧报价补出一根「10-12」的 bar 当锚点，
+            # 于是目标交易日从 10-12 顺延到 10-13，台账里留下 as_of=10-12 / target=10-13
+            # 的假记录（同一锚点出现两条预测，且那条 10-13 永远等不到「正确的实际值」）。
+            _rt_session_live = infer_market_phase(_rt_market, _rt_now) in (
+                MarketPhase.INTRADAY,
+                MarketPhase.LUNCH_BREAK,
+                MarketPhase.CLOSING_AUCTION,
+            )
+            if _rt_session_live and _rt_last < _rt_today:
                 _quote = manager.get_realtime_quote(stock_code)
                 _price = getattr(_quote, "price", None)
                 if _price is not None and float(_price) > 0:
