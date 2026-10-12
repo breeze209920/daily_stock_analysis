@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS next_day_forecasts (
     confidence    REAL,
     range_low     REAL, range_high REAL,
     range_risk    TEXT,
+    engine_tier   TEXT,               -- 预测来源层级：kronos / engine(Tier2) / fallback(Tier3)
     actual_open   REAL, actual_high REAL, actual_low REAL, actual_close REAL,
     dev_open_pct  REAL, dev_high_pct REAL, dev_low_pct REAL, dev_close_pct REAL,
     dev_close_abs REAL,
@@ -130,6 +131,7 @@ _MIGRATION_COLUMNS = {
     "consensus_score": "REAL",
     "path_calibration_factor": "REAL",
     "regime": "TEXT",
+    "engine_tier": "TEXT",
 }
 
 
@@ -183,6 +185,7 @@ def record_forecast(
     target_date: Any,
     summary: Dict[str, Any],
     market: Optional[str] = None,
+    engine_tier: str = "",
 ) -> bool:
     """留存一条次日预测。返回是否实际写入（重复生成同一目标日时返回 False，且不改动原记录）。"""
     if is_write_disabled():
@@ -266,6 +269,7 @@ def record_forecast(
         _round(summary.get("next_day_range_low")),
         _round(summary.get("next_day_range_high")),
         summary.get("next_day_range_risk"),
+        (str(engine_tier).strip().lower() or None),
         now,
     )
 
@@ -282,8 +286,8 @@ def record_forecast(
                 model_raw_physical_invalid, model_raw_limit_clipped,
                 model_raw_gap_pct, model_raw_amplitude_pct, model_raw_first_bar_dispersion_pct,
                 consensus_score, path_calibration_factor, regime,
-                confidence, range_low, range_high, range_risk, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                confidence, range_low, range_high, range_risk, engine_tier, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             row,
         )
@@ -772,6 +776,194 @@ def run_daily_backtest(*, export: bool = True) -> Dict[str, Any]:
     return out
 
 
+# ── 全盘留存（每夜把全市场跑一遍写进台账）───────────────────────────────────
+#
+# 为什么单独一条链路：Tier 1 Kronos 单只实测 ~37 秒，5300 只 ≈ 55 小时/轮，
+# 物理上跑不完一天一轮；Tier 2（自有引擎 engine-v3）实测 ~0.73 秒/只 → 全盘约 1 小时，
+# 可以每夜跑。全盘留存只为「预测 vs 实际」的历史回测服务，所以行里标注 engine_tier，
+# 回测时可以按来源分别统计，不和 Kronos 的留存混在一起算偏离。
+_MARKET_RETENTION_START_MINUTE = int(
+    os.getenv("KRONOS_NEXT_DAY_MARKET_RETENTION_MINUTE", "1150") or 1150  # 19:10
+)
+_MARKET_RETENTION_INTERVAL_SECONDS = int(
+    os.getenv("KRONOS_NEXT_DAY_MARKET_RETENTION_INTERVAL_SECONDS", "300") or 300
+)
+
+
+def is_market_retention_enabled() -> bool:
+    """全盘每夜留存开关（默认关闭；跑一轮约 1 小时，由运营显式开启）。"""
+    return str(os.getenv("KRONOS_NEXT_DAY_MARKET_RETENTION_ENABLED", "")).strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _market_codes(*, limit: int = 0, min_amount_yi: float = 0.0) -> List[str]:
+    """取最近一个交易日全市场代码（可按成交额门槛 / 条数收窄），按成交额降序。"""
+    path = _warehouse_path()
+    if not path.is_file():
+        return []
+    try:
+        import duckdb
+
+        con = duckdb.connect(str(path), read_only=True)
+        try:
+            latest = con.execute("SELECT max(trade_date) FROM daily_bars").fetchone()[0]
+            if latest is None:
+                return []
+            rows = con.execute(
+                "SELECT code, sum(amount) AS amt FROM daily_bars WHERE trade_date = ? GROUP BY code",
+                [latest],
+            ).fetchall()
+        finally:
+            con.close()
+    except Exception as exc:  # noqa: BLE001 - 仓库不可用时不误写
+        logger.warning("[NDL] 全盘留存取代码列表失败: %s", exc)
+        return []
+
+    items = [(str(code), float(amount or 0.0)) for code, amount in rows]
+    if min_amount_yi > 0:
+        items = [item for item in items if item[1] >= float(min_amount_yi) * 1e8]
+    items.sort(key=lambda item: item[1], reverse=True)
+    codes = [code for code, _ in items]
+    return codes[: int(limit)] if limit and limit > 0 else codes
+
+
+def run_market_retention(
+    *,
+    limit: int = 0,
+    min_amount_yi: float = 0.0,
+    progress_every: int = 200,
+) -> Dict[str, Any]:
+    """跑一遍全市场（Tier 2 引擎）并写入台账；可重入，已存在的目标日自动跳过。"""
+    codes = _market_codes(limit=limit, min_amount_yi=min_amount_yi)
+    if not codes:
+        return {"success": False, "message": "仓库不可用或没有可用代码", "total": 0}
+
+    from src.services.kronos.deterministic import deterministic_forecast
+
+    conn = _connect()
+    try:
+        done = {
+            (str(code).strip().upper(), str(target)[:10])
+            for code, target in conn.execute("SELECT stock_code, target_date FROM next_day_forecasts")
+        }
+    finally:
+        conn.close()
+
+    started = datetime.now(ZoneInfo("Asia/Shanghai"))
+    written = skipped = failed = 0
+    target_date = ""
+    for index, code in enumerate(codes, start=1):
+        try:
+            result = deterministic_forecast(code)
+        except Exception as exc:  # noqa: BLE001 - 单只失败不影响全盘
+            failed += 1
+            logger.debug("[NDL] 全盘留存单只失败 %s: %s", code, exc)
+            continue
+        if not result.get("success"):
+            failed += 1
+            continue
+        target = str(result.get("next_trading_date") or "")[:10]
+        target_date = target or target_date
+        if not target or (str(code).strip().upper(), target) in done:
+            skipped += 1
+            continue
+        if record_forecast(
+            stock_code=code,
+            stock_name=result.get("stock_name"),
+            as_of_date=result.get("as_of_date"),
+            target_date=target,
+            summary=result.get("summary") or {},
+            market=result.get("market") or _market_of(code),
+            engine_tier=str(result.get("engine_tier") or result.get("model_type") or "engine"),
+        ):
+            written += 1
+            done.add((str(code).strip().upper(), target))
+        else:
+            skipped += 1
+        if progress_every > 0 and index % progress_every == 0:
+            logger.info(
+                "[NDL] 全盘留存进度 %d/%d：写入 %d、跳过 %d、失败 %d",
+                index, len(codes), written, skipped, failed,
+            )
+
+    elapsed = (datetime.now(ZoneInfo("Asia/Shanghai")) - started).total_seconds()
+    out = {
+        "success": True,
+        "total": len(codes),
+        "written": written,
+        "skipped": skipped,
+        "failed": failed,
+        "target_date": target_date,
+        "engine_tier": "engine",
+        "elapsed_seconds": round(elapsed, 1),
+    }
+    logger.info(
+        "[NDL] 全盘留存完成：%d 只，写入 %d、跳过 %d、失败 %d，目标日 %s，耗时 %.0f 秒",
+        len(codes), written, skipped, failed, target_date or "-", elapsed,
+    )
+    return out
+
+
+def _market_of(code: str) -> str:
+    try:
+        from src.core.trading_calendar import get_market_for_stock
+
+        return get_market_for_stock(code) or "cn"
+    except Exception:  # noqa: BLE001
+        return "cn"
+
+
+def should_run_market_retention_now() -> tuple[bool, str]:
+    """是否该跑全盘留存：交易日、过了 19:10、且今天还没跑过。"""
+    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+    if now.hour * 60 + now.minute < _MARKET_RETENTION_START_MINUTE:
+        return False, "before_window"
+    try:
+        from src.core.trading_calendar import is_market_open
+
+        if not is_market_open("cn", now.date()):
+            return False, "non_trading_day"
+    except Exception:  # noqa: BLE001 - 日历不可用时不阻断（留存本身幂等）
+        pass
+    if _meta_get("last_market_retention_date") == now.date().isoformat():
+        return False, "already_done"
+    return True, "ok"
+
+
+def start_market_retention_scheduler() -> "threading.Thread":
+    """启动后台守护线程：交易日 19:10 起跑一次全盘留存。"""
+    import time as _time
+
+    def _loop() -> None:
+        logger.info(
+            "[NDL] 全盘留存调度线程已启动（交易日 %02d:%02d 起）",
+            _MARKET_RETENTION_START_MINUTE // 60,
+            _MARKET_RETENTION_START_MINUTE % 60,
+        )
+        while True:
+            try:
+                ok, reason = should_run_market_retention_now()
+                if ok:
+                    run_market_retention()
+                    _meta_set(
+                        "last_market_retention_date",
+                        datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(),
+                    )
+                elif reason not in ("before_window", "already_done"):
+                    logger.debug("[NDL] 全盘留存本轮跳过，原因=%s", reason)
+            except Exception:  # noqa: BLE001 - 调度循环永不退出
+                logger.exception("[NDL] 全盘留存调度异常")
+            _time.sleep(_MARKET_RETENTION_INTERVAL_SECONDS)
+
+    thread = threading.Thread(target=_loop, daemon=True, name="next-day-market-retention")
+    thread.start()
+    return thread
+
+
 def start_backtest_scheduler(interval_seconds: Optional[int] = None) -> "threading.Thread":
     """启动后台守护线程：收盘后窗口内每 5 分钟检查一次，每个交易日跑一次回测。"""
     import time as _time
@@ -799,11 +991,13 @@ def start_backtest_scheduler(interval_seconds: Optional[int] = None) -> "threadi
 
 def _main() -> int:
     ap = argparse.ArgumentParser(description="下一交易日预测历史留存台账")
-    ap.add_argument("cmd", choices=["verify", "prune", "list", "stats", "export", "backtest"])
+    ap.add_argument("cmd", choices=["verify", "prune", "list", "stats", "export", "backtest", "market"])
     ap.add_argument("--code", default="")
     ap.add_argument("--days", type=int, default=None)
-    ap.add_argument("--limit", type=int, default=200)
+    ap.add_argument("--limit", type=int, default=0, help="0=不限（list 缺省按 200 条）")
     ap.add_argument("--out", default="", help="export 的输出路径（缺省自动命名）")
+    ap.add_argument("--min-amount-yi", type=float, default=0.0,
+                    help="market：只留存当日成交额不低于该值（亿元）的标的，0=全盘")
     args = ap.parse_args()
 
     if args.cmd == "verify":
@@ -815,8 +1009,15 @@ def _main() -> int:
         print(f"已导出 {info['rows']} 行 -> {info['path']}")
     elif args.cmd == "backtest":
         print(json.dumps(run_daily_backtest(export=False), ensure_ascii=False, indent=2))
+    elif args.cmd == "market":
+        # 全盘留存（Tier 2 引擎）：默认全市场，--limit 截断、--min-amount-yi 过滤。
+        print(json.dumps(
+            run_market_retention(limit=args.limit, min_amount_yi=args.min_amount_yi),
+            ensure_ascii=False,
+            indent=2,
+        ))
     elif args.cmd == "list":
-        for r in list_recent(code=args.code or None, days=args.days, limit=args.limit):
+        for r in list_recent(code=args.code or None, days=args.days, limit=args.limit or 200):
             print(json.dumps(r, ensure_ascii=False))
     else:
         print(json.dumps(stats(days=args.days), ensure_ascii=False, indent=2))

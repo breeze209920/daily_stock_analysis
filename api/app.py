@@ -709,6 +709,19 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[NDL] 下一交易日预测回测调度启动失败: %s", exc)
 
+    # --- 全盘留存调度（交易日 19:10 起跑一遍全市场 Tier 2，约 1 小时）---
+    # 目的：攒全市场「预测 vs 实际」样本做历史回测。Kronos 单只 ~37 秒跑不完全盘，
+    # 所以全盘走 Tier 2（engine-v3，~0.73 秒/只），行里用 engine_tier 标注来源，
+    # 回测时按来源分别统计偏离，不和 Kronos 的留存混算。
+    try:
+        from src.services.kronos import next_day_ledger as _ndl_market
+
+        if _ndl_market.is_market_retention_enabled():
+            app.state.market_retention_scheduler_thread = _ndl_market.start_market_retention_scheduler()
+            logger.info("[NDL] 全盘留存调度已启动（交易日 19:10 起，约 1 小时）")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[NDL] 全盘留存调度启动失败: %s", exc)
+
     # --- 分钟级动态预测执行调度（交易日盘中 09:30-11:30 / 13:00-15:00）---
     # 周期轮询盯盘池（锁仓 + INTRADAY_WATCH_CODES），生成入场/离场/止损/止盈信号并推送。
     try:

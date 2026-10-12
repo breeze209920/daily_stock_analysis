@@ -982,11 +982,15 @@ def _should_retain_next_day_forecast(
     *,
     intraday_degraded: bool,
     session_in_progress: bool,
+    anchor_is_unfinished_today: bool = False,
     force: bool = False,
 ) -> bool:
     """这次预测要不要写进「下一交易日预测」台账。
 
-    默认只留**正式次日预测**：非交易时段生成（锚点就是最近收盘价）、且没有盘中降级。
+    默认只留**正式次日预测**：非交易时段生成（锚点就是最近收盘价）、没有盘中降级，
+    且**锚点所属交易日已经收盘**——否则写进去的就是「锚点=当天盘中价」的快照：
+    它的偏离会凭空放大，而且按 ``UNIQUE(stock_code, target_date)`` 保留首条的规则，
+    还会把当天收盘后那条正式行挤掉（实测 2026-10-12 午休时段就有 6 只这样进来的）。
 
     ``force`` 是运维显式补跑开关（``KRONOS_NEXT_DAY_LEDGER_FORCE=1``）：清理误写、
     漏跑、或要立刻补一条留存时用。开启后跳过上面两道守卫，但操作者要显式承担
@@ -994,7 +998,32 @@ def _should_retain_next_day_forecast(
     """
     if force:
         return True
+    if anchor_is_unfinished_today:
+        return False
     return not intraday_degraded and not session_in_progress
+
+
+#: 各市场当地收盘小时（交易日历拿不到时用它兜底判断「今天收盘了吗」）。
+_CLOSE_HOUR_BY_MARKET = {"cn": 15, "hk": 16, "us": 16}
+
+
+def _anchor_is_unfinished_today(anchor_date, market_now, market: str = "cn", phase: Any = None) -> bool:
+    """锚点落在「今天」且今天还没收盘 → 属于盘中/午休快照。
+
+    ``phase`` 走交易日历（能识别节假日）；拿不到时退回「当地收盘小时」兜底。
+    """
+    if anchor_date is None or market_now is None:
+        return False
+    if anchor_date != market_now.date():
+        return False
+    if phase is not None:
+        try:
+            from src.core.trading_calendar import MarketPhase
+
+            return phase != MarketPhase.POSTMARKET
+        except Exception:  # noqa: BLE001 - 枚举不可用就退回小时判断
+            pass
+    return market_now.hour < _CLOSE_HOUR_BY_MARKET.get(str(market or "cn").lower(), 15)
 
 
 def _warehouse_history_is_fresh(
@@ -2254,9 +2283,28 @@ class ForecastService:
             #   2. 旧 ``UNIQUE(stock_code, target_date)`` + ``INSERT OR IGNORE`` 保留首条，
             #      这条盘中行会**挡住**收盘后的正式行（600641 15:04 那次就被丢弃）。
             force_ledger_write = _env_truthy("KRONOS_NEXT_DAY_LEDGER_FORCE")
+            anchor_unfinished_today = False
+            if not force_ledger_write:
+                try:
+                    from src.core.trading_calendar import get_market_now, infer_market_phase
+
+                    _ledger_market = resolve_market_for_timestamps(stock_code)
+                    _ledger_now = get_market_now(_ledger_market)
+                    _ledger_phase = infer_market_phase(_ledger_market, _ledger_now)
+                except Exception:  # noqa: BLE001 - 拿不到日历就按当地时间兜底判断
+                    _ledger_market = resolve_market_for_timestamps(stock_code)
+                    _ledger_now = datetime.now()
+                    _ledger_phase = None
+                anchor_unfinished_today = _anchor_is_unfinished_today(
+                    pd.to_datetime(last_ts).date(),
+                    _ledger_now,
+                    _ledger_market,
+                    _ledger_phase,
+                )
             if _should_retain_next_day_forecast(
                 intraday_degraded=intraday_degraded,
                 session_in_progress=session_in_progress,
+                anchor_is_unfinished_today=anchor_unfinished_today,
                 force=force_ledger_write,
             ):
                 if force_ledger_write and (intraday_degraded or session_in_progress):
@@ -2276,9 +2324,16 @@ class ForecastService:
                         target_date=(y_timestamp[0] if len(y_timestamp) > 0 else None),
                         summary=summary,
                         market=resolve_market_for_timestamps(stock_code),
+                        engine_tier="kronos",
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("[Kronos] 次日预测留存失败 %s: %s", stock_code, exc)
+            elif anchor_unfinished_today:
+                logger.info(
+                    "[Kronos] 跳过留存 %s：锚点 %s 是今天（尚未收盘），盘中快照不入库",
+                    stock_code,
+                    pd.to_datetime(last_ts).strftime("%Y-%m-%d %H:%M:%S"),
+                )
             result["summary"]["performance"]["total_seconds"] = round(
                 time.perf_counter() - request_started, 3
             )

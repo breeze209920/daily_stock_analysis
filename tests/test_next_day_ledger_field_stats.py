@@ -10,7 +10,10 @@ from src.services.kronos import next_day_ledger as ndl
 
 def test_should_retain_next_day_forecast_default_and_force():
     """默认只留「非交易时段 + 无盘中降级」的正式预测；force 是显式补跑开关。"""
-    from src.services.kronos.service import _should_retain_next_day_forecast
+    from src.services.kronos.service import (
+        _anchor_is_unfinished_today,
+        _should_retain_next_day_forecast,
+    )
 
     # 正式留存：收盘后、无降级
     assert _should_retain_next_day_forecast(intraday_degraded=False, session_in_progress=False)
@@ -21,6 +24,81 @@ def test_should_retain_next_day_forecast_default_and_force():
     assert _should_retain_next_day_forecast(
         intraday_degraded=True, session_in_progress=True, force=True
     )
+
+    # 锚点是「今天且未收盘」→ 不留存（2026-10-12 午休那 6 只就是这样进来的）
+    assert not _should_retain_next_day_forecast(
+        intraday_degraded=False,
+        session_in_progress=False,
+        anchor_is_unfinished_today=True,
+    )
+    # force 仍然可以强行写
+    assert _should_retain_next_day_forecast(
+        intraday_degraded=False,
+        session_in_progress=False,
+        anchor_is_unfinished_today=True,
+        force=True,
+    )
+
+    import datetime as _dt
+
+    from src.core.trading_calendar import MarketPhase
+
+    today = _dt.date(2026, 10, 12)
+    now = _dt.datetime(2026, 10, 12, 11, 37)
+    # 交易日历可用时按 phase 判断
+    assert _anchor_is_unfinished_today(today, now, "cn", MarketPhase.LUNCH_BREAK)
+    assert not _anchor_is_unfinished_today(today, now, "cn", MarketPhase.POSTMARKET)
+    # 锚点不是今天（例如周五收盘锚点）→ 与是否盘中无关
+    assert not _anchor_is_unfinished_today(_dt.date(2026, 10, 9), now, "cn", MarketPhase.LUNCH_BREAK)
+    # 拿不到日历 → 按当地收盘小时兜底：11:37 未收盘、19:10 已收盘
+    assert _anchor_is_unfinished_today(today, now, "cn", None)
+    assert not _anchor_is_unfinished_today(today, _dt.datetime(2026, 10, 12, 19, 10), "cn", None)
+
+
+def test_market_retention_skips_existing_and_tags_engine_tier(tmp_path, monkeypatch):
+    """全盘留存：已存在的目标日跳过，写进去的行带 engine_tier，便于按来源回测。"""
+    import sys
+    import types
+
+    ledger_path = tmp_path / "ledger.db"
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(ledger_path))
+    monkeypatch.setattr(ndl, "_market_codes", lambda **_: ["600048", "000001", "300750"])
+    monkeypatch.setattr(ndl, "_market_of", lambda code: "cn")
+
+    def fake_forecast(code: str):
+        return {
+            "success": True,
+            "stock_code": code,
+            "stock_name": code,
+            "engine_tier": "engine",
+            "model_type": "engine-v3",
+            "as_of_date": "2026-10-12",
+            "next_trading_date": "2026-10-13",
+            "summary": {
+                "last_close": 10.0,
+                "next_day_open": 10.1,
+                "next_day_high": 10.2,
+                "next_day_low": 9.9,
+                "next_day_close": 10.05,
+                "next_day_confidence": 50.0,
+            },
+        }
+
+    module = types.ModuleType("src.services.kronos.deterministic")
+    module.deterministic_forecast = fake_forecast
+    monkeypatch.setitem(sys.modules, "src.services.kronos.deterministic", module)
+
+    first = ndl.run_market_retention(progress_every=0)
+    assert first["success"] and first["written"] == 3 and first["skipped"] == 0
+
+    rows = ndl.list_recent(days=7, limit=50)
+    assert {r["stock_code"] for r in rows} == {"600048", "000001", "300750"}
+    assert all(r["engine_tier"] == "engine" for r in rows)
+    assert all(r["target_date"] == "2026-10-13" for r in rows)
+
+    # 再跑一遍：同标的同目标日已存在 → 全部跳过，不覆盖
+    second = ndl.run_market_retention(progress_every=0)
+    assert second["written"] == 0 and second["skipped"] == 3
 from src.services.quant import next_day_fusion_ledger as fusion_ledger
 
 
