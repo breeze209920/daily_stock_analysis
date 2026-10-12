@@ -6,6 +6,21 @@ import sqlite3
 from datetime import date
 
 from src.services.kronos import next_day_ledger as ndl
+
+
+def test_should_retain_next_day_forecast_default_and_force():
+    """默认只留「非交易时段 + 无盘中降级」的正式预测；force 是显式补跑开关。"""
+    from src.services.kronos.service import _should_retain_next_day_forecast
+
+    # 正式留存：收盘后、无降级
+    assert _should_retain_next_day_forecast(intraday_degraded=False, session_in_progress=False)
+    # 盘中 / 降级：默认不写（原设计：锚点会随价移动，且会挡住收盘后的正式行）
+    assert not _should_retain_next_day_forecast(intraday_degraded=False, session_in_progress=True)
+    assert not _should_retain_next_day_forecast(intraday_degraded=True, session_in_progress=False)
+    # 显式补跑：允许写
+    assert _should_retain_next_day_forecast(
+        intraday_degraded=True, session_in_progress=True, force=True
+    )
 from src.services.quant import next_day_fusion_ledger as fusion_ledger
 
 

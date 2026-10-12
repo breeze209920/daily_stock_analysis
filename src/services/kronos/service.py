@@ -973,6 +973,30 @@ def _load_warehouse_history(stock_code: str) -> Optional[pd.DataFrame]:
         return None
 
 
+def _env_truthy(name: str) -> bool:
+    """环境变量布尔开关（1 / true / yes / on 视为开启）。"""
+    return str(os.getenv(name, "")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _should_retain_next_day_forecast(
+    *,
+    intraday_degraded: bool,
+    session_in_progress: bool,
+    force: bool = False,
+) -> bool:
+    """这次预测要不要写进「下一交易日预测」台账。
+
+    默认只留**正式次日预测**：非交易时段生成（锚点就是最近收盘价）、且没有盘中降级。
+
+    ``force`` 是运维显式补跑开关（``KRONOS_NEXT_DAY_LEDGER_FORCE=1``）：清理误写、
+    漏跑、或要立刻补一条留存时用。开启后跳过上面两道守卫，但操作者要显式承担
+    「锚点可能是盘中价」带来的偏差 —— 行里仍然如实记着 as_of_date 与 predicted_at。
+    """
+    if force:
+        return True
+    return not intraday_degraded and not session_in_progress
+
+
 def _warehouse_history_is_fresh(
     frame: Optional[pd.DataFrame],
     *,
@@ -2229,7 +2253,19 @@ class ForecastService:
             #      行内预测价整体偏低 5.9%，作为「次日预测」对照会凭空放大偏离；
             #   2. 旧 ``UNIQUE(stock_code, target_date)`` + ``INSERT OR IGNORE`` 保留首条，
             #      这条盘中行会**挡住**收盘后的正式行（600641 15:04 那次就被丢弃）。
-            if not intraday_degraded and not session_in_progress:
+            force_ledger_write = _env_truthy("KRONOS_NEXT_DAY_LEDGER_FORCE")
+            if _should_retain_next_day_forecast(
+                intraday_degraded=intraday_degraded,
+                session_in_progress=session_in_progress,
+                force=force_ledger_write,
+            ):
+                if force_ledger_write and (intraday_degraded or session_in_progress):
+                    logger.warning(
+                        "[Kronos] 强制留存 %s：锚点 %s（盘中/降级状态被显式忽略，"
+                        "该行会按 predicted_at 留痕，请知悉其锚点可能是盘中价）",
+                        stock_code,
+                        last_ts.strftime("%Y-%m-%d %H:%M:%S") if hasattr(last_ts, "strftime") else last_ts,
+                    )
                 try:
                     from src.services.kronos.next_day_ledger import record_forecast
 
