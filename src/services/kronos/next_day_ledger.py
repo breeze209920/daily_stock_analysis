@@ -427,6 +427,10 @@ def list_recent(
     for r in rows:
         r["max_dev_field"] = _max_dev_field(r)
         r["grade"] = grade_row(r)["grade"]
+        # engine_tier 列是后加的：旧行（列还不存在时写入）都来自 Kronos 主链路，
+        # 这里补成 kronos，回测按来源分组时不会出现一个空的「未知」桶。
+        if not r.get("engine_tier"):
+            r["engine_tier"] = "kronos"
         key = f"{str(r.get('stock_code') or '').strip().upper().split('.')[0]}|{str(r.get('target_date'))[:10]}"
         shown = display.get(key)
         r["display_open"] = shown.get("open") if shown else None
@@ -854,7 +858,7 @@ def run_market_retention(
         conn.close()
 
     started = datetime.now(ZoneInfo("Asia/Shanghai"))
-    written = skipped = failed = 0
+    written = skipped = failed = skipped_unfinished = 0
     target_date = ""
     for index, code in enumerate(codes, start=1):
         try:
@@ -868,6 +872,11 @@ def run_market_retention(
             continue
         target = str(result.get("next_trading_date") or "")[:10]
         target_date = target or target_date
+        market = result.get("market") or _market_of(code)
+        if _anchor_is_unfinished(str(result.get("as_of_date") or ""), market):
+            # 锚点是今天且尚未收盘：盘中快照不留存（与预测主链路同一守卫）
+            skipped_unfinished += 1
+            continue
         if not target or (str(code).strip().upper(), target) in done:
             skipped += 1
             continue
@@ -877,7 +886,7 @@ def run_market_retention(
             as_of_date=result.get("as_of_date"),
             target_date=target,
             summary=result.get("summary") or {},
-            market=result.get("market") or _market_of(code),
+            market=market,
             engine_tier=str(result.get("engine_tier") or result.get("model_type") or "engine"),
         ):
             written += 1
@@ -896,14 +905,15 @@ def run_market_retention(
         "total": len(codes),
         "written": written,
         "skipped": skipped,
+        "skipped_unfinished_anchor": skipped_unfinished,
         "failed": failed,
         "target_date": target_date,
         "engine_tier": "engine",
         "elapsed_seconds": round(elapsed, 1),
     }
     logger.info(
-        "[NDL] 全盘留存完成：%d 只，写入 %d、跳过 %d、失败 %d，目标日 %s，耗时 %.0f 秒",
-        len(codes), written, skipped, failed, target_date or "-", elapsed,
+        "[NDL] 全盘留存完成：%d 只，写入 %d、跳过 %d（其中锚点未收盘 %d）、失败 %d，目标日 %s，耗时 %.0f 秒",
+        len(codes), written, skipped, skipped_unfinished, failed, target_date or "-", elapsed,
     )
     return out
 
@@ -915,6 +925,32 @@ def _market_of(code: str) -> str:
         return get_market_for_stock(code) or "cn"
     except Exception:  # noqa: BLE001
         return "cn"
+
+
+def _anchor_is_unfinished(anchor_day: str, market: str = "cn") -> bool:
+    """锚点是「今天」且今天还没收盘 → 盘中快照，不留存。
+
+    与预测主链路共用同一口径（``_anchor_is_unfinished_today``）：手动在盘中跑全盘时，
+    数据源往往会带出「今天」这根未收盘的 bar，若照写，偏离会被锚点误差污染，
+    还会按「同标的同目标日保留首条」把收盘后的正式行挤掉。
+    """
+    if not anchor_day:
+        return False
+    try:
+        anchor = date.fromisoformat(str(anchor_day)[:10])
+    except Exception:  # noqa: BLE001
+        return False
+    try:
+        from src.core.trading_calendar import get_market_now, infer_market_phase
+        from src.services.kronos.service import _anchor_is_unfinished_today
+
+        now = get_market_now(market or "cn")
+        phase = infer_market_phase(market or "cn", now)
+    except Exception:  # noqa: BLE001 - 没有日历就按当地时间兜底
+        from src.services.kronos.service import _anchor_is_unfinished_today
+
+        now, phase = datetime.now(), None
+    return _anchor_is_unfinished_today(anchor, now, market or "cn", phase)
 
 
 def should_run_market_retention_now() -> tuple[bool, str]:

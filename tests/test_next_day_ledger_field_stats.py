@@ -72,8 +72,9 @@ def test_market_retention_skips_existing_and_tags_engine_tier(tmp_path, monkeypa
             "stock_name": code,
             "engine_tier": "engine",
             "model_type": "engine-v3",
-            "as_of_date": "2026-10-12",
-            "next_trading_date": "2026-10-13",
+            # 锚点用过去的交易日：盘中跑测试时不会被「锚点未收盘」守卫拦下
+            "as_of_date": "2026-10-09",
+            "next_trading_date": "2026-10-12",
             "summary": {
                 "last_close": 10.0,
                 "next_day_open": 10.1,
@@ -94,11 +95,52 @@ def test_market_retention_skips_existing_and_tags_engine_tier(tmp_path, monkeypa
     rows = ndl.list_recent(days=7, limit=50)
     assert {r["stock_code"] for r in rows} == {"600048", "000001", "300750"}
     assert all(r["engine_tier"] == "engine" for r in rows)
-    assert all(r["target_date"] == "2026-10-13" for r in rows)
+    assert all(r["target_date"] == "2026-10-12" for r in rows)
 
     # 再跑一遍：同标的同目标日已存在 → 全部跳过，不覆盖
     second = ndl.run_market_retention(progress_every=0)
     assert second["written"] == 0 and second["skipped"] == 3
+
+
+def test_market_retention_skips_unfinished_anchor(tmp_path, monkeypatch):
+    """盘中手动跑全盘时，锚点未收盘的行不许写入（与预测主链路同一守卫）。"""
+    import sys
+    import types
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "ledger2.db"))
+    monkeypatch.setattr(ndl, "_market_codes", lambda **_: ["600048"])
+    monkeypatch.setattr(ndl, "_anchor_is_unfinished", lambda anchor_day, market="cn": True)
+
+    module = types.ModuleType("src.services.kronos.deterministic")
+    module.deterministic_forecast = lambda code: {
+        "success": True,
+        "stock_name": code,
+        "engine_tier": "engine",
+        "as_of_date": "2026-10-12",
+        "next_trading_date": "2026-10-13",
+        "summary": {"last_close": 10.0, "next_day_close": 10.1},
+    }
+    monkeypatch.setitem(sys.modules, "src.services.kronos.deterministic", module)
+
+    out = ndl.run_market_retention(progress_every=0)
+    assert out["written"] == 0
+    assert out["skipped_unfinished_anchor"] == 1
+    assert ndl.list_recent(days=7, limit=10) == []
+
+
+def test_anchor_is_unfinished_uses_calendar_phase(monkeypatch):
+    """`_anchor_is_unfinished` 走交易日历的时段判定；锚点不是今天就一律放行。"""
+    import datetime as _dt
+
+    from src.core import trading_calendar as cal
+
+    monkeypatch.setattr(cal, "get_market_now", lambda market: _dt.datetime(2026, 10, 12, 11, 37))
+    monkeypatch.setattr(cal, "infer_market_phase", lambda market, now: "lunch_break")
+    assert ndl._anchor_is_unfinished("2026-10-12", "cn") is True
+    assert ndl._anchor_is_unfinished("2026-10-09", "cn") is False
+
+    monkeypatch.setattr(cal, "infer_market_phase", lambda market, now: cal.MarketPhase.POSTMARKET)
+    assert ndl._anchor_is_unfinished("2026-10-12", "cn") is False
 from src.services.quant import next_day_fusion_ledger as fusion_ledger
 
 
