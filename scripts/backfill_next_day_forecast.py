@@ -41,25 +41,19 @@ def main() -> int:
         print("已开启强制留存（KRONOS_NEXT_DAY_LEDGER_FORCE=1）")
 
     from src.services.kronos.next_day_ledger import list_recent
-    from src.services.kronos.service import KronosService
+    from src.services.kronos.service import forecast_service
 
     codes = [item.strip() for item in args.codes.split(",") if item.strip()]
-    service = KronosService()
+    service = forecast_service
     for code in codes:
         print(f"\n=== {code} ===")
         result = service.forecast_klines(code)
         if not result.get("success"):
             print("  预测失败:", result.get("error"))
             continue
-        summary = result.get("summary") or {}
         print(
-            "  预测完成: as_of=%s next=%s 锚点=%s 预测收=%s"
-            % (
-                result.get("as_of_date"),
-                result.get("next_trading_date"),
-                (summary.get("next_day_prediction") or {}).get("anchor_close"),
-                (summary.get("next_day_prediction") or {}).get("close"),
-            )
+            "  预测完成: as_of=%s next=%s"
+            % (result.get("as_of_date"), result.get("next_trading_date"))
         )
         rows = list_recent(code=code, days=7, limit=10) or []
         if not rows:
