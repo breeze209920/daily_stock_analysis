@@ -117,6 +117,13 @@ EXCLUDED_PARTS = {
     "playwright-report",
 }
 
+#: 运行期生成、不该参与对齐的路径（相对仓库根的前缀）。
+#: ``src/data/jiayi_score`` 是「甲乙综合评分」的快照：服务端每次刷新都会重写，
+#: 仓库里那份只是本地副本，天然会对不上（deploy_workspace.py 也把它列为排除目录）。
+RUNTIME_GENERATED_PREFIXES = (
+    "src/data/jiayi_score",
+)
+
 
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -132,6 +139,10 @@ def _sha256_file(path: Path) -> str:
 def _is_excluded(path: Path, root: Path) -> bool:
     relative = path.relative_to(root)
     if any(part in EXCLUDED_PARTS for part in relative.parts):
+        return True
+    relative_posix = relative.as_posix()
+    if any(relative_posix == prefix or relative_posix.startswith(prefix + "/")
+           for prefix in RUNTIME_GENERATED_PREFIXES):
         return True
     return any(
         ".bak" in part
@@ -230,6 +241,7 @@ def collect_remote_files(client: "paramiko.SSHClient") -> dict[str, str]:
         root = pathlib.Path({APP!r})
         paths = json.loads({json.dumps(CODE_PATHS)!r})
         excluded = set(json.loads({json.dumps(sorted(EXCLUDED_PARTS))!r}))
+        runtime_prefixes = tuple(json.loads({json.dumps(list(RUNTIME_GENERATED_PREFIXES))!r}))
         files = []
         for relative in paths:
             source = root / relative
@@ -240,6 +252,10 @@ def collect_remote_files(client: "paramiko.SSHClient") -> dict[str, str]:
         for item in sorted(set(files)):
             relative = item.relative_to(root)
             if any(part in excluded for part in relative.parts):
+                continue
+            relative_posix = relative.as_posix()
+            if any(relative_posix == prefix or relative_posix.startswith(prefix + "/")
+                   for prefix in runtime_prefixes):
                 continue
             if any(".bak" in part for part in relative.parts):
                 continue
