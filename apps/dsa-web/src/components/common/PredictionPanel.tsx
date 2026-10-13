@@ -1916,7 +1916,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         className="mx-5 mb-4"
       />
 
-      {/* ── 近一周「预测 vs 实际」偏离对照（不可修改台账） ────────── */}
+      {/* ── 近一月「预测 vs 实际」偏离对照（不可修改台账） ────────── */}
       {/* 只显示当前浏览个股的台账：全市场数据仍完整留存，这里按 stockCode 过滤，
           避免个股越看越多、列表越撑越高（面板不再被全市场记录堆长）。 */}
       <NextDayForecastHistory code={stockCode} className="mx-5 mb-4" />

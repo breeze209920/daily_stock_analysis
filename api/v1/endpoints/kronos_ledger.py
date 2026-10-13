@@ -4,7 +4,7 @@
 - ``GET /kronos/next-day-history``      近 N 天「预测 vs 实际」对照（含偏离、定级）+ 汇总统计
 - ``GET /kronos/next-day-history.csv``  导出 CSV（utf-8-sig，Excel 可直接打开）
 
-台账本身由 ``src/services/kronos/next_day_ledger.py`` 维护：不可修改、滚动保留一周，
+台账本身由 ``src/services/kronos/next_day_ledger.py`` 维护：不可修改、滚动保留一月，
 目标交易日收盘后由后台自动回测回填真实 OHLC 与偏离。
 """
 
@@ -16,9 +16,9 @@ from src.services.kronos.next_day_ledger import stats as ledger_stats
 router = APIRouter()
 
 
-@router.get("/next-day-history", summary="下一交易日预测 vs 实际（近一周偏离对照）")
+@router.get("/next-day-history", summary="下一交易日预测 vs 实际（近一月偏离对照）")
 async def get_next_day_history(
-    days: int = Query(7, ge=1, le=30, description="回看天数（台账最多保留一周）"),
+    days: int = Query(30, ge=1, le=30, description="回看天数（台账最多保留一月）"),
     code: str = Query("", description="可选：按标的过滤"),
     limit: int = Query(200, ge=1, le=1000, description="返回条数上限"),
 ):
@@ -47,7 +47,7 @@ async def get_next_day_history(
 
 @router.get("/next-day-history.csv", summary="导出下一交易日预测台账 CSV")
 async def export_next_day_history_csv(
-    days: int = Query(7, ge=1, le=30, description="回看天数"),
+    days: int = Query(30, ge=1, le=30, description="回看天数"),
     code: str = Query("", description="可选：按标的过滤"),
 ):
     """导出 CSV 文本（带 BOM），可直接用 Excel/脚本打开做本地分析。"""

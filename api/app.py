@@ -720,7 +720,7 @@ async def app_lifespan(app: FastAPI):
 
     # --- 「下一交易日预测」收盘后回测调度（交易日 18:40 起，每个交易日一次）---
     # 回填真实 OHLC 与逐字段偏离、汇总精度与定级（精准/标准/偏离/错误），
-    # 并导出当日 CSV 快照。台账不可修改、滚动保留一周。
+    # 并导出当日 CSV 快照。台账不可修改、滚动保留一月。
     try:
         from src.services.kronos import next_day_ledger as _next_day_ledger
 

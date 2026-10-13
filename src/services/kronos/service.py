@@ -2274,7 +2274,7 @@ class ForecastService:
             }
             if param_adjustments:
                 summary["inference_param_adjustments"] = param_adjustments
-            # 历史留存（不可修改，滚动保留一周），供日后核对与调参；留存失败绝不能影响预测主链路。
+            # 历史留存（不可修改，滚动保留一月），供日后核对与调参；留存失败绝不能影响预测主链路。
             #
             # 只留「正式次日预测」= 非交易时段生成的（锚点就是最近交易日的收盘价）。
             # 盘中快照不入库，原因有二：

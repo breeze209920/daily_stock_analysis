@@ -347,9 +347,9 @@ export const analysisApi = {
 
   /**
    * 「下一交易日预测」历史留存台账：近 N 天预测 vs 实际对照（含偏离与定级）。
-   * 台账不可修改、滚动保留一周；目标日收盘后由后台自动回填实际值。
+   * 台账不可修改、滚动保留一月；目标日收盘后由后台自动回填实际值。
    */
-  nextDayHistory: async (days = 7, code = ''): Promise<NextDayHistoryPayload> => {
+  nextDayHistory: async (days = 30, code = ''): Promise<NextDayHistoryPayload> => {
     const response = await apiClient.get<Record<string, unknown>>(
       '/api/v1/kronos/next-day-history',
       { params: { days, ...(code ? { code } : {}) } },
@@ -359,7 +359,7 @@ export const analysisApi = {
   },
 
   /** 台账 CSV 下载地址（供 `<a download>` 直接使用）。 */
-  nextDayHistoryCsvUrl: (days = 7, code = ''): string =>
+  nextDayHistoryCsvUrl: (days = 30, code = ''): string =>
     `/api/v1/kronos/next-day-history.csv?days=${days}${code ? `&code=${encodeURIComponent(code)}` : ''}`,
 };
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""「下一交易日预测」历史留存台账（不可修改 + 滚动保留一周 + 偏离核对）。
+"""「下一交易日预测」历史留存台账（不可修改 + 滚动保留一月 + 偏离核对）。
 
 设计要点
 --------
@@ -8,7 +8,7 @@
 2. **不可修改**：预测字段只在首次写入时落库（``UNIQUE(stock_code, target_date)`` +
    ``INSERT OR IGNORE``）；同一标的同一目标日重复生成时**保留首条**，绝不覆盖。
    因此盘中重算不会篡改当日已留存的预测，日后核对的是「当时到底给了什么」。
-3. **滚动保留一周**：写入后自动清理 ``as_of_date`` 早于 N 天（默认 7）的行。
+3. **滚动保留一月**：写入后自动清理 ``as_of_date`` 早于 N 天（默认 30）的行。
 4. **偏离核对**：目标交易日收盘后，从本地仓库 ``warehouse.duckdb`` 回填真实
    OHLC，并计算逐字段偏离（预测−实际）/实际×100，指出偏离最大的字段。
    回填只写 ``actual_*``/``dev_*``，且只在该列尚为空时写一次（二次校验不覆盖）。
@@ -24,8 +24,8 @@ CLI（便于日后核对与调参）::
 
     .venv/bin/python -m src.services.kronos.next_day_ledger verify
     .venv/bin/python -m src.services.kronos.next_day_ledger list --code 600641
-    .venv/bin/python -m src.services.kronos.next_day_ledger stats --days 7
-    .venv/bin/python -m src.services.kronos.next_day_ledger export --days 7
+    .venv/bin/python -m src.services.kronos.next_day_ledger stats --days 30
+    .venv/bin/python -m src.services.kronos.next_day_ledger export --days 30
     .venv/bin/python -m src.services.kronos.next_day_ledger backtest
     .venv/bin/python -m src.services.kronos.next_day_ledger prune
 
@@ -49,8 +49,8 @@ from zoneinfo import ZoneInfo
 
 logger = logging.getLogger("KronosNextDayLedger")
 
-# 保留天数（「最多一周」）与台账文件路径，均可用环境变量覆盖。
-_LEDGER_KEEP_DAYS = int(os.getenv("KRONOS_NEXT_DAY_LEDGER_DAYS", "7") or 7)
+# 保留天数（「最多一月」）与台账文件路径，均可用环境变量覆盖。
+_LEDGER_KEEP_DAYS = int(os.getenv("KRONOS_NEXT_DAY_LEDGER_DAYS", "30") or 30)
 
 # ── 收盘后自动回测的定级阈值（收盘价相对偏离绝对值，%）───────────────────────
 # 精准 / 标准 / 偏离 / 错误 四档；方向反转（预测涨实际跌，或反之）一律判「错误」。
@@ -559,7 +559,7 @@ def verify_pending(*, limit: int = 500) -> int:
 
 
 def prune(*, keep_days: Optional[int] = None, conn: Optional[sqlite3.Connection] = None) -> int:
-    """删除 ``as_of_date`` 早于 N 天的记录（默认 7 天）。返回删除条数。"""
+    """删除 ``as_of_date`` 早于 N 天的记录（默认 30 天）。返回删除条数。"""
     days = _LEDGER_KEEP_DAYS if keep_days is None else int(keep_days)
     if days <= 0:
         return 0

@@ -9,9 +9,9 @@ import {
 } from '../../api/analysis';
 
 /**
- * 「下一交易日预测」历史留存台账：近一周「预测 vs 实际」偏离对照。
+ * 「下一交易日预测」历史留存台账：近一月「预测 vs 实际」偏离对照。
  *
- * 数据来自 `/api/v1/kronos/next-day-history`；台账**不可修改**、滚动保留一周，
+ * 数据来自 `/api/v1/kronos/next-day-history`；台账**不可修改**、滚动保留一月，
  * 目标交易日收盘后由后台自动回填真实 OHLC 与逐字段偏离，并给出定级：
  * 精准（|偏离|≤1%）/ 标准（≤2.5%）/ 偏离（≤5%）/ 错误（>5% 或方向反转）。
  */
@@ -96,18 +96,18 @@ const toneOf = (v?: number | null): string => {
 
 interface Props {
   className?: string;
-  /** 回看天数，默认 7（台账最多保留一周）。 */
+  /** 回看天数，默认 30（台账最多保留一月）。 */
   days?: number;
   /**
    * 只展示该标的的台账（留空 = 全市场）。
    *
-   * 浏览个股时传入当前代码：台账仍然全市场留存（不可修改、保留一周），
+   * 浏览个股时传入当前代码：台账仍然全市场留存（不可修改、保留一月），
    * 只是「看谁的数据」跟着当前个股走，避免个股越看越多、面板被全市场记录越撑越高。
    */
   code?: string;
 }
 
-export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days = 7, code = '' }) => {
+export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days = 30, code = '' }) => {
   const [payload, setPayload] = React.useState<NextDayHistoryPayload | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -156,7 +156,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
       <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-1.5 border-b border-border/40 bg-background/95 px-3 py-2.5 backdrop-blur-sm">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <History className="h-4 w-4 shrink-0 text-primary" />
-          <span className="text-sm font-extrabold tracking-wide text-foreground">近一周预测 vs 实际</span>
+          <span className="text-sm font-extrabold tracking-wide text-foreground">近一月预测 vs 实际</span>
           {stockCode ? (
             <Tooltip content={stockName ? `${stockCode} ${stockName}` : stockCode}>
               <span
