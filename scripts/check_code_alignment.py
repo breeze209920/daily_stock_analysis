@@ -118,9 +118,12 @@ EXCLUDED_PARTS = {
 }
 
 #: 运行期生成、不该参与对齐的路径（相对仓库根的前缀）。
-#: ``src/data/jiayi_score`` 是「甲乙综合评分」的快照：服务端每次刷新都会重写，
-#: 仓库里那份只是本地副本，天然会对不上（deploy_workspace.py 也把它列为排除目录）。
+#: 「甲乙综合评分」快照：2026-10-14 修复 `_root_dir` off-by-one 前落在
+#: ``src/data/jiayi_score``（经 CODE_PATHS 的 ``src`` 被扫描到），修复后改落仓库根
+#: ``data/jiayi_score``（不在 CODE_PATHS 内）。两条都列出：前者兼容尚未重新部署、
+#: 仍写旧路径的服务器；后者显式留痕，避免后续有人把 ``data`` 加进扫描路径时漏排除。
 RUNTIME_GENERATED_PREFIXES = (
+    "data/jiayi_score",
     "src/data/jiayi_score",
 )
 

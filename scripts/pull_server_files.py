@@ -7,7 +7,7 @@
     服务器上，本地看不到也就无法核对。本脚本负责反方向：**按需把线上文件同步到本地**。
 
 默认范围（相对仓库根）
-    docs/eval-baseline、src/data/jiayi_score、data/*.json、data/short_term_review、
+    docs/eval-baseline、data/jiayi_score、data/*.json、data/short_term_review、
     data/recommendation、data/playbook、data/youzi、data/recheck_3d、data/watch、
     data/market_quant，以及三个台账 DB（kronos 次日 / 融合 / 打板概率）。
 
@@ -53,7 +53,7 @@ APP = "/root/daily_stock_analysis"
 
 DEFAULT_PATHS = (
     "docs/eval-baseline",
-    "src/data/jiayi_score",
+    "data/jiayi_score",
     "data/short_term_review",
     "data/recommendation",
     "data/playbook",

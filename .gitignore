@@ -132,4 +132,4 @@ node_modules/
 *.bak_*
 /apps/dsa-web/ios/App/.build/
 # 运行期产物：甲乙评分快照由后台定时重建，不入库、也不随代码发布覆盖线上
-src/data/jiayi_score/
+data/jiayi_score/

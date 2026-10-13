@@ -123,7 +123,10 @@ _refreshing = False
 # ── 路径与快照读写 ────────────────────────────────────────────────────────────
 
 def _root_dir() -> Path:
-    return Path(__file__).resolve().parent.parent.parent
+    # 本文件位于 src/services/quant/，须上溯 4 级才到仓库根；此前只上溯 3 级，
+    # 快照被静默写进 src/data/jiayi_score，与上面 docstring 声明的
+    # data/jiayi_score（与 data/market_quant 同级）不符。
+    return Path(__file__).resolve().parents[3]
 
 
 def snapshot_dir() -> Path:
