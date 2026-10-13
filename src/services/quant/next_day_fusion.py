@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import os
 from typing import Any, Dict, Optional, Sequence
 
 # 融合权重：保守起步，回测后再分 regime 拟合（见 docs/CHANGELOG 或后续报告）。
@@ -24,6 +25,14 @@ FUSION_NEWS_WEIGHT = 0.4
 FUSION_ATR_LAMBDA = 0.3
 # 无新闻/无波动时的最小 ATR 保护，避免修正幅度退化为 0。
 MIN_ATR_PCT = 0.5
+
+# ── 方案 D：面板 ↔ 引擎「相互辅助」融合参数（可用环境变量覆盖，便于回测调教）────
+#: 同向时的面板权重（0=全取引擎，1=全取面板）。
+PANEL_ENGINE_PANEL_WEIGHT = float(os.getenv("JIAYI_FUSION_PANEL_WEIGHT", "0.6"))
+#: 背离判定阈值（|面板收 − 引擎收| / 前收，百分比）。超过即视为「口径背离」。
+PANEL_ENGINE_DIVERGENCE_TOL_PCT = float(os.getenv("JIAYI_FUSION_DIVERGENCE_TOL_PCT", "1.0"))
+#: 背离时以面板为基准向引擎回拉的比例（0=完全不回拉，1=完全取引擎）。
+PANEL_ENGINE_PULL_LAMBDA = float(os.getenv("JIAYI_FUSION_PULL_LAMBDA", "0.3"))
 
 
 def _num(value: Any) -> Optional[float]:
@@ -186,4 +195,122 @@ def fuse_next_day(
             "news": FUSION_NEWS_WEIGHT,
             "atr_lambda": FUSION_ATR_LAMBDA,
         },
+    }
+
+
+def fuse_panel_engine(
+    *,
+    panel: Optional[Dict[str, Any]],
+    engine: Optional[Dict[str, Any]],
+    prev_close: Optional[float],
+    limit_rate: Optional[float] = None,
+    panel_weight: Optional[float] = None,
+    divergence_tol_pct: Optional[float] = None,
+    pull_lambda: Optional[float] = None,
+) -> Dict[str, Any]:
+    """方案 D：Kronos 面板 ↔ 本地引擎四价的「相互辅助」融合（单一权威实现）。
+
+    为什么需要它：两套模型口径独立（面板=Kronos 大模型；引擎=本地确定性引擎，锚定前收），
+    各自的四价都不必相同。方案 D 让二者**互相辅助**，而不是二选一：
+
+    1. **一致性判定**：两档收盘相对前收的涨跌方向是否同号，且
+       ``|面板收 − 引擎收| / 前收`` 是否 ≤ ``divergence_tol_pct``；
+    2. **同向且背离小（aligned）** → 按 ``panel_weight`` 加权平均（双方共同决定，逐价融合）；
+    3. **背离超阈值（divergent）** → 以**面板为基准**向引擎回拉 ``pull_lambda``
+       （``fused = panel − λ·(panel − engine)``），保留高保真面板信息、由引擎做防错护栏；
+    4. 无论走哪支：重排 ``low ≤ open/close ≤ high``，并按该股板块涨跌停
+       ``[prev_close·(1−L), prev_close·(1+L)]`` 裁剪，避免出现物理上不可能的价位。
+
+    返回 ``ok=False``（``reason="missing_panel_or_engine"``）表示两档缺一，调用方不应展示该行。
+    输出字段：
+      - ``fused_open/high/low/close``  相互辅助四价
+      - ``mode``                       ``aligned_weighted`` | ``divergent_panel_pull``
+      - ``consistency``                ``aligned`` | ``divergent``
+      - ``divergence_pct``             收盘背离（百分比，带符号）
+      - ``panel_close_dev_pct`` / ``engine_close_dev_pct``  两档相对前收的涨跌幅
+      - ``per_price_diff``             逐列 |面板−引擎|
+      - ``panel_weight`` / ``pull_lambda`` / ``divergence_tol_pct``  本次使用的参数
+      - ``clipped``                    是否触发涨跌停裁剪
+      - ``base_source``                ``panel_engine_fusion``
+    """
+    p_open = _num((panel or {}).get("open"))
+    p_high = _num((panel or {}).get("high"))
+    p_low = _num((panel or {}).get("low"))
+    p_close = _num((panel or {}).get("close"))
+    e_open = _num((engine or {}).get("open"))
+    e_high = _num((engine or {}).get("high"))
+    e_low = _num((engine or {}).get("low"))
+    e_close = _num((engine or {}).get("close"))
+    if None in (p_open, p_high, p_low, p_close, e_open, e_high, e_low, e_close):
+        return {"ok": False, "reason": "missing_panel_or_engine", "base_source": "none"}
+
+    w = PANEL_ENGINE_PANEL_WEIGHT if panel_weight is None else float(panel_weight)
+    w = max(0.0, min(1.0, w))
+    tol = PANEL_ENGINE_DIVERGENCE_TOL_PCT if divergence_tol_pct is None else float(divergence_tol_pct)
+    lam = PANEL_ENGINE_PULL_LAMBDA if pull_lambda is None else float(pull_lambda)
+    lam = max(0.0, min(1.0, lam))
+
+    base = _num(prev_close) or p_close
+    panel_dev = (p_close / base - 1.0) * 100.0 if base else 0.0
+    engine_dev = (e_close / base - 1.0) * 100.0 if base else 0.0
+    divergence_pct = (p_close - e_close) / base * 100.0 if base else 0.0
+
+    same_direction = (panel_dev >= 0) == (engine_dev >= 0)
+    aligned = same_direction and abs(divergence_pct) <= tol
+    if aligned:
+        mode = "aligned_weighted"
+        fused_open = w * p_open + (1.0 - w) * e_open
+        fused_high = w * p_high + (1.0 - w) * e_high
+        fused_low = w * p_low + (1.0 - w) * e_low
+        fused_close = w * p_close + (1.0 - w) * e_close
+    else:
+        mode = "divergent_panel_pull"
+        fused_open = p_open - lam * (p_open - e_open)
+        fused_high = p_high - lam * (p_high - e_high)
+        fused_low = p_low - lam * (p_low - e_low)
+        fused_close = p_close - lam * (p_close - e_close)
+
+    # 重排四价，保证 low ≤ open/close ≤ high
+    fused_high = max(fused_high, fused_open, fused_close)
+    fused_low = min(fused_low, fused_open, fused_close)
+
+    # 涨跌停裁剪（物理上限），裁剪后再次保持四价有序
+    clipped = False
+    if limit_rate and float(limit_rate) > 0 and base:
+        upper = base * (1.0 + float(limit_rate))
+        lower = base * (1.0 - float(limit_rate))
+
+        def _clip(v: float) -> float:
+            return min(max(v, lower), upper)
+
+        before = (fused_open, fused_high, fused_low, fused_close)
+        fused_open, fused_high, fused_low, fused_close = (_clip(v) for v in before)
+        fused_high = max(fused_high, fused_open, fused_close)
+        fused_low = min(fused_low, fused_open, fused_close)
+        clipped = any(abs(a - b) > 1e-9 for a, b in zip(before, (fused_open, fused_high, fused_low, fused_close)))
+
+    return {
+        "ok": True,
+        "fused_open": round(fused_open, 3),
+        "fused_high": round(fused_high, 3),
+        "fused_low": round(fused_low, 3),
+        "fused_close": round(fused_close, 3),
+        "mode": mode,
+        "consistency": "aligned" if aligned else "divergent",
+        "divergence_pct": round(divergence_pct, 3),
+        "panel_close_dev_pct": round(panel_dev, 3),
+        "engine_close_dev_pct": round(engine_dev, 3),
+        "per_price_diff": {
+            "open": round(abs(p_open - e_open), 3),
+            "high": round(abs(p_high - e_high), 3),
+            "low": round(abs(p_low - e_low), 3),
+            "close": round(abs(p_close - e_close), 3),
+        },
+        "panel_weight": round(w, 4),
+        "pull_lambda": round(lam, 4),
+        "divergence_tol_pct": round(tol, 4),
+        "prev_close": round(base, 4) if base else None,
+        "limit_rate": float(limit_rate) if limit_rate else None,
+        "clipped": clipped,
+        "base_source": "panel_engine_fusion",
     }

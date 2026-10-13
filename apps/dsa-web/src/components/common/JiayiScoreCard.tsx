@@ -2,7 +2,9 @@ import React from 'react';
 import {
   JIAYI_DIMENSION_LABELS,
   JIAYI_DIMENSION_ORDER,
+  type FourPrices,
   type JiayiFundamentals,
+  type JiayiFusedPrediction,
   type JiayiPrediction,
   type JiayiRating,
   type JiayiScoreItem,
@@ -239,16 +241,29 @@ const FOUR_PRICE_CALIBER_TOOLTIP = [
  */
 export const JiayiFourPriceCompare: React.FC<{
   /** 基准行：Kronos 面板（Kronos 大模型）口径四价 */
-  kronos: JiayiPrediction;
+  kronos: FourPrices;
   /** 对照行：本卡自身口径的四价；缺省时只渲染基准行 */
-  own?: JiayiPrediction | null;
+  own?: FourPrices | null;
+  /** 对照行标签；own 无 source 时用它（如融合自带的引擎侧） */
+  ownLabel?: string;
+  /** 相互辅助行：面板 ↔ 引擎融合四价（方案 D）；缺省时不渲染该行 */
+  fused?: JiayiFusedPrediction | null;
   className?: string;
-}> = ({ kronos, own, className = '' }) => {
-  const rows: Array<{ key: string; label: string; prediction: JiayiPrediction; base: boolean; tag: string }> = [
-    { key: 'kronos', label: 'Kronos 面板', prediction: kronos, base: true, tag: '基准' },
+}> = ({ kronos, own, ownLabel, fused, className = '' }) => {
+  const rows: Array<{ key: string; label: string; pricing: FourPrices; base: boolean; tag: string }> = [
+    { key: 'kronos', label: 'Kronos 面板', pricing: kronos, base: true, tag: '基准' },
   ];
   if (own) {
-    rows.push({ key: 'own', label: sourceLabel(own.source), prediction: own, base: false, tag: '兜底' });
+    rows.push({
+      key: 'own',
+      label: ownLabel ?? (own.source ? sourceLabel(own.source) : '本地引擎'),
+      pricing: own,
+      base: false,
+      tag: '兜底',
+    });
+  }
+  if (fused) {
+    rows.push({ key: 'fused', label: '相互辅助结果', pricing: fused, base: false, tag: '融合' });
   }
   return (
     <div
@@ -275,21 +290,37 @@ export const JiayiFourPriceCompare: React.FC<{
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.key} className={cn('border-t border-border/30', row.base && 'bg-violet-500/[0.06]')}>
+            <tr
+              key={row.key}
+              data-testid={`jiayi-compare-row-${row.key}`}
+              className={cn(
+                'border-t border-border/30',
+                row.base && 'bg-violet-500/[0.06]',
+                row.key === 'fused' && 'bg-emerald-500/[0.06]',
+              )}
+            >
               <th scope="row" className="whitespace-nowrap px-2 py-1 text-left font-medium">
-                <span className={row.base ? 'text-violet-500' : 'text-muted-text'}>{row.label}</span>
+                <span
+                  className={cn(
+                    row.base ? 'text-violet-500' : row.key === 'fused' ? 'text-emerald-600' : 'text-muted-text',
+                  )}
+                >
+                  {row.label}
+                </span>
                 <span
                   className={cn(
                     'ml-1 rounded border px-1 py-px text-[9px] font-bold',
                     row.base
                       ? 'border-violet-500/30 bg-violet-500/10 text-violet-500'
-                      : 'border-border/50 bg-background/60 text-muted-text',
+                      : row.key === 'fused'
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600'
+                        : 'border-border/50 bg-background/60 text-muted-text',
                   )}
                 >
                   {row.tag}
                 </span>
               </th>
-              {[row.prediction.open, row.prediction.high, row.prediction.low, row.prediction.close].map(
+              {[row.pricing.open, row.pricing.high, row.pricing.low, row.pricing.close].map(
                 (value, index) => (
                   <td
                     key={FOUR_PRICE_COLUMNS[index]}
@@ -303,6 +334,19 @@ export const JiayiFourPriceCompare: React.FC<{
           ))}
         </tbody>
       </table>
+      {fused ? (
+        <div
+          data-testid="jiayi-compare-fused-note"
+          className="border-t border-border/30 bg-background/40 px-2 py-1 text-[10px] text-muted-text"
+        >
+          {fused.consistency === 'aligned'
+            ? `两档同向 · 按面板 ${Math.round(fused.panelWeight * 100)}% 加权平均`
+            : `两档背离 ${fmtNum(fused.divergencePct)}% · 以面板为基准向引擎回拉 ${Math.round(
+                fused.pullLambda * 100,
+              )}%`}
+          {fused.clipped ? ' · 已按涨跌停裁剪' : ''}
+        </div>
+      ) : null}
     </div>
   );
 };
@@ -367,8 +411,11 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
   const shownClose = item.prediction?.close ?? null;
   // 原始收盘与展示收盘存在差异时，用「展示 / 原始」对照如实呈现（原始为未收缩输出）
   const rawCloseDiffers = rawClose != null && shownClose != null && Math.abs(rawClose - shownClose) >= 0.005;
-  // 本卡四价不是 Kronos 面板口径（即本地引擎兜底）时，并排给出 Kronos 四价供对照
-  const showKronosCompare = kronosPrediction != null && item.prediction?.source !== 'panel';
+  // 本卡四价不是 Kronos 面板口径（即本地引擎兜底）时，并排给出 Kronos 四价供对照。
+  // 若条目自带「面板 ↔ 引擎相互辅助」融合（含两侧原始四价），则无条件渲染三行对照表。
+  const fusedInfo = item.fusedPrediction ?? null;
+  const showKronosCompare =
+    fusedInfo != null || (kronosPrediction != null && item.prediction?.source !== 'panel');
 
   if (compact) {
     return (
@@ -425,8 +472,18 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
 
       <div className="mt-2">
         {showKronosCompare ? (
-          // 两套口径都在：并成一张对照表（Kronos 面板为基准行），别再摆两条裸数字
-          <JiayiFourPriceCompare kronos={kronosPrediction} own={item.prediction} />
+          // 两套口径都在：并成一张对照表（Kronos 面板为基准行），别再摆两条裸数字。
+          fusedInfo ? (
+            // 融合自带两侧原始四价，直接用它渲染三行，不依赖外部传入的 Kronos 对照
+            <JiayiFourPriceCompare
+              kronos={fusedInfo.panel as FourPrices}
+              own={fusedInfo.engine as FourPrices}
+              ownLabel="本地引擎"
+              fused={fusedInfo}
+            />
+          ) : (
+            <JiayiFourPriceCompare kronos={kronosPrediction as JiayiPrediction} own={item.prediction} />
+          )
         ) : (
           <JiayiPredictionLine prediction={item.prediction} />
         )}

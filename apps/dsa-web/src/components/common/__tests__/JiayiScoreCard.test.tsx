@@ -305,6 +305,101 @@ describe('JiayiScoreCard Kronos 四价对照行', () => {
     }
   });
 
+  it('条目带 fusedPrediction 时，对照表追加「相互辅助结果」第三行与归因说明', () => {
+    render(
+      <JiayiScoreCard
+        item={{
+          ...item,
+          prediction: { ...item.prediction!, source: 'engine' },
+          fusedPrediction: {
+            open: 8.957,
+            high: 9.038,
+            low: 8.755,
+            close: 8.863,
+            mode: 'aligned_weighted',
+            consistency: 'aligned',
+            divergencePct: 0.481,
+            panelWeight: 0.6,
+            pullLambda: 0.3,
+            divergenceTolPct: 1.0,
+            perPriceDiff: { open: 0.063, high: 0.087, low: 0.117, close: 0.043 },
+            clipped: false,
+            baseSource: 'panel_engine_fusion',
+            panel: { open: 8.982, high: 9.073, low: 8.802, close: 8.88 },
+            engine: { open: 8.919, high: 8.986, low: 8.685, close: 8.837 },
+          },
+        }}
+        kronosPrediction={kronosPrediction}
+      />,
+    );
+
+    const compare = screen.getByTestId('jiayi-kronos-compare');
+    // 第三行：相互辅助结果（面板 ↔ 引擎融合）
+    expect(within(compare).getByText('相互辅助结果')).toBeInTheDocument();
+    expect(within(compare).getByText('融合')).toBeInTheDocument();
+    for (const value of ['8.96', '9.04', '8.76', '8.86']) {
+      expect(within(compare).getByText(value)).toBeInTheDocument();
+    }
+    // 归因说明：同向 → 按面板权重加权；且排在基准行之后
+    const note = screen.getByTestId('jiayi-compare-fused-note');
+    expect(note).toHaveTextContent('两档同向');
+    expect(note).toHaveTextContent('60%');
+    const text = compare.textContent ?? '';
+    expect(text.indexOf('Kronos 面板')).toBeLessThan(text.indexOf('相互辅助结果'));
+  });
+
+  it('本卡四价已是面板口径、但条目自带融合时，仍用融合两侧渲染三行对照', () => {
+    // 覆盖回归：评分池内条目 prediction.source === 'panel'，此前会走 JiayiPredictionLine 而丢掉融合行
+    render(
+      <JiayiScoreCard
+        item={{
+          ...item,
+          fusedPrediction: {
+            open: 24.948,
+            high: 25.267,
+            low: 24.112,
+            close: 24.275,
+            mode: 'divergent_panel_pull',
+            consistency: 'divergent',
+            divergencePct: -2.639,
+            panelWeight: 0.6,
+            pullLambda: 0.3,
+            divergenceTolPct: 1.0,
+            perPriceDiff: { open: 0.181, high: 0.034, low: 0.119, close: 0.662 },
+            clipped: false,
+            baseSource: 'panel_engine_fusion',
+            panel: { open: 24.894, high: 25.257, low: 24.076, close: 24.076 },
+            engine: { open: 25.075, high: 25.291, low: 24.195, close: 24.738 },
+          },
+        }}
+      />,
+    );
+
+    const compare = screen.getByTestId('jiayi-kronos-compare');
+    expect(within(compare).getByText('Kronos 面板')).toBeInTheDocument();
+    expect(within(compare).getByText('本地引擎')).toBeInTheDocument();
+    expect(within(compare).getByText('相互辅助结果')).toBeInTheDocument();
+    // 融合两侧与融合结果的四价都进表（部分数值重复，用文本包含断言）
+    const tableText = compare.textContent ?? '';
+    for (const value of ['24.89', '25.26', '24.08', '25.07', '25.29', '24.20', '24.74', '24.95', '25.27', '24.11', '24.27']) {
+      expect(tableText).toContain(value);
+    }
+    // 背离分支说明
+    expect(screen.getByTestId('jiayi-compare-fused-note')).toHaveTextContent('两档背离');
+    expect(screen.getByTestId('jiayi-compare-fused-note')).toHaveTextContent('30%');
+  });
+
+  it('无 fusedPrediction 时不渲染相互辅助行', () => {
+    render(
+      <JiayiScoreCard
+        item={{ ...item, prediction: { ...item.prediction!, source: 'engine' } }}
+        kronosPrediction={kronosPrediction}
+      />,
+    );
+    expect(screen.queryByText('相互辅助结果')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('jiayi-compare-fused-note')).not.toBeInTheDocument();
+  });
+
   it('悬停「两套独立模型」可看到两套口径的说明', async () => {
     render(
       <JiayiScoreCard

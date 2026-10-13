@@ -158,6 +158,45 @@ export interface JiayiScoreMeta {
   ratingBands: JiayiRatingBand[];
 }
 
+/**
+ * 最小四价形状：供「四价口径对照」表逐行渲染（Kronos 面板 / 本地引擎 / 相互辅助）。
+ * `source` 可选——融合自带的引擎侧不重复标注来源。
+ */
+export interface FourPrices {
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  source?: 'panel' | 'engine';
+}
+
+/**
+ * 「面板 ↔ 引擎相互辅助」融合四价（方案 D，单一权威实现见后端
+ * `next_day_fusion.fuse_panel_engine`）。两档独立模型口径不同，故四价不必相同；
+ * 此处给出二者互相辅助后的融合结果与归因。
+ */
+export interface JiayiFusedPrediction {
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  /** aligned_weighted = 同向且背离小 → 加权平均；divergent_panel_pull = 背离超阈值 → 面板为主向引擎回拉 */
+  mode: 'aligned_weighted' | 'divergent_panel_pull';
+  consistency: 'aligned' | 'divergent';
+  /** 收盘背离（面板收 − 引擎收）/ 前收，百分比，带符号 */
+  divergencePct: number | null;
+  panelWeight: number;
+  pullLambda: number;
+  divergenceTolPct: number;
+  /** 逐列 |面板 − 引擎| */
+  perPriceDiff: { open: number; high: number; low: number; close: number };
+  /** 是否触发涨跌停裁剪 */
+  clipped: boolean;
+  baseSource: string;
+  panel: { open: number; high: number; low: number; close: number };
+  engine: { open: number; high: number; low: number; close: number };
+}
+
 /** 单只标的的综合评分条目 */
 export interface JiayiScoreItem {
   code: string;
@@ -168,6 +207,11 @@ export interface JiayiScoreItem {
   rating: JiayiRating | null;
   ratingLabel: string;
   prediction: JiayiPrediction | null;
+  /**
+   * 「面板 ↔ 引擎相互辅助」融合四价（方案 D）。
+   * 仅当两档（Kronos 面板 + 本地引擎）同时在场时后端才输出，否则为 null。
+   */
+  fusedPrediction?: JiayiFusedPrediction | null;
   /** 结构化基本面指标；代理口径或快照缺失时为 null */
   fundamentals: JiayiFundamentals | null;
   dimensions: Partial<Record<JiayiDimensionKey, JiayiScoreDimension>>;

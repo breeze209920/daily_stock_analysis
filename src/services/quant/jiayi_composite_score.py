@@ -538,12 +538,17 @@ def _load_fundamentals(codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
 
 # ── 预测四价 ─────────────────────────────────────────────────────────────────
 
-def predict_ohlc(code: str, *, tier: str = "engine") -> Optional[Dict[str, Any]]:
+def predict_ohlc(
+    code: str, *, tier: str = "engine", collect_engine: bool = False
+) -> Optional[Dict[str, Any]]:
     """取某只股票的「甲乙K线分析」次日预测四价。
 
     ``tier="panel"`` 优先走 Kronos 面板口径；失败或 ``tier="engine"`` 时走确定性引擎口径。
     返回 ``{open, high, low, close, prev_close, confidence, prob_up, change_pct, source,
     as_of_date, target_date}``；两档都取不到时返回 ``None``（调用方据此把预测面标为缺失）。
+
+    ``collect_engine=True`` 且主档命中面板时，额外取一次确定性引擎四价并挂到
+    ``out["engine_prices"]``（引擎毫秒级，代价可忽略），供「面板 ↔ 引擎相互辅助」融合使用。
     """
     summary: Optional[Dict[str, Any]] = None
     source = ""
@@ -690,6 +695,38 @@ def predict_ohlc(code: str, *, tier: str = "engine") -> Optional[Dict[str, Any]]
         out["model_raw_high"] = out.get("raw_high") or out.get("high")
         out["model_raw_low"] = out.get("raw_low") or out.get("low")
         out["model_raw_close"] = out.get("raw_close") or out.get("close")
+
+    # 「面板 ↔ 引擎相互辅助」融合需要两档同时在场。主档命中面板时顺带取一次引擎
+    # （毫秒级，代价可忽略）并挂到 engine_prices，供 compose() 输出 fused_prediction。
+    if collect_engine and source == "panel" and "engine_prices" not in out:
+        try:
+            from src.services.kronos.deterministic import deterministic_forecast
+
+            _eres = deterministic_forecast(code, lookback=180, pred_len=3, apply_price_limit=True)
+            _es = (_eres or {}).get("summary") or {}
+
+            def _enum(*keys: str) -> Optional[float]:
+                for _k in keys:
+                    _v = _es.get(_k)
+                    if isinstance(_v, (int, float)) and _v == _v:
+                        return float(_v)
+                return None
+
+            _eo = _enum("next_day_raw_open", "next_day_open")
+            _eh = _enum("next_day_raw_high", "next_day_high")
+            _el = _enum("next_day_raw_low", "next_day_low")
+            _ec = _enum("next_day_raw_close", "next_day_close")
+            if None not in (_eo, _eh, _el, _ec):
+                out["engine_prices"] = {
+                    "open": _eo,
+                    "high": _eh,
+                    "low": _el,
+                    "close": _ec,
+                    "prev_close": _enum("last_close"),
+                    "source": "engine",
+                }
+        except Exception as exc:  # noqa: BLE001 - 引擎取样失败不影响主档
+            logger.info("[JiayiScore] %s 引擎取样失败（不影响面板档）: %s", code, exc)
     return out
 
 
@@ -1240,6 +1277,44 @@ def compose(
         prev_close=(pred or {}).get("prev_close"),
     )
 
+    # ── 方案 D：Kronos 面板 ↔ 本地引擎「相互辅助」融合四价 ────────────────────
+    # 两档（模型原始四价 + 引擎原始四价）齐备时输出；单一权威实现见
+    # ``next_day_fusion.fuse_panel_engine``，前端四价对照表的第三行直接消费它。
+    fused_prediction: Optional[Dict[str, Any]] = None
+    if pred and isinstance(pred.get("engine_prices"), dict):
+        from src.services.quant.next_day_fusion import fuse_panel_engine
+
+        _panel_side = {
+            "open": (pred or {}).get("model_raw_open") or (pred or {}).get("raw_open") or (pred or {}).get("open"),
+            "high": (pred or {}).get("model_raw_high") or (pred or {}).get("raw_high") or (pred or {}).get("high"),
+            "low": (pred or {}).get("model_raw_low") or (pred or {}).get("raw_low") or (pred or {}).get("low"),
+            "close": (pred or {}).get("model_raw_close") or (pred or {}).get("raw_close") or (pred or {}).get("close"),
+        }
+        _fused = fuse_panel_engine(
+            panel=_panel_side,
+            engine=pred.get("engine_prices"),
+            prev_close=(pred or {}).get("prev_close"),
+            limit_rate=limit_rate,
+        )
+        if _fused.get("ok"):
+            fused_prediction = {
+                "open": _fused["fused_open"],
+                "high": _fused["fused_high"],
+                "low": _fused["fused_low"],
+                "close": _fused["fused_close"],
+                "mode": _fused["mode"],
+                "consistency": _fused["consistency"],
+                "divergencePct": _fused["divergence_pct"],
+                "panelWeight": _fused["panel_weight"],
+                "pullLambda": _fused["pull_lambda"],
+                "divergenceTolPct": _fused["divergence_tol_pct"],
+                "perPriceDiff": _fused["per_price_diff"],
+                "clipped": _fused["clipped"],
+                "baseSource": _fused["base_source"],
+                "panel": _panel_side,
+                "engine": pred.get("engine_prices"),
+            }
+
     fundamentals: Optional[Dict[str, Any]] = None
     if fund and not dims_raw["fundamental"].get("proxy"):
         _raw_fund = {
@@ -1264,6 +1339,7 @@ def compose(
         "rating": grade,
         "rating_label": label,
         "prediction": pred_display,
+        "fused_prediction": fused_prediction,
         "fusion": fusion,
         "fundamentals": fundamentals,
         "dimensions": dimensions,
@@ -1535,9 +1611,9 @@ def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
         row = quant_universe.get(code)
         ladder_row = ladder_by_code.get(code)
         tier = "panel" if code in panel_codes else "engine"
-        pred = predict_ohlc(code, tier=tier)
+        pred = predict_ohlc(code, tier=tier, collect_engine=True)
         if pred is None and tier == "panel":
-            pred = predict_ohlc(code, tier="engine")
+            pred = predict_ohlc(code, tier="engine", collect_engine=True)
         if pred is not None and not pred.get("prev_close"):
             # 涨停股当日收盘价即次日前收：量化快照未覆盖该标的时用涨停价兜底
             pred["prev_close"] = (ladder_row or {}).get("price") or (row or {}).get("close")
