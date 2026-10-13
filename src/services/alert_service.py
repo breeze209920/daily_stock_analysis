@@ -42,6 +42,13 @@ from src.services.market_light_alerts import (
     normalize_market_alert_parameters,
 )
 from src.services.market_light_service import normalize_market_alert_region
+from src.services.price_level_alerts import (
+    PRICE_LEVEL_ALERT_TYPES,
+    PriceLevelAlert,
+    evaluate_price_level,
+    normalize_price_level_parameters,
+    threshold_for_price_level,
+)
 from src.services.portfolio_alerts import (
     DRY_RUN_TARGET_TIMEOUT_SECONDS,
     DRY_RUN_TOTAL_TIMEOUT_SECONDS,
@@ -73,7 +80,8 @@ from src.utils.data_processing import safe_json_loads
 from src.utils.sanitize import sanitize_diagnostic_text
 
 LEGACY_RUNTIME_ALERT_TYPES = frozenset({"price_cross", "price_change_percent", "volume_spike"})
-SYMBOL_ALERT_TYPES = LEGACY_RUNTIME_ALERT_TYPES | TECHNICAL_ALERT_TYPES
+# 个股口径 = 传统三类 + 技术指标类 + 关键价位类（低位/高位区间、接近支撑压力，实时价判定）
+SYMBOL_ALERT_TYPES = LEGACY_RUNTIME_ALERT_TYPES | TECHNICAL_ALERT_TYPES | PRICE_LEVEL_ALERT_TYPES
 SUPPORTED_ALERT_TYPES = SYMBOL_ALERT_TYPES | PORTFOLIO_ALERT_TYPES | MARKET_ALERT_TYPES
 SUPPORTED_TARGET_SCOPES = frozenset({"single_symbol", "watchlist", "portfolio_holdings", "portfolio_account", "market"})
 SUPPORTED_SEVERITIES = frozenset({"info", "warning", "critical"})
@@ -217,6 +225,8 @@ class AlertService:
             return await self._evaluate_volume(rule)
         if isinstance(rule, TechnicalIndicatorAlert):
             return await self._evaluate_technical_indicator(rule, daily_cache=daily_cache)
+        if isinstance(rule, PriceLevelAlert):
+            return await self._evaluate_price_level(rule, monitor)
         if isinstance(rule, PortfolioRiskAlert):
             return await asyncio.to_thread(evaluate_portfolio_risk_alert, rule)
         if isinstance(rule, MarketLightAlert):
@@ -370,6 +380,79 @@ class AlertService:
             threshold=threshold,
             data_source="realtime_quote",
             data_timestamp=self._extract_quote_datetime(quote),
+        )
+
+    async def _evaluate_price_level(self, rule: PriceLevelAlert, monitor: EventMonitor) -> Dict[str, Any]:
+        """关键价位提醒（低位/高位区间、接近支撑压力）：实时价判定 + 带趋势说明的触发文案。"""
+        threshold = threshold_for_price_level(
+            {
+                "mode": rule.mode,
+                "low": rule.low,
+                "high": rule.high,
+                "level": rule.level,
+            }
+        )
+        try:
+            quote = await monitor._get_realtime_quote(rule.stock_code)
+        except Exception as exc:
+            return self._evaluation_error(
+                rule, exc, threshold=threshold, data_source="realtime_quote"
+            )
+        if quote is None:
+            return self._not_triggered(
+                rule,
+                None,
+                "No realtime quote available",
+                record_status="skipped",
+                threshold=threshold,
+                data_source="realtime_quote",
+            )
+        price = _read_quote_float(quote, "price")
+        if not price or float(price) <= 0:
+            return self._not_triggered(
+                rule,
+                None,
+                "No valid realtime price available",
+                record_status="skipped",
+                threshold=threshold,
+                data_source="realtime_quote",
+                data_timestamp=self._extract_quote_datetime(quote),
+            )
+        evaluation = evaluate_price_level(
+            rule,
+            price=float(price),
+            prev_close=_read_quote_float(quote, "prev_close"),
+            day_high=_read_quote_float(quote, "high"),
+            day_low=_read_quote_float(quote, "low"),
+            name=str(getattr(quote, "name", "") or ""),
+        )
+        data_timestamp = self._extract_quote_datetime(quote)
+        if evaluation.status == "triggered":
+            return self._triggered(
+                rule,
+                evaluation.observed_value,
+                evaluation.message,
+                threshold=evaluation.threshold,
+                data_source="realtime_quote",
+                data_timestamp=data_timestamp,
+            )
+        if evaluation.status == "degraded":
+            return self._not_triggered(
+                rule,
+                None,
+                evaluation.message,
+                record_status="degraded",
+                threshold=evaluation.threshold,
+                data_source="realtime_quote",
+                data_timestamp=data_timestamp,
+            )
+        return self._not_triggered(
+            rule,
+            evaluation.observed_value,
+            evaluation.message,
+            threshold=evaluation.threshold,
+            data_source="realtime_quote",
+            data_timestamp=data_timestamp,
         )
 
     async def _evaluate_price_change(self, rule: PriceChangeAlert, monitor: EventMonitor) -> Dict[str, Any]:
@@ -695,6 +778,15 @@ class AlertService:
             return abs(float(rule.change_pct))
         if isinstance(rule, TechnicalIndicatorAlert):
             return threshold_for_indicator(rule.alert_type, rule.indicator_params)
+        if isinstance(rule, PriceLevelAlert):
+            return threshold_for_price_level(
+                {
+                    "mode": rule.mode,
+                    "low": rule.low,
+                    "high": rule.high,
+                    "level": rule.level,
+                }
+            )
         if isinstance(rule, PortfolioRiskAlert):
             return None
         if isinstance(rule, MarketLightAlert):
@@ -706,6 +798,8 @@ class AlertService:
     @staticmethod
     def _data_source_for_rule(rule) -> Optional[str]:
         if isinstance(rule, (PriceAlert, PriceChangeAlert)):
+            return "realtime_quote"
+        if isinstance(rule, PriceLevelAlert):
             return "realtime_quote"
         if isinstance(rule, VolumeAlert):
             return "daily_data"
@@ -971,6 +1065,12 @@ class AlertService:
         if alert_type == "volume_spike":
             return {"multiplier": self._positive_float(parameters.get("multiplier"), "multiplier")}
 
+        if alert_type in PRICE_LEVEL_ALERT_TYPES:
+            try:
+                return normalize_price_level_parameters(alert_type, parameters)
+            except ValueError as exc:
+                raise AlertServiceError(str(exc)) from exc
+
         if alert_type in TECHNICAL_ALERT_TYPES:
             try:
                 return normalize_indicator_parameters(alert_type, parameters)
@@ -1138,6 +1238,17 @@ class AlertService:
                 stock_code=data["target"],
                 alert_type=data["alert_type"],
                 indicator_params=parameters,
+                metadata=metadata,
+            )
+        if data["alert_type"] in PRICE_LEVEL_ALERT_TYPES:
+            return PriceLevelAlert(
+                stock_code=data["target"],
+                mode=str(parameters.get("mode") or ""),
+                low=parameters.get("low"),
+                high=parameters.get("high"),
+                level=parameters.get("level"),
+                level_kind=str(parameters.get("level_kind") or "support"),
+                tolerance_pct=float(parameters.get("tolerance_pct") or 0.5),
                 metadata=metadata,
             )
         raise UnsupportedAlertTypeError(f"unsupported alert_type for Alert API: {data['alert_type']}")

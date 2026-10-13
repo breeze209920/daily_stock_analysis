@@ -24,6 +24,53 @@ const GRADE_CHIP: Record<string, string> = {
   错误: 'border-danger/30 bg-danger/10 text-danger',
 };
 
+/** 两组四价的色块：预测 = 主色淡染，实际 = 中性前景淡染，一眼分得开又都压得住。 */
+const PRED_BLOCK = 'bg-primary/[0.12]';
+const ACTUAL_BLOCK = 'bg-foreground/[0.07]';
+const ACTUAL_BLOCK_EDGE = 'border-l border-border/40';
+
+/**
+ * 基准口径徽标：这一行的「预测 OHLC / 偏离 / 定级 / 统计」按哪套四价算。
+ *
+ * 后端 `base_source`：有评分快照的 Kronos 面板档就优先用面板四价（panel）；没有面板档
+ * 的标的退回本行留存口径——kronos（主链路实时推理）/ engine（本地确定性引擎，每夜
+ * 全盘留存）/ fallback（Tier3 兜底）；snapshot 是未标注来源的旧融合档。
+ */
+const BASE_SOURCE_META: Record<string, { label: string; chip: string; tip: string }> = {
+  panel: {
+    label: '面板',
+    chip: 'border-violet-500/30 bg-violet-500/10 text-violet-500',
+    tip: '基准口径：Kronos 面板（评分快照批量生成的四价）。本行的偏离 / 定级 / 统计都按这套值算。',
+  },
+  snapshot: {
+    label: '面板',
+    chip: 'border-violet-500/30 bg-violet-500/10 text-violet-500',
+    tip: '基准口径：评分快照四价（该条融合记录未标注模型来源）。',
+  },
+  kronos: {
+    label: 'Kronos',
+    chip: 'border-sky-500/30 bg-sky-500/10 text-sky-500',
+    tip: '基准口径：Kronos 主链路实时推理（该标的没有评分快照面板档）。',
+  },
+  engine: {
+    label: '引擎',
+    chip: 'border-border/50 bg-background/60 text-muted-text',
+    tip: '基准口径：本地确定性引擎（Tier2，每夜全盘留存口径）。',
+  },
+  fallback: {
+    label: '兜底',
+    chip: 'border-border/50 bg-background/60 text-muted-text',
+    tip: '基准口径：最简兜底模型（Tier3）。',
+  },
+};
+
+/** 表头「口径」列的说明：基准优先面板，没有面板档才退回本行留存口径。 */
+const BASE_SOURCE_HEADER_TIP = [
+  '本行「预测 OHLC / 偏离 / 定级 / 统计」所用的基准口径。',
+  '同一 (标的, 目标日) 上有 Kronos 面板档（评分快照）时优先用面板四价；',
+  '没有面板档的标的退回本行留存口径：Kronos 实时推理 / 本地引擎 / 兜底。',
+].join('');
+
 /** 四价分字段顺序；keys 与后端 fields 的 camelCase 键一致。 */
 const FIELD_ORDER = [
   { key: 'open', label: '开盘' },
@@ -259,36 +306,43 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
 
       {open && items.length > 0 && (
         <div className="mt-2 overflow-x-auto">
-          <table className="w-full min-w-[860px] border-collapse text-[10px]">
+          <table className="w-full min-w-[900px] border-collapse text-[10px]">
             <thead>
               {/* 与上方「下一交易日 预测 OHLC」卡对齐：预测与实际都完整给到 开/高/低/收 */}
               <tr className="text-muted-text">
                 <th rowSpan={2} className="px-1.5 py-1 text-left align-bottom font-semibold">标的</th>
                 <th rowSpan={2} className="px-1.5 py-1 text-left align-bottom font-semibold">目标日</th>
                 <th rowSpan={2} className="px-1.5 py-1 text-right align-bottom font-semibold">前收</th>
-                <th colSpan={4} className="border-b border-border/30 px-1.5 py-1 text-center font-semibold text-primary/90">
+                <th rowSpan={2} className="px-1.5 py-1 text-left align-bottom font-semibold">
+                  <Tooltip content={BASE_SOURCE_HEADER_TIP}>
+                    <span>口径</span>
+                  </Tooltip>
+                </th>
+                <th colSpan={4} className={`border-b border-primary/25 px-1.5 py-1 text-center font-semibold text-primary/90 ${PRED_BLOCK}`}>
                   <Tooltip content="与卡片一致：展示口径（融合后，已按该股板块涨跌停裁剪）。台账同时保留「收缩后」与「模型原始」两套值用于归因；同一目标日重复重算因采样本就会有细微差别。">
                     <span>预测 OHLC</span>
                   </Tooltip>
                 </th>
-                <th colSpan={4} className="border-b border-border/30 px-1.5 py-1 text-center font-semibold">实际 OHLC</th>
+                <th colSpan={4} className={`border-b border-border/40 px-1.5 py-1 text-center font-semibold ${ACTUAL_BLOCK}`}>实际 OHLC</th>
                 <th rowSpan={2} className="px-1.5 py-1 text-right align-bottom font-semibold">偏离</th>
                 <th rowSpan={2} className="px-1.5 py-1 text-left align-bottom font-semibold">偏离最大</th>
                 <th rowSpan={2} className="px-1.5 py-1 text-left align-bottom font-semibold">定级</th>
               </tr>
               <tr className="text-muted-text/80">
-                <th className="px-1.5 py-1 text-right font-medium">开</th>
-                <th className="px-1.5 py-1 text-right font-medium">高</th>
-                <th className="px-1.5 py-1 text-right font-medium">低</th>
-                <th className="px-1.5 py-1 text-right font-medium">收</th>
-                <th className="px-1.5 py-1 text-right font-medium">开</th>
-                <th className="px-1.5 py-1 text-right font-medium">高</th>
-                <th className="px-1.5 py-1 text-right font-medium">低</th>
-                <th className="px-1.5 py-1 text-right font-medium">收</th>
+                <th className={`px-1.5 py-1 text-right font-medium ${PRED_BLOCK}`}>开</th>
+                <th className={`px-1.5 py-1 text-right font-medium ${PRED_BLOCK}`}>高</th>
+                <th className={`px-1.5 py-1 text-right font-medium ${PRED_BLOCK}`}>低</th>
+                <th className={`px-1.5 py-1 text-right font-medium ${PRED_BLOCK}`}>收</th>
+                <th className={`px-1.5 py-1 text-right font-medium ${ACTUAL_BLOCK} ${ACTUAL_BLOCK_EDGE}`}>开</th>
+                <th className={`px-1.5 py-1 text-right font-medium ${ACTUAL_BLOCK}`}>高</th>
+                <th className={`px-1.5 py-1 text-right font-medium ${ACTUAL_BLOCK}`}>低</th>
+                <th className={`px-1.5 py-1 text-right font-medium ${ACTUAL_BLOCK}`}>收</th>
               </tr>
             </thead>
             <tbody>
-              {items.map((it) => (
+              {items.map((it) => {
+                const baseMeta = it.baseSource ? BASE_SOURCE_META[it.baseSource] : undefined;
+                return (
                 <tr key={`${it.stockCode}-${it.targetDate}`} className="border-t border-border/30">
                   <td className="px-1.5 py-1 text-left">
                     <span className="font-mono font-semibold text-foreground/90">{it.stockCode}</span>
@@ -296,14 +350,28 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                   </td>
                   <td className="px-1.5 py-1 text-left font-mono text-muted-text">{it.targetDate}</td>
                   <td className="px-1.5 py-1 text-right font-mono text-muted-text">{fmt(it.anchorClose)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.displayOpen ?? it.predOpen)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.displayHigh ?? it.predHigh)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.displayLow ?? it.predLow)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono font-semibold">{fmt(it.displayClose ?? it.predClose)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.actualOpen)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.actualHigh)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono">{fmt(it.actualLow)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono font-semibold">{fmt(it.actualClose)}</td>
+                  <td className="px-1.5 py-1 text-left">
+                    {baseMeta ? (
+                      <Tooltip content={baseMeta.tip}>
+                        <span
+                          data-testid="base-source-chip"
+                          className={`inline-flex whitespace-nowrap rounded border px-1 py-0.5 text-[9px] font-bold ${baseMeta.chip}`}
+                        >
+                          {baseMeta.label}
+                        </span>
+                      </Tooltip>
+                    ) : (
+                      <span className="text-muted-text">--</span>
+                    )}
+                  </td>
+                  <td className={`px-1.5 py-1 text-right font-mono ${PRED_BLOCK}`}>{fmt(it.displayOpen ?? it.predOpen)}</td>
+                  <td className={`px-1.5 py-1 text-right font-mono ${PRED_BLOCK}`}>{fmt(it.displayHigh ?? it.predHigh)}</td>
+                  <td className={`px-1.5 py-1 text-right font-mono ${PRED_BLOCK}`}>{fmt(it.displayLow ?? it.predLow)}</td>
+                  <td className={`px-1.5 py-1 text-right font-mono font-semibold ${PRED_BLOCK}`}>{fmt(it.displayClose ?? it.predClose)}</td>
+                  <td className={`px-1.5 py-1 text-right font-mono ${ACTUAL_BLOCK} ${ACTUAL_BLOCK_EDGE}`}>{fmt(it.actualOpen)}</td>
+                  <td className={`px-1.5 py-1 text-right font-mono ${ACTUAL_BLOCK}`}>{fmt(it.actualHigh)}</td>
+                  <td className={`px-1.5 py-1 text-right font-mono ${ACTUAL_BLOCK}`}>{fmt(it.actualLow)}</td>
+                  <td className={`px-1.5 py-1 text-right font-mono font-semibold ${ACTUAL_BLOCK}`}>{fmt(it.actualClose)}</td>
                   <td className={`px-1.5 py-1 text-right font-mono font-semibold ${toneOf(it.devClosePct)}`}>
                     {fmtPct(it.devClosePct)}
                   </td>
@@ -318,7 +386,8 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                     )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

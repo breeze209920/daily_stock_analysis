@@ -248,7 +248,7 @@ const HomePage: React.FC = () => {
       { id: 'screening', label: '选股成果' },
       { id: 't0-prediction', label: 'T+0预测' },
       { id: 'quant', label: '量化雷达' },
-      { id: 'fund', label: '模拟盘' },
+      { id: 'fund', label: '模拟-跟随交易' },
     ],
     [],
   );

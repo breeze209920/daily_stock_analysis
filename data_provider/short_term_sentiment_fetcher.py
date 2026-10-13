@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from datetime import datetime
 from typing import Optional
@@ -31,19 +32,53 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_RETRY = 2
 _RETRY_SLEEP = 2.0
+# 单次上游调用的硬上限（秒）。akshare 底层 requests 默认不带超时，
+# 东财接口偶发挂起时会一直阻塞调用线程，这里必须给出上限。
+_CALL_TIMEOUT = 15.0
 
 
 def _latest_trading_date() -> str:
     return datetime.now().strftime("%Y%m%d")
 
 
-def _safe_fetch(fn, *args, retry: int = _DEFAULT_RETRY, **kwargs) -> pd.DataFrame:
+def _call_with_deadline(fn, *args, timeout: float = _CALL_TIMEOUT, **kwargs):
+    """在守护线程中执行上游调用，超时即抛 TimeoutError，避免调用线程被无限占住。"""
+    outcome: dict = {}
+
+    def _target() -> None:
+        try:
+            outcome["value"] = fn(*args, **kwargs)
+        except BaseException as exc:  # noqa: BLE001 - 交由调用方按原有语义处理
+            outcome["error"] = exc
+
+    worker = threading.Thread(
+        target=_target,
+        name=f"short-term-fetch-{getattr(fn, '__name__', 'fn')}",
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise TimeoutError(f"{getattr(fn, '__name__', fn)} 调用超过 {timeout:g}s 未返回")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome.get("value")
+
+
+def _safe_fetch(fn, *args, retry: int = _DEFAULT_RETRY, timeout: float = _CALL_TIMEOUT, **kwargs) -> pd.DataFrame:
     """带重试的安全调用包装器，失败时返回空 DataFrame。"""
     for attempt in range(retry + 1):
         try:
-            result = fn(*args, **kwargs)
+            result = _call_with_deadline(fn, *args, timeout=timeout, **kwargs)
             if isinstance(result, pd.DataFrame):
                 return result
+            return pd.DataFrame()
+        except TimeoutError as exc:
+            # 上游已经卡住，重试只会继续占用线程；直接 fail-open。
+            logger.error(
+                "short_term_fetcher: %s 调用超过 %.1fs 未返回，放弃本轮抓取: %s",
+                getattr(fn, "__name__", str(fn)), timeout, exc,
+            )
             return pd.DataFrame()
         except Exception as exc:
             if attempt < retry:

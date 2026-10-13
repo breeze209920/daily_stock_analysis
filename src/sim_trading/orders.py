@@ -283,7 +283,8 @@ class SimOrderService:
                 limit_price=limit,
                 reference_price=to_money(price),
                 status="pending",
-                source=source if source in {"auto", "manual"} else "manual",
+                # auto=自动操盘 / manual=人工 / follow=跟随清单（三者共用同一撮合链路）
+                source=source if source in {"auto", "manual", "follow"} else "manual",
                 strategy_id=strategy_id,
                 reason=(reason or "")[:255],
             )

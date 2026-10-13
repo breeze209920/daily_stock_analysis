@@ -295,6 +295,9 @@ def display_by_target(*, days: Optional[int] = None) -> Dict[str, Dict[str, Any]
 
     面板/卡片显示的就是这一套；次日预测台账据此把「留存」对齐到「展示」，
     同时继续保留 ``model_raw_*`` / ``calibrated_*`` 做三线对照。
+
+    同时透出 ``source``（该条融合预测的口径：panel = Kronos 面板 / engine = 本地引擎），
+    供台账把「基准口径」标注清楚，而不是只知道它来自融合台账。
     """
     days = _KEEP_DAYS if days is None else int(days)
     cutoff = (date.today() - timedelta(days=days)).isoformat()
@@ -302,7 +305,8 @@ def display_by_target(*, days: Optional[int] = None) -> Dict[str, Dict[str, Any]
     try:
         rows = conn.execute(
             """
-            SELECT stock_code, target_date, fused_open, fused_high, fused_low, fused_close
+            SELECT stock_code, target_date, source,
+                   fused_open, fused_high, fused_low, fused_close
             FROM next_day_fusion
             WHERE as_of_date >= ? AND fused_close IS NOT NULL
             """,
@@ -318,6 +322,7 @@ def display_by_target(*, days: Optional[int] = None) -> Dict[str, Dict[str, Any]
             "high": r["fused_high"],
             "low": r["fused_low"],
             "close": r["fused_close"],
+            "source": r["source"],
         }
     return out
 

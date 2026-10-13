@@ -77,6 +77,14 @@ vi.mock('../../../utils/t0WatchlistSignal', () => ({
   calcT0WatchlistSignal: calcSignalMock,
 }));
 
+// 「模拟盘」页签里挂着跟随交易清单：本用例只测资金管理面板本身，子面板用替身，
+// 避免把 Router / 走势图抽屉等无关依赖拖进本测试（该子面板有独立测试文件）。
+vi.mock('../../sim/SimFollowPanel', () => ({
+  SimFollowPanel: ({ accountId }: { accountId: number | null }) => (
+    <div data-testid="sim-follow-panel">{accountId ?? 'none'}</div>
+  ),
+}));
+
 vi.mock('../../../utils/brokerBridge', () => ({
   getTradeBridge: () => ({
     channel: 'tonghuashun',

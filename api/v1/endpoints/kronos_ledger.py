@@ -27,6 +27,11 @@ async def get_next_day_history(
     每条记录含：预测 OHLC（收缩后）与模型原始 OHLC、区间上下界、置信度、
     实际 OHLC（未收盘前为 null）、逐字段偏离%、偏离最大字段、以及**定级**
     （精准 / 标准 / 偏离 / 错误）。
+
+    对比基准为「面板四价优先」：同一 (标的, 目标日) 有评分快照的面板档时，``base_*``
+    （以及偏离 / 定级 / 统计）取面板四价，``base_source`` 标记为 panel；没有面板档的
+    标的退回本行留存口径（``base_source`` = kronos / engine / fallback）。原始留存列
+    （``pred_*`` / ``model_raw_*``）仍完整返回，供逐层归因与按来源分组。
     """
     items = list_recent(code=code or None, days=days, limit=limit)
     return {

@@ -16,6 +16,7 @@ import { DataTooltipProvider } from './components/common/DataTooltipProvider';
 import { TodayRecommendWidget } from './components/dashboard/TodayRecommendWidget';
 import { RobotFloatingWidget } from './components/robot/RobotFloatingWidget';
 import { WeightTrendLogFloatingWidget } from './components/floating/WeightTrendLogFloatingWidget';
+import { PriceAlertWatcher } from './components/alerts/PriceAlertWatcher';
 import { WebBrowserDeviceNotice } from './components/tasks/WebBrowserDeviceNotice';
 import { useSyncManager } from './hooks/useSyncManager';
 import { useActivityTracker } from './hooks/useActivityTracker';
@@ -197,6 +198,8 @@ const App: React.FC = () => {
           <AuthAwareWidget>
             <RobotFloatingWidget />
             <WeightTrendLogFloatingWidget />
+            {/* 智能提醒：新的个股价位信号以醒目弹窗即时推送（见 PriceAlertWatcher 的去重与静音策略） */}
+            <PriceAlertWatcher />
           </AuthAwareWidget>
           <AppContent />
         </AuthProvider>

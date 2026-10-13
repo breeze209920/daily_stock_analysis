@@ -2111,7 +2111,7 @@ describe('HomePage', () => {
     expect(screen.queryByRole('tab', { name: /^大盘复盘$/ })).not.toBeInTheDocument();
 
     // 保留的 TAB 仍在
-    for (const name of [/开盘前研判/, /行业势力图/, /选股成果/, /T\+0监控/, /T\+0预测/, /量化雷达/, /模拟盘/]) {
+    for (const name of [/开盘前研判/, /行业势力图/, /选股成果/, /T\+0监控/, /T\+0预测/, /量化雷达/, /模拟-跟随交易/]) {
       expect(screen.getByRole('tab', { name })).toBeInTheDocument();
     }
   });

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Optional
 
@@ -30,6 +31,10 @@ from api.v1.schemas.sim import (
     SimCashAdjustRequest,
     SimCashLedgerItem,
     SimEquityCurveResponse,
+    SimFollowExecuteResponse,
+    SimFollowPlanItem,
+    SimFollowPlanListResponse,
+    SimFollowRequest,
     SimInterventionItem,
     SimInterventionReport,
     SimOrderCreateRequest,
@@ -55,6 +60,7 @@ from src.sim_trading.exit_policy import (
     DEFAULT_TRAILING_DRAWDOWN_PCT,
     DEFAULT_TRAILING_TRIGGER_PCT,
 )
+from src.sim_trading.follow_plans import FollowPlanService
 from src.sim_trading.orders import SimOrderService
 from src.sim_trading.param_tuning import MIN_IMPROVEMENT_PCT, SimParamTuner
 from src.sim_trading.performance import SimPerformanceService
@@ -844,6 +850,76 @@ async def settle_orders(account_id: int, actor=Depends(require_platform_user)) -
     except SimAccountError as exc:
         _raise(exc)
         raise
+
+
+# ── 跟随交易清单（预设参数 → 确认弹窗 → 一键跟随 → 次日自动卖出）───────────────
+@router.get("/accounts/{account_id}/follow-plans", response_model=SimFollowPlanListResponse)
+async def list_follow_plans(
+    account_id: int,
+    limit: int = Query(8, ge=1, le=20, description="清单条数上限"),
+    actor=Depends(require_platform_user),
+) -> SimFollowPlanListResponse:
+    """跟随清单：每只标的的完整预设参数（买入价/数量/卖出价/防守位/逻辑/风险）+ 我的跟随状态。
+
+    取候选要走一遍预测链路，放线程池里跑，避免阻塞事件循环。
+    """
+    try:
+        payload = await asyncio.to_thread(
+            FollowPlanService().list_plans,
+            account_id=account_id,
+            user_id=int(actor.id),
+            limit=limit,
+        )
+    except SimAccountError as exc:
+        _raise(exc)
+        raise
+    return SimFollowPlanListResponse(**payload)
+
+
+@router.post("/accounts/{account_id}/follow-plans/follow", response_model=SimFollowExecuteResponse)
+async def follow_plan(
+    account_id: int,
+    body: SimFollowRequest,
+    actor=Depends(require_platform_user),
+) -> SimFollowExecuteResponse:
+    """一键确认跟随：服务端重算并冻结预设参数 → 下买入限价单 → 次一交易日自动挂卖单。"""
+    try:
+        result = await asyncio.to_thread(
+            FollowPlanService().follow,
+            account_id=account_id,
+            user_id=int(actor.id),
+            symbol=body.symbol,
+            quantity=body.quantity,
+        )
+    except SimAccountError as exc:
+        _raise(exc)
+        raise
+    return SimFollowExecuteResponse(
+        plan=SimFollowPlanItem(**result["plan"]),
+        order=SimOrderItem(**result["order"]),
+    )
+
+
+@router.post(
+    "/accounts/{account_id}/follow-plans/{plan_id}/cancel", response_model=SimFollowPlanItem
+)
+async def cancel_follow_plan(
+    account_id: int,
+    plan_id: int,
+    actor=Depends(require_platform_user),
+) -> SimFollowPlanItem:
+    """取消跟随：撤掉未成交的挂单，并把计划标记为已取消。"""
+    try:
+        row = await asyncio.to_thread(
+            FollowPlanService().cancel,
+            account_id=account_id,
+            user_id=int(actor.id),
+            plan_id=plan_id,
+        )
+    except SimAccountError as exc:
+        _raise(exc)
+        raise
+    return SimFollowPlanItem(**row)
 
 
 @router.get("/accounts/{account_id}/trades", response_model=list[SimTradeItem])

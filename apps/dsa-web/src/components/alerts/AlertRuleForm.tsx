@@ -33,6 +33,7 @@ import { Button, Card, Checkbox, Input, Select } from '../common';
 
 const SYMBOL_ALERT_TYPE_OPTIONS = [
   { value: 'price_cross', label: '价格突破' },
+  { value: 'price_level', label: '关键价位（低位/高位区间、接近支撑压力）' },
   { value: 'price_change_percent', label: '涨跌幅' },
   { value: 'volume_spike', label: '成交量放大' },
   { value: 'ma_price_cross', label: '价格均线穿越' },
@@ -52,6 +53,14 @@ const PORTFOLIO_ALERT_TYPE_OPTIONS = [
 const MARKET_ALERT_TYPE_OPTIONS = [
   { value: 'market_light_status', label: '大盘红绿灯状态' },
   { value: 'market_light_score_drop', label: '大盘红绿灯分数下降' },
+];
+
+/** 关键价位提醒的四种口径：低位/高位区间进入 + 接近支撑/接近压力。 */
+const PRICE_LEVEL_MODE_OPTIONS = [
+  { value: 'low_zone', label: '进入低位区间（抄底提示）' },
+  { value: 'high_zone', label: '进入高位区间（兑现提示）' },
+  { value: 'near_support', label: '接近支撑位（回踩提示）' },
+  { value: 'near_resistance', label: '接近压力位（冲高提示）' },
 ];
 
 const TARGET_SCOPE_OPTIONS = [
@@ -155,6 +164,11 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
   const [dPeriod, setDPeriod] = useState('3');
   const [marketLightStatuses, setMarketLightStatuses] = useState<MarketLightStatus[]>(['red', 'yellow']);
   const [minDrop, setMinDrop] = useState('10');
+  const [levelMode, setLevelMode] = useState('low_zone');
+  const [zoneLow, setZoneLow] = useState('');
+  const [zoneHigh, setZoneHigh] = useState('');
+  const [keyLevel, setKeyLevel] = useState('');
+  const [keyTolerance, setKeyTolerance] = useState('0.5');
   const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -189,6 +203,12 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
     if (nextType === 'price_cross') {
       setPriceDirection('above');
       setPrice('');
+    } else if (nextType === 'price_level') {
+      setLevelMode('low_zone');
+      setZoneLow('');
+      setZoneHigh('');
+      setKeyLevel('');
+      setKeyTolerance('0.5');
     } else if (nextType === 'price_change_percent') {
       setChangeDirection('up');
       setChangePct('');
@@ -291,6 +311,31 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
       const parsedChangePct = parsePositiveNumber(changePct, text.changePctThreshold);
       if (parsedChangePct == null) return null;
       return { direction: changeDirection, changePct: parsedChangePct };
+    }
+    if (alertType === 'price_level') {
+      if (levelMode === 'low_zone' || levelMode === 'high_zone') {
+        const parsedLow = parsePositiveNumber(zoneLow, text.priceThreshold);
+        const parsedHigh = parsePositiveNumber(zoneHigh, text.priceThreshold);
+        if (parsedLow == null || parsedHigh == null) return null;
+        if (parsedLow === parsedHigh) {
+          setFormError('区间上下沿不能相同');
+          return null;
+        }
+        return { mode: levelMode, low: parsedLow, high: parsedHigh };
+      }
+      const parsedLevel = parsePositiveNumber(keyLevel, text.priceThreshold);
+      const parsedTolerance = parseFiniteNumber(keyTolerance, '容差百分比');
+      if (parsedLevel == null || parsedTolerance == null) return null;
+      if (parsedTolerance <= 0 || parsedTolerance > 10) {
+        setFormError('容差百分比需在 0~10 之间（如 0.5 表示关键位 ±0.5%）');
+        return null;
+      }
+      return {
+        mode: 'near_level',
+        level: parsedLevel,
+        levelKind: levelMode === 'near_resistance' ? 'resistance' : 'support',
+        tolerancePct: parsedTolerance,
+      };
     }
     if (alertType === 'volume_spike') {
       const parsedMultiplier = parsePositiveNumber(multiplier, text.volumeMultiplier);
@@ -525,6 +570,67 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
               onChange={(event) => setPrice(event.target.value)}
               disabled={isSubmitting}
             />
+          </div>
+        ) : null}
+
+        {alertType === 'price_level' ? (
+          <div className="space-y-4">
+            <Select
+              label="提醒口径"
+              value={levelMode}
+              options={PRICE_LEVEL_MODE_OPTIONS}
+              disabled={isSubmitting}
+              onChange={(value) => setLevelMode(value)}
+            />
+            {levelMode === 'low_zone' || levelMode === 'high_zone' ? (
+              <div className="grid gap-4 md:grid-cols-2">
+                <Input
+                  label="区间下沿"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={zoneLow}
+                  onChange={(event) => setZoneLow(event.target.value)}
+                  disabled={isSubmitting}
+                />
+                <Input
+                  label="区间上沿"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={zoneHigh}
+                  onChange={(event) => setZoneHigh(event.target.value)}
+                  disabled={isSubmitting}
+                />
+              </div>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2">
+                <Input
+                  label={levelMode === 'near_resistance' ? '压力位价格' : '支撑位价格'}
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={keyLevel}
+                  onChange={(event) => setKeyLevel(event.target.value)}
+                  disabled={isSubmitting}
+                />
+                <Input
+                  label="容差（%）"
+                  type="number"
+                  min="0.05"
+                  max="10"
+                  step="0.05"
+                  value={keyTolerance}
+                  onChange={(event) => setKeyTolerance(event.target.value)}
+                  disabled={isSubmitting}
+                />
+              </div>
+            )}
+            <p className="text-xs leading-5 text-muted-text">
+              {levelMode === 'low_zone' || levelMode === 'high_zone'
+                ? '价格进入该区间即提醒（实时价判定，盘中到达即刻触发）。'
+                : '价格进入关键位容差带即提醒：接近支撑 = 支撑位上方 0~容差；接近压力 = 压力位下方 0~容差。'}
+            </p>
           </div>
         ) : null}
 

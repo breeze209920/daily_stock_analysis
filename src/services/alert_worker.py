@@ -8,6 +8,8 @@ import hashlib
 import json
 from src.utils.data_processing import safe_json_loads
 import logging
+import os
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -51,6 +53,68 @@ ALERT_WORKER_FINGERPRINT_TTL_SECONDS = 24 * 60 * 60
 DEFAULT_DB_ALERT_COOLDOWN_SECONDS = 24 * 60 * 60
 ALERT_WORKER_RULE_LIMIT = 1000
 WRITABLE_TRIGGER_STATUSES = frozenset({"triggered", "skipped", "degraded", "failed"})
+
+#: API 进程内的告警评测线程（单实例）
+_ALERT_WORKER_THREAD: Optional[threading.Thread] = None
+_ALERT_WORKER_STOP = threading.Event()
+_ALERT_WORKER_LOCK = threading.Lock()
+
+
+def is_alert_worker_enabled() -> bool:
+    """评测线程开关：默认关闭，避免未配置就产生后台取数与通知。"""
+    return str(os.getenv("AGENT_EVENT_MONITOR_ENABLED", "false")).strip().lower() == "true"
+
+
+def _alert_worker_interval_seconds() -> float:
+    try:
+        minutes = float(os.getenv("AGENT_EVENT_MONITOR_INTERVAL_MINUTES", "5") or 5)
+    except (TypeError, ValueError):
+        minutes = 5.0
+    return max(60.0, minutes * 60.0)
+
+
+def start_alert_worker() -> Optional[threading.Thread]:
+    """在 API 进程内启动告警评测线程（守护线程、单实例、自愈）。
+
+    背景：告警中心的评测规则原先只在 ``main.py --schedule`` 里注册，而线上服务以
+    ``main.py --serve-only`` 运行 —— 结果是「规则建得出来、却从来没有人评测，
+    提醒永远不触发」。这里把评测循环补进 API 进程（与模拟盘盯盘、新股提醒同一模式），
+    由 ``AGENT_EVENT_MONITOR_ENABLED`` 控制开关；未启用时直接返回 None，不产生任何后台行为。
+
+    每轮读一次持久化 active rules（规则改动无需重启即可生效），失败自愈不中断。
+    """
+    if not is_alert_worker_enabled():
+        logger.info("[AlertWorker] 未启用（AGENT_EVENT_MONITOR_ENABLED != true），跳过后台评测线程")
+        return None
+
+    global _ALERT_WORKER_THREAD
+    with _ALERT_WORKER_LOCK:
+        if _ALERT_WORKER_THREAD is not None and _ALERT_WORKER_THREAD.is_alive():
+            return _ALERT_WORKER_THREAD
+        interval = _alert_worker_interval_seconds()
+        _ALERT_WORKER_STOP.clear()
+
+        def _loop() -> None:
+            worker = AlertWorker(price_debounce_count=3)
+            while not _ALERT_WORKER_STOP.is_set():
+                try:
+                    stats = worker.run_once() or {}
+                    logger.info(
+                        "[AlertWorker] 评测完成：规则 %s 条，触发 %s，冷却抑制 %s",
+                        stats.get("rules", stats.get("evaluated", "-")),
+                        stats.get("triggered", stats.get("triggered_count", "-")),
+                        stats.get("cooldown_suppressed", "-"),
+                    )
+                except Exception as exc:  # noqa: BLE001 - 后台线程必须自愈
+                    logger.warning("[AlertWorker] 评测轮次失败: %s", exc)
+                _ALERT_WORKER_STOP.wait(interval)
+
+        _ALERT_WORKER_THREAD = threading.Thread(
+            target=_loop, daemon=True, name="alert-worker"
+        )
+        _ALERT_WORKER_THREAD.start()
+        logger.info("[AlertWorker] 后台评测线程已启动，间隔 %.0f 分钟", interval / 60.0)
+        return _ALERT_WORKER_THREAD
 
 
 @dataclass

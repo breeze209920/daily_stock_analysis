@@ -409,6 +409,105 @@ class SimAutoRunResponse(BaseModel):
     equity: dict[str, Any] = Field(default_factory=dict)
 
 
+class SimFollowPreset(BaseModel):
+    """跟随清单里一只标的的完整预设参数（全部由服务端算好，前端只展示/确认）。"""
+
+    symbol: str
+    name: str = ""
+    close: float = 0.0
+    buy_price: float = 0.0
+    buy_quantity: float = 0.0
+    buy_amount: float = 0.0
+    sell_price: float = 0.0
+    sell_amount: float = 0.0
+    expected_profit_amount: float = 0.0
+    expected_profit_pct: float = 0.0
+    stop_price: float = 0.0
+    pred_low: float = 0.0
+    pred_high: float = 0.0
+    pred_source: str = ""
+    pred_source_label: str = ""
+    score: float = 0.0
+    entry_score: float = 0.0
+    entry_label: str = ""
+    entry_reasons: list[str] = Field(default_factory=list)
+    probability_pct: float = 0.0
+    risk_reward_ratio: float = 0.0
+    trend_score: float = 0.0
+    amplitude_pct: float = 0.0
+    turnover_rate: float = 0.0
+    change_pct: float = 0.0
+    grade: str = ""
+    logic: str = ""
+    risk: str = ""
+    lot_size: int = 100
+    budget: float = 0.0
+    budget_pct: float = 0.0
+    generated_at: str = ""
+    # 该标的是否已经被本账户跟随（含状态），供清单禁用按钮
+    followed: Optional[dict[str, Any]] = None
+    followed_status: Optional[str] = None
+    followed_status_label: Optional[str] = None
+
+
+class SimFollowPlanItem(BaseModel):
+    """已跟随的计划记录（含跟随那一刻冻结的预设参数）。"""
+
+    id: int
+    account_id: int
+    symbol: str
+    name: str = ""
+    status: str
+    status_label: str = ""
+    buy_price: float = 0.0
+    buy_quantity: float = 0.0
+    sell_price: float = 0.0
+    stop_price: float = 0.0
+    buy_target_date: str = ""
+    sell_target_date: str = ""
+    source: str = ""
+    source_label: str = ""
+    buy_order_id: Optional[int] = None
+    sell_order_id: Optional[int] = None
+    filled_buy_price: float = 0.0
+    filled_sell_price: float = 0.0
+    realized_pnl: float = 0.0
+    closed_at: Optional[str] = None
+    note: str = ""
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    preset: dict[str, Any] = Field(default_factory=dict)
+
+
+class SimFollowPlanListResponse(BaseModel):
+    account_id: int
+    generated_at: str = ""
+    trade_date: str = ""
+    data_source: str = ""
+    budget_per_plan: float = 0.0
+    budget_pct: float = 0.0
+    lot_size: int = 100
+    stop_loss_pct: float = 0.0
+    tolerance_pct: float = 0.0
+    equity: dict[str, Any] = Field(default_factory=dict)
+    plans: list[SimFollowPreset] = Field(default_factory=list)
+    followed: list[SimFollowPlanItem] = Field(default_factory=list)
+
+
+class SimFollowRequest(BaseModel):
+    """一键跟随：只允许微调数量（手数取整），价格一律用服务端预设值。"""
+
+    symbol: str = Field(..., min_length=1, max_length=32)
+    quantity: Optional[float] = Field(None, gt=0)
+
+
+class SimFollowExecuteResponse(BaseModel):
+    """跟随执行结果：冻结后的计划 + 刚下出的买入委托。"""
+
+    plan: SimFollowPlanItem
+    order: SimOrderItem
+
+
 class SimAutoLogItem(BaseModel):
     """一轮自动操盘的完整决策日志，可回放选股、信号、下单与权益结果。"""
 

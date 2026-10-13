@@ -1005,4 +1005,72 @@ describe('PredictionPanel', () => {
     // 实时那份的开盘价不应再出现在面板里
     expect(within(strip).queryByText('1828.00')).toBeNull();
   });
+
+  it('keeps the Kronos four prices for an engine-fallback score snapshot and pairs them on the score card', async () => {
+    // 未入选评分池的个股只拿到「全量四价」兜底档（本地确定性引擎）：K 线预测卡必须给
+    // Kronos 四价，引擎那组改在「甲乙综合评分」卡里并排对照，收盘后才能三方核对。
+    getStocksMock.mockResolvedValue({
+      items: {
+        '600519': {
+          code: '600519',
+          name: '贵州茅台',
+          tradeDate: '2026-08-07',
+          compositeScore: null,
+          rating: null,
+          ratingLabel: '全量四价 · 未评分',
+          prediction: {
+            open: 1835,
+            high: 1860,
+            low: 1810,
+            close: 1845,
+            prevClose: 1824.5,
+            source: 'engine',
+            note: '全量个股四价：确定性引擎（未入选评分池，仅供四价参考）',
+          },
+          dimensions: {},
+          weightsUsed: {},
+          missingDimensions: [],
+          missingLabels: [],
+          reasons: [],
+        },
+      },
+      missing: [],
+      meta: {
+        available: true,
+        generatedAt: '2026-08-07T15:30:00+08:00',
+        tradeDate: '2026-08-07',
+        counts: {},
+        ttlSeconds: 600,
+        weights: {},
+        ratingBands: [],
+      },
+    });
+    forecastMock.mockResolvedValue(makeResponse({ engineTier: 'kronos' }));
+
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <PredictionPanel stockCode="600519" />
+      </SWRConfig>,
+    );
+
+    // 面板保持实时 Kronos 四价（开 1828 / 高 1885 / 低 1815 / 收 1880），不被引擎兜底覆盖
+    const strip = await screen.findByTestId('kronos-next-day-strip');
+    await waitFor(() => expect(within(strip).getByText('1828.00')).toBeInTheDocument());
+    expect(within(strip).getByText('1880.00')).toBeInTheDocument();
+    expect(within(strip).getByText('1885.00')).toBeInTheDocument();
+    expect(within(strip).getByText('1815.00')).toBeInTheDocument();
+    expect(within(strip).queryByText('1835.00')).toBeNull();
+    expect(within(strip).getByText('Kronos 模型')).toBeInTheDocument();
+
+    // 评分卡：引擎那一行为主，Kronos 四价并排对照
+    const scoreCard = await screen.findByTestId('jiayi-score-card');
+    await waitFor(() => expect(within(scoreCard).getByText('本地引擎')).toBeInTheDocument());
+    const compare = within(scoreCard).getByTestId('jiayi-kronos-compare');
+    expect(within(compare).getByText('1828.00')).toBeInTheDocument();
+    expect(within(compare).getByText('1880.00')).toBeInTheDocument();
+    expect(within(compare).getByText('Kronos 面板')).toBeInTheDocument();
+    // 引擎四价仍在本卡主行（1835 / 1845）
+    expect(within(scoreCard).getByText('1835.00')).toBeInTheDocument();
+    expect(within(scoreCard).getByText('1845.00')).toBeInTheDocument();
+  });
 });

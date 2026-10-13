@@ -89,6 +89,16 @@ class SimAutoScheduler:
         from src.sim_trading.auto_trader import SimAutoTrader
         from src.sim_trading.t0_auto import SimT0Trader
 
+        # 跟随交易清单：与自动操盘是否开启无关，每个 tick 都推进一次
+        # （同步成交状态 → 到点挂次日卖单 → 过期作废），失败不影响自动操盘。
+        follow_result: dict[str, Any] = {}
+        try:
+            from src.sim_trading.follow_plans import sweep_due_sells
+
+            follow_result = sweep_due_sells()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[sim_scheduler] follow plan sweep failed: %s", exc)
+
         account_ids = SimAccountService().list_auto_accounts()
         results: list[dict[str, Any]] = []
         trader = SimAutoTrader()
@@ -116,7 +126,11 @@ class SimAutoScheduler:
             finally:
                 self._release(account_id)
 
-        self._last_result = {"accounts": len(account_ids), "results": results}
+        self._last_result = {
+            "accounts": len(account_ids),
+            "results": results,
+            "follow_plans": follow_result,
+        }
         return self._last_result
 
     def _run_t0(self, t0_trader, account_id: int, summary: str, entry: dict[str, Any]) -> None:

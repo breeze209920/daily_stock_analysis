@@ -35,6 +35,18 @@ export interface NextDayHistoryItem {
   displayLow?: number | null;
   displayClose?: number | null;
   displaySource?: string | null;
+  /**
+   * 对比基准四价与口径来源（后端「面板优先」口径）。
+   *
+   * 同一 (标的, 目标日) 有评分快照的 Kronos 面板档时，`base*` 取面板四价、
+   * `baseSource='panel'`，偏离/定级也按这套值算；没有面板档的标的退回本行留存口径
+   * （`kronos` 实时推理 / `engine` 本地引擎 / `fallback` 兜底）。旧记录缺这些字段。
+   */
+  baseOpen?: number | null;
+  baseHigh?: number | null;
+  baseLow?: number | null;
+  baseClose?: number | null;
+  baseSource?: string | null;
   predOpen?: number | null;
   predHigh?: number | null;
   predLow?: number | null;

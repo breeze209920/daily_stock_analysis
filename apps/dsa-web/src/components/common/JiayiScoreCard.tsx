@@ -9,6 +9,7 @@ import {
 } from '../../api/jiayiScore';
 import { cn } from '../../utils/cn';
 import { formatDateTimeIntl } from '../../utils/format';
+import { Info } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 
 export interface JiayiScoreCardProps {
@@ -18,6 +19,13 @@ export interface JiayiScoreCardProps {
   compact?: boolean;
   /** 快照数据时间（composite_meta.generated_at），用于展示新鲜度 */
   generatedAt?: string | null;
+  /**
+   * Kronos 模型（面板口径）四价：本卡四价来自本地确定性引擎（未入选评分池的全量兜底）时，
+   * 渲染一张「四价口径对照」表——Kronos 面板为基准行、本地引擎为对照行，
+   * 两套独立模型并列，收盘后可逐列与实际核对。
+   * 本卡四价本身已是「Kronos 面板」口径时不渲染，避免同一套数字出现两遍。
+   */
+  kronosPrediction?: JiayiPrediction | null;
   className?: string;
 }
 
@@ -213,6 +221,92 @@ export const JiayiPredictionLine: React.FC<{
   );
 };
 
+/** 对照表的四个价位列（顺序即展示顺序）。 */
+const FOUR_PRICE_COLUMNS = ['开', '高', '低', '收'] as const;
+
+/** 两套引擎口径的说明（悬停可见）：说清「本地引擎」与「Kronos 面板」不是同一套模型。 */
+const FOUR_PRICE_CALIBER_TOOLTIP = [
+  'Kronos 面板：Kronos 大模型的当日面板口径（按候选池批量生成，详情页按需实时推理），对照表里作为基准行。',
+  '本地引擎：全市场确定性引擎口径，未入选评分池的个股用它给出四价兜底（锚定最近一个交易日的收盘价）。',
+  '两套是互相独立的模型：同一交易日的开/高/低/收不会相同，收盘后可逐列与实际核对。',
+].join('\n');
+
+/**
+ * 两套引擎的四价对照表：Kronos 面板为基准行，本卡自身的兜底口径为对照行。
+ *
+ * 未入选评分池的个股只有「全量四价」本地引擎档，此前是两条看不出关系的裸数字；
+ * 并成一张表后，一眼能看出用的是哪套模型，收盘后也能按开/高/低/收逐列与实际核对。
+ */
+export const JiayiFourPriceCompare: React.FC<{
+  /** 基准行：Kronos 面板（Kronos 大模型）口径四价 */
+  kronos: JiayiPrediction;
+  /** 对照行：本卡自身口径的四价；缺省时只渲染基准行 */
+  own?: JiayiPrediction | null;
+  className?: string;
+}> = ({ kronos, own, className = '' }) => {
+  const rows: Array<{ key: string; label: string; prediction: JiayiPrediction; base: boolean; tag: string }> = [
+    { key: 'kronos', label: 'Kronos 面板', prediction: kronos, base: true, tag: '基准' },
+  ];
+  if (own) {
+    rows.push({ key: 'own', label: sourceLabel(own.source), prediction: own, base: false, tag: '兜底' });
+  }
+  return (
+    <div
+      data-testid="jiayi-kronos-compare"
+      className={cn('mt-1 overflow-hidden rounded-md border border-border/40', className)}
+    >
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-border/40 bg-background/50 px-2 py-1 text-[10px] text-muted-text">
+        <span className="font-medium text-foreground/80">四价口径对照</span>
+        <Tooltip content={FOUR_PRICE_CALIBER_TOOLTIP} className="min-w-0">
+          <span className="inline-flex items-center gap-1">
+            <Info className="h-3 w-3 shrink-0" />
+            两套独立模型 · 口径不同，四价不必相同
+          </span>
+        </Tooltip>
+      </div>
+      <table className="w-full border-collapse text-[11px] tabular-nums">
+        <thead>
+          <tr className="text-[10px] text-muted-text">
+            <th scope="col" className="px-2 py-1 text-left font-medium">口径</th>
+            {FOUR_PRICE_COLUMNS.map((label) => (
+              <th key={label} scope="col" className="px-2 py-1 text-right font-medium">{label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.key} className={cn('border-t border-border/30', row.base && 'bg-violet-500/[0.06]')}>
+              <th scope="row" className="whitespace-nowrap px-2 py-1 text-left font-medium">
+                <span className={row.base ? 'text-violet-500' : 'text-muted-text'}>{row.label}</span>
+                <span
+                  className={cn(
+                    'ml-1 rounded border px-1 py-px text-[9px] font-bold',
+                    row.base
+                      ? 'border-violet-500/30 bg-violet-500/10 text-violet-500'
+                      : 'border-border/50 bg-background/60 text-muted-text',
+                  )}
+                >
+                  {row.tag}
+                </span>
+              </th>
+              {[row.prediction.open, row.prediction.high, row.prediction.low, row.prediction.close].map(
+                (value, index) => (
+                  <td
+                    key={FOUR_PRICE_COLUMNS[index]}
+                    className="px-2 py-1 text-right font-mono font-semibold text-foreground"
+                  >
+                    {fmtPrice(value)}
+                  </td>
+                ),
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
 /**
  * ROE 单元格：供列表页「ROE」独立列复用（与详情页基本面块同源）。
  * 无值显示 --；悬停可追溯报告期与数据来源，保证评分输入可追溯。
@@ -246,6 +340,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
   item,
   compact = false,
   generatedAt,
+  kronosPrediction,
   className = '',
 }) => {
   if (!item) {
@@ -272,6 +367,8 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
   const shownClose = item.prediction?.close ?? null;
   // 原始收盘与展示收盘存在差异时，用「展示 / 原始」对照如实呈现（原始为未收缩输出）
   const rawCloseDiffers = rawClose != null && shownClose != null && Math.abs(rawClose - shownClose) >= 0.005;
+  // 本卡四价不是 Kronos 面板口径（即本地引擎兜底）时，并排给出 Kronos 四价供对照
+  const showKronosCompare = kronosPrediction != null && item.prediction?.source !== 'panel';
 
   if (compact) {
     return (
@@ -327,7 +424,12 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
       </div>
 
       <div className="mt-2">
-        <JiayiPredictionLine prediction={item.prediction} />
+        {showKronosCompare ? (
+          // 两套口径都在：并成一张对照表（Kronos 面板为基准行），别再摆两条裸数字
+          <JiayiFourPriceCompare kronos={kronosPrediction} own={item.prediction} />
+        ) : (
+          <JiayiPredictionLine prediction={item.prediction} />
+        )}
         {predictionNote ? (
           <div className="mt-1 flex items-start gap-1 text-[10px] leading-snug text-muted-text">
             <span className="shrink-0 rounded border border-border/50 bg-background/60 px-1 py-px font-medium">

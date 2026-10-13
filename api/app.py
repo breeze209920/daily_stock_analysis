@@ -513,15 +513,21 @@ def _tune_concurrency_limits() -> None:
     """
     放大低配机器上的后台线程池。
 
-    anyio/事件循环默认按 ``min(32, cpu+4)`` 计算：2 核机器只有 6 个线程，
-    行情/K线/引擎信号/LLM 等同步 handler 并发稍高就会排队，进而触发前端超时。
-    这里将默认线程池放大到 24（网络 IO 为主，内存开销很小），避免请求互相饿死。
+    这里有两类独立的同步工作队列，并发稍高都会排队并最终触发前端 90s 超时：
+    - 事件循环默认执行器（``asyncio.to_thread`` / ``run_in_executor(None, ...)``），
+      承接行情取数、K 线、预测里的同步抓取，单个动辄 20~48 秒；
+    - anyio 线程池（``run_in_threadpool`` 派的同步 handler），默认 40 个槽位。
+
+    默认执行器原先固定 24 个槽位，几个慢请求就能占满，后续请求（连健康检查）
+    一起排队超时。现把它放宽到可用 ``API_EXECUTOR_MAX_WORKERS`` 调整、默认 96
+    （网络 IO 为主，内存开销很小）；anyio 线程池给一个不低于 24 的下限兜底。
     """
     try:
         import anyio
 
         limiter = anyio.to_thread.current_default_thread_limiter()
         limiter.total_tokens = max(int(limiter.total_tokens), 24)
+        logger.info("[api] anyio 线程池 = %s", limiter.total_tokens)
     except Exception as exc:  # noqa: BLE001 - 调优失败不影响启动
         logger.warning("anyio 线程池调优失败（忽略）: %s", exc)
     try:
@@ -529,12 +535,18 @@ def _tune_concurrency_limits() -> None:
         import concurrent.futures
 
         loop = asyncio.get_running_loop()
+        # 默认执行器承载所有同步 handler（行情取数、K 线、预测等）。原先固定 24 个线程：
+        # 单只行情/预测动辄 20~48 秒，几个并发就把 24 个槽位占满，后续请求（连健康检查）
+        # 一起排队超时 —— 2026-10-13 线上「一直跳请求超时」就是这个模式。
+        # 改为可用 env 调整、默认放宽到 96，避免少数慢请求把整站拖死。
+        executor_workers = max(8, int(os.getenv("API_EXECUTOR_MAX_WORKERS", "96") or 96))
         loop.set_default_executor(
             concurrent.futures.ThreadPoolExecutor(
-                max_workers=24,
+                max_workers=executor_workers,
                 thread_name_prefix="api-worker",
             )
         )
+        logger.info("[api] 默认执行器线程数 = %s", executor_workers)
     except Exception as exc:  # noqa: BLE001
         logger.warning("事件循环默认执行器调优失败（忽略）: %s", exc)
 
@@ -657,6 +669,15 @@ async def app_lifespan(app: FastAPI):
         logger.info("[SimTrading] 全自动操盘盯盘调度已启动")
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[SimTrading] 全自动操盘调度启动失败: %s", exc)
+
+    # --- 智能提醒：告警规则后台评测（原先只在 main.py --schedule 里跑，
+    #     --serve-only 部署下规则建了却从不评测，这里补进 API 进程；默认关闭）---
+    try:
+        from src.services.alert_worker import start_alert_worker
+
+        app.state.alert_worker_thread = start_alert_worker()
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[AlertWorker] 后台评测启动失败: %s", exc)
 
     # --- 开盘前综合研判调度（市场研判 + MARKET REVIEW + 大盘复盘 + 个股预测）---
     # 复用同一 08:05-09:30 交易窗口，依赖开盘前分析报告，在其后执行。

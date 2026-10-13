@@ -49,7 +49,13 @@ sys.path.insert(0, str(ROOT))
 INDEX_PATH = ROOT / "static" / "stocks.index.json"
 POOL_PATH = ROOT / "data" / "a_share_pool.json"
 POOL_META_PATH = ROOT / "data" / "a_share_pool.meta.json"
-WAREHOUSE_PATH = ROOT / "data" / "warehouse.duckdb"
+# 允许把整轮刷新写到副本（``DSA_WAREHOUSE_DB_PATH``），成功后再由调度侧原子换回线上库。
+# DuckDB 的写连接会独占文件锁：刷新跑多久，API 侧所有仓库读取就失败多久 —— 2026-10-12
+# 实测 18:30 那轮补跑期间，K 线预测面板直接报「无法获取 600623 的历史数据」。
+# 不设该变量时行为完全不变（仍直接写线上库）。
+WAREHOUSE_PATH = Path(
+    os.getenv("DSA_WAREHOUSE_DB_PATH") or (ROOT / "data" / "warehouse.duckdb")
+)
 
 # 沪深京 A 股代码前缀白名单（3 位前缀）：
 #   沪市：600/601/603/605（主板）、688/689（科创板）

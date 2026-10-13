@@ -1,8 +1,8 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { JiayiRoeCell, JiayiScoreCard, JiayiPredictionLine } from '../JiayiScoreCard';
-import type { JiayiScoreItem } from '../../../api/jiayiScore';
+import type { JiayiPrediction, JiayiScoreItem } from '../../../api/jiayiScore';
 
 const item: JiayiScoreItem = {
   code: '600825',
@@ -253,5 +253,77 @@ describe('JiayiScoreCard', () => {
   it('预测四价缺失时给出显式提示', () => {
     render(<JiayiPredictionLine prediction={null} />);
     expect(screen.getByText('预测四价缺失')).toBeInTheDocument();
+  });
+});
+
+/**
+ * 详情页「甲乙综合评分」卡并排对照「Kronos 模型」四价的渲染契约。
+ *
+ * 未入选评分池的个股只拿到「全量四价」兜底档（本地确定性引擎），此时卡片默认只有
+ * 引擎那一行 —— 收盘后要与 Kronos 口径、与实际三方核对，就必须把 Kronos 四价也摆出来。
+ */
+describe('JiayiScoreCard Kronos 四价对照行', () => {
+  const kronosPrediction: JiayiPrediction = {
+    open: 6.95,
+    high: 7.2,
+    low: 6.6,
+    close: 7.1,
+    prevClose: 6.71,
+    confidence: 60,
+    probUp: 52,
+    changePct: 5.81,
+    source: 'panel',
+    rawOpen: null,
+    rawHigh: null,
+    rawLow: null,
+    rawClose: null,
+    note: '',
+  };
+
+  it('本卡四价是本地引擎口径时，渲染「Kronos 面板基准 / 本地引擎对照」两行表', () => {
+    render(
+      <JiayiScoreCard
+        item={{ ...item, prediction: { ...item.prediction!, source: 'engine' } }}
+        kronosPrediction={kronosPrediction}
+      />,
+    );
+
+    const compare = screen.getByTestId('jiayi-kronos-compare');
+    // 块标题 + 两行口径标签：说清这是两套独立模型，而不是同一套数字的两种写法
+    expect(within(compare).getByText('四价口径对照')).toBeInTheDocument();
+    expect(within(compare).getByText('Kronos 面板')).toBeInTheDocument();
+    expect(within(compare).getByText('本地引擎')).toBeInTheDocument();
+    expect(within(compare).getByText('基准')).toBeInTheDocument();
+    expect(within(compare).getByText('兜底')).toBeInTheDocument();
+    // 基准优先：Kronos 面板一行排在本地引擎之前
+    const text = compare.textContent ?? '';
+    expect(text.indexOf('Kronos 面板')).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf('Kronos 面板')).toBeLessThan(text.indexOf('本地引擎'));
+    // 两行四价都进表（Kronos 基准行 / 引擎对照行）
+    for (const value of ['6.95', '7.20', '6.60', '7.10', '6.90', '7.12', '6.66', '7.05']) {
+      expect(within(compare).getByText(value)).toBeInTheDocument();
+    }
+  });
+
+  it('悬停「两套独立模型」可看到两套口径的说明', async () => {
+    render(
+      <JiayiScoreCard
+        item={{ ...item, prediction: { ...item.prediction!, source: 'engine' } }}
+        kronosPrediction={kronosPrediction}
+      />,
+    );
+
+    fireEvent.mouseEnter(screen.getByText('两套独立模型 · 口径不同，四价不必相同'));
+    const tip = await screen.findByRole('tooltip');
+    expect(tip).toHaveTextContent(/Kronos 面板/);
+    expect(tip).toHaveTextContent(/本地引擎/);
+    expect(tip).toHaveTextContent(/全市场确定性引擎/);
+  });
+
+  it('本卡四价已是 Kronos 面板口径时不重复渲染对照行', () => {
+    render(<JiayiScoreCard item={item} kronosPrediction={kronosPrediction} />);
+
+    expect(screen.queryByTestId('jiayi-kronos-compare')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Kronos 面板')).toHaveLength(1);
   });
 });

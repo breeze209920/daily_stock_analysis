@@ -1,0 +1,238 @@
+# -*- coding: utf-8 -*-
+"""跟随交易清单：预设参数口径 + 一键跟随 + 次日自动卖出全链路。
+
+跟随清单的价值在于「参数准确、可跟随、按预设执行」：这里锁定三件事——
+1. 预设参数由服务端按预测高低点换算（含容差）并按整手取数量；
+2. 一键跟随下的必须是限价买入单（source=follow）且参数被冻结进计划快照；
+3. 买入成交后由 sweep 在次一交易日自动挂卖单，成交后计划收尾为已完成。
+"""
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from src.sim_trading.accounts import SimAccountService, get_account_row
+from src.sim_trading.database import SimTradingDatabase
+from src.sim_trading.follow_plans import FollowPlanService, build_preset
+from src.sim_trading.models import SimPosition
+
+
+class _Quote:
+    """可变的行情桩：测试里直接改 price 来模拟价格走到买/卖限价。"""
+
+    def __init__(self) -> None:
+        self.price = 9.00
+        self.prev_close = 9.20
+        self.high = 9.30
+        self.low = 8.80
+        self.volume = 1_000_000.0
+
+    def as_reference(self) -> dict[str, float]:
+        return {
+            "price": self.price,
+            "prev_close": self.prev_close,
+            "high": self.high,
+            "low": self.low,
+            "volume": self.volume,
+        }
+
+
+CANDIDATE = {
+    "code": "600623",
+    "name": "华谊集团",
+    "market": "cn",
+    "close": 9.00,
+    "pred_low": 8.85,
+    "pred_high": 9.40,
+    "pred_source": "panel",
+    "score": 88.5,
+    "entry_score": 72.0,
+    "entry_label": "低位承接",
+    "entry_reasons": ["回踩 MA5 不破"],
+    "probability_pct": 61.0,
+    "risk_reward_ratio": 2.4,
+    "trend_score": 70.0,
+    "amplitude_pct": 4.2,
+    "turnover_rate": 5.1,
+    "change_pct": -1.2,
+    "grade": "A",
+    "reason": "严格机会 + 主力净流入",
+}
+
+
+def test_build_preset_derives_full_params_from_prediction():
+    """预设参数：买入=预测最低×(1+tol)、卖出=预测最高×(1−tol)、数量按整手取。"""
+    preset = build_preset(CANDIDATE, budget=30_000.0, generated_at="2026-10-12T22:00:00")
+
+    assert preset is not None
+    assert preset["buy_price"] == 8.88           # 8.85 × 1.003
+    assert preset["sell_price"] == 9.37          # 9.40 × 0.997
+    assert preset["buy_quantity"] == 3300        # 30000 ÷ 8.88 → 33 手
+    assert preset["buy_amount"] == 29304.0
+    assert preset["expected_profit_pct"] == 5.52
+    assert preset["stop_price"] == 8.70          # 买入价下方 2%
+    assert preset["pred_source_label"] == "Kronos 面板"
+    # 逻辑与风险必须能读懂「为什么买、买在哪、什么时候卖、会怎么错」
+    assert "低位承接" in preset["logic"] and "9.37" in preset["logic"]
+    assert "模型对次日方向与幅度信息量有限" in preset["risk"]
+    assert "自动失效" in preset["risk"]
+
+
+def test_build_preset_skips_candidates_without_usable_levels():
+    assert build_preset({**CANDIDATE, "pred_high": 0.0}, budget=30_000.0) is None
+    assert build_preset({**CANDIDATE, "pred_high": 8.80}, budget=30_000.0) is None
+    # 买不起一手 → 不进清单
+    assert build_preset(CANDIDATE, budget=300.0) is None
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    SimTradingDatabase.reset_instance()
+    database = SimTradingDatabase(db_url=f"sqlite:///{tmp_path / 'follow.db'}")
+    account = SimAccountService(database).ensure_account(user_id=7)
+    quote = _Quote()
+    monkeypatch.setattr(
+        "src.sim_trading.orders.fetch_reference_bar", lambda symbol: quote.as_reference()
+    )
+    # 清单只能读候选缓存：这里直接喂缓存版入口，顺带锁死「请求路径不得同步算候选」
+    monkeypatch.setattr(
+        "src.sim_trading.follow_plans.select_candidates_cached", lambda **_: [dict(CANDIDATE)]
+    )
+    monkeypatch.setattr(
+        "src.sim_trading.follow_plans.snapshot_meta",
+        lambda: {
+            "generated_at": "2026-10-12T22:00:00",
+            "trade_date": "2026-10-12",
+            "data_source": "market_quant",
+        },
+    )
+    service = FollowPlanService(database=database)
+    yield {
+        "database": database,
+        "account_id": int(account["id"]),
+        "quote": quote,
+        "service": service,
+    }
+
+
+def test_list_plans_exposes_every_field_the_confirm_form_needs(env):
+    listing = env["service"].list_plans(account_id=env["account_id"], user_id=7)
+
+    assert listing["trade_date"] == "2026-10-12"
+    assert listing["generated_at"] == "2026-10-12T22:00:00"
+    plan = listing["plans"][0]
+    assert plan["symbol"] == "600623" and plan["name"] == "华谊集团"
+    for key in ("buy_price", "buy_quantity", "buy_amount", "sell_price", "stop_price",
+                "logic", "risk", "pred_source_label", "budget", "lot_size"):
+        assert key in plan
+    assert plan["followed"] is None
+    assert listing["followed"] == []
+
+
+def test_list_plans_never_blocks_on_cold_candidates(tmp_path, monkeypatch):
+    """候选缓存为空时必须立刻返回（并标注计算中），绝不能同步跑预测拖死接口。"""
+    SimTradingDatabase.reset_instance()
+    database = SimTradingDatabase(db_url=f"sqlite:///{tmp_path / 'cold.db'}")
+    account = SimAccountService(database).ensure_account(user_id=9)
+
+    calls = {"cached": 0}
+
+    def _cached(**_):
+        calls["cached"] += 1
+        return []
+
+    def _must_not_call(**_):
+        raise AssertionError("清单接口不允许同步计算候选（必须走只读缓存）")
+
+    monkeypatch.setattr("src.sim_trading.follow_plans.select_candidates_cached", _cached)
+    monkeypatch.setattr("src.sim_trading.follow_plans.select_candidates", _must_not_call)
+    monkeypatch.setattr(
+        "src.sim_trading.follow_plans.snapshot_meta",
+        lambda: {"generated_at": "", "trade_date": "2026-10-13", "data_source": "market_quant"},
+    )
+
+    listing = FollowPlanService(database=database).list_plans(
+        account_id=int(account["id"]), user_id=9
+    )
+
+    assert calls["cached"] == 1
+    assert listing["candidates_ready"] is False
+    assert listing["plans"] == []
+
+
+def test_follow_places_limit_buy_and_freezes_the_preset(env):
+    service, account_id = env["service"], env["account_id"]
+
+    result = service.follow(account_id=account_id, user_id=7, symbol="600623")
+
+    order = result["order"]
+    assert order["side"] == "buy" and order["order_type"] == "limit"
+    assert order["source"] == "follow"
+    assert order["limit_price"] == 8.88
+    assert order["status"] == "pending"          # 现价 9.00 未触及买入价
+    plan = result["plan"]
+    assert plan["status"] == "following"
+    assert plan["preset"]["buy_price"] == 8.88   # 冻结的预设参数可事后核对
+    assert plan["preset"]["risk"]
+
+    # 重复跟随同一目标日被拦下（避免同一天重复建仓）
+    with pytest.raises(Exception) as excinfo:
+        service.follow(account_id=account_id, user_id=7, symbol="600623")
+    assert "already_followed" in str(getattr(excinfo.value, "code", "")) or "已经跟随" in str(excinfo.value)
+
+
+def test_buy_fill_then_next_day_auto_sell_closes_the_plan(env):
+    service, account_id, quote = env["service"], env["account_id"], env["quote"]
+    service.follow(account_id=account_id, user_id=7, symbol="600623")
+
+    # 价格跌到买入限价下方 → 撮合成交 → 计划转为「已买入 · 待次日卖出」
+    quote.price = 8.80
+    service.sweep(account_id=account_id, user_id=7, settle=True)
+    row = service._followed_rows(account_id=account_id, user_id=7)[0]
+    assert row.status == "holding"
+    assert float(row.filled_buy_price) == 8.80
+
+    # 买入当日受 T+1 限制卖不掉：挂单失败只记「待重试」，不允许越权卖出
+    service.sweep(account_id=account_id, user_id=7, settle=True, today=date(2099, 1, 1))
+    row = service._followed_rows(account_id=account_id, user_id=7)[0]
+    assert row.status == "holding" and "待重试" in row.note
+
+    # 次一交易日解冻后自动挂卖单，价格触及卖出限价即成交收尾
+    with env["database"].transaction(immediate=True) as session:
+        account = get_account_row(session, account_id)
+        account.last_roll_date = "2000-01-01"
+        position = session.query(SimPosition).filter_by(account_id=account_id).one()
+        position.available_quantity = float(position.quantity)
+
+    service.sweep(account_id=account_id, user_id=7, settle=True, today=date(2099, 1, 1))
+    row = service._followed_rows(account_id=account_id, user_id=7)[0]
+    assert row.status == "selling" and row.sell_order_id
+    assert float(row.sell_price) == 9.37
+
+    quote.price = 9.50
+    service.sweep(account_id=account_id, user_id=7, settle=True, today=date(2099, 1, 1))
+    row = service._followed_rows(account_id=account_id, user_id=7)[0]
+    assert row.status == "closed"
+    assert float(row.filled_sell_price) == 9.50
+    assert float(row.realized_pnl) > 0
+
+
+def test_expired_buy_is_cancelled_and_reviewed(env):
+    """买入日收盘后仍未触及买入价 → 计划作废（不成交），并在清单里如实标注。"""
+    service, account_id, quote = env["service"], env["account_id"], env["quote"]
+    result = service.follow(account_id=account_id, user_id=7, symbol="600623")
+    assert result["plan"]["buy_target_date"]
+
+    service.sweep(
+        account_id=account_id,
+        user_id=7,
+        settle=True,
+        today=date(2099, 1, 1),  # 远超买入目标日
+    )
+
+    rows = service._followed_rows(account_id=account_id, user_id=7)
+    assert rows[0].status == "cancelled"
+    assert "失效" in rows[0].note
+    listing = service.list_plans(account_id=account_id, user_id=7)
+    assert listing["followed"][0]["status_label"] == "已取消"

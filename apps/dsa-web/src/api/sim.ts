@@ -14,6 +14,8 @@ import type {
   SimAutoStatus,
   SimBacktest,
   SimEquityCurve,
+  SimFollowPayload,
+  SimFollowPlanItem,
   SimInitAllResult,
   SimIntervention,
   SimInterventionReport,
@@ -30,6 +32,10 @@ import type {
 } from '../types/sim';
 
 const BASE = '/api/v1/sim';
+
+// 跟随清单/跟随要现算整条预测链路（量化快照 → 隔日预测精排 → 买点时机），
+// 冷缓存时远超默认 90s；单独放宽超时。清单随页签自动加载，静默到面板内提示。
+const SIM_FOLLOW_TIMEOUT_MS = 180_000;
 
 export const simApi = {
   // ---- 账户 / 资金 ----
@@ -195,6 +201,39 @@ export const simApi = {
       { params: { limit } },
     );
     return toCamelCase<SimTrade[]>(res.data);
+  },
+
+  // ---- 跟随交易清单 ----
+  /** 跟随清单：每只标的的完整预设参数（买入价/数量/卖出价/逻辑/风险）+ 我的跟随状态 */
+  async listFollowPlans(accountId: number, limit = 8): Promise<SimFollowPayload> {
+    const res = await apiClient.get<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/follow-plans`,
+      { params: { limit }, timeout: SIM_FOLLOW_TIMEOUT_MS, silent: true },
+    );
+    return toCamelCase<SimFollowPayload>(res.data);
+  },
+
+  /** 一键确认跟随：服务端按预设参数下买入限价单，成交后次日自动挂卖单 */
+  async followPlan(
+    accountId: number,
+    symbol: string,
+    quantity?: number,
+  ): Promise<{ plan: SimFollowPlanItem; order: SimOrder }> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/follow-plans/follow`,
+      { symbol, ...(quantity ? { quantity } : {}) },
+      { timeout: SIM_FOLLOW_TIMEOUT_MS },
+    );
+    return toCamelCase<{ plan: SimFollowPlanItem; order: SimOrder }>(res.data);
+  },
+
+  /** 取消跟随：撤掉未成交的挂单，计划标记为已取消 */
+  async cancelFollowPlan(accountId: number, planId: number): Promise<SimFollowPlanItem> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/follow-plans/${planId}/cancel`,
+      {},
+    );
+    return toCamelCase<SimFollowPlanItem>(res.data);
   },
 
   // ---- 绩效 / 干预 ----

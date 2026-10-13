@@ -5,6 +5,7 @@ import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle,
 import { analysisApi } from '../../api/analysis';
 import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import { jiayiScoreApi } from '../../api/jiayiScore';
+import type { JiayiPrediction } from '../../api/jiayiScore';
 import type { ForecastResponse, ForecastKLineBar, ForecastSummary } from '../../types/analysis';
 import { calcMACD, calcRSI, calcKDJ, calcBOLL, type KLineData } from '../../utils/quantCalculations';
 import { MultiPeriodKLineChart } from '../charts/MultiPeriodKLineChart';
@@ -824,10 +825,15 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
    *
    * 背景：Kronos 是采样模型，详情页的实时推理与后台批量评分快照是**两次独立采样**，
    * 同一只票会出现「详情页 开/收 19.01/19.05、评分卡 开/收 19.01/18.98」这类打架。
-   * 故命中快照时，本面板的四价一律改读快照，与列表页/评分卡片同源。
+   * 故命中「Kronos 面板」快照时，本面板的四价一律改读快照，与列表页/评分卡片同源。
    *
    * 随之停用快照未覆盖的**价格衍生字段**（跳空/振幅/预测区间/波动风险）：它们由实时
    * 那一轮的 OHLC 算出，与所展示的快照四价不属同一轮采样，留着就会自相矛盾。
+   *
+   * 例外：未入选评分池的「全量四价」兜底档（`source: "engine"`，本地确定性引擎）**不再
+   * 覆盖本卡**——这张卡是 Kronos 模型卡，四价必须给 Kronos 口径；引擎那组改在下方
+   * 「甲乙综合评分」卡片里并排对照（见 `scoreKronosPrediction`），
+   * 否则两处并排的都是同一组引擎数字，收盘后无从对比。
    */
   const projection = React.useMemo(() => {
     const snap = jiayiScoreItem?.prediction;
@@ -837,14 +843,20 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       return bar.date && lastHistoricalDate && bar.date > lastHistoricalDate;
     })?.date;
     const klineAsOfDate = data?.asOfDate || data?.historicalData?.at(-1)?.date;
+    // 本卡自身口径：详情页这一次 Kronos 实时推理的四价。
+    const liveProjection = {
+      summary,
+      generatedAt: data?.generatedAt,
+      nextTradingDate: klineTargetDate,
+      asOfDate: klineAsOfDate,
+      synced: false,
+    };
     if (!summary || !snap || snap.open == null || snap.prevClose == null) {
-      return {
-        summary,
-        generatedAt: data?.generatedAt,
-        nextTradingDate: klineTargetDate,
-        asOfDate: klineAsOfDate,
-        synced: false,
-      };
+      return liveProjection;
+    }
+    // 只有「Kronos 面板」快照才与列表页同源；本地引擎兜底档按上面例外处理。
+    if (snap.source !== 'panel') {
+      return liveProjection;
     }
     const closeForPct = snap.close;
     return {
@@ -885,6 +897,54 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       },
     };
   }, [summary, jiayiScoreItem, scoreLookup?.meta?.generatedAt, data]);
+
+  /**
+   * 详情页这次实时推理是不是真正的 Kronos。
+   *
+   * 后端在成功响应里显式标注 engine_tier：kronos / engine（本系统确定性引擎）/ fallback。
+   * 只有 kronos 才是「Kronos 模型」口径；降级档不能冒用这个名号。老载荷缺该字段时按
+   * Kronos 处理（与面板标题栏档位徽标「缺字段即不显示」之前的既有行为一致）。
+   */
+  const liveForecastIsKronos = data?.engineTier !== 'engine' && data?.engineTier !== 'fallback';
+
+  /**
+   * 「甲乙综合评分」卡片旁边再给一组 Kronos 四价。
+   *
+   * 该卡的四价只有两种口径：命中评分池时是 Kronos 面板，未入选时是本地确定性引擎
+   * （全量四价兜底）。后者在详情页与上方 K 线卡不再是同一组数字，收盘后要跟实际、
+   * 跟引擎口径对照时就缺了 Kronos 这一侧 —— 这里把详情页这次 Kronos 实时推理的
+   * 四价一并传下去，由卡片决定是否并排展示（已是 Kronos 口径时不重复渲染）。
+   */
+  const scoreKronosPrediction = React.useMemo<JiayiPrediction | null>(() => {
+    const live = data?.summary;
+    // 降级档（engine / fallback）的四价就是本地引擎自己算的，不能标成 Kronos；
+    // 老载荷没有 engine_tier 时按 Kronos 处理，与面板标题栏的档位徽标同一口径。
+    if (!live || !liveForecastIsKronos) return null;
+    const { nextDayOpen, nextDayHigh, nextDayLow, nextDayClose } = live;
+    if (nextDayOpen == null || nextDayHigh == null || nextDayLow == null || nextDayClose == null) {
+      return null;
+    }
+    const prevClose = Number.isFinite(live.lastClose) && live.lastClose > 0 ? live.lastClose : null;
+    return {
+      open: nextDayOpen,
+      high: nextDayHigh,
+      low: nextDayLow,
+      close: nextDayClose,
+      prevClose,
+      confidence: live.nextDayConfidence ?? null,
+      probUp: live.nextDayProbUp ?? null,
+      changePct: prevClose != null
+        ? Number((((nextDayClose - prevClose) / prevClose) * 100).toFixed(2))
+        : null,
+      // 复用评分卡的四价渲染：口径徽标按「Kronos 面板」显示，与本地引擎那行形成对照。
+      source: 'panel',
+      rawOpen: null,
+      rawHigh: null,
+      rawLow: null,
+      rawClose: null,
+      note: '',
+    };
+  }, [data, liveForecastIsKronos]);
 
   const handleToggleMonitor = () => {
     const adding = !isTracked;
@@ -1835,7 +1895,15 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           nextTradingDate={projection.nextTradingDate}
           asOfDate={projection.asOfDate}
           generatedAt={projection.generatedAt}
-          sourceBadge={projection.synced ? '四价与列表页同源 · 评分快照' : undefined}
+          sourceBadge={
+            projection.synced
+              ? '四价与列表页同源 · 评分快照'
+              // 未命中面板快照时这张卡就是 Kronos 模型自己的四价；引擎降级不冒充 Kronos，
+              // 留空由面板标题栏的档位徽标说明。
+              : liveForecastIsKronos
+                ? 'Kronos 模型'
+                : undefined
+          }
           className="mx-5 mb-4"
         />
       )}
@@ -1844,6 +1912,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       <JiayiScoreCard
         item={jiayiScoreItem}
         generatedAt={scoreLookup?.meta?.generatedAt ?? null}
+        kronosPrediction={scoreKronosPrediction}
         className="mx-5 mb-4"
       />
 

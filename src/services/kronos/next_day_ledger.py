@@ -12,6 +12,10 @@
 4. **偏离核对**：目标交易日收盘后，从本地仓库 ``warehouse.duckdb`` 回填真实
    OHLC，并计算逐字段偏离（预测−实际）/实际×100，指出偏离最大的字段。
    回填只写 ``actual_*``/``dev_*``，且只在该列尚为空时写一次（二次校验不覆盖）。
+   **基准口径 = 面板四价优先**（``base_*``/``base_source``）：同一 (标的, 目标日)
+   上只要有评分快照的面板档（融合台账），就用它作为对比基准；没有面板档的标的
+   才退回本行自身留存口径。留存在先、展示在后时（例如每夜全盘留存的引擎行先落库、
+   面板档后生成），这一条保证「表里显示的四价」与「偏离/定级/统计用的四价」同源。
 5. **诊断模式不写库**：``KRONOS_NEXT_DAY_LEDGER_DISABLE_WRITE=1`` 时 ``record_forecast``
    直接跳过写入。复现类排查（例如 monkeypatch 历史数据后重跑 ``forecast_klines``）
    必须打开该开关，否则会把不可能在线上出现的记录混进生产留存、污染回测统计。
@@ -37,6 +41,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -57,6 +62,41 @@ _GRADE_DEVIATED_PCT = float(os.getenv("KRONOS_NEXT_DAY_GRADE_DEVIATED_PCT", "5.0
 # 自动回测窗口：仓库在 15:35 增量刷新、18:30 重试，故默认 18:40 之后跑。
 _BACKTEST_START_MINUTE = int(os.getenv("KRONOS_NEXT_DAY_BACKTEST_START_MINUTE", "1120") or 1120)
 _BACKTEST_INTERVAL_SECONDS = int(os.getenv("KRONOS_NEXT_DAY_BACKTEST_INTERVAL_SECONDS", "300") or 300)
+
+# ── 当日真实四价：本地仓库缺 bar 时的行情快照兜底 ───────────────────────────────
+# 仓库（data/warehouse.duckdb）要等盘后增量刷新才落当日 K 线；一旦全市场刷新被上游限流/风控
+# 拖住（2026-10-12 就是六源全挂、整轮 0 行入库），当日 bar 会一直缺位，台账就永远卡在
+# 「待核对」——而那一格的真实值其实早就到手了（次日预测的锚点 close 就是它）。
+# 兜底只在「target_day == 最近一个已收盘交易日」时启用：行情快照只代表最近一个交易日，
+# 往更早的日期上套就是张冠李戴，宁可留白。
+_LIVE_ACTUAL_ENABLED = str(os.getenv("KRONOS_NEXT_DAY_LIVE_ACTUAL", "1")).strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+_LIVE_ACTUAL_CACHE_SECONDS = int(
+    os.getenv("KRONOS_NEXT_DAY_LIVE_ACTUAL_CACHE_SECONDS", "600") or 600
+)
+# 回填一轮就是几十上百条，快照取数之间留最小间隔，别再自己把行情源打到冷却。
+_LIVE_ACTUAL_MIN_INTERVAL_SECONDS = float(
+    os.getenv("KRONOS_NEXT_DAY_LIVE_ACTUAL_MIN_INTERVAL_SECONDS", "0.15") or 0
+)
+# 缓存条目上限：越过就顺手清掉过期的，长驻进程不会按天无限堆。
+_LIVE_ACTUAL_CACHE_MAX_ENTRIES = int(
+    os.getenv("KRONOS_NEXT_DAY_LIVE_ACTUAL_CACHE_MAX_ENTRIES", "2000") or 2000
+)
+_live_actual_cache: Dict[str, tuple] = {}
+_live_actual_lock = threading.Lock()
+_live_actual_last_call = 0.0
+
+# 写次日预测的那一刻（锚点日刚收盘）顺手回填锚点日那一行，不必干等 18:40 的盘后回测。
+_VERIFY_ON_RECORD = str(os.getenv("KRONOS_NEXT_DAY_VERIFY_ON_RECORD", "1")).strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
 
 # ⚠️ 重要（勿删）：pred_* / raw_* / model_raw_* / calibrated 系列字段是三层归因的
 # 唯一历史凭证（旧校准口径 + 真实模型原始值）。融合方案只新增字段，不得删除或改名。
@@ -135,6 +175,25 @@ _MIGRATION_COLUMNS = {
 }
 
 
+_EXCHANGE_SUFFIXES = (".SH", ".SZ", ".BJ", ".SS")
+
+
+def _canonical_code(raw: Any) -> str:
+    """统一台账代码口径：6 位股票代码去掉交易所后缀（600623.SH → 600623）。
+
+    保留前缀式代码（如指数 SH000001）原样，避免与个股代码（000001）混淆。
+    不同调用方传入的代码格式不一致时，会导致同一只股票在同一目标日留下多条台账，
+    这里的归一化让「首次盘后留存、后续不覆盖」的判定真正生效。
+    """
+    text = str(raw or "").strip().upper()
+    for suffix in _EXCHANGE_SUFFIXES:
+        if text.endswith(suffix):
+            base = text[: -len(suffix)]
+            if len(base) == 6 and base.isdigit():
+                return base
+    return text
+
+
 def _ensure_columns(conn: sqlite3.Connection) -> None:
     existing = {row[1] for row in conn.execute("PRAGMA table_info(next_day_forecasts)")}
     for name, col_type in _MIGRATION_COLUMNS.items():
@@ -192,7 +251,7 @@ def record_forecast(
         logger.debug("[NDL] 诊断模式（DISABLE_WRITE=1），跳过台账写入：%s", stock_code)
         return False
 
-    code = str(stock_code or "").strip().upper()
+    code = _canonical_code(stock_code)
     target = _iso_day(target_date)
     anchor_day = _iso_day(as_of_date)
     if not code or not target or not anchor_day or not summary:
@@ -296,10 +355,18 @@ def record_forecast(
     finally:
         prune(conn=conn)
         conn.close()
+
+    if inserted and _VERIFY_ON_RECORD and anchor_day != target:
+        # 这一刻锚点日已经收盘：上一条针对锚点日的留存行，真实四价就在手边。
+        # 顺手补齐，不必干等 18:40 的盘后回测，也不会因为仓库增量刷新迟到而永久留白。
+        try:
+            verify_one(code, anchor_day)
+        except Exception as exc:  # noqa: BLE001 - 补核失败不影响本次留存
+            logger.info("[NDL] 落库时回填锚点日实际值失败 %s %s: %s", code, anchor_day, exc)
     return inserted
 
 
-def _load_actual(code: str, target_day: str) -> Optional[Dict[str, float]]:
+def _load_actual_from_warehouse(code: str, target_day: str) -> Optional[Dict[str, float]]:
     """从本地仓库读取该标的在目标交易日的真实 OHLC（只读连接，取不到返回 None）。"""
     path = _warehouse_path()
     if not path.is_file():
@@ -326,6 +393,151 @@ def _load_actual(code: str, target_day: str) -> Optional[Dict[str, float]]:
     return out if out.get("close") else None
 
 
+def _is_latest_closed_session(code: str, target_day: str) -> bool:
+    """target_day 是否就是该标的「最近一个已收盘交易日」。
+
+    只有这一格能用行情快照当真实值：快照取到的永远是最近一个交易日，
+    日内（今天还没收盘）时日历会返回上一个交易日，于是自然不兜底。
+    """
+    try:
+        from src.core.trading_calendar import get_effective_trading_date, get_market_for_stock
+
+        market = get_market_for_stock(code) or "cn"
+        return str(get_effective_trading_date(market))[:10] == target_day
+    except Exception as exc:  # noqa: BLE001 - 日历不可用时不兜底，绝不猜日期
+        logger.debug("[NDL] 交易日历不可用，跳过行情快照兜底 %s %s: %s", code, target_day, exc)
+        return False
+
+
+def _fetch_live_actual(code: str) -> Optional[Dict[str, float]]:
+    """取单只标的的行情快照四价（腾讯等源；open/high/low/收盘 = 最新价）。"""
+    global _live_actual_last_call
+    with _live_actual_lock:
+        now = time.monotonic()
+        wait = _LIVE_ACTUAL_MIN_INTERVAL_SECONDS - (now - _live_actual_last_call)
+        _live_actual_last_call = now if wait <= 0 else now + wait
+    if wait > 0:
+        time.sleep(wait)
+
+    try:
+        from data_provider.base import DataFetcherManager
+
+        quote = DataFetcherManager().get_realtime_quote(code, log_final_failure=False)
+    except Exception as exc:  # noqa: BLE001 - 取数失败按「今天核不了」处理，下次再试
+        logger.info("[NDL] 行情快照取数失败 %s: %s", code, exc)
+        return None
+    if quote is None:
+        return None
+
+    values = (
+        _round(getattr(quote, "open_price", None)),
+        _round(getattr(quote, "high", None)),
+        _round(getattr(quote, "low", None)),
+        _round(getattr(quote, "price", None)),
+    )
+    if any(value is None for value in values):
+        logger.info("[NDL] 行情快照四价不全，暂不核对 %s: %s", code, values)
+        return None
+
+    open_, high, low, close = values
+    if high < max(open_, close) or low > min(open_, close):
+        logger.info("[NDL] 行情快照四价不自洽，丢弃 %s: %s", code, values)
+        return None
+    return {"open": open_, "high": high, "low": low, "close": close}
+
+
+def _load_actual_live(code: str, target_day: str) -> Optional[Dict[str, float]]:
+    """行情快照兜底（带进程内缓存），只在「最近一个已收盘交易日」这一格生效。"""
+    if not _LIVE_ACTUAL_ENABLED or not _is_latest_closed_session(code, target_day):
+        return None
+
+    key = f"{code}|{target_day}"
+    now = time.monotonic()
+    with _live_actual_lock:
+        cached = _live_actual_cache.get(key)
+    if cached and cached[0] > now:
+        return cached[1]
+
+    actual = _fetch_live_actual(code)
+    if _LIVE_ACTUAL_CACHE_SECONDS > 0:
+        with _live_actual_lock:
+            if len(_live_actual_cache) >= _LIVE_ACTUAL_CACHE_MAX_ENTRIES:
+                for stale_key, (expire_at, _value) in list(_live_actual_cache.items()):
+                    if expire_at <= now:
+                        _live_actual_cache.pop(stale_key, None)
+            _live_actual_cache[key] = (now + _LIVE_ACTUAL_CACHE_SECONDS, actual)
+    return actual
+
+
+def _load_actual(code: str, target_day: str) -> Optional[Dict[str, float]]:
+    """该标的在目标交易日的真实 OHLC：先本地仓库，缺当日 bar 再用行情快照兜底。"""
+    actual = _load_actual_from_warehouse(code, target_day)
+    if actual:
+        return actual
+    return _load_actual_live(code, target_day)
+
+
+def _verify_row(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    """回填单行实际值与偏离（幂等）：仅在该行 ``actual_close IS NULL`` 时写一次。"""
+    actual = _load_actual(row["stock_code"], row["target_date"])
+    if not actual:
+        return False
+    devs = {}
+    for key, col in (("open", "pred_open"), ("high", "pred_high"),
+                     ("low", "pred_low"), ("close", "pred_close")):
+        pred, act = row[col], actual.get(key)
+        devs[f"dev_{key}_pct"] = (
+            round((pred - act) / act * 100.0, 3) if (pred is not None and act) else None
+        )
+    pred_close, act_close = row["pred_close"], actual.get("close")
+    dev_close_abs = (
+        round(pred_close - act_close, 3)
+        if (pred_close is not None and act_close is not None) else None
+    )
+    cur = conn.execute(
+        """
+        UPDATE next_day_forecasts SET
+            actual_open = ?, actual_high = ?, actual_low = ?, actual_close = ?,
+            dev_open_pct = ?, dev_high_pct = ?, dev_low_pct = ?, dev_close_pct = ?,
+            dev_close_abs = ?, verified_at = ?
+        WHERE id = ? AND actual_close IS NULL
+        """,
+        (
+            actual.get("open"), actual.get("high"), actual.get("low"), actual.get("close"),
+            devs["dev_open_pct"], devs["dev_high_pct"], devs["dev_low_pct"], devs["dev_close_pct"],
+            dev_close_abs, datetime.now().isoformat(timespec="seconds"), row["id"],
+        ),
+    )
+    return bool(cur.rowcount)
+
+
+def verify_one(stock_code: str, target_day: Any) -> bool:
+    """回填「某标的 + 某目标日」这一条台账，返回是否真的写了。
+
+    与 :func:`verify_pending` 同一套幂等语义：已核对的行不会被二次改写。
+    用途是新预测落库时顺手把「刚收盘那天」的旧行补掉（见 :func:`record_forecast`）。
+    """
+    code = _canonical_code(stock_code)
+    day = _iso_day(target_day)
+    if not code or not day:
+        return False
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT id, stock_code, target_date, anchor_close, pred_open, pred_high, pred_low, pred_close "
+            "FROM next_day_forecasts WHERE stock_code = ? AND target_date = ? "
+            "AND actual_close IS NULL LIMIT 1",
+            (code, day),
+        ).fetchone()
+        if row is None:
+            return False
+        filled = _verify_row(conn, row)
+        conn.commit()
+        return filled
+    finally:
+        conn.close()
+
+
 def verify_pending(*, limit: int = 500) -> int:
     """对尚未核对、且目标日已有真实数据的记录回填实际值与偏离。返回回填条数。
 
@@ -333,44 +545,13 @@ def verify_pending(*, limit: int = 500) -> int:
     时写一次 —— 二次运行为空操作，保证已核对的历史不被改写。
     """
     conn = _connect()
-    filled = 0
     try:
         rows = conn.execute(
             "SELECT id, stock_code, target_date, anchor_close, pred_open, pred_high, pred_low, pred_close "
             "FROM next_day_forecasts WHERE actual_close IS NULL ORDER BY target_date DESC LIMIT ?",
             (int(limit),),
         ).fetchall()
-        for r in rows:
-            act = _load_actual(r["stock_code"], r["target_date"])
-            if not act:
-                continue
-            devs = {}
-            for key, col in (("open", "pred_open"), ("high", "pred_high"),
-                             ("low", "pred_low"), ("close", "pred_close")):
-                p, a = r[col], act.get(key)
-                devs[f"dev_{key}_pct"] = (
-                    round((p - a) / a * 100.0, 3) if (p is not None and a) else None
-                )
-            pred_close, act_close = r["pred_close"], act.get("close")
-            dev_close_abs = (
-                round(pred_close - act_close, 3)
-                if (pred_close is not None and act_close is not None) else None
-            )
-            cur = conn.execute(
-                """
-                UPDATE next_day_forecasts SET
-                    actual_open = ?, actual_high = ?, actual_low = ?, actual_close = ?,
-                    dev_open_pct = ?, dev_high_pct = ?, dev_low_pct = ?, dev_close_pct = ?,
-                    dev_close_abs = ?, verified_at = ?
-                WHERE id = ? AND actual_close IS NULL
-                """,
-                (
-                    act.get("open"), act.get("high"), act.get("low"), act.get("close"),
-                    devs["dev_open_pct"], devs["dev_high_pct"], devs["dev_low_pct"], devs["dev_close_pct"],
-                    dev_close_abs, datetime.now().isoformat(timespec="seconds"), r["id"],
-                ),
-            )
-            filled += cur.rowcount or 0
+        filled = sum(1 for r in rows if _verify_row(conn, r))
         conn.commit()
     finally:
         conn.close()
@@ -394,10 +575,66 @@ def prune(*, keep_days: Optional[int] = None, conn: Optional[sqlite3.Connection]
             conn.close()
 
 
+# ── 基准口径：面板四价优先 ───────────────────────────────────────────────────
+#
+# 「预测 vs 实际」的**基准**一律取「面板四价」（评分快照的融合输出，也就是详情页
+# 卡片与列表页显示的那一套）；只有没入选评分池、拿不到面板档的标的，才退回本行
+# 自身留存的口径（engine_tier: kronos / engine / fallback）。
+#
+# 为什么必须统一：留存在先、展示在后。同一 (标的, 目标日) 上完全可能是「每夜全盘
+# 留存的 Tier 2 引擎行」先落库，而评分快照（Kronos 面板）后生成——它不会覆盖旧行
+# （首次留存不可修改）。此时界面显示的是面板四价、偏离却按引擎那轮算，用户看到的是
+# 两组互相矛盾的数字。基准统一之后，展示、偏离、定级、统计、CSV 全部同源；
+# pred_* / model_raw_* 等原始列一字不改，仍可做逐层归因与来源分组。
+_BASELINE_KEYS = ("open", "high", "low", "close")
+
+
+def _baseline_price(row: Dict[str, Any], key: str) -> Optional[float]:
+    """基准口径取价：优先面板（评分快照融合）四价，缺失时退回本行留存口径。"""
+    value = row.get(f"base_{key}")
+    return row.get(f"pred_{key}") if value is None else value
+
+
+def _apply_baseline(row: Dict[str, Any], shown: Optional[Dict[str, Any]]) -> None:
+    """给一行台账套上「基准口径」，并按基准重算偏离。
+
+    ``base_*`` = 面板四价（``shown``，来自融合台账）优先，缺哪一项就退回该行自己的
+    ``pred_*``；``base_source`` 记录这组基准价的口径（panel / engine / kronos …），
+    缺字段的老融合行记为 ``snapshot``（来自快照但口径未标注）。
+    """
+    shown = shown or {}
+    has_panel = any(shown.get(key) is not None for key in _BASELINE_KEYS)
+    for key in _BASELINE_KEYS:
+        panel_value = shown.get(key) if has_panel else None
+        row[f"base_{key}"] = panel_value if panel_value is not None else row.get(f"pred_{key}")
+    if has_panel:
+        row["base_source"] = str(shown.get("source") or "snapshot")
+    else:
+        row["base_source"] = str(row.get("engine_tier") or "kronos")
+
+    # 偏离按基准口径重算（幂等：没有面板档时算出来与留存值相同）
+    for key in _BASELINE_KEYS:
+        pred = row[f"base_{key}"]
+        act = row.get(f"actual_{key}")
+        row[f"dev_{key}_pct"] = (
+            round((float(pred) - float(act)) / float(act) * 100.0, 3)
+            if (pred is not None and act) else None
+        )
+    base_close, actual_close = row["base_close"], row.get("actual_close")
+    row["dev_close_abs"] = (
+        round(float(base_close) - float(actual_close), 3)
+        if (base_close is not None and actual_close is not None) else None
+    )
+
+
 def list_recent(
     *, code: Optional[str] = None, days: Optional[int] = None, limit: int = 200
 ) -> List[Dict[str, Any]]:
-    """按时间倒序列出留存记录（含实际值与偏离），供界面/核对使用。"""
+    """按时间倒序列出留存记录（含实际值与偏离），供界面/核对使用。
+
+    每行会补上「基准口径」：``base_*`` + ``base_source``（面板四价优先，见
+    :func:`_apply_baseline`），``dev_*`` / ``max_dev_field`` / ``grade`` 都按基准口径算。
+    """
     days = _LEDGER_KEEP_DAYS if days is None else int(days)
     cutoff = (date.today() - timedelta(days=days)).isoformat()
     sql = "SELECT * FROM next_day_forecasts WHERE as_of_date >= ?"
@@ -425,8 +662,6 @@ def list_recent(
         logger.info("[NDL] 展示口径四价不可用: %s", exc)
 
     for r in rows:
-        r["max_dev_field"] = _max_dev_field(r)
-        r["grade"] = grade_row(r)["grade"]
         # engine_tier 列是后加的：旧行（列还不存在时写入）都来自 Kronos 主链路，
         # 这里补成 kronos，回测按来源分组时不会出现一个空的「未知」桶。
         if not r.get("engine_tier"):
@@ -438,6 +673,10 @@ def list_recent(
         r["display_low"] = shown.get("low") if shown else None
         r["display_close"] = shown.get("close") if shown else None
         r["display_source"] = "fusion" if shown else None
+        # 基准口径（面板优先）定下来之后，偏离/最大偏离字段/定级都跟着走
+        _apply_baseline(r, shown)
+        r["max_dev_field"] = _max_dev_field(r)
+        r["grade"] = grade_row(r)["grade"]
     return rows
 
 
@@ -469,7 +708,8 @@ def grade_row(row: Dict[str, Any]) -> Dict[str, Any]:
         return {"grade": None, "direction_ok": None, "reason": "未核对"}
     anchor = row.get("anchor_close")
     actual = row.get("actual_close")
-    pred = row.get("pred_close")
+    # 方向判定跟着基准口径走（面板优先，见 _apply_baseline）
+    pred = _baseline_price(row, "close")
     direction_ok = None
     if None not in (anchor, actual, pred) and anchor:
         p_sign = (pred - anchor) > 0
@@ -495,6 +735,10 @@ _FIELD_DEFS = (
     ("close", "pred_close", "actual_close", "收盘"),
 )
 
+# ⚠️ 逐字段精度按**基准口径**统计（见 _baseline_price）：有面板档就用面板四价，
+# 没有才退回上面 _FIELD_DEFS 里的 pred_* 列。展示与统计必须同一套价格，
+# 否则「表里显示面板、表头统计引擎」。
+
 
 def _field_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     """逐字段精度：开/高/低/收各自的 MAPE、命中率、方向与基线。
@@ -509,14 +753,14 @@ def _field_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     for key, pred_col, actual_col, label in _FIELD_DEFS:
         samples = [
             r for r in rows
-            if r.get(pred_col) is not None and r.get(actual_col)
+            if _baseline_price(r, key) is not None and r.get(actual_col)
         ]
         n = len(samples)
         if not n:
             out[key] = {"label": label, "n": 0}
             continue
         ape = [
-            abs(float(r[pred_col]) - float(r[actual_col])) / float(r[actual_col]) * 100.0
+            abs(float(_baseline_price(r, key)) - float(r[actual_col])) / float(r[actual_col]) * 100.0
             for r in samples
         ]
         hit1 = sum(1 for x in ape if x <= 1.0)
@@ -530,7 +774,7 @@ def _field_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             if abs(actual_move) < 0.2:
                 continue
             dir_n += 1
-            if (float(r[pred_col]) - float(anchor) > 0) == (float(r[actual_col]) - float(anchor) > 0):
+            if (float(_baseline_price(r, key)) - float(anchor) > 0) == (float(r[actual_col]) - float(anchor) > 0):
                 dir_ok += 1
         anchor_ape = [
             abs(float(r["anchor_close"]) - float(r[actual_col])) / float(r[actual_col]) * 100.0
@@ -548,21 +792,21 @@ def _field_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             "anchor_mape_mean_pct": round(float(np.mean(anchor_ape)), 3) if anchor_ape else None,
         }
         if key == "high":
-            contained = sum(1 for r in samples if float(r[pred_col]) >= float(r[actual_col]))
+            contained = sum(1 for r in samples if float(_baseline_price(r, key)) >= float(r[actual_col]))
             entry["containment_pct"] = round(contained / n * 100.0, 2)
         elif key == "low":
-            contained = sum(1 for r in samples if float(r[pred_col]) <= float(r[actual_col]))
+            contained = sum(1 for r in samples if float(_baseline_price(r, key)) <= float(r[actual_col]))
             entry["containment_pct"] = round(contained / n * 100.0, 2)
         out[key] = entry
 
     band_rows = [
         r for r in rows
-        if r.get("pred_high") and r.get("pred_low")
+        if _baseline_price(r, "high") and _baseline_price(r, "low")
         and r.get("actual_high") and r.get("actual_low") and r.get("anchor_close")
     ]
     if band_rows:
         pred_width = [
-            (float(r["pred_high"]) - float(r["pred_low"])) / float(r["anchor_close"]) * 100.0
+            (float(_baseline_price(r, "high")) - float(_baseline_price(r, "low"))) / float(r["anchor_close"]) * 100.0
             for r in band_rows
         ]
         actual_width = [
@@ -571,8 +815,8 @@ def _field_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
         ]
         both = sum(
             1 for r in band_rows
-            if float(r["pred_low"]) <= float(r["actual_low"])
-            and float(r["pred_high"]) >= float(r["actual_high"])
+            if float(_baseline_price(r, "low")) <= float(r["actual_low"])
+            and float(_baseline_price(r, "high")) >= float(r["actual_high"])
         )
         pred_mean = float(np.mean(pred_width))
         actual_mean = float(np.mean(actual_width))
@@ -606,8 +850,12 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
         }
     import numpy as np
 
-    ape = [abs(r["pred_close"] - r["actual_close"]) / r["actual_close"] * 100 for r in rows]
-    hits = sum(1 for r in rows if abs(r["pred_close"] / r["actual_close"] - 1) * 100 <= 1.0)
+    # 汇总同样走基准口径（面板优先），与表格里的「预测 OHLC / 偏离 / 定级」同源
+    ape = [abs(_baseline_price(r, "close") - r["actual_close"]) / r["actual_close"] * 100 for r in rows]
+    hits = sum(
+        1 for r in rows
+        if abs(_baseline_price(r, "close") / r["actual_close"] - 1) * 100 <= 1.0
+    )
     anchor_ape = [
         abs(r["anchor_close"] - r["actual_close"]) / r["actual_close"] * 100
         for r in rows
@@ -657,6 +905,7 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
 _CSV_COLUMNS = [
     "stock_code", "stock_name", "as_of_date", "target_date", "market",
     "display_open", "display_high", "display_low", "display_close", "display_source",
+    "base_open", "base_high", "base_low", "base_close", "base_source",
     "anchor_close", "pred_open", "pred_high", "pred_low", "pred_close",
     "raw_open", "raw_high", "raw_low", "raw_close",
     "model_raw_open", "model_raw_high", "model_raw_low", "model_raw_close",
@@ -1030,14 +1279,17 @@ def _main() -> int:
     ap.add_argument("cmd", choices=["verify", "prune", "list", "stats", "export", "backtest", "market"])
     ap.add_argument("--code", default="")
     ap.add_argument("--days", type=int, default=None)
-    ap.add_argument("--limit", type=int, default=0, help="0=不限（list 缺省按 200 条）")
+    ap.add_argument("--limit", type=int, default=0,
+                    help="0=不限（list 缺省 200 条，verify 缺省 500 条）")
     ap.add_argument("--out", default="", help="export 的输出路径（缺省自动命名）")
     ap.add_argument("--min-amount-yi", type=float, default=0.0,
                     help="market：只留存当日成交额不低于该值（亿元）的标的，0=全盘")
     args = ap.parse_args()
 
     if args.cmd == "verify":
-        print(f"回填 {verify_pending(limit=args.limit)} 条")
+        # --limit 缺省 0 是对 list 的「不限」；直接透传给 verify_pending 会变成 SQL LIMIT 0，
+        # 手工补跑于是静默回填 0 条。这里按 verify_pending 的默认上限兜底。
+        print(f"回填 {verify_pending(limit=args.limit or 500)} 条")
     elif args.cmd == "prune":
         print(f"清理 {prune(keep_days=args.days)} 条")
     elif args.cmd == "export":

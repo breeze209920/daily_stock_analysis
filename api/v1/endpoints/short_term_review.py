@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# 注意：以下三个接口内部都是阻塞式网络抓取（akshare / requests），必须声明为同步 ``def``，
+# 由 FastAPI 放进线程池执行。写成 ``async def`` 会占住事件循环，上游行情源一卡，
+# 整个 API（含登录、健康检查）都会无响应，前端就会报「无法连接服务器」。
 
 def _get_service() -> ShortTermReviewService:
     return ShortTermReviewService()
@@ -31,7 +34,7 @@ def _default_date() -> str:
 
 
 @router.get("/sentiment")
-async def get_sentiment(
+def get_sentiment(
     date: Optional[str] = Query(default=None, description="交易日 YYYYMMDD，默认今日"),
     force: bool = Query(default=False, description="强制刷新，忽略30分钟缓存"),
 ):
@@ -55,7 +58,7 @@ async def get_sentiment(
 
 
 @router.get("/limit-up-ladder")
-async def get_limit_up_ladder(
+def get_limit_up_ladder(
     date: Optional[str] = Query(default=None, description="交易日 YYYYMMDD，默认今日"),
 ):
     """
@@ -133,7 +136,7 @@ def _attach_composite_scores(ladder_data: dict) -> None:
 
 
 @router.get("/dragon-tiger")
-async def get_dragon_tiger(
+def get_dragon_tiger(
     date: Optional[str] = Query(default=None, description="交易日 YYYYMMDD，默认今日"),
 ):
     """

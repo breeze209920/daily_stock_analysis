@@ -574,3 +574,91 @@ export interface SimBacktest {
   equityCurve?: Array<{ date: string; equity: number; close: number }> | null;
   trades?: Array<Record<string, unknown>> | null;
 }
+
+// ── 跟随交易清单（/api/v1/sim/accounts/{id}/follow-plans）─────────────────────
+/**
+ * 一只标的的完整预设交易参数：全部由服务端算好（标的、低位买入价、数量、
+ * 次日抛出价、防守位、逻辑、风险、预测口径与数据时间），前端只负责展示与确认。
+ */
+export interface SimFollowPreset {
+  symbol: string;
+  name: string;
+  close: number;
+  buyPrice: number;
+  buyQuantity: number;
+  buyAmount: number;
+  sellPrice: number;
+  sellAmount: number;
+  expectedProfitAmount: number;
+  expectedProfitPct: number;
+  stopPrice: number;
+  predLow: number;
+  predHigh: number;
+  predSource: string;
+  predSourceLabel: string;
+  score: number;
+  entryScore: number;
+  entryLabel: string;
+  entryReasons: string[];
+  probabilityPct: number;
+  riskRewardRatio: number;
+  trendScore: number;
+  amplitudePct: number;
+  turnoverRate: number;
+  changePct: number;
+  grade: string;
+  logic: string;
+  risk: string;
+  lotSize: number;
+  budget: number;
+  budgetPct: number;
+  generatedAt: string;
+  followed?: SimFollowPlanItem | null;
+  followedStatus?: string | null;
+  followedStatusLabel?: string | null;
+}
+
+/** 已跟随的计划记录（含跟随那一刻冻结的预设参数，可事后逐项核对）。 */
+export interface SimFollowPlanItem {
+  id: number;
+  accountId: number;
+  symbol: string;
+  name: string;
+  status: string;
+  statusLabel: string;
+  buyPrice: number;
+  buyQuantity: number;
+  sellPrice: number;
+  stopPrice: number;
+  buyTargetDate: string;
+  sellTargetDate: string;
+  source: string;
+  sourceLabel: string;
+  buyOrderId?: number | null;
+  sellOrderId?: number | null;
+  filledBuyPrice: number;
+  filledSellPrice: number;
+  realizedPnl: number;
+  closedAt?: string | null;
+  note: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+  preset: Partial<SimFollowPreset>;
+}
+
+export interface SimFollowPayload {
+  accountId: number;
+  generatedAt: string;
+  tradeDate: string;
+  dataSource: string;
+  /** 候选缓存是否就绪；false = 后台正在生成清单（首次约 1 分钟），此时 plans 为空 */
+  candidatesReady?: boolean;
+  budgetPerPlan: number;
+  budgetPct: number;
+  lotSize: number;
+  stopLossPct: number;
+  tolerancePct: number;
+  equity: Record<string, number>;
+  plans: SimFollowPreset[];
+  followed: SimFollowPlanItem[];
+}

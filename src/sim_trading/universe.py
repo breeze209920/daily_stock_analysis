@@ -509,6 +509,8 @@ def _build_candidates(
                 "pred_low": _num(pred.get("pred_low")) if pred else 0.0,
                 "pred_high": _num(pred.get("pred_high")) if pred else 0.0,
                 "pred_base_close": _num(pred.get("pred_base_close")) if pred else 0.0,
+                # 预测口径（panel=Kronos 面板 / engine=本地引擎）：跟随清单等下游要如实标注
+                "pred_source": str((pred or {}).get("source") or ""),
                 "risk_level": str(row.get("risk_level") or ""),
                 "grade": str(row.get("opportunity_grade") or ""),
                 "score": round(score, 2),
@@ -559,6 +561,44 @@ def select_candidates(
         return list(cached[1])
 
     return _compute_candidates(cache_key, **params)
+
+
+def select_candidates_cached(
+    *,
+    limit: int = DEFAULT_UNIVERSE_SIZE,
+    min_amount_yi: float = DEFAULT_MIN_AMOUNT_YI,
+    price_range: tuple[float, float] = (DEFAULT_MIN_PRICE, DEFAULT_MAX_PRICE),
+    max_amplitude_pct: float = DEFAULT_MAX_AMPLITUDE_PCT,
+    max_turnover_rate: float = DEFAULT_MAX_TURNOVER_RATE,
+    max_change_pct: float = DEFAULT_MAX_CHANGE_PCT,
+) -> list[dict[str, Any]]:
+    """**只读缓存**版候选：缓存缺失时立即返回空列表并后台刷新，绝不阻塞请求线程。
+
+    为什么必须单独提供：``select_candidates`` 在完全没有缓存时会**同步**跑一遍隔日预测
+    （冷启动实测 24~46 秒）；2026-10-13 线上跟随清单接口就是因为它，单次请求实测
+    51~249 秒，把 API 执行器线程占满、整站请求排队超时。展示型接口（跟随清单等）
+    一律用本函数：有缓存就用（过期先返回旧值），没有就触发后台单飞刷新后立刻返回。
+    """
+    path = snapshot_path()
+    signature = _snapshot_signature(path)
+    params: dict[str, Any] = {
+        "limit": limit,
+        "min_amount_yi": min_amount_yi,
+        "price_range": price_range,
+        "max_amplitude_pct": max_amplitude_pct,
+        "max_turnover_rate": max_turnover_rate,
+        "max_change_pct": max_change_pct,
+    }
+    cache_key = _candidates_cache_key(signature, **params)
+
+    with _CANDIDATES_CACHE_LOCK:
+        cached = _CANDIDATES_CACHE.get(cache_key)
+    if cached is None:
+        _schedule_candidates_refresh(cache_key, **params)
+        return []
+    if _CANDIDATES_TTL_SECONDS > 0 and time.time() - cached[0] >= _CANDIDATES_TTL_SECONDS:
+        _schedule_candidates_refresh(cache_key, **params)
+    return list(cached[1])
 
 
 def snapshot_meta() -> dict[str, Any]:

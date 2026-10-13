@@ -37,6 +37,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { Modal, notification } from '../common';
+import { SimFollowPanel } from '../sim/SimFollowPanel';
 import { Tooltip } from '../common/Tooltip';
 import { simApi } from '../../api/sim';
 import { shortTermReviewApi, type BoardStock } from '../../api/shortTermReview';
@@ -1338,6 +1339,9 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* 跟随交易清单：预设参数 → 明细确认弹窗 → 一键跟随 → 次日自动卖出 */}
+      <SimFollowPanel accountId={accountId ?? null} onChanged={async () => { await reloadAccount(); }} />
 
       {/* 通道预留说明 */}
       <div className="mt-2 flex items-start gap-1.5 text-[10px] leading-relaxed text-muted-text">

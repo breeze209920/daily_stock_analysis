@@ -20,6 +20,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import declarative_base
 
@@ -373,3 +374,52 @@ class SimBacktestRun(SimBase):
     status = Column(String(16), nullable=False, default="done", index=True)
     error_message = Column(String(255), nullable=False, default="")
     created_at = Column(DateTime, default=utcnow_naive, nullable=False, index=True)
+
+
+class SimFollowPlan(SimBase, TimestampMixin):
+    """跟随交易计划：系统预设的「低位买入 / 次日抛出」参数 + 用户的跟随状态。
+
+    设计要点
+        1. **参数冻结**：``snapshot_json`` 存跟随那一刻服务端重算出来的整份计划参数
+           （买入价/数量/卖出价/防守位/逻辑/风险/预测口径/数据时间），此后行情滚动
+           只影响新的清单，不改写这份凭证 —— 事后核对的就是「当时到底给了什么」。
+        2. **复用既有撮合**：买/卖都是普通限价委托（``source="follow"``），
+           与人工、自动操盘共用 ``sim_orders`` / 冻结资金 / 涨跌停与停牌拦截 / T+1。
+        3. **次日自动卖出**：买入成交后由调度线程在次一交易日挂出卖单，
+           再由既有撮合按价格触发成交（见 ``follow_plans.sweep``）。
+    """
+
+    __tablename__ = "sim_follow_plans"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(
+        Integer, ForeignKey("sim_accounts.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    user_id = Column(Integer, nullable=False, default=0, index=True)
+    symbol = Column(String(32), nullable=False, index=True)
+    name = Column(String(64), nullable=False, default="")
+    market = Column(String(8), nullable=False, default="cn")
+    # following（等待买入成交）/ holding（已买入待次日卖出）/ selling（卖出挂单中）
+    # / closed（已完成）/ cancelled（已取消或未成交失效）
+    status = Column(String(20), nullable=False, default="following", index=True)
+    buy_price = Column(MONEY, nullable=False, default=0)
+    buy_quantity = Column(Float, nullable=False, default=0.0)
+    sell_price = Column(MONEY, nullable=False, default=0)
+    stop_price = Column(MONEY, nullable=False, default=0)
+    buy_target_date = Column(String(10), nullable=False, default="")
+    sell_target_date = Column(String(10), nullable=False, default="")
+    source = Column(String(16), nullable=False, default="")
+    snapshot_json = Column(Text, nullable=False, default="{}")
+    buy_order_id = Column(Integer)
+    sell_order_id = Column(Integer)
+    filled_buy_price = Column(MONEY, nullable=False, default=0)
+    filled_sell_price = Column(MONEY, nullable=False, default=0)
+    realized_pnl = Column(MONEY, nullable=False, default=0)
+    closed_at = Column(DateTime)
+    note = Column(String(255), nullable=False, default="")
+
+    __table_args__ = (
+        UniqueConstraint("account_id", "symbol", "buy_target_date", name="uq_sim_follow_plan"),
+        Index("ix_sim_follow_plans_account_status", "account_id", "status"),
+    )

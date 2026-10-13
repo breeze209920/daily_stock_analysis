@@ -6,6 +6,7 @@ import {
   Bot,
   FlaskConical,
   Gauge,
+  ListChecks,
   ScrollText,
   ShieldCheck,
   WalletCards,
@@ -20,6 +21,7 @@ import { SimAnalysisPanel } from '../components/sim/SimAnalysisPanel';
 import { SimAutoPanel } from '../components/sim/SimAutoPanel';
 import { SimBacktestPanel } from '../components/sim/SimBacktestPanel';
 import { SimCapitalPanel } from '../components/sim/SimCapitalPanel';
+import { SimFollowPanel } from '../components/sim/SimFollowPanel';
 import { SimLogsPanel } from '../components/sim/SimLogsPanel';
 import { SimPerformancePanel } from '../components/sim/SimPerformancePanel';
 import { SimTradingPanel } from '../components/sim/SimTradingPanel';
@@ -84,6 +86,13 @@ export const SimTradingPage: React.FC = () => {
             onChanged={refreshAccount}
           />
         ),
+      },
+      {
+        key: 'follow',
+        label: '跟随交易',
+        hint: '预设清单与一键跟随',
+        icon: ListChecks,
+        children: <SimFollowPanel accountId={accountId} onChanged={refreshAccount} />,
       },
       {
         key: 'auto',
