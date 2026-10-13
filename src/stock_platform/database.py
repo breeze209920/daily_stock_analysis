@@ -14,6 +14,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.stock_platform.models import StockPlatformBase
+from src.utils.sqlite_retry import begin_immediate_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -168,10 +169,13 @@ class StockPlatformDatabase:
 
     @contextmanager
     def transaction(self, *, immediate: bool = False) -> Iterator[Session]:
-        session = self.session()
+        # 写路径先拿写锁，且锁冲突时退避重试：与分析主库（同一 SQLite 文件）
+        # 的批量写入相撞时，不再直接抛 database is locked。
+        if immediate and self.is_sqlite:
+            session = begin_immediate_with_retry(self.session, label="stock_platform")
+        else:
+            session = self.session()
         try:
-            if immediate and self.is_sqlite:
-                session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             yield session
             session.commit()
         except Exception:

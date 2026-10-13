@@ -99,6 +99,10 @@ let sharedReconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 let sharedConnected = false;
 let sharedAuthRejected = false;
 let sharedReconnectAttempts = 0;
+// 本次连接是否已收到过业务事件（不含 connected），用于区分「健康收流后断开」与「连上即断」。
+let sharedHadTraffic = false;
+// 本次连接 onopen 成功的时间戳（0 表示尚未成功握手）。
+let sharedConnectedAt = 0;
 let nextSubscriberId = 1;
 const subscribers = new Map<number, TaskStreamSubscriber>();
 
@@ -107,6 +111,9 @@ const subscribers = new Map<number, TaskStreamSubscriber>();
 const MAX_RECONNECT_ATTEMPTS = 5;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const SLOW_PROBE_DELAY_MS = 60_000;
+// 连接存活超过该时长即视为「健康连接」：其后的断开按正常结束处理（快速重连），
+// 避免安静期无业务事件的长连接偶发断线被误判为异常而拖慢恢复。
+const HEALTHY_CONNECTION_MS = 30_000;
 
 
 // Convert snake_case payloads into camelCase TaskInfo objects.
@@ -229,6 +236,8 @@ function connectSharedStream() {
 
   const url = analysisApi.getTaskStreamUrl();
   sharedAbortController = new AbortController();
+  sharedHadTraffic = false;
+  sharedConnectedAt = 0;
 
   void fetchEventSource(url, {
     method: 'GET',
@@ -239,7 +248,7 @@ function connectSharedStream() {
     openWhenHidden: true,
     async onopen(response) {
       if (response.ok && response.headers.get('content-type')?.includes('text/event-stream')) {
-        // Success
+        sharedConnectedAt = Date.now();
       } else if (response.status === 401 || response.status === 403) {
         if (sharedAbortController) {
           sharedAbortController.abort();
@@ -252,8 +261,13 @@ function connectSharedStream() {
       }
     },
     onmessage(msg) {
+      // 除 connected/auth_required 外的帧都视为「业务帧」，证明本次连接确实在收流。
+      if (msg.event !== 'connected' && msg.event !== 'auth_required') {
+        sharedHadTraffic = true;
+      }
       if (msg.event === 'connected') {
-        sharedReconnectAttempts = 0;
+        // 注意：connected 是服务端首帧，不代表连接健康，因此**不**清零重连计数。
+        // 否则「服务端发完 connected 立即断开」会让退避恒为 3s，形成紧凑重连环。
         notifyConnectionState(true);
         forEachSubscriber((callbacks) => callbacks.onConnected?.());
       } else if (msg.event === 'auth_required') {
@@ -289,6 +303,14 @@ function connectSharedStream() {
       if (sharedAbortController) {
         sharedAbortController.abort();
         sharedAbortController = null;
+      }
+      // 仅当本次连接被证明健康（收到过业务帧，或握手后存活超过阈值）时才清零退避；
+      // 否则视为异常断开，让重连计数继续累加，避免「连上即断」的固定间隔紧循环。
+      const healthy =
+        sharedHadTraffic ||
+        (sharedConnectedAt > 0 && Date.now() - sharedConnectedAt >= HEALTHY_CONNECTION_MS);
+      if (healthy) {
+        sharedReconnectAttempts = 0;
       }
       scheduleSharedReconnect();
     },

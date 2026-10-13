@@ -106,16 +106,35 @@ def _move_generated_files(data_dir: Path, backup_dir: Path) -> list[dict[str, An
     return moved
 
 
-def _clear_database(db_path: Path, backup_path: Path) -> dict[str, int]:
+def _table_names_of(db_path: Path) -> set[str]:
+    connection = sqlite3.connect(str(db_path))
+    try:
+        return _table_names(connection)
+    finally:
+        connection.close()
+
+
+def _rows_to_clear_of(db_path: Path, tables: Iterable[str]) -> dict[str, int]:
+    connection = sqlite3.connect(str(db_path))
+    try:
+        return _rows_to_clear(connection, tables)
+    finally:
+        connection.close()
+
+
+def _clear_tables(
+    db_path: Path,
+    tables: Iterable[str],
+    *,
+    clear_locked_shadow: bool = False,
+    clear_sequence_for: Iterable[str] = (),
+) -> dict[str, int]:
+    """清空指定库中的目标表；可选清理 SHADOW 锁仓与 AUTOINCREMENT 序号。"""
     connection = sqlite3.connect(str(db_path))
     connection.row_factory = sqlite3.Row
     try:
         existing = _table_names(connection)
-        simulation_tables = sorted(name for name in existing if name.startswith("sim_"))
-        targets = [
-            *simulation_tables,
-            *(name for name in QUANT_LEDGER_TABLES if name in existing),
-        ]
+        targets = [name for name in tables if name in existing]
         cleared = _rows_to_clear(connection, targets)
         shadow_deleted = 0
 
@@ -123,7 +142,7 @@ def _clear_database(db_path: Path, backup_path: Path) -> dict[str, int]:
         with connection:
             for table in targets:
                 connection.execute(f'DELETE FROM "{table}"')
-            if "locked_stocks" in existing:
+            if clear_locked_shadow and "locked_stocks" in existing:
                 columns = {
                     str(row[1])
                     for row in connection.execute("PRAGMA table_info(locked_stocks)").fetchall()
@@ -134,14 +153,15 @@ def _clear_database(db_path: Path, backup_path: Path) -> dict[str, int]:
                             "DELETE FROM locked_stocks WHERE priority='SHADOW'"
                         ).rowcount
                     )
-            if "sqlite_sequence" in existing:
-                placeholders = ",".join("?" for _ in simulation_tables)
-                if placeholders:
-                    connection.execute(
-                        f"DELETE FROM sqlite_sequence WHERE name IN ({placeholders})",
-                        simulation_tables,
-                    )
-        cleared["locked_stocks[priority=SHADOW]"] = shadow_deleted
+            sequence_names = [name for name in clear_sequence_for if name in existing]
+            if "sqlite_sequence" in existing and sequence_names:
+                placeholders = ",".join("?" for _ in sequence_names)
+                connection.execute(
+                    f"DELETE FROM sqlite_sequence WHERE name IN ({placeholders})",
+                    sequence_names,
+                )
+        if clear_locked_shadow:
+            cleared["locked_stocks[priority=SHADOW]"] = shadow_deleted
         return cleared
     finally:
         connection.close()
@@ -216,6 +236,11 @@ def _write_report(path: Path, payload: dict[str, Any]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Reset automatic quant simulation state")
     parser.add_argument("--db", default=str(ROOT / "data" / "stock_analysis.db"))
+    parser.add_argument(
+        "--sim-db",
+        default="",
+        help="模拟盘库路径；留空时自动取主库同目录的 sim_trading.db（拆分后），不存在则回退主库",
+    )
     parser.add_argument("--data-dir", default=str(ROOT / "data"))
     parser.add_argument("--backup-dir", default="")
     parser.add_argument("--user-id", type=int, default=0)
@@ -233,23 +258,37 @@ def main(argv: list[str] | None = None) -> int:
     if not db_path.is_file():
         raise SystemExit(f"database not found: {db_path}")
 
-    connection = sqlite3.connect(str(db_path))
-    try:
-        existing = _table_names(connection)
-        simulation_tables = sorted(name for name in existing if name.startswith("sim_"))
-        targets = [
-            *simulation_tables,
-            *(name for name in QUANT_LEDGER_TABLES if name in existing),
-        ]
-        preview_counts = _rows_to_clear(connection, targets)
-    finally:
-        connection.close()
+    # 拆分独立库后 sim_* 表不在主库：优先显式 --sim-db，否则取主库同目录的
+    # sim_trading.db；该文件不存在时回退主库（兼容未拆分部署）。
+    if args.sim_db:
+        sim_db_path = Path(args.sim_db).resolve()
+    else:
+        candidate = db_path.parent / "sim_trading.db"
+        sim_db_path = candidate if candidate.is_file() else db_path
+    if not sim_db_path.is_file():
+        raise SystemExit(f"simulation database not found: {sim_db_path}")
+
+    sim_existing = _table_names_of(sim_db_path)
+    simulation_tables = sorted(name for name in sim_existing if name.startswith("sim_"))
+    main_existing = _table_names_of(db_path)
+    quant_ledger_tables = [name for name in QUANT_LEDGER_TABLES if name in main_existing]
+
+    preview_counts: dict[str, int] = {}
+    if sim_db_path == db_path:
+        preview_counts.update(
+            _rows_to_clear_of(db_path, [*simulation_tables, *quant_ledger_tables])
+        )
+    else:
+        preview_counts.update(_rows_to_clear_of(sim_db_path, simulation_tables))
+        preview_counts.update(_rows_to_clear_of(db_path, quant_ledger_tables))
 
     plan = {
         "status": "dry_run" if not args.apply else "applied",
         "database": str(db_path),
+        "simulation_database": str(sim_db_path),
+        "simulation_split": sim_db_path != db_path,
         "simulation_tables": simulation_tables,
-        "quant_ledger_tables": targets,
+        "quant_ledger_tables": quant_ledger_tables,
         "counts": preview_counts,
         "reset_files": bool(args.reset_files),
         "create_account": bool(args.create_account),
@@ -264,11 +303,33 @@ def main(argv: list[str] | None = None) -> int:
         else db_path.parent / "backups" / f"auto_quant_reset_{time.strftime('%Y%m%d-%H%M%S')}"
     )
     backup_path = _backup_database(db_path, backup_dir)
-    cleared = _clear_database(db_path, backup_path)
+    sim_backup_path = (
+        _backup_database(sim_db_path, backup_dir)
+        if sim_db_path != db_path
+        else backup_path
+    )
+    if sim_db_path == db_path:
+        cleared = _clear_tables(
+            db_path,
+            [*simulation_tables, *quant_ledger_tables],
+            clear_locked_shadow=True,
+            clear_sequence_for=simulation_tables,
+        )
+    else:
+        cleared = _clear_tables(
+            db_path, quant_ledger_tables, clear_locked_shadow=True
+        )
+        cleared.update(
+            _clear_tables(
+                sim_db_path,
+                simulation_tables,
+                clear_sequence_for=simulation_tables,
+            )
+        )
     moved_files = _move_generated_files(data_dir, backup_dir) if args.reset_files else []
     created = (
         _create_fresh_account(
-            db_path=db_path,
+            db_path=sim_db_path,
             user_id=int(args.user_id),
             account_name=args.account_name,
             strategy_name=args.strategy_name,
@@ -282,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
         "completed_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "backup_dir": str(backup_dir),
         "database_backup": str(backup_path),
+        "simulation_database_backup": str(sim_backup_path),
         "cleared": cleared,
         "moved_generated_files": moved_files,
         "created": created,

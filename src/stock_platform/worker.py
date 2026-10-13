@@ -104,16 +104,28 @@ class StockTradingWorker:
         }
 
     def run_forever(self, *, poll_seconds: float = 1.0) -> None:
-        self.heartbeat()
+        try:
+            self.heartbeat()
+        except Exception:  # noqa: BLE001 - 初次心跳失败不应阻止 worker 启动
+            logger.exception("Initial stock trading worker heartbeat failed")
         logger.info("Stock trading worker started: %s", self.worker_id)
         try:
             while not self._stop_event.is_set():
-                result = self.run_once()
-                ticks = self.run_strategy_ticks()
+                try:
+                    result = self.run_once()
+                    ticks = self.run_strategy_ticks()
+                except Exception:
+                    # 单轮失败（如瞬时 database is locked）只跳过本轮，不让线程退出。
+                    logger.exception("Stock trading worker cycle failed; retrying")
+                    self._stop_event.wait(max(0.5, float(poll_seconds)))
+                    continue
                 if not any(result.values()) and not ticks:
                     self._stop_event.wait(max(0.1, float(poll_seconds)))
         finally:
-            self.heartbeat(status="stopped")
+            try:
+                self.heartbeat(status="stopped")
+            except Exception:  # noqa: BLE001 - 收尾心跳失败不应掩盖退出流程
+                logger.warning("Failed to record stopped heartbeat", exc_info=True)
             logger.info("Stock trading worker stopped: %s", self.worker_id)
 
     def run_strategy_ticks(self, *, limit: int = 20) -> int:

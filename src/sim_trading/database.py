@@ -21,6 +21,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.sim_trading.models import SimBase
+from src.utils.sqlite_retry import begin_immediate_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -159,10 +160,12 @@ class SimTradingDatabase:
 
     @contextmanager
     def transaction(self, *, immediate: bool = False) -> Iterator[Session]:
-        session = self.session()
+        # 与分析主库共用一个 SQLite 文件：写路径同样要先拿写锁并支持锁冲突退避重试。
+        if immediate and self.is_sqlite:
+            session = begin_immediate_with_retry(self.session, label="sim_trading")
+        else:
+            session = self.session()
         try:
-            if immediate and self.is_sqlite:
-                session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             yield session
             session.commit()
         except Exception:
@@ -175,3 +178,20 @@ class SimTradingDatabase:
 def get_sim_database() -> SimTradingDatabase:
     """FastAPI 依赖友好入口：懒初始化并返回单例。"""
     return SimTradingDatabase.get_instance()
+
+
+def resolve_sim_database_path() -> Optional[Path]:
+    """返回模拟盘当前使用的 SQLite 文件路径；非 SQLite 或无法解析时返回 None。
+
+    拆分独立库后，脚本（如 ``scripts/reset_auto_quant.py``）必须按同一来源定位
+    模拟盘库，避免仍去主库清理已迁移的 ``sim_*`` 表。
+    """
+    from sqlalchemy.engine import make_url
+
+    try:
+        parsed = make_url(_database_url())
+    except Exception:  # noqa: BLE001 - 非标准 URL 时按无法解析处理
+        return None
+    if parsed.get_backend_name() != "sqlite" or not parsed.database:
+        return None
+    return Path(parsed.database).expanduser()

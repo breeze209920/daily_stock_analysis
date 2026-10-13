@@ -214,6 +214,65 @@ describe('useTaskStream', () => {
     expect(getTaskStreamUrl).toHaveBeenCalledTimes(2);
   });
 
+  it('applies exponential backoff when the server drops the stream right after connected', async () => {
+    vi.useFakeTimers();
+
+    renderHook(() => useTaskStream({ enabled: true }));
+
+    await vi.runOnlyPendingTimersAsync();
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(1);
+
+    // 服务端发完 connected 立即断开：connected 不应再清零退避计数。
+    emitMessage('connected', '');
+    getSSEOptions(0).onclose?.();
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(2);
+
+    // 第二次仍然「连上即断」：退避应累加到 6s，而不是固定 3s。
+    emitMessage('connected', '', 1);
+    getSSEOptions(1).onclose?.();
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('resets backoff after a healthy connection (business event received) drops', async () => {
+    vi.useFakeTimers();
+
+    renderHook(() => useTaskStream({ enabled: true }));
+
+    await vi.runOnlyPendingTimersAsync();
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(1);
+
+    // 先制造一次异常断开，让退避累加到 1。
+    emitMessage('connected', '');
+    getSSEOptions(0).onclose?.();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(2);
+
+    // 第二次连接收到业务帧后再断开 → 视为健康连接，退避清零，仍按 3s 快速重连。
+    emitMessage(
+      'task_progress',
+      JSON.stringify({
+        task_id: 'task-1',
+        stock_code: '600519',
+        status: 'processing',
+        progress: 30,
+        report_type: 'detailed',
+        created_at: '2026-03-29T08:00:00Z',
+      }),
+      1,
+    );
+    getSSEOptions(1).onclose?.();
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fetchEventSourceMock).toHaveBeenCalledTimes(3);
+  });
+
   it('stops reconnecting and notifies onAuthRequired when the server emits auth_required', async () => {
     const onAuthRequired = vi.fn();
     const onError = vi.fn();

@@ -22,6 +22,7 @@ from src.stock_platform.models import (
     PlatformUserDataStore,
     utcnow_naive,
 )
+from src.utils.sqlite_retry import begin_immediate_with_retry
 
 # 仓库根目录：data 目录一律相对仓库根解析，避免线程/进程 CWD 变化时写到别处。
 ROOT = Path(__file__).resolve().parents[2]
@@ -221,10 +222,15 @@ class PlatformUserDatabaseManager:
 
     @contextmanager
     def transaction(self, user_id: int, *, immediate: bool = False) -> Iterator[Session]:
-        session = self.session(user_id)
+        # 每用户库同样是 SQLite：写路径先拿写锁，且锁冲突时退避重试（与平台域/主库同策略）。
+        engine = self._engine_for_user(int(user_id))
+        if immediate and engine.url.get_backend_name() == "sqlite":
+            session = begin_immediate_with_retry(
+                lambda: self.session(int(user_id)), label="platform_user_data"
+            )
+        else:
+            session = self.session(user_id)
         try:
-            if immediate and session.bind is not None and session.bind.url.get_backend_name() == "sqlite":
-                session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             yield session
             session.commit()
         except Exception:

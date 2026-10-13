@@ -815,7 +815,7 @@ async def task_stream(actor=Depends(get_platform_actor_optional)):
     - task_progress: 任务阶段进度更新
     - task_completed: 任务完成
     - task_failed: 任务失败
-    - heartbeat: 心跳（每 30 秒）
+    - heartbeat: 心跳（每 5 秒）
     
     Returns:
         StreamingResponse: SSE 事件流
@@ -825,21 +825,27 @@ async def task_stream(actor=Depends(get_platform_actor_optional)):
     async def event_generator():
         task_queue = get_task_queue()
         event_queue: asyncio.Queue = asyncio.Queue()
+        subscribed = False
 
-        # 发送连接成功事件
-        yield _format_sse_event("connected", {"message": "Connected to task stream"})
-
-        # 发送当前进行中的任务
-        pending_tasks = task_queue.list_pending_tasks()
-        for task in pending_tasks:
-            if not _task_is_visible_to_actor(task, actor_user_id):
-                continue
-            yield _format_sse_event("task_created", task.to_dict())
-
-        # 订阅任务事件
-        task_queue.subscribe(event_queue)
-
+        # 初始化（下发 connected、补发进行中任务、订阅事件）必须包在 try 内：
+        # 一旦这里抛错，连接会在 connected 之后立即断开，而客户端看到 connected
+        # 会认为“连上过”，若再叠加“连上即断”的重连策略就会形成紧凑重连环。
+        # 因此统一兜底为「记录日志 + 规范收尾」，绝不静默崩溃。
         try:
+            # 发送连接成功事件
+            yield _format_sse_event("connected", {"message": "Connected to task stream"})
+
+            # 发送当前进行中的任务
+            pending_tasks = task_queue.list_pending_tasks()
+            for task in pending_tasks:
+                if not _task_is_visible_to_actor(task, actor_user_id):
+                    continue
+                yield _format_sse_event("task_created", task.to_dict())
+
+            # 订阅任务事件
+            task_queue.subscribe(event_queue)
+            subscribed = True
+
             while True:
                 try:
                     # 等待事件，超时发送心跳（5s）。
@@ -850,7 +856,17 @@ async def task_stream(actor=Depends(get_platform_actor_optional)):
                         payload = event.get("data") if isinstance(event, dict) else None
                         if not isinstance(payload, dict) or payload.get("owner_user_id") != actor_user_id:
                             continue
-                    yield _format_sse_event(event["type"], event["data"])
+                    # 单个事件序列化失败不应拖垮整条长连接：记录后跳过，保持连接存活。
+                    try:
+                        frame = _format_sse_event(event["type"], event["data"])
+                    except Exception:
+                        logger.warning(
+                            "跳过无法序列化的 SSE 事件: type=%s",
+                            event.get("type") if isinstance(event, dict) else "?",
+                            exc_info=True,
+                        )
+                        continue
+                    yield frame
                 except asyncio.TimeoutError:
                     # 心跳
                     yield _format_sse_event("heartbeat", {
@@ -859,8 +875,15 @@ async def task_stream(actor=Depends(get_platform_actor_optional)):
         except asyncio.CancelledError:
             logger.debug("SSE client disconnected, cancelling event generator")
             raise
+        except Exception:
+            logger.exception("SSE 任务流异常，主动结束该连接")
+            try:
+                yield _format_sse_event("error", {"message": "任务流异常，请刷新重试"})
+            except Exception:
+                logger.debug("SSE 任务流异常收尾时无法下发 error 帧（客户端可能已断开）")
         finally:
-            task_queue.unsubscribe(event_queue)
+            if subscribed:
+                task_queue.unsubscribe(event_queue)
 
     return StreamingResponse(
         event_generator(),
