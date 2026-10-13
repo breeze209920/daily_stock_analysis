@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -907,7 +908,7 @@ def _run_analysis_with_runtime_scheduler_lock(
     )
 
 
-def start_api_server(host: str, port: int, config: Config) -> None:
+def start_api_server(host: str, port: int, config: Config) -> Tuple[Any, threading.Thread]:
     """
     在后台线程启动 FastAPI 服务
 
@@ -915,6 +916,9 @@ def start_api_server(host: str, port: int, config: Config) -> None:
         host: 监听地址
         port: 监听端口
         config: 配置对象
+
+    Returns:
+        ``(uvicorn_server, thread)``：供调用方监督优雅关闭使用。
     """
     import socket
     import threading
@@ -982,7 +986,7 @@ def start_api_server(host: str, port: int, config: Config) -> None:
         except Exception as exc:  # noqa: BLE001 - surface startup issues to caller promptly
             startup_error.append(exc)
 
-    thread = threading.Thread(target=run_server, daemon=True)
+    thread = threading.Thread(target=run_server, daemon=True, name="uvicorn-server")
     thread.start()
 
     timeout_seconds = 300.0
@@ -994,7 +998,7 @@ def start_api_server(host: str, port: int, config: Config) -> None:
             )
         if uvicorn_server.started:
             logger.info(f"FastAPI 服务已启动: http://{host}:{port}")
-            return
+            return uvicorn_server, thread
         if not thread.is_alive():
             break
         time.sleep(0.05)
@@ -1003,11 +1007,100 @@ def start_api_server(host: str, port: int, config: Config) -> None:
         raise RuntimeError(f"FastAPI server failed to start: {host}:{port}; {startup_error[0]}")
     if uvicorn_server.started:
         logger.info(f"FastAPI 服务已启动: http://{host}:{port}")
-        return
+        return uvicorn_server, thread
     if not thread.is_alive():
         raise RuntimeError(f"FastAPI 服务器启动后立即退出: {host}:{port}")
 
     raise RuntimeError(f"FastAPI 服务在 {timeout_seconds:.1f}s 内未完成启动: {host}:{port}")
+
+
+# 优雅关闭预算（秒）：需大于 uvicorn 的 timeout_graceful_shutdown(10s)、
+# 又要小于 systemd 的 TimeoutStopSec(30s)，避免落回 SIGKILL。
+API_SHUTDOWN_GRACE_SECONDS = 12.0
+
+
+def _flush_logging_handlers() -> None:
+    """退出前尽力刷新日志与标准流，避免强制退出丢日志。"""
+    import logging
+
+    for handler in list(logging.getLogger().handlers):
+        try:
+            handler.flush()
+        except Exception:  # noqa: BLE001 - 退出阶段尽力而为
+            pass
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # noqa: BLE001 - 退出阶段尽力而为
+            pass
+
+
+def _install_api_shutdown_handlers(uvicorn_server: Any) -> None:
+    """在主线程安装 SIGINT/SIGTERM 处理器，请求 uvicorn 走优雅关闭。
+
+    为什么不能只依赖默认 KeyboardInterrupt：主线程一抛 KeyboardInterrupt 就会
+    直接进入解释器终结，uvicorn 的 lifespan shutdown（取消后台任务、关闭连接池）
+    根本不会执行；而终结阶段会 join 默认线程池里仍在跑的同步取数线程（20~48s），
+    卡满 systemd TimeoutStopSec 后被 SIGKILL。
+    """
+    def _handler(signum, _frame):
+        logger.info("收到信号 %s，请求 uvicorn 优雅关闭 …", signum)
+        try:
+            uvicorn_server.should_exit = True
+        except Exception:  # noqa: BLE001 - 关闭阶段尽力而为
+            pass
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, _handler)
+        except (ValueError, OSError):
+            # 非主线程 / 平台不支持的信号：忽略，退回默认行为
+            pass
+
+
+def serve_until_api_stops(
+    api_server: Optional[Any],
+    api_thread: Optional[threading.Thread],
+) -> int:
+    """驻留等待 API 服务结束。
+
+    - 拿到 ``(uvicorn_server, thread)``（``start_api_server`` 的返回值）时：
+      安装信号处理器 → 置 ``should_exit`` 触发 uvicorn 优雅关闭（lifespan 清理
+      会真正执行）→ 有界等待线程退出 → ``os._exit(0)`` 绕过解释器终结阶段对非
+      守护线程池的 join，避免被 systemd SIGKILL。
+    - 没有句柄时（例如测试中 mock 掉 ``start_api_server``）：退回原有 sleep 循环，
+      保持行为不变。
+    """
+    if api_server is None or api_thread is None:
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            logger.info("\n用户中断，程序退出")
+        return 0
+
+    _install_api_shutdown_handlers(api_server)
+    try:
+        while api_thread.is_alive() and not getattr(api_server, "should_exit", False):
+            time.sleep(0.2)
+        if api_thread.is_alive():
+            api_thread.join(timeout=API_SHUTDOWN_GRACE_SECONDS)
+        if api_thread.is_alive():
+            logger.warning(
+                "FastAPI 优雅关闭在 %.1fs 内未完成，强制退出（避免 systemd SIGKILL）",
+                API_SHUTDOWN_GRACE_SECONDS,
+            )
+        else:
+            logger.info("FastAPI 服务已优雅关闭")
+    except KeyboardInterrupt:
+        logger.info("\n用户中断，程序退出")
+    finally:
+        _flush_logging_handlers()
+
+    # 关键：绕过解释器终结。否则会 join 默认线程池里仍在跑的同步取数线程，
+    # 卡满 systemd TimeoutStopSec 后被 SIGKILL。此处退出码 0 表示正常关闭。
+    os._exit(0)
+    return 0  # pragma: no cover - os._exit 不会返回
 
 
 def _is_truthy_env(var_name: str, default: str = "true") -> bool:
@@ -1222,6 +1315,7 @@ def main() -> int:
         _warn_if_public_webui_without_auth(args.host)
 
     bot_clients_started = False
+    api_server_handle: Optional[Tuple[Any, threading.Thread]] = None
     if start_serve:
         from src.services.runtime_scheduler import (
             CLI_SCHEDULER_OWNER_ENV,
@@ -1267,7 +1361,7 @@ def main() -> int:
         if not prepare_webui_frontend_assets():
             logger.warning("前端静态资源未就绪，继续启动 FastAPI 服务（Web 页面可能不可用）")
         try:
-            start_api_server(host=args.host, port=args.port, config=config)
+            api_server_handle = start_api_server(host=args.host, port=args.port, config=config)
             bot_clients_started = True
         except Exception as e:
             logger.exception(f"启动 FastAPI 服务失败: {e}")
@@ -1301,12 +1395,9 @@ def main() -> int:
 
             threading.Thread(target=_preload_kronos, daemon=True, name="kronos-preload").start()
 
-        try:
-            while True:
-                time.sleep(1)
-        except KeyboardInterrupt:
-            logger.info("\n用户中断，程序退出")
-        return 0
+        # 监督 uvicorn 优雅关闭（见 serve_until_api_stops 说明），避免被 SIGKILL。
+        server_pair = api_server_handle or (None, None)
+        return serve_until_api_stops(server_pair[0], server_pair[1])
 
     try:
         # 模式0: 回测
@@ -1373,12 +1464,8 @@ def main() -> int:
                 logger.info(f"Web 服务运行中: http://{args.host}:{args.port}")
                 logger.info("Web/API runtime scheduler 已接管定时任务，保存设置会作用于当前进程")
                 logger.info("按 Ctrl+C 退出...")
-                try:
-                    while True:
-                        time.sleep(1)
-                except KeyboardInterrupt:
-                    logger.info("\n用户中断，程序退出")
-                return 0
+                server_pair = api_server_handle or (None, None)
+                return serve_until_api_stops(server_pair[0], server_pair[1])
 
             logger.info("模式: 定时任务")
             logger.info(f"每日执行时间: {config.schedule_time}")
