@@ -8,7 +8,7 @@
 安全网
     服务器侧先把包解到临时目录 ``.static_new``，校验首页入口与它引用的资源齐备后，
     再整体替换 ``static/``；避免上传/解包中途失败把线上留成半成品页面。
-    替换前会把旧目录备份到 ``/root/dsa_static_backup/``（默认保留最近 3 份，可用 DSA_KEEP_BACKUPS 调整）。
+    替换前会把旧目录备份到 ``/root/dsa_static_backup/``（默认只保留最近 1 份，可用 DSA_KEEP_BACKUPS 调整）。
 
 依赖
     ``paramiko``（``pip install paramiko``）。
@@ -22,7 +22,7 @@
     DSA_DEPLOY_PW     服务器口令（必需）
     DSA_DEPLOY_HOST   服务器地址（默认 47.236.85.107）
     DSA_STATIC_ASSET_KEEP_MINUTES  资产保留窗口（分钟，默认 1440 = 24h）
-    DSA_KEEP_BACKUPS  静态备份保留份数（默认 3）
+    DSA_KEEP_BACKUPS  静态备份保留份数（默认 1，只留最近一次发布前的版本）
 """
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ USER = "root"
 APP = "/root/daily_stock_analysis"
 REMOTE_TAR = "/root/dsa_static_new.tar.gz"
 BACKUP_DIR = "/root/dsa_static_backup"
-KEEP_BACKUPS = int(os.environ.get("DSA_KEEP_BACKUPS", "3"))
+KEEP_BACKUPS = int(os.environ.get("DSA_KEEP_BACKUPS", "1"))
 # 资产清理保留窗口（分钟）：保留当前构建的资源，以及窗口内的历史资源；
 # 窗口外的历史哈希资源会被删除。默认 1440 分钟（24h），覆盖「昨天打开、今天
 # 再切路由」的旧标签页；可通过环境变量调整（每次构建约 26MB，24h 窗口会累积多版）。
