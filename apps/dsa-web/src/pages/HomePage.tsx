@@ -105,6 +105,17 @@ const SHOW_SIDEBAR_TASK_PANEL = false;
 const CONSOLE_TAB_BAR_STICKY_HEIGHT = 46;
 
 /**
+ * 中控台内容区的**唯一**横向内边距来源。
+ *
+ * 背景：此前「滚动容器 px-0.5/md:px-2」与「每个子块 px-0/md:px-1.5」两级叠加，
+ * 桌面端实际内边距 14px、移动端却只有 2px（忽宽忽挤），且模块卡（含这 6px）
+ * 与报告区（不含）横向错位 6px。现收口为单点：子块一律不再自带横向 padding，
+ * 由滚动容器统一提供，普通态与全屏态各一套值。
+ */
+const CONSOLE_CONTENT_PAD = 'px-2 md:px-3';
+const CONSOLE_CONTENT_PAD_FULLSCREEN = 'px-4 md:px-6';
+
+/**
  * 模块折叠容器：隐藏时 CSS 折叠（grid-rows 0fr）而非卸载，
  * 保持面板挂载避免重复拉取数据，并用过渡动画实现无缝展开/收起。
  */
@@ -1630,10 +1641,10 @@ const HomePage: React.FC = () => {
             transition={{ duration: 0.5, delay: 0.1 }}
             ref={dashboardScrollRef}
             data-testid="home-dashboard-scroll"
-            className={`flex-1 min-w-0 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y transition-all duration-300 ease-in-out ${
+            className={`flex-1 min-w-0 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y transition-all duration-300 ease-in-out pb-0 ${
               isFullscreenOrMaximized
-                ? "px-3 pb-0 md:px-5"
-                : "px-0.5 pb-0 md:px-2"
+                ? CONSOLE_CONTENT_PAD_FULLSCREEN
+                : CONSOLE_CONTENT_PAD
             }`}
             onScroll={(e) => {
               const currentScrollY = e.currentTarget.scrollTop;
@@ -1648,7 +1659,7 @@ const HomePage: React.FC = () => {
                 滚动到子页面顶部时，固定隐藏模块自动展开。 */}
             <div className="shrink-0 pt-0">
               <ModuleCollapse name="weather" visible={weatherVis.visible}>
-                <div className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+                <div className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
                   {marketWeatherRadarWidget}
                 </div>
               </ModuleCollapse>
@@ -1667,9 +1678,7 @@ const HomePage: React.FC = () => {
                 且它已不再做滚动折叠）。任何在滚动过程中改变 TAB 条上方高度的逻辑，都会让
                 吸顶条在"未吸顶 ⇄ 吸顶"之间跳变，并可能与浏览器滚动锚定互相喂回形成振荡。 */}
             <div
-              className={`sticky top-0 z-40 -mt-1 pt-1 md:-mt-1.5 md:pt-1.5 mb-2 md:mb-3 bg-background/95 backdrop-blur-sm ${
-                isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"
-              }`}
+              className="sticky top-0 z-40 -mt-1 pt-1 md:-mt-1.5 md:pt-1.5 mb-2 md:mb-3 bg-background/95 backdrop-blur-sm"
             >
               <ConsoleTabBar
                 tabs={consoleTabs}
@@ -1680,7 +1689,7 @@ const HomePage: React.FC = () => {
             </div>
             {/* TAB 条以下：首页核心概览卡 + 各 TAB 模块 */}
             <div className="shrink-0 pt-0">
-              <div className={`mb-2 md:mb-3 ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+              <div className="mb-2 md:mb-3">
                 <HomeOverviewCards
                   market={{
                     score: typeof marketScore === 'number' ? marketScore : null,
@@ -1711,7 +1720,7 @@ const HomePage: React.FC = () => {
               {activeConsoleTab === 'sector' ? (
                 <div
                   ref={setConsoleModuleRef('sector')}
-                  className={`mb-2 md:mb-3 ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}
+                  className="mb-2 md:mb-3"
                 >
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">板块方向加载失败</div>}>
                     {marketSectors ? (
@@ -1728,7 +1737,7 @@ const HomePage: React.FC = () => {
               {activeConsoleTab === 'industry' ? (
                 <div
                   ref={setConsoleModuleRef('industry')}
-                  className={`mb-2 md:mb-3 ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}
+                  className="mb-2 md:mb-3"
                 >
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">全行业热力图加载失败</div>}>
                     <IndustryHeatmapPanel onOpenMarket={handleOpenMarketOverview} />
@@ -1740,7 +1749,7 @@ const HomePage: React.FC = () => {
               {activeConsoleTab === 'zhuang' ? (
                 <div
                   ref={setConsoleModuleRef('zhuang')}
-                  className={`mb-2 md:mb-3 ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}
+                  className="mb-2 md:mb-3"
                 >
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">全善庄名单加载失败</div>}>
                     <AllGoodZhuangPanel onSelectStock={handleOpenOrAnalyzeStock} />
@@ -1748,7 +1757,7 @@ const HomePage: React.FC = () => {
                 </div>
               ) : null}
               <ModuleCollapse name="pre-market" visible={activeConsoleTab === 'pre-market' && preMarketVis.visible}>
-                <div ref={setConsoleModuleRef('pre-market')} className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+                <div ref={setConsoleModuleRef('pre-market')} className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">开盘前市场研判加载失败</div>}>
                     <PreMarketAnalysisPanel
                       visibilityMode={preMarketVis.mode}
@@ -1760,7 +1769,7 @@ const HomePage: React.FC = () => {
               </ModuleCollapse>
               {/* 最新选股成果：中控台 TAB「选股成果」 */}
               <ModuleCollapse name="screening" visible={activeConsoleTab === 'screening' && screeningVis.visible}>
-                <div ref={setConsoleModuleRef('screening')} className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+                <div ref={setConsoleModuleRef('screening')} className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
                   <LatestScreeningPanel
                     onSelectStock={handleOpenOrAnalyzeStock}
                     visible={activeConsoleTab === 'screening' && screeningVis.visible}
@@ -1776,7 +1785,7 @@ const HomePage: React.FC = () => {
                     t0SectionRef.current = node;
                     consoleModuleRefs.current.t0 = node;
                   }}
-                  className={`pb-2 md:pb-3 flex flex-col gap-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}
+                  className="mb-2 md:mb-3 flex flex-col gap-3 transition-all duration-300 ease-in-out"
                 >
                   <T0WatchlistPanel
                     onSelectStock={handleOpenOrAnalyzeStock}
@@ -1789,7 +1798,7 @@ const HomePage: React.FC = () => {
               </ModuleCollapse>
               {/* T+0 个股交易分析与预测 DOCK：中控台 TAB「T+0预测」 */}
               <ModuleCollapse name="t0-prediction" visible={activeConsoleTab === 't0-prediction'}>
-                <div ref={setConsoleModuleRef('t0-prediction')} className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+                <div ref={setConsoleModuleRef('t0-prediction')} className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
                   <T0TradingPredictionDock
                     onSelectStock={handleOpenOrAnalyzeStock}
                     visible={activeConsoleTab === 't0-prediction'}
@@ -1798,7 +1807,7 @@ const HomePage: React.FC = () => {
               </ModuleCollapse>
               {/* 全市场量化雷达：中控台 TAB「量化雷达」 */}
               <ModuleCollapse name="quant" visible={activeConsoleTab === 'quant'}>
-                <div ref={setConsoleModuleRef('quant')} className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+                <div ref={setConsoleModuleRef('quant')} className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
                   <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">全市场量化雷达加载失败</div>}>
                     <MarketQuantPanel onSelectStock={handleOpenOrAnalyzeStock} />
                   </ErrorBoundary>
@@ -1806,7 +1815,7 @@ const HomePage: React.FC = () => {
               </ModuleCollapse>
               {/* 资金管理模块：位于「T+0 实时监控矩阵」下方，独立模块（可独立显隐/折叠） */}
               <ModuleCollapse name="fund-management" visible={activeConsoleTab === 'fund' && fundVis.visible}>
-                <div ref={setConsoleModuleRef('fund')} className={`mb-2 md:mb-3 transition-all duration-300 ease-in-out ${isFullscreenOrMaximized ? "px-2 md:px-3" : "px-0 md:px-1.5"}`}>
+                <div ref={setConsoleModuleRef('fund')} className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
                   <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">资金管理模块加载失败</div>}>
                     <FundManagementPanel
                       onSelectStock={handleOpenOrAnalyzeStock}
