@@ -2011,9 +2011,9 @@ const HomePage: React.FC = () => {
                     <Tooltip content={`正在浏览：${consoleStockLabel}`} className="mr-auto min-w-0 max-w-full">
                       <span
                         data-testid="console-current-stock"
-                        className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-background/70 px-2.5 py-1 text-[11px] leading-none text-muted-text backdrop-blur-sm"
+                        className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2 py-0.5 text-[11px] leading-none text-muted-text backdrop-blur-sm"
                       >
-                      <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-primary/70" aria-hidden="true" />
+                      <span className="inline-block h-1 w-1 shrink-0 rounded-full bg-primary/70" aria-hidden="true" />
                       <span className="shrink-0">正在浏览</span>
                       {consoleStockName ? (
                         <span className="truncate text-[12px] font-semibold text-foreground">{consoleStockName}</span>

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **「正在浏览」个股标识更紧凑**：个股报告控制台顶部的「正在浏览 {股名} {代码}」胶囊收紧内边距（`px-2.5 py-1` → `px-2 py-0.5`）、元素间距（`gap-1.5` → `gap-1`）与状态圆点（`1.5` → `1`），高度约 21px → 17px，减少其在工具条上占位、缓解与右侧四个操作按钮的拥挤；文案、字号层级（股名加粗）与 `data-testid` 均不变。
 - [改进] **前端部署备份默认只保留 1 份**：`scripts/deploy_frontend.py` 的 `DSA_KEEP_BACKUPS` 默认值由 3 改为 1，避免 `static/` 备份按目录整体复制后随版本累积（线上实测 `10-13` 的两份旧备份合计 338MB）；只留最近一次发布前的版本已足够回滚当前发布，源码在 git 中可随时重建。回滚：设 `DSA_KEEP_BACKUPS=3`（或调大）即恢复原保留份数。
 - [改进] **中控台内容区横向内边距收口为单一来源，消除两级叠加与错位**：此前滚动容器（`px-0.5/md:px-2`）与每个子块（`px-0/md:px-1.5`）各加一层内边距，桌面端实际 14px、移动端却只有 2px（忽宽忽挤），且模块卡（含那 6px）与报告区（不含）横向错开 6px。现新增 `CONSOLE_CONTENT_PAD` / `CONSOLE_CONTENT_PAD_FULLSCREEN` 常量作为**唯一**横向内边距来源（普通态 8/12px、全屏态 16/24px），删除 12 处子块重复 padding 与冗余模板字符串，模块垂直节奏统一（T+0 的 `pb` 改为与其他模块一致的 `mb`），吸顶偏移继续引用 `CONSOLE_TAB_BAR_STICKY_HEIGHT`。实测：14px 两级 → 12px 单点，TAB 条/模块卡/报告区同一左边线，7 个 TAB 均无横向溢出；功能入口、`data-testid` 与文案零改动。回滚：还原 `HomePage.tsx`。
 - [改进] **「下一交易日预测」留存台账保留期由一周改为一个月**：`KRONOS_NEXT_DAY_LEDGER_DAYS` 默认值 `7` → `30`（`next_day_ledger._LEDGER_KEEP_DAYS`），`prune` 随之清理 `as_of_date` 早于 30 天的行；接口 `GET /kronos/next-day-history` 与 CSV 导出的默认回看窗口 `7` → `30` 天（`le=30` 上限不变）。前端台账卡同步：标题「近一周预测 vs 实际」→「近一月预测 vs 实际」，徽标「首次盘后留存 · 不可修改 · 保留 N 天」显示 30 天，组件与 API 客户端的默认 `days` 均由 7 改为 30。`.env.example` 补上 `KRONOS_NEXT_DAY_LEDGER_DAYS` 说明。台账「首次留存不可修改」的语义与「不提供删除接口」的约束不变，本次只延长保留期。回滚：把 `KRONOS_NEXT_DAY_LEDGER_DAYS` 设回 `7`（或还原该默认值）。
