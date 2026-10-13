@@ -161,7 +161,7 @@ const DimensionRow: React.FC<{
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-xs font-semibold text-foreground">{label}</span>
-            <Badge variant={tone} className="gap-1 shadow-none px-1.5 py-0 text-[9px]">
+            <Badge variant={tone} className="gap-1 shadow-none px-1.5 py-0 text-[10px]">
               <StatusDot tone={dotTone} className="h-1.5 w-1.5" />
               {statusLabel}
             </Badge>
@@ -255,7 +255,7 @@ export const ComprehensiveAnalysisPanel: React.FC<ComprehensiveAnalysisPanelProp
                   {text.baseline}: {recommendation.label}
                 </span>
               </div>
-              <p className="mt-2 text-[11px] leading-5 text-foreground/85">
+              <p className="mt-2 text-caption leading-5 text-foreground/85">
                 {recommendation.thesis}
               </p>
               <dl className="mt-3 space-y-2 text-[10px]">

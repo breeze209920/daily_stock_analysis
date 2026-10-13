@@ -134,7 +134,7 @@ export const RelatedBoardsSection: React.FC<RelatedBoardsSectionProps> = ({
     status === 'leading' ? 'success' : 'danger';
 
   const renderBoardChip = (board: PreparedBoard) => (
-    <div key={board.key} className="inline-flex shrink-0 items-center gap-2 text-sm">
+    <div key={board.key} className="inline-flex h-7 shrink-0 items-center gap-2 text-sm">
       <span className="home-accent-chip px-2 py-0.5 text-xs font-medium">{board.name}</span>
       {board.signal && (
         <Badge
@@ -161,11 +161,10 @@ export const RelatedBoardsSection: React.FC<RelatedBoardsSectionProps> = ({
           <span className="label-uppercase">{text.boardLinkage}</span>
           <h3 className="mt-0.5 text-base font-semibold text-foreground">{text.relatedBoards}</h3>
         </div>
-        {/* 精确 2 行：每个 chip 约 28px 高，gap 8px，2行 = 28×2 + 8 = 64px */}
-        <div
-          className="home-related-board-list flex w-full min-w-0 flex-wrap items-start gap-x-2 gap-y-2 overflow-y-auto custom-scrollbar pr-1"
-          style={{ maxHeight: '64px' }}
-        >
+        {/* 精确 2 行且不出现「半个 chip」：每个 chip 行固定 h-7(28px) + gap-y-2(8px)，
+            容器 max-h-16(64px) = 28×2 + 8 —— 裁剪线正好落在行边界上；
+            超过 2 行时由容器滚动（overflow-y-auto），不会把第三行裁掉一半。 */}
+        <div className="home-related-board-list flex max-h-16 w-full min-w-0 flex-wrap items-start gap-x-2 gap-y-2 overflow-y-auto custom-scrollbar pr-1">
           {preparedBoards.map(renderBoardChip)}
         </div>
       </section>

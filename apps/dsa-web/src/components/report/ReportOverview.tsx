@@ -276,7 +276,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
 
   return (
     <div className="space-y-4">
-      <Card variant="gradient" padding="md" className="home-report-hero">
+      <Card variant="gradient" padding="sm" className="home-report-hero">
         <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <h2 className="text-[26px] font-bold leading-tight text-foreground">
@@ -297,7 +297,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               )}
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <span className="home-accent-chip px-2 py-0.5 font-mono text-[11px]">
+              <span className="home-accent-chip px-2 py-0.5 font-mono text-caption">
                 {meta.stockCode}
               </span>
               {marketPhaseLabel ? (
@@ -333,8 +333,8 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 onClick={() => toggleT0(meta.stockCode)}
                 className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
                   isTracked
-                    ? 'border-orange-500/40 bg-orange-500/10 text-orange-500 hover:bg-orange-500/15'
-                    : 'border-border/60 bg-card/80 text-muted-text hover:border-orange-500/30 hover:text-foreground'
+                    ? 'border-warning/40 bg-warning/10 text-warning hover:bg-warning/15'
+                    : 'border-border/60 bg-card/80 text-muted-text hover:border-warning/30 hover:text-foreground'
                 }`}
                 aria-pressed={isTracked}
                 aria-label={isTracked ? '已加入监控' : '加入监控'}
@@ -393,7 +393,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 style={{ width: `${Math.max(0, Math.min(100, summary.sentimentScore))}%` }}
               />
             </div>
-            <div className="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-[9px] text-muted-text">
+            <div className="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
               {marketPhaseLabel ? <span>{text.sessionStatus}: {marketPhaseLabel.replace(/^市场阶段[：:]\s*/, '')}</span> : null}
               <span>{text.dataDate}: <span className="font-mono">{effectiveDataDate}</span></span>
             </div>
@@ -405,14 +405,14 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 <Target className="h-3.5 w-3.5 text-success" />
                 {text.actionAdvice}
               </div>
-              <span className="rounded bg-background/60 px-1.5 py-0.5 font-mono text-[9px] font-bold text-foreground">
+              <span className="rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px] font-bold text-foreground">
                 {actionDisplay}
               </span>
             </div>
             <p className="mt-1.5 line-clamp-2 min-h-[34px] text-xs leading-[17px] text-foreground/90">
               {summary.operationAdvice || text.noAdvice}
             </p>
-            <div className="mt-1.5 flex flex-wrap gap-1 text-[9px]">
+            <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
               {strategy?.idealBuy ? (
                 <span className="rounded border border-success/20 bg-success/5 px-1.5 py-0.5 text-success">
                   {text.idealBuy} <span className="font-mono">{strategy.idealBuy}</span>
@@ -443,7 +443,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             <p className="mt-1.5 line-clamp-2 min-h-[34px] text-xs leading-[17px] text-foreground/90">
               {summary.trendPrediction || text.noPrediction}
             </p>
-            <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[9px] text-muted-text">
+            <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] text-muted-text">
               {/* 原「上涨概率 X%」已下线：1 日回测显示该字段与实际上涨几乎零相关 */}
               {kronosForecast?.nextDayChangePct != null ? (
                 <span>{text.expectedMove} <span className={`font-mono font-semibold ${kronosForecast.nextDayChangePct >= 0 ? 'text-danger' : 'text-success'}`}>
@@ -461,19 +461,19 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
           <div className="flex items-center gap-2">
             <span className="label-uppercase">{text.keyInsights}</span>
             {liveCoreInsight ? (
-              <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[9px] font-semibold text-primary">
+              <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
                 实时研判
               </span>
             ) : null}
-            <span className="rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[9px] font-normal text-muted-text">
+            <span className="rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-text">
               {liveQuote?.updatedAt ? `${formatDateTime(liveQuote.updatedAt)} 行情` : `${formatDateTime(meta.createdAt)} 快照`}
             </span>
           </div>
-          <p className="mt-2 max-w-[78ch] whitespace-pre-wrap text-left text-[13px] leading-6 text-foreground">
+          <p className="mt-2 max-w-[78ch] whitespace-pre-wrap text-left text-label leading-6 text-foreground">
             {liveCoreInsight || summary.analysisSummary || text.noAnalysisSummary}
           </p>
           {liveCoreInsight ? (
-            <p className="mt-1.5 line-clamp-2 max-w-[78ch] text-[11px] leading-5 text-muted-text">
+            <p className="mt-1.5 line-clamp-2 max-w-[78ch] text-caption leading-5 text-muted-text">
               <span className="mr-1 font-semibold text-secondary-text">快照研判</span>
               {summary.analysisSummary || text.noAnalysisSummary}
             </p>
@@ -513,7 +513,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               </svg>
             </div>
             <div className="flex-1 space-y-1.5">
-              <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">风控约束</h4>
+              <h4 className="home-insight-title text-caption font-medium uppercase tracking-[0.16em]">风控约束</h4>
               <div className="home-insight-body mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
                 {Object.entries((details!.rawResult!.risk_controls || details!.rawResult!.riskControls) as Record<string, string>).map(([key, value]) => (
                   <div key={key} className="flex items-center gap-2">

@@ -69,7 +69,7 @@ export const ReportNews: React.FC<ReportNewsProps> = ({ recordId, limit = 8, lan
   }
 
   return (
-    <Card variant="bordered" padding="md" className="home-panel-card">
+    <Card variant="bordered" padding="sm" className="home-panel-card">
       <DashboardPanelHeader
         eyebrow={text.newsFeed}
         title={text.relatedNews}
@@ -131,7 +131,7 @@ export const ReportNews: React.FC<ReportNewsProps> = ({ recordId, limit = 8, lan
           {items.map((item, index) => (
             <div
               key={`${item.title}-${index}`}
-              className="home-subpanel home-news-item group p-4"
+              className="home-subpanel home-news-item group p-3"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex-1 min-w-0 text-left">

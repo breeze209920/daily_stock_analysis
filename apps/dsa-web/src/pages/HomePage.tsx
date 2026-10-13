@@ -2005,10 +2005,10 @@ const HomePage: React.FC = () => {
                     ))}
                   </div>
                 ) : null}
-                <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2">
+                <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:justify-end">
                   {/* 正在浏览：顶部常驻标识（个股名 + 代码），与右侧操作按钮同一行 */}
                   {consoleStockLabel ? (
-                    <Tooltip content={`正在浏览：${consoleStockLabel}`} className="mr-auto min-w-0 max-w-full">
+                    <Tooltip content={`正在浏览：${consoleStockLabel}`} className="w-full min-w-0 sm:mr-auto sm:w-auto sm:max-w-full">
                       <span
                         data-testid="console-current-stock"
                         className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2 py-0.5 text-[11px] leading-none text-muted-text backdrop-blur-sm"

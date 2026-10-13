@@ -58,6 +58,11 @@ export default {
           dim: 'hsl(var(--accent) / 0.8)',
           glow: 'hsl(var(--accent) / 0.3)',
         },
+        /* 语义色：预测/引擎口径标识（原为硬编码 violet-500；改用主题紫色，随明暗主题切换） */
+        forecast: {
+          DEFAULT: 'hsl(var(--color-purple))',
+          dim: 'hsl(var(--color-purple-dim))',
+        },
         success: {
           DEFAULT: 'hsl(var(--success))',
           dim: 'hsl(var(--success) / 0.8)',

@@ -73,12 +73,12 @@ function formatSigned(value: number, digits = 2): string {
 const DimensionBar: React.FC<{ item: OutlookDimension }> = ({ item }) => (
   <div className="min-w-0">
     <div className="flex items-center justify-between gap-2">
-      <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-secondary-text">
+      <span className="flex min-w-0 items-center gap-1.5 text-caption font-medium text-secondary-text">
         <span className={IMPACT_CLASS[item.impact]}>{DIMENSION_ICONS[item.key]}</span>
         <span className="truncate">{item.label}</span>
         {/* 计权与否必须看得见：面板展示 10 维，但方向分只由计权维（按可用项归一化）决定 */}
         <span
-          className={`shrink-0 rounded px-1 py-px text-[8px] font-bold ${
+          className={`shrink-0 rounded px-1 py-px text-[10px] font-bold ${
             item.counted
               ? 'bg-primary/10 text-primary'
               : 'bg-border/40 text-muted-text'
@@ -87,7 +87,7 @@ const DimensionBar: React.FC<{ item: OutlookDimension }> = ({ item }) => (
           {item.counted ? `权重 ${Math.round(item.weight * 100)}%` : '仅展示'}
         </span>
       </span>
-      <span className={`font-mono text-[11px] font-bold ${IMPACT_CLASS[item.impact]}`}>
+      <span className={`font-mono text-caption font-bold ${IMPACT_CLASS[item.impact]}`}>
         {item.score}
       </span>
     </div>
@@ -97,7 +97,7 @@ const DimensionBar: React.FC<{ item: OutlookDimension }> = ({ item }) => (
         style={{ width: `${item.score}%` }}
       />
     </div>
-    <div className="mt-1 flex items-center justify-between gap-2 text-[9px] text-muted-text">
+    <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-text">
       <span className="truncate">{item.value}</span>
       <span className="shrink-0">{item.available ? item.summary : '数据未覆盖'}</span>
     </div>
@@ -311,7 +311,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
       <div className={`rounded-xl border px-3 py-2.5 ${standardTone}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold">雷达统一数据标准</span>
+            <span className="text-caption font-semibold">雷达统一数据标准</span>
             {standard.available ? (
               <>
                 <span className="rounded-full border border-current/25 px-2 py-0.5 text-[10px] font-semibold">
@@ -352,7 +352,7 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(280px,1.1fr)]">
         <div className="rounded-xl border border-border/45 bg-background/25 p-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-secondary-text">短线入场 · 未来 1-2 天</span>
+            <span className="text-caption font-semibold text-secondary-text">短线入场 · 未来 1-2 天</span>
             <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
               {outlook.shortTerm.entryStatus}
             </span>
@@ -397,14 +397,14 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
               <span className="font-mono font-semibold text-success">{outlook.shortTerm.stopLoss?.toFixed(2) ?? '--'}</span>
             </div>
           </div>
-          <div className="mt-3 border-t border-border/30 pt-2 text-[9px] leading-snug text-muted-text">
+          <div className="mt-3 border-t border-border/30 pt-2 text-[10px] leading-snug text-muted-text">
             {outlook.shortTerm.reasons.join(' · ')}
           </div>
         </div>
 
         <div className="rounded-xl border border-border/45 bg-background/25 p-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-secondary-text">长线趋势 · 20-60 天</span>
+            <span className="text-caption font-semibold text-secondary-text">长线趋势 · 20-60 天</span>
             <span className="rounded-full bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning">
               {outlook.longTerm.trend}
             </span>
@@ -439,25 +439,25 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
               <span className="text-foreground">{outlook.longTerm.horizon}</span>
             </div>
           </div>
-          <div className="mt-3 border-t border-border/30 pt-2 text-[9px] leading-snug text-muted-text">
+          <div className="mt-3 border-t border-border/30 pt-2 text-[10px] leading-snug text-muted-text">
             {outlook.longTerm.reasons.join(' · ')}
           </div>
         </div>
 
         <div className="rounded-xl border border-border/45 bg-background/25 p-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-secondary-text">未来路径</span>
-            <span className="text-[9px] text-muted-text">现价 → 短线 → 长线</span>
+            <span className="text-caption font-semibold text-secondary-text">未来路径</span>
+            <span className="text-[10px] text-muted-text">现价 → 短线 → 长线</span>
           </div>
           <ProjectionChart outlook={outlook} />
           {outlook.dataWarnings.length > 0 ? (
             <Tooltip content={outlook.dataWarnings.join('；')} className="w-full">
-              <div className="line-clamp-2 text-left text-[9px] leading-snug text-muted-text">
+              <div className="line-clamp-2 text-left text-[10px] leading-snug text-muted-text">
                 数据提示：{outlook.dataWarnings.join('、')}
               </div>
             </Tooltip>
           ) : (
-            <div className="text-[9px] text-success">关键维度数据覆盖完整</div>
+            <div className="text-[10px] text-success">关键维度数据覆盖完整</div>
           )}
         </div>
       </div>
@@ -467,10 +467,10 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
           <BarChart3 className="h-4 w-4 text-primary" />
           <span className="text-xs font-semibold text-foreground">多维市场数据整合</span>
           {/* 口径写清楚：方向分 = 计权维度按"有数据的那些"归一化；波动/成交额/估值只作风险与质量标签 */}
-          <span className="text-[9px] text-muted-text">
+          <span className="text-[10px] text-muted-text">
             方向分仅由计权维度按「已有数据的那些」归一化得出（缺口降权，不用 50 分替它们投票）
           </span>
-          <span className="ml-auto shrink-0 rounded-full border border-border/50 bg-background/50 px-2 py-0.5 text-[9px] text-muted-text">
+          <span className="ml-auto shrink-0 rounded-full border border-border/50 bg-background/50 px-2 py-0.5 text-[10px] text-muted-text">
             方向维已用 {outlook.usableDimensionCount}/{outlook.countedDimensionCount} · 覆盖 {outlook.directionCoverage}%
           </span>
         </div>

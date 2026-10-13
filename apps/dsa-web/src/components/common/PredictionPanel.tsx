@@ -255,7 +255,7 @@ const MODEL_OPTIONS = [
 /** 预测来源分层徽标：AI 大模型 / 本系统引擎 / 最简兜底 */
 const TIER_META: Record<string, { label: string; className: string }> = {
   kronos: { label: 'AI 预测', className: 'bg-blue-500/10 text-blue-500 border-blue-500/25' },
-  engine: { label: '本系统引擎', className: 'bg-violet-500/10 text-violet-500 border-violet-500/25' },
+  engine: { label: '本系统引擎', className: 'bg-forecast/10 text-forecast border-forecast/25' },
   fallback: { label: '兜底', className: 'bg-gray-500/10 text-gray-500 border-gray-500/25' },
 };
 
@@ -265,13 +265,13 @@ const resolveHorizonDays = (predLen: unknown): number => Math.max(1, Math.trunc(
 /** 数据性质标识：实时（绿色脉动点）/ 预测（紫色点） */
 const DataTag: React.FC<{ kind: 'realtime' | 'forecast'; className?: string }> = ({ kind, className = '' }) => (
   <span
-    className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[9px] font-bold leading-none ${
+    className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[10px] font-bold leading-none ${
       kind === 'realtime'
-        ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-500'
-        : 'border-violet-500/25 bg-violet-500/10 text-violet-500'
+        ? 'border-success/25 bg-success/10 text-success'
+        : 'border-forecast/25 bg-forecast/10 text-forecast'
     } ${className}`}
   >
-    <span className={`h-1 w-1 rounded-full ${kind === 'realtime' ? 'animate-pulse bg-emerald-500' : 'bg-violet-500'}`} />
+    <span className={`h-1 w-1 rounded-full ${kind === 'realtime' ? 'animate-pulse bg-success' : 'bg-forecast'}`} />
     {kind === 'realtime' ? '实时' : '预测'}
   </span>
 );
@@ -287,7 +287,7 @@ const MetricCard: React.FC<{
   <div
     className={`rounded-xl border p-3.5 text-center flex flex-col justify-center transition-all duration-200 hover:shadow-sm ${className}`}
   >
-    <div className="text-[11px] text-muted-text mb-1.5 font-medium tracking-wide flex items-center justify-center gap-1.5">
+    <div className="text-caption text-muted-text mb-1.5 font-medium tracking-wide flex items-center justify-center gap-1.5">
       <span>{label}</span>
       {tag ? <DataTag kind={tag} /> : null}
     </div>
@@ -1181,7 +1181,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   const renderChartArea = () => (
     <div className={`relative flex-1 w-full h-full flex flex-col`}>
       {/* 极简图层控制台 (Toolbar) */}
-      <div className="flex items-center gap-1.5 sm:gap-2 px-3 py-2 bg-card/50 border-b border-border/50 text-[11px] sm:text-xs overflow-x-auto whitespace-nowrap [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+      <div className="flex items-center gap-1.5 sm:gap-2 px-3 py-2 bg-card/50 border-b border-border/50 text-caption sm:text-xs overflow-x-auto whitespace-nowrap [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
         <span className="text-muted-text font-medium shrink-0">周期:</span>
         <button onClick={() => setSelectedPeriod('day')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === 'day' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>日K</button>
         <button onClick={() => setSelectedPeriod('1min')} className={`shrink-0 px-2 py-1 rounded transition-colors ${selectedPeriod === '1min' ? 'bg-primary/10 text-primary font-bold' : 'bg-secondary text-muted-text'}`}>分时</button>
@@ -1286,7 +1286,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 ×
               </button>
             </div>
-            <p className="mt-0.5 text-[11px] leading-snug text-foreground/90">{t0Toast.text}</p>
+            <p className="mt-0.5 text-caption leading-snug text-foreground/90">{t0Toast.text}</p>
             {t0Toast.reasons && t0Toast.reasons.length > 0 && (
               <p className="mt-0.5 text-[10px] leading-snug text-muted-text">{t0Toast.reasons.join('；')}</p>
             )}
@@ -1327,13 +1327,13 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       {/* ── 标题栏 ──────────────────────────────────────── */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2.5 sm:py-3 border-b border-border bg-card/50">
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0 min-w-0">
-          <span className="text-[13px] sm:text-sm font-semibold text-foreground tracking-wide whitespace-nowrap">
+          <span className="text-label sm:text-sm font-semibold text-foreground tracking-wide whitespace-nowrap">
             甲乙分析 K线未来 {params.predLen} 个交易日预测
           </span>
           {data && (
             <>
               {data.engineTier ? (
-                <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[9px] font-bold whitespace-nowrap ${
+                <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-bold whitespace-nowrap ${
                   TIER_META[data.engineTier]?.className ?? 'bg-muted/40 text-muted-text border-border/30'
                 }`}>
                   {TIER_META[data.engineTier]?.label ?? data.engineTier}
@@ -1346,7 +1346,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 data.engineSignal?.score != null && (
                   <span
                     aria-label={`本系统引擎 v3.x 信号：${data.engineSignal.score} 分 ${data.engineSignal.actionCn ?? ''}（${data.engineSignal.bias ?? ''}）· 情绪高潮旗标 ${data.engineSignal.climaxFlags ?? 0}/4（${data.engineSignal.climaxDetail ?? '无'}）· 周线 ${data.engineSignal.weeklyTrend ?? '未知'}`}
-                    className="inline-flex items-center px-1.5 py-0.5 rounded border border-violet-500/25 bg-violet-500/10 text-violet-500 text-[9px] font-bold whitespace-nowrap"
+                    className="inline-flex items-center px-1.5 py-0.5 rounded border border-forecast/25 bg-forecast/10 text-forecast text-[10px] font-bold whitespace-nowrap"
                   >
                     引擎 {data.engineSignal.score} {data.engineSignal.actionCn ?? ''} · 高潮 {data.engineSignal.climaxFlags ?? 0}/4
                   </span>
@@ -1355,13 +1355,13 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 <Tooltip content="1 日回测（100 只 / 792 条）显示次日方向 / 动作 / 上涨概率无预测力（方向甚至相反），故已下线交易建议。本预测仅供研究参考。">
                   <span
                     data-testid="engine-non-trading-signal"
-                    className="inline-flex items-center px-1.5 py-0.5 rounded border border-border/50 bg-background/60 text-muted-text text-[9px] font-bold whitespace-nowrap"
+                    className="inline-flex items-center px-1.5 py-0.5 rounded border border-border/50 bg-background/60 text-muted-text text-[10px] font-bold whitespace-nowrap"
                   >
                     非交易信号
                   </span>
                 </Tooltip>
               )}
-              <span className="text-[9px] sm:text-[10px] text-muted-text font-mono truncate max-w-[60px] sm:max-w-none hidden xs:inline-block">
+              <span className="text-[10px] sm:text-[10px] text-muted-text font-mono truncate max-w-[60px] sm:max-w-none hidden xs:inline-block">
                 {data.modelType ?? params.modelType}
               </span>
             </>
@@ -1406,8 +1406,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               onClick={handleToggleMonitor}
               className={`whitespace-nowrap px-2 sm:px-3 text-[10px] sm:text-xs h-6 sm:h-7 rounded-lg border transition-colors ${
                 isTracked
-                  ? 'border-orange-500/40 bg-orange-500/10 text-orange-500 font-semibold hover:bg-orange-500/15'
-                  : 'border-border/60 bg-card/80 text-muted-text hover:text-foreground hover:border-orange-500/30'
+                  ? 'border-warning/40 bg-warning/10 text-warning font-semibold hover:bg-warning/15'
+                  : 'border-border/60 bg-card/80 text-muted-text hover:text-foreground hover:border-warning/30'
               }`}
               aria-pressed={isTracked}
             >
@@ -1415,7 +1415,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             </button>
           </Tooltip>
           <button
-            className="flex items-center gap-0.5 text-[11px] sm:text-xs text-muted-text hover:text-foreground transition-colors whitespace-nowrap"
+            className="flex items-center gap-0.5 text-caption sm:text-xs text-muted-text hover:text-foreground transition-colors whitespace-nowrap"
             onClick={() => setShowAdv((v) => !v)}
             aria-expanded={showAdv}
             aria-label={showAdv ? '收起参数' : '展开高级参数'}
@@ -1425,7 +1425,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           </button>
           <button
             onClick={() => setIsFullscreen(!isFullscreen)}
-            className="flex items-center gap-1 px-2 py-1 text-[11px] sm:text-xs rounded-lg border border-border/60 bg-card/80 text-muted-text hover:text-foreground transition-colors shadow-sm"
+            className="flex items-center gap-1 px-2 py-1 text-caption sm:text-xs rounded-lg border border-border/60 bg-card/80 text-muted-text hover:text-foreground transition-colors shadow-sm"
             aria-label={isFullscreen ? '退出全屏' : '全屏显示'}
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -1436,7 +1436,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             disabled={loading}
             variant="primary"
             size="sm"
-            className="whitespace-nowrap px-2 sm:px-3 text-[11px] sm:text-xs h-7 sm:h-8"
+            className="whitespace-nowrap px-2 sm:px-3 text-caption sm:text-xs h-7 sm:h-8"
           >
             {loading ? (
               <>
@@ -1548,7 +1548,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         </div>
 
         {data?.inferenceParams?.adjustments && Object.keys(data.inferenceParams.adjustments).length > 0 ? (
-          <div className="border-b border-border px-5 py-2 text-[11px] text-amber-300/90">
+          <div className="border-b border-border px-5 py-2 text-caption text-amber-300/90">
             实际推理参数已按预测周期提升：历史K线 {data.inferenceParams.effective?.lookback ?? '--'} 根，采样 {data.inferenceParams.effective?.sampleCount ?? '--'} 次
           </div>
         ) : null}
@@ -1630,7 +1630,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           <div
             className="rounded-xl border p-3.5 text-center flex flex-col justify-center transition-all duration-200 hover:shadow-sm border-border/50 bg-card/50"
           >
-            <div className="text-[11px] text-muted-text mb-1.5 font-medium tracking-wide flex items-center justify-center gap-1.5">
+            <div className="text-caption text-muted-text mb-1.5 font-medium tracking-wide flex items-center justify-center gap-1.5">
               <span>当前收盘</span>
               <DataTag kind="realtime" />
             </div>
@@ -1685,7 +1685,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         <div className="grid grid-cols-2 items-stretch gap-2 border-b border-border bg-background/30 px-4 py-2.5 md:grid-cols-4">
           {/* 短线动作：原 next_day_action（逢低买入/逢高抛出）已下线——1 日回测显示其方向相反 */}
           <div className="flex min-w-0 flex-col justify-center rounded-lg border border-border/50 bg-card/50 p-2.5">
-            <div className="text-[11px] text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
+            <div className="text-caption text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
               <span>短线动作</span>
               <DataTag kind="forecast" />
             </div>
@@ -1710,7 +1710,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 : { label: '区间震荡', cls: 'text-gray-400', icon: <Info className="h-4 w-4" /> };
             return (
               <div className="flex min-w-0 flex-col justify-center rounded-lg border border-border/50 bg-card/50 p-2.5">
-                <div className="text-[11px] text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
+                <div className="text-caption text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
                   <span>{`长线方向（${params.predLen}日）`}</span>
                   <DataTag kind="forecast" />
                 </div>
@@ -1738,7 +1738,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                   : { label: '数据不足', cls: 'border-gray-500/30 bg-gray-500/10 text-gray-400', icon: <Info className="h-4 w-4" /> };
             return (
               <div className="flex min-w-0 flex-col justify-center rounded-lg border border-border/50 bg-card/50 p-2.5">
-                <div className="text-[11px] text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
+                <div className="text-caption text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
                   <span>入场状态</span>
                   <DataTag kind="realtime" />
                 </div>
@@ -1757,9 +1757,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             const horizonDays = resolveHorizonDays(params.predLen);
             return (
               <div className="flex min-w-0 flex-col justify-center rounded-lg border border-border/50 bg-card/50 p-2.5">
-                <div className="mb-1 flex flex-wrap items-center gap-1 text-[11px] font-medium tracking-wide text-muted-text">
+                <div className="mb-1 flex flex-wrap items-center gap-1 text-caption font-medium tracking-wide text-muted-text">
                   <Target className="h-3 w-3" /> <span>预测最高 / 最低</span>
-                  <span className="rounded-full border border-border/40 bg-background/60 px-1.5 py-px text-[9px] font-bold text-muted-text">
+                  <span className="rounded-full border border-border/40 bg-background/60 px-1.5 py-px text-[10px] font-bold text-muted-text">
                     {horizonDays}日收盘
                   </span>
                   <DataTag kind="forecast" />
@@ -1792,7 +1792,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         {/* 口径说明：四格共用的脚注。放进第 4 格会把那一列撑成 4 行小字、四格高低不平。 */}
         <div
           data-testid="prediction-range-explainer"
-          className="border-b border-border bg-background/20 px-4 py-1.5 text-[9px] leading-snug text-muted-text/70"
+          className="border-b border-border bg-background/20 px-4 py-1.5 text-[10px] leading-snug text-muted-text/70"
         >
           口径说明（非精度承诺）：最高/最低取未来 {resolveHorizonDays(params.predLen)} 日「收盘价」极值；
           「次日盘中」为模型输出的次日盘中高低点（含影线）——盘中最高可高于多日最高收盘，两者口径不同、并不矛盾。
@@ -1835,7 +1835,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 .map((item) => (
                   <div key={item.horizon} className="rounded-lg border border-border/40 bg-card/45 px-2.5 py-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-foreground">{item.label}</span>
+                      <span className="text-caption font-semibold text-foreground">{item.label}</span>
                       <span className="font-mono text-[10px] text-muted-text">{item.confidence.toFixed(0)}%</span>
                     </div>
                     <div className={`mt-1 font-mono text-sm font-bold ${item.changePct >= 0 ? 'text-danger' : 'text-success'}`}>
@@ -1844,7 +1844,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                         {item.changePct >= 0 ? '+' : ''}{item.changePct.toFixed(2)}%
                       </span>
                     </div>
-                    <div className="mt-1 text-[9px] text-muted-text">
+                    <div className="mt-1 text-[10px] text-muted-text">
                       区间 {item.intervalLow.toFixed(2)}~{item.intervalHigh.toFixed(2)}
                     </div>
                   </div>
@@ -1855,7 +1855,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         {/* 降级说明：有限历史模式等（后端 degraded_reason）以浅色提示紧贴置信度，避免只看到被封顶的数值 */}
         {data?.degradedReason && (
           <div className="px-5 pb-3 bg-background/20 border-b border-border">
-            <p className="inline-flex items-start gap-1.5 text-[11px] leading-relaxed text-muted-text">
+            <p className="inline-flex items-start gap-1.5 text-caption leading-relaxed text-muted-text">
               <Info className="mt-px h-3 w-3 shrink-0" />
               <span>{data.degradedReason}</span>
             </p>
@@ -1863,7 +1863,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         )}
         {summary.dataFreshness?.isStale && (
           <div className="px-5 pb-3 bg-background/20 border-b border-border">
-            <p className="inline-flex items-start gap-1.5 text-[11px] leading-relaxed text-amber-500">
+            <p className="inline-flex items-start gap-1.5 text-caption leading-relaxed text-amber-500">
               <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
               <span>
                 历史数据落后有效交易日
@@ -1875,7 +1875,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         )}
         {summary.dispersionPct != null && summary.dispersionPct >= 5 && (
           <div className="px-5 pb-3 bg-background/20 border-b border-border">
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-500 bg-amber-500/10 border border-amber-500/20 rounded-full px-2.5 py-1">
+            <span className="inline-flex items-center gap-1 text-caption font-medium text-amber-500 bg-amber-500/10 border border-amber-500/20 rounded-full px-2.5 py-1">
               <AlertTriangle className="h-3 w-3" />
               样本离散度 {summary.dispersionPct.toFixed(1)}%，预测区间偏宽，请控制仓位谨慎参考
             </span>
@@ -1945,7 +1945,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               <div className="flex items-center gap-1.5 mb-2 text-primary font-semibold text-xs uppercase tracking-wider">
                 <FileText className="h-4 w-4" /> 操盘系统五大规则 (趋势与底仓)
               </div>
-              <div className="grid grid-cols-1 gap-y-2 text-[11px] text-muted-text">
+              <div className="grid grid-cols-1 gap-y-2 text-caption text-muted-text">
                 <div className="flex items-start gap-1"><span className="text-foreground shrink-0">① 不参与:</span><span>没有涨超5%的阳线一律不参与。</span></div>
                 <div className="flex items-start gap-1"><span className="text-foreground shrink-0">② 买入点:</span><span>大阳线后回落触碰MA5，不跌破即为绝佳买点。</span></div>
                 <div className="flex items-start gap-1"><span className="text-foreground shrink-0">③ 远离卖:</span><span>股价向上远离MA5过大时，先卖出一半锁定利润。</span></div>
@@ -1955,14 +1955,14 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             </div>
 
             {/* 当天做T细则看板 */}
-            <div className="rounded-lg bg-card/60 border border-border/50 p-3 shadow-sm hover:border-orange-500/30 transition-colors">
+            <div className="rounded-lg bg-card/60 border border-border/50 p-3 shadow-sm hover:border-warning/30 transition-colors">
               <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-1.5 text-orange-500 font-semibold text-xs uppercase tracking-wider">
+                <div className="flex items-center gap-1.5 text-warning font-semibold text-xs uppercase tracking-wider">
                   <RefreshCw className="h-4 w-4" /> 当天做T规则 (日内高抛低吸)
                 </div>
-                <span className="text-[10px] bg-orange-500/10 text-orange-500 px-1.5 py-0.5 rounded border border-orange-500/20">绝不隔夜</span>
+                <span className="text-[10px] bg-warning/10 text-warning px-1.5 py-0.5 rounded border border-warning/20">绝不隔夜</span>
               </div>
-              <div className="grid grid-cols-1 gap-y-2 text-[11px] text-muted-text">
+              <div className="grid grid-cols-1 gap-y-2 text-caption text-muted-text">
                 <div className="flex items-start gap-1"><span className="text-foreground shrink-0">✅ 低吸(正T):</span><span>回踩分时均价线/支撑且5分钟止跌企稳。</span></div>
                 <div className="flex items-start gap-1"><span className="text-foreground shrink-0">❌ 高抛(反T):</span><span>冲高触碰压力位，大幅偏离均价且量价背离。</span></div>
                 <div className="flex items-start gap-1"><span className="text-foreground shrink-0">⚠️ 纪律约束:</span><span>14:40后停止新开T仓；破支撑0.8%无条件止损。</span></div>
@@ -2033,14 +2033,14 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                   （见 SHOW_INLINE_NON_TRADING_LABELS）；scenario.advice 字段仍在响应中保留。 */}
               {SHOW_INLINE_NON_TRADING_LABELS && data.scenario.advice && (
                 ENABLE_SCENARIO_ADVICE_BADGE ? (
-                  <span className="text-[11px] font-medium text-red-500 bg-red-500/10 border border-red-500/20 rounded-full px-2.5 py-1">
+                  <span className="text-caption font-medium text-red-500 bg-red-500/10 border border-red-500/20 rounded-full px-2.5 py-1">
                     {data.scenario.advice.bias} · {data.scenario.advice.action}
                   </span>
                 ) : (
                   <Tooltip content="1 日回测（100 只 / 792 条）显示次日方向 / 动作无预测力（方向甚至相反），故已下线交易建议。本预测仅供研究参考。">
                     <span
                       data-testid="scenario-non-trading-signal"
-                      className="text-[11px] font-medium text-muted-text bg-background/60 border border-border/50 rounded-full px-2.5 py-1"
+                      className="text-caption font-medium text-muted-text bg-background/60 border border-border/50 rounded-full px-2.5 py-1"
                     >
                       非交易信号
                     </span>
@@ -2052,12 +2052,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               {(data.scenario.scenarios ?? []).map((s) => (
                 <div key={s.tag} className="rounded-lg border border-border/50 bg-card/50 p-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-foreground">{s.label}</span>
+                    <span className="text-caption font-semibold text-foreground">{s.label}</span>
                     {s.prob != null && (
                       <span className="text-[10px] font-mono text-muted-text bg-background/60 rounded px-1.5 py-0.5 border border-border/40">{s.prob}%</span>
                     )}
                   </div>
-                  <p className="mt-1 text-[11px] text-muted-text leading-relaxed">{s.desc}</p>
+                  <p className="mt-1 text-caption text-muted-text leading-relaxed">{s.desc}</p>
                 </div>
               ))}
             </div>
@@ -2101,10 +2101,10 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               <h4 className="text-xs font-semibold text-foreground uppercase tracking-wider">模型在该股历史自评估</h4>
               <div className="flex items-baseline gap-1.5">
                 <span className="text-2xl font-bold font-mono text-primary">{data.evaluation.metrics.directionAccuracy}%</span>
-                <span className="text-[11px] text-muted-text">方向准确率</span>
+                <span className="text-caption text-muted-text">方向准确率</span>
               </div>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-caption">
               {data.evaluation.metrics.nextDayHitRate != null && (
                 <div className="rounded-lg bg-card/40 border border-border/40 px-2.5 py-2">
                   <div className="text-muted-text mb-0.5">次日命中率</div>
@@ -2145,7 +2145,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
       {/* ── 免责声明及图例 ──────────────────────────────────── */}
       <div className="px-5 py-4 border-t border-border bg-background/20 flex flex-col gap-3">
-        <div className="flex items-center gap-3 text-[11px] text-muted-text mt-1">
+        <div className="flex items-center gap-3 text-caption text-muted-text mt-1">
           <span className="font-medium">图例说明：</span>
           <div className="flex items-center gap-1">
             <span className="w-2.5 h-0.5 rounded-full" style={{ backgroundColor: '#F5A623' }}></span>
@@ -2160,7 +2160,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             <span>买入点</span>
           </div>
           <div className="flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded-full text-[10px] leading-none flex items-center justify-center text-orange-500">▼</span>
+            <span className="w-2.5 h-2.5 rounded-full text-[10px] leading-none flex items-center justify-center text-warning">▼</span>
             <span>减仓</span>
           </div>
           <div className="flex items-center gap-1">
@@ -2168,7 +2168,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             <span>清仓</span>
           </div>
         </div>
-        <p className="text-[11px] text-muted-text/80 leading-relaxed mt-1">
+        <p className="text-caption text-muted-text/80 leading-relaxed mt-1">
           ⚠️ 以上预测结果由 Kronos AI 概率模型生成，仅供技术研究与参考，不构成任何投资建议。市场存在不确定性，请谨慎决策。
         </p>
       </div>
