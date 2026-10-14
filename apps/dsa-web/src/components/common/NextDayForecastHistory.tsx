@@ -314,7 +314,6 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
               <tr className="text-muted-text">
                 <th className="px-1.5 py-1 text-left align-bottom font-semibold">标的</th>
                 <th className="px-1.5 py-1 text-left align-bottom font-semibold">目标日</th>
-                <th className="px-1.5 py-1 text-right align-bottom font-semibold">前收</th>
                 <th className="px-1.5 py-1 text-left align-bottom font-semibold">
                   <Tooltip content={BASE_SOURCE_HEADER_TIP}>
                     <span>口径</span>
@@ -342,7 +341,6 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                     {it.stockName ? <span className="ml-1 text-muted-text">{it.stockName}</span> : null}
                   </td>
                   <td className="px-1.5 py-1 text-left font-mono text-muted-text">{it.targetDate}</td>
-                  <td className="px-1.5 py-1 text-right font-mono text-muted-text">{fmt(it.anchorClose)}</td>
                   <td className="px-1.5 py-1 text-left">
                     {baseMeta ? (
                       <Tooltip content={baseMeta.tip}>
