@@ -651,6 +651,43 @@ def get_stock_quote(stock_code: str) -> StockQuote:
         service = StockService()
 
         # 使用 def 而非 async def，FastAPI 自动在线程池中执行
+        # 公共池只读命中：新鲜且带行情 → 直接秒回（不查上游、不写库、不建表）
+        try:
+            from src.services import stock_pool as _pool
+
+            _pooled = _pool.get_stock_readonly(stock_code)
+            if _pooled:
+                _payload = _pooled.get("payload") or {}
+                _ts = _pooled.get("data_ts") or _pooled.get("updated_at")
+                _fresh = False
+                if _ts:
+                    try:
+                        from datetime import datetime as _dt, timezone as _tz
+
+                        _p = _dt.fromisoformat(str(_ts))
+                        if _p.tzinfo is None:
+                            _p = _p.replace(tzinfo=_tz.utc)
+                        _fresh = (_dt.now(_tz.utc) - _p).total_seconds() <= 60
+                    except (TypeError, ValueError):
+                        _fresh = False
+                if _fresh and _payload.get("current_price") is not None:
+                    return StockQuote(
+                        stock_code=_pooled.get("code") or stock_code,
+                        stock_name=_pooled.get("name") or _payload.get("stock_name"),
+                        current_price=_payload.get("current_price", 0.0),
+                        change=_payload.get("change"),
+                        change_percent=_payload.get("change_percent"),
+                        open=_payload.get("open"),
+                        high=_payload.get("high"),
+                        low=_payload.get("low"),
+                        prev_close=_payload.get("prev_close"),
+                        volume=_payload.get("volume"),
+                        amount=_payload.get("amount"),
+                        update_time=_payload.get("update_time"),
+                    )
+        except Exception as exc:  # noqa: BLE001 - 只读命中失败必须回落到正常取数
+            logger.debug("stock_pool read skipped for %s: %s", stock_code, exc)
+
         result = service.get_realtime_quote(stock_code)
 
         if result is None:
