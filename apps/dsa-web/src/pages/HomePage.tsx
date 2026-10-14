@@ -10,7 +10,6 @@ import { historyApi } from '../api/history';
 import { agentApi, type SkillInfo } from '../api/agent';
 import { systemConfigApi } from '../api/systemConfig';
 import { ApiErrorAlert, Button, Drawer, EmptyState, InlineAlert, ErrorBoundary, ThemeToggle, Tooltip } from '../components/common';
-import { UiLanguageToggle } from '../components/i18n/UiLanguageToggle';
 import {
   AllGoodZhuangPanel,
   ConsoleTabBar,
@@ -1519,9 +1518,6 @@ const HomePage: React.FC = () => {
                 <ThemeToggle variant="icon" />
               </Tooltip>
 
-              <Tooltip content={t('language.toggle')}>
-                <UiLanguageToggle variant="icon" />
-              </Tooltip>
 
               <Button
                 type="button"

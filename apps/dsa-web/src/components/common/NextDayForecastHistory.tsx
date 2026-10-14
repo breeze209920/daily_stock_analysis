@@ -27,9 +27,6 @@ const GRADE_CHIP: Record<string, string> = {
 };
 
 /** 两组四价的色块：预测 = 主色淡染，实际 = 中性前景淡染，一眼分得开又都压得住。 */
-const PRED_BLOCK = 'bg-primary/[0.12]';
-const ACTUAL_BLOCK = 'bg-foreground/[0.07]';
-const ACTUAL_BLOCK_EDGE = 'border-l border-border/40';
 
 /**
  * 基准口径徽标：这一行的「预测 OHLC / 偏离 / 定级 / 统计」按哪套四价算。
