@@ -62,5 +62,23 @@ class StockPoolTests(unittest.TestCase):
         self.assertTrue(stock_pool.is_stale("999999", ttl_seconds=60, now=now, db_path=self.db))
 
 
+    def test_readonly_read_never_creates_schema(self):
+        # 请求热路径用的只读读取：全新库（未建表）下必须返回 None，且不得创建任何表
+        fd, fresh = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        try:
+            self.assertIsNone(stock_pool.get_stock_readonly("600519", db_path=fresh))
+            conn = stock_pool._connect(fresh)
+            names = [r[0] for r in conn.execute("select name from sqlite_master where type='table'")]
+            conn.close()
+            self.assertEqual(names, [])
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(fresh + suffix)
+                except OSError:
+                    pass
+
+
 if __name__ == "__main__":
     unittest.main()

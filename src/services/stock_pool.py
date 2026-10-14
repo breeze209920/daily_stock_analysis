@@ -163,6 +163,48 @@ def get_stock(code: str, *, db_path: Optional[str] = None) -> Optional[Dict[str,
     }
 
 
+def get_stock_readonly(code: str, *, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """请求热路径专用：**只读 + 不建表 + 不抛错**。
+
+    与 get_stock 的区别：不调用 ensure_schema（不在请求里做 DDL），表不存在或库忙时
+    直接返回 None，由调用方走原有取数逻辑。这是 2026-10-14 线上 504 的直接教训。
+    """
+    clean = str(code or "").strip().upper()
+    if not clean:
+        return None
+    try:
+        conn = _connect(db_path)
+    except sqlite3.Error:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT code, name, payload_json, data_ts, updated_at, analysis_status, source "
+            "FROM stock_pool WHERE code = ?",
+            (clean,),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    payload = None
+    if row[2]:
+        try:
+            payload = json.loads(row[2])
+        except (TypeError, ValueError):
+            payload = None
+    return {
+        "code": row[0],
+        "name": row[1],
+        "payload": payload,
+        "data_ts": row[3],
+        "updated_at": row[4],
+        "analysis_status": row[5],
+        "source": row[6],
+    }
+
+
 def is_stale(
     code: str,
     *,
