@@ -105,7 +105,7 @@ def main() -> int:
         return 0
 
     today = _current_trade_date()
-    ok = failed = 0
+    ok = failed = skipped = 0
     for idx, code in enumerate(codes, 1):
         try:
             outcome = _run_one(code)
@@ -124,14 +124,53 @@ def main() -> int:
             else:
                 failed += 1
         except Exception as exc:  # noqa: BLE001 - 单只失败不影响整批
-            failed += 1
-            print(f"  [warn] {code}: {exc}")
+            if _looks_like_missing_upstream_data(str(exc)):
+                # 上游本就没有这只票的数据：记为 skipped，当日不再重排（避免拖慢整批）
+                skipped += 1
+                _mark_base_date(code, today, db_path)
+                _mark_status(code, "skipped", db_path)
+            else:
+                failed += 1
+                print(f"  [warn] {code}: {exc}")
         if idx % 10 == 0:
-            print(f"[pool-batch] {idx}/{len(codes)} ok={ok} failed={failed}")
+            print(f"[pool-batch] {idx}/{len(codes)} ok={ok} skipped={skipped} failed={failed}")
         time.sleep(max(0.0, args.sleep))
 
-    print(f"[pool-batch] 完成：ok={ok} failed={failed}（基准日 {today}）")
+    print(f"[pool-batch] 完成：ok={ok} skipped={skipped} failed={failed}（基准日 {today}）")
     return 0
+
+
+MISSING_DATA_MARKERS = (
+    "no data",
+    "not found",
+    "未找到",
+    "无法获取",
+    "无法获取历史",
+    "timed out",
+    "read timeout",
+    "too many requests",
+    "429",
+)
+
+
+def _looks_like_missing_upstream_data(message: str) -> bool:
+    """上游缺数据/被限流 ≠ 真失败：这类票当日跳过即可，不该反复重试拖慢批处理。"""
+    text = (message or "").lower()
+    return any(marker in text for marker in MISSING_DATA_MARKERS)
+
+
+def _mark_status(code: str, status: str, db_path: Optional[str]) -> None:
+    try:
+        conn = sqlite3.connect(db_path or os.getenv("DATABASE_PATH", "./data/stock_analysis.db"), timeout=5)
+        conn.execute("UPDATE stock_pool SET analysis_status = ? WHERE code = ?", (status, code))
+        conn.commit()
+    except sqlite3.Error:
+        pass
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _mark_base_date(code: str, base_date: str, db_path: Optional[str]) -> None:
