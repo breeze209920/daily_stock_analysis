@@ -371,7 +371,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                       })}
                     </div>
                   </td>
-                  <td className={`px-1.5 py-1 text-right font-mono font-semibold ${toneOf(it.devClosePct)}`}>
+                  <td className={`px-1.5 py-1 text-right font-mono font-semibold ${toneOf(it.devClosePct)} ${Math.abs(it.devClosePct ?? 0) <= 1 ? 'bg-emerald-500/10' : Math.abs(it.devClosePct ?? 0) <= 2.5 ? 'bg-amber-500/10' : Math.abs(it.devClosePct ?? 0) <= 5 ? 'bg-amber-500/15' : 'bg-danger/10'}`}>
                     {it.grade ? <span aria-hidden="true">{GRADE_EMOJI[it.grade]} </span> : null}
                     {fmtPct(it.devClosePct)}
                   </td>
