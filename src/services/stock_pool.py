@@ -384,3 +384,48 @@ def get_month_forecast_readonly(
         "updated_at": row[3],
         "source": row[4],
     }
+
+
+def get_stock_snapshot_readonly(code: str, *, db_path: Optional[str] = None) -> Dict[str, Any]:
+    """请求热路径专用：**一次只读**同时取回「池内行情」与「最近一次次日预测四价」。
+
+    对齐口径：两者都以 code 为主键、各自带自己的时间戳/目标日，调用方直接一起渲染，
+    避免"行情与预测来自两次不同请求、时间与口径打架"。缺哪一份就返回 None，
+    不建表、不抛错、不阻塞。
+    """
+    clean = str(code or "").strip().upper()
+    snapshot: Dict[str, Any] = {"code": clean, "quote": None, "forecast": None}
+    if not clean:
+        return snapshot
+    snapshot["quote"] = get_stock_readonly(clean, db_path=db_path)
+    try:
+        conn = _connect(db_path)
+    except sqlite3.Error:
+        return snapshot
+    try:
+        row = conn.execute(
+            "SELECT target_date, anchor_close, pred_open, pred_high, pred_low, pred_close, "
+            "actual_open, actual_high, actual_low, actual_close, dev_close_pct, grade "
+            "FROM next_day_forecasts WHERE stock_code = ? ORDER BY target_date DESC LIMIT 1",
+            (clean,),
+        ).fetchone()
+    except sqlite3.Error:
+        return snapshot
+    finally:
+        conn.close()
+    if row is not None:
+        snapshot["forecast"] = {
+            "target_date": row[0],
+            "anchor_close": row[1],
+            "pred_open": row[2],
+            "pred_high": row[3],
+            "pred_low": row[4],
+            "pred_close": row[5],
+            "actual_open": row[6],
+            "actual_high": row[7],
+            "actual_low": row[8],
+            "actual_close": row[9],
+            "dev_close_pct": row[10],
+            "grade": row[11],
+        }
+    return snapshot

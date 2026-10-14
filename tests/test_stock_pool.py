@@ -116,5 +116,47 @@ class StockPoolTests(unittest.TestCase):
                     pass
 
 
+    def test_snapshot_aligns_pool_quote_and_latest_forecast(self):
+        stock_pool.upsert_stock(
+            "600519",
+            name="贵州茅台",
+            payload={"price": 1286.0},
+            data_ts="2026-10-14T07:00:00+00:00",
+            db_path=self.db,
+        )
+        conn = stock_pool._connect(self.db)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS next_day_forecasts ("
+            "stock_code TEXT, target_date TEXT, anchor_close REAL, pred_open REAL, "
+            "pred_high REAL, pred_low REAL, pred_close REAL, actual_open REAL, "
+            "actual_high REAL, actual_low REAL, actual_close REAL, dev_close_pct REAL, grade TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO next_day_forecasts VALUES ('600519','2026-10-15',1286.0,1280.0,1300.0,1270.0,1290.0,"
+            "NULL,NULL,NULL,NULL,NULL,NULL)"
+        )
+        conn.commit()
+        conn.close()
+
+        snap = stock_pool.get_stock_snapshot_readonly("600519", db_path=self.db)
+        self.assertEqual(snap["quote"]["name"], "贵州茅台")
+        self.assertEqual(snap["forecast"]["target_date"], "2026-10-15")
+        self.assertEqual(snap["forecast"]["pred_close"], 1290.0)
+
+    def test_snapshot_is_safe_on_empty_database(self):
+        fd, fresh = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        try:
+            snap = stock_pool.get_stock_snapshot_readonly("600519", db_path=fresh)
+            self.assertIsNone(snap["quote"])
+            self.assertIsNone(snap["forecast"])
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(fresh + suffix)
+                except OSError:
+                    pass
+
+
 if __name__ == "__main__":
     unittest.main()
