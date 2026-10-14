@@ -292,3 +292,95 @@ def pool_size(*, db_path: Optional[str] = None) -> int:
         return int(conn.execute("SELECT COUNT(*) FROM stock_pool").fetchone()[0])
     finally:
         conn.close()
+
+
+def upsert_month_forecast(
+    code: str,
+    *,
+    base_date: str,
+    payload: Dict[str, Any],
+    source: str = "month_batch",
+    db_path: Optional[str] = None,
+) -> None:
+    """写入「未来一个月预测」到公共池（全用户共享，按 (code, base_date) 幂等）。
+
+    一个月预测过去是每个用户各算各的；放进公共池后，任何用户读到的都是同一份。
+    """
+    clean = str(code or "").strip().upper()
+    day = str(base_date or "").strip()
+    if not clean or not day:
+        return
+    ensure_schema(db_path)
+    conn = _connect(db_path)
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS stock_month_forecast (
+                code         TEXT NOT NULL,
+                base_date    TEXT NOT NULL,
+                payload_json TEXT,
+                updated_at   TEXT,
+                source       TEXT,
+                PRIMARY KEY (code, base_date)
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO stock_month_forecast (code, base_date, payload_json, updated_at, source)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(code, base_date) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                updated_at   = excluded.updated_at,
+                source       = excluded.source
+            """,
+            (clean, day, json.dumps(payload, ensure_ascii=False), _now_iso(), source),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_month_forecast_readonly(
+    code: str, *, base_date: Optional[str] = None, db_path: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    """请求热路径专用：只读一个月预测（不建表、不抛错，缺表/缺数据返回 None）。"""
+    clean = str(code or "").strip().upper()
+    if not clean:
+        return None
+    try:
+        conn = _connect(db_path)
+    except sqlite3.Error:
+        return None
+    try:
+        if base_date:
+            row = conn.execute(
+                "SELECT code, base_date, payload_json, updated_at, source "
+                "FROM stock_month_forecast WHERE code = ? AND base_date = ?",
+                (clean, str(base_date)),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT code, base_date, payload_json, updated_at, source "
+                "FROM stock_month_forecast WHERE code = ? ORDER BY base_date DESC LIMIT 1",
+                (clean,),
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    payload = None
+    if row[2]:
+        try:
+            payload = json.loads(row[2])
+        except (TypeError, ValueError):
+            payload = None
+    return {
+        "code": row[0],
+        "base_date": row[1],
+        "payload": payload,
+        "updated_at": row[3],
+        "source": row[4],
+    }

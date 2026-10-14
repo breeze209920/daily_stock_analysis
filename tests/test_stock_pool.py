@@ -80,5 +80,41 @@ class StockPoolTests(unittest.TestCase):
                     pass
 
 
+    def test_month_forecast_is_shared_and_keyed_by_base_date(self):
+        stock_pool.upsert_month_forecast(
+            "600519", base_date="2026-10-14", payload={"m1_close": 1300.0}, db_path=self.db
+        )
+        stock_pool.upsert_month_forecast(
+            "600519", base_date="2026-10-15", payload={"m1_close": 1310.0}, db_path=self.db
+        )
+        # 幂等：同 (code, base_date) 覆盖
+        stock_pool.upsert_month_forecast(
+            "600519", base_date="2026-10-15", payload={"m1_close": 1320.0}, db_path=self.db
+        )
+        latest = stock_pool.get_month_forecast_readonly("600519", db_path=self.db)
+        self.assertEqual(latest["base_date"], "2026-10-15")
+        self.assertEqual(latest["payload"]["m1_close"], 1320.0)
+        exact = stock_pool.get_month_forecast_readonly(
+            "600519", base_date="2026-10-14", db_path=self.db
+        )
+        self.assertEqual(exact["payload"]["m1_close"], 1300.0)
+
+    def test_month_forecast_readonly_never_creates_schema(self):
+        fd, fresh = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        try:
+            self.assertIsNone(stock_pool.get_month_forecast_readonly("600519", db_path=fresh))
+            conn = stock_pool._connect(fresh)
+            names = [r[0] for r in conn.execute("select name from sqlite_master where type='table'")]
+            conn.close()
+            self.assertEqual(names, [])
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(fresh + suffix)
+                except OSError:
+                    pass
+
+
 if __name__ == "__main__":
     unittest.main()
