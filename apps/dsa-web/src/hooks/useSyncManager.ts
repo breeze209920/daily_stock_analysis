@@ -104,7 +104,13 @@ export function useSyncManager(): void {
         }
       } catch { /* ignore */ }
     };
-    pollingRef.current = setInterval(tick, POLL_INTERVAL_MS);
+    // 2026-10-14 线上优化：后台标签页同步轮询同样跳过，避免常开页面持续施压。
+    pollingRef.current = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
+      tick();
+    }, POLL_INTERVAL_MS);
     return () => {
       if (pollingRef.current) { clearInterval(pollingRef.current); pollingRef.current = null; }
     };
