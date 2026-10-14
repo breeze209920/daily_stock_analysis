@@ -110,7 +110,7 @@ class MarketSentimentService:
         连陈旧值都没有时返回 ``unavailable`` 且 **block=False**——
         情绪数据缺失不该把整段行情的开仓权限一并封掉（真正的普跌仍由 panic 分桶拦截）。
         """
-        global _fetch_fail_until, _fetch_future
+        global _fetch_fail_until
         now = time.monotonic()
         cached = _cache.get("payload")
         if cached and now - _cache.get("at", 0) < self.ttl_seconds:

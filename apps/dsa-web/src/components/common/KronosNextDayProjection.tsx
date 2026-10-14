@@ -28,6 +28,8 @@ interface KronosNextDayProjectionProps {
     low?: number | null;
     close?: number | null;
     prevClose?: number | null;
+    /** 四价所预测的交易日（=今天）；用于在面板上显式标出「预测日」，避免与「数据截至（锚点）」混淆。 */
+    targetDate?: string | null;
   } | null;
   /** 本交易日预测的口径标注（如「Kronos 面板」/「本地引擎」） */
   todayPredictionLabel?: string;
@@ -221,6 +223,11 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
       { label: '最低', value: todayLow },
       { label: '收盘', value: todayClose },
     ];
+    // 显式标出「预测日」：与正常分支一致地把目标日摆在标题行，
+    // 避免用户把上面的「数据截至（锚点）」误读成四价所属交易日。
+    const todayTargetText = todayPrediction?.targetDate
+      ? formatTradingDateLabel(todayPrediction.targetDate, { dateOnly: true })
+      : '';
     return (
       <div
         data-testid="kronos-next-day-strip"
@@ -235,6 +242,14 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             <span className="h-1 w-1 rounded-full bg-violet-500" />
             预测
           </span>
+          {todayTargetText ? (
+            <span
+              data-testid="kronos-today-target-date"
+              className="rounded-md border border-primary/30 bg-primary/15 px-2 py-0.5 text-xs font-bold text-primary"
+            >
+              “{todayTargetText}”
+            </span>
+          ) : null}
         </div>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
           <span>

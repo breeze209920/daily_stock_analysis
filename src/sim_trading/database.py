@@ -27,13 +27,20 @@ logger = logging.getLogger(__name__)
 
 
 def _database_url() -> str:
+    # 先实例化 Config：它内部会 `load_dotenv`，把 .env 里的 ``SIM_TRADING_DATABASE_URL``
+    # 注入 ``os.environ``。必须先加载再读环境变量，否则首次调用读不到该值、会退回到
+    # 主库 ``Config.database_path``，而后续调用（.env 已加载）读到拆分库地址 →
+    # 同一单例被解析出两个不同 URL，触发「already initialized with a different URL」，
+    # 或更隐蔽地把单例绑到错误的库（如模拟盘库拆分后）。
+    from src.config import Config
+
+    config = Config.get_instance()
+
     configured = (os.getenv("SIM_TRADING_DATABASE_URL") or "").strip()
     if configured:
         return configured
 
-    from src.config import Config
-
-    database_path = Path(Config.get_instance().database_path).expanduser()
+    database_path = Path(config.database_path).expanduser()
     database_path.parent.mkdir(parents=True, exist_ok=True)
     return f"sqlite:///{database_path.resolve()}"
 

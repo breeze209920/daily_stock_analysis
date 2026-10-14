@@ -965,6 +965,10 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dataDate)) return null;
     const todayCn = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
     if (dataDate >= todayCn) return null;
+    // 目标日必须就是今天：快照若未经「上一交易日收盘后」重算（目标日仍是更早的交易日），
+    // 它的四价不是今天的预测，不能顶上「本交易日」——否则会把旧预测冒充今日预测。
+    const targetDate = String(pred.targetDate ?? '').slice(0, 10);
+    if (targetDate && targetDate !== todayCn) return null;
     return pred;
   }, [jiayiScoreItem]);
 

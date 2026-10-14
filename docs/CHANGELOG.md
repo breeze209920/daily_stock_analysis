@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [修复] **「本交易日」预测面板补标预测日，并收紧判定**：收盘前拦截次日预测时改展示的「本交易日」四价块，此前只标了「数据截至（锚点）」而未标出**预测日**，用户看到「数据截至 2026-10-13 / 生成 10-14 02:23」会误以为它是前一交易日（10-13）的预测。事实上该份快照 `as_of=10-13`、`target_date=10-14`，就是今天（10-14）的预测。现与正常分支一致地在标题行显式渲染预测日（如 `“2026-10-14（周三）”`）；同时在调用方把判定收紧为「目标日必须等于今天」（`prediction.targetDate` 存在时校验），避免快照未按上一交易日收盘后重算时，把更早日期的预测冒充今日预测。回滚：还原 `KronosNextDayProjection.tsx`、`PredictionPanel.tsx` 与对应单测。
+- [修复] **`短线复盘` 服务的 `Sequence` 未导入**：`compose_limit_up_prob(...)` 的 `multipliers: Sequence[float]` 用到了未导入的 `Sequence`（`flake8 F821`），补入 `typing` 导入。
+- [chore] **清理 `量化情绪` 服务的冗余 `global`**：`MarketSentimentService.get_sentiment` 声明的 `global _fetch_future` 在该作用域内从未赋值（`flake8 F824`），予以移除（`_fetch_future` 由 `_ensure_fetch_started` 管理）。
+- [修复] **模拟盘库地址解析顺序依赖，可能把单例绑到主库**：`src/sim_trading/database.py` 的 `_database_url()` 原先**先读** `os.getenv("SIM_TRADING_DATABASE_URL")`、**后**才实例化 `Config`（`Config` 内部 `load_dotenv` 负责把该变量注入进程环境）。于是首次调用读不到该值、回退到主库 `Config.database_path`，而后续调用（`.env` 已加载）读到拆分后的模拟盘库地址——同一 `SimTradingDatabase` 单例被解析出两个不同 URL，触发 `RuntimeError: already initialized with a different URL`（线上 `scripts/smoke_next_day_sim.py` 直跑即在 C 段复现），或更隐蔽地把单例静默绑到错误的库。现改为先 `Config.get_instance()` 再读环境变量，使结果与调用顺序解耦。新增 `tests/test_sim_database_url.py` 覆盖「首次调用前环境未加载」「回退主库」「已加载时优先拆分库」三种情形。回滚：还原 `database.py` 与删除该测试。
 - [改进] **区分报告页两处同名「数据日」**：个股报告页此前有两处都叫「数据日」但取值不同源——报告头大盘情绪区取自**市场阶段快照**（`marketPhaseSummary.effectiveDailyBarDate`，报告生成时落盘），多维整合雷达块取自**全市场量化仓库**（`marketQuant.tradeDate`），同名不同值易被误读为「数据日不一致」（如报告头 `2026-10-09` 与页面顶部实时行情时间 `2026/10/14` 并列）。现分别限定为「盘面数据日」与「雷达数据日」（en/ko 同步），语义各自明确。回滚：还原 `StockOutlookPanel.tsx` 与 `reportLanguage.ts`。
 - [改进] **「多维市场数据整合」的缺失维度不再同行复读「数据未覆盖」**：维度卡此前在左侧值槽与右侧说明槽同时渲染同一句「数据未覆盖」（缺失时右侧兜底文案与左值槽字符串完全相同）。现右侧说明槽仅在维度可用时渲染 `summary`，缺失信息由左值槽标注一次、面板底部「数据提示」聚合汇总一处，两处不再互相复读。回滚：还原 `StockOutlookPanel.tsx`。
 - [改进] **「输入数据块」摘要展开后不再复读折叠头已展示的 chip 与状态计数**：`质量分 …/100`、「状态计数」徽标、「本次分析输入」chip 在折叠头（`<summary>`）与展开体各渲染一份，展开后同一信息出现两次。现展开体只保留折叠头没有的元信息（新闻结果数），质量分 / 状态计数 / 本次分析输入统一由折叠头承载（折叠态即可见，信息不丢）。回滚：还原 `AnalysisContextSummary.tsx` 与对应单测。

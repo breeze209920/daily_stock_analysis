@@ -194,6 +194,7 @@ describe('KronosNextDayProjection 收盘前拦截下一交易日预测', () => {
           low: 8.95,
           close: 8.99,
           prevClose: 9.03,
+          targetDate: '2026-10-14',
         }}
         todayPredictionLabel="Kronos 面板"
       />,
@@ -204,6 +205,8 @@ describe('KronosNextDayProjection 收盘前拦截下一交易日预测', () => {
     expect(block.textContent).toContain('本交易日');
     expect(block.textContent).toContain('预测 OHLC');
     expect(block.textContent).toContain('Kronos 面板');
+    // 显式标出预测日（=今天），避免用户把它与「数据截至（锚点）」混淆成前一日的预测
+    expect(screen.getByTestId('kronos-today-target-date')).toHaveTextContent('2026-10-14（周三）');
     // 四价全部展示（相对前收盘 9.03 计算涨跌）
     expect(screen.getByText('9.11')).toBeInTheDocument();
     expect(screen.getByText('9.30')).toBeInTheDocument();
