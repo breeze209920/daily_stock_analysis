@@ -308,7 +308,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
 
       {open && items.length > 0 && (
         <div className="mt-2 overflow-x-auto">
-          <table className="w-full min-w-[720px] border-collapse text-[10px]">
+          <table className="w-full min-w-[600px] border-collapse text-[10px]">
             <thead>
               {/* 与上方「下一交易日 预测 OHLC」卡对齐：预测与实际都完整给到 开/高/低/收 */}
               <tr className="text-muted-text">
@@ -324,7 +324,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                   className="px-1 py-0.5 text-center font-semibold"
                   title="框内底色：按「预测 vs 实际」自算的逐价位偏离（≤1% 绿 / ≤2.5% 浅琥珀 / ≤5% 琥珀 / >5% 红），仅作对照。右侧「偏离 / 偏离最大 / 定级」为后台口径（面板优先），两套口径不会互相改写。"
                 >
-                  <div className="grid grid-cols-4 gap-0.5 text-center">
+                  <div className="grid grid-cols-4 gap-0 text-center">
                     <span>{"开"}</span><span>{"高"}</span><span>{"低"}</span><span>{"收"}</span>
                   </div>
                   <div className="mt-0.5 text-[10px] font-normal text-muted-text">上=预测 下=实际</div>
@@ -356,7 +356,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                     )}
                   </td>
                   <td colSpan={8} className="px-1 py-0.5">
-                    <div className="grid grid-cols-4 gap-0.5">
+                    <div className="grid grid-cols-4 gap-0">
                       {[
                         { label: "开", p: it.displayOpen ?? it.predOpen, a: it.actualOpen },
                         { label: "高", p: it.displayHigh ?? it.predHigh, a: it.actualHigh },
@@ -367,7 +367,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                         const ad = dev === null ? 999 : Math.abs(dev);
                         const tone = ad <= 1 ? "border-sky-500/30 bg-sky-500/10" : ad <= 2.5 ? "border-amber-500/25 bg-amber-500/10" : ad <= 5 ? "border-amber-500/35 bg-amber-500/15" : "border-danger/30 bg-danger/10";
                         return (
-                          <div key={cell.label} data-testid="ohlc-cell" className={`rounded-md border px-1 py-0.5 text-right font-mono ${tone}`}>
+                          <div key={cell.label} data-testid="ohlc-cell" className={`rounded-md border px-0.5 py-0.5 text-center font-mono ${tone}`}>
                             <div className="text-foreground">{fmt(cell.p)}</div>
                             <div className="text-foreground/70">{fmt(cell.a)}</div>
                           </div>
