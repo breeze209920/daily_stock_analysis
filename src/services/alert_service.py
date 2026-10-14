@@ -382,7 +382,58 @@ class AlertService:
             data_timestamp=self._extract_quote_datetime(quote),
         )
 
+    async def _evaluate_follow_value(self, rule: PriceLevelAlert, monitor: EventMonitor) -> Dict[str, Any]:
+        """跟随价值提醒：实时价 + 量能 + 台账命中率 三重确认（判定见 follow_value_signal）。
+
+        预测上下沿与台账命中率由规则参数带入（由构建/同步侧填充）；缺数据时按 skipped 返回，
+        不产出触发记录，避免误报。
+        """
+        from src.services.follow_value_signal import (
+            FollowSignalThresholds,
+            evaluate_follow_value_signal,
+        )
+
+        params = getattr(rule, "parameters", None) or {}
+        try:
+            quote = await monitor._get_realtime_quote(rule.stock_code)
+        except Exception as exc:  # noqa: BLE001 - 与既有评测一致：取数失败按评测错误记录
+            return self._evaluation_error(rule, exc, data_source="realtime_quote")
+        if quote is None:
+            return self._not_triggered(
+                rule,
+                None,
+                "No realtime quote available",
+                record_status="skipped",
+                data_source="realtime_quote",
+            )
+
+        signal = evaluate_follow_value_signal(
+            price=getattr(quote, "price", None),
+            predicted_low=params.get("predicted_low"),
+            predicted_high=params.get("predicted_high"),
+            volume_ratio=getattr(quote, "volume_ratio", None),
+            ledger_hit_rate=params.get("ledger_hit_rate"),
+            thresholds=FollowSignalThresholds.from_env(),
+        )
+        observed = getattr(quote, "price", None)
+        if signal.get("action") == "none":
+            return self._not_triggered(
+                rule,
+                observed,
+                signal.get("reason") or "no follow value",
+                record_status="skipped",
+                data_source="follow_value_signal",
+            )
+        return self._triggered(
+            rule,
+            observed,
+            signal.get("reason") or signal.get("label") or "",
+            data_source="follow_value_signal",
+        )
+
     async def _evaluate_price_level(self, rule: PriceLevelAlert, monitor: EventMonitor) -> Dict[str, Any]:
+        if getattr(rule, "alert_type", "") == "follow_value":
+            return await self._evaluate_follow_value(rule, monitor)
         """关键价位提醒（低位/高位区间、接近支撑压力）：实时价判定 + 带趋势说明的触发文案。"""
         threshold = threshold_for_price_level(
             {

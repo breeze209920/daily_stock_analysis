@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
 #: 本模块负责的规则类型（AlertService 会并入 SYMBOL_ALERT_TYPES）
-PRICE_LEVEL_ALERT_TYPES = frozenset({"price_level"})
+PRICE_LEVEL_ALERT_TYPES = frozenset({"price_level", "follow_value"})
 
 MODES = ("low_zone", "high_zone", "near_level")
 LEVEL_KINDS = ("support", "resistance")
