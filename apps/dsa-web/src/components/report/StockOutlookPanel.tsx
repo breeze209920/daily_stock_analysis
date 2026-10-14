@@ -98,8 +98,10 @@ const DimensionBar: React.FC<{ item: OutlookDimension }> = ({ item }) => (
       />
     </div>
     <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-text">
+      {/* 缺数据只在左侧值槽标注一次（item.value 缺失时本身即为「数据未覆盖」），
+          右侧不再重复同一句；面板底部「数据提示」是聚合汇总，两处不再互相复读。 */}
       <span className="truncate">{item.value}</span>
-      <span className="shrink-0">{item.available ? item.summary : '数据未覆盖'}</span>
+      {item.available ? <span className="shrink-0">{item.summary}</span> : null}
     </div>
   </div>
 );

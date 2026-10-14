@@ -172,9 +172,13 @@ const DimensionRow: React.FC<{
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-3 pl-9 sm:pl-0">
-        <span className={`text-[10px] font-semibold ${directionClass(dimension.direction)}`}>
-          {directionLabel}
-        </span>
+        {/* 缺失维度（无分值）时不再叠加「未知」方向：状态徽标已标注「缺失」，
+            方向「未知」只是同一空值的第二种说法，收敛掉以降噪。 */}
+        {score != null ? (
+          <span className={`text-[10px] font-semibold ${directionClass(dimension.direction)}`}>
+            {directionLabel}
+          </span>
+        ) : null}
         {score != null ? (
           <span className={`font-mono text-sm font-bold ${directionClass(dimension.direction)}`}>
             {score.toFixed(1)}

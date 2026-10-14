@@ -72,4 +72,36 @@ describe('ComprehensiveAnalysisPanel', () => {
     expect(screen.getByText('35%-50%，确认后加仓')).toBeVisible();
     expect(screen.getByText('集合竞价结论为行情推算代理')).toBeVisible();
   });
+
+  it('缺失维度不再叠加「未知」方向，收敛为单一「缺失」状态标注', () => {
+    render(
+      <ComprehensiveAnalysisPanel
+        analysis={{
+          ...analysis,
+          dimensions: {
+            ...analysis.dimensions,
+            institutional_capital: {
+              key: 'institutional_capital',
+              label: '机构资金',
+              score: null,
+              direction: 'unknown',
+              status: 'unavailable',
+              summary: '未获取到机构资金数据。',
+              sources: [],
+              evidence: [],
+              warnings: [],
+            },
+          },
+        }}
+        language="zh"
+      />,
+    );
+
+    // 维度仍渲染，状态徽标标注「缺失」，分值占位为 --
+    expect(screen.getByText('机构资金')).toBeVisible();
+    expect(screen.getByText('缺失')).toBeVisible();
+    expect(screen.getByText('--')).toBeVisible();
+    // 缺失维度不再叠加方向「未知」（与「缺失」徽标是同一空值的两种说法）
+    expect(screen.queryByText('未知')).not.toBeInTheDocument();
+  });
 });

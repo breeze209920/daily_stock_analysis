@@ -69,12 +69,38 @@ describe('JiayiScoreCard', () => {
     expect(screen.getAllByText('基本面').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('权重 35%').length).toBe(1);
 
-    // 缺失维度显式标注（权重已重分配）
-    expect(screen.getByText('数据缺失，权重已重分配')).toBeInTheDocument();
-    expect(screen.getByText(/缺失维度：基本面/)).toBeInTheDocument();
+    // 缺失维度收敛为一处汇总提示：维度卡内不再重复「数据缺失，权重已重分配」
+    expect(screen.getByText(/缺失维度：基本面（数据缺失，权重已在其余维度重分配）/)).toBeInTheDocument();
+    expect(screen.queryByText('数据缺失，权重已重分配')).not.toBeInTheDocument();
 
     // 数据时间（新鲜度）
     expect(screen.getByText('数据时间')).toBeInTheDocument();
+  });
+
+  it('未入选评分池（无综合分）时不渲染四维空壳，收敛为一行说明', () => {
+    render(
+      <JiayiScoreCard
+        item={{
+          ...item,
+          compositeScore: null,
+          rating: null,
+          ratingLabel: '',
+          dimensions: {},
+          weightsUsed: {},
+          missingDimensions: ['prediction', 'technical', 'capital', 'fundamental'],
+          missingLabels: ['预测面', '技术面', '资金面', '基本面'],
+        }}
+      />,
+    );
+
+    // 四个维度权重与分值全空，不再渲染「权重 0%」的空壳网格
+    expect(screen.queryByText('权重 0%')).not.toBeInTheDocument();
+    expect(screen.queryByText('预测面')).not.toBeInTheDocument();
+    // 收敛为一行说明；四价仍照常渲染
+    expect(screen.getByText('未入选评分池 · 仅有全量四价')).toBeInTheDocument();
+    expect(screen.getByText('6.90')).toBeInTheDocument();
+    // 综合分仍以 -- 呈现，不丢原有信息
+    expect(screen.getAllByText('--').length).toBeGreaterThanOrEqual(1);
   });
 
   it('代理口径维度显式标注', () => {

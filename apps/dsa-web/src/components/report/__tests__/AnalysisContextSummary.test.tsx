@@ -112,6 +112,21 @@ describe('AnalysisContextSummary', () => {
     expect(screen.getAllByText('本次分析输入')[0]).toBeVisible();
   });
 
+  it('展开后不再复读折叠头已展示的「质量分 / 状态计数 / 本次分析输入」', () => {
+    render(<AnalysisContextSummary overview={overview} />);
+    const panel = screen.getByTestId('analysis-context-summary');
+
+    fireEvent.click(within(panel).getAllByText('输入数据块')[0]);
+
+    // 折叠头已展示这些信息，展开体不应再渲染同一批 chip / 计数
+    expect(screen.getAllByText('本次分析输入')).toHaveLength(1);
+    expect(screen.getAllByText('可用 1')).toHaveLength(1);
+    expect(screen.getAllByText('缺失 1')).toHaveLength(1);
+    expect(screen.getAllByText('质量分 82/100 可用')).toHaveLength(1);
+    // 展开体独有的元信息（新闻结果数）仍保留
+    expect(screen.getAllByText('新闻结果数: 3').length).toBeGreaterThan(0);
+  });
+
   it('localizes the collapsed summary for english reports', () => {
     render(<AnalysisContextSummary overview={overview} language="en" />);
 

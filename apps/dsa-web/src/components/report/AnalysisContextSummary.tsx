@@ -252,9 +252,6 @@ export const AnalysisContextSummary: React.FC<AnalysisContextSummaryProps> = ({
     return null;
   }
 
-  const visibleCounts = STATUS_ORDER
-    .map((status) => ({ status, value: getCount(overview, status) }))
-    .filter((item) => item.value > 0);
   const summaryCounts = STATUS_ORDER
     .map((status) => ({ status, value: getCount(overview, status) }))
     .filter((item) => item.status === 'available' || item.status === 'missing' || item.value > 0);
@@ -316,39 +313,17 @@ export const AnalysisContextSummary: React.FC<AnalysisContextSummaryProps> = ({
           </span>
         </summary>
 
-        {/* 展开区不再重复 eyebrow/title：折叠头（<summary>）已展示「输入数据摘要」的眉标与标题，
-            这里只保留右侧元信息 chip 行，避免展开后同一标题出现两次（信息不丢，仍在折叠头）。 */}
+        {/* 展开区不再复读折叠头（<summary>）已展示的信息：眉标/标题、「质量分 / 状态计数 / 本次分析输入」
+            在折叠态即可见，展开后再渲染一遍属同一信息的第二种说法。这里只保留折叠头没有的元信息
+            （如新闻结果数），并在桌面 / 移动各留一处占位，避免展开后同一内容出现两次。 */}
         <div className="home-divider border-t px-4 pb-4 pt-3">
-          {metadataItems.length > 0 || typeof quality?.overallScore === 'number' ? (
+          {metadataItems.length > 0 ? (
             <div className="mb-3 hidden flex-wrap items-center justify-end gap-2 text-xs text-muted-text md:flex">
-              {typeof quality?.overallScore === 'number' ? (
-                <span className="home-accent-chip px-2 py-0.5">
-                  {text.qualityScore}: {quality.overallScore}/100{qualityLabel ? ` ${qualityLabel}` : ''}
-                </span>
-              ) : null}
               {metadataItems.map((item) => (
                 <span key={item} className="home-accent-chip px-2 py-0.5">
                   {item}
                 </span>
               ))}
-              <span className="home-accent-chip px-2 py-0.5">
-                {text.inputScope}
-              </span>
-            </div>
-          ) : null}
-
-          {visibleCounts.length > 0 ? (
-            <div className="mb-3 flex flex-wrap items-center gap-2">
-              <span className="label-uppercase">{text.counts}</span>
-              {visibleCounts.map(({ status, value }) => {
-                const style = STATUS_STYLE[status];
-                return (
-                  <Badge key={status} variant={style.variant} className="gap-1.5 shadow-none">
-                    <StatusDot tone={style.tone} className="h-1.5 w-1.5" />
-                    {text.status[status]} {value}
-                  </Badge>
-                );
-              })}
             </div>
           ) : null}
 
@@ -403,21 +378,13 @@ export const AnalysisContextSummary: React.FC<AnalysisContextSummaryProps> = ({
             })}
           </div>
 
-          {metadataItems.length > 0 || typeof quality?.overallScore === 'number' ? (
+          {metadataItems.length > 0 ? (
             <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-text md:hidden">
-              {typeof quality?.overallScore === 'number' ? (
-                <span className="home-accent-chip px-2 py-0.5">
-                  {text.qualityScore}: {quality.overallScore}/100{qualityLabel ? ` ${qualityLabel}` : ''}
-                </span>
-              ) : null}
               {metadataItems.map((item) => (
                 <span key={item} className="home-accent-chip px-2 py-0.5">
                   {item}
                 </span>
               ))}
-              <span className="home-accent-chip px-2 py-0.5">
-                {text.inputScope}
-              </span>
             </div>
           ) : null}
         </div>

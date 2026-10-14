@@ -580,47 +580,55 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
         </div>
       ) : null}
 
-      <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-        {JIAYI_DIMENSION_ORDER.map((key) => {
-          const dimension = item.dimensions?.[key];
-          const label = dimension?.label || JIAYI_DIMENSION_LABELS[key];
-          const reasons = dimension?.reasons ?? [];
-          const tooltipContent = reasons.length ? reasons.join('；') : '暂无依据';
-          return (
-            <div
-              key={key}
-              className="min-w-0 rounded-md border border-border/40 bg-background/40 px-2 py-1.5"
-            >
-              <div className="flex items-center justify-between gap-1 text-[10px] text-muted-text">
-                <span>{label}</span>
-                <span className="font-mono">权重 {((dimension?.weight ?? 0) * 100).toFixed(0)}%</span>
-              </div>
-              <Tooltip content={tooltipContent} className="mt-0.5 w-full justify-start">
-                <span
-                  className={cn(
-                    'font-mono text-sm font-bold tabular-nums',
-                    dimension?.score == null ? 'text-muted-text' : 'text-foreground',
-                  )}
-                >
-                  {dimension?.score == null ? '--' : dimension.score.toFixed(1)}
-                </span>
-              </Tooltip>
-              {dimension?.score == null ? (
-                <div className="text-[9px] text-amber-500">数据缺失，权重已重分配</div>
-              ) : dimension?.proxy ? (
-                <div className="text-[9px] text-sky-500">代理口径</div>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
-
-      {missing.length > 0 ? (
-        <div className="mt-1.5 text-[10px] leading-snug text-amber-500">
-          缺失维度：{missing.map((key) => JIAYI_DIMENSION_LABELS[key] ?? key).join('、')}
-          （数据缺失，权重已在其余维度重分配）
+      {item.compositeScore == null ? (
+        // 未入选评分池：四个维度权重与分值全为空，渲染四维网格只会得到一屏「-- / 权重 0%」空壳。
+        // 此处收敛为一行说明，四价仍由上方 Kronos/本地引擎四价区完整呈现。
+        <div className="mt-2 rounded-md border border-border/40 bg-background/40 px-2 py-1.5 text-[10px] leading-snug text-muted-text">
+          未入选评分池 · 仅有全量四价
         </div>
-      ) : null}
+      ) : (
+        <>
+          <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+            {JIAYI_DIMENSION_ORDER.map((key) => {
+              const dimension = item.dimensions?.[key];
+              const label = dimension?.label || JIAYI_DIMENSION_LABELS[key];
+              const reasons = dimension?.reasons ?? [];
+              const tooltipContent = reasons.length ? reasons.join('；') : '暂无依据';
+              return (
+                <div
+                  key={key}
+                  className="min-w-0 rounded-md border border-border/40 bg-background/40 px-2 py-1.5"
+                >
+                  <div className="flex items-center justify-between gap-1 text-[10px] text-muted-text">
+                    <span>{label}</span>
+                    <span className="font-mono">权重 {((dimension?.weight ?? 0) * 100).toFixed(0)}%</span>
+                  </div>
+                  <Tooltip content={tooltipContent} className="mt-0.5 w-full justify-start">
+                    <span
+                      className={cn(
+                        'font-mono text-sm font-bold tabular-nums',
+                        dimension?.score == null ? 'text-muted-text' : 'text-foreground',
+                      )}
+                    >
+                      {dimension?.score == null ? '--' : dimension.score.toFixed(1)}
+                    </span>
+                  </Tooltip>
+                  {dimension?.proxy ? (
+                    <div className="text-[9px] text-sky-500">代理口径</div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+
+          {missing.length > 0 ? (
+            <div className="mt-1.5 text-[10px] leading-snug text-amber-500">
+              缺失维度：{missing.map((key) => JIAYI_DIMENSION_LABELS[key] ?? key).join('、')}
+              （数据缺失，权重已在其余维度重分配）
+            </div>
+          ) : null}
+        </>
+      )}
     </div>
   );
 };
