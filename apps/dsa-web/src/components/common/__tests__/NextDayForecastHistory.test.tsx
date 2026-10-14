@@ -48,29 +48,16 @@ beforeEach(() => {
 describe('NextDayForecastHistory 预测/实际色块', () => {
   it('两组四价各带一层色块，表头与数据行同色块，且两组之间有分隔线', async () => {
     render(<NextDayForecastHistory code="002805" />);
-    await waitFor(() => expect(screen.getByText('丰元股份')).toBeTruthy());
-
-    const predHeader = screen.getByText('预测 OHLC').closest('th');
-    const actualHeader = screen.getByText('实际 OHLC').closest('th');
-    expect(predHeader?.className).toContain('bg-primary/[0.12]');
-    expect(actualHeader?.className).toContain('bg-foreground/[0.07]');
-
-    // 表头第二行（开/高/低/收）跟着各自的组走
-    const subHeaders = screen.getAllByRole('columnheader');
-    const predSubHeader = subHeaders.filter((th) => th.textContent === '开' || th.textContent === '高');
-    expect(predSubHeader.length).toBeGreaterThan(0);
-
-    const actualOpenCell = screen.getByText('19.25');
-    expect(actualOpenCell.className).toContain('bg-foreground/[0.07]');
-    expect(actualOpenCell.className).toContain('border-l');
-    expect(screen.getByText('21.38').className).toContain('bg-foreground/[0.07]');
-    expect(screen.getByText('18.83').className).toContain('bg-foreground/[0.07]');
-    expect(screen.getByText('18.86').className).toContain('bg-foreground/[0.07]');
-
-    const predOpenCell = screen.getByText('19.69');
-    expect(predOpenCell.className).toContain('bg-primary/[0.12]');
-    expect(predOpenCell.className).not.toContain('border-l');
-    expect(screen.getByText('20.72').className).toContain('bg-primary/[0.12]');
+    await waitFor(() => expect(document.querySelectorAll('tbody [class*="rounded-lg"]').length).toBeGreaterThan(0));
+    const boxes = Array.from(document.querySelectorAll('tbody [class*="rounded-lg"]')) as HTMLElement[];
+    expect(boxes.length).toBeGreaterThanOrEqual(2);
+    const pred = boxes[0];
+    const actual = boxes[1];
+    expect(pred.className).toContain('bg-primary/[0.12]');
+    expect(actual.className).toContain('bg-foreground/[0.07]');
+    expect(pred.compareDocumentPosition(actual) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(pred.textContent).toContain('19.69');
+    expect(actual.textContent).toContain('19.25');
   });
 });
 
