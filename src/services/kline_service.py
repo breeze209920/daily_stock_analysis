@@ -109,6 +109,41 @@ def _get_market_phase(code: str) -> Tuple[str, bool]:
 
 def _build_quote(code: str, unified_quote: Any) -> RealtimeQuote:
     """将 UnifiedRealtimeQuote 映射为 API RealtimeQuote（与端点逻辑一致）。"""
+    # Pool-first (read-only, never DDL): if any user has quoted this stock recently,
+    # serve it from the shared pool in microseconds and skip the multi-source fallback
+    # (that fallback is what made clicking a stock slow).
+    try:
+        from src.services import stock_pool as _pool_read
+
+        _pooled = _pool_read.get_stock_readonly(code)
+        if _pooled:
+            _payload = _pooled.get("payload") or {}
+            _stamp = _pooled.get("data_ts") or _pooled.get("updated_at")
+            if _stamp and _payload.get("price") is not None:
+                from datetime import datetime as _dt, timezone as _tz
+
+                _parsed = _dt.fromisoformat(str(_stamp))
+                if _parsed.tzinfo is None:
+                    _parsed = _parsed.replace(tzinfo=_tz.utc)
+                if (_dt.now(_tz.utc) - _parsed).total_seconds() <= 60:
+                    from api.v1.schemas.kline import RealtimeQuote as _RQ
+
+                    return _RQ(
+                        stock_code=_pooled.get("code") or code,
+                        stock_name=_pooled.get("name") or _payload.get("stock_name"),
+                        price=_payload.get("price"),
+                        open=_payload.get("open"),
+                        high=_payload.get("high"),
+                        low=_payload.get("low"),
+                        prev_close=_payload.get("prev_close"),
+                        change=_payload.get("change"),
+                        change_pct=_payload.get("change_pct"),
+                        volume=_payload.get("volume"),
+                        amount=_payload.get("amount"),
+                    )
+    except Exception as exc:  # noqa: BLE001 - fall through to the normal upstream path
+        logger.debug("pool-first read skipped for %s: %s", code, exc)
+
     updated_at = datetime.now().isoformat()
     market_phase, is_trading = _get_market_phase(code)
     return RealtimeQuote(
