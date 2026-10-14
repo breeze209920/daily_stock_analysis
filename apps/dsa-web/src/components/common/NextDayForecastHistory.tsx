@@ -351,21 +351,24 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                     )}
                   </td>
                   <td colSpan={8} className="px-1.5 py-1">
-                    <div className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg border px-2 py-1 font-mono ${PRED_BLOCK} ${it.grade ? GRADE_CHIP[it.grade] : ''}`}>
-                      <span className="text-[10px] font-semibold">{it.grade ? GRADE_EMOJI[it.grade] : ''} 预测 OHLC</span>
-                      <span>开 {fmt(it.displayOpen ?? it.predOpen)}</span>
-                      <span>高 {fmt(it.displayHigh ?? it.predHigh)}</span>
-                      <span>低 {fmt(it.displayLow ?? it.predLow)}</span>
-                      <span className="font-semibold">收 {fmt(it.displayClose ?? it.predClose)}</span>
-                    </div>
-                  </td>
-                  <td colSpan={8} className="px-1.5 py-1">
-                    <div className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg border px-2 py-1 font-mono ${ACTUAL_BLOCK} ${it.grade ? GRADE_CHIP[it.grade] : ''}`}>
-                      <span className="text-[10px] font-semibold">{it.grade ? GRADE_EMOJI[it.grade] : ''} 实际 OHLC</span>
-                      <span>开 {fmt(it.actualOpen)}</span>
-                      <span>高 {fmt(it.actualHigh)}</span>
-                      <span>低 {fmt(it.actualLow)}</span>
-                      <span className="font-semibold">收 {fmt(it.actualClose)}</span>
+                    <div className="grid grid-cols-4 gap-1">
+                      {[
+                        { label: "开", p: it.displayOpen ?? it.predOpen, a: it.actualOpen },
+                        { label: "高", p: it.displayHigh ?? it.predHigh, a: it.actualHigh },
+                        { label: "低", p: it.displayLow ?? it.predLow, a: it.actualLow },
+                        { label: "收", p: it.displayClose ?? it.predClose, a: it.actualClose },
+                      ].map((cell) => {
+                        const dev = typeof cell.p === "number" && typeof cell.a === "number" && cell.p ? ((cell.a - cell.p) / cell.p) * 100 : null;
+                        const ad = dev === null ? 999 : Math.abs(dev);
+                        const tone = ad <= 1 ? "border-emerald-500/30 bg-emerald-500/10" : ad <= 2.5 ? "border-amber-500/25 bg-amber-500/10" : ad <= 5 ? "border-amber-500/35 bg-amber-500/15" : "border-danger/30 bg-danger/10";
+                        return (
+                          <div key={cell.label} data-testid="ohlc-cell" className={`rounded-lg border px-1.5 py-1 text-right font-mono ${tone}`}>
+                            <div className="text-[10px] font-semibold text-muted-text">{cell.label}</div>
+                            <div className="text-foreground">{fmt(cell.p)}</div>
+                            <div className="text-foreground/70">{fmt(cell.a)}</div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </td>
                   <td className={`px-1.5 py-1 text-right font-mono font-semibold ${toneOf(it.devClosePct)}`}>

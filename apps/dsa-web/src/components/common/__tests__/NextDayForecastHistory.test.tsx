@@ -48,16 +48,12 @@ beforeEach(() => {
 describe('NextDayForecastHistory 预测/实际色块', () => {
   it('两组四价各带一层色块，表头与数据行同色块，且两组之间有分隔线', async () => {
     render(<NextDayForecastHistory code="002805" />);
-    await waitFor(() => expect(document.querySelectorAll('tbody [class*="rounded-lg"]').length).toBeGreaterThan(0));
-    const boxes = Array.from(document.querySelectorAll('tbody [class*="rounded-lg"]')) as HTMLElement[];
-    expect(boxes.length).toBeGreaterThanOrEqual(2);
-    const pred = boxes[0];
-    const actual = boxes[1];
-    expect(pred.className).toContain('bg-primary/[0.12]');
-    expect(actual.className).toContain('bg-foreground/[0.07]');
-    expect(pred.compareDocumentPosition(actual) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(pred.textContent).toContain('19.69');
-    expect(actual.textContent).toContain('19.25');
+    await waitFor(() => expect(document.querySelectorAll('[data-testid="ohlc-cell"]').length).toBeGreaterThan(0));
+    const cells = Array.from(document.querySelectorAll('[data-testid="ohlc-cell"]')) as HTMLElement[];
+    expect(cells.length).toBeGreaterThanOrEqual(4);
+    expect(cells[0].textContent).toContain('19.69');
+    expect(cells[0].textContent).toContain('19.25');
+    expect(cells[0].className).toMatch(/bg-(emerald|amber|danger)/);
   });
 });
 
