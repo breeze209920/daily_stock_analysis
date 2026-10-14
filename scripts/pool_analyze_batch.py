@@ -83,7 +83,8 @@ def _pending_codes(limit: int, *, force: bool, db_path: str) -> List[str]:
                 """,
                 (today, limit),
             ).fetchall()
-    except sqlite3.Error:
+    except sqlite3.Error as exc:
+        print(f"[pool-batch][warn] 选取待算标的失败，本轮跳过：{exc}")
         rows = []
     finally:
         conn.close()

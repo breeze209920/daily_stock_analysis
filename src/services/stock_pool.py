@@ -82,6 +82,13 @@ def ensure_schema(db_path: Optional[str] = None) -> None:
             )
             conn.commit()
             _schema_ready_paths.add(path)
+            # 分析基准交易日（按日期判定是否需要重算）：SQLite 不支持 ADD COLUMN IF NOT
+            # EXISTS，这里单独 try，列已存在时报错忽略。
+            try:
+                conn.execute("ALTER TABLE stock_pool ADD COLUMN analysis_base_date TEXT")
+                conn.commit()
+            except sqlite3.Error:
+                pass
         finally:
             conn.close()
 
