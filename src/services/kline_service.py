@@ -194,6 +194,30 @@ def fetch_realtime_quote(code: str) -> RealtimeQuote:
             keys_to_remove = list(_realtime_cache.keys())[: _MAX_CACHE_SIZE // 5]
             for k in keys_to_remove:
                 _realtime_cache.pop(k, None)
+    # ???????????????????????????UI ??????????
+    # ????????????????????????????? fallback?
+    try:
+        import threading as _threading
+
+        from src.services import stock_pool as _pool_write
+
+        _snapshot = quote.model_dump() if hasattr(quote, "model_dump") else None
+        if _snapshot:
+            def _pool_backfill() -> None:
+                try:
+                    _pool_write.upsert_stock(
+                        code,
+                        name=_snapshot.get("stockName") or _snapshot.get("stock_name"),
+                        payload=_snapshot,
+                        source="realtime_quote",
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+
+            _threading.Thread(target=_pool_backfill, name="pool-realtime-backfill", daemon=True).start()
+    except Exception:  # noqa: BLE001 - backfill must not affect the quote
+        pass
+
     return quote
 
 
