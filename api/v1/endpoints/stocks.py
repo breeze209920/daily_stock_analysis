@@ -662,6 +662,34 @@ def get_stock_quote(stock_code: str) -> StockQuote:
                 }
             )
 
+        # 公共池：把这次真实行情写入全用户共享的 stock_pool（失败不影响行情返回）。
+        # 目的是让公共池被真实用户流量自然填充，后续同码查询可直接命中池数据。
+        try:
+            from src.services import stock_pool
+
+            stock_pool.upsert_stock(
+                result.get("stock_code", stock_code),
+                name=result.get("stock_name"),
+                payload={
+                    key: result.get(key)
+                    for key in (
+                        "current_price",
+                        "change",
+                        "change_percent",
+                        "open",
+                        "high",
+                        "low",
+                        "prev_close",
+                        "volume",
+                        "amount",
+                        "update_time",
+                    )
+                },
+                source="quote",
+            )
+        except Exception as exc:  # noqa: BLE001 - 池写入失败不得影响行情返回
+            logger.warning("stock_pool write skipped for %s: %s", stock_code, exc)
+
         return StockQuote(
             stock_code=result.get("stock_code", stock_code),
             stock_name=result.get("stock_name"),
