@@ -530,6 +530,36 @@ def _verify_row(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
     return bool(cur.rowcount)
 
 
+def latest_forecast(stock_code: str):
+    """按标的取最近一条「次日预测」留存；供跟随价值规则自动填充预测上下沿。
+
+    取不到（无留存 / 标的非法）返回 None —— 调用方据此跳过填充，不产出假参数。
+    """
+    code = _canonical_code(stock_code)
+    if not code:
+        return None
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT stock_code, target_date, pred_open, pred_high, pred_low, pred_close "
+            "FROM next_day_forecasts WHERE stock_code = ? "
+            "ORDER BY target_date DESC LIMIT 1",
+            (code,),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "stock_code": row[0],
+            "target_date": row[1],
+            "pred_open": row[2],
+            "pred_high": row[3],
+            "pred_low": row[4],
+            "pred_close": row[5],
+        }
+    finally:
+        conn.close()
+
+
 def verify_one(stock_code: str, target_day: Any) -> bool:
     """回填「某标的 + 某目标日」这一条台账，返回是否真的写了。
 

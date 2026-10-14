@@ -115,7 +115,38 @@ class AlertService:
         self.db = db_manager or DatabaseManager.get_instance()
         self.repo = AlertRepository(self.db)
 
+    def _fill_follow_value_parameters(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """跟随价值规则：从四价台账自动填充预测上下沿 + 近 30 日命中率。
+
+        取不到就保持原样（评测侧按「缺参数 → skipped」处理，不会误报）。
+        """
+        if not isinstance(payload, dict) or payload.get("alert_type") != "follow_value":
+            return payload
+        code = payload.get("stock_code") or ""
+        try:
+            from src.services.kronos import next_day_ledger
+
+            row = next_day_ledger.latest_forecast(code)
+            ledger_stats = next_day_ledger.stats(days=30, code=code)
+        except Exception:  # noqa: BLE001 - 填充失败不能阻断规则保存
+            return payload
+        params = payload.get("parameters")
+        if not isinstance(params, dict):
+            params = {}
+        if row and row.get("pred_low") and row.get("pred_high"):
+            params.setdefault("predicted_low", row["pred_low"])
+            params.setdefault("predicted_high", row["pred_high"])
+        hit_rate_pct = (ledger_stats or {}).get("hit_rate_pct")
+        if hit_rate_pct is not None:
+            try:
+                params.setdefault("ledger_hit_rate", float(hit_rate_pct) / 100.0)
+            except (TypeError, ValueError):
+                pass
+        payload["parameters"] = params
+        return payload
+
     def create_rule(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        payload = self._fill_follow_value_parameters(payload)
         fields = self._normalize_rule_payload(payload)
         return self._serialize_rule(self.repo.create_rule(fields))
 
