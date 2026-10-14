@@ -158,5 +158,35 @@ class StockPoolTests(unittest.TestCase):
                     pass
 
 
+    def test_predicted_up_day_reads_the_latest_forecast(self):
+        conn = stock_pool._connect(self.db)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS next_day_forecasts ("
+            "stock_code TEXT, target_date TEXT, pred_open REAL, pred_close REAL)"
+        )
+        conn.execute("INSERT INTO next_day_forecasts VALUES ('600519','2026-10-14',10.0,9.5)")
+        conn.execute("INSERT INTO next_day_forecasts VALUES ('600519','2026-10-15',10.0,10.6)")
+        conn.execute("INSERT INTO next_day_forecasts VALUES ('000001','2026-10-15',10.0,9.8)")
+        conn.commit()
+        conn.close()
+        # 取最近一条（10-15 收阳）
+        self.assertTrue(stock_pool.is_predicted_up_day("600519", db_path=self.db))
+        # 收阴
+        self.assertFalse(stock_pool.is_predicted_up_day("000001", db_path=self.db))
+        # 台账无该票
+        self.assertIsNone(stock_pool.is_predicted_up_day("999999", db_path=self.db))
+        # 空库安全
+        fd, fresh = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        try:
+            self.assertIsNone(stock_pool.is_predicted_up_day("600519", db_path=fresh))
+        finally:
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(fresh + suffix)
+                except OSError:
+                    pass
+
+
 if __name__ == "__main__":
     unittest.main()

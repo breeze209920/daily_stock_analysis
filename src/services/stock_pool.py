@@ -386,6 +386,42 @@ def get_month_forecast_readonly(
     }
 
 
+def is_predicted_up_day(code: str, *, db_path: Optional[str] = None) -> Optional[bool]:
+    """只读：该票最近一条次日预测是否「预测收阳」（pred_close > pred_open）。
+
+    True  = 预测收盘 > 预测开盘（可入选）
+    False = 预测收盘 <= 预测开盘，或开/收字段缺失（不可入选）
+    None  = 台账里没有该票的预测记录（调用方按"开启即强行过滤"自行决定排除）
+
+    不建表、不抛错：任何异常一律按 None 处理，绝不阻塞请求主流程。
+    """
+    clean = str(code or "").strip().upper()
+    if not clean:
+        return None
+    try:
+        conn = _connect(db_path)
+    except sqlite3.Error:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT pred_open, pred_close FROM next_day_forecasts "
+            "WHERE stock_code = ? ORDER BY target_date DESC LIMIT 1",
+            (clean,),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    try:
+        open_px = float(row[0])
+        close_px = float(row[1])
+    except (TypeError, ValueError):
+        return False
+    return close_px > open_px
+
+
 def get_stock_snapshot_readonly(code: str, *, db_path: Optional[str] = None) -> Dict[str, Any]:
     """请求热路径专用：**一次只读**同时取回「池内行情」与「最近一次次日预测四价」。
 
