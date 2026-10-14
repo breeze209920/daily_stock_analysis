@@ -348,7 +348,7 @@ export const AnalysisContextSummary: React.FC<AnalysisContextSummaryProps> = ({
                 <div key={block.key} className="home-subpanel p-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-foreground">{block.label}</p>
+                      <p className="break-words text-sm font-medium text-foreground">{block.label}</p>
                       {block.source ? (
                         <p className="mt-1 truncate text-xs text-secondary-text">
                           {text.source}: {block.source}
