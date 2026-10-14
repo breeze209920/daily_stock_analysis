@@ -1,0 +1,66 @@
+# -*- coding: utf-8 -*-
+"""公共池 + 个人绑定：读写语义与新鲜度判定。"""
+
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from src.services import stock_pool
+
+
+class StockPoolTests(unittest.TestCase):
+    def setUp(self):
+        fd, self.db = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        stock_pool.ensure_schema(self.db)
+
+    def tearDown(self):
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                os.remove(self.db + suffix)
+            except OSError:
+                pass
+
+    def test_pool_is_global_and_user_agnostic(self):
+        stock_pool.upsert_stock(
+            "600519",
+            name="贵州茅台",
+            payload={"close": 1286.0},
+            data_ts="2026-10-14T07:00:00+00:00",
+            db_path=self.db,
+        )
+        row = stock_pool.get_stock("600519", db_path=self.db)
+        self.assertEqual(row["name"], "贵州茅台")
+        self.assertEqual(row["payload"]["close"], 1286.0)
+
+    def test_upsert_is_idempotent_and_keeps_latest(self):
+        stock_pool.upsert_stock("000001", name="平安银行", payload={"v": 1}, db_path=self.db)
+        stock_pool.upsert_stock("000001", payload={"v": 2}, db_path=self.db)
+        self.assertEqual(stock_pool.pool_size(db_path=self.db), 1)
+        row = stock_pool.get_stock("000001", db_path=self.db)
+        self.assertEqual(row["payload"]["v"], 2)
+        self.assertEqual(row["name"], "平安银行")
+
+    def test_lazy_binding_only_when_searched(self):
+        self.assertEqual(stock_pool.list_user_bindings(7, db_path=self.db), [])
+        stock_pool.upsert_stock("600519", name="贵州茅台", db_path=self.db)
+        self.assertEqual(stock_pool.list_user_bindings(7, db_path=self.db), [])
+        stock_pool.bind_user_stock(7, "600519", db_path=self.db)
+        stock_pool.bind_user_stock(7, "600519", source="again", db_path=self.db)
+        self.assertEqual(stock_pool.list_user_bindings(7, db_path=self.db), ["600519"])
+        self.assertEqual(stock_pool.list_user_bindings(8, db_path=self.db), [])
+
+    def test_staleness_uses_threshold(self):
+        now = datetime(2026, 10, 14, 8, 0, tzinfo=timezone.utc)
+        fresh = (now - timedelta(seconds=30)).isoformat(timespec="seconds")
+        old = (now - timedelta(seconds=600)).isoformat(timespec="seconds")
+        stock_pool.upsert_stock("600000", data_ts=fresh, db_path=self.db)
+        stock_pool.upsert_stock("600001", data_ts=old, db_path=self.db)
+        self.assertFalse(stock_pool.is_stale("600000", ttl_seconds=60, now=now, db_path=self.db))
+        self.assertTrue(stock_pool.is_stale("600001", ttl_seconds=60, now=now, db_path=self.db))
+        self.assertTrue(stock_pool.is_stale("999999", ttl_seconds=60, now=now, db_path=self.db))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,233 @@
+# -*- coding: utf-8 -*-
+"""全市场个股数据公共池 + 个人账户延迟绑定。
+
+设计要点（对应需求 1/2/3/5）：
+- ``stock_pool`` 是全局共用池：按 code 存基础信息、指标快照(payload_json)、
+  行情时间戳(data_ts)与更新时间，不与任何用户绑定；
+- ``user_stock_bindings`` 是个人列表：只在用户主动搜索某只个股时写入一行
+  (幂等 upsert)，避免把全市场都塞进个人账户；
+- 搜索只读公共池，不遍历用户数据；过期由调用方按 is_stale 决定是否后台刷新。
+
+本模块只负责存储与读写语义，不做业务计算，便于在后台任务与请求主流程中复用。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+DEFAULT_DB_PATH = "./data/stock_analysis.db"
+DEFAULT_FRESH_TTL_SECONDS = 60
+
+
+def _db_path(db_path: Optional[str] = None) -> str:
+    return db_path or os.getenv("DATABASE_PATH", DEFAULT_DB_PATH)
+
+
+def _connect(db_path: Optional[str] = None) -> sqlite3.Connection:
+    conn = sqlite3.connect(_db_path(db_path), timeout=5)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(
+            "PRAGMA busy_timeout=%d" % int(os.getenv("SQLITE_BUSY_TIMEOUT_MS", "3000") or 3000)
+        )
+    except sqlite3.Error:
+        pass
+    return conn
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def ensure_schema(db_path: Optional[str] = None) -> None:
+    """幂等建表：公共池 + 个人绑定。"""
+    conn = _connect(db_path)
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS stock_pool (
+                code            TEXT PRIMARY KEY,
+                name            TEXT,
+                payload_json    TEXT,
+                data_ts         TEXT,
+                updated_at      TEXT,
+                analysis_status TEXT DEFAULT 'idle',
+                source          TEXT
+            );
+            CREATE INDEX IF NOT EXISTS ix_stock_pool_updated ON stock_pool(updated_at);
+            CREATE TABLE IF NOT EXISTS user_stock_bindings (
+                user_id  INTEGER NOT NULL,
+                code     TEXT NOT NULL,
+                bound_at TEXT,
+                source   TEXT,
+                PRIMARY KEY (user_id, code)
+            );
+            CREATE INDEX IF NOT EXISTS ix_user_bindings_code ON user_stock_bindings(code);
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def upsert_stock(
+    code: str,
+    *,
+    name: Optional[str] = None,
+    payload: Optional[Dict[str, Any]] = None,
+    data_ts: Optional[str] = None,
+    analysis_status: Optional[str] = None,
+    source: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> None:
+    """写入/更新公共池中的一只个股（全用户共享，不涉及 user_id）。"""
+    clean = str(code or "").strip().upper()
+    if not clean:
+        return
+    ensure_schema(db_path)
+    conn = _connect(db_path)
+    try:
+        conn.execute(
+            """
+            INSERT INTO stock_pool (code, name, payload_json, data_ts, updated_at, analysis_status, source)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(code) DO UPDATE SET
+                name            = COALESCE(excluded.name, stock_pool.name),
+                payload_json    = COALESCE(excluded.payload_json, stock_pool.payload_json),
+                data_ts         = COALESCE(excluded.data_ts, stock_pool.data_ts),
+                updated_at      = excluded.updated_at,
+                analysis_status = COALESCE(excluded.analysis_status, stock_pool.analysis_status),
+                source          = COALESCE(excluded.source, stock_pool.source)
+            """,
+            (
+                clean,
+                name,
+                json.dumps(payload, ensure_ascii=False) if payload is not None else None,
+                data_ts,
+                _now_iso(),
+                analysis_status,
+                source,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_stock(code: str, *, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    clean = str(code or "").strip().upper()
+    if not clean:
+        return None
+    ensure_schema(db_path)
+    conn = _connect(db_path)
+    try:
+        row = conn.execute(
+            "SELECT code, name, payload_json, data_ts, updated_at, analysis_status, source "
+            "FROM stock_pool WHERE code = ?",
+            (clean,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    payload = None
+    if row[2]:
+        try:
+            payload = json.loads(row[2])
+        except (TypeError, ValueError):
+            payload = None
+    return {
+        "code": row[0],
+        "name": row[1],
+        "payload": payload,
+        "data_ts": row[3],
+        "updated_at": row[4],
+        "analysis_status": row[5],
+        "source": row[6],
+    }
+
+
+def is_stale(
+    code: str,
+    *,
+    ttl_seconds: int = DEFAULT_FRESH_TTL_SECONDS,
+    now: Optional[datetime] = None,
+    db_path: Optional[str] = None,
+) -> bool:
+    """公共池里该股数据是否超出新鲜度阈值（无数据同样视为过期）。"""
+    stock = get_stock(code, db_path=db_path)
+    if not stock:
+        return True
+    stamp = stock.get("data_ts") or stock.get("updated_at")
+    if not stamp:
+        return True
+    try:
+        parsed = datetime.fromisoformat(str(stamp))
+    except (TypeError, ValueError):
+        return True
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    reference = now or datetime.now(timezone.utc)
+    return (reference - parsed).total_seconds() > max(0, int(ttl_seconds))
+
+
+def bind_user_stock(
+    user_id: int,
+    code: str,
+    *,
+    source: str = "search",
+    db_path: Optional[str] = None,
+) -> None:
+    """延迟绑定：用户主动搜索某只个股时，才把它加进个人列表（幂等）。"""
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return
+    clean = str(code or "").strip().upper()
+    if not clean:
+        return
+    ensure_schema(db_path)
+    conn = _connect(db_path)
+    try:
+        conn.execute(
+            """
+            INSERT INTO user_stock_bindings (user_id, code, bound_at, source)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id, code) DO UPDATE SET source = excluded.source
+            """,
+            (uid, clean, _now_iso(), source),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def list_user_bindings(user_id: int, *, db_path: Optional[str] = None) -> List[str]:
+    """个人列表（只读绑定表，不影响公共池）。"""
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        return []
+    ensure_schema(db_path)
+    conn = _connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT code FROM user_stock_bindings WHERE user_id = ? ORDER BY bound_at DESC",
+            (uid,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [r[0] for r in rows]
+
+
+def pool_size(*, db_path: Optional[str] = None) -> int:
+    ensure_schema(db_path)
+    conn = _connect(db_path)
+    try:
+        return int(conn.execute("SELECT COUNT(*) FROM stock_pool").fetchone()[0])
+    finally:
+        conn.close()
