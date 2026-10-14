@@ -308,20 +308,20 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
 
       {open && items.length > 0 && (
         <div className="mt-2 overflow-x-auto">
-          <table className="w-full min-w-[900px] border-collapse text-[10px]">
+          <table className="w-full min-w-[720px] border-collapse text-[10px]">
             <thead>
               {/* 与上方「下一交易日 预测 OHLC」卡对齐：预测与实际都完整给到 开/高/低/收 */}
               <tr className="text-muted-text">
-                <th className="px-1.5 py-1 text-left align-bottom font-semibold">标的</th>
-                <th className="px-1.5 py-1 text-left align-bottom font-semibold">目标日</th>
-                <th className="px-1.5 py-1 text-left align-bottom font-semibold">
+                <th className="px-1 py-0.5 text-left align-bottom font-semibold">标的</th>
+                <th className="px-1 py-0.5 text-left align-bottom font-semibold">目标日</th>
+                <th className="px-1 py-0.5 text-left align-bottom font-semibold">
                   <Tooltip content={BASE_SOURCE_HEADER_TIP}>
                     <span>口径</span>
                   </Tooltip>
                 </th>
                 <th
                   colSpan={8}
-                  className="px-1.5 py-1 text-center font-semibold"
+                  className="px-1 py-0.5 text-center font-semibold"
                   title="框内底色：按「预测 vs 实际」自算的逐价位偏离（≤1% 绿 / ≤2.5% 浅琥珀 / ≤5% 琥珀 / >5% 红），仅作对照。右侧「偏离 / 偏离最大 / 定级」为后台口径（面板优先），两套口径不会互相改写。"
                 >
                   <div className="grid grid-cols-4 gap-0.5 text-center">
@@ -336,12 +336,12 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                 const baseMeta = it.baseSource ? BASE_SOURCE_META[it.baseSource] : undefined;
                 return (
                 <tr key={`${it.stockCode}-${it.targetDate}`} className="border-t border-border/30">
-                  <td className="px-1.5 py-1 text-left">
+                  <td className="px-1 py-0.5 text-left">
                     <span className="font-mono font-semibold text-foreground/90">{it.stockCode}</span>
                     {it.stockName ? <span className="ml-1 text-muted-text">{it.stockName}</span> : null}
                   </td>
-                  <td className="px-1.5 py-1 text-left font-mono text-muted-text">{it.targetDate}</td>
-                  <td className="px-1.5 py-1 text-left">
+                  <td className="px-1 py-0.5 text-left font-mono text-muted-text">{it.targetDate}</td>
+                  <td className="px-1 py-0.5 text-left">
                     {baseMeta ? (
                       <Tooltip content={baseMeta.tip}>
                         <span
@@ -355,7 +355,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                       <span className="text-muted-text">--</span>
                     )}
                   </td>
-                  <td colSpan={8} className="px-1.5 py-1">
+                  <td colSpan={8} className="px-1 py-0.5">
                     <div className="grid grid-cols-4 gap-0.5">
                       {[
                         { label: "开", p: it.displayOpen ?? it.predOpen, a: it.actualOpen },
@@ -375,15 +375,15 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                       })}
                     </div>
                   </td>
-                  <td className={`px-1.5 py-1 text-right font-mono font-semibold ${toneOf(it.devClosePct)} ${Math.abs(it.devClosePct ?? 0) <= 1 ? 'bg-sky-500/10' : Math.abs(it.devClosePct ?? 0) <= 2.5 ? 'bg-amber-500/10' : Math.abs(it.devClosePct ?? 0) <= 5 ? 'bg-amber-500/15' : 'bg-danger/10'}`}>
+                  <td className={`px-1 py-0.5 text-right font-mono font-semibold ${toneOf(it.devClosePct)} ${Math.abs(it.devClosePct ?? 0) <= 1 ? 'bg-sky-500/10' : Math.abs(it.devClosePct ?? 0) <= 2.5 ? 'bg-amber-500/10' : Math.abs(it.devClosePct ?? 0) <= 5 ? 'bg-amber-500/15' : 'bg-danger/10'}`}>
                     {it.grade ? <span aria-hidden="true">{GRADE_EMOJI[it.grade]} </span> : null}
                     {fmtPct(it.devClosePct)}
                   </td>
-                  <td className="px-1.5 py-1 text-left text-muted-text">
+                  <td className="px-1 py-0.5 text-left text-muted-text">
                     {it.grade ? <span aria-hidden="true">{GRADE_EMOJI[it.grade]} </span> : null}
                     {it.maxDevField || '--'}
                   </td>
-                  <td className="px-1.5 py-1 text-left">
+                  <td className="px-1 py-0.5 text-left">
                     {it.grade ? (
                       <span className={`inline-flex rounded border px-1 py-0.5 font-bold ${GRADE_CHIP[it.grade] ?? ''}`}>
                         <span aria-hidden="true">{GRADE_EMOJI[it.grade] ?? ''} </span>
