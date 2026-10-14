@@ -60,7 +60,6 @@ export function useDashboardLifecycle({
         return;
       }
       void refreshHistory(true);
-      void refreshStockBar();
       void refreshMarketReviewHistory?.(true);
       void refreshActiveTasks();
     };

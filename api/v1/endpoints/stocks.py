@@ -698,6 +698,45 @@ def get_stock_quote(stock_code: str) -> StockQuote:
                     "message": f"未找到股票 {stock_code} 的行情数据"
                 }
             )
+        # 后台回填公共池（请求返回后才在守护线程里做，请求路径零重活）：
+        # 让池逐步带上真实行情 payload，① 的"只读秒开"才有数据可用。
+        try:
+            import threading as _threading
+
+            from src.services import stock_pool as _pool_write
+
+            _code = result.get("stock_code", stock_code)
+            _name = result.get("stock_name")
+            _payload = {
+                _k: result.get(_k)
+                for _k in (
+                    "current_price",
+                    "change",
+                    "change_percent",
+                    "open",
+                    "high",
+                    "low",
+                    "prev_close",
+                    "volume",
+                    "amount",
+                    "update_time",
+                )
+            }
+
+            def _pool_backfill() -> None:
+                try:
+                    _pool_write.upsert_stock(
+                        _code, name=_name, payload=_payload, source="quote"
+                    )
+                except Exception:  # noqa: BLE001 - 后台回填失败只丢弃
+                    pass
+
+            _threading.Thread(
+                target=_pool_backfill, name="pool-quote-backfill", daemon=True
+            ).start()
+        except Exception as exc:  # noqa: BLE001 - 回填调度失败不影响行情
+            logger.debug("stock_pool backfill skipped for %s: %s", stock_code, exc)
+
         return StockQuote(
             stock_code=result.get("stock_code", stock_code),
             stock_name=result.get("stock_name"),
