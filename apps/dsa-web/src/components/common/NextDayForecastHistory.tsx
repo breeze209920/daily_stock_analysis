@@ -325,7 +325,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                   className="px-1.5 py-1 text-center font-semibold"
                   title="框内底色：按「预测 vs 实际」自算的逐价位偏离（≤1% 绿 / ≤2.5% 浅琥珀 / ≤5% 琥珀 / >5% 红），仅作对照。右侧「偏离 / 偏离最大 / 定级」为后台口径（面板优先），两套口径不会互相改写。"
                 >
-                  <div className="grid grid-cols-4 gap-1 text-center">
+                  <div className="grid grid-cols-2 gap-1 text-center sm:grid-cols-4">
                     <span>{"开"}</span><span>{"高"}</span><span>{"低"}</span><span>{"收"}</span>
                   </div>
                   <div className="mt-0.5 text-[10px] font-normal text-muted-text">上=预测 下=实际</div>
@@ -358,7 +358,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                     )}
                   </td>
                   <td colSpan={8} className="px-1.5 py-1">
-                    <div className="grid grid-cols-4 gap-1">
+                    <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
                       {[
                         { label: "开", p: it.displayOpen ?? it.predOpen, a: it.actualOpen },
                         { label: "高", p: it.displayHigh ?? it.predHigh, a: it.actualHigh },
