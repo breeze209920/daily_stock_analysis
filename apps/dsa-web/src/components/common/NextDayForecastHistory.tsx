@@ -16,6 +16,8 @@ import {
  * 精准（|偏离|≤1%）/ 标准（≤2.5%）/ 偏离（≤5%）/ 错误（>5% 或方向反转）。
  */
 const GRADE_ORDER = ['精准', '标准', '偏离', '错误'] as const;
+/** 定级徽标的 emoji 前缀：与色块一起用，扫一眼就能分「准 / 偏 / 错」。 */
+const GRADE_EMOJI: Record<string, string> = { 精准: '🎯', 标准: '👍', 偏离: '⚠️', 错误: '❌' };
 
 const GRADE_CHIP: Record<string, string> = {
   精准: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500',
@@ -379,6 +381,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                   <td className="px-1.5 py-1 text-left">
                     {it.grade ? (
                       <span className={`inline-flex rounded border px-1 py-0.5 font-bold ${GRADE_CHIP[it.grade] ?? ''}`}>
+                        <span aria-hidden="true">{GRADE_EMOJI[it.grade] ?? ''} </span>
                         {it.grade}
                       </span>
                     ) : (
