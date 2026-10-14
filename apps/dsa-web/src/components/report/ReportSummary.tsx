@@ -180,8 +180,6 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
   return (
     <div className="space-y-3 pb-2 animate-fade-in">
       {/* 单栏自上而下：结论 → 依据 → 辅助明细；全尺寸统一 12px 块间距。 */}
-      <div className="grid grid-cols-1 gap-3">
-        <div className="min-w-0 space-y-3">
       {/* 概览区（首屏） */}
       <ReportOverview
         meta={meta}
@@ -194,6 +192,10 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
         kronosForecast={kronosHeaderForecast?.summary}
       />
 
+      <div className="flex items-center gap-3 pt-1">
+        <span className="shrink-0 text-[11px] font-semibold tracking-widest text-muted-text">依据</span>
+        <span className="h-px flex-1 bg-border/50" />
+      </div>
       <ComprehensiveAnalysisPanel
         analysis={report.comprehensiveAnalysis}
         language={reportLanguage}
@@ -217,8 +219,10 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
       <ReportStrategy strategy={strategy} language={reportLanguage} />
 
       {/* 关联板块（狙击点位下方，等宽） */}
-        </div>
-        <div className="min-w-0 space-y-3">
+      <div className="flex items-center gap-3 pt-1">
+        <span className="shrink-0 text-[11px] font-semibold tracking-widest text-muted-text">明细</span>
+        <span className="h-px flex-1 bg-border/50" />
+      </div>
       <RelatedBoardsSection details={details} language={reportLanguage} />
 
       {/* 资讯区 */}
@@ -242,8 +246,6 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
       <ReportDetails details={details} recordId={recordId} language={reportLanguage} />
 
       {/* 分析模型标记（Issue #528）— 报告末尾 */}
-        </div>
-      </div>
       {shouldShowModel && (
         <p className="px-1 text-xs text-muted-text">
           {text.analysisModel}: {modelUsed}
