@@ -551,7 +551,7 @@ const PortfolioPage: React.FC<{
         failures.length > 0
           ? (
               collected.length > 0
-                ? formatUiText(t('decisionSignals.portfolioPartialWarning'), { message: failures[0] })
+                ? formatUiText('AI 建议只加载了部分数据：{message}', { message: failures[0] })
                 : failures[0]
             )
           : null,
@@ -1351,7 +1351,7 @@ const PortfolioPage: React.FC<{
           {portfolioSignalsWarning ? (
             <InlineAlert
               variant="warning"
-              title={t('decisionSignals.portfolioWarningTitle')}
+              title={'AI 建议降级'}
               message={portfolioSignalsWarning}
               className="mb-3 rounded-xl px-3 py-2 text-xs shadow-none"
             />
