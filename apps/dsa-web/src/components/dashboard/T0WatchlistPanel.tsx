@@ -108,7 +108,7 @@ interface T0StockCardProps {
   onOpenTurnoverSettings?: (anchor: { top: number; right: number }) => void;
   /** 卡片详情是否展开（受控：默认收起为缩小版，只显示到涨跌色条） */
   expanded?: boolean;
-  /** 切换卡片详情展开/收起（收起态点击卡片也走这里，快速展开不跳转） */
+  /** 切换卡片详情展开/收起（仅标题行 chevron 触发；点卡片本体始终打开个股） */
   onToggleExpand?: (code: string) => void;
   onSelect: (code: string) => void;
   onToggle: (code: string) => void;
@@ -424,11 +424,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           isFlashing === 'low' ? 'border-success shadow-[0_0_20px_rgba(16,185,129,0.4)] z-20' :
           'border-border/40 hover:border-primary/50'}
         transition-colors duration-300 shadow-sm overflow-hidden cursor-pointer`}
-      onClick={() => {
-        // 收起态：点卡片任意处快速展开详情；展开态：保持原行为打开个股
-        if (!expanded) onToggleExpand?.(code);
-        else onSelect(code);
-      }}
+      onClick={() => onSelect(code)}
     >
       {/* Spotlight Gradient overlay */}
       <div 

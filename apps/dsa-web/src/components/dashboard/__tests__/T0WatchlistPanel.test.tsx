@@ -135,7 +135,7 @@ describe('T0WatchlistPanel', () => {
     expect(screen.getAllByText(/放量 1.8/)).toHaveLength(2);
   });
 
-  it('卡片默认缩小版（到色条为止），点击卡片快速展开、展开后点击才打开个股', () => {
+  it('卡片默认缩小版（到色条为止），仅展开钮可展开，点卡片本体直接打开个股', () => {
     t0WatchlistValue.push('600519');
     quotesData.value = { items: [quote()] };
     const onSelect = vi.fn();
@@ -144,14 +144,18 @@ describe('T0WatchlistPanel', () => {
     // 默认收起：折叠区（双台账）不可见
     expect(screen.queryByTestId('t0-position-ledger')).toBeNull();
 
-    // 收起态点击卡片任意处 → 快速展开详情，不触发 onSelect
-    fireEvent.click(screen.getByText('贵州茅台'));
-    expect(onSelect).not.toHaveBeenCalled();
-    expect(screen.getByTestId('t0-position-ledger')).toBeInTheDocument();
-
-    // 展开态再点击 → 保持原行为打开个股
+    // 收起态点击卡片本体 → 直接打开个股，不展开详情
     fireEvent.click(screen.getByText('贵州茅台'));
     expect(onSelect).toHaveBeenCalledWith('600519');
+    expect(screen.queryByTestId('t0-position-ledger')).toBeNull();
+
+    // 仅标题行展开钮可展开
+    expandCard('600519');
+    expect(screen.getByTestId('t0-position-ledger')).toBeInTheDocument();
+
+    // 展开态点击卡片本体仍打开个股
+    fireEvent.click(screen.getByText('贵州茅台'));
+    expect(onSelect).toHaveBeenCalledTimes(2);
   });
 
   it('标题行展开钮切换单卡详情，头部按钮一键全部展开/收起', () => {

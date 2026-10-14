@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
-- [改进] **T0 盯盘卡片默认缩小版**：卡片默认收起、只显示到涨跌色条（名称/代码、价格涨跌+迷你图、状态徽标、色条），引擎评分/双台账/做T推荐/换手趋势/话题换手/功能键全部折叠，多列盯盘时不再占用过高高度。展开方式三选一：收起态**点击卡片任意处**快速展开（不跳转个股）、标题行 chevron 按钮切换、面板头部新增「全部展开/全部收起」一键批量操作；展开态点击卡片保持原行为打开个股。回滚：还原 `T0WatchlistPanel.tsx`。
+- [改进] **T0 盯盘卡片默认缩小版**：卡片默认收起、只显示到涨跌色条（名称/代码、价格涨跌+迷你图、状态徽标、色条），引擎评分/双台账/做T推荐/换手趋势/话题换手/功能键全部折叠，多列盯盘时不再占用过高高度。展开方式二选一：标题行 chevron 按钮切换、面板头部新增「全部展开/全部收起」一键批量操作；点击卡片本体始终打开个股，不受折叠影响。回滚：还原 `T0WatchlistPanel.tsx`。
 - [测试] **`T0WatchlistPanel` 测试适配卡片默认收起**：新增「默认缩小版 + 点击快速展开/展开后点击打开个股」「标题行单卡切换 + 头部全部展开/收起」2 个用例；13 个断言折叠区内容的既有用例补 `expandCard` 前置展开。29 项测试全绿。
 - [修复] **清偿前端全部 91 条存量 `tsc` 类型错误**（`tsconfig.app.json` 实检，清零）：本次为第二批，覆盖 `category/charts/common/lockedStocks/dashboard/history/pages/contexts/api/types` 及 8 个测试文件。其中**真实行为修复**：`StockCategoryManager` 的按钮图标此前被透传到 DOM 从不渲染、`Tooltip` 用错 prop 名（`title`→`content`）从不弹出、`Input.TextArea` 在自研 shim 上不存在、渲染即崩溃（换为原生 `textarea`）；`AllGoodZhuangPanel` 复盘方向经 `String(...).toLowerCase()` 与 `'up'/'down'` 比较导致「复盘共振/背离」恒为「复盘中性」，改为与中文枚举直接比较。其余为类型层收窄：`Form.useWatch` 补类型（运行时早已实现）、`Card.title` 放宽为 `ReactNode`、`GlobalAlertModal` 删除「早退拦截后永不可达」的 `no_token` 死分支、`AlertRuleParameters` 补齐 `price_level` 参数字段（与后端 `price_level_alerts` 契约一致）、`HomePage` 吸顶 `VisibilityMode` 传入处收窄、`PredictionPanel.horizonForecasts` 来源类型收窄、`ApiErrorCategory` 补 `activation_error`/`validation_error` 成员等。回滚：`git revert` 本批 commit。
 - [测试] **8 个测试文件清偿类型错误**：`StockBarAlerts`/`LockedStocksPanel` 的 `notify` mock 补返回清理函数、`t0PositionLedger` 夹具补 `isTrading`/`updatedAt`、`KronosNextDayProjection` 夹具补 `as ForecastSummary`、`App.test` 的 `AuthContextValue` 夹具补全、`HomePage.test` 修正 `stockName` 类型、删除 3 处未使用的 `React` 导入；8 个文件 153 项测试全绿。
