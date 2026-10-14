@@ -401,11 +401,6 @@ def add_to_watchlist(
             # Sync to Virtual Portfolio Account
             from src.services.watchlist_sync import WatchlistSyncService
             WatchlistSyncService().sync_upsert(body.stock_code.strip())
-            try:
-                from src.services import stock_pool
-                stock_pool.bind_user_stock(user_id, validated, source="watchlist")
-            except Exception as exc:  # noqa: BLE001 - 绑定失败不影响加入自选
-                logger.warning("stock_pool bind skipped for %s: %s", validated, exc)
 
         return WatchlistResponse(stock_codes=codes, message=f"已加入 {body.stock_code.strip()}")
     except HTTPException:
@@ -666,82 +661,6 @@ def get_stock_quote(stock_code: str) -> StockQuote:
                     "message": f"未找到股票 {stock_code} 的行情数据"
                 }
             )
-
-        # 公共池：把这次真实行情写入全用户共享的 stock_pool（失败不影响行情返回）。
-        # 目的是让公共池被真实用户流量自然填充，后续同码查询可直接命中池数据。
-        try:
-            from src.services import stock_pool
-
-            # 新鲜度触发：池里这只票过期 → 后台异步刷新并写回池（单飞 + 受控并发，
-            # 不阻塞本次响应）。运行体只做轻量行情刷新，全量分析由后续版本替换 runner。
-            try:
-                from src.services import stock_pool_refresher
-
-                _quote_keys = (
-                    "current_price",
-                    "change",
-                    "change_percent",
-                    "open",
-                    "high",
-                    "low",
-                    "prev_close",
-                    "volume",
-                    "amount",
-                    "update_time",
-                )
-
-                def _refresh_runner(code: str):
-                    # 回退（2026-10-14 线上 504）：这里曾在进程内跑全量分析，把 API 的
-                    # CPU 打满（2 核机器上 PID 占 100%+ 导致健康接口都超时）。现只做**轻量行情
-                    # 刷新**；全量分析必须走独立进程/受限执行器，不能占用 API 进程。
-                    fresh = StockService().get_realtime_quote(code)
-                    if not fresh:
-                        return None
-                    return {
-                        "name": fresh.get("stock_name"),
-                        "payload": {key: fresh.get(key) for key in _quote_keys},
-                    }
-
-                stock_pool_refresher.refresh_if_stale(
-                    result.get("stock_code", stock_code), _refresh_runner
-                )
-            except Exception as exc:  # noqa: BLE001 - 触发失败不影响行情返回
-                logger.warning("stock_pool refresh trigger skipped for %s: %s", stock_code, exc)
-
-            stock_pool.upsert_stock(
-                result.get("stock_code", stock_code),
-                name=result.get("stock_name"),
-                payload={
-                    key: result.get(key)
-                    for key in (
-                        "current_price",
-                        "change",
-                        "change_percent",
-                        "open",
-                        "high",
-                        "low",
-                        "prev_close",
-                        "volume",
-                        "amount",
-                        "update_time",
-                    )
-                },
-                source="quote",
-            )
-        except Exception as exc:  # noqa: BLE001 - 池写入失败不得影响行情返回
-            logger.warning("stock_pool write skipped for %s: %s", stock_code, exc)
-
-        # 延迟绑定：用户主动查询某只个股时，才把该股绑定到其个人列表（游客跳过）。
-        try:
-            from src.services import stock_pool
-            _uid = get_user_data_user_id()
-            if _uid is not None:
-                stock_pool.bind_user_stock(
-                    _uid, result.get("stock_code", stock_code), source="quote_view"
-                )
-        except Exception as exc:  # noqa: BLE001 - 绑定失败不影响行情返回
-            logger.warning("stock_pool bind skipped for %s: %s", stock_code, exc)
-
         return StockQuote(
             pool_data_ts=(stock_pool.get_stock(result.get("stock_code", stock_code)) or {}).get("data_ts"),
             pool_status=(stock_pool.get_stock(result.get("stock_code", stock_code)) or {}).get("analysis_status"),
