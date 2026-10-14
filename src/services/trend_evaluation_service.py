@@ -1146,6 +1146,12 @@ class TrendEvaluationService:
     def start_background_scheduler(self, interval_seconds: int = 300) -> threading.Thread:
         """启动背景守护线程：收盘后窗口内每 5 分钟检查一次，同日只执行一次。"""
         def _loop() -> None:
+            # 2026-10-14 ???????????????????????????????? API/??
+            try:
+                import os as _os
+                _os.setpriority(_os.PRIO_PROCESS, 0, 19)
+            except (AttributeError, OSError, ValueError):
+                pass
             logger.info("[TrendEval] 趋势评估台账调度线程已启动，窗口 %s-%s（交易日）",
                         DEFAULT_EVAL_START_TIME, DEFAULT_EVAL_END_TIME)
             while True:
