@@ -29,6 +29,8 @@ class StockQuote(BaseModel):
     volume: Optional[float] = Field(None, description="成交量（股）")
     amount: Optional[float] = Field(None, description="成交额（元）")
     update_time: Optional[str] = Field(None, description="更新时间")
+    pool_data_ts: Optional[str] = Field(None, description="公共池数据时间戳（全用户共享池）")
+    pool_status: Optional[str] = Field(None, description="公共池分析状态：idle / refreshing")
 
     model_config = ConfigDict(json_schema_extra={
         "example": {

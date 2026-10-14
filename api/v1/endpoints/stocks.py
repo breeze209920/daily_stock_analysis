@@ -771,6 +771,8 @@ def get_stock_quote(stock_code: str) -> StockQuote:
             logger.warning("stock_pool bind skipped for %s: %s", stock_code, exc)
 
         return StockQuote(
+            pool_data_ts=(stock_pool.get_stock(result.get("stock_code", stock_code)) or {}).get("data_ts"),
+            pool_status=(stock_pool.get_stock(result.get("stock_code", stock_code)) or {}).get("analysis_status"),
             stock_code=result.get("stock_code", stock_code),
             stock_name=result.get("stock_name"),
             current_price=result.get("current_price", 0.0),
