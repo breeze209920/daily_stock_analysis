@@ -62,19 +62,22 @@ CANDIDATE = {
 
 
 def test_build_preset_derives_full_params_from_prediction():
-    """预设参数：买入=预测最低×(1+tol)、卖出=预测最高×(1−tol)、数量按整手取。"""
+    """预设参数：买入=预测最低×(1+buy_tol)、卖出=预测最高×(1−sell_tol)、数量按整手取。
+
+    缓冲**非对称**（买 +0.5% / 卖 −2.0%，见 prediction_levels 的台账证据）。
+    """
     preset = build_preset(CANDIDATE, budget=30_000.0, generated_at="2026-10-12T22:00:00")
 
     assert preset is not None
-    assert preset["buy_price"] == 8.88           # 8.85 × 1.003
-    assert preset["sell_price"] == 9.37          # 9.40 × 0.997
-    assert preset["buy_quantity"] == 3300        # 30000 ÷ 8.88 → 33 手
-    assert preset["buy_amount"] == 29304.0
-    assert preset["expected_profit_pct"] == 5.52
-    assert preset["stop_price"] == 8.70          # 买入价下方 2%
+    assert preset["buy_price"] == 8.89           # 8.85 × 1.005
+    assert preset["sell_price"] == 9.21          # 9.40 × 0.98
+    assert preset["buy_quantity"] == 3300        # 30000 ÷ 8.89 → 33 手
+    assert preset["buy_amount"] == 29337.0       # 8.89 × 3300
+    assert preset["expected_profit_pct"] == 3.6
+    assert preset["stop_price"] == 8.71          # 买入价下方 2%
     assert preset["pred_source_label"] == "Kronos 面板"
     # 逻辑与风险必须能读懂「为什么买、买在哪、什么时候卖、会怎么错」
-    assert "低位承接" in preset["logic"] and "9.37" in preset["logic"]
+    assert "低位承接" in preset["logic"] and "9.21" in preset["logic"]
     assert "模型对次日方向与幅度信息量有限" in preset["risk"]
     assert "自动失效" in preset["risk"]
 
@@ -146,7 +149,8 @@ def test_list_plans_never_blocks_on_cold_candidates(tmp_path, monkeypatch):
         raise AssertionError("清单接口不允许同步计算候选（必须走只读缓存）")
 
     monkeypatch.setattr("src.sim_trading.follow_plans.select_candidates_cached", _cached)
-    monkeypatch.setattr("src.sim_trading.follow_plans.select_candidates", _must_not_call)
+    # 同步计算候选的入口（universe.select_candidates）绝不允许在请求路径上被调用
+    monkeypatch.setattr("src.sim_trading.universe.select_candidates", _must_not_call)
     monkeypatch.setattr(
         "src.sim_trading.follow_plans.snapshot_meta",
         lambda: {"generated_at": "", "trade_date": "2026-10-13", "data_source": "market_quant"},
@@ -169,11 +173,11 @@ def test_follow_places_limit_buy_and_freezes_the_preset(env):
     order = result["order"]
     assert order["side"] == "buy" and order["order_type"] == "limit"
     assert order["source"] == "follow"
-    assert order["limit_price"] == 8.88
+    assert order["limit_price"] == 8.89
     assert order["status"] == "pending"          # 现价 9.00 未触及买入价
     plan = result["plan"]
     assert plan["status"] == "following"
-    assert plan["preset"]["buy_price"] == 8.88   # 冻结的预设参数可事后核对
+    assert plan["preset"]["buy_price"] == 8.89   # 冻结的预设参数可事后核对
     assert plan["preset"]["risk"]
 
     # 重复跟随同一目标日被拦下（避免同一天重复建仓）
@@ -208,7 +212,7 @@ def test_buy_fill_then_next_day_auto_sell_closes_the_plan(env):
     service.sweep(account_id=account_id, user_id=7, settle=True, today=date(2099, 1, 1))
     row = service._followed_rows(account_id=account_id, user_id=7)[0]
     assert row.status == "selling" and row.sell_order_id
-    assert float(row.sell_price) == 9.37
+    assert float(row.sell_price) == 9.21
 
     quote.price = 9.50
     service.sweep(account_id=account_id, user_id=7, settle=True, today=date(2099, 1, 1))
@@ -220,7 +224,7 @@ def test_buy_fill_then_next_day_auto_sell_closes_the_plan(env):
 
 def test_expired_buy_is_cancelled_and_reviewed(env):
     """买入日收盘后仍未触及买入价 → 计划作废（不成交），并在清单里如实标注。"""
-    service, account_id, quote = env["service"], env["account_id"], env["quote"]
+    service, account_id = env["service"], env["account_id"]
     result = service.follow(account_id=account_id, user_id=7, symbol="600623")
     assert result["plan"]["buy_target_date"]
 

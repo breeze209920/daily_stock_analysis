@@ -77,6 +77,47 @@ def _lot_quantity(budget: float, price: float) -> int:
     return int(budget // (price * LOT_SIZE)) * LOT_SIZE
 
 
+def _intraday_stop_breach(
+    frame: Optional[pd.DataFrame], *, avg_cost: float, stop_loss_pct: float
+) -> Optional[str]:
+    """当日盘中是否已击穿止损位；命中返回原因文案，否则 None。
+
+    与 ``evaluate_exit_decision`` 按「当前实时价」判定的区别：这里用**当日已走出的
+    最低价**（以及开盘价是否存在跳空）判定，避免急跌日在两次 tick 之间跌穿止损位
+    却被漏判（2026-10-14 复盘：4% 止损实测成交在 -6.35%/-8.12%）。
+    只有在最后一根 bar 就是**今天**时才启用，避免用历史 bar 误触发。
+    """
+    stop = _num(stop_loss_pct)
+    cost = _num(avg_cost)
+    if stop <= 0 or cost <= 0 or frame is None or frame.empty:
+        return None
+    if "low" not in frame.columns or "date" not in frame.columns:
+        return None
+    try:
+        from datetime import date as _date
+
+        last = frame.iloc[-1]
+        last_day = last["date"]
+        if hasattr(last_day, "date"):
+            last_day = last_day.date()
+        if str(last_day) != _date.today().isoformat():
+            return None
+        stop_level = cost * (1.0 - stop)
+        open_px = _num(last.get("open"))
+        low_px = _num(last.get("low"))
+        if open_px > 0 and open_px <= stop_level:
+            return (
+                f"跳空跌破止损位 {stop_level:.2f}（开盘 {open_px:.2f}），立即市价出"
+            )
+        if low_px > 0 and low_px <= stop_level:
+            return (
+                f"盘中最低 {low_px:.2f} 已击穿止损位 {stop_level:.2f}（介于两次评估之间）"
+            )
+    except Exception:  # noqa: BLE001 - 判定失败不影响原有出场逻辑
+        return None
+    return None
+
+
 def _load_market_entry_context() -> dict[str, Any]:
     """Load the system-level market conditions shared by all strategy entries."""
     context: dict[str, Any] = {}
@@ -583,6 +624,24 @@ class SimAutoTrader:
                     take_profit_pct=strategy["take_profit_pct"],
                     params=exit_params,
                 )
+                # 盘中穿透保护（2026-10-14 复盘）：止损不只看「本 tick 的实时价」。
+                # 实测 300450 设 4% 止损却成交在 -6.35%/-8.12%：急跌日在两次 tick 之间
+                # 已跌穿止损位，本 tick 看到的价格远低于止损价。这里改为：只要**当日**的
+                # 最低价已击穿止损位（或开盘即跳空跌破），即视为止损已触发，不漏判。
+                if not exit_decision.get("triggered"):
+                    breach = _intraday_stop_breach(
+                        frame,
+                        avg_cost=position["avg_cost"],
+                        stop_loss_pct=strategy["stop_loss_pct"],
+                    )
+                    if breach:
+                        pnl_pct = (price / float(position["avg_cost"]) - 1.0) * 100.0
+                        exit_decision = {
+                            "triggered": True,
+                            "condition": "stop_loss_intraday",
+                            "reason": breach,
+                            "pnl_pct": round(pnl_pct, 4),
+                        }
                 if exit_decision.get("triggered"):
                     side, quantity = "sell", position["available_quantity"]
                     risk_exit = True

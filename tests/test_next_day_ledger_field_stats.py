@@ -89,7 +89,7 @@ def test_market_retention_skips_existing_and_tags_engine_tier(tmp_path, monkeypa
     module.deterministic_forecast = fake_forecast
     monkeypatch.setitem(sys.modules, "src.services.kronos.deterministic", module)
 
-    first = ndl.run_market_retention(progress_every=0)
+    first = ndl.run_market_retention(progress_every=0, now="2026-10-12")
     assert first["success"] and first["written"] == 3 and first["skipped"] == 0
 
     rows = ndl.list_recent(days=7, limit=50)
@@ -98,7 +98,7 @@ def test_market_retention_skips_existing_and_tags_engine_tier(tmp_path, monkeypa
     assert all(r["target_date"] == "2026-10-12" for r in rows)
 
     # 再跑一遍：同标的同目标日已存在 → 全部跳过，不覆盖
-    second = ndl.run_market_retention(progress_every=0)
+    second = ndl.run_market_retention(progress_every=0, now="2026-10-12")
     assert second["written"] == 0 and second["skipped"] == 3
 
 
@@ -141,6 +141,8 @@ def test_anchor_is_unfinished_uses_calendar_phase(monkeypatch):
 
     monkeypatch.setattr(cal, "infer_market_phase", lambda market, now: cal.MarketPhase.POSTMARKET)
     assert ndl._anchor_is_unfinished("2026-10-12", "cn") is False
+
+
 from src.services.quant import next_day_fusion_ledger as fusion_ledger
 
 

@@ -32,6 +32,15 @@ logger = logging.getLogger(__name__)
 
 # 容差（百分比）：向「可成交」方向内缩，避免限价正好压在预测值上永远不成交
 DEFAULT_TOL_PCT = float(os.getenv("SIM_PRED_TOL_PCT", "0.3") or 0.3)
+# ── 非对称缓冲（2026-10-14 台账证据）────────────────────────────────────────
+# 600623 华谊集团近一月留存：**最高包住率 0% / 最高 MAPE 1.97%**，**最低包住率 100% / 最低 MAPE 0.38%**
+# —— 即「预测最高几乎必然低于实际最高」「预测最低几乎必然低于实际最低」。于是：
+#   · 卖侧按预测最高挂单 → 永远够不到（卖不出）；
+#   · 买侧按预测最低挂单 → 永远等不到那么低（买不进）。
+# 故买卖两侧改用**各自的、更大的**缓冲：买 = 预测最低 ×(1+buy)，卖 = 预测最高 ×(1−sell)。
+# 两者可用环境变量覆盖；显式传 tol_pct 时仍按传入值（保持调用方语义）。
+DEFAULT_BUY_TOL_PCT = float(os.getenv("SIM_PRED_BUY_TOL_PCT", "0.5") or 0.5)
+DEFAULT_SELL_TOL_PCT = float(os.getenv("SIM_PRED_SELL_TOL_PCT", "2.0") or 2.0)
 # 进程内缓存 TTL：forecast_service 自身有 5 分钟结果缓存，这里再挡一层重复调用
 _CACHE_TTL_SECONDS = float(os.getenv("SIM_PRED_CACHE_TTL_SECONDS", "120") or 120)
 _CACHE_MAX = 256
@@ -126,15 +135,21 @@ def aligned_limit(
 ) -> Optional[float]:
     """把预测高低点换算成可成交侧的限价。
 
-    - 买入：``预测最低 × (1 + tol)``（略高于低点，价格靠近即成交）
-    - 卖出：``预测最高 × (1 − tol)``（略低于高点，价格靠近即成交）
+    - 买入：``预测最低 × (1 + buy_tol)``（向上让开，避免挂在永远到不了的低点）
+    - 卖出：``预测最高 × (1 − sell_tol)``（向下让开，避免挂在够不着的高点）
     - 预测缺失 / 降级 → ``None``
+
+    缓冲默认**非对称**（``SIM_PRED_BUY_TOL_PCT`` / ``SIM_PRED_SELL_TOL_PCT``；
+    台账证据见文件头注释）；显式传 ``tol_pct`` 时两侧都用该值。
     """
     if not levels or levels.get("degraded"):
         return None
-    tol = DEFAULT_TOL_PCT if tol_pct is None else float(tol_pct)
-    tol = max(0.0, tol) / 100.0
     clean_side = str(side or "").strip().lower()
+    if tol_pct is None:
+        tol = DEFAULT_BUY_TOL_PCT if clean_side == "buy" else DEFAULT_SELL_TOL_PCT
+    else:
+        tol = float(tol_pct)
+    tol = max(0.0, tol) / 100.0
     if clean_side == "buy":
         raw = _positive(levels.get("low"))
         return _round_tick(raw * (1.0 + tol)) if raw is not None else None

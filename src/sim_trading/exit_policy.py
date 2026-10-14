@@ -75,10 +75,22 @@ def evaluate_exit_decision(
     # 口径：pred_high 优先取「选股时记录」的目标位（selection，与选股看到的严格同值），
     # 其次是本 tick 取的面板预测最高（panel），面板不可用时回退引擎预测（engine）；
     # 来源由 pred_high_source 标注，仅用于可解释性。
+    #
+    # 追加约束（2026-10-14 复盘修复）：**目标位必须高于持仓成本**才允许以「止盈」名义卖出。
+    # 此前只要现价触及 pred_high 就触发，实测出现过「触及面板预测高位 28.96，目标位止盈（浮盈 -2.33%）」
+    # —— 预测高位低于成本时，这条规则实际是在亏损区卖出，语义失真且会掩盖真实止损需求。
+    # 阈值可由 params.pred_target_min_profit_pct 覆盖（默认 0，即至少不亏）。
     pred_high = _num(raw.get("pred_high"), 0.0)
     pred_high_source = str(raw.get("pred_high_source") or "").strip().lower()
     pred_target_enabled = _as_bool(raw.get("pred_target_take_profit_enabled"), True)
-    if pred_target_enabled and pred_high > 0 and current_price >= pred_high * 0.995:
+    pred_target_min_profit = max(0.0, _num(raw.get("pred_target_min_profit_pct"), 0.0))
+    pred_target_above_cost = pred_high >= avg_cost * (1.0 + pred_target_min_profit)
+    if (
+        pred_target_enabled
+        and pred_high > 0
+        and pred_target_above_cost
+        and current_price >= pred_high * 0.995
+    ):
         origin = (
             "选股时预测" if pred_high_source == "selection"
             else "面板预测" if pred_high_source == "panel"

@@ -32,6 +32,9 @@ def _record(
         target_date=TARGET,
         market="cn",
         engine_tier=engine_tier,
+        # 写入日按目标日注入：本用例写的是固定历史样本（TARGET=2026-10-13），
+        # 不能触发「时间倒挂护栏」（目标日不得早于写入当日）。
+        now=TARGET,
         summary={
             "last_close": anchor,
             "next_day_open": open_,

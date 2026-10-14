@@ -62,6 +62,10 @@ _GRADE_DEVIATED_PCT = float(os.getenv("KRONOS_NEXT_DAY_GRADE_DEVIATED_PCT", "5.0
 # 自动回测窗口：仓库在 15:35 增量刷新、18:30 重试，故默认 18:40 之后跑。
 _BACKTEST_START_MINUTE = int(os.getenv("KRONOS_NEXT_DAY_BACKTEST_START_MINUTE", "1120") or 1120)
 _BACKTEST_INTERVAL_SECONDS = int(os.getenv("KRONOS_NEXT_DAY_BACKTEST_INTERVAL_SECONDS", "300") or 300)
+# 回测前置检查：仓库里「最近一个已收盘交易日」的日线行数低于该值即视为**尚未刷新**，
+# 此时回填只能逐只走行情快照（慢且要反复打行情源），还会把「取不到当日 bar」误记成留白，
+# 故整轮回测延后重试（不写 last_backtest_date）。默认 1000 行 ≈ 全市场 1/5。
+_BACKTEST_MIN_BARS = int(os.getenv("KRONOS_NEXT_DAY_BACKTEST_MIN_BARS", "1000") or 1000)
 
 # ── 当日真实四价：本地仓库缺 bar 时的行情快照兜底 ───────────────────────────────
 # 仓库（data/warehouse.duckdb）要等盘后增量刷新才落当日 K 线；一旦全市场刷新被上游限流/风控
@@ -245,6 +249,7 @@ def record_forecast(
     summary: Dict[str, Any],
     market: Optional[str] = None,
     engine_tier: str = "",
+    now: Any = None,
 ) -> bool:
     """留存一条次日预测。返回是否实际写入（重复生成同一目标日时返回 False，且不改动原记录）。"""
     if is_write_disabled():
@@ -255,6 +260,20 @@ def record_forecast(
     target = _iso_day(target_date)
     anchor_day = _iso_day(as_of_date)
     if not code or not target or not anchor_day or not summary:
+        return False
+
+    # ── 时间倒挂护栏（2026-10-14）─────────────────────────────────────────────
+    # 台账是「下一交易日预测」的凭证，**目标日不得早于写入当日**。
+    # 复盘时发现 3 条 `target=2026-10-09 / predicted_at=2026-10-11` 的记录：锚点 10-08 →
+    # 目标 10-09 本身自洽，但它是**在目标日过去之后**才写进来的（疑似 monkeypatch 历史数据
+    # 重跑）。这类回溯行永远核不了、还会按「真实预测」污染精度统计与定级分布。
+    # `now` 可注入，供测试写历史样本。
+    write_day = _iso_day(now) or datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    if target < write_day:
+        logger.warning(
+            "[NDL] 拒绝写入时间倒挂记录 %s：目标日 %s 早于写入日 %s（台账只记下一交易日预测）",
+            code, target, write_day,
+        )
         return False
 
     anchor_close = _round(summary.get("last_close"))
@@ -538,24 +557,45 @@ def verify_one(stock_code: str, target_day: Any) -> bool:
         conn.close()
 
 
-def verify_pending(*, limit: int = 500) -> int:
-    """对尚未核对、且目标日已有真实数据的记录回填实际值与偏离。返回回填条数。
+def verify_pending(*, limit: int = 500, max_rounds: int = 0) -> int:
+    """回填**所有**尚未核对的记录，返回回填条数。
 
     只写 ``actual_*`` / ``dev_*`` / ``verified_at``；且仅在该行 ``actual_close IS NULL``
     时写一次 —— 二次运行为空操作，保证已核对的历史不被改写。
+
+    取数口径（2026-10-14 修复）
+        旧实现是 ``ORDER BY target_date DESC LIMIT limit``：全盘留存上线后待核对动辄数千条，
+        而它每个交易日只跑一次、每次只扫「最近 500 条」，于是**最早的行永远排在 500 名之外**，
+        仓库里明明有 bar 也一直留白（实例：600478 科力远 / 300413 芒果超媒 目标日 10-09，
+        仓库有当日 bar 却长期「待核对」）。现改为按 ``id`` 升序**分页扫完**（id 与插入时间同序，
+        等同最老优先），用 id 游标保证同一轮内不对无法核对的行重复扫描；
+        ``limit`` 变成页大小，``max_rounds``（默认 0=不限）可选限制轮数。
     """
+    page = max(1, int(limit))
+    filled = 0
+    last_id = 0
+    rounds = 0
     conn = _connect()
     try:
-        rows = conn.execute(
-            "SELECT id, stock_code, target_date, anchor_close, pred_open, pred_high, pred_low, pred_close "
-            "FROM next_day_forecasts WHERE actual_close IS NULL ORDER BY target_date DESC LIMIT ?",
-            (int(limit),),
-        ).fetchall()
-        filled = sum(1 for r in rows if _verify_row(conn, r))
-        conn.commit()
+        while True:
+            rows = conn.execute(
+                "SELECT id, stock_code, target_date, anchor_close, pred_open, pred_high, pred_low, pred_close "
+                "FROM next_day_forecasts WHERE actual_close IS NULL AND id > ? ORDER BY id LIMIT ?",
+                (last_id, page),
+            ).fetchall()
+            if not rows:
+                break
+            for r in rows:
+                last_id = int(r["id"])
+                if _verify_row(conn, r):
+                    filled += 1
+            conn.commit()
+            rounds += 1
+            if max_rounds and rounds >= int(max_rounds):
+                break
+        return filled
     finally:
         conn.close()
-    return filled
 
 
 def prune(*, keep_days: Optional[int] = None, conn: Optional[sqlite3.Connection] = None) -> int:
@@ -1005,11 +1045,69 @@ def should_run_now(now: Optional[datetime] = None) -> tuple:
     return True, "in_window"
 
 
-def run_daily_backtest(*, export: bool = True) -> Dict[str, Any]:
+def latest_closed_session() -> Optional[str]:
+    """最近一个已收盘交易日（YYYY-MM-DD）；日历不可用时返回 None。"""
+    try:
+        from src.core.trading_calendar import get_effective_trading_date
+
+        return str(get_effective_trading_date("cn"))[:10]
+    except Exception as exc:  # noqa: BLE001 - 日历不可用则不阻断回测
+        logger.debug("[NDL] 取最近已收盘交易日失败: %s", exc)
+        return None
+
+
+def warehouse_bar_count(day: Optional[str]) -> Optional[int]:
+    """仓库里某交易日的日线行数；仓库不可读 / 未给日期时返回 None（按「未知」处理，不拦截）。"""
+    if not day:
+        return None
+    path = _warehouse_path()
+    if not path.is_file():
+        return None
+    try:
+        import duckdb
+
+        con = duckdb.connect(str(path), read_only=True)
+        try:
+            row = con.execute(
+                "SELECT count(*) FROM daily_bars WHERE CAST(trade_date AS VARCHAR) = ?", [str(day)]
+            ).fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            con.close()
+    except Exception as exc:  # noqa: BLE001 - 仓库被写锁占用等，按「未知」处理
+        logger.debug("[NDL] 统计仓库 bar 数失败 %s: %s", day, exc)
+        return None
+
+
+def run_daily_backtest(
+    *, export: bool = True, min_bar_coverage: Optional[int] = None
+) -> Dict[str, Any]:
     """收盘后回测：回填实际值/偏离 → 汇总精度与定级 → （可选）导出当天 CSV 快照。
 
     幂等：``verify_pending`` 只填一次；重复执行不会改写已核对的历史。
+
+    前置检查（2026-10-14 新增）
+        先看仓库里「最近一个已收盘交易日」的日线是否已刷新（行数 ≥ ``_BACKTEST_MIN_BARS``）。
+        未刷新时**整轮延后**并返回 ``{"deferred": True, ...}``：此时回填只能逐只走行情快照，
+        既慢又会反复打行情源；延后不写 ``last_backtest_date``，调度线程下一轮（默认 5 分钟）
+        会重新检查，仓库刷新后自然补上。
     """
+    threshold = _BACKTEST_MIN_BARS if min_bar_coverage is None else int(min_bar_coverage)
+    session_day = latest_closed_session()
+    bar_count = warehouse_bar_count(session_day)
+    if session_day and bar_count is not None and bar_count < threshold:
+        logger.info(
+            "[NDL] 回测延后：仓库 %s 仅 %d 行日线（阈值 %d），等待盘后增量刷新",
+            session_day, bar_count, threshold,
+        )
+        return {
+            "deferred": True,
+            "reason": "warehouse_not_refreshed",
+            "session_date": session_day,
+            "bar_count": bar_count,
+            "threshold": threshold,
+        }
+
     filled = verify_pending()
     summary = stats()
     out: Dict[str, Any] = {"filled": filled, "stats": summary}
@@ -1089,6 +1187,7 @@ def run_market_retention(
     limit: int = 0,
     min_amount_yi: float = 0.0,
     progress_every: int = 200,
+    now: Any = None,
 ) -> Dict[str, Any]:
     """跑一遍全市场（Tier 2 引擎）并写入台账；可重入，已存在的目标日自动跳过。"""
     codes = _market_codes(limit=limit, min_amount_yi=min_amount_yi)
@@ -1137,6 +1236,7 @@ def run_market_retention(
             summary=result.get("summary") or {},
             market=market,
             engine_tier=str(result.get("engine_tier") or result.get("model_type") or "engine"),
+            now=now,
         ):
             written += 1
             done.add((str(code).strip().upper(), target))
@@ -1280,15 +1380,15 @@ def _main() -> int:
     ap.add_argument("--code", default="")
     ap.add_argument("--days", type=int, default=None)
     ap.add_argument("--limit", type=int, default=0,
-                    help="0=不限（list 缺省 200 条，verify 缺省 500 条）")
+                    help="0=默认（list 缺省 200 条；verify 只作页大小、缺省 500，扫描不设上限）")
     ap.add_argument("--out", default="", help="export 的输出路径（缺省自动命名）")
     ap.add_argument("--min-amount-yi", type=float, default=0.0,
                     help="market：只留存当日成交额不低于该值（亿元）的标的，0=全盘")
     args = ap.parse_args()
 
     if args.cmd == "verify":
-        # --limit 缺省 0 是对 list 的「不限」；直接透传给 verify_pending 会变成 SQL LIMIT 0，
-        # 手工补跑于是静默回填 0 条。这里按 verify_pending 的默认上限兜底。
+        # verify_pending 现在会**按页扫完**所有待核对行（最老优先）；--limit 只决定页大小，
+        # 0（未传）时用默认页。手工补跑不再只扫最近若干条。
         print(f"回填 {verify_pending(limit=args.limit or 500)} 条")
     elif args.cmd == "prune":
         print(f"清理 {prune(keep_days=args.days)} 条")

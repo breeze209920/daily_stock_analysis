@@ -269,7 +269,9 @@ class SimOrderService:
         limit = to_money(limit_price)
         with self._database.transaction(immediate=True) as session:
             account = self._require_account(session, account_id=account_id, user_id=user_id)
-            roll_t_plus_one(session, account)
+            if roll_t_plus_one(session, account):
+                # 新交易日的第一笔操作：清掉上一日未成交的自动买单（挂单不跨日）
+                self._expire_stale_buy_orders(session, account)
 
             order = SimOrder(
                 account_id=account.id,
@@ -366,7 +368,9 @@ class SimOrderService:
         filled: list[dict[str, Any]] = []
         with self._database.transaction(immediate=True) as session:
             account = self._require_account(session, account_id=account_id, user_id=user_id)
-            roll_t_plus_one(session, account)
+            if roll_t_plus_one(session, account):
+                # 新交易日的第一轮撮合：清掉上一日未成交的自动买单（挂单不跨日）
+                self._expire_stale_buy_orders(session, account)
             orders = list(
                 session.scalars(
                     select(SimOrder).where(
@@ -469,7 +473,101 @@ class SimOrderService:
             self._release_frozen(session, account, order)
             return
 
+        # 单票仓位上限：**在成交这一刻**复核（下单时的预算校验无法覆盖跨日挂单叠加）
+        cap_block = self._position_cap_block(session, account, order, fill_price)
+        if cap_block is not None:
+            order.status = "rejected"
+            order.error_message = f"撮合拦截：{cap_block}"
+            self._release_frozen(session, account, order)
+            return
+
         self._apply_fill(session, account, order, fill_price)
+
+    def _expire_stale_buy_orders(self, session, account: SimAccount) -> int:
+        """日切时作废「上一交易日及更早」未成交的自动买单（挂单不跨日）。
+
+        2026-10-14 复盘：10-13 挂出的 9,300 股买单在 10-14 才成交，与当日新挂的
+        9,300 股叠加，使账户 1 的单票仓位从 15% 上限涨到 30.4%。买单当日不成交即失效，
+        可消除这类「跨日隐藏暴露」。卖单不受影响（卖出必须持续挂到能出为止）。
+        """
+        today = date.today().isoformat()
+        expired = 0
+        rows = list(
+            session.scalars(
+                select(SimOrder).where(
+                    SimOrder.account_id == int(account.id),
+                    SimOrder.side == "buy",
+                    SimOrder.source == "auto",
+                    SimOrder.status.in_(("pending", "partially_filled")),
+                )
+            ).all()
+        )
+        for order in rows:
+            created = order.created_at or utcnow_naive()
+            if created.date().isoformat() >= today:
+                continue
+            order.status = "cancelled"
+            order.error_message = "当日未成交，日终失效（自动买单不跨日）"
+            self._release_frozen(session, account, order)
+            expired += 1
+        return expired
+
+    @staticmethod
+    def _position_cap_block(
+        session, account: SimAccount, order: SimOrder, fill_price: float
+    ) -> Optional[str]:
+        """单票仓位上限复核：持仓 + 同标的在挂买单 + 本单 > 上限 → 返回拦截原因。
+
+        上限取自该委托所属策略的 ``max_position_pct``；人工/跟随单没有策略归属，
+        不参与本项（其额度由用户与跟随清单自身约束）。
+        """
+        if order.side != "buy" or not order.strategy_id or fill_price <= 0:
+            return None
+        from src.sim_trading.models import SimStrategy  # noqa: PLC0415
+
+        strategy = session.scalar(
+            select(SimStrategy).where(SimStrategy.id == int(order.strategy_id))
+        )
+        if strategy is None:
+            return None
+        cap = float(strategy.max_position_pct or 0.0)
+        if cap <= 0:
+            return None
+        qty = float(order.quantity or 0.0) - float(order.quantity_filled or 0.0)
+        if qty <= 0:
+            return None
+        total = float(compute_equity(session, account).get("equity") or 0.0)
+        if total <= 0:
+            return None
+        position = session.scalar(
+            select(SimPosition).where(
+                SimPosition.account_id == int(account.id),
+                SimPosition.symbol == order.symbol,
+            )
+        )
+        held_price = float(to_float(position.last_price) or fill_price) if position else 0.0
+        held = float(position.quantity or 0.0) * held_price if position else 0.0
+        pending = 0.0
+        for other in session.scalars(
+            select(SimOrder).where(
+                SimOrder.account_id == int(account.id),
+                SimOrder.symbol == order.symbol,
+                SimOrder.side == "buy",
+                SimOrder.status.in_(("pending", "partially_filled")),
+                SimOrder.id != order.id,
+            )
+        ).all():
+            remaining = float(other.quantity or 0.0) - float(other.quantity_filled or 0.0)
+            price = float(to_float(other.limit_price)) or fill_price
+            pending += max(0.0, remaining) * price
+        notional = qty * fill_price
+        allowed = cap * total
+        if held + pending + notional > allowed + 1e-6:
+            return (
+                "单票仓位上限 %.0f%%（%s）将被突破：持仓 %.0f + 在挂 %.0f + 本单 %.0f > 上限 %.0f"
+                % (cap * 100, order.symbol, held, pending, notional, allowed)
+            )
+        return None
 
     @staticmethod
     def _resolve_fill_price(order: SimOrder, ref_price: float) -> Optional[float]:

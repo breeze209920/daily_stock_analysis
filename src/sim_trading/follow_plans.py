@@ -34,10 +34,13 @@ from src.sim_trading.accounts import compute_equity, get_account_row, to_money
 from src.sim_trading.database import get_sim_database
 from src.sim_trading.models import SimFollowPlan, SimOrder, iso_utc, utcnow_naive
 from src.sim_trading.orders import SimOrderError, SimOrderService
-from src.sim_trading.prediction_levels import DEFAULT_TOL_PCT, _round_tick
+from src.sim_trading.prediction_levels import (
+    DEFAULT_BUY_TOL_PCT,
+    DEFAULT_SELL_TOL_PCT,
+    _round_tick,
+)
 from src.sim_trading.universe import (
     risk_limits,
-    select_candidates,
     select_candidates_cached,
     snapshot_meta,
 )
@@ -52,8 +55,9 @@ DEFAULT_BUDGET_PCT = float(os.getenv("SIM_FOLLOW_BUDGET_PCT", "0.12") or 0.12)
 STOP_LOSS_PCT = float(os.getenv("SIM_FOLLOW_STOP_PCT", "2.0") or 2.0)
 #: A 股整手
 LOT_SIZE = 100.0
-#: 与自动操盘一致的限价容差
-TOL_PCT = DEFAULT_TOL_PCT
+#: 与自动操盘一致的限价缓冲（买/卖非对称，见 prediction_levels 的台账证据）
+TOL_PCT = DEFAULT_BUY_TOL_PCT
+SELL_TOL_PCT = DEFAULT_SELL_TOL_PCT
 
 ACTIVE_STATUSES = ("following", "holding", "selling")
 STATUS_LABEL = {
@@ -83,17 +87,17 @@ def _lot_quantity(budget: float, price: float) -> int:
 
 
 def _buy_limit(low: float) -> Optional[float]:
-    """买入限价：预测最低上方留一点容差（价格靠近低点即可成交）。"""
+    """买入限价：预测最低**上方**留缓冲（预测最低几乎必然低于实际最低，压在上面会永不成交）。"""
     if low <= 0:
         return None
     return _round_tick(low * (1.0 + max(0.0, TOL_PCT) / 100.0))
 
 
 def _sell_limit(high: float) -> Optional[float]:
-    """卖出限价：预测最高下方留一点容差（价格靠近高点即可成交）。"""
+    """卖出限价：预测最高**下方**留缓冲（预测最高几乎必然低于实际最高，压在上面会卖不出）。"""
     if high <= 0:
         return None
-    return _round_tick(high * (1.0 - max(0.0, TOL_PCT) / 100.0))
+    return _round_tick(high * (1.0 - max(0.0, SELL_TOL_PCT) / 100.0))
 
 
 def next_trading_day(day: date, market: str = "cn") -> date:
@@ -319,6 +323,7 @@ class FollowPlanService:
             "lot_size": int(LOT_SIZE),
             "stop_loss_pct": STOP_LOSS_PCT,
             "tolerance_pct": TOL_PCT,
+            "sell_tolerance_pct": SELL_TOL_PCT,
             "equity": overview,
             "candidates_ready": bool(candidates),
             "plans": plans,

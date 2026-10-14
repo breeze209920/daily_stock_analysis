@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 import sys
-import time
 from pathlib import Path
 
 import paramiko
@@ -75,7 +74,9 @@ def main() -> int:
         print(f"  服务状态: {text}")
 
         print("健康检查 …")
-        rc, text = remote(client, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5041/api/v1/health", timeout=30)
+        # dsa-api.service 监听 TCP/8000（见 unit 描述与 systemd 启动日志）；此前误写 5041，
+        # 那是另一个 docker-proxy 占用的端口，返回 404 会让健康检查假失败。
+        rc, text = remote(client, "curl -s -o /dev/null -w '%{http_code}' --max-time 20 http://127.0.0.1:8000/api/v1/health", timeout=30)
         print(f"  health: {text}")
 
         print("\n后端部署完成。")
