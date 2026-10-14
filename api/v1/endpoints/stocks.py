@@ -688,6 +688,31 @@ def get_stock_quote(stock_code: str) -> StockQuote:
         except Exception as exc:  # noqa: BLE001 - 只读命中失败必须回落到正常取数
             logger.debug("stock_pool read skipped for %s: %s", stock_code, exc)
 
+        # 过期/未命中的个股：投递到**独立进程**做全量分析（限核 + 最低优先级）。
+        # 请求内只投递、不等待；结果由外部进程写回公共池，下一个访客即可秒开。
+        try:
+            import subprocess as _sp
+            import sys as _sys
+
+            from src.services import stock_pool_refresher as _ref
+
+            def _pool_analyze_runner(code: str):
+                cmd = [
+                    "systemd-run", "--scope", "--collect",
+                    "-p", "CPUQuota=40%", "-p", "Nice=19",
+                    _sys.executable, "scripts/analyze_one.py",
+                    "--code", code, "--write-pool",
+                ]
+                try:
+                    _sp.run(cmd, cwd="/root/daily_stock_analysis", timeout=900, capture_output=True)
+                except Exception:  # noqa: BLE001 - 由刷新器计数，不影响任何请求
+                    pass
+                return None  # 结果由外部进程直接写池
+
+            _ref.refresh_if_stale(stock_code, _pool_analyze_runner)
+        except Exception as exc:  # noqa: BLE001 - 投递失败不影响行情返回
+            logger.debug("stock_pool trigger skipped for %s: %s", stock_code, exc)
+
         result = service.get_realtime_quote(stock_code)
 
         if result is None:
