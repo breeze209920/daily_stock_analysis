@@ -950,6 +950,24 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     };
   }, [data, liveForecastIsKronos]);
 
+  /**
+   * 本交易日（今天）的预测四价 —— 收盘前拦截次日预测时用它顶上。
+   *
+   * 来源：评分快照里上一交易日**收盘后**已生成的那份四价（目标日=今天）。
+   * 必须校验「数据日早于今天」：快照若在盘中生成（如旧的 12:05 重算），
+   * 它的四价目标日其实是**次日**，属于被拦截的那类，不能拿来当今日预测。
+   */
+  const todayPrediction = React.useMemo(() => {
+    const item = jiayiScoreItem;
+    const pred = item?.prediction;
+    if (!pred) return null;
+    const dataDate = String(item?.tradeDate ?? '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dataDate)) return null;
+    const todayCn = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
+    if (dataDate >= todayCn) return null;
+    return pred;
+  }, [jiayiScoreItem]);
+
   const handleToggleMonitor = () => {
     const adding = !isTracked;
     toggleT0(stockCode);
@@ -1899,6 +1917,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           nextTradingDate={projection.nextTradingDate}
           asOfDate={projection.asOfDate}
           generatedAt={projection.generatedAt}
+          todayPrediction={todayPrediction}
+          todayPredictionLabel={
+            todayPrediction
+              ? (todayPrediction.source === 'panel' ? 'Kronos 面板' : '本地引擎')
+              : undefined
+          }
           sourceBadge={
             projection.synced
               ? '四价与列表页同源 · 评分快照'

@@ -15,6 +15,22 @@ interface KronosNextDayProjectionProps {
    * 传入说明文案（如「四价与列表页同源 · 评分快照」），避免同一只票两处数字打架。
    */
   sourceBadge?: string;
+  /**
+   * 本交易日（今天）的预测四价。
+   *
+   * 来源：上一交易日**收盘后**已生成的评分快照（目标日=今天），调用方负责校验
+   * 其数据日早于今天——只有锚点已收盘的那份才是合法的「今日预测」。
+   * 收盘前用它替代被拦截的次日预测，保证今天该有的预测四价不丢。
+   */
+  todayPrediction?: {
+    open?: number | null;
+    high?: number | null;
+    low?: number | null;
+    close?: number | null;
+    prevClose?: number | null;
+  } | null;
+  /** 本交易日预测的口径标注（如「Kronos 面板」/「本地引擎」） */
+  todayPredictionLabel?: string;
   className?: string;
 }
 
@@ -73,6 +89,8 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
   asOfDate,
   generatedAt,
   sourceBadge,
+  todayPrediction,
+  todayPredictionLabel,
   className = '',
 }) => {
   const hasQuote = [
@@ -176,12 +194,33 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
         : 'font-semibold';
   const [showDetails, setShowDetails] = React.useState(false);
 
-  // ── 收盘前硬性拦截（2026-10-14 用户要求）──────────────────────────────
+  // 收盘前硬性拦截（2026-10-14 用户要求）──────────────────────────────
   // `dataFreshness.anchorUnfinishedToday` 为后端显式标记：锚点就是「今天」且今天尚未收盘，
   // 即用未完成的当日 bar 外推下一交易日。这种预测必然不精确（实测 10-14 11:45 在展示
-  // 10-15 的预测），因此收盘前**完全不出现**预测价、预测日与详情，只给一句状态说明。
+  // 10-15 的预测），因此收盘前**不出现**次日预测价、预测日与详情。
+  // 但「今天该有的预测四价」不能丢：改用调用方传入的、上一交易日收盘后已生成的
+  // 本交易日预测（见 todayPrediction，调用方负责校验其数据日早于今天）。
   // 判定在服务端（src/services/kronos/horizon_intelligence.py 的 anchor_unfinished_today）。
   if (summary?.dataFreshness?.anchorUnfinishedToday) {
+    const todayOpen = todayPrediction?.open ?? null;
+    const todayHigh = todayPrediction?.high ?? null;
+    const todayLow = todayPrediction?.low ?? null;
+    const todayClose = todayPrediction?.close ?? null;
+    const todayRef = todayPrediction?.prevClose ?? summary?.lastClose ?? null;
+    const hasTodayQuote = [todayOpen, todayHigh, todayLow, todayClose]
+      .some((value) => Number.isFinite(value));
+    /** 相对前收盘的涨跌幅文案（本交易日预测专用口径）。 */
+    const pctVsPrev = (value?: number | null): string => {
+      if (!Number.isFinite(value) || !Number.isFinite(todayRef) || Number(todayRef) === 0) return '--';
+      const diff = (Number(value) - Number(todayRef)) / Number(todayRef) * 100;
+      return `${diff > 0 ? '+' : ''}${diff.toFixed(2)}%`;
+    };
+    const todayRows: Array<{ label: string; value?: number | null }> = [
+      { label: '开盘', value: todayOpen },
+      { label: '最高', value: todayHigh },
+      { label: '最低', value: todayLow },
+      { label: '收盘', value: todayClose },
+    ];
     return (
       <div
         data-testid="kronos-next-day-strip"
@@ -207,17 +246,62 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             </span>
           ) : null}
         </div>
-        <div
-          data-testid="kronos-next-day-blocked"
-          className="mt-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2.5 text-[11px] leading-snug text-muted-text"
-        >
-          今日尚未收盘，下一交易日预测将在
-          <span className="font-bold text-foreground">收盘后</span>
-          生成。
-          <span className="mt-1 block text-[10px] text-muted-text/80">
-            收盘前当日行情未定型，用它外推次日结果不精确，故此处不展示任何预测价。
-          </span>
-        </div>
+
+        {hasTodayQuote ? (
+          <div data-testid="kronos-today-prediction" className="mt-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold text-primary">
+                本交易日
+              </span>
+              <span className="text-[10px] text-muted-text">预测 OHLC</span>
+              {todayPredictionLabel ? (
+                <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1 py-px text-[9px] font-medium text-violet-500">
+                  {todayPredictionLabel}
+                </span>
+              ) : null}
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {todayRows.map((row) => {
+                const tone = directionTone(row.value ?? undefined, todayRef ?? undefined);
+                return (
+                  <div key={row.label} className="min-w-0 rounded-lg border border-border/40 bg-card/60 px-2 py-1.5">
+                    <div className="text-[10px] font-bold tracking-wider text-muted-text">{row.label}</div>
+                    <div className={`mt-0.5 font-mono text-xl font-extrabold leading-none tabular-nums ${directionClass[tone]}`}>
+                      {formatPrice(row.value ?? undefined)}
+                    </div>
+                    <div className={`mt-1 font-mono text-[11px] font-bold tabular-nums ${directionClass[tone]}`}>
+                      {pctVsPrev(row.value)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-1 text-[10px] text-muted-text">
+              较前收盘{' '}
+              <span className="font-mono font-semibold text-foreground/90">{formatPrice(todayRef ?? undefined)}</span>
+            </div>
+            <div
+              data-testid="kronos-next-day-blocked"
+              className="mt-2 rounded-md border border-border/50 bg-background/50 px-2 py-1.5 text-[10px] leading-snug text-muted-text"
+            >
+              上一交易日收盘后生成的本交易日预测；下一交易日预测将在
+              <span className="font-bold text-foreground">今日收盘后</span>
+              生成（收盘前当日行情未定型，外推次日不精确）。
+            </div>
+          </div>
+        ) : (
+          <div
+            data-testid="kronos-next-day-blocked"
+            className="mt-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2.5 text-[11px] leading-snug text-muted-text"
+          >
+            今日尚未收盘，下一交易日预测将在
+            <span className="font-bold text-foreground">收盘后</span>
+            生成。
+            <span className="mt-1 block text-[10px] text-muted-text/80">
+              收盘前当日行情未定型，用它外推次日结果不精确，故此处不展示任何预测价。
+            </span>
+          </div>
+        )}
       </div>
     );
   }

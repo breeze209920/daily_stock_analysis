@@ -179,4 +179,41 @@ describe('KronosNextDayProjection 收盘前拦截下一交易日预测', () => {
     expect(screen.queryByTestId('kronos-next-day-blocked')).not.toBeInTheDocument();
     expect(screen.getByText('48.45')).toBeInTheDocument();
   });
+
+  it('传入本交易日预测四价时，展示「本交易日」而仍不出现次日预测日', () => {
+    // 用户要求（2026-10-14）：拦截次日预测的同时，当天该有的预测四价不能丢。
+    // 数据来自上一交易日收盘后已生成的评分快照，调用方已校验数据日早于今天。
+    render(
+      <KronosNextDayProjection
+        summary={blockedSummary}
+        nextTradingDate="2026-10-15"
+        asOfDate="2026-10-14"
+        todayPrediction={{
+          open: 9.11,
+          high: 9.3,
+          low: 8.95,
+          close: 8.99,
+          prevClose: 9.03,
+        }}
+        todayPredictionLabel="Kronos 面板"
+      />,
+    );
+
+    const block = screen.getByTestId('kronos-today-prediction');
+    expect(block).toBeInTheDocument();
+    expect(block.textContent).toContain('本交易日');
+    expect(block.textContent).toContain('预测 OHLC');
+    expect(block.textContent).toContain('Kronos 面板');
+    // 四价全部展示（相对前收盘 9.03 计算涨跌）
+    expect(screen.getByText('9.11')).toBeInTheDocument();
+    expect(screen.getByText('9.30')).toBeInTheDocument();
+    expect(screen.getByText('8.95')).toBeInTheDocument();
+    expect(screen.getByText('8.99')).toBeInTheDocument();
+    expect(screen.getByText('9.03')).toBeInTheDocument();
+
+    // 仍然不得出现「下一交易日」口径与次日预测日
+    expect(screen.queryByText('下一交易日')).not.toBeInTheDocument();
+    expect(screen.queryByText('开盘（融合预测）')).not.toBeInTheDocument();
+    expect(screen.queryByText(/2026-10-15/)).not.toBeInTheDocument();
+  });
 });
