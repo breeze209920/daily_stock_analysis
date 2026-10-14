@@ -179,9 +179,8 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
 
   return (
     <div className="space-y-3 pb-2 animate-fade-in">
-      {/* 宽屏两栏：左栏=结论/依据（概览·决策合同·K线预测·策略点位），右栏=辅助明细
-          （关联板块·资讯·数据上下文·运行诊断·透明度）。窄屏自动回落单栏，顺序与原来一致。 */}
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
+      {/* 单栏自上而下：结论 → 依据 → 辅助明细；全尺寸统一 12px 块间距。 */}
+      <div className="grid grid-cols-1 gap-3">
         <div className="min-w-0 space-y-3">
       {/* 概览区（首屏） */}
       <ReportOverview
