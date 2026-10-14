@@ -150,6 +150,25 @@ def _plan_budget(overview: dict[str, Any]) -> float:
     )
 
 
+def _require_predicted_up() -> bool:
+    """???????????????????? > ????????
+
+    2026-10-15 ?????????? / ?????? / ?????????????
+    ???? OHLC??????????????????????????????
+    """
+    return str(os.getenv("QUANT_REQUIRE_PREDICTED_UP", "true")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _drop_predicted_down(candidates):
+    """??????????/????????? (????, ???)?"""
+    if not _require_predicted_up():
+        return list(candidates), 0
+    from src.services.stock_pool import is_predicted_up_day as _up
+
+    kept = [c for c in candidates if _up(str(c.get("code") or "")) is True]
+    return kept, len(candidates) - len(kept)
+
+
 def build_preset(
     candidate: dict[str, Any], *, budget: float, generated_at: str = ""
 ) -> Optional[dict[str, Any]]:
@@ -289,6 +308,9 @@ class FollowPlanService:
         # ⚠️ 只读缓存：候选冷启动要跑一遍隔日预测（24~46 秒），绝不能放在请求路径上
         # （2026-10-13 线上事故：同步算导致单次接口 51~249 秒，整站请求排队超时）。
         candidates = select_candidates_cached(limit=max(1, int(limit)), **risk_limits(None))
+        candidates, _dropped = _drop_predicted_down(candidates)
+        if _dropped:
+            logger.info("[follow_plans] ???????? %s ???? %s?", _dropped, len(candidates))
 
         followed: list[dict[str, Any]] = []
         by_symbol: dict[str, dict[str, Any]] = {}
