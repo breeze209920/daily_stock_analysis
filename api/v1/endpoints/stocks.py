@@ -672,6 +672,39 @@ def get_stock_quote(stock_code: str) -> StockQuote:
         try:
             from src.services import stock_pool
 
+            # 新鲜度触发：池里这只票过期 → 后台异步刷新并写回池（单飞 + 受控并发，
+            # 不阻塞本次响应）。运行体只做轻量行情刷新，全量分析由后续版本替换 runner。
+            try:
+                from src.services import stock_pool_refresher
+
+                _quote_keys = (
+                    "current_price",
+                    "change",
+                    "change_percent",
+                    "open",
+                    "high",
+                    "low",
+                    "prev_close",
+                    "volume",
+                    "amount",
+                    "update_time",
+                )
+
+                def _refresh_runner(code: str):
+                    fresh = StockService().get_realtime_quote(code)
+                    if not fresh:
+                        return None
+                    return {
+                        "name": fresh.get("stock_name"),
+                        "payload": {key: fresh.get(key) for key in _quote_keys},
+                    }
+
+                stock_pool_refresher.refresh_if_stale(
+                    result.get("stock_code", stock_code), _refresh_runner
+                )
+            except Exception as exc:  # noqa: BLE001 - 触发失败不影响行情返回
+                logger.warning("stock_pool refresh trigger skipped for %s: %s", stock_code, exc)
+
             stock_pool.upsert_stock(
                 result.get("stock_code", stock_code),
                 name=result.get("stock_name"),
