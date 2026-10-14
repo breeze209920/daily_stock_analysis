@@ -1979,7 +1979,7 @@ const HomePage: React.FC = () => {
             ) : !marketReviewReport && selectedReport ? (
               <div
                 ref={consoleSectionRef}
-                className={`relative isolate ${isHistoryTrendOpen ? "space-y-4 pb-0 transition-all max-w-none" : "space-y-4 pb-0 transition-all max-w-[100rem]"}`}
+                className={`relative isolate ${isHistoryTrendOpen ? "space-y-3 pb-0 transition-all max-w-none" : "space-y-3 pb-0 transition-all max-w-[100rem]"}`}
               >
                 {/* 正在浏览的个股浅水印：半透明浮层，盖在中控台内容之上（isolate + z-40），
                     铺满整块中控台（可关为只显示一处）；
