@@ -39,6 +39,37 @@ def _current_trade_date() -> str:
     return datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d")
 
 
+def _run_quote_only(code: str) -> Dict[str, Any]:
+    """轻量模式：只抓一次实时行情写池（不做 LLM 分析）。
+
+    为什么够用：**全市场四价预测已由夜间全量任务写进 next_day_forecasts 台账**，
+    池的"行情 + 预测对齐"只需要行情这份 payload；预测由 get_stock_snapshot_readonly
+    直接读台账。这样全量 5400 只只需几分钟~几十分钟，且完全不占 LLM 额度。
+    """
+    from src.services.stock_service import StockService
+
+    raw = StockService().get_realtime_quote(code) or {}
+    payload = {
+        key: raw.get(key)
+        for key in (
+            "current_price",
+            "change",
+            "change_percent",
+            "open",
+            "high",
+            "low",
+            "prev_close",
+            "volume",
+            "amount",
+            "update_time",
+        )
+    }
+    payload = {k: v for k, v in payload.items() if v is not None}
+    if not payload.get("current_price"):
+        return {}
+    return {"code": raw.get("stock_code") or code, "name": raw.get("stock_name"), "payload": payload}
+
+
 def _run_one(code: str) -> Dict[str, Any]:
     from src.core.pipeline import StockAnalysisPipeline
     from src.enums import ReportType
@@ -96,6 +127,8 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=200)
     ap.add_argument("--sleep", type=float, default=0.2)
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--quote-only", action="store_true",
+                    help="????????? LLM ??????????????+????")
     args = ap.parse_args()
 
     db_path = os.getenv("DATABASE_PATH", "./data/stock_analysis.db")
@@ -108,7 +141,7 @@ def main() -> int:
     ok = failed = skipped = 0
     for idx, code in enumerate(codes, 1):
         try:
-            outcome = _run_one(code)
+            outcome = _run_quote_only(code) if args.quote_only else _run_one(code)
             if outcome.get("payload"):
                 stock_pool.upsert_stock(
                     outcome["code"],
