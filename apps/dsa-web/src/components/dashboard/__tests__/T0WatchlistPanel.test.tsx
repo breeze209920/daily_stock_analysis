@@ -95,6 +95,11 @@ const quote = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** 卡片默认缩小版（只到涨跌色条）：断言折叠区内容前先经标题行展开钮展开 */
+const expandCard = (code: string) => {
+  fireEvent.click(screen.getByLabelText(`${code} 展开详情`));
+};
+
 describe('T0WatchlistPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -123,19 +128,49 @@ describe('T0WatchlistPanel', () => {
     expect(screen.getByText('贵州茅台')).toBeInTheDocument();
     expect(screen.getByText('平安银行')).toBeInTheDocument();
     expect(screen.getByText('1800.50')).toBeInTheDocument();
+    expandCard('600519');
+    expandCard('000001');
     expect(screen.getByText('话题 跟踪股')).toBeInTheDocument();
     expect(screen.getByText('话题 日内T+0')).toBeInTheDocument();
     expect(screen.getAllByText(/放量 1.8/)).toHaveLength(2);
   });
 
-  it('calls onSelectStock when a card is clicked', () => {
+  it('卡片默认缩小版（到色条为止），点击卡片快速展开、展开后点击才打开个股', () => {
     t0WatchlistValue.push('600519');
     quotesData.value = { items: [quote()] };
     const onSelect = vi.fn();
     render(<T0WatchlistPanel onSelectStock={onSelect} />);
 
-    fireEvent.click(screen.getByText('贵州茅台').closest('[role="button"]') ?? screen.getByText('贵州茅台'));
+    // 默认收起：折叠区（双台账）不可见
+    expect(screen.queryByTestId('t0-position-ledger')).toBeNull();
+
+    // 收起态点击卡片任意处 → 快速展开详情，不触发 onSelect
+    fireEvent.click(screen.getByText('贵州茅台'));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.getByTestId('t0-position-ledger')).toBeInTheDocument();
+
+    // 展开态再点击 → 保持原行为打开个股
+    fireEvent.click(screen.getByText('贵州茅台'));
     expect(onSelect).toHaveBeenCalledWith('600519');
+  });
+
+  it('标题行展开钮切换单卡详情，头部按钮一键全部展开/收起', () => {
+    t0WatchlistValue.push('600519', '000001');
+    quotesData.value = { items: [quote(), quote({ stockCode: '000001', stockName: '平安银行', price: 12.3 })] };
+    render(<T0WatchlistPanel onSelectStock={() => {}} />);
+
+    expect(screen.queryByTestId('t0-position-ledger')).toBeNull();
+
+    // 单卡展开 → 只展开这一张
+    expandCard('600519');
+    expect(screen.getByTestId('t0-position-ledger')).toBeInTheDocument();
+    expect(screen.getAllByTestId('t0-position-ledger')).toHaveLength(1);
+
+    // 头部一键全部展开 / 收起
+    fireEvent.click(screen.getByLabelText('全部展开卡片详情'));
+    expect(screen.getAllByTestId('t0-position-ledger')).toHaveLength(2);
+    fireEvent.click(screen.getByLabelText('全部收起卡片详情'));
+    expect(screen.queryByTestId('t0-position-ledger')).toBeNull();
   });
 
   it('toggles removal via the 解除监控 button', () => {
@@ -218,6 +253,7 @@ describe('T0WatchlistPanel', () => {
 
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
 
+    expandCard('600519');
     expect(screen.getByText('72')).toBeInTheDocument();
     expect(screen.getByText('强买 · 看多')).toBeInTheDocument();
     expect(screen.getByText('周多')).toBeInTheDocument();
@@ -236,6 +272,7 @@ describe('T0WatchlistPanel', () => {
     expect(cardGrid.className).toContain('xl:grid-cols-4');
     expect(cardGrid.className).not.toContain('lg:grid-cols-3');
 
+    expandCard('600519');
     const ledger = screen.getByTestId('t0-position-ledger');
     expect(ledger.className).toContain('grid-cols-1');
     expect(ledger.className).not.toContain('lg:grid-cols-2');
@@ -250,6 +287,8 @@ describe('T0WatchlistPanel', () => {
 
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
 
+    // 展开后信号不可用也不渲染引擎徽标
+    expandCard('600519');
     expect(screen.queryByText('引擎')).not.toBeInTheDocument();
   });
 
@@ -355,6 +394,7 @@ describe('T0WatchlistPanel', () => {
         items: [quote({ updatedAt: '2026-08-04T11:50:00+08:00', price: 1800.5 })],
       };
       render(<T0WatchlistPanel onSelectStock={() => {}} />);
+      expandCard('600519');
       expect(screen.getByText('⚠ 数据延迟')).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
@@ -367,6 +407,7 @@ describe('T0WatchlistPanel', () => {
       items: [quote({ updatedAt: new Date().toISOString() })],
     };
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    expandCard('600519');
     expect(screen.queryByText('⚠ 数据延迟')).not.toBeInTheDocument();
   });
 
@@ -375,6 +416,7 @@ describe('T0WatchlistPanel', () => {
     t0WatchlistValue.push('600519');
     quotesData.value = { items: [quote({ turnoverRate: 12.34 })] };
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    expandCard('600519');
     expect(screen.getByText('换手 12.34%')).toBeInTheDocument();
   });
 
@@ -382,6 +424,7 @@ describe('T0WatchlistPanel', () => {
     t0WatchlistValue.push('600519');
     quotesData.value = { items: [quote({ turnoverRate: 5 })] };
     const { rerender } = render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    expandCard('600519');
     quotesData.value = { items: [quote({ turnoverRate: 5.5 })] };
     rerender(<T0WatchlistPanel onSelectStock={() => {}} />);
     quotesData.value = { items: [quote({ turnoverRate: 6 })] };
@@ -406,6 +449,7 @@ describe('T0WatchlistPanel', () => {
     turnoverAlertPctValue.value = 10;
     quotesData.value = { items: [quote({ turnoverRate: 15 })] };
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    expandCard('600519');
     expect(screen.getByText('换手 15.00%')).toBeInTheDocument();
     expect(screen.getByText('⚠')).toBeInTheDocument();
   });
@@ -416,6 +460,7 @@ describe('T0WatchlistPanel', () => {
     quotesData.value = { items: [quote()] };
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
 
+    expandCard('600519');
     fireEvent.click(screen.getByLabelText('600519 功能设置'));
     fireEvent.click(screen.getByRole('button', { name: /价格预警/ }));
     expect(screen.getByText(/价格预警 · 贵州茅台/)).toBeInTheDocument();
@@ -497,6 +542,7 @@ describe('T0WatchlistPanel', () => {
     quotesData.value = { items: [quote()] };
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
 
+    fireEvent.click(await screen.findByLabelText('600519 展开详情'));
     fireEvent.click(await screen.findByLabelText('600519 功能设置'));
     fireEvent.click(screen.getByRole('button', { name: /^离场保护/ }));
     expect(screen.getByText('离场%个点 · 贵州茅台')).toBeInTheDocument();
@@ -514,6 +560,7 @@ describe('T0WatchlistPanel', () => {
 
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
     expect(await screen.findByText('贵州茅台')).toBeInTheDocument();
+    expandCard('600519');
     expect(screen.getByText('已触离场保护')).toBeInTheDocument();
   });
 
@@ -536,6 +583,7 @@ describe('T0WatchlistPanel', () => {
 
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
     expect(await screen.findByText('贵州茅台')).toBeInTheDocument();
+    expandCard('600519');
 
     // 预警已点亮：卡片底部功能条显示「预警 1」
     expect(screen.getByText('预警 1')).toBeInTheDocument();

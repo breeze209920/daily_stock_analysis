@@ -13,8 +13,8 @@ import { T0_GRID_PCT } from '../../utils/t0Shared';
 import { isQuoteStale, pickRefreshMs } from '../../utils/realtime';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
 import {
-  X, Bell, BellRing, Activity, ArrowDownRight, ArrowUpRight, ChevronDown, Sparkles, Pin, PinOff,
-  Settings2, ArrowDownAZ, ArrowUpAZ, ShieldCheck, ShieldAlert, Eye,
+  X, Bell, BellRing, Activity, ArrowDownRight, ArrowUpRight, ChevronDown, ChevronsDownUp, ChevronsUpDown,
+  Sparkles, Pin, PinOff, Settings2, ArrowDownAZ, ArrowUpAZ, ShieldCheck, ShieldAlert, Eye,
 } from 'lucide-react';
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { motion } from 'framer-motion';
@@ -106,6 +106,10 @@ interface T0StockCardProps {
   onSetExitAlertPct?: (pct: number | null) => void;
   /** 卡片「功能设置」内点击「换手率预警」：打开面板级换手率弹窗（锚定到点击位置） */
   onOpenTurnoverSettings?: (anchor: { top: number; right: number }) => void;
+  /** 卡片详情是否展开（受控：默认收起为缩小版，只显示到涨跌色条） */
+  expanded?: boolean;
+  /** 切换卡片详情展开/收起（收起态点击卡片也走这里，快速展开不跳转） */
+  onToggleExpand?: (code: string) => void;
   onSelect: (code: string) => void;
   onToggle: (code: string) => void;
   muteAlerts: boolean;
@@ -162,6 +166,8 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
   onAlertRuleChanged,
   onSetExitAlertPct,
   onOpenTurnoverSettings,
+  expanded = false,
+  onToggleExpand,
   onSelect,
   onToggle,
   muteAlerts,
@@ -418,7 +424,11 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           isFlashing === 'low' ? 'border-success shadow-[0_0_20px_rgba(16,185,129,0.4)] z-20' :
           'border-border/40 hover:border-primary/50'}
         transition-colors duration-300 shadow-sm overflow-hidden cursor-pointer`}
-      onClick={() => onSelect(code)}
+      onClick={() => {
+        // 收起态：点卡片任意处快速展开详情；展开态：保持原行为打开个股
+        if (!expanded) onToggleExpand?.(code);
+        else onSelect(code);
+      }}
     >
       {/* Spotlight Gradient overlay */}
       <div 
@@ -428,12 +438,21 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         }}
       ></div>
 
-      {/* 首行：股票名称（左） + 股票代码固定在最右边 */}
+      {/* 首行：股票名称（左） + 展开/收起 + 股票代码固定在最右边 */}
       <div className="flex items-center justify-between gap-2 min-w-0 relative z-10">
         <span className="font-bold text-foreground text-[15px] leading-tight group-hover:text-primary transition-colors truncate min-w-0 flex-1">
           {quote?.stockName || code}
         </span>
-        <span className="text-[9px] text-muted-text font-mono bg-black/10 dark:bg-white/10 px-1 py-0.5 rounded shadow-inner shrink-0 ml-auto">
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onToggleExpand?.(code); }}
+          aria-label={expanded ? `${code} 收起详情` : `${code} 展开详情`}
+          title={expanded ? '收起详情' : '展开详情'}
+          className="flex items-center justify-center w-5 h-5 rounded-md bg-black/10 dark:bg-white/10 text-muted-text hover:text-primary hover:bg-primary/15 transition-all shrink-0"
+        >
+          <ChevronDown className={`w-3 h-3 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`} />
+        </button>
+        <span className="text-[9px] text-muted-text font-mono bg-black/10 dark:bg-white/10 px-1 py-0.5 rounded shadow-inner shrink-0">
           {code}
         </span>
       </div>
@@ -494,6 +513,8 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
 
       {quote?.prevClose && <T0Scale quote={quote} />}
 
+      {/* ── 展开区（默认收起为缩小版，卡片到色条为止）：引擎评分 / 双台账 / 做T / 换手 / 功能键 ── */}
+      {expanded && (<>
       {/* ── 引擎评分列：本系统日线多周期信号（看多/中性/看空） ─────────── */}
       {engineSignal?.available && engineSignal.score != null && (
         <div className="relative z-10 flex items-center justify-between text-[10px] px-2 py-1 rounded-md bg-black/10 dark:bg-white/5 gap-1">
@@ -646,6 +667,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           </span>
         )}
       </div>
+      </>)}
 
       {/* Remove Button - Appears on hover */}
       <button
@@ -892,6 +914,16 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
   // 持仓锁定列表（active）：锁定卡片排序优先展示
   const [lockedList, setLockedList] = useState<LockedStock[]>([]);
   const [sortMode, setSortMode] = useState<'locked' | 'alert'>('locked');
+  // 卡片详情展开集合（受控）：默认全收起为缩小版，面板头部可一键全部展开/收起
+  const [expandedCodes, setExpandedCodes] = useState<Set<string>>(new Set());
+  const toggleCardExpanded = useCallback((code: string) => {
+    setExpandedCodes((prev) => {
+      const next = new Set(prev);
+      if (next.has(code)) next.delete(code);
+      else next.add(code);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -1083,6 +1115,15 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     return codes;
   }, [t0Watchlist, quotesMap, sortMode, isLocked, alertLevelFor]);
 
+  // 全部展开 / 收起：只要有未展开的就视为「未全开」，按钮一键切换
+  const allExpanded = useMemo(
+    () => sortedCodes.length > 0 && sortedCodes.every((c) => expandedCodes.has(c)),
+    [sortedCodes, expandedCodes],
+  );
+  const toggleAllExpanded = useCallback(() => {
+    setExpandedCodes(allExpanded ? new Set() : new Set(sortedCodes));
+  }, [allExpanded, sortedCodes]);
+
   if (t0Watchlist.length === 0) {
     return null;
   }
@@ -1151,6 +1192,21 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
           >
             {sortMode === 'locked' ? <ArrowDownAZ className="w-3.5 h-3.5" /> : <ArrowUpAZ className="w-3.5 h-3.5" />}
             <span className="hidden md:inline">{sortMode === 'locked' ? '锁定优先' : '预警优先'}</span>
+          </button>
+
+          {/* 卡片详情全部展开 / 收起（卡片默认缩小版，只到涨跌色条） */}
+          <button
+            type="button"
+            onClick={toggleAllExpanded}
+            aria-label={allExpanded ? '全部收起卡片详情' : '全部展开卡片详情'}
+            className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
+              allExpanded
+                ? 'bg-primary/15 text-primary hover:bg-primary/25 ring-1 ring-primary/30'
+                : 'bg-surface/60 text-muted-text hover:text-foreground border border-border/40'
+            }`}
+          >
+            {allExpanded ? <ChevronsDownUp className="w-3.5 h-3.5" /> : <ChevronsUpDown className="w-3.5 h-3.5" />}
+            <span className="hidden md:inline">{allExpanded ? '全部收起' : '全部展开'}</span>
           </button>
 
           {/* 换手率预警设置 */}
@@ -1258,6 +1314,8 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                           code={code}
                           quote={quotesMap.get(code)}
                           engineSignal={engineSignalsMap.get(code)}
+                          expanded={expandedCodes.has(code)}
+                          onToggleExpand={toggleCardExpanded}
                           tracked={isTracked?.(code)}
                           locked={isLocked(code)}
                           turnoverAlertPct={turnoverAlertPct}
