@@ -88,7 +88,7 @@ export const RobotDashboardPage: React.FC = () => {
       
       if (data.status === 'success') {
         setRecommendations(data.data);
-        setLatestMessage(data.message);
+        setLatestMessage(data.message ?? '');
       } else {
         setLatestMessage('获取推荐数据失败。');
       }

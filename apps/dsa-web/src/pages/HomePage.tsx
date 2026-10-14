@@ -1823,7 +1823,7 @@ const HomePage: React.FC = () => {
                     <FundManagementPanel
                       onSelectStock={handleOpenOrAnalyzeStock}
                       visible={fundVis.visible}
-                      visibilityMode={fundVis.mode}
+                      visibilityMode={fundVis.mode as 'auto' | 'pinned'}
                       onToggleVisibility={fundVis.togglePin}
                     />
                   </ErrorBoundary>

@@ -568,7 +568,7 @@ export const AgentScreeningPanel: React.FC = () => {
         signal: controller.signal,
         // 页签隐藏时保持连接，避免误判断流（与 useTaskStream 一致）
         openWhenHidden: true,
-        onopen(response) {
+        async onopen(response) {
           if (response.ok && response.headers.get('content-type')?.includes('text/event-stream')) {
             // 连接健康：重置鉴权恢复计数，允许后续再次会话失时效恢复一次
             authRecoveryCount = 0;

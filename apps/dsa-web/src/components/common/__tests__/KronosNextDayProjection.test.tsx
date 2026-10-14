@@ -5,14 +5,14 @@ import type { ForecastSummary } from '../../../types/analysis';
 import { KronosNextDayProjection } from '../KronosNextDayProjection';
 
 /** 面板已展示的次日 OHLC（大连圣亚 600593 的线上样例）。 */
-const baseSummary: ForecastSummary = {
+const baseSummary = {
   lastClose: 48.97,
   nextDayOpen: 48.45,
   nextDayHigh: 50.28,
   nextDayLow: 48.1,
   nextDayClose: 48.81,
   nextDayChangePct: -0.33,
-};
+} as ForecastSummary;
 
 /**
  * 「波动超出模型区间」提示的渲染契约（服务端判定见

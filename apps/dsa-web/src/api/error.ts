@@ -14,8 +14,10 @@ export type ApiErrorCategory =
   | 'gateway_error'
   | 'local_connection_failed'
   | 'auth_error'
+  | 'activation_error'
   | 'payment_required'
   | 'http_error'
+  | 'validation_error'
   | 'unknown';
 
 export interface ParsedApiError {

@@ -103,7 +103,7 @@ interface ForecastSnapshotData {
     bear_score?: number;
     confidence_components?: Record<string, unknown>;
     horizon_profile?: Record<string, unknown>;
-    horizon_forecasts?: Record<string, Record<string, unknown>>;
+    horizon_forecasts?: ForecastSummary['horizonForecasts'];
     interval_width_pct?: number;
     empirical_calibration?: Record<string, Record<string, unknown>>;
     data_freshness?: Record<string, unknown>;

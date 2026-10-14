@@ -20,7 +20,6 @@ import {
   RefreshCw,
   Download,
   Upload as UploadIcon,
-  Search,
   Sparkles,
   User,
   SlidersHorizontal,
@@ -446,9 +445,9 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                   <AntButton
                     variant="primary"
                     size="sm"
-                    icon={<Plus className="w-3.5 h-3.5" />}
                     onClick={() => handleOpenCategoryModal()}
                   >
+                    <Plus className="w-3.5 h-3.5" />
                     新增自定义分类
                   </AntButton>
                 </div>
@@ -465,7 +464,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       dataIndex: 'name',
                       key: 'name',
                       width: 140,
-                      render: (_, record) => (
+                      render: (_: unknown, record: StockCategoryItem) => (
                         <StockCategoryTag
                           categoryCode={record.code}
                           categoryName={record.name}
@@ -480,14 +479,14 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       dataIndex: 'code',
                       key: 'code',
                       width: 110,
-                      render: (text) => <span className="font-mono text-xs text-muted-text">{text}</span>,
+                      render: (text: string) => <span className="font-mono text-xs text-muted-text">{text}</span>,
                     },
                     {
                       title: '股票数',
                       dataIndex: 'stock_count',
                       key: 'stock_count',
                       width: 90,
-                      render: (count) => (
+                      render: (count: number) => (
                         <span className="font-medium text-xs px-2 py-0.5 rounded-full bg-muted/60">
                           {count} 只
                         </span>
@@ -514,14 +513,15 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       title: '操作',
                       key: 'action',
                       width: 120,
-                      render: (_, record) => (
-                        <Space size="sm">
+                      render: (_: unknown, record: StockCategoryItem) => (
+                        <Space>
                           <AntButton
                             
                             size="sm"
-                            icon={<Edit2 className="w-3.5 h-3.5 text-muted-text hover:text-primary" />}
                             onClick={() => handleOpenCategoryModal(record)}
-                          />
+                          >
+                            <Edit2 className="w-3.5 h-3.5 text-muted-text hover:text-primary" />
+                          </AntButton>
                           {!record.is_system && (
                             <Popconfirm
                               title="确认删除该分类？"
@@ -533,8 +533,9 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                                 
                                 size="sm"
                                 variant="danger"
-                                icon={<Trash2 className="w-3.5 h-3.5" />}
-                              />
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </AntButton>
                             </Popconfirm>
                           )}
                         </Space>
@@ -560,31 +561,20 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                   <div className="flex flex-wrap items-center gap-2">
                     <AntSelect
                       placeholder="全部分类"
-                      allowClear
-                      style={{ width: 130 }}
-                      size="sm"
-                      value={filterCategory}
+                      value={filterCategory ?? ''}
                       onChange={(v) => {
                         setFilterCategory(v);
                         setMappingsPage(1);
                       }}
                       options={categories.map((c) => ({
-                        label: (
-                          <div className="flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: c.color }} />
-                            <span>{c.name}</span>
-                          </div>
-                        ),
+                        label: c.name,
                         value: c.code,
                       }))}
                     />
 
                     <AntSelect
                       placeholder="来源"
-                      allowClear
-                      style={{ width: 110 }}
-                      size="sm"
-                      value={filterSource}
+                      value={filterSource ?? ''}
                       onChange={(v) => {
                         setFilterSource(v);
                         setMappingsPage(1);
@@ -597,26 +587,19 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
 
                     <AntInput
                       placeholder="搜索代码/名称/行业"
-                      size="sm"
-                      allowClear
                       style={{ width: 170 }}
-                      prefix={<Search className="w-3.5 h-3.5 text-muted-text" />}
                       value={searchKeyword}
                       onChange={(e) => setSearchKeyword(e.target.value)}
-                      onPressEnter={() => {
-                        setMappingsPage(1);
-                        fetchMappings();
-                      }}
                     />
                   </div>
 
                   <div className="flex items-center gap-2">
                     <AntButton
                       size="sm"
-                      icon={<RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />}
                       isLoading={isSyncing}
                       onClick={() => handleAutoSync(false)}
                     >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
                       一键同步分类
                     </AntButton>
                   </div>
@@ -634,9 +617,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       {/* 批量改分类 */}
                       <AntSelect
                         placeholder="批量改分类至..."
-                        size="sm"
-                        style={{ width: 140 }}
-                        value={batchTargetCategory || undefined}
+                        value={batchTargetCategory}
                         onChange={(v) => {
                           setBatchTargetCategory(v);
                           setBatchActionType('category');
@@ -650,14 +631,12 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       {/* 批量添加自定义标签 */}
                       <AntInput
                         placeholder="批量添加个性标签"
-                        size="sm"
                         style={{ width: 130 }}
                         value={batchActionType === 'add_tag' ? batchTagInput : ''}
                         onChange={(e) => {
                           setBatchActionType('add_tag');
                           setBatchTagInput(e.target.value);
                         }}
-                        onPressEnter={handleBatchAction}
                       />
 
                       <AntButton
@@ -695,14 +674,14 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                   size="sm"
                   rowSelection={{
                     selectedRowKeys: selectedStockCodes,
-                    onChange: (keys) => setSelectedStockCodes(keys as string[]),
+                    onChange: (keys: React.Key[]) => setSelectedStockCodes(keys as string[]),
                   }}
                   pagination={{
                     current: mappingsPage,
                     pageSize: mappingsPageSize,
                     total: mappingsTotal,
                     showSizeChanger: true,
-                    onChange: (page, size) => {
+                    onChange: (page: number, size: number) => {
                       setMappingsPage(page);
                       setMappingsPageSize(size);
                     },
@@ -712,7 +691,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       title: '股票',
                       key: 'stock',
                       width: 140,
-                      render: (_, record) => (
+                      render: (_: unknown, record: StockCategoryMappingItem) => (
                         <div>
                           <div className="font-semibold text-xs text-foreground">{record.stock_name || record.stock_code}</div>
                           <div className="font-mono text-[11px] text-muted-text">{record.stock_code}</div>
@@ -723,7 +702,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       title: '归属分类与标签',
                       key: 'category',
                       width: 240,
-                      render: (_, record) => (
+                      render: (_: unknown, record: StockCategoryMappingItem) => (
                         <StockCategoryTagGroup
                           tag={record}
                           editable={true}
@@ -740,7 +719,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       title: '判定来源 & 置信度',
                       key: 'source',
                       width: 130,
-                      render: (_, record) => (
+                      render: (_: unknown, record: StockCategoryMappingItem) => (
                         <div className="flex items-center gap-1.5 text-xs">
                           {record.source === 'manual' ? (
                             <span className="inline-flex items-center gap-1 text-amber-500 font-medium">
@@ -757,7 +736,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                     {
                       title: '原始行业 / 判定依据',
                       key: 'reason',
-                      render: (_, record) => (
+                      render: (_: unknown, record: StockCategoryMappingItem) => (
                         <div className="text-[11px] text-muted-text space-y-0.5 max-w-sm">
                           {record.industry && (
                             <div className="text-secondary-text">行业: {record.industry}</div>
@@ -772,15 +751,15 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       title: '操作',
                       key: 'action',
                       width: 80,
-                      render: (_, record) => (
-                        <Space size="sm">
-                          <AntTooltip title="重新运行算法判定">
+                      render: (_: unknown, record: StockCategoryMappingItem) => (
+                        <Space>
+                          <AntTooltip content="重新运行算法判定">
                             <AntButton
-                              
                               size="sm"
-                              icon={<RefreshCw className="w-3.5 h-3.5 text-muted-text hover:text-primary" />}
                               onClick={() => handleReclassifyStock(record.stock_code)}
-                            />
+                            >
+                              <RefreshCw className="w-3.5 h-3.5 text-muted-text hover:text-primary" />
+                            </AntButton>
                           </AntTooltip>
                         </Space>
                       ),
@@ -835,8 +814,9 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
 
                     <div className="col-span-2">
                       <label className="block text-secondary-text font-medium mb-1">主营业务与产品描述 (权重 35%)</label>
-                      <AntInput.TextArea
+                      <textarea
                         rows={2}
+                        className="input-surface input-focus-glow w-full rounded-xl border bg-transparent px-4 py-2.5 text-sm transition-all focus:outline-none"
                         placeholder="如 光模块研发、CPO光电共封、数据中心高速互联交换芯片..."
                         value={pgSummary}
                         onChange={(e) => setPgSummary(e.target.value)}
@@ -856,10 +836,10 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                   <div className="mt-3 flex justify-end">
                     <AntButton
                       variant="primary"
-                      icon={<FlaskConical className="w-3.5 h-3.5" />}
                       isLoading={pgLoading}
                       onClick={handleRunPlaygroundTest}
                     >
+                      <FlaskConical className="w-3.5 h-3.5" />
                       即时测试判定
                     </AntButton>
                   </div>
@@ -868,7 +848,6 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                 {/* 判定测试结果展示 */}
                 {pgResult && (
                   <AntCard
-                    size="sm"
                     className="border-primary/30 bg-primary/5"
                     title={
                       <div className="flex items-center justify-between">
@@ -963,36 +942,35 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
             children: (
               <div className="space-y-5 pt-2">
                 {/* 导出区域 */}
-                <AntCard size="sm" title={<span className="font-semibold text-xs">导出分类数据</span>}>
+                <AntCard title={<span className="font-semibold text-xs">导出分类数据</span>}>
                   <p className="text-xs text-muted-text mb-3">
                     将当前分类体系定义及所有股票分类映射关系导出为备份文件或用于其他环境。
                   </p>
                   <Space>
                     <AntButton
-                      icon={<Download className="w-3.5 h-3.5" />}
                       onClick={() => handleExport('json')}
                     >
+                      <Download className="w-3.5 h-3.5" />
                       导出为 JSON 格式
                     </AntButton>
                     <AntButton
-                      icon={<Download className="w-3.5 h-3.5" />}
                       onClick={() => handleExport('csv')}
                     >
+                      <Download className="w-3.5 h-3.5" />
                       导出为 CSV 格式
                     </AntButton>
                   </Space>
                 </AntCard>
 
                 {/* 导入区域 */}
-                <AntCard size="sm" title={<span className="font-semibold text-xs">导入分类数据</span>}>
+                <AntCard title={<span className="font-semibold text-xs">导入分类数据</span>}>
                   <div className="space-y-3">
                     <div className="flex items-center gap-4">
                       <div className="flex items-center gap-2 text-xs">
                         <span className="text-muted-text">格式:</span>
                         <AntSelect
-                          size="sm"
                           value={importFormat}
-                          onChange={setImportFormat}
+                          onChange={(v) => setImportFormat(v as 'json' | 'csv')}
                           options={[
                             { label: 'JSON 格式', value: 'json' },
                             { label: 'CSV 格式', value: 'csv' },
@@ -1010,8 +988,9 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                       </label>
                     </div>
 
-                    <AntInput.TextArea
+                    <textarea
                       rows={6}
+                      className="input-surface input-focus-glow w-full rounded-xl border bg-transparent px-4 py-2.5 text-sm transition-all focus:outline-none"
                       placeholder={
                         importFormat === 'json'
                           ? '粘贴 JSON 内容，或包含 categories 和 mappings 字段的对象...'
@@ -1023,7 +1002,7 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
 
                     <div className="flex justify-end gap-2">
                       <Upload
-                        beforeUpload={(file) => {
+                        beforeUpload={(file: File) => {
                           const reader = new FileReader();
                           reader.onload = (e) => {
                             const content = e.target?.result as string;
@@ -1041,7 +1020,8 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
                         }}
                         showUploadList={false}
                       >
-                        <AntButton size="sm" icon={<UploadIcon className="w-3.5 h-3.5" />}>
+                        <AntButton size="sm">
+                          <UploadIcon className="w-3.5 h-3.5" />
                           选择本地文件
                         </AntButton>
                       </Upload>
@@ -1129,8 +1109,9 @@ export const StockCategoryManager: React.FC<StockCategoryManagerProps> = ({
             <label className="block text-secondary-text font-medium mb-1">
               判定匹配关键词（以逗号或换行分隔）
             </label>
-            <AntInput.TextArea
+            <textarea
               rows={3}
+              className="input-surface input-focus-glow w-full rounded-xl border bg-transparent px-4 py-2.5 text-sm transition-all focus:outline-none"
               placeholder="例如：机器人，减速器，伺服电机，自动化，工业视觉"
               value={categoryForm.keywordsText}
               onChange={(e) => setCategoryForm({ ...categoryForm, keywordsText: e.target.value })}

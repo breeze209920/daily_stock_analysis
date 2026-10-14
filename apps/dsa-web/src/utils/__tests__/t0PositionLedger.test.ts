@@ -11,6 +11,8 @@ describe('buildT0PositionLedger', () => {
         price: 100,
         prevClose: 98,
         turnoverRate: 12,
+        isTrading: true,
+        updatedAt: '2026-10-14T10:00:00Z',
       },
       signal: {
         action: 'BACK_VWAP',
@@ -60,7 +62,7 @@ describe('buildT0PositionLedger', () => {
 
   it('selects the nearest executable levels instead of the first levels in ascending arrays', () => {
     const ledger = buildT0PositionLedger({
-      quote: { stockCode: '600519', price: 1254.03, prevClose: 1257.2 },
+      quote: { stockCode: '600519', price: 1254.03, prevClose: 1257.2, isTrading: false, updatedAt: '2026-10-14T15:00:00Z' },
       signal: null,
       engineSignal: {
         stock_code: '600519',
@@ -108,7 +110,7 @@ describe('buildT0PositionLedger', () => {
 
   it('keeps a usable fallback ledger when the engine signal is unavailable', () => {
     const ledger = buildT0PositionLedger({
-      quote: { stockCode: '000001', price: 10, prevClose: 9.8 },
+      quote: { stockCode: '000001', price: 10, prevClose: 9.8, isTrading: false, updatedAt: '2026-10-14T15:00:00Z' },
       signal: null,
       tracked: false,
     });
@@ -129,6 +131,7 @@ describe('buildT0PositionLedger', () => {
         marketPhase: 'postmarket',
         isTrading: false,
         turnoverRate: 25.71,
+        updatedAt: '2026-10-14T15:00:00Z',
       },
       signal: {
         action: 'NO_TRADE',

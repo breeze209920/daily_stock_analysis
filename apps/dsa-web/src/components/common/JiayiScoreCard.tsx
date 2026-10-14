@@ -403,7 +403,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
     );
   }
 
-  const ratingTone = RATING_TONE[item.rating] ?? RATING_TONE.D;
+  const ratingTone = item.rating ? RATING_TONE[item.rating] : RATING_TONE.D;
   const missing = item.missingDimensions ?? [];
   const fundamentals = item.fundamentals ?? null;
   const predictionNote = item.prediction?.note?.trim() ?? '';

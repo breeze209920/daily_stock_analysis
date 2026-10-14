@@ -1086,20 +1086,21 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     const read = () => {
       if (!alive || !chartRef.current) return;
       try {
-        const range = chartRef.current.priceScale('right').getVisiblePriceRange();
-        if (range && typeof range.minValue === 'number' && typeof range.maxValue === 'number') {
-          setChipPriceRange({ min: range.minValue, max: range.maxValue });
+        const range = chartRef.current.priceScale('right').getVisibleRange();
+        if (range && typeof range.from === 'number' && typeof range.to === 'number') {
+          setChipPriceRange({ min: range.from, max: range.to });
         }
       } catch { /* 图表尚未稳定时忽略，等下一事件 */ }
     };
     read();
-    let sub: { unsubscribe?: (h: () => void) => void } | null = null;
+    // v5 价格轴无可见范围订阅接口，改用时间轴可见逻辑范围变化作为缩放/平移信号，再回读价格轴可见范围
+    const timeScale = chart.timeScale();
     try {
-      sub = ((chart.priceScale('right').onVisiblePriceRangeChange?.(read) as any) ?? null) as { unsubscribe?: (h: () => void) => void } | null;
-    } catch { sub = null; }
+      timeScale.subscribeVisibleLogicalRangeChange(read);
+    } catch { /* 图表尚未就绪 */ }
     return () => {
       alive = false;
-      try { sub?.unsubscribe?.(read); } catch { /* 图表已销毁 */ }
+      try { timeScale.unsubscribeVisibleLogicalRangeChange(read); } catch { /* 图表已销毁 */ }
     };
   }, [chip, selectedPeriod, isPredictionMode]);
 

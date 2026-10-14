@@ -2120,7 +2120,14 @@ const UsersTab: React.FC = () => {
   );
 };
 
-const PERSONAL_LLM_FIELDS = [
+type PersonalLlmField = {
+  key: string;
+  label: string;
+  placeholder?: string;
+  secret?: boolean;
+};
+
+const PERSONAL_LLM_FIELDS: readonly PersonalLlmField[] = [
   { key: 'LITELLM_MODEL', label: '主模型', placeholder: 'openai/gpt-5.5' },
   { key: 'OPENAI_BASE_URL', label: 'OpenAI 兼容地址', placeholder: 'https://api.example.com/v1' },
   { key: 'OPENAI_API_KEY', label: 'OpenAI / 兼容 Key', secret: true },
@@ -2128,7 +2135,7 @@ const PERSONAL_LLM_FIELDS = [
   { key: 'GEMINI_API_KEY', label: 'Gemini Key', secret: true },
   { key: 'DEEPSEEK_API_KEY', label: 'DeepSeek Key', secret: true },
   { key: 'LLM_CHANNELS', label: '渠道列表', placeholder: 'openai,anthropic' },
-] as const;
+];
 
 const SettingsTab: React.FC = () => {
   const [configVersion, setConfigVersion] = useState('');

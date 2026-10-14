@@ -314,8 +314,8 @@ export const AllGoodZhuangPanel: React.FC<AllGoodZhuangPanelProps> = ({ marketRe
     const enrich = (item: YouziOverviewItem): YouziOverviewItem => {
       const review = reviewByCode.get(item.code);
       if (!review) return item;
-      const rawDirection = String(review.medium_term?.direction || '').toLowerCase();
-      const reviewDirection = rawDirection === 'up' ? '偏多' : rawDirection === 'down' ? '偏空' : '中性';
+      const rawDirection = review.medium_term?.direction;
+      const reviewDirection = rawDirection === '看多' ? '偏多' : rawDirection === '看空' ? '偏空' : '中性';
       const aligned = reviewDirection !== '中性' && item.direction !== '待核验' && reviewDirection === item.direction;
       const diverged = reviewDirection !== '中性' && item.direction !== '待核验' && reviewDirection !== item.direction;
       return {

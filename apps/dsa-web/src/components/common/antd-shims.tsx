@@ -101,7 +101,7 @@ function bindFormField(child: React.ReactNode, form: any, name: string): React.R
   return React.cloneElement(child as React.ReactElement<any>, fieldProps);
 }
 
-export const Form: React.FC<any> & { Item: React.FC<any>; useForm: () => any[] } = ({ form, layout, onFinish, children, className }) => {
+export const Form: React.FC<any> & { Item: React.FC<any>; useForm: () => any[]; useWatch: (name: string, form: any) => any } = ({ form, onFinish, children, className }) => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (onFinish && form) {
@@ -251,7 +251,7 @@ export const Tabs: React.FC<any> = ({ items, defaultActiveKey }) => {
 };
 
 // Upload Shim
-export const Upload: React.FC<any> = ({ accept, showUploadList, customRequest, children }) => {
+export const Upload: React.FC<any> = ({ accept, customRequest, children }) => {
   const fileRef = React.useRef<HTMLInputElement>(null);
   return (
     <div className="inline-block" onClick={() => fileRef.current?.click()}>
@@ -276,7 +276,7 @@ export const Upload: React.FC<any> = ({ accept, showUploadList, customRequest, c
 };
 
 // Dropdown Shim
-export const Dropdown: React.FC<any> = ({ menu, children, trigger, disabled }) => {
+export const Dropdown: React.FC<any> = ({ menu, children, disabled }) => {
   const [open, setOpen] = React.useState(false);
   
   if (disabled) return <div className="opacity-50 pointer-events-none">{children}</div>;

@@ -111,10 +111,10 @@ describe('StockBar 实时风控预警', () => {
     useAlertLogStore.setState({ logs: [] });
     quotesRef.value = new Map();
     getLockedStocksMock.mockResolvedValue({ success: true, data: [LOCKED] });
-    vi.spyOn(notification, 'info').mockImplementation(() => {});
-    vi.spyOn(notification, 'warning').mockImplementation(() => {});
-    vi.spyOn(notification, 'error').mockImplementation(() => {});
-    vi.spyOn(notification, 'success').mockImplementation(() => {});
+    vi.spyOn(notification, 'info').mockImplementation(() => () => {});
+    vi.spyOn(notification, 'warning').mockImplementation(() => () => {});
+    vi.spyOn(notification, 'error').mockImplementation(() => () => {});
+    vi.spyOn(notification, 'success').mockImplementation(() => () => {});
   });
 
   afterEach(() => {

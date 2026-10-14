@@ -2302,7 +2302,7 @@ describe('HomePage', () => {
     });
     vi.mocked(historyApi.getDetail).mockResolvedValue({
       ...historyReport,
-      meta: { ...historyReport.meta, stockName: undefined },
+      meta: { ...historyReport.meta, stockName: '' },
     });
 
     render(

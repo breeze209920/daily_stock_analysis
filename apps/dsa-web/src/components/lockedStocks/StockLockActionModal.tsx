@@ -212,7 +212,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
           <div className="mb-2 text-sm font-semibold">选择分类</div>
           <Radio.Group
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
+            onChange={(e: { target: { value: 'buy' | 'watch' } }) => setCategory(e.target.value)}
             optionType="button"
             buttonStyle="solid"
             className="flex"
@@ -291,7 +291,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
 
           <div className="flex gap-2">
             <Button
-              type={action === 'add' ? 'primary' : 'default'}
+              variant={action === 'add' ? 'primary' : 'secondary'}
               className={action === 'add' ? 'bg-amber-500 border-amber-500' : ''}
               onClick={() => setAction(action === 'add' ? null : 'add')}
             >
@@ -299,7 +299,7 @@ export const StockLockActionModal: React.FC<StockLockActionModalProps> = ({
             </Button>
             <Button
               danger={action === 'close'}
-              type={action === 'close' ? 'primary' : 'default'}
+              variant={action === 'close' ? 'primary' : 'secondary'}
               onClick={() => setAction(action === 'close' ? null : 'close')}
             >
               🧹 清仓

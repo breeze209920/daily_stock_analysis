@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, LogIn, WifiOff, X, CreditCard, ServerCrash } from 'lucide-react';
+import { AlertCircle, WifiOff, X, CreditCard, ServerCrash } from 'lucide-react';
 import { useGlobalAlertStore } from '../../stores/globalAlertStore';
 
 /** 网络异常弹窗自动重试：展示后延迟自动重连，最多尝试 2 次，避免用户反复手动点击 */
@@ -68,13 +68,6 @@ export const GlobalAlertModal: React.FC = () => {
   };
 
   switch (alertType) {
-    case 'no_token':
-      title = '未检测到登录信息';
-      message = '您需要登录才能继续访问系统功能。';
-      icon = <LogIn className="h-6 w-6 text-cyan" />;
-      actionText = '立即登录';
-      onAction = handleGoToLogin;
-      break;
     case 'token_expired':
       title = '登录信息已过期';
       message = '出于安全考虑，您的登录状态已失效，请重新登录。';

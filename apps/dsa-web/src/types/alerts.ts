@@ -21,6 +21,9 @@ export type AlertSeverity = 'info' | 'warning' | 'critical';
 export type AlertTargetScope = 'single_symbol' | 'watchlist' | 'portfolio_holdings' | 'portfolio_account' | 'market';
 export type AlertDirection = 'above' | 'below' | 'up' | 'down' | 'bullish_cross' | 'bearish_cross';
 export type PortfolioStopLossMode = 'near' | 'breach';
+/** price_level 告警模式：低位/高位区间、接近关键位（与后端 price_level_alerts 契约一致） */
+export type PriceLevelMode = 'low_zone' | 'high_zone' | 'near_level';
+export type PriceLevelKind = 'support' | 'resistance';
 export type MarketRegion = 'cn' | 'hk' | 'us';
 export type MarketLightStatus = 'yellow' | 'red';
 export type AlertDryRunStatus = 'triggered' | 'not_triggered' | 'evaluation_error';
@@ -39,7 +42,12 @@ export interface AlertRuleParameters {
   signalPeriod?: number;
   kPeriod?: number;
   dPeriod?: number;
-  mode?: PortfolioStopLossMode;
+  mode?: PortfolioStopLossMode | PriceLevelMode;
+  low?: number;
+  high?: number;
+  level?: number;
+  levelKind?: PriceLevelKind;
+  tolerancePct?: number;
   statuses?: MarketLightStatus[];
   minDrop?: number;
 }

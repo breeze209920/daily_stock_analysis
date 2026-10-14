@@ -137,10 +137,10 @@ describe('LockedStocksPanel', () => {
     getLogsMock.mockResolvedValue({ success: true, data: [] });
     getTransactionsMock.mockResolvedValue({ success: true, data: [] });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
-    vi.spyOn(notification, 'success').mockImplementation(() => {});
-    vi.spyOn(notification, 'error').mockImplementation(() => {});
-    vi.spyOn(notification, 'info').mockImplementation(() => {});
-    vi.spyOn(notification, 'warning').mockImplementation(() => {});
+    vi.spyOn(notification, 'success').mockImplementation(() => () => {});
+    vi.spyOn(notification, 'error').mockImplementation(() => () => {});
+    vi.spyOn(notification, 'info').mockImplementation(() => () => {});
+    vi.spyOn(notification, 'warning').mockImplementation(() => () => {});
     vi.spyOn(Modal, 'confirm').mockImplementation((config: any) => {
       config.onOk?.();
       return {} as any;
