@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { simApi } from '../api/sim';
 import { AppPage } from '../components/common';
+import { DesktopDownloadButton } from '../components/dashboard';
 import { Badge, Tag } from '../components/common';
 import { EmptyState } from '../components/common/EmptyState';
 import { InlineAlert } from '../components/common/InlineAlert';
@@ -152,6 +153,7 @@ export const SimTradingPage: React.FC = () => {
             </p>
           </div>
           <div className="ml-auto hidden shrink-0 items-center gap-2 sm:flex">
+            <DesktopDownloadButton />
             <Tag color="processing">
               <ShieldCheck className="mr-1 h-3.5 w-3.5" />
               模拟资金
