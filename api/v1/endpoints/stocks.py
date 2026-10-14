@@ -691,37 +691,9 @@ def get_stock_quote(stock_code: str) -> StockQuote:
                 )
 
                 def _refresh_runner(code: str):
-                    # 优先跑全量分析并回填；分析不可用（缺依赖 / 上游异常）时退回轻量行情刷新，
-                    # 保证公共池至少保持新鲜，且绝不因后台刷新拖垮请求主流程。
-                    try:
-                        from src.core.pipeline import StockAnalysisPipeline
-                        from src.enums import ReportType
-
-                        result = StockAnalysisPipeline().analyze_stock(
-                            code,
-                            ReportType.SIMPLE,
-                            f"pool-refresh-{code}",
-                            force_refresh=True,
-                        )
-                        report = getattr(result, "report", None)
-                        summary = getattr(report, "summary", None)
-                        analyzed = {
-                            key: getattr(summary, key, None)
-                            for key in (
-                                "current_price",
-                                "change_percent",
-                                "trend_prediction",
-                                "operation_advice",
-                            )
-                        }
-                        analyzed = {k: v for k, v in analyzed.items() if v is not None}
-                        if analyzed:
-                            return {
-                                "name": getattr(getattr(report, "meta", None), "stock_name", None),
-                                "payload": analyzed,
-                            }
-                    except Exception as exc:  # noqa: BLE001 - 退回行情刷新
-                        logger.warning("pool full analysis skipped for %s: %s", code, exc)
+                    # 回退（2026-10-14 线上 504）：这里曾在进程内跑全量分析，把 API 的
+                    # CPU 打满（2 核机器上 PID 占 100%+ 导致健康接口都超时）。现只做**轻量行情
+                    # 刷新**；全量分析必须走独立进程/受限执行器，不能占用 API 进程。
                     fresh = StockService().get_realtime_quote(code)
                     if not fresh:
                         return None
