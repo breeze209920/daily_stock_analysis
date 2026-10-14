@@ -375,9 +375,13 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                   <td className={`px-1.5 py-1 text-right font-mono ${ACTUAL_BLOCK}`}>{fmt(it.actualLow)}</td>
                   <td className={`px-1.5 py-1 text-right font-mono font-semibold ${ACTUAL_BLOCK}`}>{fmt(it.actualClose)}</td>
                   <td className={`px-1.5 py-1 text-right font-mono font-semibold ${toneOf(it.devClosePct)}`}>
+                    {it.grade ? <span aria-hidden="true">{GRADE_EMOJI[it.grade]} </span> : null}
                     {fmtPct(it.devClosePct)}
                   </td>
-                  <td className="px-1.5 py-1 text-left text-muted-text">{it.maxDevField || '--'}</td>
+                  <td className="px-1.5 py-1 text-left text-muted-text">
+                    {it.grade ? <span aria-hidden="true">{GRADE_EMOJI[it.grade]} </span> : null}
+                    {it.maxDevField || '--'}
+                  </td>
                   <td className="px-1.5 py-1 text-left">
                     {it.grade ? (
                       <span className={`inline-flex rounded border px-1 py-0.5 font-bold ${GRADE_CHIP[it.grade] ?? ''}`}>
