@@ -325,7 +325,10 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                   className="px-1.5 py-1 text-center font-semibold"
                   title="框内底色：按「预测 vs 实际」自算的逐价位偏离（≤1% 绿 / ≤2.5% 浅琥珀 / ≤5% 琥珀 / >5% 红），仅作对照。右侧「偏离 / 偏离最大 / 定级」为后台口径（面板优先），两套口径不会互相改写。"
                 >
-                  预测 OHLC（上） / 实际 OHLC（下）
+                  <div className="grid grid-cols-4 gap-1 text-center">
+                    <span>{"开"}</span><span>{"高"}</span><span>{"低"}</span><span>{"收"}</span>
+                  </div>
+                  <div className="mt-0.5 text-[10px] font-normal text-muted-text">上=预测 下=实际</div>
                 </th>
               </tr>
             </thead>
@@ -367,7 +370,6 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                         const tone = ad <= 1 ? "border-emerald-500/30 bg-emerald-500/10" : ad <= 2.5 ? "border-amber-500/25 bg-amber-500/10" : ad <= 5 ? "border-amber-500/35 bg-amber-500/15" : "border-danger/30 bg-danger/10";
                         return (
                           <div key={cell.label} data-testid="ohlc-cell" className={`rounded-lg border px-1.5 py-1 text-right font-mono ${tone}`}>
-                            <div className="text-[10px] font-semibold text-muted-text">{cell.label}</div>
                             <div className="text-foreground">{fmt(cell.p)}</div>
                             <div className="text-foreground/70">{fmt(cell.a)}</div>
                           </div>
