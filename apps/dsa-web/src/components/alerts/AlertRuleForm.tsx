@@ -32,6 +32,7 @@ import { validateStockCode } from '../../utils/validation';
 import { Button, Card, Checkbox, Input, Select } from '../common';
 
 const SYMBOL_ALERT_TYPE_OPTIONS = [
+  { value: 'follow_value', label: '跟随价值（买点临近 / 卖出区间 / 破位）' },
   { value: 'price_cross', label: '价格突破' },
   { value: 'price_level', label: '关键价位（低位/高位区间、接近支撑压力）' },
   { value: 'price_change_percent', label: '涨跌幅' },
@@ -200,6 +201,9 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
   ], [accounts, text.allAccounts]);
 
   const resetParameters = (nextType: AlertType) => {
+    if (nextType === 'follow_value') {
+      // 参数（预测上下沿 / 台账命中率）由后台从四价台账自动填充，前端无本地状态。
+    }
     if (nextType === 'price_cross') {
       setPriceDirection('above');
       setPrice('');
@@ -302,6 +306,7 @@ export const AlertRuleForm: React.FC<AlertRuleFormProps> = ({ onSubmit, isSubmit
   };
 
   const buildParameters = (): AlertRuleCreateRequest['parameters'] | null => {
+    if (alertType === 'follow_value') return {};
     if (alertType === 'price_cross') {
       const parsedPrice = parsePositiveNumber(price, text.priceThreshold);
       if (parsedPrice == null) return null;

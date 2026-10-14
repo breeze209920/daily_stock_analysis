@@ -4,6 +4,7 @@ import type { DecisionSignalItem } from './decisionSignals';
 export type AlertType =
   | 'price_cross'
   | 'price_level'
+  | 'follow_value'
   | 'price_change_percent'
   | 'volume_spike'
   | 'ma_price_cross'
