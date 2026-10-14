@@ -401,6 +401,11 @@ def add_to_watchlist(
             # Sync to Virtual Portfolio Account
             from src.services.watchlist_sync import WatchlistSyncService
             WatchlistSyncService().sync_upsert(body.stock_code.strip())
+            try:
+                from src.services import stock_pool
+                stock_pool.bind_user_stock(user_id, validated, source="watchlist")
+            except Exception as exc:  # noqa: BLE001 - 绑定失败不影响加入自选
+                logger.warning("stock_pool bind skipped for %s: %s", validated, exc)
 
         return WatchlistResponse(stock_codes=codes, message=f"已加入 {body.stock_code.strip()}")
     except HTTPException:
@@ -689,6 +694,17 @@ def get_stock_quote(stock_code: str) -> StockQuote:
             )
         except Exception as exc:  # noqa: BLE001 - 池写入失败不得影响行情返回
             logger.warning("stock_pool write skipped for %s: %s", stock_code, exc)
+
+        # 延迟绑定：用户主动查询某只个股时，才把该股绑定到其个人列表（游客跳过）。
+        try:
+            from src.services import stock_pool
+            _uid = get_user_data_user_id()
+            if _uid is not None:
+                stock_pool.bind_user_stock(
+                    _uid, result.get("stock_code", stock_code), source="quote_view"
+                )
+        except Exception as exc:  # noqa: BLE001 - 绑定失败不影响行情返回
+            logger.warning("stock_pool bind skipped for %s: %s", stock_code, exc)
 
         return StockQuote(
             stock_code=result.get("stock_code", stock_code),
