@@ -1472,3 +1472,70 @@ class MarketReviewService:
         thread = threading.Thread(target=_loop, daemon=True, name="market-review-scheduler")
         thread.start()
         return thread
+
+
+if __name__ == "__main__":
+    """独立进程入口：供 cron / systemd timer 调用，替代 API 进程内的调度线程。
+
+    2026-10-14 起大盘复盘不再在 API 进程内跑（见 ``api/app.py`` 启动段的说明）：
+    该复盘会经 ``get_market_stats()`` 在东财受限时回退到新浪全市场分页抓取
+    （约 70 页 / 1 分钟），在 API 进程内执行会直接打满小规格机器。
+
+    注意落库目标与 ``main.py --market-review`` **不同**：这里走
+    ``MarketReviewService.run_analysis()``，写 ``MarketReviewAnalysis`` 表，
+    也就是 ``GET /api/v1/market-review/latest``（开盘前综合研判面板）读取的那张表；
+    ``main.py --market-review`` 走 core ``run_market_review()``，只写
+    ``analysis_history``。两者不可互换。
+
+    用法：
+      python -m src.services.market_review_service            # 按窗口判定后执行
+      python -m src.services.market_review_service --force    # 忽略窗口/已复盘，强制重算
+      python -m src.services.market_review_service --check    # 只打印判定结果，不执行
+    """
+    import sys
+
+    from src.config import get_config
+    from src.core.market_review_lock import (
+        release_market_review_lock,
+        try_acquire_market_review_lock,
+    )
+
+    logging.basicConfig(level=logging.INFO)
+    argv = sys.argv[1:]
+    service = MarketReviewService()
+
+    if "--check" in argv:
+        should_run, reason = service.should_run_now()
+        print(json.dumps({"should_run": should_run, "reason": reason}, ensure_ascii=False))
+        raise SystemExit(0)
+
+    if "--force" not in argv:
+        should_run, reason = service.should_run_now()
+        if not should_run:
+            logger.info("[MarketReview] 跳过本次执行，原因=%s", reason)
+            print(json.dumps({"skipped": True, "reason": reason}, ensure_ascii=False))
+            raise SystemExit(0)
+
+    # 与 API 手动触发共用同一把锁：cron 与页面按钮不会并发跑两份全市场复盘。
+    lock_token = try_acquire_market_review_lock(get_config())
+    if lock_token is None:
+        logger.warning("[MarketReview] 已有大盘复盘在执行中，跳过本次执行")
+        print(json.dumps({"skipped": True, "reason": "already_running"}, ensure_ascii=False))
+        raise SystemExit(0)
+
+    started = time.time()
+    try:
+        result = service.run_analysis(force="--force" in argv)
+    finally:
+        release_market_review_lock(lock_token)
+    print(
+        json.dumps(
+            {
+                "cached": bool(result.get("cached")),
+                "record_date": str(result.get("record_date") or ""),
+                "elapsed_seconds": round(time.time() - started, 1),
+            },
+            ensure_ascii=False,
+            default=str,
+        )
+    )

@@ -86,6 +86,32 @@ python scripts/deploy_frontend.py --rollback     # 回滚到最近一次备份
 | `/var/log/dsa-deploy.log` | 部署日志 |
 | `dsa-api.service` | 服务单元；`WorkingDirectory` 即应用目录，`EnvironmentFile=.env` |
 
+## 重活走独立进程（cron），不留在 API 进程内
+
+线上机器是 **2 核 / 3.5G**，任何「全市场」级别的批次放进 API 进程都会把整机拖死（事件循环被饿死 → 全站超时）。因此重活一律交 `crontab` 里的独立进程执行，API 只读结果缓存：
+
+| 任务 | 入口 | 说明 |
+| --- | --- | --- |
+| 大盘复盘（开盘前综合研判） | `python -m src.services.market_review_service` | 交易日 08:05-09:30 窗口；脚本内 `should_run_now()` 负责交易日判断、窗口判断与当日去重，`--check` 只打印判定 |
+| jiayi 综合评分快照 | `refresh_composite_snapshot(force=True)` | 工作日 15:10 / 15:35 / 16:35 / 19:35（**无盘中重算**：收盘前不产出下一交易日预测） |
+| 全市场四价 | `python -m src.services.quant.next_day_four_price_all` | 工作日 20:30 |
+
+**为什么大盘复盘要单拎出来**：它会经 `get_market_stats()` 在东财 spot 受限时回退到新浪全市场分页抓取（约 70 页 / 单次约 1 分钟）。2026-10-14 事故即为该回退在 API 进程内并发执行。现在回退本身还有两道保护（见下），且不再在 API 进程里跑。
+
+**注意落库目标**：cron 用的 `market_review_service` 写 `MarketReviewAnalysis` 表，也就是 `GET /api/v1/market-review/latest`（开盘前综合研判面板）读的那张表；`main.py --market-review` 走 core `run_market_review()`，只写 `analysis_history`。两者**不可互换**。
+
+### 数据源回退的熔断与单飞
+
+新浪全市场回退（`ak.stock_zh_a_spot`）失败一次即熔断（`AKSHARE_SINA_SPOT_COOLDOWN_SECONDS`，默认 1800s），且同一时刻只允许一次分页抓取（进程内单飞）。熔断状态落盘到 `data/sina_spot_circuit_breaker.json`，重启后仍记得该源不可用。
+
+### API 服务的内存上限
+
+`dsa-api.service` 设了 `MemoryHigh=2300M` / `MemoryMax=2800M` / `MemorySwapMax=512M`。超限时内核只在本单元的 cgroup 内 OOM-kill，由 `Restart=on-failure` 拉起，**不再把整机拖入换页抖动**。调整前先看：
+
+```bash
+systemctl show dsa-api.service -p MemoryCurrent -p MemoryHigh -p MemoryMax -p MemorySwapMax
+```
+
 ## 排障
 
 **服务起不来**：`systemctl status dsa-api` + `journalctl -u dsa-api -n 100`，再看 `/var/log/dsa-deploy.log` 是否触发了回滚。

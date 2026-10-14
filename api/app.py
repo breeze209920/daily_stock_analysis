@@ -679,18 +679,15 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[AlertWorker] 后台评测启动失败: %s", exc)
 
-    # --- 开盘前综合研判调度（市场研判 + MARKET REVIEW + 大盘复盘 + 个股预测）---
-    # 复用同一 08:05-09:30 交易窗口，依赖开盘前分析报告，在其后执行。
-    try:
-        from src.services.market_review_service import MarketReviewService
-
-        if MarketReviewService.is_enabled():
-            app.state.market_review_scheduler_thread = (
-                MarketReviewService().start_background_scheduler()
-            )
-            logger.info("[MarketReview] 开盘前综合研判调度已启动（交易日 08:05-09:30）")
-    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
-        logger.warning("[MarketReview] 开盘前综合研判调度启动失败: %s", exc)
+    # --- 开盘前综合研判（MARKET REVIEW）已移出 API 进程 ---
+    # 原先在这里起 `MarketReviewService().start_background_scheduler()`，由 API 进程内的
+    # 守护线程在交易日 08:05-09:30（含 09:30 后的 catch-up）执行大盘复盘。该复盘会调用
+    # `get_market_stats()`，在东财 spot 接口受限时会回退到新浪全市场分页抓取（约 70 页、
+    # 单次约 1 分钟）。2026-10-14 线上事故：重启后调度线程与手动触发并发回退，把 2 核 /
+    # 3.5G 的机器打到 load 6+、内存换页，API 全线超时。
+    # 现改为由 OS 级计划任务执行（cron / systemd timer 调 `python main.py --market-review`），
+    # 与 jiayi 快照、全市场四价等重活保持同一「独立进程」模式；API 只读结果缓存。
+    # 手动触发入口（POST /api/v1/analysis/market-review）仍保留，但受共享锁 + 单飞 + 熔断约束。
 
     # --- 趋势评估台账调度（交易日收盘后 15:05-23:59 生成当日回放台账）---
     # 用于持续校准 K 线走势判断与个股分析预测精准度（walk-forward 回放）。

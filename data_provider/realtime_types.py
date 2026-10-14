@@ -604,3 +604,32 @@ def get_realtime_circuit_breaker() -> CircuitBreaker:
 def get_chip_circuit_breaker() -> CircuitBreaker:
     """获取筹码接口熔断器"""
     return _chip_circuit_breaker
+
+
+# 新浪「所有 A 股实时行情」回退熔断器的持久化状态文件。
+#
+# 该回退（ak.stock_zh_a_spot）是**全市场分页抓取**（约 70 页、单次约 1 分钟），
+# 且 akshare 官方 docstring 明确警告「重复运行本函数会被新浪暂时封 IP」。
+# 2026-10-14 线上事故：大盘复盘的东财 spot 接口失败后，两个并发请求同时回退到新浪
+# 分页抓取，把 2 核 / 3.5G 的机器打到 load 6+、内存换页，API 全线超时。
+# 因此这里失败一次即熔断，且跨重启保留记忆，避免反复撞已被封的源。
+# 可用 AKSHARE_SINA_SPOT_STATE_FILE 覆盖路径，设为空字符串则关闭持久化。
+_SINA_SPOT_CIRCUIT_STATE_FILE = os.getenv("AKSHARE_SINA_SPOT_STATE_FILE")
+if _SINA_SPOT_CIRCUIT_STATE_FILE is None:
+    _SINA_SPOT_CIRCUIT_STATE_FILE = str(
+        Path(__file__).resolve().parent.parent / "data" / "sina_spot_circuit_breaker.json"
+    )
+
+_sina_spot_circuit_breaker = CircuitBreaker(
+    failure_threshold=1,      # 新浪分页抓取失败一次即熔断
+    cooldown_seconds=max(
+        60.0, float(os.getenv("AKSHARE_SINA_SPOT_COOLDOWN_SECONDS", "1800") or 1800)
+    ),
+    half_open_max_calls=1,
+    state_file=_SINA_SPOT_CIRCUIT_STATE_FILE or None,
+)
+
+
+def get_sina_spot_circuit_breaker() -> CircuitBreaker:
+    """获取新浪全市场行情回退（ak.stock_zh_a_spot）熔断器"""
+    return _sina_spot_circuit_breaker

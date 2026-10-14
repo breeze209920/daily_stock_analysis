@@ -60,6 +60,7 @@ from .realtime_types import (
     RealtimeSource,
     UnifiedRealtimeQuote,
     get_realtime_circuit_breaker,
+    get_sina_spot_circuit_breaker,
     safe_float,  # 使用统一的类型转换函数
     safe_int,
 )
@@ -110,6 +111,15 @@ _AKSHARE_TIMEOUT_PROCESS_START_METHOD = "fork" if hasattr(os, "fork") else "spaw
 # 「无响应挂死」两种，后者会让 3.0s 硬超时贴到 3.1s 降级预算上限；而本地 K 线估算兜底
 # 又快又稳（约 0.2s），故默认收紧到 1.5s，可用 AKSHARE_CHIP_CALL_TIMEOUT 覆盖。
 _AKSHARE_CHIP_CALL_TIMEOUT = max(0.2, float(os.getenv("AKSHARE_CHIP_CALL_TIMEOUT", "1.5") or 1.5))
+
+# 新浪「所有 A 股实时行情」(ak.stock_zh_a_spot) 回退的进程内单飞锁。
+#
+# 这个回退是全市场分页抓取（约 70 页、单次约 1 分钟、约 5000 行 DataFrame），
+# 一旦并发执行就会把小规格机器（线上 2 核 / 3.5G）直接打满。同一时刻只允许一次
+# 抓取，其余请求立即放弃并走上层降级；熔断（见 get_sina_spot_circuit_breaker）
+# 负责「已经失败过就别再撞」的跨请求/跨重启记忆。
+_SINA_SPOT_SOURCE_KEY = "akshare_sina_spot"
+_SINA_SPOT_SINGLEFLIGHT_LOCK = threading.Lock()
 
 
 # User-Agent 池，用于随机轮换
@@ -1950,7 +1960,28 @@ class AkshareFetcher(BaseFetcher):
                 e,
             )
 
-        # 东财失败后，尝试新浪接口
+        # 东财失败后，尝试新浪接口。
+        #
+        # 新浪这个接口（ak.stock_zh_a_spot）是全市场分页抓取（约 70 页、单次约 1 分钟），
+        # 代价远高于一次普通请求，且 akshare 官方 docstring 明确警告「重复运行会被新浪
+        # 暂时封 IP」。因此这里必须加两层保护：
+        #   1) 熔断：失败一次即冷却（默认 30 分钟，AKSHARE_SINA_SPOT_COOLDOWN_SECONDS 可调），
+        #      避免 IP 已被封时反复重试；
+        #   2) 单飞：同一时刻只允许一次分页抓取，其余请求立即放弃并走上层降级。
+        breaker = get_sina_spot_circuit_breaker()
+        if not breaker.is_available(_SINA_SPOT_SOURCE_KEY):
+            logger.warning(
+                "[MarketStats] component=market_stats provider=AkshareFetcher "
+                "api=ak.stock_zh_a_spot action=skipped reason=circuit_open"
+            )
+            return None
+        if not _SINA_SPOT_SINGLEFLIGHT_LOCK.acquire(blocking=False):
+            logger.warning(
+                "[MarketStats] component=market_stats provider=AkshareFetcher "
+                "api=ak.stock_zh_a_spot action=skipped reason=already_running"
+            )
+            return None
+
         try:
             self._set_random_user_agent()
             self._enforce_rate_limit()
@@ -1968,17 +1999,22 @@ class AkshareFetcher(BaseFetcher):
                 elapsed,
             )
             if df is not None and not df.empty:
+                breaker.record_success(_SINA_SPOT_SOURCE_KEY)
                 return self._calc_market_stats(df)
             logger.warning(
                 "[MarketStats] component=market_stats provider=AkshareFetcher "
                 "api=ak.stock_zh_a_spot action=parse status=empty"
             )
+            breaker.record_inconclusive(_SINA_SPOT_SOURCE_KEY)
         except Exception as e:
             logger.error(
                 "[MarketStats] component=market_stats provider=AkshareFetcher "
                 "api=ak.stock_zh_a_spot action=failed error=%s",
                 e,
             )
+            breaker.record_failure(_SINA_SPOT_SOURCE_KEY, str(e))
+        finally:
+            _SINA_SPOT_SINGLEFLIGHT_LOCK.release()
 
         return None
 
