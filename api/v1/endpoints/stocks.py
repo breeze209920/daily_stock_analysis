@@ -749,6 +749,8 @@ def get_stock_quote(stock_code: str) -> StockQuote:
             }
 
             def _pool_backfill() -> None:
+                if _payload.get("current_price") is None:
+                    return  # ??/???????????
                 try:
                     _pool_write.upsert_stock(
                         _code, name=_name, payload=_payload, source="quote"

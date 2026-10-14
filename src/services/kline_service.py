@@ -237,13 +237,14 @@ def fetch_realtime_quote(code: str) -> RealtimeQuote:
         from src.services import stock_pool as _pool_write
 
         _snapshot = quote.model_dump() if hasattr(quote, "model_dump") else None
-        if _snapshot:
+        if _snapshot and _snapshot.get("price") is not None:
             def _pool_backfill() -> None:
                 try:
                     _pool_write.upsert_stock(
                         code,
                         name=_snapshot.get("stockName") or _snapshot.get("stock_name"),
                         payload=_snapshot,
+                        data_ts=_snapshot.get("updated_at"),
                         source="realtime_quote",
                     )
                 except Exception:  # noqa: BLE001
