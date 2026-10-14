@@ -104,6 +104,8 @@ interface T0StockCardProps {
   /** 预警规则变更（增删/禁用）回调 */
   onAlertRuleChanged?: () => void;
   onSetExitAlertPct?: (pct: number | null) => void;
+  /** 卡片「功能设置」内点击「换手率预警」：打开面板级换手率弹窗（锚定到点击位置） */
+  onOpenTurnoverSettings?: (anchor: { top: number; right: number }) => void;
   onSelect: (code: string) => void;
   onToggle: (code: string) => void;
   muteAlerts: boolean;
@@ -159,6 +161,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
   activeAlertRules = [],
   onAlertRuleChanged,
   onSetExitAlertPct,
+  onOpenTurnoverSettings,
   onSelect,
   onToggle,
   muteAlerts,
@@ -236,9 +239,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
   const openSettingsTurnover = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setTurnoverAnchor({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
-    setTurnoverInput(turnoverAlertPct != null ? String(turnoverAlertPct) : '');
-    setTurnoverSettingsOpen(true);
+    onOpenTurnoverSettings?.({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
     setSettingsOpen(false);
   };
 
@@ -962,6 +963,13 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     setTurnoverSettingsOpen((prev) => !prev);
   };
 
+  // 卡片「功能设置」内点击「换手率预警」：复用同一弹窗，锚定到卡片内点击位置
+  const openTurnoverSettingsAt = useCallback((anchor: { top: number; right: number }) => {
+    setTurnoverAnchor(anchor);
+    setTurnoverInput(turnoverAlertPct != null ? String(turnoverAlertPct) : '');
+    setTurnoverSettingsOpen(true);
+  }, [turnoverAlertPct]);
+
   // Poll real-time quotes every 5 seconds for faster T0 reaction
   const { data: quotesData } = useSWR(
     t0Watchlist.length > 0 && !effectiveCollapsed
@@ -1258,6 +1266,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                           activeAlertRules={rules}
                           onAlertRuleChanged={() => mutateAlertRules()}
                           onSetExitAlertPct={(pct) => setStockExitAlertPct(code, pct)}
+                          onOpenTurnoverSettings={openTurnoverSettingsAt}
                           onSelect={onSelectStock}
                           onToggle={toggleT0}
                           muteAlerts={muteAlerts}

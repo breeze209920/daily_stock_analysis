@@ -219,9 +219,9 @@ function buildFallbackItems(
       );
       return {
         ...item,
-        direction: stock.medium_term.direction === 'down'
+        direction: stock.medium_term.direction === '看空'
           ? '偏空'
-          : stock.medium_term.direction === 'up'
+          : stock.medium_term.direction === '看多'
             ? '偏多'
             : '中性',
         reason: `${stock.medium_term.direction}趋势 ${stock.medium_term.score.toFixed(0)} 分 · 技术面 ${stock.tech_score.toFixed(0)} 分`,

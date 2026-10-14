@@ -7,6 +7,7 @@ import { ConfirmDialog } from '../common/ConfirmDialog';
 import { InlineAlert } from '../common/InlineAlert';
 import { Input } from '../common/Input';
 import { Select } from '../common/Select';
+import { Tag } from '../common/Tag';
 import { formatNumber } from '../../utils/format';
 import { withModelEstimate } from '../../utils/modelEstimate';
 import type { SimAnalysis } from '../../types/sim';

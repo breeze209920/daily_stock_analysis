@@ -239,10 +239,10 @@ export const StockBar: React.FC<StockBarProps> = ({
   );
   
   // ── 指定筛选：从问财获取最新的结果 ──
-  const { data: customScreenData, mutate: mutateCustomScreen, isValidating: isScreening } = useSWR<{ stocks: any[] }>(
+  const { data: customScreenData, mutate: mutateCustomScreen, isValidating: isScreening } = useSWR<{ stocks: any[]; query?: string }>(
     '/api/v1/screening/custom_screen',
     async (url) => {
-      const res = await apiClient.get<{ stocks: any[] }>(url, { silent: true });
+      const res = await apiClient.get<{ stocks: any[]; query?: string }>(url, { silent: true });
       return res.data;
     },
     { refreshInterval: 60_000 }
