@@ -323,7 +323,8 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
                   雷达行情质量 <span className="font-mono font-semibold text-foreground">{standard.qualityScore ?? '--'}</span>
                 </span>
                 <span className="text-[10px] text-muted-text">
-                  数据日 {standard.tradeDate || '--'} · 预测日 {standard.targetTradeDate || '--'}
+                  {/* 与报告头的「盘面数据日」区分：此处的数据日 / 预测日来自全市场量化雷达仓库，口径不同，故加「雷达」限定词 */}
+                  雷达数据日 {standard.tradeDate || '--'} · 预测日 {standard.targetTradeDate || '--'}
                 </span>
               </>
             ) : (

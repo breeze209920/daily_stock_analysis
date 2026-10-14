@@ -59,7 +59,7 @@ const REPORT_TEXT = {
     expectedMove: '预期变动',
     forecastRange: '预测区间',
     confidence: '置信度',
-    dataDate: '数据日',
+    dataDate: '盘面数据日',
     sessionStatus: '盘面状态',
   },
   en: {
@@ -117,7 +117,7 @@ const REPORT_TEXT = {
     expectedMove: 'Expected Move',
     forecastRange: 'Forecast Range',
     confidence: 'Confidence',
-    dataDate: 'Data Date',
+    dataDate: 'Market Data Date',
     sessionStatus: 'Session',
   },
   ko: {
@@ -175,7 +175,7 @@ const REPORT_TEXT = {
     expectedMove: '예상 변동',
     forecastRange: '예측 범위',
     confidence: '신뢰도',
-    dataDate: '데이터 일자',
+    dataDate: '시장 데이터 일자',
     sessionStatus: '세션',
   },
 } as const;
