@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **「全市场量化雷达」默认视图改为隔日价值、默认条数 5 → 10**：面板默认不再停在「严格机会」（该榜经常 0 候选、进页面即空态），改为默认展示「隔日价值：今天买、隔天卖候选人」；每个榜单默认显示条数由 5 支改为 10 支。条数偏好改为版本化 key（`dsa_market_quant_top_n_v2`），因为旧 key 在组件挂载时就会被写入、无法与「用户显式选择」区分，不换 key 则旧值（5）会永久压制新默认值；切换后新的显式选择仍照常持久化。回滚：还原 `MarketQuantPanel.tsx`。
+- [测试] **`MarketQuantPanel` 用例适配新默认**：默认榜断言改为隔日价值、首次取数断言 10 条；「改条数」用例改选 20（默认已是 10，改选 10 不触发重取）；严格机会空态用例改为先切榜再断言，并换用未缓存 TOP 值避开 SWR 缓存。8 项全绿。
 - [改进] **T0 盯盘卡片默认缩小版**：卡片默认收起、只显示到涨跌色条（名称/代码、价格涨跌+迷你图、状态徽标、色条），引擎评分/双台账/做T推荐/换手趋势/话题换手/功能键全部折叠，多列盯盘时不再占用过高高度。展开方式二选一：标题行 chevron 按钮切换、面板头部新增「全部展开/全部收起」一键批量操作；点击卡片本体始终打开个股，不受折叠影响。回滚：还原 `T0WatchlistPanel.tsx`。
 - [测试] **`T0WatchlistPanel` 测试适配卡片默认收起**：新增「默认缩小版 + 点击快速展开/展开后点击打开个股」「标题行单卡切换 + 头部全部展开/收起」2 个用例；13 个断言折叠区内容的既有用例补 `expandCard` 前置展开。29 项测试全绿。
 - [修复] **清偿前端全部 91 条存量 `tsc` 类型错误**（`tsconfig.app.json` 实检，清零）：本次为第二批，覆盖 `category/charts/common/lockedStocks/dashboard/history/pages/contexts/api/types` 及 8 个测试文件。其中**真实行为修复**：`StockCategoryManager` 的按钮图标此前被透传到 DOM 从不渲染、`Tooltip` 用错 prop 名（`title`→`content`）从不弹出、`Input.TextArea` 在自研 shim 上不存在、渲染即崩溃（换为原生 `textarea`）；`AllGoodZhuangPanel` 复盘方向经 `String(...).toLowerCase()` 与 `'up'/'down'` 比较导致「复盘共振/背离」恒为「复盘中性」，改为与中文枚举直接比较。其余为类型层收窄：`Form.useWatch` 补类型（运行时早已实现）、`Card.title` 放宽为 `ReactNode`、`GlobalAlertModal` 删除「早退拦截后永不可达」的 `no_token` 死分支、`AlertRuleParameters` 补齐 `price_level` 参数字段（与后端 `price_level_alerts` 契约一致）、`HomePage` 吸顶 `VisibilityMode` 传入处收窄、`PredictionPanel.horizonForecasts` 来源类型收窄、`ApiErrorCategory` 补 `activation_error`/`validation_error` 成员等。回滚：`git revert` 本批 commit。

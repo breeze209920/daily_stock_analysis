@@ -254,9 +254,9 @@ describe('MarketQuantPanel', () => {
     render(<MarketQuantPanel onSelectStock={onSelectStock} />);
 
     expect(await screen.findByText('全市场量化雷达')).toBeInTheDocument();
-    expect(screen.getByText('严格机会：通过全部门禁的候选')).toBeInTheDocument();
+    expect(screen.getByText('最有价值：今天买、隔天卖候选')).toBeInTheDocument();
     expect(screen.getByText('严格机会 23')).toBeInTheDocument();
-    expect(getOverviewMock).toHaveBeenCalledWith(5, false, undefined, undefined);
+    expect(getOverviewMock).toHaveBeenCalledWith(10, false, undefined, undefined);
     fireEvent.click(screen.getByText('贵州茅台'));
 
     expect(onSelectStock).toHaveBeenCalledWith('600519');
@@ -266,8 +266,9 @@ describe('MarketQuantPanel', () => {
     render(<MarketQuantPanel />);
     await screen.findByText('贵州茅台');
 
-    fireEvent.change(screen.getByLabelText('每个榜单显示条数'), { target: { value: '10' } });
-    await waitFor(() => expect(getOverviewMock).toHaveBeenLastCalledWith(10, false, undefined, undefined));
+    // 默认已是 10：改选 20 验证会按新条数重新取数
+    fireEvent.change(screen.getByLabelText('每个榜单显示条数'), { target: { value: '20' } });
+    await waitFor(() => expect(getOverviewMock).toHaveBeenLastCalledWith(20, false, undefined, undefined));
 
     fireEvent.click(screen.getByRole('button', { name: '当日涨幅' }));
     expect(await screen.findByText('特锐德')).toBeInTheDocument();
@@ -279,7 +280,7 @@ describe('MarketQuantPanel', () => {
 
     fireEvent.change(screen.getByLabelText('价格区间'), { target: { value: '10to20' } });
 
-    await waitFor(() => expect(getOverviewMock).toHaveBeenLastCalledWith(5, false, 10, 20));
+    await waitFor(() => expect(getOverviewMock).toHaveBeenLastCalledWith(10, false, 10, 20));
   });
   it('applies a custom price range after the debounce window', async () => {
     render(<MarketQuantPanel />);
@@ -289,12 +290,12 @@ describe('MarketQuantPanel', () => {
     fireEvent.change(screen.getByLabelText('自定义最低价'), { target: { value: '5' } });
     fireEvent.change(screen.getByLabelText('自定义最高价'), { target: { value: '20' } });
 
-    await waitFor(() => expect(getOverviewMock).toHaveBeenLastCalledWith(5, false, 5, 20), { timeout: 2000 });
+    await waitFor(() => expect(getOverviewMock).toHaveBeenLastCalledWith(10, false, 5, 20), { timeout: 2000 });
   });
 
   it('严格机会无候选时给出引导空态，并可一键切到隔日价值', async () => {
     // SWR 按 key 缓存了上一个用例的榜单数据，这里换 TOP 值走未缓存 key
-    window.localStorage.setItem('dsa_market_quant_top_n', '20');
+    window.localStorage.setItem('dsa_market_quant_top_n_v2', '3');
     getOverviewMock.mockResolvedValue({
       ...overview,
       dataStandard: { ...overview.dataStandard, strictOpportunityCount: 0, strictOpportunityRatioPct: 0 },
@@ -302,6 +303,8 @@ describe('MarketQuantPanel', () => {
     });
     render(<MarketQuantPanel />);
 
+    // 默认显示隔日价值，需切到严格机会才能看到空态（等榜单按钮渲出即数据已就绪）
+    fireEvent.click(await screen.findByRole('button', { name: '严格机会' }));
     expect(await screen.findByText('严格机会暂无候选')).toBeInTheDocument();
     // 空态不再渲染表头，避免整块空白
     expect(screen.queryByText('预期收益/风险')).not.toBeInTheDocument();

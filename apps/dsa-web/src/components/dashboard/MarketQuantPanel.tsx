@@ -155,12 +155,14 @@ function metricClass(stock: MarketQuantStock, ranking: RankingKey) {
 }
 
 export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStock }) => {
+  // 默认条数由 5 改为 10：老 key 在挂载时就会被写入、无法与「用户显式选择」区分，
+  // 因此换版本化 key，让旧值一次性失效、新默认真正生效（用户的显式选择仍会正常持久化）。
   const [topN, setTopN] = useState(() => {
-    if (typeof window === 'undefined') return 5;
-    const stored = Number(window.localStorage.getItem('dsa_market_quant_top_n'));
-    return [3, 5, 10, 20].includes(stored) ? stored : 5;
+    if (typeof window === 'undefined') return 10;
+    const stored = Number(window.localStorage.getItem('dsa_market_quant_top_n_v2'));
+    return [3, 5, 10, 20].includes(stored) ? stored : 10;
   });
-  const [ranking, setRanking] = useState<RankingKey>('strictOpportunity');
+  const [ranking, setRanking] = useState<RankingKey>('overnightValue');
   const [pricePreset, setPricePreset] = useState<PricePreset>(() => {
     if (typeof window === 'undefined') return 'all';
     const stored = window.localStorage.getItem('dsa_market_quant_price_preset') as PricePreset | null;
@@ -181,7 +183,7 @@ export const MarketQuantPanel: React.FC<MarketQuantPanelProps> = ({ onSelectStoc
   const [refreshStage, setRefreshStage] = useState('');
 
   useEffect(() => {
-    window.localStorage.setItem('dsa_market_quant_top_n', String(topN));
+    window.localStorage.setItem('dsa_market_quant_top_n_v2', String(topN));
   }, [topN]);
 
   useEffect(() => {
