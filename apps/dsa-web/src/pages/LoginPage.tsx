@@ -15,7 +15,6 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Button, Input, WarpDriveBackground } from '../components/common';
-import { UiLanguageToggle } from '../components/i18n/UiLanguageToggle';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import type { ParsedApiError } from '../api/error';
 import { isParsedApiError } from '../api/error';
@@ -224,7 +223,6 @@ const LoginPage: React.FC = () => {
                 <span className="bg-gradient-to-r from-[var(--login-text-primary)] via-[var(--login-text-primary)] to-[var(--login-text-secondary)] bg-clip-text text-transparent">JIAYI</span>
                 <span className="bg-gradient-to-r from-[var(--login-brand-start)] to-[var(--login-brand-end)] bg-clip-text text-transparent drop-shadow-[0_0_20px_var(--login-accent-glow)]">DAILY STOCK</span>
               </h2>
-              <UiLanguageToggle />
             </div>
             <motion.div
               initial={{ opacity: 0 }}
