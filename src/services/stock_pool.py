@@ -16,11 +16,16 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 DEFAULT_DB_PATH = "./data/stock_analysis.db"
 DEFAULT_FRESH_TTL_SECONDS = 60
+
+# 建表只在每个库文件上执行一次（此前每请求都跑一次 DDL，会把 2 核机器打满 —— 2026-10-14 线上 504）
+_schema_ready_paths: set = set()
+_schema_lock = threading.Lock()
 
 
 def _db_path(db_path: Optional[str] = None) -> str:
@@ -45,33 +50,40 @@ def _now_iso() -> str:
 
 def ensure_schema(db_path: Optional[str] = None) -> None:
     """幂等建表：公共池 + 个人绑定。"""
-    conn = _connect(db_path)
-    try:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS stock_pool (
-                code            TEXT PRIMARY KEY,
-                name            TEXT,
-                payload_json    TEXT,
-                data_ts         TEXT,
-                updated_at      TEXT,
-                analysis_status TEXT DEFAULT 'idle',
-                source          TEXT
-            );
-            CREATE INDEX IF NOT EXISTS ix_stock_pool_updated ON stock_pool(updated_at);
-            CREATE TABLE IF NOT EXISTS user_stock_bindings (
-                user_id  INTEGER NOT NULL,
-                code     TEXT NOT NULL,
-                bound_at TEXT,
-                source   TEXT,
-                PRIMARY KEY (user_id, code)
-            );
-            CREATE INDEX IF NOT EXISTS ix_user_bindings_code ON user_stock_bindings(code);
-            """
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    path = os.path.abspath(_db_path(db_path))
+    if path in _schema_ready_paths:
+        return
+    with _schema_lock:
+        if path in _schema_ready_paths:
+            return
+        conn = _connect(db_path)
+        try:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS stock_pool (
+                    code            TEXT PRIMARY KEY,
+                    name            TEXT,
+                    payload_json    TEXT,
+                    data_ts         TEXT,
+                    updated_at      TEXT,
+                    analysis_status TEXT DEFAULT 'idle',
+                    source          TEXT
+                );
+                CREATE INDEX IF NOT EXISTS ix_stock_pool_updated ON stock_pool(updated_at);
+                CREATE TABLE IF NOT EXISTS user_stock_bindings (
+                    user_id  INTEGER NOT NULL,
+                    code     TEXT NOT NULL,
+                    bound_at TEXT,
+                    source   TEXT,
+                    PRIMARY KEY (user_id, code)
+                );
+                CREATE INDEX IF NOT EXISTS ix_user_bindings_code ON user_stock_bindings(code);
+                """
+            )
+            conn.commit()
+            _schema_ready_paths.add(path)
+        finally:
+            conn.close()
 
 
 def upsert_stock(
