@@ -917,6 +917,10 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
    */
   const scoreKronosPrediction = React.useMemo<JiayiPrediction | null>(() => {
     const live = data?.summary;
+    // 收盘前硬性拦截：锚点=今日未收盘时，上游「下一交易日预测」已被隐藏（见
+    // KronosNextDayProjection），这里同源的 Kronos 四价也不能再传给评分卡，
+    // 否则同一组次日价会从「四价口径对照」里漏出来。
+    if (live?.dataFreshness?.anchorUnfinishedToday) return null;
     // 降级档（engine / fallback）的四价就是本地引擎自己算的，不能标成 Kronos；
     // 老载荷没有 engine_tier 时按 Kronos 处理，与面板标题栏的档位徽标同一口径。
     if (!live || !liveForecastIsKronos) return null;

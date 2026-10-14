@@ -176,6 +176,52 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
         : 'font-semibold';
   const [showDetails, setShowDetails] = React.useState(false);
 
+  // ── 收盘前硬性拦截（2026-10-14 用户要求）──────────────────────────────
+  // `dataFreshness.anchorUnfinishedToday` 为后端显式标记：锚点就是「今天」且今天尚未收盘，
+  // 即用未完成的当日 bar 外推下一交易日。这种预测必然不精确（实测 10-14 11:45 在展示
+  // 10-15 的预测），因此收盘前**完全不出现**预测价、预测日与详情，只给一句状态说明。
+  // 判定在服务端（src/services/kronos/horizon_intelligence.py 的 anchor_unfinished_today）。
+  if (summary?.dataFreshness?.anchorUnfinishedToday) {
+    return (
+      <div
+        data-testid="kronos-next-day-strip"
+        className={`rounded-xl border border-border/45 bg-background/35 px-3 py-3 shadow-sm ${className}`}
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <TrendingUp className="h-4 w-4 shrink-0 text-primary" />
+          <span className="text-sm font-extrabold tracking-wide text-foreground">
+            甲乙K线分析
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-bold leading-none text-violet-500">
+            <span className="h-1 w-1 rounded-full bg-violet-500" />
+            预测
+          </span>
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
+          <span>
+            数据截至 <span className="font-mono font-semibold text-foreground/90">{dataDateText}</span>
+          </span>
+          {generatedText ? (
+            <span>
+              生成 <span className="font-mono font-semibold text-foreground/90">{generatedText}</span>
+            </span>
+          ) : null}
+        </div>
+        <div
+          data-testid="kronos-next-day-blocked"
+          className="mt-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2.5 text-[11px] leading-snug text-muted-text"
+        >
+          今日尚未收盘，下一交易日预测将在
+          <span className="font-bold text-foreground">收盘后</span>
+          生成。
+          <span className="mt-1 block text-[10px] text-muted-text/80">
+            收盘前当日行情未定型，用它外推次日结果不精确，故此处不展示任何预测价。
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   // 详情面板明细项（仅展示有值的字段）
   // 注：原「方向 / 动作依据 / 方向降级」三项已下线——1 日回测显示其无预测力且方向相反，
   // 为避免误导用户不再展示（数据字段仍保留在 summary 中）。

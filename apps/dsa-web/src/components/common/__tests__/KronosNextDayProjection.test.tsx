@@ -120,3 +120,63 @@ describe('KronosNextDayProjection 盘中降级提示', () => {
     expect(screen.getByText('盘中，已含当日实时行情（未收盘）')).toBeInTheDocument();
   });
 });
+
+/**
+ * 「收盘前不得出现下一交易日预测」的渲染契约（2026-10-14 用户要求）。
+ *
+ * 成因：锚点就是「今天」且今天尚未收盘时，等于用未完成的当日 bar 外推次日
+ * （实测 10-14 11:45 在展示 10-15 的预测），结果必然不精确。
+ * 后端在 data_freshness 显式给出 `anchor_unfinished_today`，前端据此**完全不渲染**
+ * 预测价、预测日与详情 —— 下面逐项锁定"不出现"。
+ */
+describe('KronosNextDayProjection 收盘前拦截下一交易日预测', () => {
+  const blockedSummary: ForecastSummary = {
+    ...baseSummary,
+    dataFreshness: {
+      marketPhase: 'intraday',
+      asOfDate: '2026-10-14',
+      anchorUnfinishedToday: true,
+    },
+  };
+
+  it('anchorUnfinishedToday=true 时展示拦截说明，且不出现任何预测价与预测日', () => {
+    render(
+      <KronosNextDayProjection
+        summary={blockedSummary}
+        nextTradingDate="2026-10-15"
+        asOfDate="2026-10-14"
+      />,
+    );
+
+    const blocked = screen.getByTestId('kronos-next-day-blocked');
+    expect(blocked).toBeInTheDocument();
+    expect(blocked.textContent).toContain('今日尚未收盘');
+    expect(blocked.textContent).toContain('收盘后');
+
+    // 关键：四个预测价、口径标签、模型原始值、预测区间一律不得出现
+    expect(screen.queryByText('48.45')).not.toBeInTheDocument();
+    expect(screen.queryByText('50.28')).not.toBeInTheDocument();
+    expect(screen.queryByText('48.10')).not.toBeInTheDocument();
+    expect(screen.queryByText('48.81')).not.toBeInTheDocument();
+    expect(screen.queryByText('下一交易日')).not.toBeInTheDocument();
+    expect(screen.queryByText('预测 OHLC')).not.toBeInTheDocument();
+    expect(screen.queryByText('开盘（融合预测）')).not.toBeInTheDocument();
+    expect(screen.queryByText('收盘（融合预测）')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('kronos-model-raw-open')).not.toBeInTheDocument();
+    // 预测日（下一次预测目标日）本身也不出现
+    expect(screen.queryByText(/2026-10-15/)).not.toBeInTheDocument();
+    // 详情入口与详情面板同样不出现
+    expect(screen.queryByText('详情')).not.toBeInTheDocument();
+  });
+
+  it('未标记该字段时照旧渲染预测（收盘后 / 盘前场景不受影响）', () => {
+    render(
+      <KronosNextDayProjection
+        summary={{ ...baseSummary, dataFreshness: { marketPhase: 'postclose' } }}
+      />,
+    );
+
+    expect(screen.queryByTestId('kronos-next-day-blocked')).not.toBeInTheDocument();
+    expect(screen.getByText('48.45')).toBeInTheDocument();
+  });
+});

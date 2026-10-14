@@ -170,6 +170,11 @@ export interface ForecastSummary {
     intradayDegraded?: boolean | null;
     /** 降级原因文案（未降级时为 null） */
     intradayDegradedReason?: string | null;
+    /**
+     * 锚点就是「今天」且今天尚未收盘 —— 即用未完成的当日 bar 去推下一交易日。
+     * 后端显式给出该标记，展示层据此**硬性拦截**：收盘前不出现任何下一交易日预测价。
+     */
+    anchorUnfinishedToday?: boolean | null;
   };
   performance?: {
     dataSeconds?: number;

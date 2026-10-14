@@ -484,6 +484,14 @@ def build_data_freshness(
         "switched_to_next_trading_day": bool(
             source_date is not None and effective_date is not None and effective_date > source_date
         ),
+        # 锚点落在「今天」且今天尚未收盘 → 这是用**未完成的当日 bar**去推下一交易日，
+        # 结果必然不精确（2026-10-14 11:45 实测：锚点 10-14 盘中价，却在展示 10-15 的预测）。
+        # 展示层据此硬性拦截，收盘前不出任何下一交易日预测价。
+        "anchor_unfinished_today": bool(
+            source_date is not None
+            and source_date == shanghai_now.date()
+            and market_phase == "intraday"
+        ),
         "generated_at": now.isoformat(timespec="seconds"),
     }
 

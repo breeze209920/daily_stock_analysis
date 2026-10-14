@@ -182,6 +182,49 @@ def test_data_freshness_reports_lag_and_switching(monkeypatch) -> None:
     assert freshness["switched_to_next_trading_day"] is True
 
 
+def test_anchor_unfinished_today_marks_only_when_anchor_is_today_intraday(monkeypatch) -> None:
+    """锚点=「今天」且今天未收盘 → 标记 anchor_unfinished_today（前端据此隐藏次日预测）。
+
+    2026-10-14 用户要求：收盘前不得出现下一交易日预测。这里锁定标记的三条边界——
+    盘中锚点=今天要标记；收盘后不标记；盘中但锚点是上一交易日（盘中降级）不标记
+    （那种情况下目标日就是今天，属合法的盘前/盘后外推）。
+    """
+    monkeypatch.setattr(
+        "src.core.trading_calendar.get_effective_trading_date",
+        lambda market: date(2026, 10, 14),
+    )
+    monkeypatch.setattr(
+        "src.core.trading_calendar.is_market_open",
+        lambda market, day: True,
+    )
+    # 上海 2026-10-14 11:45 == UTC 03:45
+    intraday = build_data_freshness(
+        as_of_date="2026-10-14",
+        market="cn",
+        generated_at=datetime(2026, 10, 14, 3, 45, tzinfo=timezone.utc),
+    )
+    assert intraday["market_phase"] == "intraday"
+    assert intraday["anchor_unfinished_today"] is True
+
+    # 上海 2026-10-14 15:30 == UTC 07:30（已收盘）
+    postclose = build_data_freshness(
+        as_of_date="2026-10-14",
+        market="cn",
+        generated_at=datetime(2026, 10, 14, 7, 30, tzinfo=timezone.utc),
+    )
+    assert postclose["market_phase"] == "postclose"
+    assert postclose["anchor_unfinished_today"] is False
+
+    # 盘中降级：锚点回落到上一交易日 → 不拦截
+    degraded = build_data_freshness(
+        as_of_date="2026-10-13",
+        market="cn",
+        generated_at=datetime(2026, 10, 14, 3, 45, tzinfo=timezone.utc),
+    )
+    assert degraded["market_phase"] == "intraday"
+    assert degraded["anchor_unfinished_today"] is False
+
+
 def test_enrich_summary_adds_common_contract(monkeypatch) -> None:
     monkeypatch.setattr(
         "src.core.trading_calendar.get_effective_trading_date",
