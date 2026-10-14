@@ -1363,6 +1363,7 @@ def start_market_retention_scheduler() -> "threading.Thread":
             try:
                 ok, reason = should_run_market_retention_now()
                 if ok:
+                    _lower_scheduler_priority()
                     run_market_retention()
                     _meta_set(
                         "last_market_retention_date",
@@ -1379,6 +1380,18 @@ def start_market_retention_scheduler() -> "threading.Thread":
     return thread
 
 
+def _lower_scheduler_priority() -> None:
+    """把当前（后台调度）线程降到最低优先级，让 API/网关始终优先拿到 CPU。
+
+    2026-10-14 线上 504：全市场留存与回测在 API 进程内全速跑，2 核机器被吃满，
+    连健康接口都排队。nice=19 后这两个后台任务只在有空闲算力时推进。
+    """
+    try:
+        os.setpriority(os.PRIO_PROCESS, 0, 19)
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
 def start_backtest_scheduler(interval_seconds: Optional[int] = None) -> "threading.Thread":
     """启动后台守护线程：收盘后窗口内每 5 分钟检查一次，每个交易日跑一次回测。"""
     import time as _time
@@ -1392,6 +1405,7 @@ def start_backtest_scheduler(interval_seconds: Optional[int] = None) -> "threadi
             try:
                 ok, reason = should_run_now()
                 if ok:
+                    _lower_scheduler_priority()
                     run_daily_backtest()
                 elif reason not in ("before_window", "already_done"):
                     logger.debug("[NDL] 本轮跳过，原因=%s", reason)
