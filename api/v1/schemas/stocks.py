@@ -31,6 +31,7 @@ class StockQuote(BaseModel):
     update_time: Optional[str] = Field(None, description="更新时间")
     pool_data_ts: Optional[str] = Field(None, description="公共池数据时间戳（全用户共享池）")
     pool_status: Optional[str] = Field(None, description="公共池分析状态：idle / refreshing")
+    predicted_close: Optional[float] = Field(None, description="与本次行情对齐的次日预测收盘价（全用户共享）")
 
     model_config = ConfigDict(json_schema_extra={
         "example": {

@@ -655,7 +655,9 @@ def get_stock_quote(stock_code: str) -> StockQuote:
         try:
             from src.services import stock_pool as _pool
 
-            _pooled = _pool.get_stock_readonly(stock_code)
+            _snap = _pool.get_stock_snapshot_readonly(stock_code)
+            _pooled = _snap.get("quote")
+            _forecast = _snap.get("forecast") or {}
             if _pooled:
                 _payload = _pooled.get("payload") or {}
                 _ts = _pooled.get("data_ts") or _pooled.get("updated_at")
@@ -672,6 +674,9 @@ def get_stock_quote(stock_code: str) -> StockQuote:
                         _fresh = False
                 if _fresh and _payload.get("current_price") is not None:
                     return StockQuote(
+                        pool_data_ts=_ts,
+                        pool_status=_pooled.get("analysis_status"),
+                        predicted_close=_forecast.get("pred_close"),
                         stock_code=_pooled.get("code") or stock_code,
                         stock_name=_pooled.get("name") or _payload.get("stock_name"),
                         current_price=_payload.get("current_price", 0.0),
