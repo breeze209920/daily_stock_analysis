@@ -203,6 +203,17 @@ class DragonCatchService:
         从当日首板候选股票池中，执行五步筛选与三招打分，精选出最强 Top 3 只龙头标的。
         """
         candidates: List[DragonCatchCandidate] = []
+        def _up_day_gate(items):
+            """选股前置开关（默认开）：仅保留「预测收盘 > 预测开盘」的票。"""
+            import os as _os
+
+            if str(_os.getenv("QUANT_REQUIRE_PREDICTED_UP", "true")).strip().lower() not in {"1", "true", "yes", "on"}:
+                return list(items), 0
+            from src.services.stock_pool import is_predicted_up_day as _up
+
+            kept = [c for c in items if _up(str(getattr(c, "stock_code", "") or "")) is True]
+            return kept, len(items) - len(kept)
+
         for raw in pool:
             cand = self.evaluate_candidate(
                 stock_code=str(raw.get("code") or raw.get("stock_code") or ""),
@@ -223,6 +234,9 @@ class DragonCatchService:
 
         # 仅通过所有筛选条件且得分大于 60 分的候选者参与 Top3 竞争
         passed_candidates = [c for c in candidates if c.passed_five_steps and c.dragon_score >= 60.0]
+        passed_candidates, _dropped = _up_day_gate(passed_candidates)
+        if _dropped:
+            logger.info("[dragon_catch] 预测收阳门槛剔除 %s 只", _dropped)
         passed_candidates.sort(key=lambda x: x.dragon_score, reverse=True)
 
         for idx, cand in enumerate(passed_candidates):
