@@ -384,7 +384,9 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
               </div>
               <span className="text-[10px] text-muted-text">加权测算 · 数据维度与A股板块全链路对齐</span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            {/* 列数随可用宽度递进：早先大屏也固定 5 列，中控台内容列宽约 938px 时
+                每张卡只剩 ~171px，组名「隔夜美股」与「纳斯达克综合指数」被压到 1~2 个字。 */}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
               {(analysis.index_groups || []).map((group) => {
                 const status = (analysis.data_status?.groups ?? []).find((g) => g.region === group.region);
                 // 权重一律取后端返回的 group.weight（后端口径：美 0.40 / 韩 0.20 / 港 0.15 / 日 0.15 / 欧 0.10）。
