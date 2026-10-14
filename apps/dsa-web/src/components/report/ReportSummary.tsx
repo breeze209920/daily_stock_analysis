@@ -178,7 +178,11 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
   }
 
   return (
-    <div className="space-y-4 pb-2 animate-fade-in">
+    <div className="space-y-3 pb-2 animate-fade-in">
+      {/* 宽屏两栏：左栏=结论/依据（概览·决策合同·K线预测·策略点位），右栏=辅助明细
+          （关联板块·资讯·数据上下文·运行诊断·透明度）。窄屏自动回落单栏，顺序与原来一致。 */}
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
+        <div className="min-w-0 space-y-3">
       {/* 概览区（首屏） */}
       <ReportOverview
         meta={meta}
@@ -214,6 +218,8 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
       <ReportStrategy strategy={strategy} language={reportLanguage} />
 
       {/* 关联板块（狙击点位下方，等宽） */}
+        </div>
+        <div className="min-w-0 space-y-3">
       <RelatedBoardsSection details={details} language={reportLanguage} />
 
       {/* 资讯区 */}
@@ -237,6 +243,8 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
       <ReportDetails details={details} recordId={recordId} language={reportLanguage} />
 
       {/* 分析模型标记（Issue #528）— 报告末尾 */}
+        </div>
+      </div>
       {shouldShowModel && (
         <p className="px-1 text-xs text-muted-text">
           {text.analysisModel}: {modelUsed}
