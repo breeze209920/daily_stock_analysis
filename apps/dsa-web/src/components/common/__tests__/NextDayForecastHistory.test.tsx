@@ -53,7 +53,7 @@ describe('NextDayForecastHistory 预测/实际色块', () => {
     expect(cells.length).toBeGreaterThanOrEqual(4);
     expect(cells[0].textContent).toContain('19.69');
     expect(cells[0].textContent).toContain('19.25');
-    expect(cells[0].className).toMatch(/bg-(emerald|amber|danger)/);
+    expect(cells[0].className).toMatch(/bg-(sky|amber|danger)/);
   });
 });
 

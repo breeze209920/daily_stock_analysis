@@ -20,7 +20,7 @@ const GRADE_ORDER = ['精准', '标准', '偏离', '错误'] as const;
 const GRADE_EMOJI: Record<string, string> = { 精准: '🎯', 标准: '👍', 偏离: '⚠️', 错误: '❌' };
 
 const GRADE_CHIP: Record<string, string> = {
-  精准: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500',
+  精准: 'border-sky-500/30 bg-sky-500/10 text-sky-500',
   标准: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-500',
   偏离: 'border-amber-500/30 bg-amber-500/10 text-amber-500',
   错误: 'border-danger/30 bg-danger/10 text-danger',
@@ -253,7 +253,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
             const hit1Tone = f.hit1Pct == null
               ? 'text-muted-text'
               : f.hit1Pct >= 60
-                ? 'text-emerald-500'
+                ? 'text-sky-500'
                 : f.hit1Pct >= 40
                   ? 'text-amber-500'
                   : 'text-danger';
@@ -367,7 +367,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                       ].map((cell) => {
                         const dev = typeof cell.p === "number" && typeof cell.a === "number" && cell.p ? ((cell.a - cell.p) / cell.p) * 100 : null;
                         const ad = dev === null ? 999 : Math.abs(dev);
-                        const tone = ad <= 1 ? "border-emerald-500/30 bg-emerald-500/10" : ad <= 2.5 ? "border-amber-500/25 bg-amber-500/10" : ad <= 5 ? "border-amber-500/35 bg-amber-500/15" : "border-danger/30 bg-danger/10";
+                        const tone = ad <= 1 ? "border-sky-500/30 bg-sky-500/10" : ad <= 2.5 ? "border-amber-500/25 bg-amber-500/10" : ad <= 5 ? "border-amber-500/35 bg-amber-500/15" : "border-danger/30 bg-danger/10";
                         return (
                           <div key={cell.label} data-testid="ohlc-cell" className={`rounded-lg border px-1.5 py-1 text-right font-mono ${tone}`}>
                             <div className="text-foreground">{fmt(cell.p)}</div>
@@ -377,7 +377,7 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                       })}
                     </div>
                   </td>
-                  <td className={`px-1.5 py-1 text-right font-mono font-semibold ${toneOf(it.devClosePct)} ${Math.abs(it.devClosePct ?? 0) <= 1 ? 'bg-emerald-500/10' : Math.abs(it.devClosePct ?? 0) <= 2.5 ? 'bg-amber-500/10' : Math.abs(it.devClosePct ?? 0) <= 5 ? 'bg-amber-500/15' : 'bg-danger/10'}`}>
+                  <td className={`px-1.5 py-1 text-right font-mono font-semibold ${toneOf(it.devClosePct)} ${Math.abs(it.devClosePct ?? 0) <= 1 ? 'bg-sky-500/10' : Math.abs(it.devClosePct ?? 0) <= 2.5 ? 'bg-amber-500/10' : Math.abs(it.devClosePct ?? 0) <= 5 ? 'bg-amber-500/15' : 'bg-danger/10'}`}>
                     {it.grade ? <span aria-hidden="true">{GRADE_EMOJI[it.grade]} </span> : null}
                     {fmtPct(it.devClosePct)}
                   </td>
