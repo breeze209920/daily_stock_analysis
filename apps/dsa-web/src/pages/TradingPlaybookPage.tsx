@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { BookOpen, TrendingUp, Radio, CheckSquare, Clock, AlertTriangle, Info, CheckCircle2, XCircle, ArrowUpRight, ArrowDownRight, Activity, Wallet, Target, ShieldAlert, BarChart3, Compass } from 'lucide-react';
-import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { cn } from '../utils/cn';
 import { useCapitalStrategy } from '../hooks/useCapitalStrategy';
 import type { CapitalScale } from '../hooks/useCapitalStrategy';
@@ -347,7 +346,6 @@ const CapitalContent = () => {
 };
 
 export const TradingPlaybookPage: React.FC = () => {
-  const { t } = useUiLanguage();
   const [activeTab, setActiveTab] = useState<TabId>('trend');
 
   const tabs: TabConfig[] = [
@@ -369,7 +367,7 @@ export const TradingPlaybookPage: React.FC = () => {
           </div>
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-[hsl(var(--foreground))] sm:text-3xl">
-              {t('layout.nav.playbook')}
+              {'操盘手册'}
             </h1>
             <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))] max-w-2xl">
               开盘前 30 分钟作战指引、集合竞价真实性评估、早盘龙头量能承接监控与盘中均价线防守纪律。
