@@ -100,9 +100,12 @@ const DUPLICATE_BANNER_AUTO_DISMISS_MS = 5000;
 const SHOW_SIDEBAR_TASK_PANEL = false;
 
 /** 吸顶 TAB 卡片条的高度（px）= ConsoleTabBar 的 p-1.5(12) + 按钮 h-8(32) + 上下边框(2)。
- * 页面下方的「快速恢复条」同样吸顶，用这个值下移，避免两条叠在一起互相遮挡。
+ * 页面下方的「快速恢复条」同样吸顶，偏移量要含 TAB 条外层 sticky 盒的上内边距（base 4px / md 6px）。
  */
-const CONSOLE_TAB_BAR_STICKY_HEIGHT = 46;
+// Sticky offset for the quick-restore bar = tab bar 46px + the tab bar wrapper's own
+// top padding (pt-1 = 4px, md:pt-1.5 = 6px) => 50px / 52px. A bare 46px let the
+// restore bar cover the tab bar by 6px once both were stuck.
+const CONSOLE_TAB_BAR_STICKY_TOP = 'top-[50px] md:top-[52px]';
 
 /**
  * 中控台内容区的**唯一**横向内边距来源。
@@ -1832,8 +1835,7 @@ const HomePage: React.FC = () => {
                 吸顶位置下移到 TAB 条下方，否则两条同为 top-0 会互相遮挡。 */}
             {hasCollapsedModule || !stockBarVisible ? (
               <div
-                style={{ top: CONSOLE_TAB_BAR_STICKY_HEIGHT }}
-                className={`sticky z-30 mb-2 ${
+                className={`sticky ${CONSOLE_TAB_BAR_STICKY_TOP} z-30 mb-2 ${
                   hasCollapsedModule ? 'flex flex-wrap' : 'hidden lg:flex'
                 } items-center gap-1.5 rounded-xl border border-amber-500/25 bg-background/95 backdrop-blur-md px-2.5 py-1.5 text-[11px] text-muted-text shadow-sm`}
               >

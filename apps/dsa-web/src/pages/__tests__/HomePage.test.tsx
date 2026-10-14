@@ -1883,8 +1883,11 @@ describe('HomePage', () => {
 
     const recoverButton = await screen.findByRole('button', { name: /开盘前研判 · 点击恢复/ });
     const bar = recoverButton.closest('div.sticky') as HTMLElement;
-    // TAB 条占顶 46px，恢复条下移同样的高度
-    expect(bar.style.top).toBe('46px');
+    // TAB 条吸顶盒 46px + 外层 sticky 盒上内边距（base 4px / md 6px）→ 恢复条吸顶偏移 50px / 52px。
+    // 早先只写 46px 漏掉了内边距，恢复条吸顶时会压住 TAB 条 6px（2026-10-14 修复）。
+    expect(bar.style.top).toBe('');
+    expect(bar.className).toContain('top-[50px]');
+    expect(bar.className).toContain('md:top-[52px]');
   });
 
   it('用户点击个股导航后，滚动定位至控制台页眉并消费滚动请求', async () => {
