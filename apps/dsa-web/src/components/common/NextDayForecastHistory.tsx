@@ -320,7 +320,11 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                     <span>口径</span>
                   </Tooltip>
                 </th>
-                <th colSpan={8} className="px-1.5 py-1 text-center font-semibold">
+                <th
+                  colSpan={8}
+                  className="px-1.5 py-1 text-center font-semibold"
+                  title="框内底色：按「预测 vs 实际」自算的逐价位偏离（≤1% 绿 / ≤2.5% 浅琥珀 / ≤5% 琥珀 / >5% 红），仅作对照。右侧「偏离 / 偏离最大 / 定级」为后台口径（面板优先），两套口径不会互相改写。"
+                >
                   预测 OHLC（上） / 实际 OHLC（下）
                 </th>
               </tr>
