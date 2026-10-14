@@ -51,12 +51,20 @@ export function useDashboardLifecycle({
       return;
     }
 
-    const intervalId = window.setInterval(() => {
+    // 2026-10-14 线上优化（504 施压源）：原先每 30 秒无条件打 4 个刷新（含重量级的
+    // /history 与 /history/stocks），后台标签页也照打。现改为：
+    //   1) 页面不可见时直接跳过（切回前台由用户操作/其他轮询自然刷新）；
+    //   2) 前台兜底周期 30s → 120s，避免常开页面持续给 2 核机器施压。
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
       void refreshHistory(true);
       void refreshStockBar();
       void refreshMarketReviewHistory?.(true);
       void refreshActiveTasks();
-    }, 30_000);
+    };
+    const intervalId = window.setInterval(tick, 120_000);
 
     return () => window.clearInterval(intervalId);
   }, [enabled, refreshHistory, refreshMarketReviewHistory, refreshStockBar, refreshActiveTasks]);
