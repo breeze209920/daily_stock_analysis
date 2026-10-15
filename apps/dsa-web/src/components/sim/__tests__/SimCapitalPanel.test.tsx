@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { simApi } from '../../../api/sim';
 import type { SimAccount, SimLedgerEntry } from '../../../types/sim';
 import { SimCapitalPanel, groupSimLedgerEntries } from '../SimCapitalPanel';
 
@@ -182,5 +183,84 @@ describe('SimCapitalPanel 全局入口的角色可见性', () => {
     expect(screen.queryByText('全局自动交易')).toBeNull();
     expect(screen.queryByText('全部账户初始化')).toBeNull();
     expect(screen.getByText('初始化本账户')).toBeInTheDocument();
+  });
+});
+
+/** 带完整净值快照的账户：用于验证概览条取数口径 */
+const accountWithEquity: SimAccount = {
+  ...account,
+  equity: {
+    cashAvailable: 120000,
+    cashFrozen: 3000,
+    cashTotal: 123000,
+    marketValue: 50000,
+    costValue: 48000,
+    equity: 173000,
+    initialCapital: 100000,
+    netDeposit: 120000,
+    realizedPnl: 1500,
+    unrealizedPnl: 2000,
+    totalPnl: 3500,
+    totalReturnPct: 2.9,
+  },
+};
+
+const renderWithEquity = () =>
+  render(
+    <MemoryRouter>
+      <SimCapitalPanel account={accountWithEquity} onRefresh={() => undefined} />
+    </MemoryRouter>,
+  );
+
+describe('SimCapitalPanel 概览与出入金交互', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authState.platformUser = null;
+    vi.mocked(simApi.listLedger).mockResolvedValue([]);
+  });
+
+  it('概览条把总资产 / 可用 / 冻结 / 持仓市值 / 净入金 / 累计收益提到首屏', () => {
+    renderWithEquity();
+
+    for (const label of ['总资产', '可用资金', '冻结资金', '持仓市值', '净入金', '累计收益']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(screen.getByText('173000.00')).toBeInTheDocument();
+    expect(screen.getByText('2.9%')).toBeInTheDocument();
+  });
+
+  it('出金超过可用资金 → 表单内联报错且不发起请求（给出「全部可用」提示）', async () => {
+    renderWithEquity();
+
+    fireEvent.click(screen.getByRole('button', { name: '出金' }));
+    expect(screen.getByRole('button', { name: '出金' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.change(screen.getByLabelText(/出金金额/), { target: { value: '999999' } });
+    fireEvent.click(screen.getByRole('button', { name: /确认出金/ }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('超出可用资金');
+    expect(alert).toHaveTextContent('全部可用');
+    expect(vi.mocked(simApi.withdraw)).not.toHaveBeenCalled();
+  });
+
+  it('金额输入按 Enter 直接进入确认弹窗', async () => {
+    renderWithEquity();
+
+    const amount = screen.getByLabelText(/入金金额/);
+    fireEvent.change(amount, { target: { value: '20000' } });
+    fireEvent.keyDown(amount, { key: 'Enter' });
+
+    expect(await screen.findByText('确认入金金额')).toBeInTheDocument();
+  });
+
+  it('账户维护区默认收起，点击后可展开（aria-expanded 同步）', () => {
+    renderWithEquity();
+
+    const toggle = screen.getByRole('button', { name: /展开/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button', { name: /收起/ })).toHaveAttribute('aria-expanded', 'true');
   });
 });

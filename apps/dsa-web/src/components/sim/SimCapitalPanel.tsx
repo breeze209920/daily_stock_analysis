@@ -19,8 +19,8 @@ import { Button } from '../common/Button';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { InlineAlert } from '../common/InlineAlert';
 import { Input } from '../common/Input';
-import { Select } from '../common/Select';
 import { Tag } from '../common/Tag';
+import { cn } from '../../utils/cn';
 import { formatDateTime, formatNumber, formatPercent } from '../../utils/format';
 import type { SimAccount, SimLedgerEntry } from '../../types/sim';
 import { Cell, cashEventLabel, DataTable, pnlClass, Row, SimSection } from './shared';
@@ -156,9 +156,26 @@ export const groupSimLedgerEntries = (entries: SimLedgerEntry[]): SimLedgerGroup
     });
 };
 
+/** 概览指标：小标签 + 等宽数值，单条边框承载 6 个数字，比 6 张卡片紧凑 */
+const MetricTile: React.FC<{ label: string; value: React.ReactNode; hint?: string; tone?: string }> = ({
+  label,
+  value,
+  hint,
+  tone = 'text-foreground',
+}) => (
+  <div className="bg-card/60 px-3 py-2">
+    <p className="text-caption text-muted-text">{label}</p>
+    <p className={cn('mt-0.5 font-mono text-sm tabular-nums', tone)}>{value}</p>
+    {hint ? <p className="mt-0.5 text-caption text-muted-text">{hint}</p> : null}
+  </div>
+);
+
 /**
  * 资金管理：账户由登录账号自动开通，这里只做资金概览、出入金与流水。
  * 不再提供「新建账户 / 切换账户」，避免与注册登录账号重复。
+ *
+ * 布局按操作频次分层：① 概览 + 出入金（高频，置顶）② 资金流水（核对）
+ * ③ 账户维护与全局操作（低频且不可逆，默认收起置底）。
  */
 export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRefresh }) => {
   const [ledger, setLedger] = useState<SimLedgerEntry[]>([]);
@@ -167,24 +184,35 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
   const [pendingCash, setPendingCash] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [cashError, setCashError] = useState<string | null>(null);
+  const [cashBusy, setCashBusy] = useState(false);
+  const [ledgerBusy, setLedgerBusy] = useState(false);
+  const [ledgerLoading, setLedgerLoading] = useState(true);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
   const [capitalDraft, setCapitalDraft] = useState('');
   const [confirmInitAccount, setConfirmInitAccount] = useState(false);
   const [confirmInitAll, setConfirmInitAll] = useState(false);
   const [maintainBusy, setMaintainBusy] = useState(false);
   const [maintainNotice, setMaintainNotice] = useState<string | null>(null);
+  const [maintainOpen, setMaintainOpen] = useState(false);
 
   // 当前登录用户的平台角色：只有管理员才渲染跨账户的全局入口（全部账户初始化 / 全局自动交易）。
   // 角色取不到（未登录或状态未就绪）时按非管理员处理，不渲染任何全局入口。
   const auth = useOptionalAuth();
   const isAdmin = auth?.platformUser?.role === 'admin';
 
+  const equity = account.equity ?? null;
+  const cashAvailable = equity?.cashAvailable ?? account.cashAvailable;
+  const cashFrozen = equity?.cashFrozen ?? account.cashFrozen;
+
   const loadLedger = async (accountId: number) => {
+    setLedgerLoading(true);
     try {
       setLedger(await simApi.listLedger(accountId, 200));
     } catch (err) {
       setError(err instanceof Error ? err.message : '资金流水加载失败');
+    } finally {
+      setLedgerLoading(false);
     }
   };
 
@@ -199,10 +227,41 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
     setCapitalDraft(account.initialCapital != null ? String(account.initialCapital) : '');
   }, [account.id, account.initialCapital]);
 
+  const refreshAll = async () => {
+    setLedgerBusy(true);
+    try {
+      await onRefresh();
+      await loadLedger(account.id);
+    } finally {
+      setLedgerBusy(false);
+    }
+  };
+
+  /** 出入金前置校验：金额为正；出金不得超过当前可用资金（与后端同口径，提前给出可操作提示） */
+  const validateAmount = (value: number): string | null => {
+    if (!Number.isFinite(value) || value <= 0) return '金额必须大于 0';
+    if (cashDirection === 'withdraw' && value > cashAvailable) {
+      return `超出可用资金 ${formatNumber(cashAvailable)}，可点「全部可用」`;
+    }
+    return null;
+  };
+
+  const submitCash = () => {
+    const value = Number(cashAmount);
+    const message = validateAmount(value);
+    if (message) {
+      setCashError(message);
+      return;
+    }
+    setCashError(null);
+    setPendingCash(value);
+  };
+
   const confirmCash = async () => {
     if (pendingCash === null) return;
-    setBusy(true);
+    setCashBusy(true);
     setError(null);
+    setCashError(null);
     setNotice(null);
     try {
       if (cashDirection === 'deposit') {
@@ -215,10 +274,11 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
       await onRefresh();
       await loadLedger(account.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '资金操作失败');
+      // 资金操作失败贴近表单展示，避免用户在主视区外找原因
+      setCashError(err instanceof Error ? err.message : '资金操作失败');
       setPendingCash(null);
     } finally {
-      setBusy(false);
+      setCashBusy(false);
     }
   };
 
@@ -309,9 +369,10 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
   };
 
   const ledgerGroups = groupSimLedgerEntries(ledger);
+  const isDeposit = cashDirection === 'deposit';
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       {error ? <InlineAlert variant="danger" message={error} /> : null}
       {notice ? <InlineAlert variant="success" message={notice} /> : null}
 
@@ -325,178 +386,122 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
             <Tag color="processing">
               {account.mode === 'manual' ? '人工模式' : account.mode === 'auto' ? '自动模式' : '人机协同'}
             </Tag>
-            <Button size="sm" variant="ghost" onClick={() => void onRefresh()} isLoading={busy}>
+            <Button size="sm" variant="ghost" onClick={() => void refreshAll()} isLoading={ledgerBusy}>
               <RefreshCw className="h-3.5 w-3.5" /> 刷新
             </Button>
           </>
         }
       >
-        <div className="rounded-lg border border-border/55 bg-background/28 p-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-[180px_180px_180px_auto] xl:items-end">
-            <Select
-              label="资金操作"
-              value={cashDirection}
-              onChange={(value) => setCashDirection(value as 'deposit' | 'withdraw')}
-              options={[
-                { value: 'deposit', label: '入金' },
-                { value: 'withdraw', label: '出金' },
-              ]}
-            />
-            <Input
-              label="金额"
-              type="number"
-              min="0"
-              step="1000"
-              value={cashAmount}
-              onChange={(event) => setCashAmount(event.target.value)}
-            />
-            <Button
-              variant={cashDirection === 'deposit' ? 'primary' : 'danger'}
-              onClick={() => {
-                const value = Number(cashAmount);
-                if (!Number.isFinite(value) || value <= 0) {
-                  setError('金额必须大于 0');
-                  return;
-                }
-                setError(null);
-                setPendingCash(value);
-              }}
-            >
-              {cashDirection === 'deposit'
-                ? <ArrowDownToLine className="h-4 w-4" />
-                : <ArrowUpFromLine className="h-4 w-4" />}
-              确认{cashDirection === 'deposit' ? '入金' : '出金'}
-            </Button>
-            <div className="text-xs leading-5 text-muted-text sm:col-span-2 xl:col-span-1 xl:pb-2">
-              提交后立即写入下方流水，账户余额由全局资产条同步展示。
+        {/* 概览：可用 / 冻结 / 总资产 / 持仓市值 / 净入金 / 累计收益（原先埋在流水区的数字提到首屏） */}
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border/55 bg-border/40 sm:grid-cols-3 xl:grid-cols-6">
+          <MetricTile label="总资产" value={equity ? formatNumber(equity.equity) : '-'} />
+          <MetricTile label="可用资金" value={formatNumber(cashAvailable)} />
+          <MetricTile label="冻结资金" value={formatNumber(cashFrozen)} />
+          <MetricTile
+            label="持仓市值"
+            value={equity ? formatNumber(equity.marketValue) : '-'}
+            hint={equity ? `成本 ${formatNumber(equity.costValue)}` : undefined}
+          />
+          <MetricTile
+            label="净入金"
+            value={formatNumber(equity?.netDeposit ?? account.initialCapital)}
+            hint={`初始 ${formatNumber(account.initialCapital)}`}
+          />
+          <MetricTile
+            label="累计收益"
+            value={equity ? formatPercent(equity.totalReturnPct) : '-'}
+            hint={equity ? `盈亏 ${formatNumber(equity.totalPnl)}` : undefined}
+            tone={equity ? pnlClass(equity.totalPnl) : 'text-foreground'}
+          />
+        </div>
+
+        <div className="mt-3 rounded-lg border border-border/55 bg-background/25 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-border/60 bg-background/40 p-0.5" role="group" aria-label="资金操作">
+              {(['deposit', 'withdraw'] as const).map((direction) => {
+                const active = cashDirection === direction;
+                return (
+                  <button
+                    key={direction}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setCashDirection(direction);
+                      setCashError(null);
+                    }}
+                    className={cn(
+                      'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                      active
+                        ? direction === 'deposit'
+                          ? 'bg-success/15 text-success'
+                          : 'bg-danger/15 text-danger'
+                        : 'text-secondary-text hover:text-foreground',
+                    )}
+                  >
+                    {direction === 'deposit' ? '入金' : '出金'}
+                  </button>
+                );
+              })}
             </div>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <span className="text-caption text-muted-text">常用金额</span>
+            <span className="text-caption text-muted-text">常用</span>
             {CASH_AMOUNT_PRESETS.map((amount) => (
               <Button
                 key={amount}
                 size="xsm"
                 variant="ghost"
-                onClick={() => setCashAmount(String(amount))}
+                onClick={() => {
+                  setCashAmount(String(amount));
+                  setCashError(null);
+                }}
               >
                 {amount >= 10000 ? `${amount / 10000} 万` : amount}
               </Button>
             ))}
-            {cashDirection === 'withdraw' ? (
+            {!isDeposit ? (
               <Button
                 size="xsm"
                 variant="ghost"
-                onClick={() => setCashAmount(String(account.equity?.cashAvailable ?? account.cashAvailable))}
+                onClick={() => {
+                  setCashAmount(String(cashAvailable));
+                  setCashError(null);
+                }}
               >
                 全部可用
               </Button>
             ) : null}
           </div>
-        </div>
-        <p className="mt-3 text-xs leading-5 text-secondary-text">
-          出入金只改变模拟账户可用资金；后续买入、费用、冻结与释放都会按订单归并留痕。
-        </p>
-      </SimSection>
 
-      <SimSection
-        title="账户维护与全局操作"
-        subtitle="初始化会清空账户交易数据（不可逆）；带「全部」的操作对所有账户生效，请谨慎使用"
-        icon={Wrench}
-        tone="warning"
-      >
-        {maintainNotice ? <InlineAlert variant="success" message={maintainNotice} /> : null}
-
-        <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[220px_auto_1fr] lg:items-end">
-          <Input
-            label="初始资金（元）"
-            type="number"
-            min="0"
-            step="1000"
-            value={capitalDraft}
-            onChange={(event) => setCapitalDraft(event.target.value)}
-            hint="仅修改初始资金口径，不改变可用资金"
-          />
-          <Button
-            variant="secondary"
-            onClick={() => void saveInitialCapital()}
-            isLoading={maintainBusy}
-          >
-            保存初始资金
-          </Button>
-          <div className="text-xs leading-5 text-muted-text lg:pb-2">
-            当前初始资金 {formatNumber(account.initialCapital)} · 可用资金{' '}
-            {formatNumber(account.equity?.cashAvailable ?? account.cashAvailable)}
-          </div>
-        </div>
-
-        <div className={`mt-4 grid grid-cols-1 gap-3 ${isAdmin ? 'md:grid-cols-3' : 'md:grid-cols-1'}`}>
-          <div className="rounded-lg border border-danger/40 bg-danger/5 p-3">
-            <div className="flex items-center gap-2 text-sm font-semibold text-danger">
-              <RotateCcw className="h-4 w-4" /> 初始化本账户
-            </div>
-            <p className="mt-1 text-caption leading-4 text-secondary-text">
-              资金恢复初始资金，清空持仓 / 委托 / 成交 / 做T / 流水 / 日志 / 净值 / 信号 / 干预；保留策略与自动操盘配置，并自动停止自动操盘。
-            </p>
+          <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+            <Input
+              label={`${isDeposit ? '入金' : '出金'}金额（元）`}
+              type="number"
+              min="0"
+              step="1000"
+              inputMode="decimal"
+              value={cashAmount}
+              error={cashError ?? undefined}
+              hint={isDeposit ? undefined : `可用 ${formatNumber(cashAvailable)}`}
+              onChange={(event) => {
+                setCashAmount(event.target.value);
+                if (cashError) setCashError(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') submitCash();
+              }}
+            />
             <Button
-              size="sm"
-              variant="danger-subtle"
-              className="mt-2"
-              onClick={() => setConfirmInitAccount(true)}
-              disabled={maintainBusy}
+              className="sm:mt-7"
+              variant={isDeposit ? 'primary' : 'danger'}
+              onClick={submitCash}
             >
-              初始化账户
+              {isDeposit ? <ArrowDownToLine className="h-4 w-4" /> : <ArrowUpFromLine className="h-4 w-4" />}
+              确认{isDeposit ? '入金' : '出金'}
             </Button>
           </div>
 
-          {isAdmin ? (
-            <>
-              <div className="rounded-lg border border-border/55 bg-background/25 p-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                  <Power className="h-4 w-4" /> 全局自动交易
-                </div>
-                <p className="mt-1 text-caption leading-4 text-secondary-text">
-                  统一启停所有账户的自动操盘，不清理任何数据（管理员操作）。
-                </p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => void toggleAllAuto(true)}
-                    disabled={maintainBusy}
-                  >
-                    <Power className="h-3.5 w-3.5" /> 全部启动
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => void toggleAllAuto(false)}
-                    disabled={maintainBusy}
-                  >
-                    <PowerOff className="h-3.5 w-3.5" /> 全部暂停
-                  </Button>
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-danger/40 bg-danger/5 p-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-danger">
-                  <RotateCcw className="h-4 w-4" /> 全部账户初始化
-                </div>
-                <p className="mt-1 text-caption leading-4 text-secondary-text">
-                  跨用户初始化全部账户（管理员操作，不可逆），影响所有账户的交易数据。
-                </p>
-                <Button
-                  size="sm"
-                  variant="danger-subtle"
-                  className="mt-2"
-                  onClick={() => setConfirmInitAll(true)}
-                  disabled={maintainBusy}
-                >
-                  全部账户初始化
-                </Button>
-              </div>
-            </>
-          ) : null}
+          <p className="mt-2 text-caption leading-5 text-muted-text">
+            出入金只改变模拟账户可用资金，提交后立即写入下方流水；买入、费用、冻结与释放按订单归并留痕，可用余额与流水合计始终一致。
+          </p>
         </div>
       </SimSection>
 
@@ -505,23 +510,23 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
         subtitle="按订单归并冻结、成交与释放分支，可用余额和流水合计保持一致"
         icon={ScrollText}
         actions={
-          <Button size="sm" variant="ghost" onClick={() => void loadLedger(account.id)} isLoading={busy}>
+          <Button size="sm" variant="ghost" onClick={() => void loadLedger(account.id)} isLoading={ledgerBusy}>
             <RefreshCw className="h-3.5 w-3.5" /> 刷新流水
           </Button>
         }
       >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-secondary-text">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-caption text-secondary-text">
           <span>共 {ledgerGroups.length} 组资金变动</span>
-          <span className="text-muted-text">
-            可用 {formatNumber(account.equity?.cashAvailable ?? account.cashAvailable)}
-            {' · '}净入金 {formatNumber(account.equity?.netDeposit ?? account.initialCapital)}
-            {' · '}累计收益 {account.equity ? formatPercent(account.equity.totalReturnPct) : '-'}
+          <span className="font-mono tabular-nums text-muted-text">
+            可用 {formatNumber(cashAvailable)}
+            {' · '}净入金 {formatNumber(equity?.netDeposit ?? account.initialCapital)}
+            {' · '}累计收益 {equity ? formatPercent(equity.totalReturnPct) : '-'}
           </span>
         </div>
         <DataTable
           head={['时间', '类型', '标的', '订单汇总', '资金净变化', '可用 / 冻结', '来源 / 说明', '明细']}
-          isEmpty={!ledgerGroups.length}
-          empty="暂无资金流水，完成一次入金或交易后会自动留痕"
+          isEmpty={!ledgerLoading && !ledgerGroups.length}
+          empty={ledgerLoading ? '资金流水加载中…' : '暂无资金流水，完成一次入金或交易后会自动留痕'}
           minWidthClass="min-w-[1120px]"
         >
           {ledgerGroups.map((group) => {
@@ -609,13 +614,127 @@ export const SimCapitalPanel: React.FC<SimCapitalPanelProps> = ({ account, onRef
         </DataTable>
       </SimSection>
 
+      <SimSection
+        title="账户维护与全局操作"
+        subtitle="初始化会清空账户交易数据（不可逆）；带「全部」的操作对所有账户生效，请谨慎使用"
+        icon={Wrench}
+        tone="warning"
+        actions={
+          <button
+            type="button"
+            onClick={() => setMaintainOpen((open) => !open)}
+            aria-expanded={maintainOpen}
+            className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2 py-1 text-xs text-secondary-text hover:text-foreground"
+          >
+            {maintainOpen ? '收起' : '展开'}
+            {maintainOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+        }
+      >
+        {/* 低频且不可逆的操作默认收起，避免占据主视区 */}
+        <div className={maintainOpen ? '' : 'hidden'}>
+          {maintainNotice ? <InlineAlert variant="success" message={maintainNotice} /> : null}
+
+          <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[220px_auto_1fr] lg:items-end">
+            <Input
+              label="初始资金（元）"
+              type="number"
+              min="0"
+              step="1000"
+              value={capitalDraft}
+              onChange={(event) => setCapitalDraft(event.target.value)}
+              hint="仅修改初始资金口径，不改变可用资金"
+            />
+            <Button
+              variant="secondary"
+              onClick={() => void saveInitialCapital()}
+              isLoading={maintainBusy}
+            >
+              保存初始资金
+            </Button>
+            <div className="text-caption leading-5 text-muted-text lg:pb-2">
+              当前初始资金 {formatNumber(account.initialCapital)} · 可用资金 {formatNumber(cashAvailable)}
+            </div>
+          </div>
+
+          <div className={`mt-4 grid grid-cols-1 gap-3 ${isAdmin ? 'md:grid-cols-3' : 'md:grid-cols-1'}`}>
+            <div className="rounded-lg border border-danger/40 bg-danger/5 p-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-danger">
+                <RotateCcw className="h-4 w-4" /> 初始化本账户
+              </div>
+              <p className="mt-1 text-caption leading-4 text-secondary-text">
+                资金恢复初始资金，清空持仓 / 委托 / 成交 / 做T / 流水 / 日志 / 净值 / 信号 / 干预；保留策略与自动操盘配置，并自动停止自动操盘。
+              </p>
+              <Button
+                size="sm"
+                variant="danger-subtle"
+                className="mt-2"
+                onClick={() => setConfirmInitAccount(true)}
+                disabled={maintainBusy}
+              >
+                初始化账户
+              </Button>
+            </div>
+
+            {isAdmin ? (
+              <>
+                <div className="rounded-lg border border-border/55 bg-background/25 p-3">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <Power className="h-4 w-4" /> 全局自动交易
+                  </div>
+                  <p className="mt-1 text-caption leading-4 text-secondary-text">
+                    统一启停所有账户的自动操盘，不清理任何数据（管理员操作）。
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void toggleAllAuto(true)}
+                      disabled={maintainBusy}
+                    >
+                      <Power className="h-3.5 w-3.5" /> 全部启动
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void toggleAllAuto(false)}
+                      disabled={maintainBusy}
+                    >
+                      <PowerOff className="h-3.5 w-3.5" /> 全部暂停
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-danger/40 bg-danger/5 p-3">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-danger">
+                    <RotateCcw className="h-4 w-4" /> 全部账户初始化
+                  </div>
+                  <p className="mt-1 text-caption leading-4 text-secondary-text">
+                    跨用户初始化全部账户（管理员操作，不可逆），影响所有账户的交易数据。
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="danger-subtle"
+                    className="mt-2"
+                    onClick={() => setConfirmInitAll(true)}
+                    disabled={maintainBusy}
+                  >
+                    全部账户初始化
+                  </Button>
+                </div>
+              </>
+            ) : null}
+          </div>
+        </div>
+      </SimSection>
+
       <ConfirmDialog
         isOpen={pendingCash !== null}
-        title={`确认${cashDirection === 'deposit' ? '入金' : '出金'}金额`}
-        message={`请确认对账户「${account.name}」${cashDirection === 'deposit' ? '入金' : '出金'} ${formatNumber(pendingCash ?? 0)} 元。`}
-        confirmText={busy ? '处理中...' : '确认'}
+        title={`确认${isDeposit ? '入金' : '出金'}金额`}
+        message={`请确认对账户「${account.name}」${isDeposit ? '入金' : '出金'} ${formatNumber(pendingCash ?? 0)} 元。`}
+        confirmText={cashBusy ? '处理中...' : '确认'}
         cancelText="取消"
-        isDanger={cashDirection === 'withdraw'}
+        isDanger={!isDeposit}
         onCancel={() => setPendingCash(null)}
         onConfirm={() => void confirmCash()}
       />
