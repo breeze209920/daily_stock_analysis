@@ -612,3 +612,35 @@ def signal_attribution_has_content(signal_attr: Any) -> bool:
     if any(value != 0 for _, value in signal_attribution_weight_items(signal_attr)):
         return True
     return any(bool(signal_attr.get(key)) for key in SIGNAL_ATTRIBUTION_SIGNAL_KEYS)
+
+
+def extract_guardrail_reason(raw_result: Any) -> Optional[str]:
+    """从分析结果里取「护栏 / 降级原因」文案（取不到返回 None）。
+
+    兼容三种历史键名（顶层 ``guardrail_reason`` / ``downgrade_reason`` /
+    ``decision_score_guardrail_reason``）以及嵌套在 ``metadata`` 里的同名字段。
+
+    为什么单独抽出来：这段逻辑此前在 ``api/v1/endpoints/analysis.py`` 与
+    ``api/v1/endpoints/history.py`` 里**逐字各写了一份**（2026-10-15 中控台质量扫描
+    判定为逐字重复实现），改一处必漏另一处；现与 ``extract_realtime_detail_fields``
+    放在同一层，由两个端点共用。
+    """
+    if not isinstance(raw_result, dict):
+        return None
+    for reason in (
+        raw_result.get("guardrail_reason"),
+        raw_result.get("downgrade_reason"),
+        raw_result.get("decision_score_guardrail_reason"),
+    ):
+        if reason is not None:
+            text = str(reason).strip()
+            if text:
+                return text
+    metadata = raw_result.get("metadata")
+    if isinstance(metadata, dict):
+        metadata_reason = metadata.get("guardrail_reason") or metadata.get("downgrade_reason")
+        if metadata_reason is not None:
+            text = str(metadata_reason).strip()
+            if text:
+                return text
+    return None

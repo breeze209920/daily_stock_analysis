@@ -15,7 +15,13 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
-import { marketReviewApi, preMarketApi, type MarketReviewAnalysis, type PreMarketAnalysis } from '../../api/preMarket';
+import {
+  marketReviewApi,
+  preMarketApi,
+  type MarketReviewAnalysis,
+  type PreMarketAnalysis,
+  type PreMarketSectorBoard,
+} from '../../api/preMarket';
 import { formatNumberGrouped } from '../../utils/format';
 import {
   trendEvalApi,
@@ -73,6 +79,73 @@ const signed = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
 /** 「模型可信度」手动触发回放后的等待参数：逐只拉 250 日 K 线，30 只规模约需数分钟 */
 const TRUST_RUN_POLL_MS = 10_000;
 const TRUST_RUN_MAX_WAIT_MS = 15 * 60 * 1000;
+
+/**
+ * 板块行：A 股板块方向研判的「强势领涨 / 承压调整」两组共用。
+ *
+ * 此前是逐字复制两份（各 47 行、只差综合评级 chip 的配色），改版式时必然漏改一处；
+ * 这里收敛成一个组件，配色差异用 gradeTone 参数表达。
+ */
+const SectorBoardRow: React.FC<{
+  board: PreMarketSectorBoard;
+  gradeTone: 'amber' | 'slate';
+}> = ({ board, gradeTone }) => {
+  const gradeToneClass = gradeTone === 'amber'
+    ? 'bg-amber-500/10 text-amber-500 border border-amber-500/20'
+    : 'bg-slate-500/10 text-muted-text border border-slate-500/20';
+  return (
+      <div className="px-3 py-2.5 hover:bg-surface/60 transition-colors">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-xs font-bold text-foreground truncate min-w-0">{board.name}</span>
+            {board.style_name && (
+              <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary border border-primary/20 shrink-0 font-medium">
+                {board.style_name}
+              </span>
+            )}
+            {board.composite_grade && (
+              <span className={`text-[9px] px-1.5 py-0.2 rounded-full ${gradeToneClass} shrink-0 font-medium`}>
+                {board.composite_grade}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className={`text-xs font-mono font-bold ${pctColor(board.change_pct)}`}>{signed(board.change_pct)}</span>
+            <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${DIRECTION_META[board.direction].className}`}>
+              {board.direction_label}
+            </span>
+          </div>
+        </div>
+
+        {/* 上涨与下跌综合指标双向能量条 */}
+        {(board.bullish_composite_index !== undefined || board.bearish_composite_index !== undefined) && (
+          <div className="flex items-center gap-2 my-1.5 text-[9px] font-mono text-muted-text bg-background/50 px-2 py-1 rounded border border-border/20">
+            <span className="text-red-400 font-semibold shrink-0">多 {board.bullish_composite_index?.toFixed(0) ?? '—'}</span>
+            <div className="flex-1 h-1.5 rounded-full bg-muted/40 overflow-hidden flex">
+              <div
+                className="h-full bg-gradient-to-r from-red-500 to-rose-400 rounded-l"
+                style={{ width: `${board.bullish_composite_index ?? 50}%` }}
+              />
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-r"
+                style={{ width: `${board.bearish_composite_index ?? 50}%` }}
+              />
+            </div>
+            <span className="text-emerald-400 font-semibold shrink-0">空 {board.bearish_composite_index?.toFixed(0) ?? '—'}</span>
+          </div>
+        )}
+
+        {/* 动能与驱动明细 */}
+        {board.drivers?.length ? (
+          <ul className="mt-1 flex flex-col gap-0.5">
+            {board.drivers.map((driver) => (
+              <li key={driver} className="text-[10px] text-muted-text leading-snug">· {driver}</li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+  );
+};
 
 export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
   visibilityMode = 'auto',
@@ -641,56 +714,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                     </div>
                     <div className="overflow-y-auto flex-1 divide-y divide-border/20">
                       {sectorGroup.top.map((board) => (
-                        <div key={board.name} className="px-3 py-2.5 hover:bg-surface/60 transition-colors">
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-xs font-bold text-foreground truncate min-w-0">{board.name}</span>
-                              {board.style_name && (
-                                <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary border border-primary/20 shrink-0 font-medium">
-                                  {board.style_name}
-                                </span>
-                              )}
-                              {board.composite_grade && (
-                                <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/20 shrink-0 font-medium">
-                                  {board.composite_grade}
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className={`text-xs font-mono font-bold ${pctColor(board.change_pct)}`}>{signed(board.change_pct)}</span>
-                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${DIRECTION_META[board.direction].className}`}>
-                                {board.direction_label}
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* 上涨与下跌综合指标双向能量条 */}
-                          {(board.bullish_composite_index !== undefined || board.bearish_composite_index !== undefined) && (
-                            <div className="flex items-center gap-2 my-1.5 text-[9px] font-mono text-muted-text bg-background/50 px-2 py-1 rounded border border-border/20">
-                              <span className="text-red-400 font-semibold shrink-0">多 {board.bullish_composite_index?.toFixed(0) ?? '—'}</span>
-                              <div className="flex-1 h-1.5 rounded-full bg-muted/40 overflow-hidden flex">
-                                <div
-                                  className="h-full bg-gradient-to-r from-red-500 to-rose-400 rounded-l"
-                                  style={{ width: `${board.bullish_composite_index ?? 50}%` }}
-                                />
-                                <div
-                                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-r"
-                                  style={{ width: `${board.bearish_composite_index ?? 50}%` }}
-                                />
-                              </div>
-                              <span className="text-emerald-400 font-semibold shrink-0">空 {board.bearish_composite_index?.toFixed(0) ?? '—'}</span>
-                            </div>
-                          )}
-
-                          {/* 动能与驱动明细 */}
-                          {board.drivers?.length ? (
-                            <ul className="mt-1 flex flex-col gap-0.5">
-                              {board.drivers.map((driver) => (
-                                <li key={driver} className="text-[10px] text-muted-text leading-snug">· {driver}</li>
-                              ))}
-                            </ul>
-                          ) : null}
-                        </div>
+                        <SectorBoardRow key={board.name} board={board} gradeTone="amber" />
                       ))}
                     </div>
                   </div>
@@ -706,56 +730,7 @@ export const PreMarketAnalysisPanel: React.FC<PreMarketAnalysisPanelProps> = ({
                     </div>
                     <div className="overflow-y-auto flex-1 divide-y divide-border/20">
                       {sectorGroup.bottom.map((board) => (
-                        <div key={board.name} className="px-3 py-2.5 hover:bg-surface/60 transition-colors">
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-xs font-bold text-foreground truncate min-w-0">{board.name}</span>
-                              {board.style_name && (
-                                <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-primary/10 text-primary border border-primary/20 shrink-0 font-medium">
-                                  {board.style_name}
-                                </span>
-                              )}
-                              {board.composite_grade && (
-                                <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-slate-500/10 text-muted-text border border-slate-500/20 shrink-0 font-medium">
-                                  {board.composite_grade}
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className={`text-xs font-mono font-bold ${pctColor(board.change_pct)}`}>{signed(board.change_pct)}</span>
-                              <span className={`inline-flex px-1.5 py-0.5 rounded border text-[10px] font-bold ${DIRECTION_META[board.direction].className}`}>
-                                {board.direction_label}
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* 上涨与下跌综合指标双向能量条 */}
-                          {(board.bullish_composite_index !== undefined || board.bearish_composite_index !== undefined) && (
-                            <div className="flex items-center gap-2 my-1.5 text-[9px] font-mono text-muted-text bg-background/50 px-2 py-1 rounded border border-border/20">
-                              <span className="text-red-400 font-semibold shrink-0">多 {board.bullish_composite_index?.toFixed(0) ?? '—'}</span>
-                              <div className="flex-1 h-1.5 rounded-full bg-muted/40 overflow-hidden flex">
-                                <div
-                                  className="h-full bg-gradient-to-r from-red-500 to-rose-400 rounded-l"
-                                  style={{ width: `${board.bullish_composite_index ?? 50}%` }}
-                                />
-                                <div
-                                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-r"
-                                  style={{ width: `${board.bearish_composite_index ?? 50}%` }}
-                                />
-                              </div>
-                              <span className="text-emerald-400 font-semibold shrink-0">空 {board.bearish_composite_index?.toFixed(0) ?? '—'}</span>
-                            </div>
-                          )}
-
-                          {/* 动能与驱动明细 */}
-                          {board.drivers?.length ? (
-                            <ul className="mt-1 flex flex-col gap-0.5">
-                              {board.drivers.map((driver) => (
-                                <li key={driver} className="text-[10px] text-muted-text leading-snug">· {driver}</li>
-                              ))}
-                            </ul>
-                          ) : null}
-                        </div>
+                        <SectorBoardRow key={board.name} board={board} gradeTone="slate" />
                       ))}
                     </div>
                   </div>
