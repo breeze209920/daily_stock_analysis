@@ -68,6 +68,11 @@ export interface NextDayHistoryItem {
   maxDevField?: string | null;
   /** 定级：精准 / 标准 / 偏离 / 错误；未核对为 null */
   grade?: string | null;
+  /**
+   * 非空 = 该行已判定「无法核对」（如「停牌/无数据」）：标的当日根本没有行情，
+   * 永远不会有实际四价。这类行不该计入「待核对」，否则计数永远归不了零。
+   */
+  unavailableReason?: string | null;
   predictedAt?: string;
   verifiedAt?: string | null;
 }

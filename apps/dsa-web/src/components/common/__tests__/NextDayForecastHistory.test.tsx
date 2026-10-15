@@ -92,3 +92,35 @@ describe('NextDayForecastHistory 基准口径徽标', () => {
     expect(chips.map((chip) => chip.textContent)).toEqual(['Kronos']);
   });
 });
+
+describe('NextDayForecastHistory 停牌/无数据口径', () => {
+  it('停牌行不计入「待核对」而是单独标出，否则计数永远归不了零', async () => {
+    nextDayHistoryMock.mockResolvedValue({
+      days: 7,
+      count: 2,
+      items: [
+        {
+          ...ITEM, stockCode: '600825', stockName: '新华传媒', targetDate: '2026-10-13',
+          actualClose: null, devClosePct: null, grade: null, unavailableReason: '停牌/无数据',
+        },
+        {
+          ...ITEM, stockCode: '600623', stockName: '华谊集团', targetDate: '2026-10-15',
+          actualClose: null, devClosePct: null, grade: null,
+        },
+      ],
+      stats: { verified: 0, grades: {}, unavailable: 1 },
+    });
+
+    render(<NextDayForecastHistory />);
+
+    expect(await screen.findByTestId('unavailable-chip')).toHaveTextContent('停牌/无数据 1');
+    // 两条都是 actualClose null，但停牌那条不算待核对 → 只剩 1 条
+    expect(screen.getByText('待核对 1')).toBeInTheDocument();
+  });
+
+  it('没有停牌行时不渲染该徽标', async () => {
+    render(<NextDayForecastHistory />);
+    await waitFor(() => expect(document.querySelectorAll('[data-testid="ohlc-cell"]').length).toBeGreaterThan(0));
+    expect(screen.queryByTestId('unavailable-chip')).toBeNull();
+  });
+});

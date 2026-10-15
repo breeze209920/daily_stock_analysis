@@ -141,7 +141,9 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
   const items: NextDayHistoryItem[] = payload?.items ?? [];
   const stats = payload?.stats;
   const grades = stats?.grades ?? {};
-  const pending = items.filter((it) => it.actualClose == null).length;
+  const pending = items.filter((it) => it.actualClose == null && !it.unavailableReason).length;
+  // 停牌/退市标的：当日根本没有行情，永远不会有实际四价，单独计数（不计入待核对）
+  const unavailable = items.filter((it) => it.unavailableReason).length;
   const stockName = items[0]?.stockName || '';
 
   return (
@@ -214,6 +216,15 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
         {pending > 0 && (
           <span className="inline-flex items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-text">
             待核对 {pending}
+          </span>
+        )}
+        {unavailable > 0 && (
+          <span
+            data-testid="unavailable-chip"
+            title="标的当日停牌/无行情，不会有实际四价，不计入待核对"
+            className="inline-flex items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-text"
+          >
+            停牌/无数据 {unavailable}
           </span>
         )}
         {stats?.mapeMeanPct != null && (
@@ -385,6 +396,11 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                       <span className={`inline-flex rounded border px-1 py-0.5 font-bold ${GRADE_CHIP[it.grade] ?? ''}`}>
                         <span aria-hidden="true">{GRADE_EMOJI[it.grade] ?? ''} </span>
                         {it.grade}
+                      </span>
+                    ) : it.unavailableReason ? (
+                      // 停牌/无数据：不是「还没核对」，而是这条永远核不了，别混在待核对里
+                      <span className="text-muted-text" title="标的当日停牌/无行情">
+                        {it.unavailableReason}
                       </span>
                     ) : (
                       <span className="text-muted-text">待核对</span>
