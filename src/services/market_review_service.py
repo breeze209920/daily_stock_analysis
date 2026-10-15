@@ -699,6 +699,42 @@ class MarketReviewService:
             return None
 
     @staticmethod
+    def _collect_main_capital() -> Optional[Dict[str, Any]]:
+        """主力资金净流入（东财大盘资金流向，fail-open）。
+
+        北向实时净买额自 2024-08 起停发，资金子源改用主力净流入。
+        ``stock_market_fund_flow`` 的 ``主力净流入-净额`` 单位为「元」，
+        这里按展示口径换算为「亿元」（``net_inflow_yi``，保留 2 位），
+        并保留接口自带的净占比（``net_ratio_pct``，%）。
+        接口缺失 / 抛错 / 无数据 / 字段非数值 一律返回 None，不臆造数值。
+        """
+        try:
+            import akshare as ak
+
+            fn = getattr(ak, "stock_market_fund_flow", None)
+            if fn is None:
+                logger.debug("[MarketReview] akshare 无 stock_market_fund_flow，主力资金不可用")
+                return None
+            df = fn()
+            if df is None or df.empty:
+                return None
+            row = df.iloc[-1]
+            net = safe_float(row.get("主力净流入-净额"), default=float("nan"))
+            if net != net:  # NaN：字段缺失或非数值
+                logger.warning("[MarketReview] 主力净流入字段缺失或非数值")
+                return None
+            ratio = safe_float(row.get("主力净流入-净占比"), default=float("nan"))
+            return {
+                "trade_date": str(row.get("日期", "")),
+                "net_inflow_yi": round(net / 1e8, 2),  # 元 → 亿元
+                "net_ratio_pct": None if ratio != ratio else round(ratio, 2),
+                "source": "stock_market_fund_flow",
+            }
+        except Exception as exc:  # noqa: BLE001 - fail-open
+            logger.warning("[MarketReview] 主力资金净流入采集失败: %s", exc)
+            return None
+
+    @staticmethod
     def _collect_northbound() -> Optional[Dict[str, Any]]:
         """北向资金净流入（akshare 旧版接口缺失时明确标注不可用）。
 
@@ -1396,7 +1432,9 @@ class MarketReviewService:
         sentiment = {
             "market_stats": self._collect_market_stats(),
             "margin": self._collect_margin(),
+            # 北向实时净买额已停发（仅留档），资金打分改用 main_capital（主力资金净流入）
             "northbound": self._collect_northbound(),
+            "main_capital": self._collect_main_capital(),
         }
 
         # 3) 个股分析预测
@@ -1525,6 +1563,8 @@ class MarketReviewService:
         """资金流向子源明细（2026-10-15 新增，便于线上定位取数问题，fail-open）。
 
         仅新增 ``capital_sources`` 键，不改动既有 ``overall`` / ``missing`` 的键名与语义。
+        ``main_capital``（主力资金净流入）为北向停发后的替代子源；``northbound`` 保留
+        结构但标注 ``discontinued``，仅留档、不参与打分。
         """
         # 北向：识别不到的净买额键名一律返回 None，不猜
         northbound_keys = (
@@ -1554,6 +1594,8 @@ class MarketReviewService:
                 "source": str(north.get("source") or ""),
                 "trade_date": str(trade_date) if trade_date is not None else None,
                 "value_yi": value_yi,
+                "discontinued": True,
+                "note": "北向实时净买额已停发（2024-08 起），仅留档，不参与打分",
             }
         else:
             northbound_status = {
@@ -1562,6 +1604,8 @@ class MarketReviewService:
                 "trade_date": None,
                 "value_yi": None,
                 "error": "北向实时净买额已停发/无北向行",
+                "discontinued": True,
+                "note": "北向实时净买额已停发（2024-08 起），仅留档，不参与打分",
             }
 
         margin = sentiment.get("margin")
@@ -1578,7 +1622,32 @@ class MarketReviewService:
                 "trade_date": None,
                 "error": "接口不可用",
             }
-        return {"northbound": northbound_status, "margin": margin_status}
+
+        # 主力资金净流入：北向的替代子源，接口已换算为亿元
+        main_capital = sentiment.get("main_capital")
+        if isinstance(main_capital, dict) and main_capital:
+            net_yi = safe_float(main_capital.get("net_inflow_yi"), default=float("nan"))
+            main_capital_status: Dict[str, Any] = {
+                "ok": net_yi == net_yi,
+                "source": str(main_capital.get("source") or ""),
+                "trade_date": str(main_capital.get("trade_date") or "") or None,
+                "value_yi": None if net_yi != net_yi else round(net_yi, 2),
+            }
+            if net_yi != net_yi:
+                main_capital_status["error"] = "主力净流入字段缺失或非数值"
+        else:
+            main_capital_status = {
+                "ok": False,
+                "source": "",
+                "trade_date": None,
+                "value_yi": None,
+                "error": "接口不可用",
+            }
+        return {
+            "northbound": northbound_status,
+            "margin": margin_status,
+            "main_capital": main_capital_status,
+        }
 
     # ------------------------------------------------------------------
     # 背景定时调度（交易日 08:05-09:30，晚于开盘前研判 5 分钟）

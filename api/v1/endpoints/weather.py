@@ -27,6 +27,12 @@ def clear_weather_cache() -> None:
     """清空大盘天气内存缓存，下一次请求将重新计算（供「清系统缓存」调用）。"""
     _weather_cache["data"] = None
     _weather_cache["timestamp"] = 0
+    try:
+        from src.services.market_weather_forecast_service import clear_forecast_cache
+
+        clear_forecast_cache()
+    except Exception:  # noqa: BLE001 - 预测缓存清理失败不影响盘面缓存
+        pass
 
 @router.get("/current")
 def get_current_weather(
@@ -221,4 +227,20 @@ def get_current_weather(
     _weather_cache["timestamp"] = time.time()
 
     return result
+
+
+@router.get("/forecast")
+def get_next_day_forecast(refresh: bool = False) -> Dict[str, Any]:
+    """下一交易日 A 股大盘走势预测（方向 / 波动区间 / 量能 / 资金流向 / 情绪）。
+
+    与 ``/current``（当日盘面温度计）互补：本接口基于已收盘数据给出**下一个交易日**
+    的多维度预判，每个维度都带 ``score`` / ``weight`` / ``evidence`` / ``source`` /
+    ``as_of``，并汇总 ``data_support``（完备度与缺失维度）。任一数据源缺失只降权剔除，
+    不会臆造数值；数据严重不足时返回 ``status="insufficient_data"`` 而不是报错。
+    """
+    from src.services.market_weather_forecast_service import (
+        get_market_weather_forecast_service,
+    )
+
+    return get_market_weather_forecast_service().get_next_day_forecast(refresh=refresh)
 

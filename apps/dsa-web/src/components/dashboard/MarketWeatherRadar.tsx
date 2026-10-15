@@ -4,9 +4,10 @@ import { TrendingUp, TrendingDown, Minus, Sparkles, Pin, PinOff, Globe } from 'l
 
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { analysisApi } from '../../api/analysis';
-import { weatherApi, type MarketWeather } from '../../api/weather';
+import { weatherApi, type MarketWeather, type NextDayForecast } from '../../api/weather';
 import { systemApi } from '../../api/system';
 import type { ForecastResponse } from '../../types/analysis';
+import { NextDayMarketForecast } from './NextDayMarketForecast';
 
 interface MarketWeatherRadarProps {
   score?: number;       // 0 to 100
@@ -176,6 +177,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
 }) => {
   const [prediction, setPrediction] = useState<ForecastResponse | null>(null);
   const [weather, setWeather] = useState<MarketWeather | null>(null);
+  const [nextDayForecast, setNextDayForecast] = useState<NextDayForecast | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const fetchWeatherData = React.useCallback(async () => {
@@ -188,6 +190,15 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   }, []);
 
   const fetchPredictionData = React.useCallback(async () => {
+    try {
+      const res = await weatherApi.getNextDayForecast();
+      setNextDayForecast(res);
+    } catch (err) {
+      console.error('Failed to fetch next-day forecast', err);
+    }
+  }, []);
+
+  const fetchKronosPrediction = React.useCallback(async () => {
     try {
       const targetIndex = import.meta.env.VITE_MARKET_INDEX || 'sh000001';
       const predLen = Number(import.meta.env.VITE_MARKET_PRED_LEN || 3);
@@ -215,9 +226,9 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
     setIsRefreshing(true);
     // 先清系统缓存（后端天气内存缓存），确保拉取的是最新数据而非陈旧缓存
     try { await systemApi.clearCache(); } catch { /* 清缓存失败不阻塞刷新 */ }
-    await Promise.all([fetchWeatherData(), fetchPredictionData()]);
+    await Promise.all([fetchWeatherData(), fetchPredictionData(), fetchKronosPrediction()]);
     setTimeout(() => setIsRefreshing(false), 500); // 确保动画可见
-  }, [isRefreshing, fetchWeatherData, fetchPredictionData]);
+  }, [isRefreshing, fetchWeatherData, fetchPredictionData, fetchKronosPrediction]);
 
   const prevRefreshKey = useRef(refreshKey);
   useEffect(() => {
@@ -231,13 +242,58 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
     // 自动请求大盘天气
     // eslint-disable-next-line
     void fetchWeatherData();
+    void fetchPredictionData();
 
     // 自动请求大盘未来3天预测，稍微延迟执行
     const timerId = setTimeout(() => {
-      void fetchPredictionData();
+      void fetchKronosPrediction();
     }, 2000);
-    return () => clearTimeout(timerId);
-  }, [fetchWeatherData, fetchPredictionData]);
+
+    // 原先只在挂载时取一次数：页面开着就一直显示那一刻的值（隔夜更离谱），
+    // 而服务端数据本身会变。这里按后端天气缓存同样的节奏（5 分钟）轮询天气与次日预报；
+    // Kronos 预测较重（模型推理），不参与轮询，只随手动刷新更新。
+    const pollId = window.setInterval(() => {
+      void fetchWeatherData();
+      void fetchPredictionData();
+    }, 5 * 60 * 1000);
+
+    // 标签页隔夜挂着再切回来时先补一次，避免看到昨天的数字
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchWeatherData();
+        void fetchPredictionData();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    // 每天两个关键时点再各刷新一次（5 分钟轮询只保证「不过期」，这两个点保证「拿到新口径」）：
+    //   · 15:10 —— 收盘数据落定，锚点/预测目标日切到下一个交易日
+    //   · 09:30 —— 盘前研判（08:05-09:30）跑完并开盘
+    const scheduled = { id: 0 };
+    const armScheduledRefresh = () => {
+      const now = new Date();
+      const afterClose = new Date(now);
+      afterClose.setHours(15, 10, 0, 0);
+      const nextOpen = new Date(now.getTime() + 24 * 3600 * 1000);
+      nextOpen.setHours(9, 30, 0, 0);
+      const nextAt = [afterClose.getTime(), nextOpen.getTime()]
+        .filter((at) => at > now.getTime())
+        .sort((a, b) => a - b)[0];
+      scheduled.id = window.setTimeout(() => {
+        void fetchWeatherData();
+        void fetchPredictionData();
+        armScheduledRefresh(); // 触发后重新排下一个时点
+      }, Math.max(1000, nextAt - now.getTime()));
+    };
+    armScheduledRefresh();
+
+    return () => {
+      clearTimeout(timerId);
+      window.clearInterval(pollId);
+      window.clearTimeout(scheduled.id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [fetchWeatherData, fetchPredictionData, fetchKronosPrediction]);
 
   const sentiment = getSentiment(score);
   const theme = SENTIMENT_THEME[sentiment];
@@ -504,6 +560,8 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
       )}
 
       {/* ── AI 大盘走势预测提示 ── */}
+      <NextDayMarketForecast forecast={nextDayForecast} loading={isRefreshing} />
+
       {prediction?.summary && (
         <div className="w-full mt-4 pt-3 border-t border-border/20">
           <div className="flex items-center justify-between text-[11px] sm:text-xs">

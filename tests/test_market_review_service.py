@@ -701,6 +701,52 @@ def test_collect_margin_returns_none_when_all_unavailable(monkeypatch):
     assert MarketReviewService._collect_margin() is None
 
 
+def _make_market_fund_flow_df() -> pd.DataFrame:
+    """复刻 stock_market_fund_flow（东财大盘资金流向）列名，金额单位为「元」。"""
+    return pd.DataFrame([
+        {"日期": "2026-10-12", "主力净流入-净额": -35430731776.0, "主力净流入-净占比": -2.30},
+        {"日期": "2026-10-13", "主力净流入-净额": -9139605504.0, "主力净流入-净占比": -0.55},
+        {"日期": "2026-10-14", "主力净流入-净额": -36755019776.0, "主力净流入-净占比": -2.60},
+    ])
+
+
+def test_collect_main_capital_converts_yuan_to_yi(monkeypatch):
+    """取最后一行；主力净流入由「元」换算为「亿元」（含负值）。"""
+    _install_fake_akshare(monkeypatch, stock_market_fund_flow=_make_market_fund_flow_df)
+
+    result = MarketReviewService._collect_main_capital()
+
+    assert result["source"] == "stock_market_fund_flow"
+    assert result["trade_date"] == "2026-10-14"
+    assert result["net_inflow_yi"] == pytest.approx(-367.55)
+    assert result["net_ratio_pct"] == pytest.approx(-2.6)
+
+
+def test_collect_main_capital_none_when_interface_raises(monkeypatch):
+    def boom():
+        raise ConnectionResetError("reset by peer")
+
+    _install_fake_akshare(monkeypatch, stock_market_fund_flow=boom)
+
+    assert MarketReviewService._collect_main_capital() is None
+
+
+def test_collect_main_capital_none_when_empty_or_missing(monkeypatch):
+    """空表 / 接口不存在 均 fail-open 返回 None。"""
+    _install_fake_akshare(monkeypatch, stock_market_fund_flow=lambda: pd.DataFrame())
+    assert MarketReviewService._collect_main_capital() is None
+
+    _install_fake_akshare(monkeypatch)
+    assert MarketReviewService._collect_main_capital() is None
+
+
+def test_collect_main_capital_none_when_field_not_numeric(monkeypatch):
+    df = pd.DataFrame([{"日期": "2026-10-14", "主力净流入-净额": "N/A", "主力净流入-净占比": "--"}])
+    _install_fake_akshare(monkeypatch, stock_market_fund_flow=lambda: df)
+
+    assert MarketReviewService._collect_main_capital() is None
+
+
 def _full_index_technicals() -> list:
     from src.services.market_review_service import A_SHARE_INDICES
 
@@ -719,8 +765,11 @@ def test_build_data_status_capital_sources_marks_missing_sub_sources():
     assert capital["northbound"]["ok"] is False
     assert capital["northbound"]["value_yi"] is None
     assert capital["northbound"]["error"]
+    assert capital["northbound"]["discontinued"] is True
     assert capital["margin"]["ok"] is False
     assert capital["margin"]["error"]
+    assert capital["main_capital"]["ok"] is False
+    assert capital["main_capital"]["error"]
     # 既有键名 / 文案 / 语义保持不变
     assert status["overall"] == "partial"
     assert "融资融券余额（数据源不可用）" in status["missing"]
@@ -739,6 +788,10 @@ def test_build_data_status_capital_sources_reports_present_sources():
             "source": "stock_hsgt_fund_flow_summary_em", "rows": 4,
             "latest": {"交易日": "2026-10-15", "资金方向": "北向", "成交净买额": 8.5},
         },
+        "main_capital": {
+            "trade_date": "2026-10-14", "net_inflow_yi": -367.55,
+            "net_ratio_pct": -2.6, "source": "stock_market_fund_flow",
+        },
     }
 
     status = MarketReviewService._build_data_status(
@@ -746,13 +799,19 @@ def test_build_data_status_capital_sources_reports_present_sources():
     )
 
     capital = status["capital_sources"]
-    assert capital["northbound"] == {
-        "ok": True, "source": "stock_hsgt_fund_flow_summary_em",
-        "trade_date": "2026-10-15", "value_yi": pytest.approx(8.5),
-    }
+    assert capital["northbound"]["ok"] is True
+    assert capital["northbound"]["source"] == "stock_hsgt_fund_flow_summary_em"
+    assert capital["northbound"]["trade_date"] == "2026-10-15"
+    assert capital["northbound"]["value_yi"] == pytest.approx(8.5)
+    # 北向已停发，仅留档、标注 discontinued
+    assert capital["northbound"]["discontinued"] is True
     assert capital["margin"]["ok"] is True
     assert capital["margin"]["source"] == "stock_margin_account_info"
     assert capital["margin"]["trade_date"] == "2026-10-14"
+    assert capital["main_capital"]["ok"] is True
+    assert capital["main_capital"]["source"] == "stock_market_fund_flow"
+    assert capital["main_capital"]["trade_date"] == "2026-10-14"
+    assert capital["main_capital"]["value_yi"] == pytest.approx(-367.55)
     assert status["missing"] == []
     assert status["overall"] == "ok"
 

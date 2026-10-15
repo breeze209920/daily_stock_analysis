@@ -3,14 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MarketWeatherRadar } from '../MarketWeatherRadar';
 import type { MarketWeather } from '../../../api/weather';
 
-const { getWeatherMock, forecastMock, clearCacheMock } = vi.hoisted(() => ({
+const { getWeatherMock, getNextDayForecastMock, forecastMock, clearCacheMock } = vi.hoisted(() => ({
   getWeatherMock: vi.fn(),
+  getNextDayForecastMock: vi.fn(),
   forecastMock: vi.fn(),
   clearCacheMock: vi.fn(),
 }));
 
 vi.mock('../../../api/weather', () => ({
-  weatherApi: { getCurrentWeather: getWeatherMock },
+  weatherApi: { getCurrentWeather: getWeatherMock, getNextDayForecast: getNextDayForecastMock },
 }));
 
 vi.mock('../../../api/analysis', () => ({
@@ -57,6 +58,38 @@ describe('MarketWeatherRadar', () => {
     vi.useFakeTimers();
     clearCacheMock.mockResolvedValue(undefined);
     getWeatherMock.mockResolvedValue(weather());
+    getNextDayForecastMock.mockResolvedValue({
+      schema_version: 'market-weather-forecast-v1',
+      status: 'ok',
+      as_of: '2026-10-15T12:00:00',
+      anchor_trade_date: '2026-10-14',
+      target_trade_date: '2026-10-15',
+      target_status: 'in_progress',
+      target_note: '数据基准日 2026-10-14（已收盘）→ 预测 2026-10-15',
+      direction: {
+        label: 'down',
+        label_cn: '偏空',
+        composite_score: -0.3882,
+        confidence: '高',
+        confidence_score: 1,
+        probabilities: { up: 0.0425, flat: 0.3876, down: 0.5699 },
+      },
+      index: { symbol: 'sh000001', name: '上证指数', close: 3767.23, change_pct: -0.88, trend_label: '震荡整理', signal_score: 46, as_of: '2026-10-15T08:21:23' },
+      volatility: {
+        status: 'ok',
+        range_pct: 1.581,
+        points: { pred_low: 3732.24, pred_close: 3762.02, pred_high: 3791.81 },
+        amplitude_pct20: 1.074,
+        evidence: ['指数 20 日均振幅 1.07%'],
+      },
+      volume: { status: 'ok', regime: '缩量', ratio_3d_5d: 0.949, recent_amount_yi: 15500.3, previous_amount_yi: 16332.6, expected_change_pct: -3.06, evidence: ['近 3 日均额 15500 亿'] },
+      capital_flow: { status: 'partial', label: '中性', evidence: ['北向资金净流入 -0.5 亿'] },
+      sentiment: { status: 'ok', label: '情绪偏冷', evidence: ['赚钱效应 2/10'] },
+      dimensions: [],
+      data_support: { available_dimensions: 7, total_dimensions: 7, completeness: 1, missing_dimensions: [], missing_keys: [], dimension_sources: {}, notes: [] },
+      explain: { summary: '综合分 -0.39（偏空，置信高）', reasons: [], risks: [] },
+      disclaimer: '预测基于历史统计与规则模型，仅用于研究与复盘参考，不构成投资建议。',
+    });
     forecastMock.mockResolvedValue({
       success: true,
       summary: { lastClose: 3500, predFinalClose: 3560, predChangePct: 1.71, predMaxClose: 3580, predMinClose: 3520, upDays: 2, downDays: 1, upRatio: 0.66 },
@@ -126,6 +159,30 @@ describe('MarketWeatherRadar', () => {
     expect(forecastMock).toHaveBeenCalledWith(expect.objectContaining({ stockCode: 'sh000001', modelType: 'kronos-mini' }));
     expect(screen.getByText('☀️ 晴')).toBeInTheDocument();
     expect(screen.getByText('今日市场情绪偏暖')).toBeInTheDocument();
+  });
+
+  it('renders the next-day forecast strip from the weather API', async () => {
+    render(<MarketWeatherRadar score={75} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(getNextDayForecastMock).toHaveBeenCalled();
+    expect(screen.getByText('方向 偏空')).toBeInTheDocument();
+    expect(screen.getByText('3732.24 ~ 3791.81')).toBeInTheDocument();
+    expect(screen.getByText('情绪 偏冷')).toBeInTheDocument();
+    expect(screen.getByText('7/7')).toBeInTheDocument();
+  });
+
+  it('keeps the strip in a degraded state when the forecast request fails', async () => {
+    getNextDayForecastMock.mockRejectedValue(new Error('401'));
+    render(<MarketWeatherRadar score={75} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText('次日预报暂不可用')).toBeInTheDocument();
+    expect(screen.getByText('☀️ 晴')).toBeInTheDocument();
   });
 
   it('renders the weather status variants', async () => {
