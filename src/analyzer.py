@@ -106,6 +106,57 @@ from src.storage import persist_llm_usage
 logger = logging.getLogger(__name__)
 
 
+#: 托管 provider 的 key 环境变量（与 config.get_api_keys_for_model 的口径一致）
+_MANAGED_KEY_ENV_NAMES: Dict[str, tuple] = {
+    "gemini": ("GEMINI_API_KEYS", "GEMINI_API_KEY"),
+    "vertex_ai": ("GEMINI_API_KEYS", "GEMINI_API_KEY"),
+    "anthropic": ("ANTHROPIC_API_KEYS", "ANTHROPIC_API_KEY"),
+    "deepseek": ("DEEPSEEK_API_KEYS", "DEEPSEEK_API_KEY"),
+    "openai": ("OPENAI_API_KEYS", "OPENAI_API_KEY", "AIHUBMIX_KEY", "ANSPIRE_API_KEYS"),
+}
+
+
+def _managed_key_env_names(model: str) -> tuple:
+    """返回该模型 provider 对应的 key 环境变量名；非托管 provider 返回空。"""
+    provider, _, _ = _split_litellm_provider(model)
+    return _MANAGED_KEY_ENV_NAMES.get(provider, ())
+
+
+def _missing_api_key_error(model: str) -> GenerationError:
+    """托管 provider 直连但解析不到 key：给出可操作的配置错误。"""
+    provider, _, _ = _split_litellm_provider(model)
+    env_names = _MANAGED_KEY_ENV_NAMES.get(provider, ())
+    field = env_names[0] if env_names else ""
+    hint = "/".join(env_names) if env_names else ""
+    return GenerationError(
+        error_code=GenerationErrorCode.UNSAFE_CONFIG,
+        stage="configuration",
+        retryable=False,
+        fallbackable=True,
+        backend=LITELLM_BACKEND_ID,
+        provider=provider,
+        details={
+            "field": field,
+            "code": "missing_api_key",
+            "reason": "missing_api_key",
+            "model": model,
+            "message": (
+                f"模型 {model} 未匹配到已启用渠道，直连又解析不到可用 API key；"
+                f"请配置 {hint} 或让该模型回到渠道路由。"
+            ),
+        },
+    )
+
+
+def _split_litellm_provider(model: str) -> tuple:
+    """(provider, prefix, rest)：provider 与渠道解析口径一致。"""
+    normalized = str(model or "").strip()
+    if "/" not in normalized:
+        return ("openai", "", normalized)
+    prefix, rest = normalized.split("/", 1)
+    return (prefix.lower(), prefix, rest)
+
+
 def _close_router_holder(holder: List[Any]) -> None:
     """weakref.finalize 回调：Analyzer 实例回收后关闭其遗留的 litellm Router。
 
@@ -2851,6 +2902,13 @@ class GeminiAnalyzer:
         keys = get_api_keys_for_model(model, config)
         if keys:
             effective_kwargs["api_key"] = keys[0]
+        elif _managed_key_env_names(model):
+            # 托管 provider 的 key 只从本仓库解析（channel / legacy env）。
+            # 解析不到时 litellm 会带着空 key 走 provider 的 env 兜底，
+            # DeepSeek 这类 provider 因此发出 `Authorization: Bearer `，
+            # 最终抛 httpx 的 `Illegal header value`——错误信息严重误导。
+            # 这里显式报配置错误（fallbackable，仍会继续尝试下一个模型）。
+            raise _missing_api_key_error(model)
         effective_kwargs.update(extra_litellm_params(model, config))
         return litellm.completion(**effective_kwargs)
 
