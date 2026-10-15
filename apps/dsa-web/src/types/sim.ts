@@ -124,6 +124,20 @@ export interface SimOrder {
   updatedAt?: string | null;
   filledAt?: string | null;
   pendingHint?: string | null;
+  /** 人工买入建仓单的撤销窗口（仅 manual+buy+filled 给出真实值） */
+  manualUndoEligible?: boolean;
+  /** 撤销截止时间（ISO，= filled_at + 窗口秒数） */
+  manualUndoDeadline?: string | null;
+  /** 服务端计算的剩余秒数（前端以 deadline 本地倒计时为准） */
+  manualUndoRemainingSeconds?: number | null;
+  /** 撤销建仓实际回滚的数量（cancel 返回） */
+  revertedQuantity?: number | null;
+  /** 是否只回滚了部分（窗口内已部分卖出） */
+  revertPartial?: boolean;
+  /** 该单是否被「10 分钟内撤销建仓」回滚过 */
+  undoReverted?: boolean;
+  /** 可读的撤销原因（含回滚数量与差额说明） */
+  undoDetail?: string | null;
 }
 
 export interface SimTrade {

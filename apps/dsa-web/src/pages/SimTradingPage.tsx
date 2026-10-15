@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   ArrowLeftRight,
   BarChart3,
   Bot,
@@ -23,6 +24,7 @@ import { SimAutoPanel } from '../components/sim/SimAutoPanel';
 import { SimBacktestPanel } from '../components/sim/SimBacktestPanel';
 import { SimCapitalPanel } from '../components/sim/SimCapitalPanel';
 import { SimFollowPanel } from '../components/sim/SimFollowPanel';
+import { SimExecutionPanel } from '../components/sim/SimExecutionPanel';
 import { SimLogsPanel } from '../components/sim/SimLogsPanel';
 import { SimPerformancePanel } from '../components/sim/SimPerformancePanel';
 import { SimTradingPanel } from '../components/sim/SimTradingPanel';
@@ -39,6 +41,8 @@ export const SimTradingPage: React.FC = () => {
   const [account, setAccount] = useState<SimAccount | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [activeTab, setActiveTab] = useState('capital');
+  /** 「人机执行对比」→「台帐与绩效」钻取用的标的过滤 */
+  const [focusSymbol, setFocusSymbol] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -114,7 +118,31 @@ export const SimTradingPage: React.FC = () => {
         label: '台帐与绩效',
         hint: '权益与盈亏',
         icon: Gauge,
-        children: <SimPerformancePanel accountId={accountId} refreshToken={refreshToken} />,
+        children: (
+          <SimPerformancePanel
+            accountId={accountId}
+            refreshToken={refreshToken}
+            focusSymbol={focusSymbol}
+            onClearFocusSymbol={() => setFocusSymbol(null)}
+            onOpenExecution={() => setActiveTab('execution')}
+          />
+        ),
+      },
+      {
+        key: 'execution',
+        label: '人机执行对比',
+        hint: '效率与滑点',
+        icon: Activity,
+        children: (
+          <SimExecutionPanel
+            accountId={accountId}
+            refreshToken={refreshToken}
+            onOpenPerformance={(symbol) => {
+              setFocusSymbol(symbol ?? null);
+              setActiveTab('performance');
+            }}
+          />
+        ),
       },
       {
         key: 'analysis',
@@ -131,7 +159,7 @@ export const SimTradingPage: React.FC = () => {
         children: <SimBacktestPanel accountId={accountId} />,
       },
     ],
-    [account, accountId, refreshAccount, refreshToken],
+    [account, accountId, focusSymbol, refreshAccount, refreshToken],
   );
   const active = tabs.find((item) => item.key === activeTab) ?? tabs[0];
   const equity = account?.equity;

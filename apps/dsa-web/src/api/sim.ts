@@ -37,6 +37,117 @@ const BASE = '/api/v1/sim';
 // 冷缓存时远超默认 90s；单独放宽超时。清单随页签自动加载，静默到面板内提示。
 const SIM_FOLLOW_TIMEOUT_MS = 180_000;
 
+/** 下单前校验与委托类型推荐（后端 order_advisor 输出，camelCase 化后） */
+export interface SimOrderAdvice {
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+  recommendedOrderType: 'market' | 'limit' | string;
+  recommendedQuantity: number | null;
+  reasons: string[];
+  estimatedNotional: number;
+  estimatedFee: number;
+  referencePrice: number | null;
+  limitBand: {
+    limitRate?: number;
+    upper?: number | null;
+    lower?: number | null;
+    basis?: string;
+  };
+  checks: Record<string, unknown>;
+  marketAvailable: boolean;
+  holdingQuantity: number;
+  availableCash: number;
+  cashFrozen?: number;
+}
+
+/** 单侧（人工/自动）执行质量指标块 */
+export interface SimExecutionSourceBlock {
+  orders: number;
+  status: {
+    counts: Record<string, number>;
+    filled: number;
+    cancelled: number;
+    rejected: number;
+    pending: number;
+    fillRate: number | null;
+    cancelRate: number | null;
+    rejectRate: number | null;
+  };
+  latency: {
+    n: number;
+    missing: number;
+    meanSeconds: number | null;
+    medianSeconds: number | null;
+    p90Seconds: number | null;
+  };
+  slippage: {
+    n: number;
+    missing: number;
+    meanBp: number | null;
+    medianBp: number | null;
+    meanAbsBp: number | null;
+    medianAbsBp: number | null;
+    p90AbsBp: number | null;
+  };
+  cost: {
+    notional: number;
+    fee: number;
+    feeBp: number | null;
+    realizedPnl: number;
+    win: number;
+    loss: number;
+  };
+  bySideType: Record<
+    string,
+    {
+      orders: number;
+      fillRate: number | null;
+      medianLatencySeconds: number | null;
+      medianAbsSlippageBp: number | null;
+    }
+  >;
+}
+
+/** 人工 vs 自动 执行质量对比（后端 execution_analytics 输出） */
+export interface SimExecutionComparison {
+  totalOrders: number;
+  sources: { manual: SimExecutionSourceBlock; auto: SimExecutionSourceBlock };
+  rejections: Record<string, Array<{ message: string; count: number }>>;
+  daily: Record<
+    string,
+    Array<{
+      date: string;
+      orders: number;
+      fillRate: number | null;
+      medianAbsSlippageBp: number | null;
+      medianLatencySeconds: number | null;
+    }>
+  >;
+  sharedSymbols: Array<{
+    symbol: string;
+    name: string;
+    manualOrders: number;
+    autoOrders: number;
+    manualMedianAbsBp: number | null;
+    autoMedianAbsBp: number | null;
+    manualFillRate: number | null;
+    autoFillRate: number | null;
+  }>;
+  trailIntegrity: Record<string, number>;
+  verdict: {
+    overall: string;
+    overallLabel: string;
+    score: { manual: number; auto: number; tie: number };
+    notes: string[];
+  };
+  method: string;
+  trades: Record<string, { trades: number; notional: number; fee: number }>;
+  accountId: number;
+  windowDays: number;
+  sampledOrders: number;
+}
+
 export const simApi = {
   // ---- 账户 / 资金 ----
   /** 取当前登录账号的模拟账户（后端按其账号自动开通，无需手动新建） */
@@ -179,6 +290,44 @@ export const simApi = {
       },
     );
     return toCamelCase<SimOrder>(res.data);
+  },
+
+  /** 下单前校验与委托类型推荐（无副作用，口径与后端 order_advisor 同源） */
+  async orderAdvice(
+    accountId: number,
+    payload: {
+      symbol: string;
+      side: 'buy' | 'sell';
+      quantity: number;
+      orderType?: 'market' | 'limit';
+      limitPrice?: number | null;
+      name?: string;
+    },
+  ): Promise<SimOrderAdvice> {
+    const res = await apiClient.post<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/order-advice`,
+      {
+        symbol: payload.symbol,
+        side: payload.side,
+        quantity: payload.quantity,
+        order_type: payload.orderType ?? 'market',
+        limit_price: payload.limitPrice ?? null,
+        name: payload.name ?? '',
+      },
+    );
+    return toCamelCase<SimOrderAdvice>(res.data);
+  },
+
+  /** 人工 vs 自动「执行质量」对比：成交效率 / 滑点 / 成功率（多维分组） */
+  async executionComparison(
+    accountId: number,
+    params?: { days?: number; limit?: number },
+  ): Promise<SimExecutionComparison> {
+    const res = await apiClient.get<Record<string, unknown>>(
+      `${BASE}/accounts/${accountId}/execution-comparison`,
+      { params: { days: params?.days ?? 0, limit: params?.limit ?? 5000 } },
+    );
+    return toCamelCase<SimExecutionComparison>(res.data);
   },
 
   async cancelOrder(accountId: number, orderId: number): Promise<SimOrder> {

@@ -23,6 +23,7 @@ import { Input } from '../common/Input';
 import { Select } from '../common/Select';
 import { Tag } from '../common/Tag';
 import { formatDateTime, formatDateTimeIntl, formatNumber } from '../../utils/format';
+import type { SimExecutionComparison } from '../../api/sim';
 import type {
   SimEquityCurve,
   SimEquityPoint,
@@ -49,7 +50,22 @@ import { SymbolLink } from './SymbolLink';
 interface SimPerformancePanelProps {
   accountId: number | null;
   refreshToken: number;
+  /** 从「人机执行对比」钻取过来的标的：按该代码过滤运营明细 */
+  focusSymbol?: string | null;
+  /** 清除来自执行对比页签的标的过滤 */
+  onClearFocusSymbol?: () => void;
+  /** 跳转到「人机执行对比」页签（执行质量明细） */
+  onOpenExecution?: () => void;
 }
+
+const fmtBp = (value: number | null | undefined): string =>
+  value === null || value === undefined || Number.isNaN(value) ? '--' : value.toFixed(1);
+
+const fmtSeconds = (value: number | null | undefined): string =>
+  value === null || value === undefined || Number.isNaN(value) ? '--' : value.toFixed(1);
+
+const fmtRate = (value: number | null | undefined): string =>
+  value === null || value === undefined || Number.isNaN(value) ? '--' : `${(value * 100).toFixed(0)}%`;
 
 const DIRECTION_LABEL: Record<string, string> = {
   sell_first: '先高抛后低吸',
@@ -184,12 +200,19 @@ const t0ResultMeta = (record: SimT0Record): { label: string; color: string } => 
 
 type PerformanceDetailTab = 'positions' | 't0' | 'intervention' | 'manual';
 
-export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({ accountId, refreshToken }) => {
+export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({
+  accountId,
+  refreshToken,
+  focusSymbol = null,
+  onClearFocusSymbol,
+  onOpenExecution,
+}) => {
   const [curve, setCurve] = useState<SimEquityCurve | null>(null);
   const [performance, setPerformance] = useState<SimPerformance | null>(null);
   const [report, setReport] = useState<SimInterventionReport | null>(null);
   const [t0, setT0] = useState<SimT0Overview | null>(null);
   const [positions, setPositions] = useState<SimPosition[]>([]);
+  const [executionSummary, setExecutionSummary] = useState<SimExecutionComparison | null>(null);
   const [t0Status, setT0Status] = useState('');
   const [t0Symbol, setT0Symbol] = useState('');
   const [t0Date, setT0Date] = useState('');
@@ -227,6 +250,32 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({ accoun
       setBusy(false);
     }
   }, [accountId]);
+
+  // 执行质量摘要：与「人机执行对比」页签同源（30 天窗口）。
+  // 单独 try/catch：接口未部署或失败时静默隐藏摘要，不影响台帐主体。
+  useEffect(() => {
+    if (!accountId) {
+      setExecutionSummary(null);
+      return;
+    }
+    let cancelled = false;
+    void simApi
+      .executionComparison(accountId, { days: 30 })
+      .then((data) => {
+        if (!cancelled) setExecutionSummary(data);
+      })
+      .catch(() => {
+        if (!cancelled) setExecutionSummary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId, refreshToken]);
+
+  // 从执行对比钻取进来时，默认落到「人工记录」（按标的过滤后最有用的一栏）
+  useEffect(() => {
+    if (focusSymbol) setDetailTab('manual');
+  }, [focusSymbol]);
 
   /** 仅按筛选条件重查 T 流水（不重拉全量台帐） */
   const filterT0 = useCallback(async () => {
@@ -271,6 +320,23 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({ accoun
   const stats = useMemo(() => performance?.trades, [performance?.trades]);
   const t0Stats = t0?.stats;
   const t0Records = useMemo(() => t0?.records ?? [], [t0]);
+
+  // 从执行对比钻取过来的标的过滤（focusSymbol 为空即原样透出）
+  const visiblePositions = useMemo(
+    () => (focusSymbol ? positions.filter((item) => item.symbol === focusSymbol) : positions),
+    [focusSymbol, positions],
+  );
+  const visibleT0Records = useMemo(
+    () => (focusSymbol ? t0Records.filter((item) => item.symbol === focusSymbol) : t0Records),
+    [focusSymbol, t0Records],
+  );
+  const visibleManualItems = useMemo(
+    () =>
+      focusSymbol
+        ? (report?.items ?? []).filter((item) => item.symbol === focusSymbol)
+        : report?.items ?? [],
+    [focusSymbol, report?.items],
+  );
 
   const trendData = useMemo(
     () => buildSimTrendSeries(curve?.items ?? []),
@@ -412,6 +478,41 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({ accoun
             <div className="mt-1 text-sm font-medium leading-5 text-foreground">{health.advice}</div>
           </div>
         </div>
+
+        {executionSummary && executionSummary.totalOrders > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-border/55 bg-background/28 px-3 py-2 text-caption">
+            <span className="text-labelToken text-muted-text">人机执行对比（近 30 天）</span>
+            <span className="text-secondary-text">
+              中位滑点{' '}
+              <span className="font-mono text-foreground">
+                人工 {fmtBp(executionSummary.sources.manual.slippage.medianAbsBp)} / 自动{' '}
+                {fmtBp(executionSummary.sources.auto.slippage.medianAbsBp)}
+              </span>{' '}
+              bp
+            </span>
+            <span className="text-secondary-text">
+              中位效率{' '}
+              <span className="font-mono text-foreground">
+                人工 {fmtSeconds(executionSummary.sources.manual.latency.medianSeconds)} / 自动{' '}
+                {fmtSeconds(executionSummary.sources.auto.latency.medianSeconds)}
+              </span>{' '}
+              秒
+            </span>
+            <span className="text-secondary-text">
+              成功率{' '}
+              <span className="font-mono text-foreground">
+                人工 {fmtRate(executionSummary.sources.manual.status.fillRate)} / 自动{' '}
+                {fmtRate(executionSummary.sources.auto.status.fillRate)}
+              </span>
+            </span>
+            <span className="text-cyan">{executionSummary.verdict.overallLabel}</span>
+            {onOpenExecution && (
+              <Button size="sm" variant="ghost" className="ml-auto" onClick={onOpenExecution}>
+                <Activity className="h-3.5 w-3.5" /> 查看明细
+              </Button>
+            )}
+          </div>
+        )}
       </SimSection>
 
       <SimSection
@@ -541,6 +642,24 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({ accoun
           ) : null
         }
       >
+        {focusSymbol && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-caption">
+            <span className="rounded-md border border-cyan/30 bg-cyan/10 px-2 py-1 font-mono text-cyan">
+              已按 {focusSymbol} 过滤
+            </span>
+            <span className="text-secondary-text">下方持仓 / 做T / 人工记录只显示该标的</span>
+            {onClearFocusSymbol && (
+              <button
+                type="button"
+                onClick={onClearFocusSymbol}
+                className="text-secondary-text underline-offset-2 transition-colors hover:text-foreground hover:underline"
+              >
+                清除筛选
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="mb-3">
           <SimSegmentedControl<PerformanceDetailTab>
             label="运营明细分类"
@@ -558,11 +677,11 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({ accoun
         {detailTab === 'positions' ? (
           <DataTable
             head={['代码', '名称', '持仓', '可卖', '成本价', '现价', '市值', '浮动盈亏', '盈亏%']}
-            isEmpty={!positions.length}
-            empty="当前无持仓"
+            isEmpty={!visiblePositions.length}
+            empty={focusSymbol ? `${focusSymbol} 当前无持仓` : '当前无持仓'}
             minWidthClass="min-w-[860px]"
           >
-            {positions.map((item) => (
+            {visiblePositions.map((item) => (
               <Row key={item.id}>
                 <Cell><SymbolLink code={item.symbol} name={item.name} /></Cell>
                 <Cell className="text-secondary-text">{item.name}</Cell>
@@ -635,11 +754,11 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({ accoun
             </div>
             <DataTable
               head={['交易日', '代码', '名称', '方向', '开腿', '平腿', '价差%', '费用', '做T盈亏', '结果', '备注']}
-              isEmpty={!t0Records.length}
+              isEmpty={!visibleT0Records.length}
               empty="暂无做T记录，需先在「自动量化操盘」中开启自动做T"
               minWidthClass="min-w-[1080px]"
             >
-              {t0Records.map((item) => {
+              {visibleT0Records.map((item) => {
                 const meta = t0ResultMeta(item);
                 return (
                   <Row key={item.id}>
@@ -699,11 +818,11 @@ export const SimPerformancePanel: React.FC<SimPerformancePanelProps> = ({ accoun
         {detailTab === 'manual' ? (
           <DataTable
             head={['时间', '代码', '方向', '数量', '成交价', '已实现盈亏', '状态', '备注']}
-            isEmpty={!report?.items?.length}
-            empty="暂无人工操作，撤单与人工委托都会留痕"
+            isEmpty={!visibleManualItems.length}
+            empty={focusSymbol ? `${focusSymbol} 暂无人工操作` : '暂无人工操作，撤单与人工委托都会留痕'}
             minWidthClass="min-w-[820px]"
           >
-            {(report?.items ?? []).map((item) => (
+            {visibleManualItems.map((item) => (
               <Row key={item.id}>
                 <Cell className="text-secondary-text">{formatDateTime(item.createdAt)}</Cell>
                 <Cell><SymbolLink code={item.symbol} name={item.name} showConsole={false} /></Cell>

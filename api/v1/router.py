@@ -69,6 +69,7 @@ from api.v1.endpoints import (
     shadow_trading,
     short_term_review,
     sim,
+    sim_execution,
     stock_categories,
     stocks,
     system_cache,
@@ -224,6 +225,12 @@ router.include_router(
 
 router.include_router(
     sim.router,
+    prefix="/sim",
+    tags=["Sim Trading"],
+)
+
+router.include_router(
+    sim_execution.router,
     prefix="/sim",
     tags=["Sim Trading"],
 )

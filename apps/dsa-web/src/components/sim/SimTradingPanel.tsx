@@ -7,9 +7,7 @@ import { jiayiScoreApi } from '../../api/jiayiScore';
 import { Button } from '../common/Button';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { InlineAlert } from '../common/InlineAlert';
-import { Input } from '../common/Input';
 import { JiayiPredictionLine, JiayiRoeCell, JiayiScoreCard } from '../common/JiayiScoreCard';
-import { Select } from '../common/Select';
 import { formatDateTime, formatNumber } from '../../utils/format';
 import type { SimOrder, SimPosition, SimTrade } from '../../types/sim';
 import {
@@ -25,6 +23,7 @@ import {
   type SimSegmentItem,
 } from './shared';
 import { SymbolLink } from './SymbolLink';
+import { ManualOrderTicket } from './ManualOrderTicket';
 
 interface SimTradingPanelProps {
   accountId: number | null;
@@ -33,7 +32,13 @@ interface SimTradingPanelProps {
 }
 
 type TradeRecordTab = 'positions' | 'orders' | 'trades';
-const QUANTITY_PRESETS = [100, 200, 500, 1000];
+
+/** 秒数 → mm:ss（撤销建仓窗口倒计时）。 */
+const formatCountdown = (seconds: number): string => {
+  const mm = String(Math.floor(seconds / 60)).padStart(2, '0');
+  const ss = String(seconds % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+};
 
 export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, accountName, onChanged }) => {
   const [positions, setPositions] = useState<SimPosition[]>([]);
@@ -50,6 +55,36 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [recordTab, setRecordTab] = useState<TradeRecordTab>('positions');
+  // 撤销建仓窗口倒计时：仅当存在可撤销的人工买入建仓单时开启秒级定时器
+  const [now, setNow] = useState(() => Date.now());
+  const hasUndoWindow = orders.some(
+    (item) =>
+      item.source === 'manual' &&
+      item.side === 'buy' &&
+      item.status === 'filled' &&
+      item.manualUndoEligible === true,
+  );
+  useEffect(() => {
+    if (!hasUndoWindow) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasUndoWindow]);
+
+  /** 剩余可撤销秒数：非窗口内或已到点返回 null（到点自动隐藏按钮）。 */
+  const manualUndoRemaining = (item: SimOrder): number | null => {
+    if (
+      item.source !== 'manual' ||
+      item.side !== 'buy' ||
+      item.status !== 'filled' ||
+      item.manualUndoEligible !== true
+    ) {
+      return null;
+    }
+    const deadline = item.manualUndoDeadline ? Date.parse(item.manualUndoDeadline) : NaN;
+    if (!Number.isFinite(deadline)) return null;
+    const remaining = Math.floor((deadline - now) / 1000);
+    return remaining > 0 ? remaining : null;
+  };
 
   const load = useCallback(async () => {
     if (!accountId) {
@@ -189,91 +224,48 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
         icon={ArrowLeftRight}
         tone="primary"
       >
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-          <Input label="标的代码" value={symbol} onChange={(event) => setSymbol(event.target.value.trim())} />
-          <Select
-            label="方向"
-            value={side}
-            onChange={(value) => setSide(value as 'buy' | 'sell')}
-            options={[
-              { value: 'buy', label: '买入' },
-              { value: 'sell', label: '卖出' },
-            ]}
-          />
-          <Select
-            label="委托类型"
-            value={orderType}
-            onChange={(value) => setOrderType(value as 'market' | 'limit')}
-            options={[
-              { value: 'market', label: '市价' },
-              { value: 'limit', label: '限价' },
-            ]}
-          />
-          <Input
-            label="数量（股）"
-            type="number"
-            min="1"
-            step="100"
-            value={quantity}
-            onChange={(event) => setQuantity(event.target.value)}
-          />
-          <Input
-            label="限价（限价单必填）"
-            type="number"
-            min="0"
-            step="0.01"
-            value={limitPrice}
-            onChange={(event) => setLimitPrice(event.target.value)}
-            disabled={orderType !== 'limit'}
-          />
-          <Input label="理由（可选）" value={reason} onChange={(event) => setReason(event.target.value)} />
-        </div>
-
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-caption text-muted-text">快捷数量</span>
-          {QUANTITY_PRESETS.map((item) => (
-            <Button
-              key={item}
-              size="xsm"
-              variant="ghost"
-              onClick={() => setQuantity(String(item))}
-            >
-              {item} 股
-            </Button>
-          ))}
-        </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Button
-            onClick={() => {
-              const qty = Number(quantity);
-              if (!symbol) {
-                setError('请填写标的代码');
-                return;
-              }
-              if (!Number.isFinite(qty) || qty <= 0) {
-                setError('数量必须大于 0');
-                return;
-              }
-              setError(null);
-              setPending({
-                symbol,
-                side,
-                orderType,
-                quantity: qty,
-                limitPrice: Number(limitPrice) || 0,
-                reason,
-              });
-            }}
-          >
-            提交{side === 'buy' ? '买入' : '卖出'}委托
-          </Button>
+        <ManualOrderTicket
+          accountId={accountId}
+          symbol={symbol}
+          onSymbolChange={setSymbol}
+          side={side}
+          onSideChange={setSide}
+          orderType={orderType}
+          onOrderTypeChange={setOrderType}
+          quantity={quantity}
+          onQuantityChange={setQuantity}
+          limitPrice={limitPrice}
+          onLimitPriceChange={setLimitPrice}
+          reason={reason}
+          onReasonChange={setReason}
+          positions={positions}
+          onSubmit={() => {
+            const qty = Number(quantity);
+            if (!symbol) {
+              setError('请填写标的代码');
+              return;
+            }
+            if (!Number.isFinite(qty) || qty <= 0) {
+              setError('数量必须大于 0');
+              return;
+            }
+            setError(null);
+            setPending({
+              symbol,
+              side,
+              orderType,
+              quantity: qty,
+              limitPrice: Number(limitPrice) || 0,
+              reason,
+            });
+          }}
+        >
           <Button variant="secondary" onClick={() => void settle()} disabled={busy}>
             撮合挂单
           </Button>
           <span className="text-xs text-secondary-text">账户：{accountName}</span>
           <span className="text-xs text-muted-text">市价单按最新行情成交，限价单未达价则挂起等待</span>
-        </div>
+        </ManualOrderTicket>
       </SimSection>
 
       <SimSection
@@ -386,29 +378,58 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
             empty="暂无委托，人工和自动委托会统一显示在这里"
             minWidthClass="min-w-[980px]"
           >
-            {orders.map((item) => (
-              <Row key={item.id}>
-                <Cell className="text-secondary-text">{formatDateTime(item.createdAt)}</Cell>
-                <Cell><SourceTag source={item.source} /></Cell>
-                <Cell><SymbolLink code={item.symbol} name={item.name} /></Cell>
-                <Cell><SideTag side={item.side} /></Cell>
-                <Cell>{item.orderType === 'limit' ? '限价' : '市价'}</Cell>
-                <Cell>{item.quantity}</Cell>
-                <Cell>{item.quantityFilled ? formatNumber(item.avgFillPrice) : '-'}</Cell>
-                <Cell>{formatNumber(item.fee)}</Cell>
-                <Cell><OrderStatusTag status={item.status} /></Cell>
-                <Cell className="max-w-[240px] truncate text-secondary-text">
-                  {item.status === 'rejected' || item.status === 'pending' ? (item.errorMessage || item.reason) : item.reason}
-                </Cell>
-                <Cell>
-                  {item.status === 'pending' || item.status === 'partially_filled' ? (
-                    <Button size="xsm" variant="danger-subtle" onClick={() => void cancelOrder(item.id)}>
-                      撤单
-                    </Button>
-                  ) : null}
-                </Cell>
-              </Row>
-            ))}
+            {orders.map((item) => {
+              const undoRemaining = manualUndoRemaining(item);
+              return (
+                <Row key={item.id}>
+                  <Cell className="text-secondary-text">{formatDateTime(item.createdAt)}</Cell>
+                  <Cell><SourceTag source={item.source} /></Cell>
+                  <Cell><SymbolLink code={item.symbol} name={item.name} /></Cell>
+                  <Cell><SideTag side={item.side} /></Cell>
+                  <Cell>{item.orderType === 'limit' ? '限价' : '市价'}</Cell>
+                  <Cell>{item.quantity}</Cell>
+                  <Cell>{item.quantityFilled ? formatNumber(item.avgFillPrice) : '-'}</Cell>
+                  <Cell>{formatNumber(item.fee)}</Cell>
+                  <Cell>
+                    <div className="flex items-center gap-1.5">
+                      <OrderStatusTag status={item.status} />
+                      {item.undoReverted ? (
+                        <span className="text-caption text-warning" title={item.undoDetail || undefined}>
+                          已撤销建仓
+                        </span>
+                      ) : null}
+                    </div>
+                  </Cell>
+                  <Cell className="max-w-[240px] truncate text-secondary-text">
+                    {item.undoReverted ? (
+                      <span className="text-warning" title={item.undoDetail || item.reason}>
+                        {item.undoDetail || item.reason}
+                      </span>
+                    ) : item.status === 'rejected' || item.status === 'pending' ? (
+                      item.errorMessage || item.reason
+                    ) : (
+                      item.reason
+                    )}
+                  </Cell>
+                  <Cell>
+                    {item.status === 'pending' || item.status === 'partially_filled' ? (
+                      <Button size="xsm" variant="danger-subtle" onClick={() => void cancelOrder(item.id)}>
+                        撤单
+                      </Button>
+                    ) : undoRemaining !== null ? (
+                      <div className="flex items-center gap-1.5">
+                        <Button size="xsm" variant="danger-subtle" onClick={() => void cancelOrder(item.id)}>
+                          撤销建仓
+                        </Button>
+                        <span className="font-mono text-caption tabular-nums text-secondary-text">
+                          {formatCountdown(undoRemaining)}
+                        </span>
+                      </div>
+                    ) : null}
+                  </Cell>
+                </Row>
+              );
+            })}
           </DataTable>
         ) : null}
 

@@ -78,6 +78,7 @@ const CASH_EVENT_LABEL: Record<string, string> = {
   freeze: '买入冻结',
   unfreeze: '冻结释放',
   buy: '买入',
+  undo_buy: '撤销建仓',
   sell: '卖出',
   fee: '费用',
   adjust: '调整',
