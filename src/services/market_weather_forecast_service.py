@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -67,6 +68,31 @@ DIMENSION_LABELS: Dict[str, str] = {
 DIRECTION_THRESHOLD = 0.12
 #: 方向概率的展开斜率（综合分越大，偏多概率越高）
 PROBABILITY_SCALE = 1.6
+
+#: 方向概率的「温度」（>1 = 向均匀分布回落，抑制过度自信）。
+#: 为什么需要（2026-10-15 口径审计）：综合分是有界评分（|composite| 通常 ≤0.5），
+#: 而 PROBABILITY_SCALE=1.6 的线性展开没有任何实测依据，于是 composite=−0.27 就把
+#: 「上涨概率」压到 4.3%、composite=−0.5 时低到 1% 量级——**等权全市场收涨比例**在
+#: 实测样本里从未低于 17.6%（近 5 个交易日区间 0.176~0.544），4% 这种断言不可信；
+#: 它还会被当个股先验、并直接显示在首页预报块上。温度缩放是抑制过度自信的标准做法，
+#: 且保持概率排序不变。默认 2.0 = 把 4.3% 抬回 13%、69% 压到 41% 一线（可用
+#: ``MARKET_PROB_TEMPERATURE=1`` 回滚到旧口径，或用台账逐日核对后再调）。
+MARKET_PROB_TEMPERATURE = float(os.getenv("MARKET_PROB_TEMPERATURE", "2.0") or 2.0)
+
+
+def _apply_probability_temperature(probs: Dict[str, float]) -> Dict[str, float]:
+    """对方向概率做温度缩放 p' ∝ p^(1/T) 后归一（T≤1 时原样返回）。"""
+    temp = MARKET_PROB_TEMPERATURE
+    if not (temp > 1.0):
+        return probs
+    try:
+        scaled = {k: max(0.0, float(v)) ** (1.0 / temp) for k, v in probs.items()}
+        total = sum(scaled.values())
+        if total <= 0:
+            return probs
+        return {k: round(v / total, 4) for k, v in scaled.items()}
+    except Exception:  # noqa: BLE001 - 概率缩放失败不得影响预报
+        return probs
 #: 波动区间半宽（%）的下限 / 上限，以及方向漂移的上限
 BAND_FLOOR_PCT = 0.35
 BAND_CEIL_PCT = 3.20
@@ -664,6 +690,9 @@ def _compose_direction(dimensions: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         "flat": round(raw_flat / total, 4),
         "down": round(raw_down / total, 4),
     }
+    # 抑制过度自信：线性展开的极端概率（如 up=4%）在实测的等权全市场收涨比例
+    # （0.176~0.544）面前站不住脚，且会被当个股先验与对外显示（见 MARKET_PROB_TEMPERATURE）。
+    probabilities = _apply_probability_temperature(probabilities)
 
     completeness = len(available) / max(len(DIMENSION_WEIGHTS), 1)
     confidence_score = _clamp(0.55 * completeness + 0.45 * min(1.0, abs(composite) / 0.35), 0.0, 1.0)
@@ -1336,6 +1365,17 @@ class MarketWeatherForecastService:
             }
         else:
             forecast["target_status"] = _target_status(forecast.get("target_trade_date"))
+        # 留存 + 回填（2026-10-15）：把「当时预测了什么」固化进台账，并在目标日收盘后
+        # 回填等权全市场的真实结果——大盘概率此前**无任何历史记录**，正因为如此，
+        # 「先验准不准」只能靠印象，也就没法校准它给个股当先验。失败一律不影响预报本身。
+        try:
+            from src.services import market_forecast_ledger as mfl
+
+            if mfl.is_enabled():
+                mfl.record_forecast(forecast)
+                mfl.verify_pending()
+        except Exception as exc:  # noqa: BLE001 - 台账不可用不影响预报
+            logger.info("[WeatherForecast] 台账留存/回填跳过: %s", exc)
         with self._cache_lock:
             self._cache["data"] = forecast
             self._cache["at"] = time.time()

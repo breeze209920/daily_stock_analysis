@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -148,3 +149,109 @@ def calibrate_probability(prob: float, score: Optional[float] = None,
         return min(0.99, max(0.01, out))
     except Exception:  # noqa: BLE001 - fail-open
         return float(prob)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 市场条件概率（次日收涨概率的第二层）
+# ─────────────────────────────────────────────────────────────────────────────
+# 为什么要有这一层（2026-10-15 台账实测）：
+#   逐日「收涨比例」在这几个交易日里从 0.176 摆到 0.544（差 3.1 倍）——**日间市场状态
+#   才是主方差来源**；而个股自身的量（预测涨跌幅/σ）在同一日内只有很弱的判别力
+#   （日间相关系数 0.00~0.15）。用「当日实际收涨比例」当先验做上限测算，Brier 可到
+#   0.146，而单股口径为 0.218 —— 空间就在市场层。
+# 但注意：**「上一交易日的收涨比例」作为先验是反预测的**（实测 Brier 0.281，比单股口径
+#   更差，因为这些日子在 上/下/上 之间翻转）。所以先验必须来自真正的次日大盘预报
+#   （market_weather_forecast_service 的口径），而不是市场惯性。
+_PRIOR_TTL_SECONDS = float(os.getenv("NEXT_DAY_MARKET_PRIOR_TTL_SECONDS", "1800") or 1800)
+_prior_cache: Dict[str, Any] = {"at": 0.0, "key": "", "value": None, "warm": 0.0}
+_prior_lock = threading.Lock()
+_prior_thread: Optional[threading.Thread] = None
+
+
+def combine_with_market_prior(
+    stock_prob: float, market_prior: Optional[float]
+) -> float:
+    """把「个股自身概率」与「市场先验概率」合成为一个条件概率（对数几率相加）。
+
+    口径：把两个来源都当作对「次日收涨」的独立证据，在 log-odds 空间相加：
+
+        p = sigmoid( logit(prior) + z_stock )，其中 z_stock = Φ⁻¹(p_stock)
+
+    - ``market_prior`` 为空时返回原概率（与旧口径完全一致，可回滚）；
+    - 不做参数拟合：实测「个股信号斜率」在含先验时被拟合到 0（不稳定），
+      故采用无参数形式；先验本身的增益由台账逐日技巧分决定是否启用。
+    """
+    p = min(max(float(stock_prob), 0.01), 0.99)
+    if market_prior is None:
+        return p
+    prior = min(max(float(market_prior), 0.01), 0.99)
+    z_stock = math.log(p / (1.0 - p))
+    z_prior = math.log(prior / (1.0 - prior))
+    combined = z_prior + z_stock
+    out = 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, combined))))
+    return min(0.99, max(0.01, out))
+
+
+def _fetch_market_prior() -> Optional[Dict[str, Any]]:
+    """真正去取先验（可能耗时数秒），只由后台预热线程调用。"""
+    try:
+        from src.services.market_weather_forecast_service import (
+            get_market_weather_forecast_service,
+        )
+
+        data = get_market_weather_forecast_service().get_next_day_forecast()
+        direction = (data or {}).get("direction") or {}
+        up = (direction.get("probabilities") or {}).get("up")
+        if up is None:
+            return None
+        return {
+            "prob_up": round(float(up), 4),
+            "target_trade_date": (data or {}).get("target_trade_date"),
+            "composite_score": direction.get("composite_score"),
+            "confidence": direction.get("confidence"),
+            "source": "market_weather_forecast",
+        }
+    except Exception:  # noqa: BLE001 - 先验不可用不得影响个股预测
+        return None
+
+
+def market_prior_up(*, use_cache: bool = True) -> Optional[Dict[str, Any]]:
+    """取「下一个交易日大盘收涨」的市场先验；**永不阻塞调用方**（fail-open）。
+
+    来源是仓库自己的次日大盘预报（``market_weather_forecast_service``）的
+    ``direction.probabilities.up``。注意口径差异：那是**指数级**方向概率，
+    用作「全体个股收涨比例」的先验属近似，必须先用台账逐日核对（见
+    ``scripts/audit_next_day_probability.py``）再决定是否让它进入概率数值。
+
+    性能约定：大盘预报冷启动要数秒，而本函数在个股预测热路径上被调用，
+    因此**只读缓存、必要时丢一个后台线程去预热**——本次取不到就返回 None，
+    调用方按「没有先验」处理，绝不阻塞请求。
+    """
+    global _prior_thread
+    import time
+
+    now = time.monotonic()
+    cached = _prior_cache["value"]
+    if use_cache and cached is not None and now - float(_prior_cache["at"]) < _PRIOR_TTL_SECONDS:
+        return cached
+
+    with _prior_lock:
+        running = _prior_thread is not None and _prior_thread.is_alive()
+        if not running:
+            def _worker() -> None:
+                try:
+                    value = _fetch_market_prior()
+                except Exception:  # noqa: BLE001 - 预热线程任何异常都等价于「先验不可用」
+                    value = None
+                with _prior_lock:
+                    _prior_cache.update({
+                        "at": time.monotonic(),
+                        "key": str((value or {}).get("target_trade_date") or ""),
+                        "value": value,
+                        "warm": time.monotonic(),
+                    })
+
+            _prior_thread = threading.Thread(
+                target=_worker, name="next-day-market-prior", daemon=True)
+            _prior_thread.start()
+    return cached

@@ -497,3 +497,56 @@ def test_collect_inputs_marks_capital_missing_as_main_margin_dragon(monkeypatch)
     inputs = MarketWeatherForecastService.collect_inputs(service, now=datetime(2026, 10, 15, 9, 30))
 
     assert "资金流向（主力/两融/龙虎榜）" in inputs.missing
+
+
+# ----------------------------------------------------------------------
+# 方向概率的温度缩放（抑制过度自信）
+# ----------------------------------------------------------------------
+
+
+def test_probability_temperature_softens_extremes_keeps_order():
+    """线性展开出的极端概率必须被拉回可辩护区间，且排序与归一化不变。"""
+    import src.services.market_weather_forecast_service as mkt
+
+    raw = {"up": 0.0433, "flat": 0.5411, "down": 0.4155}
+    out = mkt._apply_probability_temperature(dict(raw))
+
+    # 每个概率各自四舍五入到 4 位小数，故归一化只保证到 1e-3 量级（与原实现一致）
+    assert sum(out.values()) == pytest.approx(1.0, abs=1e-3)
+    assert out["up"] > raw["up"] * 2          # 4.3% 这种断言站不住脚
+    assert out["down"] > out["up"]             # 排序保持（偏空）
+    assert out["flat"] > out["down"]
+    # 极端情形：不再宣称 93% 的确定性
+    extreme = mkt._apply_probability_temperature({"up": 0.02, "flat": 0.05, "down": 0.93})
+    assert extreme["down"] < 0.80
+
+
+def test_probability_temperature_one_is_rollback(monkeypatch):
+    """T=1 时必须逐位返回原值（回滚口径）。"""
+    import src.services.market_weather_forecast_service as mkt
+
+    monkeypatch.setattr(mkt, "MARKET_PROB_TEMPERATURE", 1.0)
+    raw = {"up": 0.0433, "flat": 0.5411, "down": 0.4155}
+    assert mkt._apply_probability_temperature(dict(raw)) == raw
+
+
+def test_direction_probabilities_are_temperature_scaled():
+    """端到端：偏空综合分下的上涨概率不再是 4% 量级。"""
+    inputs = ForecastInputs(
+        anchor_trade_date="2026-10-14",
+        target_trade_date="2026-10-15",
+        market_history=_history([-1.2, -0.8, -1.5, -2.0, -1.1]),
+        index=None,
+        capital=None,
+        sentiment=None,
+        global_snapshot=None,
+        as_of=AS_OF,
+        missing=[],
+        notes=[],
+    )
+    forecast = build_next_day_forecast(inputs)
+    probs = forecast["direction"]["probabilities"]
+    if probs.get("up") is None:
+        pytest.skip("该输入未产生方向概率（数据不足）")
+    assert sum(probs.values()) == pytest.approx(1.0, abs=1e-3)
+    assert probs["up"] >= 0.10, probs

@@ -543,6 +543,44 @@ def _load_fundamentals(codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
 
 _NAME_CACHE: Dict[str, Any] = {"at": 0.0, "names": {}}
 
+#: 高/低幅度校准系数（2026-10-15 台账实测拟合；1.0 = 不收缩，可回滚）。
+#: 复现与再拟合见 ``scripts/tune_next_day_calibration.py``；证据摘要见
+#: ``_finalize_display_prices`` 的说明与 ``.claude/reviews`` 下的调优报告。
+NEXT_DAY_HIGH_SHRINK = 0.8
+NEXT_DAY_LOW_SHRINK = 0.7
+
+#: 幅度校准是否**只对引擎档**生效（2026-10-15 分层实测）。
+#: 按来源分层看（`scripts/tune_next_day_calibration.py --tier`）：
+#:   engine（n=6066）：高/低收缩都改善——high k=0.8 时 MAPE 1.572→1.453、k=0.4 最优；
+#:                     low k=0.6~0.8 时 1.902→1.464~1.570；
+#:   kronos（n=186）：**方向相反**——high 最优 k=1.2（放大），k=0.8 反而变差 4.499 vs 4.347；
+#:                    low 最优 k=1.0，k=0.8 变差 4.032 vs 3.979。
+#: 即：这套系数是**引擎档的性质**，套到 Kronos 档会伤害它。故默认只对引擎档收缩，
+#: 面板档保持原值；如需强制统一（例如日后按新证据重拟合），用
+#: ``JIAYI_BAND_CALIBRATION_SCOPE=all``。
+NEXT_DAY_BAND_SCOPE_ALL = (
+    (os.getenv("JIAYI_BAND_CALIBRATION_SCOPE", "engine") or "engine").strip().lower() == "all"
+)
+
+#: 「次日收涨概率」进入预测面得分的权重。
+#: 2026-10-15 默认置 0：该字段在此前（引擎/确定性档）恒为 50%，这一项的实际贡献一直是 0；
+#: 概率口径修复后才真正会动，但台账实测其判别力仍弱于「当日基准率」
+#: （Brier 0.219 vs 0.148，见 scripts/audit_next_day_probability.py），
+#: 因此保持 0 权重——既不放大噪声，也不改变既有四价链路；等逐日样本足够、
+#: 样本外技巧分为正后再开启（用环境变量 ``NEXT_DAY_PROB_SCORE_WEIGHT`` 打开）。
+NEXT_DAY_PROB_SCORE_WEIGHT = float(os.getenv("NEXT_DAY_PROB_SCORE_WEIGHT", "0") or 0.0)
+
+
+def _band_shrink(name: str, default: float) -> float:
+    """读取高/低收缩系数：非法值回退默认，并夹到 [0, 1]（>1 属放大，不在本次校准范围）。"""
+    try:
+        value = float(os.getenv(name, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+    if value != value:  # NaN
+        return default
+    return max(0.0, min(1.0, value))
+
 
 def _cached_universe_name(code: str, ttl_seconds: float = 600.0) -> str:
     """量化快照里的股票名（带进程级缓存，用于 ST 涨跌停口径判定）。"""
@@ -568,8 +606,9 @@ def _finalize_display_prices(
     *,
     prev_close: Optional[float] = None,
     name: str = "",
+    band_calibration: bool = True,
 ) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float]]:
-    """四价"出库前"的最后一道精度护栏：tick 网格 / 涨跌停包络 / 高低包络。
+    """四价"出库前"的最后一道精度护栏：tick 网格 / 高低收缩 / 涨跌停包络 / 高低包络。
 
     为什么要有这一层（2026-10-15 精度审计）：``next_day_*`` 虽然做过吸附与区间裁剪，但
     (1) 吸附实现曾是半偶舍入（见 ``service._snap_to_tick`` 的修正说明）；
@@ -577,6 +616,18 @@ def _finalize_display_prices(
     (3) 引擎档拿不到 ``next_day_*`` 时会回退到模型原始值，完全未吸附。
     把三道约束收敛到一处，任何来源的四价都要过一遍；任一价格非法时原样返回，
     由上层按"预测缺失"处理（不臆造）。
+
+    2026-10-15 幅度校准（证据见 ``scripts/tune_next_day_calibration.py``，6359 条已核对
+    台账四价、按目标日与两个 cohort 双向切分验证）：高/低是**极值**，模型倾向把日内幅度
+    打满，把预测高低点按系数向昨收收缩后样本外 MAPE 反而更低——
+    低点 1.99%→1.59%（-20%）、高点 1.70%→1.60%（-6%），且低点"买不进"（预测低点永远
+    够不到）的比例同步下降。开盘/收盘**不收缩**：两个 cohort 的最优系数互相矛盾
+    （0.4 与 1.0），误差由日级 regime 偏差主导，4 个交易日不足以稳定拟合。
+    系数可用环境变量回滚（``KRONOS_NEXT_DAY_HIGH_SHRINK`` / ``..._LOW_SHRINK``）。
+
+    ``band_calibration=False`` 时跳过收缩（其余吸附/裁剪/包络照旧）：**面板档必须传 False**
+    ——按来源分层实测，Kronos 档的最优方向与引擎档相反（high 最优 k=1.2、low 最优 k=1.0），
+    把引擎档系数套上去会让它变差（high 4.347→4.499、low 3.979→4.032）。
     """
     try:
         floats = [float(open_), float(high), float(low), float(close)]
@@ -590,6 +641,17 @@ def _finalize_display_prices(
 
     tick = _tick_size_for(code)
     snapped = [_snap_to_tick(v, tick) for v in floats]
+
+    # 幅度校准：高/低向昨收收缩（k=1.0 即完全不收缩，可回滚）。
+    # 只在支持的来源上做（见上方分层证据）：面板档传 band_calibration=False 跳过。
+    if band_calibration and isinstance(prev_close, (int, float)) and float(prev_close) > 0:
+        anchor = float(prev_close)
+        k_high = _band_shrink("KRONOS_NEXT_DAY_HIGH_SHRINK", NEXT_DAY_HIGH_SHRINK)
+        k_low = _band_shrink("KRONOS_NEXT_DAY_LOW_SHRINK", NEXT_DAY_LOW_SHRINK)
+        if k_high != 1.0:
+            snapped[1] = _snap_to_tick(anchor + k_high * (snapped[1] - anchor), tick)
+        if k_low != 1.0:
+            snapped[2] = _snap_to_tick(anchor + k_low * (snapped[2] - anchor), tick)
 
     resolved_name = name or _cached_universe_name(code)
     rate: Optional[float] = None
@@ -727,6 +789,8 @@ def predict_ohlc(
         display_low = _first(calibrated_low, path_raw_low, model_raw_low)
         display_close = _first(calibrated_close, path_raw_close, model_raw_close)
         # 最后一道精度护栏：半值向上 tick 吸附 + 板块涨跌停裁剪 + OHLC 物理一致。
+        # 幅度校准只对引擎档生效：面板档（Kronos 采样路径）的最优方向与引擎相反，
+        # 套用同样的收缩系数会让它变差（见 NEXT_DAY_BAND_SCOPE_ALL 的分层实测）。
         display_open, display_high, display_low, display_close = _finalize_display_prices(
             code,
             display_open,
@@ -734,6 +798,7 @@ def predict_ohlc(
             display_low,
             display_close,
             prev_close=_num("last_close"),
+            band_calibration=(source != "panel") or NEXT_DAY_BAND_SCOPE_ALL,
         )
     prev_close = _num("last_close")
     display_change_pct = (
@@ -767,6 +832,10 @@ def predict_ohlc(
         "prev_close": prev_close,
         "confidence": summary.get("next_day_confidence"),
         "prob_up": _num("next_day_prob_up"),
+        # 概率口径留痕：sample-frequency = 采样频率；model-band = 模型自身区间口径
+        # （无采样样本时按 Φ(涨跌幅/σ) 计算，见 kronos.service._build_next_day_forecast）。
+        "prob_source": summary.get("next_day_prob_up_source"),
+        "prob_sigma_pct": _num("next_day_prob_sigma_pct"),
         "change_pct": round(display_change_pct, 2) if display_change_pct is not None else None,
         "source": source,
         # 透出 regime（连板数/波动档/板块），供融合层做 regime 基准选择。
@@ -878,9 +947,15 @@ def score_prediction(
         reasons.append(f"预测收于区间 {pos * 100:.0f}% 分位")
 
     prob_up = pred.get("prob_up")
-    if isinstance(prob_up, (int, float)):
-        score += (float(prob_up) - 50.0) * 0.15
-        reasons.append(f"预测上涨概率 {float(prob_up):.1f}%（1 日回测相关性≈0，仅作弱倾向）")
+    if isinstance(prob_up, (int, float)) and NEXT_DAY_PROB_SCORE_WEIGHT:
+        score += (float(prob_up) - 50.0) * NEXT_DAY_PROB_SCORE_WEIGHT
+        reasons.append(f"预测上涨概率 {float(prob_up):.1f}%（权重 {NEXT_DAY_PROB_SCORE_WEIGHT:g}）")
+    elif isinstance(prob_up, (int, float)):
+        # 只留痕不计分：口径已修复（不再是恒 50%），但样本外判别力尚未超过当日基准率。
+        reasons.append(
+            f"预测上涨概率 {float(prob_up):.1f}%（口径 {pred.get('prob_source') or '未知'}；"
+            "权重 0：样本外判别力未达基准率，仅留痕）"
+        )
 
     conf = pred.get("confidence")
     if isinstance(conf, (int, float)):

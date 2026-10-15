@@ -54,6 +54,7 @@ def _load_service_helpers() -> Dict[str, Any]:
         _prepare_history_df,
         _prob_up_series,
         _recent_intraday_amplitude_pct,
+        _theoretical_sigma_rel,
         _tick_size_for,
         resolve_market_for_timestamps,
     )
@@ -68,6 +69,7 @@ def _load_service_helpers() -> Dict[str, Any]:
         "timestamps": _make_trading_timestamps,
         "history": _prepare_history_df,
         "prob_up": _prob_up_series,
+        "sigma_rel": _theoretical_sigma_rel,
         "market": resolve_market_for_timestamps,
         "tick_size": _tick_size_for,
         "quality": analyze_prediction_quality,
@@ -246,7 +248,12 @@ def _format_output(
     pred_closes_arr = base_df["close"].to_numpy(dtype=float)
     turn_points = helpers["turn_points"](pred_closes_arr, last_close)
     prob_up_list = helpers["prob_up"](
-        None, pred_closes_arr, last_close, up_ratio=float(summary.get("up_ratio", 50.0))
+        None,
+        pred_closes_arr,
+        last_close,
+        up_ratio=float(summary.get("up_ratio", 50.0)),
+        # 与逐根置信区间同一口径的 σ（分数单位，故离散度的百分数要 /100）
+        sigma_rel=helpers["sigma_rel"](ewma_volatility, dispersion_pct / 100.0),
     )
 
     predicted_data: List[Dict[str, Any]] = []

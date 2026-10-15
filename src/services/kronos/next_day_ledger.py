@@ -46,6 +46,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
+from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger("KronosNextDayLedger")
 
@@ -130,6 +131,13 @@ CREATE TABLE IF NOT EXISTS next_day_forecasts (
     range_low     REAL, range_high REAL,
     range_risk    TEXT,
     engine_tier   TEXT,               -- 预测来源层级：kronos / engine(Tier2) / fallback(Tier3)
+    prob_up       REAL,               -- 次日收涨概率（%，口径见 prob_source）
+    prob_source   TEXT,               -- sample-frequency = 采样频率 / model-band = 模型自身区间口径
+    prob_sigma_pct REAL,              -- 该概率使用的单日相对 σ（%），供逐日核对与再校准
+    prob_market_prior REAL,           -- 次日大盘预报给出的市场先验概率（%），仅留痕
+    sample_high   REAL,               -- 样本分位口径的次日最高（采样档才有），仅留痕对照
+    sample_low    REAL,               -- 样本分位口径的次日最低（采样档才有），仅留痕对照
+    sample_band_n INTEGER,            -- 参与分位计算的采样路径条数
     actual_open   REAL, actual_high REAL, actual_low REAL, actual_close REAL,
     dev_open_pct  REAL, dev_high_pct REAL, dev_low_pct REAL, dev_close_pct REAL,
     dev_close_abs REAL,
@@ -178,6 +186,13 @@ _MIGRATION_COLUMNS = {
     "regime": "TEXT",
     "engine_tier": "TEXT",
     "unavailable_reason": "TEXT",
+    "prob_up": "REAL",
+    "prob_source": "TEXT",
+    "prob_sigma_pct": "REAL",
+    "prob_market_prior": "REAL",
+    "sample_high": "REAL",
+    "sample_low": "REAL",
+    "sample_band_n": "INTEGER",
 }
 
 
@@ -356,6 +371,16 @@ def record_forecast(
         _round(summary.get("next_day_range_high")),
         summary.get("next_day_range_risk"),
         (str(engine_tier).strip().lower() or None),
+        _round(summary.get("next_day_prob_up"), 2),
+        (str(summary.get("next_day_prob_up_source") or "").strip() or None),
+        _round(summary.get("next_day_prob_sigma_pct"), 3),
+        _round(summary.get("next_day_prob_market_prior"), 2),
+        _round(summary.get("next_day_sample_high"), 3),
+        _round(summary.get("next_day_sample_low"), 3),
+        (
+            int(summary["next_day_sample_band_n"])
+            if summary.get("next_day_sample_band_n") is not None else None
+        ),
         now,
     )
 
@@ -372,8 +397,10 @@ def record_forecast(
                 model_raw_physical_invalid, model_raw_limit_clipped,
                 model_raw_gap_pct, model_raw_amplitude_pct, model_raw_first_bar_dispersion_pct,
                 consensus_score, path_calibration_factor, regime,
-                confidence, range_low, range_high, range_risk, engine_tier, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                confidence, range_low, range_high, range_risk, engine_tier,
+                prob_up, prob_source, prob_sigma_pct, prob_market_prior,
+                sample_high, sample_low, sample_band_n, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             row,
         )
@@ -401,7 +428,7 @@ def _load_actual_from_warehouse(code: str, target_day: str) -> Optional[Dict[str
     try:
         import duckdb
 
-        con = duckdb.connect(str(path), read_only=True)
+        con = open_duckdb_readonly(str(path))
         try:
             df = con.execute(
                 "SELECT open, high, low, close FROM daily_bars "
@@ -517,7 +544,7 @@ def _warehouse_code_sets(days: List[str]) -> Optional[tuple[set, Dict[str, set]]
     try:
         import duckdb
 
-        con = duckdb.connect(str(path), read_only=True)
+        con = open_duckdb_readonly(str(path))
         try:
             all_codes = {str(r[0]) for r in con.execute("SELECT DISTINCT code FROM daily_bars").fetchall()}
             per_day: Dict[str, set] = {}
@@ -1125,6 +1152,9 @@ _CSV_COLUMNS = [
     "model_raw_gap_pct", "model_raw_amplitude_pct", "model_raw_first_bar_dispersion_pct",
     "consensus_score", "path_calibration_factor", "regime",
     "shrink_k", "confidence",
+    "prob_up", "prob_source", "prob_sigma_pct",
+    "prob_market_prior",
+    "sample_high", "sample_low", "sample_band_n",
     "range_low", "range_high", "range_risk",
     "actual_open", "actual_high", "actual_low", "actual_close",
     "dev_open_pct", "dev_high_pct", "dev_low_pct", "dev_close_pct", "dev_close_abs",
@@ -1238,7 +1268,7 @@ def warehouse_bar_count(day: Optional[str]) -> Optional[int]:
     try:
         import duckdb
 
-        con = duckdb.connect(str(path), read_only=True)
+        con = open_duckdb_readonly(str(path))
         try:
             row = con.execute(
                 "SELECT count(*) FROM daily_bars WHERE CAST(trade_date AS VARCHAR) = ?", [str(day)]
@@ -1331,7 +1361,7 @@ def _market_codes(*, limit: int = 0, min_amount_yi: float = 0.0) -> List[str]:
     try:
         import duckdb
 
-        con = duckdb.connect(str(path), read_only=True)
+        con = open_duckdb_readonly(str(path))
         try:
             latest = con.execute("SELECT max(trade_date) FROM daily_bars").fetchone()[0]
             if latest is None:

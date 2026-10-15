@@ -12,17 +12,19 @@ Kronos K 线预测服务
 
 import copy
 import logging
+import math
 import os
 import threading
 import time
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, NamedTuple, Optional
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
 from src.core.price_limit import clip_interval_to_price_limits
+from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger(__name__)
 
@@ -450,6 +452,368 @@ def _seed_prediction_rng(*parts: Any) -> int:
     return seed
 
 
+def _run_inference(
+    *,
+    predictor: Any,
+    lock: Any,
+    stock_code: str,
+    last_ts: Any,
+    x_df: pd.DataFrame,
+    x_timestamp: Any,
+    y_timestamp: Any,
+    pred_len: int,
+    temperature: float,
+    top_p: float,
+    sample_count: int,
+) -> tuple[pd.DataFrame, Optional[np.ndarray], Optional[np.ndarray],
+           Optional[np.ndarray], Optional[pd.Series]]:
+    """执行模型推理（单采样 / 集成采样），返回点预测路径与样本不确定度。
+
+    2026-10-15 从 ``forecast_klines``（当时 763 行）里抽出：这一段是整个「取数 → 推理 →
+    收缩/锚定 → 四价 → 区间 → 概率」链路里唯一接触模型的部分，抽出来之后
+    「输入什么、拿回什么」一目了然，函数体不再混杂特征构造与时间戳生成。
+
+    Returns:
+        ``(pred_df, samples_close, samples_highs, samples_lows, sample_std_pct_series)``
+        —— 单采样时后四项均为 None。
+
+    Notes:
+        · 样本量 >1 时用集成采样：中位数路径作点预测，同时留下逐条路径的收盘与高/低
+          （高/低供「样本分位口径」并列留痕，见 ``_build_next_day_forecast``）；
+        · 种子按 (股票, 锚点日, 参数) 确定，保证同一输入重算结果一致；
+        · 持锁执行，避免并发触发 PyTorch 缓存崩溃（调用方传入同一把锁）。
+    """
+    samples_close: Optional[np.ndarray] = None
+    sample_highs: Optional[np.ndarray] = None
+    sample_lows: Optional[np.ndarray] = None
+    sample_std_pct_series: Optional[pd.Series] = None
+    with lock:
+        # 确定性采样种子：同一 (股票, 锚点日, 参数) 重算结果一致。
+        _seed_prediction_rng(stock_code, last_ts, pred_len, temperature, top_p, sample_count)
+        if sample_count > 1:
+            # 集成采样：中位数路径作为点预测，同时获得经验不确定性
+            uncertainty = predictor.predict_with_uncertainty(
+                df=x_df,
+                x_timestamp=x_timestamp,
+                y_timestamp=pd.Series(y_timestamp),
+                pred_len=pred_len,
+                T=temperature,
+                top_p=top_p,
+                sample_count=sample_count,
+                verbose=False,
+            )
+            pred_df = uncertainty["point"].copy()
+            std_df = uncertainty["std"]
+            samples_arr = uncertainty["samples"]  # (S, pred_len, feat)
+            samples_close = samples_arr[:, :, 3]  # close 列
+            # 每条采样路径的高/低（feat 序 = open/high/low/close[/volume/amount]）。
+            # 2026-10-15：以前只留 close，于是「平均路径的极值」把 N 条路径的极值
+            # 平滑掉——实测采样档预测区间只有实际振幅的 0.70（引擎档 1.15）。
+            # 这里并列留痕「样本分位口径」（不改展示值），攒够台账再决定是否切换。
+            sample_highs = samples_arr[:, :, 1] if samples_arr.shape[2] > 2 else None
+            sample_lows = samples_arr[:, :, 2] if samples_arr.shape[2] > 2 else None
+            point_closes = pred_df["close"].replace(0, np.nan)
+            sample_std_pct_series = (std_df["close"] / point_closes).replace([np.inf, -np.inf], np.nan)
+        else:
+            pred_df = predictor.predict(
+                df=x_df,
+                x_timestamp=x_timestamp,
+                y_timestamp=pd.Series(y_timestamp),
+                pred_len=pred_len,
+                T=temperature,
+                top_p=top_p,
+                sample_count=sample_count,
+                verbose=False,
+            )
+    return pred_df, samples_close, sample_highs, sample_lows, sample_std_pct_series
+
+
+def _extend_summary(
+    summary: Dict[str, Any],
+    *,
+    pred_df: pd.DataFrame,
+    last_close: float,
+    reliable_horizon: Any,
+    data_source: str,
+    df: pd.DataFrame,
+    limited_history: bool,
+    data_seconds: float,
+    inference_seconds: float,
+    cache_ttl_seconds: float,
+) -> None:
+    """把「预测极值位置 / 可靠期限 / 数据来源与历史条数 / 有限历史降级 / 耗时」写进 summary。
+
+    2026-10-15 从 ``forecast_klines``（当时 763 行）中抽出，属**原地更新**语义
+    （与该函数原有行为一致）：调用方只需把上下文传进来，不再把这段与取数、推理混在一起。
+    """
+    pred_closes_arr = pred_df["close"].to_numpy(dtype=float)
+    if len(pred_closes_arr) > 0:
+        summary["pred_max_idx"] = int(np.nanargmax(pred_closes_arr))
+        summary["pred_min_idx"] = int(np.nanargmin(pred_closes_arr))
+        summary["expected_profit_ratio"] = _expected_profit_ratio(pred_closes_arr, last_close)
+    summary["reliable_horizon"] = reliable_horizon
+    summary["data_source"] = data_source
+    summary["history_bars"] = len(df)
+    summary["limited_history"] = limited_history
+    if limited_history:
+        summary["confidence"] = min(float(summary.get("confidence") or 0.0), 35.0)
+        # 用户可读的降级说明：写清「只有 N 个交易日（少于 20 个）」与对结果的影响，
+        # 避免只报原始行数、也不让用户以为预测照常可用。
+        summary["degraded_reason"] = (
+            f"历史数据仅 {len(df)} 个交易日（少于 20 个），本次预测已降级为有限历史模式，"
+            "置信度上限 35%，结果仅供参考"
+        )
+    summary["performance"] = {
+        "data_seconds": round(data_seconds, 3),
+        "inference_seconds": round(inference_seconds, 3),
+        "total_seconds": 0.0,
+        "cache_ttl_seconds": cache_ttl_seconds,
+    }
+
+
+def _build_scenario(
+    df: pd.DataFrame,
+    predicted_data: List[Dict[str, Any]],
+    summary: Dict[str, Any],
+    quality: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """多维度预测剧本（三情景 + 关键价位 + 操作倾向）；失败一律 fail-open 返回 None。
+
+    2026-10-15 从 ``forecast_klines`` 抽出：剧本是**独立的展示增强**，缺了不影响四价与区间，
+    因此单独成函数后，这个「失败也不该影响预测」的语义在签名与 docstring 里就写明了。
+    """
+    try:
+        from src.services.kronos.scenario import build_prediction_scenario
+
+        return build_prediction_scenario(
+            df=df,
+            predicted_data=predicted_data,
+            summary=summary,
+            quality=quality,
+        )
+    except Exception as exc:  # noqa: BLE001 - 剧本不可用不影响预测主链路
+        logger.warning("[Kronos] 预测剧本构建失败: %s", exc)
+        return None
+
+
+class _PreprocessingContext(NamedTuple):
+    """§6/§6.1 预处理段的六个输出（用字段名取用，避免六元组按位置解包错位）。
+
+    2026-10-15 从 ``forecast_klines`` 抽出：这一段同时产出「股票名 / 昨收 / EWMA 波动率 /
+    涨跌停率 / 区间标定倍数 / 模型原始首根 bar」，并按涨跌停裁剪 ``pred_df``。
+    六项里三项是 Optional，裸元组解包极容易写错，故用 NamedTuple。
+    """
+
+    pred_df: pd.DataFrame
+    last_close: float
+    stock_name: Optional[str]
+    ewma_volatility: float
+    limit_rate: Optional[float]
+    band_multiplier: float
+    model_raw_first: Optional[Dict[str, Any]]
+
+
+def _resolve_preprocessing_context(
+    *,
+    pred_df: pd.DataFrame,
+    df: pd.DataFrame,
+    stock_code: str,
+    manager: Any,
+    apply_price_limit: bool,
+) -> _PreprocessingContext:
+    """§6 股票名与涨跌停限制 + §6.1 个股区间宽度校正（每请求只查一次标定表）。
+
+    - 股票名取不到只记 None（不影响预测）；EWMA 波动率供后续幅度上限与概率 σ 使用；
+    - ``model_raw_first`` 必须在涨跌停裁剪/路径校准/tick 吸附**之前**采集，否则
+      ``model_raw_*`` 记录的是后处理结果、无法做三层归因；
+    - 区间标定失败按中性 1.0 处理（fail-open）。
+    """
+    last_close = float(df["close"].iloc[-1])
+    try:
+        stock_name: Optional[str] = manager.get_stock_name(stock_code)
+    except Exception:  # noqa: BLE001 - 名称缺失不影响预测
+        stock_name = None
+    ewma_volatility = _ewma_volatility(df["close"])
+    limit_rate: Optional[float] = None
+    model_raw_first = _extract_first_bar_ohlc(pred_df, last_close)
+
+    band_multiplier = 1.0
+    try:
+        from src.services.kronos.band_calibration import get_multiplier
+
+        band_multiplier = float(get_multiplier(stock_code))
+    except Exception as _calib_exc:  # noqa: BLE001
+        logger.debug("[Kronos] 区间标定读取失败，按中性值处理: %s", _calib_exc)
+    if apply_price_limit:
+        limit_rate = resolve_price_limit_rate(stock_code, stock_name)
+        if limit_rate is not None:
+            pred_df = _apply_price_limit(
+                pred_df, last_close, limit_rate=limit_rate, ewma_vol=ewma_volatility
+            )
+    return _PreprocessingContext(
+        pred_df=pred_df,
+        last_close=last_close,
+        stock_name=stock_name,
+        ewma_volatility=ewma_volatility,
+        limit_rate=limit_rate,
+        band_multiplier=band_multiplier,
+        model_raw_first=model_raw_first,
+    )
+
+
+def _apply_direction_consensus(
+    summary: Dict[str, Any],
+    quality: Optional[Dict[str, Any]],
+) -> None:
+    """方向共识校准：技术面背离 / 低置信 → 主方向与次日方向降级为观望（原地更新 summary）。
+
+    2026-10-15 从 ``forecast_klines`` 抽出（当时 763 行）。两道门控：
+
+    1. ``calibrate_direction`` 判主方向——强方向必须获得多因子技术面支持，否则降级 range，
+       从源头消除「预测稳涨 → 实际大跌」式反向偏离；
+    2. **次日方向共用同一道门控**——共识 < 40 或次日置信 < 45 时，次日方向也降级为震荡观望。
+       否则同一次响应里会出现「区间震荡」与「次日看跌」自相矛盾（实测共识 25 分仍给出次日
+       down + 39.8 置信度）。
+
+    结果写入 ``summary["direction_revised"]`` / ``["direction_revise_reason"]``；任何异常
+    fail-open，沿用原方向（校准本身不该让预测失败）。
+    """
+    direction_revised = False
+    direction_revise_reason: Optional[str] = None
+    if quality is not None:
+        try:
+            from src.services.kronos.quality import calibrate_direction
+
+            calibrated_dir, calibrated_revised, calibrated_reason = calibrate_direction(
+                direction=summary.get("direction", "range"),
+                confidence=float(quality.get("adjusted_confidence") or summary.get("confidence", 50)),
+                consensus_score=float(quality.get("consensus_score") or 50),
+                regime_risk_level=str(quality.get("regime_risk_level") or "normal"),
+                data_quality_score=float(quality.get("data_quality_score") or 100),
+            )
+            if calibrated_revised:
+                summary["direction"] = calibrated_dir
+                summary["confidence"] = round(float(quality["adjusted_confidence"]), 1)
+                direction_revised = True
+                direction_revise_reason = calibrated_reason
+
+            next_dir = summary.get("next_day_direction")
+            next_conf = float(summary.get("next_day_confidence") or 0.0)
+            consensus_now = float(quality.get("consensus_score") or 50.0)
+            if next_dir in ("up", "down") and (consensus_now < 40.0 or next_conf < 45.0):
+                summary["next_day_direction"] = "range"
+                summary["next_day_action"] = "hold"
+                summary["next_day_action_label"] = "震荡观望"
+                summary["next_day_action_reason"] = (
+                    f"技术面共识 {consensus_now:.0f} 分、次日置信度 {next_conf:.1f}，"
+                    "未达强方向门槛，次日方向降级观望"
+                )
+                direction_revised = True
+                if not direction_revise_reason:
+                    direction_revise_reason = (
+                        f"次日强方向因技术面共识不足（{consensus_now:.0f} 分）降级观望"
+                    )
+        except Exception as exc:  # noqa: BLE001 - 校准失败沿用原方向
+            logger.warning("[Kronos] 方向共识校准失败（忽略，沿用原方向）: %s", exc)
+    summary["direction_revised"] = direction_revised
+    summary["direction_revise_reason"] = direction_revise_reason
+
+
+def _format_historical_data(df: pd.DataFrame) -> List[Dict[str, Any]]:
+    """把历史日线格式化成前端 K 线用的列表（date + OHLCV，四位小数）。
+
+    2026-10-15 从 ``forecast_klines`` 抽出：这是一个纯映射步骤，和「取数 / 推理 / 校准」
+    混在同一个函数里会让人以为它有什么副作用，其实只是 ``df`` → ``list[dict]``。
+    """
+    return [
+        {
+            "date":   row["timestamps"].strftime("%Y-%m-%d"),
+            "open":   round(float(row["open"]),   4),
+            "high":   round(float(row["high"]),   4),
+            "low":    round(float(row["low"]),    4),
+            "close":  round(float(row["close"]),  4),
+            "volume": round(float(row.get("volume") or 0), 2),
+        }
+        for _, row in df.iterrows()
+    ]
+
+
+def _maybe_record_next_day_ledger(
+    *,
+    stock_code: str,
+    stock_name: Optional[str],
+    last_ts: Any,
+    target_ts: Any,
+    summary: Dict[str, Any],
+    intraday_degraded: bool,
+    session_in_progress: bool,
+) -> None:
+    """历史留存（不可修改、滚动保留一月）：**只留正式次日预测**，留存失败绝不影响预测。
+
+    2026-10-15 从 ``forecast_klines`` 抽出（当时 763 行）。为什么只留「非交易时段生成的」：
+
+    1. 锚点随价移动——实测 600641 2026-10-09 12:37 锚点 42.13、当日收盘 44.66，行内预测价
+       整体偏低 5.9%，作为「次日预测」对照会凭空放大偏离；
+    2. 旧 ``UNIQUE(stock_code, target_date)`` + ``INSERT OR IGNORE`` 保留首条，这条盘中行会
+       **挡住**收盘后的正式行（600641 15:04 那次就被丢弃）。
+
+    另外：``KRONOS_NEXT_DAY_LEDGER_FORCE`` 可强制留存（会显式打警告说明锚点可能是盘中价）；
+    盘中实时取数失败导致降级时同样不写，避免把降级预测当成真实预测参与回测定级。
+    """
+    force_ledger_write = _env_truthy("KRONOS_NEXT_DAY_LEDGER_FORCE")
+    anchor_unfinished_today = False
+    if not force_ledger_write:
+        try:
+            from src.core.trading_calendar import get_market_now, infer_market_phase
+
+            _ledger_market = resolve_market_for_timestamps(stock_code)
+            _ledger_now = get_market_now(_ledger_market)
+            _ledger_phase = infer_market_phase(_ledger_market, _ledger_now)
+        except Exception:  # noqa: BLE001 - 拿不到日历就按当地时间兜底判断
+            _ledger_market = resolve_market_for_timestamps(stock_code)
+            _ledger_now = datetime.now()
+            _ledger_phase = None
+        anchor_unfinished_today = _anchor_is_unfinished_today(
+            pd.to_datetime(last_ts).date(),
+            _ledger_now,
+            _ledger_market,
+            _ledger_phase,
+        )
+    if _should_retain_next_day_forecast(
+        intraday_degraded=intraday_degraded,
+        session_in_progress=session_in_progress,
+        anchor_is_unfinished_today=anchor_unfinished_today,
+        force=force_ledger_write,
+    ):
+        if force_ledger_write and (intraday_degraded or session_in_progress):
+            logger.warning(
+                "[Kronos] 强制留存 %s：锚点 %s（盘中/降级状态被显式忽略，"
+                "该行会按 predicted_at 留痕，请知悉其锚点可能是盘中价）",
+                stock_code,
+                last_ts.strftime("%Y-%m-%d %H:%M:%S") if hasattr(last_ts, "strftime") else last_ts,
+            )
+        try:
+            from src.services.kronos.next_day_ledger import record_forecast
+
+            record_forecast(
+                stock_code=stock_code,
+                stock_name=stock_name,
+                as_of_date=last_ts,
+                target_date=target_ts,
+                summary=summary,
+                market=resolve_market_for_timestamps(stock_code),
+                engine_tier="kronos",
+            )
+        except Exception as exc:  # noqa: BLE001 - 留存失败不影响预测
+            logger.warning("[Kronos] 次日预测留存失败 %s: %s", stock_code, exc)
+    elif anchor_unfinished_today:
+        logger.info(
+            "[Kronos] 跳过留存 %s：锚点 %s 是今天（尚未收盘），盘中快照不入库",
+            stock_code,
+            pd.to_datetime(last_ts).strftime("%Y-%m-%d %H:%M:%S"),
+        )
+
+
 def _calibrate_prediction_path(
     pred_df: pd.DataFrame,
     last_close: float,
@@ -635,6 +999,9 @@ def _build_next_day_forecast(
     limit_rate: Optional[float] = None,
     recent_amplitude_pct: Optional[float] = None,
     first_bar_dispersion_pct: Optional[float] = None,
+    # 采样路径的高/低矩阵（S, pred_len）：仅采样档传入，用于并列留痕「样本分位口径」极值
+    samples_high: Optional[np.ndarray] = None,
+    samples_low: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
     """Build a next-trading-day recommendation from the first predicted bar and sample distribution."""
     if pred_df is None or pred_df.empty or last_close <= 0:
@@ -687,6 +1054,7 @@ def _build_next_day_forecast(
 
     sample_count = 0
     raw_prob_up = 0.5
+    prob_source = "sample-frequency"
     if samples_close is not None:
         arr = np.asarray(samples_close, dtype=float)
         if arr.ndim == 2 and arr.shape[1] > 0:
@@ -696,9 +1064,80 @@ def _build_next_day_forecast(
             if sample_count:
                 raw_prob_up = float(np.mean(finite >= last_close))
 
-    # Laplace smoothing avoids 0/100% confidence from only three identical samples.
-    prob_up = (raw_prob_up * sample_count + 1.5) / (sample_count + 3.0)
+    if sample_count:
+        # Laplace smoothing avoids 0/100% confidence from only three identical samples.
+        prob_up = (raw_prob_up * sample_count + 1.5) / (sample_count + 3.0)
+    else:
+        # 低层口径修复（2026-10-15）：无采样样本时（引擎/确定性档 = 线上绝大多数行）
+        # 旧实现硬编码 raw_prob_up=0.5，再经 (0.5·0+1.5)/3 平滑，**恒定输出 50%**——
+        # 这正是「上涨概率与实际上涨零相关」的根因：它不是概率，是常数。
+        # 现改为用模型自己的口径给出真实概率：
+        #     p = Φ( 预测涨跌幅 / 单日相对σ )，σ 与置信区间同源（见 _theoretical_sigma_rel），
+        # 即「按模型自己认定的波动幅度，收盘站上昨收的概率」。口径与面板上的区间一致，
+        # 可被台账逐日核对（概率与 σ 都会落库）。
+        # σ 必须与「下一交易日区间」实际使用的那份一致（见函数末尾 _build_confidence_bands
+        # 的调用：该调用不传 sample_std_pct，故 σ = ewma_vol·√1）。注意 dispersion_pct
+        # 的单位是**百分数**（1.5 = 1.5%），而 _theoretical_sigma_rel 收的是**分数**——
+        # 这里刻意不并入离散度：区间没用它，概率也不该用，否则概率与展示区间不同源。
+        sigma_rel = _theoretical_sigma_rel(ewma_vol, None)
+        move_rel = (float(next_close) - float(last_close)) / float(last_close)
+        prob_source = "model-band"
+        prob_up = _normal_cdf(move_rel / sigma_rel) if sigma_rel > 0 else 0.5
     prob_up = max(0.05, min(0.95, prob_up))
+
+    # ── 市场条件概率（第二层，2026-10-15）────────────────────────────────────
+    # 事实：逐日「收涨比例」在近期台账里从 0.176 摆到 0.544（3.1 倍）——**日间市场状态
+    # 是主方差来源**；用「当日实际收涨比例」做先验的上限测算，Brier 0.146 vs 单股口径
+    # 0.218，空间在市场层。但「上一交易日的收涨比例」当先验是**反预测**的（0.281），
+    # 所以先验必须来自次日大盘预报，而不是市场惯性。
+    # 因此这里做两件互不干扰的事：
+    #   ① 记录先验（NEXT_DAY_PROB_MARKET_PRIOR，默认开）→ 台账攒证据；
+    #   ② 只有显式打开 NEXT_DAY_PROB_MARKET_CONDITIONAL 时，才把它并进概率数值；
+    # 先验取数走「只读缓存 + 后台预热」，取不到就按没有先验处理，绝不阻塞预测请求。
+    market_prior_pct = None
+    if _env_flag("NEXT_DAY_PROB_MARKET_PRIOR", True):
+        try:
+            from src.services.quant.prob_calibration import (
+                combine_with_market_prior,
+                market_prior_up,
+            )
+
+            prior = market_prior_up()
+            if prior and prior.get("prob_up") is not None:
+                market_prior_pct = round(float(prior["prob_up"]) * 100.0, 2)
+                if _env_flag("NEXT_DAY_PROB_MARKET_CONDITIONAL", False):
+                    prob_up = max(0.05, min(0.95, combine_with_market_prior(
+                        prob_up, float(prior["prob_up"]))))
+                    prob_source = "market-conditional"
+        except Exception:  # noqa: BLE001 - 先验不可用不得影响预测
+            market_prior_pct = None
+
+    # ── 样本分位极值（口径对照用，2026-10-15）────────────────────────────────
+    # 展示用的高/低取自「平均路径」的极值，N 条采样路径一平均，极值就被平滑掉：
+    # 实测采样档预测区间只有实际振幅的 0.70（引擎档 1.15），高/低包住率仅 40.4% / 36.6%。
+    # 这里把「样本分位口径」的极值（84 分位的高 / 16 分位的低）**并列留痕**，
+    # 不改任何展示值与交易用价；攒够台账后用同一批判定（包住率 + MAPE）决定是否切换。
+    sample_high_ref = None
+    sample_low_ref = None
+    sample_band_n = 0
+    if samples_high is not None and samples_low is not None:
+        try:
+            highs = np.asarray(samples_high, dtype=float)
+            lows = np.asarray(samples_low, dtype=float)
+            if highs.ndim == 2 and lows.ndim == 2 and highs.shape[1] > 0:
+                first_high = highs[:, 0]
+                first_low = lows[:, 0]
+                mask = (np.isfinite(first_high) & np.isfinite(first_low)
+                        & (first_high > 0) & (first_low > 0))
+                first_high = first_high[mask]
+                first_low = first_low[mask]
+                sample_band_n = int(len(first_high))
+                if sample_band_n >= 3:
+                    tick = _tick_size_for(stock_code) if stock_code else 0.01
+                    sample_high_ref = float(_snap_to_tick(np.percentile(first_high, 84), tick))
+                    sample_low_ref = float(_snap_to_tick(np.percentile(first_low, 16), tick))
+        except Exception:  # noqa: BLE001 - 对照口径失败不影响预测
+            sample_high_ref = sample_low_ref = None
 
     ewma_pct = max(0.2, float(ewma_vol or 0.02) * 100.0)
     agreement = abs(prob_up - 0.5) * 2.0
@@ -833,6 +1272,18 @@ def _build_next_day_forecast(
         "next_day_close": s_close,
         "next_day_change_pct": round(change_pct, 2),
         "next_day_prob_up": round(prob_up * 100.0, 1),
+        # 概率口径留痕：来源（sample-frequency = 采样频率 / model-band = 模型自身区间口径）
+        # 与所用 σ，供台账落库后逐日核对与再校准（见 scripts/audit_next_day_probability.py）。
+        "next_day_prob_up_source": prob_source,
+        "next_day_prob_sigma_pct": round(
+            _theoretical_sigma_rel(ewma_vol, None) * 100.0, 3),
+        # 市场先验（%）：仅记录不改数值；供台账逐日核对「市场条件概率值不值得启用」。
+        "next_day_prob_market_prior": market_prior_pct,
+        # 样本分位口径的极值（仅采样档有）：与展示用的「平均路径极值」并列落库，
+        # 供逐日对照包住率/MAPE 后决定是否切换（见脚本 tune_next_day_calibration.py）。
+        "next_day_sample_high": sample_high_ref,
+        "next_day_sample_low": sample_low_ref,
+        "next_day_sample_band_n": sample_band_n or None,
         "next_day_direction": direction,
         "next_day_confidence": confidence,
         "next_day_confidence_components": confidence_components,
@@ -964,7 +1415,7 @@ def _load_warehouse_history(stock_code: str) -> Optional[pd.DataFrame]:
         import duckdb
 
         code = normalize_stock_code(stock_code)
-        connection = duckdb.connect(str(warehouse_path), read_only=True)
+        connection = open_duckdb_readonly(str(warehouse_path))
         try:
             frame = connection.execute(
                 """
@@ -1276,6 +1727,37 @@ def _prepare_history_df(
 # ─────────────────────────────────────────────────────────────────────────────
 # 置信区间构建（经验分位数优先，理论合成兜底）
 # ─────────────────────────────────────────────────────────────────────────────
+def _theoretical_sigma_rel(
+    ewma_vol: Optional[float], sample_std_pct: Optional[float] = None, days_ahead: int = 1
+) -> float:
+    """单日「相对标准差」：历史 EWMA 路径波动与预测路径离散度的平方合成。
+
+    这是置信区间（``_build_confidence_bands_raw`` 的理论分支）与次日方向概率
+    （``_build_next_day_forecast`` 的 ``Φ(涨跌幅/σ)`` 口径）**共用的同一份 σ**，
+    避免两处各自算一遍导致「概率与区间不同源」。
+    """
+    vol_std = max(0.0, float(ewma_vol or 0.0)) * np.sqrt(max(1, int(days_ahead)))
+    disp_std = (
+        float(sample_std_pct)
+        if sample_std_pct is not None and np.isfinite(sample_std_pct)
+        else 0.0
+    )
+    return float(np.sqrt(vol_std ** 2 + disp_std ** 2))
+
+
+def _normal_cdf(x: float) -> float:
+    """标准正态 CDF（只用 math.erf，避免额外依赖）。"""
+    return 0.5 * (1.0 + math.erf(float(x) / math.sqrt(2.0)))
+
+
+def _env_flag(name: str, default: bool) -> bool:
+    """布尔环境开关：``0/false/no/off`` 视为关闭，其余（含未设置）取默认值。"""
+    raw = os.getenv(name)
+    if raw is None or str(raw).strip() == "":
+        return bool(default)
+    return str(raw).strip().lower() not in ("0", "false", "no", "off")
+
+
 def _build_confidence_bands_raw(
     point_close: float,
     days_ahead: int,
@@ -1321,9 +1803,7 @@ def _build_confidence_bands_raw(
             )
 
     # 理论合成边界（EWMA 路径波动 + 样本离散度）
-    vol_std = ewma_vol * np.sqrt(days_ahead)
-    disp_std = sample_std_pct if sample_std_pct is not None and np.isfinite(sample_std_pct) else 0.0
-    combined_std = float(np.sqrt(vol_std ** 2 + disp_std ** 2))
+    combined_std = _theoretical_sigma_rel(ewma_vol, sample_std_pct, days_ahead)
 
     margin = point_close * combined_std * 1.5
     margin_wide = point_close * combined_std * 1.96
@@ -1439,11 +1919,15 @@ def _prob_up_series(
     pred_closes: np.ndarray,
     last_close: float,
     up_ratio: float,
+    sigma_rel: Optional[float] = None,
 ) -> List[float]:
     """
     逐根上行概率（0~1）：
     - 有集成采样样本时，用样本中“收盘高于前一根样本收盘”的频率；
-    - 单次采样时，用整体阳线占比与点路径局部方向的 1:1 混合。
+    - 单次采样（无样本）时，与次日汇总同一口径：``Φ(本根涨跌幅 / 单日相对σ)``，
+      即「按模型自己认定的波动幅度，站上上一根收盘的概率」。
+      传入 ``sigma_rel`` 时用该 σ；未传（旧调用方）时退化为历史口径的
+      「整体阳线占比与点路径局部方向的 1:1 混合」，保持向后兼容。
     """
     n = len(pred_closes)
     if n == 0:
@@ -1454,6 +1938,16 @@ def _prob_up_series(
         for i in range(n):
             base = arr[:, i - 1] if i > 0 else np.full(arr.shape[0], last_close)
             out.append(round(float(np.mean(arr[:, i] > base)), 4))
+        return out
+    if sigma_rel is not None and float(sigma_rel) > 0:
+        out = []
+        step = float(sigma_rel)
+        for i, c in enumerate(pred_closes):
+            prev = float(pred_closes[i - 1]) if i > 0 else float(last_close)
+            if prev <= 0:
+                out.append(0.5)
+                continue
+            out.append(round(_normal_cdf((float(c) - prev) / prev / step), 4))
         return out
     base_prob = float(up_ratio or 50.0) / 100.0
     out = []
@@ -1782,84 +2276,45 @@ class ForecastService:
                 stock_code, len(df), pred_len, temperature, top_p, sample_count,
             )
             inference_started = time.perf_counter()
-            samples_close: Optional[np.ndarray] = None
-            sample_std_pct_series: Optional[pd.Series] = None
-            with self._lock:
-                # 确定性采样种子：同一 (股票, 锚点日, 参数) 重算结果一致。
-                _seed_prediction_rng(stock_code, last_ts, pred_len, temperature, top_p, sample_count)
-                if sample_count > 1:
-                    # 集成采样：中位数路径作为点预测，同时获得经验不确定性
-                    uncertainty = self._predictor.predict_with_uncertainty(
-                        df=x_df,
-                        x_timestamp=x_timestamp,
-                        y_timestamp=pd.Series(y_timestamp),
-                        pred_len=pred_len,
-                        T=temperature,
-                        top_p=top_p,
-                        sample_count=sample_count,
-                        verbose=False,
-                    )
-                    pred_df = uncertainty["point"].copy()
-                    std_df = uncertainty["std"]
-                    samples_arr = uncertainty["samples"]  # (S, pred_len, feat)
-                    closes = samples_arr[:, :, 3]  # close 列
-                    samples_close = closes
-                    point_closes = pred_df["close"].replace(0, np.nan)
-                    sample_std_pct_series = (std_df["close"] / point_closes).replace([np.inf, -np.inf], np.nan)
-                else:
-                    pred_df = self._predictor.predict(
-                        df=x_df,
-                        x_timestamp=x_timestamp,
-                        y_timestamp=pd.Series(y_timestamp),
-                        pred_len=pred_len,
-                        T=temperature,
-                        top_p=top_p,
-                        sample_count=sample_count,
-                        verbose=False,
-                    )
+            # 推理整段已抽到 _run_inference：契约是「输入特征与时间戳 → 点预测路径 + 样本不确定度」，
+            # 这里只负责计时与日志（口径细节见该函数 docstring）。
+            (pred_df, samples_close, sample_highs,
+             sample_lows, sample_std_pct_series) = _run_inference(
+                predictor=self._predictor,
+                lock=self._lock,
+                stock_code=stock_code,
+                last_ts=last_ts,
+                x_df=x_df,
+                x_timestamp=x_timestamp,
+                y_timestamp=y_timestamp,
+                pred_len=pred_len,
+                temperature=temperature,
+                top_p=top_p,
+                sample_count=sample_count,
+            )
             logger.info("[Kronos] 推理完成 %s，预测 %d 行", stock_code, len(pred_df))
             inference_seconds = time.perf_counter() - inference_started
 
             # 6. 股票名称与 A 股涨跌停限制（按板块/市场自适应）──────────────
-            last_close = float(df["close"].iloc[-1])
-            try:
-                stock_name: Optional[str] = manager.get_stock_name(stock_code)
-            except Exception:
-                stock_name = None
-            ewma_volatility = _ewma_volatility(df["close"])
-            limit_rate: Optional[float] = None
-            # 原始模型首根 bar：必须在涨跌停裁剪、路径校准、tick 吸附之前采集，
-            # 否则 ``model_raw_*`` 记录的是后处理结果，无法做三层归因。
-            model_raw_first = _extract_first_bar_ohlc(pred_df, last_close)
-
             # 6.1 个股区间宽度校正（离线标定，fail-open：无标定 / 文件失效时恒为 1.0）。
-            # 每次请求只取一次并向下透传，避免在逐根 K 线循环里重复查表。
-            band_multiplier = 1.0
-            try:
-                from src.services.kronos.band_calibration import get_multiplier
-
-                band_multiplier = float(get_multiplier(stock_code))
-            except Exception as _calib_exc:  # noqa: BLE001
-                logger.debug("[Kronos] 区间标定读取失败，按中性值处理: %s", _calib_exc)
-            if apply_price_limit:
-                limit_rate = resolve_price_limit_rate(stock_code, stock_name)
-                if limit_rate is not None:
-                    pred_df = _apply_price_limit(
-                        pred_df, last_close, limit_rate=limit_rate, ewma_vol=ewma_volatility
-                    )
+            # 六个输出与 pred_df 的涨跌停裁剪集中在一处（见 _PreprocessingContext 说明）。
+            prep = _resolve_preprocessing_context(
+                pred_df=pred_df,
+                df=df,
+                stock_code=stock_code,
+                manager=manager,
+                apply_price_limit=apply_price_limit,
+            )
+            pred_df = prep.pred_df
+            last_close = prep.last_close
+            stock_name = prep.stock_name
+            ewma_volatility = prep.ewma_volatility
+            limit_rate = prep.limit_rate
+            band_multiplier = prep.band_multiplier
+            model_raw_first = prep.model_raw_first
 
             # 7. 格式化历史数据 ──────────────────────────────────────────────
-            historical_data: List[Dict[str, Any]] = [
-                {
-                    "date":   row["timestamps"].strftime("%Y-%m-%d"),
-                    "open":   round(float(row["open"]),   4),
-                    "high":   round(float(row["high"]),   4),
-                    "low":    round(float(row["low"]),    4),
-                    "close":  round(float(row["close"]),  4),
-                    "volume": round(float(row.get("volume") or 0), 2),
-                }
-                for _, row in df.iterrows()
-            ]
+            historical_data: List[Dict[str, Any]] = _format_historical_data(df)
 
             # 8. 样本离散度与预测质量校验（提前执行，供 K 线标注可靠期限）───
             dispersion_pct = None
@@ -1968,6 +2423,9 @@ class ForecastService:
                 last_close=last_close,
                 pred_df=pred_df,
                 samples_close=samples_close,
+                # 样本分位口径的极值（仅采样档有；供台账并列对照，不改展示值）
+                samples_high=sample_highs,
+                samples_low=sample_lows,
                 ewma_vol=ewma_volatility,
                 dispersion_pct=dispersion_pct,
                 consensus_score=(quality or {}).get("consensus_score"),
@@ -2080,52 +2538,8 @@ class ForecastService:
                 engine_signal = None
 
             # 8.5 方向共识校准（预测精准性专项）：技术面背离 / 低置信 → 降级观望 ──
-            # 将「方向标签」与多因子技术面共振绑定：强方向必须获得技术面支持，
-            # 否则降级 range，从源头消除「预测稳涨 → 实际大跌」式的反向偏离。
-            direction_revised = False
-            direction_revise_reason: Optional[str] = None
-            if quality is not None:
-                try:
-                    from src.services.kronos.quality import calibrate_direction
-
-                    calibrated_dir, calibrated_revised, calibrated_reason = calibrate_direction(
-                        direction=summary.get("direction", "range"),
-                        confidence=float(quality.get("adjusted_confidence") or summary.get("confidence", 50)),
-                        consensus_score=float(quality.get("consensus_score") or 50),
-                        regime_risk_level=str(quality.get("regime_risk_level") or "normal"),
-                        data_quality_score=float(quality.get("data_quality_score") or 100),
-                    )
-                    if calibrated_revised:
-                        summary["direction"] = calibrated_dir
-                        summary["confidence"] = round(float(quality["adjusted_confidence"]), 1)
-                        direction_revised = True
-                        direction_revise_reason = calibrated_reason
-
-                    # 次日方向共用同一道共识门控：主方向降级为 range 时，
-                    # 若次日仍保留 up/down 强方向，同一次响应内会出现
-                    # 「区间震荡」与「次日看跌」自相矛盾（实测共识 25 分仍给出
-                    # 次日 down + 39.8 置信度）。规则与 calibrate_direction 对齐：
-                    # 共识 < 40 或 次日置信 < 45 → 次日降级为震荡观望。
-                    next_dir = summary.get("next_day_direction")
-                    next_conf = float(summary.get("next_day_confidence") or 0.0)
-                    consensus_now = float(quality.get("consensus_score") or 50.0)
-                    if next_dir in ("up", "down") and (consensus_now < 40.0 or next_conf < 45.0):
-                        summary["next_day_direction"] = "range"
-                        summary["next_day_action"] = "hold"
-                        summary["next_day_action_label"] = "震荡观望"
-                        summary["next_day_action_reason"] = (
-                            f"技术面共识 {consensus_now:.0f} 分、次日置信度 {next_conf:.1f}，"
-                            "未达强方向门槛，次日方向降级观望"
-                        )
-                        direction_revised = True
-                        if not direction_revise_reason:
-                            direction_revise_reason = (
-                                f"次日强方向因技术面共识不足（{consensus_now:.0f} 分）降级观望"
-                            )
-                except Exception as e:
-                    logger.warning("[Kronos] 方向共识校准失败（忽略，沿用原方向）: %s", e)
-            summary["direction_revised"] = direction_revised
-            summary["direction_revise_reason"] = direction_revise_reason
+            # 两道门控（主方向 + 次日方向）与 fail-open 语义见 _apply_direction_consensus。
+            _apply_direction_consensus(summary, quality)
 
             # 9. 格式化预测数据并生成置信区间 + 路径增强（拐点/概率/可靠期限）
             # 置信区间优先使用“模型样本经验分位数”（sample_count >= 3 时），
@@ -2133,7 +2547,15 @@ class ForecastService:
             pred_closes_arr = pred_df["close"].replace(0, np.nan).to_numpy(dtype=float)
             turn_points = _detect_turn_points(pred_closes_arr, last_close)
             prob_up_list = _prob_up_series(
-                samples_close, pred_closes_arr, last_close, up_ratio=float(summary.get("up_ratio", 50.0))
+                samples_close,
+                pred_closes_arr,
+                last_close,
+                up_ratio=float(summary.get("up_ratio", 50.0)),
+                # 与逐根置信区间同一口径的 σ（首根）：分数单位，故离散度的百分数要 /100
+                sigma_rel=_theoretical_sigma_rel(
+                    ewma_volatility,
+                    (first_bar_dispersion_pct / 100.0) if first_bar_dispersion_pct else None,
+                ),
             )
 
             predicted_data: List[Dict[str, Any]] = []
@@ -2208,43 +2630,21 @@ class ForecastService:
                 )
 
             # 10. 摘要扩展：预测极值位置 / 可靠期限 / 期望盈亏比 ─────────────
-            pred_closes_arr = pred_df["close"].to_numpy(dtype=float)
-            if len(pred_closes_arr) > 0:
-                summary["pred_max_idx"] = int(np.nanargmax(pred_closes_arr))
-                summary["pred_min_idx"] = int(np.nanargmin(pred_closes_arr))
-                summary["expected_profit_ratio"] = _expected_profit_ratio(pred_closes_arr, last_close)
-            summary["reliable_horizon"] = reliable_horizon
-            summary["data_source"] = data_source
-            summary["history_bars"] = len(df)
-            summary["limited_history"] = limited_history
-            if limited_history:
-                summary["confidence"] = min(float(summary.get("confidence") or 0.0), 35.0)
-                # 用户可读的降级说明：写清「只有 N 个交易日（少于 20 个）」与对结果的影响，
-                # 避免只报原始行数、也不让用户以为预测照常可用。
-                summary["degraded_reason"] = (
-                    f"历史数据仅 {len(df)} 个交易日（少于 20 个），本次预测已降级为有限历史模式，"
-                    "置信度上限 35%，结果仅供参考"
-                )
-            summary["performance"] = {
-                "data_seconds": round(data_seconds, 3),
-                "inference_seconds": round(inference_seconds, 3),
-                "total_seconds": 0.0,
-                "cache_ttl_seconds": self._cache_ttl_seconds(),
-            }
+            _extend_summary(
+                summary,
+                pred_df=pred_df,
+                last_close=last_close,
+                reliable_horizon=reliable_horizon,
+                data_source=data_source,
+                df=df,
+                limited_history=limited_history,
+                data_seconds=data_seconds,
+                inference_seconds=inference_seconds,
+                cache_ttl_seconds=self._cache_ttl_seconds(),
+            )
 
             # 11. 多维度预测剧本（三情景 + 关键价位 + 操作倾向）─────────────
-            scenario = None
-            try:
-                from src.services.kronos.scenario import build_prediction_scenario
-
-                scenario = build_prediction_scenario(
-                    df=df,
-                    predicted_data=predicted_data,
-                    summary=summary,
-                    quality=quality,
-                )
-            except Exception as e:
-                logger.warning("[Kronos] 预测剧本构建失败: %s", e)
+            scenario = _build_scenario(df, predicted_data, summary, quality)
 
             # 12. 组装返回结果（stock_name 已在步骤 6 获取）─────────────────
             # 盘中降级标记：require_intraday=True 本应走联网分支拿当日实时 bar；但若 6 个
@@ -2285,66 +2685,16 @@ class ForecastService:
             }
             if param_adjustments:
                 summary["inference_param_adjustments"] = param_adjustments
-            # 历史留存（不可修改，滚动保留一月），供日后核对与调参；留存失败绝不能影响预测主链路。
-            #
-            # 只留「正式次日预测」= 非交易时段生成的（锚点就是最近交易日的收盘价）。
-            # 盘中快照不入库，原因有二：
-            #   1. 锚点随价移动 —— 实测 600641 2026-10-09 12:37 锚点 42.13，当日收盘 44.66，
-            #      行内预测价整体偏低 5.9%，作为「次日预测」对照会凭空放大偏离；
-            #   2. 旧 ``UNIQUE(stock_code, target_date)`` + ``INSERT OR IGNORE`` 保留首条，
-            #      这条盘中行会**挡住**收盘后的正式行（600641 15:04 那次就被丢弃）。
-            force_ledger_write = _env_truthy("KRONOS_NEXT_DAY_LEDGER_FORCE")
-            anchor_unfinished_today = False
-            if not force_ledger_write:
-                try:
-                    from src.core.trading_calendar import get_market_now, infer_market_phase
-
-                    _ledger_market = resolve_market_for_timestamps(stock_code)
-                    _ledger_now = get_market_now(_ledger_market)
-                    _ledger_phase = infer_market_phase(_ledger_market, _ledger_now)
-                except Exception:  # noqa: BLE001 - 拿不到日历就按当地时间兜底判断
-                    _ledger_market = resolve_market_for_timestamps(stock_code)
-                    _ledger_now = datetime.now()
-                    _ledger_phase = None
-                anchor_unfinished_today = _anchor_is_unfinished_today(
-                    pd.to_datetime(last_ts).date(),
-                    _ledger_now,
-                    _ledger_market,
-                    _ledger_phase,
-                )
-            if _should_retain_next_day_forecast(
+            # 历史留存（不可修改，滚动保留一月）：判据与三条注意事项见该函数 docstring。
+            _maybe_record_next_day_ledger(
+                stock_code=stock_code,
+                stock_name=stock_name,
+                last_ts=last_ts,
+                target_ts=(y_timestamp[0] if len(y_timestamp) > 0 else None),
+                summary=summary,
                 intraday_degraded=intraday_degraded,
                 session_in_progress=session_in_progress,
-                anchor_is_unfinished_today=anchor_unfinished_today,
-                force=force_ledger_write,
-            ):
-                if force_ledger_write and (intraday_degraded or session_in_progress):
-                    logger.warning(
-                        "[Kronos] 强制留存 %s：锚点 %s（盘中/降级状态被显式忽略，"
-                        "该行会按 predicted_at 留痕，请知悉其锚点可能是盘中价）",
-                        stock_code,
-                        last_ts.strftime("%Y-%m-%d %H:%M:%S") if hasattr(last_ts, "strftime") else last_ts,
-                    )
-                try:
-                    from src.services.kronos.next_day_ledger import record_forecast
-
-                    record_forecast(
-                        stock_code=stock_code,
-                        stock_name=stock_name,
-                        as_of_date=last_ts,
-                        target_date=(y_timestamp[0] if len(y_timestamp) > 0 else None),
-                        summary=summary,
-                        market=resolve_market_for_timestamps(stock_code),
-                        engine_tier="kronos",
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("[Kronos] 次日预测留存失败 %s: %s", stock_code, exc)
-            elif anchor_unfinished_today:
-                logger.info(
-                    "[Kronos] 跳过留存 %s：锚点 %s 是今天（尚未收盘），盘中快照不入库",
-                    stock_code,
-                    pd.to_datetime(last_ts).strftime("%Y-%m-%d %H:%M:%S"),
-                )
+            )
             result["summary"]["performance"]["total_seconds"] = round(
                 time.perf_counter() - request_started, 3
             )

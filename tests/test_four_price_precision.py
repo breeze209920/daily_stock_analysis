@@ -126,6 +126,73 @@ def test_finalize_never_fabricates_on_invalid_input():
 
 
 # ----------------------------------------------------------------------
+# 幅度校准：高/低向昨收收缩（2026-10-15 台账调优）
+# ----------------------------------------------------------------------
+
+
+def test_finalize_shrinks_high_and_low_toward_prev_close():
+    """默认系数下：高/低按 k 收缩，开/收不动（台账实测：低 MAPE -21%、高 MAPE -8%）。"""
+    open_, high, low, close = _finalize_display_prices(
+        "000001", 10.0, 11.0, 9.0, 10.0, prev_close=10.0)
+
+    assert high == pytest.approx(10.80, abs=1e-9)  # 10 + 0.8×(11-10)
+    assert low == pytest.approx(9.30, abs=1e-9)    # 10 + 0.7×(9-10)
+    assert open_ == pytest.approx(10.0, abs=1e-9)
+    assert close == pytest.approx(10.0, abs=1e-9)
+
+
+def test_finalize_band_shrink_is_switchable(monkeypatch):
+    """两个系数都可用环境变量回滚到 1.0（= 校准前行为）。"""
+    monkeypatch.setenv("KRONOS_NEXT_DAY_HIGH_SHRINK", "1")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_SHRINK", "1")
+
+    _o, high, low, _c = _finalize_display_prices(
+        "000001", 10.0, 11.0, 9.0, 10.0, prev_close=10.0)
+
+    assert high == pytest.approx(11.0, abs=1e-9)
+    assert low == pytest.approx(9.0, abs=1e-9)
+
+
+def test_band_shrink_clamps_and_falls_back(monkeypatch):
+    """非法值回退默认值；>1（放大）被夹到 1.0，避免误配置把区间外扩。"""
+    from src.services.quant.jiayi_composite_score import _band_shrink
+
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_SHRINK", "abc")
+    assert _band_shrink("KRONOS_NEXT_DAY_LOW_SHRINK", 0.7) == 0.7
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_SHRINK", "1.8")
+    assert _band_shrink("KRONOS_NEXT_DAY_LOW_SHRINK", 0.7) == 1.0
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LOW_SHRINK", "-1")
+    assert _band_shrink("KRONOS_NEXT_DAY_LOW_SHRINK", 0.7) == 0.0
+
+
+def test_finalize_shrink_never_breaks_envelope():
+    """收缩后若高/低越过开收盘，仍以 OHLC 物理一致为准（不产生非法四价）。"""
+    open_, high, low, close = _finalize_display_prices(
+        "000001", 10.90, 10.95, 9.00, 10.92, prev_close=10.0)
+
+    assert high >= max(open_, close)
+    assert low <= min(open_, close)
+    assert high >= low
+
+
+def test_finalize_band_calibration_can_be_skipped_per_source():
+    """面板档必须跳过幅度校准：分层实测其最优方向与引擎档相反（收缩会让它变差）。"""
+    open_, high, low, close = _finalize_display_prices(
+        "000001", 10.0, 11.0, 9.0, 10.0, prev_close=10.0, band_calibration=False)
+
+    # 未收缩：高/低保持模型原值，只做吸附与包络
+    assert high == pytest.approx(11.0, abs=1e-9)
+    assert low == pytest.approx(9.0, abs=1e-9)
+    assert open_ == pytest.approx(10.0, abs=1e-9)
+    assert close == pytest.approx(10.0, abs=1e-9)
+
+    # 默认（引擎档口径）同一输入会被收缩，两者必须不同——否则说明开关没接上
+    _o2, high2, low2, _c2 = _finalize_display_prices(
+        "000001", 10.0, 11.0, 9.0, 10.0, prev_close=10.0)
+    assert high2 < high and low2 > low
+
+
+# ----------------------------------------------------------------------
 # 展示口径：优先校准四价（可交易），原始值仍保留
 # ----------------------------------------------------------------------
 
@@ -172,8 +239,10 @@ def test_predict_ohlc_prefers_calibrated_and_stays_tradable(monkeypatch):
 
     assert out is not None
     assert out["open"] == pytest.approx(11.26, abs=1e-9)
-    assert out["high"] == pytest.approx(11.33, abs=1e-9)
-    assert out["low"] == pytest.approx(11.13, abs=1e-9)
+    # 高/低按幅度校准系数向昨收(11.27)收缩：11.27+0.8×(11.33-11.27)=11.318→11.32
+    assert out["high"] == pytest.approx(11.32, abs=1e-9)
+    # 11.27+0.7×(11.13-11.27)=11.172→11.17
+    assert out["low"] == pytest.approx(11.17, abs=1e-9)
     assert out["close"] == pytest.approx(11.25, abs=1e-9)
     for key in ("open", "high", "low", "close"):
         assert _snap_to_tick(out[key], 0.01) == pytest.approx(out[key], abs=1e-9), key
@@ -219,3 +288,35 @@ def test_predict_ohlc_clamps_prices_beyond_limit(monkeypatch):
     assert out is not None
     assert out["high"] <= 11.00 + 1e-9
     assert out["low"] >= 9.00 - 1e-9
+
+
+def test_predict_ohlc_panel_tier_skips_band_calibration(monkeypatch):
+    """面板档（Kronos 采样路径）不做高/低收缩：分层实测其最优方向与引擎档相反。"""
+    summary = _stub_summary()
+    _patch_engine(monkeypatch, summary)   # 引擎档同源输入，便于 A/B
+
+    def _panel(code, **kwargs):
+        return {
+            "success": True,
+            "summary": dict(summary),
+            "as_of_date": "2026-10-15",
+            "next_trading_date": "2026-10-16",
+        }
+
+    import src.services.kronos.service as kronos_service
+
+    monkeypatch.setattr(kronos_service.forecast_service, "forecast_klines", _panel)
+
+    out = predict_ohlc("000001", tier="panel")
+
+    assert out is not None
+    assert out["source"] == "panel"
+    # 面板档：高/低保持原值（仅吸附到 0.01 网格），不向昨收收缩
+    assert out["high"] == pytest.approx(11.33, abs=1e-9)
+    assert out["low"] == pytest.approx(11.13, abs=1e-9)
+    # 与引擎档口径对照：同一份输入，引擎档会被收缩（11.27+0.8×0.06 / 11.27+0.7×(-0.14)）
+    engine_out = predict_ohlc("000001", tier="engine")
+    assert engine_out is not None
+    assert engine_out["source"] != "panel"
+    assert engine_out["high"] == pytest.approx(11.32, abs=1e-9)
+    assert engine_out["low"] == pytest.approx(11.17, abs=1e-9)
