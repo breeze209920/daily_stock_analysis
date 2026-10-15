@@ -562,8 +562,58 @@ class MarketReviewService:
     # 数据收集：市场情绪（成交额 / 涨跌家数 / 融资融券 / 北向资金）
     # ------------------------------------------------------------------
     @staticmethod
+    def _warehouse_market_stats(trade_date: Optional[date] = None) -> Optional[Dict[str, Any]]:
+        """优先从本地日线仓库取被复盘交易日的全市场统计；不可用返回 None（走 akshare 回退）。
+
+        被复盘交易日按 ``get_effective_trading_date`` 解析（盘前如 08:05 → 上一交易日，
+        收盘后如 15:35 → 当日），并**显式指定该日期**而非取仓库最新一天：复盘若在收盘后跑，
+        当日 bar 通常尚未入库（生产环境仓库 18:30 之后才刷新），取「最新一天」会静默拿到
+        前一天的统计。该日期不在仓库里同样返回 None，由调用方回退 akshare。
+
+        成交额覆盖率 <99% 时 ``compute_warehouse_market_stats`` 的 ``total_amount_yi`` 为 None
+        （早期日期 amount 缺失），此时整份统计视为不可用，一并回退。
+        """
+        try:
+            from src.core.trading_calendar import get_effective_trading_date
+            from src.services.market_stats_alignment import compute_warehouse_market_stats
+
+            target = trade_date or get_effective_trading_date("cn", current_time=_cn_now())
+            wh = compute_warehouse_market_stats(
+                target.isoformat(), warehouse_path=MarketReviewService._warehouse_path()
+            )
+        except Exception as exc:  # noqa: BLE001 - 仓库取数失败一律回退 akshare
+            logger.debug("[MarketReview] 仓库市场统计不可用，回退 akshare: %s", exc)
+            return None
+        if wh is None:
+            logger.debug("[MarketReview] 仓库无 %s 市场统计，回退 akshare", target.isoformat())
+            return None
+        if wh.get("total_amount_yi") is None:
+            logger.debug(
+                "[MarketReview] 仓库 %s 成交额覆盖率不足(%.3f)，视为不可用并回退 akshare",
+                wh.get("date"),
+                safe_float(wh.get("amount_coverage")),
+            )
+            return None
+        # 字段名与类型与 akshare 分支完全一致，保持调用方与落库 payload 兼容
+        return {
+            "up_count": int(wh["up"]),
+            "down_count": int(wh["down"]),
+            "flat_count": int(wh["flat"]),
+            "limit_up_count": int(wh["limit_up"]),
+            "limit_down_count": int(wh["limit_down"]),
+            "total_amount": round(float(wh["total_amount_yi"]), 2),
+        }
+
+    @staticmethod
     def _collect_market_stats() -> Optional[Dict[str, Any]]:
-        """沪深京涨跌家数 / 涨停跌停 / 成交额（akshare 全市场爬取，超时降级）。"""
+        """沪深京涨跌家数 / 涨停跌停 / 成交额。
+
+        优先取本地日线仓库（被复盘交易日口径，与历史回测一致）；仓库不可用、无该日数据
+        或成交额覆盖率不足时，回退 akshare 全市场爬取（超时降级）。
+        """
+        warehouse_stats = MarketReviewService._warehouse_market_stats()
+        if warehouse_stats is not None:
+            return warehouse_stats
         try:
             from data_provider.base import DataFetcherManager
 
@@ -597,21 +647,49 @@ class MarketReviewService:
 
     @staticmethod
     def _collect_margin() -> Optional[Dict[str, Any]]:
-        """融资融券余额（上交所，fail-open）。"""
+        """融资融券余额（两市合计优先，fail-open）。
+
+        2026-10-15 口径调整：优先用 ``stock_margin_account_info``（两市合计、T+1 更新、
+        单位为亿元，不再像 ``stock_margin_sse`` 那样滞后约 5 个交易日且只覆盖上交所）；
+        该接口缺失或取数失败时回退 ``stock_margin_sse``（上交所单市口径）。
+        对外契约不变：金额字段统一换算为「元」，供调用方 ``/1e8`` 得到亿元。
+        """
         try:
             import akshare as ak
 
+            fn = getattr(ak, "stock_margin_account_info", None)
+            if fn is not None:
+                try:
+                    df = fn()
+                except Exception as exc:  # noqa: BLE001 - 回退旧接口
+                    logger.debug("[MarketReview] 两市融资融券账户信息采集失败，回退上交所: %s", exc)
+                    df = None
+                if df is not None and not df.empty:
+                    row = df.iloc[-1]
+                    financing_balance = safe_float(row.get("融资余额"))
+                    securities_balance = safe_float(row.get("融券余额"))
+                    # 该接口金额单位为「亿元」，按既有契约换算为「元」
+                    return {
+                        "trade_date": str(row.get("日期", "")),
+                        "source": "stock_margin_account_info",
+                        "margin_balance": round((financing_balance + securities_balance) * 1e8, 2),
+                        "financing_balance": round(financing_balance * 1e8, 2),
+                        "financing_buy": round(safe_float(row.get("融资买入额")) * 1e8, 2),
+                    }
+
+            # 回退：上交所单市口径（该接口金额单位已是「元」）
+            sse = getattr(ak, "stock_margin_sse", None)
+            if sse is None:
+                return None
             end = _cn_now().date()
             start = end - timedelta(days=7)
-            fn = getattr(ak, "stock_margin_sse", None)
-            if fn is None:
-                return None
-            df = fn(start_date=start.strftime("%Y%m%d"), end_date=end.strftime("%Y%m%d"))
+            df = sse(start_date=start.strftime("%Y%m%d"), end_date=end.strftime("%Y%m%d"))
             if df is None or df.empty:
                 return None
             row = df.iloc[-1]
             return {
                 "trade_date": str(row.get("信用交易日期", "")),
+                "source": "stock_margin_sse",
                 "margin_balance": round(safe_float(row.get("融资融券余额")), 2),  # 元
                 "financing_balance": round(safe_float(row.get("融资余额")), 2),
                 "financing_buy": round(safe_float(row.get("融资买入额")), 2),
@@ -622,7 +700,16 @@ class MarketReviewService:
 
     @staticmethod
     def _collect_northbound() -> Optional[Dict[str, Any]]:
-        """北向资金净流入（akshare 旧版接口缺失时明确标注不可用）。"""
+        """北向资金净流入（akshare 旧版接口缺失时明确标注不可用）。
+
+        2026-10-15 修正：``stock_hsgt_fund_flow_summary_em`` 返回的是沪深港通四行
+        （北向沪股通/深股通 + 南向港股通沪/深），且「港股通(深)」排在最后，原实现
+        ``df.tail(1)`` 拿到的是**南向**行，等于把南向资金当北向用。含 ``资金方向``
+        列时改为只取「北向」行并对其 ``成交净买额`` 求和；2024-08 起交易所已停止披露
+        北向实时成交净买额，北向行恒为 0，恒 0 会在天气服务里占 0.6 权重伪造「中性」
+        信号，故一律视为不可用返回 None。无 ``资金方向`` 列的时间序列接口
+        （如 ``stock_hsgt_north_net_flow_in_em``）保持原 ``tail(1)`` 行为。
+        """
         try:
             import akshare as ak
 
@@ -636,6 +723,8 @@ class MarketReviewService:
                     continue
                 if df is None or df.empty:
                     continue
+                if "资金方向" in df.columns:
+                    return MarketReviewService._northbound_from_direction_rows(name, df)
                 latest_row = df.tail(1).to_dict("records")[0]
                 return {
                     "source": name,
@@ -645,6 +734,31 @@ class MarketReviewService:
         except Exception as exc:  # noqa: BLE001 - fail-open
             logger.warning("[MarketReview] 北向资金采集失败: %s", exc)
         return None
+
+    @staticmethod
+    def _northbound_from_direction_rows(interface: str, df: pd.DataFrame) -> Optional[Dict[str, Any]]:
+        """只取「北向」行并求和 ``成交净买额``（亿元）；无北向行或净买额全 0 → 不可用。"""
+        # 归一化「资金方向」：去除前后空格，避免 " 北向" 之类的脏值漏判
+        directions = df["资金方向"].astype(str).str.strip()
+        north = df.loc[directions == "北向"]
+        if north.empty:
+            logger.debug("[MarketReview] %s 无北向行，北向实时净买额已停发，北向资金不可用", interface)
+            return None
+        values = [safe_float(v, default=float("nan")) for v in north["成交净买额"].tolist()]
+        values = [v for v in values if v == v]  # 剔除 NaN
+        if not values or all(v == 0 for v in values):
+            logger.debug("[MarketReview] %s 北向成交净买额恒为 0（已停发），北向资金不可用", interface)
+            return None
+        first = north.iloc[0]
+        return {
+            "source": interface,
+            "rows": len(df),
+            "latest": {
+                "交易日": json_default(first.get("交易日")),
+                "资金方向": "北向",
+                "成交净买额": round(sum(values), 4),
+            },
+        }
 
     # ------------------------------------------------------------------
     # 个股池与个股分析
@@ -1403,7 +1517,68 @@ class MarketReviewService:
         elif not stock_forecasts:
             missing.append("个股池为空（个股栏/持仓/资讯关联暂无数据）")
         overall = "ok" if not missing else "partial" if len(missing) < 4 else "unavailable"
-        return {"overall": overall, "missing": missing}
+        capital_sources = MarketReviewService._build_capital_sources(sentiment)
+        return {"overall": overall, "missing": missing, "capital_sources": capital_sources}
+
+    @staticmethod
+    def _build_capital_sources(sentiment: Dict[str, Any]) -> Dict[str, Any]:
+        """资金流向子源明细（2026-10-15 新增，便于线上定位取数问题，fail-open）。
+
+        仅新增 ``capital_sources`` 键，不改动既有 ``overall`` / ``missing`` 的键名与语义。
+        """
+        # 北向：识别不到的净买额键名一律返回 None，不猜
+        northbound_keys = (
+            "成交净买额", "当日成交净买额", "净买额", "净流入", "当日净流入", "北向资金净流入",
+        )
+        north = sentiment.get("northbound")
+        if isinstance(north, dict) and isinstance(north.get("latest"), dict):
+            latest = north["latest"]
+            trade_date = latest.get("交易日") or latest.get("日期") or latest.get("date")
+            value_yi: Optional[float] = None
+            for key in northbound_keys:
+                if key not in latest:
+                    continue
+                raw = safe_float(latest.get(key), default=float("nan"))
+                if raw != raw:
+                    continue
+                magnitude = abs(raw)
+                if magnitude >= 1e8:
+                    value_yi = round(raw / 1e8, 3)
+                elif magnitude >= 1e4:
+                    value_yi = round(raw / 1e4, 3)
+                else:
+                    value_yi = round(raw, 3)
+                break
+            northbound_status: Dict[str, Any] = {
+                "ok": True,
+                "source": str(north.get("source") or ""),
+                "trade_date": str(trade_date) if trade_date is not None else None,
+                "value_yi": value_yi,
+            }
+        else:
+            northbound_status = {
+                "ok": False,
+                "source": "",
+                "trade_date": None,
+                "value_yi": None,
+                "error": "北向实时净买额已停发/无北向行",
+            }
+
+        margin = sentiment.get("margin")
+        if isinstance(margin, dict) and margin:
+            margin_status: Dict[str, Any] = {
+                "ok": True,
+                "source": str(margin.get("source") or "akshare"),
+                "trade_date": str(margin.get("trade_date") or "") or None,
+            }
+        else:
+            margin_status = {
+                "ok": False,
+                "source": "",
+                "trade_date": None,
+                "error": "接口不可用",
+            }
+        return {"northbound": northbound_status, "margin": margin_status}
 
     # ------------------------------------------------------------------
     # 背景定时调度（交易日 08:05-09:30，晚于开盘前研判 5 分钟）

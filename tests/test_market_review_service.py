@@ -4,6 +4,7 @@
 import os
 import sys
 from datetime import date
+from unittest.mock import MagicMock
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
@@ -432,3 +433,341 @@ def test_is_special_treatment_name_markers():
     assert not _is_special_treatment_name("宁德时代")
     assert not _is_special_treatment_name("")
     assert not _is_special_treatment_name("稳健医疗")
+
+
+# ---------------------------------------------------------------------------
+# 市场统计取数：优先日线仓库（被复盘交易日口径），缺失/覆盖率不足回退 akshare
+# ---------------------------------------------------------------------------
+
+_EFFECTIVE_DATE = date(2026, 10, 14)
+
+_WAREHOUSE_STATS = {
+    "date": "2026-10-14", "n": 5200, "up": 3100, "down": 1900, "flat": 200,
+    "up_ratio": 0.62, "limit_up": 88, "limit_down": 6, "limit_diff": 82,
+    "total_amount_yi": 19750.567891, "amount_coverage": 1.0,
+}
+
+_AKSHARE_STATS = {
+    "up_count": 3725, "down_count": 1620, "flat_count": 180,
+    "limit_up_count": 103, "limit_down_count": 1, "total_amount": 26794.63,
+}
+
+
+def _patch_effective_trading_date(monkeypatch) -> None:
+    """固定「被复盘交易日」，避免测试依赖运行时点。"""
+    monkeypatch.setattr(
+        "src.core.trading_calendar.get_effective_trading_date",
+        lambda market, current_time=None: _EFFECTIVE_DATE,
+    )
+
+
+def _patch_akshare_market_stats(monkeypatch, stats=None) -> MagicMock:
+    """把 akshare 回退分支的 DataFetcherManager 换成假实现，便于断言是否被调用。"""
+    manager = MagicMock()
+    manager.get_market_stats.return_value = dict(
+        _AKSHARE_STATS if stats is None else stats
+    )
+    monkeypatch.setattr("data_provider.base.DataFetcherManager", MagicMock(return_value=manager))
+    return manager
+
+
+def test_collect_market_stats_prefers_warehouse(monkeypatch):
+    """仓库有被复盘交易日数据 → 直接用仓库口径，完全不触发 akshare 抓取。"""
+    _patch_effective_trading_date(monkeypatch)
+    seen = {}
+
+    def fake_compute(trade_date=None, warehouse_path=None, align_listing_dates=True):
+        seen["trade_date"] = trade_date
+        return dict(_WAREHOUSE_STATS)
+
+    monkeypatch.setattr(
+        "src.services.market_stats_alignment.compute_warehouse_market_stats", fake_compute
+    )
+    manager = _patch_akshare_market_stats(monkeypatch)
+
+    stats = MarketReviewService._collect_market_stats()
+
+    # 显式传被复盘交易日（而非取仓库最新一天）
+    assert seen["trade_date"] == _EFFECTIVE_DATE.isoformat()
+    assert stats == {
+        "up_count": 3100,
+        "down_count": 1900,
+        "flat_count": 200,
+        "limit_up_count": 88,
+        "limit_down_count": 6,
+        "total_amount": 19750.57,
+    }
+    assert isinstance(stats["up_count"], int)
+    manager.get_market_stats.assert_not_called()
+
+
+def test_collect_market_stats_falls_back_when_warehouse_missing(monkeypatch):
+    """仓库无该日数据（返回 None）→ 回退 akshare 并使用其结果。"""
+    _patch_effective_trading_date(monkeypatch)
+    monkeypatch.setattr(
+        "src.services.market_stats_alignment.compute_warehouse_market_stats",
+        lambda *args, **kwargs: None,
+    )
+    manager = _patch_akshare_market_stats(monkeypatch)
+
+    stats = MarketReviewService._collect_market_stats()
+
+    assert stats == {
+        "up_count": 3725,
+        "down_count": 1620,
+        "flat_count": 180,
+        "limit_up_count": 103,
+        "limit_down_count": 1,
+        "total_amount": 26794.63,
+    }
+    manager.get_market_stats.assert_called_once_with(purpose="market_review")
+
+
+def test_collect_market_stats_falls_back_when_amount_coverage_low(monkeypatch):
+    """仓库成交额覆盖率不足（total_amount_yi 为 None）→ 视为不可用并回退 akshare。"""
+    _patch_effective_trading_date(monkeypatch)
+    partial = dict(_WAREHOUSE_STATS, total_amount_yi=None, amount_coverage=0.42)
+    monkeypatch.setattr(
+        "src.services.market_stats_alignment.compute_warehouse_market_stats",
+        lambda *args, **kwargs: dict(partial),
+    )
+    manager = _patch_akshare_market_stats(monkeypatch)
+
+    stats = MarketReviewService._collect_market_stats()
+
+    assert stats["total_amount"] == 26794.63
+    manager.get_market_stats.assert_called_once_with(purpose="market_review")
+
+
+def test_collect_market_stats_returns_none_when_both_unavailable(monkeypatch):
+    """仓库与 akshare 都拿不到 → 返回 None，让既有 missing 标记逻辑照旧生效。"""
+    _patch_effective_trading_date(monkeypatch)
+    monkeypatch.setattr(
+        "src.services.market_stats_alignment.compute_warehouse_market_stats",
+        lambda *args, **kwargs: None,
+    )
+    _patch_akshare_market_stats(monkeypatch, stats={})
+
+    assert MarketReviewService._collect_market_stats() is None
+
+
+# ---------------------------------------------------------------------------
+# 资金流向取数：北向只取「北向」行求和；两融优先两市合计并换算为元
+# ---------------------------------------------------------------------------
+
+def _install_fake_akshare(monkeypatch, **interfaces):
+    """用只暴露给定接口的假 akshare 模块替换真实模块（未给出的接口视为不存在）。"""
+    import types
+
+    fake = types.ModuleType("akshare")
+    for name, func in interfaces.items():
+        setattr(fake, name, func)
+    monkeypatch.setitem(sys.modules, "akshare", fake)
+    return fake
+
+
+def _make_northbound_df(north_values=(0.0, 0.0), south_values=(10.788410, -16.604191)) -> pd.DataFrame:
+    """复刻 stock_hsgt_fund_flow_summary_em 的四行返回（南向「港股通(深)」排在最后）。"""
+    return pd.DataFrame([
+        {"交易日": "2026-10-15", "类型": "沪港通", "板块": "沪股通", "资金方向": "北向",
+         "交易状态": "成交净买额", "成交净买额": north_values[0]},
+        {"交易日": "2026-10-15", "类型": "沪港通", "板块": "港股通(沪)", "资金方向": "南向",
+         "交易状态": "成交净买额", "成交净买额": south_values[0]},
+        {"交易日": "2026-10-15", "类型": "深港通", "板块": "深股通", "资金方向": "北向",
+         "交易状态": "成交净买额", "成交净买额": north_values[1]},
+        {"交易日": "2026-10-15", "类型": "深港通", "板块": "港股通(深)", "资金方向": "南向",
+         "交易状态": "成交净买额", "成交净买额": south_values[1]},
+    ])
+
+
+def test_collect_northbound_sums_only_north_rows(monkeypatch):
+    """含南向的 4 行数据：只对「北向」行求和，绝不把南向值当北向。"""
+    from src.services.market_weather_forecast_service import _extract_northbound_net_yi
+
+    _install_fake_akshare(
+        monkeypatch,
+        stock_hsgt_fund_flow_summary_em=lambda: _make_northbound_df((5.0, 3.5)),
+    )
+
+    result = MarketReviewService._collect_northbound()
+
+    assert result["source"] == "stock_hsgt_fund_flow_summary_em"
+    assert result["rows"] == 4
+    assert result["latest"]["资金方向"] == "北向"
+    assert result["latest"]["交易日"] == "2026-10-15"
+    assert result["latest"]["成交净买额"] == pytest.approx(8.5)
+    # 南向值（沪 10.788410 / 深 -16.604191）绝不能被当成北向
+    assert result["latest"]["成交净买额"] != pytest.approx(10.788410)
+    assert result["latest"]["成交净买额"] != pytest.approx(-16.604191)
+    # 天气服务调用方能解析出求和后的亿元值
+    assert _extract_northbound_net_yi(result) == pytest.approx(8.5)
+
+
+def test_collect_northbound_tolerates_padded_direction(monkeypatch):
+    """「资金方向」带前后空格时仍能命中北向行。"""
+    df = _make_northbound_df((5.0, 3.5))
+    df.loc[0, "资金方向"] = " 北向 "
+    _install_fake_akshare(monkeypatch, stock_hsgt_fund_flow_summary_em=lambda: df)
+
+    result = MarketReviewService._collect_northbound()
+
+    assert result["latest"]["成交净买额"] == pytest.approx(8.5)
+
+
+def test_collect_northbound_returns_none_when_north_all_zero(monkeypatch):
+    """北向行成交净买额恒为 0（交易所已停发）→ 视为不可用返回 None，不返回假 0。"""
+    _install_fake_akshare(
+        monkeypatch,
+        stock_hsgt_fund_flow_summary_em=lambda: _make_northbound_df(),
+    )
+
+    assert MarketReviewService._collect_northbound() is None
+
+
+def test_collect_northbound_keeps_tail_behaviour_without_direction_column(monkeypatch):
+    """无「资金方向」列的时间序列接口保持原 tail(1) 行为。"""
+    df = pd.DataFrame([
+        {"日期": "2026-10-13", "净流入": 1.0},
+        {"日期": "2026-10-14", "净流入": 12.5},
+    ])
+    _install_fake_akshare(monkeypatch, stock_hsgt_north_net_flow_in_em=lambda: df)
+
+    result = MarketReviewService._collect_northbound()
+
+    assert result["source"] == "stock_hsgt_north_net_flow_in_em"
+    assert result["latest"]["日期"] == "2026-10-14"
+    # 旧路径经 json_default 统一序列化（数值可能落成字符串），此处只验证数值本身
+    assert float(result["latest"]["净流入"]) == pytest.approx(12.5)
+
+
+def test_collect_margin_prefers_account_info_and_converts_to_yuan(monkeypatch):
+    """两市合计接口有值时：用其日期与数值，且金额已由亿元换算为元。"""
+    df = pd.DataFrame([
+        {"日期": "2026-10-13", "融资余额": 24950.11, "融券余额": 290.0, "融资买入额": 900.0},
+        {"日期": "2026-10-14", "融资余额": 25055.36, "融券余额": 295.48, "融资买入额": 950.0},
+    ])
+    _install_fake_akshare(monkeypatch, stock_margin_account_info=lambda: df)
+
+    result = MarketReviewService._collect_margin()
+
+    assert result["trade_date"] == "2026-10-14"
+    assert result["source"] == "stock_margin_account_info"
+    # margin_balance = (融资余额 + 融券余额) 亿元 × 1e8
+    assert result["margin_balance"] == pytest.approx((25055.36 + 295.48) * 1e8)
+    assert result["margin_balance"] / 1e8 == pytest.approx(25055.36 + 295.48)
+    assert result["financing_balance"] == pytest.approx(25055.36 * 1e8)
+    assert result["financing_buy"] == pytest.approx(950.0 * 1e8)
+
+
+def test_collect_margin_falls_back_to_sse_when_account_info_missing(monkeypatch):
+    """两市合计接口不存在时回退上交所单市口径。"""
+    def fake_sse(start_date=None, end_date=None):
+        return pd.DataFrame([{
+            "信用交易日期": "20261008", "融资融券余额": 1.3e12,
+            "融资余额": 1.29e12, "融资买入额": 5e10,
+        }])
+
+    _install_fake_akshare(monkeypatch, stock_margin_sse=fake_sse)
+
+    result = MarketReviewService._collect_margin()
+
+    assert result["trade_date"] == "20261008"
+    assert result["source"] == "stock_margin_sse"
+    assert result["margin_balance"] == pytest.approx(1.3e12)
+
+
+def test_collect_margin_falls_back_to_sse_when_account_info_raises(monkeypatch):
+    """两市合计接口报错（如 ConnectionResetError）时回退上交所。"""
+    def boom():
+        raise ConnectionResetError("reset by peer")
+
+    def fake_sse(start_date=None, end_date=None):
+        return pd.DataFrame([{
+            "信用交易日期": "20261008", "融资融券余额": 1.3e12,
+            "融资余额": 1.29e12, "融资买入额": 5e10,
+        }])
+
+    _install_fake_akshare(monkeypatch, stock_margin_account_info=boom, stock_margin_sse=fake_sse)
+
+    result = MarketReviewService._collect_margin()
+
+    assert result["source"] == "stock_margin_sse"
+
+
+def test_collect_margin_returns_none_when_all_unavailable(monkeypatch):
+    """两个接口都拿不到 → fail-open 返回 None。"""
+    _install_fake_akshare(monkeypatch)
+
+    assert MarketReviewService._collect_margin() is None
+
+
+def _full_index_technicals() -> list:
+    from src.services.market_review_service import A_SHARE_INDICES
+
+    return [{"code": s["symbol"], "name": s["name"]} for s in A_SHARE_INDICES]
+
+
+def test_build_data_status_capital_sources_marks_missing_sub_sources():
+    """资金流向子源缺失 → capital_sources.ok=false，且既有 missing 文案与语义不变。"""
+    sentiment = {"market_stats": {"up_count": 1}, "margin": None, "northbound": None}
+
+    status = MarketReviewService._build_data_status(
+        _full_index_technicals(), sentiment, [{"code": "600519"}]
+    )
+
+    capital = status["capital_sources"]
+    assert capital["northbound"]["ok"] is False
+    assert capital["northbound"]["value_yi"] is None
+    assert capital["northbound"]["error"]
+    assert capital["margin"]["ok"] is False
+    assert capital["margin"]["error"]
+    # 既有键名 / 文案 / 语义保持不变
+    assert status["overall"] == "partial"
+    assert "融资融券余额（数据源不可用）" in status["missing"]
+    assert "北向资金（数据源未开放，以成交额与融资融券替代监测）" in status["missing"]
+
+
+def test_build_data_status_capital_sources_reports_present_sources():
+    """资金流向子源可用 → capital_sources 带出 source / trade_date / value_yi。"""
+    sentiment = {
+        "market_stats": {"up_count": 1},
+        "margin": {
+            "margin_balance": 2.5e12, "trade_date": "2026-10-14",
+            "source": "stock_margin_account_info",
+        },
+        "northbound": {
+            "source": "stock_hsgt_fund_flow_summary_em", "rows": 4,
+            "latest": {"交易日": "2026-10-15", "资金方向": "北向", "成交净买额": 8.5},
+        },
+    }
+
+    status = MarketReviewService._build_data_status(
+        _full_index_technicals(), sentiment, [{"code": "600519"}]
+    )
+
+    capital = status["capital_sources"]
+    assert capital["northbound"] == {
+        "ok": True, "source": "stock_hsgt_fund_flow_summary_em",
+        "trade_date": "2026-10-15", "value_yi": pytest.approx(8.5),
+    }
+    assert capital["margin"]["ok"] is True
+    assert capital["margin"]["source"] == "stock_margin_account_info"
+    assert capital["margin"]["trade_date"] == "2026-10-14"
+    assert status["missing"] == []
+    assert status["overall"] == "ok"
+
+
+def test_build_data_status_extracts_northbound_from_net_flow_key():
+    """时间序列接口（净流入键）也能被 capital_sources 识别为亿元值。"""
+    sentiment = {
+        "market_stats": {"up_count": 1},
+        "margin": None,
+        "northbound": {"source": "stock_hsgt_north_net_flow_in_em", "latest": {"日期": "2026-10-14", "净流入": 12.5}},
+    }
+
+    status = MarketReviewService._build_data_status(
+        _full_index_technicals(), sentiment, [{"code": "600519"}]
+    )
+
+    assert status["capital_sources"]["northbound"]["value_yi"] == pytest.approx(12.5)
+    assert status["capital_sources"]["northbound"]["trade_date"] == "2026-10-14"
