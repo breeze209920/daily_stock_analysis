@@ -42,6 +42,35 @@ class StockPoolTests(unittest.TestCase):
         self.assertEqual(row["payload"]["v"], 2)
         self.assertEqual(row["name"], "平安银行")
 
+    def test_analysis_payload_keeps_only_successful_result_fields(self):
+        class _Result:
+            success = True
+            current_price = 1286.5
+            change_pct = 1.25
+            trend_prediction = "bull"
+            operation_advice = "hold"
+
+        self.assertEqual(
+            stock_pool.analysis_payload_from_result(_Result()),
+            {
+                "current_price": 1286.5,
+                "change_percent": 1.25,
+                "trend_prediction": "bull",
+                "operation_advice": "hold",
+            },
+        )
+
+    def test_analysis_payload_is_empty_for_failed_or_missing_result(self):
+        class _Failed:
+            success = False
+            current_price = 10.0
+            change_pct = -1.0
+            trend_prediction = "sideways"
+            operation_advice = "hold"
+
+        self.assertEqual(stock_pool.analysis_payload_from_result(_Failed()), {})
+        self.assertEqual(stock_pool.analysis_payload_from_result(None), {})
+
     def test_lazy_binding_only_when_searched(self):
         self.assertEqual(stock_pool.list_user_bindings(7, db_path=self.db), [])
         stock_pool.upsert_stock("600519", name="贵州茅台", db_path=self.db)

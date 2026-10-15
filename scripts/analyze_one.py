@@ -28,9 +28,10 @@ sys.path.insert(0, str(REPO))
 
 
 def run_analysis(code: str) -> Dict[str, Any]:
-    """跑一次单只全量分析，返回可写池的精简结果（失败返回 {}）。"""
+    """跑一次单只全量分析，返回可写池的精简结果（分析失败时 payload 为空）。"""
     from src.core.pipeline import StockAnalysisPipeline
     from src.enums import ReportType
+    from src.services import stock_pool
 
     pipeline = StockAnalysisPipeline()
     result = pipeline.analyze_stock(
@@ -39,19 +40,11 @@ def run_analysis(code: str) -> Dict[str, Any]:
         f"pool-analyze-{code}",
         force_refresh=True,
     )
-    report = getattr(result, "report", None)
-    summary = getattr(report, "summary", None)
-    meta = getattr(report, "meta", None)
-    payload: Dict[str, Any] = {}
-    for key in ("current_price", "change_percent", "trend_prediction", "operation_advice"):
-        value = getattr(summary, key, None)
-        if value is not None:
-            payload[key] = value
     return {
-        "code": getattr(meta, "stock_code", None) or code,
-        "name": getattr(meta, "stock_name", None),
+        "code": getattr(result, "code", None) or code,
+        "name": getattr(result, "name", None),
         "data_ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "payload": payload,
+        "payload": stock_pool.analysis_payload_from_result(result),
     }
 
 

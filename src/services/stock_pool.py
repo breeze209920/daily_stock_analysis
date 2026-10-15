@@ -137,6 +137,24 @@ def upsert_stock(
         conn.close()
 
 
+def analysis_payload_from_result(result: Any) -> Dict[str, Any]:
+    """把一次个股分析结果压成公共池 payload（失败结果返回空 dict）。
+
+    池内 payload 与行情回填共用同一套键（``current_price`` / ``change_percent``），
+    这样「行情档」与「LLM 档」写进去的数据可以被同一批读取方消费。
+    分析失败（``success=False``）时只带占位结论，写进池里会污染前端，因此不落库。
+    """
+    if result is None or not getattr(result, "success", False):
+        return {}
+    payload = {
+        "current_price": getattr(result, "current_price", None),
+        "change_percent": getattr(result, "change_pct", None),
+        "trend_prediction": getattr(result, "trend_prediction", None),
+        "operation_advice": getattr(result, "operation_advice", None),
+    }
+    return {key: value for key, value in payload.items() if value is not None}
+
+
 def get_stock(code: str, *, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
     clean = str(code or "").strip().upper()
     if not clean:

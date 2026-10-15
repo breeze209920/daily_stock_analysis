@@ -78,18 +78,10 @@ def _run_one(code: str) -> Dict[str, Any]:
     result = pipeline.analyze_stock(
         code, ReportType.SIMPLE, f"pool-batch-{code}", force_refresh=True
     )
-    report = getattr(result, "report", None)
-    summary = getattr(report, "summary", None)
-    meta = getattr(report, "meta", None)
-    payload: Dict[str, Any] = {}
-    for key in ("current_price", "change_percent", "trend_prediction", "operation_advice"):
-        value = getattr(summary, key, None)
-        if value is not None:
-            payload[key] = value
     return {
-        "code": getattr(meta, "stock_code", None) or code,
-        "name": getattr(meta, "stock_name", None),
-        "payload": payload,
+        "code": getattr(result, "code", None) or code,
+        "name": getattr(result, "name", None),
+        "payload": stock_pool.analysis_payload_from_result(result),
     }
 
 
