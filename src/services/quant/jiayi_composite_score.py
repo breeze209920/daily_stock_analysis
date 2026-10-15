@@ -541,6 +541,75 @@ def _load_fundamentals(codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
 
 # ── 预测四价 ─────────────────────────────────────────────────────────────────
 
+_NAME_CACHE: Dict[str, Any] = {"at": 0.0, "names": {}}
+
+
+def _cached_universe_name(code: str, ttl_seconds: float = 600.0) -> str:
+    """量化快照里的股票名（带进程级缓存，用于 ST 涨跌停口径判定）。"""
+    now = time.time()
+    names = _NAME_CACHE.get("names") or {}
+    if not names or (now - float(_NAME_CACHE.get("at") or 0.0)) > ttl_seconds:
+        try:
+            universe = _load_quant_universe()
+        except Exception:  # noqa: BLE001 - 名称缺失只影响 ST 判定，不阻断预测
+            universe = {}
+        names = {c: str((row or {}).get("name") or "") for c, row in (universe or {}).items()}
+        _NAME_CACHE["names"] = names
+        _NAME_CACHE["at"] = now
+    return str(names.get(str(code).strip()) or "")
+
+
+def _finalize_display_prices(
+    code: str,
+    open_: Optional[float],
+    high: Optional[float],
+    low: Optional[float],
+    close: Optional[float],
+    *,
+    prev_close: Optional[float] = None,
+    name: str = "",
+) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float]]:
+    """四价"出库前"的最后一道精度护栏：tick 网格 / 涨跌停包络 / 高低包络。
+
+    为什么要有这一层（2026-10-15 精度审计）：``next_day_*`` 虽然做过吸附与区间裁剪，但
+    (1) 吸附实现曾是半偶舍入（见 ``service._snap_to_tick`` 的修正说明）；
+    (2) 涨跌停裁剪只作用于**区间上下沿**，四价本身只有 λσ 幅度上限——λσ 不是交易所上限；
+    (3) 引擎档拿不到 ``next_day_*`` 时会回退到模型原始值，完全未吸附。
+    把三道约束收敛到一处，任何来源的四价都要过一遍；任一价格非法时原样返回，
+    由上层按"预测缺失"处理（不臆造）。
+    """
+    try:
+        floats = [float(open_), float(high), float(low), float(close)]
+    except (TypeError, ValueError):
+        return open_, high, low, close
+    if any((v != v) or v <= 0 for v in floats):  # NaN / 非正价
+        return open_, high, low, close
+
+    from src.core.price_limit import board_limit_rate
+    from src.services.kronos.service import _snap_to_tick, _tick_size_for
+
+    tick = _tick_size_for(code)
+    snapped = [_snap_to_tick(v, tick) for v in floats]
+
+    resolved_name = name or _cached_universe_name(code)
+    rate: Optional[float] = None
+    if isinstance(prev_close, (int, float)) and float(prev_close) > 0:
+        try:
+            rate = board_limit_rate(str(code).strip().upper().split(".")[0], resolved_name)
+        except Exception:  # noqa: BLE001 - 板块未知时不裁剪
+            rate = None
+    if rate:
+        upper = _snap_to_tick(float(prev_close) * (1.0 + float(rate)), tick)
+        lower = _snap_to_tick(float(prev_close) * (1.0 - float(rate)), tick)
+        snapped = [min(max(v, lower), upper) for v in snapped]
+
+    o, h, low_v, c = snapped
+    h = max(h, o, c)
+    low_v = min(low_v, o, c)
+    low_v = max(low_v, tick)
+    return o, h, low_v, c
+
+
 def predict_ohlc(
     code: str, *, tier: str = "engine", collect_engine: bool = False
 ) -> Optional[Dict[str, Any]]:
@@ -634,11 +703,38 @@ def predict_ohlc(
                 return value
         return None
 
-    # 展示口径 = 真实模型原始四价；缺失时回退到路径校准值、最终校准值。
-    display_open = _first(model_raw_open, path_raw_open, calibrated_open)
-    display_high = _first(model_raw_high, path_raw_high, calibrated_high)
-    display_low = _first(model_raw_low, path_raw_low, calibrated_low)
-    display_close = _first(model_raw_close, path_raw_close, calibrated_close)
+    # 展示口径（2026-10-15 精度修正）：
+    #   优先取**校准四价**（``next_day_*``）——它已做过 tick 吸附、幅度收缩与区间裁剪；
+    #   缺失时才回退到路径校准值 / 模型原始值。
+    #   旧口径优先取 ``model_raw_*``，于是"全量次日四价"文件与接口直接暴露了
+    #   3 位小数的**不可交易价格**（实测 000001 open=11.246、close=11.244），
+    #   既不在 0.01 报价网格上，也绕过了涨跌停裁剪——与 note 里声明的
+    #   "按该股板块涨跌停裁剪到 [跌停, 涨停]" 自相矛盾。
+    #   原始值仍完整保留在 ``model_raw_*`` / ``raw_*`` 键上（融合层显式取用），
+    #   因此本次只改"展示/落库口径"，不改任何融合与归因链路。
+    #
+    # 回滚开关：``JIAYI_FOUR_PRICE_MODE=raw`` 恢复旧口径（模型原始四价、不做吸附/裁剪），
+    # 供 A/B 精度对比与紧急回滚；默认 ``tradable``。
+    _four_price_mode = (os.getenv("JIAYI_FOUR_PRICE_MODE", "tradable") or "tradable").strip().lower()
+    if _four_price_mode == "raw":
+        display_open = _first(model_raw_open, path_raw_open, calibrated_open)
+        display_high = _first(model_raw_high, path_raw_high, calibrated_high)
+        display_low = _first(model_raw_low, path_raw_low, calibrated_low)
+        display_close = _first(model_raw_close, path_raw_close, calibrated_close)
+    else:
+        display_open = _first(calibrated_open, path_raw_open, model_raw_open)
+        display_high = _first(calibrated_high, path_raw_high, model_raw_high)
+        display_low = _first(calibrated_low, path_raw_low, model_raw_low)
+        display_close = _first(calibrated_close, path_raw_close, model_raw_close)
+        # 最后一道精度护栏：半值向上 tick 吸附 + 板块涨跌停裁剪 + OHLC 物理一致。
+        display_open, display_high, display_low, display_close = _finalize_display_prices(
+            code,
+            display_open,
+            display_high,
+            display_low,
+            display_close,
+            prev_close=_num("last_close"),
+        )
     prev_close = _num("last_close")
     display_change_pct = (
         (display_close / prev_close - 1.0) * 100.0

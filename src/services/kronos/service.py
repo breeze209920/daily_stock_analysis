@@ -311,10 +311,21 @@ def _tick_size_for(stock_code: str) -> float:
 
 
 def _snap_to_tick(price: float, tick: float) -> float:
-    """把价格吸附到真实可交易的报价网格（四舍五入到最小变动单位）。"""
+    """把价格吸附到真实可交易的报价网格（半值向上，与交易所报价口径一致）。
+
+    2026-10-15 精度修正：此前用内置 ``round()``（半偶/银行家舍入 + 二进制除法误差），
+    实测 ``3.005 → 3.00``、``12.345 → 12.34``——在 0.01 网格上等价于「半值向下」，
+    对 2~3 元低价股是约 0.17% 的系统性下偏，且与行情源/交易所的报价习惯相反。
+    改用 ``Decimal(repr(x))`` + ``ROUND_HALF_UP``：先取最短十进制表示消除二进制噪声，
+    再按半值向上吸附。
+    """
     if price is None or not np.isfinite(price) or tick <= 0:
         return float(price)
-    return round(round(float(price) / tick) * tick, 10)
+    from decimal import ROUND_HALF_UP, Decimal
+
+    step = Decimal(repr(float(tick)))
+    units = (Decimal(repr(float(price))) / step).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    return float(units * step)
 
 
 def _finite_price(value: Any, fallback: float) -> float:
