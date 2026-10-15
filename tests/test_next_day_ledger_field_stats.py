@@ -264,6 +264,7 @@ def test_schema_migration_adds_attribution_columns(tmp_path, monkeypatch):
         "model_raw_gap_pct", "model_raw_amplitude_pct",
         "model_raw_first_bar_dispersion_pct",
         "consensus_score", "path_calibration_factor", "regime",
+        "unavailable_reason",
     ):
         assert name in cols
 
@@ -349,3 +350,67 @@ def test_list_recent_without_fusion_row_leaves_display_empty(tmp_path, monkeypat
     row = ndl.list_recent(days=7, code="600002")[0]
     assert row["display_close"] is None
     assert row["display_source"] is None
+
+
+def _insert_pending(db_path, monkeypatch, *, code: str, target: str, as_of: str) -> None:
+    """插一条「待核对」留存行（无实际值），用于停牌判定用例。"""
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(db_path))
+    conn = ndl._connect()
+    try:
+        conn.execute(
+            "INSERT INTO next_day_forecasts (stock_code, stock_name, as_of_date, target_date, "
+            "predicted_at, market, anchor_close, shrink_k, pred_close, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (code, code, as_of, target, as_of + "T17:00:00", "cn", 10.0, 1.0, 10.2, as_of + "T17:00:00"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_mark_unavailable_flags_suspended_and_heals_when_bar_returns(tmp_path, monkeypatch):
+    """停牌股：全市场已有该日 bar、唯独它没有 → 标记为不可核对；仓库补上后自愈。
+
+    停牌股永远不会有实际四价，旧口径下它长期占着「待核对」，既让计数归不了零，
+    又让每个交易日的核对都白跑一遍仓库与行情快照（实例：600825 新华传媒 10-13 起停牌）。
+    """
+    db = tmp_path / "ledger.db"
+    _insert_pending(db, monkeypatch, code="600825", target="2026-10-13", as_of="2026-10-12")
+    _insert_pending(db, monkeypatch, code="600519", target="2026-10-13", as_of="2026-10-12")
+    monkeypatch.setattr(ndl, "_UNAVAILABLE_MARKET_MIN_BARS", 1)
+    # 仓库已覆盖 10-13（全市场规模），但只有 600519 有当日 bar
+    monkeypatch.setattr(
+        ndl, "_warehouse_code_sets",
+        lambda days: ({"600825", "600519"}, {d: {"600519"} for d in days}),
+    )
+
+    out = ndl.mark_unavailable(today=date(2026, 10, 15))
+    assert out == {"marked": 1, "restored": 0}
+
+    rows = {r["stock_code"]: r for r in ndl.list_recent(days=30, limit=50)}
+    assert rows["600825"]["unavailable_reason"] == "停牌/无数据"
+    assert rows["600519"]["unavailable_reason"] is None
+    # 标记后不再被扫描（真正的跳过：不调用 _verify_row），汇总里单独给出这个口径
+    scanned: list = []
+    monkeypatch.setattr(ndl, "_verify_row", lambda conn, row: scanned.append(row["stock_code"]) or False)
+    assert ndl.verify_pending() == 0
+    assert scanned == ["600519"]
+    assert ndl.stats(days=30)["unavailable"] == 1
+
+    # 自愈：仓库后来补上了 10-13 的 bar → 标记被清掉，重新回到核对流程
+    monkeypatch.setattr(
+        ndl, "_warehouse_code_sets",
+        lambda days: ({"600825", "600519"}, {d: {"600825", "600519"} for d in days}),
+    )
+    assert ndl.mark_unavailable(today=date(2026, 10, 15)) == {"marked": 0, "restored": 1}
+    assert ndl.list_recent(days=30, code="600825")[0]["unavailable_reason"] is None
+
+
+def test_mark_unavailable_skips_when_warehouse_lags(tmp_path, monkeypatch):
+    """仓库整体还没刷到该交易日时绝不能判定：否则会把全市场误判成停牌。"""
+    db = tmp_path / "ledger.db"
+    _insert_pending(db, monkeypatch, code="600825", target="2026-10-13", as_of="2026-10-12")
+    monkeypatch.setattr(ndl, "_warehouse_code_sets", lambda days: ({"600825"}, {d: set() for d in days}))
+
+    assert ndl.mark_unavailable(today=date(2026, 10, 15)) == {"marked": 0, "restored": 0}
+    assert ndl.list_recent(days=30, code="600825")[0]["unavailable_reason"] is None

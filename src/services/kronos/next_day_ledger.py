@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS next_day_forecasts (
     dev_open_pct  REAL, dev_high_pct REAL, dev_low_pct REAL, dev_close_pct REAL,
     dev_close_abs REAL,
     verified_at   TEXT,
+    unavailable_reason TEXT,          -- 非空 = 该行已判定「无法核对」（停牌/退市），不再计入待核对
     created_at    TEXT    NOT NULL,
     UNIQUE(stock_code, target_date)
 );
@@ -176,7 +177,14 @@ _MIGRATION_COLUMNS = {
     "path_calibration_factor": "REAL",
     "regime": "TEXT",
     "engine_tier": "TEXT",
+    "unavailable_reason": "TEXT",
 }
+
+
+# 「无法核对」判定：仓库在该目标日至少要有这么多条日线，才认为仓库已覆盖该交易日。
+# 低于此数说明仓库还没刷新到那天（或只有零星几根），此时绝不能判定个股无数据。
+_UNAVAILABLE_MARKET_MIN_BARS = 1000
+_UNAVAILABLE_REASON_SUSPENDED = "停牌/无数据"
 
 
 _EXCHANGE_SUFFIXES = (".SH", ".SZ", ".BJ", ".SS")
@@ -496,6 +504,107 @@ def _load_actual(code: str, target_day: str) -> Optional[Dict[str, float]]:
     return _load_actual_live(code, target_day)
 
 
+def _warehouse_code_sets(days: List[str]) -> Optional[tuple[set, Dict[str, set]]]:
+    """一次连接取回「仓库全部标的」与「各目标日有 bar 的标的」。
+
+    返回 ``(all_codes, {day: codes})``；仓库不可读返回 ``None``（按「未知」处理，不判定）。
+    ``all_codes`` 用来对齐代码口径：只有当台账里的代码确实出现在仓库里（说明两边写法
+    一致）时才敢判定「这天缺它」，否则格式不一致会制造大量假停牌。
+    """
+    path = _warehouse_path()
+    if not path.is_file():
+        return None
+    try:
+        import duckdb
+
+        con = duckdb.connect(str(path), read_only=True)
+        try:
+            all_codes = {str(r[0]) for r in con.execute("SELECT DISTINCT code FROM daily_bars").fetchall()}
+            per_day: Dict[str, set] = {}
+            for day in days:
+                per_day[day] = {
+                    str(r[0])
+                    for r in con.execute(
+                        "SELECT code FROM daily_bars WHERE CAST(trade_date AS VARCHAR) = ?", [day]
+                    ).fetchall()
+                }
+        finally:
+            con.close()
+    except Exception as exc:  # noqa: BLE001 - 仓库被写锁占用等，留待下次
+        logger.debug("[NDL] 读取仓库标的集合失败: %s", exc)
+        return None
+    return all_codes, per_day
+
+
+def mark_unavailable(*, today: Optional[date] = None) -> Dict[str, int]:
+    """把「标的当日确实没有行情」的待核对行标为不可核对，并做自愈。返回 ``{marked, restored}``。
+
+    为什么需要：停牌股（或退市）永远不会再有实际四价，旧口径下它长期留在
+    ``actual_close IS NULL`` 里 —— 每个交易日都要重扫一遍、每次都去问仓库和行情快照，
+    界面上的「待核对」也永远归不了零（实例：600825 新华传媒自 2026-10-13 起停牌，
+    目标日 10-13 的那条长期留白）。
+
+    判定口径（三条同时成立才标记，宁可漏判不可误判）：
+      1. 目标日 **早于今天** —— 当天的行还没到核对时点；
+      2. 仓库在该目标日已有足量日线（≥ ``_UNAVAILABLE_MARKET_MIN_BARS``）—— 证明仓库
+         已覆盖这个交易日，排除「仓库整体还没刷新到那天」；
+      3. 该标的在目标日没有 bar，且该代码本身在仓库里存在（代码口径一致）—— 全市场
+         都有、就它没有。
+
+    自愈：已标记的行若后来又补上了当日 bar（数据源补抓 / 手工回填），这里会清掉标记，
+    让它回到正常核对流程；不会出现「补了数据却永远不再核对」。
+    """
+    ref = today or date.today()
+    conn = _connect()
+    try:
+        days = [
+            str(r[0])[:10]
+            for r in conn.execute(
+                "SELECT DISTINCT target_date FROM next_day_forecasts "
+                "WHERE actual_close IS NULL AND CAST(target_date AS VARCHAR) < ? ORDER BY target_date",
+                (ref.isoformat(),),
+            ).fetchall()
+        ]
+        if not days:
+            return {"marked": 0, "restored": 0}
+        sets = _warehouse_code_sets(days)
+        if sets is None:
+            return {"marked": 0, "restored": 0}
+        all_codes, per_day = sets
+
+        marked = restored = 0
+        for day in days:
+            covered = per_day.get(day, set())
+            if len(covered) < _UNAVAILABLE_MARKET_MIN_BARS:
+                continue
+            rows = conn.execute(
+                "SELECT id, stock_code, unavailable_reason FROM next_day_forecasts "
+                "WHERE actual_close IS NULL AND target_date = ?",
+                (day,),
+            ).fetchall()
+            for r in rows:
+                code = str(r["stock_code"] or "").strip().upper()
+                if code not in all_codes:  # 代码口径不一致 / 非仓库标的 → 不判定
+                    continue
+                if code not in covered and not r["unavailable_reason"]:
+                    conn.execute(
+                        "UPDATE next_day_forecasts SET unavailable_reason = ? WHERE id = ?",
+                        (_UNAVAILABLE_REASON_SUSPENDED, r["id"]),
+                    )
+                    marked += 1
+                elif code in covered and r["unavailable_reason"]:
+                    conn.execute(
+                        "UPDATE next_day_forecasts SET unavailable_reason = NULL WHERE id = ?", (r["id"],)
+                    )
+                    restored += 1
+        conn.commit()
+        if marked or restored:
+            logger.info("[NDL] 无法核对标记：新增 %d 条，自愈清除 %d 条", marked, restored)
+        return {"marked": marked, "restored": restored}
+    finally:
+        conn.close()
+
+
 def _verify_row(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
     """回填单行实际值与偏离（幂等）：仅在该行 ``actual_close IS NULL`` 时写一次。"""
     actual = _load_actual(row["stock_code"], row["target_date"])
@@ -600,7 +709,13 @@ def verify_pending(*, limit: int = 500, max_rounds: int = 0) -> int:
         仓库有当日 bar 却长期「待核对」）。现改为按 ``id`` 升序**分页扫完**（id 与插入时间同序，
         等同最老优先），用 id 游标保证同一轮内不对无法核对的行重复扫描；
         ``limit`` 变成页大小，``max_rounds``（默认 0=不限）可选限制轮数。
+
+    停牌处置（2026-10-15 新增）
+        先跑 :func:`mark_unavailable`：把「全市场已有该目标日日线、唯独该标的没有」的行标记
+        为不可核对，之后扫描直接跳过它们 —— 停牌股不会再被每个交易日重复扫描，界面上的
+        「待核对」也能真正归零。
     """
+    mark_unavailable()
     page = max(1, int(limit))
     filled = 0
     last_id = 0
@@ -610,7 +725,8 @@ def verify_pending(*, limit: int = 500, max_rounds: int = 0) -> int:
         while True:
             rows = conn.execute(
                 "SELECT id, stock_code, target_date, anchor_close, pred_open, pred_high, pred_low, pred_close "
-                "FROM next_day_forecasts WHERE actual_close IS NULL AND id > ? ORDER BY id LIMIT ?",
+                "FROM next_day_forecasts WHERE actual_close IS NULL AND unavailable_reason IS NULL "
+                "AND id > ? ORDER BY id LIMIT ?",
                 (last_id, page),
             ).fetchall()
             if not rows:
@@ -901,6 +1017,29 @@ def _field_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     return out
 
 
+def _unavailable_count(*, days: Optional[int] = None, code: Optional[str] = None) -> int:
+    """窗口内被判定「无法核对」（停牌/退市）的行数。
+
+    单独给出这个数字，是为了让「已核对 / 待核对」两个口径可解释：这些行不是漏核，
+    而是标的当天根本没有行情，永远不会有实际四价。
+    """
+    window = _LEDGER_KEEP_DAYS if days is None else int(days)
+    cutoff = (date.today() - timedelta(days=window)).isoformat()
+    sql = (
+        "SELECT count(*) FROM next_day_forecasts WHERE unavailable_reason IS NOT NULL AND as_of_date >= ?"
+    )
+    params: List[Any] = [cutoff]
+    if code:
+        sql += " AND stock_code = ?"
+        params.append(str(code).strip().upper())
+    conn = _connect()
+    try:
+        row = conn.execute(sql, params).fetchone()
+        return int(row[0]) if row else 0
+    finally:
+        conn.close()
+
+
 def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str, Any]:
     """已核对记录的精度汇总：MAPE / 命中率 / 方向 / 区间覆盖 / 四档定级分布。
 
@@ -910,10 +1049,12 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
     传入 ``code`` 时只汇总该标的：界面按个股过滤台账时，表头的定级分布/命中率
     必须与表格里的同一只股票对齐，否则会出现「表里只有这只股、表头却是全市场」。
     """
+    unavailable = _unavailable_count(days=days, code=code)
     rows = [r for r in list_recent(code=code, days=days, limit=5000) if r.get("actual_close")]
     if not rows:
         return {
             "verified": 0,
+            "unavailable": unavailable,
             "grades": {},
             "field_thresholds_pct": {"hit_1pct": 1.0, "hit_25pct": 2.5},
             "fields": _field_stats([]),
@@ -946,6 +1087,7 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
             covered += int(r["range_low"] <= r["actual_close"] <= r["range_high"])
     result = {
         "verified": len(rows),
+        "unavailable": unavailable,
         "mape_mean_pct": round(float(np.mean(ape)), 3),
         "mape_median_pct": round(float(np.median(ape)), 3),
         "hit_rate_pct": round(hits / len(rows) * 100, 2),
