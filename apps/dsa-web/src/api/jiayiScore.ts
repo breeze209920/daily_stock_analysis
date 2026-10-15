@@ -31,6 +31,84 @@ export const JIAYI_DIMENSION_LABELS: Record<JiayiDimensionKey, string> = {
   fundamental: '基本面',
 };
 
+/** 实时动态三价（属于**当前交易日**，与固定预测的目标交易日可能不同日） */
+export interface JiayiLiveDynamic {
+  /** 当日开盘价（09:25 集合竞价后确定，之后不再变化） */
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  /** 最新价；收盘后即当日收盘价（动态收盘） */
+  last: number | null;
+  prevClose: number | null;
+  changePct: number | null;
+  /** 当日均价（VWAP），预估收盘的锚 */
+  vwap: number | null;
+  /** 连续竞价进度 0~1 */
+  sessionProgress: number | null;
+  /** 动态预估收盘价（口径见 closeEstimateMethod） */
+  closeEstimate: number | null;
+  /** vwap_to_last / open_to_last / auction_open / closed / last_only / unavailable */
+  closeEstimateMethod: string | null;
+  closeEstimateNote: string | null;
+  tradeDate: string | null;
+  updatedAt: string | null;
+  staleSeconds: number | null;
+  dataSource: string | null;
+}
+
+/** 当天涨跌预判（以动态预估收盘对昨收的偏离为准；不是固定预测） */
+export interface JiayiTodayBias {
+  label: 'up' | 'down' | 'flat' | 'unknown';
+  changePct: number | null;
+  strength: 'strong' | 'weak' | null;
+  basis: string | null;
+  note: string | null;
+}
+
+/** 固定预测 × 实时动态的对照（仅在两者同交易日时给出数值） */
+export interface JiayiLiveCompare {
+  comparable: boolean;
+  highPct: number | null;
+  lowPct: number | null;
+  lastPct: number | null;
+  /** 实时价落在固定预测区间内的位置（%，可越界为负/超 100） */
+  rangePositionPct: number | null;
+  breached: 'above' | 'below' | null;
+  bandCovered: boolean | null;
+}
+
+export interface JiayiLiveWarning {
+  level: 'danger' | 'warn' | 'info';
+  code: string;
+  text: string;
+}
+
+export interface JiayiLiveMonitor {
+  predictionStatus: 'ok' | 'unavailable';
+  predictionTargetDate: string | null;
+  liveAvailable: boolean;
+  session: string;
+  isTrading: boolean;
+  dynamic: JiayiLiveDynamic;
+  todayBias: JiayiTodayBias;
+  compare: JiayiLiveCompare;
+  warnings: JiayiLiveWarning[];
+}
+
+export interface JiayiLiveMonitorItem {
+  stockCode: string;
+  stockName?: string | null;
+  prediction?: Record<string, unknown> | null;
+  predictionTradeDate?: string | null;
+  monitor: JiayiLiveMonitor;
+}
+
+export interface JiayiLiveMonitorResult {
+  items: JiayiLiveMonitorItem[];
+  missing: string[];
+  fetchedAt: string | null;
+}
+
 /** 次日预测四价（甲乙K线分析口径；open/high/low/close 为融合后展示值，已按涨跌停裁剪） */
 export interface JiayiPrediction {
   open: number | null;
@@ -318,5 +396,32 @@ export const jiayiScoreApi = {
     );
     const data = parsed?.data ?? null;
     return { items: data?.items ?? {}, meta: data };
+  },
+
+  /**
+   * 「固定预测四价 × 实时动态高低收」——供「甲乙K线分析预测」卡片的实时动态行。
+   *
+   * 与 `getStocks` 的关键差异：返回值里除固定预测外，还有**当前交易日**的实时高/低/最新，
+   * 以及两者的偏差、区间位置与风险提示。是否可比（预测目标日 == 实时交易日）由后端判定，
+   * 前端只负责区分展示，不做二次推断。
+   */
+  async getLiveMonitor(codes: string[]): Promise<JiayiLiveMonitorResult> {
+    const wanted = normalizeCodes(codes);
+    if (wanted.length === 0) {
+      return { items: [], missing: [], fetchedAt: null };
+    }
+    const response = await apiClient.get<Record<string, unknown>>(`${BASE}/live`, {
+      params: { codes: wanted.join(',') },
+      silent: true,
+    });
+    const parsed = toCamelCase<{
+      success: boolean;
+      data?: { items?: JiayiLiveMonitorItem[]; missing?: string[]; fetchedAt?: string | null };
+    }>(response.data);
+    return {
+      items: parsed?.data?.items ?? [],
+      missing: parsed?.data?.missing ?? [],
+      fetchedAt: parsed?.data?.fetchedAt ?? null,
+    };
   },
 };

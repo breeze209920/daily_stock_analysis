@@ -1921,6 +1921,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           nextTradingDate={projection.nextTradingDate}
           asOfDate={projection.asOfDate}
           generatedAt={projection.generatedAt}
+          stockCode={stockCode}
           todayPrediction={todayPrediction}
           todayPredictionLabel={
             todayPrediction

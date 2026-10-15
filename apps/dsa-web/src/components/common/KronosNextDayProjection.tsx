@@ -3,6 +3,7 @@ import { ArrowDownRight, ArrowUpRight, ChevronDown, ChevronUp, Info, TrendingUp 
 import type { ForecastSummary } from '../../types/analysis';
 import { formatDateTimeIntl } from '../../utils/format';
 import { formatTradingDateLabel } from '../../utils/nextDayProjection';
+import { NextDayLiveMonitor } from './NextDayLiveMonitor';
 import { Tooltip } from './Tooltip';
 
 interface KronosNextDayProjectionProps {
@@ -33,6 +34,11 @@ interface KronosNextDayProjectionProps {
   } | null;
   /** 本交易日预测的口径标注（如「Kronos 面板」/「本地引擎」） */
   todayPredictionLabel?: string;
+  /**
+   * 标的代码：提供时卡片会多带一条「实时动态」信息带（当前交易日运行高/低/最新）。
+   * 不提供则完全不渲染该带（保持旧布局），便于列表页等无法拿到代码的场景复用。
+   */
+  stockCode?: string;
   className?: string;
 }
 
@@ -93,6 +99,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
   sourceBadge,
   todayPrediction,
   todayPredictionLabel,
+  stockCode,
   className = '',
 }) => {
   const hasQuote = [
@@ -325,6 +332,38 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
   // 注：原「方向 / 动作依据 / 方向降级」三项已下线——1 日回测显示其无预测力且方向相反，
   // 为避免误导用户不再展示（数据字段仍保留在 summary 中）。
   const detailItems: Array<{ label: string; value: string }> = [
+    nextDayRegime
+      ? {
+        label: '口径',
+        value: [
+          nextDayRegime.board || '--',
+          nextDayRegime.volBucket,
+          nextDayRegime.limitUpCount ? `${nextDayRegime.limitUpCount}连板` : null,
+        ].filter(Boolean).join(' · '),
+      }
+      : null,
+    fusion
+      ? {
+        label: '融合',
+        value: [
+          fusion.market?.source === 'comprehensive' ? '综合研判' : '三维分',
+          fusion.market?.score != null ? `${fusion.market.score}` : null,
+          fusion.market?.coverage != null ? `覆盖 ${(fusion.market.coverage * 100).toFixed(0)}%` : null,
+          fusion.combinedSupport != null
+            ? `支持 ${fusion.combinedSupport > 0 ? '+' : ''}${fusion.combinedSupport.toFixed(2)}`
+            : null,
+          fusion.news?.impact != null && fusion.news.impact !== 0
+            ? `新闻 ${fusion.news.impact > 0 ? '+' : ''}${fusion.news.impact.toFixed(2)}`
+            : null,
+          fusion.adjustPct != null
+            ? `修正 ${fusion.adjustPct > 0 ? '+' : ''}${fusion.adjustPct.toFixed(2)}%`
+            : null,
+        ].filter(Boolean).join(' · '),
+      }
+      : null,
+    fusion?.market?.hardVetoes && fusion.market.hardVetoes.length > 0
+      ? { label: '硬风险', value: `${fusion.market.hardVetoes.length} 项 · 已限制上修` }
+      : null,
     summary?.nextDayConsensusScore != null ? { label: '共识分', value: `${summary.nextDayConsensusScore.toFixed(0)} 分` } : null,
     summary?.nextDayDataQualityScore != null ? { label: '数据质量', value: `${summary.nextDayDataQualityScore.toFixed(0)} 分` } : null,
     summary?.nextDayGapPct != null ? { label: '跳空幅度', value: `${summary.nextDayGapPct > 0 ? '+' : ''}${summary.nextDayGapPct.toFixed(2)}%` } : null,
@@ -415,8 +454,19 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             <span className="text-[9px] text-muted-text/70">口径：次日盘中高低点（含影线）</span>
           </div>
 
-          {/* ── ① 判决层：次日开盘（左） | 次日收盘（右），合并为同一卡片 ── */}
-          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          {/* ── 带 A：固定预测（收盘后生成，当次不再变化）──
+              2026-10-15 布局重构：把「判决层（开/收）+ 区间层（高/低）」合并进同一条信息带，
+              与下方「实时动态」带形成清晰的两段式，避免多块小卡片并列、读者分不清哪一行动。 */}
+          <div className="mt-2 flex items-center gap-1.5">
+            <span className="text-[10px] font-bold tracking-wider text-muted-text">固定预测</span>
+            <span
+              data-testid="kronos-fixed-immutable"
+              className="rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium text-muted-text"
+            >
+              生成后不变
+            </span>
+          </div>
+          <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
             <div className="rounded-lg border border-primary/30 bg-card/70 px-3 py-2 ring-1 ring-inset ring-primary/10">
               <div className="grid grid-cols-2 gap-3">
                 {/* 开盘（左） */}
@@ -529,48 +579,16 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             </div>
           </div>
 
-          {/* ── ③ 辅助层：置信度 / 预测区间（降级为小字，不与上面争视觉）；开盘已上移至 ① 与收盘并排 ── */}
+          {/* ── 带 B：实时动态（当前交易日的运行高/低/最新，随行情刷新）──
+              与固定预测严格区分：口径、数据源、刷新节奏都不同，且目标是「预测 vs 实际」的对照提醒。 */}
+          {stockCode ? <NextDayLiveMonitor stockCode={stockCode} summary={summary} /> : null}
+
+          {/* ── 带 C：脚注（置信度 / 预测区间 / 高波动提示）；口径、融合、硬风险已收进「详情」──
+              降级为小字，不与上面三层争视觉。 */}
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/30 pt-2 text-[10px]">
             {summary?.nextDayConfidence != null ? (
               <span className="font-medium text-muted-text">
                 置信度 <span className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-extrabold ${confidenceClass}`}>{summary.nextDayConfidence.toFixed(0)}%</span>
-              </span>
-            ) : null}
-            {nextDayRegime ? (
-              <span className="font-medium text-muted-text">
-                口径{' '}
-                <span className="font-mono font-bold text-foreground">
-                  {nextDayRegime.board || '--'}
-                  {nextDayRegime.volBucket ? ` · ${nextDayRegime.volBucket}` : ''}
-                  {nextDayRegime.limitUpCount ? ` · ${nextDayRegime.limitUpCount}连板` : ''}
-                </span>
-              </span>
-            ) : null}
-            {fusion ? (
-              <span data-testid="kronos-fusion" className="font-medium text-muted-text">
-                融合{' '}
-                <span className="font-mono font-bold text-foreground">
-                  {fusion.market?.source === 'comprehensive' ? '综合研判' : '三维分'}
-                  {fusion.market?.score != null ? ` ${fusion.market.score}` : ''}
-                  {fusion.market?.coverage != null ? ` · 覆盖 ${(fusion.market.coverage * 100).toFixed(0)}%` : ''}
-                  {fusion.combinedSupport != null
-                    ? ` · 支持 ${fusion.combinedSupport > 0 ? '+' : ''}${fusion.combinedSupport.toFixed(2)}`
-                    : ''}
-                  {fusion.news?.impact != null && fusion.news.impact !== 0
-                    ? ` · 新闻 ${fusion.news.impact > 0 ? '+' : ''}${fusion.news.impact.toFixed(2)}`
-                    : ''}
-                  {fusion.adjustPct != null
-                    ? ` · 修正 ${fusion.adjustPct > 0 ? '+' : ''}${fusion.adjustPct.toFixed(2)}%`
-                    : ''}
-                </span>
-              </span>
-            ) : null}
-            {fusion?.market?.hardVetoes && fusion.market.hardVetoes.length > 0 ? (
-              <span
-                data-testid="kronos-fusion-veto"
-                className="rounded-md border border-danger/30 bg-danger/10 px-1.5 py-0.5 text-[10px] font-bold text-danger"
-              >
-                硬风险 {fusion.market.hardVetoes.length} 项 · 已限制上修
               </span>
             ) : null}
             {summary?.nextDayRangeLow != null && summary?.nextDayRangeHigh != null ? (
