@@ -8,15 +8,9 @@
 4. 五维因子动态盘口合成验证 -> 确保盘中行情即时融入均线系统与评分。
 """
 
-import pandas as pd
-import pytest
 
 from src.services.stock_value_service import (
     assess_stock_timing,
-    compute_momentum_score,
-    compute_position_score,
-    compute_trend_score,
-    compute_volume_score,
 )
 
 

@@ -61,12 +61,23 @@ def _run_quote_only(code: str) -> Dict[str, Any]:
             "prev_close",
             "volume",
             "amount",
+            # 量比/换手率：做T四条铁律的门控输入；池优先秒回生效后，这里缺字段会让门控静默失效
+            "turnover_rate",
+            "volume_ratio",
             "update_time",
         )
     }
     payload = {k: v for k, v in payload.items() if v is not None}
     if not payload.get("current_price"):
         return {}
+    # 带上市场阶段/交易日：池内「行情秒回」要靠它判断「这份数据是否已收盘（时效可放宽）」。
+    # 此前这里只写价量字段，线上抽样 400 行有 238 行缺 phase，收盘后也吃不到放宽窗口。
+    try:
+        from src.services.kline_service import market_phase_snapshot
+
+        payload.update({k: v for k, v in market_phase_snapshot(code).items() if v is not None})
+    except Exception:  # noqa: BLE001 - 阶段判断失败不影响行情写入（读者会从严处理）
+        pass
     return {"code": raw.get("stock_code") or code, "name": raw.get("stock_name"), "payload": payload}
 
 

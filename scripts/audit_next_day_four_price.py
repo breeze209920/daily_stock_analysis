@@ -223,10 +223,10 @@ def analyse_one(
         if not all(_tick_aligned(p) for p in pred_prices):
             row["flags"].append("off_tick_grid")
         snapped = [snap_half_up(p) for p in pred_prices]
-        if any(abs(a - b) > 1e-9 for a, b in zip(pred_prices, snapped)):
+        if any(abs(a - b) > 1e-9 for a, b in zip(pred_prices, snapped, strict=False)):
             row["flags"].append("tick_snap_mismatch_half_up")
             row["half_up_delta_ticks"] = [
-                round((b - a) / TICK_SIZE, 4) for a, b in zip(pred_prices, snapped)
+                round((b - a) / TICK_SIZE, 4) for a, b in zip(pred_prices, snapped, strict=False)
             ]
         prev_close = pred.get("prev_close")
         if isinstance(prev_close, (int, float)) and prev_close > 0:
@@ -237,7 +237,7 @@ def analyse_one(
             upper = snap_half_up(prev_close * (1.0 + rate)) + 1e-9
             lower = snap_half_up(prev_close * (1.0 - rate)) - 1e-9
             exceed = [
-                field for field, value in zip(FIELDS, pred_prices) if value > upper or value < lower
+                field for field, value in zip(FIELDS, pred_prices, strict=False) if value > upper or value < lower
             ]
             if exceed:
                 row["flags"].append("beyond_price_limit:" + ",".join(exceed))

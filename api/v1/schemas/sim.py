@@ -132,6 +132,16 @@ class SimOrderItem(BaseModel):
     updated_at: Optional[str] = None
     filled_at: Optional[str] = None
     pending_hint: Optional[str] = None
+    # 人工买入建仓单的「撤销窗口」只读字段（仅 manual+buy+filled 给出真实值）
+    manual_undo_eligible: bool = False
+    manual_undo_deadline: Optional[str] = None
+    manual_undo_remaining_seconds: Optional[int] = None
+    # 撤销建仓（cancel_order 走撤销分支时）的附加返回字段
+    reverted_quantity: Optional[float] = None
+    revert_partial: bool = False
+    # 该单是否被「10 分钟内撤销建仓」回滚过；undo_detail 为可读的撤销原因
+    undo_reverted: bool = False
+    undo_detail: Optional[str] = None
 
 
 class SimOrderCreateRequest(BaseModel):
@@ -381,6 +391,9 @@ class SimAutoCandidateItem(BaseModel):
     score_reasons: list[str] = Field(default_factory=list)
     missing_dimensions: list[str] = Field(default_factory=list)
     fundamentals: Optional[dict[str, Any]] = None   # PE/PB/ROE/股息率/市值等结构化基本面
+    # ── 选股基准溯源（2026-10-16：模拟盘以「四价强弱榜」为基准）──
+    source: str = ""                                 # four_price=榜内标的 / 空=量化精排补齐
+    four_price: Optional[dict[str, Any]] = None       # 榜位、预期涨幅、概率、档位、目标日、写入时间
 
 
 class SimAutoStatusResponse(BaseModel):
@@ -399,6 +412,9 @@ class SimAutoStatusResponse(BaseModel):
     t0: dict[str, Any] = Field(default_factory=dict)
     candidates: list[SimAutoCandidateItem] = Field(default_factory=list)
     snapshot: dict[str, Any] = Field(default_factory=dict)
+    # 选股基准：four_price=四价强弱榜为基准（榜内标的优先），quant=退回纯量化精排
+    selection_basis: str = "quant"
+    four_price_rank: dict[str, Any] = Field(default_factory=dict)
 
 
 class SimAutoRunResponse(BaseModel):

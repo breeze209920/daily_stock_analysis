@@ -3,14 +3,11 @@
 单元测试：系统化对账与红利防御选股测试
 """
 
-import pytest
-import pandas as pd
-import numpy as np
 from fastapi.testclient import TestClient
 
 from server import app
 from src.services.live_market_audit_service import LiveMarketAuditService
-from src.services.market_scan_service import _dividend_filter, _yaogu_filter, _steady_filter
+from src.services.market_scan_service import _dividend_filter
 
 
 def test_dividend_filter_picks_low_drawdown_and_low_vol():

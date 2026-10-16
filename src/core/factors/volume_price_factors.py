@@ -13,8 +13,10 @@
 
 import logging
 from typing import Any, Dict, Tuple
+
 import numpy as np
 import pandas as pd
+
 from src.core.factors.base import BaseFactorProvider
 from src.utils.indicators import rolling_mean, rolling_sum
 

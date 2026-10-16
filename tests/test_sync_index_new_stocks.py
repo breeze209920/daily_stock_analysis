@@ -317,7 +317,9 @@ def test_fix_bse_market_migrates_cn_bj_entries(tmp_path) -> None:
     # 仅目标条目所在行发生变化，其它行逐字节不变
     after_lines = index_path.read_text(encoding="utf-8").split("\n")
     assert len(after_lines) == len(before_lines)
-    changed_lines = [i for i, (b, a) in enumerate(zip(before_lines, after_lines)) if a != b]
+    changed_lines = [
+        i for i, (b, a) in enumerate(zip(before_lines, after_lines, strict=False)) if a != b
+    ]
     assert len(changed_lines) == 1
     assert '"920201.BJ"' in after_lines[changed_lines[0]]
     assert '"BSE"' in after_lines[changed_lines[0]]

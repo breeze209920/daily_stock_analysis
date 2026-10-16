@@ -26,7 +26,6 @@ sys.path.insert(0, str(ROOT))
 
 from src.config import setup_env  # noqa: E402
 
-
 QUANT_LEDGER_TABLES = (
     "recommendation_records",
     "tracked_predictions",

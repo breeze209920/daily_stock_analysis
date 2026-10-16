@@ -150,8 +150,12 @@ def test_scale_never_narrows():
 def test_scale_respects_upper_clamp():
     point = 2.29
     _u, _l, upper95, _l95 = _scale_band_width(point, 2.40, 2.15, 2.45, 2.10, 999.0)
-    # 上限被钳制到 _MAX_BAND_MULTIPLIER（3.0）
-    assert upper95 == pytest.approx(point + (2.45 - point) * 3.0)
+    # 上限被钳制到 _MAX_BAND_MULTIPLIER（2026-10-16 台账实测后由 3.0 放宽到 4.0：
+    # 包住 80% 需要 2.5~6.5×，原 3.0 恰好卡住最需要加宽的那一档）
+    from src.services.kronos.service import _MAX_BAND_MULTIPLIER
+
+    assert _MAX_BAND_MULTIPLIER == pytest.approx(4.0)
+    assert upper95 == pytest.approx(point + (2.45 - point) * _MAX_BAND_MULTIPLIER)
 
 
 def test_confidence_bands_default_matches_raw():

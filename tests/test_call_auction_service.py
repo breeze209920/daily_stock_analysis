@@ -4,6 +4,7 @@
 """
 
 import pytest
+
 from src.services.call_auction_service import CallAuctionService
 
 

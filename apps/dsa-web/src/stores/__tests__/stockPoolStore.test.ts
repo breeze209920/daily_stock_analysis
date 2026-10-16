@@ -3,7 +3,7 @@ import { analysisApi, DuplicateTaskError } from '../../api/analysis';
 import { historyApi } from '../../api/history';
 import type { AnalysisReport, HistoryListResponse, TaskInfo, TaskListResponse } from '../../types/analysis';
 import { getRecentStartDate, getTodayInShanghai } from '../../utils/format';
-import { useStockPoolStore } from '../stockPoolStore';
+import { __resetReportDetailCache, useStockPoolStore } from '../stockPoolStore';
 
 vi.mock('../../api/history', () => ({
   historyApi: {
@@ -103,9 +103,44 @@ function createDeferred<T>() {
 
 describe('stockPoolStore', () => {
   beforeEach(() => {
+    // 报告缓存是模块级（真实运行里正是"点过就秒开"的关键），用例之间要清干净
+    __resetReportDetailCache();
     vi.clearAllMocks();
     useStockPoolStore.getState().resetDashboardState();
     vi.mocked(analysisApi.getTasks).mockResolvedValue(createTaskListResponse([]));
+  });
+
+  it('悬停预取还在飞的时候点开：接上那次请求，不再重复打一次接口', async () => {
+    const deferred = createDeferred<AnalysisReport>();
+    vi.mocked(historyApi.getDetail).mockReturnValueOnce(deferred.promise);
+
+    // 悬停触发预取（真实链路上是 onMouseEnter/onFocus），请求还没回来
+    useStockPoolStore.getState().prefetchHistoryDetail(1);
+    expect(historyApi.getDetail).toHaveBeenCalledTimes(1);
+
+    // 用户点开：应当等这一次预取，而不是再发一份（否则等待时间凭空翻倍 + 骨架多闪一次）
+    const selection = useStockPoolStore.getState().selectHistoryItem(1);
+    deferred.resolve(historyReport as AnalysisReport);
+    await selection;
+
+    expect(historyApi.getDetail).toHaveBeenCalledTimes(1);
+    expect(useStockPoolStore.getState().selectedReport?.meta.id).toBe(1);
+    expect(useStockPoolStore.getState().isLoadingReport).toBe(false);
+  });
+
+  it('预取失败时不卡住点开：改为自己再取一次', async () => {
+    const deferred = createDeferred<AnalysisReport>();
+    vi.mocked(historyApi.getDetail)
+      .mockReturnValueOnce(deferred.promise)
+      .mockResolvedValueOnce(historyReport as AnalysisReport);
+
+    useStockPoolStore.getState().prefetchHistoryDetail(1);
+    const selection = useStockPoolStore.getState().selectHistoryItem(1);
+    deferred.reject(new Error('prefetch failed'));
+    await selection;
+
+    expect(historyApi.getDetail).toHaveBeenCalledTimes(2);
+    expect(useStockPoolStore.getState().selectedReport?.meta.id).toBe(1);
   });
 
   it('loads initial history and auto-selects the first report', async () => {
@@ -1237,5 +1272,94 @@ describe('stockPoolStore', () => {
 
     useStockPoolStore.getState().consumeConsoleNav();
     expect(useStockPoolStore.getState().consoleNavSeq).toBe(0);
+  });
+
+  // ── 「跳中控台秒开」：乐观态 + 预取缓存 ────────────────────────────────
+  describe('控制台秒开（乐观态 + 预取缓存）', () => {
+    it('点击瞬间就有乐观态，并请求滚动定位（不等报告 / 不等分析）', () => {
+      const before = useStockPoolStore.getState().consoleNavSeq;
+
+      useStockPoolStore.getState().openConsoleForStock({
+        code: '300750',
+        name: '宁德时代',
+        recordId: 7,
+      });
+
+      const target = useStockPoolStore.getState().consoleTarget;
+      expect(target).toMatchObject({
+        code: '300750',
+        name: '宁德时代',
+        recordId: 7,
+        analyzing: false,
+      });
+      // 滚动请求与个股点击同一条链路：点下去就该把控制台滚进来
+      expect(useStockPoolStore.getState().consoleNavSeq).toBe(before + 1);
+    });
+
+    it('没有报告的个股：乐观态标记为"正在分析"', () => {
+      useStockPoolStore.getState().openConsoleForStock({ code: '600000', name: '浦发银行', analyzing: true });
+
+      expect(useStockPoolStore.getState().consoleTarget).toMatchObject({
+        code: '600000',
+        analyzing: true,
+      });
+    });
+
+    it('预取过的报告：点开命中缓存，不再发第二次请求（秒开的关键）', async () => {
+      vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport as never);
+
+      useStockPoolStore.getState().prefetchHistoryDetail(1);
+      await vi.waitFor(() => expect(historyApi.getDetail).toHaveBeenCalledTimes(1));
+
+      // 预取期间重复调用不应重复发请求
+      useStockPoolStore.getState().prefetchHistoryDetail(1);
+
+      await useStockPoolStore.getState().selectHistoryItem(1);
+
+      expect(historyApi.getDetail).toHaveBeenCalledTimes(1);
+      expect(useStockPoolStore.getState().selectedReport?.meta.stockName).toBe('贵州茅台');
+      // 报告就位后乐观态撤掉，交给真实报告渲染
+      expect(useStockPoolStore.getState().consoleTarget).toBeNull();
+      expect(useStockPoolStore.getState().isLoadingReport).toBe(false);
+    });
+
+    it('切到另一条记录时立刻进入加载态（旧实现会一直显示上一只的报告）', async () => {
+      const deferred = createDeferred<AnalysisReport>();
+      vi.mocked(historyApi.getDetail)
+        .mockResolvedValueOnce(historyReport as never)
+        .mockReturnValueOnce(deferred.promise as never);
+
+      await useStockPoolStore.getState().selectHistoryItem(1);
+      expect(useStockPoolStore.getState().isLoadingReport).toBe(false);
+
+      const pending = useStockPoolStore.getState().selectHistoryItem(2);
+      // 请求还没回来：必须已经处于加载态（UI 才能切到"正在打开报告"）
+      expect(useStockPoolStore.getState().isLoadingReport).toBe(true);
+
+      deferred.resolve({ ...historyReport, meta: { ...historyReport.meta, id: 2 } } as never);
+      await pending;
+      expect(useStockPoolStore.getState().isLoadingReport).toBe(false);
+      expect(useStockPoolStore.getState().selectedReport?.meta.id).toBe(2);
+    });
+
+    it('提交分析就立刻把控制台切到该股（正在分析）；提交失败则撤掉，不会一直挂着', async () => {
+      vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] } as never);
+      vi.mocked(analysisApi.analyzeAsync).mockResolvedValue({} as never);
+
+      await useStockPoolStore.getState().submitAnalysis({ stockCode: '600000', stockName: '浦发银行' });
+
+      expect(useStockPoolStore.getState().consoleTarget).toMatchObject({
+        code: '600000',
+        name: '浦发银行',
+        analyzing: true,
+      });
+
+      useStockPoolStore.getState().clearConsoleTarget();
+      expect(useStockPoolStore.getState().consoleTarget).toBeNull();
+
+      vi.mocked(analysisApi.analyzeAsync).mockRejectedValueOnce(new Error('boom'));
+      await useStockPoolStore.getState().submitAnalysis({ stockCode: '600001', stockName: '邯郸钢铁' });
+      expect(useStockPoolStore.getState().consoleTarget).toBeNull();
+    });
   });
 });

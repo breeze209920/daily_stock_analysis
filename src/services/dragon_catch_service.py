@@ -27,7 +27,7 @@ from __future__ import annotations
 import logging
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -167,9 +167,9 @@ class DragonCatchService:
 
         # ── 阶段 3：次日操作指引 ──
         next_day_hint = (
-            f"【次日集合竞价】重点监控9:20~9:25成交量突增，竞价换手率达前日10%~15%视为抢筹信号；"
-            f"【开盘确认】高开放量冲高首笔试仓1成，即将封死涨停板瞬间加仓（总仓位<=3成）；"
-            f"【风控纪律】炸板未回封次日坚决止损，浮亏严禁补仓，仅做1进2成功标的。"
+            "【次日集合竞价】重点监控9:20~9:25成交量突增，竞价换手率达前日10%~15%视为抢筹信号；"
+            "【开盘确认】高开放量冲高首笔试仓1成，即将封死涨停板瞬间加仓（总仓位<=3成）；"
+            "【风控纪律】炸板未回封次日坚决止损，浮亏严禁补仓，仅做1进2成功标的。"
         )
 
         return DragonCatchCandidate(

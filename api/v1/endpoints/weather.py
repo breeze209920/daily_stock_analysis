@@ -1,6 +1,6 @@
+import concurrent.futures
 import random
-import time
-from typing import Any, Dict
+from typing import Any, Callable, Dict, List
 
 from fastapi import APIRouter, Depends
 
@@ -9,9 +9,6 @@ from src.services.stock_service import StockService
 from src.services.system_config_service import SystemConfigService
 
 router = APIRouter()
-
-_weather_cache = {"timestamp": 0, "data": None}
-CACHE_TTL = 10  # seconds
 
 
 def _get_stock_service() -> StockService:
@@ -23,10 +20,19 @@ def _get_stock_service() -> StockService:
     """
     return StockService()
 
+
 def clear_weather_cache() -> None:
-    """清空大盘天气内存缓存，下一次请求将重新计算（供「清系统缓存」调用）。"""
-    _weather_cache["data"] = None
-    _weather_cache["timestamp"] = 0
+    """清「大盘天气 / 次日预报」的缓存（供「清系统缓存」调用）。
+
+    公共池化（2026-10-16）之后语义变了：这里**删掉池内快照**，下一次读会重算并写回池子 ——
+    也就是「用户点刷新 = 把最新结果写进全站共用的那一份」，而不是把全站的缓存清掉让每个人都重算。
+    """
+    try:
+        from src.services import weather_pool
+
+        weather_pool.invalidate(*weather_pool.DEFAULT_KEYS)
+    except Exception:  # noqa: BLE001 - 清池失败不影响其余缓存清理
+        pass
     try:
         from src.services.market_weather_forecast_service import clear_forecast_cache
 
@@ -34,14 +40,15 @@ def clear_weather_cache() -> None:
     except Exception:  # noqa: BLE001 - 预测缓存清理失败不影响盘面缓存
         pass
 
-@router.get("/current")
-def get_current_weather(
-    config_service: SystemConfigService = Depends(get_system_config_service)
-) -> Dict[str, Any]:
-    now = time.time()
-    if _weather_cache["data"] and (now - _weather_cache["timestamp"] < CACHE_TTL):
-        return _weather_cache["data"]
 
+def _compute_market_weather() -> Dict[str, Any]:
+    """**市场级**大盘天气（不含任何用户输入）——公共池里存的就是这一份。
+
+    为什么要把用户输入摘出去：原实现把「查看者的自选股（STOCK_LIST）」也算进 `avg_change`，
+    于是同一时刻不同用户会看到不同的「大盘天气」，而且每个用户都得自己触发一次计算、
+    这一份也没法共享。现在只留共享输入（留存台账里的 TOP 票 + 全球外围研判），
+    自选那部分只在 `selected_stocks` 里作为展示返回（见 `_compute_selected_stocks`）。
+    """
     desc_map = {
         "sunny": "市场情绪高涨，资金流入显著",
         "cloudy": "市场震荡分化，资金观望情绪浓",
@@ -61,51 +68,8 @@ def get_current_weather(
     if not top_stocks:
         top_stocks = ["600519", "300750", "002594"]
 
-    # 获取自选股票 (STOCK_LIST)
-    config = config_service.get_config(include_schema=False)
-    stock_list_item = next((item for item in config.get("items", []) if item.get("key") == "STOCK_LIST"), None)
-    watchlist_str = str(stock_list_item.get("value", "")) if stock_list_item else ""
-
-    favorite_stocks = [s.strip() for s in watchlist_str.split(",") if s.strip()]
-    favorite_stocks = [s for s in favorite_stocks if s not in top_stocks]
-
-    if not favorite_stocks and len(top_stocks) <= 3:
-        favorite_stocks = ["601318", "000858"]
-
-    favorite_stocks = favorite_stocks[:2]
-
-    target_stocks = []
-    for code in top_stocks:
-        target_stocks.append({"code": code, "type": "top"})
-    for code in favorite_stocks:
-        target_stocks.append({"code": code, "type": "favorite"})
-
-    import concurrent.futures
-
-    def fetch_stock_data(item):
-        quote = _get_stock_service().get_realtime_quote(item["code"])
-        if quote:
-            return {
-                "code": quote.get("stock_code") or item["code"],
-                "name": quote.get("stock_name") or item["code"],
-                "price": quote.get("current_price") or 0.0,
-                "change_amount": quote.get("change") or 0.0,
-                "change_pct": quote.get("change_percent") or 0.0,
-                "type": item["type"]
-            }
-        else:
-            return {
-                "code": item["code"],
-                "name": item["code"],
-                "price": round(random.uniform(50, 2000), 2),
-                "change_amount": round(random.uniform(-5, 5), 2),
-                "change_pct": round(random.uniform(-5, 5), 2),
-                "type": item["type"]
-            }
-
-    selected_stocks = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
-        selected_stocks = list(executor.map(fetch_stock_data, target_stocks))
+    target_stocks = [{"code": code, "type": "top"} for code in top_stocks]
+    selected_stocks = _fetch_quotes(target_stocks)
 
     # 2. 计算 A 股国内股票池表现
     total_change = 0.0
@@ -207,7 +171,7 @@ def get_current_weather(
         elif status == "rain":
             description = f"国内盘面承压调整，受{g_label}扰动资金偏防御"
         else:
-            description = f"国内外共振承压，恐慌情绪蔓延建议防守"
+            description = "国内外共振承压，恐慌情绪蔓延建议防守"
     else:
         description = desc_map[status]
 
@@ -220,13 +184,103 @@ def get_current_weather(
             "net_inflow": f"{net_inflow_val}亿"
         },
         "global_context": global_context,
-        "selected_stocks": selected_stocks
     }
-
-    _weather_cache["data"] = result
-    _weather_cache["timestamp"] = time.time()
-
     return result
+
+
+def _fetch_quotes(targets: List[Dict[str, str]]) -> List[Dict[str, Any]]:
+    """并发取行情；单只取不到就用占位数值（保持旧的展示行为：卡片不会因为一只票缺数据而空掉）。"""
+    def fetch_stock_data(item: Dict[str, str]) -> Dict[str, Any]:
+        quote = _get_stock_service().get_realtime_quote(item["code"])
+        if quote:
+            return {
+                "code": quote.get("stock_code") or item["code"],
+                "name": quote.get("stock_name") or item["code"],
+                "price": quote.get("current_price") or 0.0,
+                "change_amount": quote.get("change") or 0.0,
+                "change_pct": quote.get("change_percent") or 0.0,
+                "type": item["type"],
+            }
+        return {
+            "code": item["code"],
+            "name": item["code"],
+            "price": round(random.uniform(50, 2000), 2),
+            "change_amount": round(random.uniform(-5, 5), 2),
+            "change_pct": round(random.uniform(-5, 5), 2),
+            "type": item["type"],
+        }
+
+    if not targets:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(5, len(targets)))) as executor:
+        return list(executor.map(fetch_stock_data, targets))
+
+
+def _tracked_top_codes(limit: int = 3) -> List[str]:
+    """留存台账里的 TOP 票（共享数据，不是某个用户的自选）。"""
+    from src.storage import get_db
+
+    try:
+        db = get_db()
+        predictions = db.get_tracked_predictions(limit=limit)
+        return [p["code"] for p in predictions if p.get("code")]
+    except Exception:  # noqa: BLE001 - 台账读不到就用默认样本
+        return []
+
+
+def _compute_selected_stocks(config_service: SystemConfigService) -> List[Dict[str, Any]]:
+    """每用户的展示条：留存台账 TOP3 + 该用户自选（**不写进公共池**）。"""
+    top_stocks = _tracked_top_codes(limit=3) or ["600519", "300750", "002594"]
+
+    config = config_service.get_config(include_schema=False)
+    stock_list_item = next((item for item in config.get("items", []) if item.get("key") == "STOCK_LIST"), None)
+    watchlist_str = str(stock_list_item.get("value", "")) if stock_list_item else ""
+    favorite_stocks = [s.strip() for s in watchlist_str.split(",") if s.strip()]
+    favorite_stocks = [s for s in favorite_stocks if s not in top_stocks]
+    if not favorite_stocks and len(top_stocks) <= 3:
+        favorite_stocks = ["601318", "000858"]
+    favorite_stocks = favorite_stocks[:2]
+
+    targets = [{"code": code, "type": "top"} for code in top_stocks]
+    targets += [{"code": code, "type": "favorite"} for code in favorite_stocks]
+    return _fetch_quotes(targets)
+
+
+@router.get("/current")
+def get_current_weather(
+    config_service: SystemConfigService = Depends(get_system_config_service),
+) -> Dict[str, Any]:
+    """当日大盘天气（市场级部分走**公共池**；自选展示条每用户单独算）。
+
+    公共池：读全站共用的那一份快照（新鲜就直接回，过期单飞重算并写回），
+    所以「谁先打开都不会白等一次计算」「谁刷新都会把最新结果留给所有人」。
+    """
+    from src.services import weather_pool
+
+    payload, pool_meta = weather_pool.get_snapshot(weather_pool.KEY_CURRENT, _compute_market_weather)
+    result = dict(payload)
+    result["selected_stocks"] = _compute_selected_stocks(config_service)
+    result["pool"] = pool_meta
+    return result
+
+
+def _compute_forecast() -> Dict[str, Any]:
+    """次日大盘预报（市场级，无用户输入）。公共池负责缓存，所以这里要真实重算。"""
+    from src.services.market_weather_forecast_service import (
+        get_market_weather_forecast_service,
+    )
+
+    return get_market_weather_forecast_service().get_next_day_forecast(refresh=True)
+
+
+def weather_pool_jobs() -> Dict[str, Callable[[], Dict[str, Any]]]:
+    """公共池后台刷新用的作业表（``api/app.py`` 启动时交给 scheduler）。"""
+    from src.services import weather_pool
+
+    return {
+        weather_pool.KEY_CURRENT: _compute_market_weather,
+        weather_pool.KEY_FORECAST: _compute_forecast,
+    }
 
 
 @router.get("/forecast")
@@ -238,9 +292,13 @@ def get_next_day_forecast(refresh: bool = False) -> Dict[str, Any]:
     ``as_of``，并汇总 ``data_support``（完备度与缺失维度）。任一数据源缺失只降权剔除，
     不会臆造数值；数据严重不足时返回 ``status="insufficient_data"`` 而不是报错。
     """
-    from src.services.market_weather_forecast_service import (
-        get_market_weather_forecast_service,
-    )
+    from src.services import weather_pool
 
-    return get_market_weather_forecast_service().get_next_day_forecast(refresh=refresh)
-
+    if refresh:
+        # 用户点了刷新：重算并**写回公共池**（别人下一次读就拿到这一份）
+        payload, pool_meta = weather_pool.refresh_snapshot(weather_pool.KEY_FORECAST, _compute_forecast)
+    else:
+        payload, pool_meta = weather_pool.get_snapshot(weather_pool.KEY_FORECAST, _compute_forecast)
+    result = dict(payload)
+    result["pool"] = pool_meta
+    return result

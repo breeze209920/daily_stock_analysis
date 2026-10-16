@@ -25,7 +25,7 @@ import threading
 import time
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -61,13 +61,13 @@ class PredictionDriftAlertService:
         if self.db is None:
             return []
         try:
-            from src.storage import StockPredictionRecord
             from sqlalchemy import select
 
             # 取值口径必须与写入方一致：写入方落库的是 {"hit": bool, ...}。
             # 此前只认 {"outcome": "hit"/"miss"}，两边永不匹配，导致 daily 恒为空、
             # detect_drift 永远返回「暂无台账数据」——漂移告警事实上从未生效过。
             from src.services.prediction_verification_service import _entry_hit
+            from src.storage import StockPredictionRecord
             start = date.today() - timedelta(days=days + 14)
             with self.db.get_session() as session:
                 rows = list(

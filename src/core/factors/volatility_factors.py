@@ -13,12 +13,17 @@
 
 import logging
 from typing import Any, Dict, Tuple
+
 import pandas as pd
+
 from src.core.factors.base import BaseFactorProvider
-from src.utils.indicators import _ewma_adjust_false
+
 # canonical ATR 绑定：test_metric_convergence 的 test_atr_sites_delegate_to_the_canonical_helper
 # 断言本模块的 ``atr`` 必须是 indicators.atr；实际计算已改走 shared_atr（同一条 canonical 路径）。
-from src.utils.indicators import atr  # noqa: F401
+from src.utils.indicators import (
+    _ewma_adjust_false,
+    atr,  # noqa: F401
+)
 from src.utils.shared_indicators import shared_atr, shared_rolling_mean, shared_rolling_std
 
 logger = logging.getLogger(__name__)

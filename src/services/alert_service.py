@@ -42,13 +42,6 @@ from src.services.market_light_alerts import (
     normalize_market_alert_parameters,
 )
 from src.services.market_light_service import normalize_market_alert_region
-from src.services.price_level_alerts import (
-    PRICE_LEVEL_ALERT_TYPES,
-    PriceLevelAlert,
-    evaluate_price_level,
-    normalize_price_level_parameters,
-    threshold_for_price_level,
-)
 from src.services.portfolio_alerts import (
     DRY_RUN_TARGET_TIMEOUT_SECONDS,
     DRY_RUN_TOTAL_TIMEOUT_SECONDS,
@@ -68,6 +61,13 @@ from src.services.portfolio_alerts import (
     normalize_portfolio_alert_parameters,
     portfolio_effective_target,
     result_to_target_result,
+)
+from src.services.price_level_alerts import (
+    PRICE_LEVEL_ALERT_TYPES,
+    PriceLevelAlert,
+    evaluate_price_level,
+    normalize_price_level_parameters,
+    threshold_for_price_level,
 )
 from src.storage import (
     AlertCooldownRecord,

@@ -4,6 +4,7 @@
 """
 
 import pytest
+
 from src.services.weight_trend_log_service import WeightTrendLogService
 
 
@@ -26,11 +27,11 @@ def test_filter_by_stock_code(service):
     """测试按股票代码筛选"""
     res = service.get_logs(stock_code="605179")
     assert res["total_count"] > 0
-    assert all(l["stock_code"] == "605179" for l in res["logs"])
+    assert all(log["stock_code"] == "605179" for log in res["logs"])
 
 
 def test_filter_by_alerts_only(service):
     """测试仅过滤含预警日志"""
     res = service.get_logs(only_alerts=True)
     assert res["total_count"] > 0
-    assert all(l["alert_title"] is not None for l in res["logs"])
+    assert all(log["alert_title"] is not None for log in res["logs"])

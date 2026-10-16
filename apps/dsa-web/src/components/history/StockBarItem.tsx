@@ -24,6 +24,7 @@ import { CallAuctionBadge } from '../auction/CallAuctionBadge';
 import type { CallAuctionEvaluation } from '../../types/callAuction';
 import type { YouziOverviewItem } from '../../api/youzi';
 import { StockBarPeopleSignal } from './StockBarPeopleSignal';
+import { useStockPoolStore } from '../../stores/stockPoolStore';
 
 /** 五维评估因子说明：评分 = 五维加权（趋势25%/动量20%/位置20%/量能15%/市场20%） */
 const FACTOR_KEYS = ['trend', 'momentum', 'position', 'volume', 'market'] as const;
@@ -395,6 +396,10 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
       role="button"
       tabIndex={0}
       onClick={() => onClick(item.id)}
+      // 悬停/触摸即预取报告详情：真正点开时直接命中缓存，做到"秒开"
+      onMouseEnter={() => useStockPoolStore.getState().prefetchHistoryDetail(item.id)}
+      onTouchStart={() => useStockPoolStore.getState().prefetchHistoryDetail(item.id)}
+      onFocus={() => useStockPoolStore.getState().prefetchHistoryDetail(item.id)}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
@@ -446,6 +451,16 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               <span className="text-xs text-secondary-text font-mono font-medium shrink-0">
                 {item.stockCode}
               </span>
+              {item.poolOnly ? (
+                <Tooltip content="公共池报告：任何账户跑过的分析都能直接看（点「重新分析」可在本账户更新）">
+                  <span
+                    data-testid="stock-bar-pool-badge"
+                    className="shrink-0 rounded-sm border border-primary/30 bg-primary/10 px-1 py-px text-[9px] font-medium leading-none text-primary"
+                  >
+                    公共池
+                  </span>
+                </Tooltip>
+              ) : null}
               {assessment?.change_direction === 'upgrade' || assessment?.change_direction === 'downgrade' ? (
                 <Tooltip content={assessment.change_direction === 'upgrade' ? '价值评级上调' : '价值评级下调'}>
                   <span
@@ -540,7 +555,8 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   </span>
                 </Tooltip>
               )}
-              {onDelete && (
+              {/* 池条目里没有本账户的记录可删（删也只是删自己那份），直接不给删除入口 */}
+              {onDelete && !item.poolOnly && (
                 <Button
                   variant="ghost"
                   size="xsm"

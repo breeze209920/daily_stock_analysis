@@ -26,7 +26,9 @@ from typing import Optional
 
 import pandas as pd
 
-from .base import BaseFetcher, DataFetchError
+from src.utils.duckdb_read import open_duckdb_readonly
+
+from .base import BaseFetcher
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +79,8 @@ class WarehouseFetcher(BaseFetcher):
             return cls._min_trade_date_cache or None
         value = ""
         try:
-            import duckdb
 
-            connection = duckdb.connect(str(_WAREHOUSE_PATH), read_only=True)
+            connection = open_duckdb_readonly(str(_WAREHOUSE_PATH))
             try:
                 row = connection.execute("SELECT min(trade_date) FROM daily_bars").fetchone()
             finally:
@@ -137,7 +138,6 @@ class WarehouseFetcher(BaseFetcher):
                     _MAX_HEAD_GAP_DAYS,
                 )
 
-        import duckdb
 
         sql = (
             "SELECT trade_date, open, high, low, close, volume, amount, pct_chg "
@@ -153,7 +153,7 @@ class WarehouseFetcher(BaseFetcher):
         sql += " ORDER BY trade_date"
 
         try:
-            connection = duckdb.connect(str(_WAREHOUSE_PATH), read_only=True)
+            connection = open_duckdb_readonly(str(_WAREHOUSE_PATH))
             try:
                 rows = connection.execute(sql, params).fetchall()
             finally:

@@ -5,6 +5,7 @@
 
 import unittest
 from unittest.mock import patch
+
 from src.analyzer import GeminiAnalyzer
 from src.config import Config
 

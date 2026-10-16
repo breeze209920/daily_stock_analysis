@@ -163,10 +163,10 @@ def shared_atr(high, low, close, period: int = 14) -> np.ndarray:
     与其余 shared_* 的返回类型保持一致，调用方一律用位置索引。
     """
     h = np.asarray(high, dtype=float)
-    l = np.asarray(low, dtype=float)
+    lows = np.asarray(low, dtype=float)
     c = np.asarray(close, dtype=float)
     return _shared(
-        "atr", (period,), (h, l, c), lambda: np.asarray(atr(h, l, c, period), dtype=float)
+        "atr", (period,), (h, lows, c), lambda: np.asarray(atr(h, lows, c, period), dtype=float)
     )
 
 

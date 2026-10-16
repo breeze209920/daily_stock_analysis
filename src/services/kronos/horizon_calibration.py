@@ -12,15 +12,13 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import logging
 import os
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Optional
-
-import numpy as np
 
 logger = logging.getLogger(__name__)
 

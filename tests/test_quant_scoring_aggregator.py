@@ -4,8 +4,6 @@
 """
 
 import pandas as pd
-import numpy as np
-import pytest
 
 from src.services.quant.quant_scoring_aggregator import QuantScoringAggregator
 

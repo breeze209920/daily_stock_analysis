@@ -32,6 +32,7 @@ from src.data.stock_index_loader import get_index_stock_name
 from src.data.stock_mapping import STOCK_NAME_MAP, is_meaningful_stock_name
 from src.services.market_symbol_utils import is_suffix_market_symbol
 from src.services.run_diagnostics import record_provider_run, record_provider_run_started
+from src.utils.duckdb_read import open_duckdb_readonly
 
 from .fundamental_adapter import AkshareFundamentalAdapter
 from .realtime_types import ChipDistribution, CircuitBreaker
@@ -80,9 +81,9 @@ def _prepare_local_daily_rows(rows, min_rows: int = 5) -> Optional[Tuple[
     turnovers: List[Any] = []
     for row in rows:
         values = list(row) + [None] * 6
-        o, c, h, l, v, t = values[:6]
+        o, c, h, low, v, t = values[:6]
         try:
-            o_f, c_f, h_f, l_f = float(o), float(c), float(h), float(l)
+            o_f, c_f, h_f, l_f = float(o), float(c), float(h), float(low)
         except (TypeError, ValueError):
             continue
         if min(o_f, c_f, h_f, l_f) <= 0:
@@ -151,36 +152,36 @@ def estimate_cyq_distribution(
 
     mean_vol = sum(volumes) / n if n else 0.0
     for i in range(n):
-        o, c, h, l = opens[i], closes[i], highs[i], lows[i]
+        o, c, h, low = opens[i], closes[i], highs[i], lows[i]
         v = volumes[i]
         # h < l 才是脏数据；h == l（一字板）必须按矩形堆叠，不能在这里跳过
-        if v <= 0 or h < l:
+        if v <= 0 or h < low:
             continue
         turnover = _normalize_turnover(turnovers[i], v, mean_vol)
         if turnover <= 0:
             continue
-        avg = (o + c + h + l) / 4.0
+        avg = (o + c + h + low) / 4.0
         H = math.floor((h - minprice) / accuracy)
-        L = math.ceil((l - minprice) / accuracy)
+        L = math.ceil((low - minprice) / accuracy)
         H = min(H, factor - 1)
         L = max(L, 0)
         # 衰减：旧筹码按本日换手率衰减
         for k in range(factor):
             xdata[k] *= (1.0 - turnover)
-        if h == l:
+        if h == low:
             # 一字板：矩形面积是三角形的 2 倍
             g1 = int((avg - minprice) / accuracy)
             g1 = max(0, min(g1, factor - 1))
             xdata[g1] += (factor - 1) * turnover / 2.0
         else:
-            g0 = 2.0 / (h - l)
+            g0 = 2.0 / (h - low)
             for j in range(L, H + 1):
                 cur = minprice + accuracy * j
                 if cur <= avg:
-                    if abs(avg - l) < 1e-8:
+                    if abs(avg - low) < 1e-8:
                         xdata[j] += g0 * turnover
                     else:
-                        xdata[j] += (cur - l) / (avg - l) * g0 * turnover
+                        xdata[j] += (cur - low) / (avg - low) * g0 * turnover
                 else:
                     if abs(h - avg) < 1e-8:
                         xdata[j] += g0 * turnover
@@ -558,6 +559,13 @@ class BaseFetcher(ABC):
                 
             df = self._normalize_data(raw_df, stock_code)
             return df
+        except NotImplementedError:
+            # 数据源本就不支持分钟级：原样抛出，让 DataFetcherManager 的那句
+            # `except NotImplementedError: pass  # 数据源不支持分钟级，跳过` 真正生效。
+            # 此前这里把「不支持」也包成 DataFetchError，于是 manager 逐个记失败——
+            # 分钟级盯盘每分钟都要对每只股票调一次，等于持续给**日线源熔断器**喂失败
+            # （2026-10-16 开启分钟级盯盘时发现：三个不支持分钟的好源每分钟被记 3×N 次）。
+            raise
         except Exception as e:
             logger.error(f"[{self.name}] 获取分钟数据失败 {stock_code}: {e}")
             raise DataFetchError(f"[{self.name}] 分钟数据失败: {str(e)}")
@@ -924,6 +932,21 @@ def _disabled_fetcher_names() -> "set[str]":
     raw = os.getenv("DISABLED_FETCHERS", "") or ""
     return {name.strip() for name in raw.split(",") if name.strip()}
 
+#: 这些 purpose 的 ``get_market_stats`` 先走「共享池聚合」（只读、毫秒级），再回落实时源。
+#: 目前只有分钟级盯盘（``MarketSentimentService`` 每次传 purpose="intraday_exec"）：
+#: 它每 5 分钟要一次市场情绪，而全市场快照抓取实测 1~2 分钟，是这条链上最重的一段。
+_POOL_MARKET_STATS_PURPOSES = frozenset({"intraday_exec"})
+#: 分钟级盯盘的市场统计缓存时长（秒）：全市场快照一次要 1~2 分钟，而盘中默认只缓存
+#: 60 秒——等于每 5 分钟（情绪缓存 TTL）就重抓一次。给它一个更长的 TTL（默认 30 分钟，
+#: 可配置），情绪分桶照旧 5 分钟重新判定一次，只是判定所依据的这份宽度统计更省。
+#: 想更追求新鲜度就把 `INTRADAY_MARKET_STATS_TTL_SECONDS` 调小（≥60）。
+def _intraday_market_stats_ttl_seconds() -> float:
+    try:
+        value = float(os.getenv("INTRADAY_MARKET_STATS_TTL_SECONDS", "1800") or 1800)
+    except (TypeError, ValueError):
+        value = 1800.0
+    return max(60.0, value)
+
 # WAF/限流「源级冷却」：同一源连续 `_WAF_COOLDOWN_TRIGGER` 次被 4xx/5xx 拦截后，
 # 在 `_WAF_COOLDOWN_SECONDS` 内**直接跳过该源**（不再逐只重试），到期自动重试一次探测恢复。
 #
@@ -1167,6 +1190,17 @@ class DataFetcherManager:
             f"[{fetcher.name}] 单次取数",
         )
 
+    @staticmethod
+    def _daily_attempt_budget(used_seconds: float) -> float:
+        """单次尝试的硬超时上界：封顶在「单源上限」与「剩余整请求预算」的较小值上。
+
+        CN 路由与美股专用路由共用它，避免两条路由各写一份公式而口径漂移。
+        """
+        return min(
+            _DAILY_SOURCE_TIMEOUT_SECONDS,
+            max(0.5, _DAILY_FETCH_BUDGET_SECONDS - used_seconds),
+        )
+
     @classmethod
     def _filter_daily_fetchers_for_market(
         cls,
@@ -1330,6 +1364,33 @@ class DataFetcherManager:
     ) -> None:
         breaker = cls._bulk_daily_source_health if bulk_mode else cls._daily_source_health
         breaker.record_failure(cls._daily_health_key(fetcher, market), error=error)
+
+    @classmethod
+    def note_daily_source_failure(
+        cls,
+        fetcher: BaseFetcher,
+        market: str,
+        stock_code: str,
+        *,
+        error_type: str,
+        error_reason: str,
+        bulk_mode: bool = False,
+    ) -> None:
+        """日线取数失败的唯一记账入口：按「被上游 WAF/限流拦截」与「源自身故障」分流。
+
+        主取数链与第二条取数链（``EquityMarketDataService``）共用本方法，避免两条链对
+        「WAF 不计熔断」这条语义各写一遍而漂移。
+        """
+        if _is_waf_throttled(error_type, error_reason):
+            logger.info(
+                "[数据源限流] [%s] %s 被上游限流/WAF 拦截，不计入熔断: %s",
+                fetcher.name,
+                stock_code,
+                error_reason,
+            )
+            cls._record_waf_throttle(fetcher, market)
+            return
+        cls._record_daily_source_failure(fetcher, market, error_reason, bulk_mode=bulk_mode)
 
     @classmethod
     def reset_daily_source_health(cls) -> None:
@@ -1904,9 +1965,13 @@ class DataFetcherManager:
                             provider=fetcher.name,
                             operation="get_daily_data",
                         )
-                        df = self._call_fetcher_method(
+                        # 美股路由此前直接调 _call_fetcher_method，**没有单源硬超时**：一个
+                        # 慢源可以长期占住并发槽位、把整请求上界顶破（CN 路由早已有该封顶）。
+                        # 这里复用同一个预算公式，使两条路由的耗时上界口径一致。
+                        attempt_budget = self._daily_attempt_budget(time.time() - request_start)
+                        df = self._call_daily_with_deadline(
                             fetcher,
-                            "get_daily_data",
+                            attempt_budget,
                             stock_code=stock_code,
                             start_date=start_date,
                             end_date=end_date,
@@ -1926,6 +1991,16 @@ class DataFetcherManager:
                                 errors.append(
                                     f"[{fetcher.name}] 数据不足: rows={len(df)}, required={minimum_daily_rows}"
                                 )
+                                record_provider_run(
+                                    data_type="daily_data",
+                                    provider=fetcher.name,
+                                    operation="get_daily_data",
+                                    success=False,
+                                    latency_ms=int((time.time() - attempt_start) * 1000),
+                                    error_type="insufficient_rows",
+                                    error_message=f"rows={len(df)}, required={minimum_daily_rows}",
+                                    record_count=len(df),
+                                )
                                 continue
                             if require_end_date and not self._daily_frame_covers_end_date(df, end_date):
                                 error_msg = (
@@ -1940,6 +2015,16 @@ class DataFetcherManager:
                                     end_date,
                                 )
                                 errors.append(error_msg)
+                                record_provider_run(
+                                    data_type="daily_data",
+                                    provider=fetcher.name,
+                                    operation="get_daily_data",
+                                    success=False,
+                                    latency_ms=int((time.time() - attempt_start) * 1000),
+                                    error_type="stale_cutoff",
+                                    error_message=error_msg,
+                                    record_count=len(df),
+                                )
                                 continue
                             duration_ms = int((time.time() - attempt_start) * 1000)
                             record_provider_run(
@@ -1990,16 +2075,14 @@ class DataFetcherManager:
                             f"[数据源失败 {attempt}/{total_fetchers}] [{fetcher.name}] {stock_code}: "
                             f"error_type={error_type}, reason={error_reason}"
                         )
-                        if _is_waf_throttled(error_type, error_reason):
-                            logger.info(
-                                "[数据源限流] [%s] %s 被上游限流/WAF 拦截，不计入熔断: %s",
-                                fetcher.name,
-                                stock_code,
-                                error_reason,
-                            )
-                            self._record_waf_throttle(fetcher, market)
-                        else:
-                            self._record_daily_source_failure(fetcher, market, error_reason, bulk_mode=bulk_mode)
+                        self.note_daily_source_failure(
+                            fetcher,
+                            market,
+                            stock_code,
+                            error_type=error_type,
+                            error_reason=error_reason,
+                            bulk_mode=bulk_mode,
+                        )
                         errors.append(error_msg)
                     break
 
@@ -2061,10 +2144,7 @@ class DataFetcherManager:
                 # 单次尝试的硬超时：封顶在「单源上限」与「剩余预算」的较小值上，
                 # 使整请求耗时严格受 _DAILY_FETCH_BUDGET_SECONDS 约束（此前预算只在
                 # 两次尝试之间检查，单个慢源就能把整请求拖到 78 秒）。
-                attempt_budget = min(
-                    _DAILY_SOURCE_TIMEOUT_SECONDS,
-                    max(0.5, _DAILY_FETCH_BUDGET_SECONDS - used_seconds),
-                )
+                attempt_budget = self._daily_attempt_budget(used_seconds)
                 df = self._call_daily_with_deadline(
                     fetcher,
                     attempt_budget,
@@ -2088,21 +2168,18 @@ class DataFetcherManager:
                         errors.append(
                             f"[{fetcher.name}] 数据不足: rows={len(df)}, required={minimum_daily_rows}"
                         )
-                        continue
-                    if require_end_date and not self._daily_frame_covers_end_date(df, end_date):
-                        error_msg = (
-                            f"[{fetcher.name}] 截止日覆盖不足: "
-                            f"latest={pd.to_datetime(df['date'], errors='coerce').max()}, end_date={end_date}"
+                        record_provider_run(
+                            data_type="daily_data",
+                            provider=fetcher.name,
+                            operation="get_daily_data",
+                            success=False,
+                            latency_ms=int((time.time() - attempt_start) * 1000),
+                            error_type="insufficient_rows",
+                            error_message=f"rows={len(df)}, required={minimum_daily_rows}",
+                            record_count=len(df),
                         )
-                        logger.warning(
-                            "[数据源截止日不足] [%s] %s latest=%s < end_date=%s，继续尝试下一个数据源",
-                            fetcher.name,
-                            stock_code,
-                            pd.to_datetime(df["date"], errors="coerce").max(),
-                            end_date,
-                        )
-                        errors.append(error_msg)
                         continue
+                    # 注意：覆盖度判定排在下面的「实时对齐」之后，见该处的说明。
                     # ---- 注入实时行情，对齐最新收盘价 ----
                     try:
                         import datetime
@@ -2190,6 +2267,35 @@ class DataFetcherManager:
                         logger.warning(f"[数据源对齐] {stock_code} 注入实时行情失败，忽略: {e}")
                     # ----------------------------------------
 
+                    # 覆盖度判定必须排在「实时对齐」之后：仓库源与滞后源只到上一交易日，
+                    # 而 manager 会用实时行情把它们补/刷成当日那一根（warehouse_fetcher
+                    # 的 docstring 明确依赖这一行为）。原先先判覆盖再对齐，这类源会在
+                    # 走到对齐分支之前就被 continue 掉，导致「当日那一根」永远补不出来。
+                    if require_end_date and not self._daily_frame_covers_end_date(df, end_date):
+                        error_msg = (
+                            f"[{fetcher.name}] 截止日覆盖不足: "
+                            f"latest={pd.to_datetime(df['date'], errors='coerce').max()}, end_date={end_date}"
+                        )
+                        logger.warning(
+                            "[数据源截止日不足] [%s] %s latest=%s < end_date=%s，继续尝试下一个数据源",
+                            fetcher.name,
+                            stock_code,
+                            pd.to_datetime(df["date"], errors="coerce").max(),
+                            end_date,
+                        )
+                        errors.append(error_msg)
+                        record_provider_run(
+                            data_type="daily_data",
+                            provider=fetcher.name,
+                            operation="get_daily_data",
+                            success=False,
+                            latency_ms=int((time.time() - attempt_start) * 1000),
+                            error_type="stale_cutoff",
+                            error_message=error_msg,
+                            record_count=len(df),
+                        )
+                        continue
+
                     duration_ms = int((time.time() - attempt_start) * 1000)
                     record_provider_run(
                         data_type="daily_data",
@@ -2241,16 +2347,14 @@ class DataFetcherManager:
                     f"[数据源失败 {attempt}/{total_fetchers}] [{fetcher.name}] {stock_code}: "
                     f"error_type={error_type}, reason={error_reason}"
                 )
-                if _is_waf_throttled(error_type, error_reason):
-                    logger.info(
-                        "[数据源限流] [%s] %s 被上游限流/WAF 拦截，不计入熔断: %s",
-                        fetcher.name,
-                        stock_code,
-                        error_reason,
-                    )
-                    self._record_waf_throttle(fetcher, market)
-                else:
-                    self._record_daily_source_failure(fetcher, market, error_reason, bulk_mode=bulk_mode)
+                self.note_daily_source_failure(
+                    fetcher,
+                    market,
+                    stock_code,
+                    error_type=error_type,
+                    error_reason=error_reason,
+                    bulk_mode=bulk_mode,
+                )
                 errors.append(error_msg)
                 if attempt < total_fetchers:
                     next_fetcher = fetchers[attempt]
@@ -2460,14 +2564,13 @@ class DataFetcherManager:
         if not stock_codes:
             return 0
         try:
-            import duckdb
 
             warehouse_path = Path(__file__).resolve().parent.parent / "data" / "warehouse.duckdb"
             if not warehouse_path.is_file():
                 return 0
             placeholders = ",".join("?" for _ in stock_codes)
             required_rows = max(1, int(days or 1))
-            connection = duckdb.connect(str(warehouse_path), read_only=True)
+            connection = open_duckdb_readonly(str(warehouse_path))
             try:
                 row = connection.execute(
                     f"""
@@ -3190,11 +3293,10 @@ class DataFetcherManager:
 
         # ── 1. 优先：本地全市场日线仓库（duckdb，191 万行量级，毫秒级） ──
         try:
-            import duckdb
 
             warehouse_path = Path(__file__).resolve().parent.parent / "data" / "warehouse.duckdb"
             if warehouse_path.is_file():
-                connection = duckdb.connect(str(warehouse_path), read_only=True)
+                connection = open_duckdb_readonly(str(warehouse_path))
                 try:
                     rows = connection.execute(
                         """
@@ -3709,6 +3811,30 @@ class DataFetcherManager:
         with cls._main_indices_cache_lock:
             cls._main_indices_cache.clear()
 
+    @staticmethod
+    def _market_stats_from_pool(*, purpose: str = "unspecified") -> Optional[Dict[str, Any]]:
+        """用共享股票池聚合市场统计（只读、不抓数）；覆盖不足返回 None 交回实时源。"""
+        try:
+            from src.services.stock_pool import aggregate_market_snapshot
+
+            started_at = time.monotonic()
+            stats = aggregate_market_snapshot()
+            elapsed = time.monotonic() - started_at
+        except Exception as exc:  # noqa: BLE001 - 聚合失败只是少一次尝试
+            logger.warning("[MarketStats] action=pool_failed purpose=%s error=%s", purpose, exc)
+            return None
+        if not stats:
+            logger.info(
+                "[MarketStats] action=pool_insufficient purpose=%s（覆盖不足，回落实时源）", purpose)
+            return None
+        logger.info(
+            "[MarketStats] action=provider_success purpose=%s provider=StockPool "
+            "fresh=%s up=%s down=%s limit_up=%s elapsed=%.3fs",
+            purpose, stats.get("pool_fresh"), stats.get("up_count"), stats.get("down_count"),
+            stats.get("limit_up_count"), elapsed,
+        )
+        return stats
+
     def get_market_stats(self, *, purpose: str = "unspecified", force_refresh: bool = False) -> Dict[str, Any]:
         """获取市场涨跌统计（自动切换数据源 + 本地 TTL 缓存缓解限流）。"""
         logger.info("[MarketStats] component=market_stats action=start purpose=%s", purpose)
@@ -3722,6 +3848,12 @@ class DataFetcherManager:
                 return dict(cached[1])
 
         data: Dict[str, Any] = {}
+        # 这些 purpose 走「共享池聚合」：只读一次 SQLite，不触发全市场快照抓取。
+        # 分钟级盯盘每 5 分钟取一次市场情绪，而全市场抓取实测 1~2 分钟（akshare 分页 59 页），
+        # 是整条链上最重的一段；池子本来就在按 10 分钟刷新，直接聚合即可。
+        # 聚合覆盖不足时返回 None → 下面照旧回落实时源（行为不变，只是多了一次尝试）。
+        if purpose in _POOL_MARKET_STATS_PURPOSES:
+            data = self._market_stats_from_pool(purpose=purpose) or {}
         tickflow_fetcher = self._get_tickflow_fetcher()
         if tickflow_fetcher is not None:
             started_at = time.monotonic()
@@ -3821,6 +3953,12 @@ class DataFetcherManager:
                 if _cn_is_trading_session()
                 else self.__class__._MARKET_STATS_CACHE_TTL_IDLE_SECONDS
             )
+            if purpose in _POOL_MARKET_STATS_PURPOSES:
+                # 分钟级盯盘：同一份全市场统计多留一会儿，避免每 5 分钟重抓一次
+                # （全市场快照实测 1~2 分钟，是这条链上最重的一段）。
+                ttl = max(ttl, _intraday_market_stats_ttl_seconds())
+                logger.info(
+                    "[MarketStats] action=cache_ttl purpose=%s ttl=%.0fs", purpose, ttl)
         else:
             ttl = self.__class__._MARKET_STATS_EMPTY_CACHE_TTL_SECONDS
         cached_stats = dict(data)

@@ -137,7 +137,7 @@ def _build_candidate(
     raw_action = normalize_decision_action(raw_result.get("action")) or normalize_decision_action(
         _first_present(raw_result.get("operation_advice"), getattr(record, "operation_advice", None))
     )
-    guardrail_reason = _extract_guardrail_reason(raw_result, score=score, raw_action=raw_action)
+    guardrail_reason = _derive_guardrail_reason(raw_result, score=score, raw_action=raw_action)
     action_fields = build_action_fields(
         operation_advice=_first_present(
             raw_result.get("operation_advice"),
@@ -249,7 +249,7 @@ def _effective_signal_score(
     return adjusted if adjusted is not None else score
 
 
-def _extract_guardrail_reason(
+def _derive_guardrail_reason(
     raw_result: Mapping[str, Any],
     *,
     score: Optional[int],

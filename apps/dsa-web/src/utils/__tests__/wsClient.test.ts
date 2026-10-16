@@ -64,6 +64,8 @@ describe('wsClient', () => {
       connectTimeout: number | null;
       reconnectAttempts: number;
       authRejected: boolean;
+      subscribedCodes: Set<string>;
+      outbox: string[];
     };
     client.ws = null;
     client.isConnecting = false;
@@ -71,6 +73,8 @@ describe('wsClient', () => {
     client.connectTimeout = null;
     client.reconnectAttempts = 0;
     client.authRejected = false;
+    client.subscribedCodes = new Set();
+    client.outbox = [];
     vi.clearAllTimers();
     vi.useRealTimers();
     (globalThis as any).WebSocket = originalWebSocket;
@@ -129,6 +133,52 @@ describe('wsClient', () => {
     const ws2 = FakeWebSocket.instances[1];
     ws2.open();
     expect(ws2.sent).toEqual([JSON.stringify({ b: 2 })]);
+  });
+
+  it('未连上时发出的订阅不会丢：连上后按序补发', () => {
+    // 首次 connect 尚未 open 就 send（弱网/握手慢的常见时序）
+    wsClient.send({ type: 'subscribe_stock', codes: ['600519', '000001'] });
+    const ws = FakeWebSocket.instances[0];
+    expect(ws.sent).toHaveLength(0);
+
+    ws.open();
+
+    // 一条是暂存补发，一条是 onopen 的订阅意图恢复：内容等价即可
+    expect(ws.sent.length).toBeGreaterThanOrEqual(1);
+    ws.sent.forEach((payload) => {
+      expect(JSON.parse(payload)).toEqual({ type: 'subscribe_stock', codes: ['600519', '000001'] });
+    });
+  });
+
+  it('重连后自动补订阅：服务端订阅表随旧连接消失，不补就等于永久失去推送', () => {
+    wsClient.subscribe(() => {});
+    const ws = FakeWebSocket.instances[0];
+    ws.open();
+    wsClient.send({ type: 'subscribe_stock', codes: ['600519'] });
+    expect(ws.sent).toEqual([JSON.stringify({ type: 'subscribe_stock', codes: ['600519'] })]);
+
+    ws.closeConnection();
+    vi.advanceTimersByTime(5000);
+    const ws2 = FakeWebSocket.instances[1];
+    ws2.open();
+
+    expect(ws2.sent).toContain(JSON.stringify({ type: 'subscribe_stock', codes: ['600519'] }));
+  });
+
+  it('退订后重连不再补订阅（尊重用户的收起/移除意图）', () => {
+    wsClient.subscribe(() => {});
+    const ws = FakeWebSocket.instances[0];
+    ws.open();
+    wsClient.send({ type: 'subscribe_stock', codes: ['600519', '000001'] });
+    wsClient.send({ type: 'unsubscribe_stock', codes: ['000001'] });
+
+    ws.closeConnection();
+    vi.advanceTimersByTime(5000);
+    const ws2 = FakeWebSocket.instances[1];
+    ws2.open();
+
+    expect(ws2.sent).toContain(JSON.stringify({ type: 'subscribe_stock', codes: ['600519'] }));
+    expect(ws2.sent.join('|')).not.toContain('000001');
   });
 
   it('schedules reconnect on close and cancels pending reconnect on open', () => {

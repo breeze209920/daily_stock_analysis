@@ -103,7 +103,9 @@ def _main() -> int:
     codes: List[str] = [c.strip() for c in args.codes.split(",") if c.strip()]
     if not codes:
         from src.services.quant.jiayi_composite_score import (
-            _collect_targets, _load_limit_up_ladder, _load_quant_universe,
+            _collect_targets,
+            _load_limit_up_ladder,
+            _load_quant_universe,
         )
 
         quant_universe = _load_quant_universe()

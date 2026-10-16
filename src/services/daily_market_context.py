@@ -16,13 +16,13 @@ from src.core.market_review_lock import (
     release_market_review_lock,
     try_acquire_market_review_lock,
 )
-from src.utils.data_processing import safe_json_loads
 from src.report_language import normalize_report_language
 from src.services.run_diagnostics import (
     activate_run_diagnostic_context,
     reset_run_diagnostic_context,
 )
 from src.storage import DatabaseManager
+from src.utils.data_processing import safe_json_loads
 
 logger = logging.getLogger(__name__)
 

@@ -15,6 +15,8 @@ export interface ScreeningTaskStatus {
   status: 'pending' | 'processing' | 'paused' | 'stopped' | 'completed' | 'failed';
   message?: string;
   created_at?: string;
+  /** 最近一次写入时间：历史任务缺 created_at 时，最新一条的判定与展示都靠它兜底 */
+  updated_at?: string;
   completed_at?: string | null;
   prompt_count?: number;
   model_type: string;

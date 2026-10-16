@@ -26,7 +26,6 @@ sys.path.insert(0, str(ROOT))
 
 from src.config import setup_env  # noqa: E402
 
-
 PHASE_BY_STAGE = {
     "morning": "intraday",
     "lunch": "intraday",

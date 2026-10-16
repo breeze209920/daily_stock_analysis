@@ -33,6 +33,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from src.utils.duckdb_read import open_duckdb_readonly
+
 logger = logging.getLogger("LimitUpProbLedger")
 
 _KEEP_DAYS = int(os.getenv("LIMIT_UP_PROB_LEDGER_DAYS", "120") or 120)
@@ -230,13 +232,12 @@ def record_ladder(
 def _load_actual(code: str, target_day: str) -> Optional[Dict[str, Any]]:
     """从仓库读取目标交易日的实际行情（缺数据返回 None）。测试可 monkeypatch。"""
     try:
-        import duckdb
 
         bare = str(code).strip().upper().split(".")[0]
         path = _warehouse_path()
         if not path.is_file():
             return None
-        con = duckdb.connect(str(path), read_only=True)
+        con = open_duckdb_readonly(str(path))
         try:
             row = con.execute(
                 "select high, close, pct_chg from daily_bars where code = ? and trade_date = ?",

@@ -28,7 +28,8 @@ import logging
 import os
 import threading
 import time
-from datetime import date, datetime, time as dtime, timedelta
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -42,6 +43,7 @@ from src.core.trading_calendar import (
 )
 from src.data.stock_index_loader import get_index_stock_name, get_stock_name_index_map
 from src.repositories.new_stock_repo import NewStockRepository
+from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger(__name__)
 
@@ -250,14 +252,14 @@ def _load_warehouse_first_bars(
         logger.warning("[NewStock] 日线仓库不存在，候选发现降级为空: %s", path)
         return [], False
     try:
-        import duckdb
+        import duckdb  # noqa: F401 - probe only; open_duckdb_readonly performs the real import
     except ImportError:
         logger.warning("[NewStock] duckdb 未安装，候选发现降级为空")
         return [], False
 
     cutoff = date.today() - timedelta(days=max(1, int(lookback_days)))
     try:
-        connection = duckdb.connect(str(path), read_only=True)
+        connection = open_duckdb_readonly(str(path))
         try:
             rows = connection.execute(
                 """
@@ -565,7 +567,7 @@ def _query_baostock_ipo(code: str) -> Dict[str, Any]:
                 return out
             fields = list(getattr(rs, "fields", []) or [])
             if rs.next():
-                record = dict(zip(fields, rs.get_row_data()))
+                record = dict(zip(fields, rs.get_row_data(), strict=False))
                 out["ipo_date"] = _as_date(record.get("ipoDate"))
                 out["name"] = record.get("code_name") or None
                 out["ok"] = out["ipo_date"] is not None

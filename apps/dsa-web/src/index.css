@@ -1558,6 +1558,56 @@ textarea {
   opacity: 1;
 }
 
+/**
+ * 「当前查看」的卡在个股栏里**吸顶**：滚过它之后钉在可视区顶部，后面的卡从它下方继续滚过。
+ * 为什么底色单独给一层：卡片自身是半透明的（选中态渐变靠 `--home-history-item-selected-bg`），
+ * 不补一层不透明背景的话，下方滚过的卡片会从卡片边缘透出来。
+ */
+.stock-bar-pinned-card {
+  border-radius: 0.875rem;
+  background: hsl(var(--background) / 0.97);
+}
+
+/**
+ * 「当前正在查看」箭头：贴在卡片右缘，指向右侧中控台。
+ * 出现时淡入，随后轻微右移呼吸提示方向；尊重系统「减少动态效果」设置。
+ * 两个动画分别只写 opacity / transform，互不覆盖（同一元素上写两个 transform 动画会互相盖掉）。
+ */
+.stock-bar-active-arrow {
+  box-shadow:
+    0 2px 8px hsl(220 22% 34% / 0.18),
+    0 0 0 1px hsl(var(--primary) / 0.25);
+  animation:
+    stock-bar-arrow-in 0.22s ease-out,
+    stock-bar-arrow-nudge 1.8s ease-in-out infinite;
+}
+
+@keyframes stock-bar-arrow-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes stock-bar-arrow-nudge {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stock-bar-active-arrow {
+    /* 保留淡入（不移动），去掉方向呼吸 */
+    animation: stock-bar-arrow-in 0.22s ease-out;
+  }
+}
+
 .home-surface-button {
   border: 1px solid var(--home-surface-button-border);
   background: var(--home-surface-button-bg);

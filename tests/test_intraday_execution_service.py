@@ -584,6 +584,109 @@ class IntradayExecutionServiceTestCase(unittest.TestCase):
         self.assertEqual(len(latest["stocks"]), 1)
         self.assertTrue(list((out_dir / "snapshots").glob("snapshot_*.json")))
 
+    # ── 面板供数：观测复用 / TTL 缓存 / 运行状态 / 信号台账 ──────────────
+
+    def test_snapshot_reuses_engine_cycle_observation_without_refetch(self) -> None:
+        """引擎圈刚算过 → 快照复用那份观测：不再抓分钟K，且与信号同源（带止损/目标）。"""
+        service = self._service(_uptrend_df(), price=10.05)
+        service._send_notification = lambda sig: None
+        calls: list = []
+        original = service._fetcher.get_minute_data
+
+        def _counting_fetch(code, days=1, interval="1m"):
+            calls.append(code)
+            return original(code, days, interval)
+
+        service._fetcher.get_minute_data = _counting_fetch
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 14, 10, 30, 0)):
+            stats = service.run_once(codes=["TEST"])
+            self.assertEqual(stats["signals"], 1)
+            self.assertEqual(calls, ["TEST"])
+            snap = service.watch_snapshot(codes=["TEST"])
+
+        # 关键：快照没有再去抓一次分钟K（面板轮询因此不会重复打数据源）
+        self.assertEqual(calls, ["TEST"])
+        row = snap["stocks"][0]
+        self.assertEqual(row["source"], "engine_cycle")
+        self.assertEqual(row["code"], "TEST")
+        self.assertIsNotNone(row["stop_loss"])
+        self.assertIsNotNone(row["observed_at"])
+
+    def test_snapshot_falls_back_to_realtime_when_observation_is_stale(self) -> None:
+        """观测过期（TTL=0）时回落实时计算，避免面板长期展示陈旧的一行。"""
+        service = self._service(_uptrend_df(), price=10.05)
+        service._send_notification = lambda sig: None
+        service.observation_ttl_seconds = 0
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 14, 10, 30, 0)):
+            service.run_once(codes=["TEST"])
+            snap = service.watch_snapshot(codes=["TEST"])
+        self.assertEqual(snap["stocks"][0]["source"], "realtime")
+
+    def test_cached_watch_snapshot_hits_ttl_then_recomputes_on_force(self) -> None:
+        service = self._service(_uptrend_df(), price=10.05)
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 14, 10, 30, 0)):
+            first = service.cached_watch_snapshot(codes=["TEST"])
+            second = service.cached_watch_snapshot(codes=["TEST"])
+            forced = service.cached_watch_snapshot(codes=["TEST"], force=True)
+
+        self.assertFalse(first["cache"]["hit"])
+        self.assertTrue(second["cache"]["hit"])
+        self.assertFalse(forced["cache"]["hit"])
+        self.assertEqual(first["generated_at"], second["generated_at"])
+        self.assertTrue(second["in_session"])
+        self.assertEqual(second["session"], "morning")
+        # 缓存 key 按 codes 区分：不同标的不会互相命中
+        third = service.cached_watch_snapshot(codes=["OTHER"])
+        self.assertFalse(third["cache"]["hit"])
+
+    def test_status_reports_cycles_duration_and_observations(self) -> None:
+        service = self._service(_uptrend_df(), price=10.05)
+        service._send_notification = lambda sig: None
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 14, 10, 30, 0)):
+            service.run_once(codes=["TEST"])
+            status = service.status()
+
+        self.assertTrue(status["enabled"])
+        self.assertTrue(status["in_session"])
+        self.assertEqual(status["cycles"], 1)
+        self.assertEqual(status["last_watched"], 1)
+        self.assertEqual(status["last_signals"], 1)
+        self.assertIsNotNone(status["last_duration_ms"])
+        self.assertEqual(status["observed_stocks"], 1)
+        self.assertEqual(status["poll_interval_seconds"], 60)
+
+    def test_status_counts_outside_session_skips_without_inflating_cycles(self) -> None:
+        service = self._service(_uptrend_df(), price=10.05)
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 15, 16, 0, 0)):   # 周六
+            stats = service.run_once(codes=["TEST"])
+        self.assertEqual(stats["skipped"], "outside_session")
+        status = service.status()
+        self.assertEqual(status["cycles"], 0)
+        self.assertEqual(status["skipped_outside_session"], 1)
+
+    def test_recent_signals_reads_ledger_rows(self) -> None:
+        service = self._service(_uptrend_df(), price=10.05)
+        service._send_notification = lambda sig: None
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 14, 10, 30, 0)):
+            service.run_once(codes=["TEST"])
+            rows = service.recent_signals(days=1, limit=10)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["code"], "TEST")
+        self.assertEqual(rows[0]["signal_type"], "entry_buy")
+        self.assertEqual(rows[0]["trade_date"], "2026-08-14")
+        self.assertEqual(rows[0]["regime"], "range")
+        # 非当日窗口不返回
+        with patch("src.services.intraday_execution_service._cn_now",
+                   return_value=datetime(2026, 8, 20, 10, 30, 0)):
+            self.assertEqual(service.recent_signals(days=1, limit=10), [])
+
 
 if __name__ == "__main__":
     unittest.main()

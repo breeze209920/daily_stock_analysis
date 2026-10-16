@@ -17,7 +17,7 @@ from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 
-from src.services.next_day_live_monitor import build_live_monitor
+from src.services.next_day_live_monitor import build_live_monitor, reference_prediction
 from src.services.quant.jiayi_composite_score import (
     get_composite_snapshot,
     lookup_scores,
@@ -73,6 +73,14 @@ async def get_live_monitor(
     band_warn_pct: float = Query(
         default=0.3, ge=0.0, le=5.0,
         description="实时价距预测区间上下沿不足该比例（%）时给「接近」提示"),
+    ref_open: Optional[float] = Query(
+        default=None, description="调用方正在展示的固定预测开盘价（四价给全则以它为准）"),
+    ref_high: Optional[float] = Query(default=None, description="调用方展示的固定预测最高价"),
+    ref_low: Optional[float] = Query(default=None, description="调用方展示的固定预测最低价"),
+    ref_close: Optional[float] = Query(default=None, description="调用方展示的固定预测收盘价"),
+    ref_prev_close: Optional[float] = Query(default=None, description="该组四价所锚定的前收盘"),
+    ref_target_date: Optional[str] = Query(
+        default=None, description="该组四价预测的交易日（YYYY-MM-DD）"),
 ):
     """固定预测四价 × 实时动态高低收：给「甲乙K线分析预测」卡片的动态行供数。
 
@@ -82,12 +90,21 @@ async def get_live_monitor(
         · 只有两者交易日相同才给「偏移 / 区间位置 / 是否突破」的对照，
           否则并列展示并提示口径不同日（见 next_day_live_monitor 的说明）。
 
+    对照用哪一组固定预测：调用方传 ``ref_*`` 时以它为准（见 ``reference_prediction``）。
+    卡片上方的固定预测可能来自详情页那一轮推理或列表页快照，若动态行仍固定读评分快照，
+    同一张卡就会出现两组预测数字、偏差还算在读者看不到的那组上（2026-10-16 线上截图）。
+    不传 ``ref_*`` 的老调用保持原口径（读评分快照）。
+
     性能：本接口不触发任何模型推理；行情走 10s 缓存，单只冷启动约 1~3s，
     故行情取数放线程池执行，不阻塞事件循环。
     """
     wanted: List[str] = [c.strip().upper() for c in codes.split(",") if c.strip()][:20]
     if not wanted:
         raise HTTPException(status_code=400, detail="codes 不能为空")
+
+    reference = reference_prediction(
+        open_=ref_open, high=ref_high, low=ref_low, close_=ref_close,
+        prev_close=ref_prev_close, target_date=ref_target_date)
 
     try:
         items = lookup_scores(wanted)   # 只读快照，未收录的代码不会出现在返回里
@@ -111,19 +128,54 @@ async def get_live_monitor(
             continue
         quote = quotes.get(code)
         quote_dict = quote.model_dump() if hasattr(quote, "model_dump") else (quote or {})
+        # 有调用方给的四价就直接用（与其卡片同源），否则回落到评分快照
+        prediction = reference if reference is not None else (item.get("prediction") or {})
+        monitor = build_live_monitor(
+            prediction, quote_dict, band_warn_pct=band_warn_pct)
         payload.append({
             "stock_code": code,
             "stock_name": (item.get("name") or quote_dict.get("stock_name")),
-            "prediction": item.get("prediction") or {},
-            "prediction_trade_date": item.get("trade_date"),
-            "monitor": build_live_monitor(
-                item.get("prediction") or {}, quote_dict, band_warn_pct=band_warn_pct),
+            "prediction": prediction,
+            "prediction_trade_date": (
+                prediction.get("target_date") if reference is not None
+                else item.get("trade_date")),
+            "monitor": monitor,
         })
+        # 盘中「动态四价」留痕（2026-10-16：这一组数此前从未落库 → 精度不可评估）。
+        # 按 30 分钟检查点幂等写入，写失败静默（绝不影响行情返回）；抽样口径见
+        # src/services/intraday_four_price_ledger.py 的 docstring。
+        try:
+            from src.services import intraday_four_price_ledger as _ifp
+
+            _ifp.record_snapshot(
+                stock_code=code,
+                trade_date=monitor.get("dynamic", {}).get("trade_date"),
+                dynamic=monitor.get("dynamic") or {},
+                dynamic_forecast=monitor.get("dynamic_forecast") or {},
+            )
+        except Exception:  # noqa: BLE001 - 留痕失败不影响行情
+            pass
 
     return {
         "success": True,
         "data": {"items": payload, "missing": missing, "fetched_at": fetched_at},
     }
+
+
+@router.get("/four-price-rank")
+def get_four_price_rank(
+    target_date: Optional[str] = Query(default=None, description="目标交易日，缺省取台账最新"),
+    limit: int = Query(default=5, ge=1, le=50),
+) -> dict:
+    """「四价强弱榜」：从生产台账里挑出四价最优涨幅 / 最差跌幅的前 N 只（只读）。
+
+    数据源是 `next_day_forecasts`（与「全量四价」同一份台账），口径全部收敛在
+    `src/services/ledger_four_price_rank.py`：默认最新目标日、每只票只取最新一次写入、
+    剔除 `unavailable_reason` 与零价行；历史目标日会顺带返回事后偏差（`dev_*`）。
+    """
+    from src.services.ledger_four_price_rank import rank
+
+    return rank(target_date=target_date, limit=limit)
 
 
 @router.post("/refresh")

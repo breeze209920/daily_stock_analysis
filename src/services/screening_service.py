@@ -543,9 +543,19 @@ class ScreeningService:
 
         try:
             # 更新任务状态为 processing
+            #
+            # $setOnInsert.created_at：只有 upsert 真的新建记录时才写创建时间。
+            # 盘后自动筛选（market_review 直接调用本函数，task_id 形如 auto_market_review_*）
+            # 不走 start_screening_task 里"预建 pending 记录"那一支，此前 upsert 出来的文档
+            # 没有 created_at —— 于是 GET /screening/tasks/latest 按 created_at 排序时
+            # 命中随机一条（实测返回 9/29 的中断任务），首页「选股成果」整块空白、
+            # 且任务无法回测（evaluate 依赖 created_at）。2026-10-16 修复。
             await db.screening_tasks.update_one(
                 {"_id": task_id},
-                {"$set": {"status": "processing", "weather": weather, "updated_at": datetime.utcnow()}},
+                {
+                    "$set": {"status": "processing", "weather": weather, "updated_at": datetime.utcnow()},
+                    "$setOnInsert": {"created_at": datetime.utcnow()},
+                },
                 upsert=True,
             )
 

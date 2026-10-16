@@ -9,13 +9,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src.core.trading_calendar import MarketPhase
 from src.services.kronos.service import (
     AMPLITUDE_RISK_RATIO,
     _align_pred_path_to_next_day,
     _anchor_bar_amount,
     _anchor_bar_volume,
-    _apply_price_limit,
     _apply_inference_profile_floor,
+    _apply_price_limit,
     _build_next_day_forecast,
     _build_summary,
     _calibrate_prediction_path,
@@ -177,6 +178,12 @@ def test_prepare_history_never_writes_zero_volume_on_realtime_anchor_bar(monkeyp
         lambda market: pd.Timestamp("2026-09-22 10:00"),
     )
     monkeypatch.setattr("src.core.trading_calendar.is_market_open", lambda *args, **kwargs: True)
+    # 「此刻是否在盘中」现在由 infer_market_phase（时段感知）判定，不再看 is_market_open；
+    # 只挡前者是旧写法，会让这条用例永远拿不到实时锚点 bar。
+    monkeypatch.setattr(
+        "src.core.trading_calendar.infer_market_phase",
+        lambda *args, **kwargs: MarketPhase.INTRADAY,
+    )
 
     df, source = _prepare_history_df(
         "600577", lookback=20, manager=_Manager(), require_intraday=True

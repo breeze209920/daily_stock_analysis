@@ -151,6 +151,59 @@ def test_single_attempt_is_capped_and_fails_over(monkeypatch: pytest.MonkeyPatch
     assert elapsed < 3.0, f"单次尝试没有被限时截断，耗时 {elapsed:.1f}s"
 
 
+def test_us_route_single_attempt_is_capped_and_fails_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """美股专用路由同样必须有单源硬超时。
+
+    此前美股分支直接调 ``_call_fetcher_method``（没有 ``_call_daily_with_deadline``），
+    一个慢源可以长期占住并发槽位、把整请求上界顶破；本用例与上一条的区别只在于
+    走的是 ``market == "us"`` 的专用路由，断言口径必须一致。
+    """
+
+    class _HangingUsFetcher(_FailingFetcher):
+        def get_daily_data(self, *args, **kwargs):  # noqa: ANN002, ANN003
+            self._calls.append(self.name)
+            time.sleep(10.0)
+            raise base_mod.DataFetchError("不该走到这里：本应已被限时截断")
+
+    calls: list = []
+    hanging = _HangingUsFetcher("FinnhubFetcher", calls, 0.0)
+    fast_fail = _FailingFetcher("YfinanceFetcher", calls, 0.0)
+
+    manager = base_mod.DataFetcherManager()
+    base_mod.DataFetcherManager.reset_daily_source_health()
+    seen_markets: list = []
+
+    def _keep_all_fetchers(fetchers, market):
+        # ``_filter_daily_fetchers_for_market`` 只在 market != "cn" 时被调用，
+        # 因此记录到的市场值可直接证明本次走的是美股专用路由而不是 CN 通用循环。
+        seen_markets.append(market)
+        return fetchers
+
+    monkeypatch.setattr(manager, "_get_fetchers_snapshot", lambda: [hanging, fast_fail])
+    monkeypatch.setattr(
+        manager, "_filter_fetchers_by_capability", lambda fetchers, capability=None: fetchers
+    )
+    monkeypatch.setattr(manager, "_filter_daily_fetchers_for_market", _keep_all_fetchers)
+    monkeypatch.setattr(manager, "_longbridge_preferred", lambda capability=None: False)
+    monkeypatch.setattr(base_mod, "_DAILY_SOURCE_TIMEOUT_SECONDS", 0.4)
+    monkeypatch.setattr(base_mod, "_DAILY_FETCH_BUDGET_SECONDS", 30.0)
+
+    try:
+        started = time.time()
+        with pytest.raises(base_mod.DataFetchError) as excinfo:
+            manager.get_daily_data("AAPL")
+        elapsed = time.time() - started
+    finally:
+        base_mod.DataFetcherManager.reset_daily_source_health()
+
+    assert seen_markets == ["us"], f"没有走美股专用路由，实际 market={seen_markets}"
+    assert calls == ["FinnhubFetcher", "YfinanceFetcher"], f"没有切到下一个数据源: {calls}"
+    assert "超时" in str(excinfo.value), str(excinfo.value)
+    assert elapsed < 3.0, f"美股路由的单次尝试没有被限时截断，耗时 {elapsed:.1f}s"
+
+
 def test_realtime_alignment_is_capped_without_losing_the_series(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

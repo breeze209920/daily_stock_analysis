@@ -4,10 +4,12 @@
 """
 
 import os
-from pathlib import Path
 import tempfile
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
+
 from api.app import create_app
 from src.auth import refresh_auth_state
 from src.config import Config

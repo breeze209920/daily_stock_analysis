@@ -12,6 +12,7 @@
 
 from enum import Enum
 from typing import Any, Dict, Protocol, Tuple, runtime_checkable
+
 import pandas as pd
 
 

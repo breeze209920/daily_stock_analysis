@@ -11,30 +11,52 @@
 import React from 'react';
 import useSWR from 'swr';
 import { Activity, ArrowDownRight, ArrowUpRight, Minus, RefreshCw, ShieldAlert } from 'lucide-react';
-import { jiayiScoreApi, type JiayiLiveMonitorItem } from '../../api/jiayiScore';
+import {
+  jiayiScoreApi,
+  type JiayiLiveMonitorItem,
+  type JiayiLiveReference,
+} from '../../api/jiayiScore';
 import { klineApi } from '../../api/kline';
-import type { ForecastSummary } from '../../types/analysis';
 import { IntradayBandChart } from './IntradayBandChart';
 import { Tooltip } from './Tooltip';
 
 interface NextDayLiveMonitorProps {
   stockCode?: string;
-  /** 固定预测四价：用于在前端标注「对照哪一份预测」（数值以后端返回的同一份为准） */
-  summary?: ForecastSummary;
+  /**
+   * 调用方（卡片）**正在展示**的那组固定预测四价。
+   *
+   * 传了就以它为准：行内对照值直接渲染这组数，并把同一组数交给后端算偏差与风险提示。
+   * 不传时回落到后端回传的评分快照四价（旧行为，供脱离卡片单独使用的场景）。
+   */
+  referencePrediction?: JiayiLiveReference | null;
   className?: string;
 }
 
-const formatPrice = (value?: number | null): string => (
-  Number.isFinite(Number(value)) ? Number(value).toFixed(2) : '--'
-);
+/**
+ * 取「真的有值」的数值。**必须显式挡掉 null/undefined/空串**：`Number(null)` 是 0，
+ * 早先直接用 `Number.isFinite(Number(value))` 判空，缺失值会被当成 0 渲染成
+ * 「0.00」「0.00%」——2026-10-16 线上即出现「动态开盘 8.34 / 预测开盘 8.25 · 0.00%」
+ * 这种凭空多出来的偏差。缺失就该显示 --，无偏差就不显示偏差。
+ */
+const asNumber = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
 
-const pctText = (value?: number | null): string => (
-  Number.isFinite(Number(value)) ? `${Number(value) > 0 ? '+' : ''}${Number(value).toFixed(2)}%` : '--'
-);
+const formatPrice = (value?: number | null): string => {
+  const parsed = asNumber(value);
+  return parsed === null ? '--' : parsed.toFixed(2);
+};
+
+const pctText = (value?: number | null): string => {
+  const parsed = asNumber(value);
+  return parsed === null ? '--' : `${parsed > 0 ? '+' : ''}${parsed.toFixed(2)}%`;
+};
 
 const toneOf = (value?: number | null): 'up' | 'down' | 'flat' => {
-  if (!Number.isFinite(Number(value))) return 'flat';
-  const num = Number(value);
+  const num = asNumber(value);
+  if (num === null) return 'flat';
   if (num > 0) return 'up';
   if (num < 0) return 'down';
   return 'flat';
@@ -55,6 +77,7 @@ const warningClass: Record<string, string> = {
 
 const SESSION_LABEL: Record<string, string> = {
   intraday: '盘中',
+  lunch_break: '午间休市',
   premarket: '盘前',
   postmarket: '已收盘',
   non_trading: '非交易时段',
@@ -98,14 +121,26 @@ const latestSessionPoints = (
 
 export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
   stockCode,
+  referencePrediction,
   className = '',
 }) => {
   // 没有标的代码就没有可刷新的对象：直接不渲染，避免留一条「时段未知」的空壳。
   const enabled = Boolean(stockCode);
-  const key = enabled ? ['jiayi-live', stockCode] : null;
+  // 对照值换了就必须重取：否则卡片换成另一组固定预测后，偏差仍按旧的那组算。
+  const referenceKey = referencePrediction
+    ? [
+        referencePrediction.open ?? null,
+        referencePrediction.high ?? null,
+        referencePrediction.low ?? null,
+        referencePrediction.close ?? null,
+        referencePrediction.prevClose ?? null,
+        referencePrediction.targetDate ?? null,
+      ].join('|')
+    : '';
+  const key = enabled ? ['jiayi-live', stockCode, referenceKey] : null;
   const { data, error, isLoading, mutate } = useSWR(
     key,
-    () => jiayiScoreApi.getLiveMonitor([String(stockCode)]),
+    () => jiayiScoreApi.getLiveMonitor([String(stockCode)], referencePrediction ?? null),
     {
       // 盘中 8 秒一刷（行情接口本身有 10s 缓存，再密不产生新数据）；
       // 非交易时段降到 2 分钟，避免收盘后无意义轮询。
@@ -143,17 +178,107 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
   const compare = monitor?.compare;
   const warnings = monitor?.warnings ?? [];
   const prediction = item?.prediction ?? null;
-  const predictionTargetDateText = monitor?.predictionTargetDate
-    ?? item?.predictionTradeDate
-    ?? null;
-  const predictedHigh = Number((prediction as Record<string, unknown> | null)?.high);
-  const predictedLow = Number((prediction as Record<string, unknown> | null)?.low);
+  /** 当日四价的实时预测（后端算；缺字段时整块退化，不影响其它展示） */
+  const dynForecast = monitor?.dynamicForecast ?? null;
+  /**
+   * 对照用的固定预测：卡片给了就用卡片显示的那组（与上方数字必然一致），
+   * 没给才回落到后端回传的评分快照四价。
+   */
+  const referenceSource: Record<string, unknown> = referencePrediction
+    ? {
+        open: referencePrediction.open,
+        high: referencePrediction.high,
+        low: referencePrediction.low,
+        close: referencePrediction.close,
+      }
+    : (prediction as Record<string, unknown> | null) ?? {};
+  // 目标日只认卡片那组：混用快照日期会把「这是哪一天的预测」标错
+  const predictionTargetDateText = referencePrediction
+    ? (referencePrediction.targetDate ? String(referencePrediction.targetDate).slice(0, 10) : null)
+    : (monitor?.predictionTargetDate ?? item?.predictionTradeDate ?? null);
+  const predictedOpen = asNumber(referenceSource.open);
+  const predictedHigh = asNumber(referenceSource.high);
+  const predictedLow = asNumber(referenceSource.low);
+  const predictedClose = asNumber(referenceSource.close);
+  /**
+   * 后端回传的四价是否就是我们交给它的那组。
+   *
+   * 部署期间（静态资源已更新、服务端还没重启）旧后端会忽略 `ref_*`，仍按评分快照算偏差——
+   * 那种百分比算在读者看不到的那组数上。此时宁可不显示偏差与区间提示，也不显示一个
+   * 对不上的数字（与卡片其余「缺数就不给数」的做法一致）。
+   */
+  const echoedPrediction = (prediction as Record<string, unknown> | null) ?? null;
+  const sameCaliber = !referencePrediction || (
+    echoedPrediction !== null
+    && (['open', 'high', 'low', 'close'] as const).every((key) => {
+      const sent = asNumber(referencePrediction[key]);
+      if (sent === null) return true;
+      const echoed = asNumber(echoedPrediction[key]);
+      return echoed !== null && Math.abs(echoed - sent) < 1e-6;
+    })
+  );
+  const comparable = compare?.comparable === true && sameCaliber;
+  const visibleWarnings = sameCaliber ? warnings : [];
   const bias = monitor?.todayBias;
   const biasStyle = BIAS_STYLE[String(bias?.label ?? 'unknown')] ?? BIAS_STYLE.unknown;
+  /**
+   * 已收盘（postmarket / 非交易日）：此时「动态预估收盘」就是当日实际收盘，
+   * 涨跌也是既成事实——横幅与刷新文案必须跟着换词，别把**事实**写成「预估」
+   * （2026-10-16 用户实测：16:21 卡片仍写「预估下跌 -1.76% · 每 8 秒刷新」）。
+   */
+  const closedSession = !monitor?.isTrading
+    && (monitor?.session === 'postmarket' || monitor?.session === 'non_trading');
+  const biasLabelText = closedSession
+    ? ({ up: '当日上涨', down: '当日下跌', flat: '当日震荡', unknown: '当日待定' } as Record<string, string>)[
+        String(bias?.label ?? 'unknown')] ?? '当日待定'
+    : biasStyle.label;
 
   const sessionLabel = monitor?.isTrading
     ? '盘中'
     : SESSION_LABEL[String(monitor?.session ?? 'unknown')] ?? '非交易时段';
+
+  /**
+   * 「动态实时四价预测」的四格：当日四价的**实时预测**（后端 `dynamic_forecast`）。
+   *
+   * 与上方「固定预测」严格区分（这正是本块存在的意义）：
+   *   · 开盘：集合竞价结果——09:25 之后就已确定，不再变化；
+   *   · 最高/最低：**动态预测**——以固定预测的当日振幅为基准，按剩余时段波动空间从现价向两侧
+   *     铺开，并与当日已实现极值取包络（收盘时收敛到实际值），所以它随行情刷新；
+   *   · 收盘：动态预估（以当日均价为锚，随时间推进切换到最新价，见 closeEstimateNote）。
+   * 每格同时给出「固定预测」对照值与偏离（后端 `dynamic_compare`），供读者看「此刻的预测 vs 收盘后那份」。
+   * 日期一律用实时行情所属交易日（`dynamic.tradeDate`），不用预测目标日——
+   * 两者不同日时（收盘后看下一交易日预测）本块仍表示「今天这几价走到哪了」。
+   */
+  const fourPriceCells: Array<{
+    key: string;
+    label: string;
+    /** 实时/已实现值（「现在走到哪」）——次一级展示 */
+    live?: number | null;
+    liveLabel: string;
+    liveTestid: string;
+    /** 动态预测值（「按盘中数据预测走到哪」）——大号展示 */
+    prediction?: number | null;
+    caliber: string;
+    /** 这一格是否给「实时 vs 动态预测」的偏差（开盘是既成事实，不与自己比） */
+    showDelta: boolean;
+  }> = [
+    { key: 'open', label: '开盘', live: dynamic?.open, liveLabel: '实时开盘', liveTestid: 'live-open',
+      prediction: dynForecast?.open,
+      caliber: dynForecast?.caliber?.open ?? '集合竞价结果（已确定）',
+      showDelta: false },
+    { key: 'high', label: '最高', live: dynamic?.high, liveLabel: '已实现最高', liveTestid: 'live-high',
+      prediction: dynForecast?.high,
+      caliber: dynForecast?.caliber?.high ?? '随行情刷新的当日预测',
+      showDelta: true },
+    { key: 'low', label: '最低', live: dynamic?.low, liveLabel: '已实现最低', liveTestid: 'live-low',
+      prediction: dynForecast?.low,
+      caliber: dynForecast?.caliber?.low ?? '随行情刷新的当日预测',
+      showDelta: true },
+    { key: 'close', label: '收盘', live: dynamic?.last, liveLabel: '最新价', liveTestid: 'live-last',
+      prediction: dynForecast?.close,
+      caliber: dynForecast?.caliber?.close ?? '动态预估（当日均价→最新价）',
+      showDelta: true },
+  ];
 
   return (
     <div
@@ -166,7 +291,9 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
           实时动态
         </span>
         <span className="text-[10px] font-medium text-foreground/80">当前交易日运行高 / 低 / 最新</span>
-        <span className="text-[10px] text-muted-text">每 8 秒刷新</span>
+        <span className="text-[10px] text-muted-text">
+          {closedSession ? '已收盘 · 当日最终值（不再刷新）' : '每 8 秒刷新'}
+        </span>
         <span
           data-testid="next-day-live-session"
           className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold ${
@@ -211,7 +338,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 <Minus className={`h-5 w-5 ${biasStyle.text}`} />
               ) : null}
               <span className={`text-base font-extrabold tracking-wide ${biasStyle.text}`}>
-                {biasStyle.label}
+                {biasLabelText}
               </span>
               {bias.changePct != null ? (
                 <span className={`font-mono text-xl font-extrabold tabular-nums ${biasStyle.text}`}>
@@ -220,9 +347,32 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
               ) : null}
               {dynamic?.closeEstimate != null ? (
                 <span className="font-mono text-[11px] text-muted-text">
-                  预估收盘 <span className="font-bold text-foreground">{formatPrice(dynamic.closeEstimate)}</span>
+                  {closedSession ? '收盘' : '预估收盘'}{' '}
+                  <span className="font-bold text-foreground">{formatPrice(dynamic.closeEstimate)}</span>
                   {dynamic.prevClose != null ? (
                     <span className="ml-1">（昨收 {formatPrice(dynamic.prevClose)}）</span>
+                  ) : null}
+                </span>
+              ) : null}
+              {/* 涨/跌不只给一个点估计：用**剩余时段波动**补上概率与区间（后端 today_bias，
+                  口径与四价动态同一套：σ_rem = 半振幅 × (1-进度)^0.5）。 */}
+              {bias.upProbability != null ? (
+                <span
+                  data-testid="next-day-today-bias-probability"
+                  className="font-mono text-[11px] text-muted-text"
+                  data-tooltip={bias.uncertaintyNote ?? undefined}
+                >
+                  涨概率{' '}
+                  <span className={`font-bold tabular-nums ${biasStyle.text}`}>
+                    {Math.round(bias.upProbability * 100)}%
+                  </span>
+                  {bias.closeBand ? (
+                    <span className="ml-1 tabular-nums">
+                      · 预估区间 {formatPrice(bias.closeBand[0])}~{formatPrice(bias.closeBand[1])}
+                    </span>
+                  ) : null}
+                  {bias.sigmaRemainingPct != null ? (
+                    <span className="ml-1 tabular-nums">(±{bias.sigmaRemainingPct.toFixed(2)}%)</span>
                   ) : null}
                 </span>
               ) : null}
@@ -232,62 +382,118 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 </span>
               ) : null}
               <Tooltip
-                content={dynamic?.closeEstimateNote ?? '动态预估收盘：随时间推进在「当日均价」与「最新价」之间切换权重，属盘中评估值，不是收盘后生成的固定预测。'}
+                content={closedSession
+                  ? '已收盘：这里的收盘价与涨跌幅就是当日实际值（动态值即当日收盘价），不再随时间变化。'
+                  : (dynamic?.closeEstimateNote ?? '动态预估收盘：随时间推进在「当日均价」与「最新价」之间切换权重，属盘中评估值，不是收盘后生成的固定预测。')}
                 className="ml-auto"
               >
                 <span className="cursor-help text-[9px] underline decoration-dotted underline-offset-2 text-muted-text">
-                  预估口径
+                  {closedSession ? '当日实际值' : '预估口径'}
                 </span>
               </Tooltip>
             </div>
           ) : null}
 
-          <div className="mt-2 grid grid-cols-4 divide-x divide-border/40" aria-live="polite">
-            {([
-              { label: '动态开盘', value: dynamic?.open, delta: null,
-                testid: 'live-open', ref: Number((prediction as Record<string, unknown> | null)?.open),
-                refLabel: '预测开盘' },
-              { label: '动态最高', value: dynamic?.high, delta: compare?.highPct,
-                testid: 'live-high', ref: predictedHigh, refLabel: '预测最高' },
-              { label: '动态最低', value: dynamic?.low, delta: compare?.lowPct,
-                testid: 'live-low', ref: predictedLow, refLabel: '预测最低' },
-              { label: '动态最新', value: dynamic?.last, delta: compare?.lastPct,
-                testid: 'live-last', ref: Number((prediction as Record<string, unknown> | null)?.close),
-                refLabel: '预测收盘' },
-            ] as const).map((cell, index) => (
-              <div key={cell.testid} className={`min-w-0 ${index === 0 ? 'pr-2' : 'px-2'}`}>
-                <div className="truncate text-[10px] font-bold tracking-wider text-muted-text">{cell.label}</div>
+          {/* 四价动态预测：**一格一价**，格内「大号=按盘中数据算出的动态预测」+「小字=现在走到哪
+              （实时/已实现）＋它相对预测的偏差」。固定预测不再逐格平行摆放——那排平行线在收盘后
+              上下完全一样、看着像冗余（2026-10-16 用户反馈），现在只留底部一行做对照。 */}
+          <div
+            data-testid="next-day-live-four-price"
+            className="mt-2 rounded-lg border border-primary/30 bg-card/70 px-3 py-2"
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-[10px] font-bold tracking-wider text-foreground/85">
+                四价动态预测
+              </span>
+              <span
+                data-testid="next-day-live-four-date"
+                className="rounded border border-primary/30 bg-primary/10 px-1 py-px text-[9px] font-bold text-primary"
+              >
+                {dynamic?.tradeDate ? `${dynamic.tradeDate.slice(5)} 当日` : '当日'}
+              </span>
+              <span className="text-[9px] text-muted-text">随行情刷新 · {timeOf(dynamic?.updatedAt)}</span>
+              {dynForecast?.amplitude != null ? (
+                <span className="text-[9px] text-muted-text">
+                  · 当日振幅 {formatPrice(dynForecast.amplitude)}
+                  （{dynForecast.amplitudeSource === 'intraday' ? '盘中已实现振幅外推' : '固定区间量级'}）
+                </span>
+              ) : null}
+            </div>
+            <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {fourPriceCells.map((cell) => (
                 <div
-                  data-testid={`next-day-${cell.testid}`}
-                  className={`font-mono text-2xl font-extrabold leading-tight tabular-nums ${toneClass[toneOf(cell.delta)]}`}
+                  key={cell.key}
+                  data-testid={`next-day-live-four-${cell.key}`}
+                  className="min-w-0 rounded-md border border-border/40 bg-background/40 px-2 py-1.5"
                 >
-                  {formatPrice(cell.value)}
+                  <div className="text-[10px] font-bold tracking-wider text-muted-text">{cell.label}</div>
+                  <div className="mt-0.5 font-mono text-xl font-extrabold leading-none tabular-nums text-foreground">
+                    {formatPrice(cell.prediction)}
+                  </div>
+                  <div className="mt-1 text-[9px] leading-tight text-muted-text">{cell.caliber}</div>
+                  {/* 「现在走到哪」——这一行才随行情跳动（固定预测那份在卡片底部统一对照） */}
+                  {(() => {
+                    const live = asNumber(cell.live);
+                    const predicted = asNumber(cell.prediction);
+                    const delta = (comparable && cell.showDelta
+                      && live !== null && predicted !== null && predicted !== 0)
+                      ? Number((((live - predicted) / predicted) * 100).toFixed(2))
+                      : null;
+                    return (
+                      <div
+                        data-testid={`next-day-${cell.liveTestid}-ref`}
+                        className="mt-0.5 flex items-baseline gap-1 font-mono text-[10px] tabular-nums text-muted-text"
+                      >
+                        <span
+                          data-testid={`next-day-${cell.liveTestid}`}
+                          className={live !== null ? 'text-foreground/85' : ''}
+                        >
+                          {formatPrice(live)}
+                        </span>
+                        <span className="text-[9px]">{cell.liveLabel}</span>
+                        {delta !== null ? (
+                          <span className={toneClass[toneOf(delta)]}>{pctText(delta)}</span>
+                        ) : null}
+                      </div>
+                    );
+                  })()}
                 </div>
-                {/* 醒目对照：固定预测值就写在动态值下面，读者无需来回对照两处数字 */}
-                <div
-                  data-testid={`next-day-${cell.testid}-ref`}
-                  className="font-mono text-[10px] tabular-nums text-muted-text"
-                >
-                  {Number.isFinite(Number(cell.ref)) && Number(cell.ref) > 0
-                    ? `${cell.refLabel} ${formatPrice(Number(cell.ref))}`
-                    : '—'}
-                  {compare?.comparable ? ` · ${pctText(cell.delta)}` : ''}
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
+            {/* 固定预测：只留这一行对照（不逐格平行摆放），并说明它当天不再变 */}
+            <div
+              data-testid="next-day-live-fixed-refs"
+              className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-border/30 pt-1.5 font-mono text-[9px] tabular-nums text-muted-text"
+            >
+              <span className="font-sans font-bold">
+                固定预测{predictionTargetDateText ? `（${predictionTargetDateText.slice(5)}，仅对照）` : '（仅对照）'}：
+              </span>
+              <span>开 {formatPrice(predictedOpen)}</span>
+              <span>高 {formatPrice(predictedHigh)}</span>
+              <span>低 {formatPrice(predictedLow)}</span>
+              <span>收 {formatPrice(predictedClose)}</span>
+            </div>
+            <div className="mt-1 text-[9px] leading-snug text-muted-text">
+              口径：大号=**动态预测**（开=集合竞价结果；高/低=按盘中振幅把剩余时段波动空间从现价向两侧铺开，
+              进度 {((dynForecast?.progress ?? 0) * 100).toFixed(0)}%
+              {dynForecast?.remainingExtent != null ? `、剩余空间 ±${formatPrice(dynForecast.remainingExtent)}` : ''}
+              ，收盘时收敛到实际值；收=按当日均价→最新价加权的预估）。
+              小字=现在走到哪{dynamic?.closeEstimateNote ? `；${dynamic.closeEstimateNote}` : ''}。
+              固定预测当天不再变，只作对照，不构成精度承诺。
+            </div>
           </div>
 
       {/* 波动曲线：实时走势 × 固定预测区间。两条标签各自带交易日，
           收盘后（预测下一交易日 vs 当日实时）不会被误读成"正在预测区间内运行"。 */}
       <IntradayBandChart
         points={points}
-        predictedHigh={Number.isFinite(predictedHigh) && predictedHigh > 0 ? predictedHigh : null}
-        predictedLow={Number.isFinite(predictedLow) && predictedLow > 0 ? predictedLow : null}
+        predictedHigh={predictedHigh !== null && predictedHigh > 0 ? predictedHigh : null}
+        predictedLow={predictedLow !== null && predictedLow > 0 ? predictedLow : null}
         pathLabel={`实时走势${dynamic?.tradeDate ? ` ${dynamic.tradeDate.slice(5)}` : ''}`}
         bandLabel={`固定预测区间${predictionTargetDateText ? ` ${predictionTargetDateText.slice(5)}` : ''}`}
       />
 
-      {compare?.comparable && compare.rangePositionPct != null ? (
+      {comparable && compare?.rangePositionPct != null ? (
             <div data-testid="next-day-live-range-bar" className="mt-2">
               <div className="flex items-center justify-between text-[9px] text-muted-text">
                 <span>预测区间内位置</span>
@@ -304,9 +510,19 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
         </>
       )}
 
-      {warnings.length > 0 ? (
+      {!sameCaliber ? (
+        <div
+          data-testid="next-day-live-caliber-skew"
+          className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-1 text-[10px] leading-snug text-amber-500"
+        >
+          行情对照暂不可用：服务端返回的固定预测与卡片显示的不是同一组，
+          偏差与区间提示已隐藏（部署期间服务端可能尚未更新，重启后自动恢复）。
+        </div>
+      ) : null}
+
+      {visibleWarnings.length > 0 ? (
         <div className="mt-2 space-y-1">
-          {warnings.map((warning) => (
+          {visibleWarnings.map((warning) => (
             <div
               key={warning.code}
               data-testid={`next-day-live-warning-${warning.code}`}

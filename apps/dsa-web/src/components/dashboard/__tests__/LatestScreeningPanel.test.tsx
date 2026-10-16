@@ -99,11 +99,11 @@ const completedTask = {
   ],
 };
 
-const renderPanel = () =>
+const renderPanel = (props: Partial<React.ComponentProps<typeof LatestScreeningPanel>> = {}) =>
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <MemoryRouter>
-        <LatestScreeningPanel onSelectStock={vi.fn()} />
+        <LatestScreeningPanel onSelectStock={vi.fn()} {...props} />
       </MemoryRouter>
     </SWRConfig>,
   );
@@ -164,12 +164,43 @@ describe('LatestScreeningPanel', () => {
     });
   });
 
-  it('hides entirely when the latest task has no completed results', async () => {
+  it('最新任务没有产出时给出空态说明，而不是静默空白', async () => {
     latestTaskMock.mockResolvedValue({ _id: 'task-2', status: 'processing' });
     renderPanel();
 
     await waitFor(() => expect(latestTaskMock).toHaveBeenCalled());
     await waitFor(() => {
+      expect(screen.getByTestId('latest-screening-empty')).toBeInTheDocument();
+    });
+    // 空态要写清原因与出口：状态标签 + 进入选股页
+    expect(screen.getByTestId('latest-screening-empty').textContent).toContain('执行中');
+    expect(screen.getByTestId('latest-screening-empty').textContent).toContain('还在执行中');
+    expect(screen.getByRole('button', { name: /进入选股页/ })).toBeInTheDocument();
+    expect(screen.queryByTestId('latest-screening-panel')).not.toBeInTheDocument();
+  });
+
+  it('失败任务在空态里带出报错原文（可诊断）', async () => {
+    latestTaskMock.mockResolvedValue({
+      _id: 'task-3',
+      status: 'failed',
+      updated_at: '2026-09-29T01:46:02Z',
+      error: '服务（dsa-api）在筛选执行期间重启，任务已中断，请重新发起筛选。',
+    });
+    renderPanel();
+
+    await waitFor(() => expect(latestTaskMock).toHaveBeenCalled());
+    const empty = await screen.findByTestId('latest-screening-empty');
+    expect(empty.textContent).toContain('执行失败');
+    expect(empty.textContent).toContain('在筛选执行期间重启');
+  });
+
+  it('不在「选股成果」TAB 上时不占任何空间（visible=false）', async () => {
+    latestTaskMock.mockResolvedValue({ _id: 'task-4', status: 'failed' });
+    renderPanel({ visible: false });
+
+    await waitFor(() => expect(latestTaskMock).toHaveBeenCalled());
+    await waitFor(() => {
+      expect(screen.queryByTestId('latest-screening-empty')).not.toBeInTheDocument();
       expect(screen.queryByTestId('latest-screening-panel')).not.toBeInTheDocument();
     });
   });

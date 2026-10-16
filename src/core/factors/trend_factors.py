@@ -13,9 +13,12 @@
 
 import logging
 from typing import Any, Dict, Tuple
+
 import numpy as np
 import pandas as pd
+
 from src.core.factors.base import BaseFactorProvider
+
 # ``atr`` 保留为 canonical 绑定：test_metric_convergence 断言
 # ``trend_factors.atr is indicators.atr``（SuperTrend 不得自写一份）。
 # 实际计算改由 src.utils.shared_indicators.shared_atr 委托同一条 canonical 路径。
@@ -126,10 +129,10 @@ class TrendFactorProvider(BaseFactorProvider):
         atr_series = shared_atr(high, low, close, period)
 
         h = np.asarray(high, dtype=float)
-        l = np.asarray(low, dtype=float)
+        lows = np.asarray(low, dtype=float)
         closes_arr = np.asarray(close, dtype=float)
         atr_arr = np.asarray(atr_series, dtype=float)
-        hl2 = (h + l) / 2.0
+        hl2 = (h + lows) / 2.0
         upper_basic = hl2 + multiplier * atr_arr
         lower_basic = hl2 - multiplier * atr_arr
 

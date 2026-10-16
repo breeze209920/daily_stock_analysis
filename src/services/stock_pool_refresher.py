@@ -71,6 +71,31 @@ def _worker(key: str, runner: Callable[[str], Optional[Dict[str, Any]]], db_path
             _inflight.pop(key, None)
 
 
+def analyze_one_runner(code: str) -> Optional[Dict[str, Any]]:
+    """公共池的标准刷新执行体：在**独立进程**里跑一次完整个股分析并直接写池。
+
+    为什么放这里（而不是各端点各写一份）：2026-10-16 全链路盘查发现，
+    「查看个股 ⇒ 刷新该股分析」这条链路只写在单只行情端点里，而详情页实际走的是
+    批量行情与预测接口——于是用户看过的票在池子里可能一直是旧数据。
+    把 runner 收敛成一处，任何「用户看过这只票」的入口都能挂同一条刷新链路（且带 CPUQuota、
+    nice 19，不抢在线请求的资源）。
+    """
+    import subprocess as _sp
+    import sys as _sys
+
+    cmd = [
+        "systemd-run", "--scope", "--collect",
+        "-p", "CPUQuota=40%", "-p", "Nice=19",
+        _sys.executable, "scripts/analyze_one.py",
+        "--code", code, "--write-pool",
+    ]
+    try:
+        _sp.run(cmd, cwd="/root/daily_stock_analysis", timeout=900, capture_output=True)
+    except Exception:  # noqa: BLE001 - 由刷新器计数，不影响任何请求
+        pass
+    return None  # 结果由外部进程直接写池
+
+
 def refresh_if_stale(
     code: str,
     runner: Callable[[str], Optional[Dict[str, Any]]],

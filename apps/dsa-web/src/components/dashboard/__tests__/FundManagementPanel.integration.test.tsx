@@ -99,10 +99,16 @@ vi.mock('../../../utils/brokerBridge', () => ({
   TRADE_CHANNEL_TONGHUASHUN: 'tonghuashun',
 }));
 
-vi.mock('../../common', () => ({
-  Modal: () => null,
-  notification: { success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() },
-}));
+// 只挡 Modal / notification（用例关注的是标题可见性与行情联动），其余按真实导出透传：
+// 原先"整体替换"会漏掉后来新增的导出（如 Typography），组件一 import 就整文件收集失败。
+vi.mock('../../common', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../common')>();
+  return {
+    ...actual,
+    Modal: () => null,
+    notification: { success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() },
+  };
+});
 
 // ── fixture ─────────────────────────────────────────────────────────────────
 
@@ -665,15 +671,26 @@ describe('资金管理（模拟盘）集成 · 持仓盈亏明细打通', () => 
 
     expect(screen.queryByText(/暂无持仓或自动选股候选/)).not.toBeInTheDocument();
 
-    const tables = Array.from(container.querySelectorAll('table'));
-    // 打通前为 3 张（候选对齐表 + 持仓表 + 成交表），打通后合并为 2 张
-    expect(tables).toHaveLength(2);
-    expect(within(tables[0]).getAllByRole('columnheader')).toHaveLength(13);
-    expect(
-      within(tables[1])
+    /**
+     * 断言口径（2026-10-16 修正）：这里要守的是**本模块的两张业务表**——
+     * 「持仓盈亏明细」（合并了原「候选对齐表」）与「今日成交明细」。
+     * 不能用 `container.querySelectorAll('table')` 数总数：同一容器里还挂着
+     * 「跟随清单」卡片（SimFollowPanel），它自带两张独立表格，与本次合并无关，
+     * 数总数会把它们算进来（旧断言因此恒失败）。改为按表头契约断言。
+     */
+    const headers = Array.from(container.querySelectorAll('table')).map((t) =>
+      within(t)
         .getAllByRole('columnheader')
         .map((h) => (h.textContent || '').trim()),
-    ).toEqual(['个股', '来源', '方向', '成交价', '成交量', '成交额', '已实现盈亏', '状态', '时间']);
+    );
+    const aligned = headers.find((h) => h[0] === '个股' && h.includes('依据'));
+    const trades = headers.find((h) => h[0] === '个股' && h.includes('方向'));
+
+    expect(aligned).toBeDefined();
+    expect(aligned).toHaveLength(13);
+    expect(trades).toEqual(['个股', '来源', '方向', '成交价', '成交量', '成交额', '已实现盈亏', '状态', '时间']);
+    // 旧的「候选对齐表」不得再单独出现（它已并入持仓盈亏明细）
+    expect(headers.some((h) => h.includes('对齐状态') || h.includes('建议仓位'))).toBe(false);
   });
 
   it('合并表内点击候选行 / 已买入行均联动 onSelectStock', async () => {

@@ -88,7 +88,6 @@ from src.services.name_to_code_resolver import resolve_name_to_code
 from src.services.run_diagnostics import build_run_diagnostic_summary
 from src.services.run_flow import build_task_run_flow_snapshot
 from src.services.stock_code_utils import is_code_like, resolve_index_stock_code_for_analysis
-from src.utils.sniper_points import resolve_sniper_point_values
 from src.services.task_queue import (
     TaskStatus as TaskStatusEnum,
 )
@@ -103,6 +102,7 @@ from src.utils.data_processing import (
     normalize_model_used,
     parse_json_field,
 )
+from src.utils.sniper_points import resolve_sniper_point_values
 
 logger = logging.getLogger(__name__)
 
@@ -286,10 +286,41 @@ def _resolve_and_normalize_input(raw_value: str) -> str:
     raise _invalid_analysis_input_error()
 
 
+def _sync_forecast_to_pool(stock_code: str, summary_raw: Optional[dict], result: dict) -> None:
+    """「查看个股 = 同时刷新该股分析」：把这次预测合并进公共池，并在过期时投递一次完整分析刷新。
+
+    2026-10-16 全链路盘查发现：这条**打开个股必走**的接口此前完全不碰公共池，
+    于是用户看过的票在池子里可能一直是旧数据、下一个访客也享受不到这次计算。
+    这里做两件小事（都不改预测响应）：
+      ① 把本次四价/目标日/引擎档合并进池内 payload 的 ``forecast`` 子对象
+         （``merge_payload`` 读-改-写，不覆盖行情与分析字段）；
+      ② 池内该票过期时，投递一次**独立进程**的完整分析（CPUQuota 40% + nice 19），
+         刷新器自带「按日/按新鲜度去重 + 同码单飞 + 并发上限 2」，重复访问不会重复投递。
+    """
+    from src.services import stock_pool as _pool
+    from src.services import stock_pool_refresher as _ref
+
+    summary = summary_raw or {}
+    forecast = {
+        "open": summary.get("next_day_open"),
+        "high": summary.get("next_day_high"),
+        "low": summary.get("next_day_low"),
+        "close": summary.get("next_day_close"),
+        "prev_close": summary.get("last_close"),
+        "target_date": summary.get("next_day_target_date") or summary.get("target_date"),
+        "as_of_date": summary.get("next_day_as_of_date") or summary.get("as_of_date"),
+        "engine_tier": result.get("engine_tier") or result.get("model_type"),
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "source": "forecast",
+    }
+    _pool.merge_payload(stock_code, {"forecast": forecast})
+    # 过期才投递（刷新器去重）；行情字段不在这里写——那是行情链路的职责，各写各的、互不覆盖
+    _ref.refresh_if_stale(stock_code, _ref.analyze_one_runner)
+
+
 # ============================================================
 # POST /analyze - 触发股票分析
 # ============================================================
-
 @router.post(
     "/analyze",
     response_model=AnalysisResultResponse,
@@ -2042,6 +2073,14 @@ async def forecast_klines(
 
         # 将嵌套 summary dict 转为 Pydantic 模型
         summary_raw = result.pop("summary", None)
+        # 「查看个股 = 同时刷新该股分析」：把这次预测合并进公共池，过期时投递一次完整分析刷新。
+        # 放在这里是因为此后 summary_raw 已被取出、四价/目标日/引擎档都可用；
+        # 任何异常都不影响预测响应（池同步失败只记 debug）。
+        if result.get("success") and request.stock_code:
+            try:
+                _sync_forecast_to_pool(request.stock_code, summary_raw, result)
+            except Exception as exc:  # noqa: BLE001 - 池同步失败绝不影响预测响应
+                logger.debug("[forecast] 池同步跳过 %s: %s", request.stock_code, exc)
         summary = ForecastSummary(**summary_raw) if summary_raw else None
         # ai_judgment 单独透传（降级文案或 LLM 解读），从 dict 中移除避免重复传参
         # 注意：必须先取出再 pop，否则确定性降级文案会丢失

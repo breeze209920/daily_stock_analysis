@@ -9,7 +9,8 @@ import os
 import tempfile
 import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
+
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
@@ -17,19 +18,16 @@ from fastapi.testclient import TestClient
 from api.app import create_app
 from src.auth import refresh_auth_state
 from src.config import Config
-from src.storage import DatabaseManager
 from src.services.dividend_opportunity_service import (
     DividendOpportunityService,
-    get_dividend_opportunity_service,
 )
 from src.services.trend_forecast_service import (
     TrendForecastService,
-    get_trend_forecast_service,
 )
 from src.services.unified_stock_engine_service import (
     UnifiedStockEngineService,
-    get_unified_stock_engine_service,
 )
+from src.storage import DatabaseManager
 
 
 @pytest.fixture

@@ -42,6 +42,7 @@ from src.sim_trading.strategies import (
 from src.sim_trading.t0_auto import intraday_percentile
 from src.sim_trading.universe import (
     DEFAULT_UNIVERSE_SIZE,
+    four_price_align_enabled,
     risk_limits,
     select_candidates,
     snapshot_meta,
@@ -400,7 +401,14 @@ class SimAutoTrader:
             return codes, picked
 
         limit = int(_num(strategy.get("params", {}).get("universe_size"), DEFAULT_UNIVERSE_SIZE))
-        picked = select_candidates(limit=max(1, limit), **risk_limits(strategy.get("params")))
+        params = strategy.get("params") or {}
+        # 选股基准与「四价强弱榜」对齐（策略参数 four_price_align 可关，默认开）：
+        # 真实下单链路必须和首页榜单同源，否则榜上推的票和模拟盘买的票会各说各话。
+        picked = select_candidates(
+            limit=max(1, limit),
+            four_price_align=four_price_align_enabled(params),
+            **risk_limits(params),
+        )
         codes = [item["code"] for item in picked]
         codes = list(dict.fromkeys(codes + held_codes))
         return codes, picked

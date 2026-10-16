@@ -281,6 +281,22 @@ export interface SimAutoRunResult {
   equity: Partial<SimEquity>;
 }
 
+/** 「四价强弱榜」溯源：模拟盘选股以该榜为基准后，榜内候选才带这段信息 */
+export interface SimFourPriceTrace {
+  /** 榜位（预期涨幅第 N 名） */
+  rank: number;
+  /** 榜单口径的预期涨幅 =(预测收盘−锚定价)/锚定价（%） */
+  expectedPct: number;
+  /** 收涨概率（%），榜单没给则为 null */
+  probUp: number | null;
+  /** 引擎档 / 面板档 */
+  engineTier: string | null;
+  anchorClose: number;
+  expectedClose: number;
+  targetDate: string | null;
+  predictedAt: string | null;
+}
+
 /** 自动选股候选（来自每日量化快照）+ 甲乙综合评分（后端注入，命中快照才有） */
 export interface SimAutoCandidate extends JiayiScoreInlineFields {
   code: string;
@@ -300,6 +316,20 @@ export interface SimAutoCandidate extends JiayiScoreInlineFields {
   entryLabel?: string;
   entryReasons?: string[];
   reason: string;
+  /** fourPrice=榜内标的（基准优先）；其它/缺省=量化精排补齐 */
+  source?: string;
+  /** 选股基准溯源（榜内标的才有） */
+  fourPrice?: SimFourPriceTrace | null;
+}
+
+export interface SimFourPriceRankMeta {
+  available?: boolean;
+  disabled?: boolean;
+  targetDate?: string | null;
+  asOf?: string | null;
+  cohortSize?: number;
+  caliber?: string;
+  error?: string | null;
 }
 
 export interface SimAutoSnapshotMeta {
@@ -326,6 +356,10 @@ export interface SimAutoStatus {
   t0: { config: SimT0Config; stats: SimT0Stats };
   candidates: SimAutoCandidate[];
   snapshot: SimAutoSnapshotMeta;
+  /** 选股基准：fourPrice=四价强弱榜为基准；quant=退回纯量化精排 */
+  selectionBasis?: 'four_price' | 'quant' | string;
+  /** 榜单元信息（目标日 / 台账写入时间 / 样本数） */
+  fourPriceRank?: SimFourPriceRankMeta | null;
   /** 甲乙综合评分快照元信息（数据时间 / 覆盖情况） */
   compositeMeta?: JiayiScoreMeta | null;
 }

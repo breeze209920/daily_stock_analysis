@@ -287,7 +287,10 @@ def fuse_panel_engine(
         fused_open, fused_high, fused_low, fused_close = (_clip(v) for v in before)
         fused_high = max(fused_high, fused_open, fused_close)
         fused_low = min(fused_low, fused_open, fused_close)
-        clipped = any(abs(a - b) > 1e-9 for a, b in zip(before, (fused_open, fused_high, fused_low, fused_close)))
+        clipped = any(
+            abs(a - b) > 1e-9
+            for a, b in zip(before, (fused_open, fused_high, fused_low, fused_close), strict=False)
+        )
 
     return {
         "ok": True,

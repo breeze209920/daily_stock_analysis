@@ -4,8 +4,8 @@ import torch
 from huggingface_hub import PyTorchModelHubMixin
 from tqdm import trange
 
-from .module import *
 from ..ohlc_guard import _enforce_price_ohlc, _enforce_sample_ohlc
+from .module import *
 
 
 class KronosTokenizer(nn.Module, PyTorchModelHubMixin):

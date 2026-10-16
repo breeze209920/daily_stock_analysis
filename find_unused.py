@@ -1,6 +1,6 @@
-import os
 import ast
 from pathlib import Path
+
 
 def get_all_python_files(src_dir):
     return [p for p in Path(src_dir).rglob("*.py") if not p.name.startswith("__")]
@@ -30,7 +30,7 @@ def find_imports(file_path):
                         imports.add(full_module)
                     else:
                         imports.add(node.module)
-    except Exception as e:
+    except Exception:
         pass
     return imports
 

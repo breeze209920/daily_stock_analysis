@@ -19,7 +19,6 @@
 import concurrent.futures
 import logging
 import threading
-import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -133,9 +132,9 @@ class UnifiedStockEngineService:
     def _evaluate_single_stock(self, code: str) -> Dict[str, Any]:
         """单只股票全方位并发评估（技术引擎 + 3日预测 + 分红 + 时效价值）。"""
         # 该模块的公开入口是 get_instance（模块级单例访问器），没有 get_engine_signal_service。
+        from src.services.dividend_opportunity_service import get_dividend_opportunity_service
         from src.services.engine_signal_service import get_instance as get_engine_signal_service
         from src.services.trend_forecast_service import get_trend_forecast_service
-        from src.services.dividend_opportunity_service import get_dividend_opportunity_service
 
         engine_svc = get_engine_signal_service()
         trend_svc = get_trend_forecast_service()

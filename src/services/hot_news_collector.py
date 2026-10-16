@@ -29,19 +29,19 @@ import re
 from typing import Any, Dict, List
 
 from src.nodes.data_sync.collectors.news.hot_news import (
-    HotNewsSource,
-    CLSSource,
-    XueqiuSource,
-    WallstreetcnSource,
-    GelonghuiSource,
-    Jin10Source,
-    DouyinSource,
     BilibiliSource,
+    CLSSource,
+    DouyinSource,
+    GelonghuiSource,
     GithubSource,
+    HotNewsSource,
+    ITHomeSource,
+    Jin10Source,
     JuejinSource,
     KaopuSource,
     ThePaperSource,
-    ITHomeSource,
+    WallstreetcnSource,
+    XueqiuSource,
 )
 
 # ==================== 热点新闻采集器 ====================

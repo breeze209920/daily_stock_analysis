@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
@@ -12,8 +12,8 @@ from src.stock_platform.news_capture import (
     ALLOWED_MIME,
     MAX_UPLOAD_BYTES,
     PlatformUserNewsCaptureService,
-    fetch_page_structured,
     extract_text_from_image,
+    fetch_page_structured,
 )
 
 router = APIRouter()

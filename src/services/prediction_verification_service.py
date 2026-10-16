@@ -18,7 +18,6 @@ CLI：python -m src.services.prediction_verification_service --daily/--sync/--ve
 from __future__ import annotations
 
 import json
-from src.utils.data_processing import safe_json_loads
 import logging
 import os
 import re
@@ -35,6 +34,8 @@ from sqlalchemy.exc import IntegrityError
 
 from src.services.pre_market_service import _cn_now, _is_in_window, _normalize_window
 from src.storage import DatabaseManager, MarketReviewAnalysis, StockPredictionRecord
+from src.utils.data_processing import safe_json_loads
+from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger(__name__)
 
@@ -351,13 +352,12 @@ class PredictionVerificationService:
 
         series: List[Tuple[date, float]] = []
         try:
-            import duckdb
 
             from src.services.market_stats_alignment import DEFAULT_WAREHOUSE_PATH
 
             path = Path(DEFAULT_WAREHOUSE_PATH)
             if path.is_file():
-                con = duckdb.connect(str(path), read_only=True)
+                con = open_duckdb_readonly(str(path))
                 try:
                     rows = con.execute(
                         "SELECT trade_date, median(pct_chg) AS m FROM daily_bars "
@@ -494,12 +494,11 @@ class PredictionVerificationService:
         仓库缺失、读取异常、行数不足一律返回 ``None``，由调用方回退外部数据源。
         """
         try:
-            import duckdb
 
             wh = self._warehouse_path()
             if not wh.is_file():
                 return None
-            conn = duckdb.connect(str(wh), read_only=True)
+            conn = open_duckdb_readonly(str(wh))
             try:
                 df = conn.execute(
                     "SELECT trade_date AS date, open, high, low, close, volume "
@@ -1088,7 +1087,8 @@ class PredictionVerificationService:
         - 返回：0.0-1.0 的命中率，样本不足（< 5）时返回 None
         """
         try:
-            from datetime import date as _date, timedelta
+            from datetime import date as _date
+            from datetime import timedelta
             start = _date.today() - timedelta(days=window_days)
             with self.db.get_session() as session:
                 rows = list(
@@ -1146,7 +1146,8 @@ class PredictionVerificationService:
         """
         result: Dict[str, float] = {}
         try:
-            from datetime import date as _date, timedelta
+            from datetime import date as _date
+            from datetime import timedelta
 
             start = _date.today() - timedelta(days=window_days)
             with self.db.get_session() as session:

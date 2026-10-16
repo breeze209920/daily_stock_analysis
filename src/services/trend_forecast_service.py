@@ -225,7 +225,6 @@ class TrendForecastService:
             data_freshness: Dict[str, Any] = {}
             interval_width_pct: Optional[float] = None
             as_of_date_text: Optional[str] = None
-            quality: Dict[str, Any] = {}
             empirical_factor: Optional[float] = None
             try:
                 from src.core.trading_calendar import get_market_for_stock
@@ -252,12 +251,6 @@ class TrendForecastService:
                     dispersion_pct=dispersion_pct,
                     ewma_vol=ewma_volatility,
                 )
-                quality = {
-                    "consensus_score": quality_report.consensus_score,
-                    "data_quality_score": quality_report.data_quality_score,
-                    "market_regime": quality_report.market_regime,
-                    "regime_risk_level": quality_report.regime_risk_level,
-                }
                 bull_bear = weighted_bull_bear(base_df)
                 confidence, confidence_components = calibrate_confidence(
                     raw_confidence=confidence,

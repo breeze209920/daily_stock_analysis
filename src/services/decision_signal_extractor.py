@@ -19,8 +19,8 @@ from src.schemas.decision_scale import (
 )
 from src.services.decision_signal_service import DecisionSignalService
 from src.services.portfolio_service import VALID_MARKETS
-from src.utils.sniper_points import extract_sniper_points
 from src.utils.data_processing import as_mapping, first_non_empty
+from src.utils.sniper_points import extract_sniper_points
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +159,7 @@ def build_decision_signal_payload_from_report(
         score_calibration,
     )
     raw_action = _raw_action_from_report(result)
-    guardrail_reason = _extract_guardrail_reason(result, dashboard, score=score, raw_action=raw_action)
+    guardrail_reason = _derive_guardrail_reason(result, dashboard, score=score, raw_action=raw_action)
     action_fields = build_action_fields(
         operation_advice=getattr(result, "operation_advice", None),
         explicit_action=getattr(result, "action", None),
@@ -380,7 +380,7 @@ _NEUTRAL_GUARDRAIL_HINTS = (
 )
 
 
-def _extract_guardrail_reason(
+def _derive_guardrail_reason(
     result: AnalysisResult,
     dashboard: Mapping[str, Any],
     *,

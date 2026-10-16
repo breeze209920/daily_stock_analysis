@@ -15,8 +15,8 @@ from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
-from .types import NewsCategory
 from .backends import StorageBackendMixin
+from .types import NewsCategory
 
 
 class DataTier(str, Enum):

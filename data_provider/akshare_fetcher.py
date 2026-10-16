@@ -27,9 +27,9 @@ import logging
 import multiprocessing
 import os
 import random
+import threading
 import time
 from datetime import datetime
-import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -74,6 +74,18 @@ logger = logging.getLogger(__name__)
 
 SINA_REALTIME_ENDPOINT = "hq.sinajs.cn/list"
 TENCENT_REALTIME_ENDPOINT = "qt.gtimg.cn/q"
+# 东财分钟K线端点（`klt=1/5/15/30/60`，本机房实测可用：klt=1 返回当日 1 分钟 OHLCV）。
+#
+# 为什么分钟级 K 线挂在 AkshareFetcher：能取分钟数据的三个源（Efinance / Pytdx / Baostock）
+# 在本机房被结构性禁用（东财 IP 段、通达信端口不通、Baostock 拉黑，见 base.py 的
+# `DISABLED_FETCHERS` 说明），于是「分钟级动态预测」这条线根本没有输入。
+# 本 fetcher 已启用且与该端点同源，把分钟路径放这里，日线取数队列一行都不用改。
+EASTMONEY_MINUTE_ENDPOINT = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+_MINUTE_KLT = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60}
+#: 各粒度每个交易日的根数（按 days 折算 lmt，多取几根覆盖跨日）
+_MINUTE_BARS_PER_DAY = {"1m": 240, "5m": 48, "15m": 16, "30m": 8, "60m": 4}
+#: 分钟K线单次请求超时（秒）：盘中每分钟都要取，不能像日线那样容忍 30s
+_MINUTE_HTTP_TIMEOUT = float(os.getenv("AKSHARE_MINUTE_HTTP_TIMEOUT_SECONDS", "15") or 15.0)
 # 单次 akshare 历史调用的硬超时（秒）。
 #
 # 这个值**不能按「越短越好」来调**：线上实测 akshare 成功取一次日线需要 15~20 秒
@@ -879,6 +891,84 @@ class AkshareFetcher(BaseFetcher):
                 raise RateLimitError(f"Akshare 可能被限流: {e}") from e
 
             raise DataFetchError(f"Akshare 获取港股数据失败: {e}") from e
+
+    @staticmethod
+    def _eastmoney_minute_secid(stock_code: str) -> str:
+        """东财 secid：1=沪市（6/9/5 开头），0=深市与北交所。"""
+        code = normalize_stock_code(stock_code)
+        return f"1.{code}" if code.startswith(("6", "9", "5")) else f"0.{code}"
+
+    def _fetch_raw_minute_data(self, stock_code: str, days: int = 1,
+                               interval: str = "1m") -> pd.DataFrame:
+        """分钟级 K 线（东财 ``klt`` 口径；A 股/ETF）。
+
+        背景：能取分钟数据的 Efinance / Pytdx / Baostock 在本机房被禁用（见模块常量注释），
+        分钟级动态预测因此没有输入。这里直连东财公开端点，粒度 1m/5m/15m/30m/60m。
+
+        字段顺序按东财口径：``时间,开,收,高,低,量,额``（**收在高/低之前**，
+        与常见 OHLC 顺序不同，写错会把最高最低对调却看不出来）。
+        非 A 股/ETF 抛 ``NotImplementedError``，交回 DataFetcherManager 走其他源。
+        """
+        if interval not in _MINUTE_KLT:
+            raise NotImplementedError(f"AkshareFetcher 不支持 {interval} 分钟粒度")
+        if _is_us_code(stock_code) or _is_hk_code(stock_code):
+            raise NotImplementedError(f"AkshareFetcher 分钟K线暂只支持 A 股/ETF：{stock_code}")
+
+        self._enforce_realtime_rate_limit()
+        klt = _MINUTE_KLT[interval]
+        bars = _MINUTE_BARS_PER_DAY[interval] * max(1, int(days or 1)) + 5
+        params = {
+            "secid": self._eastmoney_minute_secid(stock_code),
+            "ut": "fa5fd1943c7b386f172d6893dbfba10b",
+            "fields1": "f1,f2,f3,f4,f5",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57",
+            "klt": klt,
+            "fqt": 1,
+            "end": "20500000",
+            "lmt": min(1000, max(20, bars)),
+        }
+        url = EASTMONEY_MINUTE_ENDPOINT
+        logger.info(
+            f"[API调用] {EASTMONEY_MINUTE_ENDPOINT.split('//')[1].split('/')[0]} "
+            f"分钟K线: stock_code={stock_code}, interval={interval}, klt={klt}, lmt={params['lmt']}")
+        try:
+            response = requests.get(
+                url,
+                params=params,
+                headers={"User-Agent": random.choice(USER_AGENTS)},
+                timeout=_MINUTE_HTTP_TIMEOUT,
+            )
+            response.raise_for_status()
+            payload = response.json() or {}
+        except Exception as exc:  # noqa: BLE001 - 交给上层熔断/切换
+            raise DataFetchError(f"[AkshareFetcher] {stock_code} {interval} 分钟K线请求失败: {exc}") from exc
+
+        klines = ((payload.get("data") or {}) if isinstance(payload, dict) else {}).get("klines") or []
+        rows: List[Dict[str, Any]] = []
+        for line in klines:
+            parts = str(line).split(",")
+            if len(parts) < 6:
+                continue
+            try:
+                rows.append({
+                    "日期": parts[0],
+                    "开盘": float(parts[1]),
+                    "收盘": float(parts[2]),
+                    "最高": float(parts[3]),
+                    "最低": float(parts[4]),
+                    "成交量": float(parts[5]),
+                    "成交额": float(parts[6]) if len(parts) > 6 and parts[6] not in ("", "-") else None,
+                })
+            except (TypeError, ValueError):
+                continue
+        if not rows:
+            raise DataFetchError(
+                f"[AkshareFetcher] {stock_code} 未获取到 {interval} 分钟级数据"
+                f"（东财返回 {len(klines)} 根原始K线）")
+        df = pd.DataFrame(rows)
+        if df["成交额"].isna().all():
+            df = df.drop(columns=["成交额"])
+        return df
 
     def _normalize_data(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
         """

@@ -4,11 +4,8 @@
 """
 
 import pandas as pd
-import numpy as np
-import pytest
 
 from src.core.kline_predictor import KLinePredictor
-from src.services.quant_screening_service import QuantScreeningService
 
 
 def _create_synthetic_kline_with_trend(trend: str = "down", days: int = 70, last_chg: float = 0.0, vol_ratio: float = 1.0) -> pd.DataFrame:
@@ -31,7 +28,7 @@ def _create_synthetic_kline_with_trend(trend: str = "down", days: int = 70, last
             prices[-1] = prices[-2] * (1.0 + last_chg / 100.0)
 
     vols = [50000] * (days - 1) + [int(50000 * vol_ratio)]
-    amounts = [p * v for p, v in zip(prices, vols)]
+    amounts = [p * v for p, v in zip(prices, vols, strict=False)]
 
     df = pd.DataFrame({
         "date": dates,

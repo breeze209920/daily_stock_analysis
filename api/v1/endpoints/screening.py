@@ -8,6 +8,7 @@ import pandas as pd
 from bson import ObjectId
 from pydantic import BaseModel
 
+
 class CustomScreenRequest(BaseModel):
     query: str = None
 
@@ -313,7 +314,12 @@ async def get_latest_screening_task():
         db = mongo.db
         if db is None:
             raise RuntimeError("screening database is not connected")
-        task = await db.screening_tasks.find_one({}, sort=[("created_at", -1)])
+        # 历史记录里有一批盘后自动筛选任务没有 created_at（upsert 建文档时未写入），
+        # 单键排序会退化成"随机命中"。这里用复合排序：created_at 相同/缺失时按 updated_at
+        # 决出真正最新的一条。2026-10-16 修复（首页「选股成果」空白即由此而来）。
+        task = await db.screening_tasks.find_one(
+            {}, sort=[("created_at", -1), ("updated_at", -1)]
+        )
     except Exception as exc:
         logger.warning("Screening latest task unavailable: %s", exc)
         return None
@@ -346,7 +352,7 @@ async def list_screening_tasks(limit: int = 20, status: str = ""):
             "data_context": 0,
             "evaluated_stocks": 0,
         },
-    ).sort("created_at", -1).limit(limit)
+    ).sort([("created_at", -1), ("updated_at", -1)]).limit(limit)
 
     tasks = []
     async for doc in cursor:
@@ -409,7 +415,7 @@ async def get_screening_stats(limit: int = 1000):
             "avg_return_3d": "$evaluation.avg_return_3d",
             "avg_return_5d": "$evaluation.avg_return_5d",
         }},
-        {"$sort": {"created_at": -1}},
+        {"$sort": {"created_at": -1, "updated_at": -1}},
         {"$limit": limit},
     ]
     docs = await db.screening_tasks.aggregate(pipeline).to_list(length=None)
@@ -755,8 +761,8 @@ async def save_quant_config(payload: Dict[str, Any]):
 
 @router.post("/custom_screen")
 async def trigger_custom_screen(req: CustomScreenRequest = None):
-    import subprocess
     import os
+    import subprocess
     script_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))), 'src', 'services', 'daily_wencai_screen.py')
     try:
         cmd = ["python3", script_path]

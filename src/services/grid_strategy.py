@@ -44,13 +44,13 @@ class GridStrategyService:
         
         网格宽度 (Grid Step): 0.5 * ATR (或 1.5% - 5% 之间自适应)
         """
-        atr = self._calculate_atr(df)
+        atr_value = self._calculate_atr(df)
         
         # 默认网格步长，如果 ATR 无效，则默认为 2.5%
         step_pct = 0.025 
-        if atr > 0 and current_price > 0:
+        if atr_value > 0 and current_price > 0:
             # 采用 0.8 倍 ATR 作为基础网格步长
-            step_pct = (atr * 0.8) / current_price
+            step_pct = (atr_value * 0.8) / current_price
             
         # 约束步长在 1.5% 到 6% 之间
         step_pct = max(0.015, min(step_pct, 0.06))
@@ -77,7 +77,7 @@ class GridStrategyService:
         return {
             "stock_code": stock_code,
             "current_price": current_price,
-            "atr_value": round(atr, 2),
+            "atr_value": round(atr_value, 2),
             "grid_step_pct": f"{step_pct * 100:.2f}%",
             "grid_levels": levels,
             "suggestion": f"该股近期波动率为 {step_pct*100:.1f}%，建议开启 {self.default_grid_levels} 档网格，逢跌每隔 {step_pct*100:.1f}% 加仓 1 份。"
@@ -112,8 +112,8 @@ class GridStrategyService:
                 "advice": "当前持仓浮盈或亏损在可控范围内 (<5%)，无需启动强制解套策略。"
             }
         
-        atr = self._calculate_atr(df)
-        daily_vol = (atr / current_price) if current_price > 0 else 0.03
+        atr_value = self._calculate_atr(df)
+        daily_vol = (atr_value / current_price) if current_price > 0 else 0.03
         
         # 获取日线支撑位（KLinePredictor）
         support_levels: List[float] = []

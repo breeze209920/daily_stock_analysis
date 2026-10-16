@@ -1,0 +1,168 @@
+# -*- coding: utf-8 -*-
+"""「四价强弱榜」的选股口径回归（不触网）。"""
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from src.services import ledger_four_price_rank as rank_mod
+
+
+@pytest.fixture()
+def ledger(tmp_path, monkeypatch):
+    path = tmp_path / "ledger.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE next_day_forecasts (
+            stock_code TEXT, stock_name TEXT, target_date TEXT, predicted_at TEXT,
+            anchor_close REAL, pred_open REAL, pred_high REAL, pred_low REAL, pred_close REAL,
+            model_raw_amplitude_pct REAL, prob_up REAL, engine_tier TEXT, unavailable_reason TEXT,
+            dev_close_pct REAL, dev_high_pct REAL, dev_low_pct REAL
+        );
+        """
+    )
+    rows = [
+        # 目标日 10-19：涨幅递减（含一只"同一票两次写入"→ 只认最新那次）
+        ("600001", "甲", "2026-10-19", "2026-10-16T20:31:00", 10.0, 10.1, 10.4, 9.8, 11.0, 3.0, 70.0, "engine", None, None, None, None),
+        ("600002", "乙", "2026-10-19", "2026-10-16T20:31:00", 10.0, 10.0, 10.3, 9.7, 10.5, 3.0, 60.0, "engine", None, None, None, None),
+        ("600003", "丙", "2026-10-19", "2026-10-16T20:31:00", 20.0, 20.0, 20.4, 19.5, 19.0, 4.0, 40.0, "engine", None, None, None, None),
+        ("600004", "丁", "2026-10-19", "2026-10-16T20:31:00", 30.0, 30.0, 30.2, 29.0, 27.0, 4.0, 30.0, "engine", None, None, None, None),
+        # 旧批次（应被淘汰）：同一只 600004 早前写过一个更乐观的价
+        ("600004", "丁", "2026-10-19", "2026-10-16T18:00:00", 30.0, 30.0, 33.0, 29.0, 33.0, 4.0, 80.0, "engine", None, None, None, None),
+        # 不可用行（应被剔除）
+        ("600005", "戊", "2026-10-19", "2026-10-16T20:31:00", 0.0, 0.0, 0.0, 0.0, 0.0, None, None, "engine", "insufficient", None, None, None),
+        ("600006", "己", "2026-10-19", "2026-10-16T20:31:00", 10.0, 10.0, 10.0, 9.0, 9.5, 2.0, None, "engine", "no_data", None, None, None),
+        # 更早的目标日（默认不该被选进来）
+        ("600007", "庚", "2026-10-16", "2026-10-15T20:31:00", 10.0, 10.0, 15.0, 9.0, 15.0, 5.0, 90.0, "engine", None, -1.0, 0.2, 0.1),
+    ]
+    conn.executemany("INSERT INTO next_day_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+    yield path
+
+
+def test_rank_uses_latest_target_date_and_newest_cohort(ledger):
+    out = rank_mod.rank()
+
+    assert out["target_date"] == "2026-10-19"      # 默认取最新目标日，不混历史日
+    assert out["cohort_size"] == 4                 # 5 行里去掉旧批次与两行不可用
+    assert [it["stock_code"] for it in out["gainers"]][:2] == ["600001", "600002"]
+    assert [it["stock_code"] for it in out["losers"]][:2] == ["600004", "600003"]
+    # 600004 用的是**最新那批**的 27.0（-10%），不是旧批次的 33.0（+10%）
+    assert out["losers"][0]["expected_close"] == 27.0
+    assert out["losers"][0]["expected_pct"] == -10.0
+    assert out["gainers"][0]["expected_pct"] == 10.0
+
+
+def test_rank_limit_and_explicit_target_date(ledger):
+    out = rank_mod.rank(target_date="2026-10-19", limit=1)
+    assert len(out["gainers"]) == 1 and len(out["losers"]) == 1
+    assert out["gainers"][0]["stock_code"] == "600001"
+    assert out["losers"][0]["stock_code"] == "600004"
+    # 显式回看历史目标日：只有一只有效行，且带上事后偏差
+    old = rank_mod.rank(target_date="2026-10-16", limit=5)
+    assert old["cohort_size"] == 1
+    assert old["gainers"][0]["dev_close_pct"] == -1.0
+
+
+def test_rank_fails_open_when_ledger_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "missing.db"))
+    out = rank_mod.rank()
+    assert out["cohort_size"] == 0 and out["gainers"] == [] and "error" in out
+def test_self_check_quantifies_sample_and_ledger(ledger, monkeypatch):
+    """自检块：逐条给出 level + 可读细节，且不受真实时钟影响（冻结 now）。"""
+    import datetime as dt
+
+    monkeypatch.setattr(rank_mod, "_now", lambda: dt.datetime(2026, 10, 16, 21, 30, 0))
+    out = rank_mod.rank()
+    sc = out["self_check"]
+
+    assert sc["status"] == "fail"                 # 样本 6 只 << 下限 4000，必须判 fail
+    # 该 fixture 全是引擎档：概率/振幅"无从核验"→ 字段完整性记 warn（而不是误报缺失率）
+    assert sc["summary"] == "9 项：7 通过 / 1 告警 / 1 未通过"
+    assert sc["cohort_size"] == 6 and sc["raw_rows"] == 7
+    assert sc["usable_rows"] == 5          # 600004 两次写入都可用，计入行数（排名只认最新一次）
+    assert sc["prev_target_date"] == "2026-10-16" and sc["prev_cohort_size"] == 1
+
+    by_key = {c["key"]: c for c in sc["checks"]}
+    assert set(by_key) == {"cohort", "sequence", "freshness", "span", "dedupe", "fields", "price", "extreme", "tier"}
+    assert by_key["cohort"]["level"] == "fail" and "低于下限" in by_key["cohort"]["detail"]
+    assert by_key["sequence"]["level"] == "ok" and "早于目标日 2026-10-19" in by_key["sequence"]["detail"]
+    assert by_key["freshness"]["level"] == "ok" and "1.0 小时" in by_key["freshness"]["detail"]
+    assert by_key["span"]["level"] == "ok"        # 18:00 → 20:31 = 2.5h，未超 12h
+    assert by_key["dedupe"]["level"] == "ok" and "原始 7 行 → 去重 6 只" in by_key["dedupe"]["detail"]
+    assert by_key["fields"]["level"] == "warn" and "没有面板档" in by_key["fields"]["detail"]
+    assert by_key["price"]["level"] == "ok"       # 锚定价 <1 元的行不可用，已被剔除
+    assert by_key["extreme"]["level"] == "ok"
+    assert "引擎档 5 只" in by_key["tier"]["detail"]
+    assert all(c["label"] and c["detail"] for c in sc["checks"])
+
+
+def test_self_check_field_completeness_is_tier_aware(tmp_path, monkeypatch):
+    """概率/振幅只有面板档(kronos)会写：缺失率必须在"应该有的那一档"里算。
+
+    否则引擎档几千行会把缺失率顶到 98%，自检天天误报（2026-10-16 上线首日实测踩到）。
+    """
+    import datetime as dt
+
+    path = tmp_path / "tier.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE next_day_forecasts (
+            stock_code TEXT, stock_name TEXT, target_date TEXT, predicted_at TEXT,
+            anchor_close REAL, pred_open REAL, pred_high REAL, pred_low REAL, pred_close REAL,
+            model_raw_amplitude_pct REAL, prob_up REAL, engine_tier TEXT, unavailable_reason TEXT,
+            dev_close_pct REAL, dev_high_pct REAL, dev_low_pct REAL
+        );
+        """
+    )
+    base = ("2026-10-19", "2026-10-16T20:31:00", 10.0, 10.0, 10.5, 9.8, 10.4)
+    rows = [
+        # 面板档 ×2：一只齐全、一只缺概率（缺 50% → 应判 fail）
+        ("600101", "面板甲", *base, 4.0, 80.0, "kronos", None, None, None, None),
+        ("600102", "面板乙", *base, 4.0, None, "kronos", None, None, None, None),
+        # 引擎档 ×3：按设计不写概率/振幅，不应影响判定
+        ("600201", "引擎甲", *base, None, None, "engine", None, None, None, None),
+        ("600202", "引擎乙", *base, None, None, "engine", None, None, None, None),
+        ("600203", "引擎丙", *base, None, None, "engine", None, None, None, None),
+    ]
+    conn.executemany("INSERT INTO next_day_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+    monkeypatch.setattr(rank_mod, "_now", lambda: dt.datetime(2026, 10, 16, 21, 30, 0))
+
+    sc = rank_mod.rank()["self_check"]
+    by_key = {c["key"]: c for c in sc["checks"]}
+    assert sc["usable_rows"] == 5 and by_key["tier"]["detail"].count("面板档 2 只") == 1
+    assert by_key["fields"]["level"] == "fail"
+    assert "面板档(kronos) 2 只：概率缺失 50.0%" in by_key["fields"]["detail"]
+    assert "引擎档 3 只按设计不写这两项" in by_key["fields"]["detail"]
+
+
+def test_self_check_fails_loudly_on_empty_ledger(tmp_path, monkeypatch):
+    """台账为空时不能静默：自检必须直接给出 fail 与原因。"""
+    path = tmp_path / "empty.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE next_day_forecasts (
+            stock_code TEXT, stock_name TEXT, target_date TEXT, predicted_at TEXT,
+            anchor_close REAL, pred_open REAL, pred_high REAL, pred_low REAL, pred_close REAL,
+            model_raw_amplitude_pct REAL, prob_up REAL, engine_tier TEXT, unavailable_reason TEXT,
+            dev_close_pct REAL, dev_high_pct REAL, dev_low_pct REAL
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+
+    out = rank_mod.rank()
+    assert out["gainers"] == [] and out["losers"] == []
+    assert out["self_check"]["status"] == "fail"
+    assert "台账为空" in out["self_check"]["summary"]

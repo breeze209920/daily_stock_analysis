@@ -4,8 +4,10 @@
 """
 
 import unittest
+
 import numpy as np
 import pandas as pd
+
 from src.core.factors.pattern_recognizer import PatternRecognizer
 
 

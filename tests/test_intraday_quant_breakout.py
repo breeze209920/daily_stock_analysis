@@ -3,12 +3,10 @@
 单元测试：IntradayQuantEngine 分时真假突破识别与分级止盈网格测试
 """
 
-import numpy as np
 import pandas as pd
-import pytest
 
-from src.services.quant.intraday_quant_engine import IntradayQuantEngine
 from src.services.pre_market_playbook_service import PreMarketPlaybookService
+from src.services.quant.intraday_quant_engine import IntradayQuantEngine
 
 
 def _generate_intraday_df(is_breakout: bool = True, vol_ratio: float = 1.6) -> pd.DataFrame:
@@ -24,7 +22,7 @@ def _generate_intraday_df(is_breakout: bool = True, vol_ratio: float = 1.6) -> p
         prices[-1] = 106.0
 
     vols = [5000] * (n - 1) + [int(5000 * vol_ratio)]
-    amounts = [p * v for p, v in zip(prices, vols)]
+    amounts = [p * v for p, v in zip(prices, vols, strict=False)]
 
     df = pd.DataFrame({
         "date": dates,

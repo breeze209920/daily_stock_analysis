@@ -265,7 +265,6 @@ def deploy_and_restart(
     backup_dir: str,
 ) -> None:
     print("[5/6] deploying runtime code and restarting service ...")
-    paths = " ".join(RUNTIME_PATHS)
     script = f"""
 set -e
 tar -xzf {REMOTE_PACKAGE} -C {APP}

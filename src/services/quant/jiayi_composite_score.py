@@ -403,21 +403,21 @@ def _load_fundamentals_from_tencent(codes: Sequence[str]) -> Dict[str, Dict[str,
             if not code:
                 continue
 
-            def _f(idx: int) -> Any:
-                if idx >= len(fields):
+            def _f(idx: int, values: List[str]) -> Any:
+                if idx >= len(values):
                     return None
                 try:
-                    v = float(fields[idx])
+                    v = float(values[idx])
                 except (TypeError, ValueError):
                     return None
                 return v
 
             out[code] = {
-                "pe": _f(39),            # 动态市盈率
-                "pb": _f(46),            # 市净率
-                "circ_mv_yi": _f(44),    # 流通市值（亿元）
-                "total_mv_yi": _f(45),   # 总市值（亿元）
-                "dividend_yield": _f(64),  # 股息率(%)，未交叉验证
+                "pe": _f(39, fields),            # 动态市盈率
+                "pb": _f(46, fields),            # 市净率
+                "circ_mv_yi": _f(44, fields),    # 流通市值（亿元）
+                "total_mv_yi": _f(45, fields),   # 总市值（亿元）
+                "dividend_yield": _f(64, fields),  # 股息率(%)，未交叉验证
             }
     if out:
         _fundamental_reason = (
@@ -450,8 +450,8 @@ def _load_roe_from_eastmoney(codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
     与年化阈值可比；找不到年报则如实留空，**不做半年报年化、不混用口径**。
     报告期会写进 ``roe_report_date`` 供 UI 标注。
     """
-    import urllib.request
     import urllib.parse
+    import urllib.request
 
     out: Dict[str, Dict[str, Any]] = {}
     CHUNK = 40
@@ -597,6 +597,24 @@ def _cached_universe_name(code: str, ttl_seconds: float = 600.0) -> str:
     return str(names.get(str(code).strip()) or "")
 
 
+#: 振幅分档加宽的 k 值（2026-10-16 台账实测；见 _finalize_display_prices 的注释）
+_AMPLITUDE_BUCKET_K = ((3.0, 2.0), (6.0, 1.5), (float("inf"), 1.5))
+
+
+def _amplitude_bucket_k(width_pct: float) -> float:
+    """按「预测区间宽度占昨收的百分比」给加宽倍数：<3% → 2.0，3–6% → 1.5，>6% → 1.5。"""
+    try:
+        value = float(width_pct)
+    except (TypeError, ValueError):
+        return 1.0
+    if value <= 0:
+        return 1.0
+    for upper, k in _AMPLITUDE_BUCKET_K:
+        if value < upper:
+            return k
+    return 1.0
+
+
 def _finalize_display_prices(
     code: str,
     open_: Optional[float],
@@ -652,6 +670,28 @@ def _finalize_display_prices(
             snapped[1] = _snap_to_tick(anchor + k_high * (snapped[1] - anchor), tick)
         if k_low != 1.0:
             snapped[2] = _snap_to_tick(anchor + k_low * (snapped[2] - anchor), tick)
+        # 收盘偏置校正（2026-10-16 台账实测，7435 对样本）：engine 档 `dev_close_pct` 中位 **+0.91%**
+        # （均值 +0.92%）——预测收盘系统性偏高，于是 close MAPE 2.32% 里有近 1 个百分点是纯偏置。
+        # 这里按实测偏置把收盘往实际方向拉回；面板档（kronos）中位 +0.82% 而均值 **-0.37%**
+        # （符号相反 = 大波动日错得厉害），**不在此处共用**，需单独一层回归后再开。
+        # `KRONOS_NEXT_DAY_CLOSE_BIAS_PCT=0` 即回到旧口径（逐位一致）。
+        # 面板档不进这一段（调用方用 band_calibration=(source != "panel") 已经把 panel 排除在外），
+        # 所以这里不需要再判来源——也正因为此，本函数不需要 source 参数。
+        close_bias_pct = float(os.getenv("KRONOS_NEXT_DAY_CLOSE_BIAS_PCT", "-0.91") or 0.0)
+        if close_bias_pct:
+            snapped[3] = _snap_to_tick(snapped[3] + close_bias_pct / 100.0 * anchor, tick)
+        # 区间分档加宽（2026-10-16 台账实测的「覆盖增益 ÷ 宽度代价」最优组合）：
+        #   <3% → ×2.0（覆盖 51/42% → 62/60%，半宽 1.17% → 2.34%）
+        #   3–6% → ×1.5（34/39% → 46/55%，半宽 2.34% → 3.52%）
+        #   >6%  → ×1.5（37/43% → 55/61%，半宽 4.02% → 6.03%）
+        # 不追 80% 覆盖：>6% 档按 k80 要到半宽 12%，那已接近整条涨跌停带、区间失去信息量。
+        # `KRONOS_NEXT_DAY_BAND_K=1.0` 即逐位回到旧口径（可回滚）。
+        band_k_override = float(os.getenv("KRONOS_NEXT_DAY_BAND_K", "0") or 0.0)
+        width_pct = (snapped[1] - snapped[2]) / anchor * 100.0 if snapped[1] and snapped[2] else 0.0
+        band_k = band_k_override if band_k_override > 0 else _amplitude_bucket_k(width_pct)
+        if band_k != 1.0:
+            snapped[1] = _snap_to_tick(anchor + band_k * (snapped[1] - anchor), tick)
+            snapped[2] = _snap_to_tick(anchor + band_k * (snapped[2] - anchor), tick)
 
     resolved_name = name or _cached_universe_name(code)
     rate: Optional[float] = None
@@ -922,7 +962,7 @@ def score_prediction(
         return {"score": None, "reasons": ["暂无预测四价"]}
 
     prev_close = pred.get("prev_close") or (snapshot_row or {}).get("close") or (ladder_row or {}).get("price")
-    open_, high, low, close = pred.get("open"), pred.get("high"), pred.get("low"), pred.get("close")
+    _open, high, low, close = pred.get("open"), pred.get("high"), pred.get("low"), pred.get("close")
     if not prev_close or close is None:
         return {"score": None, "reasons": ["缺少前收，无法计算预测空间"]}
 
@@ -1576,6 +1616,7 @@ def _load_news_signals(codes: List[str], *, timeout: float = 20.0) -> Dict[str, 
     try:
         import asyncio
         import concurrent.futures
+
         from src.services.news_stock_link import NewsStockLinkEngine
 
         def _run() -> Dict[str, Dict[str, Any]]:
@@ -1610,6 +1651,7 @@ def _load_comprehensive_contexts(codes: List[str], *, days: int = 3) -> Dict[str
         return {}
     try:
         import json
+
         from src.storage import get_db
 
         db = get_db()
@@ -1658,10 +1700,10 @@ def _build_comprehensive_contexts(
     if not codes:
         return {}
     try:
-        from src.storage import get_db
         from src.services.comprehensive_analysis_service import build_comprehensive_analysis
         from src.services.market_review_service import MarketReviewService
         from src.services.pre_market_service import PreMarketAnalysisService
+        from src.storage import get_db
 
         db = get_db()
         try:
@@ -1837,7 +1879,7 @@ def build_snapshot(*, force: bool = False) -> Dict[str, Any]:
         "weights": DIMENSION_WEIGHTS,
         "fundamental_reason": _fundamental_reason,
         "fundamental_source": _fundamental_source,
-        "rating_bands": [{"floor": f, "rating": g, "label": l} for f, g, l in RATING_BANDS],
+        "rating_bands": [{"floor": f, "rating": g, "label": label} for f, g, label in RATING_BANDS],
         "items": items,
     }
     _write_snapshot(payload)
@@ -1983,7 +2025,36 @@ def lookup_scores(codes: Iterable[str], *, allow_build: bool = False) -> Dict[st
         except Exception:  # noqa: BLE001
             all_fp = {}
         for c in missing:
-            fp = all_fp.get(c)
+            # ① 优先吃**公共池**里该票的 forecast 子对象：谁刚在详情页看过这只票，
+            #    预测端点就会把刚算出来的四价合并进池（见 analysis.py 的 _sync_forecast_to_pool）——
+            #    这样「详情页看到的四价」与「池里/别的访客看到的」是同一组数（全链路对齐 2026-10-16）。
+            pooled = False
+            fp = None
+            try:
+                from src.services import stock_pool as _pool_read
+
+                _snap = _pool_read.get_stock_readonly(c)
+                _pooled_fc = ((_snap or {}).get("payload") or {}).get("forecast") or {}
+                if _pooled_fc.get("close"):
+                    pooled = True
+                    fp = {
+                        "name": (_snap or {}).get("name") or "",
+                        "open": _pooled_fc.get("open"),
+                        "high": _pooled_fc.get("high"),
+                        "low": _pooled_fc.get("low"),
+                        "close": _pooled_fc.get("close"),
+                        "prev_close": _pooled_fc.get("prev_close"),
+                        "source": _pooled_fc.get("engine_tier") or "engine",
+                        "as_of_date": _pooled_fc.get("as_of_date"),
+                        "target_date": _pooled_fc.get("target_date"),
+                        "model_raw_close": None,
+                        "regime": None,
+                    }
+            except Exception:  # noqa: BLE001 - 池读取失败回落全量文件
+                fp = None
+            # ② 回落：全量四价文件（确定性引擎预生成）
+            if not fp:
+                fp = all_fp.get(c)
             if not fp:
                 continue
             result[c] = {
@@ -2004,14 +2075,18 @@ def lookup_scores(codes: Iterable[str], *, allow_build: bool = False) -> Dict[st
                     "as_of_date": fp.get("as_of_date"),
                     "target_date": fp.get("target_date"),
                     "regime": fp.get("regime"),
-                    "note": "全量个股四价：确定性引擎（未入选评分池，仅供四价参考）",
+                    "note": (
+                        "公共池四价：与详情页同源（该票近期在详情页算过，池内即为刚生成的一份）"
+                        if pooled else
+                        "全量个股四价：确定性引擎（未入选评分池，仅供四价参考）"
+                    ),
                 },
                 "fundamentals": None,
                 "dimensions": {},
                 "weights_used": {},
                 "missing_dimensions": [],
                 "missing_labels": [],
-                "reasons": ["全量个股四价：确定性引擎"],
+                "reasons": ["公共池四价：与详情页同源" if pooled else "全量个股四价：确定性引擎"],
             }
     return result
 
@@ -2027,6 +2102,6 @@ def snapshot_meta(*, allow_build: bool = False) -> Dict[str, Any]:
         "ttl_seconds": SNAPSHOT_TTL_SECONDS,
         "weights": snap.get("weights") or DIMENSION_WEIGHTS,
         "rating_bands": snap.get("rating_bands") or [
-            {"floor": f, "rating": g, "label": l} for f, g, l in RATING_BANDS
+            {"floor": f, "rating": g, "label": label} for f, g, label in RATING_BANDS
         ],
     }

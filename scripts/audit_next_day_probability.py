@@ -178,7 +178,7 @@ def main() -> int:
             base_d = sum((rate_d - r["y"]) ** 2 for r in sub) / len(sub)
             b_stock = brier(sub)
             cond = [combine_with_market_prior(r["p"], r["prior"]) for r in sub]
-            b_cond = sum((p - r["y"]) ** 2 for p, r in zip(cond, sub)) / len(sub)
+            b_cond = sum((p - r["y"]) ** 2 for p, r in zip(cond, sub, strict=False)) / len(sub)
             print("%-12s %6d %8.3f %10.4f %10.4f %10.3f  单股技巧%+.3f 条件技巧%+.3f"
                   % (day, len(sub), rate_d, b_stock, b_cond,
                      sum(r["prior"] for r in sub) / len(sub),

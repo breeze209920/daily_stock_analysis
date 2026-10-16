@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -56,13 +57,98 @@ def load_all() -> Dict[str, Dict[str, Any]]:
     return result
 
 
+def _ledger_write_window_ok(now: Optional[datetime] = None) -> bool:
+    """当前是否处于「可以写次日预测台账」的时段（收盘后 ~ 次日开盘前）。
+
+    为什么必须这道闸：台账对 ``(code, target_date)`` 是**幂等**的（``INSERT OR IGNORE``，
+    只留第一次）。所以盘中拿**未收盘**的锚点跑一次全量，写进去的次日四价就会挡住当天收盘后
+    那份正确的值——当晚 20:30 的 cron 再算也盖不回去。夜间任务天然落在窗口内；
+    盘中的手动全量跑会被拦下，只写文件、不写台账（确需强写就显式 ``record_ledger=True``）。
+    """
+    from datetime import timezone as _tz
+
+    try:
+        from zoneinfo import ZoneInfo
+
+        ref = now or datetime.now(ZoneInfo("Asia/Shanghai"))
+    except Exception:  # noqa: BLE001 - 缺 tzdata 时退化为固定 +8
+        from datetime import timedelta
+
+        ref = now or datetime.now(_tz(timedelta(hours=8)))
+    if ref.weekday() >= 5:
+        return True                      # 周末本就不在交易时段
+    minutes = ref.hour * 60 + ref.minute
+    return not (9 * 60 + 15 <= minutes < 15 * 60 + 5)
+
+
+def record_items_to_ledger(
+    items: Dict[str, Dict[str, Any]],
+    *,
+    verify_on_record: bool = False,
+) -> Dict[str, int]:
+    """把全量四价写进「次日预测台账」（每只一行，按 code+target_date 幂等）。
+
+    为什么值得写：公共池的 ``get_stock_snapshot_readonly()`` 取的就是「池内行情 + 最近一次
+    次日预测四价」，读的正是这张台账；而此前只有候选池/面板跑过的票才有台账行
+    （2026-10-16 线上实测：目标日 10-16 只覆盖 2495/5360），于是「任意个股的下一交易日四价」
+    在池快照里是空的、只能走文件兜底。这里把全量引擎的四价补齐，让每一只都有一行可审计的记录
+    （口径 ``engine``，来源与目标日都可追）。
+
+    诚实口径：引擎给出的四价**就是展示值本身**，因此显式把 ``next_day_raw_*`` 写成同一组数，
+    不让台账按收缩系数反推一个从未存在过的「模型原始价」；``model_raw_*`` 只用四价里真实带出来的那个。
+
+    注：``verify_on_record=False``（默认）——全市场逐只触发「锚点日回填」会白白拖慢整轮，
+    盘后回测服务（18:40/18:50 的 ledger 任务）本来就会统一补齐。
+    """
+    from src.services.kronos.next_day_ledger import record_forecast
+
+    written = skipped = 0
+    for code, item in (items or {}).items():
+        open_px, high_px = item.get("open"), item.get("high")
+        low_px, close_px = item.get("low"), item.get("close")
+        summary = {
+            "last_close": item.get("prev_close"),
+            "next_day_open": open_px,
+            "next_day_high": high_px,
+            "next_day_low": low_px,
+            "next_day_close": close_px,
+            # 显式 raw：与展示值同源（见 docstring 的诚实口径）
+            "next_day_raw_open": open_px,
+            "next_day_raw_high": high_px,
+            "next_day_raw_low": low_px,
+            "next_day_raw_close": close_px,
+            "next_day_model_raw_close": item.get("model_raw_close"),
+        }
+        ok = record_forecast(
+            stock_code=code,
+            stock_name=item.get("name") or None,
+            as_of_date=item.get("as_of_date"),
+            target_date=item.get("target_date"),
+            summary=summary,
+            market="cn",
+            engine_tier=str(item.get("source") or "engine"),
+            verify_on_record=verify_on_record,
+        )
+        if ok:
+            written += 1
+        else:
+            skipped += 1
+    return {"written": written, "skipped": skipped, "total": len(items or {})}
+
+
 def build_all(
     codes: Optional[Iterable[str]] = None,
     *,
     limit: int = 0,
     out_path: Optional[str] = None,
+    record_ledger: Optional[bool] = None,
 ) -> Dict[str, Any]:
-    """为全量（或指定）个股生成次日四价；独立进程调用。"""
+    """为全量（或指定）个股生成次日四价；独立进程调用。
+
+    ``record_ledger``：是否把结果写进次日预测台账（``next_day_forecasts``）。
+    ``None`` = 只在**全量运行**（既没传 codes 也没限定 limit）时写——避免盘中的小样本
+    冒烟跑在未收盘的锚点上写出台账行；显式传 True/False 可覆盖。
+    """
     from src.services.quant.jiayi_composite_score import (
         _load_quant_universe,
         predict_ohlc,
@@ -103,10 +189,27 @@ def build_all(
 
     path = Path(out_path) if out_path else _path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    full_run = codes is None and not limit
+    auto = record_ledger is None
+    if record_ledger is None:
+        record_ledger = full_run
+    ledger_stats: Dict[str, int] = {}
+    if record_ledger and items:
+        if auto and not _ledger_write_window_ok():
+            logger.warning(
+                "[FourPriceAll] 当前在交易时段内（锚点未收盘），跳过台账写入 %d 只："
+                "写进去会因 (code,target_date) 幂等挡住收盘后的正确预测。",
+                len(items))
+        else:
+            ledger_stats = record_items_to_ledger(items)
+            logger.info(
+                "[FourPriceAll] 已写入次日预测台账：written=%s skipped=%s total=%s",
+                ledger_stats.get("written"), ledger_stats.get("skipped"), ledger_stats.get("total"))
     payload = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "elapsed_seconds": round(time.time() - started, 2),
         "count": len(items),
+        "ledger": ledger_stats,
         "items": items,
     }
     tmp = path.with_suffix(".tmp")
@@ -120,11 +223,22 @@ def _main() -> int:
     ap.add_argument("--codes", default="", help="逗号分隔；缺省全量")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--out", default="")
+    ap.add_argument("--no-ledger", action="store_true",
+                    help="只写文件、不写次日预测台账（回滚用；缺省全量运行会写台账）")
+    ap.add_argument("--record-ledger", action="store_true",
+                    help="强制写台账（冒烟/局部补写用；与 --no-ledger 同时给出时以 --no-ledger 为准）")
     args = ap.parse_args()
     codes = [c.strip() for c in args.codes.split(",") if c.strip()] or None
-    payload = build_all(codes, limit=args.limit, out_path=args.out or None)
+    record_ledger: Optional[bool] = None
+    if args.record_ledger:
+        record_ledger = True
+    if args.no_ledger:
+        record_ledger = False
+    payload = build_all(codes, limit=args.limit, out_path=args.out or None,
+                        record_ledger=record_ledger)
     print(json.dumps(
-        {"count": payload["count"], "elapsed_seconds": payload["elapsed_seconds"]},
+        {"count": payload["count"], "elapsed_seconds": payload["elapsed_seconds"],
+         "ledger": payload.get("ledger")},
         ensure_ascii=False,
     ))
     return 0

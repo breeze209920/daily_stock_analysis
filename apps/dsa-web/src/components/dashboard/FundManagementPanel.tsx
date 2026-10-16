@@ -32,6 +32,7 @@ import {
   Receipt,
   RefreshCw,
   ShieldAlert,
+  Target,
   TrendingDown,
   TrendingUp,
   UserRound,
@@ -43,7 +44,7 @@ import { simApi } from '../../api/sim';
 import { shortTermReviewApi, type BoardStock } from '../../api/shortTermReview';
 import { inlineScoreToItem } from '../../api/jiayiScore';
 import { JiayiPredictionLine, JiayiRoeCell, JiayiScoreCard } from '../common/JiayiScoreCard';
-import type { SimAutoCandidate, SimOrder, SimPosition } from '../../types/sim';
+import type { SimAutoCandidate, SimFourPriceTrace, SimOrder, SimPosition } from '../../types/sim';
 import { useRealtimeQuotesBatch } from '../../hooks';
 import { useCapitalStrategy } from '../../hooks/useCapitalStrategy';
 import { formatDateTimeIntl } from '../../utils/format';
@@ -184,6 +185,8 @@ interface AlignedRow {
   pnlPct: number;
   score: number | null;
   probabilityPct: number | null;
+  /** 选股基准溯源：候选来自「四价强弱榜」时带榜位/预期涨幅/概率/档位 */
+  fourPrice?: SimFourPriceTrace | null;
   note: string;
 }
 
@@ -269,6 +272,8 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
     () => autoStatus?.candidates ?? [],
     [autoStatus],
   );
+  /** 自动选股基准是否已对齐「四价强弱榜」（后端 selection_basis=four_price） */
+  const basisIsFourPrice = autoStatus?.selectionBasis === 'four_price';
 
   // ── 打板个股（连板梯队）：东财涨停池，支持按涨停价打板 ─────────────
   // 抓取成本高于快照，每 5 分钟刷新一次；key 与量化雷达一致，跨面板共享只取一次，
@@ -466,6 +471,7 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
         score: typeof item.score === 'number' ? item.score : null,
         probabilityPct:
           typeof item.probabilityPct === 'number' ? item.probabilityPct : null,
+        fourPrice: item.fourPrice ?? null,
         note: [item.entryLabel, item.reason].filter(Boolean).join(' · '),
       });
       seen.add(item.code);
@@ -751,6 +757,38 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
           来源按该股最近一笔成交归因（自动 / 人工）。
         </div>
 
+        {/* 选股基准（2026-10-16）：模拟盘自动选股默认与「四价强弱榜」对齐，
+            榜内标的优先占名额，其余名额才由量化快照精排补齐。这里把基准与台账口径写清楚，
+            避免"榜上推的票"和"模拟盘买的票"各说各话时无从对照。 */}
+        {autoStatus ? (
+          <div
+            data-testid="sim-selection-basis"
+            className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px]"
+          >
+            <span
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold ring-1 ${
+                basisIsFourPrice
+                  ? 'bg-amber-500/10 text-amber-400 ring-amber-500/25'
+                  : 'bg-surface/60 text-muted-text ring-border/50'
+              }`}
+            >
+              <Target className="h-3 w-3 shrink-0" />
+              选股基准：{basisIsFourPrice ? '四价强弱榜' : '量化精排'}
+            </span>
+            {basisIsFourPrice ? (
+              <span className="text-muted-text">
+                目标日 {autoStatus.fourPriceRank?.targetDate || '--'}｜台账写入{' '}
+                {formatDateTimeIntl(autoStatus.fourPriceRank?.asOf) || '--'}｜样本{' '}
+                {autoStatus.fourPriceRank?.cohortSize ?? 0} 只
+              </span>
+            ) : (
+              <span className="text-muted-text">
+                （四价强弱榜不可用或已在策略里关闭：候选改由量化快照精排产生）
+              </span>
+            )}
+          </div>
+        ) : null}
+
         <div className="mb-2 grid gap-2 md:grid-cols-2">
           <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-2.5">
             <div className="flex items-center gap-1.5 text-[10px] font-semibold text-violet-400">
@@ -879,8 +917,29 @@ export const FundManagementPanel: React.FC<FundManagementPanelProps> = ({
                           </span>
                         ) : null}
                       </td>
-                      <td className="max-w-[260px] truncate px-2 py-1.5 text-[10px] text-muted-text" title={row.note}>
-                        {row.note || '--'}
+                      <td className="px-2 py-1.5 text-[10px] text-muted-text">
+                        {row.fourPrice ? (
+                          <div
+                            data-testid={`sim-four-price-${row.code}`}
+                            className="mb-0.5 flex flex-wrap items-center gap-x-1 text-[9px] font-semibold text-amber-400"
+                          >
+                            <Target className="h-2.5 w-2.5 shrink-0" />
+                            <span>榜#{row.fourPrice.rank}</span>
+                            <span>
+                              预期{row.fourPrice.expectedPct > 0 ? '+' : ''}
+                              {row.fourPrice.expectedPct.toFixed(2)}%
+                            </span>
+                            {row.fourPrice.probUp != null ? (
+                              <span className="text-muted-text">概率 {row.fourPrice.probUp.toFixed(0)}%</span>
+                            ) : null}
+                            {row.fourPrice.engineTier ? (
+                              <span className="text-muted-text">{row.fourPrice.engineTier}档</span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        <div className="max-w-[260px] truncate" data-tooltip={row.note}>
+                          {row.note || '--'}
+                        </div>
                       </td>
                     </tr>
                   );

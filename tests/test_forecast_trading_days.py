@@ -7,7 +7,7 @@ import pandas as pd
 
 from api.v1.schemas.analysis import ForecastResponse
 from src.services.kronos.deterministic import _format_output
-from src.services.kronos.service import _make_trading_timestamps
+from src.services.kronos.service import _make_trading_timestamps, _theoretical_sigma_rel
 
 _WEEKDAY_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 
@@ -56,6 +56,9 @@ def _stub_helpers():
         "prob_up": lambda *a, **k: [0.6] * len(a[1]),
         "market": lambda code: "cn",
         "quality": _quality,
+        # 区间与逐根概率共用同一份 σ（2026-10-15 起 _format_output 会取这个键）；
+        # 桩件此前漏了它，导致该用例在 `_format_output` 里 KeyError。
+        "sigma_rel": _theoretical_sigma_rel,
     }
 
 

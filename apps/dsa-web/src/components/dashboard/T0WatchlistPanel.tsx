@@ -10,11 +10,14 @@ import { lockedStocksApi, type LockedStock } from '../../api/lockedStocks';
 import { calcT0WatchlistSignal, type T0CardSignal } from '../../utils/t0WatchlistSignal';
 import { buildT0PositionLedger, type T0LedgerTrack } from '../../utils/t0PositionLedger';
 import { T0_GRID_PCT } from '../../utils/t0Shared';
-import { isQuoteStale, pickRefreshMs } from '../../utils/realtime';
+import { isQuoteStale, parseQuoteTime, QUOTE_TIME_ZONE } from '../../utils/realtime';
+import { useRealtimeQuotesBatch } from '../../hooks/useRealtimeQuote';
+import { Tooltip } from '../common';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
 import {
   X, Bell, BellRing, Activity, ArrowDownRight, ArrowUpRight, ChevronDown, ChevronsDownUp, ChevronsUpDown,
   Sparkles, Pin, PinOff, Settings2, ArrowDownAZ, ArrowUpAZ, ShieldCheck, ShieldAlert, Eye,
+  RefreshCw, TriangleAlert,
 } from 'lucide-react';
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { motion } from 'framer-motion';
@@ -921,17 +924,23 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     });
   }, []);
 
-  useEffect(() => {
-    let mounted = true;
+  // 持仓快照（锁定卡片排序 + 台账口径）：只拉一次会让「矩阵开着不动」的场景一直用挂载时的旧持仓
+  // （用户在下方资金管理/预测面板改完持仓后，这里不刷新就看不到），故改为首次 + 每分钟 + 窗口回焦。
+  const loadLockedStocks = useCallback(() => {
     lockedStocksApi.getLockedStocks('active')
-      .then((res) => {
-        if (mounted && res?.data) setLockedList(res.data);
-      })
+      .then((res) => { if (res?.data) setLockedList(res.data); })
       .catch(() => { /* 持仓接口异常时仅影响排序标记，不阻塞矩阵 */ });
-    return () => {
-      mounted = false;
-    };
   }, []);
+
+  useEffect(() => {
+    loadLockedStocks();
+    const id = window.setInterval(loadLockedStocks, 60_000);
+    window.addEventListener('focus', loadLockedStocks);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', loadLockedStocks);
+    };
+  }, [loadLockedStocks]);
 
   const isLocked = useCallback(
     (code: string) => lockedList.some((s) => areStockCodesEquivalent(s.code, code)),
@@ -945,8 +954,14 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
   const turnoverSettingsRef = useRef<HTMLDivElement>(null);
   const turnoverPopupRef = useRef<HTMLDivElement>(null);
 
-  // 窄屏（手机）默认折叠，避免矩阵挡住下方操作区；用户手动切换后记住选择
-  const [isNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
+  // 窄屏（手机）默认折叠，避免矩阵挡住下方操作区；用户手动切换后记住选择。
+  // 跟随 resize：早先只在挂载时取一次宽度，手机横竖屏切换或桌面改窗口后折叠默认值就错位了。
+  const [isNarrow, setIsNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
+  useEffect(() => {
+    const onResize = () => setIsNarrow(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const collapsed = t0Collapsed ?? isNarrow;
 
   // 内容折叠状态：父级隐藏（滚动/锁定）时视为折叠，同时停用行情轮询
@@ -998,30 +1013,51 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     setTurnoverSettingsOpen(true);
   }, [turnoverAlertPct]);
 
-  // Poll real-time quotes every 5 seconds for faster T0 reaction
-  const { data: quotesData } = useSWR(
-    t0Watchlist.length > 0 && !effectiveCollapsed
-      ? ['t0-realtime-quotes', t0Watchlist.join(',')]
-      : null,
-    () => klineApi.getRealtimeQuotesBatch(t0Watchlist),
-    {
-      refreshInterval: (latest) =>
-        pickRefreshMs({
-          trading: latest?.items?.some((q) => q.isTrading) ?? false,
-          collapsed: effectiveCollapsed,
-          hidden: typeof document !== 'undefined' && document.hidden,
-        }),
-      keepPreviousData: true,
-    }
-  );
+  // 实时行情：**WebSocket 推送 + 10s 兜底轮询**，与个股栏 / 资金管理同一条链路。
+  //
+  // 为什么不再自己按 3s 轮询：服务层 fetch_realtime_quote 自带 10s TTL 缓存，
+  // 比它更快的轮询只会拿到同一份快照（实测 20 只一批冷取 0.4s、缓存命中 1ms），
+  // 3s 轮询等于用 3.3 倍请求换 0 秒新鲜度；WS 推送把「缓存刷新」那一刻直接送到卡片，
+  // 不必让客户端去猜。旧写法的另一个坑是 HTTP 失败静默（silent）+ 无错误出口，
+  // 断流时矩阵会冻结且毫无提示——这条链路把 error / refresh 一并交出来。
+  const quotesEnabled = t0Watchlist.length > 0 && !effectiveCollapsed;
+  const {
+    quotes,
+    error: quotesError,
+    isLoading: quotesRefreshing,
+    refresh: refreshQuotes,
+  } = useRealtimeQuotesBatch(t0Watchlist, {
+    enabled: quotesEnabled,
+    // 收起再展开时保留最后一份快照（不闪"—"），但停用期间不订阅、不轮询。
+    keepQuotesWhenDisabled: true,
+  });
+  const quotesMap = quotes;
 
-  const quotesMap = useMemo(() => {
-    const map = new Map<string, RealtimeQuote>();
-    if (quotesData?.items) {
-      quotesData.items.forEach(item => map.set(item.stockCode, item));
-    }
-    return map;
-  }, [quotesData]);
+  /**
+   * 最近一次**有效行情**的时间（后端按上海时间生成，展示统一按上海时区）。
+   *
+   * 只统计价格非空的快照：数据源全挂时服务层仍会返回 `price=None` 的占位快照，
+   * 其 `updated_at` 是"请求时刻"——若一并计入，这个角标会在没价可看的时候显示成"刚更新"。
+   */
+  const lastQuoteAt = useMemo(() => {
+    let newest = 0;
+    quotesMap.forEach((q) => {
+      if (q.price == null) return;
+      const t = parseQuoteTime(q.updatedAt);
+      if (!Number.isNaN(t) && t > newest) newest = t;
+    });
+    return newest ? new Date(newest) : null;
+  }, [quotesMap]);
+
+  const lastQuoteLabel = useMemo(() => {
+    if (!lastQuoteAt) return null;
+    return lastQuoteAt.toLocaleTimeString('zh-CN', { hour12: false, timeZone: QUOTE_TIME_ZONE });
+  }, [lastQuoteAt]);
+
+  const handleManualRefresh = useCallback(() => {
+    refreshQuotes();
+    loadLockedStocks();
+  }, [refreshQuotes, loadLockedStocks]);
 
   // 引擎评分列：本系统日线多周期信号
   const { data: engineSignalsData } = useSWR(
@@ -1121,7 +1157,30 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
   }, [allExpanded, sortedCodes]);
 
   if (t0Watchlist.length === 0) {
-    return null;
+    // 盯盘池为空时不再静默空白（2026-10-16 全系统冒烟发现：中控台「T+0监控」TAB
+    // 点进来只有一个 12px 高的空块，用户既看不出原因也找不到入口）。
+    // 不在该 TAB 上时依旧零占用，保持原设计。
+    if (!visible) return null;
+    return (
+      <div
+        data-testid="t0-watchlist-empty"
+        className="rounded-2xl border border-border/50 bg-surface/60 p-3.5 shadow-sm backdrop-blur-xl md:p-4"
+      >
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/15 text-sm ring-1 ring-primary/30">
+            🎯
+          </span>
+          <h2 className="text-sm font-bold tracking-wider text-primary">T+0 实时监控矩阵</h2>
+          <span className="rounded-md bg-surface/80 px-2 py-0.5 text-[11px] font-semibold text-muted-text ring-1 ring-border/50">
+            盯盘池为空
+          </span>
+        </div>
+        <p className="mt-2 text-xs leading-5 text-muted-text">
+          盯盘池来自左侧个股栏（对个股「加入 T+0 盯盘」），以及「选股成果 / 模拟-跟随交易」里的一键留存。
+          添加任意标的后，这里会出现实时监控矩阵、量比换手门控与做 T 提示。
+        </p>
+      </div>
+    );
   }
 
   return (
@@ -1147,6 +1206,38 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
         </div>
         
         <div className="flex items-center gap-1.5">
+          {/* 行情刷新状态：最后更新时刻 + 手动刷新 + 断流提示（旧写法失败时完全静默） */}
+          {lastQuoteLabel && (
+            <Tooltip content="最近一次行情快照时间（上海时间）">
+              <span className="hidden sm:inline text-[10px] font-mono text-muted-text tabular-nums whitespace-nowrap">
+                更新 {lastQuoteLabel}
+              </span>
+            </Tooltip>
+          )}
+          {quotesError && (
+            <Tooltip content={`行情刷新失败：${quotesError}（点击重试）`}>
+              <button
+                type="button"
+                onClick={handleManualRefresh}
+                className="flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium bg-rose-500/15 text-rose-400 hover:bg-rose-500/25 ring-1 ring-rose-500/30"
+                aria-label="行情刷新失败，点击重试"
+              >
+                <TriangleAlert className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">行情中断</span>
+              </button>
+            </Tooltip>
+          )}
+          <Tooltip content="立即刷新行情">
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              className="flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium bg-surface/60 text-muted-text hover:text-foreground border border-border/40 transition-all"
+              aria-label="立即刷新行情"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${quotesRefreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden md:inline">刷新</span>
+            </button>
+          </Tooltip>
           {onToggleVisibility && (
             <button
               type="button"

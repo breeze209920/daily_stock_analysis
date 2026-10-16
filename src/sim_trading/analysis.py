@@ -43,7 +43,7 @@ def _compute_indicators(frame: pd.DataFrame) -> dict[str, Any]:
             indicators[f"ma{window}"] = _round(close.rolling(window).mean().iloc[-1])
 
     try:
-        from src.utils.indicators import macd, wilder_rsi, atr, annualized_volatility
+        from src.utils.indicators import annualized_volatility, atr, macd, wilder_rsi
 
         if len(close) >= 35:
             dif, dea, hist = macd(close)

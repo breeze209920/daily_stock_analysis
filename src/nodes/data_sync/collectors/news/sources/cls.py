@@ -7,16 +7,14 @@
 3. 要闻 (重要新闻)
 """
 
+import hashlib as _hashlib
 import re
+import urllib.parse as _urlparse
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from src.nodes.data_sync.collector.sources.base import BaseSource
 from src.nodes.data_sync.collector.types import NewsCategory, NewsItem, NewsSource, SourcePriority
-
-
-import hashlib as _hashlib
-import urllib.parse as _urlparse
 
 
 def _cls_sign(params: dict) -> str:

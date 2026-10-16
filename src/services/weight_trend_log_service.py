@@ -276,23 +276,23 @@ class WeightTrendLogService:
         # 1. 股票代码过滤
         if stock_code and stock_code.strip() and stock_code != "all":
             clean_code = stock_code.strip()
-            filtered = [l for l in filtered if l.stock_code == clean_code]
+            filtered = [log for log in filtered if log.stock_code == clean_code]
 
         # 2. 仅预警过滤
         if only_alerts:
-            filtered = [l for l in filtered if l.alert_title is not None]
+            filtered = [log for log in filtered if log.alert_title is not None]
 
         # 3. 维度筛选与时序趋势对齐
         trend_series: List[Dict[str, Any]] = []
-        for l in filtered:
+        for log in filtered:
             trend_series.append({
-                "timestamp": l.timestamp,
-                "time_label": l.time_label,
-                "stock_code": l.stock_code,
-                "stock_name": l.stock_name,
-                "composite_score": l.composite_score,
-                "composite_delta": l.composite_delta,
-                "dimensions": {d.dimension_key: d.score for d in l.dimension_scores},
+                "timestamp": log.timestamp,
+                "time_label": log.time_label,
+                "stock_code": log.stock_code,
+                "stock_name": log.stock_name,
+                "composite_score": log.composite_score,
+                "composite_delta": log.composite_delta,
+                "dimensions": {d.dimension_key: d.score for d in log.dimension_scores},
             })
 
         # 按时间倒序排序
@@ -301,18 +301,18 @@ class WeightTrendLogService:
 
         # 提取高优先级即时预警卡片（如一鸣食品触及止盈）
         active_alert = None
-        for l in raw_logs:
-            if l.alert_title and l.alert_type in ("take_profit", "stop_loss", "sector_breakthrough"):
+        for log in raw_logs:
+            if log.alert_title and log.alert_type in ("take_profit", "stop_loss", "sector_breakthrough"):
                 active_alert = {
-                    "stock_code": l.stock_code,
-                    "stock_name": l.stock_name,
-                    "current_price": l.current_price,
-                    "cost_price": l.cost_price,
-                    "profit_pct": l.profit_pct,
-                    "alert_title": l.alert_title,
-                    "alert_message": l.alert_message,
-                    "action_advice": l.action_advice,
-                    "timestamp": l.timestamp,
+                    "stock_code": log.stock_code,
+                    "stock_name": log.stock_name,
+                    "current_price": log.current_price,
+                    "cost_price": log.cost_price,
+                    "profit_pct": log.profit_pct,
+                    "alert_title": log.alert_title,
+                    "alert_message": log.alert_message,
+                    "action_advice": log.action_advice,
+                    "timestamp": log.timestamp,
                 }
                 break
 
@@ -321,7 +321,7 @@ class WeightTrendLogService:
             "time_range": time_range,
             "total_count": len(filtered),
             "active_alert": active_alert,
-            "logs": [asdict(l) for l in res_logs],
+            "logs": [asdict(log) for log in res_logs],
             "trend_series": trend_series,
             "dimensions_meta": self.DIMENSIONS_META,
         }

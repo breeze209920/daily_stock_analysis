@@ -14,7 +14,7 @@
 import logging
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 
@@ -38,8 +38,6 @@ from api.v1.schemas.stocks import (
 from data_provider.base import normalize_stock_code
 from src.services.dividend_opportunity_service import get_dividend_opportunity_service
 from src.services.engine_signal_service import get_instance as get_engine_signal_service
-from src.services.trend_forecast_service import get_trend_forecast_service
-from src.services.unified_stock_engine_service import get_unified_stock_engine_service
 from src.services.image_stock_extractor import (
     ALLOWED_MIME,
     MAX_SIZE_BYTES,
@@ -53,6 +51,8 @@ from src.services.import_parser import (
 from src.services.stock_list_parser import split_stock_list
 from src.services.stock_service import StockService
 from src.services.system_config_service import SystemConfigService
+from src.services.trend_forecast_service import get_trend_forecast_service
+from src.services.unified_stock_engine_service import get_unified_stock_engine_service
 from src.stock_platform.user_context import get_user_data_user_id
 from src.stock_platform.user_settings import PlatformUserSettingsService
 
@@ -660,28 +660,24 @@ def get_stock_quote(stock_code: str) -> StockQuote:
             _forecast = _snap.get("forecast") or {}
             if _pooled:
                 _payload = _pooled.get("payload") or {}
+                # 池内有两族 payload 形状（price / current_price，change_pct / change_percent）：
+                # 用访问器都认，否则只命中一族、另一半行白白回落抓上游（全链路盘查 2026-10-16）。
+                _pool_price = _pool.pooled_price(_payload)
+                _pool_change_pct = _pool.pooled_change_pct(_payload)
                 _ts = _pooled.get("data_ts") or _pooled.get("updated_at")
-                _fresh = False
-                if _ts:
-                    try:
-                        from datetime import datetime as _dt, timezone as _tz
-
-                        _p = _dt.fromisoformat(str(_ts))
-                        if _p.tzinfo is None:
-                            _p = _p.replace(tzinfo=_tz.utc)
-                        _fresh = (_dt.now(_tz.utc) - _p).total_seconds() <= 60
-                    except (TypeError, ValueError):
-                        _fresh = False
-                if _fresh and _payload.get("current_price") is not None:
+                # 新鲜度口径与 K 线侧共用 stock_pool.pooled_quote_usable：
+                # 盘中 60s、收盘后放宽（当日价不再变），窗口可配——两处不再各写一份。
+                _fresh, _pool_age = _pool.pooled_quote_usable(_payload, _ts)
+                if _fresh and _pool_price is not None:
                     return StockQuote(
                         pool_data_ts=_ts,
                         pool_status=_pooled.get("analysis_status"),
                         predicted_close=_forecast.get("pred_close"),
                         stock_code=_pooled.get("code") or stock_code,
                         stock_name=_pooled.get("name") or _payload.get("stock_name"),
-                        current_price=_payload.get("current_price", 0.0),
+                        current_price=_pool_price or 0.0,
                         change=_payload.get("change"),
-                        change_percent=_payload.get("change_percent"),
+                        change_percent=_pool_change_pct,
                         open=_payload.get("open"),
                         high=_payload.get("high"),
                         low=_payload.get("low"),
@@ -691,30 +687,16 @@ def get_stock_quote(stock_code: str) -> StockQuote:
                         update_time=_payload.get("update_time"),
                     )
         except Exception as exc:  # noqa: BLE001 - 只读命中失败必须回落到正常取数
-            logger.debug("stock_pool read skipped for %s: %s", stock_code, exc)
+            # warning 而非 debug：这条池优先捷径的静默失败曾让「读了池却命中不到」长期无人察觉
+            logger.warning("[pool] 池优先读取失败，回落到上游取数 %s: %s", stock_code, exc)
 
         # 过期/未命中的个股：投递到**独立进程**做全量分析（限核 + 最低优先级）。
         # 请求内只投递、不等待；结果由外部进程写回公共池，下一个访客即可秒开。
         try:
-            import subprocess as _sp
-            import sys as _sys
-
             from src.services import stock_pool_refresher as _ref
 
-            def _pool_analyze_runner(code: str):
-                cmd = [
-                    "systemd-run", "--scope", "--collect",
-                    "-p", "CPUQuota=40%", "-p", "Nice=19",
-                    _sys.executable, "scripts/analyze_one.py",
-                    "--code", code, "--write-pool",
-                ]
-                try:
-                    _sp.run(cmd, cwd="/root/daily_stock_analysis", timeout=900, capture_output=True)
-                except Exception:  # noqa: BLE001 - 由刷新器计数，不影响任何请求
-                    pass
-                return None  # 结果由外部进程直接写池
-
-            _ref.refresh_if_stale(stock_code, _pool_analyze_runner)
+            # 刷新执行体收敛在 stock_pool_refresher.analyze_one_runner（与预测端点共用一条链路）
+            _ref.refresh_if_stale(stock_code, _ref.analyze_one_runner)
         except Exception as exc:  # noqa: BLE001 - 投递失败不影响行情返回
             logger.debug("stock_pool trigger skipped for %s: %s", stock_code, exc)
 
@@ -752,6 +734,13 @@ def get_stock_quote(stock_code: str) -> StockQuote:
                     "update_time",
                 )
             }
+            # 带上市场阶段/交易日：池内「行情秒回」靠它判断「是否已收盘（时效可放宽）」
+            try:
+                from src.services.kline_service import market_phase_snapshot
+
+                _payload.update({k: v for k, v in market_phase_snapshot(stock_code).items() if v is not None})
+            except Exception:  # noqa: BLE001 - 阶段判断失败不影响行情回填
+                pass
 
             def _pool_backfill() -> None:
                 if _payload.get("current_price") is None:

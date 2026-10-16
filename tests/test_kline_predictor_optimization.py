@@ -3,9 +3,7 @@
 单元测试：KLinePredictor 优化打磨验证（放量大阴线一票否决、高潮抑制与大盘联动）
 """
 
-import numpy as np
 import pandas as pd
-import pytest
 
 from src.core.kline_predictor import KLinePredictor
 from src.services.sparrow_service import _detect_vetoes
@@ -24,7 +22,7 @@ def _generate_synthetic_kline(trend: str = "up", days: int = 60, last_drop: floa
         prices[-1] = prices[-2] * (1.0 + last_drop / 100.0)
 
     vols = [100000] * (days - 1) + [int(100000 * last_vol_ratio)]
-    amounts = [p * v for p, v in zip(prices, vols)]
+    amounts = [p * v for p, v in zip(prices, vols, strict=False)]
 
     df = pd.DataFrame({
         "date": dates,

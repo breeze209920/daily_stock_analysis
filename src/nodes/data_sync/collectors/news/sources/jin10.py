@@ -10,9 +10,9 @@ import time
 from datetime import datetime
 from typing import List, Optional
 
-from src.utils.data_processing import safe_json_loads
 from src.nodes.data_sync.collector.sources.base import BaseSource
 from src.nodes.data_sync.collector.types import NewsCategory, NewsItem, NewsSource
+from src.utils.data_processing import safe_json_loads
 
 
 class Jin10Source(BaseSource):

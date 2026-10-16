@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Optional
 
@@ -31,10 +31,15 @@ from src.sim_trading.accounts import (
     to_float,
     to_money,
 )
-from src.sim_trading.constants import ORDER_SIDES, ORDER_TYPES
+from src.sim_trading.constants import (
+    MANUAL_UNDO_WINDOW_SECONDS,
+    ORDER_SIDES,
+    ORDER_TYPES,
+)
 from src.sim_trading.database import get_sim_database
 from src.sim_trading.models import (
     SimAccount,
+    SimCashLedger,
     SimIntervention,
     SimOrder,
     SimPosition,
@@ -56,8 +61,33 @@ def _json_dumps(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=str)
 
 
-def serialize_order(row: SimOrder) -> dict[str, Any]:
+def _manual_undo_fields(row: SimOrder) -> dict[str, Any]:
+    """人工买入建仓单的「撤销窗口」只读字段（供前端渲染倒计时）。
+
+    只对 ``source=manual`` + ``side=buy`` + ``status=filled`` 的单给出真实值，
+    其余单一律返回 空值，避免影响既有订单展示。
+    """
+    blank = {
+        "manual_undo_eligible": False,
+        "manual_undo_deadline": None,
+        "manual_undo_remaining_seconds": None,
+    }
+    if row.source != "manual" or row.side != "buy" or row.status != "filled":
+        return blank
+    if row.filled_at is None:
+        return blank
+    deadline = row.filled_at + timedelta(seconds=MANUAL_UNDO_WINDOW_SECONDS)
+    remaining = (deadline - utcnow_naive()).total_seconds()
     return {
+        "manual_undo_eligible": remaining > 0,
+        "manual_undo_deadline": iso_utc(deadline),
+        "manual_undo_remaining_seconds": max(0, int(remaining)),
+    }
+
+
+def serialize_order(row: SimOrder, *, reverted: bool = False) -> dict[str, Any]:
+    """序列化委托。``reverted=True`` 表示该单是被「10 分钟内撤销建仓」回滚过的单。"""
+    payload = {
         "id": int(row.id),
         "account_id": int(row.account_id),
         "symbol": row.symbol,
@@ -81,6 +111,11 @@ def serialize_order(row: SimOrder) -> dict[str, Any]:
         "updated_at": iso_utc(row.updated_at),
         "filled_at": iso_utc(row.filled_at),
     }
+    payload.update(_manual_undo_fields(row))
+    # 撤销留痕：撤销原因写在 error_message 里，这里显式告知前端这是「撤销建仓」而非普通撤单
+    payload["undo_reverted"] = bool(reverted)
+    payload["undo_detail"] = row.error_message if reverted else None
+    return payload
 
 
 def serialize_trade(row: SimTrade) -> dict[str, Any]:
@@ -169,7 +204,25 @@ class SimOrderService:
                     query.order_by(SimOrder.id.desc()).limit(max(1, min(int(limit), 1000)))
                 ).all()
             )
-            return [serialize_order(row) for row in rows]
+            reverted_ids = self._reverted_order_ids(session, [row.id for row in rows])
+            return [
+                serialize_order(row, reverted=row.id in reverted_ids)
+                for row in rows
+            ]
+
+    def _reverted_order_ids(self, session, order_ids: list[int]) -> set[int]:
+        """哪些委托是被「撤销建仓」回滚过的（以资金流水 ``undo_buy`` 为准，不依赖文案）。"""
+        ids = [int(i) for i in order_ids if i is not None]
+        if not ids:
+            return set()
+        rows = session.scalars(
+            select(SimCashLedger.ref_id).where(
+                SimCashLedger.event_type == "undo_buy",
+                SimCashLedger.ref_type == "order",
+                SimCashLedger.ref_id.in_(ids),
+            )
+        ).all()
+        return {int(value) for value in rows if value is not None}
 
     def list_trades(
         self, *, account_id: int, user_id: int, limit: int = 200
@@ -349,6 +402,16 @@ class SimOrderService:
             )
             if order is None:
                 raise SimOrderError("order_not_found", "委托不存在", status_code=404)
+            # 新增能力：人工买入建仓单在成交窗口内「撤销建仓」（回滚持仓与资金）。
+            # 不在窗口内 / 非人工买入的已成交单一律落到下面的既有分支 → 拒绝撤单。
+            if self._is_undoable_manual_buy(order):
+                return self._revert_filled_manual_buy(session, account, order, note=note)
+            if self._is_manual_buy_past_undo_window(order):
+                # 人工买入已成交但超出窗口：给出可操作的说明，而不是含糊的「当前状态不可撤单」
+                raise SimOrderError(
+                    "undo_window_expired",
+                    f"已超过 {MANUAL_UNDO_WINDOW_SECONDS // 60} 分钟撤销窗口，无法撤销建仓",
+                )
             if order.status not in {"pending", "partially_filled"}:
                 raise SimOrderError("order_not_cancellable", f"当前状态不可撤单：{order.status}")
             self._release_frozen(session, account, order)
@@ -362,6 +425,131 @@ class SimOrderService:
                     session, account_id=account.id, order=order, actor="human", note=note or "人工撤单"
                 )
             return serialize_order(order)
+
+    @staticmethod
+    def _is_undoable_manual_buy(order: SimOrder) -> bool:
+        """撤销窗口命中条件：人工（``manual``）已成交（``filled``）买单，且距成交时间不超过窗口。"""
+        if order.source != "manual" or order.side != "buy" or order.status != "filled":
+            return False
+        if order.filled_at is None:
+            return False
+        return (utcnow_naive() - order.filled_at).total_seconds() <= MANUAL_UNDO_WINDOW_SECONDS
+
+    @staticmethod
+    def _is_manual_buy_past_undo_window(order: SimOrder) -> bool:
+        """人工已成交买单、但已超出撤销窗口（只用于给出更清晰的拒绝原因）。"""
+        if order.source != "manual" or order.side != "buy" or order.status != "filled":
+            return False
+        if order.filled_at is None:
+            return False
+        return (utcnow_naive() - order.filled_at).total_seconds() > MANUAL_UNDO_WINDOW_SECONDS
+
+    def _revert_filled_manual_buy(
+        self, session, account: SimAccount, order: SimOrder, *, note: str = ""
+    ) -> dict[str, Any]:
+        """撤销已成交的人工买入建仓单：**尽力回滚**（能撤多少撤多少），订单保留并标记为已撤销。
+
+        回滚口径（与下单/成交严格对称，避免数量为负或成本失真）：
+            - 可回滚上限 = ``min(成交量, 持仓数量 - 挂卖冻结数量)``：不动挂卖冻结的部分，
+              也不允许把持仓扣成负数；持仓已不存在/已被清仓时回滚量为 0（不报错）。
+            - 持仓：先扣可用数量、再扣当日锁定（T+1）部分，``frozen_quantity`` 保持不变；
+            - 成本：以本次**成交价**为出库成本反算加权成本，数量归零时删除持仓行；
+            - 资金：按回滚比例退回「买入成本 + 对应手续费」，落一条 ``undo_buy`` 流水；
+            - 撮合成交记录 ``sim_trades`` **保留不删不改**：它是历史事实；但其副作用是
+              业绩统计仍把这笔买入计入成交额/费用（资金与持仓已回滚，属留痕带来的口径毛刺）。
+        """
+        from src.sim_trading.accounts import _apply_cash_delta  # noqa: PLC0415
+
+        qty_total = float(order.quantity_filled or 0.0)
+        if qty_total <= 0:
+            raise SimOrderError("undo_no_filled_quantity", "该委托没有可撤销的成交数量")
+
+        position = session.scalar(
+            select(SimPosition).where(
+                SimPosition.account_id == int(account.id),
+                SimPosition.symbol == order.symbol,
+            )
+        )
+        held = float(position.quantity or 0.0) if position is not None else 0.0
+        frozen = float(position.frozen_quantity or 0.0) if position is not None else 0.0
+        # 可回滚上限：不能动挂卖冻结的部分，也不允许把持仓扣成负数
+        revert_qty = min(qty_total, max(0.0, held - frozen))
+
+        if revert_qty > 0:
+            available = float(position.available_quantity or 0.0)
+            from_available = min(revert_qty, available)
+            new_qty = held - revert_qty
+            # 以成交价为出库成本反算剩余持仓的加权成本
+            old_total_cost = to_money(position.avg_cost) * Decimal(str(held))
+            out_cost = to_money(
+                Decimal(str(order.avg_fill_price)) * Decimal(str(revert_qty))
+            )
+            new_total_cost = old_total_cost - out_cost
+            position.quantity = new_qty
+            position.available_quantity = available - from_available
+            # frozen_quantity 不变；last_price 保持原值
+            if new_qty <= 1e-9:
+                session.delete(position)
+            else:
+                position.avg_cost = to_money(
+                    max(ZERO, new_total_cost) / Decimal(str(new_qty))
+                )
+
+            ratio = revert_qty / qty_total
+            notional_refund = to_money(
+                Decimal(str(order.avg_fill_price)) * Decimal(str(revert_qty))
+            )
+            fee_refund = to_money(to_money(order.fee) * Decimal(str(ratio)))
+            refund = to_money(notional_refund + fee_refund)
+            _apply_cash_delta(
+                session,
+                account,
+                event_type="undo_buy",
+                amount=refund,
+                ref_type="order",
+                ref_id=order.id,
+                note="10 分钟内撤销建仓",
+            )
+
+            detail = f"10 分钟内撤销建仓：回滚 {revert_qty:g}/{qty_total:g} 股"
+            diff = qty_total - revert_qty
+            if diff > 1e-9:
+                detail += f"；差额 {diff:g} 股在窗口内已被卖出，不回滚"
+        else:
+            detail = "10 分钟内撤销建仓：持仓已不存在（窗口内已被卖出/清仓），资金不回滚"
+
+        # 订单保留（不删行），标记为已撤销
+        order.status = "cancelled"
+        order.quantity_filled = 0.0
+        order.avg_fill_price = to_money(0)
+        order.fee = to_money(0)
+        order.realized_pnl = to_money(0)
+        order.filled_at = None
+        order.updated_at = utcnow_naive()
+        order.error_message = detail[:255]
+        session.flush()
+
+        from src.sim_trading.performance import record_equity_snapshot  # noqa: PLC0415
+
+        record_equity_snapshot(session, account)
+        self._record_intervention(
+            session,
+            account_id=account.id,
+            order=order,
+            actor="human",
+            action="buy:undo",
+            note=(note or detail),
+            extra_detail={
+                "revert_qty": float(revert_qty),
+                "qty_total": float(qty_total),
+                "order_id": int(order.id),
+            },
+        )
+
+        result = serialize_order(order, reverted=True)
+        result["reverted_quantity"] = float(revert_qty)
+        result["revert_partial"] = bool(revert_qty + 1e-9 < qty_total)
+        return result
 
     # ---- 挂单撮合（供自动操盘 tick 调用）----
     def settle_pending_orders(self, *, account_id: int, user_id: int) -> dict[str, Any]:
@@ -740,23 +928,26 @@ class SimOrderService:
         order: SimOrder,
         actor: str,
         note: str = "",
+        action: Optional[str] = None,
+        extra_detail: Optional[dict[str, Any]] = None,
     ) -> None:
+        detail = {
+            "symbol": order.symbol,
+            "side": order.side,
+            "quantity": float(order.quantity or 0.0),
+            "status": order.status,
+            "source": order.source,
+        }
+        if extra_detail:
+            detail.update(extra_detail)
         session.add(
             SimIntervention(
                 account_id=int(account_id),
                 strategy_id=order.strategy_id,
                 order_id=order.id,
                 actor=actor,
-                action=f"{order.side}:{order.status}",
-                detail_json=_json_dumps(
-                    {
-                        "symbol": order.symbol,
-                        "side": order.side,
-                        "quantity": float(order.quantity or 0.0),
-                        "status": order.status,
-                        "source": order.source,
-                    }
-                ),
+                action=action or f"{order.side}:{order.status}",
+                detail_json=_json_dumps(detail),
                 note=(note or "")[:255],
             )
         )

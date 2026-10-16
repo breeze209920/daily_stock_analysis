@@ -26,9 +26,8 @@ from typing import Any, Dict, List
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.utils.data_processing import safe_json_loads  # noqa: E402
-
 from src.config import setup_env  # noqa: E402
+from src.utils.data_processing import safe_json_loads  # noqa: E402
 
 setup_env()
 

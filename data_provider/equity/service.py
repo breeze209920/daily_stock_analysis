@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
+from data_provider.base import DataFetcherManager, summarize_exception
 from data_provider.equity.akshare_provider import AkShareEquityProvider
 from data_provider.equity.base import (
     EquityBar,
@@ -170,7 +171,14 @@ class EquityMarketDataService:
                 continue
             if getattr(provider, "enabled", True) is False:
                 continue
+            # 与主取数链（DataFetcherManager）共用同一套「按源节流 / 熔断 / WAF 冷却」原语：
+            # 这条链打的是同一批上游（腾讯 / 东财 / Yahoo），此前完全不受限速与熔断约束，
+            # 是全站出站 QPS 翻倍、进而触发上游 WAF 的结构性来源。
+            if not DataFetcherManager._is_daily_source_available(provider, market):
+                failures.append(f"{provider.name}:CircuitOpen")
+                continue
             try:
+                DataFetcherManager._throttle_daily_source(provider, market)
                 value = call(provider)
                 if value is None or (isinstance(value, list) and not value):
                     raise EquityDataError(
@@ -185,9 +193,12 @@ class EquityMarketDataService:
                         symbol=symbol,
                         timeframe=timeframe,
                     )
+                DataFetcherManager._record_daily_source_success(provider, market)
+                DataFetcherManager._clear_waf_cooldown(provider, market)
                 return value
             except EquityDataError as exc:
                 failures.append(f"{provider.name}:{exc.code}")
+                self._note_provider_failure(provider, market, symbol, exc)
                 logger.warning(
                     "Equity provider failed market=%s operation=%s provider=%s code=%s",
                     market,
@@ -197,6 +208,7 @@ class EquityMarketDataService:
                 )
             except Exception as exc:
                 failures.append(f"{provider.name}:{type(exc).__name__}")
+                self._note_provider_failure(provider, market, symbol, exc)
                 logger.warning(
                     "Equity provider failed market=%s operation=%s provider=%s: %s",
                     market,
@@ -208,6 +220,18 @@ class EquityMarketDataService:
             "equity_all_providers_failed",
             f"All equity providers failed: {', '.join(failures) or 'no provider'}",
             retryable=True,
+        )
+
+    @staticmethod
+    def _note_provider_failure(provider, market: str, symbol: str, exc: Exception) -> None:
+        """把本链的失败并入与主链同一套熔断 / WAF 冷却状态（WAF 不计熔断）。"""
+        error_type, error_reason = summarize_exception(exc)
+        DataFetcherManager.note_daily_source_failure(
+            provider,
+            market,
+            symbol,
+            error_type=error_type,
+            error_reason=error_reason,
         )
 
     def _persist(

@@ -91,14 +91,34 @@ def test_prob_up_is_not_a_constant_without_samples():
 
 
 def test_prob_up_matches_normal_formula_and_sigma_is_recorded():
-    """σ 必须等于「下一交易日区间」用的那份（= ewma_vol，不含离散度，单位=分数/百分数）。"""
+    """σ 必须等于「下一交易日区间」用的那份（= ewma_vol，不含离散度），**并按台账校准倍数放大**。
+
+    2026-10-16 台账实测（n=30，`|dev_close_pct| / prob_sigma_pct`）：p50 = 1.84 → 理论 σ 只有实际
+    误差一半左右，直接用会系统性过度自信，故概率与台账记录的 σ 同步乘 `_PROB_SIGMA_SCALE`（默认 1.8）。
+    """
+    from src.services.kronos.service import _PROB_SIGMA_SCALE
+
     summary = _summary(103.0, ewma_vol=0.02, dispersion_pct=1.5)
 
-    expected = _normal_cdf((summary["next_day_close"] - 100.0) / 100.0 / 0.02) * 100.0
-    assert summary["next_day_prob_sigma_pct"] == pytest.approx(2.0, abs=5e-4)
+    sigma_rel = 0.02 * _PROB_SIGMA_SCALE
+    expected = _normal_cdf((summary["next_day_close"] - 100.0) / 100.0 / sigma_rel) * 100.0
+    assert summary["next_day_prob_sigma_pct"] == pytest.approx(sigma_rel * 100.0, abs=5e-4)
     assert summary["next_day_prob_up"] == pytest.approx(
         min(95.0, max(5.0, expected)), abs=0.15)
     assert summary["next_day_prob_up_source"] == "model-band"
+
+
+def test_prob_sigma_scale_one_rolls_back_to_legacy_caliber(monkeypatch):
+    """回滚守门：`KRONOS_PROB_SIGMA_SCALE=1.0` 时概率与台账 σ 逐位回到旧口径（2.0%）。"""
+    import src.services.kronos.service as svc
+
+    monkeypatch.setattr(svc, "_PROB_SIGMA_SCALE", 1.0)
+    summary = _summary(103.0, ewma_vol=0.02, dispersion_pct=1.5)
+
+    assert summary["next_day_prob_sigma_pct"] == pytest.approx(2.0, abs=5e-4)
+    expected = _normal_cdf((summary["next_day_close"] - 100.0) / 100.0 / 0.02) * 100.0
+    assert summary["next_day_prob_up"] == pytest.approx(
+        min(95.0, max(5.0, expected)), abs=0.15)
 
 
 def test_prob_up_source_marks_sample_frequency_when_samples_exist():

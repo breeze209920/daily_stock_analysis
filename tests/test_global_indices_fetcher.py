@@ -4,8 +4,8 @@
 """
 
 from unittest.mock import MagicMock, patch
+
 import pandas as pd
-import pytest
 
 from data_provider.yfinance_fetcher import YfinanceFetcher
 from src.services.pre_market_service import _yf_snapshot

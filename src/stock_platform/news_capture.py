@@ -28,7 +28,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import Column, DateTime, Integer, String, Text, select, text as sa_text
+from sqlalchemy import Column, DateTime, Integer, String, Text, select
+from sqlalchemy import text as sa_text
 
 from src.stock_platform.models import utcnow_naive
 from src.stock_platform.sync_event_hub import SyncEvent, SyncEventHub

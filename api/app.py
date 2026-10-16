@@ -661,6 +661,16 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[NewStock] 新股识别与提醒调度启动失败: %s", exc)
 
+    # --- 公共池滚动预热：任何账户点开个股都能直接看到报告 ---
+    # 每 900s（可配）在**任务队列空闲**时补一批池子：候选取四价台账最新目标日的全量样本，
+    # 跳过仍新鲜的；队列忙则跳过，绝不与用户主动提交的分析抢 FIFO 队列。
+    try:
+        from src.services.pool_analysis_cache import start_background_scheduler as _start_pool_warmup
+
+        app.state.pool_analysis_scheduler_thread = _start_pool_warmup()
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[pool] 公共池预热调度启动失败: %s", exc)
+
     # --- 模拟量化交易：全自动操盘盯盘调度（交易时段内按间隔轮询已开启自动操盘的账户）---
     try:
         from src.sim_trading.scheduler import start_sim_scheduler
@@ -791,6 +801,30 @@ async def app_lifespan(app: FastAPI):
             logger.info("[DriftAlert] 预测漂移告警调度已启动")
     except Exception as exc:
         logger.warning("[DriftAlert] 预测漂移告警调度启动失败: %s", exc)
+
+    # --- 大盘天气 / 次日预报公共池的后台刷新 ---
+    # 全站共用一份快照（落 data/weather_pool.db）：读的人零计算，没人看的时候也在更新；
+    # 用户点「刷新」会把最新结果写回这一份，所有用户立刻看到同一份数据（2026-10-16 用户要求）。
+    try:
+        from api.v1.endpoints.weather import weather_pool_jobs
+        from src.services.weather_pool import start_weather_pool_scheduler
+
+        app.state.weather_pool_scheduler_thread = start_weather_pool_scheduler(weather_pool_jobs())
+        if app.state.weather_pool_scheduler_thread is not None:
+            logger.info("[WeatherPool] 大盘天气/次日预报公共池后台刷新已启动")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[WeatherPool] 公共池后台刷新启动失败: %s", exc)
+
+    # --- 盘中「动态四价」留痕的盘后闭环：回填当日实际 + 逐检查点精度汇总 ---
+    # 留痕只是原料，"回填+汇总"才是可读结论；靠人工想起来跑必然会断档（2026-10-16 收尾）。
+    try:
+        from src.services.intraday_four_price_ledger import start_verify_scheduler
+
+        app.state.intraday_ledger_scheduler_thread = start_verify_scheduler()
+        if app.state.intraday_ledger_scheduler_thread is not None:
+            logger.info("[intraday-ledger] 盘后自动回填/汇总已启动")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[intraday-ledger] 盘后闭环启动失败: %s", exc)
 
     # Initialize managers for Web node logic
     try:

@@ -3,9 +3,8 @@
 单元测试：分时主动订单流探测与标准波动扩散包络锥测试
 """
 
-import pandas as pd
 import numpy as np
-import pytest
+import pandas as pd
 
 from src.core.kline_predictor import KLinePredictor
 from src.services.quant.intraday_quant_engine import IntradayQuantEngine

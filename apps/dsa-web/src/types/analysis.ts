@@ -878,6 +878,13 @@ export interface StockBarItem {
   modelUsed?: string;
   industry?: string;
   marketPhaseSummary?: MarketPhaseSummary | null;
+  /**
+   * 公共池条目（本账户没有这条记录）：`id` 取负（池行 id 的相反数），
+   * 点开要走"读池"而不是 `/history/{id}`；卡面上也会标一个「公共池」角标。
+   */
+  poolOnly?: boolean;
+  /** 池条目的来源：user=别的账户分析完写回 / warmup=池预热 / backfill=历史回填 */
+  poolSource?: string | null;
 }
 
 export interface StockBarResponse {

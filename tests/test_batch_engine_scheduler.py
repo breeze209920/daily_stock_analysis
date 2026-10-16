@@ -5,8 +5,10 @@
 
 import unittest
 from unittest.mock import patch
-import pandas as pd
+
 import numpy as np
+import pandas as pd
+
 from src.core.batch_engine_scheduler import BatchEngineScheduler
 
 

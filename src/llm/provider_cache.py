@@ -8,9 +8,9 @@ import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
+from urllib.parse import urlparse
 
 from src.utils.data_processing import first_non_empty
-from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 

@@ -1,8 +1,10 @@
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from src.storage import Base, DatabaseManager, StrategyParams
+
 from src.repositories.strategy_params_repo import StrategyParamsRepo
+from src.storage import Base
+
 
 @pytest.fixture(autouse=True)
 def setup_db(monkeypatch):

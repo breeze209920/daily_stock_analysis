@@ -29,6 +29,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
+from src.utils.duckdb_read import open_duckdb_readonly
+
 logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -67,9 +69,8 @@ def _load_from_warehouse() -> Tuple[Dict[str, int], Dict[str, date]]:
         path = _warehouse_path()
         if not path.is_file():
             return {}, {}
-        import duckdb
 
-        con = duckdb.connect(str(path), read_only=True)
+        con = open_duckdb_readonly(str(path))
         try:
             return load_listing_elapsed_days(con), load_listing_dates(con)
         finally:

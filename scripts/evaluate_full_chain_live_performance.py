@@ -8,28 +8,26 @@
 3. 【预测 (Prediction)】：3D/5D 价格路径期望、标准波动扩散包络锥 (95% CI) 与信号主导一致性
 """
 
-import os
-import sys
 import json
 import logging
+import os
+import sys
 from datetime import datetime
-from pathlib import Path
-import pandas as pd
+
 import numpy as np
 
 sys.path.insert(0, os.path.abspath("."))
 
 from data_provider.base import DataFetcherManager
 from src.core.kline_predictor import KLinePredictor
-from src.services.market_scan_service import _yaogu_filter, _steady_filter, _dividend_filter, _score_single_df
-from src.services.pre_market_playbook_service import PreMarketPlaybookService
-from src.services.quant.quant_scoring_aggregator import QuantScoringAggregator
-from src.services.sparrow_service import SparrowService
+
 # 方向一致性 / 放量大阴线一票否决 与其余两处共用同一批纯函数，消除口径漂移
 from src.services.live_market_audit_service import (
     evaluate_direction_consistency,
     evaluate_dump_veto,
 )
+from src.services.market_scan_service import _dividend_filter, _score_single_df, _steady_filter, _yaogu_filter
+from src.services.pre_market_playbook_service import PreMarketPlaybookService
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("FullChainLiveEval")
@@ -64,8 +62,6 @@ def run_full_chain_evaluation():
     fetcher = DataFetcherManager()
     predictor = KLinePredictor()
     playbook_svc = PreMarketPlaybookService()
-    aggregator = QuantScoringAggregator()
-    sparrow_svc = SparrowService()
 
     # 1. 宏观定调
     pb = playbook_svc.generate_pre_market_playbook()
@@ -223,11 +219,11 @@ def run_full_chain_evaluation():
     with open(out_file, "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2, default=_json_serial)
 
-    logger.info(f"\n=======================================================")
+    logger.info("\n=======================================================")
     logger.info(f"🎯 全系统实盘【挑股-分析-预测】端到端综合准确性评估: 样本={total_eval}, 达标={passed_eval}, 准确率={accuracy_rate:.1f}%")
     logger.info(f"🛡️ 选股三轨池: 妖股={len(yaogu_picks)}, 稳涨={len(steady_picks)}, 红利防御={len(dividend_picks)}")
     logger.info(f"📁 评估基线文件已落盘: {out_file}")
-    logger.info(f"=======================================================")
+    logger.info("=======================================================")
     return summary
 
 if __name__ == "__main__":

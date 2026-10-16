@@ -28,6 +28,13 @@ from typing import Any, Dict, List, Optional
 # Add the project root to sys.path.
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+# 名称归一化与压缩格式由 src/data/stock_index_format.py 提供（本脚本与
+# generate_stock_index.py 共用一份，见该模块 docstring）。
+from src.data.stock_index_format import (  # noqa: E402
+    compress_index,
+    normalize_name_for_pinyin,
+)
+
 try:
     from pypinyin import Style, lazy_pinyin
     PYPINYIN_AVAILABLE = True
@@ -263,24 +270,6 @@ def generate_pinyin(name: str) -> tuple:
     except Exception as e:
         print(f"[Warning] Failed to generate pinyin for {name}: {e}")
         return (None, None)
-
-
-def normalize_name_for_pinyin(name: str) -> str:
-    """
-    Normalize stock name to avoid special prefixes and full-width characters polluting pinyin index
-
-    Args:
-        name: Original stock name
-
-    Returns:
-        Normalized name for pinyin generation
-    """
-    normalized = unicodedata.normalize('NFKC', name).strip()
-
-    # Strip common A-share prefixes while preserving the core name.
-    normalized = re.sub(r'^(?:\*?ST|N)+', '', normalized, flags=re.IGNORECASE)
-
-    return normalized.strip() or unicodedata.normalize('NFKC', name).strip()
 
 
 def normalize_stock_name_for_index(name: str, market: str) -> str:
@@ -591,33 +580,6 @@ def build_stock_index(stocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         })
 
     return index
-
-
-def compress_index(index: List[Dict[str, Any]]) -> List[List]:
-    """
-    压缩索引为数组格式以减少文件大小
-
-    Args:
-        index: 原始索引
-
-    Returns:
-        压缩后的索引
-    """
-    compressed = []
-    for item in index:
-        compressed.append([
-            item["canonicalCode"],
-            item["displayCode"],
-            item["nameZh"],
-            item.get("pinyinFull"),
-            item.get("pinyinAbbr"),
-            item.get("aliases", []),
-            item["market"],
-            item["assetType"],
-            item["active"],
-            item.get("popularity", 0),
-        ])
-    return compressed
 
 
 def main():

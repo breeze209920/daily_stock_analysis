@@ -4,8 +4,9 @@
 """
 
 import unittest
+
 from src.reports.local_narrative_generator import LocalNarrativeGenerator
-from src.stock_analyzer import TrendStatus, VolumeStatus, BuySignal, MACDStatus
+from src.stock_analyzer import BuySignal, MACDStatus, TrendStatus, VolumeStatus
 
 
 class DummyTrendResult:

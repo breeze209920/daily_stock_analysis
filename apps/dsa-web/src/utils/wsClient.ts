@@ -9,6 +9,8 @@ const MAX_RECONNECT_DELAY_MS = 30000;
 const CONNECT_TIMEOUT_MS = 15000;
 // 重试次数耗尽后的低频探测间隔（应对服务端短暂重启/网络恢复场景）
 const SLOW_PROBE_DELAY_MS = 60000;
+/** 未连上时暂存的出站消息上限（超出丢弃最旧的，避免长时间离线堆内存） */
+const MAX_OUTBOX = 50;
 
 class WSClient {
   private ws: WebSocket | null = null;
@@ -19,6 +21,17 @@ class WSClient {
   private isConnecting = false;
   private authRejected = false;
   private reconnectAttempts = 0;
+  /**
+   * 已表达过的个股订阅意图。
+   *
+   * 服务端的订阅表是**挂在连接上的**：连接一断就没了。原实现只在组件挂载时
+   * send 一次，所以任何一次重连（服务端重启、切网、弱网掉线）之后，推送就永久停了，
+   * 客户端只能靠各自的 HTTP 兜底轮询——面板看起来就"不刷新"了。这里记住意图，
+   * 每次（重）连成功补发一次。
+   */
+  private subscribedCodes: Set<string> = new Set();
+  /** 未连上时暂存的出站消息，连上后按序补发（否则慢网下第一条订阅就丢了） */
+  private outbox: string[] = [];
 
   constructor() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -85,6 +98,11 @@ class WSClient {
           window.clearTimeout(this.reconnectTimer);
           this.reconnectTimer = null;
         }
+        // 先恢复订阅意图（服务端订阅表已随旧连接消失），再补发暂存消息
+        if (this.subscribedCodes.size > 0) {
+          this.transmit({ type: 'subscribe_stock', codes: [...this.subscribedCodes] });
+        }
+        this.flushOutbox();
       };
 
       this.ws.onmessage = (event) => {
@@ -140,18 +158,34 @@ class WSClient {
     }, delay);
   }
 
+  /** 立即发送；未连上时返回 false（调用方决定是否入队） */
+  private transmit(message: any) {
+    if (this.ws?.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(JSON.stringify(message));
+    return true;
+  }
+
+  private flushOutbox() {
+    if (this.outbox.length === 0 || this.ws?.readyState !== WebSocket.OPEN) return;
+    const pending = this.outbox;
+    this.outbox = [];
+    pending.forEach((payload) => this.ws?.send(payload));
+  }
+
   send(message: any) {
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(message));
-    } else {
-      this.connect();
-      // Simple retry after connect
-      setTimeout(() => {
-        if (this.ws?.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify(message));
-        }
-      }, 1000);
+    const codes: unknown = message?.codes;
+    if (Array.isArray(codes)) {
+      if (message?.type === 'subscribe_stock') codes.forEach((c) => this.subscribedCodes.add(String(c)));
+      if (message?.type === 'unsubscribe_stock') codes.forEach((c) => this.subscribedCodes.delete(String(c)));
     }
+
+    if (this.transmit(message)) return;
+
+    // 未连上：入队 + 触发连接，由 onopen 统一补发（慢网下 1s 内连不上也不会丢订阅）
+    this.outbox.push(JSON.stringify(message));
+    if (this.outbox.length > MAX_OUTBOX) this.outbox.shift();
+    this.connect();
+    setTimeout(() => this.flushOutbox(), 1000);
   }
 
   subscribe(handler: MessageHandler) {

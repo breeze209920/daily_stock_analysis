@@ -1,7 +1,8 @@
 import logging
-from typing import Optional, Dict
+from typing import Dict
 
 from sqlalchemy import select
+
 from src.storage import DatabaseManager, StrategyParams
 
 logger = logging.getLogger(__name__)

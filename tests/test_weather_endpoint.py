@@ -2,8 +2,9 @@
 """天气端点与全球方向打通单元测试。"""
 
 import pytest
-from fastapi.testclient import TestClient
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 from api.v1.endpoints.weather import clear_weather_cache, router
 
 

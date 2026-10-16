@@ -20,7 +20,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -127,7 +126,11 @@ def best_k(samples: List[Dict[str, float]], field: str) -> Tuple[float, float]:
 def current_coefficients() -> Dict[str, float]:
     from src.services.quant.jiayi_composite_score import (
         NEXT_DAY_HIGH_SHRINK as HIGH,
+    )
+    from src.services.quant.jiayi_composite_score import (
         NEXT_DAY_LOW_SHRINK as LOW,
+    )
+    from src.services.quant.jiayi_composite_score import (
         _band_shrink,
     )
 

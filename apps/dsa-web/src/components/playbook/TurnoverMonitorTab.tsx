@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import useSWR from 'swr';
 import { Activity, TrendingUp, AlertTriangle, RefreshCw } from 'lucide-react';
-import { klineApi, type RealtimeQuote } from '../../api/kline';
+import type { RealtimeQuote } from '../../api/kline';
+import { useRealtimeQuotesBatch } from '../../hooks/useRealtimeQuote';
 import { useT0Store } from '../../stores/t0Store';
 
 // 换手率区间定义（与盯盘卡片口径一致）
@@ -31,26 +31,31 @@ export const TurnoverMonitorTab: React.FC = () => {
   const { t0Watchlist } = useT0Store();
   const [muteAlerts, setMuteAlerts] = useState(false);
 
-  // 与盯盘矩阵同链路：批量实时行情（3s 盘中轮询）
-  const { data, isLoading, mutate } = useSWR(
-    t0Watchlist.length > 0 ? ['playbook-turnover-quotes', t0Watchlist.join(',')] : null,
-    () => klineApi.getRealtimeQuotesBatch(t0Watchlist),
-    { refreshInterval: 3000, keepPreviousData: true },
-  );
+  // 与盯盘矩阵同一条链路：WS 推送 + 10s 兜底轮询（服务层行情缓存就是 10s TTL，
+  // 原先这里按 3s 打 HTTP，只是把同一份快照取回三遍）。
+  const enabled = t0Watchlist.length > 0;
+  const {
+    quotes,
+    isLoading,
+    error: quotesError,
+    refresh,
+  } = useRealtimeQuotesBatch(t0Watchlist, { enabled, keepQuotesWhenDisabled: true });
+
+  const items = useMemo(() => Array.from(quotes.values()), [quotes]);
 
   const byCategory = useMemo(() => {
     const buckets: Record<CategoryId, RealtimeQuote[]> = {
       ultra_high: [], high: [], medium: [], low: [], dead: [],
     };
-    (data?.items ?? []).forEach((q) => {
+    items.forEach((q) => {
       const cat = classify(q.turnoverRate);
       if (cat) buckets[cat].push(q);
     });
     return buckets;
-  }, [data]);
+  }, [items]);
 
   const total = t0Watchlist.length;
-  const covered = (data?.items ?? []).filter((q) => (q.turnoverRate ?? 0) > 0).length;
+  const covered = items.filter((q) => (q.turnoverRate ?? 0) > 0).length;
   const ultraHigh = byCategory.ultra_high.length;
 
   return (
@@ -71,6 +76,11 @@ export const TurnoverMonitorTab: React.FC = () => {
             <AlertTriangle className="h-3.5 w-3.5" /> {ultraHigh} 只换手异常
           </span>
         )}
+        {quotesError && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-500/15 text-rose-400">
+            <AlertTriangle className="h-3.5 w-3.5" /> 行情中断，正在重试
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <button
             type="button"
@@ -81,7 +91,7 @@ export const TurnoverMonitorTab: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => mutate()}
+            onClick={() => refresh()}
             className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs border border-[hsl(var(--border))] hover:border-[hsl(var(--primary))]/50 transition-colors"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} /> 刷新

@@ -1,9 +1,12 @@
 import os
 import unittest
+
 from fastapi.testclient import TestClient
+
 from api.app import create_app
 from src.config import Config
 from src.storage import DatabaseManager
+
 
 class ShadowTradingDockTestCase(unittest.TestCase):
     def setUp(self):

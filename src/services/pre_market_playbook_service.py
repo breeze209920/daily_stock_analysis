@@ -23,15 +23,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 from data_provider.a50_futures_fetcher import A50FuturesFetcher
-from src.core.trading_calendar import is_market_open
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +79,6 @@ class PreMarketPlaybookService:
         risk_posture = "neutral"
         posture_label = "中性震荡"
         transmission_channels = []
-        macro_summary = {}
 
         try:
             from src.services.pre_market_service import PreMarketAnalysisService
@@ -93,7 +89,6 @@ class PreMarketPlaybookService:
                 risk_posture = pm_data.get("risk_posture", "neutral")
                 posture_label = pm_data.get("posture_label", "中性")
                 transmission_channels = pm_data.get("transmission_channels", [])
-                macro_summary = pm_data.get("macro", {})
         except Exception as exc:
             logger.warning("[PlaybookService] 获取外围市场评分降级: %s", exc)
 
@@ -226,11 +221,11 @@ class PreMarketPlaybookService:
 
         # 4. 虚假试盘撤单拦截 (09:15-09:20高开而后快速撤单跳水)
         fake_bid_stocks = []
-        for l in tech_list + weight_list:
-            open_p = float(l.get("open_pct", 0.0))
-            cur_p = float(l.get("change_pct", 0.0))
+        for entry in tech_list + weight_list:
+            open_p = float(entry.get("open_pct", 0.0))
+            cur_p = float(entry.get("change_pct", 0.0))
             if open_p >= 2.0 and (open_p - cur_p) >= 2.0:
-                fake_bid_stocks.append(f"{l.get('name', l.get('code'))}(+{open_p:.1f}%→{cur_p:+.1f}%)")
+                fake_bid_stocks.append(f"{entry.get('name', entry.get('code'))}(+{open_p:.1f}%→{cur_p:+.1f}%)")
 
         if fake_bid_stocks:
             score -= min(len(fake_bid_stocks) * 8.0, 20.0)

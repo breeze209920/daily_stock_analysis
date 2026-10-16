@@ -4,8 +4,10 @@
 """
 
 import unittest
+
 import numpy as np
 import pandas as pd
+
 from src.core.ai_enhancement_orchestrator import AIEnhancementOrchestrator, SynergyMode
 from src.core.factors.factor_cache import FactorFeatureCache
 

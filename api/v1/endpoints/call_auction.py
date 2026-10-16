@@ -6,8 +6,9 @@
 """
 
 import logging
-from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException
 
 from api.v1.schemas.call_auction import (
     BatchCallAuctionRequest,

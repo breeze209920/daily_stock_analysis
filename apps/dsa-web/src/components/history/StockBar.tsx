@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { ScrollArea } from '../common';
+import { ScrollArea, Tooltip } from '../common';
 import { DashboardStateBlock } from '../dashboard';
 import { StockBarItemComponent } from './StockBarItem';
 import type { StockBarItem as StockBarItemType } from '../../types/analysis';
@@ -11,6 +11,7 @@ import { notification } from '../common';
 import { calcCES } from '../../utils/compositeSignal';
 import type { CESVerdict } from '../../utils/compositeSignal';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
+import { prefetchQuotes } from '../../utils/quotePrefetch';
 import { useT0Store } from '../../stores/t0Store';
 import { useAlertLogStore } from '../../stores/alertLogStore';
 import { TransactionLedgerModal } from '../lockedStocks/TransactionLedgerModal';
@@ -19,7 +20,7 @@ import { getStockPriceAlerts, removePriceAlert } from '../../hooks/usePriceAlert
 import { sendNotification } from '../../utils/notificationUtils';
 import useSWR from 'swr';
 import { LayoutGroup, motion } from 'framer-motion';
-import { RefreshCw, LayoutGrid, Filter, Briefcase, TrendingUp, Activity, TrendingDown, Clock, Newspaper, Sparkles, Zap, UsersRound, ArrowUpDown } from 'lucide-react';
+import { RefreshCw, LayoutGrid, Filter, Briefcase, TrendingUp, Activity, TrendingDown, Clock, Newspaper, Sparkles, Zap, UsersRound, ArrowUpDown, ChevronRight } from 'lucide-react';
 import { valueAssessmentApi, type ValueAssessment } from '../../api/valueAssessment';
 import { stocksApi, type EngineSignalItem } from '../../api/stocks';
 import {
@@ -106,6 +107,17 @@ const STOCK_BAR_SORTS: { key: StockBarSortMode; label: string; title: string; ba
 
 const FALLBACK_TAB_ORDER: StockBarTab[] = ['today', 'high', 'medium', 'low', 'pending', 'holdings', 'people', 'all'];
 
+/** 记录里的一条是否就是"这个入口标的"（先比 record id，再比代码） */
+function isSameBarEntry(
+  entry: { id?: number; code?: string } | null | undefined,
+  item: StockBarItemType | null | undefined,
+): boolean {
+  if (!entry || !item) return false;
+  if (entry.id != null && entry.id === item.id) return true;
+  const code = (entry.code || '').trim();
+  return code !== '' && !!item.stockCode && areStockCodesEquivalent(item.stockCode, code);
+}
+
 import { StockBarAlertLogs, type AlertLogItem } from './StockBarAlertLogs';
 import { StockBarLiveFilters } from './StockBarLiveFilters';
 import { StockBarEmptyGuide } from './StockBarEmptyGuide';
@@ -115,6 +127,15 @@ interface StockBarProps {
   isLoading: boolean;
   selectedStockCode?: string;
   selectedRecordId?: number;
+  /**
+   * 乐观态：刚点开、报告还没回来时的那只票（来自 store 的 consoleTarget）。
+   *
+   * 有它才能做到「点下去左边立刻有反应」——报告还在路上时，顶部固定卡就已经换成这只票、
+   * 列表里那张也带上「当前查看」标记；否则加载窗口里左边毫无动静，用户看到的是
+   * 「点了没动、加载完才跳一下」（2026-10-16 线上反馈）。
+   */
+  pendingRecordId?: number;
+  pendingStockCode?: string;
   onItemClick: (recordId: number) => void;
   onDeleteStock?: (stockCode: string) => Promise<void> | void;
   onReanalyzeStock?: (stockCode: string, stockName: string) => void;
@@ -137,6 +158,8 @@ export const StockBar: React.FC<StockBarProps> = ({
   isLoading,
   selectedStockCode,
   selectedRecordId,
+  pendingRecordId,
+  pendingStockCode,
   onItemClick,
   onDeleteStock,
   onReanalyzeStock,
@@ -1113,21 +1136,86 @@ export const StockBar: React.FC<StockBarProps> = ({
     if (ls) setLedgerTarget(ls);
   }, [lockedDetails]);
 
-  const renderBarItem = useCallback((item: StockBarItemType) => {
+  /**
+   * 「当前查看」在**列表里的那条记录**（乐观态优先）。
+   *
+   * 做成单一判定源：顶部固定卡（pinned slot）与列表里的箭头标记都用它，
+   * 免得两处各写一份 `selectedRecordId === item.id || selectedStockCode === code`，
+   * 乐观态一进场就一边标了、另一边没标。
+   */
+  const viewedBarItem = useMemo(() => {
+    const pendingCode = (pendingStockCode || '').trim();
+    const hasPending = pendingRecordId != null || pendingCode !== '';
+    const code = (hasPending ? pendingCode : (selectedStockCode || '')).trim();
+    const recordId = hasPending ? pendingRecordId : selectedRecordId;
+    if (!code && recordId == null) return null;
+    return (
+      items.find(
+        (it) =>
+          (recordId != null && recordId === it.id)
+          || (code !== '' && !!it.stockCode && areStockCodesEquivalent(it.stockCode, code)),
+      ) ?? null
+    );
+  }, [items, selectedStockCode, selectedRecordId, pendingRecordId, pendingStockCode]);
+
+  /**
+   * 用户在本「个股栏」里点过的最后一张卡。
+   *
+   * 用户 2026-10-16 定稿：**从个股栏自己点进去的就不吸顶**——卡就在手边，抽到顶部反而把列表弄乱；
+   * 从别处（T+0 矩阵、今日推荐、资讯信号、搜索、通知…）进来的，才把它抽到顶部固定卡，方便直接操作。
+   */
+  const [selfClickedEntry, setSelfClickedEntry] = useState<{ id: number; code: string } | null>(null);
+  const viewedIsSelfClicked = isSameBarEntry(selfClickedEntry, viewedBarItem);
+  const hoistViewed = !!viewedBarItem && !viewedIsSelfClicked;
+
+  /**
+   * 渲染一张个股卡。
+   *
+   * @param options.pinnedSlot `true` = 顶部固定卡那一份（**当前查看的唯一一份**：
+   *                           用户 2026-10-16 定稿「从列表抽出、只在顶部显示」）。
+   *                           它同时携带 `data-stock-bar-active` 与箭头，因为列表里已经没有副本。
+   */
+  const renderBarCard = useCallback((item: StockBarItemType, options?: { pinnedSlot?: boolean }) => {
     const code = item.stockCode || '';
     const isMarket = isMarketReview(code);
-    const isSelected = selectedRecordId === item.id || selectedStockCode === code;
+    const isSelected = viewedBarItem === item;
+    const pinnedSlot = options?.pinnedSlot === true;
 
     return (
       <motion.div
         layout
-        key={`${code}-${item.id}`}
-        className="flex items-start gap-2 group"
+        key={pinnedSlot ? `${code}-${item.id}-pinned` : `${code}-${item.id}`}
+        // 正在查看的那张卡：带上标记（测试/可见行预热都按它找），箭头指向右侧中控台
+        data-stock-bar-active={isSelected ? 'true' : undefined}
+        data-stock-bar-pinned-slot={pinnedSlot ? 'true' : undefined}
+        // 可见行预热：把"用户正在看的那几行"喂给行情预取（见 utils/quotePrefetch）
+        data-stock-bar-code={code || undefined}
+        className="group relative flex items-start gap-2"
       >
+        {isSelected && (
+          <Tooltip
+            content={isMarket ? '当前在右侧控制台查看：大盘复盘' : `当前在右侧控制台查看：${item.stockName || code}`}
+            side="right"
+            className="pointer-events-none absolute -right-1.5 top-1/2 z-20 -translate-y-1/2"
+          >
+            <span
+              data-testid="stock-bar-active-arrow"
+              role="img"
+              aria-label="当前在右侧控制台查看"
+              className="stock-bar-active-arrow inline-flex h-6 w-4 items-center justify-center rounded-r-md bg-primary text-primary-foreground ring-1 ring-primary/40"
+            >
+              <ChevronRight className="h-3.5 w-3.5" strokeWidth={3} />
+            </span>
+          </Tooltip>
+        )}
         <StockBarItemComponent
           item={item}
           isViewing={isSelected}
-          onClick={onItemClick}
+          // 记住"是本栏点的"：从个股栏自己点进去的卡不吸顶（见 viewedIsSelfClicked）
+          onClick={(recordId) => {
+            setSelfClickedEntry({ id: item.id, code });
+            onItemClick(recordId);
+          }}
           onDelete={onDeleteStock}
           onReanalyze={onReanalyzeStock}
           onLock={handleLockStock}
@@ -1158,8 +1246,7 @@ export const StockBar: React.FC<StockBarProps> = ({
       </motion.div>
     );
   }, [
-    selectedRecordId,
-    selectedStockCode,
+    viewedBarItem,
     onDeleteStock,
     isDeleting,
     onItemClick,
@@ -1185,6 +1272,17 @@ export const StockBar: React.FC<StockBarProps> = ({
     categories,
     fetchCategoryData,
   ]);
+
+  /**
+   * 列表里的一张卡：`renderBarCard` 的单参包装。
+   *
+   * 包装这一层的唯一理由是 `.map(renderBarItem)` —— 直接传 `renderBarCard` 会把
+   * 数组下标当成 `options` 传进去。
+   */
+  const renderBarItem = useCallback(
+    (item: StockBarItemType) => renderBarCard(item),
+    [renderBarCard],
+  );
 
   // ── 持仓特别关注：总览（只数 / 浮动盈亏合计） ──────────────────────
   const holdingItems = useMemo(() => {
@@ -1297,6 +1395,106 @@ export const StockBar: React.FC<StockBarProps> = ({
   const firstNonEmptyTab: StockBarTab = FALLBACK_TAB_ORDER.find((k) => tabCounts[k] > 0) ?? 'all';
   const effectiveTab: StockBarTab = tabChosen ? activeTab : firstNonEmptyTab;
 
+  // ── 「当前查看」的唯一来源 ─────────────────────────────────────────────────
+  // 优先 selectedReport（→ selectedStockCode / selectedRecordId），报告还没回来时用乐观态
+  // （pending*）。个股栏点击、T+0 矩阵、今日推荐、通知直达……入口不同但都落到同一只票。
+  //
+  // **个股栏自己不滚动、也不换页签**（用户 2026-10-16：个股栏不要滚动，只把卡片吸顶）：
+  // 当前查看的那张卡固定在个股栏顶部（pinned slot，见下面的渲染），列表只在用户手动滚时才动。
+  const rootRef = useRef<HTMLElement | null>(null);
+  const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+
+  /**
+   * 列表里要渲染的条目 = 原列表**去掉被抽到顶部固定卡的那一条**。
+   *
+   * 用户 2026-10-16 定稿：从个股栏**之外**进来的那只票「从列表抽出、只在顶部显示」——
+   * 同一只票不再出现两份卡；而从个股栏自己点进去的（`hoistViewed=false`）卡留在列表原位，
+   * 列表顺序与滚动位置一律不动。
+   * 组容器的 `length > 0` 判断与「空态」判断都必须用这里的数组，
+   * 否则会留下"有标题没内容"的空组（例如某档只有这一只票时）。
+   */
+  const listViews = useMemo(() => {
+    const hoisted = hoistViewed ? viewedBarItem : null;
+    const dropViewed = (list: StockBarItemType[]) =>
+      hoisted ? list.filter((it) => it !== hoisted) : list;
+    const nonMarket = categoryFilteredItems.filter((i) => !isMarketReview(i.stockCode));
+    const people = youziBarItems
+      .map((signal) => youziItemByCode.get(signal.code))
+      .filter((it): it is StockBarItemType => Boolean(it));
+    return {
+      market: dropViewed(sortedItems.filter((item) => isMarketReview(item.stockCode))),
+      all: dropViewed(nonMarket),
+      holdingsTab: dropViewed(categoryFilteredHoldingBarItems),
+      holdingsPanel: dropViewed(holdingBarItems),
+      high: dropViewed(tierSegments.groups.high),
+      medium: dropViewed(tierSegments.groups.medium),
+      low: dropViewed(tierSegments.groups.low),
+      pending: dropViewed(tierSegments.pending),
+      people: dropViewed(people),
+    };
+  }, [
+    hoistViewed,
+    viewedBarItem,
+    sortedItems,
+    categoryFilteredItems,
+    categoryFilteredHoldingBarItems,
+    holdingBarItems,
+    tierSegments,
+    youziBarItems,
+    youziItemByCode,
+    isMarketReview,
+  ]);
+
+  /**
+   * 「自选列表可见行」预热（2026-10-16 用户要求）：
+   * 把个股栏里**真正进入视口**的那几张卡喂给 `prefetchQuotes`——列表行本身由批量行情
+   * 轮询保持着热，但「不在批量集合里」的行（如资讯信号那张卡里的票）以及轮询暂停
+   * （页面隐藏）时，池内该票的行情就会过期；按可见行预热正好补这两处，
+   * 顺带把它们写回公共池给下一位访客用。
+   *
+   * 成本由 quotePrefetch 自己兜住：同码 30s 一次 + 在途去重 + 调用 silent + 失败静默。
+   */
+  useEffect(() => {
+    const host = scrollViewportRef.current;
+    if (!host || typeof IntersectionObserver === 'undefined') return;
+    // 一帧内合并：首屏一次性挂上十几张卡，只发一次批量预热请求
+    const pending = new Set<string>();
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      const codes = Array.from(pending);
+      pending.clear();
+      if (codes.length > 0) prefetchQuotes(codes);
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let added = false;
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const code = (entry.target as HTMLElement).dataset.stockBarCode;
+          if (code) {
+            pending.add(code);
+            added = true;
+          }
+        }
+        if (added && !frame) frame = window.requestAnimationFrame(flush);
+      },
+      { root: host, threshold: 0.01 },
+    );
+    // 卡片会随页签/筛选/数据刷新重建：DOM 一变就重新挂观察（对同一节点重复 observe 是幂等的）
+    const observeCards = () => {
+      host.querySelectorAll('[data-stock-bar-code]').forEach((el) => observer.observe(el));
+    };
+    observeCards();
+    const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(observeCards);
+    mutations?.observe(host, { childList: true, subtree: true });
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      mutations?.disconnect();
+      observer.disconnect();
+    };
+  }, []);
+
   // 资讯信号卡片点击：直达个股控制台详情（未分析则自动触发深度分析后定位控制台页眉）
   const handleNewsSelect = useCallback((code: string) => {
     if (onOpenStockConsole) {
@@ -1319,10 +1517,29 @@ export const StockBar: React.FC<StockBarProps> = ({
   }, [items, onItemClick, onAddStock, todayRecommendStocks]);
 
   return (
-    <aside className={`glass-card overflow-hidden flex flex-col transform-gpu ${className}`}>
+    <aside ref={rootRef} className={`glass-card overflow-hidden flex flex-col transform-gpu ${className}`}>
+      {/* 「当前查看」固定卡：钉在个股栏顶部、**不在滚动区里**（用户 2026-10-16 要求：
+          个股栏不要滚动，只把卡片吸顶）。这样无论列表滚到哪里、当前这只票在列表的什么位置，
+          它的卡片都一直在眼前——要标买入/做T/管理持仓时不用先去列表里把它翻出来。
+          **从个股栏自己点进去的不抽**（`hoistViewed`）：卡就在手边，抽走反而把列表弄乱。 */}
+      {hoistViewed && viewedBarItem ? (
+        <div
+          data-testid="stock-bar-pinned-slot"
+          className="shrink-0 border-b border-border/40 px-4 pb-2 pt-3"
+        >
+          <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-secondary-text select-none">
+            <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
+            当前查看
+          </div>
+          <div className="stock-bar-pinned-card p-0.5">
+            {renderBarCard(viewedBarItem, { pinnedSlot: true })}
+          </div>
+        </div>
+      ) : null}
       <ScrollArea
         viewportClassName="p-4"
         testId="home-stock-bar-scroll"
+        viewportRef={scrollViewportRef}
       >
         {/* 个股栏标题栏：标题 + 添加股票 + 状态提示 */}
         <div className="mb-3 flex items-center justify-between gap-2">
@@ -1528,7 +1745,7 @@ export const StockBar: React.FC<StockBarProps> = ({
               </div>
 
               {/* 大盘复盘置顶：作为列表首项，放在全部控制项之后（原先夹在筛选项与排序之间） */}
-              {sortedItems.filter((item) => isMarketReview(item.stockCode)).map(renderBarItem)}
+              {listViews.market.map(renderBarItem)}
 
               {/* 内容区 */}
               <div>
@@ -1560,7 +1777,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                               <span className="font-normal text-muted-text/60">· 预测计算中</span>
                             )}
                           </div>
-                          {categoryFilteredItems.filter((i) => !isMarketReview(i.stockCode)).map(renderBarItem)}
+                          {listViews.all.map(renderBarItem)}
                         </>
                       ) : sortMode === 'engine' ? (
                         /* 引擎评分视图：扁平化按评分降序（真正的「引擎优先」视角） */
@@ -1573,62 +1790,62 @@ export const StockBar: React.FC<StockBarProps> = ({
                               <span className="font-normal text-muted-text/60">· 信号加载中，缺失评分沉底</span>
                             )}
                           </div>
-                          {categoryFilteredItems.filter((i) => !isMarketReview(i.stockCode)).map(renderBarItem)}
+                          {listViews.all.map(renderBarItem)}
                         </>
                       ) : (
                         <>
                           {/* 持仓分组 */}
-                          {categoryFilteredHoldingBarItems.length > 0 && (
+                          {listViews.holdingsTab.length > 0 && (
                             <div className="space-y-1.5">
                               <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold text-amber-400">
-                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />💼 持仓 ({categoryFilteredHoldingBarItems.length})
+                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />💼 持仓 ({listViews.holdingsTab.length})
                                 {groupSignalSummary.holdings.stopWarnings > 0 && <span className="text-danger ml-1">· ⚠ {groupSignalSummary.holdings.stopWarnings} 触止损</span>}
                               </div>
-                              {categoryFilteredHoldingBarItems.map(renderBarItem)}
+                              {listViews.holdingsTab.map(renderBarItem)}
                             </div>
                           )}
                           {/* 高价值分组 */}
-                          {tierSegments.groups.high.length > 0 && (
+                          {listViews.high.length > 0 && (
                             <div className="space-y-1.5">
                               <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold text-emerald-400">
-                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />高价值 ({tierSegments.groups.high.length})
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />高价值 ({listViews.high.length})
                                 {groupSignalSummary.high.buyWindows > 0 && <span className="text-danger ml-1">· ⚡ {groupSignalSummary.high.buyWindows} 入场</span>}
                                 {groupSignalSummary.high.t0Signals > 0 && <span className="text-amber-400 ml-1">· 🔄 {groupSignalSummary.high.t0Signals} 做T</span>}
                               </div>
-                              {tierSegments.groups.high.map(renderBarItem)}
+                              {listViews.high.map(renderBarItem)}
                             </div>
                           )}
                           {/* 中等价值分组 */}
-                          {tierSegments.groups.medium.length > 0 && (
+                          {listViews.medium.length > 0 && (
                             <div className="space-y-1.5">
                               <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold text-amber-400/80">
-                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400/60" />中等价值 ({tierSegments.groups.medium.length})
+                                <span className="h-1.5 w-1.5 rounded-full bg-amber-400/60" />中等价值 ({listViews.medium.length})
                               </div>
-                              {tierSegments.groups.medium.map(renderBarItem)}
+                              {listViews.medium.map(renderBarItem)}
                             </div>
                           )}
                           {/* 低价值分组 */}
-                          {tierSegments.groups.low.length > 0 && (
+                          {listViews.low.length > 0 && (
                             <div className="space-y-1.5">
                               <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold text-red-400/80">
-                                <span className="h-1.5 w-1.5 rounded-full bg-red-400/60" />低价值 ({tierSegments.groups.low.length})
+                                <span className="h-1.5 w-1.5 rounded-full bg-red-400/60" />低价值 ({listViews.low.length})
                               </div>
-                              {tierSegments.groups.low.map(renderBarItem)}
+                              {listViews.low.map(renderBarItem)}
                             </div>
                           )}
                           {/* 待评估分组 */}
-                          {tierSegments.pending.length > 0 && (
+                          {listViews.pending.length > 0 && (
                             <div className="space-y-1.5 opacity-70">
                               <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold text-muted-text">
-                                <span className="h-1.5 w-1.5 rounded-full bg-muted-text/50" />待评估 ({tierSegments.pending.length})
+                                <span className="h-1.5 w-1.5 rounded-full bg-muted-text/50" />待评估 ({listViews.pending.length})
                               </div>
-                              {tierSegments.pending.map(renderBarItem)}
+                              {listViews.pending.map(renderBarItem)}
                             </div>
                           )}
                         </>
                       )}
                       {/* 空态 */}
-                      {categoryFilteredItems.filter(i => !isMarketReview(i.stockCode)).length === 0 && (
+                      {listViews.all.length === 0 && (
                         <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">暂无监控个股，请在上方搜索添加。</div>
                       )}
                     </div>
@@ -1838,9 +2055,9 @@ export const StockBar: React.FC<StockBarProps> = ({
                       )}
                     </div>
                   )}
-                  {holdingBarItems.length > 0 ? (
+                  {listViews.holdingsPanel.length > 0 ? (
                     <div className="space-y-1.5">
-                      {holdingBarItems.map(renderBarItem)}
+                      {listViews.holdingsPanel.map(renderBarItem)}
                     </div>
                   ) : (
                     <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">
@@ -1849,7 +2066,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                         : '暂无持仓个股。点击个股卡片上的「标记买入」后，将在这里展示成本与浮盈亏。'}
                     </div>
                   )}
-                  {holdingBarItems.length > 0 && holdingItems.length > holdingBarItems.length && (
+                  {listViews.holdingsPanel.length > 0 && holdingItems.length > holdingBarItems.length && (
                     <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-1 text-center text-[9px] leading-snug text-muted-text">
                       另有 {holdingItems.length - holdingBarItems.length} 只持仓未加入个股栏，可在上方「添加」中搜索加入。
                     </div>
@@ -1882,12 +2099,9 @@ export const StockBar: React.FC<StockBarProps> = ({
                       聚合龙虎榜席位、牛散与私募披露，展示增减持、保有量与首次/最近入场线索；未披露不代表未持有。
                     </p>
                   </div>
-                  {youziBarItems.length > 0 ? (
+                  {listViews.people.length > 0 ? (
                     <div className="space-y-1.5">
-                      {youziBarItems
-                        .map((signal) => youziItemByCode.get(signal.code))
-                        .filter((item): item is StockBarItemType => Boolean(item))
-                        .map(renderBarItem)}
+                      {listViews.people.map(renderBarItem)}
                     </div>
                   ) : (
                     <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">
@@ -1909,7 +2123,7 @@ export const StockBar: React.FC<StockBarProps> = ({
                     <span className={`h-1.5 w-1.5 rounded-full ${TIER_SEGMENT_META[effectiveTab].dot}`} />
                     {TIER_SEGMENT_META[effectiveTab].label}
                     <span className="font-normal text-muted-text">
-                      {TIER_SEGMENT_META[effectiveTab].hint} ({tierSegments.groups[effectiveTab].length})
+                      {TIER_SEGMENT_META[effectiveTab].hint} ({listViews[effectiveTab].length})
                     </span>
                   </div>
                   {/* 该分组实时信号摘要 */}
@@ -1927,8 +2141,8 @@ export const StockBar: React.FC<StockBarProps> = ({
                     </div>
                   )}
                   <div className="mt-1 space-y-1.5">
-                    {tierSegments.groups[effectiveTab].length > 0 ? (
-                      tierSegments.groups[effectiveTab].map(renderBarItem)
+                    {listViews[effectiveTab].length > 0 ? (
+                      listViews[effectiveTab].map(renderBarItem)
                     ) : (
                       <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">
                         暂无{TIER_SEGMENT_META[effectiveTab].label}个股。点击上方「评估」或等待每日评估窗口后自动归入。
@@ -1949,11 +2163,11 @@ export const StockBar: React.FC<StockBarProps> = ({
                   <div className="flex items-center gap-1.5 px-1 py-0.5 text-[10px] font-bold text-muted-text select-none">
                     <span className="h-1.5 w-1.5 rounded-full bg-muted-text/50" />
                     待评估标的
-                    <span className="font-normal text-muted-text">({tierSegments.pending.length})</span>
+                    <span className="font-normal text-muted-text">({listViews.pending.length})</span>
                   </div>
                   <div className="mt-1 space-y-1.5 opacity-70">
-                    {tierSegments.pending.length > 0 ? (
-                      tierSegments.pending.map(renderBarItem)
+                    {listViews.pending.length > 0 ? (
+                      listViews.pending.map(renderBarItem)
                     ) : (
                       <div className="rounded-lg border border-border/40 bg-surface/30 px-2 py-2 text-center text-[10px] text-muted-text">
                         暂无待评估标的，所有个股均已获得最新评级。

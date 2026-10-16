@@ -27,7 +27,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, time as dtime
+from datetime import datetime
+from datetime import time as dtime
 from typing import Any, Dict, List, Optional
 
 try:
@@ -149,7 +150,6 @@ class CallAuctionService:
             quote_data: 实时行情数据（用于推算与兜底，可选）
         """
         now = datetime.now(_BEIJING_TZ) if _BEIJING_TZ else datetime.now()
-        now_str = now.strftime("%Y-%m-%d %H:%M:%S")
         is_live_auction = dtime(9, 15) <= now.time() <= dtime(9, 25)
         data_source = "unavailable"
         is_fallback = True

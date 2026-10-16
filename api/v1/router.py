@@ -27,6 +27,7 @@ from api.v1.endpoints import (
     health,
     history,
     internal_stock_members,
+    intraday,
     jiayi_score,
     kline,
     kronos_ledger,
@@ -35,29 +36,30 @@ from api.v1.endpoints import (
     market_watch,
     new_stocks,
     news,
-    news_link,
     news_capture,
+    news_link,
     notepad,
     notifications,
     platform_activity,
     platform_auth,
-    platform_events,
-    platform_favorites,
-    platform_settings,
     platform_backtests,
     platform_brokers,
     platform_credentials,
+    platform_events,
+    platform_favorites,
     platform_fundamentals,
     platform_instruments,
     platform_market_data,
     platform_orders,
     platform_runtime,
+    platform_settings,
     platform_strategies,
     platform_sync,
     platform_universes,
     platform_users,
     platform_watchlist,
     playbook,
+    pool_analysis,
     portfolio,
     portfolio_exposure,
     pre_market,
@@ -106,6 +108,12 @@ router.include_router(
     platform_events.router,
     prefix="/platform/events",
     tags=["Platform Events"],
+)
+
+router.include_router(
+    pool_analysis.router,
+    prefix="/pool",
+    tags=["Pool Analysis"],
 )
 
 router.include_router(
@@ -345,6 +353,12 @@ router.include_router(
     stocks.router,
     prefix="/stocks",
     tags=["Stocks"]
+)
+
+router.include_router(
+    intraday.router,
+    prefix="/intraday",
+    tags=["Intraday Quant"],
 )
 
 router.include_router(

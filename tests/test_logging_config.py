@@ -5,7 +5,7 @@ import logging
 
 import pytest
 
-from src.logging_config import LITELLM_LOGGERS, setup_logging
+from src.logging_config import DEFAULT_QUIET_LOGGERS, LITELLM_LOGGERS, setup_logging
 
 
 @pytest.fixture(autouse=True)
@@ -16,6 +16,10 @@ def restore_logging_state():
     original_litellm_levels = {
         logger_name: logging.getLogger(logger_name).level
         for logger_name in LITELLM_LOGGERS
+    }
+    original_noisy_levels = {
+        logger_name: logging.getLogger(logger_name).level
+        for logger_name in DEFAULT_QUIET_LOGGERS
     }
 
     yield
@@ -30,6 +34,19 @@ def restore_logging_state():
 
     for logger_name, level in original_litellm_levels.items():
         logging.getLogger(logger_name).setLevel(level)
+
+    for logger_name, level in original_noisy_levels.items():
+        logging.getLogger(logger_name).setLevel(level)
+
+
+def test_third_party_debug_noise_is_pinned_to_warning(tmp_path):
+    """第三方库的 DEBUG 记录要在产生前就被挡掉（线上热点栈里就有 pymongo DEBUG → Loki）。"""
+    setup_logging(log_prefix="stock_analysis", log_dir=str(tmp_path), debug=True)
+
+    for logger_name in DEFAULT_QUIET_LOGGERS:
+        assert logging.getLogger(logger_name).level == logging.WARNING, logger_name
+    # 自家 logger 不受影响：debug/INFO 仍按根 logger（DEBUG）放行
+    assert logging.getLogger("src.services.kline_service").isEnabledFor(logging.DEBUG)
 
 
 def _read_debug_log(log_dir) -> str:

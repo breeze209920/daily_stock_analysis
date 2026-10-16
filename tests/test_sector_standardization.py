@@ -3,7 +3,6 @@
 板块标准化与多维加权综合指标测试
 """
 
-import pytest
 from src.services.sector_standardization_service import (
     SectorStandardizationService,
     get_sector_standardization_service,

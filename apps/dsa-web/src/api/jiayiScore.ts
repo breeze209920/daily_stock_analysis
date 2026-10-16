@@ -57,17 +57,150 @@ export interface JiayiLiveDynamic {
 }
 
 /** 当天涨跌预判（以动态预估收盘对昨收的偏离为准；不是固定预测） */
+/** 「四价强弱榜」的一行：预测四价 + 预期涨跌幅（口径见后端 ledger_four_price_rank） */
+export interface FourPriceRankItem {
+  stockCode: string;
+  stockName: string | null;
+  anchorClose: number | null;
+  expectedClose: number | null;
+  /** 预期涨跌幅（%）= (预测收盘 − 锚定价) / 锚定价 */
+  expectedPct: number | null;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  amplitudePct: number | null;
+  probUp: number | null;
+  /** engine（确定性引擎档）/ kronos（面板档，实测 MAPE 4.9%、包住率 38%）/ None */
+  engineTier: string | null;
+  targetDate: string | null;
+  predictedAt: string | null;
+  /** 已有实际值时的事后偏差（历史目标日才有） */
+  devClosePct?: number | null;
+  devHighPct?: number | null;
+  devLowPct?: number | null;
+}
+
+export type FourPriceSelfCheckLevel = 'ok' | 'warn' | 'fail';
+
+export interface FourPriceSelfCheckItem {
+  key: string;
+  /** 检查项名称（样本量 / 写入时序 / 新鲜度 / 写入跨度 / 归一化行 / 字段完整性 / 价格合理性 / 极值分布 / 档位构成） */
+  label: string;
+  level: FourPriceSelfCheckLevel;
+  /** 可读细节（含具体数字，便于人工核对） */
+  detail: string;
+}
+
+/**
+ * 样本 / 台账自检（后端算好回传，前端只展示，不另算一套口径）。
+ *
+ * 存在的意义：榜单口径是"每只票只取最新一次写入 + 剔除不可用行"，一旦某次全量只跑了一半、
+ * 混了隔夜批次或字段大量缺失，排名照样会输出（只是悄悄不可信）。这里把前置条件逐条量化。
+ */
+export interface FourPriceSelfCheck {
+  status: FourPriceSelfCheckLevel;
+  checkedAt: string;
+  summary: string;
+  cohortSize: number;
+  rawRows: number;
+  usableRows: number;
+  prevTargetDate: string | null;
+  prevCohortSize: number | null;
+  checks: FourPriceSelfCheckItem[];
+}
+
+export interface FourPriceRank {
+  targetDate: string | null;
+  asOf: string | null;
+  /** 参与排名的标的数（同名重复写入只算最新一次） */
+  cohortSize: number;
+  gainers: FourPriceRankItem[];
+  losers: FourPriceRankItem[];
+  caliber?: string;
+  error?: string;
+  /** 样本 / 台账自检结果 */
+  selfCheck?: FourPriceSelfCheck | null;
+}
+
+/**
+ * 「四价强弱榜」：从生产台账里取四价最优涨幅 / 最差跌幅前 N。
+ *
+ * 榜单名固定为「四价强弱榜」（替代原先通用的"台账选股"）。数据只读台账，
+ * 每只票只取最新一次写入；默认取台账最新目标日，可显式传 targetDate 回看。
+ */
+export const getFourPriceRank = async (
+  params: { targetDate?: string; limit?: number } = {},
+): Promise<FourPriceRank> => {
+  const { data } = await apiClient.get('/api/v1/jiayi-score/four-price-rank', {
+    params: {
+      ...(params.targetDate ? { target_date: params.targetDate } : {}),
+      ...(params.limit ? { limit: params.limit } : {}),
+    },
+    silent: true,
+  });
+  // 后端返回 snake_case（`stock_code` / `expected_pct` …），与其它端点一致走 toCamelCase
+  // —— 漏了这一步，榜单里每行的 `stockCode/expectedPct` 都会是 undefined（静默空榜）。
+  return toCamelCase<FourPriceRank>(data);
+};
+
 export interface JiayiTodayBias {
   label: 'up' | 'down' | 'flat' | 'unknown';
   changePct: number | null;
   strength: 'strong' | 'weak' | null;
   basis: string | null;
   note: string | null;
+  /** 剩余时段波动（%，随机游走口径）：给「预估涨跌」一个量级，而不是只有一个点估计 */
+  sigmaRemainingPct?: number | null;
+  /** 「收在昨收之上」的正态近似概率（0~1）；缺剩余波动时不给（不是 0.5 兜底） */
+  upProbability?: number | null;
+  /** 预估收盘的 ±1σ 区间 [低, 高] */
+  closeBand?: [number, number] | null;
+  /** 概率/波动的口径说明 */
+  uncertaintyNote?: string | null;
+}
+
+/**
+ * 当日四价的**实时预测**（随行情刷新）——与「收盘后生成、当天不再变」的固定预测是两回事。
+ *
+ * 口径：开盘=集合竞价结果（已确定）；最高/最低=以固定预测的当日振幅为基准、按剩余时段
+ * 波动空间从现价向两侧铺开并与已实现极值取包络（收盘时收敛到实际值）；收盘=动态预估。
+ */
+export interface JiayiDynamicForecast {
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  /** 剩余时段的波动空间（价位单位；收盘后为 null） */
+  remainingExtent: number | null;
+  /** 当日振幅估计（= 全天最高−最低的预期值）；盘前退回固定区间宽度 */
+  amplitude?: number | null;
+  /** intraday = 用当日已实现振幅按进度外推；fixed_band = 盘前借用固定区间量级；none = 都没有 */
+  amplitudeSource?: 'intraday' | 'fixed_band' | 'none' | string;
+  /** 现价相对固定预测区间的位置：inside / above / below（跑出区间时只作对照） */
+  breakout?: { position?: string | null; note?: string | null } | null;
+  /** 连续竞价进度 0~1 */
+  progress: number;
+  /** remaining_vol = 按剩余时段收缩；closed = 已收盘取实际；last_only = 缺区间退化为已实现极值 */
+  method: string;
+  closed: boolean;
+  /** 每格的口径说明（后端给，前端只展示，避免两处各写一套算法解释） */
+  caliber: { open: string; high: string; low: string; close: string };
+}
+
+/** 动态预测四价 vs 固定预测的偏离（%） */
+export interface JiayiDynamicCompare {
+  openPct: number | null;
+  highPct: number | null;
+  lowPct: number | null;
+  closePct: number | null;
+  comparable: boolean;
 }
 
 /** 固定预测 × 实时动态的对照（仅在两者同交易日时给出数值） */
 export interface JiayiLiveCompare {
   comparable: boolean;
+  openPct: number | null;
   highPct: number | null;
   lowPct: number | null;
   lastPct: number | null;
@@ -92,6 +225,10 @@ export interface JiayiLiveMonitor {
   dynamic: JiayiLiveDynamic;
   todayBias: JiayiTodayBias;
   compare: JiayiLiveCompare;
+  /** 当日四价的实时预测（随行情刷新） */
+  dynamicForecast?: JiayiDynamicForecast;
+  /** 动态预测四价 vs 固定预测的偏离 */
+  dynamicCompare?: JiayiDynamicCompare;
   warnings: JiayiLiveWarning[];
 }
 
@@ -362,6 +499,42 @@ export function inlineScoreToItem(
 const normalizeCodes = (codes: string[]): string[] =>
   Array.from(new Set(codes.map((code) => String(code || '').trim()).filter(Boolean)));
 
+/**
+ * 调用方**正在展示**的那组固定预测四价（含所锚定的前收盘与预测交易日）。
+ *
+ * 传它的意义：卡片上方的固定预测可能来自详情页那一轮推理而不是评分快照，
+ * 动态行若固定读快照，同一张卡就会出现两组预测数字、偏差还算在读者看不到的那组数上。
+ * 由调用方把自己显示的那组交给后端，偏差/区间/突破判定就与卡片同源。
+ */
+export interface JiayiLiveReference {
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  close?: number | null;
+  prevClose?: number | null;
+  /** 这组四价预测的交易日（YYYY-MM-DD），用于判定能否与实时行情对照 */
+  targetDate?: string | null;
+}
+
+/** 只把「真有值」的字段发出去：缺的项不发，后端据此知道哪几项无从对照，不会拿别处的数补位 */
+const liveReferenceParams = (
+  reference?: JiayiLiveReference | null,
+): Record<string, number | string> => {
+  const params: Record<string, number | string> = {};
+  if (!reference) return params;
+  const putPrice = (key: string, value?: number | null) => {
+    if (typeof value === 'number' && Number.isFinite(value)) params[key] = value;
+  };
+  putPrice('ref_open', reference.open);
+  putPrice('ref_high', reference.high);
+  putPrice('ref_low', reference.low);
+  putPrice('ref_close', reference.close);
+  putPrice('ref_prev_close', reference.prevClose);
+  const target = typeof reference.targetDate === 'string' ? reference.targetDate.trim() : '';
+  if (target) params.ref_target_date = target.slice(0, 10);
+  return params;
+};
+
 export const jiayiScoreApi = {
   /** 按代码批量取综合评分；codes 为空时不发请求，直接返回空结果 */
   async getStocks(codes: string[]): Promise<JiayiScoreLookup> {
@@ -404,14 +577,20 @@ export const jiayiScoreApi = {
    * 与 `getStocks` 的关键差异：返回值里除固定预测外，还有**当前交易日**的实时高/低/最新，
    * 以及两者的偏差、区间位置与风险提示。是否可比（预测目标日 == 实时交易日）由后端判定，
    * 前端只负责区分展示，不做二次推断。
+   *
+   * `reference` 传「本卡片正在展示的那组固定预测四价」时，后端的偏差与风险提示即以它为准——
+   * 保证同一张卡上的预测数字只有一组。
    */
-  async getLiveMonitor(codes: string[]): Promise<JiayiLiveMonitorResult> {
+  async getLiveMonitor(
+    codes: string[],
+    reference?: JiayiLiveReference | null,
+  ): Promise<JiayiLiveMonitorResult> {
     const wanted = normalizeCodes(codes);
     if (wanted.length === 0) {
       return { items: [], missing: [], fetchedAt: null };
     }
     const response = await apiClient.get<Record<string, unknown>>(`${BASE}/live`, {
-      params: { codes: wanted.join(',') },
+      params: { codes: wanted.join(','), ...liveReferenceParams(reference) },
       silent: true,
     });
     const parsed = toCamelCase<{

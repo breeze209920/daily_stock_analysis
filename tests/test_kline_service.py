@@ -29,12 +29,81 @@ class FakeQuote:
 
 
 @pytest.fixture(autouse=True)
+def _isolated_pool_db(tmp_path, monkeypatch):
+    """把公共池钉到临时库：本文件的行情桩件会被池回填补写成真行情，
+    若指向真实池库就会**污染生产/本地池**（2026-10-16 盘查：池优先分支其实从未生效，
+    正是修好之后才发现测试把 mock 价 1500 写进了真池）。"""
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "pool.db"))
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _clear_cache():
     with kline_service._realtime_cache_lock:
         kline_service._realtime_cache.clear()
+    with kline_service._pool_backfill_lock:
+        kline_service._pool_backfill_last.clear()
     yield
     with kline_service._realtime_cache_lock:
         kline_service._realtime_cache.clear()
+    with kline_service._pool_backfill_lock:
+        kline_service._pool_backfill_last.clear()
+
+
+def test_stock_pool_backfill_is_throttled_per_code(monkeypatch):
+    """回填节流：同一只股票在窗口内只写一次股票池（WS 每 5s 一轮不该变成 5s 一次写）。"""
+    import time as _time
+
+    from src.services import stock_pool
+
+    upserts = []
+    monkeypatch.setattr(
+        stock_pool,
+        "upsert_stock",
+        lambda code, **kwargs: upserts.append(code),
+    )
+    monkeypatch.setattr("data_provider.base.DataFetcherManager", lambda: _FakeManager())
+    # 关掉 10s 行情缓存，确保每次都真的走到回填判断
+    monkeypatch.setattr(kline_service, "_REALTIME_CACHE_TTL", 0.0)
+
+    kline_service.fetch_realtime_quote("600519")
+    deadline = _time.monotonic() + 2.0
+    while not upserts and _time.monotonic() < deadline:
+        _time.sleep(0.02)
+    assert upserts == ["600519"]
+
+    # 窗口内再取两次：都不该再回填
+    kline_service.fetch_realtime_quote("600519")
+    kline_service.fetch_realtime_quote("600519")
+    _time.sleep(0.2)
+    assert upserts == ["600519"]
+
+    # 另一只股票不受影响（节流是 per-code 的）
+    kline_service.fetch_realtime_quote("000001")
+    deadline = _time.monotonic() + 2.0
+    while len(upserts) < 2 and _time.monotonic() < deadline:
+        _time.sleep(0.02)
+    assert upserts == ["600519", "000001"]
+
+
+def test_stock_pool_backfill_can_be_disabled(monkeypatch):
+    """POOL_BACKFILL_MIN_INTERVAL_S<=0 时退回"每次都回填"（保留回滚开关）。"""
+    from src.services import stock_pool
+
+    upserts = []
+    monkeypatch.setattr(stock_pool, "upsert_stock", lambda code, **kwargs: upserts.append(code))
+    monkeypatch.setattr(kline_service, "_POOL_BACKFILL_MIN_INTERVAL_S", 0.0)
+
+    assert kline_service._should_backfill_stock_pool("600519") is True
+    assert kline_service._should_backfill_stock_pool("600519") is True
+
+
+class _FakeManager:
+    def get_realtime_quote(self, code):
+        return FakeQuote(code)
+
+    def close(self):
+        pass
 
 
 def test_fetch_realtime_quote_maps_unified_quote(monkeypatch):

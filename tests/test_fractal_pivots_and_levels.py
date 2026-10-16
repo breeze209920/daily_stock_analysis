@@ -3,9 +3,8 @@
 单元测试：KLinePredictor 威廉分形支撑/压力位提取与 MA60 锚定
 """
 
-import pandas as pd
 import numpy as np
-import pytest
+import pandas as pd
 
 from src.core.kline_predictor import KLinePredictor
 

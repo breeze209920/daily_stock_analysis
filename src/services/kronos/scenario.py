@@ -24,7 +24,6 @@ import pandas as pd
 
 from src.utils.data_processing import safe_float
 
-
 _SENTIMENT_BASE = {
     "up": 0.30,
     "down": 0.30,

@@ -4,6 +4,7 @@ import {
   Layers,
   RefreshCw,
   Sliders,
+  Sunrise,
 } from 'lucide-react';
 import type { SectorRankings } from '../../types/analysis';
 import { SectorHeatmap } from './SectorHeatmap';
@@ -19,6 +20,10 @@ export interface SystemControlCenterProps {
   isRefreshing?: boolean;
   /** 导航到运行配置 / 工作流 */
   onNavigateWorkflows?: () => void;
+  /** 打开「开盘前研判」模块：作为核心操作组的第一格，排在「运行配置」之前 */
+  onOpenPreMarket?: () => void;
+  /** 「开盘前研判」当前是否已激活（按下态描边） */
+  preMarketActive?: boolean;
   /** 板块热力数据 */
   marketSectors?: SectorRankings | null;
   /** 自定义外层样式 */
@@ -32,6 +37,8 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
   onRefreshAll,
   isRefreshing = false,
   onNavigateWorkflows,
+  onOpenPreMarket,
+  preMarketActive = false,
   marketSectors,
   className = '',
 }) => {
@@ -52,7 +59,11 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
   const spinning = isRefreshing || refreshSpin;
 
   return (
-    <div className={`flex flex-col gap-2 w-full sm:min-w-[260px] sm:pl-2 ${className}`}>
+    <div
+      className={`flex flex-col gap-2 w-full sm:pl-2 ${
+        onOpenPreMarket ? 'sm:min-w-[330px]' : 'sm:min-w-[260px]'
+      } ${className}`}
+    >
       {/* ── 标题与系统状态行 ── */}
       <div className="flex items-center justify-between text-xs font-semibold text-muted-text">
         <div className="flex items-center gap-1.5">
@@ -95,8 +106,24 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
         </div>
       </div>
 
-      {/* ── 核心操作按钮组（移动端自适应等宽） ── */}
-      <div className="grid grid-cols-2 gap-1.5">
+      {/* ── 核心操作按钮组（移动端自适应等宽）；「开盘前研判」排在「运行配置」之前 ── */}
+      <div className={`grid gap-1.5 ${onOpenPreMarket ? 'grid-cols-3' : 'grid-cols-2'}`}>
+        {onOpenPreMarket ? (
+          <button
+            type="button"
+            onClick={onOpenPreMarket}
+            aria-pressed={preMarketActive}
+            data-testid="weather-row-pre-market-entry"
+            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-xl border text-[11px] font-semibold transition-all text-center group shadow-sm sm:text-xs ${
+              preMarketActive
+                ? 'border-primary/60 bg-primary/10 text-primary'
+                : 'border-border/50 bg-surface/70 text-foreground hover:border-primary/40 hover:bg-surface/90 hover:text-primary'
+            }`}
+          >
+            <Sunrise className="w-3.5 h-3.5 shrink-0 text-amber-400 transition-transform group-hover:scale-110" />
+            <span className="whitespace-nowrap">开盘前研判</span>
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={onNavigateWorkflows}

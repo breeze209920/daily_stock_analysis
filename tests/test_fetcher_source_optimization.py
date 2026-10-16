@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Regression tests for fetcher routing and optional-source pruning."""
 
+import datetime
 import sys
 import unittest
 from types import SimpleNamespace
@@ -20,6 +21,74 @@ from data_provider.base import (
     DataFetchError,
 )
 from data_provider.realtime_types import RealtimeSource, UnifiedRealtimeQuote
+
+
+class _EquityProviderStub:
+    def __init__(self, name: str, *, markets=("cn",), result=None, error=None):
+        self.name = name
+        self.markets = markets
+        self.is_local_source = False
+        self._result = result
+        self._error = error
+        self.calls = 0
+
+    def fetch(self):
+        self.calls += 1
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
+class EquityFallbackSourceHealthTest(unittest.TestCase):
+    """第二条取数链（EquityMarketDataService）必须并入主链同一套熔断 / 节流状态。"""
+
+    def _service(self, providers):
+        from data_provider.equity.service import EquityMarketDataService
+
+        service = EquityMarketDataService.__new__(EquityMarketDataService)
+        service.providers = list(providers)
+        return service
+
+    def _run(self, service):
+        return service._fallback(
+            market="cn",
+            symbol="000001",
+            timeframe="1D",
+            operation="kline",
+            call=lambda provider: provider.fetch(),
+            persist=False,
+        )
+
+    def test_repeated_failures_trip_shared_breaker_then_skip_source(self):
+        from data_provider.equity.base import EquityDataError
+
+        DataFetcherManager.reset_daily_source_health()
+        try:
+            bad = _EquityProviderStub("BadEquityProvider", error=RuntimeError("boom"))
+            service = self._service([bad])
+
+            for _ in range(10):
+                with self.assertRaises(EquityDataError):
+                    self._run(service)
+
+            self.assertFalse(DataFetcherManager._is_daily_source_available(bad, "cn"))
+
+            with self.assertRaises(EquityDataError) as ctx:
+                self._run(service)
+            self.assertIn("CircuitOpen", str(ctx.exception))
+        finally:
+            DataFetcherManager.reset_daily_source_health()
+
+    def test_success_records_health_and_returns_value(self):
+        DataFetcherManager.reset_daily_source_health()
+        try:
+            good = _EquityProviderStub("GoodEquityProvider", result=["bar"])
+            service = self._service([good])
+
+            self.assertEqual(self._run(service), ["bar"])
+            self.assertTrue(DataFetcherManager._is_daily_source_available(good, "cn"))
+        finally:
+            DataFetcherManager.reset_daily_source_health()
 
 
 class _StubFetcher:
@@ -429,6 +498,111 @@ class TestFetcherSourceOptimization(unittest.TestCase):
             fresh.get_daily_data.assert_called_once()
         finally:
             DataFetcherManager.reset_daily_source_health()
+
+    def _stale_today_manager(self):
+        """构造「单源只到 T-1、目标是今天」的 manager，返回 (manager, today)。"""
+        today = datetime.date.today()
+        stale = MagicMock()
+        stale.name = "WarehouseFetcher"
+        stale.priority = 0
+        stale_rows = _make_daily_rows(20)
+        stale_rows["date"] = pd.to_datetime(
+            [pd.Timestamp(today) - pd.Timedelta(days=offset) for offset in range(20, 0, -1)]
+        )
+        stale.get_daily_data.return_value = stale_rows
+        stale._calculate_indicators.side_effect = lambda frame: frame
+        return DataFetcherManager(fetchers=[stale]), today
+
+    def _request_end_date_today(self, manager, today):
+        with patch("src.core.trading_calendar.is_market_open", return_value=True):
+            return manager.get_daily_data(
+                "000001",
+                start_date=(today - datetime.timedelta(days=40)).strftime("%Y-%m-%d"),
+                end_date=today.strftime("%Y-%m-%d"),
+                require_end_date=True,
+            )
+
+    @patch("src.config.get_config")
+    def test_stale_source_is_aligned_with_realtime_quote_before_cutoff_check(self, mock_get_config):
+        """滞后到 T-1 的源应先被实时行情补出当日那一根，再判覆盖度。
+
+        回归：覆盖度判定原先排在「实时注入」之前，warehouse_fetcher 这类「只到 T-1、
+        靠 manager 用实时行情补齐当日」的源会在走到对齐分支之前就被 continue 掉。
+        """
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, )
+        DataFetcherManager.reset_daily_source_health()
+        try:
+            manager, today = self._stale_today_manager()
+            manager.get_realtime_quote = MagicMock(return_value=_make_quote("000001"))
+
+            df, source = self._request_end_date_today(manager, today)
+
+            self.assertEqual(source, "WarehouseFetcher")
+            self.assertEqual(pd.to_datetime(df["date"]).max().date(), today)
+        finally:
+            DataFetcherManager.reset_daily_source_health()
+
+    @patch("src.config.get_config")
+    def test_stale_source_without_realtime_quote_still_fails_cutoff(self, mock_get_config):
+        """补不出当日那一根时，滞后源仍须判失败——覆盖度契约不得被削弱。"""
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, )
+        DataFetcherManager.reset_daily_source_health()
+        try:
+            manager, today = self._stale_today_manager()
+            manager.get_realtime_quote = MagicMock(return_value=None)
+
+            with self.assertRaises(DataFetchError):
+                self._request_end_date_today(manager, today)
+        finally:
+            DataFetcherManager.reset_daily_source_health()
+
+    @patch("src.config.get_config")
+    def test_daily_source_shortfalls_are_recorded_in_diagnostics(self, mock_get_config):
+        """行数不足与截止日不足都要留下 provider 诊断（原先两条分支静默 continue，无任何记账）。"""
+        from src.services.run_diagnostics import (
+            activate_run_diagnostic_context,
+            current_diagnostic_snapshot,
+            reset_run_diagnostic_context,
+        )
+
+        mock_get_config.return_value = SimpleNamespace(enable_eastmoney_patch=False, )
+        DataFetcherManager.reset_daily_source_health()
+        token = activate_run_diagnostic_context(
+            trace_id="trace-daily",
+            task_id="task-daily",
+            query_id="query-daily",
+            stock_code="000001",
+            trigger_source="api",
+        )
+        try:
+            short = MagicMock()
+            short.name = "ShortRowsFetcher"
+            short.priority = 0
+            short.get_daily_data.return_value = _make_daily_rows(1)
+
+            DataFetcherManager(fetchers=[short]).get_daily_data(
+                "000001",
+                start_date="2026-05-01",
+                end_date="2026-05-08",
+                min_rows=5,
+            )
+
+            manager, today = self._stale_today_manager()
+            manager.get_realtime_quote = MagicMock(return_value=None)
+            with self.assertRaises(DataFetchError):
+                self._request_end_date_today(manager, today)
+
+            error_types = [
+                run["error_type"]
+                for run in current_diagnostic_snapshot()["provider_runs"]
+                if not run["success"]
+            ]
+        finally:
+            reset_run_diagnostic_context(token)
+            DataFetcherManager.reset_daily_source_health()
+
+        self.assertIn("insufficient_rows", error_types)
+        self.assertIn("stale_cutoff", error_types)
 
     @patch("src.config.get_config")
     def test_bulk_mode_uses_high_threshold_breaker(self, mock_get_config):

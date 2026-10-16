@@ -324,6 +324,25 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             </span>
           </div>
         )}
+
+        {/* 实时动态行（本交易日分支同样要有）：卡片走「本交易日」这条路径时（今天尚未收盘，
+            下一秒日预测按设计被拦截），**实时动态 + 动态四价预测更该在这里出现**——
+            它对照的就是本卡上方这组「本交易日预测四价」，而不是那份还没生成的次日预测。
+            2026-10-16 用户反馈「下面还没生效」正是缺了这一段：此前该分支提前 return，
+            实时动态行只写在正常分支里，盘中根本渲染不出来。 */}
+        {stockCode ? (
+          <NextDayLiveMonitor
+            stockCode={stockCode}
+            referencePrediction={{
+              open: todayOpen,
+              high: todayHigh,
+              low: todayLow,
+              close: todayClose,
+              prevClose: todayRef,
+              targetDate: todayPrediction?.targetDate ?? null,
+            }}
+          />
+        ) : null}
       </div>
     );
   }
@@ -581,7 +600,21 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
 
           {/* ── 带 B：实时动态（当前交易日的运行高/低/最新，随行情刷新）──
               与固定预测严格区分：口径、数据源、刷新节奏都不同，且目标是「预测 vs 实际」的对照提醒。 */}
-          {stockCode ? <NextDayLiveMonitor stockCode={stockCode} summary={summary} /> : null}
+          {/* 对照值＝本卡上方正在显示的这组固定预测四价（含锚定前收盘与预测日）：
+              偏差与风险提示由后端按同一组数计算，同一张卡上只会有一组预测数字。 */}
+          {stockCode ? (
+            <NextDayLiveMonitor
+              stockCode={stockCode}
+              referencePrediction={{
+                open: openVal,
+                high: highVal,
+                low: lowVal,
+                close: closeVal,
+                prevClose: lastClose,
+                targetDate: nextTradingDate,
+              }}
+            />
+          ) : null}
 
           {/* ── 带 C：脚注（置信度 / 预测区间 / 高波动提示）；口径、融合、硬风险已收进「详情」──
               降级为小字，不与上面三层争视觉。 */}

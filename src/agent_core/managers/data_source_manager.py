@@ -20,8 +20,6 @@
 import logging
 from typing import Any, Dict, List, Optional, Tuple, Type
 
-from src.agent_core.base import BaseManager
-from src.agent_core.settings import settings
 from src.agent_core.adapters import (
     AKShareAdapter,
     AsyncDataSourceAdapter,
@@ -29,6 +27,8 @@ from src.agent_core.adapters import (
     TushareAdapter,
 )
 from src.agent_core.adapters.dsa_adapter import DSAFetcherAdapter
+from src.agent_core.base import BaseManager
+from src.agent_core.settings import settings
 
 logger = logging.getLogger(__name__)
 

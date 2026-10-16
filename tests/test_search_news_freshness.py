@@ -164,6 +164,39 @@ class SearchNewsFreshnessTestCase(unittest.TestCase):
         p1.search.assert_called_once()
         p2.search.assert_called_once()
 
+    def test_provider_leaking_exception_does_not_abort_cascade(self) -> None:
+        """单个引擎「泄漏异常」只应算该引擎失败，不得中断后续引擎。
+
+        回归：原先 provider.search 抛出的异常会被 raise 冒泡出 search_stock_news
+        （该函数 3618 的 try 只有 finally、没有 except），使「无可用新闻」变成异常，
+        而其他引擎失败时是返回 success=False 后继续级联 —— 同一种结果两种出口语义。
+        """
+        today = datetime.now().date().isoformat()
+        service = SearchService(
+            bocha_keys=["dummy_key"],
+            searxng_public_instances_enabled=False,
+            news_max_age_days=3,
+            news_strategy_profile="short",
+        )
+        broken = SimpleNamespace(
+            is_available=True,
+            name="BrokenProvider",
+            search=MagicMock(side_effect=RuntimeError("provider blew up")),
+        )
+        good = SimpleNamespace(
+            is_available=True,
+            name="GoodProvider",
+            search=MagicMock(return_value=_response([_result("fresh", today)])),
+        )
+        service._providers = [broken, good]
+
+        resp = service.search_stock_news("600519", "贵州茅台", max_results=3)
+
+        self.assertTrue(resp.success)
+        self.assertEqual([r.title for r in resp.results], ["fresh"])
+        broken.search.assert_called_once()
+        good.search.assert_called_once()
+
     def test_search_stock_news_records_provider_diagnostics_for_fallback(self) -> None:
         """News search provider attempts should appear in run-flow diagnostics."""
         today = datetime.now().date()

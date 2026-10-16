@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Activity, ChevronDown, ChevronUp } from 'lucide-react';
 
 import type { NextDayForecast } from '../../api/weather';
+import { Tooltip } from '../common';
 
 interface NextDayMarketForecastProps {
   forecast: NextDayForecast | null;
@@ -138,12 +139,11 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
           </span>
         ) : (
           <>
-            <span
-              className={`px-1.5 py-[2px] rounded-md border text-[10px] font-semibold ${chipClass(directionTone)}`}
-              title={`综合分 ${num(direction.composite_score, 2)}｜置信度 ${direction.confidence}`}
-            >
-              {`方向 ${DIRECTION_TEXT[direction.label] ?? direction.label_cn}`}
-            </span>
+            <Tooltip content={`综合分 ${num(direction.composite_score, 2)}｜置信度 ${direction.confidence}`}>
+              <span className={`px-1.5 py-[2px] rounded-md border text-[10px] font-semibold ${chipClass(directionTone)}`}>
+                {`方向 ${DIRECTION_TEXT[direction.label] ?? direction.label_cn}`}
+              </span>
+            </Tooltip>
             {/* 综合分直接显示：原先只写在 hover 的 title 里，不展开就看不到；格式与依据区分项分值一致 */}
             <span className="text-[10px] font-mono text-muted-text" data-testid="composite-score">
               {direction.composite_score === null || direction.composite_score === undefined
@@ -169,30 +169,32 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
 
         {!degraded && (
           <>
-            <span
-              className={`px-1.5 py-[2px] rounded-md border text-[10px] font-medium ${chipClass(volumeTone)}`}
-              title={volume.evidence.join('；')}
-            >
-              {`量能 ${volume.regime ?? '--'} ${
-                volume.expected_change_pct === null || volume.expected_change_pct === undefined
-                  ? ''
-                  : `${volume.expected_change_pct > 0 ? '+' : ''}${num(volume.expected_change_pct, 1)}%`
-              }`.trim()}
-            </span>
-            <span className="px-1.5 py-[2px] rounded-md border border-border/30 bg-surface/40 text-[10px] text-foreground" title={capital.evidence.join('；')}>
-              {`资金 ${capital.label}`}
-            </span>
-            <span className="px-1.5 py-[2px] rounded-md border border-border/30 bg-surface/40 text-[10px] text-foreground" title={sentiment.evidence.join('；')}>
-              {`情绪 ${sentiment.label.replace(/^情绪/, '')}`}
-            </span>
+            <Tooltip content={volume.evidence.join('；')}>
+              <span className={`px-1.5 py-[2px] rounded-md border text-[10px] font-medium ${chipClass(volumeTone)}`}>
+                {`量能 ${volume.regime ?? '--'} ${
+                  volume.expected_change_pct === null || volume.expected_change_pct === undefined
+                    ? ''
+                    : `${volume.expected_change_pct > 0 ? '+' : ''}${num(volume.expected_change_pct, 1)}%`
+                }`.trim()}
+              </span>
+            </Tooltip>
+            <Tooltip content={capital.evidence.join('；')}>
+              <span className="px-1.5 py-[2px] rounded-md border border-border/30 bg-surface/40 text-[10px] text-foreground">
+                {`资金 ${capital.label}`}
+              </span>
+            </Tooltip>
+            <Tooltip content={sentiment.evidence.join('；')}>
+              <span className="px-1.5 py-[2px] rounded-md border border-border/30 bg-surface/40 text-[10px] text-foreground">
+                {`情绪 ${sentiment.label.replace(/^情绪/, '')}`}
+              </span>
+            </Tooltip>
           </>
         )}
 
-        <span
-          className="ml-auto flex items-center gap-1 text-[10px] text-muted-text font-mono"
-          title={support.notes.join('；') || undefined}
-        >
-          {`${support.available_dimensions}/${support.total_dimensions}`}
+        {/* ml-auto 必须留在 Tooltip 的触发壳上（它才是 flex 子项），否则右侧对齐会失效 */}
+        <Tooltip content={support.notes.join('；') || undefined} className="ml-auto">
+          <span className="flex items-center gap-1 text-[10px] text-muted-text font-mono">
+            {`${support.available_dimensions}/${support.total_dimensions}`}
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
@@ -202,7 +204,8 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
           >
             {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
           </button>
-        </span>
+          </span>
+        </Tooltip>
       </div>
 
       {loading && <span className="text-[10px] text-muted-text/60">更新中…</span>}
@@ -212,25 +215,27 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
           {forecast.explain.summary && <span className="text-foreground">{forecast.explain.summary}</span>}
           {/* 每行：分值 / 维度 / 权重×贡献 / 证据（悬停看来源与数据时间）；按贡献绝对值从大到小 */}
           {evidenceLines.map((line) => (
-            <span
-              key={line.key}
-              className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5"
-              title={`${line.source}${line.asOf ? ` · ${line.asOf}` : ''}`}
-            >
-              <span className={`w-9 shrink-0 text-right font-mono font-semibold ${(line.score ?? 0) > 0 ? 'text-red-500' : (line.score ?? 0) < 0 ? 'text-green-500' : ''}`}>
-                {line.score === null ? '--' : `${line.score > 0 ? '+' : ''}${line.score.toFixed(2)}`}
+            <Tooltip key={line.key} content={`${line.source}${line.asOf ? ` · ${line.asOf}` : ''}`} className="flex">
+              <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                <span className={`w-9 shrink-0 text-right font-mono font-semibold ${(line.score ?? 0) > 0 ? 'text-red-500' : (line.score ?? 0) < 0 ? 'text-green-500' : ''}`}>
+                  {line.score === null ? '--' : `${line.score > 0 ? '+' : ''}${line.score.toFixed(2)}`}
+                </span>
+                <span className="w-[4.5rem] shrink-0 text-muted-text/70">
+                  {line.label}
+                  {line.status === 'partial' && (
+                    <Tooltip content="部分数据源可用，权重已按可用子源归一并相应降低">
+                      <span className="text-amber-400/70">·部分</span>
+                    </Tooltip>
+                  )}
+                </span>
+                <Tooltip content="权重 × 对综合分的贡献">
+                  <span className="shrink-0 font-mono text-muted-text/45">
+                    {`${line.weight.toFixed(2)}×${line.contribution >= 0 ? '+' : ''}${line.contribution.toFixed(3)}`}
+                  </span>
+                </Tooltip>
+                <span className="min-w-0 flex-1">{line.text}</span>
               </span>
-              <span className="w-[4.5rem] shrink-0 text-muted-text/70">
-                {line.label}
-                {line.status === 'partial' && (
-                  <span className="text-amber-400/70" title="部分数据源可用，权重已按可用子源归一并相应降低">·部分</span>
-                )}
-              </span>
-              <span className="shrink-0 font-mono text-muted-text/45" title="权重 × 对综合分的贡献">
-                {`${line.weight.toFixed(2)}×${line.contribution >= 0 ? '+' : ''}${line.contribution.toFixed(3)}`}
-              </span>
-              <span className="min-w-0 flex-1">{line.text}</span>
-            </span>
+            </Tooltip>
           ))}
           {forecast.explain.risks.map((risk) => (
             <span key={risk} className="text-amber-400/80">{risk}</span>

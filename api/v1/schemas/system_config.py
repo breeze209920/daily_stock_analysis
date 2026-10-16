@@ -217,6 +217,11 @@ class UpdateSystemConfigResponse(BaseModel):
     reload_triggered: bool
     updated_keys: List[str]
     warnings: List[str] = Field(default_factory=list)
+    # 「要求了重载但失败」与「调用方本来就不要重载」原先都表现为 reload_triggered=False，
+    # 客户端无法区分；reload_error 非空即表示前者。success 的语义仍是「是否已写入 .env」。
+    reload_error: Optional[str] = None
+    # 重载后按 validate_structured() 复核出的 error 级问题（写入本身已成功，此处仅暴露风险）。
+    reload_issues: List[Dict[str, str]] = Field(default_factory=list)
 
 
 class ValidateSystemConfigRequest(BaseModel):

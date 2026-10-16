@@ -1,0 +1,344 @@
+# -*- coding: utf-8 -*-
+"""「四价强弱榜」：从生产台账里挑出四价最优涨幅 / 最差跌幅的标的（只读）。
+
+口径（写死在这里，避免前端另算一套）
+    · 数据源：`data/kronos_next_day_ledger.db → next_day_forecasts`（**只读**，与全量四价同源）；
+    · 目标交易日：默认取台账里**最新的 target_date**（可显式指定，用于回看）；
+    · 同一只票可能有多次写入（盘中重算）→ **每只票只取 `MAX(predicted_at)` 那一行**，
+      避免拿旧批次的价格去排名；
+    · 涨幅 = `(pred_close − anchor_close) / anchor_close × 100`（用**已校准**的 pred_close）；
+    · 过滤：`anchor_close > 0`、`pred_close > 0`、`unavailable_reason IS NULL`；
+    · 输出：涨幅前 N 与跌幅前 N（默认 5），每行带开/高/低/收、振幅、概率、目标日与写入时间，
+      若已有实际值则附 `dev_*`（让榜单**自带事后可核验**的偏差）。
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_LIMIT = 5
+
+# Sample / ledger self-check thresholds (see _self_check docstring).
+MIN_COHORT_ABS = 4000
+COHORT_MOM_WARN_RATIO = 0.9
+FRESH_OK_HOURS = 36.0
+FRESH_WARN_HOURS = 72.0
+WRITE_SPAN_WARN_HOURS = 12.0
+PROB_MISSING_WARN = 0.20
+PROB_MISSING_FAIL = 0.40
+AMP_MISSING_WARN = 0.05
+AMP_MISSING_FAIL = 0.20
+LOW_PRICE_WARN = 0.01
+LOW_PRICE_FAIL = 0.03
+EXTREME_WARN = 0.005
+
+
+def _ledger_path() -> Path:
+    import os
+
+    override = os.getenv("KRONOS_NEXT_DAY_LEDGER_PATH")
+    if override:
+        return Path(override)
+    from src.services.kronos.next_day_ledger import ledger_db_path
+
+    return Path(ledger_db_path())
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _row_to_item(row: sqlite3.Row) -> Dict[str, Any]:
+    anchor = float(row["anchor_close"] or 0.0)
+    pred_close = float(row["pred_close"] or 0.0)
+    expected_pct = round((pred_close - anchor) / anchor * 100.0, 2) if anchor > 0 else None
+
+    def _f(name: str) -> Optional[float]:
+        value = row[name] if name in row.keys() else None
+        return round(float(value), 3) if isinstance(value, (int, float)) else None
+
+    return {
+        "stock_code": str(row["stock_code"]),
+        "stock_name": row["stock_name"],
+        "anchor_close": round(anchor, 3) if anchor else None,
+        "expected_close": round(pred_close, 3) if pred_close else None,
+        "expected_pct": expected_pct,
+        "open": _f("pred_open"), "high": _f("pred_high"),
+        "low": _f("pred_low"), "close": _f("pred_close"),
+        "amplitude_pct": _f("model_raw_amplitude_pct"),
+        "prob_up": _f("prob_up"),
+        "engine_tier": row["engine_tier"],
+        "target_date": row["target_date"],
+        "predicted_at": row["predicted_at"],
+        # 已经有实际值的（历史目标日）→ 顺手给出事后偏差，榜单自带核验
+        "dev_close_pct": _f("dev_close_pct"),
+        "dev_high_pct": _f("dev_high_pct"),
+        "dev_low_pct": _f("dev_low_pct"),
+    }
+
+
+def _parse_at(value: Any) -> Optional[datetime]:
+    """解析台账里的 predicted_at（"2026-10-16T20:31:00" 或空格分隔）。"""
+    text = str(value or "").strip()
+    if not text:
+        return None
+
+    try:
+        return datetime.fromisoformat(text.replace("T", " ")[:19])
+    except ValueError:
+        return None
+
+
+def _now() -> datetime:
+    """当前时间（**服务器本地时间**）。
+
+    对齐口径：台账的 ``predicted_at`` 是写入侧用本地时间写的（实测 2026-10-16T15:00→19:42，
+    与服务器 CST 时钟一致），所以新鲜度/跨度必须按本地时间比；用 UTC 会比出"-6 小时前"这种
+    负数（2026-10-16 首次上线时踩到）。抽成函数同时便于用例冻结时间。
+    """
+    return datetime.now()
+
+
+def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
+    """样本 / 台账自检：把"这张榜凭什么可信"逐条量化回传。
+
+    为什么需要：本榜口径是"每只票只取最新一次写入 + 剔除不可用行"。若某次全量写入只跑了一半、
+    混进隔夜批次、或字段大量缺失，排名照样会输出（只是悄悄不可信）。这里把前置条件写死在
+    服务端（面板不另算一套），逐条给出 ok / warn / fail 与可读细节。
+    """
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS raw_rows,
+               COUNT(DISTINCT stock_code) AS codes,
+               MIN(predicted_at) AS first_at,
+               MAX(predicted_at) AS last_at,
+               SUM(CASE WHEN unavailable_reason IS NOT NULL THEN 1 ELSE 0 END) AS unavailable,
+               SUM(CASE WHEN unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0
+                        THEN 1 ELSE 0 END) AS usable,
+               SUM(CASE WHEN unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0
+                        AND prob_up IS NULL THEN 1 ELSE 0 END) AS missing_prob,
+               SUM(CASE WHEN unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0
+                        AND model_raw_amplitude_pct IS NULL THEN 1 ELSE 0 END) AS missing_amp,
+               SUM(CASE WHEN unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0
+                        AND anchor_close < 1 THEN 1 ELSE 0 END) AS low_price,
+               SUM(CASE WHEN unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0
+                        AND ABS((pred_close - anchor_close) / anchor_close * 100.0) > 20
+                        THEN 1 ELSE 0 END) AS extreme,
+               SUM(CASE WHEN engine_tier = 'engine' AND unavailable_reason IS NULL
+                        AND anchor_close > 0 AND pred_close > 0 THEN 1 ELSE 0 END) AS tier_engine,
+               SUM(CASE WHEN engine_tier = 'kronos' AND unavailable_reason IS NULL
+                        AND anchor_close > 0 AND pred_close > 0 THEN 1 ELSE 0 END) AS tier_kronos
+               , SUM(CASE WHEN engine_tier = 'kronos' AND unavailable_reason IS NULL
+                          AND anchor_close > 0 AND pred_close > 0 AND prob_up IS NULL THEN 1 ELSE 0 END) AS kronos_missing_prob
+               , SUM(CASE WHEN engine_tier = 'kronos' AND unavailable_reason IS NULL
+                          AND anchor_close > 0 AND pred_close > 0
+                          AND model_raw_amplitude_pct IS NULL THEN 1 ELSE 0 END) AS kronos_missing_amp
+        FROM next_day_forecasts WHERE target_date = ?
+        """,
+        (target_date,),
+    ).fetchone()
+
+    prev = conn.execute(
+        "SELECT MAX(target_date) AS d FROM next_day_forecasts WHERE target_date < ?",
+        (target_date,),
+    ).fetchone()
+    prev_date = prev["d"] if prev else None
+    prev_cohort = None
+    if prev_date:
+        prev_cohort = conn.execute(
+            """SELECT COUNT(DISTINCT stock_code) AS c FROM next_day_forecasts
+               WHERE target_date = ? AND unavailable_reason IS NULL
+                 AND anchor_close > 0 AND pred_close > 0""",
+            (prev_date,),
+        ).fetchone()["c"]
+
+    codes = int(row["codes"] or 0)
+    raw_rows = int(row["raw_rows"] or 0)
+    usable = int(row["usable"] or 0)
+    checks: List[Dict[str, Any]] = []
+
+    def add(key: str, label: str, level: str, detail: str) -> None:
+        checks.append({"key": key, "label": label, "level": level, "detail": detail})
+
+    # 1) 样本量
+    if codes <= 0:
+        add("cohort", "样本量", "fail", "该目标日没有任何台账行")
+    elif codes < MIN_COHORT_ABS:
+        add("cohort", "样本量", "fail", f"{codes} 只，低于下限 {MIN_COHORT_ABS}（本次写入明显不全）")
+    elif prev_cohort and codes < prev_cohort * COHORT_MOM_WARN_RATIO:
+        add("cohort", "样本量", "warn",
+            f"{codes} 只，比上一目标日 {prev_date} 的 {prev_cohort} 只少 "
+            f"{round((1 - codes / prev_cohort) * 100)}%")
+    else:
+        extra = f"，上一目标日 {prev_date} 为 {prev_cohort} 只" if prev_cohort else ""
+        add("cohort", "样本量", "ok", f"{codes} 只{extra}")
+
+    # 2) 写入时序（最新写入必须早于目标日）
+    last_at = _parse_at(row["last_at"])
+    first_at = _parse_at(row["first_at"])
+    if last_at is None or first_at is None:
+        add("sequence", "写入时序", "warn", "台账缺少 predicted_at，无法判断批次时序")
+    elif str(last_at.date()) >= str(target_date):
+        add("sequence", "写入时序", "fail",
+            f"最新写入 {last_at.date()} 不早于目标日 {target_date}，批次可能已过期")
+    else:
+        add("sequence", "写入时序", "ok",
+            f"写入 {first_at.date()} → {last_at.date()}，早于目标日 {target_date}")
+
+    # 3) 新鲜度（距现在多久）
+    hours = (_now() - last_at).total_seconds() / 3600.0 if last_at else None
+    if hours is None:
+        add("freshness", "新鲜度", "warn", "无写入时间")
+    elif hours <= FRESH_OK_HOURS:
+        add("freshness", "新鲜度", "ok", f"最新写入距现在 {hours:.1f} 小时")
+    elif hours <= FRESH_WARN_HOURS:
+        add("freshness", "新鲜度", "warn", f"最新写入已 {hours:.1f} 小时前，请注意是否已刷新")
+    else:
+        add("freshness", "新鲜度", "fail", f"最新写入已 {hours:.1f} 小时前，台账可能未刷新")
+
+    # 4) 写入跨度（混批次嫌疑）
+    if last_at and first_at:
+        span = (last_at - first_at).total_seconds() / 3600.0
+        if span > WRITE_SPAN_WARN_HOURS:
+            add("span", "写入跨度", "warn",
+                f"同一目标日写入跨度 {span:.1f} 小时（> {WRITE_SPAN_WARN_HOURS:.0f}h，疑似混了多批次）")
+        else:
+            add("span", "写入跨度", "ok", f"写入跨度 {span:.1f} 小时")
+
+    # 5) 归一化行（重复写入比例，纯信息）
+    dup_pct = round((raw_rows - codes) / codes * 100, 1) if codes else 0.0
+    add("dedupe", "归一化行", "ok",
+        f"原始 {raw_rows} 行 → 去重 {codes} 只（同一票盘中重算 {dup_pct}%）；"
+        f"有效 {usable} 行，剔除不可用 {int(row['unavailable'] or 0)} 行")
+
+    # 6) 字段完整性
+    # 口径要点（2026-10-16 实测校正）：`prob_up` / `model_raw_amplitude_pct` 只有**面板档(kronos)**
+    # 会写（实测 kronos 97/97 全有、fallback 11/11 全有），而引擎档 5265 只**按设计不写**这两项。
+    # 所以缺失率必须在"应该有的那一档"里算，否则每天都会误报 98% 缺失。
+    tier_engine_n = int(row["tier_engine"] or 0)
+    tier_kronos_n = int(row["tier_kronos"] or 0)
+    if usable <= 0:
+        add("fields", "字段完整性", "fail", "没有可用行，无法统计字段缺失")
+    elif tier_kronos_n <= 0:
+        add("fields", "字段完整性", "warn",
+            f"本轮没有面板档(kronos)行，概率/振幅无从核验；引擎档 {tier_engine_n} 只按设计不写这两项")
+    else:
+        prob_missing = int(row["kronos_missing_prob"] or 0) / tier_kronos_n
+        amp_missing = int(row["kronos_missing_amp"] or 0) / tier_kronos_n
+        worst = max(prob_missing / PROB_MISSING_FAIL, amp_missing / AMP_MISSING_FAIL)
+        if worst >= 1:
+            level = "fail"
+        elif prob_missing > PROB_MISSING_WARN or amp_missing > AMP_MISSING_WARN:
+            level = "warn"
+        else:
+            level = "ok"
+        engine_note = (
+            f"；引擎档 {tier_engine_n} 只按设计不写这两项（占比 {tier_engine_n / usable * 100:.0f}%）"
+            if tier_engine_n else ""
+        )
+        add("fields", "字段完整性", level,
+            f"面板档(kronos) {tier_kronos_n} 只：概率缺失 {prob_missing * 100:.1f}%、"
+            f"振幅缺失 {amp_missing * 100:.1f}%{engine_note}")
+
+    # 7) 价格合理性
+    if usable > 0:
+        low_ratio = int(row["low_price"] or 0) / usable
+        extreme_ratio = int(row["extreme"] or 0) / usable
+        low_level = "fail" if low_ratio > LOW_PRICE_FAIL else ("warn" if low_ratio > LOW_PRICE_WARN else "ok")
+        add("price", "价格合理性", low_level,
+            f"锚定价 <1 元 {int(row['low_price'] or 0)} 只（{low_ratio * 100:.2f}%，行内已标「低价待核」）")
+        add("extreme", "极值分布", "warn" if extreme_ratio > EXTREME_WARN else "ok",
+            f"|预期涨幅| >20% 的 {int(row['extreme'] or 0)} 只（{extreme_ratio * 100:.2f}%）")
+
+    # 8) 档位构成（纯信息）
+    if usable > 0:
+        engine_n = int(row["tier_engine"] or 0)
+        kronos_n = int(row["tier_kronos"] or 0)
+        add("tier", "档位构成", "ok",
+            f"引擎档 {engine_n} 只（{engine_n / usable * 100:.0f}%）／面板档 {kronos_n} 只"
+            f"（{kronos_n / usable * 100:.0f}%，实测精度较差，已在面板提示）")
+
+    levels = [c["level"] for c in checks]
+    status = "fail" if "fail" in levels else ("warn" if "warn" in levels else "ok")
+    passed = sum(1 for c in checks if c["level"] == "ok")
+    warns = sum(1 for c in checks if c["level"] == "warn")
+    fails = sum(1 for c in checks if c["level"] == "fail")
+    return {
+        "status": status,
+        "checked_at": _now().isoformat(timespec="seconds"),
+        "summary": f"{len(checks)} 项：{passed} 通过 / {warns} 告警 / {fails} 未通过",
+        "cohort_size": codes,
+        "raw_rows": raw_rows,
+        "usable_rows": usable,
+        "prev_target_date": prev_date,
+        "prev_cohort_size": prev_cohort,
+        "checks": checks,
+    }
+
+
+def rank(target_date: Optional[str] = None, limit: int = DEFAULT_LIMIT) -> Dict[str, Any]:
+    """返回 `{target_date, as_of, cohort_size, gainers, losers, caliber}`；库不可用时 `error`。"""
+    size = max(1, min(int(limit or DEFAULT_LIMIT), 50))
+    try:
+        conn = _connect(_ledger_path())
+        try:
+            if not target_date:
+                row = conn.execute(
+                    "SELECT target_date FROM next_day_forecasts ORDER BY target_date DESC LIMIT 1"
+                ).fetchone()
+                target_date = row["target_date"] if row else None
+            if not target_date:
+                return {"target_date": None, "cohort_size": 0, "gainers": [], "losers": [],
+                        "caliber": "台账为空",
+                        "self_check": {"status": "fail", "checked_at": _now().isoformat(timespec="seconds"),
+                                       "summary": "台账为空，无样本可自检", "cohort_size": 0, "raw_rows": 0,
+                                       "usable_rows": 0, "prev_target_date": None, "prev_cohort_size": None,
+                                       "checks": [{"key": "cohort", "label": "样本量", "level": "fail",
+                                                   "detail": "台账里没有任何目标日"}]}}
+            rows = conn.execute(
+                """
+                SELECT t.* FROM next_day_forecasts t
+                JOIN (
+                    SELECT stock_code, MAX(predicted_at) AS latest
+                    FROM next_day_forecasts WHERE target_date = ?
+                    GROUP BY stock_code
+                ) newest
+                  ON newest.stock_code = t.stock_code AND newest.latest = t.predicted_at
+                WHERE t.target_date = ?
+                  AND t.unavailable_reason IS NULL
+                  AND t.anchor_close > 0 AND t.pred_close > 0
+                """,
+                (target_date, target_date),
+            ).fetchall()
+            self_check = _self_check(conn, target_date)
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 - 只读失败不抛给前端
+        logger.warning("[four-price-rank] 读取台账失败: %s", exc)
+        return {"target_date": target_date, "cohort_size": 0, "gainers": [], "losers": [],
+                "error": str(exc),
+                "self_check": {"status": "fail", "checked_at": _now().isoformat(timespec="seconds"),
+                               "summary": "台账读取失败，自检未执行", "cohort_size": 0, "raw_rows": 0,
+                               "usable_rows": 0, "prev_target_date": None, "prev_cohort_size": None,
+                               "checks": [{"key": "ledger", "label": "台账读取", "level": "fail",
+                                           "detail": str(exc)[:200]}]}}
+
+    items: List[Dict[str, Any]] = [_row_to_item(r) for r in rows if r["pred_close"] and r["anchor_close"]]
+    ordered = sorted(items, key=lambda it: it["expected_pct"] if it["expected_pct"] is not None else 0.0)
+    return {
+        "target_date": target_date,
+        "as_of": max((it["predicted_at"] or "" for it in items), default=None),
+        "cohort_size": len(items),
+        "gainers": list(reversed(ordered[-size:])),   # 涨幅最大在前
+        "losers": ordered[:size],                     # 跌幅最大在前
+        "caliber": "每只票取最新一次写入；涨幅=(预测收盘−锚定价)/锚定价；已剔除不可用行",
+        "self_check": self_check,
+    }

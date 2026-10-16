@@ -36,13 +36,6 @@ def _forecast_cache_session_key() -> str:
     return f"{now.strftime('%Y-%m-%d')}:{session}"
 
 
-def _env_flag(name: str, default: bool = True) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    return str(raw).strip().lower() not in {"0", "false", "no", "off"}
-
-
 def _apply_inference_profile_floor(
     *,
     lookback: int,
@@ -297,7 +290,15 @@ _TICK_SIZE_HK = 0.001  # 港股低价段
 _TICK_SIZE_US = 0.01   # 美股
 
 # 个股区间宽度校正倍数的上限（与 band_calibration.MAX_MULTIPLIER 对齐）
-_MAX_BAND_MULTIPLIER = 3.0
+# 2026-10-16 台账实测：包住 80% 需要 2.5~6.5×（按振幅分档），原 3.0 恰好卡住最需要加宽的一档；
+# 分期放宽到 4.0（先不一次拉到 k80，避免区间宽到失去方向信息）。
+_MAX_BAND_MULTIPLIER = 4.0
+
+#: 概率用 σ 的校准倍数。
+#: 2026-10-16 台账实测（n=30，`|dev_close_pct| / prob_sigma_pct`）：p50 = **1.84**（p80 = 5.65）
+#: ——理论 σ 只有实际误差的一半左右，直接用会**系统性过度自信**（涨概率被推到极端）。
+#: 故按 p50 保守放大 1.8 倍；`KRONOS_PROB_SIGMA_SCALE` 可覆盖（设 1.0 即回到旧口径）。
+_PROB_SIGMA_SCALE = float(os.getenv("KRONOS_PROB_SIGMA_SCALE", "1.8") or 1.8)
 
 
 def _tick_size_for(stock_code: str) -> float:
@@ -738,6 +739,122 @@ def _format_historical_data(df: pd.DataFrame) -> List[Dict[str, Any]]:
     ]
 
 
+def _build_predicted_data(
+    *,
+    pred_df: pd.DataFrame,
+    samples_close: Optional[np.ndarray],
+    last_close: float,
+    ewma_volatility: float,
+    first_bar_dispersion_pct: Optional[float],
+    sample_std_pct_series: Optional[pd.Series],
+    band_multiplier: float,
+    limit_rate: Optional[float],
+    stock_code: str,
+    up_ratio: float,
+    reliable_horizon: int,
+) -> List[Dict[str, Any]]:
+    """§9：把预测路径逐根格式化，并生成置信区间 + 逐根概率 / 拐点 / 可靠期限。
+
+    2026-10-15 从 ``forecast_klines``（当时 763 行）抽出，属该函数里最大的内联块（88 行）。
+
+    口径（搬动时逐字保留，未做任何行为改动）：
+      · 区间优先用**模型样本经验分位数**（``sample_count >= 3`` 时由
+        ``_build_confidence_bands`` 走样本分支），否则退回「历史 EWMA 波动率 + 样本离散度」
+        的理论合成边界；
+      · 区间先按涨跌停裁剪，再吸附到报价网格，并把包含关系重新固定为
+        ``95% 界 ⊇ 86% 界 ⊇ 点估计 ⊇ 下界``，避免吸附造成跨界；
+      · 逐根概率与次日汇总同口径（无采样样本时 ``Φ(本根涨跌 / σ)``，σ 取首根）。
+
+    注：``_tick_size_for`` 目前逐根调用（纯函数，无副作用）；后续要提速可在循环外取一次，
+    该优化已有快照测试兜底，但不在本次「只搬不改」的范围里。
+    """
+    pred_closes_arr = pred_df["close"].replace(0, np.nan).to_numpy(dtype=float)
+    turn_points = _detect_turn_points(pred_closes_arr, last_close)
+    prob_up_list = _prob_up_series(
+        samples_close,
+        pred_closes_arr,
+        last_close,
+        up_ratio=float(up_ratio),
+        # 与逐根置信区间同一口径的 σ（首根）：分数单位，故离散度的百分数要 /100
+        sigma_rel=_theoretical_sigma_rel(
+            ewma_volatility,
+            (first_bar_dispersion_pct / 100.0) if first_bar_dispersion_pct else None,
+        ),
+    )
+
+    predicted_data: List[Dict[str, Any]] = []
+    for idx, (ts, row) in enumerate(pred_df.iterrows()):
+        date_str = ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)
+
+        close_price = round(float(row.get("close", 0) or 0), 4)
+
+        sample_std_pct = None
+        if sample_std_pct_series is not None and idx < len(sample_std_pct_series):
+            val = sample_std_pct_series.iloc[idx]
+            sample_std_pct = float(val) if pd.notna(val) else None
+
+        samples_close_at_h = (
+            samples_close[:, idx]
+            if samples_close is not None and idx < samples_close.shape[1]
+            else None
+        )
+        upper_bound, lower_bound, upper_bound_95, lower_bound_95 = _build_confidence_bands(
+            point_close=close_price,
+            days_ahead=idx + 1,
+            ewma_vol=ewma_volatility,
+            sample_std_pct=sample_std_pct,
+            samples_close=samples_close_at_h,
+            width_multiplier=band_multiplier,
+        )
+        lower_bound, upper_bound = clip_interval_to_price_limits(
+            lower_bound,
+            upper_bound,
+            prev_close=last_close,
+            days_ahead=idx + 1,
+            limit_rate=limit_rate,
+            ewma_vol=ewma_volatility,
+        )
+        lower_bound_95, upper_bound_95 = clip_interval_to_price_limits(
+            lower_bound_95,
+            upper_bound_95,
+            prev_close=last_close,
+            days_ahead=idx + 1,
+            limit_rate=limit_rate,
+            ewma_vol=ewma_volatility,
+        )
+        # 区间同样吸附到报价网格，并把吸附后的包含关系重新固定为
+        # 95% 界 ⊇ 86% 界 ⊇ 点估计 ⊇ 下界，避免吸附造成跨界。
+        _tick = _tick_size_for(stock_code)
+        upper_bound = _snap_to_tick(upper_bound, _tick)
+        lower_bound = _snap_to_tick(lower_bound, _tick)
+        upper_bound_95 = _snap_to_tick(upper_bound_95, _tick)
+        lower_bound_95 = _snap_to_tick(lower_bound_95, _tick)
+        upper_bound = max(upper_bound, close_price)
+        upper_bound_95 = max(upper_bound_95, upper_bound)
+        lower_bound = min(max(lower_bound, _tick), close_price)
+        lower_bound_95 = min(max(lower_bound_95, _tick), lower_bound)
+
+        predicted_data.append(
+            {
+                "date":   date_str,
+                "open":   round(float(row.get("open",   0) or 0), 4),
+                "high":   round(float(row.get("high",   0) or 0), 4),
+                "low":    round(float(row.get("low",    0) or 0), 4),
+                "close":  close_price,
+                "volume": round(float(row.get("volume", 0) or 0), 2),
+                "upper_bound": upper_bound,
+                "lower_bound": lower_bound,
+                "upper_bound_95": upper_bound_95,
+                "lower_bound_95": lower_bound_95,
+                "sample_std_pct": round(sample_std_pct * 100, 3) if sample_std_pct is not None else None,
+                "prob_up": prob_up_list[idx] if idx < len(prob_up_list) else None,
+                "turn_point": turn_points[idx] if idx < len(turn_points) else None,
+                "reliable_horizon": idx < reliable_horizon,
+            }
+        )
+    return predicted_data
+
+
 def _maybe_record_next_day_ledger(
     *,
     stock_code: str,
@@ -812,6 +929,73 @@ def _maybe_record_next_day_ledger(
             stock_code,
             pd.to_datetime(last_ts).strftime("%Y-%m-%d %H:%M:%S"),
         )
+
+
+def _assemble_forecast_result(
+    *,
+    stock_code: str,
+    stock_name: Optional[str],
+    model_type: str,
+    historical_data: List[Dict[str, Any]],
+    predicted_data: List[Dict[str, Any]],
+    summary: Dict[str, Any],
+    quality: Any,
+    scenario: Any,
+    engine_signal: Any,
+    last_ts: Any,
+    target_ts: Any,
+    intraday_degraded: bool,
+    requested_params: Dict[str, Any],
+    effective_params: Dict[str, Any],
+    param_adjustments: Dict[str, Any],
+) -> Dict[str, Any]:
+    """§12：把上面各步的产物组装成对外返回的预测结果（统一入口，避免字段漏接）。
+
+    2026-10-15 从 ``forecast_klines`` 抽出（当时 763 行）。**两处就地写入 summary**，
+    调用顺序有约束：必须在 ``_maybe_record_next_day_ledger`` 之前调用，留痕判据才看得到标记。
+
+    1. 盘中降级标记 —— ``require_intraday=True`` 本应走联网分支拿当日实时 bar；但若 6 个数据源
+       全失败，``_prepare_history_df`` 会静默回退到仓库：锚点停在上一交易日，而 ``is_stale``
+       拿"上一交易日 vs 上一交易日"比较仍为 False，全链路没有任何信号（实测 2026-10-09 13:38：
+       腾讯 501 + 东财断连 + Yahoo 无数据 + Pydtx 无服务器 + Baostock 黑名单 → 回退仓库，
+       锚点 10-08 收 45.32，而当日实际开 44.20）。这里显式标出，并据此**阻断台账写入**，
+       避免把降级预测当成真实预测参与回测定级。
+    2. 参数调整镜像 —— ``param_adjustments`` 非空时写 ``summary["inference_param_adjustments"]``，
+       让面板能说明"参数被抬到了周期最低质量线"。
+    """
+    if intraday_degraded and isinstance(summary.get("data_freshness"), dict):
+        summary["data_freshness"]["intraday_degraded"] = True
+        summary["data_freshness"]["intraday_degraded_reason"] = (
+            "盘中实时取数失败，已回落至上一交易日收盘"
+        )
+        summary["next_day_intraday_degraded"] = True
+
+    if param_adjustments:
+        summary["inference_param_adjustments"] = param_adjustments
+
+    return {
+        "success":         True,
+        "stock_code":      stock_code,
+        "stock_name":      stock_name or stock_code,
+        "model_type":      model_type,
+        "historical_data": historical_data,
+        "predicted_data":  predicted_data,
+        "summary":         summary,
+        "quality":         quality,
+        "scenario":        scenario,
+        "engine_signal":   engine_signal,
+        "as_of_date":      last_ts.strftime("%Y-%m-%d"),
+        "generated_at":    datetime.now().astimezone().isoformat(timespec="seconds"),
+        "next_trading_date": (
+            target_ts.strftime("%Y-%m-%d") if target_ts is not None else None
+        ),
+        "data_freshness": summary.get("data_freshness"),
+        "inference_params": {
+            "requested": requested_params,
+            "effective": effective_params,
+            "adjustments": param_adjustments,
+        },
+    }
 
 
 def _calibrate_prediction_path(
@@ -1079,7 +1263,8 @@ def _build_next_day_forecast(
         # 的调用：该调用不传 sample_std_pct，故 σ = ewma_vol·√1）。注意 dispersion_pct
         # 的单位是**百分数**（1.5 = 1.5%），而 _theoretical_sigma_rel 收的是**分数**——
         # 这里刻意不并入离散度：区间没用它，概率也不该用，否则概率与展示区间不同源。
-        sigma_rel = _theoretical_sigma_rel(ewma_vol, None)
+        # 校准后的 σ（见 _PROB_SIGMA_SCALE：台账实测理论 σ 偏小 ≈1.84 倍 → 按 p50 放大 1.8 倍）
+        sigma_rel = _theoretical_sigma_rel(ewma_vol, None) * _PROB_SIGMA_SCALE
         move_rel = (float(next_close) - float(last_close)) / float(last_close)
         prob_source = "model-band"
         prob_up = _normal_cdf(move_rel / sigma_rel) if sigma_rel > 0 else 0.5
@@ -1275,8 +1460,9 @@ def _build_next_day_forecast(
         # 概率口径留痕：来源（sample-frequency = 采样频率 / model-band = 模型自身区间口径）
         # 与所用 σ，供台账落库后逐日核对与再校准（见 scripts/audit_next_day_probability.py）。
         "next_day_prob_up_source": prob_source,
+        # 台账里记的也是**校准后**的 σ：否则下一次复盘拿旧口径的 σ 去比，会把校准成果误判成"更差"
         "next_day_prob_sigma_pct": round(
-            _theoretical_sigma_rel(ewma_vol, None) * 100.0, 3),
+            _theoretical_sigma_rel(ewma_vol, None) * _PROB_SIGMA_SCALE * 100.0, 3),
         # 市场先验（%）：仅记录不改数值；供台账逐日核对「市场条件概率值不值得启用」。
         "next_day_prob_market_prior": market_prior_pct,
         # 样本分位口径的极值（仅采样档有）：与展示用的「平均路径极值」并列落库，
@@ -1412,7 +1598,6 @@ def _load_warehouse_history(stock_code: str) -> Optional[pd.DataFrame]:
         if not warehouse_path.is_file():
             return None
 
-        import duckdb
 
         code = normalize_stock_code(stock_code)
         connection = open_duckdb_readonly(str(warehouse_path))
@@ -1751,7 +1936,13 @@ def _normal_cdf(x: float) -> float:
 
 
 def _env_flag(name: str, default: bool) -> bool:
-    """布尔环境开关：``0/false/no/off`` 视为关闭，其余（含未设置）取默认值。"""
+    """布尔环境开关：``0/false/no/off`` 视为关闭，其余（含未设置）取默认值。
+
+    2026-10-15：本模块曾经有**两份**同名 ``_env_flag``，语义还不一样（被遮蔽的那份把空字符串
+    当 True，且默认值是 ``True``）。实际生效的一直是这里的这份（定义在后、覆盖前者），
+    故本次只删掉被遮蔽的那份，行为不变——留此说明以免日后又被复制一份。
+    空字符串按"未设置"处理是刻意的：``.env`` 里留空的开关应回落到默认值。
+    """
     raw = os.getenv(name)
     if raw is None or str(raw).strip() == "":
         return bool(default)
@@ -2542,92 +2733,20 @@ class ForecastService:
             _apply_direction_consensus(summary, quality)
 
             # 9. 格式化预测数据并生成置信区间 + 路径增强（拐点/概率/可靠期限）
-            # 置信区间优先使用“模型样本经验分位数”（sample_count >= 3 时），
-            # 否则退回“历史 EWMA 波动率 + 样本离散度”的理论合成边界。
-            pred_closes_arr = pred_df["close"].replace(0, np.nan).to_numpy(dtype=float)
-            turn_points = _detect_turn_points(pred_closes_arr, last_close)
-            prob_up_list = _prob_up_series(
-                samples_close,
-                pred_closes_arr,
-                last_close,
+            # 逐根区间/概率/拐点的口径见 _build_predicted_data 的 docstring。
+            predicted_data = _build_predicted_data(
+                pred_df=pred_df,
+                samples_close=samples_close,
+                last_close=last_close,
+                ewma_volatility=ewma_volatility,
+                first_bar_dispersion_pct=first_bar_dispersion_pct,
+                sample_std_pct_series=sample_std_pct_series,
+                band_multiplier=band_multiplier,
+                limit_rate=limit_rate,
+                stock_code=stock_code,
                 up_ratio=float(summary.get("up_ratio", 50.0)),
-                # 与逐根置信区间同一口径的 σ（首根）：分数单位，故离散度的百分数要 /100
-                sigma_rel=_theoretical_sigma_rel(
-                    ewma_volatility,
-                    (first_bar_dispersion_pct / 100.0) if first_bar_dispersion_pct else None,
-                ),
+                reliable_horizon=reliable_horizon,
             )
-
-            predicted_data: List[Dict[str, Any]] = []
-            for idx, (ts, row) in enumerate(pred_df.iterrows()):
-                date_str = ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)
-
-                close_price = round(float(row.get("close", 0) or 0), 4)
-
-                sample_std_pct = None
-                if sample_std_pct_series is not None and idx < len(sample_std_pct_series):
-                    val = sample_std_pct_series.iloc[idx]
-                    sample_std_pct = float(val) if pd.notna(val) else None
-
-                samples_close_at_h = (
-                    samples_close[:, idx]
-                    if samples_close is not None and idx < samples_close.shape[1]
-                    else None
-                )
-                upper_bound, lower_bound, upper_bound_95, lower_bound_95 = _build_confidence_bands(
-                    point_close=close_price,
-                    days_ahead=idx + 1,
-                    ewma_vol=ewma_volatility,
-                    sample_std_pct=sample_std_pct,
-                    samples_close=samples_close_at_h,
-                    width_multiplier=band_multiplier,
-                )
-                lower_bound, upper_bound = clip_interval_to_price_limits(
-                    lower_bound,
-                    upper_bound,
-                    prev_close=last_close,
-                    days_ahead=idx + 1,
-                    limit_rate=limit_rate,
-                    ewma_vol=ewma_volatility,
-                )
-                lower_bound_95, upper_bound_95 = clip_interval_to_price_limits(
-                    lower_bound_95,
-                    upper_bound_95,
-                    prev_close=last_close,
-                    days_ahead=idx + 1,
-                    limit_rate=limit_rate,
-                    ewma_vol=ewma_volatility,
-                )
-                # 区间同样吸附到报价网格，并把吸附后的包含关系重新固定为
-                # 95% 界 ⊇ 86% 界 ⊇ 点估计 ⊇ 下界，避免吸附造成跨界。
-                _tick = _tick_size_for(stock_code)
-                upper_bound = _snap_to_tick(upper_bound, _tick)
-                lower_bound = _snap_to_tick(lower_bound, _tick)
-                upper_bound_95 = _snap_to_tick(upper_bound_95, _tick)
-                lower_bound_95 = _snap_to_tick(lower_bound_95, _tick)
-                upper_bound = max(upper_bound, close_price)
-                upper_bound_95 = max(upper_bound_95, upper_bound)
-                lower_bound = min(max(lower_bound, _tick), close_price)
-                lower_bound_95 = min(max(lower_bound_95, _tick), lower_bound)
-
-                predicted_data.append(
-                    {
-                        "date":   date_str,
-                        "open":   round(float(row.get("open",   0) or 0), 4),
-                        "high":   round(float(row.get("high",   0) or 0), 4),
-                        "low":    round(float(row.get("low",    0) or 0), 4),
-                        "close":  close_price,
-                        "volume": round(float(row.get("volume", 0) or 0), 2),
-                        "upper_bound": upper_bound,
-                        "lower_bound": lower_bound,
-                        "upper_bound_95": upper_bound_95,
-                        "lower_bound_95": lower_bound_95,
-                        "sample_std_pct": round(sample_std_pct * 100, 3) if sample_std_pct is not None else None,
-                        "prob_up": prob_up_list[idx] if idx < len(prob_up_list) else None,
-                        "turn_point": turn_points[idx] if idx < len(turn_points) else None,
-                        "reliable_horizon": idx < reliable_horizon,
-                    }
-                )
 
             # 10. 摘要扩展：预测极值位置 / 可靠期限 / 期望盈亏比 ─────────────
             _extend_summary(
@@ -2647,44 +2766,24 @@ class ForecastService:
             scenario = _build_scenario(df, predicted_data, summary, quality)
 
             # 12. 组装返回结果（stock_name 已在步骤 6 获取）─────────────────
-            # 盘中降级标记：require_intraday=True 本应走联网分支拿当日实时 bar；但若 6 个
-            # 数据源全失败，_prepare_history_df 会静默回退到仓库 —— 锚点停在上一交易日，
-            # 且 ``is_stale`` 拿"上一交易日 vs 上一交易日"比较仍为 False，全链路无任何信号
-            # （实测 2026-10-09 13:38：腾讯 501 + 东财断连 + Yahoo 无数据 + Pydtx 无服务器
-            #  + Baostock 黑名单 → 回退仓库，锚点 10-08 收 45.32，而当日实际开 44.20）。
-            # 这里显式标出，并**阻断台账写入**，避免把降级预测当成真实预测参与回测定级。
-            if intraday_degraded and isinstance(summary.get("data_freshness"), dict):
-                summary["data_freshness"]["intraday_degraded"] = True
-                summary["data_freshness"]["intraday_degraded_reason"] = (
-                    "盘中实时取数失败，已回落至上一交易日收盘"
-                )
-                summary["next_day_intraday_degraded"] = True
-
-            result = {
-                "success":         True,
-                "stock_code":      stock_code,
-                "stock_name":      stock_name or stock_code,
-                "model_type":      model_type,
-                "historical_data": historical_data,
-                "predicted_data":  predicted_data,
-                "summary":         summary,
-                "quality":         quality,
-                "scenario":        scenario,
-                "engine_signal":   engine_signal,
-                "as_of_date":      last_ts.strftime("%Y-%m-%d"),
-                "generated_at":    datetime.now().astimezone().isoformat(timespec="seconds"),
-                "next_trading_date": (
-                    y_timestamp[0].strftime("%Y-%m-%d") if len(y_timestamp) > 0 else None
-                ),
-                "data_freshness": summary.get("data_freshness"),
-                "inference_params": {
-                    "requested": requested_params,
-                    "effective": effective_params,
-                    "adjustments": param_adjustments,
-                },
-            }
-            if param_adjustments:
-                summary["inference_param_adjustments"] = param_adjustments
+            # 降级标记与参数调整镜像就地写在 helper 里（见其 docstring），故必须早于台账留存。
+            result = _assemble_forecast_result(
+                stock_code=stock_code,
+                stock_name=stock_name,
+                model_type=model_type,
+                historical_data=historical_data,
+                predicted_data=predicted_data,
+                summary=summary,
+                quality=quality,
+                scenario=scenario,
+                engine_signal=engine_signal,
+                last_ts=last_ts,
+                target_ts=y_timestamp[0] if len(y_timestamp) > 0 else None,
+                intraday_degraded=intraday_degraded,
+                requested_params=requested_params,
+                effective_params=effective_params,
+                param_adjustments=param_adjustments,
+            )
             # 历史留存（不可修改，滚动保留一月）：判据与三条注意事项见该函数 docstring。
             _maybe_record_next_day_ledger(
                 stock_code=stock_code,

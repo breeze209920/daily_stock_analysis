@@ -25,6 +25,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.utils.duckdb_read import open_duckdb_readonly
+
 logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -111,9 +113,8 @@ def _read_daily_snapshot(
     last_error: Optional[Exception] = None
     for attempt in range(_READ_RETRY_ATTEMPTS):
         try:
-            import duckdb
 
-            con = duckdb.connect(str(path), read_only=True)
+            con = open_duckdb_readonly(str(path))
             try:
                 if trade_date:
                     resolved = con.execute(
@@ -299,6 +300,12 @@ async def build_industry_heatmap(
         with _cache_lock:
             hit = _result_cache.get(cache_key)
         if hit is not None and _now() - hit[0] < _RESULT_TTL_SECONDS:
+            # 命中缓存时**只有**调用方真的指定了 stock_code 才需要行业词典：
+            # 首页热力图 TAB 的常规调用不带 stock_code，之前这里仍会无谓地走一遍
+            # _load_industry_map()（词典虽有 1h 进程内缓存，但每次都要过一遍锁与拷贝）。
+            # 2026-10-16：改为按需加载（同时对齐 test_build_结果缓存命中不重复读仓库 的口径）。
+            if not stock_code:
+                return hit[1]
             return _with_stock_industry(hit[1], await _load_industry_map(), stock_code)
 
     try:

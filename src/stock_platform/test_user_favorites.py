@@ -8,13 +8,12 @@ from typing import Iterator
 
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from src.stock_platform.user_data import UserDataBase
 from src.stock_platform.user_favorites import (
     PlatformUserFavoritesService,
-    UserFavoriteRecord,
 )
 
 

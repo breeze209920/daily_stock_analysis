@@ -1,5 +1,7 @@
-from src.storage import DatabaseManager, LockedStock, TrackedPrediction
 from sqlalchemy import delete
+
+from src.storage import DatabaseManager, LockedStock, TrackedPrediction
+
 
 def clear_auto_stocks():
     db = DatabaseManager.get_instance()

@@ -39,7 +39,6 @@ from src.services.grid_strategy import GridStrategyService
 from src.services.quant.quant_scoring_aggregator import QuantScoringAggregator
 from src.stock_analyzer import StockTrendAnalyzer
 
-
 # ── 单标的时延判据（v2：锚定中位数 + 尖刺护栏）───────────────────────────────
 # 为什么不再用「P99 <= 15ms」作为验收判据：本机是 2 核共享宿主，实测单标的 P99 的
 # CV 达 22.5%，且随时段在「好时段 ~12ms / 坏时段 23–50ms」之间整体切换，同样代码下

@@ -13,6 +13,7 @@ import { useStockIndex } from '../../hooks/useStockIndex';
 import { useAutocomplete } from '../../hooks/useAutocomplete';
 import { SuggestionsList } from './SuggestionsList';
 import { cn } from '../../utils/cn';
+import { prefetchQuotes } from '../../utils/quotePrefetch';
 
 const AUTOCOMPLETE_INPUT_CLASS =
   'input-surface input-focus-glow h-11 w-full rounded-xl border bg-transparent px-4 text-sm transition-all focus:outline-none disabled:cursor-not-allowed disabled:opacity-60';
@@ -120,6 +121,15 @@ function StockAutocompleteInner({
   const inputRef = useRef<HTMLInputElement>(null);
   const prevValueRef = useRef(value);
   const [dropdownStyle, setDropdownStyle] = useState<{ top: number; left: number; width: string } | null>(null);
+
+  // 「马上要看的票」提前预热行情（悬停/键盘高亮都覆盖）：
+  // 点开即命中进程内缓存 + 公共池；实测放宽池窗口几乎无收益，预热才是有效杠杆（见 utils/quotePrefetch）。
+  useEffect(() => {
+    const target = suggestions[highlightedIndex];
+    if (target?.canonicalCode) {
+      prefetchQuotes([target.canonicalCode]);
+    }
+  }, [highlightedIndex, suggestions]);
 
   const updateDropdownPosition = () => {
     if (!inputRef.current) {
@@ -289,6 +299,8 @@ function StockAutocompleteInner({
             onChange(s.displayCode);
             // Close dropdown list
             closeSuggestions();
+            // 预热该票行情：点开后即命中进程内缓存 + 公共池（见 utils/quotePrefetch）
+            prefetchQuotes([s.canonicalCode]);
             // Submit analysis
             onSubmit(s.canonicalCode, s.nameZh, 'autocomplete');
           }}

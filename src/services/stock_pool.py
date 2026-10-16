@@ -18,10 +18,36 @@ import os
 import sqlite3
 import threading
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+try:  # 行情时间戳一律按中国市场口径解释（与 data_provider 的 _CN_TZ 同义）
+    from zoneinfo import ZoneInfo
+
+    _CN_TZ = ZoneInfo("Asia/Shanghai")
+except Exception:  # noqa: BLE001 - 缺 tzdata 时退化为固定 +8
+    from datetime import timedelta
+
+    _CN_TZ = timezone(timedelta(hours=8))
 
 DEFAULT_DB_PATH = "./data/stock_analysis.db"
 DEFAULT_FRESH_TTL_SECONDS = 60
+
+#: 池内行情被当作「可直接秒回」的时效（秒）。
+#: **盘中**默认 180s（2026-10-16 用户确认可接受「最多 2~5 分钟前的价」）。
+#: 缘由是实测数据：把窗口从 60s 放宽到 180s/1800s，命中率只从 50% 变到 50%/51%——
+#: 卡住命中率的不是时效，而是写入频率（池内近半行是几十分钟前写的）。既然放宽窗口
+#: 几乎不损失命中率，那就用它换上游请求量：盘中同一只票 3 分钟内只回源一次。
+#: **收盘后**当日收盘价不会再变，仍走上游取数纯属浪费，故更宽（默认 12h，跨到下一交易日开盘前）。
+#: 两个值都可调，便于按行情源压力与「价格新鲜度」偏好取舍。
+DEFAULT_QUOTE_FRESH_SECONDS = float(os.getenv("POOL_QUOTE_FRESH_SECONDS", "180") or 180)
+DEFAULT_QUOTE_FRESH_SECONDS_CLOSED = float(
+    os.getenv("POOL_QUOTE_FRESH_SECONDS_CLOSED", "43200") or 43200)
+
+#: 池优先读的命中/未命中计数（进程内，供排障与「到底有没有读池」的核验）
+_quote_stats: Dict[str, int] = {
+    "hit_fresh": 0, "hit_closed": 0, "miss_empty": 0, "miss_no_price": 0, "miss_stale": 0,
+}
+_quote_stats_lock = threading.Lock()
 
 # 建表只在每个库文件上执行一次（此前每请求都跑一次 DDL，会把 2 核机器打满 —— 2026-10-14 线上 504）
 _schema_ready_paths: set = set()
@@ -230,6 +256,235 @@ def get_stock_readonly(code: str, *, db_path: Optional[str] = None) -> Optional[
     }
 
 
+def _to_float(value: Any) -> Optional[float]:
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if out == out else None      # NaN
+
+
+def _age_seconds(stamp: Any, ref: datetime) -> Optional[float]:
+    """时间戳距现在的秒数；无法解析返回 None（裸时间按行情口径 Asia/Shanghai 解释）。"""
+    if not stamp:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_CN_TZ)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=_CN_TZ)
+    return max(0.0, (ref - parsed.astimezone(_CN_TZ)).total_seconds())
+
+
+def _bump_quote_stat(key: str) -> None:
+    with _quote_stats_lock:
+        _quote_stats[key] = int(_quote_stats.get(key, 0)) + 1
+
+
+def pooled_quote_stats() -> Dict[str, int]:
+    """池优先读的命中/未命中计数（进程内）：`hit_fresh` 盘中命中、`hit_closed` 收盘后命中、
+    `miss_*` 分别是无行/无价/过期。排障时一眼看出「查看个股到底有没有读公共池」。"""
+    with _quote_stats_lock:
+        return dict(_quote_stats)
+
+
+def reset_pooled_quote_stats() -> None:
+    with _quote_stats_lock:
+        for key in _quote_stats:
+            _quote_stats[key] = 0
+
+
+def pooled_quote_usable(
+    payload: Optional[Dict[str, Any]],
+    stamp: Any,
+    *,
+    now: Optional[datetime] = None,
+    record: bool = True,
+) -> Tuple[bool, Optional[float]]:
+    """池内行情能否**直接秒回**：(是否可用, 数据年龄秒)。
+
+    口径收在一处（此前 K 线侧与单只行情侧各写一份 `<= 60s` 的判断，窗口与字段名都容易走偏）：
+      · 无行情价 → 不可用（``miss_no_price``）；
+      · 行情时间戳不可解析 → 不可用（``miss_empty``）；
+      · 盘中：年龄 ≤ ``POOL_QUOTE_FRESH_SECONDS``（默认 180s）→ 可用；
+      · **收盘后**（payload 自带 ``market_phase`` 为 postmarket/non_trading/lunch_break… 即非盘中）：
+        当日数据不会再变，年龄 ≤ ``POOL_QUOTE_FRESH_SECONDS_CLOSED``（默认 12h）→ 可用。
+        这是本次「加强优化」：收盘后查看个股不必再白跑一次上游取数。
+      · payload 没带 ``market_phase`` 时按**盘中**这一档从严处理（宁可多取一次上游）。
+    """
+    if pooled_price(payload) is None:
+        if record:
+            _bump_quote_stat("miss_no_price")
+        return False, None
+    age = _age_seconds(stamp, now or datetime.now(_CN_TZ))
+    if age is None:
+        if record:
+            _bump_quote_stat("miss_empty")
+        return False, None
+    phase = str((payload or {}).get("market_phase") or "").strip().lower()
+    closed = phase in ("postmarket", "non_trading", "lunch_break")
+    ttl = DEFAULT_QUOTE_FRESH_SECONDS_CLOSED if closed else DEFAULT_QUOTE_FRESH_SECONDS
+    if age <= ttl:
+        if record:
+            _bump_quote_stat("hit_closed" if closed else "hit_fresh")
+        return True, age
+    if record:
+        _bump_quote_stat("miss_stale")
+    return False, age
+
+
+def pooled_price(payload: Optional[Dict[str, Any]]) -> Optional[float]:
+    """池内行情价：写入方有**两族**字段名，读取方必须都认。
+
+    2026-10-16 全链路盘查发现（「读了公共池却命中不到」的根因之一）：
+    - `kline_service._build_quote`（K线/批量实时行情）只认 ``price``；
+    - `stocks/{code}/quote` 只认 ``current_price``；
+    而池子里两族行都有——``kline_service`` 与行情热池写 ``price``（source=realtime_quote），
+    `pool_analyze_batch` 与单只行情回填写 ``current_price``（source=pool_batch/quote）。
+    于是两边的「池优先秒回」各自漏掉一半行、白白回落去抓上游（点击个股变慢的老问题）。
+    这里统一成「都认」，谁写谁的、读的一方不再挑形状。
+    """
+    for key in ("price", "current_price"):
+        value = _to_float((payload or {}).get(key))
+        if value:
+            return value
+    return None
+
+
+def pooled_change_pct(payload: Optional[Dict[str, Any]]) -> Optional[float]:
+    """池内涨跌幅（%）：``change_pct`` / ``change_percent`` 两族都认（同上，别再挑形状）。"""
+    for key in ("change_pct", "change_percent"):
+        value = _to_float((payload or {}).get(key))
+        if value is not None:
+            return value
+    return None
+
+
+def merge_payload(
+    code: str,
+    updates: Dict[str, Any],
+    *,
+    db_path: Optional[str] = None,
+) -> bool:
+    """把若干字段**合并**进池内该票的 payload（读-改-写，不覆盖其它字段）。
+
+    为什么需要「合并」而不是直接 upsert：池里多个写入方共用同一列 ``payload_json``
+    （行情族写 ``price``/``current_price``，分析族写报告字段，预测族写四价……）。
+    谁要是整列覆盖，就会把别人的字段冲掉（例如预测同步会顺手抹掉行情字段，
+    让「池优先秒回」失效）。``data_ts``/``source`` 这里刻意不传——``upsert_stock``
+    对它们用 COALESCE，留空即保留原值，行情新鲜度戳不会被预测时间顶替。
+    """
+    clean = str(code or "").strip().upper()
+    if not clean or not updates:
+        return False
+    row = get_stock(clean, db_path=db_path)
+    if row is None:
+        return False
+    payload = dict(row.get("payload") or {})
+    payload.update(updates)
+    upsert_stock(clean, name=row.get("name"), payload=payload, db_path=db_path)
+    return True
+
+
+def aggregate_market_snapshot(
+    *,
+    max_age_seconds: float = 900.0,
+    min_coverage: int = 500,
+    now: Optional[datetime] = None,
+    db_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """把共享池里的实时快照聚合成「涨跌家数 / 涨跌停家数」（只读、一次查询、不抓数）。
+
+    为什么需要它：分钟级盯盘每轮都要市场情绪，而 ``get_market_stats()`` 在没配
+    TickFlow 时会回落成**全市场实时快照抓取**（akshare 分页，实测 1~2 分钟、59 页），
+    是这条链上最重的一段。池子本来就由 ``dsa-pool-day`` 按 10 分钟刷新一批，
+    直接聚合它即可（毫秒级）。
+
+    口径与失败语义：
+    - 只统计「池内 + payload 带涨跌幅 + 交易日=今天 + 时间戳在 ``max_age_seconds`` 内」的行；
+    - 涨跌停用 ``price_limit`` 的板块口径（含 ST/北交所/新股窗口），算不出就不计；
+    - 新鲜行不足 ``min_coverage`` 时返回 ``None``：**宁可回落实时源，也不拿半池子当全市场**。
+    """
+    try:
+        conn = _connect(db_path)
+    except sqlite3.Error:
+        return None
+    try:
+        rows = conn.execute(
+            "SELECT code, name, payload_json, data_ts FROM stock_pool"
+        ).fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+    ref = now or datetime.now(_CN_TZ)
+    today = ref.strftime("%Y-%m-%d")
+    up = down = flat = 0
+    limit_up = limit_down = 0
+    fresh = 0
+    for code, name, payload_json, data_ts in rows:
+        if not payload_json:
+            continue
+        try:
+            payload = json.loads(payload_json)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        trade_date = str(payload.get("trade_date") or payload.get("date") or "")[:10]
+        if trade_date and trade_date != today:
+            continue
+        age = _age_seconds(data_ts, ref)
+        if age is not None and age > max_age_seconds:
+            continue
+        change = _to_float(payload.get("change_pct"))
+        if change is None:
+            change = _to_float(payload.get("change_percent"))
+        if change is None:
+            continue
+        fresh += 1
+        if change > 0:
+            up += 1
+        elif change < 0:
+            down += 1
+        else:
+            flat += 1
+        prev_close = _to_float(payload.get("prev_close"))
+        price = _to_float(payload.get("price"))
+        if price is None:
+            price = _to_float(payload.get("current_price"))
+        if prev_close and price:
+            try:
+                from src.core.price_limit import limit_prices
+
+                hi, lo = limit_prices(code, prev_close, as_of=ref.date(), name=name)
+            except Exception:  # noqa: BLE001 - 涨跌停口径缺失不影响宽度统计
+                hi = lo = None
+            if hi is not None and price >= hi - 1e-6:
+                limit_up += 1
+            elif lo is not None and price <= lo + 1e-6:
+                limit_down += 1
+
+    if fresh < max(1, int(min_coverage)):
+        return None
+    return {
+        "up_count": up,
+        "down_count": down,
+        "flat_count": flat,
+        "limit_up_count": limit_up,
+        "limit_down_count": limit_down,
+        "total_count": up + down + flat,
+        "stats_source": "pool",
+        "pool_rows": len(rows),
+        "pool_fresh": fresh,
+        "as_of": ref.isoformat(),
+    }
+
+
 def is_stale(
     code: str,
     *,
@@ -404,6 +659,56 @@ def get_month_forecast_readonly(
     }
 
 
+def _read_latest_forecast(code: str) -> Optional[Dict[str, Any]]:
+    """只读：该票最近一条「次日四价预测」（来自**台账库**，不是池库）。
+
+    2026-10-16 线上核对发现的真问题：台账早已拆到独立库（``data/kronos_next_day_ledger.db``），
+    而池库（``data/stock_analysis.db``，67 张表）里根本没有 ``next_day_forecasts``——
+    旧实现在池库里查，语句直接报错又被静默吞掉，于是「池内行情 + 最近一次次日四价」这条设计
+    长期只剩行情那半截（``forecast`` 恒为 None）；旧 SQL 还 select 了台账里**已不存在**的
+    ``grade`` 列，即使同库也查不出来。现在改为按台账库读，并且**只取实际存在的列**：
+    缺列以 None 补位，返回形状保持不变（消费方无需改），任何异常都 fail-open 返回 None。
+    """
+    clean = str(code or "").strip().upper()
+    if not clean:
+        return None
+    try:
+        from src.services.kronos.next_day_ledger import ledger_db_path
+
+        ledger_path = str(ledger_db_path())
+    except Exception:  # noqa: BLE001 - 拿不到台账口径就当没有预测
+        return None
+    try:
+        conn = _connect(ledger_path)
+    except sqlite3.Error:
+        return None
+    columns = (
+        "target_date", "anchor_close",
+        "pred_open", "pred_high", "pred_low", "pred_close",
+        "actual_open", "actual_high", "actual_low", "actual_close",
+        "dev_close_pct", "grade",
+    )
+    try:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(next_day_forecasts)")}
+        if not existing:
+            return None
+        names = [name for name in columns if name in existing]
+        row = conn.execute(
+            "SELECT %s FROM next_day_forecasts WHERE stock_code = ? "
+            "ORDER BY target_date DESC LIMIT 1" % ", ".join(names),
+            (clean,),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    if row is None:
+        return None
+    forecast = {name: None for name in columns}      # 形状稳定：缺列给 None
+    forecast.update(dict(zip(names, row, strict=False)))
+    return forecast
+
+
 def is_predicted_up_day(code: str, *, db_path: Optional[str] = None) -> Optional[bool]:
     """只读：该票最近一条次日预测是否「预测收阳」（pred_close > pred_open）。
 
@@ -416,25 +721,13 @@ def is_predicted_up_day(code: str, *, db_path: Optional[str] = None) -> Optional
     clean = str(code or "").strip().upper()
     if not clean:
         return None
-    try:
-        conn = _connect(db_path)
-    except sqlite3.Error:
+    # 读台账库（独立成库，见 _read_latest_forecast 的说明）；db_path 保留仅为兼容旧调用
+    forecast = _read_latest_forecast(clean)
+    if not forecast:
         return None
     try:
-        row = conn.execute(
-            "SELECT pred_open, pred_close FROM next_day_forecasts "
-            "WHERE stock_code = ? ORDER BY target_date DESC LIMIT 1",
-            (clean,),
-        ).fetchone()
-    except sqlite3.Error:
-        return None
-    finally:
-        conn.close()
-    if row is None:
-        return None
-    try:
-        open_px = float(row[0])
-        close_px = float(row[1])
+        open_px = float(forecast.get("pred_open"))
+        close_px = float(forecast.get("pred_close"))
     except (TypeError, ValueError):
         return False
     return close_px > open_px
@@ -452,34 +745,5 @@ def get_stock_snapshot_readonly(code: str, *, db_path: Optional[str] = None) -> 
     if not clean:
         return snapshot
     snapshot["quote"] = get_stock_readonly(clean, db_path=db_path)
-    try:
-        conn = _connect(db_path)
-    except sqlite3.Error:
-        return snapshot
-    try:
-        row = conn.execute(
-            "SELECT target_date, anchor_close, pred_open, pred_high, pred_low, pred_close, "
-            "actual_open, actual_high, actual_low, actual_close, dev_close_pct, grade "
-            "FROM next_day_forecasts WHERE stock_code = ? ORDER BY target_date DESC LIMIT 1",
-            (clean,),
-        ).fetchone()
-    except sqlite3.Error:
-        return snapshot
-    finally:
-        conn.close()
-    if row is not None:
-        snapshot["forecast"] = {
-            "target_date": row[0],
-            "anchor_close": row[1],
-            "pred_open": row[2],
-            "pred_high": row[3],
-            "pred_low": row[4],
-            "pred_close": row[5],
-            "actual_open": row[6],
-            "actual_high": row[7],
-            "actual_low": row[8],
-            "actual_close": row[9],
-            "dev_close_pct": row[10],
-            "grade": row[11],
-        }
+    snapshot["forecast"] = _read_latest_forecast(clean)
     return snapshot

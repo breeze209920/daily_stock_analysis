@@ -16,7 +16,6 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import litellm
 from litellm import Router
 
-from src.utils.data_processing import safe_json_loads
 from src.agent.litellm_route_resolution import (
     AgentLiteLLMRouteResolution,
     resolve_agent_litellm_route,
@@ -51,6 +50,7 @@ from src.llm.provider_cache import (
     resolve_provider_cache_caps,
 )
 from src.llm.usage import attach_message_hmacs, extract_usage_payload, normalize_litellm_usage
+from src.utils.data_processing import safe_json_loads
 
 logger = logging.getLogger(__name__)
 

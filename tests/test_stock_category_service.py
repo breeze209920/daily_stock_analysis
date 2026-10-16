@@ -4,10 +4,12 @@
 """
 
 import json
+
 import pytest
-from src.storage import DatabaseManager
+
 from src.repositories.stock_category_repo import StockCategoryRepository
 from src.services.stock_category_service import StockCategoryService
+from src.storage import DatabaseManager
 
 
 @pytest.fixture

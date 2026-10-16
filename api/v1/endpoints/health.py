@@ -69,4 +69,25 @@ async def health_dependencies() -> dict:
         "timestamp": datetime.now().isoformat(),
         "components": components,
         "unhealthy": unhealthy,
+        # 公共池「行情秒回」的现场：窗口 + 池容量 + 命中/未命中计数。
+        # 为什么放在依赖探针里：用户反复问的就是「查看个股到底有没有读公共池」，
+        # 这里给出可读数字（进程内计数、一次 COUNT，不碰外部依赖）。
+        "shared_pool": _shared_pool_diagnostics(),
     }
+
+
+def _shared_pool_diagnostics() -> dict:
+    """公共池诊断块（只读、廉价、失败不影响探针结论）。"""
+    try:
+        from src.services import stock_pool
+
+        return {
+            "quote_fresh_seconds": stock_pool.DEFAULT_QUOTE_FRESH_SECONDS,
+            "quote_fresh_seconds_closed": stock_pool.DEFAULT_QUOTE_FRESH_SECONDS_CLOSED,
+            "pool_size": stock_pool.pool_size(),
+            "quote_stats": stock_pool.pooled_quote_stats(),
+            "note": "quote_stats: hit_fresh=盘中命中池子、hit_closed=收盘后命中；miss_* 为未命中原因",
+        }
+    except Exception as exc:  # noqa: BLE001 - 诊断失败不改变健康结论
+        logger.debug("公共池诊断跳过: %s", exc)
+        return {"error": str(exc)}

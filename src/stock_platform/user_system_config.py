@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict, Optional, Sequence
+
 from src.services.system_config_service import (
     ConfigConflictError,
     ConfigValidationError,

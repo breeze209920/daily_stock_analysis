@@ -1,5 +1,7 @@
-from src.agent_core.managers.mongo_manager import get_mongo_manager
 import asyncio
+
+from src.agent_core.managers.mongo_manager import get_mongo_manager
+
 
 async def fix_medium_rating():
     mongo = get_mongo_manager()

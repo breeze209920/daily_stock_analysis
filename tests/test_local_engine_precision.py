@@ -428,9 +428,8 @@ class TestDirectionDiscrimination:
         assert checked > 500, "覆盖网格过小"
 
     def test_score_buckets_rank_hit_rate_by_score(self):
-        from src.services.prediction_verification_service import PredictionVerificationService as S
-
         from src.services import prediction_verification_service as pvs
+        from src.services.prediction_verification_service import PredictionVerificationService as S
 
         buckets = pvs.SCORE_BUCKETS
         assert [b[0] for b in buckets] == ["≤-0.15", "-0.15~-0.05", "-0.05~0.05", "0.05~0.15", ">0.15"]

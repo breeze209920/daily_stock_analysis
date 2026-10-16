@@ -50,7 +50,7 @@ def _grid_combos(strategy_type: str) -> list[dict[str, Any]]:
         return []
     keys = list(grid.keys())
     combos = [
-        dict(zip(keys, values))
+        dict(zip(keys, values, strict=False))
         for values in itertools.product(*(grid[key] for key in keys))
     ]
     return combos[:MAX_EVALUATIONS]
@@ -214,7 +214,6 @@ class SimParamTuner:
         if explicit:
             return explicit[:8]
         # 自动选股策略：用最近一次落盘的候选（含持仓）作为寻优样本
-        from src.sim_trading.auto_trader import SimAutoTrader
         from src.sim_trading.universe import DEFAULT_UNIVERSE_SIZE, risk_limits, select_candidates
 
         params = strategy.get("params") or {}

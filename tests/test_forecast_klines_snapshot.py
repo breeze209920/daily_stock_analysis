@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import sys
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
@@ -160,9 +161,23 @@ def _run(**overrides):
     return kronos_service.forecast_service.forecast_klines('600664', **params)
 
 
+#: 参与「同输入两次调用一致性」比对的字段（= 口径字段）。
+#: 刻意排除 `performance`（耗时）与 `data_freshness`（含按当前时间算出的新鲜度/时点），
+#: 它们是时间派生值，跨取整边界时天然会变——拿它们比"确定性"只会制造偶发红灯，
+#: 而这个用例要守的是「同一输入 → 同一套预测口径」。
+STABLE_KEYS = set(GOLDEN) | {
+    'direction', 'confidence', 'next_day_action', 'next_day_action_label',
+    'next_day_action_reason', 'next_day_direction', 'next_day_change_pct',
+    'next_day_gap_pct', 'next_day_prob_market_prior', 'bull_score', 'bear_score',
+    'up_days', 'down_days', 'neutral_count', 'up_ratio', 'weighting_method',
+    'next_day_amplitude_ratio', 'next_day_model_raw_amplitude_pct',
+    'next_day_model_raw_gap_pct', 'next_day_model_raw_first_bar_dispersion_pct',
+}
+
+
 def _stable(summary: dict) -> dict:
-    """去掉与耗时相关的易变字段，只留口径相关内容用于比对/快照。"""
-    return {k: v for k, v in summary.items() if k != 'performance'}
+    """只取口径字段用于比对/快照（时间派生字段见 STABLE_KEYS 说明）。"""
+    return {k: summary[k] for k in STABLE_KEYS if k in summary}
 
 
 def test_summary_matches_golden_snapshot(stub_env):
@@ -197,7 +212,9 @@ def test_output_is_deterministic(stub_env):
     first = _stable(_run()['summary'])
     second = _stable(_run()['summary'])
 
-    assert first == second
+    diff = {k: (first.get(k), second.get(k))
+            for k in set(first) | set(second) if first.get(k) != second.get(k)}
+    assert not diff, '同输入两次调用出现差异：%s' % diff
 
 
 def test_four_price_invariants(stub_env):
@@ -393,3 +410,133 @@ def test_ledger_retention_writes_formal_forecast(stub_env):
     assert len(stub_env) == 1
     assert stub_env[0]['stock_code'] == '600664'
     assert stub_env[0]['engine_tier'] == 'kronos'
+
+
+# ── §9 逐根预测数据装配（第六刀要搬的那段，覆盖到「每一根」而不只是首根）──
+
+
+PRED_BAR_KEYS = {
+    'date', 'open', 'high', 'low', 'close', 'volume',
+    'upper_bound', 'lower_bound', 'upper_bound_95', 'lower_bound_95',
+    'sample_std_pct', 'prob_up', 'turn_point', 'reliable_horizon',
+}
+
+
+def test_predicted_data_first_bar_is_pinned(stub_env):
+    """首根逐字段基准（含置信区间上下沿、逐根概率、样本离散度）。"""
+    bars = _run()['predicted_data']
+
+    assert len(bars) == 3                      # pred_len=3
+    assert set(bars[0]) == PRED_BAR_KEYS
+    first = bars[0]
+    assert first['date'] == '2026-10-16'
+    assert first['open'] == pytest.approx(6.57, abs=1e-6)
+    assert first['high'] == pytest.approx(6.65, abs=1e-6)
+    assert first['low'] == pytest.approx(6.51, abs=1e-6)
+    assert first['close'] == pytest.approx(6.58, abs=1e-6)
+    assert first['upper_bound'] == pytest.approx(6.6, abs=1e-6)
+    assert first['lower_bound'] == pytest.approx(6.56, abs=1e-6)
+    assert first['upper_bound_95'] == pytest.approx(6.6, abs=1e-6)
+    assert first['lower_bound_95'] == pytest.approx(6.55, abs=1e-6)
+    assert first['sample_std_pct'] == pytest.approx(0.283, abs=1e-3)
+    assert first['prob_up'] == pytest.approx(0.6, abs=1e-3)
+    assert first['turn_point'] is None
+    assert first['reliable_horizon'] is True
+
+
+def test_predicted_data_bar_invariants_hold_for_every_bar(stub_env):
+    """逐根不变量：日期升序、区间包含点估计、95% 界 ⊇ 86% 界、价格落在 0.01 网格。"""
+    bars = _run()['predicted_data']
+
+    dates = [bar['date'] for bar in bars]
+    assert dates == sorted(dates) and len(set(dates)) == len(dates)
+    for bar in bars:
+        assert set(bar) == PRED_BAR_KEYS
+        assert bar['lower_bound'] <= bar['close'] <= bar['upper_bound']
+        assert bar['lower_bound_95'] <= bar['lower_bound'] <= bar['upper_bound'] <= bar['upper_bound_95']
+        for key in ('open', 'high', 'low', 'close', 'upper_bound', 'lower_bound',
+                    'upper_bound_95', 'lower_bound_95'):
+            assert round(bar[key] * 100, 6) == pytest.approx(round(bar[key] * 100), abs=1e-6), key
+        assert bar['high'] >= max(bar['open'], bar['close'])
+        assert bar['low'] <= min(bar['open'], bar['close'])
+        if bar['prob_up'] is not None:
+            assert 0.0 <= bar['prob_up'] <= 1.0
+
+
+# ── §12 结果封装（第七刀抽出的那段：整份返回结构 + 两处就地写入）──────────
+
+
+#: 对外返回结构。少一个字段前端就少一块数据，多一个字段则是口径扩张——两边都要显式解释。
+ENVELOPE_KEYS = {
+    'success', 'stock_code', 'stock_name', 'model_type', 'historical_data',
+    'predicted_data', 'summary', 'quality', 'scenario', 'engine_signal',
+    'as_of_date', 'generated_at', 'next_trading_date', 'data_freshness',
+    'inference_params',
+}
+
+
+def test_result_envelope_is_pinned(stub_env):
+    """整份返回结构固定：键集合、标量字段、顶层与 summary 的新鲜度同源。"""
+    result = _run()
+
+    assert set(result) == ENVELOPE_KEYS
+    assert result['success'] is True
+    assert result['stock_code'] == '600664'
+    assert result['stock_name'] == '测试股'
+    assert result['model_type'] == 'kronos-mini'
+    assert result['as_of_date'] == '2026-10-15'
+    assert result['next_trading_date'] == '2026-10-16'
+    # generated_at 直接进面板，必须是「带时区的 ISO 时刻」而不是裸字符串
+    assert datetime.fromisoformat(result['generated_at']).tzinfo is not None
+    # 顶层 data_freshness 与 summary 里的必须是同一个对象：两处说法不一致最难查
+    assert result['data_freshness'] is result['summary']['data_freshness']
+    # 质量体检与情景剧本是「有则透出」的展示增强，基准路径上应当都有
+    assert 'consensus_score' in result['quality']
+    assert isinstance(result['scenario'], dict)
+
+
+def test_result_envelope_reports_effective_inference_params(stub_env):
+    """参数回执：基准参数不触发抬升 ⇒ requested == effective，且不写镜像字段。"""
+    result = _run()
+
+    params = result['inference_params']
+    assert set(params) == {'requested', 'effective', 'adjustments'}
+    assert params['requested'] == params['effective']
+    assert params['effective'] == {'lookback': 180, 'pred_len': 3, 'temperature': 0.3,
+                                   'top_p': 0.88, 'sample_count': 5}
+    assert params['adjustments'] == {}
+    assert 'inference_param_adjustments' not in result['summary']
+
+
+def test_result_envelope_mirrors_param_adjustments(stub_env):
+    """参数被抬到周期下限时：回执要写明原因，并镜像进 summary 供面板说明。"""
+    result = _run(lookback=120)
+
+    params = result['inference_params']
+    assert params['requested']['lookback'] == 120
+    assert params['effective']['lookback'] == 180
+    assert params['adjustments']['lookback']['reason'] == '周期上下文不足'
+    assert result['summary']['inference_param_adjustments'] == params['adjustments']
+
+
+def test_result_envelope_marks_intraday_degradation(monkeypatch, stub_env):
+    """盘中降级（联网取数失败、回落仓库）：三处标记必须同时落位，且台账不得写入。
+
+    这条分支在 ``forecast_klines`` 层面此前零覆盖——只有 helper 级的单测。
+    """
+    from src.core import trading_calendar as trading_calendar
+
+    monkeypatch.setattr(trading_calendar, 'get_market_now',
+                        lambda *a, **k: pd.Timestamp('2026-10-16 10:00'))
+    monkeypatch.setattr(trading_calendar, 'is_market_open', lambda *a, **k: True)
+    monkeypatch.setattr(trading_calendar, 'infer_market_phase',
+                        lambda *a, **k: trading_calendar.MarketPhase.INTRADAY)
+
+    result = _run()
+
+    freshness = result['summary']['data_freshness']
+    assert freshness['intraday_degraded'] is True
+    assert '盘中实时取数失败' in freshness['intraday_degraded_reason']
+    assert result['summary']['next_day_intraday_degraded'] is True
+    assert result['data_freshness']['intraday_degraded'] is True   # 顶层同源
+    assert stub_env == [], '降级预测不得写入台账'

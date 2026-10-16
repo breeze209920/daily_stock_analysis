@@ -1,8 +1,60 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { JiayiLiveMonitorItem } from '../../../api/jiayiScore';
 import type { ForecastSummary } from '../../../types/analysis';
 import { KronosNextDayProjection } from '../KronosNextDayProjection';
+
+const { liveMock, klineMock } = vi.hoisted(() => ({ liveMock: vi.fn(), klineMock: vi.fn() }));
+
+vi.mock('../../../api/jiayiScore', () => ({
+  jiayiScoreApi: { getLiveMonitor: liveMock },
+}));
+
+vi.mock('../../../api/kline', () => ({
+  klineApi: { getMultiPeriodKLine: klineMock },
+}));
+
+/** 实时行情那一半的桩件（对照值与卡片同源是本次要锁的行为，故动态价取卡片同量级）。 */
+const liveItem = (): JiayiLiveMonitorItem => ({
+  stockCode: '600593',
+  stockName: '大连圣亚',
+  // 评分快照里是另一组数：正是 2026-10-16 线上截图里与卡片打架的那组
+  prediction: { open: 8.25, high: 8.31, low: 8.06, close: 8.16 },
+  predictionTradeDate: '2026-10-16',
+  monitor: {
+    predictionStatus: 'ok',
+    predictionTargetDate: '2026-10-16',
+    liveAvailable: true,
+    session: 'intraday',
+    isTrading: true,
+    dynamic: {
+      open: 48.9, high: 49.2, low: 48.5, last: 48.8, prevClose: 48.97, changePct: -0.35,
+      vwap: 48.8, sessionProgress: 0.4, closeEstimate: 48.8,
+      closeEstimateMethod: 'vwap_to_last', closeEstimateNote: '盘中预估',
+      tradeDate: '2026-10-16', updatedAt: '2026-10-16T10:30:05+08:00',
+      staleSeconds: 2, dataSource: 'eastmoney',
+    },
+    todayBias: { label: 'flat', changePct: -0.35, strength: 'weak', basis: 'vwap_to_last', note: null },
+    compare: {
+      comparable: true, openPct: null, highPct: null, lowPct: null, lastPct: null,
+      rangePositionPct: null, breached: null, bandCovered: true,
+    },
+    // 当日四价的**实时预测**（随行情刷新）：与卡片那份固定预测是两组不同的数
+    dynamicForecast: {
+      open: 48.9, high: 50.0, low: 48.3, close: 48.7,
+      remainingExtent: 0.6, progress: 0.4, method: 'remaining_vol', closed: false,
+      caliber: {
+        open: '集合竞价结果（已确定）',
+        high: '随行情刷新的当日预测（现价＋剩余波动，取固定预测上限）',
+        low: '随行情刷新的当日预测（现价−剩余波动，取固定预测下限）',
+        close: '动态预估收盘（当日均价→最新价加权）',
+      },
+    },
+    dynamicCompare: { openPct: 0.9, highPct: -0.56, lowPct: 0.42, closePct: -0.23, comparable: true },
+    warnings: [],
+  },
+});
 
 /** 面板已展示的次日 OHLC（大连圣亚 600593 的线上样例）。 */
 const baseSummary = {
@@ -218,5 +270,87 @@ describe('KronosNextDayProjection 收盘前拦截下一交易日预测', () => {
     expect(screen.queryByText('下一交易日')).not.toBeInTheDocument();
     expect(screen.queryByText('开盘（融合预测）')).not.toBeInTheDocument();
     expect(screen.queryByText(/2026-10-15/)).not.toBeInTheDocument();
+    // 未传 stockCode 时不该凭空长出实时动态行
+    expect(screen.queryByTestId('next-day-live-monitor')).not.toBeInTheDocument();
+  });
+
+  it('本交易日分支（今日未收盘）同样渲染实时动态行，并对照本交易日预测四价', async () => {
+    liveMock.mockResolvedValue({ items: [liveItem()], missing: [], fetchedAt: null });
+    klineMock.mockResolvedValue({ periods: [] });
+
+    render(
+      <KronosNextDayProjection
+        summary={blockedSummary}
+        nextTradingDate="2026-10-15"
+        asOfDate="2026-10-14"
+        stockCode="600593"
+        todayPrediction={{
+          open: 9.11, high: 9.3, low: 8.95, close: 8.99,
+          prevClose: 9.03, targetDate: '2026-10-14',
+        }}
+        todayPredictionLabel="Kronos 面板"
+      />,
+    );
+
+    // 实时动态行出现，行内「预测」＝后端随行情刷新的动态四价（48.9 / 50 / 48.3 / 48.7）
+    expect(await screen.findByTestId('next-day-live-open-ref')).toHaveTextContent('实时开盘');
+    expect(screen.getByTestId('next-day-live-high-ref')).toHaveTextContent('已实现最高');
+    // 对照的「固定预测」＝本卡上方那组本交易日预测四价（9.11 / 9.30 / 8.95 / 8.99），
+    // 现在只占底部一行（不再逐格平行摆放）
+    const fixedRefs = screen.getByTestId('next-day-live-fixed-refs');
+    expect(fixedRefs).toHaveTextContent('开 9.11');
+    expect(fixedRefs).toHaveTextContent('高 9.3');
+    expect(fixedRefs).toHaveTextContent('低 8.95');
+    expect(fixedRefs).toHaveTextContent('收 8.99');
+    expect(liveMock).toHaveBeenCalledWith(
+      ['600593'],
+      expect.objectContaining({ open: 9.11, high: 9.3, low: 8.95, close: 8.99, targetDate: '2026-10-14' }),
+    );
+  });
+});
+
+/**
+ * 实时动态行与本卡「同源」的契约。
+ *
+ * 2026-10-16 线上截图：卡片的固定预测是 8.29 / 8.48 / 8.20 / 8.34，动态行却列着
+ * 8.25 / 8.31 / 8.06 / 8.16（评分快照那组），一张卡上两组预测数字。动态行必须吃
+ * 卡片自己显示的那组四价，并把同一组交给后端算偏差与风险提示。
+ */
+describe('KronosNextDayProjection 实时动态行与卡片同源', () => {
+  beforeEach(() => {
+    liveMock.mockReset();
+    klineMock.mockReset();
+    klineMock.mockResolvedValue({ periods: [] });
+    liveMock.mockResolvedValue({ items: [liveItem()], missing: [], fetchedAt: null });
+  });
+
+  it('卡片四价与动态预测各归其位：卡片那组作为「固定预测」对照，行内预测用后端的动态四价', async () => {
+    render(
+      <KronosNextDayProjection
+        summary={baseSummary}
+        nextTradingDate="2026-10-16"
+        stockCode="600593"
+      />,
+    );
+
+    // 行内「预测」＝后端随行情刷新的动态四价（48.9 / 50.0 / 48.3 / 48.7）
+    expect(await screen.findByTestId('next-day-live-open-ref')).toHaveTextContent('实时开盘');
+    expect(screen.getByTestId('next-day-live-high-ref')).toHaveTextContent('已实现最高');
+    expect(screen.getByTestId('next-day-live-low-ref')).toHaveTextContent('已实现最低');
+    expect(screen.getByTestId('next-day-live-last-ref')).toHaveTextContent('最新价');
+    // 卡片上方那组（48.45 / 50.28 / 48.10 / 48.81）以一行「固定预测」对照留在四价块底部
+    const fixedRefs = screen.getByTestId('next-day-live-fixed-refs');
+    expect(fixedRefs).toHaveTextContent('开 48.45');
+    expect(fixedRefs).toHaveTextContent('高 50.28');
+    expect(fixedRefs).toHaveTextContent('低 48.1');
+    expect(fixedRefs).toHaveTextContent('收 48.81');
+    // 快照那组不再出现在卡片的任何一处
+    expect(screen.queryByText(/预测收盘 8.16/)).not.toBeInTheDocument();
+    expect(liveMock).toHaveBeenCalledWith(
+      ['600593'],
+      expect.objectContaining({
+        open: 48.45, high: 50.28, low: 48.1, close: 48.81, prevClose: 48.97, targetDate: '2026-10-16',
+      }),
+    );
   });
 });

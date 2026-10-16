@@ -273,7 +273,6 @@ def _duck_connect_with_retry():
 
 
 def _duck_conn():
-    import duckdb
     os.makedirs(WAREHOUSE_PATH.parent, exist_ok=True)
     con = _duck_connect_with_retry()
     con.execute("""
@@ -863,6 +862,7 @@ def _apply_baostock_socket_timeout() -> None:
     try:
         import socket
         import struct
+
         from baostock.common import context as _bs_ctx
         sock = getattr(_bs_ctx, "default_socket", None)
         if sock is not None:
@@ -1090,7 +1090,7 @@ def _probe_turnover_fallback(con) -> Optional[tuple]:
             logger.info("换手率备用源 %s 探测无数据（忽略）", name)
             continue
         matched = total = 0
-        for trade_date, value in zip(df["trade_date"], df["turnover_rate"]):
+        for trade_date, value in zip(df["trade_date"], df["turnover_rate"], strict=False):
             base = ref.get(trade_date)
             if base is None:
                 continue

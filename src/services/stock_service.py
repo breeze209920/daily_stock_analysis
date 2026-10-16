@@ -75,6 +75,11 @@ class StockService:
                 "prev_close": getattr(quote, "pre_close", None),
                 "volume": getattr(quote, "volume", None),
                 "amount": getattr(quote, "amount", None),
+                # 量比/换手率：做T四条铁律与「放量/缩量」判定都吃这两个字段。
+                # 此前这里没映射它们，于是**批处理写进公共池的行情行缺这两项**；
+                # 池优先秒回生效后，这类行被直接返回时量比/换手率就是空的（2026-10-16 复核）。
+                "turnover_rate": getattr(quote, "turnover_rate", None),
+                "volume_ratio": getattr(quote, "volume_ratio", None),
                 "update_time": datetime.now().isoformat(),
             }
 

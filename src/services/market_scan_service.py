@@ -55,6 +55,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
+from src.utils.duckdb_read import open_duckdb_readonly
 from src.utils.indicators import annualized_volatility, wilder_rsi
 from src.utils.indicators import macd as calc_macd
 
@@ -337,10 +338,9 @@ def _score_single_df(code: str, name: str, df: pd.DataFrame) -> Optional[Dict[st
 def _load_daily_from_warehouse(code: str, max_stale_days: int = 10) -> Optional[pd.DataFrame]:
     """优先读本地 DuckDB 数据仓（全市场日K，当日新鲜）；缺失/过期返回 None 走网络。"""
     try:
-        import duckdb
 
         # 按仓库根解析，避免依赖进程 CWD（与本文件其他 data 路径口径一致）
-        con = duckdb.connect(str(ROOT / "data" / "warehouse.duckdb"), read_only=True)
+        con = open_duckdb_readonly(str(ROOT / "data" / "warehouse.duckdb"))
         try:
             df = con.execute("""
                 SELECT trade_date AS date, open, high, low, close, volume,
@@ -607,7 +607,6 @@ def _dividend_filter(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def _do_scan_duckdb() -> Optional[Dict[str, Any]]:
     from datetime import timedelta
 
-    import duckdb
     db_path = ROOT / "data" / "warehouse.duckdb"
     if not db_path.exists():
         return None
@@ -616,7 +615,7 @@ def _do_scan_duckdb() -> Optional[Dict[str, Any]]:
     logger.info("[MarketScan] ▶ 检测到本地 warehouse.duckdb，启动全市场向量化预筛...")
     
     try:
-        con = duckdb.connect(str(db_path), read_only=True)
+        con = open_duckdb_readonly(str(db_path))
         latest_row = con.execute("SELECT MAX(trade_date) FROM daily_bars").fetchone()
         if not latest_row or not latest_row[0]:
             return None

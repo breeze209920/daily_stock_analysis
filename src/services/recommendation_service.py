@@ -296,7 +296,7 @@ class RecommendationService:
             pass  # 台账未就绪时降级
 
         # ── 4. 拉 K 线，计算预测 ──
-        from src.services.trend_forecast_service import _compute_up_probability, _get_market_sentiment_cached
+        from src.services.trend_forecast_service import _compute_up_probability
         _mkt_sent = market_sentiment_score  # 已在步骤 1.1 读取
         stocks = []
         for _i, cand in enumerate(top_candidates):

@@ -3652,7 +3652,12 @@ class SearchService:
                         error_type=type(exc).__name__,
                         error_message=exc,
                     )
-                    raise
+                    # 单个引擎「泄漏异常」只应算该引擎失败，继续下一个引擎。原先此处 raise
+                    # 会让异常冒泡出 search_stock_news（本函数 3618 的 try 只有 finally、
+                    # 没有 except），使「无可用新闻」变成异常，而不是像其他引擎那样返回
+                    # success=False 后走 3796 的结构化失败响应——同一种结果两种出口语义。
+                    logger.warning("%s 搜索抛出异常，继续尝试下一引擎: %s", provider.name, exc)
+                    continue
                 filtered_response = self._filter_news_response(
                     response,
                     search_days=search_days,

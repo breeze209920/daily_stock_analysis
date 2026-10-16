@@ -1,4 +1,3 @@
-import re
 
 # Fix Message / Notification type issues
 msg_path = 'apps/dsa-web/src/components/common/Message.tsx'

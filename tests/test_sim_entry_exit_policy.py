@@ -8,6 +8,7 @@ import pandas as pd
 from api.v1.endpoints.sim import _upsert_auto_config
 from api.v1.schemas.sim import SimAutoConfigRequest
 from src.sim_trading import auto_trader as auto_trader_module
+from src.sim_trading import universe as universe_module
 from src.sim_trading.accounts import SimAccountService
 from src.sim_trading.auto_trader import SimAutoTrader
 from src.sim_trading.database import SimTradingDatabase
@@ -309,6 +310,111 @@ def test_candidate_payload_exposes_entry_timing(monkeypatch) -> None:
         percentile=0.2,
     )
     assert live_timing["passed"] is True
+
+
+def _candidate_row(code: str, name: str = "测试股", probability: float = 70.0, **overrides) -> dict:
+    row = {
+        "code": code,
+        "name": name,
+        "close": 10.0,
+        "volume": 1_000_000,
+        "amount_yi": 20.0,
+        "data_quality_status": "pass",
+        "next_day_probability_pct": probability,
+        "risk_reward_ratio": 1.6,
+        "trend_score": 68.0,
+        "strict_opportunity": True,
+        "change_pct": 1.1,
+        "amplitude_pct": 3.0,
+        "turnover_rate": 4.0,
+        "expected_upside_pct": 2.5,
+        "expected_downside_pct": 1.2,
+    }
+    row.update(overrides)
+    return row
+
+
+def _patch_universe(monkeypatch, rows, exclude=None) -> None:
+    """固定快照与预测、复位进程内缓存，把 universe 选股与网络/环境变量隔离。"""
+    if exclude is None:
+        monkeypatch.delenv(universe_module.EXCLUDE_SYMBOLS_ENV, raising=False)
+    else:
+        monkeypatch.setenv(universe_module.EXCLUDE_SYMBOLS_ENV, exclude)
+    universe_module._excluded_symbols.cache_clear()
+    monkeypatch.setattr(universe_module, "load_snapshot", lambda: {"universe": rows})
+    monkeypatch.setattr(
+        universe_module, "_next_day_prediction_for_candidate", lambda code: None
+    )
+    universe_module._CANDIDATES_CACHE.clear()
+
+
+def test_exclude_symbols_empty_does_not_drop_candidates(monkeypatch) -> None:
+    """清单为空（未配置）时不得误伤任何候选。"""
+    rows = [_candidate_row("600519"), _candidate_row("605258")]
+    _patch_universe(monkeypatch, rows)
+
+    picked = universe_module._build_candidates(limit=10)
+
+    assert {item["code"] for item in picked} == {"600519", "605258"}
+
+
+def test_exclude_symbols_hit_is_hard_filtered(monkeypatch) -> None:
+    """命中的标的必须从结果中消失，且不是「仅仅排到后面」（limit 足够大也不出现）。"""
+    rows = [
+        _candidate_row("600519", probability=90.0),
+        _candidate_row("605258", probability=95.0),  # 综合分最高，若只降权仍会入选
+    ]
+    _patch_universe(monkeypatch, rows, exclude="605258")
+
+    picked = universe_module._build_candidates(limit=10)
+    codes = [item["code"] for item in picked]
+
+    assert "605258" not in codes
+    assert "600519" in codes
+
+
+def test_exclude_symbols_normalization_variants(monkeypatch) -> None:
+    """前缀写法 / 空格 / 中文逗号 / 重复项均归一为同一 key 并去重。"""
+    monkeypatch.setenv(
+        universe_module.EXCLUDE_SYMBOLS_ENV, " 605258 ,SH605258，sh.605258, 605258 "
+    )
+    universe_module._excluded_symbols.cache_clear()
+    try:
+        assert universe_module._excluded_symbols() == frozenset({"605258"})
+        assert universe_module._is_excluded_symbol("605258") is True
+        assert universe_module._is_excluded_symbol("sh.605258") is True
+        assert universe_module._is_excluded_symbol("600519") is False
+    finally:
+        universe_module._excluded_symbols.cache_clear()
+
+
+def test_exclude_symbols_unknown_code_keeps_others(monkeypatch) -> None:
+    """清单里是不存在的代码时，不影响其它候选。"""
+    rows = [_candidate_row("600519"), _candidate_row("605258")]
+    _patch_universe(monkeypatch, rows, exclude="999999")
+
+    picked = universe_module._build_candidates(limit=10)
+
+    assert {item["code"] for item in picked} == {"600519", "605258"}
+
+
+def test_select_candidates_paths_apply_exclusion(monkeypatch) -> None:
+    """同步选股与只读缓存两条入口都不得绕开排除清单。"""
+    rows = [
+        _candidate_row("600519", probability=90.0),
+        _candidate_row("605258", probability=95.0),
+    ]
+    _patch_universe(monkeypatch, rows, exclude="605258")
+    try:
+        picked = [item["code"] for item in universe_module.select_candidates(limit=10)]
+        assert "605258" not in picked
+        assert "600519" in picked
+
+        cached = [item["code"] for item in universe_module.select_candidates_cached(limit=10)]
+        assert "605258" not in cached
+        assert "600519" in cached
+    finally:
+        universe_module._CANDIDATES_CACHE.clear()
 
 
 def test_auto_config_persists_entry_and_exit_policy(tmp_path, monkeypatch) -> None:

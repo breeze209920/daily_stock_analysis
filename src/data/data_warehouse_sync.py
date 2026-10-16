@@ -8,6 +8,8 @@
 import logging
 import os
 
+from src.utils.duckdb_read import open_duckdb_readonly
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -23,8 +25,11 @@ class DataWarehouseSyncEngine:
         if duckdb is None:
             raise ImportError("duckdb is not installed. Please `pip install duckdb`")
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        if read_only:
+            # 只读侧统一走共享入口：锁争用时重试，放弃时打可 grep 的降级告警。
+            return open_duckdb_readonly(self.db_path)
         return duckdb.connect(self.db_path, read_only=read_only)
-        
+
     def _init_schema(self, conn):
         """初始化高性能列式存储表"""
         conn.execute("""

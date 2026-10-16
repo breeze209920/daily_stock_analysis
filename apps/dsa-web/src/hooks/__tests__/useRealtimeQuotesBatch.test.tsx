@@ -89,4 +89,39 @@ describe('useRealtimeQuotesBatch', () => {
     });
     expect(result.current.quotes.size).toBe(2);
   });
+
+  it('WS 推送的 snake_case 行情会被归一化（批量卡片同样不能出现 -- / 休市）', async () => {
+    let subscriber: ((msg: any) => void) | null = null;
+    mockWsSubscribe.mockImplementation((fn: (msg: any) => void) => {
+      subscriber = fn;
+      return () => { subscriber = null; };
+    });
+    const { result } = renderHook(() => useRealtimeQuotesBatch(['600001']));
+    await waitFor(() => expect(mockWsSend).toHaveBeenCalled());
+
+    act(() => {
+      subscriber!({
+        type: 'quote',
+        code: '600001',
+        data: {
+          stock_code: '600001',
+          stock_name: '邯郸钢铁',
+          price: 4.56,
+          change_pct: -1.23,
+          prev_close: 4.62,
+          turnover_rate: 0.9,
+          market_phase: 'intraday',
+          is_trading: true,
+          updated_at: '2026-10-16T10:00:00+08:00',
+        },
+      });
+    });
+
+    const pushed = result.current.quotes.get('600001');
+    expect(pushed?.price).toBe(4.56);
+    expect(pushed?.changePct).toBe(-1.23);
+    expect(pushed?.prevClose).toBe(4.62);
+    expect(pushed?.isTrading).toBe(true);
+    expect((pushed as unknown as Record<string, unknown>)?.change_pct).toBeUndefined();
+  });
 });

@@ -149,7 +149,79 @@ export const LatestScreeningPanel: React.FC<LatestScreeningPanelProps> = ({
     });
   }, [finalStocks, sortByEngine, engineSignalsByCode]);
 
-  if (!finalStocks.length) return null;
+  /**
+   * 没有可用精选池时的显式空态。
+   *
+   * 以前这里直接 `return null`：面板所在的中控台 TAB（「选股成果」）就只剩一片空白，
+   * 用户既不知道为什么空、也找不到入口（2026-10-16 反馈）。现在改成把原因写出来
+   * ——最新任务的状态/报错/时间，或"压根没有任务记录"。
+   * `visible` 是中控台 TAB 门控：不在这张 TAB 上时不占任何空间（保持原设计）。
+   */
+  if (!finalStocks.length) {
+    if (!visible) return null;
+
+    const statusLabel =
+      task?.status === 'completed'
+        ? '无精选标的'
+        : task?.status === 'processing'
+          ? '执行中'
+          : task?.status === 'pending'
+            ? '排队中'
+            : task?.status === 'failed'
+              ? '执行失败'
+              : task?.status === 'paused'
+                ? '已暂停'
+                : task?.status === 'stopped'
+                  ? '已停止'
+                  : '暂无记录';
+
+    const reasonText = (() => {
+      if (!task) {
+        return '还没有任何选股任务记录：在选股页发起一次筛选，结果会自动出现在这里。';
+      }
+      if (task.status === 'failed') {
+        return `最近一次筛选失败：${task.error || task.message || '原因未知'}可在选股页重新发起。`;
+      }
+      if (task.status === 'processing' || task.status === 'pending') {
+        return '最新一次筛选还在执行中，完成后这里会自动出现精选池。';
+      }
+      return task.message || '该任务没有产出精选标的，可在选股页重新发起一次筛选。';
+    })();
+
+    const taskTime = formatTaskTime(task?.created_at || task?.updated_at || undefined);
+
+    return (
+      <div
+        data-testid="latest-screening-empty"
+        className="rounded-2xl border border-amber-500/25 bg-surface/60 p-3.5 shadow-sm backdrop-blur-xl md:p-4"
+      >
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-amber-500/15 text-sm ring-1 ring-amber-500/30">
+            🎯
+          </span>
+          <h2 className="text-sm font-bold tracking-wider text-primary">最新选股成果</h2>
+          <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-400 ring-1 ring-amber-500/30">
+            {statusLabel}
+          </span>
+          {taskTime ? <span className="text-[11px] text-muted-text">{taskTime}</span> : null}
+        </div>
+        <p className="mt-2 text-xs leading-5 text-muted-text">{reasonText}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/40 pt-3">
+          <button
+            type="button"
+            onClick={() => navigate('/screening')}
+            className="flex items-center gap-1.5 rounded-lg bg-primary/12 px-2.5 py-1.5 text-xs font-medium text-primary ring-1 ring-primary/30 transition-colors hover:bg-primary/20"
+          >
+            进入选股页
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+          {task?._id ? (
+            <span className="font-mono text-[10px] text-muted-text/70">任务 {task._id.slice(0, 24)}</span>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
 
   const visibleStocks = expanded ? sortedFinalStocks : sortedFinalStocks.slice(0, 5);
   const trackedCount = finalStocks.filter((s) => trackedCodes.has(normalizeStockCode(s.code))).length;

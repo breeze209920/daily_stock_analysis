@@ -6,6 +6,7 @@ const {
   toggleT0Mock,
   setT0CollapsedMock,
   getRealtimeQuotesBatchMock,
+  refreshQuotesMock,
   setTurnoverAlertPctMock,
   setExitAlertPctMock,
   setStockExitAlertPctMock,
@@ -17,6 +18,7 @@ const {
   toggleT0Mock: vi.fn(),
   setT0CollapsedMock: vi.fn(),
   getRealtimeQuotesBatchMock: vi.fn(),
+  refreshQuotesMock: vi.fn(),
   setTurnoverAlertPctMock: vi.fn(),
   setExitAlertPctMock: vi.fn(),
   setStockExitAlertPctMock: vi.fn(),
@@ -38,6 +40,20 @@ vi.mock('swr', () => ({
     return { data: quotesData.value };
   },
 }));
+
+/** 行情走 useRealtimeQuotesBatch（WS 推送 + 10s 兜底）；这里把静态行情喂给它。 */
+vi.mock('../../../hooks/useRealtimeQuote', () => ({
+  useRealtimeQuotesBatch: () => ({
+    quotes: new Map<string, any>(
+      ((quotesData.value?.items ?? []) as any[]).map((q) => [q.stockCode, q]),
+    ),
+    isLoading: false,
+    error: quotesErrorValue.value,
+    refresh: refreshQuotesMock,
+  }),
+}));
+
+const quotesErrorValue: { value: string | null } = { value: null };
 
 const turnoverAlertPctValue: { value: number | null } = { value: null };
 const exitAlertPctValue: { value: number | null } = { value: null };
@@ -106,13 +122,22 @@ describe('T0WatchlistPanel', () => {
     t0WatchlistValue.length = 0;
     t0CollapsedValue = null;
     quotesData.value = null;
+    quotesErrorValue.value = null;
     engineSignalsData.value = null;
     turnoverAlertPctValue.value = null;
     getLockedStocksMock.mockResolvedValue({ data: [] });
   });
 
-  it('renders nothing when the watchlist is empty', () => {
-    const { container } = render(<T0WatchlistPanel onSelectStock={() => {}} />);
+  it('盯盘池为空时给出显式空态，而不是静默空白（2026-10-16 冒烟修复）', () => {
+    render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    expect(screen.getByTestId('t0-watchlist-empty')).toBeInTheDocument();
+    expect(screen.getByText(/盯盘池为空/)).toBeInTheDocument();
+    // 空态要讲清数据从哪来、去哪加
+    expect(screen.getByText(/个股栏|一键留存/)).toBeInTheDocument();
+  });
+
+  it('不在「T+0监控」TAB 上时不占任何空间（visible=false）', () => {
+    const { container } = render(<T0WatchlistPanel onSelectStock={() => {}} visible={false} />);
     expect(container).toBeEmptyDOMElement();
   });
 

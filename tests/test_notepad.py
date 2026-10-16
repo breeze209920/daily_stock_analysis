@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from src.stock_platform.notepad import PlatformUserNotepadService, TITLE_MAX
+from src.stock_platform.notepad import TITLE_MAX, PlatformUserNotepadService
 from src.stock_platform.user_data import UserDataBase
 
 

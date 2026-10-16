@@ -7,6 +7,7 @@ import { jiayiScoreApi } from '../../api/jiayiScore';
 import { Button } from '../common/Button';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 import { InlineAlert } from '../common/InlineAlert';
+import { Tooltip } from '../common/Tooltip';
 import { JiayiPredictionLine, JiayiRoeCell, JiayiScoreCard } from '../common/JiayiScoreCard';
 import { formatDateTime, formatNumber } from '../../utils/format';
 import type { SimOrder, SimPosition, SimTrade } from '../../types/sim';
@@ -394,17 +395,21 @@ export const SimTradingPanel: React.FC<SimTradingPanelProps> = ({ accountId, acc
                     <div className="flex items-center gap-1.5">
                       <OrderStatusTag status={item.status} />
                       {item.undoReverted ? (
-                        <span className="text-caption text-warning" title={item.undoDetail || undefined}>
-                          已撤销建仓
-                        </span>
+                        <Tooltip content={item.undoDetail || undefined}>
+                          <span className="text-caption text-warning">
+                            已撤销建仓
+                          </span>
+                        </Tooltip>
                       ) : null}
                     </div>
                   </Cell>
                   <Cell className="max-w-[240px] truncate text-secondary-text">
                     {item.undoReverted ? (
-                      <span className="text-warning" title={item.undoDetail || item.reason}>
-                        {item.undoDetail || item.reason}
-                      </span>
+                      <Tooltip content={item.undoDetail || item.reason}>
+                        <span className="text-warning">
+                          {item.undoDetail || item.reason}
+                        </span>
+                      </Tooltip>
                     ) : item.status === 'rejected' || item.status === 'pending' ? (
                       item.errorMessage || item.reason
                     ) : (

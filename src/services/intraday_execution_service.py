@@ -39,7 +39,7 @@ import numpy as np
 from src.data.stock_mapping import STOCK_NAME_MAP
 from src.repositories.strategy_params_repo import StrategyParamsRepo
 from src.services.t0_engine import SETTLEMENT_START_HHMM
-from src.utils.data_processing import env_float, env_int, safe_json_loads
+from src.utils.data_processing import env_int, safe_json_loads
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +57,11 @@ DEFAULT_SIGNAL_COOLDOWN_SECONDS = 300     # 同标的同类型信号最小间隔
 DEFAULT_MAX_SIGNALS_PER_DAY = 8           # 单标的单日最大信号数
 DEFAULT_ENTRY_DEADLINE = SETTLEMENT_START_HHMM  # 新开仓截止时间（A股尾盘纪律，与前端 t0Shared 14:40 对齐）
 DEFAULT_MONITOR_DEADLINE = "14:59"        # 盯盘截止时间（止损/止盈仍可触发）
+# 只读快照的进程内缓存 TTL：盘中短、非交易时段长，避免面板轮询重复抓分钟K与实时行情
+DEFAULT_SNAPSHOT_TTL_SECONDS = 15
+DEFAULT_SNAPSHOT_TTL_CLOSED_SECONDS = 300
+# 引擎圈（run_once）留下的个股观测可直接喂给快照的时效（秒）
+DEFAULT_OBSERVATION_TTL_SECONDS = 180
 
 MORNING_SESSION = ("09:30", "11:30")
 AFTERNOON_SESSION = ("13:00", "15:00")
@@ -123,6 +128,29 @@ class IntradayExecutionService:
             "INTRADAY_MAX_SIGNALS_PER_DAY", DEFAULT_MAX_SIGNALS_PER_DAY)
         self.entry_deadline = _parse_hhmm(os.environ.get("INTRADAY_ENTRY_DEADLINE", DEFAULT_ENTRY_DEADLINE))
         self.monitor_deadline = _parse_hhmm(os.environ.get("INTRADAY_MONITOR_DEADLINE", DEFAULT_MONITOR_DEADLINE))
+        self.snapshot_ttl_seconds = env_int(
+            "INTRADAY_SNAPSHOT_TTL_SECONDS", DEFAULT_SNAPSHOT_TTL_SECONDS)
+        self.snapshot_ttl_closed_seconds = env_int(
+            "INTRADAY_SNAPSHOT_TTL_CLOSED_SECONDS", DEFAULT_SNAPSHOT_TTL_CLOSED_SECONDS)
+        self.observation_ttl_seconds = env_int(
+            "INTRADAY_OBSERVATION_TTL_SECONDS", DEFAULT_OBSERVATION_TTL_SECONDS)
+        # 引擎圈写下的个股观测（只读快照复用；不落库、不参与信号判定）
+        self._observations: Dict[str, Dict[str, Any]] = {}
+        # 只读快照：TTL 缓存 + 按 key 的单飞锁（并发的面板轮询只算一次）
+        self._snapshot_cache: Dict[str, Dict[str, Any]] = {}
+        self._snapshot_locks: Dict[str, threading.Lock] = {}
+        self._snapshot_locks_guard = threading.Lock()
+        # 运行状态（供面板/运维确认这条线真的在跑，纯内存，不触发取数）
+        self._run_stats: Dict[str, Any] = {
+            "cycles": 0,
+            "last_run_at": None,
+            "last_duration_ms": None,
+            "last_watched": None,
+            "last_signals": None,
+            "last_error": None,
+            "last_error_at": None,
+            "skipped_outside_session": 0,
+        }
 
     # ------------------------------------------------------------------
     # 基础设施
@@ -286,6 +314,12 @@ class IntradayExecutionService:
         # ── 个股历史K线模式画像：分钟级 + 日线级双证据，规则分兜底融合 ──
         history_evidence = self._apply_history_evidence(code, pred, df)
 
+        # 观测留痕（不参与信号判定）：只读快照直接复用引擎刚算完的这一份，
+        # 面板因此不必为了展示再抓一轮分钟K/行情，看到的也是信号所依据的同一份数据。
+        self._remember_observation(
+            watch, pred, current, vol_ratio, cross_scenario, history_evidence,
+            regime, sentiment, now)
+
         action = pred["action"]
         now_time = now.time()
         signals: List[Dict[str, Any]] = []
@@ -411,6 +445,69 @@ class IntradayExecutionService:
             self._daily_emits[f"{code}:{today}"] = self._daily_emits.get(f"{code}:{today}", 0) + 1
             emitted.append(sig)
         return emitted[0] if emitted else None
+
+    def _remember_observation(
+        self,
+        watch: Dict[str, Any],
+        pred: Dict[str, Any],
+        current: float,
+        vol_ratio: Optional[float],
+        cross_scenario: Optional[str],
+        history_evidence: Any,
+        regime: Optional[Dict[str, Any]],
+        sentiment: Dict[str, Any],
+        now: datetime,
+    ) -> None:
+        """记录本轮个股观测（引擎刚算完的那一份，只读、不落库、不影响信号判定）。
+
+        与 ``watch_snapshot()`` 的实时计算行保持同构，另带引擎给出的止损/目标/RR，
+        因此面板行既能免掉重复取数，也能显示「信号当时依据的价格」。
+        """
+        try:
+            score = float(pred.get("score") or 0.0)
+            env_floor, env_note = self._entry_env_floor(regime)
+            notes = [env_note] if env_note else []
+            if sentiment.get("block"):
+                env_floor = float("inf")
+                notes.append("市场情绪恐慌普跌禁止新开仓")
+            elif float(sentiment.get("entry_extra") or 0.0) > 0:
+                env_floor += float(sentiment["entry_extra"])
+                notes.append(
+                    f"市场情绪{sentiment.get('label')}(门槛+{sentiment['entry_extra']:.0f})")
+            vol_floor = self._entry_vol_floor(regime)
+            eligible = bool(
+                pred.get("action") in BUY_ACTIONS
+                and now.time() <= self.entry_deadline
+                and score >= env_floor
+                and (vol_ratio is None or vol_ratio >= vol_floor)
+            )
+            self._observations[watch["code"]] = {
+                "at": time.time(),
+                "observed_at": now.isoformat(),
+                "price": current,
+                "score": score,
+                "bias": pred.get("bias"),
+                "action": pred.get("action"),
+                "probability_up": pred.get("probability_up"),
+                "pattern": pred.get("pattern"),
+                "vol_ratio": vol_ratio,
+                "stop_loss": pred.get("stop_loss"),
+                "target_price": pred.get("target_price"),
+                "rr_ratio": pred.get("rr_ratio"),
+                "expected_move_pct": pred.get("expected_move_pct"),
+                "turnover_cross": cross_scenario,
+                "history": history_evidence if isinstance(history_evidence, dict) else None,
+                "holding": bool(watch.get("holding")),
+                "entry": {
+                    "env_floor": None if env_floor == float("inf") else round(env_floor, 1),
+                    "vol_floor": vol_floor,
+                    "eligible": eligible,
+                    "position_pct": self._position_pct(score, regime, sentiment) if eligible else None,
+                    "notes": notes,
+                },
+            }
+        except Exception as exc:  # noqa: BLE001 - 观测留痕失败绝不影响信号链路
+            logger.debug("[IntradayExec] %s 观测留痕失败: %s", watch.get("code"), exc)
 
     def _entry_env_floor(self, regime: Optional[Dict[str, Any]]) -> tuple:
         """市场环境入场门槛（阶段四）：下行趋势禁止新开仓；震荡偏弱 +5 分。
@@ -660,7 +757,6 @@ class IntradayExecutionService:
             logger.debug("[IntradayExec] 信号列迁移跳过: %s", exc)
 
     def _record_signal(self, sig: Dict[str, Any], now: datetime) -> Optional[int]:
-        from src.storage import DatabaseManager
         from src.storage import IntradayExecutionSignalRecord
 
         trade_date = now.date()
@@ -796,28 +892,53 @@ class IntradayExecutionService:
     # ------------------------------------------------------------------
     def run_once(self, codes: Optional[List[str]] = None) -> Dict[str, Any]:
         """执行一轮盯盘：返回本轮统计。"""
+        started = time.time()
         now = _cn_now()
         in_session, session = self._in_session(now)
         if not in_session:
+            self._run_stats["skipped_outside_session"] = int(
+                self._run_stats.get("skipped_outside_session") or 0) + 1
             return {"run": True, "skipped": "outside_session", "signals": 0}
         watch = self._resolve_watch_codes()
         if codes:
             watch = [w for w in watch if w["code"] in codes] or [{"code": c, "name": "", "lock_price": None, "buy_price": None, "holding": False} for c in codes]
 
         signals = []
-        for item in watch:
-            try:
-                sig = self._process_stock(item, now, session)
-                if sig:
-                    signals.append(sig)
-                    self._send_notification(sig)
-            except Exception as exc:  # noqa: BLE001 - 单标的异常不阻断整轮
-                logger.warning("[IntradayExec] %s 处理异常: %s", item.get("code"), exc)
+        round_error: Optional[str] = None
+        try:
+            for item in watch:
+                try:
+                    sig = self._process_stock(item, now, session)
+                    if sig:
+                        signals.append(sig)
+                        self._send_notification(sig)
+                except Exception as exc:  # noqa: BLE001 - 单标的异常不阻断整轮
+                    logger.warning("[IntradayExec] %s 处理异常: %s", item.get("code"), exc)
+        except Exception as exc:  # noqa: BLE001 - 整轮异常也要记账（面板可见），不让状态悄悄停在旧值
+            round_error = str(exc)
+            logger.exception("[IntradayExec] 本轮盯盘异常: %s", exc)
+        finally:
+            self._run_stats.update({
+                "cycles": int(self._run_stats.get("cycles") or 0) + 1,
+                "last_run_at": now.isoformat(),
+                "last_duration_ms": int((time.time() - started) * 1000),
+                "last_watched": len(watch),
+                "last_signals": len(signals),
+            })
+            if round_error:
+                self._run_stats["last_error"] = round_error
+                self._run_stats["last_error_at"] = _cn_now().isoformat()
         return {"run": True, "session": session, "watched": len(watch), "signals": len(signals)}
 
     def watch_snapshot(self, codes: Optional[List[str]] = None) -> Dict[str, Any]:
-        """盯盘状态快照（只读，不产生信号/不落库）：市场环境 + 个股预测/门槛/建议仓位。"""
+        """盯盘状态快照（只读，不产生信号/不落库）：市场环境 + 个股预测/门槛/建议仓位。
+
+        个股行优先复用引擎圈（``run_once``）刚写下的观测（默认 180s 内），
+        既省掉一轮分钟K/行情抓取，也让面板看到的与信号所依据的是同一份数据；
+        观测过期或缺失时才回落到实时计算。HTTP 侧请走 ``cached_watch_snapshot()``。
+        """
         now = _cn_now()
+        now_ts = time.time()
         regime = self._get_regime_service().get_regime(now.date())
         sentiment = self._get_sentiment_service().get_sentiment()
         watch = self._resolve_watch_codes()
@@ -841,6 +962,10 @@ class IntradayExecutionService:
         for item in watch:
             try:
                 code = item["code"]
+                obs = self._observations.get(code)
+                if obs and (now_ts - float(obs.get("at") or 0)) <= self.observation_ttl_seconds:
+                    stocks.append(self._row_from_observation(item, obs))
+                    continue
                 df = self._fetch_minute_df(code)
                 quote = self._fetch_quote(code)
                 current = None
@@ -884,6 +1009,7 @@ class IntradayExecutionService:
                     "probability_up": pred.get("probability_up") if pred else None,
                     "pattern": pred.get("pattern") if pred else None,
                     "vol_ratio": vol_ratio,
+                    "source": "realtime",
                     "entry": {
                         "env_floor": None if env_floor == float("inf") else round(env_floor, 1),
                         "vol_floor": vol_floor,
@@ -902,6 +1028,132 @@ class IntradayExecutionService:
             },
             "stocks": stocks,
         }
+
+    @staticmethod
+    def _row_from_observation(item: Dict[str, Any], obs: Dict[str, Any]) -> Dict[str, Any]:
+        """把引擎圈观测转成面板行（与实时计算行同构，另带引擎的止损/目标/RR）。"""
+        return {
+            "code": item.get("code"),
+            "name": item.get("name") or "",
+            "price": obs.get("price"),
+            "score": obs.get("score"),
+            "bias": obs.get("bias"),
+            "action": obs.get("action"),
+            "probability_up": obs.get("probability_up"),
+            "pattern": obs.get("pattern"),
+            "vol_ratio": obs.get("vol_ratio"),
+            "stop_loss": obs.get("stop_loss"),
+            "target_price": obs.get("target_price"),
+            "rr_ratio": obs.get("rr_ratio"),
+            "expected_move_pct": obs.get("expected_move_pct"),
+            "turnover_cross": obs.get("turnover_cross"),
+            "history": obs.get("history"),
+            "holding": bool(obs.get("holding") or item.get("holding")),
+            "source": "engine_cycle",
+            "observed_at": obs.get("observed_at"),
+            "entry": obs.get("entry") or {},
+        }
+
+    def cached_watch_snapshot(self, codes: Optional[List[str]] = None, *,
+                              force: bool = False) -> Dict[str, Any]:
+        """带 TTL 与单飞的只读快照：面板高频轮询不会重复打数据源。
+
+        - TTL：盘中 ``INTRADAY_SNAPSHOT_TTL_SECONDS``（默认 15s），非交易时段
+          ``INTRADAY_SNAPSHOT_TTL_CLOSED_SECONDS``（默认 300s）；
+        - 单飞：同 key 的并发请求在锁上排队，第二个拿到的是刚填好的同一份结果；
+        - ``force=True``（面板点刷新）绕过 TTL，但仍走单飞锁。
+        返回值在 ``watch_snapshot()`` 之上多一个 ``cache`` 字段（命中与否/年龄/TTL），
+        便于面板显示「这是几秒前的数据」。
+        """
+        key = ",".join([str(c) for c in (codes or []) if c]) or "*"
+        now = _cn_now()
+        in_session, session = self._in_session(now)
+        ttl = self.snapshot_ttl_seconds if in_session else self.snapshot_ttl_closed_seconds
+        with self._snapshot_locks_guard:
+            lock = self._snapshot_locks.setdefault(key, threading.Lock())
+        with lock:
+            cached = self._snapshot_cache.get(key)
+            age = (time.time() - float(cached.get("at") or 0)) if cached else None
+            if not force and cached is not None and age is not None and age < ttl:
+                payload = dict(cached["payload"])
+                payload["cache"] = {"hit": True, "age_seconds": round(age, 1), "ttl_seconds": ttl}
+            else:
+                payload = dict(self.watch_snapshot(codes=codes))
+                self._snapshot_cache[key] = {"at": time.time(), "payload": payload}
+                payload["cache"] = {"hit": False, "age_seconds": 0.0, "ttl_seconds": ttl}
+        payload["session"] = session
+        payload["in_session"] = in_session
+        return payload
+
+    def status(self) -> Dict[str, Any]:
+        """运行状态（纯内存：不取数、不查库）：供面板与运维确认这条线真的在跑。"""
+        now = _cn_now()
+        in_session, session = self._in_session(now)
+        now_ts = time.time()
+        fresh = sum(
+            1 for obs in self._observations.values()
+            if (now_ts - float(obs.get("at") or 0)) <= self.observation_ttl_seconds)
+        return {
+            "enabled": self.is_enabled(),
+            "in_session": in_session,
+            "session": session,
+            "poll_interval_seconds": self.poll_interval_seconds,
+            "kline_interval": self.kline_interval,
+            "snapshot_ttl_seconds": self.snapshot_ttl_seconds,
+            "snapshot_ttl_closed_seconds": self.snapshot_ttl_closed_seconds,
+            "observation_ttl_seconds": self.observation_ttl_seconds,
+            "observed_stocks": fresh,
+            **self._run_stats,
+        }
+
+    def recent_signals(self, days: int = 1, limit: int = 50) -> List[Dict[str, Any]]:
+        """最近若干个自然日的执行信号（只读台账，按时间倒序）。"""
+        from datetime import timedelta
+
+        from sqlalchemy import desc, select
+
+        from src.storage import IntradayExecutionSignalRecord
+
+        span = max(1, min(30, int(days or 1)))
+        size = max(1, min(200, int(limit or 50)))
+        since = _cn_now().date() - timedelta(days=span - 1)
+        with self.db.get_session() as session:
+            rows = session.execute(
+                select(IntradayExecutionSignalRecord)
+                .where(IntradayExecutionSignalRecord.trade_date >= since)
+                .order_by(desc(IntradayExecutionSignalRecord.id))
+                .limit(size)
+            ).scalars().all()
+        out: List[Dict[str, Any]] = []
+        for row in rows:
+            out.append({
+                "id": row.id,
+                "code": row.code,
+                "name": row.name,
+                "signal_type": row.signal_type,
+                "action": row.action,
+                "score": row.score,
+                "bias": row.bias,
+                "confidence": row.confidence,
+                "probability_up": row.probability_up,
+                "current_price": row.current_price,
+                "entry_low": row.entry_low,
+                "entry_high": row.entry_high,
+                "stop_loss": row.stop_loss,
+                "target_price": row.target_price,
+                "rr_ratio": row.rr_ratio,
+                "expected_move_pct": row.expected_move_pct,
+                "pattern": row.pattern,
+                "reason": row.reason,
+                "session": row.session,
+                "regime": row.regime,
+                "vol_ratio": row.vol_ratio,
+                "position_pct": row.position_pct,
+                "turnover_cross": row.turnover_cross,
+                "trade_date": row.trade_date.isoformat() if row.trade_date else None,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            })
+        return out
 
     def save_watch_snapshot(self, out_dir: Union[str, Path],
                             codes: Optional[List[str]] = None) -> Dict[str, Any]:

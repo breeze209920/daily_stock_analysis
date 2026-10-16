@@ -16,9 +16,7 @@ Usage:
 
 import argparse
 import json
-import re
 import sys
-import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -27,6 +25,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from data_provider.base import is_bse_code  # noqa: E402
 
+# 名称归一化与压缩格式由 src/data/stock_index_format.py 提供（本脚本与
+# generate_index_from_csv.py 共用一份，见该模块 docstring）。
+from src.data.stock_index_format import (  # noqa: E402
+    compress_index,
+    normalize_name_for_pinyin,
+)
+
 try:
     from pypinyin import lazy_pinyin
     PYPINYIN_AVAILABLE = True
@@ -34,24 +39,6 @@ except ImportError:
     PYPINYIN_AVAILABLE = False
     print("[Warning] pypinyin not available, pinyin fields will be empty")
     print("[Info] Install with: pip install pypinyin")
-
-
-def normalize_name_for_pinyin(name: str) -> str:
-    """
-    Normalize stock name to avoid special prefixes and full-width characters polluting pinyin index
-
-    Args:
-        name: Original stock name
-
-    Returns:
-        Normalized name for pinyin generation
-    """
-    normalized = unicodedata.normalize('NFKC', name).strip()
-
-    # Strip common A-share prefixes while preserving the core name.
-    normalized = re.sub(r'^(?:\*?ST|N)+', '', normalized, flags=re.IGNORECASE)
-
-    return normalized.strip() or unicodedata.normalize('NFKC', name).strip()
 
 
 def generate_stock_index_from_map() -> List[Dict[str, Any]]:
@@ -227,33 +214,6 @@ def generate_aliases(name: str) -> List[str]:
         aliases.extend(alias_map[name])
 
     return aliases
-
-
-def compress_index(index: List[Dict[str, Any]]) -> List[List]:
-    """
-    Compress index to array format to reduce file size
-
-    Args:
-        index: Original index
-
-    Returns:
-        Compressed index
-    """
-    compressed = []
-    for item in index:
-        compressed.append([
-            item["canonicalCode"],
-            item["displayCode"],
-            item["nameZh"],
-            item.get("pinyinFull"),
-            item.get("pinyinAbbr"),
-            item.get("aliases", []),
-            item["market"],
-            item["assetType"],
-            item["active"],
-            item.get("popularity", 0),
-        ])
-    return compressed
 
 
 def main():

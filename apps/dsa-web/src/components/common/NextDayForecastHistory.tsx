@@ -219,13 +219,14 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
           </span>
         )}
         {unavailable > 0 && (
-          <span
-            data-testid="unavailable-chip"
-            title="标的当日停牌/无行情，不会有实际四价，不计入待核对"
-            className="inline-flex items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-text"
-          >
-            停牌/无数据 {unavailable}
-          </span>
+          <Tooltip content="标的当日停牌/无行情，不会有实际四价，不计入待核对">
+            <span
+              data-testid="unavailable-chip"
+              className="inline-flex items-center rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-semibold text-muted-text"
+            >
+              停牌/无数据 {unavailable}
+            </span>
+          </Tooltip>
         )}
         {stats?.mapeMeanPct != null && (
           <span className="ml-1 text-[10px] text-muted-text">
@@ -399,9 +400,11 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
                       </span>
                     ) : it.unavailableReason ? (
                       // 停牌/无数据：不是「还没核对」，而是这条永远核不了，别混在待核对里
-                      <span className="text-muted-text" title="标的当日停牌/无行情">
-                        {it.unavailableReason}
-                      </span>
+                      <Tooltip content="标的当日停牌/无行情">
+                        <span className="text-muted-text">
+                          {it.unavailableReason}
+                        </span>
+                      </Tooltip>
                     ) : (
                       <span className="text-muted-text">待核对</span>
                     )}

@@ -761,6 +761,7 @@ class ShortTermReviewService:
             today_board = dict(zip(
                 zt_df["代码"].astype(str).str.zfill(6),
                 pd.to_numeric(zt_df["连板数"], errors="coerce").fillna(1).astype(int),
+                strict=False,
             ))
             for n in range(1, max_board + 1):
                 group = pv[pv["昨日连板数"] == n]

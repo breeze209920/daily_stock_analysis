@@ -13,8 +13,8 @@
 3. 全链路容错熔断机制：当 AI 出现欠费、限流、断网或格式异常时，100% 保全本地量化结论与决策仪表盘，实现无感平滑降级。
 """
 
-from enum import Enum
 import logging
+from enum import Enum
 from typing import Any, Callable, Dict, Optional
 
 logger = logging.getLogger(__name__)

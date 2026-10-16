@@ -6,14 +6,16 @@
 功能：汇总近期的预测准确率，并识别低置信度（<40%）标的。
 """
 
-import sys
 import os
+import sys
 from datetime import datetime, timedelta
 
 # Add src to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from sqlalchemy import select, func
+from sqlalchemy import func, select
+
 from src.storage import DatabaseManager, TrendEvalRecord
+
 
 def generate_report():
     print("=" * 60)
@@ -66,12 +68,14 @@ def generate_report():
         print("🟢 高置信度模型 (命中率 >= 60%):")
         for code, rate, samples in high_conf[:10]:
             print(f"   - {code}: 胜率 {rate:.1f}% (样本: {samples})")
-        if len(high_conf) > 10: print("   ...")
+        if len(high_conf) > 10:
+            print("   ...")
         
         print("\n🟡 中置信度模型 (40% - 60%):")
         for code, rate, samples in med_conf[:10]:
             print(f"   - {code}: 胜率 {rate:.1f}% (样本: {samples})")
-        if len(med_conf) > 10: print("   ...")
+        if len(med_conf) > 10:
+            print("   ...")
             
         print("\n🔴 低置信度失效预警 (命中率 < 40%):")
         for code, rate, samples in low_conf:

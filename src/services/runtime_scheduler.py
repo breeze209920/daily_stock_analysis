@@ -222,9 +222,9 @@ class RuntimeSchedulerService:
 
     def _run_custom_screen_once(self) -> None:
         try:
-            import subprocess
-            import os
             import json
+            import os
+            import subprocess
             script_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'src', 'services', 'daily_wencai_screen.py')
             subprocess.run(["python3", script_path], check=True)
             

@@ -2512,6 +2512,8 @@ class NotificationService(
                     status="sent",
                     channel_results=[ChannelAttemptResult(channel="__context__", success=True)],
                 )
+            # 设计契约（有专测 test_*_context_failure_does_not_fallback_to_static_webhook）：
+            # 消息来自交互会话时只回该会话，失败也**不回落静态渠道**，避免把会话内容广播到群。
             logger.warning("交互式上下文推送失败，已跳过静态通知渠道")
             return NotificationDispatchResult(
                 dispatched=True,

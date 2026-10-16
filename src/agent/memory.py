@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
+
 from src.utils.data_processing import safe_json_loads
 
 logger = logging.getLogger(__name__)

@@ -446,9 +446,9 @@ class IntradayQuantEngine:
             recent_3 = df_ind.iloc[-3:]
             bull_strengths = []
             for _, r in recent_3.iterrows():
-                h, l, o_p, c_p = float(r.get("high", 0)), float(r.get("low", 0)), float(r.get("open", 0)), float(r.get("close", 0))
-                span = (h - l) if (h - l) > 1e-4 else 1e-4
-                bs = ((c_p - l) + (c_p - o_p)) / (2.0 * span)
+                h, lo, o_p, c_p = float(r.get("high", 0)), float(r.get("low", 0)), float(r.get("open", 0)), float(r.get("close", 0))
+                span = (h - lo) if (h - lo) > 1e-4 else 1e-4
+                bs = ((c_p - lo) + (c_p - o_p)) / (2.0 * span)
                 bull_strengths.append(bs)
             avg_bs = float(np.mean(bull_strengths))
             if avg_bs >= 0.70 and vol_ratio >= 1.2:

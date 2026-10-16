@@ -17,8 +17,8 @@
 """
 
 from src.sim_trading.constants import (  # noqa: F401
-    ORDER_STATUSES,
     ORDER_SOURCES,
+    ORDER_STATUSES,
     SIM_CURRENCY,
     STRATEGY_STATUSES,
     STRATEGY_TYPES,

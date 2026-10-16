@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from src.utils.data_processing import safe_json_loads
 import logging
 import os
 import threading
@@ -42,6 +41,7 @@ from src.services.decision_signal_summary import (
 )
 from src.services.history_service import HistoryService
 from src.services.market_light_service import normalize_market_alert_region
+from src.utils.data_processing import safe_json_loads
 from src.utils.sanitize import sanitize_diagnostic_text
 
 logger = logging.getLogger(__name__)

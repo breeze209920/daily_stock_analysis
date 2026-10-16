@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from src.utils.data_processing import safe_float
+from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger(__name__)
 
@@ -976,14 +977,13 @@ class MarketWeatherForecastService:
         if not path.is_file():
             return [], "", [f"日线仓库不存在：{path}"]
         try:
-            import duckdb
 
             from src.services.market_stats_alignment import (
                 limit_count_sql,
                 listing_tables_available,
             )
 
-            con = duckdb.connect(str(path), read_only=True)
+            con = open_duckdb_readonly(str(path))
             try:
                 # 与 compute_warehouse_market_stats 同口径：辅助表可用时按真实上市日豁免新股孱弱期，
                 # 否则回退旧口径。limit_count_sql 生成的片段按名引用 daily_bars，故不能用 CTE 别名。

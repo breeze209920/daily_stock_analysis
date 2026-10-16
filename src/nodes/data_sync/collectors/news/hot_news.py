@@ -32,10 +32,10 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
-from src.utils.data_processing import safe_json_loads
 from src.agent_core.base import BaseCollector
 from src.agent_core.managers import redis_manager
 from src.agent_core.settings import settings
+from src.utils.data_processing import safe_json_loads
 
 # ==================== 数据源基类 ====================
 

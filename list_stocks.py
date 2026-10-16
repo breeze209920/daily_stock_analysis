@@ -1,4 +1,5 @@
 from src.storage import DatabaseManager, LockedStock
+
 db = DatabaseManager.get_instance()
 with db.get_session() as session:
     stocks = session.query(LockedStock).all()

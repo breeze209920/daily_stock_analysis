@@ -8,8 +8,8 @@ import logging
 from fastapi import APIRouter, Query
 
 from src.services.market_quant_service import (
-    get_market_quant_stock,
     get_market_quant_snapshot,
+    get_market_quant_stock,
     market_quant_status,
     refresh_market_quant_snapshot,
     slice_market_quant_snapshot,

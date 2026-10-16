@@ -9,14 +9,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RealtimeQuote } from '../api/kline';
 import { klineApi } from '../api/kline';
+import { toCamelCase } from '../api/utils';
 import { wsClient } from '../utils/wsClient';
 import { pickRefreshMs } from '../utils/realtime';
+
+/**
+ * 归一化 WS 推送的行情载荷。
+ *
+ * 后端 `RealtimeQuote` 的字段名是 snake_case（`stock_code` / `change_pct` / `is_trading` …），
+ * HTTP 路径有 `toCamelCase` 兜住，**WS 路径没有**——直接把 `msg.data` 塞进 state 的话，
+ * 卡片读 `quote.changePct` / `quote.isTrading` 全是 undefined：
+ * 涨跌幅显示成 "--"、`isTrading` 假值让卡片变成"⏸ 休市"的灰卡（2026-10-16 用户实测）。
+ */
+function normalizePushedQuote(data: unknown): RealtimeQuote {
+  return toCamelCase<RealtimeQuote>(data);
+}
 
 // ─── 单只行情 Hook ──────────────────────────────────────────────────────────
 
 interface UseRealtimeQuoteOptions {
   /** 是否启用，默认 true */
   enabled?: boolean;
+  /**
+   * 停用时是否保留最后一份行情，默认 false（清空）。
+   *
+   * 矩阵这类「收起/展开」会短暂停用的面板需要 true：否则展开瞬间所有卡片先显示"—"，
+   * 等下一次请求回来才填上。保留的只是**快照**——停用期间依旧不订阅 WS、不发 HTTP，
+   * 避免"停用"名不副实。
+   */
+  keepQuotesWhenDisabled?: boolean;
 }
 
 interface UseRealtimeQuoteResult {
@@ -81,8 +102,9 @@ export function useRealtimeQuote(
 
     const unsubscribe = wsClient.subscribe((msg) => {
       if (msg.type === 'quote' && msg.code === stockCode) {
-        tradingRef.current = !!msg.data?.isTrading;
-        setQuote(msg.data);
+        const pushed = normalizePushedQuote(msg.data);
+        tradingRef.current = !!pushed?.isTrading;
+        setQuote(pushed);
       }
     });
 
@@ -136,7 +158,7 @@ export function useRealtimeQuotesBatch(
   stockCodes: string[],
   options: UseRealtimeQuoteOptions = {},
 ): UseMultiRealtimeQuotesResult {
-  const { enabled = true } = options;
+  const { enabled = true, keepQuotesWhenDisabled = false } = options;
 
   const [quotes, setQuotes] = useState<Map<string, RealtimeQuote>>(new Map());
   const [isLoading, setIsLoading] = useState(false);
@@ -192,7 +214,7 @@ export function useRealtimeQuotesBatch(
     const codes = codesKey ? codesKey.split(',').filter(Boolean) : [];
 
     if (!enabled || codes.length === 0) {
-      setQuotes(new Map());
+      if (!keepQuotesWhenDisabled) setQuotes(new Map());
       return;
     }
 
@@ -205,9 +227,10 @@ export function useRealtimeQuotesBatch(
 
     const unsubscribe = wsClient.subscribe((msg) => {
       if (msg.type === 'quote' && codes.includes(msg.code)) {
+        const pushed = normalizePushedQuote(msg.data);
         setQuotes((prev) => {
           const newMap = new Map(prev);
-          newMap.set(msg.code, msg.data);
+          newMap.set(msg.code, pushed);
           return newMap;
         });
       }
@@ -223,7 +246,7 @@ export function useRealtimeQuotesBatch(
       wsClient.send({ type: 'unsubscribe_stock', codes });
       unsubscribe();
     };
-  }, [codesKey, enabled, doFetch]);
+  }, [codesKey, enabled, doFetch, keepQuotesWhenDisabled]);
 
   const refresh = useCallback(() => {
     const codes = codesKey ? codesKey.split(',').filter(Boolean) : [];

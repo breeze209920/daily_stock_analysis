@@ -10,21 +10,20 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
+
 import httpx  # noqa: F401
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from api.v1.endpoints.platform_events import router as events_router
 from api.v1.endpoints.platform_favorites import router as favorites_router
 from api.v1.endpoints.platform_settings import router as settings_router
-from api.v1.endpoints.platform_events import router as events_router
 from src.stock_platform.database import StockPlatformDatabase
+from src.stock_platform.sync_event_hub import SyncEventHub
 from src.stock_platform.user_data import PlatformUserDatabaseManager
-from src.stock_platform.user_favorites import PlatformUserFavoritesService
 from src.stock_platform.user_watchlist import PlatformUserWatchlistService
-from src.stock_platform.sync_event_hub import SyncEvent, SyncEventHub
 from src.stock_platform.users import PlatformUserService
 from src.storage import DatabaseManager
 

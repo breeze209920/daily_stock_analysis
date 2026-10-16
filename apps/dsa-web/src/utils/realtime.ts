@@ -11,8 +11,27 @@ import type { RealtimeQuote } from '../api/kline';
 /** 行情数据延迟阈值：3 分钟 */
 export const QUOTE_STALE_MS = 3 * 60 * 1000;
 
+/** 行情时间戳的默认时区（后端把裸时间戳按上海时间生成，见下方 parseQuoteTime） */
+export const QUOTE_TIME_ZONE = 'Asia/Shanghai';
+
 /** 行情新鲜度分级 */
 export type QuoteFreshness = 'fresh' | 'stale' | 'unknown';
+
+/**
+ * 解析行情时间戳，返回毫秒时间戳（非法输入返回 NaN）。
+ *
+ * 后端 `updated_at` 是**裸的上海时间**（`datetime.now().isoformat()`，无时区后缀），
+ * 后端侧已有同样的约定与回归用例（`tests/test_next_day_live_monitor.py`）。
+ * 而 `new Date('2026-10-15T22:30:12')` 在浏览器里按**本机时区**解释：
+ * 非 UTC+8 的浏览器会把每条行情都算成 8 小时前，「⚠ 数据延迟」角标满屏误报。
+ * 这里显式补 `+08:00`，让判据与数据来源一致；带时区后缀的串原样交给 Date 解析。
+ */
+export function parseQuoteTime(raw: string | null | undefined): number {
+  const text = String(raw ?? '').trim();
+  if (!text) return NaN;
+  const hasTimeZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text);
+  return new Date(hasTimeZone ? text : `${text}+08:00`).getTime();
+}
 
 /** 判断行情快照是否已延迟（updatedAt 缺失视为未知，不误报） */
 export function isQuoteStale(
@@ -21,7 +40,7 @@ export function isQuoteStale(
   maxAgeMs: number = QUOTE_STALE_MS,
 ): boolean {
   if (!quote?.updatedAt) return false;
-  const t = new Date(quote.updatedAt).getTime();
+  const t = parseQuoteTime(quote.updatedAt);
   if (Number.isNaN(t)) return false;
   return now - t > maxAgeMs;
 }

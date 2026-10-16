@@ -103,12 +103,12 @@ def _hhmm(moment: Optional[datetime] = None) -> str:
 def intraday_percentile(price: Any, high: Any, low: Any) -> Optional[float]:
     """价格在当日区间中的分位（0=最低，1=最高）；区间无效时返回 ``None``。"""
     try:
-        p, h, l = float(price or 0), float(high or 0), float(low or 0)
+        p, h, lo = float(price or 0), float(high or 0), float(low or 0)
     except (TypeError, ValueError):
         return None
-    if p <= 0 or h <= 0 or l <= 0 or h <= l:
+    if p <= 0 or h <= 0 or lo <= 0 or h <= lo:
         return None
-    return max(0.0, min(1.0, (p - l) / (h - l)))
+    return max(0.0, min(1.0, (p - lo) / (h - lo)))
 
 
 def _t0_quantity(base: Any, ratio: Any) -> int:

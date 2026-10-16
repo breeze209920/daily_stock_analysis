@@ -14,13 +14,23 @@ class StockPoolTests(unittest.TestCase):
         fd, self.db = tempfile.mkstemp(suffix=".db")
         os.close(fd)
         stock_pool.ensure_schema(self.db)
+        # 台账已独立成库：预测相关读取走 KRONOS_NEXT_DAY_LEDGER_PATH（见 _read_latest_forecast）
+        fd_led, self.ledger_db = tempfile.mkstemp(suffix=".db")
+        os.close(fd_led)
+        self._prev_ledger_env = os.environ.get("KRONOS_NEXT_DAY_LEDGER_PATH")
+        os.environ["KRONOS_NEXT_DAY_LEDGER_PATH"] = self.ledger_db
 
     def tearDown(self):
-        for suffix in ("", "-wal", "-shm"):
-            try:
-                os.remove(self.db + suffix)
-            except OSError:
-                pass
+        for path in (self.db, self.ledger_db):
+            for suffix in ("", "-wal", "-shm"):
+                try:
+                    os.remove(path + suffix)
+                except OSError:
+                    pass
+        if self._prev_ledger_env is None:
+            os.environ.pop("KRONOS_NEXT_DAY_LEDGER_PATH", None)
+        else:
+            os.environ["KRONOS_NEXT_DAY_LEDGER_PATH"] = self._prev_ledger_env
 
     def test_pool_is_global_and_user_agnostic(self):
         stock_pool.upsert_stock(
@@ -153,16 +163,18 @@ class StockPoolTests(unittest.TestCase):
             data_ts="2026-10-14T07:00:00+00:00",
             db_path=self.db,
         )
-        conn = stock_pool._connect(self.db)
+        # 生产台账**没有 grade 列**（53 列，实测）：这里故意不带 grade，
+        # 旧实现把它写死在 SELECT 里，即使同库也查不出来（线上静默 fail-open 的根因之一）。
+        conn = stock_pool._connect(self.ledger_db)
         conn.execute(
             "CREATE TABLE IF NOT EXISTS next_day_forecasts ("
             "stock_code TEXT, target_date TEXT, anchor_close REAL, pred_open REAL, "
             "pred_high REAL, pred_low REAL, pred_close REAL, actual_open REAL, "
-            "actual_high REAL, actual_low REAL, actual_close REAL, dev_close_pct REAL, grade TEXT)"
+            "actual_high REAL, actual_low REAL, actual_close REAL, dev_close_pct REAL)"
         )
         conn.execute(
             "INSERT INTO next_day_forecasts VALUES ('600519','2026-10-15',1286.0,1280.0,1300.0,1270.0,1290.0,"
-            "NULL,NULL,NULL,NULL,NULL,NULL)"
+            "NULL,NULL,NULL,NULL,NULL)"
         )
         conn.commit()
         conn.close()
@@ -171,6 +183,23 @@ class StockPoolTests(unittest.TestCase):
         self.assertEqual(snap["quote"]["name"], "贵州茅台")
         self.assertEqual(snap["forecast"]["target_date"], "2026-10-15")
         self.assertEqual(snap["forecast"]["pred_close"], 1290.0)
+        # 形状稳定：台账里没有的列以 None 补位，消费方无需改
+        self.assertIsNone(snap["forecast"]["grade"])
+
+    def test_snapshot_forecast_ignores_forecast_table_inside_pool_db(self):
+        """回归：预测**只能**来自台账库——池库里就算有人建了同名表也不该被当成台账。"""
+        stock_pool.upsert_stock("600519", name="贵州茅台", payload={"price": 1286.0}, db_path=self.db)
+        conn = stock_pool._connect(self.db)
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS next_day_forecasts ("
+            "stock_code TEXT, target_date TEXT, pred_open REAL, pred_close REAL)"
+        )
+        conn.execute("INSERT INTO next_day_forecasts VALUES ('600519','2026-10-15',10.0,11.0)")
+        conn.commit()
+        conn.close()
+
+        snap = stock_pool.get_stock_snapshot_readonly("600519", db_path=self.db)
+        self.assertIsNone(snap["forecast"])
 
     def test_snapshot_is_safe_on_empty_database(self):
         fd, fresh = tempfile.mkstemp(suffix=".db")
@@ -188,7 +217,7 @@ class StockPoolTests(unittest.TestCase):
 
 
     def test_predicted_up_day_reads_the_latest_forecast(self):
-        conn = stock_pool._connect(self.db)
+        conn = stock_pool._connect(self.ledger_db)
         conn.execute(
             "CREATE TABLE IF NOT EXISTS next_day_forecasts ("
             "stock_code TEXT, target_date TEXT, pred_open REAL, pred_close REAL)"
@@ -204,12 +233,18 @@ class StockPoolTests(unittest.TestCase):
         self.assertFalse(stock_pool.is_predicted_up_day("000001", db_path=self.db))
         # 台账无该票
         self.assertIsNone(stock_pool.is_predicted_up_day("999999", db_path=self.db))
-        # 空库安全
+        # 空台账安全（台账库缺表/缺文件一律按 None，fail-open）
         fd, fresh = tempfile.mkstemp(suffix=".db")
         os.close(fd)
+        prev = os.environ.get("KRONOS_NEXT_DAY_LEDGER_PATH")
+        os.environ["KRONOS_NEXT_DAY_LEDGER_PATH"] = fresh
         try:
             self.assertIsNone(stock_pool.is_predicted_up_day("600519", db_path=fresh))
         finally:
+            if prev is None:
+                os.environ.pop("KRONOS_NEXT_DAY_LEDGER_PATH", None)
+            else:
+                os.environ["KRONOS_NEXT_DAY_LEDGER_PATH"] = prev
             for suffix in ("", "-wal", "-shm"):
                 try:
                     os.remove(fresh + suffix)

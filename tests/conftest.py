@@ -60,8 +60,8 @@ def _restore_env_file_isolation() -> None:
     """
     os.environ["ADMIN_AUTH_ENABLED"] = "false"
     os.environ["STOCK_PLATFORM_ENABLED"] = "false"
-    from src.config import Config
     import src.auth as auth
+    from src.config import Config
 
     Config._instance = None
     auth._auth_enabled = None

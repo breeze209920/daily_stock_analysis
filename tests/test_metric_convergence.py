@@ -473,9 +473,7 @@ def test_atr_batch2_sites_use_wilder_not_rolling_sma():
     ).max(axis=1)
 
     wilder14 = float(canonical(high, low, close, 14).iloc[-1])
-    wilder10 = float(canonical(high, low, close, 10).iloc[-1])
     legacy14 = float(legacy_tr.rolling(14).mean().iloc[-1])
-    legacy10 = float(legacy_tr.rolling(10).mean().iloc[-1])
 
     # 前提：构造出的数据确实能分辨两种平滑，否则本用例没有鉴别力
     assert abs(wilder14 - legacy14) / legacy14 > 0.05

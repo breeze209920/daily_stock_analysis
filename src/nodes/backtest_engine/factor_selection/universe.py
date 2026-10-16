@@ -15,6 +15,7 @@ from typing import List, Optional, Set
 
 from src.agent_common.enums import ExcludeRule, UniverseType
 from src.agent_core.managers import data_source_manager, mongo_manager
+from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger(__name__)
 
@@ -146,11 +147,10 @@ class UniverseManager:
         if not path.is_file():
             return None
         try:
-            import duckdb
 
             from src.services.market_stats_alignment import load_listing_elapsed_days
 
-            con = duckdb.connect(str(path), read_only=True)
+            con = open_duckdb_readonly(str(path))
             try:
                 elapsed = load_listing_elapsed_days(con)
             finally:

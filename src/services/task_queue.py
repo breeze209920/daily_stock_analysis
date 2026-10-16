@@ -459,7 +459,21 @@ class AnalysisTaskQueue:
                     else get_user_data_user_id()
                 )
 
-                def run_task_in_user_scope() -> Optional[Dict[str, Any]]:
+                # The parameters bind this iteration's values. Reading them from the
+                # enclosing frame instead would let a later loop iteration - or a
+                # concurrently running worker - execute the task with another task's
+                # id, stock code or user data scope.
+                def run_task_in_user_scope(
+                    task_id=task_id,
+                    stock_code=stock_code,
+                    report_type=report_type,
+                    force_refresh=force_refresh,
+                    notify=notify,
+                    task_skills=task_skills,
+                    report_language=report_language,
+                    config=config,
+                    scoped_user_id=scoped_user_id,
+                ) -> Optional[Dict[str, Any]]:
                     if scoped_user_id is None:
                         return self._execute_task(
                             task_id,

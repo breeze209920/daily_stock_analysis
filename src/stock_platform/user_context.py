@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Any, Iterator, Optional
 
-
 _USER_SESSION_PREFIX = "platform_user_{user_id}:"
 _current_user_id: ContextVar[Optional[int]] = ContextVar(
     "stock_platform_user_data_user_id",

@@ -101,6 +101,8 @@ export const NewsSignalList: React.FC<NewsSignalListProps> = ({
               key={stock.code}
               role="button"
               tabIndex={0}
+              // 可见行预热用（见 StockBar 的可见行 IntersectionObserver）：这些票不在批量行情集合里
+              data-stock-bar-code={stock.code}
               onClick={() => onSelect?.(stock.code)}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onSelect?.(stock.code); }}
               className="cursor-pointer rounded-lg border border-border/40 bg-surface/40 p-2 transition-colors hover:border-primary/40"

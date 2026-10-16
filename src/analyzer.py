@@ -5329,7 +5329,40 @@ class GeminiAnalyzer:
                 logger.debug(f"等待 {delay_between} 秒后继续...")
                 time.sleep(delay_between)
 
-            result = self.analyze(context)
+            try:
+                result = self.analyze(context)
+            except Exception as exc:  # noqa: BLE001 - 单只失败不得终止整批
+                # 逐只隔离：analyze() 的 try 是「准备阶段之后」才开始的
+                # （_get_runtime_config / _get_analysis_system_prompt 都在它之前），
+                # 所以单只标的确实可能把异常抛出来。这里一律落成 success=False 的
+                # 占位结果并继续，避免一个意外异常让后续标的全部拿不到结果。
+                # 占位口径与 analyze() 内部既有的失败结果一致（50 分 / 震荡 / 持有 /
+                # 置信度低）；此处拿不到 report_language（它由 analyze 内部按配置解析），
+                # 故沿用数据类默认值。
+                code = str(context.get('code', 'Unknown'))
+                name = str(
+                    context.get('stock_name')
+                    or STOCK_NAME_MAP.get(code)
+                    or f'股票{code}'
+                )
+                logger.error(
+                    "[批量分析] %s(%s) 分析异常，已跳过该标的: %s",
+                    name,
+                    code,
+                    exc,
+                    exc_info=True,
+                )
+                result = AnalysisResult(
+                    code=code,
+                    name=name,
+                    sentiment_score=50,
+                    trend_prediction='震荡',
+                    operation_advice='持有',
+                    confidence_level='低',
+                    success=False,
+                    error_message=f"batch analyze failed: {type(exc).__name__}: {exc}",
+                    model_used=None,
+                )
             results.append(result)
 
         return results

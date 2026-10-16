@@ -32,6 +32,22 @@ const makeQuote = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+/** 后端 WS 推送的真实形态：`RealtimeQuote.model_dump()` 是 snake_case（HTTP 路径才转 camelCase） */
+const snakeCasePush = {
+  stock_code: '600519',
+  stock_name: '贵州茅台',
+  price: 1712.5,
+  change: 12.5,
+  change_pct: 0.74,
+  prev_close: 1700.0,
+  turnover_rate: 1.1,
+  volume_ratio: 1.3,
+  market_phase: 'intraday',
+  is_trading: true,
+  updated_at: '2026-10-16T10:00:00+08:00',
+  data_source: 'tencent',
+};
+
 describe('useRealtimeQuote（单只行情自适应轮询）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -102,5 +118,30 @@ describe('useRealtimeQuote（单只行情自适应轮询）', () => {
 
     unmount();
     expect(mockWsSend).toHaveBeenCalledWith({ type: 'unsubscribe_stock', codes: ['600519'] });
+  });
+
+  it('WS 推送是 snake_case 也要归一化成 camelCase（否则卡片全是 -- / 休市）', async () => {
+    let subscriber: ((msg: any) => void) | null = null;
+    mockWsSubscribe.mockImplementation((fn: (msg: any) => void) => {
+      subscriber = fn;
+      return () => { subscriber = null; };
+    });
+    const { result } = renderHook(() => useRealtimeQuote('600519'));
+
+    act(() => {
+      subscriber!({ type: 'quote', code: '600519', data: { ...snakeCasePush } });
+    });
+
+    const quote = result.current.quote;
+    expect(quote?.price).toBe(1712.5);
+    expect(quote?.changePct).toBe(0.74);
+    expect(quote?.prevClose).toBe(1700);
+    expect(quote?.turnoverRate).toBe(1.1);
+    expect(quote?.volumeRatio).toBe(1.3);
+    expect(quote?.isTrading).toBe(true);
+    expect(quote?.marketPhase).toBe('intraday');
+    expect(quote?.updatedAt).toBe('2026-10-16T10:00:00+08:00');
+    // 原始 snake_case 键不应残留（面板读的是 camelCase 字段）
+    expect((quote as unknown as Record<string, unknown>)?.stock_code).toBeUndefined();
   });
 });

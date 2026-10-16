@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+# 选股前置开关：本文件测的是开关关闭时的原有契约（闸门另有专项用例）
+import os as _os
 from datetime import date
 
 import pytest
@@ -17,8 +19,6 @@ from src.sim_trading.database import SimTradingDatabase
 from src.sim_trading.follow_plans import FollowPlanService, build_preset
 from src.sim_trading.models import SimPosition
 
-# 选股前置开关：本文件测的是开关关闭时的原有契约（闸门另有专项用例）
-import os as _os
 _os.environ.setdefault("QUANT_REQUIRE_PREDICTED_UP", "false")
 
 

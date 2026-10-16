@@ -1,5 +1,6 @@
 from pymongo import MongoClient
 
+
 def fix():
     client = MongoClient("mongodb://localhost:27017/")
     db = client["daily_stock_analysis"]

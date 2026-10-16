@@ -56,8 +56,15 @@ describe('useDashboardLifecycle', () => {
     expect(defaultMocks.loadMarketReviewHistory).toHaveBeenCalledTimes(1);
     expect(refreshActiveTasks).toHaveBeenCalledTimes(1);
 
+    // 2026-10-14 起前台兜底周期由 30s 调整为 120s（见 useDashboardLifecycle 注释：
+    // 原 30s 无条件 4 连打是线上 504 的施压源），用例随之对齐；不足 120s 不应触发。
     act(() => {
       vi.advanceTimersByTime(30_000);
+    });
+    expect(refreshHistory).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(90_000);
     });
     expect(refreshHistory).toHaveBeenCalledWith(true);
     expect(defaultMocks.refreshMarketReviewHistory).toHaveBeenCalledWith(true);

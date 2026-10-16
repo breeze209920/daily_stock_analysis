@@ -65,14 +65,16 @@ from src.sim_trading.orders import SimOrderService
 from src.sim_trading.param_tuning import MIN_IMPROVEMENT_PCT, SimParamTuner
 from src.sim_trading.performance import SimPerformanceService
 from src.sim_trading.scheduler import get_sim_scheduler
-from src.sim_trading.t0_auto import SimT0Trader, t0_params
 from src.sim_trading.strategies import (
     STRATEGY_CATALOG,
     SimStrategyService,
     catalog_payload,
 )
+from src.sim_trading.t0_auto import SimT0Trader, t0_params
 from src.sim_trading.universe import (
     DEFAULT_UNIVERSE_SIZE,
+    four_price_align_enabled,
+    four_price_rank_meta,
     risk_limits,
     select_candidates,
     snapshot_meta,
@@ -393,6 +395,11 @@ def _auto_status(account_id: int, user_id: int) -> dict:
         ),
     }
     scheduler = get_sim_scheduler()
+    # 选股基准：默认「四价强弱榜」（与首页那张榜单同源），可在策略参数里关掉退回纯量化精排。
+    # 榜单不可用时前端据此显示"已退回量化精排"，避免用户以为榜还在生效。
+    align_on = four_price_align_enabled(params)
+    rank_meta = four_price_rank_meta() if align_on else {"available": False, "disabled": True}
+    selection_basis = "four_price" if (align_on and rank_meta.get("available")) else "quant"
     return {
         "enabled": bool(account.get("auto_enabled")),
         "started_at": account.get("auto_started_at"),
@@ -408,10 +415,12 @@ def _auto_status(account_id: int, user_id: int) -> dict:
         "exit_policy": exit_policy,
         "t0": _t0_overview(account_id, user_id),
         "candidates": [] if configured else _attach_composite_to_candidates(
-            select_candidates(limit=universe_size, **limits)
+            select_candidates(limit=universe_size, four_price_align=align_on, **limits)
         ),
         "snapshot": snapshot_meta(),
         "composite_meta": _composite_meta(),
+        "selection_basis": selection_basis,
+        "four_price_rank": rank_meta,
     }
 
 

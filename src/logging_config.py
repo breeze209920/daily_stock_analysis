@@ -85,12 +85,30 @@ class RelativePathFormatter(logging.Formatter):
 
 
 # 默认需要降低日志级别的第三方库
+#
+# 为什么 pymongo 必须在列：根 logger 被固定为 DEBUG（见 setup_logging），第三方库会跟着
+# 产生海量 DEBUG 记录——pymongo 的 `_debug_log` 是**每个 Mongo 操作一条**，而进程里的
+# Mongo 操作密度极高（行情回填、任务状态、池子 upsert…）。这些记录即便最终被 handler
+# 级别挡掉，也要走一遍「建 record → 遍历 handler → 过 filter/formatter」，挂了 Loki
+# handler 时还会被格式化并推到远端。2026-10-16 线上抓栈：热点线程正卡在
+# `pymongo.logger:_debug_log → loki_logger:_log → logging.handle` 这条链上
+# （进程 280+ 线程、盘中 CPU 长期 0.6~1.4 核 / 2 vCPU）。
 DEFAULT_QUIET_LOGGERS = [
     'urllib3',
     'sqlalchemy',
     'google',
     'httpx',
     'httpcore',  # httpx 底层连接库，DEBUG 下逐字节记录请求头/体，噪音极大
+    'pymongo',
+    'pymongo.command',
+    'pymongo.connection',
+    'pymongo.serverSelection',
+    'pymongo.topology',
+    'asyncio',
+    'apscheduler',
+    'APScheduler',
+    'matplotlib',
+    'PIL',
 ]
 
 LITELLM_LOGGERS = [

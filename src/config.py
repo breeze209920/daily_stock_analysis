@@ -1294,9 +1294,16 @@ class Config:
         2. 配置只从环境变量加载一次
         3. 所有模块共享相同配置
         """
-        if cls._instance is None:
-            cls._instance = cls._load_from_env()
-        return cls._instance
+        # 加锁做单飞构造：``_load_from_env`` 会写 dotenv、改写 NO_PROXY 等进程环境，
+        # 并发首次访问若各自构造一次，这些副作用会被重复执行；而运行期
+        # ``reset_instance()``（Web 保存配置触发）与读取线程并发时，读侧还可能观察到
+        # 实例为空、从而自行触发一次「计划外重载」。这里与 ``reset_instance`` 共用
+        # ``_ENV_OVERRIDE_LOCK``（RLock，``_load_from_env_overrides`` 已在用同一把），
+        # 既保证互斥，也避免新引入第二把锁带来锁序问题。
+        with cls._ENV_OVERRIDE_LOCK:
+            if cls._instance is None:
+                cls._instance = cls._load_from_env()
+            return cls._instance
 
     @classmethod
     def _load_from_env(cls) -> 'Config':
@@ -2905,10 +2912,11 @@ class Config:
     @classmethod
     def reset_instance(cls) -> None:
         """重置单例（主要用于测试）"""
-        cls._instance = None
-        cls._BOOTSTRAP_RUNTIME_ENV_OVERRIDES_CAPTURED = False
-        cls._BOOTSTRAP_RUNTIME_ENV_OVERRIDES = frozenset()
-        cls._BOOTSTRAP_RUNTIME_ENV_PRESENT_KEYS = frozenset()
+        with cls._ENV_OVERRIDE_LOCK:
+            cls._instance = None
+            cls._BOOTSTRAP_RUNTIME_ENV_OVERRIDES_CAPTURED = False
+            cls._BOOTSTRAP_RUNTIME_ENV_OVERRIDES = frozenset()
+            cls._BOOTSTRAP_RUNTIME_ENV_PRESENT_KEYS = frozenset()
 
     def has_searxng_enabled(self) -> bool:
         """Whether SearXNG fallback is enabled via self-hosted or public mode."""

@@ -46,6 +46,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
+
 from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger("KronosNextDayLedger")
@@ -162,6 +163,17 @@ def _ledger_path() -> Path:
     return here.parents[3] / "data" / "kronos_next_day_ledger.db"
 
 
+def ledger_db_path() -> Path:
+    """台账库路径的**公开口径**（供其他模块只读查询用，避免各自拼路径拼错）。
+
+    为什么需要它：台账已独立成库，而 2026-10-16 线上核对发现公共池的
+    ``get_stock_snapshot_readonly`` / ``is_predicted_up_day`` 仍在**池库**里查
+    ``next_day_forecasts``（池库 67 张表里根本没有它），查询报错被静默吞掉，
+    于是「池内行情 + 最近一次次日四价」这条设计长期只有行情那半截。
+    """
+    return _ledger_path()
+
+
 def _warehouse_path() -> Path:
     override = os.getenv("MARKET_QUANT_WAREHOUSE_PATH")
     if override:
@@ -273,8 +285,14 @@ def record_forecast(
     market: Optional[str] = None,
     engine_tier: str = "",
     now: Any = None,
+    verify_on_record: Optional[bool] = None,
 ) -> bool:
-    """留存一条次日预测。返回是否实际写入（重复生成同一目标日时返回 False，且不改动原记录）。"""
+    """留存一条次日预测。返回是否实际写入（重复生成同一目标日时返回 False，且不改动原记录）。
+
+    ``verify_on_record``：写入后是否顺手回填「锚点日」那一行的真实四价。
+    缺省跟随 ``KRONOS_NEXT_DAY_VERIFY_ON_RECORD``；**全市场批量落库请显式传 False**——
+    几千只逐只触发回填会白白拖慢整轮，而 18:40 的盘后回测本来就会统一补齐。
+    """
     if is_write_disabled():
         logger.debug("[NDL] 诊断模式（DISABLE_WRITE=1），跳过台账写入：%s", stock_code)
         return False
@@ -410,7 +428,8 @@ def record_forecast(
         prune(conn=conn)
         conn.close()
 
-    if inserted and _VERIFY_ON_RECORD and anchor_day != target:
+    if inserted and (verify_on_record if verify_on_record is not None else _VERIFY_ON_RECORD) \
+            and anchor_day != target:
         # 这一刻锚点日已经收盘：上一条针对锚点日的留存行，真实四价就在手边。
         # 顺手补齐，不必干等 18:40 的盘后回测，也不会因为仓库增量刷新迟到而永久留白。
         try:
@@ -426,7 +445,6 @@ def _load_actual_from_warehouse(code: str, target_day: str) -> Optional[Dict[str
     if not path.is_file():
         return None
     try:
-        import duckdb
 
         con = open_duckdb_readonly(str(path))
         try:
@@ -542,7 +560,6 @@ def _warehouse_code_sets(days: List[str]) -> Optional[tuple[set, Dict[str, set]]
     if not path.is_file():
         return None
     try:
-        import duckdb
 
         con = open_duckdb_readonly(str(path))
         try:
@@ -963,7 +980,7 @@ def _field_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     import numpy as np
 
     out: Dict[str, Any] = {}
-    for key, pred_col, actual_col, label in _FIELD_DEFS:
+    for key, _pred_col, actual_col, label in _FIELD_DEFS:
         samples = [
             r for r in rows
             if _baseline_price(r, key) is not None and r.get(actual_col)
@@ -1266,7 +1283,6 @@ def warehouse_bar_count(day: Optional[str]) -> Optional[int]:
     if not path.is_file():
         return None
     try:
-        import duckdb
 
         con = open_duckdb_readonly(str(path))
         try:
@@ -1359,7 +1375,6 @@ def _market_codes(*, limit: int = 0, min_amount_yi: float = 0.0) -> List[str]:
     if not path.is_file():
         return []
     try:
-        import duckdb
 
         con = open_duckdb_readonly(str(path))
         try:

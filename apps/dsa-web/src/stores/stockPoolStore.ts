@@ -3,6 +3,7 @@ import { analysisApi, DuplicateTaskError } from '../api/analysis';
 import type { ParsedApiError } from '../api/error';
 import { getParsedApiError } from '../api/error';
 import { historyApi } from '../api/history';
+import { poolAnalysisApi, type PoolBarItem } from '../api/poolAnalysis';
 import type { AnalysisReport, HistoryItem, HistoryListResponse, ReportLanguage, StockBarItem, StockHistoryFilters, StockHistoryRange, TaskInfo } from '../types/analysis';
 import { getRecentStartDate, getTodayInShanghai } from '../utils/format';
 import { normalizeStockCode, areStockCodesEquivalent } from '../utils/stockCode';
@@ -38,6 +39,30 @@ type CompletedTaskSelectionIntent = {
   selectedReportId: number | undefined;
 };
 
+/**
+ * 中控台「正在准备」的标的（乐观态）。
+ *
+ * 为什么要它：点击个股后控制台原先要么等报告详情、要么等分析任务完成才换内容，
+ * 期间屏幕上还是上一只股票的报告（或空态），用户感受就是"点了没反应 / 要等很久"。
+ * 这个状态在**点击瞬间**就有，控制台可以立刻切到"正在加载 / 正在分析 <该股>"，
+ * 报告一到就自动替换。
+ */
+export interface ConsoleTarget {
+  code: string;
+  name?: string;
+  recordId?: number;
+  /** true = 该股还没有报告，分析任务正在跑（或刚提交） */
+  analyzing: boolean;
+  startedAt: number;
+}
+
+/** 报告详情缓存条目：同一只股票反复点开不再重复请求（点过就秒开） */
+type CachedReportDetail = { report: AnalysisReport; cachedAt: number };
+
+/** 报告缓存 TTL：10 分钟（报告本身不会频繁变，过期再取） */
+const REPORT_CACHE_TTL_MS = 10 * 60 * 1000;
+const REPORT_CACHE_LIMIT = 40;
+
 // Persist seqs in globalThis to survive HMR
 const g = globalThis as any;
 g.__dsa = g.__dsa || {};
@@ -66,6 +91,129 @@ const getInitialPinnedStocks = (): string[] => {
   }
 };
 
+/** 个股栏一次并入多少条池报告（最新在前；池会一直长大，列表不能无上限地长） */
+const POOL_BAR_LIMIT = 120;
+/** 「本账户点开过的池报告」本地台账：键 + 上限（池条目会被更新的挤出榜单，看过的得钉住） */
+const POOL_VIEWED_KEY = 'dsa_pool_viewed_stocks';
+const MAX_VIEWED_POOL_STOCKS = 40;
+
+/** 池条目在个股栏里的卡片：`id` 取负（= 池行 id 的相反数），与历史记录主键天然分区 */
+function toPoolBarItem(item: Partial<PoolBarItem> & { stockCode?: string }): StockBarItem | null {
+  const code = (item.stockCode || '').trim();
+  const id = Number(item.id ?? 0);
+  if (!code || !id) return null;
+  return {
+    id,
+    stockCode: code,
+    stockName: item.stockName || undefined,
+    reportType: item.reportType || undefined,
+    sentimentScore: item.sentimentScore ?? undefined,
+    operationAdvice: item.operationAdvice ?? undefined,
+    action: (item.action as StockBarItem['action']) ?? null,
+    actionLabel: item.actionLabel ?? null,
+    analysisCount: item.analysisCount ?? 1,
+    lastAnalysisTime: item.lastAnalysisTime ?? undefined,
+    modelUsed: item.modelUsed || undefined,
+    poolOnly: true,
+    poolSource: item.poolSource ?? null,
+  };
+}
+
+/** 本账户点开过的池报告（持久化：下次打开首页，看过的票还在列表里） */
+function getInitialViewedPoolStocks(): StockBarItem[] {
+  try {
+    const data = localStorage.getItem(POOL_VIEWED_KEY);
+    const parsed = data ? JSON.parse(data) : [];
+    return Array.isArray(parsed)
+      ? (parsed.map(toPoolBarItem).filter(Boolean) as StockBarItem[])
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberViewedPoolStock(item: StockBarItem): void {
+  try {
+    const next = [
+      item,
+      ...getInitialViewedPoolStocks().filter((old) => !areStockCodesEquivalent(old.stockCode, item.stockCode)),
+    ].slice(0, MAX_VIEWED_POOL_STOCKS);
+    localStorage.setItem(POOL_VIEWED_KEY, JSON.stringify(next));
+  } catch {
+    /* 本地台账写不进去不影响主链路（下次点开重新记） */
+  }
+}
+
+/** 池条目按代码去重合并（新的在前优先保留） */
+function mergePoolBarItems(current: StockBarItem[], incoming: StockBarItem[]): StockBarItem[] {
+  const seen = new Set(current.map((item) => normalizeStockCode(item.stockCode)));
+  const additions: StockBarItem[] = [];
+  for (const item of incoming) {
+    const code = normalizeStockCode(item.stockCode);
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+    additions.push(item);
+  }
+  // 引用稳定：没有新条目就原样返回，别让每次刷新都生成新数组
+  // （个股栏是个大组件，引用一变就整块重渲染 —— 2026-10-17 实测会把首页滚动对齐挤掉帧）
+  return additions.length === 0 ? current : [...additions, ...current];
+}
+
+/** 本账户历史 ∪ 池报告：同一只票本账户有记录就用自己的（能删、能看诊断），池只补缺的 */
+function mergeStockBarWithPool(localItems: StockBarItem[], poolItems: StockBarItem[]): StockBarItem[] {
+  const owned = new Set(
+    localItems.filter((item) => item.stockCode).map((item) => normalizeStockCode(item.stockCode)),
+  );
+  const additions = poolItems.filter((item) => !owned.has(normalizeStockCode(item.stockCode)));
+  return additions.length === 0 ? localItems : [...localItems, ...additions];
+}
+
+/** 把一条池条目并进列表（同代码替换：报告的摘要可能更新了） */
+function upsertPoolBarItem(items: StockBarItem[], item: StockBarItem): StockBarItem[] {
+  return [item, ...items.filter((old) => !areStockCodesEquivalent(old.stockCode, item.stockCode))];
+}
+
+/**
+ * 屏上那份池报告 → 个股栏卡片。
+ *
+ * 为什么要它：池是全局的、一直长大，列表只取"最新 N 只"，用户刚点开的那只随时可能被
+ * 更新的条目挤出榜单 —— 那就成了"右边有报告、左边列表里找不到"（用户 2026-10-16 反馈）。
+ * 所以点开即入栏（并落到本地台账，下次打开还在）。
+ */
+function poolBarItemFromReport(
+  report: AnalysisReport,
+  poolMeta?: { poolId?: number | null; generatedAt?: string | null; source?: string | null } | null,
+): StockBarItem | null {
+  const poolId = Number(poolMeta?.poolId ?? 0);
+  const code = (report?.meta?.stockCode || '').trim();
+  if (!poolId || !code) return null;
+  return {
+    id: -poolId,
+    stockCode: code,
+    stockName: report.meta.stockName || undefined,
+    reportType: report.meta.reportType,
+    sentimentScore: report.summary?.sentimentScore,
+    operationAdvice: report.summary?.operationAdvice,
+    action: report.summary?.action ?? null,
+    actionLabel: report.summary?.actionLabel ?? null,
+    analysisCount: 1,
+    lastAnalysisTime: report.meta.createdAt || poolMeta?.generatedAt || undefined,
+    modelUsed: report.meta.modelUsed || undefined,
+    poolOnly: true,
+    poolSource: poolMeta?.source ?? null,
+  };
+}
+
+/** 取池列表（最新 N 只）→ 个股栏卡片；池接口不可用就当没有池（绝不挡住本账户列表） */
+async function fetchPoolBarItems(): Promise<StockBarItem[]> {
+  try {
+    const response = await poolAnalysisApi.list(POOL_BAR_LIMIT);
+    return (response.items || []).map(toPoolBarItem).filter(Boolean) as StockBarItem[];
+  } catch {
+    return [];
+  }
+}
+
 export interface StockPoolState {
   query: string;
   selectionSource: SelectionSource;
@@ -89,6 +237,8 @@ export interface StockPoolState {
   marketReviewHistoryHasMore: boolean;
   marketReviewHistoryPage: number;
   selectedReport: AnalysisReport | null;
+  /** 当前屏上的报告来自「公共池」时的元信息（更新于 / 是否正在后台刷新 / 池行 id） */
+  poolReport: { poolId?: number | null; generatedAt?: string | null; stale?: boolean; source?: string | null } | null;
   isLoadingReport: boolean;
   isHistoryTrendOpen: boolean;
   stockHistoryItems: HistoryItem[];
@@ -102,6 +252,8 @@ export interface StockPoolState {
   activeTasks: TaskInfo[];
   markdownDrawerOpen: boolean;
   stockBarItems: StockBarItem[];
+  /** 并进个股栏的池报告（只含池里那部分，供刷新时重新合并） */
+  poolBarItems: StockBarItem[];
   isLoadingStockBar: boolean;
   pinnedStocks: string[];
   /** 用户主动点击个股导航至控制台的滚动请求计数（HomePage 消费后归零） */
@@ -117,6 +269,14 @@ export interface StockPoolState {
   markT0Nav: () => void;
   /** 消费 T+0 矩阵滚动请求 */
   consumeT0Nav: () => void;
+  /** 控制台正在准备的标的（乐观态：点击瞬间就有，报告到达后清空） */
+  consoleTarget: ConsoleTarget | null;
+  /** 点击个股的瞬间调用：立刻把控制台切到"该股正在加载/正在分析"，并请求滚动定位 */
+  openConsoleForStock: (target: { code: string; name?: string; recordId?: number; analyzing?: boolean }) => void;
+  /** 报告已就位（或用户离开该标的）后清空乐观态 */
+  clearConsoleTarget: () => void;
+  /** 悬停预取报告详情：点开时直接命中缓存（失败静默） */
+  prefetchHistoryDetail: (recordId: number | undefined) => void;
   clearError: () => void;
   clearInlineMessages: () => void;
   openMarkdownDrawer: () => void;
@@ -135,6 +295,16 @@ export interface StockPoolState {
   refreshMarketReviewHistory: (silent?: boolean) => Promise<void>;
   loadMoreMarketReviewHistory: () => Promise<void>;
   selectHistoryItem: (recordId: number, isUserInitiated?: boolean) => Promise<void>;
+  /**
+   * 直接把「公共池报告」上屏（不经用户历史库、不等待任何任务）。
+   *
+   * 场景：任何账户点开个股时，池子里已有别的账户/预热任务跑好的报告 —— 直接渲染；
+   * 同时作废在途的用户选择与报告加载，避免旧请求回来把屏幕覆盖成群。
+   */
+  showPoolReport: (
+    report: AnalysisReport,
+    poolMeta?: { poolId?: number | null; generatedAt?: string | null; stale?: boolean; source?: string | null } | null,
+  ) => void;
   toggleHistorySelection: (recordId: number) => void;
   toggleSelectAllVisible: () => void;
   deleteSelectedHistory: () => Promise<void>;
@@ -176,6 +346,7 @@ const initialState = {
   marketReviewHistoryHasMore: false,
   marketReviewHistoryPage: 1,
   selectedReport: null as AnalysisReport | null,
+  poolReport: null as { poolId?: number | null; generatedAt?: string | null; stale?: boolean; source?: string | null } | null,
   isLoadingReport: false,
   isHistoryTrendOpen: false,
   stockHistoryItems: [] as HistoryItem[],
@@ -193,11 +364,60 @@ const initialState = {
   activeTasks: [] as TaskInfo[],
   markdownDrawerOpen: false,
   stockBarItems: [] as StockBarItem[],
+  poolBarItems: getInitialViewedPoolStocks(),
   isLoadingStockBar: false,
   pinnedStocks: getInitialPinnedStocks(),
   consoleNavSeq: 0,
   t0NavSeq: 0,
+  consoleTarget: null as ConsoleTarget | null,
 };
+
+/** 报告详情缓存（模块级：不进 state，避免每次 set 都新建 Map 触发订阅者重渲染） */
+const reportDetailCache = g.__dsa.reportDetailCache || new Map<number, CachedReportDetail>();
+g.__dsa.reportDetailCache = reportDetailCache;
+/**
+ * 正在预取的 recordId → 这次预取的 promise。
+ *
+ * 为什么存 promise 而不是只存 id：悬停预取和"点开"是**同一份数据**，
+ * 只存 id 的话点开那一刻（预取还在飞）读不到缓存，会再发一份请求 —— 用户看到的就是
+ * "正在打开报告"的骨架多闪一次（2026-10-16 线上反馈「打开个股有加载问题」）。
+ * 存 promise 就能接上那一次请求：等待时间 = 预取的剩余时间，且只打一次接口。
+ */
+const reportPrefetchInFlight = g.__dsa.reportPrefetchInFlight || new Map<number, Promise<AnalysisReport | null>>();
+g.__dsa.reportPrefetchInFlight = reportPrefetchInFlight;
+
+function readCachedReport(recordId: number | undefined): AnalysisReport | null {
+  if (recordId === undefined || recordId === null) return null;
+  const hit = reportDetailCache.get(recordId);
+  if (!hit) return null;
+  if (Date.now() - hit.cachedAt > REPORT_CACHE_TTL_MS) {
+    reportDetailCache.delete(recordId);
+    return null;
+  }
+  return hit.report;
+}
+
+function writeCachedReport(report: AnalysisReport): void {
+  const recordId = report.meta?.id;
+  if (recordId === undefined || recordId === null) return;
+  reportDetailCache.set(recordId, { report, cachedAt: Date.now() });
+  // 控制体积：超限时丢掉最早写入的几条
+  while (reportDetailCache.size > REPORT_CACHE_LIMIT) {
+    const oldest = reportDetailCache.keys().next();
+    if (oldest.done) break;
+    reportDetailCache.delete(oldest.value);
+  }
+}
+
+/**
+ * 仅供测试：清空报告详情缓存。
+ * 缓存是模块级的（跨组件实例存活，正是"点过就秒开"的关键），但也会跨用例存活，
+ * 断言"点开会发请求"的用例必须先清一下。
+ */
+export function __resetReportDetailCache(): void {
+  reportDetailCache.clear();
+  reportPrefetchInFlight.clear();
+}
 
 function buildHistoryParams(page: number) {
   return {
@@ -637,6 +857,46 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
   markT0Nav: () => set((state) => ({ t0NavSeq: state.t0NavSeq + 1 })),
   consumeT0Nav: () => set({ t0NavSeq: 0 }),
 
+  openConsoleForStock: (target) => {
+    const code = (target.code || '').trim().toUpperCase();
+    if (!code) return;
+    set((state) => ({
+      consoleTarget: {
+        code,
+        name: target.name?.trim() || undefined,
+        recordId: target.recordId,
+        analyzing: target.analyzing ?? false,
+        startedAt: Date.now(),
+      },
+      // 与个股点击同一条滚动链路：立刻把控制台滚进视野（不等报告 / 不等分析任务）
+      consoleNavSeq: state.consoleNavSeq + 1,
+    }));
+  },
+
+  clearConsoleTarget: () => set({ consoleTarget: null }),
+
+  prefetchHistoryDetail: (recordId) => {
+    if (recordId === undefined || recordId === null) return;
+    // 池条目（id 为负）不是本账户的历史记录：`/history/{id}` 必然 404，别去预取
+    if (recordId <= 0) return;
+    if (readCachedReport(recordId) || reportPrefetchInFlight.has(recordId)) return;
+    const pending = historyApi
+      .getDetail(recordId)
+      .then((report) => {
+        const normalized = normalizeSelectedReport(report);
+        writeCachedReport(normalized);
+        return normalized;
+      })
+      .catch(() => {
+        /* 预取失败无所谓：真正点开时会再取一次 */
+        return null;
+      })
+      .finally(() => {
+        reportPrefetchInFlight.delete(recordId);
+      });
+    reportPrefetchInFlight.set(recordId, pending);
+  },
+
   setQuery: (query) => {
     set({
       query,
@@ -743,29 +1003,90 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
     await fetchMarketReviewHistory(get, set, { reset: false });
   },
 
+  showPoolReport: (report, poolMeta = null) => {
+    // 作废在途请求：池报告已经就绪，不需要再等任何加载/选择（否则旧请求回来会覆盖屏幕）
+    manualSelectionRequestSeq += 1;
+    reportRequestSeq += 1;
+    // 点开即入「个股栏」：池列表只取最新 N 只，刚点开的这只随时可能被挤出榜单，
+    // 右边有报告、左边列表里找不到就是用户 2026-10-16 反馈的那个"对不上号"。
+    const poolItem = poolBarItemFromReport(report, poolMeta);
+    set((state) => ({
+      selectedReport: report,
+      poolReport: poolMeta,
+      error: null,
+      isLoadingReport: false,
+      consoleTarget: null,
+      ...(poolItem
+        ? {
+            poolBarItems: upsertPoolBarItem(state.poolBarItems, poolItem),
+            stockBarItems: upsertPoolBarItem(state.stockBarItems, poolItem),
+          }
+        : {}),
+    }));
+    if (poolItem) {
+      rememberViewedPoolStock(poolItem);
+    }
+    if (report.meta.stockCode && get().isHistoryTrendOpen) {
+      void fetchStockHistory(get, set, { reset: true });
+    }
+  },
+
   selectHistoryItem: async (recordId, isUserInitiated = true) => {
     const requestId = ++reportRequestSeq;
     if (isUserInitiated) {
       manualSelectionRequestSeq += 1;
       manualSelectionRequestId = requestId;
     }
-    const shouldShowInitialLoading = !get().selectedReport;
+    const currentReportId = get().selectedReport?.meta.id;
+    // 换成另一条记录时也要给出加载态：旧实现只在"当前没有任何报告"时置 loading，
+    // 于是切个股期间屏幕上一直是上一只的报告，看起来像"点了没反应"。
+    const shouldShowInitialLoading = !get().selectedReport || currentReportId !== recordId;
 
     if (shouldShowInitialLoading) {
       set({ isLoadingReport: true });
     }
 
+    // 命中缓存（含悬停预取）→ 立刻上屏，不再等网络
+    const cached = readCachedReport(recordId);
+    if (cached && requestId === reportRequestSeq) {
+      set({
+        selectedReport: cached,
+        poolReport: null,
+        error: null,
+        isLoadingReport: false,
+        consoleTarget: null,
+      });
+      if (!cached.meta.stockCode) {
+        stockHistoryRequestSeq += 1;
+        resetStockHistoryState(set);
+        set({ isHistoryTrendOpen: false });
+        return;
+      }
+      if (get().isHistoryTrendOpen) {
+        await fetchStockHistory(get, set, { reset: true });
+      }
+      return;
+    }
+
     try {
-      const report = normalizeSelectedReport(await historyApi.getDetail(recordId));
+      // 悬停/触摸时可能已经在预取同一条：接上那次请求，而不是再发一份
+      // （否则预取还没回来就点开 → 缓存未命中 → 又发一次，用户的等待时间凭空翻倍）
+      const prefetched = reportPrefetchInFlight.get(recordId);
+      const raw = (prefetched ? await prefetched : null) ?? (await historyApi.getDetail(recordId));
+      const report = normalizeSelectedReport(raw);
       if (requestId !== reportRequestSeq) {
         return;
       }
 
       set({
         selectedReport: report,
+        poolReport: null,
         error: null,
         isLoadingReport: false,
+        // 报告已就位：撤掉乐观态，交给真实报告渲染
+        consoleTarget: null,
       });
+      writeCachedReport(report);
 
       if (!report.meta.stockCode) {
         stockHistoryRequestSeq += 1;
@@ -964,12 +1285,21 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
       }
     }
 
-    set({
+    set((prev) => ({
       inputError: undefined,
       duplicateError: null,
       error: null,
       isAnalyzing: true,
-    });
+      // 提交分析的瞬间就把控制台切到这个标的：用户立刻看到"正在分析 <名称/代码>"，
+      // 而不是继续盯着上一只的报告或空态等任务跑完。
+      consoleTarget: {
+        code: normalizedStockCode.toUpperCase(),
+        name: stockName?.trim() || undefined,
+        analyzing: true,
+        startedAt: Date.now(),
+      },
+      consoleNavSeq: prev.consoleNavSeq + 1,
+    }));
 
     const requestId = ++analyzeRequestSeq;
     try {
@@ -1013,7 +1343,8 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
         return;
       }
 
-      set({ error: getParsedApiError(error) });
+      // 提交失败：撤掉"正在分析"乐观态，别让控制台一直挂着分析中
+      set({ error: getParsedApiError(error), consoleTarget: null });
     } finally {
       if (requestId === analyzeRequestSeq) {
         set({ isAnalyzing: false });
@@ -1127,11 +1458,19 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
     if (state.isLoadingStockBar) return;
     set({ isLoadingStockBar: true });
     try {
-      const response = await historyApi.getStockBarList({
-        startDate: getRecentStartDate(90),
-        endDate: getTodayInShanghai(),
+      const [response, poolItems] = await Promise.all([
+        historyApi.getStockBarList({
+          startDate: getRecentStartDate(90),
+          endDate: getTodayInShanghai(),
+        }),
+        fetchPoolBarItems(),
+      ]);
+      set((current) => {
+        const nextPool = mergePoolBarItems(current.poolBarItems, poolItems);
+        const nextBar = mergeStockBarWithPool(response.items, nextPool);
+        if (nextPool === current.poolBarItems && nextBar === current.stockBarItems) return {};
+        return { poolBarItems: nextPool, stockBarItems: nextBar };
       });
-      set({ stockBarItems: response.items });
     } catch {
       // keep existing items on error
     } finally {
@@ -1141,11 +1480,19 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
 
   refreshStockBar: async () => {
     try {
-      const response = await historyApi.getStockBarList({
-        startDate: getRecentStartDate(90),
-        endDate: getTodayInShanghai(),
-      }, { silent: true });
-      set({ stockBarItems: response.items });
+      const [response, poolItems] = await Promise.all([
+        historyApi.getStockBarList({
+          startDate: getRecentStartDate(90),
+          endDate: getTodayInShanghai(),
+        }, { silent: true }),
+        fetchPoolBarItems(),
+      ]);
+      set((current) => {
+        const nextPool = mergePoolBarItems(current.poolBarItems, poolItems);
+        const nextBar = mergeStockBarWithPool(response.items, nextPool);
+        if (nextPool === current.poolBarItems && nextBar === current.stockBarItems) return {};
+        return { poolBarItems: nextPool, stockBarItems: nextBar };
+      });
     } catch {
       // keep existing items on error
     }

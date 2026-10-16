@@ -6,7 +6,8 @@
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Optional
+
 from fastapi import APIRouter, HTTPException
 
 from api.v1.schemas.dragon_catch import (

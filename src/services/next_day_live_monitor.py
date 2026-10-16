@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -32,6 +33,20 @@ DEFAULT_STALE_AFTER_SECONDS = 120
 TODAY_BIAS_FLAT_PCT = 0.2
 #: 预估涨跌幅绝对值达到该值算「强」
 TODAY_BIAS_STRONG_PCT = 0.8
+
+#: 「动态四价预测」剩余波动空间的收敛指数：extent = 半幅 × (1-进度)^EXP
+#: EXP=0.5 即随机游走口径——日内振幅随时间按平方根扩张，故「剩余空间」按剩余时间的平方根收缩；
+#: 收盘时 extent=0，动态预测自然收敛到当日已实现值（不留下凭空的预测尾巴）。
+DEFAULT_REMAINING_RANGE_EXP = 0.5
+
+#: 时段代码 → 中文说明（提示文案里用；午休单独一档，见 session 归一化）
+SESSION_TEXT = {
+    "lunch_break": "午间休市",
+    "postmarket": "已收盘",
+    "premarket": "盘前",
+    "non_trading": "非交易日",
+    "intraday": "盘中",
+}
 
 #: A 股连续竞价时段（分钟）：09:30-11:30 + 13:00-15:00 = 240
 _SESSION_SEGMENTS = ((9 * 60 + 30, 11 * 60 + 30), (13 * 60, 15 * 60))
@@ -123,6 +138,12 @@ def _estimate_close(
     """
     if last is None:
         return None, "unavailable"
+    # 「已收盘」只能用于当天真的收了：
+    #   · non_trading（周末/节假日）：最新价就是最近一个交易日的收盘价 ✓；
+    #   · postmarket：收盘之后 ✓。
+    # 午间休市（lunch_break，行情源已单列）不算收盘——否则上午 11:30 的价会被当成
+    # 「当日收盘价」写进四价预测（2026-10-16 11:47 线上实测过「收盘 8.23（已收盘）」）。
+    # 午休走下面的加权口径，给一个诚实的预估值。
     if not is_trading and session in ("postmarket", "non_trading"):
         return last, "closed"
     if progress <= 0.0 and open_ is not None and session in ("premarket", "unknown"):
@@ -151,6 +172,98 @@ def _estimate_note(method: str, progress: float) -> str:
     return "动态预估不可用"
 
 
+def _norm_cdf(z: float) -> float:
+    """标准正态 CDF（用 math.erf，避免为一次概率估计引入 scipy）。"""
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+def _expected_day_amplitude(
+    *,
+    pred_high: Optional[float],
+    pred_low: Optional[float],
+    realized_high: Optional[float],
+    realized_low: Optional[float],
+    progress: float,
+    change_pct: Optional[float] = None,
+    min_ratio: float = 0.5,
+    max_ratio: float = 4.0,
+    early_ratio: float = 1.5,
+    material_move_pct: float = 1.5,
+) -> Tuple[Optional[float], str]:
+    """当日振幅（全天最高−最低）的估计：**优先用盘中已经走出来的振幅按进度外推**。
+
+    为什么不能只用固定预测区间（2026-10-16 用户实测后优化）：固定预测是收盘后按上一交易日
+    生成的；当天跳空到区间之外时（实测固定区间 8.06~8.31、集合竞价 8.34），把它当硬边界，
+    "当日高低"会被直接压成现价——四价动态退化成 8.34/8.34/8.34，等于没有预测。
+
+    口径（每一档都说清楚，前端可直接展示）：
+      · 盘中（进度 ≥ 10% 且当日已有振幅）：``振幅 = 已实现振幅 / sqrt(进度)``——随机游走口径下
+        振幅随时间的**平方根**增长，故用已实现振幅反推全天；再用固定区间宽度把它夹在
+        ``[0.5x, 4x]`` 内，避免拿很短的时间窗外推出离谱振幅；
+      · 盘前 / 集合竞价（还没有日内振幅）：退回固定预测区间宽度——**只借振幅量级，不借它的位置**；
+      · 两者都没有：返回 None（调用方不臆造，退回"已实现极值"口径）。
+
+    动态补偿（2026-10-16 用户实测「大跌大涨预测不足」后加的三条，全部按台賬口径可回测）：
+      ① **早切换**：已实现振幅一旦达到固定带宽的 ``early_ratio``（1.5 倍）就立刻改用盘中口径，
+         不再等 10% 进度——大跌/大涨当天往往开盘半小时就把振幅拉开了；
+      ② **上限从 3x 放宽到 4x**：原上限会在真波动日把补偿夹掉（实测 600623 在 10-15 跌 7%，
+         固定带宽只有 2.6~3.4% → 3x 刚好夹住），放宽后仍由**当日涨跌停**兜底（物理边界）；
+      ③ **涨跌幅下限**：当日净涨跌幅本身就是振幅的下界（当日区间必然包含它），
+         于是 ``振幅 ≥ |涨跌幅|``——这条让"单边大跌"当天不会给出窄区间。
+    """
+    band = (float(pred_high) - float(pred_low)) if (
+        pred_high is not None and pred_low is not None and float(pred_high) > float(pred_low)) else None
+    # 只有**实质波动**的净涨跌幅才当振幅下界：0.4% 的小波动说明不了全天振幅，
+    # 拿它当宽度会把"没有任何振幅依据"变成"凭空给一个区间"（回归用例钉住了这一点）。
+    raw_move = abs(float(change_pct)) if isinstance(change_pct, (int, float)) else None
+    move = raw_move if (raw_move is not None and raw_move >= material_move_pct) else None
+    realized_range = (float(realized_high) - float(realized_low)) if (
+        realized_high is not None and realized_low is not None
+        and float(realized_high) > float(realized_low)) else None
+    big_move = bool(band and realized_range is not None and realized_range >= band * early_ratio)
+    if realized_range is not None and (progress >= 0.1 or big_move):
+        amplitude = realized_range / math.sqrt(max(0.05, progress))
+        if band:
+            amplitude = min(max(amplitude, band * min_ratio), band * max_ratio)
+        if move is not None:
+            amplitude = max(amplitude, move)
+        return round(amplitude, 4), ("intraday_big_move" if big_move and progress < 0.1 else "intraday")
+    if band:
+        # 有固定区间时仍以它的宽度为准（涨跌幅下界只在**没有**固定区间时兜底：
+        # 否则 09:25 竞价那点小缺口会把区间整体撑宽，反而不准）
+        return round(band, 4), "fixed_band"
+    if move is not None:
+        return round(move, 4), "change_only"
+    return None, "none"
+
+
+def _band_position(
+    last: Optional[float],
+    pred_high: Optional[float],
+    pred_low: Optional[float],
+) -> Optional[str]:
+    """现价相对固定预测区间的位置：``inside`` / ``above`` / ``below``（缺数据返回 None）。"""
+    if last is None or pred_high is None or pred_low is None:
+        return None
+    if float(last) > float(pred_high):
+        return "above"
+    if float(last) < float(pred_low):
+        return "below"
+    return "inside"
+
+
+def _day_price_limits(code: str, prev_close: Optional[float]) -> Tuple[Optional[float], Optional[float]]:
+    """当日涨跌停价（拿不到板块规则/昨收时返回 (None, None)，即不做上下界钳制）。"""
+    if not code or prev_close is None or float(prev_close) <= 0:
+        return None, None
+    try:
+        from src.core.price_limit import limit_prices
+
+        return limit_prices(code, float(prev_close))
+    except Exception:  # noqa: BLE001 - 拿不到限制就不钳制（fail-open）
+        return None, None
+
+
 def _vwap_from_quote(
     volume: Optional[float],
     amount: Optional[float],
@@ -176,6 +289,149 @@ def _vwap_from_quote(
     return None
 
 
+def _dynamic_four_price(
+    *,
+    pred_open: Optional[float],
+    pred_high: Optional[float],
+    pred_low: Optional[float],
+    live_open: Optional[float],
+    live_high: Optional[float],
+    live_low: Optional[float],
+    last: Optional[float],
+    est_close: Optional[float],
+    progress: float,
+    is_trading: bool,
+    session: str,
+    prev_close: Optional[float] = None,
+    code: str = "",
+    change_pct: Optional[float] = None,
+    exp: float = DEFAULT_REMAINING_RANGE_EXP,
+) -> Dict[str, Any]:
+    """当日四价的**实时预测**（与「收盘后生成、当天不再变」的固定预测是两回事）。
+
+    口径（每一价都说清楚，前端逐格标注）：
+      · 开盘：集合竞价结果，09:25 后即确定——所以它是「已实现的预测」，不再变化；
+      · 最高/最低：**动态预测**（按盘中实时数据）。当日振幅由 ``_expected_day_amplitude`` 估计
+        （盘中优先用已实现振幅按进度外推，盘前退回固定区间宽度），剩余时段波动空间按随机游走
+        收缩为 ``半振幅 × (1-进度)^EXP``，再从现价向两侧铺开、与当日已实现极值取包络：
+            动态预测最高 = max(已实现最高, 现价 + 剩余空间)
+            动态预测最低 = min(已实现最低, 现价 − 剩余空间)
+        上下界只受**当日涨跌停**约束（物理限制）；不再被固定预测区间硬夹——那会在跳空/突破时
+        把预测压成"现价重复"（2026-10-16 用户实测 8.34/8.34/8.34）。收盘时剩余空间为 0，
+        自然收敛到当日实际高低。
+      · 收盘：动态预估收盘（``est_close``，以当日均价为锚随时间切换到最新价）。
+
+    没有可用振幅（既无盘中振幅也无固定区间）时不臆造：高低退化为当日已实现极值，标注 ``last_only``。
+    """
+    realized_candidates = [v for v in (live_high, live_low, live_open, last) if v]
+    realized_high = max(realized_candidates) if realized_candidates else None
+    realized_low = min(realized_candidates) if realized_candidates else None
+
+    day_closed = (not is_trading) and session in ("postmarket", "non_trading")
+    # 当日净涨跌幅（由最新价与昨收直接算，不依赖上游是否传 change_pct）——它是当日振幅的下界
+    day_move_pct: Optional[float] = None
+    if last is not None and prev_close:
+        day_move_pct = abs((float(last) - float(prev_close)) / float(prev_close) * 100.0)
+    amplitude, amplitude_source = _expected_day_amplitude(
+        pred_high=pred_high, pred_low=pred_low,
+        realized_high=realized_high, realized_low=realized_low, progress=progress,
+        change_pct=day_move_pct if day_move_pct is not None else change_pct)
+    band_position = _band_position(last, pred_high, pred_low)
+    limit_up, limit_down = _day_price_limits(code, prev_close)
+    extent: Optional[float] = None
+    method = "last_only"
+    if day_closed:
+        dyn_high, dyn_low, method = realized_high, realized_low, "closed"
+    elif amplitude and last is not None:
+        extent = round(
+            (amplitude / 2.0) * (max(0.0, 1.0 - progress) ** max(0.05, exp)), 4)
+        raw_high, raw_low = last + extent, last - extent
+        if limit_up is not None:
+            raw_high = min(raw_high, float(limit_up))
+        if limit_down is not None:
+            raw_low = max(raw_low, float(limit_down))
+        dyn_high = max(
+            [v for v in (realized_high, last) if v] + [round(raw_high, 4)])
+        dyn_low = min(
+            [v for v in (realized_low, last) if v] + [round(raw_low, 4)])
+        method = "remaining_vol"
+    else:
+        dyn_high, dyn_low = realized_high, realized_low
+
+    dyn_open = live_open if live_open is not None else pred_open
+    dyn_close = est_close if est_close is not None else last
+    amplitude_text = {
+        "intraday": "振幅取自当日已实现振幅按进度外推",
+        "intraday_big_move": "当日振幅已明显超过固定区间，按盘中口径外推（大跌/大涨补偿）",
+        "fixed_band": "振幅取自固定预测区间宽度（盘前无日内振幅）",
+        "change_only": "振幅取自当日净涨跌幅（无固定区间可用）",
+    }.get(amplitude_source, "振幅不可得，退回已实现极值")
+    if band_position in ("above", "below"):
+        amplitude_text += "；现价已在固定预测区间%s，该区间只作对照" % (
+            "之上" if band_position == "above" else "之下")
+    return {
+        "open": dyn_open,
+        "high": dyn_high,
+        "low": dyn_low,
+        "close": dyn_close,
+        "remaining_extent": extent,
+        "amplitude": amplitude,
+        "amplitude_source": amplitude_source,
+        "sigma_remaining": extent,
+        "limit_up": limit_up,
+        "limit_down": limit_down,
+        "progress": progress,
+        "method": method,
+        "closed": day_closed,
+        "breakout": {
+            "position": band_position,
+            "note": (
+                None if band_position in (None, "inside") else
+                "现价 %s 已在固定预测区间 %s~%s %s，四价动态已按盘中振幅重新定中心；固定预测只作对照"
+                % (last, pred_low, pred_high, "之上" if band_position == "above" else "之下")
+            ),
+        },
+        "caliber": {
+            "open": "集合竞价结果（已确定）" if live_open is not None else "集合竞价前：沿用固定预测开盘",
+            "high": "随行情刷新的当日预测（现价＋剩余波动；%s）" % amplitude_text,
+            "low": "随行情刷新的当日预测（现价−剩余波动；%s）" % amplitude_text,
+            "close": "动态预估收盘（当日均价→最新价加权）",
+        },
+    }
+
+
+def reference_prediction(
+    *,
+    open_: Any = None,
+    high: Any = None,
+    low: Any = None,
+    close_: Any = None,
+    prev_close: Any = None,
+    target_date: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """把「调用方正在展示的那组固定预测」整理成 ``build_live_monitor`` 的 prediction 形状。
+
+    为什么需要它：同一张卡片上，固定预测四价来自详情页那一轮推理（或评分快照），而实时动态
+    行的对照值此前固定取评分快照——两者不一致时，同一张卡上会出现两组预测数字（2026-10-16
+    线上截图：卡片 8.29 / 8.48 / 8.20 / 8.34，动态行 8.25 / 8.31 / 8.06 / 8.16），
+    偏差也就跟着算在了读者看不到的那组数上。现在由调用方把「它自己显示的那组数」传进来，
+    偏差、区间位置与突破判定都用同一组算。
+
+    四个价格一个都没给时返回 ``None``：调用方无可对照的固定预测，维持旧口径（用评分快照）。
+    只给一部分也照收——缺的那一侧自然得不到对照值，**不拿别处的数字补位**。
+    """
+    if all(_num(value) is None for value in (open_, high, low, close_)):
+        return None
+    return {
+        "open": _num(open_),
+        "high": _num(high),
+        "low": _num(low),
+        "close": _num(close_),
+        "prev_close": _num(prev_close),
+        "target_date": (str(target_date)[:10] if target_date else None),
+    }
+
+
 def build_live_monitor(
     prediction: Optional[Dict[str, Any]],
     live: Optional[Dict[str, Any]],
@@ -191,6 +447,7 @@ def build_live_monitor(
         live: 实时行情（含 price/high/low/prev_close/market_phase/trade_date/updated_at/is_trading）。
     """
     warnings: List[Dict[str, str]] = []
+    pred_open = _num((prediction or {}).get("open"))
     pred_high = _num((prediction or {}).get("high"))
     pred_low = _num((prediction or {}).get("low"))
     pred_close = _num((prediction or {}).get("close"))
@@ -201,10 +458,13 @@ def build_live_monitor(
     live_open = _num((live or {}).get("open"))
     live_last = _num((live or {}).get("price")) or _num((live or {}).get("close"))
     live_prev_close = _num((live or {}).get("prev_close"))
+    live_change_pct = _num((live or {}).get("change_pct"))
+    live_code = str((live or {}).get("stock_code") or (live or {}).get("code") or "")
     live_trade_date = str((live or {}).get("trade_date") or "")[:10] or None
     session = str((live or {}).get("market_phase") or "unknown")
     is_trading = bool((live or {}).get("is_trading"))
     stale = _stale_seconds((live or {}).get("updated_at"), now)
+    progress = _session_progress(now)
 
     # 当日均价（VWAP）：单位由 _vwap_from_quote 用当日高低区间自校验（源口径不一致）
     vwap = _vwap_from_quote(
@@ -213,9 +473,18 @@ def build_live_monitor(
         live_low,
         live_high,
     )
-    progress = _session_progress(now)
     est_close, est_method = _estimate_close(
         live_last, vwap, live_open, progress, is_trading=is_trading, session=session)
+
+    # 当日四价的实时预测（与固定预测是两回事，见 _dynamic_four_price 的 docstring）
+    dynamic_forecast = _dynamic_four_price(
+        pred_open=pred_open, pred_high=pred_high, pred_low=pred_low,
+        live_open=live_open, live_high=live_high, live_low=live_low,
+        last=live_last, est_close=est_close, progress=progress,
+        is_trading=is_trading, session=session,
+        prev_close=live_prev_close, code=live_code,
+        change_pct=live_change_pct,
+    )
 
     # 当天涨跌预判：以「动态预估收盘」对昨收的偏离为准（口径=预估，不是固定预测）
     today_change_pct = None
@@ -237,6 +506,24 @@ def build_live_monitor(
             "note": _estimate_note(est_method, progress),
         }
 
+    # 「预估涨跌」不只给一个点估计：用**剩余时段波动**补上量级与概率。
+    # 口径：剩余波动 σ_rem = 半振幅 × (1-进度)^EXP（与四价动态同一套）；概率取
+    # Φ((预估收盘 − 昨收) / σ_rem) —— 即"以剩余波动为尺度，收在昨收之上的可能性"。
+    sigma_remaining = dynamic_forecast.get("sigma_remaining")
+    if isinstance(sigma_remaining, (int, float)) and live_prev_close:
+        sigma_pct = round(float(sigma_remaining) / float(live_prev_close) * 100.0, 3)
+        today_bias["sigma_remaining_pct"] = sigma_pct
+        if est_close is not None and float(sigma_remaining) > 0:
+            today_bias["up_probability"] = round(
+                _norm_cdf((float(est_close) - float(live_prev_close)) / float(sigma_remaining)), 3)
+            today_bias["close_band"] = [
+                round(float(est_close) - float(sigma_remaining), 3),
+                round(float(est_close) + float(sigma_remaining), 3),
+            ]
+        today_bias["uncertainty_note"] = (
+            "剩余时段波动 ±%.2f%%（随机游走口径，随进度收缩）；概率为「收在昨收之上」的正态近似估计"
+            % sigma_pct)
+
     live_available = any(v is not None for v in (live_high, live_low, live_last))
     if not live_available:
         warnings.append({
@@ -244,14 +531,22 @@ def build_live_monitor(
             "text": "实时行情暂不可用，动态值将在行情恢复后自动刷新（固定预测不受影响）",
         })
     if stale is not None and stale > stale_after_seconds:
-        warnings.append({
-            "level": "warn", "code": "live_stale",
-            "text": f"行情更新时间距今约 {int(stale)} 秒，动态值可能滞后",
-        })
+        # 午休不算「滞后」：行情本就停在 11:30，提示只会是噪音（时段说明已单独给出）
+        if session != "lunch_break":
+            warnings.append({
+                "level": "warn", "code": "live_stale",
+                "text": f"行情更新时间距今约 {int(stale)} 秒，动态值可能滞后",
+            })
     if live_available and not is_trading:
         warnings.append({
             "level": "info", "code": "session_closed",
-            "text": f"当前非交易时段（{session}），动态值为最近一次行情",
+            "text": f"当前非交易时段（{SESSION_TEXT.get(session, session)}），动态值为最近一次行情",
+        })
+    breakout = dynamic_forecast.get("breakout") or {}
+    if live_available and breakout.get("note"):
+        # 跳空/突破固定区间时必须说清楚：否则那几格"偏离%"会被读成预测精度
+        warnings.append({
+            "level": "info", "code": "outside_fixed_band", "text": str(breakout["note"]),
         })
 
     # 可比性：只有「预测目标日 == 实时行情所属交易日」才做区间对照
@@ -269,10 +564,11 @@ def build_live_monitor(
 
     compare: Dict[str, Any] = {
         "comparable": comparable,
-        "high_pct": None, "low_pct": None, "last_pct": None,
+        "open_pct": None, "high_pct": None, "low_pct": None, "last_pct": None,
         "range_position_pct": None, "breached": None, "band_covered": None,
     }
     if comparable and live_available and pred_high is not None and pred_low is not None:
+        compare["open_pct"] = _pct(live_open, pred_open)
         compare["high_pct"] = _pct(live_high, pred_high)
         compare["low_pct"] = _pct(live_low, pred_low)
         compare["last_pct"] = _pct(live_last, pred_close)
@@ -348,5 +644,16 @@ def build_live_monitor(
         },
         "today_bias": today_bias,
         "compare": compare,
+        # 当日四价的**实时预测**（随行情刷新）＋它与固定预测的偏离。
+        # 与 `compare` 的区别：compare 是「实时动态值 vs 固定预测」，这里比的是「**动态预测** vs 固定预测」，
+        # 让前端能在同一格里既显示「现在走到哪」，也显示「模型/口径给出的当日四价」。
+        "dynamic_forecast": dynamic_forecast,
+        "dynamic_compare": {
+            "open_pct": _pct(dynamic_forecast.get("open"), pred_open),
+            "high_pct": _pct(dynamic_forecast.get("high"), pred_high),
+            "low_pct": _pct(dynamic_forecast.get("low"), pred_low),
+            "close_pct": _pct(dynamic_forecast.get("close"), pred_close),
+            "comparable": bool(pred_target and live_trade_date and pred_target == live_trade_date),
+        },
         "warnings": warnings,
     }

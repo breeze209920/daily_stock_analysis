@@ -27,7 +27,8 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, time as dtime, timedelta
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -45,6 +46,7 @@ from src.services.pre_market_service import (
 from src.stock_analyzer import StockTrendAnalyzer
 from src.storage import DatabaseManager, MarketReviewAnalysis
 from src.utils.data_processing import json_default, safe_float
+from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger(__name__)
 
@@ -882,12 +884,11 @@ class MarketReviewService:
         仓库缺失、被刷新进程占用写锁、无数据等情况一律返回空表，由调用方继续退到固定蓝筹。
         """
         try:
-            import duckdb
 
             warehouse = MarketReviewService._warehouse_path()
             if not warehouse.is_file():
                 return []
-            conn = duckdb.connect(str(warehouse), read_only=True)
+            conn = open_duckdb_readonly(str(warehouse))
             try:
                 latest = conn.execute("SELECT max(trade_date) FROM daily_bars").fetchone()
                 if not latest or latest[0] is None:

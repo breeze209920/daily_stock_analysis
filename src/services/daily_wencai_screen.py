@@ -1,7 +1,8 @@
+import datetime
 import json
 import logging
 import os
-import datetime
+
 import pywencai
 
 # 配置日志
@@ -65,7 +66,8 @@ def run_custom_screen(custom_query: str = None):
         logging.error(f"执行选股失败: {e}", exc_info=True)
 
 if __name__ == '__main__':
-    import pandas as pd
     import sys
+
+    import pandas as pd
     custom_query = sys.argv[1] if len(sys.argv) > 1 else None
     run_custom_screen(custom_query)

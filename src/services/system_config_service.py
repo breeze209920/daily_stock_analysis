@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import io
 import json
-from src.utils.data_processing import safe_json_loads, split_csv
 import logging
 import os
 import re
@@ -60,6 +59,7 @@ from src.llm.hermes import (
     HERMES_DEFAULT_BASE_URL,
     HERMES_DEFAULT_MODEL,
     HERMES_DEFAULT_PROTOCOL,
+    _comma_flexible_secret_pattern,
     build_hermes_redaction_values,
     canonicalize_hermes_base_url,
     canonicalize_hermes_model_ref,
@@ -67,7 +67,6 @@ from src.llm.hermes import (
     is_reserved_hermes_name,
     open_hermes_no_proxy_client,
     parse_hermes_channel,
-    _comma_flexible_secret_pattern,
 )
 from src.llm.local_cli_backend import resolve_local_cli_preset
 from src.notification_contracts import (
@@ -82,6 +81,7 @@ from src.notification_sender.gotify_sender import resolve_gotify_message_endpoin
 from src.notification_sender.ntfy_sender import resolve_ntfy_endpoint
 from src.services.generation_backend_status_service import GenerationBackendStatusService
 from src.services.stock_list_parser import split_stock_list
+from src.utils.data_processing import safe_json_loads, split_csv
 
 logger = logging.getLogger(__name__)
 
@@ -2027,16 +2027,30 @@ class SystemConfigService:
 
         warnings: List[str] = []
         reload_triggered = False
+        reload_error: Optional[str] = None
+        reload_issues: List[Dict[str, str]] = []
         if reload_now:
             try:
                 Config.reset_instance()
                 self._reload_runtime_singletons()
                 setup_env(override=True)
                 config = Config.get_instance()
-                warnings.extend(config.validate())
+                # 用 validate_structured() 而非 validate()：后者只返回消息串、丢掉 severity，
+                # 无法把 error 级问题单独暴露（validate() 的向后兼容有专测钉住，不能改它）。
+                for issue in config.validate_structured():
+                    warnings.append(issue.message)
+                    if issue.severity == "error":
+                        reload_issues.append({
+                            "field": issue.field or "",
+                            "message": issue.message,
+                            "severity": issue.severity,
+                        })
                 reload_triggered = True
             except Exception as exc:  # pragma: no cover - defensive branch
                 logger.error("Configuration reload failed: %s", exc, exc_info=True)
+                # reload_triggered=False 分不清「没要求重载」与「要求了但失败」，故单列
+                # reload_error；success 的语义保持「是否已写入 .env」不变。
+                reload_error = f"{type(exc).__name__}: {exc}"
                 warnings.append("Configuration updated but reload failed")
 
         warnings.extend(
@@ -2079,6 +2093,8 @@ class SystemConfigService:
             "reload_triggered": reload_triggered,
             "updated_keys": updated_keys,
             "warnings": warnings,
+            "reload_error": reload_error,
+            "reload_issues": reload_issues,
         }
 
     def _build_explainability_warnings(

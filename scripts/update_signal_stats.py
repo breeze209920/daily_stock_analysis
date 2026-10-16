@@ -36,12 +36,12 @@ from typing import Any, Dict, List, Optional
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.utils.data_processing import safe_json_loads
 from src.services.intraday_execution_service import (  # noqa: E402
     DEFAULT_ENTRY_MIN_SCORE,
     DEFAULT_TAKE_PROFIT_PCT,
     _cn_now,  # noqa: E402
 )
+from src.utils.data_processing import safe_json_loads
 
 _REVIEW_PATH = ROOT / "scripts" / "intraday_signal_review.py"
 _SPEC = importlib.util.spec_from_file_location("intraday_signal_review", _REVIEW_PATH)

@@ -84,7 +84,7 @@ def main() -> int:
             xs = [float(r.get("actual_up_ratio") or 0.0) for r in verified]
             ys = [float(r.get("prob_up") or 0.0) for r in verified]
             mx, my = sum(xs) / n, sum(ys) / n
-            cov = sum((a - mx) * (b - my) for a, b in zip(xs, ys))
+            cov = sum((a - mx) * (b - my) for a, b in zip(xs, ys, strict=False))
             sx = (sum((a - mx) ** 2 for a in xs)) ** 0.5
             sy = (sum((b - my) ** 2 for b in ys)) ** 0.5
             corr = cov / (sx * sy) if sx and sy else float("nan")

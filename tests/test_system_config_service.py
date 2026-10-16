@@ -776,6 +776,36 @@ class SystemConfigServiceTestCase(unittest.TestCase):
             self.assertEqual(items_after["LLM_MY_PROXY_MODELS"]["value"], "openai/gpt-5")
             self.assertFalse(items_after["LLM_MY_PROXY_MODELS"]["raw_value_exists"])
 
+    def test_reload_failure_is_distinguishable_from_reload_not_requested(self) -> None:
+        """「要求了重载但失败」必须能与「本来就不要重载」区分开。
+
+        原先两者都只表现为 reload_triggered=False，客户端无法分辨；现单列 reload_error。
+        同时 success 的语义保持「是否已写入 .env」不变 —— 重载失败不应被报成保存失败。
+        """
+        not_requested = self.service.update(
+            config_version=self.manager.get_config_version(),
+            items=[{"key": "STOCK_LIST", "value": "600519"}],
+            reload_now=False,
+        )
+        self.assertFalse(not_requested["reload_triggered"])
+        self.assertIsNone(not_requested.get("reload_error"))
+
+        with patch.object(
+            self.service,
+            "_reload_runtime_singletons",
+            side_effect=RuntimeError("reload blew up"),
+        ):
+            failed = self.service.update(
+                config_version=self.manager.get_config_version(),
+                items=[{"key": "STOCK_LIST", "value": "300750"}],
+                reload_now=True,
+            )
+
+        self.assertTrue(failed["success"], "已写入 .env，success 不应被改成失败")
+        self.assertFalse(failed["reload_triggered"])
+        self.assertIn("reload blew up", failed.get("reload_error") or "")
+        self.assertIn("reload failed", " | ".join(failed["warnings"]))
+
     def test_runtime_env_fallback_does_not_override_saved_provider_and_base_url_settings(self) -> None:
         self._rewrite_env(
             "STOCK_LIST=600519",

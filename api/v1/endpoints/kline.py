@@ -25,7 +25,6 @@ from threading import RLock, Thread
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
-import numpy as np
 from fastapi import APIRouter, Body, HTTPException, Path, Query
 from starlette.concurrency import run_in_threadpool
 
@@ -563,6 +562,7 @@ def _fetch_tencent_minute_bars(stock_code: str, period: str) -> Tuple[Optional[p
     腾讯接口（web.ifzq.gtimg.cn / ifzq.gtimg.cn）作为分钟线兜底数据源。
     """
     import requests
+
     from data_provider.base import is_bse_code
 
     # A 股代码 → 腾讯 symbol 前缀（北交所先判定：92x 若按首位 9 会被误判为沪市）

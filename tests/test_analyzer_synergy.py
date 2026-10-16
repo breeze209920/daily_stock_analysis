@@ -5,7 +5,9 @@
 
 import unittest
 from unittest.mock import MagicMock
+
 import pandas as pd
+
 from src.analyzer import GeminiAnalyzer
 from src.config import Config
 

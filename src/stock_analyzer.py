@@ -29,6 +29,8 @@ import pandas as pd
 from src.config import get_config
 from src.schemas.decision_scale import signal_key_for_score
 from src.utils.data_processing import assign_columns
+from src.utils.duckdb_read import open_duckdb_readonly
+
 # ``macd`` / ``atr`` 保留为 canonical 绑定：test_metric_convergence 会断言
 # ``src.stock_analyzer.macd is indicators.macd``、源码内不得再有第二份公式。
 # 实际计算改由 src.utils.shared_indicators 统一委托（跨阶段复用，见该模块说明）。
@@ -982,11 +984,10 @@ class StockTrendAnalyzer:
             path = _warehouse_path()
             if not path.is_file():
                 return {}
-            import duckdb
 
             from src.services.market_stats_alignment import load_listing_elapsed_days
 
-            con = duckdb.connect(str(path), read_only=True)
+            con = open_duckdb_readonly(str(path))
             try:
                 return load_listing_elapsed_days(con)
             finally:
@@ -1054,11 +1055,11 @@ class StockTrendAnalyzer:
         if _USE_LEGACY_CANDLE_MAP:
             # 历史（有 bug 的）列映射：c1←high、h1←low、l1←close，见模块顶部说明。
             # 保留它只为 A/B 对照与回退，新逻辑请勿依赖。
-            o1, c1, h1, l1 = float(opened[-2]), float(high[-2]), float(low[-2]), float(close[-2])
-            o2, c2, h2, l2 = float(opened[-3]), float(high[-3]), float(low[-3]), float(close[-3])
+            o1, c1, h1, l1 = float(opened[-2]), float(high[-2]), float(low[-2]), float(close[-2])  # noqa: F841
+            o2, c2, h2, l2 = float(opened[-3]), float(high[-3]), float(low[-3]), float(close[-3])  # noqa: F841
         else:
-            o1, c1, h1, l1 = float(opened[-2]), float(close[-2]), float(high[-2]), float(low[-2])
-            o2, c2, h2, l2 = float(opened[-3]), float(close[-3]), float(high[-3]), float(low[-3])
+            o1, c1, _, _ = float(opened[-2]), float(close[-2]), float(high[-2]), float(low[-2])
+            o2, c2, _, _ = float(opened[-3]), float(close[-3]), float(high[-3]), float(low[-3])
         body1 = abs(c1 - o1)
         body2 = abs(c2 - o2)
 

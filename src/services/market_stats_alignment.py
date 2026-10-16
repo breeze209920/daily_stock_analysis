@@ -31,6 +31,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.utils.duckdb_read import open_duckdb_readonly
+
 logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -429,9 +431,8 @@ def compute_warehouse_market_stats(
     path = Path(warehouse_path) if warehouse_path is not None else DEFAULT_WAREHOUSE_PATH
     if not path.is_file():
         return None
-    import duckdb
     try:
-        con = duckdb.connect(str(path), read_only=True)
+        con = open_duckdb_readonly(str(path))
         try:
             align = bool(align_listing_dates) and listing_tables_available(con)
             if align_listing_dates and not align:

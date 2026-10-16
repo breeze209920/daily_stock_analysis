@@ -28,6 +28,8 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from src.utils.duckdb_read import open_duckdb_readonly
+
 logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -272,9 +274,8 @@ def _prepare_matrix(
 
 
 def _load_warehouse_history(warehouse_path: Path, lookback_days: int) -> Tuple[pd.DataFrame, date]:
-    import duckdb
 
-    connection = duckdb.connect(str(warehouse_path), read_only=True)
+    connection = open_duckdb_readonly(str(warehouse_path))
     try:
         recent_coverage = connection.execute(
             """
@@ -1241,13 +1242,13 @@ def _load_warehouse_latest_metrics() -> Dict[str, Dict[str, float]]:
     if not path.is_file():
         return {}
     try:
-        import duckdb
+        import duckdb  # noqa: F401 - probe only; open_duckdb_readonly performs the real import
     except ImportError:
         return {}
 
     connection = None
     try:
-        connection = duckdb.connect(str(path), read_only=True)
+        connection = open_duckdb_readonly(str(path))
         rows = connection.execute(
             """
             WITH ranked AS (
@@ -2037,9 +2038,8 @@ def slice_market_quant_snapshot(
 
 def _stock_price_history_from_warehouse(code: str, bars: int = 60) -> List[Dict[str, Any]]:
     try:
-        import duckdb
 
-        connection = duckdb.connect(str(_warehouse_path()), read_only=True)
+        connection = open_duckdb_readonly(str(_warehouse_path()))
         try:
             frame = connection.execute(
                 """

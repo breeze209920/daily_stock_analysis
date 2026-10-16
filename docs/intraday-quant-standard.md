@@ -107,6 +107,29 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
 - 服务模式（`api/app.py`）：`IntradayExecutionService.is_enabled()` 时启动 `start_background_scheduler()` 守护线程；
 - 手动执行：`python -c "from src.services.intraday_execution_service import run_intraday_execution_once; print(run_intraday_execution_once())"`。
 
+## 九之二、产品接线（面板与接口）
+
+- **数据源要求（上线前必查）**：本引擎吃 1m/5m K线，而能取分钟K的三个源
+  （Efinance / Pytdx / Baostock）在本机房被结构性禁用，因此**分钟K来自 `AkshareFetcher`**
+  新增的东财 `klt` 路径（见 `data_provider/akshare_fetcher.py` 的 `EASTMONEY_MINUTE_ENDPOINT`）。
+  自检：`python -c "from data_provider.base import DataFetcherManager; print(DataFetcherManager().get_minute_data('600519',1,'1m')[1])"`
+  应打印 `AkshareFetcher` 且行数 > 0；为 0 就说明这条线没有输入（引擎只会给“数据不足”）。
+  另注：「该源不支持分钟」必须原样抛 `NotImplementedError`（`BaseFetcher.get_minute_data` 已修），
+  否则分钟轮询会持续给日线源熔断器喂失败。
+
+- **接口**：`GET /api/v1/intraday/watch`（盯盘快照 + 运行状态 + 今日信号，只读）、
+  `GET /api/v1/intraday/signals?days=&limit=`（信号台账）。实现见 `api/v1/endpoints/intraday.py`；
+- **面板**：中控台 TAB「分钟预测」（`IntradayWatchPanel.tsx`）——市场环境/情绪、个股分钟级预测、
+  入场门槛与建议仓位、今日执行信号、运行状态（轮次/用时/异常）；
+- **省数（为什么可以放心轮询）**：
+  ① 只读快照带 TTL 缓存（盘中 `INTRADAY_SNAPSHOT_TTL_SECONDS=15`，非交易时段 `..._CLOSED_SECONDS=300`）
+     并按 codes 单飞，并发请求只算一次；
+  ② 个股行优先复用引擎圈（`run_once`）刚写下的观测（`INTRADAY_OBSERVATION_TTL_SECONDS=180`），
+     **面板展示与信号依据同源**，且不为展示重复抓分钟K/行情；观测过期才回落实时计算；
+  ③ 接口不产生信号、不落库、不推送；通知只由盘中调度线程发出；
+- **可观测**：`status` 返回累计轮次 / 最近一轮时间与用时（ms）/ 覆盖只数 / 信号数 / 最近异常，
+  面板与运维据此确认「这条线到底有没有在跑」（此前失效方式是静默不启用）。
+
 ## 十、数据层与选股门禁（v1.2 修订）
 
 ### 10.1 换手率口径统一（Baostock 官方口径）

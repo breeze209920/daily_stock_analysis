@@ -14,8 +14,8 @@ from tests.litellm_stub import ensure_litellm_stub
 ensure_litellm_stub()
 
 from data_provider.akshare_fetcher import (
-    AkshareFetcher,
     _AKSHARE_TIMEOUT_PROCESS_START_METHOD,
+    AkshareFetcher,
     _akshare_call_with_timeout,
 )
 

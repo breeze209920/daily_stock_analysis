@@ -8,8 +8,8 @@ import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from .types import CollectResult, NewsItem
 from .backends import StorageBackendMixin
+from .types import CollectResult, NewsItem
 
 
 class NewsStorage(StorageBackendMixin):

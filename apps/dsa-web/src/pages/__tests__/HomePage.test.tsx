@@ -1,14 +1,17 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SWRConfig, mutate as globalMutate } from 'swr';
 import { analysisApi, DuplicateTaskError } from '../../api/analysis';
 import { agentApi } from '../../api/agent';
 import { historyApi } from '../../api/history';
+import { poolAnalysisApi } from '../../api/poolAnalysis';
 import { industryHeatmapApi } from '../../api/industryHeatmap';
 import { industryForceGraphApi } from '../../api/industryForceGraph';
 import { systemConfigApi } from '../../api/systemConfig';
 import { UiLanguageProvider } from '../../contexts/UiLanguageContext';
 import { useStockPoolStore } from '../../stores';
+import { __resetReportDetailCache } from '../../stores/stockPoolStore';
 import { useUIStore } from '../../stores/uiStore';
 import { requestNotificationPermission, sendNotification } from '../../utils/notificationUtils';
 import type { RunFlowSnapshot } from '../../types/runFlow';
@@ -17,6 +20,24 @@ import { UI_LANGUAGE_STORAGE_KEY } from '../../utils/uiLanguage';
 import HomePage from '../HomePage';
 
 const navigateMock = vi.fn();
+const { getFourPriceRankMock } = vi.hoisted(() => ({ getFourPriceRankMock: vi.fn() }));
+const { poolAnalysisGetMock } = vi.hoisted(() => ({ poolAnalysisGetMock: vi.fn() }));
+
+// 公共池报告：本文件只断言"命中→直接渲染 / 未命中→直接提交分析"
+vi.mock('../../api/poolAnalysis', () => ({
+  poolAnalysisApi: {
+    get: (...args: unknown[]) => poolAnalysisGetMock(...args),
+    stats: vi.fn().mockResolvedValue({ total: 0, fresh24h: 0 }),
+    // 个股栏并入池报告（loadStockBar / refreshStockBar 会在同一次刷新里取池列表）
+    list: vi.fn().mockResolvedValue({ total: 0, items: [] }),
+  },
+}));
+
+// 「四价强弱榜」取数：本文件只断言"点行是浏览还是提交"，不依赖真实台账
+vi.mock('../../api/jiayiScore', async () => {
+  const actual = await vi.importActual<typeof import('../../api/jiayiScore')>('../../api/jiayiScore');
+  return { ...actual, getFourPriceRank: (...args: unknown[]) => getFourPriceRankMock(...args) };
+});
 
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
@@ -251,6 +272,7 @@ describe('HomePage', () => {
     navigateMock.mockReset();
     window.localStorage.clear();
     useStockPoolStore.getState().resetDashboardState();
+    __resetReportDetailCache();
     useUIStore.getState().setNotificationsEnabled(false);
     useUIStore.getState().resetConsoleWatermark();
     vi.mocked(analysisApi.getTasks).mockResolvedValue({
@@ -470,10 +492,12 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('button', { name: /MARKET/ })).toBeInTheDocument();
-    const newerStockButton = await screen.findByRole('button', { name: /AAPL/ });
-    const marketButton = await screen.findByRole('button', { name: /MARKET/ });
-    // 当前个股栏设计：大盘复盘置顶，其次持仓股，再按实时涨跌幅
+    // 自动选中的那条（大盘复盘）会被抽到个股栏**顶部固定卡**，列表里不再重复一份
+    const pinnedSlot = await screen.findByTestId('stock-bar-pinned-slot');
+    const marketButton = await waitFor(() => within(pinnedSlot).getByRole('button', { name: /MARKET/ }));
+    const listViewport = document.querySelector('[data-testid="home-stock-bar-scroll"]') as HTMLElement;
+    const newerStockButton = await waitFor(() => within(listViewport).getByRole('button', { name: /AAPL/ }));
+    // 大盘复盘置顶（固定卡在滚动视口之前），其次持仓股，再按实时涨跌幅
     expect(marketButton.compareDocumentPosition(newerStockButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText('大盘复盘历史')).not.toBeInTheDocument();
     expect(historyApi.getList).toHaveBeenCalledWith({
@@ -483,7 +507,7 @@ describe('HomePage', () => {
       limit: 10,
     });
 
-    fireEvent.click(await screen.findByRole('button', { name: /MARKET/ }));
+    fireEvent.click(marketButton);
 
     expect(await screen.findByText('大盘复盘摘要')).toBeInTheDocument();
   });
@@ -1201,7 +1225,8 @@ describe('HomePage', () => {
       expect(screen.queryByText('暂无更多同股历史分析')).not.toBeInTheDocument();
     });
     expect(screen.getAllByRole('button', { name: /贵州茅台/ }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/2次/)).toBeInTheDocument();
+    // 「2次」在顶部固定卡与列表里各有一份，取集合判断
+    expect(screen.getAllByText(/2次/).length).toBeGreaterThanOrEqual(1);
 
     const historyCalls = vi.mocked(historyApi.getList).mock.calls.filter((call) => call[0]?.stockCode === '600519');
     expect(historyCalls).toHaveLength(3);
@@ -1290,6 +1315,126 @@ describe('HomePage', () => {
       forceRefresh: true,
     }));
     expect(vi.mocked(analysisApi.analyzeAsync).mock.calls[0]?.[0]).not.toHaveProperty('reportLanguage');
+  });
+
+  it('点「四价强弱榜」的行：公共池有报告就直接渲染（不提交任务）；池里没有才提交', async () => {
+    // SWR 缓存是全局的：先清掉，避免受前序用例缓存影响（本文件用例很多）
+    await globalMutate(() => true, undefined, { revalidate: false });
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, items: [], page: 1, limit: 20 });
+    vi.mocked(historyApi.getStockBarList).mockResolvedValue({ total: 0, items: [] });
+    // 公共池命中：别人的报告直接上屏
+    poolAnalysisGetMock.mockResolvedValue({
+      available: true,
+      code: '003816',
+      name: '中国广核',
+      generatedAt: '2026-10-16T19:42:46',
+      ageSeconds: 900,
+      stale: false,
+      source: 'warmup',
+      report: historyReport,
+    });
+    getFourPriceRankMock.mockResolvedValue({
+      targetDate: '2026-10-19',
+      asOf: '2026-10-16T19:42:46',
+      cohortSize: 5373,
+      gainers: [
+        {
+          stockCode: '003816', stockName: '中国广核', anchorClose: 5.0, expectedClose: 5.2,
+          expectedPct: 4.0, open: 5.0, high: 5.3, low: 4.9, close: 5.2, amplitudePct: 3.0,
+          probUp: 70.0, engineTier: 'engine', targetDate: '2026-10-19',
+          predictedAt: '2026-10-16T19:42:46',
+        },
+      ],
+      losers: [],
+      caliber: '每只票取最新一次写入',
+    });
+
+    // 独立 SWR provider：本文件用例很多，避免读到前序用例缓存的空榜单
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>
+      </SWRConfig>,
+    );
+
+    // 行是可点击的 <button>，可访问名来自行内文本（点击文本冒泡到按钮）
+    const rowText = await screen.findByText('中国广核', {}, { timeout: 6000 }).catch(() => null);
+    if (!rowText) {
+      throw new Error(
+        'RANK_PANEL_TEXT::' +
+          (screen.queryByTestId('four-price-rank-panel')?.textContent || '(面板未渲染)').slice(0, 240),
+      );
+    }
+    fireEvent.click(rowText);
+
+    // 关键：公共池命中 → 直接渲染报告，**不提交任务、不显示"正在分析"**
+    await waitFor(() => {
+      expect(useStockPoolStore.getState().selectedReport?.meta.stockCode).toBe('600519');
+    });
+    expect(analysisApi.analyzeAsync).not.toHaveBeenCalled();
+    expect(poolAnalysisGetMock).toHaveBeenCalledWith('003816');
+  });
+
+  it('个股栏里的池条目（id 为负）：点开走读池，绝不拿它去查本账户历史', async () => {
+    await globalMutate(() => true, undefined, { revalidate: false });
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, items: [], page: 1, limit: 20 });
+    // 本账户没有任何历史：个股栏这一条纯粹来自公共池
+    vi.mocked(historyApi.getStockBarList).mockResolvedValue({ total: 0, items: [] });
+    vi.mocked(poolAnalysisApi.list).mockResolvedValue({
+      total: 1,
+      items: [
+        {
+          id: -171,
+          poolId: 171,
+          stockCode: '301041',
+          stockName: '金百泽',
+          reportType: 'simple',
+          sentimentScore: 55,
+          operationAdvice: '观察',
+          action: 'watch',
+          actionLabel: '观察',
+          analysisCount: 1,
+          lastAnalysisTime: '2026-10-17T00:13:52',
+          modelUsed: 'deepseek/deepseek-v4-flash',
+          poolSource: 'backfill',
+        },
+      ],
+    });
+    poolAnalysisGetMock.mockResolvedValue({
+      available: true,
+      code: '301041',
+      name: '金百泽',
+      poolId: 171,
+      generatedAt: '2026-10-17T00:13:52',
+      ageSeconds: 60,
+      stale: false,
+      source: 'backfill',
+      report: {
+        ...historyReport,
+        meta: { ...historyReport.meta, id: 0, stockCode: '301041', stockName: '金百泽' },
+      },
+    });
+
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>
+      </SWRConfig>,
+    );
+
+    const rowText = await screen.findByText('金百泽', {}, { timeout: 6000 });
+    expect(screen.getByTestId('stock-bar-pool-badge')).toBeTruthy();
+    fireEvent.click(rowText);
+
+    // 点池条目 = 读池（id 为负的条目不是本账户记录，`/history/{id}` 必然 404）
+    await waitFor(() => expect(poolAnalysisGetMock).toHaveBeenCalledWith('301041'));
+    expect(vi.mocked(historyApi.getDetail)).not.toHaveBeenCalledWith(-171);
+    await waitFor(() =>
+      expect(useStockPoolStore.getState().poolReport).toMatchObject({ poolId: 171 }),
+    );
+    expect(analysisApi.analyzeAsync).not.toHaveBeenCalled();
   });
 
   it('passes the selected strategy when submitting stock analysis', async () => {
@@ -1761,9 +1906,9 @@ describe('HomePage', () => {
   });
 
   it('T+0监控固定隐藏后，滚动到子页面顶部自动展开', async () => {
-    // 2026-10-10：中控台默认模块由「开盘前研判」改为「T+0监控」，
-    // 同一段"pinned-closed → 滚回顶部自动展开"的行为验证平移到 T+0 模块上
-    // （t0Vis 默认即为 pinned-closed，且它是默认激活模块，无需先切 TAB）。
+    // 2026-10-16：默认 TAB 改为「四价强弱榜」，T+0 矩阵默认不再渲染（模块受 TAB 门控）。
+    // "pinned-closed → 滚回顶部自动展开"是显隐 Hook 的行为，与当前停在哪个 TAB 无关：
+    // 先验证恢复条出现、滚到顶部后自行消失（无需点击），最后切到 T+0 TAB 确认模块已展开。
     window.localStorage.setItem('dsa_t0_vis_mode', 'pinned-closed');
     render(
       <MemoryRouter>
@@ -1781,8 +1926,13 @@ describe('HomePage', () => {
 
     // 滚动回子页面顶部：自动展开，恢复条消失，无需点击
     fireEvent.scroll(dashboard, { target: { scrollTop: 0 } });
-    expect(screen.getByTestId('module-collapse-t0')).toHaveAttribute('data-visible', 'true');
     expect(screen.queryByRole('button', { name: /T\+0 矩阵 · 点击恢复/ })).not.toBeInTheDocument();
+
+    // 切到「T+0监控」TAB：模块按已自动展开的显隐状态渲染（TAB 门控不吞掉这次展开）
+    fireEvent.click(screen.getByRole('tab', { name: /T\+0监控/ }));
+    await waitFor(() => {
+      expect(screen.getByTestId('module-collapse-t0')).toHaveAttribute('data-visible', 'true');
+    });
   });
 
   it('开盘前研判（智能跟随）常驻页面滚动流，不随滚动收缩', async () => {
@@ -1792,8 +1942,9 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    // 默认模块已改为「T+0监控」，先切到「开盘前研判」再验证其滚动行为
-    fireEvent.click(screen.getByRole('tab', { name: /开盘前研判/ }));
+    // 2026-10-16：「开盘前研判」已退出 TAB 条，改由天气卡操作组里的入口进入
+    // （children 在 MarketWeatherRadar 里桌面/移动各渲染一份，取第一份即可）
+    fireEvent.click(screen.getAllByTestId('weather-row-pre-market-entry')[0]);
     const dashboard = screen.getByTestId('home-dashboard-scroll');
     expect(await screen.findByTestId('pre-market-panel')).toBeInTheDocument();
 
@@ -1890,6 +2041,28 @@ describe('HomePage', () => {
     expect(bar.className).toContain('md:top-[52px]');
   });
 
+  it('快速恢复条在 TAB 条之后、模块内容之前（放页面最后就只会在滚到底时才看得见）', async () => {
+    window.localStorage.setItem('dsa_pre_market_vis_mode', 'pinned-closed');
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const recoverButton = await screen.findByRole('button', { name: /开盘前研判 · 点击恢复/ });
+    const bar = recoverButton.closest('div.sticky') as HTMLElement;
+    const tabBarWrapper = (await screen.findByTestId('console-tab-bar')).parentElement as HTMLElement;
+    const overview = await screen.findByTestId('home-overview-cards');
+    const scroll = screen.getByTestId('home-dashboard-scroll');
+
+    // 与 TAB 条同处主滚动区（sticky 的包含块要覆盖整段内容）
+    expect(bar.parentElement).toBe(scroll);
+    expect(tabBarWrapper.parentElement).toBe(scroll);
+    // DOM 顺序：TAB 条 → 恢复条 → 模块内容
+    expect(tabBarWrapper.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bar.compareDocumentPosition(overview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('用户点击个股导航后，滚动定位至控制台页眉并消费滚动请求', async () => {
     vi.mocked(historyApi.getList).mockResolvedValue({
       total: 1,
@@ -1921,6 +2094,104 @@ describe('HomePage', () => {
     expect(options.behavior).toBe('smooth');
     // 滚动请求被消费，避免重复滚动
     expect(useStockPoolStore.getState().consoleNavSeq).toBe(0);
+  });
+
+  // 模拟盘 / 量化雷达 / T+0 矩阵这些模块的大表格是异步长高的：只在导航瞬间滚一次，
+  // 之后被上面长高的内容顶下去，就会表现成"点了个股，中控台跑到下面去了"。
+  const stubConsoleScrollGeometry = () => {
+    const scrollContainer = screen.getByTestId('home-dashboard-scroll');
+    const consoleSection = screen.getByTestId('console-section');
+    const rect = (top: number, height: number) => ({
+      top, bottom: top + height, height, left: 0, right: 800, width: 800, x: 0, y: top, toJSON: () => ({}),
+    }) as DOMRect;
+    Object.defineProperty(scrollContainer, 'getBoundingClientRect', { configurable: true, value: () => rect(0, 600) });
+
+    const state = { scrollTop: 0, consoleAbsoluteTop: 2000 };
+    Object.defineProperty(scrollContainer, 'scrollTop', {
+      configurable: true,
+      get: () => state.scrollTop,
+      set: (value: number) => { state.scrollTop = value; },
+    });
+    // 视口内位置 = 文档内位置 − 已滚动量（跟真实布局一致，否则会把 scrollTop 重复计入）
+    Object.defineProperty(consoleSection, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => rect(state.consoleAbsoluteTop - state.scrollTop, 400),
+    });
+
+    const scrollToSpy = vi.fn((options: ScrollToOptions) => {
+      if (typeof options.top === 'number') state.scrollTop = options.top;
+    });
+    scrollContainer.scrollTo = scrollToSpy as unknown as typeof scrollContainer.scrollTo;
+    return { state, scrollToSpy };
+  };
+
+  it('进入中控台后上方模块继续长高：窗口内自动纠偏，控制台不会被顶到下面去', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 1, page: 1, limit: 20, items: [historyItem] });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('趋势维持强势');
+
+    const { state, scrollToSpy } = stubConsoleScrollGeometry();
+
+    await act(async () => {
+      useStockPoolStore.getState().markConsoleNav();
+    });
+
+    await waitFor(() => expect(scrollToSpy).toHaveBeenCalled());
+    const firstOptions = scrollToSpy.mock.calls[0][0] as ScrollToOptions;
+    expect(firstOptions.behavior).toBe('smooth');
+
+    // 上方模块又长高 400px（表格铺开）→ 控制台被顶下去，纠偏应把它拉回顶部
+    state.consoleAbsoluteTop = 2400;
+    await waitFor(
+      () => {
+        const autoCall = scrollToSpy.mock.calls.find(
+          (call) => (call[0] as ScrollToOptions).behavior === 'auto',
+        );
+        expect(autoCall).toBeTruthy();
+        expect((autoCall?.[0] as ScrollToOptions).top).toBeCloseTo(2400 - 8, 0);
+      },
+      { timeout: 2500 },
+    );
+  });
+
+  it('纠偏期间用户自己一动就停手（不与用户抢滚动位置）', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 1, page: 1, limit: 20, items: [historyItem] });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('趋势维持强势');
+
+    const { state, scrollToSpy } = stubConsoleScrollGeometry();
+
+    await act(async () => {
+      useStockPoolStore.getState().markConsoleNav();
+    });
+    await waitFor(() => expect(scrollToSpy).toHaveBeenCalled());
+    const callsAfterFirst = scrollToSpy.mock.calls.length;
+
+    act(() => {
+      window.dispatchEvent(new Event('wheel'));
+    });
+    state.consoleAbsoluteTop = 3000; // 内容继续长高，但用户已经在自己滚了
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    });
+
+    expect(
+      scrollToSpy.mock.calls.filter((call) => (call[0] as ScrollToOptions).behavior === 'auto'),
+    ).toHaveLength(0);
+    expect(scrollToSpy.mock.calls.length).toBe(callsAfterFirst);
   });
 
   it('后台自动加载报告时不触发控制台滚动定位', async () => {
@@ -2089,7 +2360,9 @@ describe('HomePage', () => {
 
     // 未选中该 TAB 时不渲染、也不取数（模块是替换显示的）
     expect(screen.queryByTestId('industry-heatmap-panel')).not.toBeInTheDocument();
-    expect(industryHeatmapApi.get).not.toHaveBeenCalled();
+    // 注意：不能断言「industryHeatmapApi.get 一次都没调用」——个股栏的「分类实时势力」
+    // 与行业热力图**同源**（同一个 60s 轮询），它随个股栏挂载就会取一次数。
+    // 这里要守的是「模块本身没被渲染/没被激活」：势力图那份数据不该被拉。
     expect(industryForceGraphApi.get).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('tab', { name: /行业势力图/ }));
@@ -2113,8 +2386,17 @@ describe('HomePage', () => {
     expect(screen.queryByRole('tab', { name: /^庄名单$/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /^大盘复盘$/ })).not.toBeInTheDocument();
 
+    // 2026-10-16：「开盘前研判」也退出 TAB 条了（入口移进天气卡的操作组）
+    expect(screen.queryByRole('tab', { name: /开盘前研判/ })).not.toBeInTheDocument();
+    const entry = screen.getAllByTestId('weather-row-pre-market-entry')[0];
+    expect(entry).toBeInTheDocument();
+    // 入口在天气模块内，且排在「运行配置」之前（用户要求的位置）
+    expect(screen.getByTestId('module-collapse-weather').contains(entry)).toBe(true);
+    const runConfig = screen.getAllByRole('button', { name: '运行配置' })[0];
+    expect(entry.compareDocumentPosition(runConfig) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
     // 保留的 TAB 仍在
-    for (const name of [/开盘前研判/, /行业势力图/, /选股成果/, /T\+0监控/, /T\+0预测/, /量化雷达/, /模拟-跟随交易/]) {
+    for (const name of [/行业势力图/, /选股成果/, /T\+0监控/, /T\+0预测/, /量化雷达/, /模拟-跟随交易/]) {
       expect(screen.getByRole('tab', { name })).toBeInTheDocument();
     }
   });
@@ -2129,12 +2411,12 @@ describe('HomePage', () => {
     const scrollToSpy = vi.fn();
     scrollContainer.scrollTo = scrollToSpy;
 
-    // 默认已停在「T+0监控」（2026-10-10 起）；为复现"矩阵未渲染"的前提，
-    // 先切到「开盘前研判」，再由 markT0Nav 触发切回 T+0 + 定位。
-    expect(screen.getByRole('tab', { name: /T\+0监控/ })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByRole('tab', { name: /开盘前研判/ }));
+    // 默认已停在「四价强弱榜」（2026-10-16 起）；为复现"矩阵未渲染"的前提，
+    // 先经天气行的常驻入口切到「开盘前研判」，再由 markT0Nav 触发切回 T+0 + 定位。
+    expect(screen.getByRole('tab', { name: /四价强弱榜/ })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getAllByTestId('weather-row-pre-market-entry')[0]);
     await waitFor(() => {
-      expect(screen.getByRole('tab', { name: /开盘前研判/ })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'true');
     });
 
     await act(async () => {
@@ -2319,6 +2601,63 @@ describe('HomePage', () => {
     fireEvent.mouseOver(badge);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('正在浏览：600519');
     expect(screen.getByTestId('console-stock-watermark')).toHaveTextContent('600519');
+  });
+
+  // ── 跳到中控台「秒开」：乐观态 + 预取缓存 ──────────────────────────────
+  it('没有报告的个股也能立刻进中控台：醒目显示"正在分析 <该股>"，不等任务跑完', async () => {
+    window.localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'zh');
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] });
+    vi.mocked(analysisApi.analyzeAsync).mockResolvedValue({} as never);
+
+    render(
+      <MemoryRouter>
+        <UiLanguageProvider>
+          <HomePage />
+        </UiLanguageProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByTestId('home-dashboard');
+    // 初始没有任何报告 → 空态
+    expect(await screen.findByText('开始分析')).toBeInTheDocument();
+
+    // 提交一只还没分析过的股票（等同搜索 / 选股入口点击）
+    await act(async () => {
+      await useStockPoolStore.getState().submitAnalysis({ stockCode: '600000', stockName: '浦发银行' });
+    });
+
+    // 控制台立刻切到该股并显示分析中，而不是继续空态干等
+    expect(await screen.findByText('正在分析')).toBeInTheDocument();
+    expect(screen.getByText('浦发银行')).toBeInTheDocument();
+    expect(screen.getByText('600000')).toBeInTheDocument();
+    expect(screen.queryByText('开始分析')).not.toBeInTheDocument();
+  });
+
+  it('有报告的个股：预取缓存命中后点开即出报告（不再等一次详情请求）', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue(historyReport);
+
+    render(
+      <MemoryRouter>
+        <UiLanguageProvider>
+          <HomePage />
+        </UiLanguageProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText('趋势维持强势');
+    const requestsAfterInitialLoad = vi.mocked(historyApi.getDetail).mock.calls.length;
+
+    // 再次点开同一只（例如从个股栏点回来）：命中缓存，不再发详情请求
+    await act(async () => {
+      await useStockPoolStore.getState().selectHistoryItem(historyItem.id);
+    });
+
+    expect(vi.mocked(historyApi.getDetail).mock.calls.length).toBe(requestsAfterInitialLoad);
+    expect(await screen.findByText('趋势维持强势')).toBeInTheDocument();
   });
 
 });

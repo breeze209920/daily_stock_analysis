@@ -14,8 +14,10 @@
 
 import logging
 from typing import Any, Dict, List, Optional, Tuple
+
 import numpy as np
 import pandas as pd
+
 from src.core.factors.base import BaseFactorProvider
 
 logger = logging.getLogger(__name__)

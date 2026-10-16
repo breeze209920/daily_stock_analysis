@@ -13,12 +13,11 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from ..settings import settings
-from .base import BaseManager
-
-
 # 令牌桶限流器：与 agent_src 共用 src/utils/rate_limit 实现，避免双轨分叉
 from src.utils.rate_limit import TokenBucket  # noqa: F401
+
+from ..settings import settings
+from .base import BaseManager
 
 
 class TushareManager(BaseManager):

@@ -1699,6 +1699,31 @@ class MarketReviewAnalysis(Base):
         return _review_analysis_to_dict(self)
 
 
+class PoolAnalysis(Base):
+    """公共池个股分析（**跨用户共享**）：任何账户点开个股都能直接看到报告。
+
+    背景（2026-10-16 用户反馈）：分析历史按用户分库（``DatabaseManager.for_user``），
+    别的账户跑过的报告对本用户不可见，点开只能重新提交任务 → 用户看到"正在分析 / 等待"。
+    这里把每只票的最新一份报告落在**全局库**（payload 与 ``/api/v1/history/{id}`` 详情同构），
+    任何账户点开即渲染，不再等任务。
+
+    写入方：
+      ① 任意用户的分析完成后写回（``source='user'``，见 pool_analysis_cache）；
+      ② 公共池预热任务按优先级滚动全量跑（``source='warmup'``）。
+    """
+    __tablename__ = 'pool_analysis'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    stock_code = Column(String(32), nullable=False, unique=True, index=True)
+    stock_name = Column(String(64), default='')
+    generated_at = Column(DateTime, default=datetime.now, index=True)
+    updated_at = Column(DateTime, default=datetime.now)
+    source = Column(String(16), default='user')          # user=用户分析写回 / warmup=池预热
+    model = Column(String(64), default='')
+    report_id = Column(Integer, default=0)               # 来源记录（用户库内 id，仅供追溯）
+    payload = Column(Text, nullable=False, default='{}')  # JSON：与历史详情同构
+
+
 class TrendEvalRecord(Base):
     """
     K线信号回放评估台账（每只股票每个交易日一条）
@@ -2767,6 +2792,18 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             return cls._instance
 
     @classmethod
+    def get_global_instance(cls) -> 'DatabaseManager':
+        """全局（非用户作用域）管理器。
+
+        公共池报告（``pool_analysis``）必须落在全局库：按用户分库时，"别的账户跑过的报告"
+        对本账户不可见，用户点开个股就只能重新提交任务。这里显式绕开用户上下文。
+        """
+        with cls._init_lock:
+            if cls._instance is None:
+                cls()
+            return cls._instance
+
+    @classmethod
     def for_user(cls, user_id: int) -> 'DatabaseManager':
         """Return the persistent business database manager for one platform user."""
         normalized_user_id = int(user_id)
@@ -2944,27 +2981,42 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             # 延迟 10 秒执行，避免影响启动期的性能
             time.sleep(10)
 
-            with self.session_scope() as session:
-                # 逐表清理 90 天前的历史数据：各表时间列不同（analysis_history 用
-                # created_at、intelligence_items 用 fetched_at、llm_usage 用 called_at）。
-                # 此前统一用 created_at 导致后两张表清理永远跳过（"no such column"）。
-                for table, time_col in (
-                    ("analysis_history", "created_at"),
-                    ("intelligence_items", "fetched_at"),
-                    ("llm_usage", "called_at"),
-                ):
-                    try:
+            # 逐表清理 90 天前的历史数据：各表时间列不同（analysis_history 用
+            # created_at、intelligence_items 用 fetched_at、llm_usage 用 called_at）。
+            # 此前统一用 created_at 导致后两张表清理永远跳过（"no such column"）。
+            #
+            # 每张表**各自一个事务**（session_scope 成功即 commit、失败只回滚该表）：
+            # 原先三张表共用一个事务、失败时在循环里 session.rollback()，会把此前已成功
+            # 的 DELETE 一并回滚，而循环继续、末尾照常 commit —— 最终清掉哪几张表取决于
+            # 失败发生在第几张，结果不确定（tests/test_storage_cleanup.py 有守卫）。
+            cleaned: List[str] = []
+            failed: List[str] = []
+            for table, time_col in (
+                ("analysis_history", "created_at"),
+                ("intelligence_items", "fetched_at"),
+                ("llm_usage", "called_at"),
+            ):
+                try:
+                    with self.session_scope() as session:
+                        # 阈值必须与列**实际写入的时间域**一致：这三列都由
+                        # ``default=datetime.now`` 写入（本地 naive），而 SQLite 的
+                        # ``datetime('now')`` 是 **UTC**，两者相差一个时区偏移
+                        # （Asia/Shanghai 下 8 小时）—— 用 UTC 阈值会让「90 天前」整体
+                        # 后移 8 小时，本该清理的行多留 8 小时。
                         session.execute(text(
-                            f"DELETE FROM {table} WHERE {time_col} < datetime('now', '-90 days')"
+                            f"DELETE FROM {table} "
+                            f"WHERE {time_col} < datetime('now', 'localtime', '-90 days')"
                         ))
-                    except Exception as exc:
-                        logger.warning("清理 %s 过期数据失败（跳过）: %s", table, exc)
-                        session.rollback()
+                    cleaned.append(table)
+                except Exception as exc:
+                    failed.append(table)
+                    logger.warning("清理 %s 过期数据失败（跳过）: %s", table, exc)
 
-                # 提交清理
-                session.commit()
-
-            logger.info("定期清理 90 天前的历史数据完成")
+            logger.info(
+                "定期清理 90 天前的历史数据完成：成功 [%s]，失败 [%s]",
+                ",".join(cleaned) or "无",
+                ",".join(failed) or "无",
+            )
 
         except Exception as e:
             logger.warning(f"清理过期数据失败: {e}")
@@ -3375,6 +3427,231 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
 
             return list(results)
 
+    # ── 公共池报告（pool_analysis）：任何账户点开个股直接可查看 ──────────
+    def upsert_pool_analysis(
+        self,
+        stock_code: str,
+        payload: Dict[str, Any],
+        *,
+        stock_name: str = '',
+        model: str = '',
+        source: str = 'user',
+        report_id: int = 0,
+    ) -> bool:
+        """写入 / 刷新公共池里这只票的报告（payload 与 /history/{id} 详情同构）。"""
+        code = str(stock_code or '').strip().upper()
+        if not code:
+            return False
+        text = self._safe_json_dumps(payload)
+
+        def _write(session: Session) -> bool:
+            row = session.query(PoolAnalysis).filter(PoolAnalysis.stock_code == code).one_or_none()
+            now = datetime.now()
+            if row is None:
+                row = PoolAnalysis(stock_code=code, generated_at=now)
+                session.add(row)
+            row.stock_name = (stock_name or row.stock_name or '')[:64]
+            row.payload = text
+            row.model = (model or '')[:64]
+            row.source = (source or 'user')[:16]
+            row.report_id = int(report_id or 0)
+            row.generated_at = now
+            row.updated_at = now
+            return True
+
+        try:
+            return bool(self._run_write_transaction(f"pool_analysis[{code}]", _write))
+        except Exception as exc:  # noqa: BLE001 - 写池失败绝不能影响分析主链路
+            logger.warning("[pool] 写入公共池报告失败 %s: %s", code, exc)
+            return False
+
+    def get_pool_analysis(self, stock_code: str) -> Optional[Dict[str, Any]]:
+        """读公共池里这只票的报告（无则 None）。"""
+        code = str(stock_code or '').strip().upper()
+        if not code:
+            return None
+        with self.get_session() as session:
+            row = session.query(PoolAnalysis).filter(PoolAnalysis.stock_code == code).one_or_none()
+            if row is None:
+                return None
+            try:
+                payload = json.loads(row.payload or "{}")
+            except Exception:  # noqa: BLE001
+                payload = {}
+            return {
+                "pool_id": int(row.id),
+                "stock_code": row.stock_code,
+                "stock_name": row.stock_name or "",
+                "generated_at": row.generated_at.isoformat() if row.generated_at else None,
+                "source": row.source or "",
+                "model": row.model or "",
+                "report": payload,
+            }
+
+    def pool_rows_missing_action(self, limit: int = 300) -> List[tuple[str, str]]:
+        """池里还没补 action 的条目（code, payload JSON）——一次性回填用。
+
+        卡面一致性补丁（2026-10-17）：老条目写池时还没有"从 advice 反推 action"这一步，
+        这里把它们挑出来，回填时**只改 payload**（见 ``update_pool_analysis_payload``）。
+        """
+        cap = max(1, int(limit or 300))
+        from sqlalchemy import func
+
+        with self.get_session() as session:
+            rows = (
+                session.query(PoolAnalysis.stock_code, PoolAnalysis.payload)
+                .filter(PoolAnalysis.payload.isnot(None))
+                .filter(func.json_extract(PoolAnalysis.payload, "$.summary.action").is_(None))
+                .order_by(PoolAnalysis.generated_at.desc(), PoolAnalysis.id.desc())
+                .limit(cap)
+                .all()
+            )
+        return [(str(code), str(payload or "{}")) for code, payload in rows]
+
+    def update_pool_analysis_payload(self, stock_code: str, payload: Dict[str, Any]) -> bool:
+        """只替换池条目的 payload，**保留 generated_at**。
+
+        为什么不能复用 upsert：``upsert_pool_analysis`` 会把 generated_at 刷成 now ——
+        回填修补会把一份旧报告伪装成"刚刚更新的新报告"，直接污染过期判定与覆盖率新鲜度。
+        """
+        code = str(stock_code or "").strip().upper()
+        if not code:
+            return False
+        text = self._safe_json_dumps(payload)
+
+        def _write(session: Session) -> bool:
+            row = session.query(PoolAnalysis).filter(PoolAnalysis.stock_code == code).one_or_none()
+            if row is None:
+                return False
+            row.payload = text
+            row.updated_at = datetime.now()
+            return True
+
+        try:
+            return bool(self._run_write_transaction(f"pool_analysis_payload[{code}]", _write))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[pool] 更新池 payload 失败 %s: %s", code, exc)
+            return False
+
+    def pool_analysis_stats(self) -> Dict[str, Any]:
+        """公共池覆盖情况（预热进度看这个）。"""
+        from sqlalchemy import func
+
+        fresh_cut = datetime.now() - timedelta(hours=24)
+        with self.get_session() as session:
+            total = session.query(func.count(PoolAnalysis.id)).scalar() or 0
+            fresh = (
+                session.query(func.count(PoolAnalysis.id))
+                .filter(PoolAnalysis.generated_at >= fresh_cut)
+                .scalar()
+                or 0
+            )
+            newest = session.query(func.max(PoolAnalysis.generated_at)).scalar()
+            oldest = session.query(func.min(PoolAnalysis.generated_at)).scalar()
+        return {
+            "total": int(total),
+            "fresh_24h": int(fresh),
+            "newest_at": newest.isoformat() if newest else None,
+            "oldest_at": oldest.isoformat() if oldest else None,
+        }
+
+    def list_pool_analysis(self, limit: int = 120) -> List[Dict[str, Any]]:
+        """公共池里的个股（最新在前）——「个股栏」把池报告并进列表时用。
+
+        只取列表卡片要用的几个字段，而且**用 SQLite 的 json_extract 在库内取**：
+        payload 每份 ~70KB（248 只就有 17MB），拉回 Python 再解析 200 条要 320ms+，
+        库内取字段实测 90ms（2026-10-17 现场量过），也不用把十几 MB JSON 搬进内存。
+        """
+        cap = max(1, int(limit or 120))
+        from sqlalchemy import func
+
+        field_map = {
+            "report_type": "$.meta.report_type",
+            "sentiment_score": "$.summary.sentiment_score",
+            "operation_advice": "$.summary.operation_advice",
+            "action": "$.summary.action",
+            "action_label": "$.summary.action_label",
+            "payload_name": "$.meta.stock_name",
+        }
+        columns = [
+            PoolAnalysis.id,
+            PoolAnalysis.stock_code,
+            PoolAnalysis.stock_name,
+            PoolAnalysis.generated_at,
+            PoolAnalysis.source,
+            PoolAnalysis.model,
+            PoolAnalysis.report_id,
+        ]
+        with self.get_session() as session:
+            try:
+                rows = (
+                    session.query(
+                        *columns,
+                        *(func.json_extract(PoolAnalysis.payload, path) for path in field_map.values()),
+                    )
+                    .order_by(PoolAnalysis.generated_at.desc(), PoolAnalysis.id.desc())
+                    .limit(cap)
+                    .all()
+                )
+            except Exception as exc:  # noqa: BLE001 - JSON1 不可用/payload 非 JSON：退回纯列查询
+                logger.warning("[pool] 池列表字段提取失败，退回纯列查询: %s", exc)
+                rows = (
+                    session.query(*columns)
+                    .order_by(PoolAnalysis.generated_at.desc(), PoolAnalysis.id.desc())
+                    .limit(cap)
+                    .all()
+                )
+
+        keys = list(field_map.keys())
+        items: List[Dict[str, Any]] = []
+        for row in rows:
+            values = list(row)
+            extra = values[len(columns):]
+            merged = dict(zip(keys, extra, strict=False))
+            items.append(
+                {
+                    "pool_id": int(values[0]),
+                    "stock_code": values[1],
+                    "stock_name": merged.get("payload_name") or values[2] or "",
+                    "generated_at": values[3].isoformat() if values[3] else None,
+                    "source": values[4] or "",
+                    "model": values[5] or "",
+                    "report_id": int(values[6] or 0),
+                    "report_type": merged.get("report_type"),
+                    "sentiment_score": merged.get("sentiment_score"),
+                    "operation_advice": merged.get("operation_advice"),
+                    "action": merged.get("action"),
+                    "action_label": merged.get("action_label"),
+                }
+            )
+        return items
+
+    def pool_analysis_stale_codes(self, codes: List[str], max_age_hours: float) -> List[str]:
+        """在给定代码里挑出「池里没有 / 已过期」的那些，供预热任务按优先级补跑。"""
+        normalized: List[str] = []
+        for raw in codes or []:
+            code = str(raw or "").strip().upper()
+            if code and code not in normalized:
+                normalized.append(code)
+        if not normalized:
+            return []
+        cutoff = datetime.now() - timedelta(hours=float(max_age_hours))
+        # 分批查：SQLite 的绑定变量上限是 999，而候选池是**全量台账**（5000+ 只）。
+        # 2026-10-16 实测：不分批直接 `IN (?, …×5373)` → sqlite3.OperationalError: too many SQL
+        # variables → 预热接口 500、后台定时器每跳都静默失败（池子因此一直爬不动）。
+        fresh: set[str] = set()
+        chunk_size = 400
+        with self.get_session() as session:
+            for start in range(0, len(normalized), chunk_size):
+                part = normalized[start:start + chunk_size]
+                rows = (
+                    session.query(PoolAnalysis.stock_code, PoolAnalysis.generated_at)
+                    .filter(PoolAnalysis.stock_code.in_(part))
+                    .all()
+                )
+                fresh.update(code for code, at in rows if at is not None and at >= cutoff)
+        return [code for code in normalized if code not in fresh]
+
     def save_analysis_history(
         self,
         result: Any,
@@ -3422,13 +3699,23 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 session.add(history)
                 session.flush()
                 return int(history.id or 0)
-            return self._run_write_transaction(
+            new_id = self._run_write_transaction(
                 f"save_analysis_history[{result.code}]",
                 _write,
             )
         except Exception as e:
             logger.error(f"保存分析历史失败: {e}")
             return 0
+
+        # 写回公共池（跨用户共享）：任何账户点开这只票都能直接看到这份报告。
+        # 放在这里是因为它是**所有分析产物**的唯一落库口；失败只记日志，绝不影响主链路。
+        try:
+            from src.services.pool_analysis_cache import cache_report_from_history
+
+            cache_report_from_history(int(new_id or 0), source="user", db_manager=self)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[pool] 写回公共池失败（忽略）: %s", exc)
+        return new_id
 
     def update_analysis_history_diagnostics(
         self,

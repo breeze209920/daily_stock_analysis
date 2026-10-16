@@ -1,5 +1,7 @@
-from src.storage import DatabaseManager
 from sqlalchemy import text
+
+from src.storage import DatabaseManager
+
 
 def fix():
     db = DatabaseManager.get_instance()
