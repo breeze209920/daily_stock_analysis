@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { historyApi } from '../../api/history';
+import type { PoolBarItem } from '../../api/poolAnalysis';
 import { poolAnalysisApi } from '../../api/poolAnalysis';
 import type { AnalysisReport, StockBarItem } from '../../types/analysis';
 import { useStockPoolStore } from '../stockPoolStore';
@@ -33,7 +34,7 @@ const localItem: StockBarItem = {
 };
 
 /** 池列表项：id 取负（= 池行 id 的相反数），与本账户历史主键分区 */
-const poolItem = {
+const poolItem: PoolBarItem = {
   id: -171,
   poolId: 171,
   stockCode: '301041',
@@ -46,6 +47,7 @@ const poolItem = {
   analysisCount: 1,
   lastAnalysisTime: '2026-10-17T00:13:52',
   modelUsed: 'deepseek/deepseek-v4-flash',
+  marketPhaseSummary: { market: 'cn', phase: 'non_trading', isTradingDay: false, warnings: [] },
   poolSource: 'backfill',
 };
 
@@ -91,7 +93,13 @@ describe('个股栏并入公共池报告', () => {
     const items = useStockPoolStore.getState().stockBarItems;
     expect(items.map((item) => item.stockCode)).toEqual(['600519', '301041']);
     expect(items[0].poolOnly).toBeUndefined();
-    expect(items[1]).toMatchObject({ id: -171, poolOnly: true, poolSource: 'backfill' });
+    expect(items[1]).toMatchObject({
+      id: -171,
+      poolOnly: true,
+      poolSource: 'backfill',
+      // 卡面一致：市场阶段角标要跟着池条目一起进来（本账户卡片的这个 chip 不能少）
+      marketPhaseSummary: { market: 'cn', phase: 'non_trading' },
+    });
   });
 
   it('同一只票本账户有记录时以本账户那份为准（能删、能看诊断）', async () => {
@@ -145,5 +153,42 @@ describe('个股栏并入公共池报告', () => {
     await useStockPoolStore.getState().refreshStockBar();
 
     expect(useStockPoolStore.getState().stockBarItems.map((i) => i.stockCode)).toEqual(['600519', '301041']);
+  });
+
+  it('取池列表时把"本账户看过的池报告"作为第二路来源一起带上', async () => {
+    useStockPoolStore.getState().showPoolReport(poolReport, { poolId: 171, stale: false });
+    vi.mocked(poolAnalysisApi.list).mockResolvedValue({ total: 0, items: [] });
+
+    await useStockPoolStore.getState().loadStockBar();
+
+    // 池子长大后会把这些看过的挤出新条窗口，所以请求里必须带上代码
+    expect(vi.mocked(poolAnalysisApi.list)).toHaveBeenCalledWith(120, expect.arrayContaining(['301041']));
+  });
+
+  it('三路来源：本账户有记录的代码也要带上，并在"池里那份更新"时打标记', async () => {
+    // 本账户有 600519 的记录（本地那份是 10-16 10:00），池里那份是 10-17 01:00 → 更新
+    const newerPoolItem = {
+      ...poolItem,
+      id: -9,
+      poolId: 9,
+      stockCode: '600519',
+      stockName: '贵州茅台',
+      lastAnalysisTime: '2026-10-17T01:00:00',
+    };
+    vi.mocked(poolAnalysisApi.list).mockResolvedValue({ total: 1, items: [newerPoolItem] });
+
+    await useStockPoolStore.getState().loadStockBar();
+
+    // ① 请求带上"本账户有记录的代码"
+    expect(vi.mocked(poolAnalysisApi.list)).toHaveBeenCalledWith(
+      120,
+      expect.arrayContaining(['600519']),
+    );
+    // ② 本账户那张卡仍在（不重复），但带上"池里更新"标记
+    const items = useStockPoolStore.getState().stockBarItems;
+    const owned = items.find((item) => item.stockCode === '600519');
+    expect(owned?.id).toBe(41);
+    expect(owned?.poolNewerAt).toBe('2026-10-17T01:00:00');
+    expect(items.filter((item) => item.stockCode === '600519')).toHaveLength(1);
   });
 });

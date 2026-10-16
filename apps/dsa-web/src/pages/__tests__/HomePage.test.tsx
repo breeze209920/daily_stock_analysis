@@ -269,6 +269,9 @@ async function openTaskDrawer(): Promise<void> {
 describe('HomePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // 用例里会按需 vi.useFakeTimers()；不还原的话会漏给后面所有用例，
+    // 假时钟下 requestAnimationFrame 不再回调，滚动定位类断言会整片静默失败。
+    vi.useRealTimers();
     navigateMock.mockReset();
     window.localStorage.clear();
     useStockPoolStore.getState().resetDashboardState();
