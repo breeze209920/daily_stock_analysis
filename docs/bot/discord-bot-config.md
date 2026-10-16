@@ -5,7 +5,7 @@
 > **入站机器人（Bot 收消息 / Slash 命令 / Interaction 回调）当前没有接入。**
 > 入站适配器 `bot/platforms/discord.py` 已清理删除，`ALL_PLATFORMS` 只注册钉钉，
 > 仓库也没有把 `/bot/*` 路由挂进 FastAPI。历史上实现的 Ed25519 入站验签不再可用，
-> `DISCORD_INTERACTIONS_PUBLIC_KEY` 目前没有代码读取（仅保留配置键兼容旧 `.env`）。
+> 对应的 `DISCORD_INTERACTIONS_PUBLIC_KEY` 配置键也已一并从 `src/config.py` 删除。
 
 ## 两种发送方式（二选一）
 
@@ -44,8 +44,6 @@ DISCORD_MAIN_CHANNEL_ID=
 # 单条消息字符上限，默认 2000（Discord 自身限制，代码会按此上限夹取）
 DISCORD_MAX_WORDS=2000
 
-# 兼容保留：入站验签未接入，当前无代码读取
-# DISCORD_INTERACTIONS_PUBLIC_KEY=
 ```
 
 ## 排查

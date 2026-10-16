@@ -162,7 +162,6 @@ CHANNEL_SPECS: Tuple[NotificationChannelSpec, ...] = (
         kind="configured",
         minimal_keys=("DISCORD_WEBHOOK_URL",),
         alternative_minimal_keys=(("DISCORD_BOT_TOKEN", "DISCORD_MAIN_CHANNEL_ID"),),
-        advanced_keys=("DISCORD_INTERACTIONS_PUBLIC_KEY",),
         note="Webhook URL or bot token + channel ID can enable Discord.",
     ),
     NotificationChannelSpec(

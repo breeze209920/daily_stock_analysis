@@ -2532,20 +2532,6 @@ _FIELD_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "validation": {},
         "display_order": 35,
     },
-    "DISCORD_INTERACTIONS_PUBLIC_KEY": {
-        "title": "Discord Interactions Public Key",
-        "description": "Discord public key used to verify inbound interaction/webhook signatures.",
-        "category": "notification",
-        "data_type": "string",
-        "ui_control": "text",
-        "is_sensitive": False,
-        "is_required": False,
-        "is_editable": True,
-        "default_value": None,
-        "options": [],
-        "validation": {},
-        "display_order": 36,
-    },
     # ------------------------------------------------------------------
     # Notification – Slack  (Bot > Webhook when both configured)
     # ------------------------------------------------------------------
@@ -5009,14 +4995,6 @@ _FIELD_HELP_METADATA: Dict[str, Dict[str, Any]] = {
         "help_key": "settings.notification.chat_bots",
         "examples": [
             "DISCORD_MAIN_CHANNEL_ID=123456789012345678",
-        ],
-        "docs": _DOC_FULL_GUIDE_NOTIFICATION,
-        "warning_codes": [],
-    },
-    "DISCORD_INTERACTIONS_PUBLIC_KEY": {
-        "help_key": "settings.notification.chat_bots",
-        "examples": [
-            "DISCORD_INTERACTIONS_PUBLIC_KEY=your_discord_public_key",
         ],
         "docs": _DOC_FULL_GUIDE_NOTIFICATION,
         "warning_codes": [],
