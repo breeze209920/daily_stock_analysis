@@ -4,7 +4,11 @@
 Bot Webhook 处理器
 ===================================
 
-处理各平台的 Webhook 回调，分发到命令处理器。
+处理已注册平台适配器的 Webhook 回调，分发到命令处理器。
+
+只有 ``ALL_PLATFORMS`` 里注册了适配器的平台才有处理器；目前仅 dingtalk，
+且仓库没有把路由挂进 FastAPI（需由调用方挂载，见 docs/bot-command_EN.md）。
+飞书只提供 Stream 客户端，其余平台没有适配器。
 """
 
 import asyncio
@@ -61,7 +65,7 @@ def handle_webhook(
     这是所有平台 Webhook 的统一入口。
 
     Args:
-        platform_name: 平台名称 (feishu, dingtalk, wecom, telegram)
+        platform_name: 平台名称，取值来自 ALL_PLATFORMS（目前仅 'dingtalk'）
         headers: HTTP 请求头
         body: 请求体原始字节
         query_params: URL 查询参数（用于某些平台的验证）
@@ -205,21 +209,6 @@ async def handle_webhook_async(
     return WebhookResponse.success()
 
 
-def handle_feishu_webhook(headers: Dict[str, str], body: bytes) -> WebhookResponse:
-    """处理飞书 Webhook"""
-    return handle_webhook('feishu', headers, body)
-
-
 def handle_dingtalk_webhook(headers: Dict[str, str], body: bytes) -> WebhookResponse:
     """处理钉钉 Webhook"""
     return handle_webhook('dingtalk', headers, body)
-
-
-def handle_wecom_webhook(headers: Dict[str, str], body: bytes) -> WebhookResponse:
-    """处理企业微信 Webhook"""
-    return handle_webhook('wecom', headers, body)
-
-
-def handle_telegram_webhook(headers: Dict[str, str], body: bytes) -> WebhookResponse:
-    """处理 Telegram Webhook"""
-    return handle_webhook('telegram', headers, body)

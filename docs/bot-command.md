@@ -38,6 +38,12 @@ flowchart TB
     Commands --> NS
 ```
 
+> 上图是**设计目标**，不是当前实现。当前情况：只有钉钉有 Webhook 适配器与处理器
+> （`DingtalkPlatform` / `handle_dingtalk_webhook`）；飞书走 Stream 客户端
+> （`feishu_stream.py`）；企业微信、Telegram 没有适配器也没有处理器；
+> Discord 入站适配器已删除（只保留出站推送）。并且本仓库**没有**把 `/bot/*`
+> 路由挂进 FastAPI，需要由部署方自行挂载。现状表见 [bot-command_EN.md](bot-command_EN.md)。
+
 
 
 ## 二、目录结构

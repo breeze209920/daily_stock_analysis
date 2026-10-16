@@ -195,13 +195,15 @@ class BotCommand(ABC):
 
 Handler functions for each platform live in `bot/handler.py`.
 These routes are **not yet wired** into the FastAPI application — you must mount them manually.
+Only DingTalk has both an adapter and a handler; the other rows below are not supported.
 
 | Route | Method | Status | Notes |
 |-------|--------|--------|-------|
-| `/bot/dingtalk` | POST | **Ready** | `DingtalkPlatform` is registered in `ALL_PLATFORMS` |
-| `/bot/feishu` | POST | Stream only | Use `feishu_stream.py`; no Webhook adapter in `ALL_PLATFORMS` |
-| `/bot/wecom` | POST | Not implemented | Handler exists but no platform adapter |
-| `/bot/telegram` | POST | Not implemented | Handler exists but no platform adapter |
+| `/bot/dingtalk` | POST | **Ready** | `DingtalkPlatform` is registered in `ALL_PLATFORMS`; handler is `handle_dingtalk_webhook` |
+| `/bot/feishu` | POST | Stream only | Use `feishu_stream.py`; no Webhook adapter and no Webhook handler |
+| `/bot/wecom` | POST | Not supported | No platform adapter and no handler |
+| `/bot/telegram` | POST | Not supported | No platform adapter and no handler |
+| `/bot/discord` | POST | Not supported | Inbound adapter removed; Discord is outbound push only (see `docs/bot/discord-bot-config.md`) |
 
 To mount the DingTalk webhook in your FastAPI app:
 
