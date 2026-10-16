@@ -10,7 +10,6 @@ import sys
 import uuid
 from functools import lru_cache
 
-
 DEVICE_MACHINE_CODE_HEADER = "X-Device-Machine-Code"
 
 
@@ -25,15 +24,18 @@ def normalize_machine_code(value: object) -> str:
 
 
 def resolve_request_machine_code(request=None, provided: object = "") -> str:
-    """Resolve the device code for web clients, with a server fallback for old clients."""
-    clean = normalize_machine_code(provided)
-    if clean:
-        return clean
-    headers = getattr(request, "headers", None)
-    if headers is not None:
-        clean = normalize_machine_code(headers.get(DEVICE_MACHINE_CODE_HEADER))
-        if clean:
-            return clean
+    """Return the device code that identifies the machine serving this request.
+
+    Licensing is bound to the host, so the identity used for entitlement checks
+    is always derived from this machine. A caller-supplied value - the session
+    ``machine`` claim or the ``X-Device-Machine-Code`` header - is only a hint
+    and is deliberately ignored: any client could otherwise claim to be every
+    licensed device and reuse one seat from any host.
+
+    ``request`` and ``provided`` are retained so existing call sites keep
+    working; neither changes the result.
+    """
+    del request, provided
     return get_machine_code()
 
 

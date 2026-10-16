@@ -83,14 +83,16 @@ class PlatformLicenseGuard:
                 machine_key = cls._machine_key(user, machine_code)
                 cls._cache.pop(machine_key, None)
             if machine_codes:
-                cls._resolution_cache.pop(
-                    cls._resolution_key(
-                        user,
-                        current_machine_code,
-                        primary_machine_code,
-                    ),
-                    None,
-                )
+                for allow_account_primary in (True, False):
+                    cls._resolution_cache.pop(
+                        cls._resolution_key(
+                            user,
+                            current_machine_code,
+                            primary_machine_code,
+                            allow_account_primary,
+                        ),
+                        None,
+                    )
 
     def verify(
         self,
@@ -109,6 +111,7 @@ class PlatformLicenseGuard:
             user,
             current_machine_code=current_machine_code,
             force=force,
+            allow_account_primary=False,
         )
         machine_key = self._machine_key(user, resolution.machine_code)
         now = time.monotonic()
@@ -168,8 +171,15 @@ class PlatformLicenseGuard:
         *,
         current_machine_code: str,
         force: bool = False,
+        allow_account_primary: bool = True,
     ) -> _Resolution:
-        """Prefer a valid license on the current device, then fall back to the account primary."""
+        """Resolve entitlement for the current device.
+
+        Enforcement callers pass ``allow_account_primary=False`` so a license
+        held on another machine cannot authorize this host. Display and rebind
+        callers keep the fallback so an administrative license move stays
+        visible while it is being re-registered.
+        """
         current_machine_code = (
             current_machine_code or self._machine_code(user)
         ).strip()
@@ -178,6 +188,7 @@ class PlatformLicenseGuard:
             user,
             current_machine_code,
             primary_machine_code,
+            allow_account_primary,
         )
         now = time.monotonic()
         with self._lock:
@@ -187,7 +198,10 @@ class PlatformLicenseGuard:
 
         candidates = [
             item
-            for item in (current_machine_code, primary_machine_code)
+            for item in (
+                current_machine_code,
+                primary_machine_code if allow_account_primary else "",
+            )
             if item
         ]
         candidates = list(dict.fromkeys(candidates))
@@ -195,7 +209,7 @@ class PlatformLicenseGuard:
         last_error = ""
         resolution: Optional[_Resolution] = None
 
-        for index, candidate in enumerate(candidates):
+        for candidate in candidates:
             try:
                 payload = service.status(machine_code=candidate)
             except LicenseActivationError as exc:
@@ -219,7 +233,7 @@ class PlatformLicenseGuard:
         if resolution is None:
             resolution = _Resolution(
                 checked_at=now,
-                machine_code=primary_machine_code or current_machine_code,
+                machine_code=current_machine_code or primary_machine_code,
                 payload={},
                 valid=False,
                 reason="Unable to verify remote license",
@@ -253,10 +267,11 @@ class PlatformLicenseGuard:
         user: PlatformUser,
         current_machine_code: str,
         primary_machine_code: str,
+        allow_account_primary: bool = True,
     ) -> str:
         raw = (
             f"{int(user.id)}|{current_machine_code.strip()}|"
-            f"{primary_machine_code.strip()}"
+            f"{primary_machine_code.strip()}|{1 if allow_account_primary else 0}"
         )
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 

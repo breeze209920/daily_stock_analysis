@@ -1,50 +1,54 @@
 from __future__ import annotations
 
-import json
+import asyncio
 import hashlib
+import json
 import os
 import sqlite3
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
-
-import asyncio
-from datetime import timedelta
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 
-from api.middlewares.user_data_scope import PlatformUserDataScopeMiddleware
+import api.v1.endpoints.platform_auth as platform_auth_module
 from api.middlewares.auth import AuthMiddleware
+from api.middlewares.user_data_scope import PlatformUserDataScopeMiddleware
 from api.v1.endpoints.agent import router as agent_router
-from api.v1.endpoints.system_config import router as system_config_router
-from src.config import Config, get_config
-from src.stock_platform.database import StockPlatformDatabase
-from src.stock_platform.license_activation import LicenseActivationService
-from src.stock_platform.license_guard import (
-    PlatformLicenseDenied,
-    PlatformLicenseGuard,
-)
-from src.stock_platform.machine_identity import resolve_request_machine_code
-from src.stock_platform.security import create_session_token, verify_session_token
 from api.v1.endpoints.platform_auth import (
     _load_authorization_notice,
     _load_membership_notice,
     _max_sessions_from_license_payload,
     _registration_status,
 )
-import api.v1.endpoints.platform_auth as platform_auth_module
+from api.v1.endpoints.system_config import router as system_config_router
+from src.config import Config, get_config
+from src.services.task_queue import get_task_queue
+from src.services.watchlist_service import WatchlistService
+from src.stock_platform.database import StockPlatformDatabase
+from src.stock_platform.license_activation import LicenseActivationService
+from src.stock_platform.license_guard import (
+    PlatformLicenseDenied,
+    PlatformLicenseGuard,
+)
+from src.stock_platform.machine_identity import (
+    get_machine_code,
+    resolve_request_machine_code,
+)
 from src.stock_platform.models import (
     PlatformDeviceBinding,
     PlatformMachineLicense,
     PlatformMachineTrial,
     utcnow_naive,
 )
+from src.stock_platform.security import create_session_token, verify_session_token
+from src.stock_platform.user_context import bind_user_data_scope, get_user_data_user_id
 from src.stock_platform.user_data import (
     PlatformUserDatabaseManager,
 )
-from src.stock_platform.user_context import bind_user_data_scope, get_user_data_user_id
 from src.stock_platform.user_settings import (
     PlatformUserSettingsError,
     PlatformUserSettingsService,
@@ -52,8 +56,6 @@ from src.stock_platform.user_settings import (
 from src.stock_platform.user_system_config import PlatformUserSystemConfigService
 from src.stock_platform.users import PlatformUserError, PlatformUserService
 from src.storage import DatabaseManager, StockCategory
-from src.services.watchlist_service import WatchlistService
-from src.services.task_queue import get_task_queue
 
 
 @pytest.fixture()
@@ -942,11 +944,11 @@ def test_license_duration_states_cover_week_month_year_permanent_revoke_and_rest
     assert state == expected_state
 
 
-def test_client_machine_code_is_preserved_in_session() -> None:
-    machine_code = "STOCK-AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-FFFFFF"
+def test_client_machine_code_is_ignored_for_device_identity() -> None:
+    client_code = "STOCK-AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-FFFFFF"
 
     class FakeRequest:
-        headers = {"X-Device-Machine-Code": machine_code}
+        headers = {"X-Device-Machine-Code": client_code}
 
     resolved = resolve_request_machine_code(FakeRequest())
     token = create_session_token(
@@ -957,9 +959,11 @@ def test_client_machine_code_is_preserved_in_session() -> None:
     )
     payload = verify_session_token(token)
 
-    assert resolved == machine_code
+    # The device identity always comes from the host, never from the caller.
+    assert resolved == get_machine_code()
+    assert resolved != client_code
     assert payload is not None
-    assert payload["machine"] == machine_code
+    assert payload["machine"] == resolved
 
 
 def test_current_valid_device_is_used_without_rebinding_account_primary(
@@ -1019,6 +1023,56 @@ def test_current_valid_device_is_used_without_rebinding_account_primary(
     assert resolution.machine_code == current_machine
     assert resolution.payload["licenseId"] == "L-CURRENT"
     assert service.primary_device_machine_code(user) == old_machine
+
+
+def test_account_primary_license_does_not_authorize_another_host(
+    platform_env: tuple[StockPlatformDatabase, PlatformUserDatabaseManager],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database, _user_databases = platform_env
+    service = PlatformUserService(database)
+    licensed_host = "STOCK-LICENSED-HOST-0001"
+    other_host = "STOCK-OTHER-HOST-0002"
+    user = service.activate_licensed_machine(
+        machine_code=licensed_host,
+        registration_code="STOCK-HOST-BOUND-CODE",
+        username="host_bound_user",
+        password="account-password",
+        license_payload={
+            "success": True,
+            "licenseInfo": {
+                "userName": "换机用户",
+                "type": "Professional",
+                "isPermanent": True,
+            },
+        },
+    )
+
+    monkeypatch.setattr(
+        LicenseActivationService,
+        "status",
+        lambda self, *, machine_code, app_code=None: (
+            {
+                "registered": True,
+                "revoked": False,
+                "isPermanent": True,
+                "licenseType": "Professional",
+            }
+            if machine_code == licensed_host
+            else {"registered": False, "notFound": True, "revoked": False}
+        ),
+    )
+    # Tests run inside the start-up grace window; disable it so an unregistered
+    # host is evaluated instead of tolerated.
+    monkeypatch.setattr(PlatformLicenseGuard, "_update_grace_seconds", 0.0)
+    PlatformLicenseGuard.clear_for_user(user)
+
+    # The seat stays valid for the machine it was activated on ...
+    PlatformLicenseGuard().verify(user, force=True, machine_code=licensed_host)
+
+    # ... but it must not authorize a different host.
+    with pytest.raises(PlatformLicenseDenied):
+        PlatformLicenseGuard().verify(user, force=True, machine_code=other_host)
 
 
 def test_authenticated_account_can_move_license_to_current_device(

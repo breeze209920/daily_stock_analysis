@@ -56,6 +56,7 @@ from src.stock_platform.models import (
 from src.stock_platform.orders import OrderService
 from src.stock_platform.security import (
     create_session_token,
+    is_legacy_password_hash,
     verify_password,
     verify_session_token,
 )
@@ -587,6 +588,29 @@ def test_legacy_quantdinger_password_and_role_mapping() -> None:
     assert map_market("USStock") == "us"
     assert map_broker({"exchange_id": "alpaca"}, "us") == "alpaca"
     assert map_broker({"exchange_id": "binance"}, "cn") == "paper"
+
+
+def test_legacy_password_hash_is_retired_on_successful_login(
+    platform_db: StockPlatformDatabase,
+) -> None:
+    service = PlatformUserService(platform_db)
+    actor = service.bootstrap(username="imported", password="password123")
+
+    salt = "abc123"
+    digest = hashlib.sha256(("password123" + salt).encode("utf-8")).hexdigest()
+    legacy_hash = f"sha256${salt}${digest}"
+    with platform_db.transaction(immediate=True) as session:
+        user = session.get(type(actor), int(actor.id))
+        user.password_hash = legacy_hash
+
+    authenticated = service.authenticate(username="imported", password="password123")
+    assert int(authenticated.id) == int(actor.id)
+
+    with platform_db.session() as session:
+        stored = session.get(type(actor), int(actor.id)).password_hash
+    assert stored != legacy_hash
+    assert not is_legacy_password_hash(stored)
+    assert verify_password("password123", stored)
 
 
 def test_quantdinger_strategy_history_payload_migration(

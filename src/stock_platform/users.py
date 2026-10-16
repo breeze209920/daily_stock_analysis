@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
-import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -23,7 +23,11 @@ from src.stock_platform.models import (
     PlatformUser,
     utcnow_naive,
 )
-from src.stock_platform.security import hash_password, verify_password
+from src.stock_platform.security import (
+    hash_password,
+    is_legacy_password_hash,
+    verify_password,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +150,11 @@ class PlatformUserService:
                     "Invalid username or password",
                     status_code=401,
                 )
+
+            if is_legacy_password_hash(user.password_hash):
+                # Imported accounts stay able to sign in, but a successful login
+                # retires the single-round SHA-256 record immediately.
+                user.password_hash = hash_password(password)
 
             if attempt is not None:
                 session.delete(attempt)

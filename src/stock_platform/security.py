@@ -20,6 +20,11 @@ from src.stock_platform.machine_identity import normalize_machine_code
 SESSION_COOKIE_NAME = "sp_session"
 SESSION_TTL_SECONDS = 7 * 24 * 3600
 
+# Stored-hash prefix used by accounts imported from the legacy QuantDinger
+# database. Records in this format are verified with a single SHA-256 round, so
+# they must be rewritten with ``hash_password`` as soon as the owner signs in.
+LEGACY_PASSWORD_HASH_PREFIX = "sha256$"
+
 
 def hash_password(password: str) -> str:
     raw = (password or "").encode("utf-8")
@@ -30,10 +35,15 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(raw, bcrypt.gensalt(rounds=12)).decode("ascii")
 
 
+def is_legacy_password_hash(password_hash: object) -> bool:
+    """Return whether a stored hash still uses the imported SHA-256 format."""
+    return str(password_hash or "").startswith(LEGACY_PASSWORD_HASH_PREFIX)
+
+
 def verify_password(password: str, password_hash: str) -> bool:
     if not password or not password_hash:
         return False
-    if password_hash.startswith("sha256$"):
+    if is_legacy_password_hash(password_hash):
         parts = password_hash.split("$")
         if len(parts) != 3:
             return False

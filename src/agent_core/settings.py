@@ -23,8 +23,13 @@
 from functools import lru_cache
 from typing import Literal, Optional
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from src.agent_core.jwt_secret import (
+    jwt_secret_problem,
+    load_or_create_jwt_secret,
+)
 
 # ==================== 子配置类 ====================
 # 每个子配置类独立读取对应前缀的环境变量
@@ -458,9 +463,18 @@ class Settings(BaseSettings):
     app_name: str = "StockAgent"
     debug: bool = Field(default=False, alias="DEBUG")
 
+    @field_validator("jwt_secret", mode="after")
+    @classmethod
+    def _reject_unsafe_jwt_secret(cls, value: SecretStr) -> SecretStr:
+        """Refuse to start with a placeholder or trivially guessable signing key."""
+        problem = jwt_secret_problem(value.get_secret_value())
+        if problem:
+            raise ValueError(problem)
+        return value
+
     # JWT 配置
     jwt_secret: SecretStr = Field(
-        default=SecretStr("change-me-in-production"),
+        default_factory=lambda: SecretStr(load_or_create_jwt_secret()),
         alias="JWT_SECRET"
     )
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")

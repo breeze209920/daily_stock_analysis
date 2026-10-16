@@ -15,12 +15,13 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
+from api.platform_session import session_payload_is_active
 from api.v1.schemas.platform import (
     PlatformAccessInfo,
+    PlatformActivationRequest,
     PlatformAuthorizationDetailResponse,
     PlatformAuthorizationRecord,
     PlatformAuthStatusResponse,
-    PlatformActivationRequest,
     PlatformBootstrapRequest,
     PlatformChangePasswordRequest,
     PlatformDeviceInfo,
@@ -31,7 +32,6 @@ from api.v1.schemas.platform import (
     PlatformUserItem,
     PlatformVendorInfo,
 )
-from api.platform_session import session_payload_is_active
 from src.config import get_config
 from src.stock_platform.license_activation import (
     LicenseActivationError,
@@ -958,7 +958,9 @@ async def platform_activate_machine(
     body: PlatformActivationRequest,
 ) -> JSONResponse:
     _enforce_attempt_limit(request)
-    local_machine_code = normalize_machine_code(body.machine_code)
+    # The licensed device is this host; a client-supplied code is only a hint,
+    # so activation can no longer bind a seat the caller does not run on.
+    local_machine_code = _request_machine_code(request)
     if not local_machine_code:
         raise HTTPException(
             status_code=400,
@@ -1018,7 +1020,8 @@ async def platform_start_trial(
     body: PlatformTrialRequest,
 ) -> JSONResponse:
     _enforce_attempt_limit(request, limit=3)
-    local_machine_code = normalize_machine_code(body.machine_code)
+    # Trials bind to this host for the same reason activation does.
+    local_machine_code = _request_machine_code(request)
     if not local_machine_code:
         raise HTTPException(
             status_code=400,
