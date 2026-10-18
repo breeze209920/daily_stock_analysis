@@ -36,18 +36,50 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
 
+def _risk_blocked_codes() -> set:
+    """风控会永久拒绝的标的（名称含 ST / 退），预热时直接跳过，不占每轮名额。
+
+    这些票走 ``AnalysisService`` 一定会被 ``RiskControlService`` 拦下（ST 风险 / 退市股），
+    但池里永远没有报告 → 每轮都被判为 stale 反复入选。实测 *ST卓然(688121) 每轮必失败，
+    在 ``--limit 12`` 下等于稳定浪费 8% 吞吐。
+    """
+    from sqlalchemy import text
+
+    from src.storage import DatabaseManager, pool_code_key
+
+    blocked = set()
+    try:
+        with DatabaseManager.get_global_instance().get_session() as session:
+            rows = session.execute(
+                text("SELECT code, name FROM stock_pool WHERE name LIKE '%ST%' OR name LIKE '%退%'")
+            ).fetchall()
+        for code, _name in rows:
+            key = pool_code_key(code)
+            if key:
+                blocked.add(key)
+    except Exception as exc:  # noqa: BLE001 - 过滤失败不影响预热主流程
+        print(f"[pool-ext] ST/退市过滤不可用（忽略）：{exc}", flush=True)
+    return blocked
+
+
 def _candidates(limit: int, codes: List[str], max_age_hours: float) -> List[str]:
     """候选：显式代码按给定顺序；否则走与 API 同一条优先级（最近点开过 → 榜单 → 选股 → 自选 → 台账）。"""
     from src.services import pool_analysis_cache as pool
-    from src.storage import DatabaseManager
+    from src.storage import DatabaseManager, pool_code_key
 
-    universe = [c.strip().upper() for c in codes if c and c.strip()]
-    if not universe:
-        universe = pool.warmup_priority_codes()
+    explicit = [c.strip().upper() for c in codes if c and c.strip()]
+    universe = explicit or pool.warmup_priority_codes()
     if not universe:
         print("[pool-ext] 候选池为空（台账不可用？）")
         return []
     stale = DatabaseManager.get_global_instance().pool_analysis_stale_codes(universe, max_age_hours)
+    if not explicit:
+        blocked = _risk_blocked_codes()
+        if blocked:
+            kept = [c for c in stale if pool_code_key(c) not in blocked]
+            if len(kept) != len(stale):
+                print(f"[pool-ext] 跳过风控永久拒绝标的 {len(stale) - len(kept)} 只（ST/退市）", flush=True)
+            stale = kept
     return stale[: max(1, int(limit))]
 
 
