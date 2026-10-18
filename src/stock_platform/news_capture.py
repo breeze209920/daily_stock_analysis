@@ -20,13 +20,16 @@ from __future__ import annotations
 
 import hashlib
 import io
+import ipaddress
 import json
 import logging
 import os
 import re
+import socket
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urljoin, urlparse
 
 from sqlalchemy import Column, DateTime, Integer, String, Text, select
 from sqlalchemy import text as sa_text
@@ -53,6 +56,9 @@ THUMB_QUALITY = 60
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 #: 允许的入参图片类型（GIF 只取首帧）。
 ALLOWED_MIME = {"image/png", "image/jpeg", "image/webp", "image/bmp", "image/gif"}
+
+#: 网页抓取上限：避免恶意/异常页面把 API 进程内存打满。
+_MAX_PAGE_BYTES = 2 * 1024 * 1024
 #: 给视觉模型看的图：各家接口对体积/尺寸都有限制，故单独一套更宽松的压缩参数。
 OCR_MAX_EDGE_PX = 1400
 OCR_MAX_BYTES = 900 * 1024
@@ -347,6 +353,44 @@ def extract_stocks_from_text(text: str, *, limit: int = 12) -> List[Dict[str, st
     return list(found.values())[: int(limit)]
 
 
+def _resolve_public_addresses(host: str, port: int) -> Tuple[str, ...]:
+    """Resolve a hostname and reject private, loopback, link-local or reserved targets."""
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError("无法解析网页地址") from exc
+    addresses = []
+    for info in infos:
+        raw = str(info[4][0]).split("%", 1)[0]
+        try:
+            address = ipaddress.ip_address(raw)
+        except ValueError as exc:
+            raise ValueError("网页地址返回了非法 IP") from exc
+        if not address.is_global:
+            raise ValueError("网页地址指向非公网地址")
+        if raw not in addresses:
+            addresses.append(raw)
+    if not addresses:
+        raise ValueError("无法解析网页地址")
+    return tuple(addresses)
+
+
+def _validate_public_http_url(url: str) -> str:
+    """Validate scheme, credentials and every resolved address before an outbound request."""
+    text = str(url or "").strip()
+    parsed = urlparse(text)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("请填写 http(s) 开头的网页地址")
+    if parsed.username or parsed.password:
+        raise ValueError("网页地址不能包含用户名或密码")
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as exc:
+        raise ValueError("网页端口非法") from exc
+    _resolve_public_addresses(parsed.hostname, port)
+    return text
+
+
 def fetch_page_structured(url: str, *, timeout: float = 12.0, snippet_chars: int = 800) -> Dict[str, Any]:
     """抓网页的**原始结构化数据**：标题 / 描述 / OG / 站点 / 正文首段。
 
@@ -354,9 +398,7 @@ def fetch_page_structured(url: str, *, timeout: float = 12.0, snippet_chars: int
     """
     import httpx
 
-    target = str(url or "").strip()
-    if not target.startswith(("http://", "https://")):
-        raise ValueError("请填写 http(s) 开头的网页地址")
+    target = _validate_public_http_url(url)
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -364,12 +406,40 @@ def fetch_page_structured(url: str, *, timeout: float = 12.0, snippet_chars: int
         ),
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
+    current_url = target
+    response = None
     try:
-        response = httpx.get(target, headers=headers, timeout=timeout, follow_redirects=True)
-        response.raise_for_status()
+        for _ in range(4):
+            _validate_public_http_url(current_url)
+            response = httpx.get(
+                current_url,
+                headers=headers,
+                timeout=timeout,
+                follow_redirects=False,
+            )
+            status_code = int(getattr(response, "status_code", 200) or 200)
+            if 300 <= status_code < 400:
+                location = str((getattr(response, "headers", {}) or {}).get("location") or "").strip()
+                if not location:
+                    raise ValueError("网页返回了没有目标地址的重定向")
+                current_url = urljoin(current_url, location)
+                continue
+            response.raise_for_status()
+            break
+        else:
+            raise ValueError("网页重定向次数过多")
     except Exception as exc:  # noqa: BLE001 - 统一成可读错误
         raise ValueError(f"抓取网页失败：{exc}") from exc
+    if response is None:
+        raise ValueError("抓取网页失败：没有响应")
+    content_type = str((getattr(response, "headers", {}) or {}).get("content-type") or "").lower()
+    if content_type and not any(
+        kind in content_type for kind in ("text/html", "application/xhtml+xml", "text/plain")
+    ):
+        raise ValueError("目标不是可解析的网页内容")
     html = response.text or ""
+    if len(html.encode("utf-8", "ignore")) > _MAX_PAGE_BYTES:
+        html = html[:_MAX_PAGE_BYTES]
 
     def _meta(*patterns: str) -> Optional[str]:
         for pattern in patterns:

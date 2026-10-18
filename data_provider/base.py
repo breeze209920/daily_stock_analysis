@@ -41,6 +41,13 @@ from .yfinance_fundamental_adapter import YfinanceFundamentalAdapter
 # 配置日志
 logger = logging.getLogger(__name__)
 
+# 数据源初始化的日志只在"配置/结果变化"时打一次。
+# DataFetcherManager 是**按请求构造**的（kline / grid / stock_categories 每个请求都会 new 一个），
+# 每次构造都把同样 8 行初始化日志重打一遍 —— 线上实测占日志总量约 80%，还与请求线程抢
+# logging 锁（2026-10-17 抓到 API 进程约 0.2~0.5 核空转在日志 emit 上）。
+# 配置真的变了（改了 .env / 可选项增减）时签名不同，照常打印，不影响排查。
+_FETCHER_INIT_LOG_SIGNATURE: Optional[str] = None
+
 # 中国市场时区与交易时段判定（供全市场统计/指数本地缓存 TTL 分级使用）
 _CN_TZ = timezone(timedelta(hours=8))
 
@@ -1760,12 +1767,15 @@ class DataFetcherManager:
         baostock = BaostockFetcher()
         yfinance = YfinanceFetcher()
         optional_fetchers: List[BaseFetcher] = []
+        # 未配置的可选源先收集名字，最后与"已初始化"摘要一起（且只在配置变化时）打一次：
+        # 逐个 logger.debug 会在每次构造时重打 4 行，正是日志被淹没的主要来源之一。
+        skipped_optional: List[str] = []
 
         tushare_token = (getattr(config, "tushare_token", None) or "").strip()
         if tushare_token:
             optional_fetchers.append(TushareFetcher())  # 会根据 Token 配置自动调整优先级
         else:
-            logger.debug("[数据源初始化] 跳过未配置的 TushareFetcher")
+            skipped_optional.append("TushareFetcher")
 
         tickflow_api_key = (getattr(config, "tickflow_api_key", None) or "").strip()
         if tickflow_api_key:
@@ -1779,26 +1789,26 @@ class DataFetcherManager:
                 )
             )
         else:
-            logger.debug("[data source init] skip TickFlowFetcher because TICKFLOW_API_KEY is not configured")
+            skipped_optional.append("TickFlowFetcher")
 
         if LongbridgeFetcher.has_configured_credentials(config):
             optional_fetchers.append(LongbridgeFetcher())  # 长桥（美股/港股兜底，懒加载）
         else:
-            logger.debug("[数据源初始化] 跳过未配置的 LongbridgeFetcher")
+            skipped_optional.append("LongbridgeFetcher")
 
         finnhub_api_key = (getattr(config, "finnhub_api_key", None) or "").strip()
         if finnhub_api_key:
             from .finnhub_fetcher import FinnhubFetcher
             optional_fetchers.append(FinnhubFetcher())
         else:
-            logger.debug("[数据源初始化] 跳过未配置的 FinnhubFetcher")
+            skipped_optional.append("FinnhubFetcher")
 
         alphavantage_api_key = (getattr(config, "alphavantage_api_key", None) or "").strip()
         if alphavantage_api_key:
             from .alphavantage_fetcher import AlphaVantageFetcher
             optional_fetchers.append(AlphaVantageFetcher())
         else:
-            logger.debug("[数据源初始化] 跳过未配置的 AlphaVantageFetcher")
+            skipped_optional.append("AlphaVantageFetcher")
 
         # 初始化数据源列表
         self._ensure_concurrency_guards()
@@ -1813,15 +1823,9 @@ class DataFetcherManager:
             *optional_fetchers,
         ]
         disabled_names = _disabled_fetcher_names()
+        skipped = []
         if disabled_names:
             skipped = [f.name for f in candidates if f.name in disabled_names]
-            if skipped:
-                logger.warning(
-                    "[数据源初始化] DISABLED_FETCHERS 已禁用 %d 个结构性不可用的源: %s"
-                    "（避免每次取数逐个超时耗光预算）",
-                    len(skipped),
-                    ", ".join(skipped),
-                )
             candidates = [f for f in candidates if f.name not in disabled_names]
 
         with self._fetchers_lock:
@@ -1831,9 +1835,26 @@ class DataFetcherManager:
             self._fetchers.sort(key=lambda f: f.priority)
             self._refresh_fetcher_indexes_locked()
 
-        # 构建优先级说明
+        # 只在数据源配置/结果变化时打一次初始化日志（DataFetcherManager 每个请求都会构造）
+        global _FETCHER_INIT_LOG_SIGNATURE
         priority_info = ", ".join([f"{f.name}(P{f.priority})" for f in self._get_fetchers_snapshot()])
-        logger.info(f"已初始化 {len(self._fetchers)} 个数据源（按优先级）: {priority_info}")
+        signature = "|".join(
+            [f"{f.name}(P{f.priority})" for f in self._get_fetchers_snapshot()]
+            + [f"disabled={','.join(sorted(skipped))}"]
+            + [f"skipped={','.join(sorted(skipped_optional))}"]
+        )
+        if signature != _FETCHER_INIT_LOG_SIGNATURE:
+            _FETCHER_INIT_LOG_SIGNATURE = signature
+            if skipped_optional:
+                logger.debug("[数据源初始化] 跳过未配置的数据源: %s", ", ".join(skipped_optional))
+            if skipped:
+                logger.warning(
+                    "[数据源初始化] DISABLED_FETCHERS 已禁用 %d 个结构性不可用的源: %s"
+                    "（避免每次取数逐个超时耗光预算）",
+                    len(skipped),
+                    ", ".join(skipped),
+                )
+            logger.info(f"已初始化 {len(self._fetchers)} 个数据源（按优先级）: {priority_info}")
 
     def add_fetcher(self, fetcher: BaseFetcher) -> None:
         """添加数据源并重新排序"""

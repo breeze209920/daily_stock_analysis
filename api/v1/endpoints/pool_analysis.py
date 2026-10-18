@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """公共池报告接口：**任何账户点开个股都能直接看到**的分析（跨用户共享）。
 
 设计取舍（2026-10-16 用户诉求）：
@@ -10,13 +10,17 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from api.deps import get_database_manager
 from src.services import pool_analysis_cache as pool
+from src.storage import DatabaseManager
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -63,13 +67,74 @@ def get_pool_analysis(
 def get_pool_analysis_list(
     limit: int = Query(120, ge=1, le=500, description="最多返回多少只（最新在前）"),
     keyword: Optional[str] = Query(None, description="按代码/名称过滤"),
+    codes: Optional[str] = Query(
+        None,
+        description=(
+            "额外两路来源（逗号分隔）：本账户看过的池报告 + 本账户自己有个股记录的代码；"
+            "即使已掉出最新 N 只也要带回来，与最新 N 只按代码去重"
+        ),
+    ),
+    priority: bool = Query(
+        None,
+        description=(
+            "再并上预热优先级头（榜单→选股成果→自选→最近点开过），即「按优先级取 N」；"
+            "不传则跟随服务端开关 POOL_BAR_PRIORITY_ENABLED（默认关，覆盖率上台阶后再开）"
+        ),
+    ),
 ) -> Dict[str, Any]:
-    return pool.pool_bar_items(limit=limit, keyword=keyword)
+    wanted = [c.strip() for c in str(codes or "").split(",") if c.strip()]
+    # 开关放服务端（环境变量）：前端不用发版就能切换"按优先级取 N"（2026-10-17 用户诉求 ④）
+    effective_priority = pool.bar_priority_enabled() if priority is None else bool(priority)
+    return pool.pool_bar_items(
+        limit=limit, keyword=keyword, codes=wanted, priority=effective_priority
+    )
 
 
 @router.get("/analysis/stats", summary="公共池覆盖情况（预热进度 / 新鲜度）")
 def get_pool_analysis_stats() -> Dict[str, Any]:
     return pool.pool_stats()
+
+
+@router.post(
+    "/analysis/import",
+    summary="把公共池里那份报告落成本账户的一份历史（一键「用池里那份」）",
+)
+async def post_pool_analysis_import(
+    code: str = Query(..., description="股票代码，如 600519"),
+    db_manager: DatabaseManager = Depends(get_database_manager),
+) -> Dict[str, Any]:
+    """一键把池里那份照搬进本账户：不烧模型、秒回；想跑本账户自己的新报告仍走「重新分析」。
+
+    幂等：同一条池报告（按池行 id）重复导入会返回第一次落下的那条记录 id。
+    """
+    row = pool.get_pool_report(code)
+    if not row or not row.get("report"):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "not_found", "message": f"公共池里没有 {code} 的报告"},
+        )
+    payload = row.get("report") or {}
+    manager = db_manager or DatabaseManager.get_instance()
+    record_id = await asyncio.to_thread(
+        manager.import_pool_analysis_to_history,
+        row.get("stock_code") or code,
+        payload,
+        pool_id=int(row.get("pool_id") or 0),
+        pool_generated_at=row.get("generated_at"),
+    )
+    if not record_id:
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "import_failed", "message": "池报告导入本账户失败，请稍后再试"},
+        )
+    logger.info("[pool] 池报告导入本账户 code=%s record=%s pool_id=%s", code, record_id, row.get("pool_id"))
+    return {
+        "ok": True,
+        "code": row.get("stock_code") or code,
+        "record_id": int(record_id),
+        "pool_id": row.get("pool_id"),
+        "pool_generated_at": row.get("generated_at"),
+    }
 
 
 @router.post("/analysis/warmup", summary="按优先级预热公共池（后台批量提交分析，接口不等待）")

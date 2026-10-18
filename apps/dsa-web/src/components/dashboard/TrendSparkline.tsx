@@ -1,7 +1,6 @@
 import React from 'react';
 import useSWR from 'swr';
 import { klineApi } from '../../api/kline';
-import { LineChart, Line, YAxis } from 'recharts';
 
 interface TrendSparklineProps {
   stockCode: string;
@@ -10,7 +9,17 @@ interface TrendSparklineProps {
 export const TrendSparkline: React.FC<TrendSparklineProps> = ({ stockCode }) => {
   const { data, error, isLoading } = useSWR(
     `kline-sparkline-${stockCode}`,
-    () => klineApi.getMultiPeriodKLine(stockCode, { periods: ['day'], withAnnotations: false })
+    // 只画最近 30 根收盘价：走 fast 模式（跳过实时行情/筹码/注释），单只 27KB → 13KB。
+    // 首页一屏十几条 sparkline，在慢链路上这一半就是几百 KB（2026-10-17）。
+    () => klineApi.getMultiPeriodKLine(stockCode, { periods: ['day'], withAnnotations: false, fast: true }),
+    {
+      // 点开个股时控制台切 tab，榜单会重新挂载；默认 2s 去重一过就整屏重取（十几只 × 13KB）。
+      // 迷你走势只用来"看个形状"，10 分钟内复用同一份即可。
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      revalidateIfStale: false,
+      dedupingInterval: 10 * 60 * 1000,
+    },
   );
 
   if (isLoading) {
@@ -33,24 +42,39 @@ export const TrendSparkline: React.FC<TrendSparklineProps> = ({ stockCode }) => 
   const isUp = lastVal >= firstVal;
   const color = isUp ? '#ef4444' : '#10b981'; // Red for up, green for down in Chinese market
 
-  // Find min and max for YAxis domain to make the curve visible
-  const min = Math.min(...chartData.map(d => d.val as number));
-  const max = Math.max(...chartData.map(d => d.val as number));
-  const padding = (max - min) * 0.1;
+  // 内联 SVG：迷你走势只要一根折线，没必要为它拉 99KB 的 recharts。
+  const width = 96;
+  const height = 32;
+  const values = chartData.map((d) => Number(d.val) || 0);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const points = values
+    .map((value, index) => {
+      const x = values.length > 1 ? (index / (values.length - 1)) * width : width / 2;
+      const y = height - ((value - min) / span) * (height - 4) - 2;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
 
   return (
     <div className="h-8 w-24">
-      <LineChart width={96} height={32} data={chartData}>
-        <YAxis domain={[min - padding, max + padding]} hide />
-        <Line 
-          type="monotone" 
-          dataKey="val" 
-          stroke={color} 
-          strokeWidth={1.5} 
-          dot={false} 
-          isAnimationActive={false} 
+      <svg
+        width={width}
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="近 30 日走势"
+      >
+        <polyline
+          points={points}
+          fill="none"
+          stroke={color}
+          strokeWidth={1.5}
+          strokeLinejoin="round"
+          strokeLinecap="round"
         />
-      </LineChart>
+      </svg>
     </div>
   );
 };

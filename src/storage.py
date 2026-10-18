@@ -88,6 +88,17 @@ def to_utc_naive_datetime(value: datetime) -> datetime:
     return value
 
 
+def pool_code_key(stock_code: Any) -> str:
+    """公共池代码的**规范化比较键**：去交易所后缀、去空白、转大写。
+
+    为什么需要它：池表的 ``stock_code`` 是"写的人给什么就存什么"，历史回填进来的记录带
+    ``.SZ/.SH/.BJ`` 后缀（2026-10-17 线上实测 284 行里 52 行带后缀），而台账、榜单、
+    行情一律用裸 6 位代码——两边直接比会漏掉这部分池条目（点开命中不了池子）。
+    统一在这里定义，避免读侧、覆盖率口径各写一套规则。
+    """
+    return str(stock_code or "").strip().upper().split(".")[0]
+
+
 # === 数据模型定义 ===
 
 class DatabaseSchemaMigration(Base):
@@ -3466,12 +3477,32 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             return False
 
     def get_pool_analysis(self, stock_code: str) -> Optional[Dict[str, Any]]:
-        """读公共池里这只票的报告（无则 None）。"""
+        """读公共池里这只票的报告（无则 None）。
+
+        查不到时按 ``pool_code_key`` 做一次**后缀归一**再试：池里可能存着 ``000333.SZ``
+        这类历史回填代码，而调用方（榜单/行情/个股栏）给的是裸 6 位码，或反过来。
+        不归一的话这部分池条目等于"写着却打不开"（2026-10-17 线上实测 52 行）。
+        """
         code = str(stock_code or '').strip().upper()
         if not code:
             return None
         with self.get_session() as session:
             row = session.query(PoolAnalysis).filter(PoolAnalysis.stock_code == code).one_or_none()
+            if row is None:
+                bare = pool_code_key(code)
+                if bare and bare != code:
+                    # 调用方给的是带后缀的代码，池里存的是裸码
+                    row = session.query(PoolAnalysis).filter(
+                        PoolAnalysis.stock_code == bare
+                    ).one_or_none()
+                if row is None and bare:
+                    # 调用方给的是裸码（或另一个后缀），池里存的是带后缀的
+                    row = (
+                        session.query(PoolAnalysis)
+                        .filter(PoolAnalysis.stock_code.like(f"{bare}.%"))
+                        .order_by(PoolAnalysis.generated_at.desc())
+                        .first()
+                    )
             if row is None:
                 return None
             try:
@@ -3487,6 +3518,16 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 "model": row.model or "",
                 "report": payload,
             }
+
+    def pool_analysis_code_keys(self) -> List[str]:
+        """池内代码的**规范化键**（``pool_code_key`` 去重后排序）。
+
+        覆盖率要用它当分子：直接数行数会把同一只票的"裸码 + 带后缀"两行算两次
+        （线上实测 284 行里 10 对重复），把覆盖率算虚高。
+        """
+        with self.get_session() as session:
+            rows = session.query(PoolAnalysis.stock_code).all()
+        return sorted({key for key in (pool_code_key(r[0]) for r in rows) if key})
 
     def pool_rows_missing_action(self, limit: int = 300) -> List[tuple[str, str]]:
         """池里还没补 action 的条目（code, payload JSON）——一次性回填用。
@@ -3555,14 +3596,29 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             "oldest_at": oldest.isoformat() if oldest else None,
         }
 
-    def list_pool_analysis(self, limit: int = 120) -> List[Dict[str, Any]]:
+    def list_pool_analysis(
+        self,
+        limit: int = 120,
+        codes: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
         """公共池里的个股（最新在前）——「个股栏」把池报告并进列表时用。
 
         只取列表卡片要用的几个字段，而且**用 SQLite 的 json_extract 在库内取**：
         payload 每份 ~70KB（248 只就有 17MB），拉回 Python 再解析 200 条要 320ms+，
         库内取字段实测 90ms（2026-10-17 现场量过），也不用把十几 MB JSON 搬进内存。
+
+        ``codes`` 是**额外的两路来源**（2026-10-17 用户诉求 ④）：池子会长大，"最新 N 只"
+        窗口会越来越窄。前端会把「本账户看过的池报告」+「本账户自己有个股记录的代码」
+        一起带上来，这里一并取回，按代码去重、仍按生成时间倒序 —— 于是
+        **看过的 / 最新的 / 本账户有的** 三路都能在列表里拿到。
         """
         cap = max(1, int(limit or 120))
+        wanted = []
+        for raw in codes or []:
+            code = str(raw or "").strip().upper()
+            if code and code not in wanted:
+                wanted.append(code)
+        wanted = wanted[:400]        # 三路上限（看过的 + 本账户有记录的）
         from sqlalchemy import func
 
         field_map = {
@@ -3572,6 +3628,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             "action": "$.summary.action",
             "action_label": "$.summary.action_label",
             "payload_name": "$.meta.stock_name",
+            # 卡面一致：本账户个股栏卡片的「市场阶段」角标来自它，池卡片不能少
+            "market_phase_summary": "$.meta.market_phase_summary",
         }
         columns = [
             PoolAnalysis.id,
@@ -3593,6 +3651,17 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     .limit(cap)
                     .all()
                 )
+                extra_rows = []
+                if wanted:
+                    extra_rows = (
+                        session.query(
+                            *columns,
+                            *(func.json_extract(PoolAnalysis.payload, path) for path in field_map.values()),
+                        )
+                        .filter(PoolAnalysis.stock_code.in_(wanted))
+                        .order_by(PoolAnalysis.generated_at.desc(), PoolAnalysis.id.desc())
+                        .all()
+                    )
             except Exception as exc:  # noqa: BLE001 - JSON1 不可用/payload 非 JSON：退回纯列查询
                 logger.warning("[pool] 池列表字段提取失败，退回纯列查询: %s", exc)
                 rows = (
@@ -3601,13 +3670,29 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     .limit(cap)
                     .all()
                 )
+                extra_rows = (
+                    session.query(*columns).filter(PoolAnalysis.stock_code.in_(wanted)).all()
+                    if wanted
+                    else []
+                )
 
         keys = list(field_map.keys())
         items: List[Dict[str, Any]] = []
-        for row in rows:
+        seen_codes: set = set()
+        for row in list(rows) + list(extra_rows):
             values = list(row)
             extra = values[len(columns):]
             merged = dict(zip(keys, extra, strict=False))
+            code_key = str(values[1] or "").strip().upper()
+            if not code_key or code_key in seen_codes:
+                continue      # 两路来源按代码去重（新鲜那份先出现，直接留它）
+            seen_codes.add(code_key)
+            phase = merged.get("market_phase_summary")
+            if isinstance(phase, str):
+                try:
+                    phase = json.loads(phase)
+                except Exception:  # noqa: BLE001 - 阶段文本坏了就当没有
+                    phase = None
             items.append(
                 {
                     "pool_id": int(values[0]),
@@ -3622,12 +3707,23 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                     "operation_advice": merged.get("operation_advice"),
                     "action": merged.get("action"),
                     "action_label": merged.get("action_label"),
+                    "market_phase_summary": phase if isinstance(phase, dict) else None,
                 }
             )
         return items
 
     def pool_analysis_stale_codes(self, codes: List[str], max_age_hours: float) -> List[str]:
-        """在给定代码里挑出「池里没有 / 已过期」的那些，供预热任务按优先级补跑。"""
+        """在给定代码里挑出「池里没有 / 已过期」的那些，供预热任务按优先级补跑。
+
+        两条口径要点（都是线上踩出来的）：
+        · **按 ``pool_code_key`` 归一后比较**：池里存着 ``000333.SZ`` 这类历史回填代码，
+          直接拿裸码 ``IN (...)`` 查会把它们当"池里没有"——每天重复补跑一遍，还会在池里
+          多写一条裸码行（池表"同一只票两行"就是这么来的，覆盖率也因此在两个口径间漂移）。
+        · **不再分批 IN**：旧实现用 ``IN (?, …×5373)`` 会撞 SQLite 999 绑定变量上限
+          （2026-10-16 线上：预热接口 500、后台定时器每跳静默失败，池子一直爬不动）。
+          现在一次性取回池内 ``(stock_code, generated_at)``（池表至多几千行），
+          在 Python 里归一 + 取每只票最新一次写入判新鲜度。
+        """
         normalized: List[str] = []
         for raw in codes or []:
             code = str(raw or "").strip().upper()
@@ -3636,21 +3732,21 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         if not normalized:
             return []
         cutoff = datetime.now() - timedelta(hours=float(max_age_hours))
-        # 分批查：SQLite 的绑定变量上限是 999，而候选池是**全量台账**（5000+ 只）。
-        # 2026-10-16 实测：不分批直接 `IN (?, …×5373)` → sqlite3.OperationalError: too many SQL
-        # variables → 预热接口 500、后台定时器每跳都静默失败（池子因此一直爬不动）。
-        fresh: set[str] = set()
-        chunk_size = 400
+        latest: Dict[str, datetime] = {}
         with self.get_session() as session:
-            for start in range(0, len(normalized), chunk_size):
-                part = normalized[start:start + chunk_size]
-                rows = (
-                    session.query(PoolAnalysis.stock_code, PoolAnalysis.generated_at)
-                    .filter(PoolAnalysis.stock_code.in_(part))
-                    .all()
-                )
-                fresh.update(code for code, at in rows if at is not None and at >= cutoff)
-        return [code for code in normalized if code not in fresh]
+            rows = session.query(PoolAnalysis.stock_code, PoolAnalysis.generated_at).all()
+        for code, at in rows:
+            key = pool_code_key(code)
+            if not key or at is None:
+                continue
+            if key not in latest or at > latest[key]:
+                latest[key] = at
+        stale: List[str] = []
+        for code in normalized:
+            written_at = latest.get(pool_code_key(code))
+            if written_at is None or written_at < cutoff:
+                stale.append(code)
+        return stale
 
     def save_analysis_history(
         self,
@@ -3715,7 +3811,99 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             cache_report_from_history(int(new_id or 0), source="user", db_manager=self)
         except Exception as exc:  # noqa: BLE001
             logger.warning("[pool] 写回公共池失败（忽略）: %s", exc)
+            try:
+                from src.services.pool_analysis_cache import record_writeback_failure
+
+                record_writeback_failure(
+                    reason=f"hook_error: {type(exc).__name__}: {str(exc)[:120]}",
+                    record_id=int(new_id or 0),
+                )
+            except Exception:  # noqa: BLE001
+                pass
         return new_id
+
+    def import_pool_analysis_to_history(
+        self,
+        stock_code: str,
+        payload: Dict[str, Any],
+        *,
+        pool_id: int = 0,
+        pool_generated_at: Optional[str] = None,
+    ) -> int:
+        """把公共池里那份报告**落成本账户的一条分析历史**（2026-10-17 用户诉求 ①）。
+
+        口径（一句话）：一键把池里那份**照搬**进本账户 —— 不烧模型、秒回，之后它就和
+        本账户自己跑出来的记录一样能看诊断、能删、能进个股栏。
+        · `query_id = pool-import-<池行 id>`：同一条池报告重复导入**幂等**（直接返回已有 id）；
+        · `raw_result` 里存整份 pool payload（详情端点据此还原报告结构），并记
+          `pool_source_record_id` 与 `pool_imported_at` 便于追溯；
+        · 想在本账户跑一份**新的**深度分析，仍然走「重新分析」（那条才烧模型）。
+        """
+        code = str(stock_code or "").strip().upper()
+        if not code:
+            return 0
+        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+        summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+        strategy = payload.get("strategy") if isinstance(payload.get("strategy"), dict) else {}
+
+        def _f(value: Any) -> Optional[float]:
+            try:
+                return float(str(value).strip())
+            except (TypeError, ValueError):
+                return None
+
+        query_id = f"pool-import-{int(pool_id) if pool_id else code}"
+        raw_result = dict(payload)
+        raw_result["query_id"] = query_id
+        raw_result["pool_source_record_id"] = meta.get("pool_source_record_id")
+        raw_result["pool_imported_at"] = datetime.now().isoformat(timespec="seconds")
+        raw_result["pool_generated_at"] = pool_generated_at
+
+        try:
+            def _write(session: Session) -> int:
+                existing = (
+                    session.execute(
+                        select(AnalysisHistory.id)
+                        .where(
+                            and_(
+                                AnalysisHistory.query_id == query_id,
+                                AnalysisHistory.code == code,
+                            )
+                        )
+                        .order_by(desc(AnalysisHistory.id))
+                        .limit(1)
+                    )
+                    .scalars()
+                    .first()
+                )
+                if existing:
+                    return int(existing)
+                history = AnalysisHistory(
+                    query_id=query_id,
+                    code=code,
+                    name=str(meta.get("stock_name") or meta.get("stockName") or ""),
+                    report_type=str(meta.get("report_type") or "detailed"),
+                    sentiment_score=summary.get("sentiment_score"),
+                    operation_advice=str(summary.get("operation_advice") or "")[:20],
+                    trend_prediction=str(summary.get("trend_prediction") or "")[:50],
+                    analysis_summary=str(summary.get("analysis_summary") or ""),
+                    raw_result=self._safe_json_dumps(raw_result),
+                    news_content=None,
+                    context_snapshot=None,
+                    ideal_buy=_f(strategy.get("ideal_buy")),
+                    secondary_buy=_f(strategy.get("secondary_buy")),
+                    stop_loss=_f(strategy.get("stop_loss")),
+                    take_profit=_f(strategy.get("take_profit")),
+                    created_at=datetime.now(),
+                )
+                session.add(history)
+                session.flush()
+                return int(history.id or 0)
+
+            return int(self._run_write_transaction(f"pool_import[{code}]", _write) or 0)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[pool] 池报告导入本账户失败 %s: %s", code, exc)
+            return 0
 
     def update_analysis_history_diagnostics(
         self,

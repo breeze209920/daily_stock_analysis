@@ -15,7 +15,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
-from api.platform_session import session_payload_is_active
+from api.platform_session import forget_platform_session, session_payload_is_active
 from api.v1.schemas.platform import (
     PlatformAccessInfo,
     PlatformActivationRequest,
@@ -943,7 +943,10 @@ async def platform_heartbeat(request: Request) -> Response:
             status_code=401,
             detail={"error": "unauthorized", "message": "Valid platform session required"},
         )
-    PlatformSessionService().touch(
+    # touch() 是一次 SQLite 写事务；直接在事件循环里 commit，一旦别的进程占着写锁
+    # （例如在生产机上跑测试），整个 API 会连同 /health 一起冻住（2026-10-17 实测 20s+）。
+    await asyncio.to_thread(
+        PlatformSessionService().touch,
         session_id=_current_session_id(request),
         user_id=int(user.id),
         token_version=int(user.token_version or 1),
@@ -1159,6 +1162,9 @@ async def platform_login(
 
 @router.post("/logout", status_code=204)
 async def platform_logout(request: Request) -> Response:
+    # 先让本进程的会话解析缓存失效，保证"退出后旧 Cookie 立刻不可用"，
+    # 而不是等 10 秒 TTL（2026-10-17 会话解析缓存上线配套）。
+    forget_platform_session(request.cookies.get(SESSION_COOKIE_NAME))
     user = _current_user(request)
     if user is not None:
         PlatformSessionService().revoke(

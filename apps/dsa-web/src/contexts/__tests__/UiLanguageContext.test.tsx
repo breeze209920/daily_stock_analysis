@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import {
   UiLanguageProvider,
@@ -9,7 +9,7 @@ import {
   resolveInitialUiLanguage,
   UI_LANGUAGE_STORAGE_KEY,
 } from '../../utils/uiLanguage';
-import { UiLanguageToggle } from '../../components/i18n/UiLanguageToggle';
+import { useUiLanguage } from '../UiLanguageContext';
 
 function createStorage(value: string | null): Storage {
   const store = new Map<string, string>();
@@ -102,22 +102,23 @@ describe('UiLanguageContext', () => {
     }
   });
 
-  it('switches UI language immediately and persists the explicit choice', () => {
-    localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'zh');
+  it('keeps the UI Chinese-only and disables browser translation', () => {
+    localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'en');
+
+    const Probe = () => {
+      const { language, t } = useUiLanguage();
+      return <span>{language}:{t('language.uiLanguage')}</span>;
+    };
 
     render(
       <UiLanguageProvider>
-        <UiLanguageToggle />
+        <Probe />
       </UiLanguageProvider>
     );
 
-    const toggle = screen.getByRole('button', { name: '切换界面语言' });
-    expect(screen.getByText('界面语言')).toBeInTheDocument();
-
-    fireEvent.click(toggle);
-
-    expect(localStorage.getItem(UI_LANGUAGE_STORAGE_KEY)).toBe('en');
-    expect(screen.getByRole('button', { name: 'Switch UI language' })).toBeInTheDocument();
-    expect(screen.getByText('English')).toBeInTheDocument();
+    expect(screen.getByText('zh:界面语言')).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(document.documentElement.getAttribute('translate')).toBe('no');
+    expect(document.documentElement.classList.contains('notranslate')).toBe(true);
   });
 });

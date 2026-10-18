@@ -1,6 +1,6 @@
 import apiClient from './index';
 import { toCamelCase } from './utils';
-import type { AnalysisReport } from '../types/analysis';
+import type { AnalysisReport, MarketPhaseSummary } from '../types/analysis';
 
 /**
  * 公共池报告：**任何账户跑过的分析都能被其它账户直接打开**（跨用户共享）。
@@ -31,9 +31,15 @@ export interface PoolAnalysisStats {
   newestAt?: string | null;
   oldestAt?: string | null;
   maxAgeHours?: number;
+  /** 池内**去后缀去重**后的只数（同一只票可能既有裸码行又有 `000333.SZ` 行） */
+  distinctTotal?: number;
+  /** 其中**属于本次台账样本**的只数（覆盖率分子） */
+  matchedTotal?: number;
+  /** 池里有、但不在本次台账样本里的只数 */
+  outsideSample?: number;
   /** 台账样本总数（覆盖率分母） */
   universeSize?: number;
-  /** 覆盖率（%）= total / universeSize */
+  /** 覆盖率（%）= matchedTotal / universeSize（分子分母同源，去后缀去重后算） */
   coveragePct?: number | null;
   /** 最近"点开却没有"的票数（下一跳预热优先补它们） */
   recentMisses?: number;
@@ -47,6 +53,16 @@ export interface PoolAnalysisStats {
     userProcessing?: number;
     budget?: number;
     reason?: string | null;
+  } | null;
+  /** 写回失败可见性：窗口内条数 + 最近一次的原因/记录（以前只在日志里） */
+  writeback?: {
+    windowHours?: number;
+    failedInWindow?: number;
+    failedAllTime?: number;
+    lastFailureAt?: string | null;
+    lastFailureReason?: string | null;
+    lastFailureCode?: string | null;
+    lastFailureRecord?: number | null;
   } | null;
 }
 
@@ -65,12 +81,24 @@ export interface PoolBarItem {
   analysisCount: number;
   lastAnalysisTime?: string | null;
   modelUsed?: string;
+  /** 市场阶段（与 /history/stocks 的卡面字段对齐） */
+  marketPhaseSummary?: MarketPhaseSummary | null;
   poolSource?: string | null;
 }
 
 export interface PoolBarListResponse {
   total: number;
   items: PoolBarItem[];
+}
+
+/** 一键把池里那份落成本账户历史的结果 */
+export interface PoolImportResult {
+  ok: boolean;
+  code?: string;
+  /** 本账户新落下的（或已存在的）那条分析历史 id */
+  recordId?: number;
+  poolId?: number | null;
+  poolGeneratedAt?: string | null;
 }
 
 export const poolAnalysisApi = {
@@ -89,13 +117,32 @@ export const poolAnalysisApi = {
     return toCamelCase<PoolAnalysisStats>(data);
   },
 
-  /** 池里的个股列表（最新在前）——个股栏把池报告并进列表时用 */
-  async list(limit = 120): Promise<PoolBarListResponse> {
+  /**
+   * 池里的个股列表（最新在前）——个股栏把池报告并进列表时用。
+   *
+   * `viewedCodes` 是第二路来源：本账户看过的池报告，池子长大后它们会掉出"最新 N 只"
+   * 窗口，一起带上才能"既看到最新的、又保住看过的"（2026-10-17 用户诉求 ④）。
+   */
+  async list(limit = 120, viewedCodes: string[] = []): Promise<PoolBarListResponse> {
+    const codes = viewedCodes.map((code) => code.trim()).filter(Boolean).slice(0, 60);
     const { data } = await apiClient.get<Record<string, unknown>>('/api/v1/pool/analysis/list', {
-      params: { limit },
+      params: codes.length ? { limit, codes: codes.join(',') } : { limit },
       silent: true,
     });
     const parsed = toCamelCase<PoolBarListResponse>(data);
     return { total: parsed.total ?? 0, items: parsed.items ?? [] };
+  },
+
+  /**
+   * 把池里那份报告**照搬**成本账户的一条历史（2026-10-17 用户诉求 ①）。
+   *
+   * 口径：不烧模型、秒回；之后它和本账户自己跑出来的记录一模一样（能看诊断、能删、能进个股栏）。
+   * 想要本账户自己的**新**报告，仍然走「重新分析」（那条才烧模型）。幂等：同一份池报告重复导入返回同一条。
+   */
+  async importToAccount(code: string): Promise<PoolImportResult> {
+    const { data } = await apiClient.post<Record<string, unknown>>('/api/v1/pool/analysis/import', null, {
+      params: { code },
+    });
+    return toCamelCase<PoolImportResult>(data);
   },
 };

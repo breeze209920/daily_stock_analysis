@@ -28,7 +28,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _DEPLOY_INFO_PATH = PROJECT_ROOT / "src" / "deploy_info.json"
 _FRONTEND_INDEX_PATH = PROJECT_ROOT / "static" / "index.html"
 
-DEFAULT_VERSION = "2.01"
+DEFAULT_VERSION = "3.11"
 
 
 class SystemVersionResponse(BaseModel):
@@ -42,7 +42,7 @@ class SystemVersionResponse(BaseModel):
 
     model_config = ConfigDict(json_schema_extra={
         "example": {
-            "version": "2.01",
+            "version": "3.11",
             "git_sha": "16decf0",
             "build_time": "2026-08-15T22:20:00+08:00",
             "frontend_md5": "54f1831212ae39aee04502532bddad1d",

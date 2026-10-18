@@ -4,7 +4,16 @@ import { SWRConfig } from 'swr';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { getFourPriceRankMock } = vi.hoisted(() => ({ getFourPriceRankMock: vi.fn() }));
-vi.mock('../../../api/jiayiScore', () => ({ getFourPriceRank: getFourPriceRankMock }));
+// 只桩"取数"，URL 构造函数走真实实现：这样用例断言的就是真实的导出地址契约
+vi.mock('../../../api/jiayiScore', async () => {
+  const actual = await vi.importActual<typeof import('../../../api/jiayiScore')>('../../../api/jiayiScore');
+  return { ...actual, getFourPriceRank: getFourPriceRankMock };
+});
+
+const { poolStatsMock } = vi.hoisted(() => ({ poolStatsMock: vi.fn() }));
+vi.mock('../../../api/poolAnalysis', () => ({
+  poolAnalysisApi: { stats: (...args: unknown[]) => poolStatsMock(...args) },
+}));
 
 import { FourPriceRankPanel } from '../FourPriceRankPanel';
 
@@ -68,6 +77,82 @@ const selfCheck = (over: Record<string, unknown> = {}) => ({
 describe('FourPriceRankPanel（四价强弱榜）', () => {
   beforeEach(() => {
     getFourPriceRankMock.mockReset();
+    poolStatsMock.mockReset();
+    poolStatsMock.mockResolvedValue({ total: 0, fresh24h: 0 });
+  });
+
+  it('档位徽标分三档：引擎 / 面板 / 兜底，兜底不再与"未写档位"混为一个标签', async () => {
+    getFourPriceRankMock.mockResolvedValue(
+      payload({
+        losers: [
+          item({ stockCode: '301697', stockName: '贝特利', engineTier: 'fallback', expectedPct: -14.07 }),
+          item({ stockCode: '688260', stockName: '昀冢科技', engineTier: null, expectedPct: -8.22 }),
+        ],
+      }),
+    );
+
+    renderPanel();
+
+    const losers = await screen.findByTestId('four-price-rank-losers');
+    expect(within(losers).getAllByText('兜底').length).toBe(1);
+    expect(within(losers).getAllByText('未标档').length).toBe(1);
+    expect(within(losers).queryByText('兜底')?.getAttribute('class')).toContain('text-muted-text');
+    // 顶部提示要把"兜底档最不可信"说出来，而不是只讲面板档
+    expect(screen.getByTestId('four-price-rank-panel').textContent).toContain('兜底');
+  });
+
+  it('导出全量：给出 CSV 下载链接（带目标日），口径与榜单同源', async () => {
+    getFourPriceRankMock.mockResolvedValue(payload());
+
+    renderPanel();
+
+    const link = await screen.findByTestId('four-price-rank-csv');
+    expect(link.getAttribute('href')).toBe(
+      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19',
+    );
+    expect(link.getAttribute('download')).not.toBeNull();
+    expect(link.getAttribute('aria-label')).toBe('导出全量四价强弱榜');
+  });
+
+  it('覆盖率按"与样本对得上"的只数展示：池表行数不进分子', async () => {
+    getFourPriceRankMock.mockResolvedValue(payload());
+    poolStatsMock.mockResolvedValue({
+      total: 284,          // 池表行数（含带后缀的回填行与重复行）
+      fresh24h: 284,
+      matchedTotal: 279,   // 去后缀去重后、且属于本次样本的只数
+      distinctTotal: 274,
+      outsideSample: 0,
+      universeSize: 5373,
+      coveragePct: 5.2,
+    });
+
+    renderPanel();
+
+    const chip = await screen.findByTestId('four-price-pool-coverage');
+    expect(chip.textContent).toBe('池内 279/5373（5.2%）');
+  });
+
+  it('档位开关：切到「引擎+面板」时按 strict 重新取数，导出链接也跟着换口径', async () => {
+    getFourPriceRankMock.mockResolvedValue(payload({ excludedFallback: 11 }));
+
+    renderPanel();
+
+    await screen.findByTestId('four-price-rank-gainers');
+    expect(getFourPriceRankMock).toHaveBeenCalledWith({ limit: 5, tier: 'all' });
+    expect(screen.getByTestId('four-price-rank-csv').getAttribute('href')).toBe(
+      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19',
+    );
+
+    fireEvent.click(screen.getByTestId('four-price-tier-strict'));
+
+    await waitFor(() => {
+      expect(getFourPriceRankMock).toHaveBeenCalledWith({ limit: 5, tier: 'strict' });
+    });
+    expect(screen.getByTestId('four-price-tier-strict').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('four-price-tier-all').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('four-price-rank-csv').getAttribute('href')).toBe(
+      '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19&tier=strict',
+    );
   });
 
   it('显示样本 / 台账自检结果：全通过给摘要，告警/未通过把明细铺在行内', async () => {

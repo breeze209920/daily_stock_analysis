@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { LayoutGrid, Network, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LayoutGrid, Network, RefreshCw, X } from 'lucide-react';
 
 import { Tooltip } from '../common/Tooltip';
-import { IndustryForceGraph } from './IndustryForceGraph';
+import { IndustryCapitalFlowGraph } from './IndustryCapitalFlowGraph';
 
 import {
   industryHeatmapApi,
@@ -10,9 +10,10 @@ import {
   type IndustryHeatmapItem,
 } from '../../api/industryHeatmap';
 import {
-  industryForceGraphApi,
-  type IndustryForceGraphData,
-} from '../../api/industryForceGraph';
+  industryFlowApi,
+  type IndustryFlowData,
+  type IndustryFlowPeriod,
+} from '../../api/industryFlow';
 
 /** 成分股下限口径：默认 ≥3 只，避免 1~2 只票的行业制造噪声；「全部」= 1 只。 */
 const MEMBER_FILTERS: Array<{ value: number; label: string }> = [
@@ -59,16 +60,28 @@ function tileTooltip(item: IndustryHeatmapItem): string {
   return lines.join('\n');
 }
 
-const IndustryTile: React.FC<{ item: IndustryHeatmapItem; span: number }> = ({ item, span }) => {
+const IndustryTile: React.FC<{
+  item: IndustryHeatmapItem;
+  span: number;
+  selected: boolean;
+  onSelect: (name: string) => void;
+}> = ({ item, span, selected, onSelect }) => {
   const up = item.changePct > 0;
   // grid 定位必须落在 grid item 上，而 Tooltip 的触发器是 inline-flex、不能承担 gridColumn，
   // 故外层 div 只负责 grid 定位，视觉方块与其悬浮说明交给 Tooltip（替代原生 title）。
   return (
     <div className="min-w-0" style={{ gridColumn: `span ${span}` }}>
       <Tooltip content={tileTooltip(item)} className="h-full w-full">
-        <div
+        <button
+          type="button"
+          aria-pressed={selected}
+          onClick={() => onSelect(item.name)}
           style={{ backgroundColor: tileColor(item.changePct) }}
-          className="relative flex h-full min-w-0 flex-col justify-center overflow-hidden rounded-lg border border-white/10 px-2 py-1 transition-transform hover:z-10 hover:scale-[1.03]"
+          className={`relative flex h-full min-w-0 flex-col justify-center overflow-hidden rounded-lg border px-2 py-1 text-left transition-[transform,border-color,box-shadow] duration-200 hover:z-10 hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 ${
+            selected
+              ? 'z-10 scale-[1.02] border-sky-200/90 shadow-[0_0_0_2px_rgba(125,211,252,0.42)]'
+              : 'border-white/10'
+          }`}
         >
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/10 to-transparent" />
           <span className="line-clamp-2 text-[10px] font-medium leading-tight text-white drop-shadow-md">
@@ -81,7 +94,7 @@ const IndustryTile: React.FC<{ item: IndustryHeatmapItem; span: number }> = ({ i
           <span className="mt-0.5 truncate text-[9px] leading-none text-white/85 drop-shadow-md">
             {item.memberCount} 只 · {formatAmountYi(item.amountYi)}
           </span>
-        </div>
+        </button>
       </Tooltip>
     </div>
   );
@@ -112,26 +125,36 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
   const [data, setData] = useState<IndustryHeatmapData | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [forceData, setForceData] = useState<IndustryForceGraphData | null>(null);
+  /** 动态资金流图的周期（今日 / 5日 / 20日） */
+  const [period, setPeriod] = useState<IndustryFlowPeriod>('1d');
+  const [forceData, setForceData] = useState<IndustryFlowData | null>(null);
   const [forceMessage, setForceMessage] = useState<string | null>(null);
   const [forceLoading, setForceLoading] = useState(false);
+  const [selectedIndustryName, setSelectedIndustryName] = useState<string | null>(null);
+  const heatmapRequestRef = useRef(0);
+  const forceRequestRef = useRef(0);
+  const hasHeatmapDataRef = useRef(false);
+  const hasForceDataRef = useRef(false);
 
   const fetchData = useCallback(async (members: number) => {
+    const requestId = ++heatmapRequestRef.current;
     setLoading(true);
     try {
       const response = await industryHeatmapApi.get(members);
+      if (requestId !== heatmapRequestRef.current) return;
       if (!response.success || !response.data) {
-        setData(null);
         setMessage(response.message || '行业热力图数据不可用');
         return;
       }
       setData(response.data);
+      hasHeatmapDataRef.current = true;
       setMessage(null);
     } catch {
-      setData(null);
-      setMessage('行业热力图加载失败');
+      if (requestId === heatmapRequestRef.current) {
+        setMessage(hasHeatmapDataRef.current ? '行业热力图刷新失败，继续显示上次数据' : '行业热力图加载失败');
+      }
     } finally {
-      setLoading(false);
+      if (requestId === heatmapRequestRef.current) setLoading(false);
     }
   }, []);
 
@@ -145,37 +168,40 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
     return () => window.clearInterval(timer);
   }, [fetchData, minMembers]);
 
-  const fetchForce = useCallback(async (members: number) => {
+  const fetchForce = useCallback(async (members: number, periodValue: IndustryFlowPeriod) => {
+    const requestId = ++forceRequestRef.current;
     setForceLoading(true);
     try {
-      const response = await industryForceGraphApi.get(members);
+      const response = await industryFlowApi.get(periodValue, members);
+      if (requestId !== forceRequestRef.current) return;
       if (!response.success || !response.data) {
-        setForceData(null);
-        setForceMessage(response.message || '行业势力图数据不可用');
+        setForceMessage(response.message || '行业资金流数据不可用');
         return;
       }
       setForceData(response.data);
+      hasForceDataRef.current = true;
       setForceMessage(null);
     } catch {
-      setForceData(null);
-      setForceMessage('行业势力图加载失败');
+      if (requestId === forceRequestRef.current) {
+        setForceMessage(hasForceDataRef.current ? '行业资金流刷新失败，继续显示上次数据' : '行业资金流加载失败');
+      }
     } finally {
-      setForceLoading(false);
+      if (requestId === forceRequestRef.current) setForceLoading(false);
     }
   }, []);
 
-  // 势力图按需取数：切到该视图才拉，并与热力图同一节奏（60s）刷新
+  // 资金流图按需取数：切到该视图才拉；15s 轮询，数据变了节点/流量平滑过渡
   useEffect(() => {
     if (view !== 'force') return undefined;
-    void fetchForce(minMembers);
-    const timer = window.setInterval(() => { void fetchForce(minMembers); }, 60_000);
+    void fetchForce(minMembers, period);
+    const timer = window.setInterval(() => { void fetchForce(minMembers, period); }, 15_000);
     return () => window.clearInterval(timer);
-  }, [view, minMembers, fetchForce]);
+  }, [view, minMembers, period, fetchForce]);
 
   const refreshActive = useCallback(() => {
-    if (view === 'force') void fetchForce(minMembers);
+    if (view === 'force') void fetchForce(minMembers, period);
     else void fetchData(minMembers);
-  }, [view, minMembers, fetchForce, fetchData]);
+  }, [view, minMembers, period, fetchForce, fetchData]);
 
   // 按成交额降序：行业位置逐日稳定，颜色变化才是「今天发生了什么」
   const industries = useMemo(
@@ -184,6 +210,9 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
   );
 
   const forceIndustries = forceData?.industries ?? [];
+  const selectedIndustry = selectedIndustryName
+    ? industries.find((item) => item.name === selectedIndustryName) ?? null
+    : null;
   const forceStats = forceData?.stats;
   const gridStats = data?.stats;
   const activeStats = view === 'force' ? forceStats : gridStats;
@@ -196,6 +225,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
 
   return (
     <div
+      id="industry-force-map-frame"
       data-testid="industry-heatmap-panel"
       className="overflow-hidden rounded-xl border border-border/40 bg-background/35"
     >
@@ -300,16 +330,32 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
         </div>
       ) : null}
 
+      {message && view === 'grid' && industries.length > 0 ? (
+        <div className="border-b border-amber-500/20 bg-amber-500/10 px-3 py-1.5 text-[10px] text-amber-600">
+          {message}
+        </div>
+      ) : null}
+      {forceMessage && view === 'force' && forceIndustries.length > 0 ? (
+        <div className="border-b border-amber-500/20 bg-amber-500/10 px-3 py-1.5 text-[10px] text-amber-600">
+          {forceMessage}
+        </div>
+      ) : null}
+
       <div className="p-3">
         {view === 'force' ? (
           forceLoading && forceIndustries.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted-text">行业势力图加载中…</p>
-          ) : forceIndustries.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted-text">行业资金流加载中…</p>
+          ) : forceIndustries.length === 0 || !forceData ? (
             <p className="py-6 text-center text-xs text-muted-text">
-              {forceMessage || '暂无行业势力图数据'}
+              {forceMessage || '暂无行业资金流数据'}
             </p>
           ) : (
-            <IndustryForceGraph industries={forceIndustries} onOpenMarket={onOpenMarket} />
+            <IndustryCapitalFlowGraph
+              data={forceData}
+              period={period}
+              onPeriodChange={setPeriod}
+              onOpenMarket={onOpenMarket}
+            />
           )
         ) : loading && industries.length === 0 ? (
           <p className="py-6 text-center text-xs text-muted-text">行业热力图加载中…</p>
@@ -324,9 +370,40 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
               className="grid grid-flow-row-dense auto-rows-[62px] grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-1.5"
             >
               {industries.map((item, rank) => (
-                <IndustryTile key={item.name} item={item} span={SPAN_BY_RANK(rank)} />
+                <IndustryTile
+                  key={item.name}
+                  item={item}
+                  span={SPAN_BY_RANK(rank)}
+                  selected={selectedIndustry?.name === item.name}
+                  onSelect={(name) => setSelectedIndustryName((current) => current === name ? null : name)}
+                />
               ))}
             </div>
+            {selectedIndustry ? (
+              <div
+                data-testid="industry-heatmap-selection"
+                className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border/40 bg-elevated/60 px-3 py-2 text-[10px] text-muted-text"
+              >
+                <span className="font-semibold text-foreground">{selectedIndustry.name}</span>
+                <span>等权 {formatPct(selectedIndustry.changePct)}</span>
+                <span>涨 {selectedIndustry.upCount} / 跌 {selectedIndustry.downCount} / 平 {selectedIndustry.flatCount}</span>
+                <span>成交 {formatAmountYi(selectedIndustry.amountYi)}</span>
+                {selectedIndustry.leader ? (
+                  <span>领涨 {selectedIndustry.leader.name} {formatPct(selectedIndustry.leader.changePct)}</span>
+                ) : null}
+                {selectedIndustry.laggard ? (
+                  <span>领跌 {selectedIndustry.laggard.name} {formatPct(selectedIndustry.laggard.changePct)}</span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setSelectedIndustryName(null)}
+                  aria-label="关闭行业明细"
+                  className="ml-auto rounded p-0.5 text-muted-text transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
             <div className="mt-2.5 flex items-center gap-2 text-[9px] text-muted-text">
               <span>跌幅</span>
               <span

@@ -6,6 +6,8 @@
 - GET /api/v1/jiayi-score/stocks     按代码批量取（供列表页/详情页）
 - GET /api/v1/jiayi-score/live       固定预测四价 × 实时动态高低收（含偏差与风险提示）
 - GET /api/v1/jiayi-score/meta       仅元信息（数据时间/覆盖情况）
+- GET /api/v1/jiayi-score/four-price-rank      四价强弱榜（前 N，limit ≤ 50）
+- GET /api/v1/jiayi-score/four-price-rank.csv  四价强弱榜**全量**导出（同口径）
 - POST /api/v1/jiayi-score/refresh   手动触发重算（同步，供排障）
 
 口径与算法见 ``src/services/quant/jiayi_composite_score.py``；该模块已在 docstring
@@ -14,7 +16,7 @@
 
 from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.concurrency import run_in_threadpool
 
 from src.services.next_day_live_monitor import build_live_monitor, reference_prediction
@@ -24,8 +26,13 @@ from src.services.quant.jiayi_composite_score import (
     refresh_composite_snapshot,
     snapshot_meta,
 )
+from src.utils.simple_ttl_cache import TTLCache
 
 router = APIRouter()
+
+# 四价强弱榜是纯台账只读视图，算一次约 0.3s；面板 60s 轮询一次，缓存 45s 后绝大多数
+# 打开/刷新都是毫秒级（2026-10-17）。
+_FOUR_PRICE_RANK_CACHE = TTLCache(ttl_seconds=45, max_entries=32)
 
 
 @router.get("/meta")
@@ -166,16 +173,59 @@ async def get_live_monitor(
 def get_four_price_rank(
     target_date: Optional[str] = Query(default=None, description="目标交易日，缺省取台账最新"),
     limit: int = Query(default=5, ge=1, le=50),
+    tier: str = Query(
+        default="all",
+        pattern="^(all|strict)$",
+        description="all=全收（兜底档带徽标）；strict=只要引擎/面板两档",
+    ),
 ) -> dict:
     """「四价强弱榜」：从生产台账里挑出四价最优涨幅 / 最差跌幅的前 N 只（只读）。
 
     数据源是 `next_day_forecasts`（与「全量四价」同一份台账），口径全部收敛在
     `src/services/ledger_four_price_rank.py`：默认最新目标日、每只票只取最新一次写入、
     剔除 `unavailable_reason` 与零价行；历史目标日会顺带返回事后偏差（`dev_*`）。
+    `tier=strict` 时剔除兜底/未标档（没有全市场量化快照的那批，精度最低）。
     """
     from src.services.ledger_four_price_rank import rank
 
-    return rank(target_date=target_date, limit=limit)
+    cache_key = (target_date, limit, tier)
+    cached = _FOUR_PRICE_RANK_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    result = rank(target_date=target_date, limit=limit, tier=tier)
+    _FOUR_PRICE_RANK_CACHE.set(cache_key, result)
+    return result
+
+
+@router.get("/four-price-rank.csv", summary="导出四价强弱榜全量（台账最新目标日）")
+async def export_four_price_rank_csv(
+    target_date: Optional[str] = Query(default=None, description="目标交易日，缺省取台账最新"),
+    tier: str = Query(
+        default="all",
+        pattern="^(all|strict)$",
+        description="all=全量；strict=只要引擎/面板两档",
+    ),
+) -> Response:
+    """导出该目标日**全量**可用标的（每只票最新一次写入）为 CSV。
+
+    为什么单独给一个出口：列表接口的 ``limit`` 上限是 50（面板只展示前 5/后 5），
+    而"想看全量 5000+ 只的预期涨跌、自己排序/过滤档位"只能靠导出。
+    口径与 `/four-price-rank` 完全一致（同一段 SQL、同一个 `_row_to_item`）。
+    """
+    from src.services.ledger_four_price_rank import export_rows, render_csv
+
+    # 直接调用（非 FastAPI 路由）时 tier 可能是 Query 默认对象，别让它拼进文件名/响应头
+    tier_value = tier if tier in ("all", "strict") else "all"
+    payload = await run_in_threadpool(export_rows, target_date, tier_value)
+    text = "\ufeff" + render_csv(payload.get("rows") or [])
+    stamp = payload.get("target_date") or "latest"
+    suffix = "" if tier_value == "all" else f"_{tier_value}"
+    filename = f"four_price_rank_{stamp}{suffix}.csv"
+    return Response(
+        content=text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.post("/refresh")

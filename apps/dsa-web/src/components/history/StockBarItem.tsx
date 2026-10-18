@@ -101,6 +101,13 @@ interface StockBarItemProps {
   onCategoryChanged?: (newTag: StockCategoryTagType) => void;
   /** 游资席位、牛散与私募公开持仓线索 */
   youziSignal?: YouziOverviewItem | null;
+  /** 「池↻更新」：一键把池里那份落成本账户历史（2026-10-17 用户诉求 ①） */
+  onImportPoolNewer?: (stockCode: string) => void;
+  /**
+   * 该票当前的分析任务进度（0~100）。有值时卡面显示「分析中 N%」小条 ——
+   * 用户从「重跑」提交后不用去控制台找进度（2026-10-17 用户诉求 ①）。
+   */
+  taskProgress?: number | null;
 }
 
 export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
@@ -130,9 +137,20 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
   categories,
   onCategoryChanged,
   youziSignal = null,
+  onImportPoolNewer,
+  taskProgress = null,
 }) => {
 
   const { language, t } = useUiLanguage();
+  // 悬停预取：池条目预取公共池那份报告（按代码），本账户记录预取历史详情（按 recordId）
+  const prefetchItem = React.useCallback(() => {
+    const store = useStockPoolStore.getState();
+    if (item.poolOnly) {
+      store.prefetchPoolReport(item.stockCode);
+      return;
+    }
+    store.prefetchHistoryDetail(item.id);
+  }, [item.id, item.poolOnly, item.stockCode]);
   const scoreColor =
     assessment?.rating === 'high' ? 'text-emerald-400'
     : assessment?.rating === 'medium' ? 'text-amber-400/80'
@@ -396,10 +414,11 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
       role="button"
       tabIndex={0}
       onClick={() => onClick(item.id)}
-      // 悬停/触摸即预取报告详情：真正点开时直接命中缓存，做到"秒开"
-      onMouseEnter={() => useStockPoolStore.getState().prefetchHistoryDetail(item.id)}
-      onTouchStart={() => useStockPoolStore.getState().prefetchHistoryDetail(item.id)}
-      onFocus={() => useStockPoolStore.getState().prefetchHistoryDetail(item.id)}
+      // 悬停/触摸即预取：真正点开时直接命中缓存，做到"秒开"。
+      // 池条目（本账户没有这条记录，`/history/{id}` 必然 404）改预取公共池那份。
+      onMouseEnter={prefetchItem}
+      onTouchStart={prefetchItem}
+      onFocus={prefetchItem}
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
@@ -461,6 +480,41 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
                   </span>
                 </Tooltip>
               ) : null}
+              {!item.poolOnly && item.poolNewerAt ? (
+                <span
+                  data-testid="stock-bar-pool-newer"
+                  className="inline-flex shrink-0 items-center gap-px rounded-sm border border-amber-400/30 bg-amber-400/10 px-px py-px"
+                >
+                  {/* 两个动作，口径不同：照搬=秒回不烧模型；重跑=在本账户跑一份新的（烧模型） */}
+                  <Tooltip content="公共池里这份更新：把池里那份直接落成本账户报告（秒回、不重跑模型）">
+                    <button
+                      type="button"
+                      data-testid="stock-bar-pool-import"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onImportPoolNewer?.(item.stockCode);
+                      }}
+                      className="rounded-sm px-1 py-px text-[9px] font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
+                    >
+                      照搬
+                    </button>
+                  </Tooltip>
+                  <span className="text-[9px] leading-none text-amber-400/40">|</span>
+                  <Tooltip content="在本账户重新跑一份新的深度分析（要等 2~6 分钟）">
+                    <button
+                      type="button"
+                      data-testid="stock-bar-pool-rerun"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onReanalyze?.(item.stockCode, item.stockName || item.stockCode);
+                      }}
+                      className="rounded-sm px-1 py-px text-[9px] font-medium leading-none text-amber-400 transition-colors hover:bg-amber-400/20"
+                    >
+                      重跑
+                    </button>
+                  </Tooltip>
+                </span>
+              ) : null}
               {assessment?.change_direction === 'upgrade' || assessment?.change_direction === 'downgrade' ? (
                 <Tooltip content={assessment.change_direction === 'upgrade' ? '价值评级上调' : '价值评级下调'}>
                   <span
@@ -482,6 +536,21 @@ export const StockBarItemComponent: React.FC<StockBarItemProps> = React.memo(({
               {decisionBadge}
             </div>
           </div>
+
+          {/* 分析任务进行中：卡面直接给进度，用户不用去控制台找（2026-07-17 用户诉求 ①） */}
+          {typeof taskProgress === 'number' ? (
+            <div className="mt-1 flex items-center gap-1.5" data-testid="stock-bar-task-progress">
+              <div className="h-1 flex-1 overflow-hidden rounded-full bg-subtle">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-500"
+                  style={{ width: `${Math.max(4, Math.min(100, taskProgress))}%` }}
+                />
+              </div>
+              <span className="shrink-0 text-[9px] font-medium tabular-nums text-primary">
+                分析中 {Math.round(taskProgress)}%
+              </span>
+            </div>
+          ) : null}
           
           {/* 操作区：右上悬浮，悬停时才出现，不再常驻占用股票名称宽度 */}
           <div className="pointer-events-none absolute right-0 top-0 z-20 flex flex-row items-center justify-end gap-0.5 rounded-lg border border-white/10 bg-background/85 px-1 py-0.5 opacity-0 shadow-lg shadow-black/5 backdrop-blur-md transition-opacity hover:border-white/25 hover:bg-background group-hover/item:pointer-events-auto group-hover/item:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">

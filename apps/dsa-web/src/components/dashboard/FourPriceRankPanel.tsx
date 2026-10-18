@@ -1,15 +1,18 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import useSWR from 'swr';
-import { AlertTriangle, RefreshCw, ShieldCheck, TrendingDown, TrendingUp } from 'lucide-react';
+import { AlertTriangle, Download, RefreshCw, ShieldCheck, TrendingDown, TrendingUp } from 'lucide-react';
 import { Tooltip } from '../common';
 import { cn } from '../../utils/cn';
 import {
+  fourPriceRankCsvUrl,
   getFourPriceRank,
   type FourPriceRank,
   type FourPriceRankItem,
   type FourPriceSelfCheckLevel,
+  type FourPriceTier,
 } from '../../api/jiayiScore';
 import { poolAnalysisApi } from '../../api/poolAnalysis';
+import { useStockPoolStore } from '../../stores/stockPoolStore';
 
 const SELF_CHECK_LABEL: Record<FourPriceSelfCheckLevel, string> = {
   ok: '通过',
@@ -31,6 +34,39 @@ interface FourPriceRankPanelProps {
 }
 
 /**
+ * 台账的档位 → 徽标文案 / 配色 / 悬停解释。
+ *
+ * 三种档位的关系（2026-10-17 线上实测 5373 只：引擎 5265 / 面板 97 / 兜底 11）：
+ *   · engine  = 确定性引擎（主力档，台账实测 close MAPE 2.16%）
+ *   · kronos  = Kronos 面板档（实测 MAPE 4.9%、高低包住率 38%，只作参考）
+ *   · fallback= **兜底档**：台账里有预测、但没有全市场量化快照的票（次新 / 北交所等），
+ *               精度最低 —— 以前前端把它和"老批次没写档位"一起显示成「未标档」，
+ *               读者误以为只是标签缺失，看不出这行最不可信。
+ */
+const TIER_META: Record<string, { label: string; className: string; tip: string }> = {
+  engine: {
+    label: '引擎',
+    className: 'border-primary/30 bg-primary/10 text-primary',
+    tip: '引擎档（确定性引擎）｜预期涨幅按 (预测收盘−锚定价)/锚定价 计',
+  },
+  kronos: {
+    label: '面板',
+    className: 'border-amber-500/30 bg-amber-500/10 text-amber-500',
+    tip: '面板档（Kronos）｜台账实测 close MAPE 4.9%、高低包住率 38%，仅作参考',
+  },
+  fallback: {
+    label: '兜底',
+    className: 'border-border/60 bg-surface/40 text-muted-text',
+    tip: '兜底档｜该标的没有全市场量化快照（次新/北交所等），预测走兜底通道，精度最低',
+  },
+};
+const UNKNOWN_TIER = {
+  label: '未标档',
+  className: 'border-border/60 bg-surface/40 text-muted-text',
+  tip: '台账没写档位（老批次写入）｜预期涨幅按 (预测收盘−锚定价)/锚定价 计',
+};
+
+/**
  * 「四价强弱榜」：从生产台账里挑出四价**预期涨幅前 5** 与**预期跌幅前 5**。
  *
  * 口径（与后端 `ledger_four_price_rank` 一致，前端只展示不另算）：
@@ -46,9 +82,14 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   refreshInterval = 60_000,
   className,
 }) => {
+  /**
+   * 档位口径：默认「全部」（榜单完整，兜底行带徽标）；切成「引擎+面板」时后端把
+   * 兜底/未标档整行剔除——那批票没有全市场量化快照，跌幅榜前 5 里经常占 3 席。
+   */
+  const [tierFilter, setTierFilter] = useState<FourPriceTier>('all');
   const { data, error, isLoading, isValidating, mutate } = useSWR<FourPriceRank>(
-    'four-price-rank:latest',
-    () => getFourPriceRank({ limit: 5 }),
+    ['four-price-rank:latest', tierFilter],
+    () => getFourPriceRank({ limit: 5, tier: tierFilter }),
     { refreshInterval, revalidateOnFocus: false, keepPreviousData: true, shouldRetryOnError: false },
   );
 
@@ -62,19 +103,54 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   const gainers = data?.gainers ?? [];
   const losers = data?.losers ?? [];
   const hasRows = gainers.length > 0 || losers.length > 0;
+
+  /**
+   * 榜单前几只的池报告预热（2026-10-17）：用户在榜单里点开个股时，
+   * 缓存里已经有池里那份 → 直接上屏，不用等一次往返。
+   *
+   * 串行取（上一份回来再取下一份）：慢链路上并发多份会把用户真正点开的那只挤在后面。
+   * 只预热前 6 只（涨/跌榜合计），其余仍靠悬停预取。
+   */
+  const poolWarmKey = useMemo(
+    () =>
+      Array.from(new Set([...gainers, ...losers].map((item) => item.stockCode)))
+        .filter(Boolean)
+        .slice(0, 6)
+        .join(','),
+    [gainers, losers],
+  );
+  useEffect(() => {
+    if (!poolWarmKey) return;
+    let cancelled = false;
+    const run = async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 800));
+      for (const code of poolWarmKey.split(',')) {
+        if (cancelled) return;
+        await useStockPoolStore.getState().loadPoolReport(code);
+        await new Promise((resolve) => window.setTimeout(resolve, 150));
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [poolWarmKey]);
+
   // 样本 / 台账自检：后端算好回传，这里只负责把结果写在脸上（有告警/未通过就把明细直接铺开）
   const selfCheck = data?.selfCheck ?? null;
   const selfCheckProblems = selfCheck ? selfCheck.checks.filter((c) => c.level !== 'ok') : [];
   const selfCheckPassed = selfCheck ? selfCheck.checks.filter((c) => c.level === 'ok').length : 0;
+  // 覆盖率展示"能与本次样本对上"的只数：池表行数会把带 `.SZ` 后缀的回填行、
+  // 同一只票的重复行都算进去（线上实测 284 行 → 实际只对上 279 只），直接拿来当分子会虚高。
+  const poolMatched = poolStats?.matchedTotal ?? poolStats?.total ?? 0;
+  const poolOutsideSample = poolStats?.outsideSample ?? 0;
+  // 该目标日被「引擎+面板」口径排除掉的只数（兜底 + 未标档），给开关的悬停解释用
+  const excludedFallback = data?.excludedFallback ?? 0;
 
   const renderRow = (item: FourPriceRankItem, tone: 'up' | 'down') => {
     const pct = item.expectedPct ?? 0;
     const tier = (item.engineTier || '').toLowerCase();
-    const tierLabel = tier === 'engine' ? '引擎' : tier === 'kronos' ? '面板' : '未标档';
-    const tierClass =
-      tier === 'engine'
-        ? 'border-primary/30 bg-primary/10 text-primary'
-        : 'border-amber-500/30 bg-amber-500/10 text-amber-500';
+    const tierMeta = TIER_META[tier] ?? UNKNOWN_TIER;
     // 低价待核：锚定价过低（<1 元）常见于面值退市风险股或行情错价，只标注不删除
     const lowPriceSuspect = item.anchorClose != null && item.anchorClose < 1;
     return (
@@ -82,13 +158,19 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         key={`${tone}-${item.stockCode}`}
         type="button"
         onClick={() => onSelectStock?.(item.stockCode, item.stockName ?? undefined)}
+        // 悬停即预取公共池报告：点开时命中缓存"秒开"，不用等一次网络往返（2026-10-17）
+        onMouseEnter={() => useStockPoolStore.getState().prefetchPoolReport(item.stockCode)}
+        onTouchStart={() => useStockPoolStore.getState().prefetchPoolReport(item.stockCode)}
+        onFocus={() => useStockPoolStore.getState().prefetchPoolReport(item.stockCode)}
         className="flex w-full items-center gap-2 rounded-md border border-border/40 bg-background/40 px-2 py-1 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.06]"
       >
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <span className="truncate text-[11px] font-bold text-foreground">{item.stockName || item.stockCode}</span>
           <span className="shrink-0 font-mono text-[10px] text-muted-text">{item.stockCode}</span>
-          <Tooltip content={`${tierLabel}档｜预期涨幅按 (预测收盘−锚定价)/锚定价 计`}>
-            <span className={cn('shrink-0 rounded border px-1 py-px text-[9px] font-bold', tierClass)}>{tierLabel}</span>
+          <Tooltip content={tierMeta.tip}>
+            <span className={cn('shrink-0 rounded border px-1 py-px text-[9px] font-bold', tierMeta.className)}>
+              {tierMeta.label}
+            </span>
           </Tooltip>
         </span>
         <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-text">
@@ -160,22 +242,71 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         </span>
         {poolStats?.universeSize ? (
           <Tooltip
-            content={`公共池已铺 ${poolStats.total} 只 / 台账 ${poolStats.universeSize} 只；池里有的票点开直接看报告，不用等分析`}
+            content={
+              `公共池已铺 ${poolMatched} 只 / 台账样本 ${poolStats.universeSize} 只`
+              + `（已按去后缀去重、并与样本对齐；池表共 ${poolStats.total} 行`
+              + `${poolOutsideSample > 0 ? `，另有 ${poolOutsideSample} 只不在本次样本` : ''}）`
+              + '；池里有的票点开直接看报告，不用等分析'
+            }
           >
             <span
               data-testid="four-price-pool-coverage"
               className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary"
             >
-              池内 {poolStats.total}/{poolStats.universeSize}
+              池内 {poolMatched}/{poolStats.universeSize}
               {typeof poolStats.coveragePct === 'number' ? `（${poolStats.coveragePct}%）` : ''}
             </span>
           </Tooltip>
         ) : null}
+        {/* 档位口径开关：默认全收（榜要完整），要"只看两档"时一键切掉兜底/未标档 */}
+        <div
+          className="flex items-center overflow-hidden rounded border border-border/50"
+          data-testid="four-price-tier-filter"
+          role="group"
+          aria-label="档位口径"
+        >
+          {[
+            { value: 'all' as FourPriceTier, label: '全部', tip: '引擎 / 面板 / 兜底都收（兜底行带徽标）' },
+            {
+              value: 'strict' as FourPriceTier,
+              label: '引擎+面板',
+              tip: `只收引擎与面板两档${
+                excludedFallback > 0 ? `，剔除兜底/未标档 ${excludedFallback} 只` : ''
+              }`,
+            },
+          ].map((option) => (
+            <Tooltip key={option.value} content={option.tip}>
+              <button
+                type="button"
+                aria-pressed={tierFilter === option.value}
+                data-testid={`four-price-tier-${option.value}`}
+                onClick={() => setTierFilter(option.value)}
+                className={cn(
+                  'px-1.5 py-0.5 text-[10px] font-bold transition-colors',
+                  tierFilter === option.value
+                    ? 'bg-primary/15 text-primary'
+                    : 'text-muted-text hover:text-foreground',
+                )}
+              >
+                {option.label}
+              </button>
+            </Tooltip>
+          ))}
+        </div>
+        <a
+          href={fourPriceRankCsvUrl(data?.targetDate, tierFilter)}
+          download
+          data-testid="four-price-rank-csv"
+          aria-label="导出全量四价强弱榜"
+          className="ml-auto rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
+        >
+          <Download className="h-3 w-3" />
+        </a>
         <button
           type="button"
           onClick={() => void mutate()}
           aria-label="刷新四价强弱榜"
-          className="ml-auto rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
+          className="rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
         >
           <RefreshCw className={cn('h-3 w-3', isValidating && 'animate-spin')} />
         </button>
@@ -244,7 +375,8 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
         <AlertTriangle className="mt-px h-3 w-3 shrink-0 text-amber-500" />
         <span>
           面板档（kronos）台账实测：close MAPE 4.9%、高低包住率 38%（引擎档 2.16% / 63%）——
-          徽标为「面板」的行仅作参考，判断请以「引擎」档与实盘行情为准。
+          徽标为「面板」的行仅作参考；徽标为「兜底」的行连量化快照都没有（次新/北交所等），
+          精度最低，判断请以「引擎」档与实盘行情为准。
         </span>
       </div>
 

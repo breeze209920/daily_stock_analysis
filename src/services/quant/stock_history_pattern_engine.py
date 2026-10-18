@@ -113,7 +113,14 @@ class StockHistoryPatternEngine:
     # ------------------------------------------------------------------
     # 模式库构建与查询
     # ------------------------------------------------------------------
-    def build_library(self, df: pd.DataFrame, horizon: int) -> Dict[str, Any]:
+    def build_library(
+        self,
+        df: pd.DataFrame,
+        horizon: int,
+        *,
+        features: Optional[pd.DataFrame] = None,
+        max_sample_index: Optional[int] = None,
+    ) -> Dict[str, Any]:
         """构建可查询的模式库。
 
         样本 = 历史K线中「未来 horizon 根K线收益已知且完全落在查询时刻之前」的K线。
@@ -124,13 +131,14 @@ class StockHistoryPatternEngine:
         }
         if df is None or df.empty or len(df) < self.warmup + horizon + 2:
             return result
-        feats = self.compute_features(df)
+        feats = features if features is not None else self.compute_features(df)
         if feats.empty:
             return result
 
         close = pd.to_numeric(df["close"], errors="coerce")
         # 样本 t 需满足 t + horizon <= len-1（未来窗口不越过查询点）
-        last_sample = len(df) - 1 - horizon
+        query_index = len(df) - 1 if max_sample_index is None else int(max_sample_index) + horizon
+        last_sample = query_index - horizon
         if last_sample < self.warmup:
             return result
         idx = np.arange(self.warmup, last_sample + 1)
@@ -163,7 +171,14 @@ class StockHistoryPatternEngine:
                 return []
         return []
 
-    def query(self, df: pd.DataFrame, horizon: int) -> Dict[str, Any]:
+    def query(
+        self,
+        df: pd.DataFrame,
+        horizon: int,
+        *,
+        features: Optional[pd.DataFrame] = None,
+        query_index: Optional[int] = None,
+    ) -> Dict[str, Any]:
         """用最后一根K线的技术状态匹配历史相似形态，返回经验统计。"""
         result: Dict[str, Any] = {
             "ok": False, "fallback": True, "reason": "数据不足",
@@ -171,16 +186,25 @@ class StockHistoryPatternEngine:
             "p25": None, "p75": None, "worst": None, "best": None,
             "mean_distance": None, "matched": [],
         }
-        lib = self.build_library(df, horizon)
+        query_idx = len(df) - 1 if query_index is None else int(query_index)
+        if query_idx < 0 or query_idx >= len(df):
+            result["reason"] = "查询索引无效"
+            return result
+        feats = features if features is not None else self.compute_features(df)
+        lib = self.build_library(
+            df,
+            horizon,
+            features=feats,
+            max_sample_index=query_idx - horizon,
+        )
         if not lib["ok"]:
             result["reason"] = lib["reason"]
             return result
 
-        feats = self.compute_features(df)
         if feats.empty or len(feats) < self.warmup:
             result["reason"] = "特征不足"
             return result
-        query_vec = feats.iloc[-1][list(FEATURE_COLS)].astype(float)
+        query_vec = feats.iloc[query_idx][list(FEATURE_COLS)].astype(float)
         query_vec = query_vec.replace([np.inf, -np.inf], np.nan)
         if query_vec.isna().any():
             result["reason"] = "查询特征缺失"
@@ -194,7 +218,6 @@ class StockHistoryPatternEngine:
 
         dists = np.sqrt(((lib_norm - query_norm) ** 2).sum(axis=1))
         # 排除查询点附近最近 N 根（避免自相关偏置）
-        query_idx = len(df) - 1
         near_mask = np.abs(lib["indexes"] - query_idx) <= self.exclude_recent
         candidates = np.where(~near_mask)[0]
         if len(candidates) < self.min_samples:

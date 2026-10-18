@@ -66,6 +66,45 @@ Object.defineProperty(globalThis, 'ResizeObserver', {
   value: ResizeObserverMock,
 });
 
+/**
+ * jsdom 的 requestAnimationFrame 由**一条全局 setInterval** 驱动，并用内部计数判断
+ * 「还有没有未触发的回调」。用例里 `vi.useFakeTimers()` 期间只要还有 rAF 挂着，这条
+ * 驱动定时器就落到假时钟上；`vi.useRealTimers()` 把假时钟丢掉后定时器没了、计数却不会
+ * 归零，于是**本文件后续所有 rAF 回调永远不再触发**——滚动定位 / 动画类断言整片静默
+ * 失败，表现成「单独跑能过、整文件跑必挂」的假 flaky。
+ *
+ * 这里换成 setTimeout 版替身：与假时钟同源（假时钟能推进、切回真实时钟即恢复），不再
+ * 跨用例残留；间隔沿用 jsdom 的 60fps（16ms），动画节奏与替换前一致。
+ */
+const rafTimers = new Map<number, ReturnType<typeof setTimeout>>();
+let rafHandle = 0;
+
+Object.defineProperty(globalThis, 'requestAnimationFrame', {
+  writable: true,
+  configurable: true,
+  value: (callback: FrameRequestCallback): number => {
+    const handle = (rafHandle += 1);
+    const timer = setTimeout(() => {
+      rafTimers.delete(handle);
+      callback(performance.now());
+    }, 1000 / 60);
+    rafTimers.set(handle, timer);
+    return handle;
+  },
+});
+
+Object.defineProperty(globalThis, 'cancelAnimationFrame', {
+  writable: true,
+  configurable: true,
+  value: (handle: number): void => {
+    const timer = rafTimers.get(handle);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      rafTimers.delete(handle);
+    }
+  },
+});
+
 const hasLocalStorage = (() => {
   try {
     return typeof globalThis.localStorage?.getItem === 'function'

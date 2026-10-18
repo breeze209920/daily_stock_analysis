@@ -24,6 +24,21 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_LIMIT = 5
 
+#: 榜单/导出口径，写在一处（前端与 CSV 都直接引用这句，避免各写一套说法）
+CALIBER = "每只票取最新一次写入；涨幅=(预测收盘−锚定价)/锚定价；已剔除不可用行"
+
+#: 候选代码形态：**裸 6 位数字**（沪深京个股/北交所都是 6 位）。
+#:
+#: 为什么要把这条写死：2026-10-17 线上核对发现台账里混进了 `SH000001`（上证指数，kronos 档
+#: +0.61%）—— 它是"有预测的非个股"，会污染样本量与档位统计（选股榜不该出现指数）。
+#: 只收 6 位数字是安全的下界：台账写入侧用的就是裸码，指数的 `SH…/SZ…` 一律被挡在外面。
+STOCK_CODE_GLOB = "[0-9][0-9][0-9][0-9][0-9][0-9]"
+
+#: 按档位过滤：``all`` 全收（默认，兜底档带徽标）；``strict`` 只要引擎/面板两档
+TIER_FILTERS = ("all", "strict")
+_STRICT_TIER_SQL = "LOWER(COALESCE(t.engine_tier, '')) IN ('engine', 'kronos')"
+_FALLBACK_TIER_SQL = "LOWER(COALESCE(t.engine_tier, '')) NOT IN ('engine', 'kronos')"
+
 # Sample / ledger self-check thresholds (see _self_check docstring).
 MIN_COHORT_ABS = 4000
 COHORT_MOM_WARN_RATIO = 0.9
@@ -141,9 +156,9 @@ def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
                , SUM(CASE WHEN engine_tier = 'kronos' AND unavailable_reason IS NULL
                           AND anchor_close > 0 AND pred_close > 0
                           AND model_raw_amplitude_pct IS NULL THEN 1 ELSE 0 END) AS kronos_missing_amp
-        FROM next_day_forecasts WHERE target_date = ?
+        FROM next_day_forecasts WHERE target_date = ? AND stock_code GLOB ?
         """,
-        (target_date,),
+        (target_date, STOCK_CODE_GLOB),
     ).fetchone()
 
     prev = conn.execute(
@@ -156,8 +171,8 @@ def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
         prev_cohort = conn.execute(
             """SELECT COUNT(DISTINCT stock_code) AS c FROM next_day_forecasts
                WHERE target_date = ? AND unavailable_reason IS NULL
-                 AND anchor_close > 0 AND pred_close > 0""",
-            (prev_date,),
+                 AND anchor_close > 0 AND pred_close > 0 AND stock_code GLOB ?""",
+            (prev_date, STOCK_CODE_GLOB),
         ).fetchone()["c"]
 
     codes = int(row["codes"] or 0)
@@ -284,47 +299,103 @@ def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
     }
 
 
-def rank(target_date: Optional[str] = None, limit: int = DEFAULT_LIMIT) -> Dict[str, Any]:
+def _resolve_target_date(conn: sqlite3.Connection, target_date: Optional[str]) -> Optional[str]:
+    """目标交易日：显式给了就用它，否则取台账里最新的那个。"""
+    if target_date:
+        return str(target_date)
+    row = conn.execute(
+        "SELECT target_date FROM next_day_forecasts ORDER BY target_date DESC LIMIT 1"
+    ).fetchone()
+    return row["target_date"] if row else None
+
+
+def _load_usable_rows(
+    conn: sqlite3.Connection,
+    target_date: str,
+    tier: str = "all",
+) -> List[sqlite3.Row]:
+    """该目标日的**可用行**：每只票只取最新一次写入，剔除非可用与零价行。
+
+    `rank()` 与 `export_rows()` 共用这一段，保证"榜单前 5"和"导出的全量"永远是同一口径。
+    ``tier='strict'`` 时只要引擎/面板两档（兜底/未标档不进榜）。
+    """
+    tier_clause = f" AND {_STRICT_TIER_SQL}" if _normalize_tier(tier) == "strict" else ""
+    return conn.execute(
+        f"""
+        SELECT t.* FROM next_day_forecasts t
+        JOIN (
+            SELECT stock_code, MAX(predicted_at) AS latest
+            FROM next_day_forecasts WHERE target_date = ?
+            GROUP BY stock_code
+        ) newest
+          ON newest.stock_code = t.stock_code AND newest.latest = t.predicted_at
+        WHERE t.target_date = ?
+          AND t.unavailable_reason IS NULL
+          AND t.anchor_close > 0 AND t.pred_close > 0
+          AND t.stock_code GLOB ?
+          {tier_clause}
+        """,
+        (target_date, target_date, STOCK_CODE_GLOB),
+    ).fetchall()
+
+
+def _normalize_tier(tier: Optional[str]) -> str:
+    """档位过滤参数归一：只认 ``all`` / ``strict``，其余回落到 ``all``。"""
+    value = str(tier or "").strip().lower()
+    return value if value in TIER_FILTERS else "all"
+
+
+def _count_fallback_rows(conn: sqlite3.Connection, target_date: str) -> int:
+    """该目标日里"不是引擎/面板档"的可用行数（兜底 + 未标档）——给前端说明过滤掉多少。"""
+    row = conn.execute(
+        f"""
+        SELECT COUNT(*) AS n FROM next_day_forecasts t
+        JOIN (
+            SELECT stock_code, MAX(predicted_at) AS latest
+            FROM next_day_forecasts WHERE target_date = ?
+            GROUP BY stock_code
+        ) newest
+          ON newest.stock_code = t.stock_code AND newest.latest = t.predicted_at
+        WHERE t.target_date = ?
+          AND t.unavailable_reason IS NULL
+          AND t.anchor_close > 0 AND t.pred_close > 0
+          AND t.stock_code GLOB ?
+          AND {_FALLBACK_TIER_SQL}
+        """,
+        (target_date, target_date, STOCK_CODE_GLOB),
+    ).fetchone()
+    return int(row["n"] or 0)
+
+
+def rank(
+    target_date: Optional[str] = None,
+    limit: int = DEFAULT_LIMIT,
+    tier: str = "all",
+) -> Dict[str, Any]:
     """返回 `{target_date, as_of, cohort_size, gainers, losers, caliber}`；库不可用时 `error`。"""
     size = max(1, min(int(limit or DEFAULT_LIMIT), 50))
+    tier_filter = _normalize_tier(tier)
     try:
         conn = _connect(_ledger_path())
         try:
-            if not target_date:
-                row = conn.execute(
-                    "SELECT target_date FROM next_day_forecasts ORDER BY target_date DESC LIMIT 1"
-                ).fetchone()
-                target_date = row["target_date"] if row else None
+            target_date = _resolve_target_date(conn, target_date)
             if not target_date:
                 return {"target_date": None, "cohort_size": 0, "gainers": [], "losers": [],
-                        "caliber": "台账为空",
+                        "caliber": "台账为空", "tier": tier_filter, "excluded_fallback": 0,
                         "self_check": {"status": "fail", "checked_at": _now().isoformat(timespec="seconds"),
                                        "summary": "台账为空，无样本可自检", "cohort_size": 0, "raw_rows": 0,
                                        "usable_rows": 0, "prev_target_date": None, "prev_cohort_size": None,
                                        "checks": [{"key": "cohort", "label": "样本量", "level": "fail",
                                                    "detail": "台账里没有任何目标日"}]}}
-            rows = conn.execute(
-                """
-                SELECT t.* FROM next_day_forecasts t
-                JOIN (
-                    SELECT stock_code, MAX(predicted_at) AS latest
-                    FROM next_day_forecasts WHERE target_date = ?
-                    GROUP BY stock_code
-                ) newest
-                  ON newest.stock_code = t.stock_code AND newest.latest = t.predicted_at
-                WHERE t.target_date = ?
-                  AND t.unavailable_reason IS NULL
-                  AND t.anchor_close > 0 AND t.pred_close > 0
-                """,
-                (target_date, target_date),
-            ).fetchall()
+            rows = _load_usable_rows(conn, target_date, tier_filter)
+            excluded_fallback = _count_fallback_rows(conn, target_date)
             self_check = _self_check(conn, target_date)
         finally:
             conn.close()
     except Exception as exc:  # noqa: BLE001 - 只读失败不抛给前端
         logger.warning("[four-price-rank] 读取台账失败: %s", exc)
         return {"target_date": target_date, "cohort_size": 0, "gainers": [], "losers": [],
-                "error": str(exc),
+                "error": str(exc), "tier": tier_filter, "excluded_fallback": 0,
                 "self_check": {"status": "fail", "checked_at": _now().isoformat(timespec="seconds"),
                                "summary": "台账读取失败，自检未执行", "cohort_size": 0, "raw_rows": 0,
                                "usable_rows": 0, "prev_target_date": None, "prev_cohort_size": None,
@@ -339,6 +410,65 @@ def rank(target_date: Optional[str] = None, limit: int = DEFAULT_LIMIT) -> Dict[
         "cohort_size": len(items),
         "gainers": list(reversed(ordered[-size:])),   # 涨幅最大在前
         "losers": ordered[:size],                     # 跌幅最大在前
-        "caliber": "每只票取最新一次写入；涨幅=(预测收盘−锚定价)/锚定价；已剔除不可用行",
+        "caliber": CALIBER,
+        "tier": tier_filter,
+        "excluded_fallback": excluded_fallback,
         "self_check": self_check,
+    }
+
+
+#: 导出 CSV 的列（顺序即展示顺序；全部走 `_row_to_item` 的字段名）
+_CSV_COLUMNS = [
+    "stock_code", "stock_name", "target_date", "predicted_at", "engine_tier",
+    "anchor_close", "open", "high", "low", "close", "expected_pct",
+    "amplitude_pct", "prob_up", "dev_close_pct", "dev_high_pct", "dev_low_pct",
+]
+
+
+def render_csv(rows: List[Dict[str, Any]]) -> str:
+    """把导出行渲染成 CSV 文本（BOM 由调用方决定加不加，与 `next_day_ledger.render_csv` 一致）。"""
+    import csv
+    import io
+
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=_CSV_COLUMNS, extrasaction="ignore")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(row)
+    return buf.getvalue()
+
+
+def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[str, Any]:
+    """返回**全量**可用标的（每只票取最新一次写入），按预期涨跌幅从高到低。
+
+    为什么单独给一个出口：``rank()`` 的 ``limit`` 上限是 50（面板只展示前 5/后 5），
+    但"想看全市场 5373 只的预期涨跌"是合理诉求（导出后自己排、自己过滤档位）。
+    口径与 ``rank()`` **完全一致**（同一段 SQL / 同一个 `_row_to_item`），不另算一套。
+    ``tier='strict'`` 时同样只导引擎/面板两档。
+    """
+    tier_filter = _normalize_tier(tier)
+    try:
+        conn = _connect(_ledger_path())
+        try:
+            resolved = _resolve_target_date(conn, target_date)
+            if not resolved:
+                return {"target_date": None, "cohort_size": 0, "as_of": None, "rows": [],
+                        "caliber": "台账为空", "tier": tier_filter}
+            items = [_row_to_item(r) for r in _load_usable_rows(conn, resolved, tier_filter)]
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 - 只读失败不抛给调用方
+        logger.warning("[four-price-rank] 导出读取台账失败: %s", exc)
+        return {"target_date": target_date, "cohort_size": 0, "as_of": None, "rows": [],
+                "error": str(exc), "caliber": "台账读取失败", "tier": tier_filter}
+
+    items.sort(key=lambda it: it["expected_pct"] if it["expected_pct"] is not None else 0.0,
+               reverse=True)
+    return {
+        "target_date": resolved,
+        "cohort_size": len(items),
+        "as_of": max((it["predicted_at"] or "" for it in items), default=None),
+        "rows": items,
+        "caliber": CALIBER,
+        "tier": tier_filter,
     }

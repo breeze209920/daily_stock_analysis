@@ -71,7 +71,7 @@ def _frontend_md5() -> str:
 
 def main() -> int:
     info = {
-        "version": "2.01",
+        "version": "3.11",
         "git_sha": _git_sha(),
         "build_time": datetime.now().astimezone().isoformat(timespec="seconds"),
         "frontend_md5": _frontend_md5(),

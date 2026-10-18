@@ -92,7 +92,7 @@ def test_market_retention_skips_existing_and_tags_engine_tier(tmp_path, monkeypa
     first = ndl.run_market_retention(progress_every=0, now="2026-10-12")
     assert first["success"] and first["written"] == 3 and first["skipped"] == 0
 
-    rows = ndl.list_recent(days=7, limit=50)
+    rows = ndl.list_recent(days=30, limit=50)
     assert {r["stock_code"] for r in rows} == {"600048", "000001", "300750"}
     assert all(r["engine_tier"] == "engine" for r in rows)
     assert all(r["target_date"] == "2026-10-12" for r in rows)

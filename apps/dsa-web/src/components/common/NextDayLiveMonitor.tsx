@@ -30,6 +30,8 @@ interface NextDayLiveMonitorProps {
    */
   referencePrediction?: JiayiLiveReference | null;
   className?: string;
+  /** 中控台紧凑模式：保留实时高/低/最新与动态四价，隐藏长曲线和说明脚注。 */
+  compact?: boolean;
 }
 
 /**
@@ -123,6 +125,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
   stockCode,
   referencePrediction,
   className = '',
+  compact = false,
 }) => {
   // 没有标的代码就没有可刷新的对象：直接不渲染，避免留一条「时段未知」的空壳。
   const enabled = Boolean(stockCode);
@@ -283,7 +286,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
   return (
     <div
       data-testid="next-day-live-monitor"
-      className={`mt-2 rounded-lg border border-dashed border-primary/45 bg-primary/[0.07] px-3 py-2 ${className}`}
+      className={`${compact ? 'mt-1.5 rounded-md px-2.5 py-1.5' : 'mt-2 rounded-lg px-3 py-2'} border border-dashed border-primary/45 bg-primary/[0.07] ${className}`}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[9px] font-bold text-primary">
@@ -399,7 +402,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
               上下完全一样、看着像冗余（2026-10-16 用户反馈），现在只留底部一行做对照。 */}
           <div
             data-testid="next-day-live-four-price"
-            className="mt-2 rounded-lg border border-primary/30 bg-card/70 px-3 py-2"
+            className="mt-1.5 rounded-md border border-primary/30 bg-card/70 px-2.5 py-1.5"
           >
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-[10px] font-bold tracking-wider text-foreground/85">
@@ -419,7 +422,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 </span>
               ) : null}
             </div>
-            <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {fourPriceCells.map((cell) => (
                 <div
                   key={cell.key}
@@ -427,10 +430,12 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                   className="min-w-0 rounded-md border border-border/40 bg-background/40 px-2 py-1.5"
                 >
                   <div className="text-[10px] font-bold tracking-wider text-muted-text">{cell.label}</div>
-                  <div className="mt-0.5 font-mono text-xl font-extrabold leading-none tabular-nums text-foreground">
+                  <div className={`mt-0.5 font-mono font-extrabold leading-none tabular-nums text-foreground ${compact ? 'text-lg' : 'text-xl'}`}>
                     {formatPrice(cell.prediction)}
                   </div>
-                  <div className="mt-1 text-[9px] leading-tight text-muted-text">{cell.caliber}</div>
+                  {compact ? null : (
+                    <div className="mt-1 text-[9px] leading-tight text-muted-text">{cell.caliber}</div>
+                  )}
                   {/* 「现在走到哪」——这一行才随行情跳动（固定预测那份在卡片底部统一对照） */}
                   {(() => {
                     const live = asNumber(cell.live);
@@ -473,27 +478,29 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
               <span>低 {formatPrice(predictedLow)}</span>
               <span>收 {formatPrice(predictedClose)}</span>
             </div>
-            <div className="mt-1 text-[9px] leading-snug text-muted-text">
+            {compact ? null : <div className="mt-1 text-[9px] leading-snug text-muted-text">
               口径：大号=**动态预测**（开=集合竞价结果；高/低=按盘中振幅把剩余时段波动空间从现价向两侧铺开，
               进度 {((dynForecast?.progress ?? 0) * 100).toFixed(0)}%
               {dynForecast?.remainingExtent != null ? `、剩余空间 ±${formatPrice(dynForecast.remainingExtent)}` : ''}
               ，收盘时收敛到实际值；收=按当日均价→最新价加权的预估）。
               小字=现在走到哪{dynamic?.closeEstimateNote ? `；${dynamic.closeEstimateNote}` : ''}。
               固定预测当天不再变，只作对照，不构成精度承诺。
-            </div>
+            </div>}
           </div>
 
       {/* 波动曲线：实时走势 × 固定预测区间。两条标签各自带交易日，
           收盘后（预测下一交易日 vs 当日实时）不会被误读成"正在预测区间内运行"。 */}
-      <IntradayBandChart
-        points={points}
-        predictedHigh={predictedHigh !== null && predictedHigh > 0 ? predictedHigh : null}
-        predictedLow={predictedLow !== null && predictedLow > 0 ? predictedLow : null}
-        pathLabel={`实时走势${dynamic?.tradeDate ? ` ${dynamic.tradeDate.slice(5)}` : ''}`}
-        bandLabel={`固定预测区间${predictionTargetDateText ? ` ${predictionTargetDateText.slice(5)}` : ''}`}
-      />
+      {compact ? null : (
+        <IntradayBandChart
+          points={points}
+          predictedHigh={predictedHigh !== null && predictedHigh > 0 ? predictedHigh : null}
+          predictedLow={predictedLow !== null && predictedLow > 0 ? predictedLow : null}
+          pathLabel={`实时走势${dynamic?.tradeDate ? ` ${dynamic.tradeDate.slice(5)}` : ''}`}
+          bandLabel={`固定预测区间${predictionTargetDateText ? ` ${predictionTargetDateText.slice(5)}` : ''}`}
+        />
+      )}
 
-      {comparable && compare?.rangePositionPct != null ? (
+      {!compact && comparable && compare?.rangePositionPct != null ? (
             <div data-testid="next-day-live-range-bar" className="mt-2">
               <div className="flex items-center justify-between text-[9px] text-muted-text">
                 <span>预测区间内位置</span>
@@ -539,7 +546,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
         </div>
       ) : null}
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[9px] text-muted-text">
+      {compact ? null : <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[9px] text-muted-text">
         <span>
           实时值＝当前交易日实际走势（含影线），非重新预测
         </span>
@@ -547,7 +554,7 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
           <span className="cursor-help underline decoration-dotted underline-offset-2">口径</span>
         </Tooltip>
         {dynamic?.dataSource ? <span className="font-mono">{dynamic.dataSource}</span> : null}
-      </div>
+      </div>}
     </div>
   );
 };

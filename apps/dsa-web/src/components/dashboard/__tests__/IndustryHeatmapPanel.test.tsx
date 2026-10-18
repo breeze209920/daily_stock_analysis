@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { industryHeatmapApi, type IndustryHeatmapData } from '../../../api/industryHeatmap';
-import { industryForceGraphApi, type IndustryForceGraphData } from '../../../api/industryForceGraph';
+import { industryFlowApi, type IndustryFlowData } from '../../../api/industryFlow';
 import { IndustryHeatmapPanel } from '../IndustryHeatmapPanel';
 
 vi.mock('../../../api/industryHeatmap', () => ({
@@ -11,8 +11,8 @@ vi.mock('../../../api/industryHeatmap', () => ({
   },
 }));
 
-vi.mock('../../../api/industryForceGraph', () => ({
-  industryForceGraphApi: {
+vi.mock('../../../api/industryFlow', () => ({
+  industryFlowApi: {
     get: vi.fn(),
   },
 }));
@@ -60,17 +60,32 @@ const heatmapData: IndustryHeatmapData = {
   ],
 };
 
-const forceData: IndustryForceGraphData = {
+const forceData = {
   tradeDate: '2026-10-08',
   generatedAt: '2026-10-08T09:00:00Z',
+  period: '1d',
+  periodDays: 1,
   minMembers: 3,
   levelScheme: '申万',
   source: 'akshare:sw_index_first_info',
-  hierarchyUpdatedAt: '2026-10-08T08:00:00Z',
+  method: 'amount_x_change_pct',
+  methodNote: '资金动能 = 成交额 × 涨跌幅（推导值，非逐笔主力资金）',
   universeSize: 5112,
   matchedCount: 5200,
   unmatchedCount: 12,
   totalAmountYi: 18200.5,
+  market: {
+    netFlowYi: 12.5,
+    inflowYi: 20,
+    outflowYi: 7.5,
+    totalAmountYi: 18200.5,
+    avgChangePct: 1.1,
+  },
+  flows: [
+    { source: '801080.SI', target: '801780.SI', amountYi: 12.5, strength: 1 },
+  ],
+  flowCoverage: 1,
+  shownInflowYi: 12.5,
   stats: {
     industryCount: 2,
     subIndustryCount: 3,
@@ -159,7 +174,7 @@ const forceData: IndustryForceGraphData = {
       ],
     },
   ],
-};
+} as unknown as IndustryFlowData;
 
 const switchToGrid = async () => {
   fireEvent.click(await screen.findByTestId('industry-view-grid'));
@@ -170,20 +185,20 @@ describe('IndustryHeatmapPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(industryHeatmapApi.get).mockResolvedValue({ success: true, data: heatmapData });
-    vi.mocked(industryForceGraphApi.get).mockResolvedValue({ success: true, data: forceData });
+    vi.mocked(industryFlowApi.get).mockResolvedValue({ success: true, data: forceData });
   });
 
   it('默认渲染可动势力图：层级计数、申万口径统计与画布', async () => {
     render(<IndustryHeatmapPanel />);
 
     expect(await screen.findByText('行业势力图')).toBeInTheDocument();
-    expect(screen.getByTestId('industry-force-canvas')).toBeInTheDocument();
+    expect(screen.getByTestId('industry-flow-canvas')).toBeInTheDocument();
     expect(await screen.findByText('2 一级 · 3 二级')).toBeInTheDocument();
     expect(screen.getByText('上涨行业 1')).toBeInTheDocument();
     expect(screen.getByText('下跌行业 1')).toBeInTheDocument();
     expect(screen.getByText(/未归行业 12 只/)).toBeInTheDocument();
-    expect(screen.getByText(/圆面积 ∝ 成交额/)).toBeInTheDocument();
-    expect(industryForceGraphApi.get).toHaveBeenCalledWith(3);
+    expect(screen.getByText(/圆大小 = 成交额/)).toBeInTheDocument();
+    expect(industryFlowApi.get).toHaveBeenCalledWith('1d', 3);
   });
 
   it('切到热力图后仍渲染原有方块、汇总统计与领涨/领跌提示', async () => {
@@ -199,7 +214,8 @@ describe('IndustryHeatmapPanel', () => {
     expect(industryHeatmapApi.get).toHaveBeenCalledWith(3);
 
     // 方块悬浮说明改由项目 Tooltip 组件承载（治理规则禁止原生 title）
-    const tileTrigger = (name: string) => screen.getByText(name).closest('div')!.parentElement!;
+    const tileTrigger = (name: string) =>
+      screen.getByRole('button', { name: new RegExp(name) }).parentElement!;
     fireEvent.mouseEnter(tileTrigger('货币金融服务'));
     await waitFor(() =>
       expect(screen.getByRole('tooltip')).toHaveTextContent(/货币金融服务[\s\S]*领涨 浦发银行 \+5\.10%/),
@@ -216,8 +232,23 @@ describe('IndustryHeatmapPanel', () => {
     expect(tiles[1].style.gridColumn).toBe('span 3');
   });
 
+  it('点击热力图方块展开行业明细，再次点击收起', async () => {
+    render(<IndustryHeatmapPanel />);
+    await switchToGrid();
+
+    const tile = screen.getByRole('button', { name: /货币金融服务/ });
+    fireEvent.click(tile);
+    expect(await screen.findByTestId('industry-heatmap-selection')).toHaveTextContent(
+      /货币金融服务[\s\S]*领涨 浦发银行/,
+    );
+    expect(tile).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(tile);
+    await waitFor(() => expect(screen.queryByTestId('industry-heatmap-selection')).not.toBeInTheDocument());
+  });
+
   it('势力图接口返回 success=false 时展示后端提示文案', async () => {
-    vi.mocked(industryForceGraphApi.get).mockResolvedValue({
+    vi.mocked(industryFlowApi.get).mockResolvedValue({
       success: false,
       data: null,
       message: '行业层级词典未就绪：先跑 scripts/sync_industry_hierarchy.py',
@@ -242,25 +273,25 @@ describe('IndustryHeatmapPanel', () => {
 
   it('切换成分股口径后按新的 min_members 重新取数', async () => {
     render(<IndustryHeatmapPanel />);
-    await screen.findByTestId('industry-force-canvas');
-    expect(industryForceGraphApi.get).toHaveBeenCalledTimes(1);
+    await screen.findByTestId('industry-flow-canvas');
+    expect(industryFlowApi.get).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: '全部行业' }));
 
     await waitFor(() => {
-      expect(industryForceGraphApi.get).toHaveBeenCalledWith(1);
+      expect(industryFlowApi.get).toHaveBeenCalledWith('1d', 1);
     });
     expect(industryHeatmapApi.get).toHaveBeenCalledWith(1);
   });
 
   it('刷新按钮只刷新当前视图的接口', async () => {
     render(<IndustryHeatmapPanel />);
-    await screen.findByTestId('industry-force-canvas');
-    expect(industryForceGraphApi.get).toHaveBeenCalledTimes(1);
+    await screen.findByTestId('industry-flow-canvas');
+    expect(industryFlowApi.get).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: /刷新/ }));
 
-    await waitFor(() => expect(industryForceGraphApi.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(industryFlowApi.get).toHaveBeenCalledTimes(2));
     expect(industryHeatmapApi.get).toHaveBeenCalledTimes(1);
   });
 });

@@ -15,6 +15,7 @@ export { MarketQuantPanel } from './MarketQuantPanel';
 export { AllGoodZhuangPanel } from './AllGoodZhuangPanel';
 export { T0QuickNavDock } from './T0QuickNavDock';
 export { FundManagementPanel } from './FundManagementPanel';
+export { SimTradingHomePanel } from './SimTradingHomePanel';
 export { IntradayWatchPanel } from './IntradayWatchPanel';
 export { ConsoleTabBar } from './ConsoleTabBar';
 export { DesktopDownloadButton } from './DesktopDownloadButton';

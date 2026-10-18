@@ -15,8 +15,14 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from api.platform_session import has_platform_session_cookie, resolve_platform_user
 from src.auth import COOKIE_NAME, is_auth_enabled, verify_session
+from src.utils.simple_ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
+
+# 这个开关只在系统设置里改，没必要每个请求都 get_config() 一遍。
+# get_config() 在 .env 被别处改写时会整份重新解析（dotenv 文件 IO），
+# 测试/构建并发时会成为每请求的固定开销（2026-10-17 py-spy 抓到）。
+_PLATFORM_AUTH_ENABLED_CACHE = TTLCache(ttl_seconds=30, max_entries=1)
 
 EXEMPT_PATHS = frozenset({
     "/api/v1/auth/login",
@@ -58,9 +64,14 @@ def _has_platform_session(request: Request) -> bool:
 
 def _platform_auth_enabled() -> bool:
     """Return whether the multi-user identity service is enabled."""
+    hit = _PLATFORM_AUTH_ENABLED_CACHE.get("flag")
+    if hit is not None:
+        return bool(hit)
     from src.config import get_config
 
-    return bool(getattr(get_config(), "stock_platform_enabled", False))
+    value = bool(getattr(get_config(), "stock_platform_enabled", False))
+    _PLATFORM_AUTH_ENABLED_CACHE.set("flag", value)
+    return value
 
 
 def _is_sse_request(request: Request) -> bool:

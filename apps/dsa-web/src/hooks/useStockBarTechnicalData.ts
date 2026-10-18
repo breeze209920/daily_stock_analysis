@@ -12,7 +12,7 @@
  * - 仅拉取 day 周期，不拉注释（with_annotations=false）以最快返回
  */
 
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import useSWR from 'swr';
 import { klineApi, type ChipDistributionInfo } from '../api/kline';
 import { calcMA5Strategy, type MA5StrategyResult } from '../utils/ma5Strategy';
@@ -50,6 +50,30 @@ type TechnicalEntry = {
 };
 
 type TechnicalDataMap = Record<string, TechnicalEntry>;
+
+/**
+ * 按**单只股票**缓存的技术数据（模块级，跨组件实例存活）。
+ *
+ * 为什么不能只靠 SWR 的整批 key：点开一只票会把它插到个股栏最前，代码集合因此变化，
+ * 整批 key 一变就要把 30 只日线**全部**重拉（每只 13~27KB，慢链路上就是 400KB 起）。
+ * 按只缓存后，新增一只只补一只（2026-10-17 实测：点开池个股时 13 个 kline 请求 → 1 个）。
+ */
+const technicalCache = new Map<string, { entry: TechnicalEntry; at: number }>();
+
+function hasFreshTechnical(code: string, now: number): boolean {
+  const hit = technicalCache.get(code);
+  if (!hit) return false;
+  // 每只票的刷新点加 0~2 分钟抖动：否则整栏 30 只会在同一秒集体过期、又一次整批重拉
+  let hash = 0;
+  for (let i = 0; i < code.length; i += 1) hash = (hash * 31 + code.charCodeAt(i)) % 997;
+  const ttl = REFRESH_INTERVAL_MS + (hash % 120) * 1000;
+  return now - hit.at <= ttl;
+}
+
+/** 仅供测试：清空按只缓存（模块级缓存会跨用例存活） */
+export function __resetStockBarTechnicalCache(): void {
+  technicalCache.clear();
+}
 
 async function fetchTechnicalDataBatch(codes: string[]): Promise<TechnicalDataMap> {
   const results: TechnicalDataMap = {};
@@ -135,45 +159,70 @@ export function useStockBarTechnicalData(stockCodes: string[]): StockBarTechnica
     [codesKey],
   );
 
-  // SWR key：codes 有序拼接，确保同一组股票命中同一缓存
-  const cacheKey = validCodes.length > 0 ? ['stockbar-technical-v1', validCodes.join(',')] : null;
+  // TTL 由"每分钟对一次表"驱动（不靠整批 key 定时失效），这样新增一只只补一只
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  /** 只缺"没有缓存 / 已过 5 分钟"的那几只 */
+  const pendingCodes = useMemo(
+    () => validCodes.filter((code) => !hasFreshTechnical(code, now)),
+    [validCodes, now],
+  );
+
+  const cacheKey = pendingCodes.length > 0
+    ? ['stockbar-technical-v2', pendingCodes.join(',')]
+    : null;
+
+  // 缓存写入后递增，触发下方 map 重建（缓存是模块级的，不写 state 不会重渲染）
+  const [cacheVersion, setCacheVersion] = useState(0);
 
   const { data, isValidating } = useSWR<TechnicalDataMap>(
     cacheKey,
-    () => fetchTechnicalDataBatch(validCodes),
+    () => fetchTechnicalDataBatch(pendingCodes),
     {
-      refreshInterval: REFRESH_INTERVAL_MS,
       revalidateOnFocus: false,
       revalidateOnReconnect: false,
       dedupingInterval: 60_000,          // 1 分钟内重复调用共享同一个 in-flight 请求
-      shouldRetryOnError: false,         // 网络抖动不自动重试，等下轮 TTL 刷新
+      shouldRetryOnError: false,         // 网络抖动不自动重试，等下一轮 TTL
       keepPreviousData: true,            // 刷新时保留旧数据，避免 UI 闪烁
     },
   );
 
-  const strategyByCode = useMemo<Map<string, MA5StrategyResult | null>>(() => {
-    const map = new Map<string, MA5StrategyResult | null>();
-    if (data) {
-      Object.entries(data).forEach(([code, entry]) => map.set(code, entry.strategy));
-    }
-    return map;
+  useEffect(() => {
+    if (!data) return;
+    const at = Date.now();
+    Object.entries(data).forEach(([code, entry]) => {
+      technicalCache.set(code, { entry, at });
+    });
+    setCacheVersion((version) => version + 1);
   }, [data]);
+
+  const readCached = useCallback(
+    <T,>(picker: (entry: TechnicalEntry) => T): Map<string, T> => {
+      const map = new Map<string, T>();
+      validCodes.forEach((code) => {
+        const hit = technicalCache.get(code);
+        if (hit) map.set(code, picker(hit.entry));
+      });
+      return map;
+    },
+    [validCodes],
+  );
+
+  const strategyByCode = useMemo<Map<string, MA5StrategyResult | null>>(() => {
+    return readCached((entry) => entry.strategy);
+  }, [readCached, cacheVersion]);
 
   const chipByCode = useMemo<Map<string, ChipDistributionInfo | undefined>>(() => {
-    const map = new Map<string, ChipDistributionInfo | undefined>();
-    if (data) {
-      Object.entries(data).forEach(([code, entry]) => map.set(code, entry.chip));
-    }
-    return map;
-  }, [data]);
+    return readCached((entry) => entry.chip);
+  }, [readCached, cacheVersion]);
 
   const indicatorsByCode = useMemo<Map<string, TechIndicatorSnapshot | null>>(() => {
-    const map = new Map<string, TechIndicatorSnapshot | null>();
-    if (data) {
-      Object.entries(data).forEach(([code, entry]) => map.set(code, entry.indicators));
-    }
-    return map;
-  }, [data]);
+    return readCached((entry) => entry.indicators);
+  }, [readCached, cacheVersion]);
 
   return {
     strategyByCode,

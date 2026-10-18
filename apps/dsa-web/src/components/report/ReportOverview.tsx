@@ -18,10 +18,13 @@ import { stockCategoryApi } from '../../api/stockCategory';
 import { callAuctionApi } from '../../api/callAuction';
 import type { CallAuctionEvaluation } from '../../types/callAuction';
 import type { StockCategoryItem, StockCategoryTag as StockCategoryTagType } from '../../types/stockCategory';
+import type { JiayiPrediction } from '../../api/jiayiScore';
 import { StockCategoryTag } from '../category/StockCategoryTag';
 import { CallAuctionBadge } from '../auction/CallAuctionBadge';
 import { useRealtimeQuote } from '../../hooks';
 import { useT0Store } from '../../stores/t0Store';
+import { buildFourPriceDecision } from '../../utils/fourPriceDecision';
+import { FourPriceDecisionConsole } from './FourPriceDecisionConsole';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -115,6 +118,7 @@ interface ReportOverviewProps {
   overridePrice?: number;
   overrideChangePct?: number;
   kronosForecast?: ForecastSummary;
+  fourPricePrediction?: Partial<JiayiPrediction> | null;
 }
 
 
@@ -129,6 +133,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
   overridePrice,
   overrideChangePct,
   kronosForecast,
+  fourPricePrediction,
 }) => {
   const { reportLanguage } = meta;
   const normalizedLanguage = normalizeReportLanguage(reportLanguage);
@@ -142,6 +147,19 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
   // 价格优先级：Kronos同步价（最新） > 实时轮询价 > 历史分析快照价
   const displayPrice = overridePrice ?? liveQuote?.price ?? meta.currentPrice;
   const displayChangePct = overrideChangePct ?? liveQuote?.changePct ?? meta.changePct;
+  const fourPriceDecision = useMemo(
+    () => fourPricePrediction
+      ? buildFourPriceDecision({
+        prediction: fourPricePrediction,
+        forecast: kronosForecast,
+        summary,
+        strategy,
+        currentPrice: displayPrice,
+      })
+      : null,
+    [displayPrice, fourPricePrediction, kronosForecast, strategy, summary],
+  );
+  const hasFourPriceDecision = Boolean(fourPriceDecision?.available);
   // -------------------------
 
   const marketPhaseLabel = getMarketPhaseSummaryLabel(meta.marketPhaseSummary, reportLanguage);
@@ -170,14 +188,47 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
     return `${sign}${changePct.toFixed(2)}%`;
   };
 
-  const sentimentDisplayLabel = summary.sentimentLabel || getSentimentLabel(summary.sentimentScore, reportLanguage);
-  const actionCardClass = getActionCardClass(summary.action, summary.operationAdvice);
-  const actionDisplay = summary.actionLabel || summary.action?.toUpperCase() || '--';
-  const trendIsUp = /上涨|看多|bullish|上行|反弹|上升/i.test(summary.trendPrediction ?? '');
-  const trendIsDown = /下跌|看空|bearish|下行|回调|下降/i.test(summary.trendPrediction ?? '');
-  const effectiveDataDate = meta.marketPhaseSummary?.effectiveDailyBarDate
+  const sentimentScore = hasFourPriceDecision
+    ? fourPriceDecision?.sentimentScore ?? summary.sentimentScore
+    : summary.sentimentScore;
+  const sentimentDisplayLabel = hasFourPriceDecision
+    ? fourPriceDecision?.sentimentLabel || '待模型'
+    : summary.sentimentLabel || getSentimentLabel(summary.sentimentScore, reportLanguage);
+  const actionCardClass = hasFourPriceDecision
+    ? getActionCardClass(fourPriceDecision?.actionLabel, fourPriceDecision?.actionReason)
+    : getActionCardClass(summary.action, summary.operationAdvice);
+  const actionDisplay = hasFourPriceDecision
+    ? fourPriceDecision?.actionLabel || '--'
+    : summary.actionLabel || summary.action?.toUpperCase() || '--';
+  const actionDescription = hasFourPriceDecision
+    ? fourPriceDecision?.actionReason || text.noAdvice
+    : summary.operationAdvice || text.noAdvice;
+  const trendDescription = hasFourPriceDecision
+    ? fourPriceDecision?.trendLabel || text.noPrediction
+    : summary.trendPrediction || text.noPrediction;
+  const trendDetail = hasFourPriceDecision
+    ? fourPriceDecision?.directionLabel || '--'
+    : summary.trendPrediction || text.noPrediction;
+  const trendIsUp = hasFourPriceDecision
+    ? fourPriceDecision?.direction === 'bullish'
+    : /上涨|看多|bullish|上行|反弹|上升/i.test(summary.trendPrediction ?? '');
+  const trendIsDown = hasFourPriceDecision
+    ? fourPriceDecision?.direction === 'bearish'
+    : /下跌|看空|bearish|下行|回调|下降/i.test(summary.trendPrediction ?? '');
+  const effectiveDataDate = hasFourPriceDecision && fourPriceDecision?.asOfDate
+    ? fourPriceDecision.asOfDate
+    : meta.marketPhaseSummary?.effectiveDailyBarDate
     || meta.marketPhaseSummary?.sessionDate
     || '--';
+  const expectedMovePct = hasFourPriceDecision
+    ? fourPriceDecision?.actionClosePct ?? null
+    : kronosForecast?.nextDayChangePct ?? null;
+  const modelProbability = hasFourPriceDecision
+    ? fourPriceDecision?.probUp ?? null
+    : kronosForecast?.nextDayProbUp ?? null;
+  const modelConfidence = hasFourPriceDecision
+    ? fourPriceDecision?.confidence ?? null
+    : kronosForecast?.nextDayConfidence ?? null;
   const liveCoreInsight = React.useMemo(() => {
     if (displayPrice == null) return null;
     const changeText = displayChangePct == null
@@ -218,6 +269,9 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
     text.noAdvice,
     text.noPrediction,
   ]);
+  const coreInsight = hasFourPriceDecision
+    ? fourPriceDecision?.thesis || text.noAnalysisSummary
+    : liveCoreInsight || summary.analysisSummary || text.noAnalysisSummary;
 
   const navigate = useNavigate();
   const { isT0, toggleT0 } = useT0Store();
@@ -275,7 +329,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2">
       <Card variant="gradient" padding="sm" className="home-report-hero">
         <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -377,29 +431,29 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             </div>
         </div>
 
-        <div className="home-divider mt-4 grid overflow-hidden rounded-xl border border-border/40 bg-background/20 md:grid-cols-3">
-          <div className="min-w-0 border-b border-border/35 px-3 py-2.5 md:border-b-0 md:border-r">
+        <div className="home-divider mt-2 grid overflow-hidden rounded-lg border border-border/40 bg-background/20 md:grid-cols-3">
+          <div className="min-w-0 border-b border-border/35 px-2.5 py-2 md:border-b-0 md:border-r">
             <div className="flex items-center gap-1.5 text-[10px] font-semibold text-secondary-text">
               <Gauge className="h-3.5 w-3.5 text-primary" />
               {text.marketSentiment}
             </div>
-            <div className="mt-1.5 flex items-end gap-2">
-              <span className="font-mono text-2xl font-bold leading-none text-foreground">{summary.sentimentScore}</span>
+            <div className="mt-1 flex items-end gap-2">
+              <span className="font-mono text-xl font-bold leading-none text-foreground">{sentimentScore ?? '--'}</span>
               <span className="pb-0.5 text-xs font-semibold text-primary">{sentimentDisplayLabel}</span>
             </div>
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-border/45">
+            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-border/45">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-primary/50 to-primary"
-                style={{ width: `${Math.max(0, Math.min(100, summary.sentimentScore))}%` }}
+                style={{ width: `${Math.max(0, Math.min(100, sentimentScore ?? 0))}%` }}
               />
             </div>
-            <div className="mt-2 flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
+            <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
               {marketPhaseLabel ? <span>{text.sessionStatus}: {marketPhaseLabel.replace(/^市场阶段[：:]\s*/, '')}</span> : null}
               <span>{text.dataDate}: <span className="font-mono">{effectiveDataDate}</span></span>
             </div>
           </div>
 
-          <div className={`min-w-0 border-b border-border/35 px-3 py-2.5 md:border-b-0 md:border-r ${actionCardClass}`}>
+          <div className={`min-w-0 border-b border-border/35 px-2.5 py-2 md:border-b-0 md:border-r ${actionCardClass}`}>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-[10px] font-semibold text-secondary-text">
                 <Target className="h-3.5 w-3.5 text-success" />
@@ -409,21 +463,33 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 {actionDisplay}
               </span>
             </div>
-            <p className="mt-1.5 line-clamp-2 min-h-[34px] text-xs leading-[17px] text-foreground/90">
-              {summary.operationAdvice || text.noAdvice}
+            <p className="mt-1 line-clamp-2 min-h-[32px] text-[11px] leading-4 text-foreground/90">
+              {actionDescription}
             </p>
-            <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
-              {strategy?.idealBuy ? (
+            <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
+              {hasFourPriceDecision && fourPriceDecision?.entryLow !== null ? (
+                <span className="rounded border border-success/20 bg-success/5 px-1.5 py-0.5 text-success">
+                  {fourPriceDecision?.entryLabel} <span className="font-mono">{fourPriceDecision?.entryLow?.toFixed(2)}~{fourPriceDecision?.entryHigh?.toFixed(2)}</span>
+                </span>
+              ) : strategy?.idealBuy ? (
                 <span className="rounded border border-success/20 bg-success/5 px-1.5 py-0.5 text-success">
                   {text.idealBuy} <span className="font-mono">{strategy.idealBuy}</span>
                 </span>
               ) : null}
-              {strategy?.stopLoss ? (
+              {hasFourPriceDecision && fourPriceDecision?.stopLoss !== null ? (
+                <span className="rounded border border-danger/20 bg-danger/5 px-1.5 py-0.5 text-danger">
+                  防守 <span className="font-mono">{fourPriceDecision?.stopLoss?.toFixed(2)}</span>
+                </span>
+              ) : strategy?.stopLoss ? (
                 <span className="rounded border border-danger/20 bg-danger/5 px-1.5 py-0.5 text-danger">
                   {text.stopLoss} <span className="font-mono">{strategy.stopLoss}</span>
                 </span>
               ) : null}
-              {strategy?.takeProfit ? (
+              {hasFourPriceDecision && fourPriceDecision?.targetPrice !== null ? (
+                <span className="rounded border border-warning/20 bg-warning/5 px-1.5 py-0.5 text-warning">
+                  {fourPriceDecision?.direction === 'bearish' ? '压力' : '目标'} <span className="font-mono">{fourPriceDecision?.targetPrice?.toFixed(2)}</span>
+                </span>
+              ) : strategy?.takeProfit ? (
                 <span className="rounded border border-warning/20 bg-warning/5 px-1.5 py-0.5 text-warning">
                   {text.takeProfit} <span className="font-mono">{strategy.takeProfit}</span>
                 </span>
@@ -431,7 +497,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             </div>
           </div>
 
-          <div className="min-w-0 px-3 py-2.5">
+          <div className="min-w-0 px-2.5 py-2">
             <div className="flex items-center gap-1.5 text-[10px] font-semibold text-secondary-text">
               {trendIsUp
                 ? <ArrowUpRight className="h-3.5 w-3.5 text-danger" />
@@ -440,27 +506,30 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                   : <TrendingUp className="h-3.5 w-3.5 text-warning" />}
               {text.trendPrediction}
             </div>
-            <p className="mt-1.5 line-clamp-2 min-h-[34px] text-xs leading-[17px] text-foreground/90">
-              {summary.trendPrediction || text.noPrediction}
+            <p className="mt-1 line-clamp-2 min-h-[32px] text-[11px] leading-4 text-foreground/90">
+              {trendDescription}
             </p>
-            <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] text-muted-text">
-              {/* 原「上涨概率 X%」已下线：1 日回测显示该字段与实际上涨几乎零相关 */}
-              {kronosForecast?.nextDayChangePct != null ? (
-                <span>{text.expectedMove} <span className={`font-mono font-semibold ${kronosForecast.nextDayChangePct >= 0 ? 'text-danger' : 'text-success'}`}>
-                  {kronosForecast.nextDayChangePct > 0 ? '+' : ''}{kronosForecast.nextDayChangePct.toFixed(2)}%
+            <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] text-muted-text">
+              <span title={trendDetail} className="truncate">{trendDetail}</span>
+              {modelProbability != null ? (
+                <span>概率 <span className="font-mono text-foreground">{modelProbability.toFixed(1)}%</span></span>
+              ) : null}
+              {expectedMovePct != null ? (
+                <span>{text.expectedMove} <span className={`font-mono font-semibold ${expectedMovePct >= 0 ? 'text-danger' : 'text-success'}`}>
+                  {expectedMovePct > 0 ? '+' : ''}{expectedMovePct.toFixed(2)}%
                 </span></span>
               ) : null}
-              {kronosForecast?.nextDayConfidence != null ? (
-                <span>{text.confidence} <span className="font-mono text-foreground">{kronosForecast.nextDayConfidence.toFixed(0)}%</span></span>
+              {modelConfidence != null ? (
+                <span>{text.confidence} <span className="font-mono text-foreground">{modelConfidence.toFixed(0)}%</span></span>
               ) : null}
             </div>
           </div>
         </div>
 
-        <div className="home-divider mt-4 border-t pt-3">
+        <div className="home-divider mt-2 border-t pt-2">
           <div className="flex items-center gap-2">
             <span className="label-uppercase">{text.keyInsights}</span>
-            {liveCoreInsight ? (
+            {hasFourPriceDecision || liveCoreInsight ? (
               <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
                 实时研判
               </span>
@@ -469,11 +538,11 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               {liveQuote?.updatedAt ? `${formatDateTime(liveQuote.updatedAt)} 行情` : `${formatDateTime(meta.createdAt)} 快照`}
             </span>
           </div>
-          <p className="mt-2 max-w-[78ch] whitespace-pre-wrap text-left text-label leading-6 text-foreground">
-            {liveCoreInsight || summary.analysisSummary || text.noAnalysisSummary}
+          <p className="mt-1.5 max-w-[86ch] whitespace-pre-wrap text-left text-[12px] leading-5 text-foreground">
+            {coreInsight}
           </p>
-          {liveCoreInsight ? (
-            <p className="mt-1.5 line-clamp-2 max-w-[78ch] text-caption leading-5 text-muted-text">
+          {liveCoreInsight && !hasFourPriceDecision ? (
+            <p className="mt-1 line-clamp-2 max-w-[86ch] text-[10px] leading-4 text-muted-text">
               <span className="mr-1 font-semibold text-secondary-text">快照研判</span>
               {summary.analysisSummary || text.noAnalysisSummary}
             </p>
@@ -481,22 +550,26 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
         </div>
       </Card>
 
-      <React.Suspense
-        fallback={(
-          <div className="min-h-[210px] animate-pulse rounded-xl border border-border/40 bg-background/20" />
-        )}
-      >
-        <StockOutlookPanel
-          stockCode={meta.stockCode}
-          summary={summary}
-          strategy={strategy}
-          details={details}
-          kronosForecast={kronosForecast}
-          currentPrice={displayPrice}
-          changePct={displayChangePct}
-          industryName={typeof reportIndustry === 'string' ? reportIndustry : undefined}
-        />
-      </React.Suspense>
+      {fourPriceDecision?.available ? (
+        <FourPriceDecisionConsole decision={fourPriceDecision} />
+      ) : (
+        <React.Suspense
+          fallback={(
+            <div className="min-h-[180px] animate-pulse rounded-lg border border-border/40 bg-background/20" />
+          )}
+        >
+          <StockOutlookPanel
+            stockCode={meta.stockCode}
+            summary={summary}
+            strategy={strategy}
+            details={details}
+            kronosForecast={kronosForecast}
+            currentPrice={displayPrice}
+            changePct={displayChangePct}
+            industryName={typeof reportIndustry === 'string' ? reportIndustry : undefined}
+          />
+        </React.Suspense>
+      )}
 
       {Boolean(details?.rawResult?.risk_controls || details?.rawResult?.riskControls) && Object.keys(details!.rawResult!.risk_controls || details!.rawResult!.riskControls || {}).length > 0 && (
         <Card

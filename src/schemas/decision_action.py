@@ -391,3 +391,43 @@ def build_action_fields(
         "action": action,
         "action_label": localize_action_label(action, report_language) if action else None,
     }
+
+
+def build_display_action_fields(
+    *,
+    operation_advice: Any = None,
+    explicit_action: Any = None,
+    report_type: Any = None,
+    report_language: Optional[str] = "zh",
+    sentiment_score: Any = None,
+    guardrail_reason: Any = None,
+) -> DecisionActionFields:
+    """**卡面徽章**用的 action：先按显式值/advice 文本判定，判不出来再按情绪分兜底。
+
+    为什么单独一个入口（2026-10-17 用户诉求 ②）：徽章有两条产出路径 ——
+    本账户「个股栏」（`/history/stocks`）与公共池写回；两条路径必须给同一个结论，
+    否则"池卡片和本账户卡片不一致"会反复出现。多分支长 advice
+    （"有仓位者…减仓…；无仓位者…等待回踩…"）在 ``normalize_decision_action`` 那里是
+    "歧义 → None"，卡面就空了；这里用 ``action_for_score`` 给一个可解释的兜底，
+    保证**每张有情绪分的卡都有徽章**。大盘复盘不参与这套口径。
+    """
+    fields = build_action_fields(
+        operation_advice=operation_advice,
+        explicit_action=explicit_action,
+        report_type=report_type,
+        report_language=report_language,
+        sentiment_score=sentiment_score,
+        guardrail_reason=guardrail_reason,
+        align_with_score=True,
+    )
+    if fields.get("action"):
+        return fields
+    if str(report_type or "").strip().lower() in _NON_STOCK_REPORT_TYPES:
+        return fields
+    fallback = action_for_score(sentiment_score)
+    if fallback in _ACTION_VALUES:
+        return {
+            "action": fallback,  # type: ignore[typeddict-item]
+            "action_label": localize_action_label(fallback, report_language),
+        }
+    return fields

@@ -15,10 +15,15 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 
 from src.services.short_term_review_service import ShortTermReviewService
+from src.utils.simple_ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# 连板梯队：每次都要重新抓上游 + 重算（实测 ~4.2s / 304KB），而同一交易日内几十秒内的
+# 结果几乎一样。页面每次刷新都会打这个接口，缓存 45s 后从 4.2s 变成毫秒级（2026-10-17）。
+_LADDER_CACHE = TTLCache(ttl_seconds=45, max_entries=8)
 
 # 注意：以下三个接口内部都是阻塞式网络抓取（akshare / requests），必须声明为同步 ``def``，
 # 由 FastAPI 放进线程池执行。写成 ``async def`` 会占住事件循环，上游行情源一卡，
@@ -73,6 +78,10 @@ def get_limit_up_ladder(
     if len(date) != 8 or not date.isdigit():
         raise HTTPException(status_code=400, detail="date 格式错误，需为 YYYYMMDD")
 
+    cached = _LADDER_CACHE.get(date)
+    if cached is not None:
+        return cached
+
     try:
         from data_provider.short_term_sentiment_fetcher import ShortTermSentimentFetcher
         fetcher = ShortTermSentimentFetcher()
@@ -80,7 +89,9 @@ def get_limit_up_ladder(
         svc = _get_service()
         ladder_data = svc._calc_limit_up_ladder(raw)
         _attach_composite_scores(ladder_data)
-        return {"success": True, "date": date, "data": ladder_data}
+        payload = {"success": True, "date": date, "data": ladder_data}
+        _LADDER_CACHE.set(date, payload)
+        return payload
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 

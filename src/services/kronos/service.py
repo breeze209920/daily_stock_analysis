@@ -29,6 +29,24 @@ from src.utils.duckdb_read import open_duckdb_readonly
 logger = logging.getLogger(__name__)
 
 
+def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> float:
+    try:
+        value = float(os.getenv(name, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+    if value != value:
+        return default
+    return max(minimum, min(maximum, value))
+
+
+def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, value))
+
+
 def _forecast_cache_session_key() -> str:
     """区分盘前/盘中与收盘后会话，避免收盘后复用当日盘中缓存。"""
     now = datetime.now(ZoneInfo("Asia/Shanghai"))
@@ -96,7 +114,7 @@ def _apply_inference_profile_floor(
 # ⚠️ 重要（勿删）：全局收缩/开盘锚定/高低收缩是 2026-10 的实盘基线。
 # 融合方案（模型原始 + 多维支持 + 新闻）上线后，这条链路仍保留作为对照与回滚，
 # 不得删除或改写历史语义；只允许新增并列字段。
-NEXT_DAY_SHRINK = float(os.getenv("KRONOS_NEXT_DAY_SHRINK", "0.1") or 0.1)
+NEXT_DAY_SHRINK = _env_float("KRONOS_NEXT_DAY_SHRINK", 0.1, minimum=0.0, maximum=1.0)
 
 # 次日「开盘」的锚定系数：0=直接取前收（默认），1=保留上面的收缩结果。
 # 依据 2026-10-09 用 640 个真实滚动窗口做的逐字段实测（40 只 × 16 步）：
@@ -106,14 +124,18 @@ NEXT_DAY_SHRINK = float(os.getenv("KRONOS_NEXT_DAY_SHRINK", "0.1") or 0.1)
 # 结论：模型对次日开盘（水平 + 幅度）零信息量，故默认完全锚定昨收。
 # 设 1.0 可回滚；开盘锚定后 high/low 的包络会在吸附环节自动重建，保证
 # low <= open <= high 不被破坏。
-NEXT_DAY_OPEN_ANCHOR = float(os.getenv("KRONOS_NEXT_DAY_OPEN_ANCHOR", "0") or 0.0)
+NEXT_DAY_OPEN_ANCHOR = _env_float(
+    "KRONOS_NEXT_DAY_OPEN_ANCHOR", 0.0, minimum=0.0, maximum=1.0
+)
 
 # 次日「最高/最低」的收缩系数：默认 1.0 = **保持模型原始输出**。
 # 与收盘不同，高/低是「极值」而非「水平」：用 MAE 评价本就不合适，且收缩会把
 # 预测的日内波动系统性压扁，与面板「口径：次日盘中高低点（含影线）」的说明相冲突。
 # 实测 k=0.1（跟随收盘）时展示幅度被压到约 ±0.3%，而原始输出更能表达"明天可能有多少波动"。
 # 若日后想收敛，可设 0<=k<1（实测 k=0.3/0.5 对 MAE 略有帮助），可随时回滚。
-NEXT_DAY_HILO_SHRINK = float(os.getenv("KRONOS_NEXT_DAY_HILO_SHRINK", "1") or 1.0)
+NEXT_DAY_HILO_SHRINK = _env_float(
+    "KRONOS_NEXT_DAY_HILO_SHRINK", 1.0, minimum=0.0, maximum=1.0
+)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -298,7 +320,9 @@ _MAX_BAND_MULTIPLIER = 4.0
 #: 2026-10-16 台账实测（n=30，`|dev_close_pct| / prob_sigma_pct`）：p50 = **1.84**（p80 = 5.65）
 #: ——理论 σ 只有实际误差的一半左右，直接用会**系统性过度自信**（涨概率被推到极端）。
 #: 故按 p50 保守放大 1.8 倍；`KRONOS_PROB_SIGMA_SCALE` 可覆盖（设 1.0 即回到旧口径）。
-_PROB_SIGMA_SCALE = float(os.getenv("KRONOS_PROB_SIGMA_SCALE", "1.8") or 1.8)
+_PROB_SIGMA_SCALE = _env_float(
+    "KRONOS_PROB_SIGMA_SCALE", 1.8, minimum=0.1, maximum=10.0
+)
 
 
 def _tick_size_for(stock_code: str) -> float:
@@ -2204,7 +2228,9 @@ class ForecastService:
                 try:
                     import torch
 
-                    configured_threads = int(os.getenv("KRONOS_TORCH_THREADS", "0") or 0)
+                    configured_threads = _env_int(
+                        "KRONOS_TORCH_THREADS", 0, minimum=0, maximum=256
+                    )
                     desired_threads = configured_threads or min(2, max(1, os.cpu_count() or 1))
                     torch.set_num_threads(max(1, min(desired_threads, 8)))
                     try:
@@ -2237,10 +2263,9 @@ class ForecastService:
                 return False
 
     def _cache_ttl_seconds(self) -> float:
-        try:
-            return max(0.0, float(os.getenv("KRONOS_FORECAST_CACHE_TTL_SECONDS", "300")))
-        except ValueError:
-            return 300.0
+        return _env_float(
+            "KRONOS_FORECAST_CACHE_TTL_SECONDS", 300.0, minimum=0.0, maximum=86400.0
+        )
 
     def _get_cached_result(self, cache_key: tuple) -> Optional[Dict[str, Any]]:
         ttl = self._cache_ttl_seconds()

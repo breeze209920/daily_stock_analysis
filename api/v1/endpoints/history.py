@@ -46,7 +46,7 @@ from src.report_language import (
     localize_trend_prediction,
     normalize_report_language,
 )
-from src.schemas.decision_action import build_action_fields
+from src.schemas.decision_action import build_display_action_fields
 from src.services.history_service import HistoryService, MarkdownReportGenerationError
 from src.storage import DatabaseManager
 from src.utils.data_processing import (
@@ -336,7 +336,9 @@ def get_stock_bar(
                 record.operation_advice,
                 _raw_result_value(raw_result, "operation_advice"),
             )
-            action_fields = build_action_fields(
+            # 卡面徽章：与本账户「个股栏」共用同一个入口（文本判定 + 情绪分兜底），
+            # 保证池卡片和本账户卡片给出同一个动作结论（2026-10-17 用户诉求 ②）
+            action_fields = build_display_action_fields(
                 operation_advice=operation_advice,
                 explicit_action=_raw_result_value(raw_result, "action"),
                 report_type=record.report_type,
@@ -345,7 +347,6 @@ def get_stock_bar(
                 ),
                 sentiment_score=sentiment_score,
                 guardrail_reason=extract_guardrail_reason(raw_result),
-                align_with_score=True,
             )
 
             display_stock_code = service._display_stock_code(record.code)

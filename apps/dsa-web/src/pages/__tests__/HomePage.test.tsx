@@ -7,7 +7,7 @@ import { agentApi } from '../../api/agent';
 import { historyApi } from '../../api/history';
 import { poolAnalysisApi } from '../../api/poolAnalysis';
 import { industryHeatmapApi } from '../../api/industryHeatmap';
-import { industryForceGraphApi } from '../../api/industryForceGraph';
+import { industryFlowApi } from '../../api/industryFlow';
 import { systemConfigApi } from '../../api/systemConfig';
 import { UiLanguageProvider } from '../../contexts/UiLanguageContext';
 import { useStockPoolStore } from '../../stores';
@@ -127,8 +127,8 @@ vi.mock('../../api/industryHeatmap', () => ({
   },
 }));
 
-vi.mock('../../api/industryForceGraph', () => ({
-  industryForceGraphApi: {
+vi.mock('../../api/industryFlow', () => ({
+  industryFlowApi: {
     get: vi.fn().mockResolvedValue({ success: true, data: null }),
   },
 }));
@@ -2261,7 +2261,7 @@ describe('HomePage', () => {
     expect(screen.getByRole('tab', { name: /选股成果/ })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('中控台新增「行业势力图」TAB：切换后才渲染模块并取数（组件自带取数）', async () => {
+  it('中控台「行业势力图」TAB：切换后嵌入独立势力图模块', async () => {
     vi.mocked(industryHeatmapApi.get).mockResolvedValue({
       success: true,
       data: {
@@ -2296,15 +2296,22 @@ describe('HomePage', () => {
         ],
       },
     });
-    vi.mocked(industryForceGraphApi.get).mockResolvedValue({
+    vi.mocked(industryFlowApi.get).mockResolvedValue({
       success: true,
       data: {
         tradeDate: '2026-10-08',
         generatedAt: '2026-10-08T09:00:00Z',
+        period: '1d',
+        periodDays: 1,
         minMembers: 3,
         levelScheme: '申万',
         source: 'akshare:sw_index_first_info',
-        hierarchyUpdatedAt: '2026-10-08T08:00:00Z',
+        method: 'amount_x_change_pct',
+        methodNote: '资金动能 = 成交额 × 涨跌幅（推导值，非逐笔主力资金）',
+        market: { netFlowYi: 1, inflowYi: 2, outflowYi: 1, totalAmountYi: 18200.5, avgChangePct: 0.2 },
+        flows: [],
+        flowCoverage: 0,
+        shownInflowYi: 0,
         universeSize: 5112,
         matchedCount: 42,
         unmatchedCount: 12,
@@ -2331,7 +2338,10 @@ describe('HomePage', () => {
             flatCount: 2,
             leader: null,
             laggard: null,
-            childrenCount: 1,
+            netFlowYi: 6.4,
+            flowStrength: 1,
+            netFlowRatio: 0.0125,
+            breadth: 0.75,
             children: [
               {
                 code: '801782.SI',
@@ -2345,7 +2355,10 @@ describe('HomePage', () => {
                 flatCount: 0,
                 leader: null,
                 laggard: null,
-                childrenCount: 0,
+                netFlowYi: 3.3,
+                flowStrength: 0.5,
+                netFlowRatio: 0.011,
+                breadth: 0.83,
                 children: [],
               },
             ],
@@ -2361,19 +2374,18 @@ describe('HomePage', () => {
     );
     await screen.findByTestId('console-tab-bar');
 
-    // 未选中该 TAB 时不渲染、也不取数（模块是替换显示的）
-    expect(screen.queryByTestId('industry-heatmap-panel')).not.toBeInTheDocument();
-    // 注意：不能断言「industryHeatmapApi.get 一次都没调用」——个股栏的「分类实时势力」
-    // 与行业热力图**同源**（同一个 60s 轮询），它随个股栏挂载就会取一次数。
-    // 这里要守的是「模块本身没被渲染/没被激活」：势力图那份数据不该被拉。
-    expect(industryForceGraphApi.get).not.toHaveBeenCalled();
+    // 未选中该 TAB 时不渲染独立模块。
+    expect(screen.queryByTestId('industry-force-map-frame')).not.toBeInTheDocument();
+    expect(industryFlowApi.get).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('tab', { name: /行业势力图/ }));
 
-    expect(await screen.findByTestId('industry-heatmap-panel')).toBeInTheDocument();
-    // 面板默认是「势力图」视图（申万两级），热力图仍可切换
-    expect(await screen.findByTestId('industry-force-canvas')).toBeInTheDocument();
-    expect(industryForceGraphApi.get).toHaveBeenCalledWith(3);
+    expect(await screen.findByTestId('industry-force-map-frame')).toBeInTheDocument();
+    expect(screen.getByTestId('industry-force-map-frame')).toHaveAttribute(
+      'src',
+      expect.stringContaining('/industry-force/index.html?embed=1'),
+    );
+    expect(industryFlowApi.get).not.toHaveBeenCalled();
   });
 
   it('中控台 TAB 条不再显示与「开盘前研判」重复的 板块方向 / 庄名单 / 大盘复盘 按钮', async () => {

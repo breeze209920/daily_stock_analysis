@@ -274,9 +274,15 @@ class IntradayQuantEngine:
             return "sell"
         return "strong_sell"
 
-    def predict(self, df: pd.DataFrame, horizon: Optional[int] = None,
-                regime: Optional[str] = None,
-                regime_score: Optional[float] = None) -> Dict[str, Any]:
+    def predict(
+        self,
+        df: pd.DataFrame,
+        horizon: Optional[int] = None,
+        regime: Optional[str] = None,
+        regime_score: Optional[float] = None,
+        *,
+        precomputed_indicators: Optional[pd.DataFrame] = None,
+    ) -> Dict[str, Any]:
         """
         对未来 horizon_bars 根K线的方向进行动态预测。
 
@@ -305,7 +311,11 @@ class IntradayQuantEngine:
             result["reason"] = f"K线数量不足（need>={self.min_bars}, got={0 if df is None else len(df)}）"
             return result
 
-        df_ind = self._compute_indicators(df)
+        df_ind = (
+            precomputed_indicators.iloc[: len(df)]
+            if precomputed_indicators is not None
+            else self._compute_indicators(df)
+        )
         if len(df_ind) < self.min_bars:
             result["reason"] = f"指标计算后K线数量不足（need>={self.min_bars}）"
             return result

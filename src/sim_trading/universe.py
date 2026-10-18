@@ -36,8 +36,13 @@ import pandas as pd
 
 from src.sim_trading.entry_timing import rank_candidate_timing
 from src.utils.duckdb_read import open_duckdb_readonly
+from src.utils.simple_ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
+
+# 榜单元信息只依赖台账，同一目标日内几十秒内不会变；原先每次 /sim/account/auto
+# 都全量跑一遍 rank()，在 DB 锁竞争下能拖到分钟级（2026-10-17 实测）。
+_FOUR_PRICE_META_CACHE = TTLCache(ttl_seconds=60, max_entries=8)
 
 DEFAULT_UNIVERSE_SIZE = int(os.getenv("SIM_TRADING_UNIVERSE_SIZE", "10"))
 DEFAULT_MIN_AMOUNT_YI = float(os.getenv("SIM_TRADING_MIN_AMOUNT_YI", "2.0"))
@@ -480,6 +485,10 @@ def four_price_align_enabled(params: Optional[dict[str, Any]] = None) -> bool:
 
 def four_price_rank_meta(target_date: Optional[str] = None) -> dict[str, Any]:
     """四价强弱榜的元信息（只读，供接口展示"基准是哪一天、什么时候写的"）。"""
+    cache_key = target_date or ""
+    hit = _FOUR_PRICE_META_CACHE.get(cache_key)
+    if hit is not None:
+        return hit
     try:
         from src.services.ledger_four_price_rank import rank as rank_four_price
 
@@ -487,7 +496,7 @@ def four_price_rank_meta(target_date: Optional[str] = None) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - 榜单不可用不影响自动操盘主流程
         logger.warning("[sim_universe] 读取四价强弱榜失败：%s", exc)
         return {"available": False, "error": str(exc)}
-    return {
+    meta = {
         "available": bool(board.get("gainers")) and board.get("error") is None,
         "target_date": board.get("target_date"),
         "as_of": board.get("as_of"),
@@ -495,6 +504,8 @@ def four_price_rank_meta(target_date: Optional[str] = None) -> dict[str, Any]:
         "caliber": board.get("caliber") or "",
         "error": board.get("error"),
     }
+    _FOUR_PRICE_META_CACHE.set(cache_key, meta)
+    return meta
 
 
 def _four_price_baseline(

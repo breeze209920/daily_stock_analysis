@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Optional
 
 from fastapi import Request
@@ -10,8 +11,25 @@ from src.stock_platform.models import PlatformUser
 from src.stock_platform.security import SESSION_COOKIE_NAME, verify_session_token
 from src.stock_platform.sessions import PlatformSessionService
 from src.stock_platform.users import PlatformUserService
+from src.utils.simple_ttl_cache import TTLCache
 
 _UNRESOLVED = object()
+_NEGATIVE = object()
+
+# 会话解析缓存：签名校验 + 用户库查询 + 授权校验，**每个已登录请求**都要走一遍。
+# 首页一次点开会并发十几个接口，全部重复做同一件事，既压库又压授权服务。
+# 10 秒内复用同一份解析结果（退出登录会主动失效；管理员踢人最多晚 10 秒生效）。
+_SESSION_USER_CACHE = TTLCache(ttl_seconds=10, max_entries=512)
+
+
+def _token_cache_key(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def forget_platform_session(token: Optional[str]) -> None:
+    """退出登录时立刻丢掉这条会话的解析缓存（不等 TTL）。"""
+    if token:
+        _SESSION_USER_CACHE.delete(_token_cache_key(token))
 
 
 def _cache_resolution(request: Request, user: Optional[PlatformUser]) -> None:
@@ -55,8 +73,18 @@ def resolve_platform_user(request: Request) -> Optional[PlatformUser]:
 
     cookies = getattr(request, "cookies", None) or {}
     token = cookies.get(SESSION_COOKIE_NAME)
+    cache_key = _token_cache_key(token) if token else ""
+    if cache_key:
+        hit = _SESSION_USER_CACHE.get(cache_key)
+        if hit is not None:
+            cached_user = None if hit is _NEGATIVE else hit
+            _cache_resolution(request, cached_user)
+            return cached_user
+
     payload = verify_session_token(token or "")
     if not payload:
+        if cache_key:
+            _SESSION_USER_CACHE.set(cache_key, _NEGATIVE)
         _cache_resolution(request, None)
         return None
 
@@ -67,9 +95,13 @@ def resolve_platform_user(request: Request) -> Optional[PlatformUser]:
         or int(payload.get("ver") or 0) != int(user.token_version or 1)
         or str(payload.get("role") or "") != str(user.role)
     ):
+        if cache_key:
+            _SESSION_USER_CACHE.set(cache_key, _NEGATIVE)
         _cache_resolution(request, None)
         return None
     if not session_payload_is_active(payload):
+        if cache_key:
+            _SESSION_USER_CACHE.set(cache_key, _NEGATIVE)
         _cache_resolution(request, None)
         return None
 
@@ -84,8 +116,12 @@ def resolve_platform_user(request: Request) -> Optional[PlatformUser]:
         )
         PlatformLicenseGuard().verify(user, machine_code=machine_code)
     except Exception:
+        if cache_key:
+            _SESSION_USER_CACHE.set(cache_key, _NEGATIVE)
         _cache_resolution(request, None)
         return None
 
+    if cache_key:
+        _SESSION_USER_CACHE.set(cache_key, user)
     _cache_resolution(request, user)
     return user

@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+﻿import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { historyApi } from '../../api/history';
 import type { PoolBarItem } from '../../api/poolAnalysis';
 import { poolAnalysisApi } from '../../api/poolAnalysis';
 import type { AnalysisReport, StockBarItem } from '../../types/analysis';
 import { useStockPoolStore } from '../stockPoolStore';
+import { __resetPoolReportCache } from '../stockPoolStore';
 
 vi.mock('../../api/history', () => ({
   historyApi: {
@@ -162,7 +163,7 @@ describe('个股栏并入公共池报告', () => {
     await useStockPoolStore.getState().loadStockBar();
 
     // 池子长大后会把这些看过的挤出新条窗口，所以请求里必须带上代码
-    expect(vi.mocked(poolAnalysisApi.list)).toHaveBeenCalledWith(120, expect.arrayContaining(['301041']));
+    expect(vi.mocked(poolAnalysisApi.list)).toHaveBeenCalledWith(30, expect.arrayContaining(['301041']));
   });
 
   it('三路来源：本账户有记录的代码也要带上，并在"池里那份更新"时打标记', async () => {
@@ -181,7 +182,7 @@ describe('个股栏并入公共池报告', () => {
 
     // ① 请求带上"本账户有记录的代码"
     expect(vi.mocked(poolAnalysisApi.list)).toHaveBeenCalledWith(
-      120,
+      30,
       expect.arrayContaining(['600519']),
     );
     // ② 本账户那张卡仍在（不重复），但带上"池里更新"标记
@@ -190,5 +191,80 @@ describe('个股栏并入公共池报告', () => {
     expect(owned?.id).toBe(41);
     expect(owned?.poolNewerAt).toBe('2026-10-17T01:00:00');
     expect(items.filter((item) => item.stockCode === '600519')).toHaveLength(1);
+  });
+});
+
+/**
+ * 公共池报告缓存与预取（2026-10-17）
+ *
+ * 用户反馈"点开公共池里已有的个股慢"：真正的瓶颈是这台服务器到客户端的链路
+ * （约 200ms RTT），每次点开都要等一次往返。悬停/首屏预热把这次往返提前打掉，
+ * 点开就命中缓存直接上屏。
+ */
+describe('公共池报告：预取与缓存', () => {
+  const pooled = {
+    available: true,
+    code: '301041',
+    name: '金百泽',
+    poolId: 171,
+    generatedAt: '2026-10-17T00:13:52',
+    stale: false,
+    source: 'backfill',
+    report: poolReport,
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+    __resetPoolReportCache();
+  });
+
+  it('悬停预取后再点开：只打一次接口，第二次直接命中缓存', async () => {
+    vi.mocked(poolAnalysisApi.get).mockResolvedValue(pooled);
+
+    useStockPoolStore.getState().prefetchPoolReport('301041');
+    const first = await useStockPoolStore.getState().loadPoolReport('301041');
+    const second = await useStockPoolStore.getState().loadPoolReport('301041');
+
+    expect(first?.available).toBe(true);
+    expect(second?.report?.meta.stockCode).toBe('301041');
+    expect(vi.mocked(poolAnalysisApi.get)).toHaveBeenCalledTimes(1);
+  });
+
+  it('点开时预取还在飞：接上那一次请求，不再多发一份', async () => {
+    let resolveGet: (value: typeof pooled) => void = () => {};
+    vi.mocked(poolAnalysisApi.get).mockReturnValue(
+      new Promise((resolve) => {
+        resolveGet = resolve as (value: typeof pooled) => void;
+      }),
+    );
+
+    useStockPoolStore.getState().prefetchPoolReport('301041');
+    const pending = useStockPoolStore.getState().loadPoolReport('301041');
+    resolveGet(pooled);
+
+    expect((await pending)?.available).toBe(true);
+    expect(vi.mocked(poolAnalysisApi.get)).toHaveBeenCalledTimes(1);
+  });
+
+  it('池里没有这只票也缓存一小会儿：悬停一排票不会反复打接口', async () => {
+    vi.mocked(poolAnalysisApi.get).mockResolvedValue({ available: false, code: '600000' });
+
+    useStockPoolStore.getState().prefetchPoolReport('600000');
+    await useStockPoolStore.getState().loadPoolReport('600000');
+    const again = await useStockPoolStore.getState().loadPoolReport('600000');
+
+    expect(again?.available).toBe(false);
+    expect(vi.mocked(poolAnalysisApi.get)).toHaveBeenCalledTimes(1);
+  });
+
+  it('缓存键按代码归一大写：600519 与 600519 只算一份', async () => {
+    vi.mocked(poolAnalysisApi.get).mockResolvedValue({ ...pooled, code: '600519' });
+
+    useStockPoolStore.getState().prefetchPoolReport('600519');
+    await useStockPoolStore.getState().loadPoolReport('600519');
+    await useStockPoolStore.getState().loadPoolReport('600519');
+
+    expect(vi.mocked(poolAnalysisApi.get)).toHaveBeenCalledTimes(1);
   });
 });

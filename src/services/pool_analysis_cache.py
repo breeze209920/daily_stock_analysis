@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import json
 import sqlite3
 from collections import deque
 from datetime import datetime
@@ -98,6 +99,186 @@ def _save_miss_file(items: Dict[str, float]) -> None:
         pass
 
 
+def _writeback_path() -> Path:
+    """写回失败台账（跨进程）：API 进程与独立预热进程都往里记，统计接口一处读。"""
+    raw = os.getenv("POOL_ANALYSIS_WRITEBACK_LEDGER")
+    if raw:
+        return Path(raw)
+    return Path(__file__).resolve().parents[2] / "data" / "pool_writeback_failures.json"
+
+
+def _load_writeback_events() -> List[Dict[str, Any]]:
+    try:
+        import json as _json
+        import time as _time
+
+        path = _writeback_path()
+        if not path.exists():
+            return []
+        data = _json.loads(path.read_text(encoding="utf-8") or "{}")
+        events = data.get("events") if isinstance(data, dict) else None
+        if not isinstance(events, list):
+            return []
+        cutoff = _time.time() - 7 * 86400          # 只留一周，文件不会无限长
+        out: List[Dict[str, Any]] = []
+        for item in events:
+            if not isinstance(item, dict) or not item.get("at"):
+                continue
+            try:
+                if float(item["at"]) >= cutoff:
+                    out.append(item)
+            except (TypeError, ValueError):
+                continue
+        return out[-100:]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _load_writeback_success() -> Dict[str, Any]:
+    """写回**成功**次数（按小时桶）：失败率的分母（2026-10-17 用户诉求 ②）。"""
+    try:
+        import json as _json
+        import time as _time
+
+        path = _writeback_path()
+        if not path.exists():
+            return {"count": 0, "hourly": {}}
+        data = _json.loads(path.read_text(encoding="utf-8") or "{}")
+        raw = data.get("success") if isinstance(data, dict) else None
+        if not isinstance(raw, dict):
+            return {"count": 0, "hourly": {}}
+        cutoff = _time.time() - 7 * 86400
+        hourly: Dict[str, int] = {}
+        for hour, count in (raw.get("hourly") or {}).items():
+            try:
+                stamp = datetime.strptime(str(hour), "%Y-%m-%dT%H:00").timestamp()
+            except ValueError:
+                continue
+            if stamp >= cutoff:
+                hourly[str(hour)] = int(count or 0)
+        return {"count": int(raw.get("count") or 0), "hourly": hourly}
+    except Exception:  # noqa: BLE001
+        return {"count": 0, "hourly": {}}
+
+
+def record_writeback_success() -> None:
+    """记一次成功的写回（只累加计数，不存明细）—— 给失败率当分母。"""
+    try:
+        import json as _json
+
+        events = _load_writeback_events()
+        success = _load_writeback_success()
+        hour = datetime.now().strftime("%Y-%m-%dT%H:00")
+        hourly = dict(success.get("hourly") or {})
+        hourly[hour] = int(hourly.get(hour) or 0) + 1
+        payload = {
+            "events": events[-100:],
+            "success": {"count": int(success.get("count") or 0) + 1, "hourly": hourly},
+        }
+        path = _writeback_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(_json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001 - 记账失败绝不能影响主链路
+        pass
+
+
+def record_writeback_failure(
+    *,
+    reason: str,
+    record_id: Optional[int] = None,
+    code: Optional[str] = None,
+) -> None:
+    """记一次"分析成功但没能写进公共池"（2026-10-17 用户诉求：别只留在 worker 日志里）。
+
+    为什么单独记账：写回失败以前只在 `save_analysis_history` 的 warning 和独立预热的
+    `pooled=False` 里可见，用户侧完全看不到；而这类失败会**自愈**（池里仍算过期，
+    下一跳会重挑），所以"有多少、最近一次是什么原因"才是要盯的指标。
+    """
+    try:
+        import json as _json
+        import time as _time
+
+        events = _load_writeback_events()
+        events.append(
+            {
+                "at": _time.time(),
+                "ts": datetime.now().isoformat(timespec="seconds"),
+                "reason": str(reason or "unknown")[:200],
+                "record": int(record_id) if record_id else None,
+                "code": (str(code).strip().upper() or None) if code else None,
+            }
+        )
+        path = _writeback_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        # 保留成功计数（失败率的分母），别把它写没了
+        tmp.write_text(
+            _json.dumps({"events": events[-100:], "success": _load_writeback_success()}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001 - 记账失败绝不能影响主链路
+        pass
+
+
+def writeback_stats(window_hours: float = 24.0) -> Dict[str, Any]:
+    """写回失败统计（统计接口用）：窗口内条数 + 最近一次的原因/记录。"""
+    import time as _time
+
+    events = _load_writeback_events()
+    success = _load_writeback_success()
+    cutoff = _time.time() - max(0.0, float(window_hours)) * 3600
+    recent = [e for e in events if float(e.get("at") or 0) >= cutoff]
+    last = recent[-1] if recent else (events[-1] if events else None)
+    by_reason: Dict[str, int] = {}
+    for event in recent:
+        key = str(event.get("reason") or "unknown").split(":")[0][:40]
+        by_reason[key] = by_reason.get(key, 0) + 1
+    # 小时级趋势（用户诉求 ②）：只回 24 个桶，够看"是尖峰还是持续异常"
+    hourly: Dict[str, Dict[str, Any]] = {}
+    for event in events:
+        try:
+            hour = datetime.fromtimestamp(float(event.get("at") or 0)).strftime("%Y-%m-%dT%H:00")
+        except (TypeError, ValueError, OSError):
+            continue
+        bucket = hourly.setdefault(hour, {"hour": hour, "total": 0, "by_reason": {}})
+        bucket["total"] += 1
+        key = str(event.get("reason") or "unknown").split(":")[0][:40]
+        bucket["by_reason"][key] = bucket["by_reason"].get(key, 0) + 1
+    hourly_series = [hourly[key] for key in sorted(hourly.keys())][-24:]
+    # 失败率（用户诉求 ②）：分母 = 窗口内的写回成功次数（同一份台账里记）
+    success_in_window = 0
+    for hour, count in (success.get("hourly") or {}).items():
+        try:
+            stamp = datetime.strptime(str(hour), "%Y-%m-%dT%H:00").timestamp()
+        except ValueError:
+            continue
+        if stamp >= cutoff:
+            success_in_window += int(count or 0)
+    attempts = success_in_window + len(recent)
+    rate = (len(recent) / attempts * 100) if attempts else 0.0
+    threshold = int(os.getenv("POOL_WRITEBACK_ALERT_THRESHOLD", "3") or 3)
+    return {
+        "window_hours": float(window_hours),
+        "failed_in_window": len(recent),
+        "failed_all_time": len(events),
+        "success_in_window": success_in_window,
+        "attempts_in_window": attempts,
+        "failure_rate_pct": round(rate, 1),
+        # 按原因分组（2026-10-17 用户诉求 ②）：一眼看出是"详情构造挂了"还是"只是写池偶发"
+        "by_reason": dict(sorted(by_reason.items(), key=lambda item: item[1], reverse=True)),
+        "hourly": hourly_series,
+        "alert_threshold": threshold,
+        "alerting": len(recent) > threshold,
+        "last_failure_at": (last or {}).get("ts"),
+        "last_failure_reason": (last or {}).get("reason"),
+        "last_failure_code": (last or {}).get("code"),
+        "last_failure_record": (last or {}).get("record"),
+    }
+
+
 def note_pool_miss(stock_code: str) -> None:
     """记录一次"池里没有"的点击（由 /pool/analysis 的未命中分支调用）。"""
     code = str(stock_code or "").strip().upper()
@@ -158,20 +339,20 @@ def derive_action_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
         return payload
     try:
         from src.report_language import normalize_report_language
-        from src.schemas.decision_action import build_action_fields
+        from src.schemas.decision_action import build_display_action_fields
         from src.utils.data_processing import extract_guardrail_reason
 
         meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
         details = payload.get("details") if isinstance(payload.get("details"), dict) else {}
         raw_result = details.get("raw_result") if isinstance(details.get("raw_result"), dict) else None
-        fields = build_action_fields(
+        # 与本账户「个股栏」共用同一个入口（文本判定 + 情绪分兜底）→ 两边徽章口径一致
+        fields = build_display_action_fields(
             operation_advice=summary.get("operation_advice"),
             explicit_action=summary.get("action"),
             report_type=meta.get("report_type"),
             report_language=normalize_report_language(meta.get("report_language")),
             sentiment_score=summary.get("sentiment_score"),
             guardrail_reason=extract_guardrail_reason(raw_result) if raw_result else None,
-            align_with_score=True,
         )
         if not fields.get("action"):
             return payload
@@ -211,6 +392,7 @@ def cache_report_from_history(
         report = get_history_detail(str(rid), db_manager=user_db)
         if report is None:
             logger.warning("[pool] 详情为空，跳过写回 record=%s", rid)
+            record_writeback_failure(reason="detail_empty", record_id=rid)
             return False
         payload = report.model_dump() if hasattr(report, "model_dump") else dict(report)
         meta = payload.get("meta") or {}
@@ -226,7 +408,7 @@ def cache_report_from_history(
         payload["meta"] = meta
         # 卡面一致：补一份 action（见 derive_action_fields 的说明）
         payload = derive_action_fields(payload)
-        return DatabaseManager.get_global_instance().upsert_pool_analysis(
+        written = DatabaseManager.get_global_instance().upsert_pool_analysis(
             code,
             payload,
             stock_name=str(meta.get("stock_name") or meta.get("stockName") or ""),
@@ -234,8 +416,17 @@ def cache_report_from_history(
             source=source,
             report_id=rid,
         )
+        if not written:
+            record_writeback_failure(reason="upsert_false", record_id=rid, code=code)
+        else:
+            record_writeback_success()
+        return bool(written)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[pool] 报告写回公共池失败 record=%s: %s", record_id, exc)
+        record_writeback_failure(
+            reason=f"{type(exc).__name__}: {str(exc)[:150]}",
+            record_id=record_id,
+        )
         return False
 
 
@@ -289,15 +480,25 @@ def pool_stats() -> Dict[str, Any]:
     """池覆盖情况（预热进度/新鲜度）。"""
     stats = DatabaseManager.get_global_instance().pool_analysis_stats()
     stats["max_age_hours"] = DEFAULT_MAX_AGE_HOURS
-    universe = _cached_universe_size()
-    stats["universe_size"] = universe
-    total = int(stats.get("total") or 0)
-    stats["coverage_pct"] = round(total / universe * 100, 1) if universe else None
+    coverage = _coverage_snapshot()
+    stats["universe_size"] = coverage["universe_size"]
+    # 三个口径都给（前端按需展示，避免"分子分母不同源"越描越糊）：
+    #   total         池表行数（原样，其它调用方还在用）
+    #   distinct_total 去后缀去重后的池内只数
+    #   matched_total  其中**属于本次台账样本**的只数 —— 覆盖率只用它算
+    stats["distinct_total"] = coverage["distinct_total"]
+    stats["matched_total"] = coverage["matched_total"]
+    stats["outside_sample"] = coverage["outside_sample"]
+    stats["coverage_pct"] = coverage["coverage_pct"]
     # 最近"点开却没有"的票数（下一跳预热会优先补它们）
     stats["recent_misses"] = len(_RECENT_MISSES)
     # 爬坡观察口：这一跳的预算怎么算出来的（谁在占 worker、池子还能占几个）
     stats["warmup_batch"] = DEFAULT_WARMUP_BATCH
     stats["miss_window_seconds"] = RECENT_MISS_WINDOW_SECONDS
+    # 写回失败可见性（用户 2026-10-17 诉求）：以前只在 warning / worker 的 pooled=False 里
+    stats["writeback"] = writeback_stats()
+    # 「按优先级取 N」开关状态（用户诉求 ④：覆盖率到 20% 自动打开）
+    stats["bar_priority"] = bar_priority_status()
     stats["queue"] = queue_warmup_snapshot(_safe_task_queue())
     return stats
 
@@ -313,14 +514,30 @@ def _safe_task_queue() -> Optional[Any]:
         return None
 
 
-def pool_bar_items(limit: int = 120, keyword: Optional[str] = None) -> Dict[str, Any]:
+def pool_bar_items(
+    limit: int = 120,
+    keyword: Optional[str] = None,
+    codes: Optional[List[str]] = None,
+    priority: bool = False,
+) -> Dict[str, Any]:
     """公共池里的个股（「个股栏」用），形状对齐 ``GET /history/stocks`` 的 items。
 
     为什么要有这一条（2026-10-16 用户诉求）：点开一只池里的票能在右边看到报告，
     但左边「个股栏」还是本账户历史 —— 用户对不上号。这里把池子本身当列表源，
     前端按代码合并（本账户记录优先，池报告只补"本账户没有的"）。
+
+    ``codes``：本账户**看过的池报告**（前端本地台账），作为第二路来源一起取回 ——
+    池子长大后"最新 N 只"窗口装不下看过的老条目（2026-10-17 用户诉求 ④）。
+
+    ``priority=True``：再并上"预热优先级头"（榜单 → 选股成果 → 自选 → 最近点开过），
+    即"**按榜单/价值优先级取 N**"那条路（默认关闭，等覆盖率上来再开，见用户诉求 ④）。
     """
-    rows = DatabaseManager.get_global_instance().list_pool_analysis(limit=limit)
+    merged_codes = list(codes or [])
+    if priority:
+        for code in priority_head_codes():
+            if code not in merged_codes:
+                merged_codes.append(code)
+    rows = DatabaseManager.get_global_instance().list_pool_analysis(limit=limit, codes=merged_codes)
     needle = str(keyword or "").strip().lower()
     items: List[Dict[str, Any]] = []
     for row in rows:
@@ -344,6 +561,8 @@ def pool_bar_items(limit: int = 120, keyword: Optional[str] = None) -> Dict[str,
                 "analysis_count": 1,
                 "last_analysis_time": row.get("generated_at"),
                 "model_used": row.get("model"),
+                # 与 /history/stocks 的卡面字段对齐（缺了它池卡片上会少一个「市场阶段」角标）
+                "market_phase_summary": row.get("market_phase_summary"),
                 "pool_source": row.get("source"),
             }
         )
@@ -433,6 +652,16 @@ def backfill_from_existing(*, max_codes: int = 400, per_db_limit: int = 400) -> 
     return result
 
 
+def _ledger_stock_code_glob() -> str:
+    """台账候选池的代码形态：与「四价强弱榜」共用同一条规则（指数代码不算候选）。"""
+    try:
+        from src.services.ledger_four_price_rank import STOCK_CODE_GLOB
+
+        return STOCK_CODE_GLOB
+    except Exception:  # noqa: BLE001 - 拿不到就退回同一条字面量，行为不变
+        return "[0-9][0-9][0-9][0-9][0-9][0-9]"
+
+
 def _ledger_universe_codes() -> List[str]:
     """候选池：四价台账最新目标日的全部代码（就是"公共池"里那批样本）。"""
     try:
@@ -449,8 +678,9 @@ def _ledger_universe_codes() -> List[str]:
             rows = conn.execute(
                 """SELECT DISTINCT stock_code FROM next_day_forecasts
                    WHERE target_date = ? AND unavailable_reason IS NULL
-                     AND anchor_close > 0 AND pred_close > 0""",
-                (row[0],),
+                     AND anchor_close > 0 AND pred_close > 0
+                     AND stock_code GLOB ?""",
+                (row[0], _ledger_stock_code_glob()),
             ).fetchall()
         finally:
             conn.close()
@@ -461,19 +691,153 @@ def _ledger_universe_codes() -> List[str]:
 
 
 # 台账全量只数缓存（10 分钟）：/pool/analysis/stats 每次都要算覆盖率，别每次都扫 5 千行
-_UNIVERSE_CACHE: Dict[str, Any] = {"at": 0.0, "size": 0}
+_UNIVERSE_CACHE: Dict[str, Any] = {"at": 0.0, "size": 0, "codes": []}
 
 
-def _cached_universe_size() -> int:
+def _priority_head_path() -> Path:
+    """预热优先级头（独立进程每跳刷新）—— 给"按榜单/价值优先级取 N"用（用户诉求 ④）。"""
+    raw = os.getenv("POOL_ANALYSIS_PRIORITY_FILE")
+    if raw:
+        return Path(raw)
+    return Path(__file__).resolve().parents[2] / "data" / "pool_priority_codes.json"
+
+
+def save_priority_head(codes: List[str], *, limit: int = 200) -> Dict[str, Any]:
+    """把本轮预热的优先级顺序落盘（只留头部，供列表接口"按优先级取 N"）。"""
+    head = [str(c).strip().upper() for c in (codes or []) if str(c or "").strip()][: max(1, int(limit))]
+    payload = {
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+        "count": len(head),
+        "codes": head,
+    }
+    try:
+        path = _priority_head_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception as exc:  # noqa: BLE001 - 落盘失败不影响预热
+        logger.info("[pool] 优先级头落盘失败（忽略）: %s", exc)
+    return payload
+
+
+def priority_head_codes(limit: int = 200) -> List[str]:
+    """读预热优先级头（列表接口用）；没有/读坏了就返回空表（调用方退回"最新 N 只"）。"""
+    try:
+        path = _priority_head_path()
+        if not path.exists():
+            return []
+        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        codes = data.get("codes") if isinstance(data, dict) else None
+        if not isinstance(codes, list):
+            return []
+        return [str(c).strip().upper() for c in codes if str(c or "").strip()][: max(1, int(limit))]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def bar_priority_enabled() -> bool:
+    """个股栏是否"按榜单/价值优先级取 N"（用户诉求 ④）。
+
+    两种打开方式：
+      1. `.env: POOL_BAR_PRIORITY_ENABLED=1` —— 手动强制开；
+      2. **覆盖率自动开关**：池覆盖 ≥ ``POOL_BAR_PRIORITY_MIN_COVERAGE``（默认 20%）时自动打开
+         （2026-10-17 用户诉求 ④ 的原话就是"覆盖率到 20% 时打开"，这里让它自己到点就开）。
+    默认关的原因：覆盖率低的时候优先级头里绝大多数代码池里没有报告，开了只会白搭请求。
+    """
+    raw = (os.getenv("POOL_BAR_PRIORITY_ENABLED", "") or "").strip().lower()
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    return bool(bar_priority_status()["enabled"])
+
+
+def bar_priority_status() -> Dict[str, Any]:
+    """给 stats 看的开关状态：手动/自动、当前覆盖率、阈值。"""
+    raw = (os.getenv("POOL_BAR_PRIORITY_ENABLED", "") or "").strip().lower()
+    try:
+        threshold = float(os.getenv("POOL_BAR_PRIORITY_MIN_COVERAGE", "20") or 20)
+    except ValueError:
+        threshold = 20.0
+    coverage = 0.0
+    total = 0
+    universe = 0
+    try:
+        # 直接用底层的计数查询：**不能**调 pool_stats()（它会回头问本函数 → 递归）
+        snapshot = _coverage_snapshot()
+        coverage = float(snapshot["coverage_pct"] or 0.0)
+        # 分子是"能与候选池对上"的池内只数（去后缀去重后），不是池表行数：
+        # 旧口径把带 .SZ 后缀的回填行和重复行都算进去，覆盖率会虚高。
+        total = int(snapshot["matched_total"] or 0)
+        universe = int(snapshot["universe_size"] or 0)
+    except Exception:  # noqa: BLE001
+        coverage = 0.0
+    if raw in {"1", "true", "yes", "on"}:
+        mode = "env_on"
+        enabled = True
+    elif raw in {"0", "false", "no", "off"}:
+        mode = "env_off"
+        enabled = False
+    else:
+        mode = "auto"
+        # 注意：这里**不能**回头调 bar_priority_enabled()（它会再调本函数 → 递归）
+        enabled = coverage >= threshold
+    return {
+        "mode": mode,
+        "coverage_pct": coverage,
+        "threshold_pct": threshold,
+        "enabled": enabled,
+        # 留痕用（用户诉求 ③）：把分母也带上，才能解释"覆盖率为什么在那天跨过阈值"
+        "pool_total": total,
+        "universe_size": universe,
+    }
+
+
+def _cached_universe_codes() -> List[str]:
+    """候选池代码（台账最新目标日的可用标的），进程内缓存 10 分钟。
+
+    覆盖率要用它跟池内代码求交集，所以这里缓存的是**代码本身**（不只个数）；
+    ``_UNIVERSE_CACHE["at"]`` 仍是失效判据，单测里把它置 0 即可强制重算。
+    """
     import time as _time
 
     now = _time.time()
-    if _UNIVERSE_CACHE["size"] and now - float(_UNIVERSE_CACHE["at"]) < 600:
-        return int(_UNIVERSE_CACHE["size"])
-    size = len(_ledger_universe_codes())
+    if _UNIVERSE_CACHE["codes"] and now - float(_UNIVERSE_CACHE["at"]) < 600:
+        return list(_UNIVERSE_CACHE["codes"])
+    codes = _ledger_universe_codes()
     _UNIVERSE_CACHE["at"] = now
-    _UNIVERSE_CACHE["size"] = size
-    return size
+    _UNIVERSE_CACHE["codes"] = codes
+    _UNIVERSE_CACHE["size"] = len(codes)
+    return list(codes)
+
+
+def _cached_universe_size() -> int:
+    return len(_cached_universe_codes())
+
+
+def _coverage_snapshot() -> Dict[str, Any]:
+    """池覆盖率的口径账（唯一算一次，``pool_stats`` 与 ``bar_priority_status`` 共用）。
+
+    口径（2026-10-17 修正）：**去后缀去重后的池内代码 ∩ 台账候选池 / 候选池**。
+    旧口径是"池表行数 / 候选池"，把带 `.SZ` 后缀的历史回填行和同一只票的重复行都算进分子，
+    覆盖率会虚高（线上实测 284 行 → 实际只有 279 只落在样本里，其中还有 10 对重复）。
+    """
+    manager = DatabaseManager.get_global_instance()
+    universe = set(_cached_universe_codes())
+    try:
+        keys = set(manager.pool_analysis_code_keys())
+    except Exception as exc:  # noqa: BLE001 - 覆盖率算不出来不该影响接口
+        logger.warning("[pool] 读取池内代码失败: %s", exc)
+        keys = set()
+    matched = keys & universe
+    return {
+        "universe_size": len(universe),
+        "distinct_total": len(keys),
+        "matched_total": len(matched),
+        "outside_sample": len(keys) - len(matched),
+        "coverage_pct": round(len(matched) / len(universe) * 100, 1) if universe else None,
+    }
 
 
 def _four_price_rank_codes(limit: int = 60) -> List[str]:

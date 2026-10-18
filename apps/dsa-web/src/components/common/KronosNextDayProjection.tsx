@@ -40,6 +40,8 @@ interface KronosNextDayProjectionProps {
    */
   stockCode?: string;
   className?: string;
+  /** 中控台紧凑模式：压缩价格字号与实时区，隐藏非必要的长说明。 */
+  compact?: boolean;
 }
 
 const formatPrice = (value?: number): string => (
@@ -101,6 +103,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
   todayPredictionLabel,
   stockCode,
   className = '',
+  compact = false,
 }) => {
   const hasQuote = [
     summary?.nextDayModelRawOpen,
@@ -396,7 +399,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
   return (
     <div
       data-testid="kronos-next-day-strip"
-      className={`rounded-xl border border-border/45 bg-background/35 px-3 py-3 shadow-sm ${className}`}
+      className={`${compact ? 'rounded-lg px-2.5 py-2' : 'rounded-xl px-3 py-3'} border border-border/45 bg-background/35 shadow-sm ${className}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -495,7 +498,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                   </div>
                   <div
                     data-tone={openTone}
-                    className={`mt-1 font-mono text-3xl font-extrabold leading-none tabular-nums sm:text-4xl ${directionClass[openTone]}`}
+                    className={`mt-1 font-mono font-extrabold leading-none tabular-nums ${compact ? 'text-2xl sm:text-3xl' : 'text-3xl sm:text-4xl'} ${directionClass[openTone]}`}
                   >
                     {formatPrice(openVal)}
                     <span className="ml-1 align-baseline text-xs font-bold text-muted-text">元</span>
@@ -524,7 +527,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                   </div>
                   <div
                     data-tone={closeTone}
-                    className={`mt-1 font-mono text-3xl font-extrabold leading-none tabular-nums sm:text-4xl ${directionClass[closeTone]}`}
+                    className={`mt-1 font-mono font-extrabold leading-none tabular-nums ${compact ? 'text-2xl sm:text-3xl' : 'text-3xl sm:text-4xl'} ${directionClass[closeTone]}`}
                   >
                     {formatPrice(closeVal)}
                     <span className="ml-1 align-baseline text-xs font-bold text-muted-text">元</span>
@@ -561,7 +564,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">最高</span>
                 <span
                   data-tone={highTone}
-                  className={`ml-auto font-mono text-xl font-extrabold leading-none tabular-nums sm:text-2xl ${directionClass[highTone]}`}
+                  className={`ml-auto font-mono font-extrabold leading-none tabular-nums ${compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'} ${directionClass[highTone]}`}
                 >
                   {formatPrice(highVal)}
                 </span>
@@ -584,7 +587,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">最低</span>
                 <span
                   data-tone={lowTone}
-                  className={`ml-auto font-mono text-xl font-extrabold leading-none tabular-nums sm:text-2xl ${directionClass[lowTone]}`}
+                  className={`ml-auto font-mono font-extrabold leading-none tabular-nums ${compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'} ${directionClass[lowTone]}`}
                 >
                   {formatPrice(lowVal)}
                 </span>
@@ -605,6 +608,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
           {stockCode ? (
             <NextDayLiveMonitor
               stockCode={stockCode}
+              compact={compact}
               referencePrediction={{
                 open: openVal,
                 high: highVal,

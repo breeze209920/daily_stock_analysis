@@ -1,0 +1,354 @@
+import type React from 'react';
+import {
+  Activity,
+  ArrowDownRight,
+  ArrowUpRight,
+  Gauge,
+  Radar,
+  ShieldAlert,
+  Target,
+} from 'lucide-react';
+import type { FourPriceDecision, FourPriceRadarItem } from '../../utils/fourPriceDecision';
+import { Tooltip } from '../common';
+
+interface FourPriceDecisionConsoleProps {
+  decision: FourPriceDecision;
+}
+
+const signedPct = (value: number | null, digits = 2): string =>
+  value === null ? '--' : `${value > 0 ? '+' : ''}${value.toFixed(digits)}%`;
+
+const price = (value: number | null): string =>
+  value === null ? '--' : value.toFixed(2);
+
+const toneClass = (value: number | null): string =>
+  value === null || value === 0 ? 'text-foreground' : value > 0 ? 'text-danger' : 'text-success';
+
+const PriceCell: React.FC<{
+  label: string;
+  value: number | null;
+  changePct: number | null;
+  accent?: boolean;
+}> = ({ label, value, changePct, accent = false }) => (
+  <div className={accent ? 'bg-primary/[0.055] px-2.5 py-2' : 'px-2.5 py-2'}>
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-[10px] font-medium text-muted-text">{label}</span>
+      <span className={`font-mono text-[10px] ${toneClass(changePct)}`}>{signedPct(changePct)}</span>
+    </div>
+    <div className={`mt-0.5 font-mono text-lg font-bold leading-none tabular-nums ${accent ? 'text-primary' : 'text-foreground'}`}>
+      {price(value)}
+    </div>
+  </div>
+);
+
+const Metric: React.FC<{
+  label: string;
+  value: React.ReactNode;
+  hint?: string;
+  tone?: string;
+}> = ({ label, value, hint, tone = 'text-foreground' }) => (
+  <div className="min-w-0 border-t border-border/35 px-2 py-1.5 first:border-t-0 sm:border-l sm:border-t-0 sm:first:border-l-0">
+    <div className="truncate text-[10px] text-muted-text">{label}</div>
+    <div className={`mt-0.5 truncate font-mono text-xs font-semibold tabular-nums ${tone}`}>{value}</div>
+    {hint ? <div className="mt-0.5 truncate text-[9px] text-muted-text">{hint}</div> : null}
+  </div>
+);
+
+const RadarChart: React.FC<{ items: FourPriceRadarItem[] }> = ({ items }) => {
+  const axes = items.filter((item) => item.score !== null).slice(0, 6);
+  if (axes.length < 3) {
+    return (
+      <div className="flex h-[170px] items-center justify-center rounded-md border border-dashed border-border/50 text-[11px] text-muted-text">
+        雷达维度不足
+      </div>
+    );
+  }
+  const cx = 110;
+  const cy = 83;
+  const radius = 54;
+  const pointAt = (index: number, ratio: number) => {
+    const angle = -Math.PI / 2 + (index / axes.length) * Math.PI * 2;
+    return {
+      x: cx + Math.cos(angle) * radius * ratio,
+      y: cy + Math.sin(angle) * radius * ratio,
+      lx: cx + Math.cos(angle) * (radius + 20),
+      ly: cy + Math.sin(angle) * (radius + 20),
+    };
+  };
+  const polygon = axes
+    .map((item, index) => {
+      const point = pointAt(index, clampScore(item.score) / 100);
+      return `${point.x.toFixed(1)},${point.y.toFixed(1)}`;
+    })
+    .join(' ');
+
+  return (
+    <svg
+      viewBox="0 0 220 174"
+      className="h-[174px] w-full"
+      role="img"
+      aria-label="四价预测雷达"
+    >
+      {[0.25, 0.5, 0.75, 1].map((ratio) => (
+        <polygon
+          key={ratio}
+          points={axes
+            .map((_, index) => {
+              const point = pointAt(index, ratio);
+              return `${point.x.toFixed(1)},${point.y.toFixed(1)}`;
+            })
+            .join(' ')}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity="0.09"
+          strokeWidth="1"
+        />
+      ))}
+      {axes.map((item, index) => {
+        const point = pointAt(index, 1);
+        const label = pointAt(index, 1.36);
+        return (
+          <g key={item.key}>
+            <line
+              x1={cx}
+              y1={cy}
+              x2={point.x}
+              y2={point.y}
+              stroke="currentColor"
+              strokeOpacity="0.12"
+            />
+            <text
+              x={label.lx}
+              y={label.ly}
+              textAnchor={label.lx < cx - 4 ? 'end' : label.lx > cx + 4 ? 'start' : 'middle'}
+              dominantBaseline="middle"
+              fill="currentColor"
+              opacity="0.62"
+              fontSize="7.5"
+            >
+              {item.label}
+            </text>
+          </g>
+        );
+      })}
+      <polygon points={polygon} fill="hsl(var(--primary) / 0.2)" stroke="hsl(var(--primary))" strokeWidth="1.6" />
+      {axes.map((item, index) => {
+        const point = pointAt(index, clampScore(item.score) / 100);
+        return (
+          <circle
+            key={item.key}
+            cx={point.x}
+            cy={point.y}
+            r="2.4"
+            fill="hsl(var(--primary))"
+          />
+        );
+      })}
+    </svg>
+  );
+};
+
+const clampScore = (score: number | null): number =>
+  score === null ? 0 : Math.max(0, Math.min(100, score));
+
+const ContractLine: React.FC<{ label: string; children: React.ReactNode }> = ({
+  label,
+  children,
+}) => (
+  <div className="grid grid-cols-[4.2rem_minmax(0,1fr)] gap-2 border-t border-border/30 py-1.5 first:border-t-0 first:pt-0 last:pb-0">
+    <div className="text-[10px] text-muted-text">{label}</div>
+    <div className="min-w-0 text-[11px] leading-4 text-foreground/85">{children}</div>
+  </div>
+);
+
+export const FourPriceDecisionConsole: React.FC<FourPriceDecisionConsoleProps> = ({
+  decision,
+}) => {
+  const directionIcon = decision.direction === 'bullish'
+    ? <ArrowUpRight className="h-3.5 w-3.5 text-danger" />
+    : decision.direction === 'bearish'
+      ? <ArrowDownRight className="h-3.5 w-3.5 text-success" />
+      : <Activity className="h-3.5 w-3.5 text-warning" />;
+
+  return (
+    <section
+      data-testid="four-price-decision-console"
+      className="overflow-hidden rounded-lg border border-border/60 bg-card/72"
+    >
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/50 px-3 py-2">
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <Target className="h-3.5 w-3.5 text-primary" />
+          四价预测 · 甲乙K线分析
+        </span>
+        <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary">
+          目标 {decision.targetDate || '--'}
+        </span>
+        <span className="rounded border border-border/50 bg-background/40 px-1.5 py-0.5 text-[10px] text-muted-text">
+          锚定 {decision.asOfDate || '--'}
+        </span>
+        <span className="rounded border border-border/50 bg-background/40 px-1.5 py-0.5 text-[10px] text-muted-text">
+          {decision.sourceLabel}
+        </span>
+        <span className="ml-auto text-[10px] text-muted-text">
+          开盘点位至当日行情的多维聚合 · 概率为模型估计值
+        </span>
+      </header>
+
+      <div className="grid grid-cols-2 divide-x divide-y divide-border/35 border-b border-border/45 sm:grid-cols-4 sm:divide-y-0">
+        <PriceCell label="预测开盘" value={decision.open} changePct={decision.openGapPct} />
+        <PriceCell
+          label="预测最高"
+          value={decision.high}
+          changePct={decision.high !== null && decision.prevClose !== null
+            ? ((decision.high / decision.prevClose - 1) * 100)
+            : null}
+        />
+        <PriceCell
+          label="预测最低"
+          value={decision.low}
+          changePct={decision.low !== null && decision.prevClose !== null
+            ? ((decision.low / decision.prevClose - 1) * 100)
+            : null}
+        />
+        <PriceCell label="预测收盘" value={decision.close} changePct={decision.expectedClosePct} accent />
+      </div>
+
+      <div className="grid lg:grid-cols-[minmax(0,1.08fr)_minmax(280px,0.92fr)]">
+        <div className="min-w-0 border-b border-border/45 p-3 lg:border-b-0 lg:border-r">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+              {directionIcon}
+              核心结果统计与未来研判
+            </span>
+            <span className="rounded border border-border/50 bg-background/40 px-1.5 py-0.5 text-[10px] text-secondary-text">
+              {decision.directionLabel}
+            </span>
+            <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+              {decision.actionLabel}
+            </span>
+            <span className="ml-auto text-[10px] text-muted-text">
+              置信 {decision.confidenceLabel}
+            </span>
+          </div>
+
+          <div className="mt-2 grid grid-cols-2 overflow-hidden rounded-md border border-border/40 bg-background/25 sm:grid-cols-3 lg:grid-cols-3">
+            <Metric
+              label="模型上涨概率"
+              value={decision.probUp === null ? '--' : `${decision.probUp.toFixed(1)}%`}
+              hint="模型估计值"
+              tone={decision.probUp === null ? 'text-muted-text' : decision.probUp >= 50 ? 'text-danger' : 'text-success'}
+            />
+            <Metric
+              label="收盘预期"
+              value={signedPct(decision.expectedClosePct)}
+              hint="相对锚定收盘"
+              tone={toneClass(decision.expectedClosePct)}
+            />
+            <Metric
+              label="相对当前价"
+              value={signedPct(decision.actionClosePct)}
+              hint={`现价 ${price(decision.currentPrice)}`}
+              tone={toneClass(decision.actionClosePct)}
+            />
+            <Metric
+              label="上行空间"
+              value={signedPct(decision.upRoomPct)}
+              hint={`最高 ${price(decision.high)}`}
+              tone={toneClass(decision.upRoomPct)}
+            />
+            <Metric
+              label="下行暴露"
+              value={signedPct(decision.downRiskPct)}
+              hint={`最低 ${price(decision.low)}`}
+              tone={toneClass(decision.downRiskPct)}
+            />
+            <Metric
+              label="收盘位置"
+              value={decision.closePositionPct === null ? '--' : `${decision.closePositionPct.toFixed(0)}%`}
+              hint="低位 → 高位"
+            />
+          </div>
+
+          <div className="mt-2 space-y-1.5 text-[11px]">
+            <div className="flex gap-2">
+              <span className="w-[3.3rem] shrink-0 text-muted-text">研判</span>
+              <span className="min-w-0 leading-5 text-foreground/85">{decision.thesis}</span>
+            </div>
+            <div className="flex gap-2">
+              <span className="w-[3.3rem] shrink-0 text-muted-text">操作</span>
+              <span className="min-w-0 leading-5 text-foreground/85">{decision.actionReason}</span>
+            </div>
+            <div className="flex gap-2">
+              <span className="w-[3.3rem] shrink-0 text-muted-text">仓位</span>
+              <span className="min-w-0 leading-5 text-foreground/85">{decision.position}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="min-w-0 p-3">
+          <div className="flex items-center gap-2">
+            <Radar className="h-3.5 w-3.5 text-primary" />
+            <span className="text-xs font-semibold text-foreground">四价雷达</span>
+            <span className="ml-auto text-[10px] text-muted-text">
+              {decision.radar.filter((item) => item.score !== null).length}/{decision.radar.length} 维
+            </span>
+          </div>
+          <RadarChart items={decision.radar} />
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px]">
+            {decision.radar.slice(0, 6).map((item) => (
+              <Tooltip key={item.key} content={item.summary} className="min-w-0">
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="truncate text-muted-text">{item.label}</span>
+                  <span className="shrink-0 font-mono font-semibold text-foreground">
+                    {item.score === null ? '--' : `${item.score} · ${item.value}`}
+                  </span>
+                </div>
+              </Tooltip>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid border-t border-border/45 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
+        <div className="min-w-0 border-b border-border/45 p-3 lg:border-b-0 lg:border-r">
+          <div className="flex items-center gap-2">
+            <Gauge className="h-3.5 w-3.5 text-primary" />
+            <span className="text-xs font-semibold text-foreground">依据</span>
+            <span className="ml-auto text-[10px] text-muted-text">四价逐项拆解</span>
+          </div>
+          <ol className="mt-1.5 space-y-1 text-[10px] leading-4 text-secondary-text">
+            {decision.basis.slice(0, 5).map((item, index) => (
+              <li key={item} className="flex gap-1.5">
+                <span className="w-3 shrink-0 text-right font-mono text-muted-text">{index + 1}</span>
+                <span>{item}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+
+        <div className="min-w-0 p-3">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-3.5 w-3.5 text-warning" />
+            <span className="text-xs font-semibold text-foreground">统一决策合同</span>
+            <span className="text-[10px] text-muted-text">多维综合研判</span>
+            <span className="ml-auto rounded border border-border/50 bg-background/40 px-1.5 py-0.5 text-[10px] text-secondary-text">
+              {decision.actionLabel}
+            </span>
+          </div>
+          <div className="mt-1.5">
+            <ContractLine label="综合方向">{decision.directionLabel} · {decision.trendLabel}</ContractLine>
+            <ContractLine label="建议仓位">{decision.position}</ContractLine>
+            <ContractLine label="介入条件">{decision.entry}</ContractLine>
+            <ContractLine label="退出条件">{decision.exit}</ContractLine>
+            <ContractLine label="硬性风险">
+              {decision.riskWarnings.length > 0 ? decision.riskWarnings.join('；') : '未触发额外硬性风险'}
+            </ContractLine>
+            <ContractLine label="数据限制">{decision.limitations.join('；')}</ContractLine>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
+
+export default FourPriceDecisionConsole;

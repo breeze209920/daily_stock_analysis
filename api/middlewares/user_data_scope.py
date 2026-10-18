@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import Request
+from starlette.concurrency import run_in_threadpool
 
 from api.platform_session import resolve_platform_user
 from src.stock_platform.user_context import bind_user_data_scope
@@ -24,7 +25,11 @@ class PlatformUserDataScopeMiddleware:
             await self.app(scope, receive, send)
             return
 
-        user = resolve_platform_user(Request(scope))
+        # resolve_platform_user 内部会同步读库、必要时同步 httpx 调授权服务（超时 4s）。
+        # 直接在这条协程里调用会把**整个事件循环**堵住：实测 py-spy 抓到 uvicorn 线程停在
+        # httpx 的 connect 上，期间 /health 也超时、网关报 502/504（2026-10-17）。
+        # 放到线程池执行后，事件循环只负责调度，慢授权不再拖垮所有接口。
+        user = await run_in_threadpool(resolve_platform_user, Request(scope))
         if user is None:
             await self.app(scope, receive, send)
             return

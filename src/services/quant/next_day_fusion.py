@@ -18,6 +18,17 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, Optional, Sequence
 
+
+def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> float:
+    try:
+        value = float(os.getenv(name, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+    if value != value:
+        return default
+    return max(minimum, min(maximum, value))
+
+
 # 融合权重：保守起步，回测后再分 regime 拟合（见 docs/CHANGELOG 或后续报告）。
 FUSION_MARKET_WEIGHT = 0.6
 FUSION_NEWS_WEIGHT = 0.4
@@ -28,11 +39,17 @@ MIN_ATR_PCT = 0.5
 
 # ── 方案 D：面板 ↔ 引擎「相互辅助」融合参数（可用环境变量覆盖，便于回测调教）────
 #: 同向时的面板权重（0=全取引擎，1=全取面板）。
-PANEL_ENGINE_PANEL_WEIGHT = float(os.getenv("JIAYI_FUSION_PANEL_WEIGHT", "0.6"))
+PANEL_ENGINE_PANEL_WEIGHT = _env_float(
+    "JIAYI_FUSION_PANEL_WEIGHT", 0.6, minimum=0.0, maximum=1.0
+)
 #: 背离判定阈值（|面板收 − 引擎收| / 前收，百分比）。超过即视为「口径背离」。
-PANEL_ENGINE_DIVERGENCE_TOL_PCT = float(os.getenv("JIAYI_FUSION_DIVERGENCE_TOL_PCT", "1.0"))
+PANEL_ENGINE_DIVERGENCE_TOL_PCT = _env_float(
+    "JIAYI_FUSION_DIVERGENCE_TOL_PCT", 1.0, minimum=0.0, maximum=20.0
+)
 #: 背离时以面板为基准向引擎回拉的比例（0=完全不回拉，1=完全取引擎）。
-PANEL_ENGINE_PULL_LAMBDA = float(os.getenv("JIAYI_FUSION_PULL_LAMBDA", "0.3"))
+PANEL_ENGINE_PULL_LAMBDA = _env_float(
+    "JIAYI_FUSION_PULL_LAMBDA", 0.3, minimum=0.0, maximum=1.0
+)
 
 
 def _num(value: Any) -> Optional[float]:

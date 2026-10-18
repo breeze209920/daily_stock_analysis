@@ -441,6 +441,38 @@ class TestSearXNGSearchProvider(unittest.TestCase):
         self.assertTrue(service.is_available)
         self.assertTrue(any(provider.name == "SearXNG" for provider in service._providers))
 
+    @patch("src.search_service.requests.get")
+    def test_public_mode_skips_penalized_instance_on_next_request(self, mock_get):
+        feed_urls = [
+            "https://public-1.example/",
+            "https://public-2.example/",
+            "https://public-3.example/",
+        ]
+
+        def fake_get(url, *args, **kwargs):
+            if "searx.space" in url:
+                return self._response(json_payload=self._public_feed(feed_urls))
+            if url.startswith("https://public-3.example"):
+                return self._response(json_payload={"results": []})
+            return self._response(
+                status_code=429,
+                text="rate limited",
+                headers={"content-type": "text/plain"},
+            )
+
+        mock_get.side_effect = fake_get
+
+        provider = self._create_provider(use_public_instances=True)
+        first = provider.search("first", max_results=5)
+        second = provider.search("second", max_results=5)
+
+        self.assertTrue(first.success)
+        self.assertTrue(second.success)
+        # 第 1 轮：feed(1)+p1(429)+p2(429)+p3(成功) = 4；第 2 轮跳过冷却的 p1/p2，只打 p3 → 合计 5
+        # 未实现冷却时，第 2 轮会先撞 p2 再打 p3 → 合计 6
+        self.assertEqual(mock_get.call_count, 5)
+        self.assertIn("https://public-3.example/search", mock_get.call_args_list[-1][0][0])
+
 
 if __name__ == "__main__":
     unittest.main()

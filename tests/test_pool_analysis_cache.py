@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from src.services import pool_analysis_cache as pool
-from src.storage import DatabaseManager, PoolAnalysis
+from src.storage import AnalysisHistory, DatabaseManager, PoolAnalysis
 
 
 def test_stale_codes_handles_full_ledger_universe(pool_db):
@@ -51,6 +51,12 @@ def _patch_global(pool_db, monkeypatch):
 def _isolated_miss_ledger(tmp_path, monkeypatch):
     """「最近点开过」现在会落盘（跨进程共享）：单测一律指向临时文件，别写进仓库 data/。"""
     monkeypatch.setenv("POOL_ANALYSIS_MISS_FILE", str(tmp_path / "pool_misses.json"))
+
+
+@pytest.fixture(autouse=True)
+def _isolated_writeback_ledger(tmp_path, monkeypatch):
+    """写回失败台账同样会落盘：单测指向临时文件，别写进仓库 data/。"""
+    monkeypatch.setenv("POOL_ANALYSIS_WRITEBACK_LEDGER", str(tmp_path / "pool_writeback_failures.json"))
 
 
 def _seeded_ledger(tmp_path, monkeypatch, codes):
@@ -306,6 +312,8 @@ def test_pool_bar_items_shape_and_order(pool_db):
     assert scored["action_label"] == "买入"
     assert scored["report_type"] == "simple"
     assert scored["model_used"] == "deepseek/deepseek-v4-flash"
+    # 卡面一致：市场阶段角标也要带过来（本账户卡片有这个 chip）
+    assert "market_phase_summary" in scored
 
     assert pool.pool_bar_items(limit=50, keyword="长征")["total"] == 1
 
@@ -363,6 +371,75 @@ def test_writeback_derives_action_from_advice(pool_db, monkeypatch):
     assert kept["action"] == "hold"
 
 
+def test_display_action_falls_back_to_score_for_ambiguous_advice(pool_db, monkeypatch):
+    """多分支长 advice（歧义）→ 按情绪分兜底给徽章；大盘复盘不参与这套口径。
+
+    回归点（2026-10-17 用户诉求 ②）：实测线上 18 行池条目 advice 是多分支长句
+    （"有仓位者…减仓…；无仓位者…等待回踩…"），`normalize_decision_action` 命中多个
+    动作按设计返回 None → 卡面没有徽章。这套兜底在**个股栏与写池两条路径共用**，
+    保证两边给出同一个结论。
+    """
+    from src.schemas.decision_action import build_display_action_fields
+
+    ambiguous = "有仓位者冲高减仓，无仓位者等待回踩MA5再考虑，破位则离场"
+    fields = build_display_action_fields(
+        operation_advice=ambiguous, report_type="full", sentiment_score=38,
+    )
+    assert fields["action"] == "reduce"            # 分数落在减仓带
+    assert fields["action_label"] == "减仓"
+
+    # 明确文本仍然优先于分数（不许被"按分数纠偏"改掉）
+    strong = build_display_action_fields(
+        operation_advice="建议买入建仓", report_type="full", sentiment_score=20,
+    )
+    assert strong["action"] == "buy"
+
+    # 大盘复盘：没有个股动作口径
+    market = build_display_action_fields(
+        operation_advice="", report_type="market_review", sentiment_score=80,
+    )
+    assert market["action"] is None
+
+    # 无分数 → 兜底不出来，保持 None（不猜）
+    no_score = build_display_action_fields(
+        operation_advice=ambiguous, report_type="full", sentiment_score=None,
+    )
+    assert no_score["action"] is None
+
+    # 写池路径同样兜底：这类条目回填后应当有徽章
+    payload = {
+        "meta": {"stock_code": "600204", "report_type": "full"},
+        "summary": {"operation_advice": ambiguous, "sentiment_score": 38},
+    }
+    enriched = pool.derive_action_fields(payload)
+    assert enriched["summary"]["action"] == "reduce"
+    assert enriched["summary"]["action_label"] == "减仓"
+
+
+def test_pool_list_can_merge_recently_viewed_codes(pool_db):
+    """两路来源：最新 N 只 ∪ 本账户看过的代码（掉出窗口也要带回来、按代码去重）。"""
+    import time as _time
+
+    for code in ("600501", "600502", "600503"):
+        assert pool_db.upsert_pool_analysis(
+            code,
+            {"meta": {"stock_code": code, "report_type": "simple"}, "summary": {}},
+            source="backfill",
+        )
+        _time.sleep(0.01)   # 让 generated_at 有明确先后
+
+    newest_only = pool.pool_bar_items(limit=1)
+    assert [i["stock_code"] for i in newest_only["items"]] == ["600503"]
+
+    merged = pool.pool_bar_items(limit=1, codes=["600501"])
+    codes = [i["stock_code"] for i in merged["items"]]
+    assert codes == ["600503", "600501"]        # 最新 + 看过的那只
+    assert len(codes) == len(set(codes))        # 去重
+
+    # 传一个池里没有的代码：不该冒出来
+    assert [i["stock_code"] for i in pool.pool_bar_items(limit=1, codes=["999999"])["items"]] == ["600503"]
+
+
 def test_backfill_action_fields_keeps_generated_at(pool_db):
     """回填只修补 payload：旧报告不能被刷成"刚刚更新"（否则污染过期判定与新鲜度）。"""
     original = {"meta": {"stock_code": "600301", "report_type": "full"},
@@ -400,6 +477,129 @@ def test_recent_miss_is_shared_across_processes(tmp_path, monkeypatch):
     (tmp_path / "misses.json").write_text(json.dumps(stale), encoding="utf-8")
     assert pool.recent_miss_codes() == []
     assert pool.recent_miss_codes(window_seconds=6 * 3600) == ["600401"]
+
+
+def test_writeback_failures_are_counted_and_exposed(pool_db, monkeypatch, tmp_path):
+    """写回失败要在 `/pool/analysis/stats` 可见：窗口计数 + 最近一次的原因/记录。
+
+    回归点（2026-10-17 用户诉求 ②）：以前"分析成功但没写进池"只出现在 warning 日志和
+    独立预热的 `pooled=False` 里，用户侧看不到；而这类失败会自愈（池里仍算过期、下一跳
+    重挑），所以真正要盯的是"有多少、最近一次为什么"。
+    """
+    def _boom(record_id, db_manager=None):  # noqa: ANN001
+        raise RuntimeError("boom-detail")
+
+    monkeypatch.setattr("api.v1.endpoints.history.get_history_detail", _boom)
+    assert pool.cache_report_from_history(999, source="user") is False
+
+    monkeypatch.setattr(
+        "api.v1.endpoints.history.get_history_detail",
+        lambda record_id, db_manager=None: None,
+    )
+    assert pool.cache_report_from_history(998, source="user") is False
+
+    stats = pool.pool_stats()["writeback"]
+    assert stats["failed_in_window"] >= 2
+    assert stats["last_failure_reason"] == "detail_empty"
+    assert stats["last_failure_record"] == 998
+
+    # 独立预热那条路径也要能记进来（worker 的 pooled=False）
+    pool.record_writeback_failure(reason="worker_postcheck_missing", code="600999")
+    after = pool.pool_stats()["writeback"]
+    assert after["last_failure_code"] == "600999"
+    assert after["last_failure_reason"] == "worker_postcheck_missing"
+
+    # 台账有上限、是合法 JSON（不会无限长）
+    ledger = json.loads((tmp_path / "pool_writeback_failures.json").read_text(encoding="utf-8"))
+    assert isinstance(ledger["events"], list)
+    assert 2 <= len(ledger["events"]) <= 100
+    assert {"at", "ts", "reason"} <= set(ledger["events"][-1])
+
+
+def test_writeback_failure_rate_uses_success_counter(tmp_path, monkeypatch, pool_db):
+    """失败率 = 失败 /（失败 + 成功）：成功侧也要记（2026-10-17 用户诉求 ②）。"""
+    monkeypatch.setenv("POOL_ANALYSIS_WRITEBACK_LEDGER", str(tmp_path / "wb.json"))
+    for _ in range(3):
+        pool.record_writeback_success()
+    pool.record_writeback_failure(reason="upsert_false", code="600001")
+
+    stats = pool.pool_stats()["writeback"]
+    assert stats["success_in_window"] == 3
+    assert stats["failed_in_window"] == 1
+    assert stats["attempts_in_window"] == 4
+    assert stats["failure_rate_pct"] == 25.0
+    assert stats["by_reason"] == {"upsert_false": 1}          # 失败明细与成功计数互不覆盖
+    assert stats["hourly"], "小时趋势要留着（失败侧）"
+
+
+def test_bar_priority_auto_switch_by_coverage(tmp_path, monkeypatch, pool_db):
+    """覆盖率到阈值自动打开「按优先级取 N」；env 显式开关优先（2026-10-17 用户诉求 ④）。"""
+    _seeded_ledger(tmp_path, monkeypatch, ["600001", "600002", "600003", "600004"])   # 全量 4 只
+    # 用一组**只在本测试里出现**的代码：pool_db 是模块级共享的，
+    # 别覆盖别的用例（覆盖率用例断言的是 total 的增量）已经插过的票
+    for code in ("600901", "600902"):
+        pool_db.upsert_pool_analysis(code, {"meta": {"stock_code": code}}, source="backfill")
+
+    monkeypatch.delenv("POOL_BAR_PRIORITY_ENABLED", raising=False)
+    monkeypatch.delenv("POOL_BAR_PRIORITY_MIN_COVERAGE", raising=False)
+    status = pool.pool_stats()["bar_priority"]
+    # auto 模式的判定规则：覆盖率 ≥ 阈值就开（不写死覆盖率数值，免受模块级共享库/缓存影响）
+    assert status["mode"] == "auto"
+    assert status["enabled"] == (status["coverage_pct"] >= status["threshold_pct"])
+    assert pool.bar_priority_enabled() == status["enabled"]
+
+    monkeypatch.setenv("POOL_BAR_PRIORITY_ENABLED", "0")
+    assert pool.bar_priority_status()["enabled"] is False     # env 显式关优先
+    monkeypatch.setenv("POOL_BAR_PRIORITY_ENABLED", "1")
+    monkeypatch.setenv("POOL_BAR_PRIORITY_MIN_COVERAGE", "90")
+    assert pool.bar_priority_status()["enabled"] is True      # env 显式开优先于阈值
+
+    monkeypatch.delenv("POOL_BAR_PRIORITY_ENABLED")
+    # 阈值抬到不可能满足（注意：覆盖率可能 >100%——模块级共享库里 total 能超过被种下的 universe）
+    monkeypatch.setenv("POOL_BAR_PRIORITY_MIN_COVERAGE", "100000")
+    assert pool.bar_priority_status()["enabled"] is False
+
+
+def test_import_pool_report_into_account_history(pool_db):
+    """① 一键把池里那份落成本账户历史：字段齐、策略点位带过来、同一条池报告导入幂等。"""
+    payload = {
+        "meta": {
+            "stock_code": "600601",
+            "stock_name": "测试票",
+            "report_type": "full",
+            "pool_source_record_id": 88,
+        },
+        "summary": {
+            "sentiment_score": 66,
+            "operation_advice": "观望",
+            "trend_prediction": "震荡偏强",
+            "analysis_summary": "缩量回踩，等确认",
+            "action": "watch",
+            "action_label": "观望",
+        },
+        "strategy": {"ideal_buy": "10.5", "stop_loss": "9.8"},
+    }
+    rid1 = pool_db.import_pool_analysis_to_history(
+        "600601", payload, pool_id=42, pool_generated_at="2026-10-17T01:00:00"
+    )
+    assert rid1 > 0
+    rid2 = pool_db.import_pool_analysis_to_history(
+        "600601", payload, pool_id=42, pool_generated_at="2026-10-17T01:00:00"
+    )
+    assert rid2 == rid1                      # 幂等：同一份池报告不重复落库
+
+    with pool_db.get_session() as session:
+        row = session.query(AnalysisHistory).filter(AnalysisHistory.id == rid1).one()
+        assert row.code == "600601"
+        assert row.name == "测试票"
+        assert row.report_type == "full"
+        assert row.sentiment_score == 66
+        assert row.operation_advice == "观望"
+        assert row.ideal_buy == 10.5 and row.stop_loss == 9.8     # 策略点位带过来
+        assert row.query_id == "pool-import-42"
+        raw = json.loads(row.raw_result or "{}")
+        assert raw["pool_source_record_id"] == 88                 # 可追溯：这份是从池里哪条来的
+        assert raw["pool_generated_at"] == "2026-10-17T01:00:00"
 
 
 def test_backfill_moves_existing_reports_into_pool(monkeypatch, pool_db):
@@ -441,4 +641,52 @@ def test_pool_stats_reports_coverage(tmp_path, monkeypatch, pool_db):
     stats = pool.pool_stats()
     assert stats["universe_size"] == 4
     assert stats["total"] == before["total"] + 1
-    assert stats["coverage_pct"] == round(stats["total"] / 4 * 100, 1)
+    # 分子是"能与候选池对上"的池内只数，不是池表行数（后者会把同类重复行/后缀行算进去）
+    assert stats["coverage_pct"] == round(stats["matched_total"] / 4 * 100, 1)
+    assert stats["matched_total"] <= stats["distinct_total"] <= stats["total"]
+
+
+def test_pool_lookup_normalizes_exchange_suffix(pool_db):
+    """池里存 ``000333.SZ`` 这种历史回填代码时，裸码查询也要能命中（反之亦然）。"""
+    assert pool_db.upsert_pool_analysis("000333.SZ", {"meta": {"stock_code": "000333.SZ"}},
+                                        source="backfill")
+    assert pool_db.upsert_pool_analysis("000423", {"meta": {"stock_code": "000423"}},
+                                        source="backfill")
+
+    suffixed = pool.get_pool_report("000333")             # 裸码 → 带后缀的行
+    assert suffixed is not None and suffixed["stock_code"] == "000333.SZ"
+    bare = pool.get_pool_report("000423.SZ")              # 带后缀 → 裸码的行
+    assert bare is not None and bare["stock_code"] == "000423"
+    assert pool.get_pool_report("000333.SZ") is not None  # 精确匹配仍优先
+    assert pool.get_pool_report("601398") is None         # 真没有的仍然返回 None
+
+
+def test_coverage_ignores_suffix_duplicates_and_out_of_sample(tmp_path, monkeypatch, pool_db):
+    """覆盖率不虚高：后缀重复行只算一只，样本外的票不计入分子。"""
+    _seeded_ledger(tmp_path, monkeypatch, ["600011", "600012"])
+    pool_db.upsert_pool_analysis("600011", {"meta": {}}, source="backfill")
+    pool_db.upsert_pool_analysis("600011.SZ", {"meta": {}}, source="backfill")   # 同一只的重复行
+    pool_db.upsert_pool_analysis("399001", {"meta": {}}, source="backfill")      # 样本外
+
+    keys = pool_db.pool_analysis_code_keys()
+    assert {"600011", "399001"} <= set(keys)
+    assert keys.count("600011") == 1                       # 去后缀后只剩一个
+    assert pool_db.pool_analysis_stats()["total"] > len(keys)   # 行数 > 只数（有重复行）
+
+    coverage = pool.pool_stats()
+    assert coverage["matched_total"] == 1                  # 只有 600011 落在候选池里
+    assert coverage["outside_sample"] == len(keys) - 1
+    assert coverage["coverage_pct"] == round(1 / 2 * 100, 1)
+
+
+def test_stale_codes_recognize_suffixed_pool_rows(pool_db):
+    """预热新鲜度按 ``pool_code_key`` 归一：池里是 ``000333.SZ`` 时，裸码不该被当成"池里没有"。
+
+    不归一的话每天会重复补跑这 52 只，还会在池里多写一条裸码行（池表重复行的来源）。
+    """
+    assert pool_db.upsert_pool_analysis("000333.SZ", {"meta": {}}, source="backfill")
+
+    assert pool_db.pool_analysis_stale_codes(["000333"], 12) == []       # 刚写过 → 不补
+    assert pool_db.pool_analysis_stale_codes(["000333", "000999"], 12) == ["000999"]  # 没写过的照补
+    # 过期（0 小时）时必须补：新鲜度判定本身不能被归一"顺带放行"
+    assert pool_db.pool_analysis_stale_codes(["000333"], 0) == ["000333"]

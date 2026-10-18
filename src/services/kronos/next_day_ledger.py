@@ -51,23 +51,54 @@ from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger("KronosNextDayLedger")
 
+
+def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, value))
+
+
+def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> float:
+    try:
+        value = float(os.getenv(name, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+    if value != value:
+        return default
+    return max(minimum, min(maximum, value))
+
+
 # 保留天数（「最多一月」）与台账文件路径，均可用环境变量覆盖。
-_LEDGER_KEEP_DAYS = int(os.getenv("KRONOS_NEXT_DAY_LEDGER_DAYS", "30") or 30)
+_LEDGER_KEEP_DAYS = _env_int("KRONOS_NEXT_DAY_LEDGER_DAYS", 30, minimum=1, maximum=3650)
 
 # ── 收盘后自动回测的定级阈值（收盘价相对偏离绝对值，%）───────────────────────
 # 精准 / 标准 / 偏离 / 错误 四档；方向反转（预测涨实际跌，或反之）一律判「错误」。
 # 阈值取自实盘精度基线：验收 MAPE ≈ 2.2%，故 1% 内算精准、2.5% 内算标准。
-_GRADE_EXACT_PCT = float(os.getenv("KRONOS_NEXT_DAY_GRADE_EXACT_PCT", "1.0") or 1.0)
-_GRADE_NORMAL_PCT = float(os.getenv("KRONOS_NEXT_DAY_GRADE_NORMAL_PCT", "2.5") or 2.5)
-_GRADE_DEVIATED_PCT = float(os.getenv("KRONOS_NEXT_DAY_GRADE_DEVIATED_PCT", "5.0") or 5.0)
+_GRADE_EXACT_PCT = _env_float(
+    "KRONOS_NEXT_DAY_GRADE_EXACT_PCT", 1.0, minimum=0.0, maximum=100.0
+)
+_GRADE_NORMAL_PCT = _env_float(
+    "KRONOS_NEXT_DAY_GRADE_NORMAL_PCT", 2.5, minimum=0.0, maximum=100.0
+)
+_GRADE_DEVIATED_PCT = _env_float(
+    "KRONOS_NEXT_DAY_GRADE_DEVIATED_PCT", 5.0, minimum=0.0, maximum=100.0
+)
 
 # 自动回测窗口：仓库在 15:35 增量刷新、18:30 重试，故默认 18:40 之后跑。
-_BACKTEST_START_MINUTE = int(os.getenv("KRONOS_NEXT_DAY_BACKTEST_START_MINUTE", "1120") or 1120)
-_BACKTEST_INTERVAL_SECONDS = int(os.getenv("KRONOS_NEXT_DAY_BACKTEST_INTERVAL_SECONDS", "300") or 300)
+_BACKTEST_START_MINUTE = _env_int(
+    "KRONOS_NEXT_DAY_BACKTEST_START_MINUTE", 1120, minimum=0, maximum=1439
+)
+_BACKTEST_INTERVAL_SECONDS = _env_int(
+    "KRONOS_NEXT_DAY_BACKTEST_INTERVAL_SECONDS", 300, minimum=5, maximum=86400
+)
 # 回测前置检查：仓库里「最近一个已收盘交易日」的日线行数低于该值即视为**尚未刷新**，
 # 此时回填只能逐只走行情快照（慢且要反复打行情源），还会把「取不到当日 bar」误记成留白，
 # 故整轮回测延后重试（不写 last_backtest_date）。默认 1000 行 ≈ 全市场 1/5。
-_BACKTEST_MIN_BARS = int(os.getenv("KRONOS_NEXT_DAY_BACKTEST_MIN_BARS", "1000") or 1000)
+_BACKTEST_MIN_BARS = _env_int(
+    "KRONOS_NEXT_DAY_BACKTEST_MIN_BARS", 1000, minimum=0, maximum=100000
+)
 
 # ── 当日真实四价：本地仓库缺 bar 时的行情快照兜底 ───────────────────────────────
 # 仓库（data/warehouse.duckdb）要等盘后增量刷新才落当日 K 线；一旦全市场刷新被上游限流/风控
@@ -81,16 +112,16 @@ _LIVE_ACTUAL_ENABLED = str(os.getenv("KRONOS_NEXT_DAY_LIVE_ACTUAL", "1")).strip(
     "no",
     "off",
 )
-_LIVE_ACTUAL_CACHE_SECONDS = int(
-    os.getenv("KRONOS_NEXT_DAY_LIVE_ACTUAL_CACHE_SECONDS", "600") or 600
+_LIVE_ACTUAL_CACHE_SECONDS = _env_int(
+    "KRONOS_NEXT_DAY_LIVE_ACTUAL_CACHE_SECONDS", 600, minimum=0, maximum=86400
 )
 # 回填一轮就是几十上百条，快照取数之间留最小间隔，别再自己把行情源打到冷却。
-_LIVE_ACTUAL_MIN_INTERVAL_SECONDS = float(
-    os.getenv("KRONOS_NEXT_DAY_LIVE_ACTUAL_MIN_INTERVAL_SECONDS", "0.15") or 0
+_LIVE_ACTUAL_MIN_INTERVAL_SECONDS = _env_float(
+    "KRONOS_NEXT_DAY_LIVE_ACTUAL_MIN_INTERVAL_SECONDS", 0.15, minimum=0.0, maximum=10.0
 )
 # 缓存条目上限：越过就顺手清掉过期的，长驻进程不会按天无限堆。
-_LIVE_ACTUAL_CACHE_MAX_ENTRIES = int(
-    os.getenv("KRONOS_NEXT_DAY_LIVE_ACTUAL_CACHE_MAX_ENTRIES", "2000") or 2000
+_LIVE_ACTUAL_CACHE_MAX_ENTRIES = _env_int(
+    "KRONOS_NEXT_DAY_LIVE_ACTUAL_CACHE_MAX_ENTRIES", 2000, minimum=1, maximum=100000
 )
 _live_actual_cache: Dict[str, tuple] = {}
 _live_actual_lock = threading.Lock()
@@ -265,6 +296,30 @@ def _iso_day(value: Any) -> Optional[str]:
     return text[:10]
 
 
+def _record_time(value: Any = None) -> datetime:
+    """Return a local naive timestamp for ledger writes.
+
+    ``now`` is injectable so historical fixtures do not depend on the wall clock.
+    Aware datetimes are normalized to Asia/Shanghai before the date guard runs.
+    """
+    if value is None:
+        return datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
+    if isinstance(value, datetime):
+        dt = value
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
+        return dt
+    if isinstance(value, date):
+        return datetime.combine(value, datetime.min.time())
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
+        return parsed
+    except (TypeError, ValueError):
+        return datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
+
+
 def _round(value: Any, digits: int = 3) -> Optional[float]:
     try:
         f = float(value)
@@ -309,7 +364,8 @@ def record_forecast(
     # 目标 10-09 本身自洽，但它是**在目标日过去之后**才写进来的（疑似 monkeypatch 历史数据
     # 重跑）。这类回溯行永远核不了、还会按「真实预测」污染精度统计与定级分布。
     # `now` 可注入，供测试写历史样本。
-    write_day = _iso_day(now) or datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    record_time = _record_time(now)
+    write_day = record_time.date().isoformat()
     if target < write_day:
         logger.warning(
             "[NDL] 拒绝写入时间倒挂记录 %s：目标日 %s 早于写入日 %s（台账只记下一交易日预测）",
@@ -345,13 +401,13 @@ def record_forecast(
             return None
         return round(anchor_close + (v - anchor_close) / fallback_k, 3)
 
-    now = datetime.now().isoformat(timespec="seconds")
+    predicted_at = record_time.isoformat(timespec="seconds")
     row = (
         code,
         stock_name,
         anchor_day,
         target,
-        now,
+        predicted_at,
         market,
         anchor_close,
         float(NEXT_DAY_SHRINK),
@@ -399,7 +455,7 @@ def record_forecast(
             int(summary["next_day_sample_band_n"])
             if summary.get("next_day_sample_band_n") is not None else None
         ),
-        now,
+        predicted_at,
     )
 
     conn = _connect()

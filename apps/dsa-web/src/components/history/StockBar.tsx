@@ -145,6 +145,10 @@ interface StockBarProps {
   onSelectAlertLog?: (log: AlertLogItem) => void;
   /** 点击预警浮窗个股：直达该股控制台详情（未分析则先触发深度分析） */
   onOpenStockConsole?: (code: string) => void;
+  /** 「池↻更新」：一键把池里那份落成本账户历史（2026-10-17 用户诉求 ①） */
+  onImportPoolNewer?: (code: string) => void;
+  /** 正在跑分析的票 → 进度（0~100）：卡面上直接给进度（2026-10-17 用户诉求 ①） */
+  taskProgressByCode?: Map<string, number>;
   isDeleting?: boolean;
   className?: string;
 }
@@ -166,6 +170,8 @@ export const StockBar: React.FC<StockBarProps> = ({
   onAddStock,
   onSelectAlertLog,
   onOpenStockConsole,
+  onImportPoolNewer,
+  taskProgressByCode,
   isDeleting = false,
   className = '',
 }) => {
@@ -349,13 +355,15 @@ export const StockBar: React.FC<StockBarProps> = ({
   }, [todayScreening]);
 
   const realTimeCodes = useMemo(() =>
-    [
-      ...new Set([
-        ...items.map((item) => item.stockCode),
-        ...todayRecommendStocks.map((stock) => stock.code),
-        ...customScreenStocks.map((stock) => stock.code),
-      ]),
-    ].filter((code) => code && !isMarketReview(code)),
+    Array.from(new Set([
+      ...items.map((item) => item.stockCode),
+      ...todayRecommendStocks.map((stock) => stock.code),
+      ...customScreenStocks.map((stock) => stock.code),
+    ]))
+      .filter((code) => code && !isMarketReview(code))
+      // 排序后再进 key：点开一只票会把它挪到个股栏最前，顺序变了不代表数据变了
+      // （否则每点一次都要重拉 engine-signals / quotes / 评估三件套，2026-10-17）
+      .sort(),
     [items, todayRecommendStocks, customScreenStocks, isMarketReview],
   );
   const { quotes, isLoading: isQuotesLoading } = useRealtimeQuotesBatch(realTimeCodes);
@@ -719,7 +727,8 @@ export const StockBar: React.FC<StockBarProps> = ({
   // ── 个股价值时效评估数据源（先于排序，供价值视角排序使用） ──────
   // 只用个股栏代码（items.stockCode）作为 key，不混入推荐/扫描股，避免 SWR key 不稳定
   const barStockCodes = useMemo(
-    () => items.map((i) => i.stockCode).filter((c) => !isMarketReview(c)),
+    // 排序 + 去重：顺序变化（点开的票被顶到最前）不应该让三个批量接口整批重取
+    () => Array.from(new Set(items.map((i) => i.stockCode).filter((c) => c && !isMarketReview(c)))).sort(),
     [items, isMarketReview],
   );
   const assessmentCodesKey = barStockCodes.join(',');
@@ -1237,6 +1246,8 @@ export const StockBar: React.FC<StockBarProps> = ({
           indicators={indicatorsByCode.get(code) ?? null}
           categoryTag={categoryTags[code] || null}
           youziSignal={youziByCode.get(code) || null}
+          onImportPoolNewer={onImportPoolNewer}
+          taskProgress={taskProgressByCode?.get(code) ?? null}
           categories={categories}
           onCategoryChanged={(newTag) => {
             setCategoryTags((prev) => ({ ...prev, [newTag.stock_code]: newTag }));
@@ -1269,6 +1280,8 @@ export const StockBar: React.FC<StockBarProps> = ({
     indicatorsByCode,
     categoryTags,
     youziByCode,
+    onImportPoolNewer,
+    taskProgressByCode,
     categories,
     fetchCategoryData,
   ]);

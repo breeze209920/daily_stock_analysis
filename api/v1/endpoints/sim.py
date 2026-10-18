@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """量化模拟交易 API（``/api/v1/sim``）。
 
 覆盖：资金账户与出入金、人工下单/撤单、持仓与成交、绩效与净值、
@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Optional
+
+from src.utils.simple_ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +79,7 @@ from src.sim_trading.universe import (
     four_price_rank_meta,
     risk_limits,
     select_candidates,
+    select_candidates_cached,
     snapshot_meta,
 )
 
@@ -414,8 +417,10 @@ def _auto_status(account_id: int, user_id: int) -> dict:
         "entry_policy": entry_policy,
         "exit_policy": exit_policy,
         "t0": _t0_overview(account_id, user_id),
+        # 展示型字段必须走"只读缓存"版：冷缓存直接返回 [] 并在后台单飞刷新。
+        # 原先进程刚起时这里会同步跑一遍隔日预测（实测 116s），一次首屏就把执行器占满。
         "candidates": [] if configured else _attach_composite_to_candidates(
-            select_candidates(limit=universe_size, four_price_align=align_on, **limits)
+            select_candidates_cached(limit=universe_size, four_price_align=align_on, **limits)
         ),
         "snapshot": snapshot_meta(),
         "composite_meta": _composite_meta(),
@@ -473,21 +478,36 @@ def _t0_overview(account_id: int, user_id: int) -> dict:
     return {"config": t0_params(params), "stats": stats}
 
 
+# /account/auto 是首屏必调的状态接口，但内部要跑榜单聚合 + 候选精选（秒级到分钟级）。
+# 15 秒内复用同一份结果；start/stop/config 修改时主动失效。
+_AUTO_STATUS_CACHE = TTLCache(ttl_seconds=30, max_entries=64)
+
 @router.get("/account/auto", response_model=SimAutoStatusResponse)
-async def get_auto_status(actor=Depends(require_platform_user)) -> SimAutoStatusResponse:
+def get_auto_status(actor=Depends(require_platform_user)) -> SimAutoStatusResponse:
+    # 同步端点：_auto_status 里是台账聚合 + 候选精选 + T+0 统计（秒级），
+    # 写成 async def 会把这些活全部压到事件循环上，一次刷新就能把 /health 拖死
+    # （2026-10-17 py-spy 实测：/sim/account/auto 卡住整个 API）。
+    # 交给 FastAPI 的线程池执行，事件循环只负责调度。
     try:
-        account = SimAccountService().ensure_account(user_id=int(actor.id))
-        return SimAutoStatusResponse(**_auto_status(int(account["id"]), int(actor.id)))
+        user_id = int(actor.id)
+        cached = _AUTO_STATUS_CACHE.get(user_id)
+        if cached is not None:
+            return SimAutoStatusResponse(**cached)
+        account = SimAccountService().ensure_account(user_id=user_id)
+        payload = _auto_status(int(account["id"]), user_id)
+        _AUTO_STATUS_CACHE.set(user_id, payload)
+        return SimAutoStatusResponse(**payload)
     except SimAccountError as exc:
         _raise(exc)
         raise
 
 
 @router.patch("/account/auto/config", response_model=SimAutoStatusResponse)
-async def update_auto_config(
+def update_auto_config(
     body: SimAutoConfigRequest, actor=Depends(require_platform_user)
 ) -> SimAutoStatusResponse:
     try:
+        _AUTO_STATUS_CACHE.delete(int(actor.id))
         account = SimAccountService().ensure_account(user_id=int(actor.id))
         _upsert_auto_config(int(account["id"]), int(actor.id), body)
         return SimAutoStatusResponse(**_auto_status(int(account["id"]), int(actor.id)))
@@ -497,7 +517,7 @@ async def update_auto_config(
 
 
 @router.post("/account/auto/start", response_model=SimAutoStatusResponse)
-async def start_auto(
+def start_auto(
     body: Optional[SimAutoConfigRequest] = None,
     actor=Depends(require_platform_user),
 ) -> SimAutoStatusResponse:
@@ -523,6 +543,7 @@ async def start_auto(
         scheduler = get_sim_scheduler()
         if scheduler is not None:
             scheduler.trigger_now(account_id)
+        _AUTO_STATUS_CACHE.delete(user_id)
         return SimAutoStatusResponse(**_auto_status(account_id, user_id))
     except SimAccountError as exc:
         _raise(exc)
@@ -530,7 +551,7 @@ async def start_auto(
 
 
 @router.post("/account/auto/stop", response_model=SimAutoStatusResponse)
-async def stop_auto(actor=Depends(require_platform_user)) -> SimAutoStatusResponse:
+def stop_auto(actor=Depends(require_platform_user)) -> SimAutoStatusResponse:
     try:
         user_id = int(actor.id)
         account = SimAccountService().ensure_account(user_id=user_id)
@@ -546,6 +567,7 @@ async def stop_auto(actor=Depends(require_platform_user)) -> SimAutoStatusRespon
         SimAccountService().set_auto_enabled(
             account_id=account_id, user_id=user_id, enabled=False
         )
+        _AUTO_STATUS_CACHE.delete(user_id)
         return SimAutoStatusResponse(**_auto_status(account_id, user_id))
     except SimAccountError as exc:
         _raise(exc)

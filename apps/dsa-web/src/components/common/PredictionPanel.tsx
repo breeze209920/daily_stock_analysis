@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import useSWR from 'swr';
-import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown, Info, ShieldCheck, ShieldAlert, Ban, Target } from 'lucide-react';
+import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown, Info, ShieldCheck, ShieldAlert, Ban, Target, Sparkles } from 'lucide-react';
 import { analysisApi } from '../../api/analysis';
 import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import { jiayiScoreApi } from '../../api/jiayiScore';
@@ -285,14 +285,14 @@ const MetricCard: React.FC<{
   className?: string;
 }> = ({ label, value, sub, tag, className = '' }) => (
   <div
-    className={`rounded-xl border p-3.5 text-center flex flex-col justify-center transition-all duration-200 hover:shadow-sm ${className}`}
+    className={`flex min-w-0 flex-col justify-center px-2.5 py-2 text-center transition-colors duration-200 hover:bg-hover/20 ${className}`}
   >
-    <div className="text-caption text-muted-text mb-1.5 font-medium tracking-wide flex items-center justify-center gap-1.5">
+    <div className="mb-1 flex items-center justify-center gap-1 text-[10px] font-medium tracking-wide text-muted-text">
       <span>{label}</span>
       {tag ? <DataTag kind={tag} /> : null}
     </div>
-    <div className="text-lg font-bold font-mono animate-count-up">{value}</div>
-    {sub ? <div className="mt-1 text-[10px] text-muted-text/80 font-mono">{sub}</div> : null}
+    <div className="animate-count-up font-mono text-sm font-bold">{value}</div>
+    {sub ? <div className="mt-0.5 truncate font-mono text-[9px] text-muted-text/80">{sub}</div> : null}
   </div>
 );
 
@@ -476,6 +476,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
   // 用于丢弃过期响应的请求序号（解决竞态：慢请求后返回覆盖快请求结果）
   const requestGenRef = useRef(0);
+  const retryTimerRef = useRef<number | null>(null);
   // 上一个 stockCode，用于在 stockCode 变化时清空旧数据（避免旧股 K 线/摘要/分时残留）
   const prevStockCodeRef = useRef<string | null>(null);
   // 保存最新 params 的 ref，供不随 params 更新的闭包读取最新值
@@ -483,6 +484,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   useEffect(() => { paramsRef.current = params; }, [params]);
   // MA5 策略快照最新值（供 fetchPrediction 透传后端协调注入；避免 useCallback 闭包旧值）
   const strategyRef = useRef<MA5StrategyResult | null>(null);
+  const fetchPredictionRef = useRef<(predLen?: number, isBackground?: boolean, retryCount?: number) => Promise<void>>(
+    async () => undefined,
+  );
 
   // 实时行情 Hook：非历史快照时才启用轮询
   const isHistoricalSnapshot = React.useMemo(() => {
@@ -672,7 +676,11 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         const errMsg = result.error || '获取预测失败，请检查股票代码或稍后重试';
         if (isBackground && retryCount < 3) {
           setError(`数据更新失败，正在尝试重新连接 (${retryCount + 1}/3)...`);
-          setTimeout(() => void fetchPrediction(predLen, true, retryCount + 1), 3000);
+          if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+          retryTimerRef.current = window.setTimeout(
+            () => void fetchPredictionRef.current(predLen, true, retryCount + 1),
+            3000,
+          );
           return;
         }
         setError(errMsg);
@@ -686,7 +694,11 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       const errMsg = err instanceof Error ? err.message : '网络错误，无法连接预测服务';
       if (isBackground && retryCount < 3) {
         setError(`网络异常，正在尝试重新连接 (${retryCount + 1}/3)...`);
-        setTimeout(() => void fetchPrediction(predLen, true, retryCount + 1), 3000);
+        if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = window.setTimeout(
+          () => void fetchPredictionRef.current(predLen, true, retryCount + 1),
+          3000,
+        );
         return;
       }
       setError(errMsg);
@@ -706,9 +718,21 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   }, [stockCode, onPriceUpdate, onForecastUpdate]);
 
   useEffect(() => {
+    fetchPredictionRef.current = fetchPrediction;
+  }, [fetchPrediction]);
+
+  useEffect(() => () => {
+    if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+  }, []);
+
+  useEffect(() => {
     // 切换个股：立即清空前一个股的状态，避免旧 K 线/摘要/分时数据与新股票信息粘连
     const prevCode = prevStockCodeRef.current;
     if (prevCode !== null && prevCode !== stockCode) {
+      if (retryTimerRef.current) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
       const cached = loadForecastCache<ForecastResponse>(stockCode, cacheScope);
       setData(cached);
       setAiJudgment(cached?.aiJudgment || null);
@@ -1196,7 +1220,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     return calcMA5Strategy(displayHistoricalData.map((d: any) => ({ ...d, date: d.date || d.time })) as any);
   }, [selectedPeriod, displayHistoricalData]);
   // 同步最新策略到 ref，供后台刷新请求透传后端协调注入
-  strategyRef.current = strategy;
+  useEffect(() => {
+    strategyRef.current = strategy;
+  }, [strategy]);
 
   // 量化信号矩阵入参：派生数组引用稳定化，配合 QuantSignalMatrix 的 React.memo
   // 避免父组件每次重渲染都新建数组、触发 4 次全量指标重算
@@ -1348,12 +1374,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   };
 
   return (
-    <div className="mt-6 rounded-xl border border-border bg-card overflow-hidden animate-slide-in-up">
+    <div className="mt-2 overflow-hidden rounded-lg border border-border/60 bg-card/72 animate-slide-in-up">
 
       {/* ── 标题栏 ──────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-5 py-2.5 sm:py-3 border-b border-border bg-card/50">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/50 bg-card/50 px-3 py-2">
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0 min-w-0">
-          <span className="text-label sm:text-sm font-semibold text-foreground tracking-wide whitespace-nowrap">
+          <span className="whitespace-nowrap text-xs font-semibold tracking-wide text-foreground sm:text-sm">
             甲乙分析 K线未来 {params.predLen} 个交易日预测
           </span>
           {data && (
@@ -1644,7 +1670,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
       {/* ── 错误提示 ──────────────────────────────────── */}
       {error && (
-        <div className="px-5 py-3">
+        <div className="px-3 py-2">
           <InlineAlert variant="danger" message={error} />
         </div>
       )}
@@ -1652,16 +1678,16 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       {/* ── 摘要卡片（涨跌渐变背景） ──────────────────── */}
       {summary && (
         <>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 px-5 py-4 border-b border-border bg-background/20">
+        <div className="grid grid-cols-2 overflow-hidden border-b border-border/50 bg-background/20 md:grid-cols-5">
           <div
-            className="rounded-xl border p-3.5 text-center flex flex-col justify-center transition-all duration-200 hover:shadow-sm border-border/50 bg-card/50"
+            className="flex min-w-0 flex-col justify-center border-b border-r border-border/35 px-2.5 py-2 text-center md:border-b-0"
           >
-            <div className="text-caption text-muted-text mb-1.5 font-medium tracking-wide flex items-center justify-center gap-1.5">
+            <div className="mb-1 flex items-center justify-center gap-1 text-[10px] font-medium tracking-wide text-muted-text">
               <span>当前收盘</span>
               <DataTag kind="realtime" />
             </div>
             <div
-              className="text-lg font-bold font-mono animate-count-up"
+              className="animate-count-up font-mono text-sm font-bold"
               style={currentChangePct !== undefined && currentChangePct !== null
                 ? { color: currentChangePct > 0 ? 'var(--home-price-up)' : currentChangePct < 0 ? 'var(--home-price-down)' : undefined }
                 : undefined
@@ -1669,7 +1695,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             >
               {currentPrice?.toFixed(2) ?? '--'}
               {currentChangePct !== undefined && currentChangePct !== null && (
-                <span className="ml-1 text-xs font-medium">
+                <span className="ml-1 text-[10px] font-medium">
                   ({currentChangePct >= 0 ? '+' : ''}{currentChangePct.toFixed(2)}%)
                 </span>
               )}
@@ -1696,21 +1722,21 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             label="多空比"
             tag="forecast"
             value={`${summary.upDays ?? '--'}阳 / ${summary.downDays ?? '--'}阴`}
-            className="border-border/50 bg-card/50"
+            className="text-secondary-text"
           />
           <MetricCard
             label="置信度"
             tag="forecast"
             value={summary.confidence != null ? `${summary.confidence}%` : '--'}
-            className="border-border/50 bg-card/50"
+            className=""
           />
         </div>
 
         {/* ── 交易决策条：短线动作 / 长线方向 / 入场状态 / 预测高低 ── */}
         {/* 四格等宽等高；长口径说明移出第 4 格做共用脚注（原先单格 4 行小字把整行撑高、第 4 列明显更挤） */}
-        <div className="grid grid-cols-2 items-stretch gap-2 border-b border-border bg-background/30 px-4 py-2.5 md:grid-cols-4">
+        <div className="grid grid-cols-2 items-stretch gap-1.5 border-b border-border/50 bg-background/30 px-3 py-2 md:grid-cols-4">
           {/* 短线动作：原 next_day_action（逢低买入/逢高抛出）已下线——1 日回测显示其方向相反 */}
-          <div className="flex min-w-0 flex-col justify-center rounded-lg border border-border/50 bg-card/50 p-2.5">
+          <div className="flex min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 p-2">
             <div className="text-caption text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
               <span>短线动作</span>
               <DataTag kind="forecast" />
@@ -1735,7 +1761,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 ? { label: '趋势看空', cls: 'text-green-500', icon: <TrendingDown className="h-4 w-4" /> }
                 : { label: '区间震荡', cls: 'text-gray-400', icon: <Info className="h-4 w-4" /> };
             return (
-              <div className="flex min-w-0 flex-col justify-center rounded-lg border border-border/50 bg-card/50 p-2.5">
+              <div className="flex min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 p-2">
                 <div className="text-caption text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
                   <span>{`长线方向（${params.predLen}日）`}</span>
                   <DataTag kind="forecast" />
@@ -1763,7 +1789,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                   ? { label: '禁止入场', cls: 'border-red-500/30 bg-red-500/10 text-red-500', icon: <Ban className="h-4 w-4" /> }
                   : { label: '数据不足', cls: 'border-gray-500/30 bg-gray-500/10 text-gray-400', icon: <Info className="h-4 w-4" /> };
             return (
-              <div className="flex min-w-0 flex-col justify-center rounded-lg border border-border/50 bg-card/50 p-2.5">
+              <div className="flex min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 p-2">
                 <div className="text-caption text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
                   <span>入场状态</span>
                   <DataTag kind="realtime" />
@@ -1782,7 +1808,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           {(() => {
             const horizonDays = resolveHorizonDays(params.predLen);
             return (
-              <div className="flex min-w-0 flex-col justify-center rounded-lg border border-border/50 bg-card/50 p-2.5">
+              <div className="flex min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 p-2">
                 <div className="mb-1 flex flex-wrap items-center gap-1 text-caption font-medium tracking-wide text-muted-text">
                   <Target className="h-3 w-3" /> <span>预测最高 / 最低</span>
                   <span className="rounded-full border border-border/40 bg-background/60 px-1.5 py-px text-[10px] font-bold text-muted-text">
@@ -1826,7 +1852,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         {showAdv && summary?.horizonForecasts && Object.keys(summary.horizonForecasts).length > 0 && (
           <div
             data-testid="prediction-horizon-calibration"
-            className="px-5 py-4 border-b border-border bg-background/10"
+            className="border-b border-border/50 bg-background/10 px-3 py-2.5"
           >
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-foreground">周期校准与证据分解</div>
@@ -1915,50 +1941,71 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         <QuantSignalMatrix data={signalMatrixData} />
       )}
 
-      {projection.summary && (
-        <KronosNextDayProjection
-          summary={projection.summary}
-          nextTradingDate={projection.nextTradingDate}
-          asOfDate={projection.asOfDate}
-          generatedAt={projection.generatedAt}
-          stockCode={stockCode}
-          todayPrediction={todayPrediction}
-          todayPredictionLabel={
-            todayPrediction
-              ? (todayPrediction.source === 'panel' ? 'Kronos 面板' : '本地引擎')
-              : undefined
-          }
-          sourceBadge={
-            projection.synced
-              ? '四价与列表页同源 · 评分快照'
-              // 未命中面板快照时这张卡就是 Kronos 模型自己的四价；引擎降级不冒充 Kronos，
-              // 留空由面板标题栏的档位徽标说明。
-              : liveForecastIsKronos
-                ? 'Kronos 模型'
-                : undefined
-          }
-          className="mx-5 mb-4"
-        />
+      {(projection.summary || jiayiScoreItem || aiJudgment) && (
+        <div className="grid gap-2 border-b border-border/50 bg-background/15 px-3 py-2 xl:grid-cols-[minmax(0,1.18fr)_minmax(280px,0.82fr)]">
+          <div className="min-w-0">
+            {projection.summary ? (
+              <KronosNextDayProjection
+                summary={projection.summary}
+                nextTradingDate={projection.nextTradingDate}
+                asOfDate={projection.asOfDate}
+                generatedAt={projection.generatedAt}
+                stockCode={stockCode}
+                todayPrediction={todayPrediction}
+                todayPredictionLabel={
+                  todayPrediction
+                    ? (todayPrediction.source === 'panel' ? 'Kronos 面板' : '本地引擎')
+                    : undefined
+                }
+                sourceBadge={
+                  projection.synced
+                    ? '四价与列表页同源 · 评分快照'
+                    : liveForecastIsKronos
+                      ? 'Kronos 模型'
+                      : undefined
+                }
+                compact
+              />
+            ) : null}
+          </div>
+          <div className="min-w-0 space-y-2">
+            <JiayiScoreCard
+              item={jiayiScoreItem}
+              generatedAt={scoreLookup?.meta?.generatedAt ?? null}
+              kronosPrediction={scoreKronosPrediction}
+            />
+            {aiJudgment ? (
+              <div
+                data-testid="ai-trend-judgment"
+                className="rounded-lg border border-accent/25 bg-accent/5 px-3 py-2"
+              >
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-accent" />
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
+                    AI 综合趋势判定
+                  </span>
+                </div>
+                <p className="mt-1 max-h-28 overflow-y-auto whitespace-pre-wrap text-[11px] leading-5 text-foreground/85">
+                  {aiJudgment}
+                </p>
+              </div>
+            ) : null}
+          </div>
+        </div>
       )}
-
-      {/* ── 甲乙综合评分（与上方 K 线预测同源，含预测四价口径标注） ── */}
-      <JiayiScoreCard
-        item={jiayiScoreItem}
-        generatedAt={scoreLookup?.meta?.generatedAt ?? null}
-        kronosPrediction={scoreKronosPrediction}
-        className="mx-5 mb-4"
-      />
 
       {/* ── 近一月「预测 vs 实际」偏离对照（不可修改台账） ────────── */}
       {/* 只显示当前浏览个股的台账：全市场数据仍完整留存，这里按 stockCode 过滤，
           避免个股越看越多、列表越撑越高（面板不再被全市场记录堆长）。 */}
-      <NextDayForecastHistory code={stockCode} className="mx-5 mb-4" />
+      <div className="border-b border-border/50 bg-background/15 px-3 py-2">
+        <NextDayForecastHistory code={stockCode} />
+      </div>
 
       {/* ── K 线图区域 ─────────────────────────────────── */}
       {data?.historicalData && data.historicalData.length > 0 && (
         <>
           {isFullscreen ? renderFullscreenPortal() : (
-            <div className="relative px-4 pt-4 pb-2">
+            <div className="relative px-3 pb-2 pt-2">
               {renderChartArea()}
             </div>
           )}
@@ -1967,7 +2014,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
       {/* ── T+0 系统分析面板（可折叠，与「做T」按钮联动） ── */}
       {showT0 && (
-        <div className="px-5 pt-4 pb-2 border-b border-border bg-background/20">
+        <div className="border-b border-border/50 bg-background/20 px-3 pb-2 pt-3">
           <div className="flex items-center gap-1.5 mb-3 text-primary font-semibold text-sm">
             <RefreshCw className="h-4 w-4" /> 做T系统分析
             <span className="text-[10px] font-normal text-muted-text">操盘纪律与日内高抛低吸细则</span>
@@ -2029,30 +2076,6 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               </div>
             </>
           )}
-        </div>
-      )}
-
-      {/* ── AI 综合趋势判定 ────────────────────────────── */}
-      {aiJudgment && (
-        <div className="px-5 pb-5">
-          <div className="rounded-xl bg-accent/5 border border-accent/20 p-4 relative overflow-hidden group">
-            <div className="absolute top-0 left-0 w-1 h-full bg-accent/60"></div>
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5 text-accent shrink-0">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
-              </div>
-              <div>
-                <h4 className="text-xs font-semibold text-accent uppercase tracking-wider mb-1.5 opacity-80">
-                  AI 综合趋势判定
-                </h4>
-                <p className="text-sm text-foreground leading-relaxed whitespace-pre-wrap">
-                  {aiJudgment}
-                </p>
-              </div>
-            </div>
-          </div>
         </div>
       )}
 

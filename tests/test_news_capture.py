@@ -228,6 +228,10 @@ def test_fetch_page_structured_parses_og_tags(monkeypatch):
             return None
 
     monkeypatch.setattr("httpx.get", lambda *a, **k: _Resp())
+    monkeypatch.setattr(
+        "src.stock_platform.news_capture._resolve_public_addresses",
+        lambda host, port: ("93.184.216.34",),
+    )
     data = fetch_page_structured("https://example.com/news/1")
     assert data["title"] == "茅台：批价企稳"
     assert data["description"] == "渠道反馈批价回升"
@@ -236,6 +240,41 @@ def test_fetch_page_structured_parses_og_tags(monkeypatch):
 
     with pytest.raises(ValueError):
         fetch_page_structured("ftp://example.com")
+
+
+def test_fetch_page_structured_blocks_non_public_and_redirected_targets(monkeypatch):
+    calls = []
+
+    class _Redirect:
+        status_code = 302
+        headers = {"location": "http://169.254.169.254/latest/meta-data/"}
+        url = "https://example.com/redirect"
+        text = ""
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+    def _resolve(host, port):
+        if host == "example.com":
+            return ("93.184.216.34",)
+        raise ValueError("网页地址指向非公网地址")
+
+    def _get(url, **kwargs):
+        calls.append((url, kwargs))
+        return _Redirect()
+
+    monkeypatch.setattr("src.stock_platform.news_capture._resolve_public_addresses", _resolve)
+    monkeypatch.setattr("httpx.get", _get)
+
+    with pytest.raises(ValueError, match="非公网地址"):
+        fetch_page_structured("http://127.0.0.1/admin")
+    assert calls == []
+
+    with pytest.raises(ValueError, match="非公网地址"):
+        fetch_page_structured("https://example.com/redirect")
+    assert len(calls) == 1
+    assert calls[0][1]["follow_redirects"] is False
 
 
 def test_news_capture_api_crud(tmp_path, monkeypatch):

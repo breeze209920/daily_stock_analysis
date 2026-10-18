@@ -70,40 +70,33 @@ function formatSigned(value: number, digits = 2): string {
   return `${value > 0 ? '+' : ''}${value.toFixed(digits)}%`;
 }
 
+/**
+ * 维度卡收紧（2026-10-17）：原来每维三行（标题/进度条/值+摘要），10 维铺满整屏。
+ * 现在一维一行：图标 + 名称 + 权重 + 分值 + 迷你条；值/摘要进 Tooltip。
+ */
 const DimensionBar: React.FC<{ item: OutlookDimension }> = ({ item }) => (
-  <div className="min-w-0">
-    <div className="flex items-center justify-between gap-2">
-      <span className="flex min-w-0 items-center gap-1.5 text-caption font-medium text-secondary-text">
-        <span className={IMPACT_CLASS[item.impact]}>{DIMENSION_ICONS[item.key]}</span>
-        <span className="truncate">{item.label}</span>
-        {/* 计权与否必须看得见：面板展示 10 维，但方向分只由计权维（按可用项归一化）决定 */}
-        <span
-          className={`shrink-0 rounded px-1 py-px text-[10px] font-bold ${
-            item.counted
-              ? 'bg-primary/10 text-primary'
-              : 'bg-border/40 text-muted-text'
-          }`}
-        >
-          {item.counted ? `权重 ${Math.round(item.weight * 100)}%` : '仅展示'}
-        </span>
+  <Tooltip
+    content={`${item.value}${item.available && item.summary ? ` · ${item.summary}` : ''}`}
+    className="block min-w-0"
+  >
+    <div className="flex min-w-0 items-center gap-1.5 rounded-md border border-border/35 bg-background/35 px-1.5 py-1">
+      <span className={`shrink-0 ${IMPACT_CLASS[item.impact]}`}>{DIMENSION_ICONS[item.key]}</span>
+      <span className="min-w-0 truncate text-[10px] font-medium text-secondary-text">{item.label}</span>
+      {/* 计权与否必须看得见：面板展示 10 维，但方向分只由计权维（按可用项归一化）决定 */}
+      <span className="shrink-0 text-[9px] text-muted-text">
+        {item.counted ? `${Math.round(item.weight * 100)}%` : '展示'}
       </span>
-      <span className={`font-mono text-caption font-bold ${IMPACT_CLASS[item.impact]}`}>
+      <span className={`ml-auto shrink-0 font-mono text-[11px] font-bold ${IMPACT_CLASS[item.impact]}`}>
         {item.score}
       </span>
+      <span className="h-1 w-7 shrink-0 overflow-hidden rounded-full bg-border/40">
+        <span
+          className={`block h-full rounded-full ${IMPACT_BG[item.impact]} ${!item.available ? 'opacity-35' : ''}`}
+          style={{ width: `${item.score}%` }}
+        />
+      </span>
     </div>
-    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-border/35">
-      <div
-        className={`h-full rounded-full ${IMPACT_BG[item.impact]} ${!item.available ? 'opacity-35' : ''}`}
-        style={{ width: `${item.score}%` }}
-      />
-    </div>
-    <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-muted-text">
-      {/* 缺数据只在左侧值槽标注一次（item.value 缺失时本身即为「数据未覆盖」），
-          右侧不再重复同一句；面板底部「数据提示」是聚合汇总，两处不再互相复读。 */}
-      <span className="truncate">{item.value}</span>
-      {item.available ? <span className="shrink-0">{item.summary}</span> : null}
-    </div>
-  </div>
+  </Tooltip>
 );
 
 const ProjectionChart: React.FC<{ outlook: StockOutlook }> = ({ outlook }) => {
@@ -310,45 +303,46 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
         </div>
       </div>
 
-      <div className={`rounded-xl border px-3 py-2.5 ${standardTone}`}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-caption font-semibold">雷达统一数据标准</span>
-            {standard.available ? (
-              <>
-                <span className="rounded-full border border-current/25 px-2 py-0.5 text-[10px] font-semibold">
-                  {standard.grade}
-                </span>
-                <span className="text-[10px] text-muted-text">
-                  雷达行情质量 <span className="font-mono font-semibold text-foreground">{standard.qualityScore ?? '--'}</span>
-                </span>
-                <span className="text-[10px] text-muted-text">
-                  {/* 与报告头的「盘面数据日」区分：此处的数据日 / 预测日来自全市场量化雷达仓库，口径不同，故加「雷达」限定词 */}
-                  雷达数据日 {standard.tradeDate || '--'} · 预测日 {standard.targetTradeDate || '--'}
-                </span>
-              </>
-            ) : (
-              <span className="text-[10px] text-muted-text">
-                {isMarketQuantLoading ? '正在同步个股雷达结论' : '个股未进入最新全市场快照'}
-              </span>
-            )}
-          </div>
-          {standard.available ? (
-            <span className="text-[10px] font-medium">
-              {standard.strictOpportunity
-                ? standard.entryCondition || '已通过全部严格条件'
-                : standard.hardFilterReasons.length > 0
-                  ? `严格门禁未通过：${standard.hardFilterReasons.join('、')}`
-                  : '未达到严格机会门槛'}
+      <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-1.5 ${standardTone}`}>
+        <span className="text-[10px] font-semibold">雷达</span>
+        {standard.available ? (
+          <>
+            <span className="rounded border border-current/25 px-1.5 py-px text-[10px] font-bold">
+              {standard.grade}
             </span>
-          ) : null}
-        </div>
+            <span className="text-[10px] text-muted-text">
+              质量 <span className="font-mono font-semibold text-foreground">{standard.qualityScore ?? '--'}</span>
+            </span>
+            <span className="font-mono text-[10px] text-muted-text">
+              {standard.tradeDate || '--'} → {standard.targetTradeDate || '--'}
+            </span>
+            {standard.strictOpportunity ? (
+              <span className="rounded-full bg-danger/10 px-1.5 py-px text-[10px] font-semibold text-danger">
+                严格机会
+              </span>
+            ) : (
+              <Tooltip
+                content={
+                  standard.hardFilterReasons.length > 0
+                    ? `严格门禁未通过：${standard.hardFilterReasons.join('、')}`
+                    : '未达到严格机会门槛'
+                }
+              >
+                <span className="cursor-help rounded-full bg-warning/10 px-1.5 py-px text-[10px] font-semibold text-warning">
+                  门禁未通过{standard.hardFilterReasons.length > 0 ? ` (${standard.hardFilterReasons.length})` : ''}
+                </span>
+              </Tooltip>
+            )}
+          </>
+        ) : (
+          <span className="text-[10px] text-muted-text">
+            {isMarketQuantLoading ? '正在同步个股雷达结论' : '个股未进入最新全市场快照'}
+          </span>
+        )}
         {standard.available && !standard.strictOpportunity ? (
-          <p className="mt-1.5 text-[10px] leading-4 text-muted-text">
-            备选观察不会触发严格买入
-            {lowCoverage ? ` · 研判字段覆盖 ${outlook.completeness}%，缺失项按中性处理` : ''}
-            {standard.qualityScore != null ? ` · 雷达行情质量分 ${standard.qualityScore}` : ''}
-          </p>
+          <span className="ml-auto text-[9px] text-muted-text">
+            备选观察 · 不触发严格买入{lowCoverage ? ` · 覆盖 ${outlook.completeness}%` : ''}
+          </span>
         ) : null}
       </div>
 
@@ -465,19 +459,19 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
         </div>
       </div>
 
-      <div className="rounded-xl border border-border/40 bg-background/20 p-3">
-        <div className="mb-3 flex items-center gap-2">
-          <BarChart3 className="h-4 w-4 text-primary" />
+      <div className="rounded-lg border border-border/40 bg-background/20 p-2.5">
+        <div className="mb-2 flex items-center gap-2">
+          <BarChart3 className="h-3.5 w-3.5 text-primary" />
           <span className="text-xs font-semibold text-foreground">多维市场数据整合</span>
           {/* 口径写清楚：方向分 = 计权维度按"有数据的那些"归一化；波动/成交额/估值只作风险与质量标签 */}
-          <span className="text-[10px] text-muted-text">
-            方向分仅由计权维度按「已有数据的那些」归一化得出（缺口降权，不用 50 分替它们投票）
-          </span>
+          <Tooltip content="方向分仅由计权维度按「已有数据的那些」归一化得出（缺口降权，不用 50 分替它们投票）">
+            <span className="cursor-help text-[10px] text-muted-text">口径</span>
+          </Tooltip>
           <span className="ml-auto shrink-0 rounded-full border border-border/50 bg-background/50 px-2 py-0.5 text-[10px] text-muted-text">
-            方向维已用 {outlook.usableDimensionCount}/{outlook.countedDimensionCount} · 覆盖 {outlook.directionCoverage}%
+            {outlook.usableDimensionCount}/{outlook.countedDimensionCount} 维 · 覆盖 {outlook.directionCoverage}%
           </span>
         </div>
-        <div className="grid gap-x-5 gap-y-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
           {outlook.dimensions.map((item) => (
             <DimensionBar key={item.key} item={item} />
           ))}

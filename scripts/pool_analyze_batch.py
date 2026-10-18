@@ -12,6 +12,7 @@
 用法：
     python scripts/pool_analyze_batch.py --limit 200           # 本轮最多算 200 只
     python scripts/pool_analyze_batch.py --limit 50 --sleep 0.5
+    python scripts/pool_analyze_batch.py --workers 4            # 4 线程并行 LLM 分析
     python scripts/pool_analyze_batch.py --force                # 忽略交易日缓存，强制重算
 
 建议由独立 systemd 服务/定时器调用（配 CPUQuota + nice），不要占用 API 进程。
@@ -24,6 +25,7 @@ import os
 import sqlite3
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -131,7 +133,9 @@ def main() -> int:
     ap.add_argument("--sleep", type=float, default=0.2)
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--quote-only", action="store_true",
-                    help="????????? LLM ??????????????+????")
+                    help="只抓实时行情写池，不做 LLM 分析")
+    ap.add_argument("--workers", type=int, default=1,
+                    help="并行 worker 数（>1 时用 ThreadPoolExecutor 并行分析）")
     args = ap.parse_args()
 
     db_path = os.getenv("DATABASE_PATH", "./data/stock_analysis.db")
@@ -142,35 +146,73 @@ def main() -> int:
 
     today = _current_trade_date()
     ok = failed = skipped = 0
-    for idx, code in enumerate(codes, 1):
+
+    def _process(code: str) -> tuple[str, str, Optional[Dict[str, Any]]]:
+        """处理单只标的，返回 (code, status, outcome)。
+
+        status: "ok" | "skipped" | "failed"
+        outcome: 成功时的分析结果，其余为 None。
+        """
         try:
             outcome = _run_quote_only(code) if args.quote_only else _run_one(code)
             if outcome.get("payload"):
-                stock_pool.upsert_stock(
-                    outcome["code"],
-                    name=outcome.get("name"),
-                    payload=outcome["payload"],
-                    data_ts=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                    analysis_status="idle",
-                    source="pool_batch",
-                    db_path=db_path,
-                )
-                _mark_base_date(outcome["code"], today, db_path)
-                ok += 1
-            else:
-                failed += 1
+                return (code, "ok", outcome)
+            # 无数据返回（可转债/指数/数据源失败）：记 skipped 并标记 base_date，当日不再重排
+            return (code, "skipped", None)
         except Exception as exc:  # noqa: BLE001 - 单只失败不影响整批
             if _looks_like_missing_upstream_data(str(exc)):
                 # 上游本就没有这只票的数据：记为 skipped，当日不再重排（避免拖慢整批）
+                return (code, "skipped", None)
+            print(f"  [warn] {code}: {exc}")
+            return (code, "failed", None)
+
+    def _write_result(code: str, status: str, outcome: Optional[Dict[str, Any]]) -> None:
+        """把处理结果写回数据库（主线程串行写，避免 SQLite 并发写冲突）。"""
+        if status == "ok" and outcome:
+            stock_pool.upsert_stock(
+                outcome["code"],
+                name=outcome.get("name"),
+                payload=outcome["payload"],
+                data_ts=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                analysis_status="idle",
+                source="pool_batch",
+                db_path=db_path,
+            )
+            _mark_base_date(outcome["code"], today, db_path)
+        elif status == "skipped":
+            _mark_base_date(code, today, db_path)
+            _mark_status(code, "skipped", db_path)
+
+    if args.workers > 1:
+        # 并行模式：worker 线程只跑分析，写库回主线程
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            futures = {pool.submit(_process, code): code for code in codes}
+            for idx, future in enumerate(as_completed(futures), 1):
+                code, status, outcome = future.result()
+                _write_result(code, status, outcome)
+                if status == "ok":
+                    ok += 1
+                elif status == "skipped":
+                    skipped += 1
+                else:
+                    failed += 1
+                if idx % 10 == 0:
+                    print(f"[pool-batch] {idx}/{len(codes)} ok={ok} skipped={skipped} failed={failed}")
+                time.sleep(max(0.0, args.sleep))
+    else:
+        # 串行模式（保持原有行为）
+        for idx, code in enumerate(codes, 1):
+            code, status, outcome = _process(code)
+            _write_result(code, status, outcome)
+            if status == "ok":
+                ok += 1
+            elif status == "skipped":
                 skipped += 1
-                _mark_base_date(code, today, db_path)
-                _mark_status(code, "skipped", db_path)
             else:
                 failed += 1
-                print(f"  [warn] {code}: {exc}")
-        if idx % 10 == 0:
-            print(f"[pool-batch] {idx}/{len(codes)} ok={ok} skipped={skipped} failed={failed}")
-        time.sleep(max(0.0, args.sleep))
+            if idx % 10 == 0:
+                print(f"[pool-batch] {idx}/{len(codes)} ok={ok} skipped={skipped} failed={failed}")
+            time.sleep(max(0.0, args.sleep))
 
     print(f"[pool-batch] 完成：ok={ok} skipped={skipped} failed={failed}（基准日 {today}）")
     return 0

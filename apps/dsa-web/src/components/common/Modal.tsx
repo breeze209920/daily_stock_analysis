@@ -47,6 +47,8 @@ export const Modal: FC<ModalProps> & { confirm?: (config: any) => void } = ({
       onClick={maskClosable ? onCancel : undefined}
     >
       <div 
+        role="dialog"
+        aria-modal="true"
         className={`relative flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border/70 bg-card text-foreground shadow-2xl ${className}`}
         style={{
           width: resolvedWidth,

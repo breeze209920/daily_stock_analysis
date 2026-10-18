@@ -127,7 +127,9 @@ export default defineConfig(({ mode }) => {
       root.innerHTML = '<div style="padding:24px;font:14px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#fca5a5;background:#111;min-height:100vh">' +
         '<strong>' + title + '</strong><pre style="white-space:pre-wrap;margin-top:12px">' +
         message.replace(/[&<>]/g, function (char) { return char === '&' ? '&amp;' : char === '<' ? '&lt;' : '&gt;'; }) +
-        '</pre></div>';
+        '</pre>' +
+        '<button type="button" onclick="location.reload()" style="margin-top:16px;padding:8px 14px;border:0;border-radius:6px;background:#dc2626;color:#fff;font:inherit;cursor:pointer">重新加载</button>' +
+        '</div>';
     }
     var collected = [];
     function record(label, error) {
@@ -157,12 +159,12 @@ export default defineConfig(({ mode }) => {
         record('import', error);
         paint('应用启动失败', collected.join('\\n\\n'));
       });
-      // ② 设备侧兜底诊断：根节点 20s 仍为空（白页）才把现场画出来，便于手机端直接截图定位
+      // ② 设备侧兜底诊断：根节点 45s 仍为空（白页）才把现场画出来，便于手机端直接截图定位
       var waited = 0;
       var timer = window.setInterval(function () {
         waited += 2000;
         var root = document.getElementById('root');
-        if ((root && root.childNodes.length > 0) || waited >= 20000) {
+        if ((root && root.childNodes.length > 0) || waited >= 45000) {
           window.clearInterval(timer);
           if (root && root.childNodes.length === 0) {
             paint('应用启动超时', (collected.length ? collected.join('\\n\\n') : '(未捕获到异常，可能是资源未加载或脚本被拦截)') + '\\n\\nUA: ' + navigator.userAgent);
@@ -177,8 +179,10 @@ export default defineConfig(({ mode }) => {
     }
   })();
 </script>`
+        const modulePreload = `<link rel="modulepreload" href="${entry}">`
         return withoutCrossorigin
           .replace(moduleScript[0], '')
+          .replace('</head>', `${modulePreload}\n</head>`)
           .replace('</body>', `${bootScript}</body>`)
       },
     },
@@ -250,8 +254,9 @@ export default defineConfig(({ mode }) => {
     target: 'safari15',
     cssTarget: 'safari15',
     modulePreload: false,
-    // 打包输出到项目根目录的 static 文件夹
-    outDir: path.resolve(__dirname, '../../static'),
+    // Build into a staging directory. The publish script swaps index.html atomically
+    // so a running build never empties the live static directory.
+    outDir: path.resolve(__dirname, '../../static-stage'),
     emptyOutDir: true,
     sourcemap: true,
     rollupOptions: {

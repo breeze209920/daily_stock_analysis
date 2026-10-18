@@ -534,4 +534,24 @@ describe('StockBarItemComponent', () => {
 
     expect(screen.getByText(/均成本4\.28/).textContent).toContain('⚠样本少');
   });
+
+  it('该票正在分析时，卡面直接显示进度（用户诉求 ①：不用去控制台找）', () => {
+    render(
+      <StockBarItemComponent
+        item={issue1600Item}
+        isViewing={false}
+        onClick={vi.fn()}
+        taskProgress={42}
+      />,
+    );
+    const bar = screen.getByTestId('stock-bar-task-progress');
+    expect(bar.textContent).toContain('分析中 42%');
+  });
+
+  it('没有在跑任务时不显示进度条', () => {
+    render(
+      <StockBarItemComponent item={issue1600Item} isViewing={false} onClick={vi.fn()} />,
+    );
+    expect(screen.queryByTestId('stock-bar-task-progress')).not.toBeInTheDocument();
+  });
 });

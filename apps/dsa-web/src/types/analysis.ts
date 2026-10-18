@@ -885,6 +885,13 @@ export interface StockBarItem {
   poolOnly?: boolean;
   /** 池条目的来源：user=别的账户分析完写回 / warmup=池预热 / backfill=历史回填 */
   poolSource?: string | null;
+  /**
+   * 本账户有记录、但**公共池里那份更新**时，池报告的生成时间。
+   *
+   * 只在真正更新时才有值（卡面据此显示「池↻更新」小标）；卡片的点击行为不变（仍看本账户这份），
+   * "要不要改成直接看更新的那份"是产品口径，留给用户定（2026-10-17 用户诉求 ④）。
+   */
+  poolNewerAt?: string | null;
 }
 
 export interface StockBarResponse {

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from src.services.industry_heatmap_service import build_industry_heatmap
 from src.services.industry_hierarchy_service import build_industry_force_graph
+from src.services.industry_flow_service import build_industry_flow_graph
 from src.services.market_review_service import MarketReviewAsOfError, MarketReviewService
 
 router = APIRouter()
@@ -80,6 +81,24 @@ async def get_industry_force_graph(
     只是改走具备父子层级的申万分类；层级词典缺失或仓库不可用时返回 ``success=False``。
     """
     return await build_industry_force_graph(
+        trade_date=trade_date.isoformat() if trade_date else None,
+        min_members=min_members,
+    )
+
+
+@router.get("/industry-capital-flow")
+async def get_industry_capital_flow(
+    trade_date: Optional[date] = None,
+    min_members: int = 3,
+    period: str = "1d",
+):
+    """行业资金流向（动态势力图）：节点权重 + 迁移矩阵 + 周期切换。
+
+    口径见 ``src/services/industry_flow_service.py``：
+    ``net_flow_yi = amount_yi × change_pct / 100``（推导值，非逐笔主力资金）。
+    """
+    return await build_industry_flow_graph(
+        period=period,
         trade_date=trade_date.isoformat() if trade_date else None,
         min_members=min_members,
     )

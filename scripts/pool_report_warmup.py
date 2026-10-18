@@ -10,9 +10,15 @@
     （``save_analysis_history`` → ``pool_analysis_cache``），产物与"用户在页面上点分析"一致。
 
 用法：
-    python scripts/pool_report_warmup.py --limit 2                 # 按优先级补 2 只
-    python scripts/pool_report_warmup.py --limit 20 --sleep 1
+    python scripts/pool_report_warmup.py --budget-seconds 1000     # 按时间预算跑满这一跳
+    python scripts/pool_report_warmup.py --limit 2                 # 只按条数
     python scripts/pool_report_warmup.py --codes 600000,000001     # 指定代码
+
+为什么用"时间预算"而不是拍一个条数（2026-10-17 用户诉求 ①）：
+    实测单只深度分析 147s~418s（差距很大，取决于数据缓存命中），固定 `--limit 2` 有时
+    十几分钟才跑完、有时早早收工。``--budget-seconds`` 让脚本"跑到预算快用完就停"，
+    剩下的留给下一跳 —— 定时器周期被吃满，又不会撞上下一次触发（撞上 systemd 会跳过这一跳）。
+    `--limit` 退化成硬上限（控 LLM 花费），不再需要人去猜该填 2 还是 3。
 """
 
 from __future__ import annotations
@@ -20,7 +26,9 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -63,8 +71,15 @@ def _analyze_one(code: str, *, query_source: str) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="公共池报告预热（独立进程）")
-    ap.add_argument("--limit", type=int, default=2, help="本轮最多跑几只")
+    ap.add_argument("--limit", type=int, default=2, help="本轮最多跑几只（硬上限）")
+    ap.add_argument(
+        "--budget-seconds",
+        type=float,
+        default=0.0,
+        help="本跳时间预算（秒）：下一只跑不完就收工，剩下的留给下一跳；0=只用 --limit",
+    )
     ap.add_argument("--sleep", type=float, default=1.0, help="每只之间歇多久（秒）")
+    ap.add_argument("--workers", type=int, default=1, help="并行 worker 数（>1 时用 ThreadPoolExecutor 并行分析）")
     ap.add_argument("--codes", type=str, default="", help="显式代码，逗号分隔")
     ap.add_argument(
         "--max-age-hours",
@@ -81,41 +96,147 @@ def main() -> int:
     if not codes:
         print("[pool-ext] 无需预热（候选都还新鲜）")
         return 0
+    # 顺手把"优先级头"落盘：列表接口可以用它做"按榜单/价值优先级取 N"（用户诉求 ④）
+    try:
+        head = pool.save_priority_head(pool.warmup_priority_codes(), limit=200)
+        print(f"[pool-ext] 优先级头已刷新：{head.get('count')} 只", flush=True)
+    except Exception as exc:  # noqa: BLE001 - 落盘失败不影响预热
+        print(f"[pool-ext] 优先级头落盘失败（忽略）：{exc}", flush=True)
 
-    print(f"[pool-ext] 开始：{len(codes)} 只 {codes}", flush=True)
+    budget = max(0.0, float(args.budget_seconds or 0))
+    first_estimate = float(os.getenv("POOL_WARMUP_TASK_ESTIMATE_SECONDS", "360") or 360)
+    workers = max(1, int(args.workers))
+    print(f"[pool-ext] 开始：候选 {len(codes)} 只 {codes}（预算 {budget:.0f}s, workers={workers}）", flush=True)
     ok = failed = missing = 0
     started = time.time()
-    for idx, code in enumerate(codes, 1):
+    durations: List[float] = []
+    planned = 0
+
+    def _run_and_verify(code: str) -> tuple[str, bool, bool, float]:
+        """跑单只分析并验证写回，返回 (code, done, written, elapsed)。"""
         t0 = time.time()
         try:
             done = _analyze_one(code, query_source=args.query_source)
         except Exception as exc:  # noqa: BLE001 - 单只失败不影响整批
             done = False
             print(f"  [warn] {code}: {exc}", flush=True)
-        # 写回钩子在 save_analysis_history 里：这里只做**验证**，静默失败要能被看见
         written = pool.get_pool_report(code) is not None
+        elapsed = time.time() - t0
+        return (code, done, written, elapsed)
+
+    def _record(code: str, done: bool, written: bool) -> None:
+        nonlocal ok, failed, missing
         if done and written:
             ok += 1
         else:
             failed += 1
             if done and not written:
                 missing += 1
-        print(
-            f"[pool-ext] {idx}/{len(codes)} {code} analyzed={done} pooled={written} "
-            f"{time.time() - t0:.0f}s",
-            flush=True,
-        )
-        if idx < len(codes):
-            time.sleep(max(0.0, args.sleep))
+                pool.record_writeback_failure(reason="worker_postcheck_missing", code=code)
+
+    if workers > 1:
+        # 并行模式：worker 线程只跑分析，写库验证回主线程
+        budget_lock = threading.Lock()
+        budget_exceeded = threading.Event()
+
+        def _budget_check() -> bool:
+            if budget <= 0:
+                return True
+            estimate = sorted(durations)[len(durations) // 2] if durations else first_estimate
+            spent = time.time() - started
+            if spent + estimate > budget:
+                return False
+            return True
+
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures: Dict[Any, str] = {}
+            code_iter = iter(enumerate(codes, 1))
+            active = 0
+            completed = 0
+
+            def _submit_next() -> bool:
+                nonlocal active
+                try:
+                    idx, code = next(code_iter)
+                except StopIteration:
+                    return False
+                if budget > 0 and not _budget_check():
+                    estimate = sorted(durations)[len(durations) // 2] if durations else first_estimate
+                    spent = time.time() - started
+                    print(
+                        f"[pool-ext] 预算用满（已用 {spent:.0f}s + 下一只约 {estimate:.0f}s > {budget:.0f}s），"
+                        f"剩余 {len(codes) - idx + 1} 只留给下一跳",
+                        flush=True,
+                    )
+                    budget_exceeded.set()
+                    return False
+                future = executor.submit(_run_and_verify, code)
+                futures[future] = code
+                active += 1
+                return True
+
+            # 先填满 worker 池
+            for _ in range(min(workers, len(codes))):
+                if not _submit_next():
+                    break
+
+            while futures:
+                done_futures = [f for f in futures if f.done()]
+                if not done_futures:
+                    time.sleep(0.5)
+                    continue
+                for future in done_futures:
+                    code, done, written, elapsed = future.result()
+                    futures.pop(future)
+                    active -= 1
+                    completed += 1
+                    _record(code, done, written)
+                    durations.append(elapsed)
+                    print(
+                        f"[pool-ext] {completed}/{len(codes)} {code} analyzed={done} pooled={written} "
+                        f"{elapsed:.0f}s",
+                        flush=True,
+                    )
+                    if not budget_exceeded.is_set():
+                        _submit_next()
+                planned = completed
+    else:
+        # 串行模式（保持原有行为）
+        for idx, code in enumerate(codes, 1):
+            if budget > 0:
+                estimate = sorted(durations)[len(durations) // 2] if durations else first_estimate
+                spent = time.time() - started
+                if spent + estimate > budget:
+                    print(
+                        f"[pool-ext] 预算用满（已用 {spent:.0f}s + 下一只约 {estimate:.0f}s > {budget:.0f}s），"
+                        f"剩余 {len(codes) - idx + 1} 只留给下一跳",
+                        flush=True,
+                    )
+                    break
+            code, done, written, elapsed = _run_and_verify(code)
+            _record(code, done, written)
+            print(
+                f"[pool-ext] {idx}/{len(codes)} {code} analyzed={done} pooled={written} "
+                f"{elapsed:.0f}s",
+                flush=True,
+            )
+            planned += 1
+            durations.append(elapsed)
+            if idx < len(codes):
+                time.sleep(max(0.0, args.sleep))
 
     summary: Dict[str, Any] = {
-        "total": len(codes),
+        "candidates": len(codes),
+        "planned": planned,
         "ok": ok,
         "failed": failed,
         "pooled_missing": missing,
         "elapsed_s": round(time.time() - started, 1),
+        "avg_task_s": round(sum(durations) / len(durations), 1) if durations else None,
     }
-    print(f"[pool-ext] 完成：{summary}", flush=True)
+    # 带上时间戳：巡检脚本要靠它判断"独立预热还活着吗"（stdout 直写日志文件，没有行前缀）
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[pool-ext] {stamp} 完成：{summary}", flush=True)
     return 0
 
 

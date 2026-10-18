@@ -71,7 +71,10 @@ export interface FourPriceRankItem {
   close: number | null;
   amplitudePct: number | null;
   probUp: number | null;
-  /** engine（确定性引擎档）/ kronos（面板档，实测 MAPE 4.9%、包住率 38%）/ None */
+  /**
+   * engine（确定性引擎档）/ kronos（面板档，实测 MAPE 4.9%、包住率 38%）/
+   * fallback（兜底档：没有全市场量化快照的次新/北交所票）/ None（台账未写档位）
+   */
   engineTier: string | null;
   targetDate: string | null;
   predictedAt: string | null;
@@ -82,6 +85,9 @@ export interface FourPriceRankItem {
 }
 
 export type FourPriceSelfCheckLevel = 'ok' | 'warn' | 'fail';
+
+/** 档位过滤：all=全收（兜底档带徽标）；strict=只要引擎/面板两档 */
+export type FourPriceTier = 'all' | 'strict';
 
 export interface FourPriceSelfCheckItem {
   key: string;
@@ -115,6 +121,10 @@ export interface FourPriceRank {
   asOf: string | null;
   /** 参与排名的标的数（同名重复写入只算最新一次） */
   cohortSize: number;
+  /** 当前档位口径：all（全收）/ strict（已剔除兜底、未标档） */
+  tier?: FourPriceTier | null;
+  /** 该目标日里被 strict 口径排除掉的只数（兜底 + 未标档） */
+  excludedFallback?: number | null;
   gainers: FourPriceRankItem[];
   losers: FourPriceRankItem[];
   caliber?: string;
@@ -130,18 +140,37 @@ export interface FourPriceRank {
  * 每只票只取最新一次写入；默认取台账最新目标日，可显式传 targetDate 回看。
  */
 export const getFourPriceRank = async (
-  params: { targetDate?: string; limit?: number } = {},
+  params: { targetDate?: string; limit?: number; tier?: FourPriceTier } = {},
 ): Promise<FourPriceRank> => {
   const { data } = await apiClient.get('/api/v1/jiayi-score/four-price-rank', {
     params: {
       ...(params.targetDate ? { target_date: params.targetDate } : {}),
       ...(params.limit ? { limit: params.limit } : {}),
+      ...(params.tier && params.tier !== 'all' ? { tier: params.tier } : {}),
     },
     silent: true,
   });
   // 后端返回 snake_case（`stock_code` / `expected_pct` …），与其它端点一致走 toCamelCase
   // —— 漏了这一步，榜单里每行的 `stockCode/expectedPct` 都会是 undefined（静默空榜）。
   return toCamelCase<FourPriceRank>(data);
+};
+
+/**
+ * 「四价强弱榜」**全量**导出（CSV）的下载地址。
+ *
+ * 为什么需要它：列表接口的 `limit` 上限是 50（面板只展示前 5 / 后 5），而"想看全量
+ * 5000+ 只的预期涨跌、自己排序或按档位过滤"只能靠导出。口径与 `getFourPriceRank`
+ * 完全一致（后端同一段 SQL / 同一个 `_row_to_item`），不另算一套。
+ */
+export const fourPriceRankCsvUrl = (
+  targetDate?: string | null,
+  tier?: FourPriceTier | null,
+): string => {
+  const params = new URLSearchParams();
+  if (targetDate) params.set('target_date', targetDate);
+  if (tier && tier !== 'all') params.set('tier', tier);
+  const query = params.toString();
+  return `/api/v1/jiayi-score/four-price-rank.csv${query ? `?${query}` : ''}`;
 };
 
 export interface JiayiTodayBias {

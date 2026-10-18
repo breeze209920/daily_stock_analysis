@@ -256,15 +256,28 @@ class IntradayVerificationService:
 
     def _predict(self, prefix: pd.DataFrame, horizon_bars: int,
                  regime: Optional[str] = None,
-                 regime_score: Optional[float] = None) -> Dict[str, Any]:
+                 regime_score: Optional[float] = None,
+                 history_features: Optional[pd.DataFrame] = None,
+                 history_query_index: Optional[int] = None,
+                 engine_indicators: Optional[pd.DataFrame] = None) -> Dict[str, Any]:
         """生产路径预测 = 规则引擎 + 个股历史画像融合（样本不足/证据弱时兜底规则）。"""
-        pred = self.engine.predict(prefix, horizon=horizon_bars,
-                                   regime=regime, regime_score=regime_score)
+        pred = self.engine.predict(
+            prefix,
+            horizon=horizon_bars,
+            regime=regime,
+            regime_score=regime_score,
+            precomputed_indicators=engine_indicators,
+        )
         if not pred.get("ok") or not self.use_history:
             return pred
         try:
             history_engine = self._get_history_engine()
-            evidence = history_engine.query(prefix, horizon=horizon_bars)
+            evidence = history_engine.query(
+                prefix,
+                horizon=horizon_bars,
+                features=history_features,
+                query_index=history_query_index,
+            )
             score, applied, _detail = history_engine.blend(float(pred.get("score", 50.0)), evidence)
             if applied:
                 pred = dict(pred)
@@ -308,13 +321,27 @@ class IntradayVerificationService:
         total_return = 0.0
         total_n = 0
         win_n = 0
+        history_features: Optional[pd.DataFrame] = None
+        engine_indicators: Optional[pd.DataFrame] = None
+        try:
+            engine_indicators = self.engine._compute_indicators(df)
+        except Exception as exc:  # noqa: BLE001 - 指标失败时退回逐窗口计算
+            logger.warning("[IntradayEval] 指标批量预计算失败，回放降级: %s", exc)
+        if self.use_history:
+            try:
+                history_features = self._get_history_engine().compute_features(df)
+            except Exception as exc:  # noqa: BLE001 - 特征失败仍可做规则回放
+                logger.warning("[IntradayEval] 批量特征预计算失败，回放降级: %s", exc)
 
         for idx in range(first, last + 1, stride):
             prefix = df.iloc[: idx + 1]
             _reg = self._regime_for_date(df["date"].iloc[idx]) if "date" in df.columns else None
             pred = self._predict(prefix, horizon_bars,
                                  regime=_reg["regime"] if _reg else None,
-                                 regime_score=_reg["score"] if _reg else None)
+                                 regime_score=_reg["score"] if _reg else None,
+                                 history_features=history_features,
+                                 history_query_index=idx,
+                                 engine_indicators=engine_indicators)
             if not pred.get("ok"):
                 continue
             fut_ret = self._forward_return(df, idx, horizon_bars)

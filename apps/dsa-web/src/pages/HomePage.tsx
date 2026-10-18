@@ -1,7 +1,7 @@
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { BarChart3, Check, SlidersHorizontal, X, BellRing, BellOff } from 'lucide-react';
+import { BarChart3, BellOff, BellRing, Check, FileText, MessageSquare, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { getParsedApiError, type ParsedApiError } from '../api/error';
 import api from '../api/index';
@@ -12,33 +12,74 @@ import { poolAnalysisApi } from '../api/poolAnalysis';
 import { systemConfigApi } from '../api/systemConfig';
 import { ApiErrorAlert, Button, Drawer, EmptyState, InlineAlert, ErrorBoundary, ThemeToggle, Tooltip } from '../components/common';
 import {
-  AllGoodZhuangPanel,
   ConsoleTabBar,
   DashboardStateBlock,
   DesktopDownloadButton,
-  FundManagementPanel,
   HomeOverviewCards,
-  IndustryHeatmapPanel,
   IntradayWatchPanel,
-  LatestScreeningPanel,
   MarketWeatherRadar,
-  MarketQuantPanel,
-  PreMarketAnalysisPanel,
   FourPriceRankPanel,
-  SectorHeatmap,
-  SystemControlCenter,
-  T0WatchlistPanel,
-  T0TradingPredictionDock,
   T0QuickNavDock,
 } from '../components/dashboard';
 
+/**
+ * 首屏瘦身（2026-10-17）：重面板一律按需加载。
+ *
+ * 这些面板只在切到对应 TAB 时才渲染，但静态 import 会把它们的代码（以及
+ * recharts / lightweight-charts / 预测图表等大依赖）全部塞进首屏 chunk。
+ * 改成 lazy 后，首屏只下当前 TAB 需要的代码。
+ */
+/* eslint-disable @typescript-eslint/no-explicit-any -- 懒加载包装器需要接受任意面板 props */
+type AnyLazyComponent = React.ComponentType<any>;
+
+function lazyWithFallback(loader: () => Promise<{ default: AnyLazyComponent }>) {
+  const Lazy = lazy(loader);
+  return function LazyPanel(props: any) {
+    return (
+      <Suspense
+        fallback={(
+          <div className="py-10 text-center text-xs text-muted-text">模块加载中…</div>
+        )}
+      >
+        <Lazy {...props} />
+      </Suspense>
+    );
+  };
+}
+
+const AllGoodZhuangPanel = lazyWithFallback(() =>
+  import('../components/dashboard/AllGoodZhuangPanel').then((m) => ({ default: m.AllGoodZhuangPanel })));
+const FundManagementPanel = lazyWithFallback(() =>
+  import('../components/dashboard/FundManagementPanel').then((m) => ({ default: m.FundManagementPanel })));
+const IndustryForceMap = lazyWithFallback(() =>
+  import('../components/dashboard/IndustryForceMap').then((m) => ({ default: m.IndustryForceMap })));
+const LatestScreeningPanel = lazyWithFallback(() =>
+  import('../components/dashboard/LatestScreeningPanel').then((m) => ({ default: m.LatestScreeningPanel })));
+const MarketQuantPanel = lazyWithFallback(() =>
+  import('../components/dashboard/MarketQuantPanel').then((m) => ({ default: m.MarketQuantPanel })));
+const PreMarketAnalysisPanel = lazyWithFallback(() =>
+  import('../components/dashboard/PreMarketAnalysisPanel').then((m) => ({ default: m.PreMarketAnalysisPanel })));
+const SectorHeatmap = lazyWithFallback(() =>
+  import('../components/dashboard/SectorHeatmap').then((m) => ({ default: m.SectorHeatmap })));
+const SystemControlCenter = lazyWithFallback(() =>
+  import('../components/dashboard/SystemControlCenter').then((m) => ({ default: m.SystemControlCenter })));
+const T0WatchlistPanel = lazyWithFallback(() =>
+  import('../components/dashboard/T0WatchlistPanel').then((m) => ({ default: m.T0WatchlistPanel })));
+const T0TradingPredictionDock = lazyWithFallback(() =>
+  import('../components/dashboard/T0TradingPredictionDock').then((m) => ({ default: m.T0TradingPredictionDock })));
+const StockHistoryTrendDrawer = lazyWithFallback(() =>
+  import('../components/history/StockHistoryTrendDrawer').then((m) => ({ default: m.StockHistoryTrendDrawer })));
+const ReportMarkdownDrawer = lazyWithFallback(() =>
+  import('../components/report/ReportMarkdownDrawer').then((m) => ({ default: m.ReportMarkdownDrawer })));
+const MarketReviewReportView = lazyWithFallback(() =>
+  import('../components/report/MarketReviewReportView').then((m) => ({ default: m.MarketReviewReportView })));
+const ReportSummary = lazyWithFallback(() =>
+  import('../components/report/ReportSummary').then((m) => ({ default: m.ReportSummary })));
+
 import { SetupWizard } from '../components/layout/SetupWizard';
 import { StockAutocomplete } from '../components/StockAutocomplete';
-import { StockHistoryTrendDrawer, StockBar } from '../components/history';
+import { StockBar } from '../components/history';
 
-import { ReportMarkdownDrawer } from '../components/report/ReportMarkdownDrawer';
-import { MarketReviewReportView } from '../components/report/MarketReviewReportView';
-import { ReportSummary } from '../components/report/ReportSummary';
 import { RunFlowPanel } from '../components/run-flow';
 import {
   AuthorizationCapsule,
@@ -59,7 +100,7 @@ import { requestNotificationPermission, sendNotification } from '../utils/notifi
 import { areStockCodesEquivalent } from '../utils/stockCode';
 import type { SetupStatusResponse } from '../types/systemConfig';
 import { normalizeReportLanguage } from '../utils/reportLanguage';
-import type { MarketReviewPayload, StockBarItem, TaskInfo } from '../types/analysis';
+import type { MarketReviewPayload, StockBarItem, StockHistoryRange, TaskInfo } from '../types/analysis';
 import type { RunFlowSnapshotSource } from '../types/runFlow';
 
 type MarketReviewNotice = {
@@ -94,6 +135,13 @@ type StockAnalysisNavigationState = {
 const DUPLICATE_BANNER_AUTO_DISMISS_MS = 5000;
 
 /**
+ * 首屏稳定后按顺序预热多少只"池里已有"的个股报告（2026-10-17）。
+ * 触摸端没有 hover，这一步是它们点开就能直接上屏的唯一机会；取小值是因为
+ * 这台服务器到客户端的链路很慢（约 200ms RTT / 几十 KB/s），多取一只都在抢带宽。
+ */
+const POOL_REPORT_PREFETCH_COUNT = 4;
+
+/**
  * 侧栏「分析任务」面板是否内联显示。
  *
  * 2026-10-11 置 false 并默认永久隐藏：该面板在有授权时**常驻**（AuthorizationCapsule
@@ -124,12 +172,26 @@ const CONSOLE_TAB_BAR_STICKY_TOP = 'top-[50px] md:top-[52px]';
  */
 const CONSOLE_CONTENT_PAD = 'px-2 md:px-3';
 const CONSOLE_CONTENT_PAD_FULLSCREEN = 'px-4 md:px-6';
+/**
+ * 中控台统一骨架（2026-10-17）：
+ * - 宽度：所有状态（加载占位 / 已加载报告 / 历史趋势）共用同一个上限，避免"窄卡→全宽"跳变；
+ * - 节奏：模块之间统一 8px，不再混用 8/12px；
+ * - 圆角/内边距：统一 rounded-xl + 小屏 p-3 / 大屏 p-4。
+ */
+const CONSOLE_MAX_W = 'mx-auto w-full max-w-[100rem]';
+const CONSOLE_CARD = 'rounded-xl border border-border/45 bg-background/25';
 
 /**
  * 模块折叠容器：隐藏时 CSS 折叠（grid-rows 0fr）而非卸载，
  * 保持面板挂载避免重复拉取数据，并用过渡动画实现无缝展开/收起。
  */
 function ModuleCollapse({ name, visible, children }: { name: string; visible: boolean; children: React.ReactNode }) {
+  // 首屏瘦身：隐藏的模块**不挂载** children，否则里面的 lazy 面板会在首屏全部下载。
+  // 一旦显示过就保持挂载（保留滚动/表单状态，也保住收起动画）。
+  const [mounted, setMounted] = useState(visible);
+  useEffect(() => {
+    if (visible && !mounted) setMounted(true);
+  }, [visible, mounted]);
   return (
     <div
       data-testid={`module-collapse-${name}`}
@@ -139,8 +201,48 @@ function ModuleCollapse({ name, visible, children }: { name: string; visible: bo
         visible ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
       }`}
     >
-      <div className="min-h-0 overflow-hidden">{children}</div>
+      <div className="min-h-0 overflow-hidden">{mounted ? children : null}</div>
     </div>
+  );
+}
+
+/** 中控台标题区的紧凑动作按钮：图标 28px，说明走 Tooltip，可访问名仍是完整文案。 */
+function ConsoleIconAction({
+  label,
+  children,
+  onClick,
+  disabled = false,
+  active = false,
+  loading = false,
+}: {
+  label: string;
+  children: React.ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  active?: boolean;
+  loading?: boolean;
+}) {
+  return (
+    <Tooltip content={label}>
+      <button
+        type="button"
+        aria-label={label}
+        disabled={disabled}
+        onClick={onClick}
+        className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+          active
+            ? 'bg-primary/15 text-primary'
+            : 'text-muted-text hover:bg-hover hover:text-foreground'
+        } disabled:cursor-not-allowed disabled:opacity-40`}
+      >
+        {loading ? (
+          <span
+            className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+            aria-hidden="true"
+          />
+        ) : children}
+      </button>
+    </Tooltip>
   );
 }
 
@@ -469,6 +571,8 @@ const HomePage: React.FC = () => {
    * 报告到齐后再给一个完整的收尾窗口。
    */
   const consoleAlignArmedRef = useRef(false);
+  /** 上一轮效应里是否还在「准备期」（报告/分析未到齐），用于识别"报告刚落地" */
+  const consoleAlignPreparingRef = useRef(false);
   // T+0 实时监控矩阵锚点：供右下角快速定位浮标使用
   const t0SectionRef = useRef<HTMLDivElement | null>(null);
   const t0NavSeq = useStockPoolStore((state) => state.t0NavSeq);
@@ -476,9 +580,13 @@ const HomePage: React.FC = () => {
   const t0Watchlist = useT0Store((state) => state.t0Watchlist);
   useEffect(() => {
     // 乐观态也算：点开的瞬间（报告还没到 / 分析任务还在跑）也要能把控制台滚进视野
-    if (consoleNavSeq > 0) consoleAlignArmedRef.current = true;
+    const isNewNav = consoleNavSeq > 0;
+    if (isNewNav) consoleAlignArmedRef.current = true;
     // 报告还在路上（乐观态 / 加载态）时继续对齐：内容随后会长高，此时停手就等于停在错的位置
     const stillPreparing = !!consoleTarget || isLoadingReport;
+    // 准备期结束（报告/分析到齐）值得重开一次完整窗口；这个状态要逐次记账
+    const justLanded = consoleAlignPreparingRef.current && !stillPreparing;
+    consoleAlignPreparingRef.current = stillPreparing;
     // 只有"用户/程序发起过导航"才允许对齐：后台自动加载报告（没有 consoleTarget、没导航过）
     // 一律不动视口，否则用户正在别处浏览时会被莫名其妙地拽走。
     if (!consoleAlignArmedRef.current) return;
@@ -493,7 +601,15 @@ const HomePage: React.FC = () => {
       return;
     }
 
-    // 新的导航请求：结束上一轮对齐会话（同一时间只保留一个）
+    /**
+     * 同一轮导航里本效应会再跑一次：rAF 里的 `consumeConsoleNav()` 把 `consoleNavSeq`
+     * 归零（它就是依赖项之一）。那种重跑**不是**新导航，若在这里重开会话，等于每轮导航都
+     * 自己把自己重启一遍——平滑滚动重来一次、450ms 沉降窗口重新计时，用户滚一下的「停手」
+     * 也会被随后的重启抹掉（又被拽一次）。所以：会话还在、又不是新导航/刚落地，就沿用。
+     */
+    if (consoleAlignSessionRef.current && !isNewNav && !justLanded) return;
+
+    // 新的导航请求（或报告刚落地）：结束上一轮对齐会话（同一时间只保留一个）
     consoleAlignSessionRef.current?.stop();
 
     // 让开吸顶栈：控制台页眉落在「TAB 条（+ 恢复条）」下方，而不是被它们压在底下
@@ -1046,6 +1162,30 @@ const HomePage: React.FC = () => {
     [handleSubmitAnalysis],
   );
 
+  /**
+   * 「池↻更新」：把公共池里那份**照搬**成本账户的一条历史（2026-10-17 用户诉求 ①）。
+   *
+   * 口径：不重跑模型、秒回；落完立刻刷新个股栏并打开本账户这份 ——
+   * 之后它和本账户自己跑出来的记录完全一样（能看诊断、能删、能重新分析）。
+   */
+  const handleImportPoolNewer = useCallback(
+    async (stockCode: string) => {
+      const code = (stockCode || '').trim();
+      if (!code) return;
+      try {
+        const imported = await poolAnalysisApi.importToAccount(code);
+        if (!imported?.ok || !imported.recordId) return;
+        await refreshStockBar();
+        clearMarketReviewState();
+        useStockPoolStore.getState().markConsoleNav();
+        await selectHistoryItem(imported.recordId);
+      } catch {
+        /* 导入失败不影响浏览：用户仍可点卡片看池里那份、或点「重新分析」 */
+      }
+    },
+    [clearMarketReviewState, refreshStockBar, selectHistoryItem],
+  );
+
   const openTaskRunFlow = useCallback((task: TaskInfo) => {
     const stock = task.stockName || task.stockCode || task.taskId;
     setRunFlowDrawer({
@@ -1298,6 +1438,24 @@ const HomePage: React.FC = () => {
   }, [marketReviewHistoryItems]);
 
   /**
+   * 正在跑分析的票 → 进度（0~100），喂给个股栏卡片。
+   *
+   * 用户点「重跑」提交后，卡面直接长出一条「分析中 N%」，不用去控制台任务面板里找
+   * （2026-10-17 用户诉求 ①）。
+   */
+  const taskProgressByCode = useMemo(() => {
+    const map = new Map<string, number>();
+    activeTasks.forEach((task) => {
+      const code = (task.stockCode || '').trim();
+      if (!code) return;
+      if (task.status !== 'pending' && task.status !== 'processing') return;
+      const progress = typeof task.progress === 'number' ? task.progress : 0;
+      map.set(code, Math.max(map.get(code) ?? 0, progress));
+    });
+    return map;
+  }, [activeTasks]);
+
+  /**
    * 池优先的"只看不提交"：命中公共池 → 立刻上屏（不等待、不提交任务）；
    * 报告旧了（stale）才在后台静默重跑，用户继续读旧的。
    *
@@ -1311,8 +1469,9 @@ const HomePage: React.FC = () => {
       openConsoleForStock({ code: queryText, name: stockName });
       useStockPoolStore.getState().markConsoleNav();
       try {
-        const pooled = await poolAnalysisApi.get(queryText);
-        if (pooled.available && pooled.report) {
+        // 命中缓存 / 悬停预取在途 → 立即返回，不再打接口（池里那只票"秒开"的关键）
+        const pooled = await useStockPoolStore.getState().loadPoolReport(queryText);
+        if (pooled?.available && pooled.report) {
           useStockPoolStore.getState().showPoolReport(pooled.report, {
             poolId: pooled.poolId,
             generatedAt: pooled.generatedAt,
@@ -1503,6 +1662,46 @@ const HomePage: React.FC = () => {
     return { total: nonMarketItems.length, analyzedToday };
   }, [mergedStockBarItems]);
 
+  /** 个股栏里"池里已有"的代码（去重后取前几只）——预热用，键是字符串所以列表抖动不会反复触发 */
+  const poolReportPrefetchKey = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          mergedStockBarItems
+            .filter((item) => item.poolOnly && item.stockCode && item.stockCode !== 'MARKET')
+            .map((item) => item.stockCode),
+        ),
+      )
+        .slice(0, POOL_REPORT_PREFETCH_COUNT)
+        .join(','),
+    [mergedStockBarItems],
+  );
+
+  /**
+   * 池报告预热：首屏稳定后按顺序把这几只的池报告取进缓存，
+   * 于是**第一次**点它们也能直接上屏（不必等一次网络往返）。
+   * **串行**取（上一份回来再取下一份）：一份 10~30KB，在慢链路上并发四份会把用户
+   * 真正点开的那只挤在后面 —— 预热是为了更快，不能反过来拖慢点开。
+   */
+  useEffect(() => {
+    if (!poolReportPrefetchKey) return;
+    const codes = poolReportPrefetchKey.split(',').filter(Boolean);
+    let cancelled = false;
+    const run = async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      for (const code of codes) {
+        if (cancelled) return;
+        // loadPoolReport 命中缓存会立刻返回；没命中就等这一份取完再继续
+        await useStockPoolStore.getState().loadPoolReport(code);
+        await new Promise((resolve) => window.setTimeout(resolve, 200));
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [poolReportPrefetchKey]);
+
   // 首页「今日信号」卡：口径与「今日精选」模块一致（妖股 + 稳涨 + 红利三轨合计）。
   // 数据有两条来路，都写进同一份 store：
   //   1) 进首页读一次 /daily-picks 的当日缓存（只读端点，不触发重算）：刷新页面、
@@ -1638,6 +1837,8 @@ const HomePage: React.FC = () => {
             onAddStock={(code, name, source) => handleSubmitAnalysis(code, name ?? '', source ?? 'manual')}
             onSelectAlertLog={(log) => handleOpenOrAnalyzeStock(log.code)}
             onOpenStockConsole={(code) => handleBrowseStock(code)}
+            onImportPoolNewer={(code) => void handleImportPoolNewer(code)}
+            taskProgressByCode={taskProgressByCode}
             isDeleting={isDeletingStock}
             className="flex-1 overflow-hidden min-h-0"
           />
@@ -1996,7 +2197,7 @@ const HomePage: React.FC = () => {
                 滚动到子页面顶部时，固定隐藏模块自动展开。 */}
             <div className="shrink-0 pt-0">
               <ModuleCollapse name="weather" visible={weatherVis.visible}>
-                <div className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
+                <div className="mb-2 transition-all duration-300 ease-in-out">
                   {marketWeatherRadarWidget}
                 </div>
               </ModuleCollapse>
@@ -2016,7 +2217,7 @@ const HomePage: React.FC = () => {
                 吸顶条在"未吸顶 ⇄ 吸顶"之间跳变，并可能与浏览器滚动锚定互相喂回形成振荡。 */}
             <div
               ref={tabBarStickyRef}
-              className="sticky top-0 z-40 -mt-1 pt-1 md:-mt-1.5 md:pt-1.5 mb-2 md:mb-3 bg-background/95 backdrop-blur-sm"
+              className="sticky top-0 z-40 -mt-1 pt-1 md:-mt-1.5 md:pt-1.5 mb-2 bg-background/95 backdrop-blur-sm"
             >
               <ConsoleTabBar
                 tabs={consoleTabs}
@@ -2106,7 +2307,7 @@ const HomePage: React.FC = () => {
 
             {/* TAB 条以下：首页核心概览卡 + 各 TAB 模块 */}
             <div className="shrink-0 pt-0">
-              <div className="mb-2 md:mb-3">
+              <div className="mb-2">
                 <HomeOverviewCards
                   market={{
                     score: typeof marketScore === 'number' ? marketScore : null,
@@ -2137,7 +2338,7 @@ const HomePage: React.FC = () => {
               {activeConsoleTab === 'sector' ? (
                 <div
                   ref={setConsoleModuleRef('sector')}
-                  className="mb-2 md:mb-3"
+                  className="mb-2"
                 >
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">板块方向加载失败</div>}>
                     {marketSectors ? (
@@ -2150,14 +2351,14 @@ const HomePage: React.FC = () => {
                   </ErrorBoundary>
                 </div>
               ) : null}
-              {/* 全行业分类热力图：中控台 TAB 直达模块（组件自带取数） */}
+              {/* 行业势力图：独立模块嵌入，避免随首页 bundle 改动而回退 */}
               {activeConsoleTab === 'industry' ? (
                 <div
                   ref={setConsoleModuleRef('industry')}
-                  className="mb-2 md:mb-3"
+                  className="mb-2"
                 >
-                  <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">全行业热力图加载失败</div>}>
-                    <IndustryHeatmapPanel onOpenMarket={handleOpenMarketOverview} />
+                  <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">行业势力图加载失败</div>}>
+                    <IndustryForceMap />
                   </ErrorBoundary>
                 </div>
               ) : null}
@@ -2166,7 +2367,7 @@ const HomePage: React.FC = () => {
               {activeConsoleTab === 'zhuang' ? (
                 <div
                   ref={setConsoleModuleRef('zhuang')}
-                  className="mb-2 md:mb-3"
+                  className="mb-2"
                 >
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">全善庄名单加载失败</div>}>
                     <AllGoodZhuangPanel onSelectStock={handleBrowseStock} />
@@ -2176,13 +2377,13 @@ const HomePage: React.FC = () => {
               {/* 「四价强弱榜」（2026-10-16）：从生产台账挑出四价预期涨幅/跌幅前 5；
                   两档都收但逐行标档位（面板档实测 close MAPE 4.9%、包住率 38%）。 */}
               <ModuleCollapse name="four-price-rank" visible={activeConsoleTab === 'four-price-rank'}>
-                <div className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
+                <div className="mb-2 transition-all duration-300 ease-in-out">
                     <FourPriceRankPanel onSelectStock={handleBrowseStock} />
                 </div>
               </ModuleCollapse>
               <ModuleCollapse name="pre-market" visible={activeConsoleTab === 'pre-market' && preMarketVis.visible}>
                 {tabActivated('pre-market') ? (
-                <div ref={setConsoleModuleRef('pre-market')} className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
+                <div ref={setConsoleModuleRef('pre-market')} className="mb-2 transition-all duration-300 ease-in-out">
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">开盘前市场研判加载失败</div>}>
                     <PreMarketAnalysisPanel
                       visibilityMode={preMarketVis.mode}
@@ -2196,7 +2397,7 @@ const HomePage: React.FC = () => {
               {/* 最新选股成果：中控台 TAB「选股成果」 */}
               <ModuleCollapse name="screening" visible={activeConsoleTab === 'screening' && screeningVis.visible}>
                 {tabActivated('screening') ? (
-                <div ref={setConsoleModuleRef('screening')} className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
+                <div ref={setConsoleModuleRef('screening')} className="mb-2 transition-all duration-300 ease-in-out">
                   <LatestScreeningPanel
                     onSelectStock={handleBrowseStock}
                     visible={activeConsoleTab === 'screening' && screeningVis.visible}
@@ -2214,7 +2415,7 @@ const HomePage: React.FC = () => {
                     t0SectionRef.current = node;
                     consoleModuleRefs.current.t0 = node;
                   }}
-                  className="mb-2 md:mb-3 flex flex-col gap-3 transition-all duration-300 ease-in-out"
+                  className="mb-2 flex flex-col gap-3 transition-all duration-300 ease-in-out"
                 >
                   <T0WatchlistPanel
                     onSelectStock={handleBrowseStock}
@@ -2229,7 +2430,7 @@ const HomePage: React.FC = () => {
               {/* T+0 个股交易分析与预测 DOCK：中控台 TAB「T+0预测」 */}
               <ModuleCollapse name="t0-prediction" visible={activeConsoleTab === 't0-prediction'}>
                 {tabActivated('t0-prediction') ? (
-                <div ref={setConsoleModuleRef('t0-prediction')} className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
+                <div ref={setConsoleModuleRef('t0-prediction')} className="mb-2 transition-all duration-300 ease-in-out">
                   <T0TradingPredictionDock
                     onSelectStock={handleBrowseStock}
                     visible={activeConsoleTab === 't0-prediction'}
@@ -2242,7 +2443,7 @@ const HomePage: React.FC = () => {
                   模块渲染块保留（禁用而非删除），需要时把 TAB 加回 consoleTabs 即可 */}
               <ModuleCollapse name="intraday" visible={activeConsoleTab === 'intraday'}>
                 {tabActivated('intraday') ? (
-                <div ref={setConsoleModuleRef('intraday')} className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
+                <div ref={setConsoleModuleRef('intraday')} className="mb-2 transition-all duration-300 ease-in-out">
                   <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">分钟级动态预测加载失败</div>}>
                     <IntradayWatchPanel
                       onSelectStock={handleBrowseStock}
@@ -2254,7 +2455,7 @@ const HomePage: React.FC = () => {
               </ModuleCollapse>
               <ModuleCollapse name="quant" visible={activeConsoleTab === 'quant'}>
                 {tabActivated('quant') ? (
-                <div ref={setConsoleModuleRef('quant')} className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
+                <div ref={setConsoleModuleRef('quant')} className="mb-2 transition-all duration-300 ease-in-out">
                   <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">全市场量化雷达加载失败</div>}>
                     <MarketQuantPanel onSelectStock={handleBrowseStock} />
                   </ErrorBoundary>
@@ -2264,7 +2465,7 @@ const HomePage: React.FC = () => {
               {/* 资金管理模块：位于「T+0 实时监控矩阵」下方，独立模块（可独立显隐/折叠） */}
               <ModuleCollapse name="fund-management" visible={activeConsoleTab === 'fund' && fundVis.visible}>
                 {tabActivated('fund') ? (
-                <div ref={setConsoleModuleRef('fund')} className="mb-2 md:mb-3 transition-all duration-300 ease-in-out">
+                <div ref={setConsoleModuleRef('fund')} className="mb-2 transition-all duration-300 ease-in-out">
                   <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">资金管理模块加载失败</div>}>
                     <FundManagementPanel
                       onSelectStock={handleBrowseStock}
@@ -2351,9 +2552,9 @@ const HomePage: React.FC = () => {
                  已经有一份报告在屏上时走下面那条：保持旧报告挂载、静默换入新报告——
                  用占位卡替掉长报告会让页面瞬间缩高（滚动被夹到页面底部），
                  这正是用户反馈的「打开个股加载好还在底部」（2026-10-16）。 */
-              <div ref={consoleSectionRef} data-testid="console-section" className="mx-auto w-full max-w-3xl">
-                <div className="rounded-2xl border border-primary/25 bg-surface/40 p-5 md:p-7 backdrop-blur-sm">
-                  <div className="flex flex-wrap items-center gap-2.5">
+              <div ref={consoleSectionRef} data-testid="console-section" className={CONSOLE_MAX_W}>
+                <div className={`${CONSOLE_CARD} border-primary/25 p-3 md:p-4 backdrop-blur-sm`}>
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="relative flex h-2.5 w-2.5 shrink-0">
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/60" />
                       <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-primary" />
@@ -2388,7 +2589,7 @@ const HomePage: React.FC = () => {
                       </p>
                     </>
                   ) : (
-                    <div className="mt-5 space-y-2.5" data-testid="console-report-skeleton">
+                  <div className="mt-3 space-y-2" data-testid="console-report-skeleton">
                       {[0, 1, 2].map((index) => (
                         <div
                           key={index}
@@ -2408,7 +2609,11 @@ const HomePage: React.FC = () => {
               <div
                 ref={consoleSectionRef}
                 data-testid="console-section"
-                className={`relative isolate ${isHistoryTrendOpen ? "space-y-3 pb-0 transition-all max-w-none" : "space-y-3 pb-0 transition-all max-w-[100rem]"}`}
+                className={`relative isolate ${CONSOLE_MAX_W} ${
+                  isHistoryTrendOpen
+                    ? 'max-w-none space-y-3 pb-0 transition-all'
+                    : 'space-y-2 pb-0 transition-all'
+                }`}
               >
                 {poolReport ? (
                   <div
@@ -2450,101 +2655,90 @@ const HomePage: React.FC = () => {
                     ))}
                   </div>
                 ) : null}
-                <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:justify-end">
-                  {/* 正在浏览：顶部常驻标识（个股名 + 代码），与右侧操作按钮同一行 */}
-                  {consoleStockLabel ? (
-                    <Tooltip content={`正在浏览：${consoleStockLabel}`} className="w-full min-w-0 sm:mr-auto sm:w-auto sm:max-w-full">
-                      <span
-                        data-testid="console-current-stock"
-                        className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2 py-0.5 text-[11px] leading-none text-muted-text backdrop-blur-sm"
-                      >
-                      <span className="inline-block h-1 w-1 shrink-0 rounded-full bg-primary/70" aria-hidden="true" />
-                      <span className="shrink-0">正在浏览</span>
-                      {consoleStockName ? (
-                        <span className="truncate text-[12px] font-semibold text-foreground">{consoleStockName}</span>
-                      ) : null}
-                      {consoleStockCode ? (
-                          <span className="shrink-0 font-mono text-[11px] text-secondary-text">{consoleStockCode}</span>
-                        ) : null}
-                      {/* 换股（旧报告还在屏上、新报告在路上）：只给一个安静的小提示，
-                          不换成骨架、不改变布局——报告到齐后原地替换。 */}
-                      {pendingConsoleTarget ? (
+                {/* 中控台标题区（2026-10-17 重构）：左侧只留"正在浏览 + 名称 + 代码"，
+                    右侧动作收进一组 28px 图标按钮（悬停有说明），不再用四个文字按钮占两行。 */}
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                    {consoleStockLabel ? (
+                      <Tooltip content={`正在浏览：${consoleStockLabel}`} className="min-w-0">
                         <span
-                          data-testid="console-loading-hint"
-                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary"
+                          data-testid="console-current-stock"
+                          className="flex min-w-0 items-baseline gap-1.5"
                         >
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" aria-hidden="true" />
-                          {analyzingTarget ? '分析中' : '加载中'}
+                          <span className="shrink-0 text-[10px] font-medium text-muted-text">正在浏览</span>
+                          {consoleStockName ? (
+                            <span className="truncate text-sm font-bold leading-none text-foreground">
+                              {consoleStockName}
+                            </span>
+                          ) : null}
+                          {consoleStockCode ? (
+                            <span className="shrink-0 font-mono text-[11px] leading-none text-secondary-text">
+                              {consoleStockCode}
+                            </span>
+                          ) : null}
                         </span>
-                      ) : null}
+                      </Tooltip>
+                    ) : null}
+                    {pendingConsoleTarget ? (
+                      <span
+                        data-testid="console-loading-hint"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary"
+                      >
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" aria-hidden="true" />
+                        {analyzingTarget ? '分析中' : '加载中'}
                       </span>
-                    </Tooltip>
-                  ) : null}
-                  {!isMarketReviewHistoryReport ? (
-                    <>
-                      <Button
-                        variant="home-action-ai"
-                        size="sm"
-                        disabled={isAnalyzing || selectedReport.meta.id === undefined}
-                        onClick={handleReanalyze}
+                    ) : null}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-border/50 bg-elevated/50 p-0.5">
+                    {!isMarketReviewHistoryReport ? (
+                      <>
+                        <ConsoleIconAction
+                          label={t('home.reanalyze')}
+                          disabled={isAnalyzing || selectedReport.meta.id === undefined}
+                          onClick={handleReanalyze}
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        </ConsoleIconAction>
+                        <ConsoleIconAction
+                          label={t('home.askAi')}
+                          disabled={selectedReport.meta.id === undefined}
+                          onClick={handleAskFollowUp}
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                        </ConsoleIconAction>
+                      </>
+                    ) : (
+                      <ConsoleIconAction
+                        label={t('home.rerunMarketReview')}
+                        disabled={isMarketReviewRunning}
+                        loading={isMarketReviewRunning}
+                        onClick={() => void handleTriggerMarketReview()}
                       >
-                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                        </svg>
-                        {t('home.reanalyze')}
-                      </Button>
-                      <Button
-                        variant="home-action-ai"
-                        size="sm"
-                        disabled={selectedReport.meta.id === undefined}
-                        onClick={handleAskFollowUp}
-                      >
-                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-                        </svg>
-                        {t('home.askAi')}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      variant="home-action-ai"
-                      size="sm"
-                      disabled={isMarketReviewRunning}
-                      isLoading={isMarketReviewRunning}
-                      loadingText={t('home.submitMarketReview')}
-                      onClick={() => void handleTriggerMarketReview()}
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </ConsoleIconAction>
+                    )}
+                    <ConsoleIconAction
+                      label={t('home.historyTrend')}
+                      disabled={selectedReport.meta.id === undefined || isHistoryTrendUnavailable}
+                      active={isHistoryTrendOpen}
+                      onClick={() => {
+                        if (isHistoryTrendOpen) {
+                          closeHistoryTrend();
+                          return;
+                        }
+                        void openHistoryTrend();
+                      }}
                     >
-                      <BarChart3 className="h-4 w-4" />
-                      {t('home.rerunMarketReview')}
-                    </Button>
-                  )}
-                  <Button
-                    variant="home-action-ai"
-                    size="sm"
-                    disabled={selectedReport.meta.id === undefined || isHistoryTrendUnavailable}
-                    className={isHistoryTrendOpen ? 'border-primary/70 bg-primary/15 text-primary shadow-glow-cyan' : undefined}
-                    onClick={() => {
-                      if (isHistoryTrendOpen) {
-                        closeHistoryTrend();
-                        return;
-                      }
-                      void openHistoryTrend();
-                    }}
-                  >
-                    <BarChart3 className="h-4 w-4" />
-                    {t('home.historyTrend')}
-                  </Button>
-                  <Button
-                    variant="home-action-ai"
-                    size="sm"
-                    disabled={selectedReport.meta.id === undefined}
-                    onClick={openMarkdownDrawer}
-                  >
-                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                    </svg>
-                    {t('home.fullReport')}
-                  </Button>
+                      <BarChart3 className="h-3.5 w-3.5" />
+                    </ConsoleIconAction>
+                    <ConsoleIconAction
+                      label={t('home.fullReport')}
+                      disabled={selectedReport.meta.id === undefined}
+                      onClick={openMarkdownDrawer}
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                    </ConsoleIconAction>
+                  </div>
                 </div>
                 {isHistoryTrendOpen ? (
                   <StockHistoryTrendDrawer
@@ -2558,9 +2752,9 @@ const HomePage: React.FC = () => {
                     error={stockHistoryError}
                     filters={stockHistoryFilters}
                     onClose={closeHistoryTrend}
-                    onRangeChange={(range) => void setStockHistoryRange(range)}
+                    onRangeChange={(range: StockHistoryRange) => void setStockHistoryRange(range)}
                     onLoadMore={() => void loadMoreStockHistory()}
-                    onSelectRecord={(recordId) => void selectHistoryItem(recordId)}
+                    onSelectRecord={(recordId: number) => void selectHistoryItem(recordId)}
                     onRetry={() => void openHistoryTrend()}
                   />
                 ) : (

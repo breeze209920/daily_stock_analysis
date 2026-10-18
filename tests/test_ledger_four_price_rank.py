@@ -72,6 +72,59 @@ def test_rank_fails_open_when_ledger_missing(monkeypatch, tmp_path):
     monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "missing.db"))
     out = rank_mod.rank()
     assert out["cohort_size"] == 0 and out["gainers"] == [] and "error" in out
+
+
+def test_export_rows_returns_full_cohort_with_board_caliber(ledger):
+    """导出全量：与榜单**同一段 SQL / 同一个字段映射**，只是不再受 limit=50 限制。"""
+    out = rank_mod.export_rows()
+
+    assert out["target_date"] == "2026-10-19"
+    assert out["cohort_size"] == 4
+    assert [it["stock_code"] for it in out["rows"]] == ["600001", "600002", "600003", "600004"]
+    assert out["rows"][0]["expected_pct"] == 10.0          # 涨幅从高到低
+    assert out["rows"][-1]["expected_pct"] == -10.0
+    # 与榜单逐字段一致：同一口径，不能"导出用另一套算法"
+    board = rank_mod.rank(limit=50)
+    assert out["rows"][0] == board["gainers"][0]
+    assert out["rows"][-1] == board["losers"][0]
+    assert out["as_of"] == board["as_of"] == "2026-10-16T20:31:00"
+
+
+def test_export_rows_fails_open_when_ledger_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "missing.db"))
+    out = rank_mod.export_rows()
+    assert out["cohort_size"] == 0 and out["rows"] == [] and "error" in out
+
+
+def test_render_csv_covers_every_exported_row(ledger):
+    rows = rank_mod.export_rows()["rows"]
+    lines = rank_mod.render_csv(rows).strip().splitlines()
+
+    assert lines[0].split(",")[:5] == [
+        "stock_code", "stock_name", "target_date", "predicted_at", "engine_tier",
+    ]
+    assert len(lines) == 1 + len(rows)
+    assert lines[1].split(",")[0] == "600001"
+    assert lines[1].split(",")[10] == "10.0"               # expected_pct 列
+
+
+def test_csv_endpoint_streams_full_board_as_attachment(ledger):
+    """``GET /jiayi-score/four-price-rank.csv``：全量 + BOM + 附件文件名（同 next-day-history.csv）。"""
+    import asyncio
+
+    from api.v1.endpoints import jiayi_score as ep
+
+    response = asyncio.run(ep.export_four_price_rank_csv(target_date=None))
+
+    body = response.body.decode("utf-8")
+    assert response.media_type == "text/csv; charset=utf-8"
+    assert response.headers["content-disposition"] == (
+        'attachment; filename="four_price_rank_2026-10-19.csv"'
+    )
+    assert body.startswith("\ufeff")                      # Excel 直接打开不乱码
+    assert len(body.strip().splitlines()) == 5            # 表头 + 4 只全量
+
+
 def test_self_check_quantifies_sample_and_ledger(ledger, monkeypatch):
     """自检块：逐条给出 level + 可读细节，且不受真实时钟影响（冻结 now）。"""
     import datetime as dt
@@ -166,3 +219,80 @@ def test_self_check_fails_loudly_on_empty_ledger(tmp_path, monkeypatch):
     assert out["gainers"] == [] and out["losers"] == []
     assert out["self_check"]["status"] == "fail"
     assert "台账为空" in out["self_check"]["summary"]
+
+
+@pytest.fixture()
+def ledger_with_index_and_fallback(tmp_path, monkeypatch):
+    """台账里混进"非个股代码"（指数）与"兜底档"（没有量化快照的次新/北交所）时该怎么算。"""
+    path = tmp_path / "ledger_mixed.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE next_day_forecasts (
+            stock_code TEXT, stock_name TEXT, target_date TEXT, predicted_at TEXT,
+            anchor_close REAL, pred_open REAL, pred_high REAL, pred_low REAL, pred_close REAL,
+            model_raw_amplitude_pct REAL, prob_up REAL, engine_tier TEXT, unavailable_reason TEXT,
+            dev_close_pct REAL, dev_high_pct REAL, dev_low_pct REAL
+        );
+        """
+    )
+    rows = [
+        # 正常引擎档
+        ("600001", "甲", "2026-10-19", "2026-10-16T19:42:00", 10.0, 10.0, 10.3, 9.8, 10.2, 3.0, None, "engine", None, None, None, None),
+        # 指数：有预测、但不是个股，不该进榜、也不该计入样本
+        ("SH000001", "上证指数", "2026-10-19", "2026-10-16T19:42:00", 3000.0, 3000.0, 3020.0, 2990.0, 3018.0, 1.0, None, "kronos", None, None, None, None),
+        # 兜底档：跌得最凶，但连量化快照都没有
+        ("301697", "贝特利", "2026-10-19", "2026-10-16T19:07:00", 22.74, 22.0, 23.0, 19.5, 19.54, None, None, "fallback", None, None, None, None),
+    ]
+    conn.executemany("INSERT INTO next_day_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+    yield path
+
+
+def test_rank_skips_non_stock_codes(ledger_with_index_and_fallback):
+    """`SH000001` 这类指数代码不算候选：不进榜、也不进样本量（否则会污染档位统计）。"""
+    out = rank_mod.rank(limit=5)
+
+    assert out["cohort_size"] == 2                       # 引擎档 1 + 兜底档 1，指数不算
+    codes = [it["stock_code"] for it in out["gainers"] + out["losers"]]
+    assert "SH000001" not in codes
+    assert out["self_check"]["cohort_size"] == 2          # 自检与榜单同一口径
+
+    exported = rank_mod.export_rows()
+    assert "SH000001" not in [it["stock_code"] for it in exported["rows"]]
+
+
+def test_rank_strict_tier_excludes_fallback_rows(ledger_with_index_and_fallback):
+    """`tier=strict`：兜底/未标档不进榜，并回报被排除的只数（前端据此说明"为什么少了几行"）。"""
+    loose = rank_mod.rank(limit=5)
+    assert loose["tier"] == "all"
+    assert loose["excluded_fallback"] == 1
+    # 默认兜底档照收（小样本里 gainers/losers 会重叠，这里只断言"它在里面"）
+    assert "301697" in [it["stock_code"] for it in loose["losers"]]
+    strict = rank_mod.rank(limit=5, tier="strict")
+    assert strict["tier"] == "strict"
+    assert strict["cohort_size"] == 1
+    assert [it["stock_code"] for it in strict["gainers"]] == ["600001"]
+    # 兜底档被剔除（样本只剩一只时 gainers/losers 会重叠，这里只看"谁不在"）
+    assert "301697" not in [it["stock_code"] for it in strict["gainers"] + strict["losers"]]
+    assert strict["excluded_fallback"] == 1
+
+    strict_export = rank_mod.export_rows(tier="strict")
+    assert [it["stock_code"] for it in strict_export["rows"]] == ["600001"]
+    assert strict_export["tier"] == "strict"
+    # 非法的档位值一律回落到 all（不做静默过滤）
+    assert rank_mod.rank(tier="engine")["tier"] == "all"
+
+
+def test_csv_endpoint_passes_tier_filter(ledger_with_index_and_fallback):
+    import asyncio
+
+    from api.v1.endpoints import jiayi_score as ep
+
+    response = asyncio.run(ep.export_four_price_rank_csv(target_date=None, tier="strict"))
+    body = response.body.decode("utf-8")
+
+    assert len(body.strip().splitlines()) == 2            # 表头 + 引擎档 1 只
+    assert "600001" in body and "301697" not in body

@@ -3,7 +3,7 @@ import { analysisApi, DuplicateTaskError } from '../api/analysis';
 import type { ParsedApiError } from '../api/error';
 import { getParsedApiError } from '../api/error';
 import { historyApi } from '../api/history';
-import { poolAnalysisApi, type PoolBarItem } from '../api/poolAnalysis';
+import { poolAnalysisApi, type PoolAnalysisResponse, type PoolBarItem } from '../api/poolAnalysis';
 import type { AnalysisReport, HistoryItem, HistoryListResponse, ReportLanguage, StockBarItem, StockHistoryFilters, StockHistoryRange, TaskInfo } from '../types/analysis';
 import { getRecentStartDate, getTodayInShanghai } from '../utils/format';
 import { normalizeStockCode, areStockCodesEquivalent } from '../utils/stockCode';
@@ -63,6 +63,18 @@ type CachedReportDetail = { report: AnalysisReport; cachedAt: number };
 const REPORT_CACHE_TTL_MS = 10 * 60 * 1000;
 const REPORT_CACHE_LIMIT = 40;
 
+/** 公共池报告缓存条目：按股票代码存"池里那份"的完整响应 */
+type CachedPoolReport = { response: PoolAnalysisResponse; cachedAt: number };
+
+/**
+ * 公共池报告缓存 TTL：5 分钟（池报告旧了也不阻塞浏览；stale 时后台刷新会替换它）。
+ *
+ * 比本账户报告缓存的 10 分钟短：池子是别人在写回的热数据，宁可多取一次也别给用户
+ * 看一份已经明显过期的。
+ */
+const POOL_REPORT_CACHE_TTL_MS = 5 * 60 * 1000;
+const POOL_REPORT_CACHE_LIMIT = 60;
+
 // Persist seqs in globalThis to survive HMR
 const g = globalThis as any;
 g.__dsa = g.__dsa || {};
@@ -91,11 +103,24 @@ const getInitialPinnedStocks = (): string[] => {
   }
 };
 
-/** 个股栏一次并入多少条池报告（最新在前；池会一直长大，列表不能无上限地长） */
-const POOL_BAR_LIMIT = 120;
+/**
+ * 个股栏一次并入多少条池报告（最新在前；池会一直长大，列表不能无上限地长）。
+ *
+ * 2026-10-17 用户诉求 ④：把 N 调小（120 → 60），腾出的位置让给"看过的 / 本账户有记录的 /
+ * （开关打开后）优先级头"三路来源 —— 只按"最新"堆 N 条，价值密度太低。
+ */
+const POOL_BAR_LIMIT = 30;
 /** 「本账户点开过的池报告」本地台账：键 + 上限（池条目会被更新的挤出榜单，看过的得钉住） */
 const POOL_VIEWED_KEY = 'dsa_pool_viewed_stocks';
 const MAX_VIEWED_POOL_STOCKS = 40;
+
+/** 本账户自己有个股记录的代码（三路来源里的第三路）*/
+function barOwnedCodes(items: StockBarItem[]): string[] {
+  return items
+    .filter((item) => item.stockCode && item.id > 0)   // id>0 = 本账户的历史记录，池条目(id<0)不算
+    .map((item) => item.stockCode)
+    .slice(0, 60);
+}
 
 /** 池条目在个股栏里的卡片：`id` 取负（= 池行 id 的相反数），与历史记录主键天然分区 */
 function toPoolBarItem(item: Partial<PoolBarItem> & { stockCode?: string }): StockBarItem | null {
@@ -114,6 +139,7 @@ function toPoolBarItem(item: Partial<PoolBarItem> & { stockCode?: string }): Sto
     analysisCount: item.analysisCount ?? 1,
     lastAnalysisTime: item.lastAnalysisTime ?? undefined,
     modelUsed: item.modelUsed || undefined,
+    marketPhaseSummary: item.marketPhaseSummary ?? null,
     poolOnly: true,
     poolSource: item.poolSource ?? null,
   };
@@ -159,13 +185,32 @@ function mergePoolBarItems(current: StockBarItem[], incoming: StockBarItem[]): S
   return additions.length === 0 ? current : [...additions, ...current];
 }
 
-/** 本账户历史 ∪ 池报告：同一只票本账户有记录就用自己的（能删、能看诊断），池只补缺的 */
+/**
+ * 本账户历史 ∪ 池报告（三路来源里的前两路）：同一只票本账户有记录就用自己的
+ * （能删、能看诊断），池只补缺的；另外给"池里那份更新"的本账户记录挂一个标记
+ * `poolNewerAt`，卡面显示「池↻更新」小标 —— 不改点击行为（2026-10-17 用户诉求 ④）。
+ */
 function mergeStockBarWithPool(localItems: StockBarItem[], poolItems: StockBarItem[]): StockBarItem[] {
   const owned = new Set(
     localItems.filter((item) => item.stockCode).map((item) => normalizeStockCode(item.stockCode)),
   );
   const additions = poolItems.filter((item) => !owned.has(normalizeStockCode(item.stockCode)));
-  return additions.length === 0 ? localItems : [...localItems, ...additions];
+  const poolAt = new Map(
+    poolItems
+      .filter((item) => item.stockCode && item.lastAnalysisTime)
+      .map((item) => [normalizeStockCode(item.stockCode), item.lastAnalysisTime as string]),
+  );
+  const annotated = localItems.map((item) => {
+    const at = poolAt.get(normalizeStockCode(item.stockCode));
+    if (!at) return item;
+    const localAt = item.lastAnalysisTime ? Date.parse(item.lastAnalysisTime) : 0;
+    const isNewer = !Number.isFinite(localAt) || localAt === 0 || Date.parse(at) > localAt;
+    const next = isNewer ? at : null;
+    // 引用稳定：标记没变就返回原对象，别让整块列表跟着重渲染
+    if ((item.poolNewerAt ?? null) === next) return item;
+    return { ...item, poolNewerAt: next };
+  });
+  return additions.length === 0 ? annotated : [...annotated, ...additions];
 }
 
 /** 把一条池条目并进列表（同代码替换：报告的摘要可能更新了） */
@@ -199,19 +244,58 @@ function poolBarItemFromReport(
     analysisCount: 1,
     lastAnalysisTime: report.meta.createdAt || poolMeta?.generatedAt || undefined,
     modelUsed: report.meta.modelUsed || undefined,
+    marketPhaseSummary: report.meta.marketPhaseSummary ?? null,
     poolOnly: true,
     poolSource: poolMeta?.source ?? null,
   };
 }
 
-/** 取池列表（最新 N 只）→ 个股栏卡片；池接口不可用就当没有池（绝不挡住本账户列表） */
-async function fetchPoolBarItems(): Promise<StockBarItem[]> {
+/**
+ * 池列表要带的额外代码（三路来源里的后两路，2026-10-17 用户诉求 ④）：
+ *   ①「最新 N 只」由 limit 决定；② 本账户**看过的**池报告；③ 本账户**自己有记录**的代码。
+ */
+function poolRequestCodes(ownedCodes: string[] = []): string[] {
+  const viewedCodes = getInitialViewedPoolStocks().map((item) => item.stockCode);
+  return Array.from(new Set([...viewedCodes, ...ownedCodes].filter(Boolean))).slice(0, 120);
+}
+
+/** 取池列表（最新 N 只 + 指定代码）→ 个股栏卡片；池接口不可用就当没有池（绝不挡住本账户列表） */
+async function fetchPoolBarItems(codes: string[]): Promise<StockBarItem[]> {
   try {
-    const response = await poolAnalysisApi.list(POOL_BAR_LIMIT);
+    const response = await poolAnalysisApi.list(POOL_BAR_LIMIT, codes);
     return (response.items || []).map(toPoolBarItem).filter(Boolean) as StockBarItem[];
   } catch {
     return [];
   }
+}
+
+/**
+ * 本账户列表 + 池列表一起取。
+ *
+ * 为什么要两段：本账户的代码只有拿到 `/history/stocks` 才知道（首次进首页时 store 里还是空的），
+ * 所以先用"已知的"本账户代码并行取一次；等本账户列表回来，如果里面出现了没问过的代码，
+ * 再补一次（只在首次/新票出现时发生，日常刷新仍是一次池请求）。
+ */
+async function fetchStockBarAndPool(
+  ownedKnown: string[],
+  params: { startDate: string; endDate: string },
+  options?: { silent?: boolean },
+): Promise<{ items: StockBarItem[]; poolItems: StockBarItem[] }> {
+  const asked = poolRequestCodes(ownedKnown);
+  const [response, first] = await Promise.all([
+    historyApi.getStockBarList(params, options),
+    fetchPoolBarItems(asked),
+  ]);
+  const ownedFresh = barOwnedCodes(response.items);
+  const askedSet = new Set(asked);
+  const uncovered = ownedFresh.filter((code) => !askedSet.has(code));
+  if (uncovered.length === 0) {
+    return { items: response.items, poolItems: first };
+  }
+  return {
+    items: response.items,
+    poolItems: await fetchPoolBarItems(poolRequestCodes([...ownedKnown, ...ownedFresh])),
+  };
 }
 
 export interface StockPoolState {
@@ -277,6 +361,13 @@ export interface StockPoolState {
   clearConsoleTarget: () => void;
   /** 悬停预取报告详情：点开时直接命中缓存（失败静默） */
   prefetchHistoryDetail: (recordId: number | undefined) => void;
+  /** 悬停预取公共池报告（按股票代码）：点开池里那只票时直接命中缓存（失败静默） */
+  prefetchPoolReport: (code: string | undefined) => void;
+  /**
+   * 取公共池报告（点开链路用）：命中缓存/在途预取就不再打接口。
+   * 返回 null 表示网络失败 —— 调用方退回"提交分析"路径。
+   */
+  loadPoolReport: (code: string) => Promise<PoolAnalysisResponse | null>;
   clearError: () => void;
   clearInlineMessages: () => void;
   openMarkdownDrawer: () => void;
@@ -417,6 +508,57 @@ function writeCachedReport(report: AnalysisReport): void {
 export function __resetReportDetailCache(): void {
   reportDetailCache.clear();
   reportPrefetchInFlight.clear();
+}
+
+/**
+ * 公共池报告缓存（模块级）：按**股票代码**存池里那份报告。
+ *
+ * 为什么不复用 reportDetailCache：池报告不是本账户的历史记录（池条目 id 为负），
+ * 而"公共池里已经存在的个股"恰恰是本账户**从没看过**的那些票 —— 只有用代码做键，
+ * 悬停预取和点开才能落在同一条数据上（点开即上屏，2026-10-17 用户诉求）。
+ */
+const poolReportCache = g.__dsa.poolReportCache || new Map<string, CachedPoolReport>();
+g.__dsa.poolReportCache = poolReportCache;
+const poolReportPrefetchInFlight =
+  g.__dsa.poolReportPrefetchInFlight || new Map<string, Promise<PoolAnalysisResponse | null>>();
+g.__dsa.poolReportPrefetchInFlight = poolReportPrefetchInFlight;
+
+function poolReportCacheKey(code: string | undefined | null): string {
+  return String(code ?? '').trim().toUpperCase();
+}
+
+function readCachedPoolReport(code: string): PoolAnalysisResponse | null {
+  const key = poolReportCacheKey(code);
+  if (!key) return null;
+  const hit = poolReportCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.cachedAt > POOL_REPORT_CACHE_TTL_MS) {
+    poolReportCache.delete(key);
+    return null;
+  }
+  return hit.response;
+}
+
+function writeCachedPoolReport(code: string, response: PoolAnalysisResponse): void {
+  const key = poolReportCacheKey(code) || poolReportCacheKey(response.code);
+  if (!key) return;
+  poolReportCache.set(key, { response, cachedAt: Date.now() });
+  // 控制体积：超限时丢掉最早写入的几条
+  while (poolReportCache.size > POOL_REPORT_CACHE_LIMIT) {
+    const oldest = poolReportCache.keys().next();
+    if (oldest.done) break;
+    poolReportCache.delete(oldest.value);
+  }
+}
+
+/**
+ * 仅供测试：清空公共池报告缓存。
+ * 与 __resetReportDetailCache 同理 —— 缓存是模块级的（正是"悬停过就秒开"的关键），
+ * 但会跨用例存活，断言"点开会发请求"的用例必须先清一下。
+ */
+export function __resetPoolReportCache(): void {
+  poolReportCache.clear();
+  poolReportPrefetchInFlight.clear();
 }
 
 function buildHistoryParams(page: number) {
@@ -895,6 +1037,36 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
         reportPrefetchInFlight.delete(recordId);
       });
     reportPrefetchInFlight.set(recordId, pending);
+  },
+
+  prefetchPoolReport: (code) => {
+    const key = poolReportCacheKey(code);
+    if (!key) return;
+    if (readCachedPoolReport(key) || poolReportPrefetchInFlight.has(key)) return;
+    // 池里没有这只票（available=false）也缓存：悬停一排票时不再反复打接口
+    const pending = poolAnalysisApi
+      .get(key)
+      .then((response) => {
+        writeCachedPoolReport(key, response);
+        return response;
+      })
+      .catch(() => null)
+      .finally(() => {
+        poolReportPrefetchInFlight.delete(key);
+      });
+    poolReportPrefetchInFlight.set(key, pending);
+  },
+
+  loadPoolReport: async (code) => {
+    const key = poolReportCacheKey(code);
+    if (!key) return null;
+    const cached = readCachedPoolReport(key);
+    if (cached) return cached;
+    const inflight = poolReportPrefetchInFlight.get(key);
+    if (inflight) return inflight;
+    // 没有缓存也没有在途请求：发起一次，并把这次请求返回给调用方（只打一次接口）
+    get().prefetchPoolReport(key);
+    return poolReportPrefetchInFlight.get(key) ?? null;
   },
 
   setQuery: (query) => {
@@ -1458,16 +1630,13 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
     if (state.isLoadingStockBar) return;
     set({ isLoadingStockBar: true });
     try {
-      const [response, poolItems] = await Promise.all([
-        historyApi.getStockBarList({
-          startDate: getRecentStartDate(90),
-          endDate: getTodayInShanghai(),
-        }),
-        fetchPoolBarItems(),
-      ]);
+      const { items, poolItems } = await fetchStockBarAndPool(
+        barOwnedCodes(state.stockBarItems),
+        { startDate: getRecentStartDate(90), endDate: getTodayInShanghai() },
+      );
       set((current) => {
         const nextPool = mergePoolBarItems(current.poolBarItems, poolItems);
-        const nextBar = mergeStockBarWithPool(response.items, nextPool);
+        const nextBar = mergeStockBarWithPool(items, nextPool);
         if (nextPool === current.poolBarItems && nextBar === current.stockBarItems) return {};
         return { poolBarItems: nextPool, stockBarItems: nextBar };
       });
@@ -1480,16 +1649,14 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
 
   refreshStockBar: async () => {
     try {
-      const [response, poolItems] = await Promise.all([
-        historyApi.getStockBarList({
-          startDate: getRecentStartDate(90),
-          endDate: getTodayInShanghai(),
-        }, { silent: true }),
-        fetchPoolBarItems(),
-      ]);
+      const { items, poolItems } = await fetchStockBarAndPool(
+        barOwnedCodes(get().stockBarItems),
+        { startDate: getRecentStartDate(90), endDate: getTodayInShanghai() },
+        { silent: true },
+      );
       set((current) => {
         const nextPool = mergePoolBarItems(current.poolBarItems, poolItems);
-        const nextBar = mergeStockBarWithPool(response.items, nextPool);
+        const nextBar = mergeStockBarWithPool(items, nextPool);
         if (nextPool === current.poolBarItems && nextBar === current.stockBarItems) return {};
         return { poolBarItems: nextPool, stockBarItems: nextBar };
       });

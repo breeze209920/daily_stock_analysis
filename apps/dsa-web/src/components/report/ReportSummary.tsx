@@ -1,5 +1,7 @@
 import React, { useState, useCallback } from 'react';
+import useSWR from 'swr';
 import type { AnalysisResult, AnalysisReport, ForecastSummary } from '../../types/analysis';
+import { jiayiScoreApi } from '../../api/jiayiScore';
 import { ReportOverview } from './ReportOverview';
 import { ReportStrategy } from './ReportStrategy';
 import { ComprehensiveAnalysisPanel } from './ComprehensiveAnalysisPanel';
@@ -164,6 +166,42 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
     activeLiveKronosForecast?.summary,
     activeLiveKronosForecast?.nextTradingDate,
   );
+  const { data: fourPriceScoreLookup } = useSWR(
+    meta.stockCode && meta.stockCode !== 'MARKET'
+      ? ['report-four-price-score', meta.stockCode]
+      : null,
+    () => jiayiScoreApi.getStocks([meta.stockCode]),
+    {
+      refreshInterval: 10 * 60 * 1000,
+      revalidateOnFocus: false,
+      shouldRetryOnError: false,
+    },
+  );
+  const storedFourPricePrediction = fourPriceScoreLookup?.items?.[meta.stockCode]?.prediction ?? null;
+  const fourPricePrediction = activeLiveKronosForecast
+    ? {
+      open: activeLiveKronosForecast.summary.nextDayOpen,
+      high: activeLiveKronosForecast.summary.nextDayHigh,
+      low: activeLiveKronosForecast.summary.nextDayLow,
+      close: activeLiveKronosForecast.summary.nextDayClose,
+      prevClose: activeLiveKronosForecast.summary.lastClose,
+      confidence: activeLiveKronosForecast.summary.nextDayConfidence,
+      probUp: activeLiveKronosForecast.summary.nextDayProbUp,
+      changePct: activeLiveKronosForecast.summary.nextDayChangePct,
+      source: 'panel' as const,
+      asOfDate: meta.marketPhaseSummary?.effectiveDailyBarDate
+        ?? storedFourPricePrediction?.asOfDate
+        ?? null,
+      targetDate: activeLiveKronosForecast.nextTradingDate ?? null,
+      note: '预测面板同步四价',
+    }
+    : storedFourPricePrediction;
+  const hasCompleteFourPrice = Boolean(
+    fourPricePrediction?.open
+    && fourPricePrediction?.high
+    && fourPricePrediction?.low
+    && fourPricePrediction?.close,
+  );
   // ─────────────────────────────────────────────────────────────────────────
 
   if (meta.reportType === 'market_review') {
@@ -190,16 +228,21 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
         overridePrice={kronosPrice}
         overrideChangePct={kronosChangePct}
         kronosForecast={kronosHeaderForecast?.summary}
+        fourPricePrediction={fourPricePrediction}
       />
 
-      <div className="flex items-center gap-3 pt-1">
-        <span className="shrink-0 text-[11px] font-semibold tracking-widest text-muted-text">依据</span>
-        <span className="h-px flex-1 bg-border/50" />
-      </div>
-      <ComprehensiveAnalysisPanel
-        analysis={report.comprehensiveAnalysis}
-        language={reportLanguage}
-      />
+      {!hasCompleteFourPrice ? (
+        <>
+          <div className="flex items-center gap-3 pt-1">
+            <span className="shrink-0 text-[11px] font-semibold tracking-widest text-muted-text">依据</span>
+            <span className="h-px flex-1 bg-border/50" />
+          </div>
+          <ComprehensiveAnalysisPanel
+            analysis={report.comprehensiveAnalysis}
+            language={reportLanguage}
+          />
+        </>
+      ) : null}
 
       {/* 走势预测面板（放在狙击点位上方） */}
       {meta.stockCode && meta.stockCode !== 'MARKET' && (meta.reportType as string) !== 'market_review' && (

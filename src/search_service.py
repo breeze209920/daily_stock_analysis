@@ -1668,10 +1668,14 @@ class SearXNGSearchProvider(BaseSearchProvider):
     PUBLIC_INSTANCES_MAX_ATTEMPTS = 3
     PUBLIC_INSTANCES_TIMEOUT_SECONDS = 5
     SELF_HOSTED_TIMEOUT_SECONDS = 10
+    # 公共实例硬失败（429/403/418/HTML 等）后的冷却时长，避免后续请求重复撞同一坏实例
+    PUBLIC_INSTANCES_PENALTY_SECONDS = 300
 
     _public_instances_cache: Optional[Tuple[float, List[str]]] = None
     _public_instances_stale_retry_after: float = 0.0
     _public_instances_lock = threading.Lock()
+    _penalized_instances: Dict[str, float] = {}
+    _penalty_lock = threading.Lock()
 
     def __init__(self, base_urls: Optional[List[str]] = None, *, use_public_instances: bool = False):
         normalized_base_urls = [url.rstrip("/") for url in (base_urls or []) if url.strip()]
@@ -1691,6 +1695,8 @@ class SearXNGSearchProvider(BaseSearchProvider):
         with cls._public_instances_lock:
             cls._public_instances_cache = None
             cls._public_instances_stale_retry_after = 0.0
+        with cls._penalty_lock:
+            cls._penalized_instances.clear()
 
     @staticmethod
     def _parse_http_error(response) -> str:
@@ -1841,6 +1847,26 @@ class SearXNGSearchProvider(BaseSearchProvider):
         ordered = pool[start:] + pool[:start]
         return ordered[:max_attempts]
 
+    @classmethod
+    def _drop_penalized_instances(cls, pool: List[str]) -> List[str]:
+        """剔除冷却中的实例；若全部处于冷却则退回全量，避免永久锁死。"""
+        if not pool:
+            return []
+        now = time.time()
+        with cls._penalty_lock:
+            for url in [u for u, until in cls._penalized_instances.items() if until <= now]:
+                cls._penalized_instances.pop(url, None)
+            if not cls._penalized_instances:
+                return list(pool)
+            remaining = [u for u in pool if u not in cls._penalized_instances]
+        return remaining or list(pool)
+
+    @classmethod
+    def _penalize_instance(cls, url: str) -> None:
+        """标记实例进入冷却，供后续请求跳过。"""
+        with cls._penalty_lock:
+            cls._penalized_instances[url] = time.time() + cls.PUBLIC_INSTANCES_PENALTY_SECONDS
+
     def _do_search(  # type: ignore[override]
         self,
         query: str,
@@ -1978,7 +2004,7 @@ class SearXNGSearchProvider(BaseSearchProvider):
             timeout = self.SELF_HOSTED_TIMEOUT_SECONDS
             empty_error = "SearXNG 未配置可用实例"
         elif self._use_public_instances:
-            public_instances = self._get_public_instances()
+            public_instances = self._drop_penalized_instances(self._get_public_instances())
             candidates = self._rotate_candidates(
                 public_instances,
                 max_attempts=min(len(public_instances), self.PUBLIC_INSTANCES_MAX_ATTEMPTS),
@@ -2026,6 +2052,8 @@ class SearXNGSearchProvider(BaseSearchProvider):
 
             errors.append(f"{base_url}: {response.error_message or '未知错误'}")
             logger.warning("[%s] 实例 %s 搜索失败: %s", self.name, base_url, response.error_message)
+            if self._use_public_instances:
+                self._penalize_instance(base_url)
 
         elapsed = time.time() - start_time
         return SearchResponse(

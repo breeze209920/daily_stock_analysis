@@ -447,7 +447,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
   return (
     <div
       data-testid="jiayi-score-card"
-      className={cn('rounded-xl border border-border/45 bg-background/35 px-3 py-3 shadow-sm', className)}
+      className={cn('rounded-lg border border-border/45 bg-background/35 px-2.5 py-2.5 shadow-sm', className)}
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-bold text-muted-text">
@@ -463,14 +463,14 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
         ) : null}
       </div>
 
-      <div className="mt-2 flex items-end gap-2">
-        <span className="font-mono text-3xl font-extrabold leading-none tabular-nums text-foreground">
+      <div className="mt-1.5 flex items-end gap-2">
+        <span className="font-mono text-2xl font-extrabold leading-none tabular-nums text-foreground">
           {item.compositeScore == null ? '--' : item.compositeScore.toFixed(1)}
         </span>
         <span className="pb-0.5 text-[10px] text-muted-text">/ 100 综合分</span>
       </div>
 
-      <div className="mt-2">
+      <div className="mt-1.5">
         {showKronosCompare ? (
           // 两套口径都在：并成一张对照表（Kronos 面板为基准行），别再摆两条裸数字。
           fusedInfo ? (

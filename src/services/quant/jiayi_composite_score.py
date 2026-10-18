@@ -50,11 +50,37 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
+
+
+def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> float:
+    """Read a bounded numeric environment override without letting bad config break predictions."""
+    try:
+        value = float(os.getenv(name, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+    if value != value:  # NaN
+        return default
+    return max(minimum, min(maximum, value))
+
+
+def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, value))
+
+
+_PANEL_EXECUTOR = ThreadPoolExecutor(
+    max_workers=_env_int("JIAYI_SCORE_PANEL_MAX_WORKERS", 2, minimum=1, maximum=8),
+    thread_name_prefix="jiayi-panel",
+)
 
 # ── 评分口径常量（单一权威来源，前端展示与留痕均引用这里）────────────────────
 
@@ -101,17 +127,19 @@ RATING_BANDS: List[Tuple[float, str, str]] = [
 ]
 
 #: 快照 TTL：命中则直接返回，不重算。默认 10 分钟。
-SNAPSHOT_TTL_SECONDS = float(os.getenv("JIAYI_SCORE_TTL_SECONDS", "600"))
+SNAPSHOT_TTL_SECONDS = _env_float(
+    "JIAYI_SCORE_TTL_SECONDS", 600.0, minimum=0.0, maximum=86400.0
+)
 
 #: 单个批次最多处理多少只（防止误配导致超长任务）。0/负数表示不限制。
-_BATCH_LIMIT = int(os.getenv("JIAYI_SCORE_BATCH_LIMIT", "220"))
+_BATCH_LIMIT = _env_int("JIAYI_SCORE_BATCH_LIMIT", 220, minimum=1, maximum=5000)
 
 #: 面板口径（Kronos）覆盖范围：默认全量（候选池内所有标的走面板），设为正数 N 时才只对前 N 只启用、其余走引擎。
 #: **0 / 负数 = 不设上限**（全量走 Kronos，构建耗时从 ~53s 升到约 2~3 分钟，仍在后台 cron 内可接受）。
 #: 2026-10-11：原先默认 20，导致同一张列表里「K 线图按需跑 Kronos、卡片读快照的引擎值」是**两个模型**；
 #: 实测被标为 engine 的票用 Kronos 跑全部成功（~1s/只），且单只已有超时兜底（见 predict_ohlc），
 #: 故默认改为 0（不设上限）以统一口径；如需限速/省算力可显式设 JIAYI_SCORE_PANEL_TOP_N。
-_PANEL_TOP_N = int(os.getenv("JIAYI_SCORE_PANEL_TOP_N", "0"))
+_PANEL_TOP_N = _env_int("JIAYI_SCORE_PANEL_TOP_N", 0, minimum=0, maximum=5000)
 _PANEL_UNLIMITED = _PANEL_TOP_N <= 0
 
 _latest_lock = threading.Lock()
@@ -543,11 +571,13 @@ def _load_fundamentals(codes: Sequence[str]) -> Dict[str, Dict[str, Any]]:
 
 _NAME_CACHE: Dict[str, Any] = {"at": 0.0, "names": {}}
 
-#: 高/低幅度校准系数（2026-10-15 台账实测拟合；1.0 = 不收缩，可回滚）。
+#: 高/低幅度校准系数（1.0 = 不收缩，可回滚）。
 #: 复现与再拟合见 ``scripts/tune_next_day_calibration.py``；证据摘要见
 #: ``_finalize_display_prices`` 的说明与 ``.claude/reviews`` 下的调优报告。
-NEXT_DAY_HIGH_SHRINK = 0.8
-NEXT_DAY_LOW_SHRINK = 0.7
+#: 2026-10-17 用线上 9,758 条已核对行复算，0.7 / 0.6 在 4 个目标日中 3 天同时改善
+#: 高/低点 MAE；旧的 0.8 / 0.7 只在单个目标日更优，已按下述证据收敛。
+NEXT_DAY_HIGH_SHRINK = 0.7
+NEXT_DAY_LOW_SHRINK = 0.6
 
 #: 幅度校准是否**只对引擎档**生效（2026-10-15 分层实测）。
 #: 按来源分层看（`scripts/tune_next_day_calibration.py --tier`）：
@@ -568,7 +598,9 @@ NEXT_DAY_BAND_SCOPE_ALL = (
 #: （Brier 0.219 vs 0.148，见 scripts/audit_next_day_probability.py），
 #: 因此保持 0 权重——既不放大噪声，也不改变既有四价链路；等逐日样本足够、
 #: 样本外技巧分为正后再开启（用环境变量 ``NEXT_DAY_PROB_SCORE_WEIGHT`` 打开）。
-NEXT_DAY_PROB_SCORE_WEIGHT = float(os.getenv("NEXT_DAY_PROB_SCORE_WEIGHT", "0") or 0.0)
+NEXT_DAY_PROB_SCORE_WEIGHT = _env_float(
+    "NEXT_DAY_PROB_SCORE_WEIGHT", 0.0, minimum=0.0, maximum=1.0
+)
 
 
 def _band_shrink(name: str, default: float) -> float:
@@ -670,14 +702,13 @@ def _finalize_display_prices(
             snapped[1] = _snap_to_tick(anchor + k_high * (snapped[1] - anchor), tick)
         if k_low != 1.0:
             snapped[2] = _snap_to_tick(anchor + k_low * (snapped[2] - anchor), tick)
-        # 收盘偏置校正（2026-10-16 台账实测，7435 对样本）：engine 档 `dev_close_pct` 中位 **+0.91%**
-        # （均值 +0.92%）——预测收盘系统性偏高，于是 close MAPE 2.32% 里有近 1 个百分点是纯偏置。
-        # 这里按实测偏置把收盘往实际方向拉回；面板档（kronos）中位 +0.82% 而均值 **-0.37%**
-        # （符号相反 = 大波动日错得厉害），**不在此处共用**，需单独一层回归后再开。
-        # `KRONOS_NEXT_DAY_CLOSE_BIAS_PCT=0` 即回到旧口径（逐位一致）。
-        # 面板档不进这一段（调用方用 band_calibration=(source != "panel") 已经把 panel 排除在外），
-        # 所以这里不需要再判来源——也正因为此，本函数不需要 source 参数。
-        close_bias_pct = float(os.getenv("KRONOS_NEXT_DAY_CLOSE_BIAS_PCT", "-0.91") or 0.0)
+        # 收盘偏置校正默认关闭。2026-10-17 对 9,758 条已核对行逐日复核时，
+        # 收盘偏差中位数在 -1.84% 到 +1.99% 之间反复变号；固定 -0.91% 会把
+        # close MAPE 从 2.416% 抬到 2.463%，因此保留环境变量作为受控实验入口，
+        # 但不再把单日拟合值固化为线上默认。
+        close_bias_pct = _env_float(
+            "KRONOS_NEXT_DAY_CLOSE_BIAS_PCT", 0.0, minimum=-10.0, maximum=10.0
+        )
         if close_bias_pct:
             snapped[3] = _snap_to_tick(snapped[3] + close_bias_pct / 100.0 * anchor, tick)
         # 区间分档加宽（2026-10-16 台账实测的「覆盖增益 ÷ 宽度代价」最优组合）：
@@ -686,7 +717,9 @@ def _finalize_display_prices(
         #   >6%  → ×1.5（37/43% → 55/61%，半宽 4.02% → 6.03%）
         # 不追 80% 覆盖：>6% 档按 k80 要到半宽 12%，那已接近整条涨跌停带、区间失去信息量。
         # `KRONOS_NEXT_DAY_BAND_K=1.0` 即逐位回到旧口径（可回滚）。
-        band_k_override = float(os.getenv("KRONOS_NEXT_DAY_BAND_K", "0") or 0.0)
+        band_k_override = _env_float(
+            "KRONOS_NEXT_DAY_BAND_K", 0.0, minimum=0.0, maximum=10.0
+        )
         width_pct = (snapped[1] - snapped[2]) / anchor * 100.0 if snapped[1] and snapped[2] else 0.0
         band_k = band_k_override if band_k_override > 0 else _amplitude_bucket_k(width_pct)
         if band_k != 1.0:
@@ -731,6 +764,7 @@ def predict_ohlc(
     # 而四价读的是评分快照（锚点 10-09、目标 10-12），两个来源拼在一张卡上自相矛盾。
     anchor_day: Optional[str] = None
     target_day: Optional[str] = None
+    panel_future = None
 
     if tier == "panel":
         try:
@@ -750,17 +784,19 @@ def predict_ohlc(
                     apply_price_limit=True,
                 )
 
-            panel_timeout = float(os.getenv("JIAYI_SCORE_PANEL_TIMEOUT_S", "90") or 90)
-            import concurrent.futures
-
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _pool:
-                res = _pool.submit(_run_panel).result(timeout=panel_timeout)
+            panel_timeout = _env_float(
+                "JIAYI_SCORE_PANEL_TIMEOUT_S", 90.0, minimum=1.0, maximum=600.0
+            )
+            panel_future = _PANEL_EXECUTOR.submit(_run_panel)
+            res = panel_future.result(timeout=panel_timeout)
             if res and res.get("success"):
                 summary = res.get("summary") or {}
                 source = "panel"
                 anchor_day = res.get("as_of_date")
                 target_day = res.get("next_trading_date")
         except Exception as exc:  # noqa: BLE001 - 面板不可用时静默降级
+            if panel_future is not None:
+                panel_future.cancel()
             logger.info("[JiayiScore] %s 面板预测不可用，降级引擎: %s", code, exc)
 
     if summary is None:
