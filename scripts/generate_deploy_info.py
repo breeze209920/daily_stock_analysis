@@ -67,22 +67,23 @@ def _file_md5(path: Path) -> str:
 def _backend_md5() -> str:
     entries = []
     for root in BACKEND_ROOTS:
-        p = Path(root)
+        p = ROOT / root
         if p.is_file():
             if p.name in (".DS_Store",) or p.suffix in (".pyc", ".pyo"):
                 continue
-            entries.append(f"{p.as_posix()}:{_file_md5(p)}")
+            entries.append(f"{p.relative_to(ROOT).as_posix()}:{_file_md5(p)}")
         elif p.is_dir():
             for fp in sorted(p.rglob("*")):
                 if not fp.is_file():
                     continue
-                if fp == RELATIVE_OUTPUT or any(
-                    parent in RELATIVE_RUNTIME_ARTIFACT_DIRS for parent in fp.parents
+                rel = fp.relative_to(ROOT)
+                if rel == RELATIVE_OUTPUT or any(
+                    parent in RELATIVE_RUNTIME_ARTIFACT_DIRS for parent in rel.parents
                 ):
                     continue
                 if fp.name == ".DS_Store" or "__pycache__" in fp.parts or fp.suffix in (".pyc", ".pyo"):
                     continue
-                entries.append(f"{fp.as_posix()}:{_file_md5(fp)}")
+                entries.append(f"{rel.as_posix()}:{_file_md5(fp)}")
     entries.sort()
     digest = hashlib.md5("\n".join(entries).encode("utf-8")).hexdigest()
     return digest
