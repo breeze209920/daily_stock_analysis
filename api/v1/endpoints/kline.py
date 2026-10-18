@@ -1031,10 +1031,11 @@ def get_multi_period_kline(
 )
 def get_realtime_quote(
     stock_code: str = Path(..., description="股票代码"),
+    fast: bool = False,
 ) -> RealtimeQuote:
     from src.services.kline_service import fetch_realtime_quote
 
-    return fetch_realtime_quote(stock_code)
+    return fetch_realtime_quote(stock_code, force=fast)
 
 
 @router.post(

@@ -16,6 +16,17 @@ MEDIUM_PUSH_INTERVAL = 1.0
 MEDIUM_MAX_SUBSCRIPTIONS = 20
 
 
+def select_push_interval(subscription_count: int, trading: bool) -> tuple[float, bool]:
+    """Return (interval_seconds, bypass_quote_cache)."""
+    if not trading:
+        return IDLE_PUSH_INTERVAL, False
+    if subscription_count <= FAST_MAX_SUBSCRIPTIONS:
+        return FAST_PUSH_INTERVAL, True
+    if subscription_count <= MEDIUM_MAX_SUBSCRIPTIONS:
+        return MEDIUM_PUSH_INTERVAL, True
+    return TRADING_PUSH_INTERVAL, False
+
+
 async def market_ticker_loop():
     """后台任务：定时拉取被订阅股票的实时行情并推送。
 
@@ -26,20 +37,11 @@ async def market_ticker_loop():
     while True:
         try:
             subscribed_stocks = manager.get_all_subscribed_stocks()
-            interval = IDLE_PUSH_INTERVAL
-            force = False
+            interval, force = select_push_interval(0, False)
             if subscribed_stocks:
                 # 获取实时行情
                 codes = list(subscribed_stocks)
-                if is_trading_time():
-                    if len(codes) <= FAST_MAX_SUBSCRIPTIONS:
-                        interval = FAST_PUSH_INTERVAL
-                        force = True
-                    elif len(codes) <= MEDIUM_MAX_SUBSCRIPTIONS:
-                        interval = MEDIUM_PUSH_INTERVAL
-                        force = True
-                    else:
-                        interval = TRADING_PUSH_INTERVAL
+                interval, force = select_push_interval(len(codes), is_trading_time())
                 # 使用 run_in_threadpool 避免阻塞异步循环
                 from starlette.concurrency import run_in_threadpool
 

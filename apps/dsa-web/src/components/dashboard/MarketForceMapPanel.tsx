@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 
 import { useRealtimeQuote } from '../../hooks/useRealtimeQuote';
+import { klineApi, type RealtimeQuote } from '../../api/kline';
 import {
   marketForceMapApi,
   type MarketForceLayer,
@@ -149,7 +150,9 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   const [hover, setHover] = useState<HoverState | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [tick, setTick] = useState(0);
+  const [fastQuote, setFastQuote] = useState<RealtimeQuote | null>(null);
   const lastQuoteAtRef = useRef(0);
+  const fastInFlightRef = useRef(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   const load = useCallback(async () => {
@@ -184,8 +187,36 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   });
 
   useEffect(() => {
-    if (quote) lastQuoteAtRef.current = Date.now();
-  }, [quote]);
+    if (!selectedStockCode || !quote?.isTrading) {
+      setFastQuote(null);
+      return undefined;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      if (fastInFlightRef.current) return;
+      fastInFlightRef.current = true;
+      try {
+        const next = await klineApi.getRealtimeQuote(selectedStockCode, true);
+        if (!cancelled) setFastQuote(next);
+      } catch {
+        // Keep the WebSocket quote when the fast snapshot is transiently unavailable.
+      } finally {
+        fastInFlightRef.current = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [selectedStockCode, quote?.isTrading]);
+
+  const liveQuote = fastQuote ?? quote;
+
+  useEffect(() => {
+    if (liveQuote) lastQuoteAtRef.current = Date.now();
+  }, [liveQuote]);
 
   const stockMetrics: MarketForceStockMetrics | undefined = selectedStockCode
     ? snapshot?.stocks?.[selectedStockCode]
@@ -243,8 +274,8 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
     [visibleEdges],
   );
 
-  const changePct = toNumber(quote?.changePct) ?? toNumber(stockMetrics?.changePct) ?? 0;
-  const price = toNumber(quote?.price);
+  const changePct = toNumber(liveQuote?.changePct) ?? toNumber(stockMetrics?.changePct) ?? 0;
+  const price = toNumber(liveQuote?.price);
   const directionLabel = changePct > 0 ? '上涨' : changePct < 0 ? '下跌' : '平盘';
   const directionColor = changePct > 0 ? '#f87171' : changePct < 0 ? '#34d399' : '#94a3b8';
 
@@ -265,8 +296,10 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
     }
     return { label: '资金流向待接入', value: null, positive: true };
   }, [stockMetrics, stockIndustry]);
+  const flowStateLabel = flow.value == null ? '待接入' : flow.positive ? '流入' : '流出';
 
   const latencyMs = lastQuoteAtRef.current ? Date.now() - lastQuoteAtRef.current : null;
+  const isTrading = Boolean(liveQuote?.isTrading);
   const selectedCategory = selection.kind === 'category'
     ? categories.find((item) => item.id === selection.id) || null
     : null;
@@ -330,12 +363,12 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
     if (hover.kind === 'stock' && selectedStockCode) {
       return (
         <div className="space-y-1">
-          <div className="font-semibold">{selectedStockName || quote?.stockName || selectedStockCode}</div>
+          <div className="font-semibold">{selectedStockName || liveQuote?.stockName || selectedStockCode}</div>
           <div className="font-mono text-[10px]" style={{ color: directionColor }}>
             {price != null ? price.toFixed(2) : '--'} · {fmtPct(changePct)} · {directionLabel}
           </div>
           <div className="text-[9px] text-muted-text">
-            {flow.label} {flow.value != null ? fmtYi(flow.value) : '--'}
+            资金{flowStateLabel} · {flow.label} {flow.value != null ? fmtYi(flow.value) : '--'}
           </div>
         </div>
       );
@@ -347,12 +380,14 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
     industries,
     selectedStockCode,
     selectedStockName,
-    quote?.stockName,
+    liveQuote?.stockName,
     price,
     changePct,
     directionColor,
     directionLabel,
     flow,
+    flowStateLabel,
+    isTrading,
   ]);
 
   return (
@@ -376,8 +411,8 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
               ) : null}
               <span className="flex items-center gap-1 text-[9px] text-emerald-400">
                 <Radio className="h-2.5 w-2.5" />
-                实时叠加
-                {latencyMs != null ? ` · ${Math.min(latencyMs, 9999)}ms` : ''}
+                {isTrading ? '实时叠加' : '休市快照'}
+                {isTrading && latencyMs != null ? ` · ${Math.min(latencyMs, 9999)}ms` : ''}
               </span>
             </div>
             <p className="text-[9px] text-muted-text">
@@ -600,16 +635,16 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                   >
                     <rect width={178} height={54} rx={7} fill="rgba(4,14,24,0.94)" stroke="rgba(56,189,248,0.38)" />
                     <text x={8} y={13} fill="#f8fafc" fontSize={9.5} fontWeight={700}>
-                      {shortName(selectedStockName || quote?.stockName || selectedStockCode, 12)}
+                      {shortName(selectedStockName || liveQuote?.stockName || selectedStockCode, 12)}
                     </text>
                     <text x={8} y={26} fill={directionColor} fontSize={9}>
                       {price != null ? price.toFixed(2) : '--'} · {fmtPct(changePct)} · {directionLabel}
                     </text>
                     <text x={8} y={39} fill={flow.positive ? '#67e8f9' : '#fbbf24'} fontSize={7.8}>
-                      {flow.label} {flow.value != null ? fmtYi(flow.value) : '--'}
+                      资金{flowStateLabel} · {flow.label} {flow.value != null ? fmtYi(flow.value) : '--'}
                     </text>
                     <text x={8} y={49} fill="#64748b" fontSize={7.2}>
-                      UI 250ms · WS 500ms 快通道
+                      {isTrading ? 'UI 250ms · 行情 500ms' : '休市 · 最近快照'}
                     </text>
                   </g>
                 </g>
@@ -706,6 +741,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
               <MetricRow label="最新价" value={price != null ? price.toFixed(2) : '--'} />
               <MetricRow label="涨跌幅" value={fmtPct(changePct)} tone={changePct >= 0 ? 'up' : 'down'} />
               <MetricRow label="方向" value={directionLabel} tone={changePct >= 0 ? 'up' : 'down'} />
+              <MetricRow label="资金属性" value={flowStateLabel} tone={flow.positive ? 'up' : 'down'} />
               <MetricRow label={flow.label} value={flow.value != null ? fmtYi(flow.value) : '--'} tone={flow.positive ? 'up' : 'down'} />
               <MetricRow label="所属行业" value={stockIndustry?.level2.name || stockIndustry?.level1.name || '未匹配'} />
               <MetricRow label="行业涨跌" value={fmtPct(stockIndustry?.level1.metrics?.changePct)} />
@@ -714,7 +750,10 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
               <MetricRow label="融资余额" value={fmtYi(selectedStockMetrics?.marginBalanceYi)} />
               <MetricRow label="大宗成交" value={fmtYi(selectedStockMetrics?.blockTradeAmountYi)} />
               <MetricRow label="基本面评分" value={fmtPlain(selectedStockMetrics?.fundamentalScore)} />
-              <MetricRow label="行情延迟" value={latencyMs != null ? `${Math.min(latencyMs, 9999)}ms` : '等待推送'} />
+              <MetricRow
+                label={isTrading ? '行情延迟' : '行情状态'}
+                value={isTrading && latencyMs != null ? `${Math.min(latencyMs, 9999)}ms` : '休市快照'}
+              />
             </div>
           ) : null}
 

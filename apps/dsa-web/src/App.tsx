@@ -64,6 +64,7 @@ const TradingPlatformPage = lazyPage(() => import('./pages/TradingPlatformPage')
 const SimTradingPage = lazyPage(() => import('./pages/SimTradingPage'));
 const ToolsPage = lazyPage(() => import('./pages/ToolsPage'));
 const NotepadPage = lazyPage(() => import('./pages/NotepadPage'));
+const ForceMapPreviewPage = lazyPage(() => import('./pages/ForceMapPreviewPage').then(module => ({ default: module.ForceMapPreviewPage })));
 
 /** 全局筛选任务监听：仅登录后挂载，避免未登录时每 5s 轮询触发 401 风暴 */
 const AuthAwareTaskWatcher: React.FC = () => {
@@ -149,6 +150,7 @@ const AppContent: React.FC = () => {
 
   return (
     <Routes>
+      <Route path="/force-map-preview" element={<ForceMapPreviewPage />} />
       <Route
         element={(
           <Shell>

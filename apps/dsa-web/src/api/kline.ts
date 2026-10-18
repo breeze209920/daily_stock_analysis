@@ -226,10 +226,10 @@ export const klineApi = {
   /**
    * 获取单只实时行情（专为 10-15s 轮询优化）
    */
-  getRealtimeQuote: async (stockCode: string): Promise<RealtimeQuote> => {
+  getRealtimeQuote: async (stockCode: string, fast = false): Promise<RealtimeQuote> => {
     const response = await apiClient.get<Record<string, unknown>>(
       `/api/v1/realtime/quote/${encodeURIComponent(stockCode)}`,
-      { timeout: 15_000, silent: true },
+      { timeout: 15_000, silent: true, params: fast ? { fast: 1 } : undefined },
     );
     return toCamelCase<RealtimeQuote>(response.data as unknown as Record<string, unknown>);
   },
