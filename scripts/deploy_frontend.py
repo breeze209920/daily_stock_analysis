@@ -2,7 +2,7 @@
 """前端部署：本地构建 -> 打包 -> 上传 -> 服务器原子替换 -> 校验（失败可回滚）。
 
 为什么不用 git
-    ``static/`` 是构建产物（约 18MB），不入库；而仓库根 ``static/`` 正好是
+    ``static-stage/`` 是构建产物（约 18MB），不入库；它正好是
     ``apps/dsa-web/vite.config.ts`` 里的 ``outDir``，所以这里只需把该目录打包上传。
 
 安全网
@@ -15,7 +15,7 @@
 
 用法
     python scripts/deploy_frontend.py                # 构建 + 部署
-    python scripts/deploy_frontend.py --skip-build   # 用现有 static/ 直接部署
+    python scripts/deploy_frontend.py --skip-build   # 用现有 static-stage/ 直接部署
     python scripts/deploy_frontend.py --rollback     # 回滚到最近一次备份
 
 环境变量
@@ -48,7 +48,7 @@ except ImportError:  # pragma: no cover - 部署依赖缺失时给人话提示
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 WEB = REPO / "apps" / "dsa-web"
-STATIC = REPO / "static"
+STATIC = REPO / "static-stage"
 LOCAL_TAR = Path(tempfile.gettempdir()) / "dsa_static_build.tar.gz"
 
 HOST = os.environ.get("DSA_DEPLOY_HOST", "47.236.85.107")
@@ -87,7 +87,7 @@ def build() -> None:
 
 
 def pack() -> None:
-    print("[2/6] 打包 static/ …")
+    print("[2/6] 打包 static-stage/ …")
     if not (STATIC / "index.html").exists():
         sys.exit(f"{STATIC} 里没有 index.html，先跑一次构建")
     with tarfile.open(LOCAL_TAR, "w:gz") as tar:
@@ -230,7 +230,7 @@ def main() -> int:
             rollback(client)
             return 0
         if "--skip-build" in args:
-            print("[1/6] 跳过构建，使用现有 static/")
+            print("[1/6] 跳过构建，使用现有 static-stage/")
         else:
             build()
         pack()
