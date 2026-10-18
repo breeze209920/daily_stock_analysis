@@ -111,7 +111,9 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
       '/api/v1/jiayi-score/four-price-rank.csv?target_date=2026-10-19',
     );
     expect(link.getAttribute('download')).not.toBeNull();
-    expect(link.getAttribute('aria-label')).toBe('导出全量四价强弱榜');
+    expect(link.getAttribute('aria-label')).toBe(
+      '导出样本台账 CSV（该目标日全量，每只票最新一次写入）',
+    );
   });
 
   it('覆盖率按"与样本对得上"的只数展示：池表行数不进分子', async () => {
