@@ -83,6 +83,7 @@ def _backend_md5() -> str:
                 if fp.name == ".DS_Store" or "__pycache__" in fp.parts or fp.suffix in (".pyc", ".pyo"):
                     continue
                 entries.append(f"{fp.as_posix()}:{_file_md5(fp)}")
+    entries.sort()
     digest = hashlib.md5("\n".join(entries).encode("utf-8")).hexdigest()
     return digest
 
