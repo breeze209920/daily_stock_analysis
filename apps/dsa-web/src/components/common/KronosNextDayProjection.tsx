@@ -488,9 +488,11 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
               生成后不变
             </span>
           </div>
-          <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-            <div className="rounded-lg border border-primary/30 bg-card/70 px-3 py-2 ring-1 ring-inset ring-primary/10">
-              <div className="grid grid-cols-2 gap-3">
+          {/* 开/收 与 高低 始终同排：左侧判读区加宽，右侧高低收紧，
+              避免窄屏（<640px）时高低被挤到第二行。 */}
+          <div className="mt-1.5 grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-1.5 sm:gap-2">
+            <div className="rounded-lg border border-primary/30 bg-card/70 px-2 py-2 ring-1 ring-inset ring-primary/10 sm:px-3">
+              <div className="grid grid-cols-2 gap-2 sm:gap-3">
                 {/* 开盘（左） */}
                 <div className="min-w-0">
                   <div className="text-[10px] font-bold tracking-wider text-muted-text">
@@ -521,7 +523,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                   </div>
                 </div>
                 {/* 收盘（右） */}
-                <div className="min-w-0 border-l border-border/30 pl-3">
+                <div className="min-w-0 border-l border-border/30 pl-2 sm:pl-3">
                   <div className="text-[10px] font-bold tracking-wider text-muted-text">
                     收盘（融合预测）
                   </div>
@@ -559,8 +561,8 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
             </div>
 
             {/* ── ② 区间层：次日最高/最低（上/下）+ 盘中区间条与收盘落点 ── */}
-            <div className="rounded-lg border border-border/40 bg-background/40 px-3 py-2">
-              <div className="flex items-baseline justify-between gap-2">
+            <div className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5 sm:px-3 sm:py-2">
+              <div className="flex items-baseline justify-between gap-1.5">
                 <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">最高</span>
                 <span
                   data-tone={highTone}
@@ -570,7 +572,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 </span>
                 <span
                   data-tone={highTone}
-                  className={`w-16 shrink-0 text-right font-mono text-xs font-bold tabular-nums ${directionClass[highTone]}`}
+                  className={`w-14 shrink-0 text-right font-mono text-xs font-bold tabular-nums ${directionClass[highTone]}`}
                 >
                   {pctText(highVal)}
                 </span>
@@ -583,7 +585,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                   />
                 </div>
               ) : null}
-              <div className="mt-2 flex items-baseline justify-between gap-2">
+              <div className="mt-2 flex items-baseline justify-between gap-1.5">
                 <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">最低</span>
                 <span
                   data-tone={lowTone}
@@ -593,7 +595,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 </span>
                 <span
                   data-tone={lowTone}
-                  className={`w-16 shrink-0 text-right font-mono text-xs font-bold tabular-nums ${directionClass[lowTone]}`}
+                  className={`w-14 shrink-0 text-right font-mono text-xs font-bold tabular-nums ${directionClass[lowTone]}`}
                 >
                   {pctText(lowVal)}
                 </span>
