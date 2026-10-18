@@ -15,7 +15,11 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
-from api.platform_session import forget_platform_session, session_payload_is_active
+from api.platform_session import (
+    forget_platform_session,
+    resolve_account_license_machine_code,
+    session_payload_is_active,
+)
 from api.v1.schemas.platform import (
     PlatformAccessInfo,
     PlatformActivationRequest,
@@ -193,19 +197,33 @@ def _max_sessions_from_license_payload(payload: object) -> int:
     return normalize_session_limit(value if value is not None else 1)
 
 
-def _license_max_sessions_for_user(user, request: Request, machine_code: str) -> int:
+def _account_license_machine_codes(user) -> list[str]:
+    """Return the account's own license-bearing machine codes, primary first."""
+    if user.legacy_source == "trial":
+        return []
+    return PlatformUserService().owned_machine_codes(user)
+
+
+def _account_max_sessions(user) -> int:
+    """Resolve the account-level concurrent session limit from owned licenses."""
     if user.legacy_source == "trial":
         return 1
-    try:
-        from src.stock_platform.license_guard import PlatformLicenseGuard
 
-        resolution = PlatformLicenseGuard().resolve_entitlement(
-            user,
-            current_machine_code=machine_code,
-        )
-        return _max_sessions_from_license_payload(resolution.payload)
-    except Exception:
-        return 1
+    from src.stock_platform.license_guard import PlatformLicenseGuard
+
+    best = 1
+    for machine_code in _account_license_machine_codes(user):
+        try:
+            resolution = PlatformLicenseGuard().resolve_entitlement(
+                user,
+                current_machine_code=machine_code,
+                allow_account_primary=False,
+            )
+        except Exception:
+            continue
+        if resolution.valid:
+            best = max(best, _max_sessions_from_license_payload(resolution.payload))
+    return best
 
 
 def _current_session_id(request: Request) -> str:
@@ -243,13 +261,15 @@ def _current_user(request: Request, *, force_guard: bool = False):
         PlatformUserService().ensure_user_access(user)
         from src.stock_platform.license_guard import PlatformLicenseGuard
 
+        machine_code = resolve_account_license_machine_code(
+            user,
+            request,
+            payload.get("machine", ""),
+        )
         PlatformLicenseGuard().verify(
             user,
             force=force_guard,
-            machine_code=resolve_request_machine_code(
-                request,
-                payload.get("machine", ""),
-            ),
+            machine_code=machine_code,
         )
     except PlatformUserError:
         return None
@@ -706,10 +726,14 @@ async def platform_authorization_detail(
 
     service = PlatformUserService()
     machine_code = _request_machine_code(request)
+    entitlement_machine_code = resolve_account_license_machine_code(
+        user,
+        request,
+        machine_code,
+    )
     local_registration = service.machine_license_info(user)
     remote: dict = {}
     remote_error = ""
-    entitlement_machine_code = machine_code
     license_service = LicenseActivationService()
     if user.legacy_source != "trial" and license_service.is_configured():
         try:
@@ -717,10 +741,12 @@ async def platform_authorization_detail(
 
             resolution = PlatformLicenseGuard().resolve_entitlement(
                 user,
-                current_machine_code=machine_code,
+                current_machine_code=entitlement_machine_code,
             )
             remote = resolution.payload
-            entitlement_machine_code = resolution.machine_code or machine_code
+            entitlement_machine_code = (
+                resolution.machine_code or entitlement_machine_code
+            )
             remote_error = resolution.error
         except Exception as exc:
             remote_error = str(exc)
@@ -794,7 +820,10 @@ async def platform_authorization_detail(
         machine_code=machine_code,
         entitlement_machine_code=entitlement_machine_code,
         machine_matches_entitlement=(
-            not entitlement_machine_code
+            # Account-level licenses authorize secondary devices without
+            # forcing a rebind of the primary licensed host.
+            service.user_owns_machine_license(user, entitlement_machine_code)
+            or not entitlement_machine_code
             or entitlement_machine_code == machine_code
         ),
         device=PlatformDeviceInfo(**get_device_info()),
@@ -1117,10 +1146,15 @@ async def platform_login(
         from src.stock_platform.license_guard import PlatformLicenseGuard
 
         current_machine_code = _request_machine_code(request)
+        license_machine_code = resolve_account_license_machine_code(
+            user,
+            request,
+            current_machine_code,
+        )
         PlatformLicenseGuard().verify(
             user,
             force=True,
-            machine_code=current_machine_code,
+            machine_code=license_machine_code,
         )
         primary_machine_code = service.primary_device_machine_code(user)
         service.bind_device(
@@ -1130,11 +1164,7 @@ async def platform_login(
             request_id=_request_id(request),
             client_ip=_client_ip(request),
         )
-        max_sessions = _license_max_sessions_for_user(
-            user,
-            request,
-            current_machine_code,
-        )
+        max_sessions = _account_max_sessions(user)
         session_id = PlatformSessionService().start_session(
             user_id=int(user.id),
             token_version=int(user.token_version or 1),
@@ -1203,11 +1233,7 @@ async def platform_change_password(
         return Response(status_code=204)
 
     machine_code = _request_machine_code(request)
-    max_sessions = _license_max_sessions_for_user(
-        refreshed,
-        request,
-        machine_code,
-    )
+    max_sessions = _account_max_sessions(refreshed)
     session_id = PlatformSessionService().start_session(
         user_id=int(refreshed.id),
         token_version=int(refreshed.token_version or 1),

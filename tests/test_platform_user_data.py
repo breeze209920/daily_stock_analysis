@@ -19,6 +19,7 @@ from api.middlewares.auth import AuthMiddleware
 from api.middlewares.user_data_scope import PlatformUserDataScopeMiddleware
 from api.v1.endpoints.agent import router as agent_router
 from api.v1.endpoints.platform_auth import (
+    _account_max_sessions,
     _load_authorization_notice,
     _load_membership_notice,
     _max_sessions_from_license_payload,
@@ -612,6 +613,85 @@ def test_second_platform_login_invalidates_the_first_session(
         "/api/v1/platform/auth/heartbeat",
         headers=headers,
     ).status_code == 401
+
+
+def test_account_license_allows_three_logins_from_unowned_device_code(
+    platform_env: tuple[StockPlatformDatabase, PlatformUserDatabaseManager],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database, _user_databases = platform_env
+    users = PlatformUserService(database)
+    owned_machine = "STOCK-OWNED-LOGIN-0001"
+    unowned_machine = "STOCK-UNOWNED-LOGIN-0002"
+    users.activate_licensed_machine(
+        machine_code=owned_machine,
+        registration_code="STOCK-OWNED-LOGIN-CODE",
+        username="account_login_user",
+        password="password123",
+        license_payload={
+            "success": True,
+            "licenseInfo": {
+                "userName": "account_login_user",
+                "type": "Professional",
+                "isPermanent": True,
+            },
+        },
+    )
+
+    monkeypatch.setattr(
+        PlatformLicenseGuard,
+        "verify",
+        lambda self, *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        PlatformLicenseGuard,
+        "resolve_entitlement",
+        lambda self, *args, **kwargs: SimpleNamespace(
+            payload={"MaxSessions": 3},
+            valid=True,
+            reason="授权有效",
+            state="active",
+            error="",
+            machine_code=owned_machine,
+        ),
+    )
+
+    async def _noop_heartbeat(self, *args, **kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(
+        LicenseActivationService,
+        "heartbeat",
+        _noop_heartbeat,
+    )
+
+    app = FastAPI()
+    app.include_router(
+        platform_auth_module.router,
+        prefix="/api/v1/platform/auth",
+    )
+    headers = {"X-Device-Machine-Code": unowned_machine}
+    credentials = {
+        "username": "account_login_user",
+        "password": "password123",
+    }
+    clients = [TestClient(app) for _ in range(4)]
+    for client in clients:
+        login = client.post(
+            "/api/v1/platform/auth/login",
+            json=credentials,
+            headers=headers,
+        )
+        assert login.status_code == 200
+
+    statuses = [
+        client.post(
+            "/api/v1/platform/auth/heartbeat",
+            headers=headers,
+        ).status_code
+        for client in clients
+    ]
+    assert statuses == [401, 204, 204, 204]
 
 
 def test_platform_heartbeat_report_is_throttled(
@@ -2137,3 +2217,94 @@ def test_license_max_sessions_accepts_camel_case_response() -> None:
     assert _max_sessions_from_license_payload(
         {"LicenseInfo": {"maxSessions": 4}}
     ) == 4
+
+
+def test_owned_machine_codes_only_returns_account_licensed_devices(
+    platform_env: tuple[StockPlatformDatabase, PlatformUserDatabaseManager],
+) -> None:
+    database, _user_databases = platform_env
+    service = PlatformUserService(database)
+    owned_machine = "STOCK-OWNED-DEVICE-0001"
+    other_machine = "STOCK-OTHER-DEVICE-0002"
+
+    user = service.activate_licensed_machine(
+        machine_code=owned_machine,
+        registration_code="STOCK-OWNED-DEVICE-CODE",
+        username="owned_device_user",
+        password="account-password",
+        license_payload={
+            "success": True,
+            "licenseInfo": {
+                "userName": "owned_device_user",
+                "type": "Professional",
+                "isPermanent": True,
+            },
+        },
+    )
+    service.bind_device(user, other_machine)
+
+    assert service.owned_machine_codes(user) == [owned_machine]
+    assert service.user_owns_machine_license(user, owned_machine) is True
+    assert service.user_owns_machine_license(user, other_machine) is False
+
+
+def test_account_session_limit_uses_only_owned_licenses(
+    platform_env: tuple[StockPlatformDatabase, PlatformUserDatabaseManager],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database, _user_databases = platform_env
+    service = PlatformUserService(database)
+    owned_machine = "STOCK-ACCOUNT-LICENSE-0001"
+    second_owned_machine = "STOCK-ACCOUNT-LICENSE-0003"
+    unowned_machine = "STOCK-UNOWNED-REQUEST-0002"
+
+    user = service.activate_licensed_machine(
+        machine_code=owned_machine,
+        registration_code="STOCK-ACCOUNT-LICENSE-CODE",
+        username="account_limit_user",
+        password="account-password",
+        license_payload={
+            "success": True,
+            "licenseInfo": {
+                "userName": "account_limit_user",
+                "type": "Professional",
+                "isPermanent": True,
+            },
+        },
+    )
+    service.bind_device(user, unowned_machine)
+    service.bind_device(user, second_owned_machine)
+    with database.transaction(immediate=True) as session:
+        session.add(
+            PlatformMachineLicense(
+                machine_key=hashlib.sha256(
+                    second_owned_machine.encode("utf-8")
+                ).hexdigest(),
+                user_id=int(user.id),
+                plan="Professional",
+                is_permanent=True,
+                registration_code_hash="",
+            )
+        )
+
+    def fake_status(self, *, machine_code, app_code=None):
+        limits = {
+            owned_machine: 3,
+            second_owned_machine: 5,
+            unowned_machine: 9,
+        }
+        return {
+            "registered": True,
+            "revoked": False,
+            "notFound": False,
+            "isPermanent": True,
+            "maxSessions": limits[machine_code],
+        }
+
+    monkeypatch.setattr(LicenseActivationService, "status", fake_status)
+    PlatformLicenseGuard.clear_for_user(user)
+    with PlatformLicenseGuard._lock:
+        PlatformLicenseGuard._cache.clear()
+        PlatformLicenseGuard._resolution_cache.clear()
+
+    assert _account_max_sessions(user) == 5

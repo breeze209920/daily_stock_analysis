@@ -44,6 +44,26 @@ def has_platform_session_cookie(request: Request) -> bool:
     return bool((cookies.get(SESSION_COOKIE_NAME) or "").strip())
 
 
+def resolve_account_license_machine_code(
+    user: PlatformUser,
+    request: Request,
+    provided: object = "",
+) -> str:
+    """Resolve the license-bearing machine code owned by this account.
+
+    Web and mobile clients can present a stale or unrelated device code. For
+    license-center accounts, entitlement checks must use the account's own
+    primary licensed device rather than the request hint.
+    """
+    from src.stock_platform.machine_identity import resolve_request_machine_code
+
+    current = resolve_request_machine_code(request, provided)
+    if getattr(user, "legacy_source", "") != "license_center":
+        return current
+    owned = PlatformUserService().owned_machine_codes(user)
+    return owned[0] if owned else current
+
+
 def session_payload_is_active(payload: Optional[dict]) -> bool:
     """Validate the per-login session identifier encoded in a signed token."""
     if not isinstance(payload, dict):
@@ -108,9 +128,9 @@ def resolve_platform_user(request: Request) -> Optional[PlatformUser]:
     try:
         PlatformUserService().ensure_user_access(user)
         from src.stock_platform.license_guard import PlatformLicenseGuard
-        from src.stock_platform.machine_identity import resolve_request_machine_code
 
-        machine_code = resolve_request_machine_code(
+        machine_code = resolve_account_license_machine_code(
+            user,
             request,
             payload.get("machine", ""),
         )

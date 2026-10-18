@@ -396,6 +396,59 @@ class PlatformUserService:
             )
             return str(binding.machine_code or "") if binding is not None else ""
 
+    def owned_machine_codes(self, user: PlatformUser) -> list[str]:
+        """Return this account's device codes that have a local license row."""
+        with self.db.session() as session:
+            bindings = list(
+                session.scalars(
+                    select(PlatformDeviceBinding)
+                    .where(PlatformDeviceBinding.user_id == int(user.id))
+                    .order_by(
+                        PlatformDeviceBinding.is_primary.desc(),
+                        PlatformDeviceBinding.created_at.asc(),
+                    )
+                )
+            )
+            license_keys = {
+                str(key)
+                for key in session.scalars(
+                    select(PlatformMachineLicense.machine_key).where(
+                        PlatformMachineLicense.user_id == int(user.id)
+                    )
+                )
+            }
+
+        owned: list[str] = []
+        for binding in bindings:
+            machine_code = normalize_machine_code(binding.machine_code)
+            if not machine_code:
+                continue
+            machine_key = hashlib.sha256(machine_code.encode("utf-8")).hexdigest()
+            if machine_key in license_keys and machine_code not in owned:
+                owned.append(machine_code)
+        return owned
+
+    def user_owns_machine_license(
+        self,
+        user: PlatformUser,
+        machine_code: str,
+    ) -> bool:
+        """Return whether this machine has a local license for this account."""
+        clean_machine = normalize_machine_code(machine_code)
+        if not clean_machine:
+            return False
+        machine_key = hashlib.sha256(clean_machine.encode("utf-8")).hexdigest()
+        with self.db.session() as session:
+            return (
+                session.scalar(
+                    select(PlatformMachineLicense.id).where(
+                        PlatformMachineLicense.machine_key == machine_key,
+                        PlatformMachineLicense.user_id == int(user.id),
+                    )
+                )
+                is not None
+            )
+
     def bind_device(
         self,
         user: PlatformUser,
