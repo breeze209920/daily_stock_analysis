@@ -22,6 +22,19 @@ OUTPUT = ROOT / "src" / "deploy_info.json"
 # 后端指纹覆盖范围：与部署包一致（排除静态资源与运行时数据）
 BACKEND_ROOTS = ["main.py", "api", "src", "data_provider", "bot", "agent_config", "strategies"]
 RUNTIME_ARTIFACT_DIRS = {ROOT / "src" / "reports"}
+TEXT_SUFFIXES = {
+    ".cfg",
+    ".ini",
+    ".json",
+    ".md",
+    ".proto",
+    ".py",
+    ".sh",
+    ".toml",
+    ".txt",
+    ".yaml",
+    ".yml",
+}
 
 
 def _git_sha() -> str:
@@ -38,9 +51,12 @@ def _git_sha() -> str:
 
 def _file_md5(path: Path) -> str:
     h = hashlib.md5()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
+    if path.suffix.lower() in TEXT_SUFFIXES:
+        h.update(path.read_bytes().replace(b"\r\n", b"\n"))
+    else:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
     return h.hexdigest()
 
 
