@@ -80,6 +80,23 @@ def _candidates(limit: int, codes: List[str], max_age_hours: float) -> List[str]
             if len(kept) != len(stale):
                 print(f"[pool-ext] 跳过风控永久拒绝标的 {len(stale) - len(kept)} 只（ST/退市）", flush=True)
             stale = kept
+        # 先填「池里完全没有」的票，再回头刷新已过期的票。
+        # 全量样本 5000+ 只，过期条目与缺口混在同一条 stale 列表里，
+        # 每轮都会分出一部分名额去重跑老报告，覆盖率会长期在低位来回爬。
+        try:
+            pooled = set(DatabaseManager.get_global_instance().pool_analysis_code_keys())
+        except Exception as exc:  # noqa: BLE001 - 读不到池键时退回原顺序
+            print(f"[pool-ext] 读取池内代码失败（保持原顺序）：{exc}", flush=True)
+            pooled = set()
+        if pooled:
+            missing = [c for c in stale if pool_code_key(c) not in pooled]
+            present = [c for c in stale if pool_code_key(c) in pooled]
+            if missing:
+                print(
+                    f"[pool-ext] 缺口优先：待补 {len(missing)} 只 / 待刷新 {len(present)} 只",
+                    flush=True,
+                )
+            stale = missing + present
     return stale[: max(1, int(limit))]
 
 
