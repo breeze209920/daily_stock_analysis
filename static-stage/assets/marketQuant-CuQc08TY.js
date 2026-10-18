@@ -1,0 +1,2 @@
+import{a as e,t as s}from"./index-CFsw7-zk.js";const p={getOverview:async(t=5,a=!1,r,n)=>{const o=await e.get("/api/v1/market-quant/overview",{params:{top_n:t,force:a,min_price:r,max_price:n},silent:!0});return s(o.data)},refresh:async()=>(await e.post("/api/v1/market-quant/refresh")).data,status:async()=>{const t=await e.get("/api/v1/market-quant/status",{silent:!0});return s(t.data)},getStock:async t=>{const a=await e.get(`/api/v1/market-quant/stocks/${encodeURIComponent(t)}`,{silent:!0});return s(a.data)}};export{p as m};
+//# sourceMappingURL=marketQuant-CuQc08TY.js.map
