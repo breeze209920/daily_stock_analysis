@@ -255,7 +255,7 @@ def _build_quote(code: str, unified_quote: Any) -> RealtimeQuote:
     )
 
 
-def fetch_realtime_quote(code: str) -> RealtimeQuote:
+def fetch_realtime_quote(code: str, *, force: bool = False) -> RealtimeQuote:
     """获取单只实时行情（带 10s TTL 缓存）。
 
     数据源全部失败时返回空行情占位（data_source="unavailable"），不抛异常。
@@ -265,10 +265,11 @@ def fetch_realtime_quote(code: str) -> RealtimeQuote:
     code = canonical_stock_code(code)
 
     cache_key = f"realtime:{code}"
-    with _realtime_cache_lock:
-        cached = _realtime_cache.get(cache_key)
-        if cached is not None and time.monotonic() - cached[0] < _REALTIME_CACHE_TTL:
-            return cached[1]
+    if not force:
+        with _realtime_cache_lock:
+            cached = _realtime_cache.get(cache_key)
+            if cached is not None and time.monotonic() - cached[0] < _REALTIME_CACHE_TTL:
+                return cached[1]
 
     updated_at = datetime.now().isoformat()
     market_phase, is_trading = _get_market_phase(code)
@@ -340,7 +341,11 @@ def fetch_realtime_quote(code: str) -> RealtimeQuote:
     return quote
 
 
-def get_multi_realtime_quotes(codes: List[str]) -> Dict[str, RealtimeQuote]:
+def get_multi_realtime_quotes(
+    codes: List[str],
+    *,
+    force: bool = False,
+) -> Dict[str, RealtimeQuote]:
     """批量获取实时行情，返回 {代码: RealtimeQuote}（并发 max_workers=10）。
 
     供 WebSocket 行情推送循环（market_ticker）与批量接口复用；单只失败不影响其他。
@@ -350,7 +355,7 @@ def get_multi_realtime_quotes(codes: List[str]) -> Dict[str, RealtimeQuote]:
 
     def fetch_one(code: str):
         try:
-            return code, fetch_realtime_quote(code)
+            return code, fetch_realtime_quote(code, force=force)
         except Exception as exc:  # noqa: BLE001 - 批量场景单只失败需隔离
             logger.warning("[Realtime] batch fetch error for %s: %s", code, exc)
             return code, None

@@ -10,12 +10,17 @@
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 
 from src.services.industry_heatmap_service import build_industry_heatmap
 from src.services.industry_hierarchy_service import build_industry_force_graph
 from src.services.industry_flow_service import build_industry_flow_graph
+from src.services.market_force_map_service import (
+    build_snapshot_background,
+    latest_trade_date,
+    load_snapshot,
+)
 from src.services.market_review_service import MarketReviewAsOfError, MarketReviewService
 
 router = APIRouter()
@@ -102,6 +107,32 @@ async def get_industry_capital_flow(
         trade_date=trade_date.isoformat() if trade_date else None,
         min_members=min_members,
     )
+
+
+@router.get("/market-force-map")
+async def get_market_force_map():
+    """全维市场势力图：参与主体/交易行为/异动/基本面 -> 行业 -> 个股。"""
+    snapshot = load_snapshot()
+    if snapshot is None:
+        return {
+            "success": False,
+            "data": None,
+            "message": "市场势力图快照尚未生成，请先触发刷新",
+        }
+    return {"success": True, "data": snapshot}
+
+
+@router.post("/market-force-map/refresh", status_code=202)
+async def refresh_market_force_map(background_tasks: BackgroundTasks):
+    """后台重建快照；外部数据抓取较慢，不阻塞当前请求。"""
+    snapshot = load_snapshot() or {}
+    trade_date = snapshot.get("trade_date") or latest_trade_date()
+    background_tasks.add_task(build_snapshot_background, str(trade_date))
+    return {
+        "success": True,
+        "message": "市场势力图刷新已启动",
+        "trade_date": str(trade_date),
+    }
 
 
 @router.post("/run")

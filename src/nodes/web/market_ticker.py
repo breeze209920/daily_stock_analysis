@@ -9,6 +9,11 @@ logger = logging.getLogger(__name__)
 # 交易时段高频推送间隔（秒），非交易时段低频兜底
 TRADING_PUSH_INTERVAL = 5
 IDLE_PUSH_INTERVAL = 30
+# 当前浏览的个股最多 3 只时，走 500ms 快通道；少量订阅不会压垮上游。
+FAST_PUSH_INTERVAL = 0.5
+FAST_MAX_SUBSCRIPTIONS = 3
+MEDIUM_PUSH_INTERVAL = 1.0
+MEDIUM_MAX_SUBSCRIPTIONS = 20
 
 
 async def market_ticker_loop():
@@ -21,20 +26,34 @@ async def market_ticker_loop():
     while True:
         try:
             subscribed_stocks = manager.get_all_subscribed_stocks()
+            interval = IDLE_PUSH_INTERVAL
+            force = False
             if subscribed_stocks:
                 # 获取实时行情
                 codes = list(subscribed_stocks)
+                if is_trading_time():
+                    if len(codes) <= FAST_MAX_SUBSCRIPTIONS:
+                        interval = FAST_PUSH_INTERVAL
+                        force = True
+                    elif len(codes) <= MEDIUM_MAX_SUBSCRIPTIONS:
+                        interval = MEDIUM_PUSH_INTERVAL
+                        force = True
+                    else:
+                        interval = TRADING_PUSH_INTERVAL
                 # 使用 run_in_threadpool 避免阻塞异步循环
                 from starlette.concurrency import run_in_threadpool
 
-                quotes = await run_in_threadpool(get_multi_realtime_quotes, codes)
+                quotes = await run_in_threadpool(
+                    get_multi_realtime_quotes,
+                    codes,
+                    force=force,
+                )
 
                 if quotes:
                     # 分发给订阅者
                     for code, quote in quotes.items():
                         await manager.broadcast_stock_quote(code, quote.model_dump())
 
-            interval = TRADING_PUSH_INTERVAL if is_trading_time() else IDLE_PUSH_INTERVAL
             await asyncio.sleep(interval)
         except asyncio.CancelledError:
             logger.info("Market Ticker cancelled.")

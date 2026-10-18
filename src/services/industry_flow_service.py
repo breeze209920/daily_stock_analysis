@@ -35,6 +35,7 @@ from src.services.industry_hierarchy_service import (
     aggregate_hierarchy,
     load_hierarchy,
 )
+from src.services.industry_flow_enrichment import enrich_industry_nodes
 from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger(__name__)
@@ -239,6 +240,11 @@ async def build_industry_flow_graph(
     industries = aggregated.get("industries") or []
     market = _attach_flow_metrics(industries)
     links = _build_flow_links(industries)
+    enrichment = enrich_industry_nodes(
+        industries,
+        hierarchy["levels"],
+        snapshot["trade_date"],
+    )
 
     payload = {
         "success": True,
@@ -257,6 +263,7 @@ async def build_industry_flow_graph(
             "flows": links["flows"],
             "flow_coverage": links["coverage"],
             "shown_inflow_yi": links["shown_inflow_yi"],
+            "enrichment": enrichment,
             **{k: v for k, v in aggregated.items() if k != "industries"},
         },
     }

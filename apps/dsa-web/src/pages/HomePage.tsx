@@ -52,8 +52,8 @@ const AllGoodZhuangPanel = lazyWithFallback(() =>
   import('../components/dashboard/AllGoodZhuangPanel').then((m) => ({ default: m.AllGoodZhuangPanel })));
 const FundManagementPanel = lazyWithFallback(() =>
   import('../components/dashboard/FundManagementPanel').then((m) => ({ default: m.FundManagementPanel })));
-const IndustryForceMap = lazyWithFallback(() =>
-  import('../components/dashboard/IndustryForceMap').then((m) => ({ default: m.IndustryForceMap })));
+const MarketForceMapPanel = lazyWithFallback(() =>
+  import('../components/dashboard/MarketForceMapPanel').then((m) => ({ default: m.MarketForceMapPanel })));
 const LatestScreeningPanel = lazyWithFallback(() =>
   import('../components/dashboard/LatestScreeningPanel').then((m) => ({ default: m.LatestScreeningPanel })));
 const MarketQuantPanel = lazyWithFallback(() =>
@@ -2358,7 +2358,10 @@ const HomePage: React.FC = () => {
                   className="mb-2"
                 >
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">行业势力图加载失败</div>}>
-                    <IndustryForceMap />
+                    <MarketForceMapPanel
+                      selectedStockCode={selectedReport?.meta.reportType === 'market_review' ? undefined : selectedReport?.meta.stockCode}
+                      selectedStockName={selectedReport?.meta.stockName}
+                    />
                   </ErrorBoundary>
                 </div>
               ) : null}

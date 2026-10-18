@@ -477,7 +477,6 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             kronosForecast={kronosForecast}
             currentPrice={displayPrice}
             changePct={displayChangePct}
-            industryName={typeof reportIndustry === 'string' ? reportIndustry : undefined}
           />
         </React.Suspense>
       ) : null}
