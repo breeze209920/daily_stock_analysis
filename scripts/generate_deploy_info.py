@@ -22,6 +22,10 @@ OUTPUT = ROOT / "src" / "deploy_info.json"
 # 后端指纹覆盖范围：与部署包一致（排除静态资源与运行时数据）
 BACKEND_ROOTS = ["main.py", "api", "src", "data_provider", "bot", "agent_config", "strategies"]
 RUNTIME_ARTIFACT_DIRS = {ROOT / "src" / "reports"}
+RELATIVE_OUTPUT = OUTPUT.relative_to(ROOT)
+RELATIVE_RUNTIME_ARTIFACT_DIRS = {
+    path.relative_to(ROOT) for path in RUNTIME_ARTIFACT_DIRS
+}
 TEXT_SUFFIXES = {
     ".cfg",
     ".ini",
@@ -72,7 +76,9 @@ def _backend_md5() -> str:
             for fp in sorted(p.rglob("*")):
                 if not fp.is_file():
                     continue
-                if fp == OUTPUT or any(parent in RUNTIME_ARTIFACT_DIRS for parent in fp.parents):
+                if fp == RELATIVE_OUTPUT or any(
+                    parent in RELATIVE_RUNTIME_ARTIFACT_DIRS for parent in fp.parents
+                ):
                     continue
                 if fp.name == ".DS_Store" or "__pycache__" in fp.parts or fp.suffix in (".pyc", ".pyo"):
                     continue
