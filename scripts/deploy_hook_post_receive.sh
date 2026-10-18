@@ -88,6 +88,14 @@ while read -r old new ref; do
   fi
   log "代码已检出到 $APP（$(short "$new")）"
 
+  if [ -x "$PYTHON" ] && [ -f "$APP/scripts/generate_deploy_info.py" ]; then
+    if GIT_DIR="$BARE" GIT_WORK_TREE="$APP" "$PYTHON" "$APP/scripts/generate_deploy_info.py" >>"$LOG" 2>&1; then
+      log "部署指纹已刷新（$(short "$new")）"
+    else
+      log "!! 部署指纹刷新失败（不影响本次部署）"
+    fi
+  fi
+
   if [ "$need_restart" = "0" ]; then
     log "本次改动不涉及运行时代码，跳过重启；变更文件："
     echo "$changed" | head -20 | while read -r f; do log "    $f"; done
