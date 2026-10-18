@@ -154,6 +154,19 @@ def test_self_check_quantifies_sample_and_ledger(ledger, monkeypatch):
     assert all(c["label"] and c["detail"] for c in sc["checks"])
 
 
+def test_self_check_freshness_ignores_weekend_gap(ledger, monkeypatch):
+    """周五收盘后写入、周一开盘前查看：跨周末不算台账过期。"""
+    import datetime as dt
+
+    monkeypatch.setattr(rank_mod, "_now", lambda: dt.datetime(2026, 10, 18, 20, 0, 0))
+    sc = rank_mod.rank()["self_check"]
+    freshness = {c["key"]: c for c in sc["checks"]}["freshness"]
+
+    assert freshness["level"] == "ok"
+    assert "无缺失交易日" in freshness["detail"]
+    assert "跨非交易日" in freshness["detail"]
+
+
 def test_self_check_field_completeness_is_tier_aware(tmp_path, monkeypatch):
     """概率/振幅只有面板档(kronos)会写：缺失率必须在"应该有的那一档"里算。
 

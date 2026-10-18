@@ -293,15 +293,17 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
             </Tooltip>
           ))}
         </div>
-        <a
-          href={fourPriceRankCsvUrl(data?.targetDate, tierFilter)}
-          download
-          data-testid="four-price-rank-csv"
-          aria-label="导出全量四价强弱榜"
-          className="ml-auto rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
-        >
-          <Download className="h-3 w-3" />
-        </a>
+        <Tooltip content="样本台账：导出该目标日全量 CSV（每只票最新一次写入）">
+          <a
+            href={fourPriceRankCsvUrl(data?.targetDate, tierFilter)}
+            download
+            data-testid="four-price-rank-csv"
+            aria-label="导出样本台账 CSV（该目标日全量，每只票最新一次写入）"
+            className="ml-auto rounded-md border border-border/50 bg-background/60 p-1 text-muted-text transition-colors hover:text-foreground"
+          >
+            <Download className="h-3 w-3" />
+          </a>
+        </Tooltip>
         <button
           type="button"
           onClick={() => void mutate()}

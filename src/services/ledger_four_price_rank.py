@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -122,6 +122,22 @@ def _now() -> datetime:
     return datetime.now()
 
 
+def _count_trading_days_between(start_day: date, end_day: date) -> Optional[int]:
+    """统计两个日期之间（不含首尾）的 A 股交易日数。"""
+    try:
+        from src.core.trading_calendar import is_market_open
+
+        days = 0
+        cursor = start_day + timedelta(days=1)
+        while cursor < end_day:
+            if is_market_open("cn", cursor):
+                days += 1
+            cursor += timedelta(days=1)
+        return days
+    except Exception:  # noqa: BLE001 - 日历不可用时退回自然小时口径
+        return None
+
+
 def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
     """样本 / 台账自检：把"这张榜凭什么可信"逐条量化回传。
 
@@ -210,8 +226,28 @@ def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
 
     # 3) 新鲜度（距现在多久）
     hours = (_now() - last_at).total_seconds() / 3600.0 if last_at else None
+    target_day = None
+    stale_trading_days = None
+    if last_at is not None:
+        try:
+            target_day = datetime.strptime(str(target_date)[:10], "%Y-%m-%d").date()
+            stale_trading_days = _count_trading_days_between(last_at.date(), target_day)
+        except (TypeError, ValueError):
+            target_day = None
     if hours is None:
         add("freshness", "新鲜度", "warn", "无写入时间")
+    elif (
+        target_day is not None
+        and last_at.date() < target_day
+        and stale_trading_days == 0
+    ):
+        add(
+            "freshness",
+            "新鲜度",
+            "ok",
+            f"台账写入 {last_at.date()}，目标日 {target_date} 前无缺失交易日；"
+            f"距现在 {hours:.1f} 小时（跨非交易日）",
+        )
     elif hours <= FRESH_OK_HOURS:
         add("freshness", "新鲜度", "ok", f"最新写入距现在 {hours:.1f} 小时")
     elif hours <= FRESH_WARN_HOURS:
