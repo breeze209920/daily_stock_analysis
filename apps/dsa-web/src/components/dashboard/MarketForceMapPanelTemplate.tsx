@@ -200,6 +200,23 @@ function scalarMetrics(metrics?: Record<string, unknown>): Array<[string, string
     .map(([key, value]) => [key, String(value)]);
 }
 
+function stockOrIndustry(
+  stockValue: unknown,
+  industryValue: unknown,
+): { value: number | null; source: 'stock' | 'industry' | 'none' } {
+  const stockNumber = toNumber(stockValue);
+  if (stockNumber != null) return { value: stockNumber, source: 'stock' };
+  const industryNumber = toNumber(industryValue);
+  if (industryNumber != null) return { value: industryNumber, source: 'industry' };
+  return { value: null, source: 'none' };
+}
+
+function linkageSourceLabel(source: 'stock' | 'industry' | 'none'): string {
+  if (source === 'stock') return '个股';
+  if (source === 'industry') return '行业代理';
+  return '未覆盖';
+}
+
 export interface MarketForceMapPanelProps {
   selectedStockCode?: string;
   selectedStockName?: string;
@@ -408,6 +425,48 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
     return { label: '资金流向待接入', value: null, positive: true };
   }, [stockMetrics, stockIndustryRef]);
   const flowStateLabel = flow.value == null ? '待接入' : flow.positive ? '流入' : '流出';
+  const industryChange = toNumber(stockIndustryRef?.level1.metrics?.changePct) ?? 0;
+  const relativeStrength = changePct - industryChange;
+  const industryRank = useMemo(() => {
+    if (!stockIndustryRef) return 0;
+    const sorted = [...industries].sort(
+      (left, right) =>
+        (toNumber(right.metrics?.changePct) || 0) -
+        (toNumber(left.metrics?.changePct) || 0),
+    );
+    return sorted.findIndex((item) => item.code === stockIndustryRef.level1.code) + 1;
+  }, [industries, stockIndustryRef]);
+  const heatRank = useMemo(() => {
+    if (!stockIndustryRef) return 0;
+    const sorted = [...industries].sort((left, right) => heatScore(right) - heatScore(left));
+    return sorted.findIndex((item) => item.code === stockIndustryRef.level1.code) + 1;
+  }, [industries, stockIndustryRef]);
+  const linkage = {
+    main: stockOrIndustry(
+      stockMetrics?.mainNetInflowYi,
+      stockIndustryRef?.level1.metrics?.mainNetInflowYi,
+    ),
+    hot: stockOrIndustry(
+      stockMetrics?.hotMoneyNetBuyYi,
+      stockIndustryRef?.level1.metrics?.hotMoneyNetBuyYi,
+    ),
+    margin: stockOrIndustry(
+      stockMetrics?.marginBalanceYi,
+      stockIndustryRef?.level1.metrics?.marginBalanceYi,
+    ),
+    block: stockOrIndustry(
+      stockMetrics?.blockTradeAmountYi,
+      stockIndustryRef?.level1.metrics?.blockTradeAmountYi,
+    ),
+    fundamental: stockOrIndustry(
+      stockMetrics?.fundamentalScore,
+      stockIndustryRef?.level1.metrics?.fundamentalScore,
+    ),
+    probability: stockOrIndustry(
+      stockMetrics?.nextDayProbabilityPct,
+      stockIndustryRef?.level1.metrics?.nextDayProbabilityPct,
+    ),
+  };
 
   const isDesktop = stageSize.width >= 720;
   const centerX = stageSize.width / 2;
@@ -436,7 +495,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   const categoryPositions = useMemo(() => {
     if (!isDesktop) return [];
     const gap = (stageSize.height - 120) / Math.max(categories.length, 1);
-    return categories.map((_, index) => ({ x: 40, y: 54 + gap * index + gap / 2 }));
+    return categories.map((_, index) => ({ x: 54, y: 54 + gap * index + gap / 2 }));
   }, [categories, isDesktop, stageSize.height]);
 
   const stockPosition = useMemo(() => {
@@ -1009,21 +1068,48 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                       const target = industryPositionByCode.get(edge.target);
                       const start = categoryPositions[categoryIndex];
                       if (!start || !target) return null;
-                      const value = Math.abs(toNumber(edge.value) || 0);
+                      const signedValue = toNumber(edge.value) || 0;
+                      const value = Math.abs(signedValue);
                       const strength = Math.sqrt(value / maxEdgeValue);
                       const controlX = (start.x + target.x) / 2 + (target.y - start.y) * 0.08;
                       const controlY = (start.y + target.y) / 2 - (target.x - start.x) * 0.08;
+                      const edgePath = `M ${start.x + 134} ${start.y} Q ${controlX} ${controlY} ${target.x} ${target.y}`;
+                      const showParticles = !paused && strength >= 0.16;
+                      const particleCount = strength >= 0.45 ? 2 : 1;
                       return (
-                        <path
-                          key={`${edge.source}-${edge.target}-${index}`}
-                          d={`M ${start.x + 132} ${start.y + 20} Q ${controlX} ${controlY} ${target.x} ${target.y}`}
-                          fill="none"
-                          stroke={layerColor(edge.type)}
-                          strokeOpacity={0.18 + strength * 0.42}
-                          strokeWidth={0.8 + strength * 2.1}
-                          strokeDasharray={edge.status === 'proxy' ? '4 4' : undefined}
-                          markerEnd="url(#ifx-arrow)"
-                        />
+                        <g key={`${edge.source}-${edge.target}-${index}`}>
+                          <path
+                            id={`ifx-edge-${index}`}
+                            d={edgePath}
+                            fill="none"
+                            stroke={layerColor(edge.type)}
+                            strokeOpacity={0.18 + strength * 0.42}
+                            strokeWidth={0.8 + strength * 2.1}
+                            strokeDasharray={edge.status === 'proxy' ? '4 4' : undefined}
+                            markerEnd="url(#ifx-arrow)"
+                          />
+                          {showParticles
+                            ? Array.from({ length: particleCount }).map((_, particleIndex) => (
+                                <circle
+                                  key={`${edge.source}-${edge.target}-particle-${particleIndex}`}
+                                  r={1.2 + strength * 1.8}
+                                  fill={layerColor(edge.type)}
+                                  opacity={0.55 + strength * 0.35}
+                                >
+                                  <animateMotion
+                                    dur={`${Math.max(1.4, 3 - strength * 1.2)}s`}
+                                    begin={`${particleIndex * 0.45}s`}
+                                    repeatCount="indefinite"
+                                    keyPoints={signedValue < 0 ? '1;0' : '0;1'}
+                                    keyTimes="0;1"
+                                    calcMode="linear"
+                                  >
+                                    <mpath href={`#ifx-edge-${index}`} />
+                                  </animateMotion>
+                                </circle>
+                              ))
+                            : null}
+                        </g>
                       );
                     })}
 
@@ -1037,12 +1123,35 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                               key={category.id}
                               style={{ cursor: 'pointer' }}
                               onClick={() => setSelection({ kind: 'category', id: category.id })}
-                              onMouseEnter={() => setHover({ kind: 'category', id: category.id, x: position.x + 132, y: position.y })}
+                              onMouseEnter={() => setHover({ kind: 'category', id: category.id, x: position.x + 160, y: position.y })}
                             >
-                              <rect x={position.x} y={position.y} width={132} height={40} rx={5} fill={active ? 'var(--cyan-soft)' : 'var(--surface)'} stroke={color} strokeOpacity={active ? 1 : 0.35} strokeWidth={active ? 1.4 : 1} />
-                              <circle cx={position.x + 12} cy={position.y + 20} r={3} fill={category.status === 'unavailable' ? 'var(--muted)' : 'var(--fall)'} />
-                              <text x={position.x + 21} y={position.y + 16} fill="var(--text)" fontSize={12} fontWeight={650} fontFamily={SANS}>{category.label}</text>
-                              <text x={position.x + 21} y={position.y + 32} fill="var(--muted)" fontSize={11} fontFamily={SANS}>{category.status}</text>
+                              <circle cx={position.x} cy={position.y} r={22} fill="none" stroke={color} strokeOpacity={0.18}>
+                                {!paused ? (
+                                  <>
+                                    <animate attributeName="r" values="20;26;20" dur="3.4s" repeatCount="indefinite" />
+                                    <animate attributeName="stroke-opacity" values="0.35;0.06;0.35" dur="3.4s" repeatCount="indefinite" />
+                                  </>
+                                ) : null}
+                              </circle>
+                              <g>
+                                {!paused ? (
+                                  <animateTransform
+                                    attributeName="transform"
+                                    type="rotate"
+                                    from={`0 ${position.x} ${position.y}`}
+                                    to={`360 ${position.x} ${position.y}`}
+                                    dur="11s"
+                                    repeatCount="indefinite"
+                                  />
+                                ) : null}
+                                <circle cx={position.x} cy={position.y} r={20} fill="none" stroke={color} strokeOpacity={0.5} strokeDasharray="2 5" />
+                              </g>
+                              <circle cx={position.x} cy={position.y} r={15} fill="var(--surface)" stroke={color} strokeOpacity={active ? 1 : 0.55} strokeWidth={active ? 1.6 : 1} />
+                              <circle cx={position.x} cy={position.y} r={6} fill={color} opacity={0.9} filter="url(#ifx-glow)" />
+                              <line x1={position.x + 16} y1={position.y} x2={position.x + 24} y2={position.y} stroke={color} strokeOpacity={0.55} />
+                              <rect x={position.x + 24} y={position.y - 16} width={110} height={32} rx={5} fill={active ? 'var(--cyan-soft)' : 'var(--surface)'} stroke={color} strokeOpacity={active ? 1 : 0.3} />
+                              <text x={position.x + 32} y={position.y - 2} fill="var(--text)" fontSize={12} fontWeight={600} fontFamily={SANS}>{category.label}</text>
+                              <text x={position.x + 32} y={position.y + 12} fill="var(--muted)" fontSize={11} fontFamily={SANS}>{category.status}</text>
                             </g>
                           );
                         })
@@ -1270,6 +1379,133 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                     <span className="legend-note">悬停查看行业 · 点击打开档案</span>
                   </div>
                 </div>
+                <section className="market-dock" data-story-tone={story.tone} aria-label="市场核心 Dock">
+                  <div className="dock-topline">
+                    <span className="story-label">{story.label}</span>
+                    <span className="story-counter">{storyMode + 1} / {storyModes.length}</span>
+                    <div className="story-modes" aria-label="市场核心轮播">
+                      {storyModes.map((mode, index) => (
+                        <button
+                          key={mode.label}
+                          type="button"
+                          className={storyMode === index ? 'is-active' : ''}
+                          aria-label={mode.label}
+                          onClick={() => setStoryMode(index)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="dock-grid">
+                    <div className="dock-lead">
+                      <div className="story-headline">{story.headline}</div>
+                      <div className="story-value-row">
+                        <strong className="story-value" data-tone={story.tone}>{story.value}</strong>
+                        <span className="story-tag">{story.tag}</span>
+                      </div>
+                    </div>
+                    <p className="story-summary">{story.summary}</p>
+                    <div className="dock-side">
+                      <div className="story-extremes">
+                        {story.extremes.map((item) => (
+                          <div className={`story-extreme ${item.tone === 'up' ? 'story-extreme-best' : item.tone === 'down' ? 'story-extreme-worst' : ''}`} key={item.label}>
+                            <span>{item.label}</span>
+                            <strong>{item.value}</strong>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="story-facts">
+                        {story.facts.map((fact) => (
+                          <div key={fact.label}><span>{fact.label}</span><strong>{fact.value}</strong></div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="story-timeline">
+                    <span style={{ width: `${((storyMode + 1) / storyModes.length) * 100}%`, animationPlayState: paused ? 'paused' : 'running' }} />
+                  </div>
+                </section>
+                {selectedStockCode ? (
+                  <section className="current-stock-dock" data-testid="current-stock-dock">
+                    <div className="stock-dock-head">
+                      <span className="stock-live-dot" />
+                      <strong>{selectedStockName || liveQuote?.stockName || selectedStockCode}</strong>
+                      <span className="stock-dock-code">{selectedStockCode}</span>
+                      <span className="stock-dock-industry">
+                        {stockIndustryRef?.level2?.name || stockIndustryRef?.level1?.name || '未匹配申万行业'}
+                      </span>
+                      <span className="stock-dock-price">{price != null ? price.toFixed(2) : '--'}</span>
+                      <span className="stock-dock-change" style={{ color: directionColor }}>{fmtPct(changePct)}</span>
+                      <span className="stock-dock-direction" style={{ color: directionColor }}>{directionLabel}</span>
+                      <span className="stock-dock-status">
+                        {isTrading ? `实时 · ${latencyMs != null ? Math.min(latencyMs, 9999) : '--'}ms` : '休市快照'}
+                      </span>
+                    </div>
+                    <div className="stock-dock-metrics">
+                      <div>
+                        <span>资金属性</span>
+                        <strong style={{ color: flow.positive ? 'var(--cyan)' : GOLD }}>{flowStateLabel}</strong>
+                        <small>{flow.label}</small>
+                      </div>
+                      <div>
+                        <span>行业涨跌</span>
+                        <strong style={{ color: colorForTone(toneFor(industryChange)) }}>{stockIndustryRef ? fmtPct(industryChange) : '--'}</strong>
+                        <small>相对 {stockIndustryRef ? fmtPct(relativeStrength) : '--'}</small>
+                      </div>
+                      <div>
+                        <span>行业排名</span>
+                        <strong>{stockIndustryRef ? `#${industryRank} / ${industries.length}` : '--'}</strong>
+                        <small>{stockIndustryRef ? `热度 #${heatRank}` : '未匹配'}</small>
+                      </div>
+                      <div>
+                        <span>主力净流入</span>
+                        <strong>{fmtYi(linkage.main.value)}</strong>
+                        <small>{linkageSourceLabel(linkage.main.source)}</small>
+                      </div>
+                      <div>
+                        <span>龙虎净买</span>
+                        <strong>{fmtYi(linkage.hot.value)}</strong>
+                        <small>{linkageSourceLabel(linkage.hot.source)} · {stockMetrics?.hotMoneyOnList ? '上榜' : '未上榜'}</small>
+                      </div>
+                      <div>
+                        <span>融资余额</span>
+                        <strong>{fmtAmount(linkage.margin.value)}</strong>
+                        <small>{linkageSourceLabel(linkage.margin.source)} · 净买 {fmtYi(stockMetrics?.marginNetBuyYi)}</small>
+                      </div>
+                      <div>
+                        <span>大宗成交</span>
+                        <strong>{fmtYi(linkage.block.value)}</strong>
+                        <small>{linkageSourceLabel(linkage.block.source)} · {stockMetrics?.blockTradePremiumPct != null ? `折溢 ${fmtPct(stockMetrics.blockTradePremiumPct)}` : '无折溢率'}</small>
+                      </div>
+                      <div>
+                        <span>基本面 / 次日</span>
+                        <strong>{fmtPlain(linkage.fundamental.value)}</strong>
+                        <small>{linkageSourceLabel(linkage.fundamental.source)} · 次日 {fmtPlain(linkage.probability.value)}%</small>
+                      </div>
+                    </div>
+                    <div className={`stock-linkage-line ${stockIndustryRef ? '' : 'is-warning'}`}>
+                      <span>连动</span>
+                      <b style={{ color: directionColor }}>{directionLabel}</b>
+                      <b style={{ color: flow.positive ? 'var(--cyan)' : GOLD }}>资金{flowStateLabel}</b>
+                      {stockIndustryRef ? (
+                        <>
+                          <span>行业 {stockIndustryRef.level1.name} · {fmtPct(industryChange)}</span>
+                          <span>相对强弱 {fmtPct(relativeStrength)}</span>
+                          <span>与中控台当前标的同步</span>
+                        </>
+                      ) : (
+                        <span>当前标的未匹配 A 股申万行业；个股行情仍与中控台同步，行业连动暂不显示。</span>
+                      )}
+                    </div>
+                  </section>
+                ) : (
+                  <section className="current-stock-dock is-empty" data-testid="current-stock-dock">
+                    <div className="stock-dock-head">
+                      <span className="stock-live-dot" />
+                      <strong>中控台尚未选择个股</strong>
+                      <span className="stock-dock-status">选择个股后，这里单独显示个股与行业的连动动态</span>
+                    </div>
+                  </section>
+                )}
               </section>
             ) : (
               <section className="view-panel heatmap-view" aria-label="行业热力图">

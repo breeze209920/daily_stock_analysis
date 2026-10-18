@@ -2359,8 +2359,8 @@ const HomePage: React.FC = () => {
                 >
                   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">行业势力图加载失败</div>}>
                     <MarketForceMapPanel
-                      selectedStockCode={selectedReport?.meta.reportType === 'market_review' ? undefined : selectedReport?.meta.stockCode}
-                      selectedStockName={selectedReport?.meta.stockName}
+                      selectedStockCode={consoleStockLabel && consoleStockCode !== 'MARKET' ? consoleStockCode : undefined}
+                      selectedStockName={consoleStockName || undefined}
                     />
                   </ErrorBoundary>
                 </div>
