@@ -85,6 +85,13 @@ verify_*.py
 
 # ignore static files
 static/
+
+# static-stage 只跟踪入口页与部署包；带哈希的 js/css/map 等构建产物不入库，
+# 否则每次 npm run build 都会产生几百个文件的增删。
+/static-stage/*
+!/static-stage/index.html
+!/static-stage/*.tar.gz
+!/static-stage/*.zip
 /apps/dsa-desktop/dist/
 /apps/dsa-desktop/node_modules/
 docs/specs/

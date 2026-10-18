@@ -1,2 +1,0 @@
-import{c,j as p}from"./vendor-react-BzrqFoio.js";import{c as i}from"./index-CFsw7-zk.js";const x=o=>{const s=c.c(5),{children:l,className:a}=o,m=a===void 0?"":a;let t;s[0]!==m?(t=i("mx-auto min-h-full w-full max-w-7xl px-1 pb-8 pt-4 md:px-6 lg:px-8",m),s[0]=m,s[1]=t):t=s[1];let e;return s[2]!==l||s[3]!==t?(e=p.jsx("main",{className:t,children:l}),s[2]=l,s[3]=t,s[4]=e):e=s[4],e};export{x as A};
-//# sourceMappingURL=AppPage-CN2F2Tm6.js.map
