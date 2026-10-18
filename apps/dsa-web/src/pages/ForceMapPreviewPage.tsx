@@ -1,7 +1,7 @@
 import type React from 'react';
 import { useMemo } from 'react';
 
-import { MarketForceMapPanel } from '../components/dashboard/MarketForceMapPanel';
+import { MarketForceMapPanel } from '../components/dashboard/MarketForceMapPanelTemplate';
 
 /** QA-only isolated surface for the full-spectrum force map. */
 export const ForceMapPreviewPage: React.FC = () => {

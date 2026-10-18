@@ -1,0 +1,282 @@
+/* System typography + light/dark theme adaptation for the embedded template. */
+
+.ifx-template {
+  --ifx-font-caption: 0.75rem;
+  --ifx-font-label: 0.8125rem;
+  --ifx-font-body: 0.9375rem;
+  --ifx-font-title: 1.125rem;
+  --ifx-font-display: 1.25rem;
+  font-family: "SF Pro Display", "Segoe UI", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: var(--ifx-font-body);
+}
+
+.ifx-template .topbar {
+  min-height: 76px;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.ifx-template .brand-copy p,
+.ifx-template .control-label,
+.ifx-template .trade-date,
+.ifx-template .metric-label,
+.ifx-template .metric-value small,
+.ifx-template .core-eyebrow,
+.ifx-template .coverage-badge,
+.ifx-template .breadth-labels,
+.ifx-template .core-metrics span,
+.ifx-template .core-metrics em,
+.ifx-template .core-foot,
+.ifx-template .story-label,
+.ifx-template .story-counter,
+.ifx-template .story-tag,
+.ifx-template .story-facts span,
+.ifx-template .story-extreme span,
+.ifx-template .dossier-kicker,
+.ifx-template .dossier-head small,
+.ifx-template .dossier-ranking,
+.ifx-template .dossier-tags span,
+.ifx-template .dossier-facts span,
+.ifx-template .seat-card span,
+.ifx-template .dossier-note,
+.ifx-template .tip-parent,
+.ifx-template .tip-foot,
+.ifx-template .stage-status,
+.ifx-template .stage-legend,
+.ifx-template .heat-section-head span,
+.ifx-template .heat-group-meta span,
+.ifx-template .method-foot,
+.ifx-template .zone-label,
+.ifx-template .migration-label,
+.ifx-template .focus-chip {
+  font-size: var(--ifx-font-caption);
+  line-height: 1.45;
+}
+
+.ifx-template .title-line h1 {
+  font-size: var(--ifx-font-title);
+}
+
+.ifx-template .seg-btn,
+.ifx-template .segmented button,
+.ifx-template .focus-btn {
+  font-size: var(--ifx-font-label);
+}
+
+.ifx-template .metric-value {
+  font-size: var(--ifx-font-display);
+}
+
+.ifx-template .metric-ribbon {
+  min-height: 84px;
+}
+
+.ifx-template .control-deck {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ifx-template .story-headline,
+.ifx-template .story-summary,
+.ifx-template .dossier-head strong,
+.ifx-template .dossier-facts strong,
+.ifx-template .seat-card strong,
+.ifx-template .seat-card b,
+.ifx-template .heat-group-name,
+.ifx-template .heat-group-meta,
+.ifx-template .tip-title,
+.ifx-template .tip-change,
+.ifx-template .tip-grid,
+.ifx-template .tip-grid b,
+.ifx-template .story-facts strong,
+.ifx-template .story-extreme strong,
+.ifx-template .core-metrics strong,
+.ifx-template .core-universe span,
+.ifx-template .zone-label strong {
+  font-size: var(--ifx-font-label);
+  line-height: 1.4;
+}
+
+.ifx-template .story-summary {
+  min-height: 40px;
+}
+
+.ifx-template .story-value {
+  font-size: 1.5rem;
+}
+
+.ifx-template .canvas-tooltip {
+  width: 280px;
+  padding: 12px 13px;
+}
+
+.ifx-template .tip-title,
+.ifx-template .tip-change {
+  font-size: 0.875rem;
+}
+
+.ifx-template .tip-parent,
+.ifx-template .tip-grid,
+.ifx-template .tip-foot {
+  font-size: var(--ifx-font-caption);
+}
+
+.ifx-template .stage-legend {
+  flex-wrap: wrap;
+  max-width: 72%;
+  gap: 8px;
+}
+
+.ifx-template .stage-status {
+  height: 28px;
+}
+
+.ifx-template .stage-legend {
+  height: auto;
+  min-height: 28px;
+  padding: 4px 8px;
+}
+
+.ifx-template .heat-child {
+  min-height: 54px;
+  padding: 6px 8px;
+}
+
+.ifx-template .heat-child span {
+  font-size: var(--ifx-font-caption);
+}
+
+.ifx-template .heat-children {
+  gap: 5px;
+}
+
+.ifx-template .method-foot {
+  min-height: 30px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ifx-template .market-core {
+  max-height: calc(100% - 36px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.ifx-template .force-canvas-svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: 0;
+}
+
+.ifx-template .category-dossier {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* Light theme: map the template's dark palette onto the app's light theme. */
+html:not(.dark) .ifx-template {
+  --bg: #f6f8fb;
+  --bg-deep: #eef2f7;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --surface-3: #e2e8f0;
+  --line: rgba(15, 23, 42, 0.1);
+  --line-strong: rgba(15, 23, 42, 0.18);
+  --text: #0f172a;
+  --text-soft: #334155;
+  --muted: #64748b;
+  --muted-2: #94a3b8;
+  --rise: #dc2626;
+  --rise-bright: #ef4444;
+  --rise-soft: rgba(220, 38, 38, 0.08);
+  --fall: #059669;
+  --fall-bright: #10b981;
+  --fall-soft: rgba(5, 150, 105, 0.08);
+  --gold: #b45309;
+  --gold-soft: rgba(180, 83, 9, 0.08);
+  --cyan: #0284c7;
+  --cyan-soft: rgba(2, 132, 199, 0.08);
+  --flat: #64748b;
+  --shadow: 0 18px 50px rgba(15, 23, 42, 0.08);
+}
+
+html:not(.dark) .ifx-template .app-shell {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+html:not(.dark) .ifx-template .topbar {
+  background: rgba(255, 255, 255, 0.92);
+}
+
+html:not(.dark) .ifx-template .metric-ribbon {
+  background:
+    linear-gradient(90deg, rgba(220, 38, 38, 0.04), transparent 24%, transparent 76%, rgba(5, 150, 105, 0.04)),
+    rgba(248, 250, 252, 0.9);
+}
+
+html:not(.dark) .ifx-template .visual-stage {
+  background:
+    linear-gradient(rgba(15, 23, 42, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 23, 42, 0.035) 1px, transparent 1px),
+    radial-gradient(circle at 50% 0%, rgba(2, 132, 199, 0.08), transparent 45%),
+    #f8fafc;
+  background-size: 32px 32px, 32px 32px, auto, auto;
+}
+
+html:not(.dark) .ifx-template .market-core {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.1);
+}
+
+html:not(.dark) .ifx-template .canvas-tooltip {
+  background: rgba(255, 255, 255, 0.98);
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+}
+
+html:not(.dark) .ifx-template .heat-group {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+html:not(.dark) .ifx-template .category-dossier {
+  background:
+    linear-gradient(135deg, rgba(180, 83, 9, 0.05), transparent 36%),
+    rgba(255, 255, 255, 0.98);
+  border-color: rgba(180, 83, 9, 0.24);
+}
+
+html:not(.dark) .ifx-template .seat-card {
+  background: rgba(248, 250, 252, 0.96);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+html:not(.dark) .ifx-template .heat-child {
+  color: #0f172a;
+}
+
+html:not(.dark) .ifx-template .method-foot,
+html:not(.dark) .ifx-template .stage-status,
+html:not(.dark) .ifx-template .stage-legend,
+html:not(.dark) .ifx-template .focus-chip,
+html:not(.dark) .ifx-template .zone-label {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+@media (max-width: 820px) {
+  .ifx-template .topbar {
+    min-height: 0;
+  }
+
+  .ifx-template .market-core {
+    width: min(220px, calc(100% - 96px));
+  }
+
+  .ifx-template .stage-legend {
+    max-width: calc(100% - 112px);
+  }
+}

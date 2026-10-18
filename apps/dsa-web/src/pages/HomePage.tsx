@@ -53,7 +53,7 @@ const AllGoodZhuangPanel = lazyWithFallback(() =>
 const FundManagementPanel = lazyWithFallback(() =>
   import('../components/dashboard/FundManagementPanel').then((m) => ({ default: m.FundManagementPanel })));
 const MarketForceMapPanel = lazyWithFallback(() =>
-  import('../components/dashboard/MarketForceMapPanel').then((m) => ({ default: m.MarketForceMapPanel })));
+  import('../components/dashboard/MarketForceMapPanelTemplate').then((m) => ({ default: m.MarketForceMapPanel })));
 const LatestScreeningPanel = lazyWithFallback(() =>
   import('../components/dashboard/LatestScreeningPanel').then((m) => ({ default: m.LatestScreeningPanel })));
 const MarketQuantPanel = lazyWithFallback(() =>
