@@ -824,7 +824,10 @@ describe('HomePage', () => {
     expect(analysisApi.getStatus).toHaveBeenCalledWith('task-1');
   });
 
-  it('keeps report language unset when only the UI language is English', async () => {
+  it('keeps report language unset while the UI stays Chinese-only', async () => {
+    // 2026-10-18：UiLanguageProvider 已固定中文（见 UiLanguageContext 的
+    // 「keeps the UI Chinese-only」用例），localStorage 写 en 不会再切英文界面。
+    // 这里保留原用例的真实目的：UI 语言不参与 reportLanguage 推导。
     window.localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'en');
     vi.mocked(historyApi.getList).mockResolvedValue({
       total: 0,
@@ -862,11 +865,11 @@ describe('HomePage', () => {
       </UiLanguageProvider>,
     );
 
-    fireEvent.change(await screen.findByPlaceholderText('Enter a stock code or name, e.g. 600519, Kweichow Moutai, AAPL'), {
+    fireEvent.change(await screen.findByPlaceholderText('输入股票代码或名称，如 600519、贵州茅台、AAPL'), {
       target: { value: 'AAPL' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Market review' }));
+    fireEvent.click(screen.getByRole('button', { name: '分析' }));
+    fireEvent.click(screen.getByRole('button', { name: '大盘复盘' }));
 
     await waitFor(() => {
       expect(analysisApi.analyzeAsync).toHaveBeenCalled();

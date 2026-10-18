@@ -297,11 +297,11 @@ describe('ReportSummary analysis context placement', () => {
       expect(screen.getByText('暂无相关资讯')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('市场阶段: CN · 盘中')).toBeInTheDocument();
-    expect(screen.getByText('日线未完成')).toBeInTheDocument();
+    // 市场阶段 / 日线未完成 chip 已上提到中控台页眉（ReportMetaChips），不在报告卡片内断言
     expect(screen.getAllByText('质量分 82/100 可用')[0]).toBeInTheDocument();
 
-    const strategy = screen.getByText('狙击点位');
+    // 策略点位已并入预测面板决策条，不再有独立「狙击点位」卡；用预测面板作为顺序锚点
+    const prediction = screen.getByText(/甲乙分析 · 个股研判/);
     const news = screen.getByText('相关资讯');
     const diagnostics = screen.getByTestId('run-diagnostics');
     const contextSummary = screen.getByTestId('analysis-context-summary');
@@ -309,7 +309,7 @@ describe('ReportSummary analysis context placement', () => {
     expect(diagnostics).not.toHaveAttribute('open');
     const traceability = screen.getByText('数据追溯');
 
-    expect(strategy.compareDocumentPosition(news) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(prediction.compareDocumentPosition(news) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(news.compareDocumentPosition(contextSummary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(contextSummary.compareDocumentPosition(diagnostics) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(diagnostics.compareDocumentPosition(traceability) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

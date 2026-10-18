@@ -280,7 +280,7 @@ describe('PredictionPanel', () => {
       },
     });
 
-    expect(screen.getByText('甲乙分析 K线未来 3 个交易日预测')).toBeInTheDocument();
+    expect(screen.getByText('甲乙分析 · 个股研判与 3 日 K 线预测')).toBeInTheDocument();
     expect(screen.getByText('当前收盘')).toBeInTheDocument();
     expect(screen.getByText('1824.50')).toBeInTheDocument();
     expect(screen.getByText('预测终值')).toBeInTheDocument();
@@ -742,7 +742,7 @@ describe('PredictionPanel', () => {
         expect.anything(),
       ),
     );
-    expect(screen.getByText('甲乙分析 K线未来 7 个交易日预测')).toBeInTheDocument();
+    expect(screen.getByText('甲乙分析 · 个股研判与 7 日 K 线预测')).toBeInTheDocument();
   });
 
   it('shows horizon calibration and confidence evidence in advanced mode', async () => {

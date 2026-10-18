@@ -104,9 +104,17 @@ interface Props {
    * 只是「看谁的数据」跟着当前个股走，避免个股越看越多、面板被全市场记录越撑越高。
    */
   code?: string;
+  /**
+   * K 线图插槽：放在标题行之后、定级徽标之前。
+   *
+   * 为什么合进来：中控台原先「台账卡片 + 独立 K 线卡片」两块并排，K 线在下方、
+   * 定级在上方，看图与看准确率要来回滚。合并成一张卡后，先看走势、再对账，
+   * 整卡共用同一个滚动容器（外层页面不再被撑长）。
+   */
+  chartSlot?: React.ReactNode;
 }
 
-export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days = 30, code = '' }) => {
+export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days = 30, code = '', chartSlot }) => {
   const [payload, setPayload] = React.useState<NextDayHistoryPayload | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -151,10 +159,10 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
       data-testid="next-day-history"
       className={`overflow-hidden rounded-xl border border-border/45 bg-background/35 shadow-sm ${className}`}
     >
-      {/* 内容区自带滚动：标题行 sticky 固定在卡片顶部，滚动时也一直显示当前个股； */}
-      {/* 这样无论外层抽屉是否有 overflow:hidden，标题行都不会被滚走。 */}
-      <div className="max-h-[26rem] overflow-y-auto overscroll-contain">
-      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-1.5 border-b border-border/40 bg-background/95 px-3 py-2.5 backdrop-blur-sm">
+      {/* 整卡不再设高度上限：卡片随内容自然增高，交给页面滚动； */}
+      {/* 只有下方「明细」表格自带滚动框，长台账不会再把整卡撑成滚动容器。 */}
+      <div className="overscroll-contain">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/40 bg-background/95 px-3 py-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <History className="h-4 w-4 shrink-0 text-primary" />
           <span className="text-sm font-extrabold tracking-wide text-foreground">近一月预测 vs 实际</span>
@@ -200,6 +208,11 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
           </button>
         </div>
       </div>
+
+      {/* K 线图插槽：先看走势，再看下方定级与逐条对账 */}
+      {chartSlot ? (
+        <div className="border-b border-border/40 bg-background/20 px-2 py-2">{chartSlot}</div>
+      ) : null}
 
       <div className="px-3 py-3">
       {/* 定级分布 */}
@@ -316,7 +329,8 @@ export const NextDayForecastHistory: React.FC<Props> = ({ className = '', days =
       )}
 
       {open && items.length > 0 && (
-        <div className="mt-2 overflow-x-auto">
+        // 明细表是整卡唯一的滚动框：台账再多也只在这里滚，卡片本身随页面增高。
+        <div className="mt-2 max-h-[20rem] overflow-auto overscroll-contain rounded-md border border-border/30">
           <table className="w-full min-w-[600px] border-collapse text-[10px]">
             <thead>
               {/* 与上方「下一交易日 预测 OHLC」卡对齐：预测与实际都完整给到 开/高/低/收 */}

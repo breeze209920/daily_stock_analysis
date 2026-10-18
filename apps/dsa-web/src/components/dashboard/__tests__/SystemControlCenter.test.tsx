@@ -11,17 +11,17 @@ describe('SystemControlCenter', () => {
     expect(screen.getByText('任务面板')).toBeInTheDocument();
   });
 
-  it('renders active task pill with task count when activeTaskCount > 0', () => {
+  it('does not render the running-task pill here when activeTaskCount > 0', () => {
+    // 2026-10-18：运行中任务胶囊上移到页眉「桌面端」之后，天气卡不再重复显示。
+    render(<SystemControlCenter activeTaskCount={3} />);
+    expect(screen.queryByText('3 任务运行')).not.toBeInTheDocument();
+    expect(screen.queryByText('就绪')).not.toBeInTheDocument();
+  });
+
+  it('opens the task drawer from the 任务面板 button', () => {
     const onOpenTaskDrawer = vi.fn();
-    render(
-      <SystemControlCenter
-        activeTaskCount={3}
-        onOpenTaskDrawer={onOpenTaskDrawer}
-      />
-    );
-    const taskPill = screen.getByText('3 任务运行');
-    expect(taskPill).toBeInTheDocument();
-    fireEvent.click(taskPill);
+    render(<SystemControlCenter activeTaskCount={3} onOpenTaskDrawer={onOpenTaskDrawer} />);
+    fireEvent.click(screen.getByText('任务面板'));
     expect(onOpenTaskDrawer).toHaveBeenCalled();
   });
 

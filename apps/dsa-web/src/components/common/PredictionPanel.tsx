@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import useSWR from 'swr';
-import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown, Info, ShieldCheck, ShieldAlert, Ban, Target, Sparkles } from 'lucide-react';
+import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown, Info, Target, Sparkles } from 'lucide-react';
 import { analysisApi } from '../../api/analysis';
 import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import { jiayiScoreApi } from '../../api/jiayiScore';
@@ -140,6 +140,39 @@ interface PredictionPanelProps {
     macro_risk_alignment?: number;
     [key: string]: any;
   };
+  /**
+   * 「四价预测 · 甲乙K线分析」卡片插槽：渲染在「近一月预测 vs 实际」之后。
+   *
+   * 由报告页算好决策对象后传进来（同一份对象也供概览卡使用），保证两处口径一致；
+   * 面板本身不重复构建决策，避免同一只票出现两套四价。
+   */
+  fourPriceConsoleSlot?: React.ReactNode;
+  /**
+   * 「策略点位」四价（理想买入 / 二次买入 / 止损 / 止盈）。
+   *
+   * 原先由报告页的独立卡片 `ReportStrategy`（策略点位 · 狙击点位）渲染，
+   * 与这里的预测最高/最低、入场状态、次日盘中高度重叠；现并入本面板决策条，
+   * 报告页不再单独挂一张卡。
+   */
+  strategyLevels?: {
+    idealBuy?: string;
+    secondaryBuy?: string;
+    stopLoss?: string;
+    takeProfit?: string;
+  } | null;
+  /**
+   * 概览区插槽（市场情绪 / 操作建议 / 趋势预测 / 核心洞察 + 名称价格）。
+   *
+   * 由报告页把 `ReportOverview`（bare + heroOnly）塞进来，使「概览 + 预测」
+   * 成为同一个模块，而不是上下两张卡各说一遍。
+   *
+   * 也接受 render prop：`directionAside` 是本面板算好的「长线方向」卡，
+   * 报告页把它递给 ReportOverview 放在核心洞察右侧（左右合并），
+   * 从而不必把预测天数 / 方向状态复制到报告页。
+   */
+  heroSlot?:
+    | React.ReactNode
+    | ((ctx: { predLen: number; directionAside: React.ReactNode }) => React.ReactNode);
 }
 
 
@@ -259,9 +292,6 @@ const TIER_META: Record<string, { label: string; className: string }> = {
   fallback: { label: '兜底', className: 'bg-gray-500/10 text-gray-500 border-gray-500/25' },
 };
 
-/** 「预测最高/最低」的收盘口径窗口（天）：卡片徽标与下方共用脚注都用它，避免两处写不同数字。 */
-const resolveHorizonDays = (predLen: unknown): number => Math.max(1, Math.trunc(Number(predLen) || 3));
-
 /** 数据性质标识：实时（绿色脉动点）/ 预测（紫色点） */
 const DataTag: React.FC<{ kind: 'realtime' | 'forecast'; className?: string }> = ({ kind, className = '' }) => (
   <span
@@ -351,20 +381,21 @@ const QuantSignalMatrix: React.FC<{ data: KLineData[] | null }> = React.memo(({ 
   }
 
   const renderSignal = (name: string, val: string, signal: string, colorCls: string) => (
-    <div className="flex flex-col items-center justify-center py-2 px-3 rounded-lg border bg-card/30 transition-all hover:bg-card/60">
-      <span className="inline-flex items-center gap-1 text-[10px] text-muted-text font-medium mb-1 uppercase tracking-wider">
+    <div className="flex flex-col items-center justify-center rounded-lg border bg-card/30 px-2 py-1.5 transition-all hover:bg-card/60">
+      <span className="mb-1 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-text">
         <span>{name}</span>
         <DataTag kind="realtime" />
       </span>
-      <span className="text-sm font-bold font-mono text-foreground mb-1.5">{val}</span>
-      <span className={`text-[10px] px-2 py-0.5 rounded-full border ${colorCls}`}>
+      <span className="mb-1.5 font-mono text-sm font-bold text-foreground">{val}</span>
+      <span className={`rounded-full border px-2 py-0.5 text-[10px] ${colorCls}`}>
         {signal}
       </span>
     </div>
   );
 
+  // 外层边框 / 底色 / 内边距由宿主行提供：本矩阵与「策略点位」左右合并成一行
   return (
-    <div className="grid grid-cols-4 gap-2 px-5 py-3 border-b border-border bg-background/5">
+    <div className="grid min-w-0 grid-cols-4 gap-1.5">
       {renderSignal('MACD', lastMacd.toFixed(2), macdSignal, macdColor)}
       {renderSignal('RSI(14)', lastRsi.toFixed(1), rsiSignal, rsiColor)}
       {renderSignal('KDJ', `${lastK.toFixed(1)}/${lastJ.toFixed(1)}`, kdjSignal, kdjColor)}
@@ -398,6 +429,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   onForecastUpdate,
   initialAiJudgment,
   signalAttribution,
+  fourPriceConsoleSlot,
+  strategyLevels,
+  heroSlot,
 }) => {
   const [params,       setParams]       = useState<PredictionParams>(DEFAULT_PARAMS);
   const [cacheSession, setCacheSession] = useState(() => forecastCacheSession());
@@ -476,6 +510,10 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
   // 用于丢弃过期响应的请求序号（解决竞态：慢请求后返回覆盖快请求结果）
   const requestGenRef = useRef(0);
+  // 加载态按「手动 / 后台」各自编号：全局 gen 只负责数据先后（旧结果丢弃），
+  // 但加载态必须分模式清理——否则手动请求被后台请求顶掉后，按钮会永远停在「预测中…」。
+  const manualGenRef = useRef(0);
+  const bgGenRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
   // 上一个 stockCode，用于在 stockCode 变化时清空旧数据（避免旧股 K 线/摘要/分时残留）
   const prevStockCodeRef = useRef<string | null>(null);
@@ -620,6 +658,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   const fetchPrediction = useCallback(async (predLen?: number, isBackground = false, retryCount = 0) => {
     // 记录本次请求的 generation，并立即递增全局序号
     const myGen = ++requestGenRef.current;
+    // 加载态用「同模式」序号判定：后台请求顶掉手动请求时，手动 loading 仍能被正确清掉
+    const myModeGen = isBackground ? ++bgGenRef.current : ++manualGenRef.current;
     const p = paramsRef.current;
     const effectivePredLen = predLen ?? p.predLen;
 
@@ -707,12 +747,11 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         useGlobalAlertStore.getState().showAlert('network_error', undefined);
       }
     } finally {
-      if (myGen === requestGenRef.current) {
-        if (isBackground) {
-          setBgLoading(false);
-        } else {
-          setLoading(false);
-        }
+      // 只清自己这一模式的加载态；被更新请求顶掉时也必须清，否则按钮会卡在「预测中…」
+      if (isBackground) {
+        if (myModeGen === bgGenRef.current) setBgLoading(false);
+      } else if (myModeGen === manualGenRef.current) {
+        setLoading(false);
       }
     }
   }, [stockCode, onPriceUpdate, onForecastUpdate]);
@@ -1230,8 +1269,10 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     if (!data?.historicalData || data.historicalData.length === 0) return null;
     return data.historicalData.map(d => ({ ...d, time: d.date })) as any as KLineData[];
   }, [data]);
-  const renderChartArea = () => (
-    <div className={`relative flex-1 w-full h-full flex flex-col`}>
+  // 内联：工具条 + K 线画布，塞进「近一月预测 vs 实际」卡片（图 → 定级 → 明细）。
+  // 全屏：同一份画布铺满抽屉 —— 两条路径共用一套图例与交互，避免两处跑偏。
+  const renderChartCanvas = () => (
+    <div className="flex w-full flex-col">
       {/* 极简图层控制台 (Toolbar) */}
       <div className="flex items-center gap-1.5 sm:gap-2 px-3 py-2 bg-card/50 border-b border-border/50 text-caption sm:text-xs overflow-x-auto whitespace-nowrap [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
         <span className="text-muted-text font-medium shrink-0">周期:</span>
@@ -1255,38 +1296,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         <button onClick={() => setShowRSI(!showRSI)} className={`shrink-0 px-2 py-1 rounded transition-colors ${showRSI ? 'bg-primary/10 text-primary' : 'bg-secondary text-muted-text'}`}>RSI</button>
       </div>
 
-      {/* 下一交易日操盘建议 + MA5 参数 合并模块（单一卡片，不遮挡K线图） */}
-      {!loading && summary && (
-        <NextTradingDayAdvice
-          decisionSignal={decisionSignal}
-          decisionReason={decisionReason}
-          nextTradingDate={data?.nextTradingDate}
-          ma5BiasPct={strategy?.ma5BiasPct ?? null}
-          consecutiveBelowMA5={strategy?.consecutiveBelowMA5 ?? 0}
-          globalMarketImpact={signalAttribution?.global_market_impact}
-          macroRiskAlignment={signalAttribution?.macro_risk_alignment}
-          entryStatus={strategy?.entryStatus ?? null}
-          entryReason={strategy?.entryReason}
-        />
-      )}
-
-      {/* 做T信号面板：分时=实时动态+B买/S卖；日线=预测点位（预B/预S）+ 到价提醒 */}
-      {(selectedPeriod === '1min' || (selectedPeriod === 'day' && t0Predicted.predicted.length > 0)) && (
-        <T0SignalPanel
-          signals={t0Signals}
-          backtest={t0Backtest}
-          params={t0Params}
-          onParamsChange={setT0Params}
-          liveStatus={t0LiveStatus}
-          predictedSignals={t0Predicted.predicted}
-          predictionSummary={summary}
-          quotePrice={realtimeQuote?.price ?? null}
-          alertEnabled={t0AlertEnabled}
-          onToggleAlert={setT0AlertEnabled}
-        />
-      )}
-
-      <div className="relative flex-1">
+      <div className="relative">
         {loading && !displayHistoricalData?.length && (
           <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-card/70 backdrop-blur-[2px]">
             <div className="flex items-center gap-2.5 rounded-full border border-border bg-card px-4 py-2 text-sm text-muted-text shadow-sm">
@@ -1349,6 +1359,13 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   );
 
 
+  // 全屏抽屉：画布铺满，其余（建议 / 做T）留在页面流里，不挤占图表高度
+  const renderChartArea = () => (
+    <div className="relative flex-1 w-full h-full flex flex-col">
+      {renderChartCanvas()}
+    </div>
+  );
+
   const renderFullscreenPortal = () => {
     if (!isFullscreen) return null;
     return createPortal(
@@ -1373,6 +1390,37 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     );
   };
 
+  // 「长线方向」卡：从原决策条移到概览「核心洞察」右侧（左右合并）。
+  // 方向与预测天数只在这里算一份，通过 heroSlot 的 render prop 递给报告页，
+  // 避免 ReportOverview 再复制一套方向判定、也不会出现两份 predLen 状态。
+  const directionAside = summary ? (() => {
+    const dir = summary.direction;
+    const dirMap = dir === 'up'
+      ? { label: '趋势看多', cls: 'text-red-500', icon: <TrendingUp className="h-4 w-4" /> }
+      : dir === 'down'
+        ? { label: '趋势看空', cls: 'text-green-500', icon: <TrendingDown className="h-4 w-4" /> }
+        : { label: '区间震荡', cls: 'text-gray-400', icon: <Info className="h-4 w-4" /> };
+    return (
+      <div className="flex h-full min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 px-2 py-1.5">
+        <div className="mb-1 flex items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-text">
+          <span>{`长线方向（${params.predLen}日）`}</span>
+          <DataTag kind="forecast" />
+        </div>
+        <div className={`inline-flex items-center gap-1.5 text-base font-bold ${dirMap.cls}`}>
+          {dirMap.icon}
+          <span>{dirMap.label}</span>
+        </div>
+        {summary.directionRevised ? (
+          <div className="mt-1 line-clamp-2 text-[10px] leading-tight text-amber-500/80">
+            技术面共识已降级方向{summary.directionReviseReason ? `：${summary.directionReviseReason}` : ''}
+          </div>
+        ) : null}
+      </div>
+    );
+  })() : null;
+
+  const hasSignalMatrix = Boolean(data?.historicalData && data.historicalData.length > 0);
+
   return (
     <div className="mt-2 overflow-hidden rounded-lg border border-border/60 bg-card/72 animate-slide-in-up">
 
@@ -1380,7 +1428,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/50 bg-card/50 px-3 py-2">
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0 min-w-0">
           <span className="whitespace-nowrap text-xs font-semibold tracking-wide text-foreground sm:text-sm">
-            甲乙分析 K线未来 {params.predLen} 个交易日预测
+            甲乙分析 · 个股研判与 {params.predLen} 日 K 线预测
           </span>
           {data && (
             <>
@@ -1508,6 +1556,17 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             )}
           </Button>
         </div>
+
+      {/* 概览区（市场情绪 / 操作建议 / 趋势预测 / 核心洞察 + 名称价格）：
+          与预测同属一个模块，避免报告页上下两张卡各说一遍。
+          传函数时把「长线方向」卡一并交给报告页，放到核心洞察右侧（左右合并）。 */}
+      {heroSlot ? (
+        <div className="border-b border-border/50 bg-background/15">
+          {typeof heroSlot === 'function'
+            ? heroSlot({ predLen: params.predLen, directionAside })
+            : heroSlot}
+        </div>
+      ) : null}
 
       {/* ── 参数区（可折叠，带动画） ─────────────────── */}
       <div
@@ -1732,122 +1791,37 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           />
         </div>
 
-        {/* ── 交易决策条：短线动作 / 长线方向 / 入场状态 / 预测高低 ── */}
-        {/* 四格等宽等高；长口径说明移出第 4 格做共用脚注（原先单格 4 行小字把整行撑高、第 4 列明显更挤） */}
-        <div className="grid grid-cols-2 items-stretch gap-1.5 border-b border-border/50 bg-background/30 px-3 py-2 md:grid-cols-4">
-          {/* 短线动作：原 next_day_action（逢低买入/逢高抛出）已下线——1 日回测显示其方向相反 */}
+        {/* ── 策略点位 + 量化信号：左右合并成一行 ──
+             左：策略点位四价（原决策条，与摘要「预测区间」/四价卡同源）；
+             右：MACD / RSI / KDJ / BOLL（原独立信号行）。
+             「长线方向」已上移到概览核心洞察右侧，不再占这里的整行。 */}
+        <div className={`grid gap-1.5 border-b border-border/50 bg-background/30 px-3 py-2 ${hasSignalMatrix ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]' : ''}`}>
+          {/* 策略点位（原报告页独立「策略点位 · 狙击点位」卡并入） */}
+          {/* 与摘要卡片的「预测区间」、四价卡的同日高低同源，不再单开一张卡； */}
+          {/* 入场状态也在此去掉：下方「下一交易日建议」已用同一句 entryReason，重复。 */}
           <div className="flex min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 p-2">
-            <div className="text-caption text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
-              <span>短线动作</span>
+            <div className="mb-1 flex items-center gap-1.5 text-caption font-medium tracking-wide text-muted-text">
+              <Target className="h-3 w-3" />
+              <span>策略点位</span>
               <DataTag kind="forecast" />
             </div>
-            {/* 原「非交易信号」徽标已下线：收敛为仅在标题栏保留一处全局声明（见 SHOW_INLINE_NON_TRADING_LABELS）。 */}
-            {SHOW_INLINE_NON_TRADING_LABELS && (
-              <div className="inline-flex items-center gap-1.5 rounded-lg border border-gray-500/30 bg-gray-500/10 px-2.5 py-1.5 text-sm font-bold text-gray-400">
-                <Info className="h-4 w-4" />
-                <span>非交易信号</span>
-              </div>
-            )}
-            <div className="mt-1 text-[10px] leading-tight text-muted-text/80 line-clamp-2">
-              次日动作经回测无预测力（方向相反），已下线
+            <div className="grid grid-cols-4 gap-1.5">
+              {[
+                { label: '理想买入', value: strategyLevels?.idealBuy, cls: 'text-red-500' },
+                { label: '二次买入', value: strategyLevels?.secondaryBuy, cls: 'text-amber-500' },
+                { label: '止损价位', value: strategyLevels?.stopLoss, cls: 'text-green-500' },
+                { label: '止盈目标', value: strategyLevels?.takeProfit, cls: 'text-sky-500' },
+              ].map((item) => (
+                <div key={item.label} className="min-w-0">
+                  <div className="truncate text-[10px] text-muted-text">{item.label}</div>
+                  <div className={`mt-0.5 font-mono text-sm font-bold tabular-nums ${item.value ? item.cls : 'text-muted-text'}`}>
+                    {item.value || '—'}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
-          {/* 长线方向 */}
-          {(() => {
-            const dir = summary.direction;
-            const dirMap = dir === 'up'
-              ? { label: '趋势看多', cls: 'text-red-500', icon: <TrendingUp className="h-4 w-4" /> }
-              : dir === 'down'
-                ? { label: '趋势看空', cls: 'text-green-500', icon: <TrendingDown className="h-4 w-4" /> }
-                : { label: '区间震荡', cls: 'text-gray-400', icon: <Info className="h-4 w-4" /> };
-            return (
-              <div className="flex min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 p-2">
-                <div className="text-caption text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
-                  <span>{`长线方向（${params.predLen}日）`}</span>
-                  <DataTag kind="forecast" />
-                </div>
-                <div className={`inline-flex items-center gap-1.5 text-base font-bold ${dirMap.cls}`}>
-                  {dirMap.icon}
-                  <span>{dirMap.label}</span>
-                </div>
-                {summary.directionRevised ? (
-                  <div className="mt-1 text-[10px] leading-tight text-amber-500/80 line-clamp-2">
-                    技术面共识已降级方向{summary.directionReviseReason ? `：${summary.directionReviseReason}` : ''}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })()}
-          {/* 入场状态（MA5 五规则） */}
-          {(() => {
-            const es = strategy?.entryStatus;
-            const map = es === 'allowed'
-              ? { label: '可入场', cls: 'border-green-500/30 bg-green-500/10 text-green-500', icon: <ShieldCheck className="h-4 w-4" /> }
-              : es === 'caution'
-                ? { label: '谨慎', cls: 'border-amber-500/30 bg-amber-500/10 text-amber-500', icon: <ShieldAlert className="h-4 w-4" /> }
-                : es === 'forbidden'
-                  ? { label: '禁止入场', cls: 'border-red-500/30 bg-red-500/10 text-red-500', icon: <Ban className="h-4 w-4" /> }
-                  : { label: '数据不足', cls: 'border-gray-500/30 bg-gray-500/10 text-gray-400', icon: <Info className="h-4 w-4" /> };
-            return (
-              <div className="flex min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 p-2">
-                <div className="text-caption text-muted-text mb-1 font-medium tracking-wide flex items-center gap-1.5">
-                  <span>入场状态</span>
-                  <DataTag kind="realtime" />
-                </div>
-                <div className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm font-bold ${map.cls}`}>
-                  {map.icon}
-                  <span>{map.label}</span>
-                </div>
-                {strategy?.entryReason ? (
-                  <div className="mt-1 text-[10px] leading-tight text-muted-text/80 line-clamp-2">{strategy.entryReason}</div>
-                ) : null}
-              </div>
-            );
-          })()}
-          {/* 预测最高 / 最低（收盘口径；与次日盘中高低点口径不同，故不必然包含） */}
-          {(() => {
-            const horizonDays = resolveHorizonDays(params.predLen);
-            return (
-              <div className="flex min-w-0 flex-col justify-center rounded-md border border-border/40 bg-card/50 p-2">
-                <div className="mb-1 flex flex-wrap items-center gap-1 text-caption font-medium tracking-wide text-muted-text">
-                  <Target className="h-3 w-3" /> <span>预测最高 / 最低</span>
-                  <span className="rounded-full border border-border/40 bg-background/60 px-1.5 py-px text-[10px] font-bold text-muted-text">
-                    {horizonDays}日收盘
-                  </span>
-                  <DataTag kind="forecast" />
-                </div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <div>
-                    <div className="text-[10px] text-red-500/70">最高收盘</div>
-                    <div className="font-mono text-base font-bold text-red-500">
-                      {summary.predMaxClose != null ? summary.predMaxClose.toFixed(2) : '--'}
-                    </div>
-                  </div>
-                  <div className="text-muted-text">/</div>
-                  <div className="text-right">
-                    <div className="text-[10px] text-green-500/70">最低收盘</div>
-                    <div className="font-mono text-base font-bold text-green-500">
-                      {summary.predMinClose != null ? summary.predMinClose.toFixed(2) : '--'}
-                    </div>
-                  </div>
-                </div>
-                {summary.nextDayHigh != null && summary.nextDayLow != null ? (
-                  <div className="mt-1 text-[10px] text-muted-text/80 font-mono">
-                    次日盘中 {summary.nextDayLow.toFixed(2)} ~ {summary.nextDayHigh.toFixed(2)}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })()}
-        </div>
-
-        {/* 口径说明：四格共用的脚注。放进第 4 格会把那一列撑成 4 行小字、四格高低不平。 */}
-        <div
-          data-testid="prediction-range-explainer"
-          className="border-b border-border bg-background/20 px-4 py-1.5 text-[10px] leading-snug text-muted-text/70"
-        >
-          口径说明（非精度承诺）：最高/最低取未来 {resolveHorizonDays(params.predLen)} 日「收盘价」极值；
-          「次日盘中」为模型输出的次日盘中高低点（含影线）——盘中最高可高于多日最高收盘，两者口径不同、并不矛盾。
+          {hasSignalMatrix ? <QuantSignalMatrix data={signalMatrixData} /> : null}
         </div>
         {showAdv && summary?.horizonForecasts && Object.keys(summary.horizonForecasts).length > 0 && (
           <div
@@ -1936,10 +1910,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         </>
       )}
       
-      {/* ── 量化信号矩阵 ────────────────────────────── */}
-      {data?.historicalData && data.historicalData.length > 0 && (
-        <QuantSignalMatrix data={signalMatrixData} />
-      )}
+      {/* 量化信号矩阵已与「策略点位」左右合并到摘要卡片下方，不再单独占一行 */}
 
       {(projection.summary || jiayiScoreItem || aiJudgment) && (
         <div className="grid gap-2 border-b border-border/50 bg-background/15 px-3 py-2 xl:grid-cols-[minmax(0,1.18fr)_minmax(280px,0.82fr)]">
@@ -1994,23 +1965,62 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         </div>
       )}
 
-      {/* ── 近一月「预测 vs 实际」偏离对照（不可修改台账） ────────── */}
+      {/* ── 走势 + 台账合并卡：K 线在上，定级与逐条对账在下 ────────── */}
       {/* 只显示当前浏览个股的台账：全市场数据仍完整留存，这里按 stockCode 过滤，
           避免个股越看越多、列表越撑越高（面板不再被全市场记录堆长）。 */}
       <div className="border-b border-border/50 bg-background/15 px-3 py-2">
-        <NextDayForecastHistory code={stockCode} />
+        <NextDayForecastHistory
+          code={stockCode}
+          chartSlot={
+            // 全屏时由 portal 独占渲染画布，内联卡不再重复挂一份
+            !isFullscreen && data?.historicalData && data.historicalData.length > 0
+              ? renderChartCanvas()
+              : null
+          }
+        />
       </div>
 
-      {/* ── K 线图区域 ─────────────────────────────────── */}
-      {data?.historicalData && data.historicalData.length > 0 && (
-        <>
-          {isFullscreen ? renderFullscreenPortal() : (
-            <div className="relative px-3 pb-2 pt-2">
-              {renderChartArea()}
-            </div>
-          )}
-        </>
+      {/* 「四价预测 · 甲乙K线分析」：从概览区下沉到这里，紧跟在预测台账之后 */}
+      {fourPriceConsoleSlot ? (
+        <div className="border-b border-border/50 bg-background/15 px-3 py-2">{fourPriceConsoleSlot}</div>
+      ) : null}
+
+      {/* ── 次级信息：下一交易日建议 + 做T信号（下沉，不挤占主图） ── */}
+      {!loading && summary && (
+        <div className="border-b border-border/50 bg-background/15 px-3 py-2">
+          <NextTradingDayAdvice
+            decisionSignal={decisionSignal}
+            decisionReason={decisionReason}
+            nextTradingDate={data?.nextTradingDate}
+            ma5BiasPct={strategy?.ma5BiasPct ?? null}
+            consecutiveBelowMA5={strategy?.consecutiveBelowMA5 ?? 0}
+            globalMarketImpact={signalAttribution?.global_market_impact}
+            macroRiskAlignment={signalAttribution?.macro_risk_alignment}
+            entryStatus={strategy?.entryStatus ?? null}
+            entryReason={strategy?.entryReason}
+          />
+        </div>
       )}
+
+      {/* 做T信号面板：分时=实时动态+B买/S卖；日线=预测点位（预B/预S）+ 到价提醒 */}
+      {(selectedPeriod === '1min' || (selectedPeriod === 'day' && t0Predicted.predicted.length > 0)) && (
+        <div className="border-b border-border/50 bg-background/15 px-3 py-2">
+          <T0SignalPanel
+            signals={t0Signals}
+            backtest={t0Backtest}
+            params={t0Params}
+            onParamsChange={setT0Params}
+            liveStatus={t0LiveStatus}
+            predictedSignals={t0Predicted.predicted}
+            predictionSummary={summary}
+            quotePrice={realtimeQuote?.price ?? null}
+            alertEnabled={t0AlertEnabled}
+            onToggleAlert={setT0AlertEnabled}
+          />
+        </div>
+      )}
+
+      {isFullscreen ? renderFullscreenPortal() : null}
 
       {/* ── T+0 系统分析面板（可折叠，与「做T」按钮联动） ── */}
       {showT0 && (

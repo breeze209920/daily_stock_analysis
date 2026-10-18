@@ -11,6 +11,7 @@ import { agentApi, type SkillInfo } from '../api/agent';
 import { poolAnalysisApi } from '../api/poolAnalysis';
 import { systemConfigApi } from '../api/systemConfig';
 import { ApiErrorAlert, Button, Drawer, EmptyState, InlineAlert, ErrorBoundary, ThemeToggle, Tooltip } from '../components/common';
+import { ReportMetaChips } from '../components/report/ReportMetaChips';
 import {
   ConsoleTabBar,
   DashboardStateBlock,
@@ -1537,21 +1538,6 @@ const HomePage: React.FC = () => {
     setSidebarOpen(false);
   }, [clearMarketReviewState, mergedStockBarItems, openBrowseOrAnalyze, openConsoleForStock, selectHistoryItem]);
 
-  /**
-   * 势力图圆心「大盘」入口：直接看最近一次大盘复盘。
-   *
-   * 复用「点历史记录打开报告」这条既有链路（MARKET 记录会走大盘复盘的加载与渲染），
-   * 没有历史复盘时退回控制台的复盘区块，至少不会停在无内容的页面。
-   */
-  const handleOpenMarketOverview = useCallback(() => {
-    const latest = marketReviewHistoryItems?.[0];
-    if (latest?.id) {
-      handleHistoryItemClick(latest.id);
-      return;
-    }
-    openConsoleTab('review');
-  }, [marketReviewHistoryItems, handleHistoryItemClick, openConsoleTab]);
-
   /** 在个股栏里找这只票（按代码等价或名称匹配；MARKET 大盘记录不算） */
   const findStockBarItem = useCallback(
     (stockCode: string, stockName?: string) => {
@@ -2088,6 +2074,20 @@ const HomePage: React.FC = () => {
               {/* 「桌面端」下载入口（2026-10-16 从 TAB 条右端移到顶栏动作区）：
                   TAB 条只承担"切换模块"，下载与「推送通知 / 大盘复盘 / 分析」同属页面级动作。 */}
               <DesktopDownloadButton className="h-10 border-subtle bg-surface/60 px-3" />
+              {/* 运行中任务胶囊（2026-10-18 从「天气预测 → 系统控制中心」上移到页眉）：
+                  页面级状态与页面级动作同区，天气卡不再为自己的状态单开一行。 */}
+              {activeTasks.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setIsTaskDrawerOpen(true)}
+                  aria-label="点击查看运行中任务"
+                  title={`${activeTasks.length} 个任务运行中，点击查看`}
+                  className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-cyan/30 bg-cyan/15 px-3 text-[11px] font-bold text-cyan transition-all hover:bg-cyan/25"
+                >
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan" aria-hidden="true" />
+                  <span className="whitespace-nowrap">{activeTasks.length} 任务运行</span>
+                </button>
+              ) : null}
             </div>
           </div>
         </header>
@@ -2658,7 +2658,8 @@ const HomePage: React.FC = () => {
                 {/* 中控台标题区（2026-10-17 重构）：左侧只留"正在浏览 + 名称 + 代码"，
                     右侧动作收进一组 28px 图标按钮（悬停有说明），不再用四个文字按钮占两行。 */}
                 <div className="flex min-w-0 items-center gap-2">
-                  <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                  {/* 名称/代码不再 flex-1 撑满：四个动作图标紧跟代码，而不是被推到最右端 */}
+                  <div className="flex min-w-0 items-baseline gap-1.5">
                     {consoleStockLabel ? (
                       <Tooltip content={`正在浏览：${consoleStockLabel}`} className="min-w-0">
                         <span
@@ -2739,6 +2740,12 @@ const HomePage: React.FC = () => {
                       <FileText className="h-3.5 w-3.5" />
                     </ConsoleIconAction>
                   </div>
+                  {/* 报告元信息 chips：市场阶段 / 分类 / 竞价 / 入监控 / 多维度问股 / 时间。
+                      2026-10-18 从报告概览标题区上提到页眉，紧跟四个动作按钮（同一行）。 */}
+                  <ReportMetaChips
+                    meta={selectedReport?.meta}
+                    className="min-w-0 flex-1"
+                  />
                 </div>
                 {isHistoryTrendOpen ? (
                   <StockHistoryTrendDrawer

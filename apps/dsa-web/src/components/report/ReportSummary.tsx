@@ -3,7 +3,6 @@ import useSWR from 'swr';
 import type { AnalysisResult, AnalysisReport, ForecastSummary } from '../../types/analysis';
 import { jiayiScoreApi } from '../../api/jiayiScore';
 import { ReportOverview } from './ReportOverview';
-import { ReportStrategy } from './ReportStrategy';
 import { ComprehensiveAnalysisPanel } from './ComprehensiveAnalysisPanel';
 import { ReportNews } from './ReportNews';
 import { ReportDetails } from './ReportDetails';
@@ -12,6 +11,8 @@ import { AnalysisContextSummary } from './AnalysisContextSummary';
 import { MarketReviewReportView } from './MarketReviewReportView';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 import { PredictionPanel } from '../common/PredictionPanel';
+import { FourPriceDecisionConsole } from './FourPriceDecisionConsole';
+import { buildFourPriceDecision } from '../../utils/fourPriceDecision';
 import { RelatedBoardsSection } from './RelatedBoardsSection';
 
 interface ReportSummaryProps {
@@ -196,11 +197,25 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
       note: '预测面板同步四价',
     }
     : storedFourPricePrediction;
-  const hasCompleteFourPrice = Boolean(
-    fourPricePrediction?.open
-    && fourPricePrediction?.high
-    && fourPricePrediction?.low
-    && fourPricePrediction?.close,
+  /**
+   * 四价决策只在这一层构建一次：概览头与下沉到预测台账后的
+   * 「四价预测 · 甲乙K线分析」卡共用同一对象，避免两套 currentPrice 算出两套结论。
+   */
+  const fourPriceDecision = React.useMemo(
+    () => fourPricePrediction
+      ? buildFourPriceDecision({
+        prediction: fourPricePrediction,
+        forecast: kronosHeaderForecast?.summary,
+        summary,
+        strategy,
+        currentPrice: kronosPrice ?? meta.currentPrice,
+      })
+      : null,
+    [fourPricePrediction, kronosHeaderForecast, summary, strategy, kronosPrice, meta.currentPrice],
+  );
+  /** 个股报告才有预测面板；大盘复盘没有，概览仍单独渲染 */
+  const isStockReport = Boolean(
+    meta.stockCode && meta.stockCode !== 'MARKET' && (meta.reportType as string) !== 'market_review',
   );
   // ─────────────────────────────────────────────────────────────────────────
 
@@ -218,34 +233,25 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
   return (
     <div className="space-y-3 pb-2 animate-fade-in">
       {/* 单栏自上而下：结论 → 依据 → 辅助明细；全尺寸统一 12px 块间距。 */}
-      {/* 概览区（首屏） */}
-      <ReportOverview
-        meta={meta}
-        summary={summary}
-        details={details}
-        strategy={strategy}
-        isHistory={isHistory}
-        overridePrice={kronosPrice}
-        overrideChangePct={kronosChangePct}
-        kronosForecast={kronosHeaderForecast?.summary}
-        fourPricePrediction={fourPricePrediction}
-      />
-
-      {!hasCompleteFourPrice ? (
-        <>
-          <div className="flex items-center gap-3 pt-1">
-            <span className="shrink-0 text-[11px] font-semibold tracking-widest text-muted-text">依据</span>
-            <span className="h-px flex-1 bg-border/50" />
-          </div>
-          <ComprehensiveAnalysisPanel
-            analysis={report.comprehensiveAnalysis}
-            language={reportLanguage}
-          />
-        </>
+      {/* 概览区：个股报告并入下方「甲乙分析 · 个股研判」模块（同一张卡），
+          大盘复盘没有预测面板，仍单独渲染。 */}
+      {!isStockReport ? (
+        <ReportOverview
+          meta={meta}
+          summary={summary}
+          details={details}
+          strategy={strategy}
+          isHistory={isHistory}
+          overridePrice={kronosPrice}
+          overrideChangePct={kronosChangePct}
+          kronosForecast={kronosHeaderForecast?.summary}
+          fourPricePrediction={fourPricePrediction}
+          resolvedFourPriceDecision={fourPriceDecision}
+        />
       ) : null}
 
-      {/* 走势预测面板（放在狙击点位上方） */}
-      {meta.stockCode && meta.stockCode !== 'MARKET' && (meta.reportType as string) !== 'market_review' && (
+      {/* 个股研判 + 走势预测：概览（情绪/建议/趋势/洞察）作为模块首屏嵌进来 */}
+      {isStockReport && (
         <div className="space-y-3">
           <PredictionPanel 
             stockCode={meta.stockCode} 
@@ -254,19 +260,49 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
             onForecastUpdate={handleForecastUpdate}
             initialAiJudgment={aiForecast && aiForecast !== '数据缺失，无法判断' ? aiForecast : undefined}
             signalAttribution={rawResult?.dashboard?.signal_attribution || rawResult?.dashboard?.signalAttribution}
+            fourPriceConsoleSlot={
+              fourPriceDecision?.available
+                ? <FourPriceDecisionConsole decision={fourPriceDecision} />
+                : null
+            }
+            strategyLevels={strategy}
+            heroSlot={({ directionAside }) => (
+              <ReportOverview
+                meta={meta}
+                summary={summary}
+                details={details}
+                strategy={strategy}
+                isHistory={isHistory}
+                overridePrice={kronosPrice}
+                overrideChangePct={kronosChangePct}
+                kronosForecast={kronosHeaderForecast?.summary}
+                fourPricePrediction={fourPricePrediction}
+                resolvedFourPriceDecision={fourPriceDecision}
+                insightAside={directionAside}
+                bare
+                heroOnly
+              />
+            )}
           />
         </div>
       )}
 
-      {/* 策略点位区 */}
-      <ReportStrategy strategy={strategy} language={reportLanguage} />
+      {/* 策略点位已并入 PredictionPanel 的决策条（与预测区间/四价同源），不再单独成卡 */}
 
-      {/* 关联板块（狙击点位下方，等宽） */}
+      {/* 关联板块 */}
       <div className="flex items-center gap-3 pt-1">
         <span className="shrink-0 text-[11px] font-semibold tracking-widest text-muted-text">明细</span>
         <span className="h-px flex-1 bg-border/50" />
       </div>
       <RelatedBoardsSection details={details} language={reportLanguage} />
+
+      {/* 统一决策合同 · 多维综合研判：固定在「明细」下、「资讯」上。
+          不再依赖四价是否已取到（旧逻辑在四价补全后会整块消失：先 shown 再 gone）；
+          数据缺失时组件自己返回 null，位置始终在这里。 */}
+      <ComprehensiveAnalysisPanel
+        analysis={report.comprehensiveAnalysis}
+        language={reportLanguage}
+      />
 
       {/* 资讯区 */}
       <ReportNews recordId={recordId} limit={8} language={reportLanguage} />

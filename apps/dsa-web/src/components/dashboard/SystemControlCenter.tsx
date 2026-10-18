@@ -10,7 +10,7 @@ import type { SectorRankings } from '../../types/analysis';
 import { SectorHeatmap } from './SectorHeatmap';
 
 export interface SystemControlCenterProps {
-  /** 正在运行中的任务数量 */
+  /** 正在运行中的任务数量（仅用于「就绪」判定；运行中胶囊已上移到页眉） */
   activeTaskCount?: number;
   /** 点击打开任务管理抽屉 */
   onOpenTaskDrawer?: () => void;
@@ -72,23 +72,14 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
-          {/* 任务状态胶囊 */}
-          {activeTaskCount > 0 ? (
-            <button
-              type="button"
-              onClick={onOpenTaskDrawer}
-              aria-label="点击查看运行中任务"
-              className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan/15 text-cyan border border-cyan/30 text-[10px] font-medium hover:bg-cyan/25 transition-all animate-pulse"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan" />
-              <span>{activeTaskCount} 任务运行</span>
-            </button>
-          ) : (
+          {/* 运行中任务胶囊已上移到页眉「桌面端」之后：页面级状态与页面级动作放在一起，
+              天气卡这里只保留"空闲就绪"这一种本地状态。 */}
+          {activeTaskCount === 0 ? (
             <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-500 border border-green-500/20 text-[10px] font-medium">
               <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
               就绪
             </span>
-          )}
+          ) : null}
 
           {/* 全量一键刷新与清系统缓存按钮 */}
           <button
@@ -140,11 +131,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
         >
           <Layers className="w-3.5 h-3.5 text-violet-500 group-hover:scale-110 transition-transform" />
           <span>任务面板</span>
-          {activeTaskCount > 0 && (
-            <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-cyan text-[9px] font-bold text-background shadow">
-              {activeTaskCount}
-            </span>
-          )}
+          {/* 运行中任务数已由页眉胶囊统一展示，这里不再重复挂角标 */}
         </button>
       </div>
 

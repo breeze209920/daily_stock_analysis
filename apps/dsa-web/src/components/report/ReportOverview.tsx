@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useMemo } from 'react';
 import type {
   ForecastSummary,
   ReportDetails as ReportDetailsType,
@@ -8,29 +7,18 @@ import type {
   ReportSummary as ReportSummaryType,
 } from '../../types/analysis';
 import { getSentimentLabel } from '../../types/analysis';
-import { Badge, Card, Tooltip } from '../common';
+import { Card, Tooltip } from '../common';
 import { formatDateTime } from '../../utils/format';
-import { getMarketPhaseSummaryLabel, getPartialBarLabel } from '../../utils/marketPhase';
+import { getMarketPhaseSummaryLabel } from '../../utils/marketPhase';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
-import { MULTI_DIMENSION_ASK_FLAG } from '../../utils/askStockPrompt';
-import { resolveStockCategoryTag } from '../../utils/stockCategoryHelper';
-import { stockCategoryApi } from '../../api/stockCategory';
-import { callAuctionApi } from '../../api/callAuction';
-import type { CallAuctionEvaluation } from '../../types/callAuction';
-import type { StockCategoryItem, StockCategoryTag as StockCategoryTagType } from '../../types/stockCategory';
 import type { JiayiPrediction } from '../../api/jiayiScore';
-import { StockCategoryTag } from '../category/StockCategoryTag';
-import { CallAuctionBadge } from '../auction/CallAuctionBadge';
 import { useRealtimeQuote } from '../../hooks';
-import { useT0Store } from '../../stores/t0Store';
-import { buildFourPriceDecision } from '../../utils/fourPriceDecision';
-import { FourPriceDecisionConsole } from './FourPriceDecisionConsole';
+import { buildFourPriceDecision, type FourPriceDecision } from '../../utils/fourPriceDecision';
 import {
   ArrowDownRight,
   ArrowUpRight,
   Gauge,
   RefreshCw,
-  Sparkles,
   Target,
   TrendingUp,
 } from 'lucide-react';
@@ -119,6 +107,30 @@ interface ReportOverviewProps {
   overrideChangePct?: number;
   kronosForecast?: ForecastSummary;
   fourPricePrediction?: Partial<JiayiPrediction> | null;
+  /**
+   * 报告页统一算好的四价决策对象（单一口径）。
+   *
+   * 传入时本组件直接复用，不再自行 useMemo 一份——否则概览头和下方
+   * 「四价预测 · 甲乙K线分析」卡可能因为 currentPrice 取数不同而给出两套数字。
+   */
+  resolvedFourPriceDecision?: FourPriceDecision | null;
+  /**
+   * 去掉外层 Card 包裹：宿主已经是「甲乙分析 · K线」模块卡片时，
+   * 再套一层边框会变成卡中卡。
+   */
+  bare?: boolean;
+  /**
+   * 只渲染概览本身（名称/价格/情绪/建议/趋势/洞察），
+   * 不渲染 StockOutlookPanel 兜底与风控约束——这两块仍留在报告页原位置。
+   */
+  heroOnly?: boolean;
+  /**
+   * 「核心洞察」右侧的插槽（当前放预测面板的「长线方向」卡）。
+   *
+   * 方向与预测天数都归 PredictionPanel 持有，通过 heroSlot 的 render prop 注入，
+   * 避免 ReportOverview 再复制一套方向判定、也不让预测天数变成两份状态。
+   */
+  insightAside?: React.ReactNode;
 }
 
 
@@ -134,6 +146,10 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
   overrideChangePct,
   kronosForecast,
   fourPricePrediction,
+  resolvedFourPriceDecision,
+  bare = false,
+  heroOnly = false,
+  insightAside,
 }) => {
   const { reportLanguage } = meta;
   const normalizedLanguage = normalizeReportLanguage(reportLanguage);
@@ -147,7 +163,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
   // 价格优先级：Kronos同步价（最新） > 实时轮询价 > 历史分析快照价
   const displayPrice = overridePrice ?? liveQuote?.price ?? meta.currentPrice;
   const displayChangePct = overrideChangePct ?? liveQuote?.changePct ?? meta.changePct;
-  const fourPriceDecision = useMemo(
+  const computedFourPriceDecision = useMemo(
     () => fourPricePrediction
       ? buildFourPriceDecision({
         prediction: fourPricePrediction,
@@ -159,13 +175,12 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
       : null,
     [displayPrice, fourPricePrediction, kronosForecast, strategy, summary],
   );
+  // 报告页传入统一对象时优先用它：概览头与下沉的四价卡必须同一口径
+  const fourPriceDecision = resolvedFourPriceDecision ?? computedFourPriceDecision;
   const hasFourPriceDecision = Boolean(fourPriceDecision?.available);
   // -------------------------
 
   const marketPhaseLabel = getMarketPhaseSummaryLabel(meta.marketPhaseSummary, reportLanguage);
-  const partialBarLabel = meta.marketPhaseSummary?.isPartialBar === true
-    ? getPartialBarLabel(reportLanguage)
-    : null;
   const getPriceChangeStyle = (changePct: number | undefined): React.CSSProperties | undefined => {
     if (changePct === undefined || changePct === null) {
       return undefined;
@@ -273,71 +288,25 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
     ? fourPriceDecision?.thesis || text.noAnalysisSummary
     : liveCoreInsight || summary.analysisSummary || text.noAnalysisSummary;
 
-  const navigate = useNavigate();
-  const { isT0, toggleT0 } = useT0Store();
-  const isTracked = isT0(meta.stockCode);
-
-  // ── 分类标签 + 早盘集合竞价形态：与「历史趋势」抽屉同一套取数口径 ──
-  // 把这两项提到控制台标题区，免去「先展开历史趋势才能看到分类/竞价」的多步操作。
-  const isMarketReviewReport = meta.reportType === 'market_review' || meta.stockCode === 'MARKET';
-  const [categoryTag, setCategoryTag] = useState<StockCategoryTagType | null>(null);
-  const [categoryOptions, setCategoryOptions] = useState<StockCategoryItem[]>([]);
-  const [auctionEval, setAuctionEval] = useState<CallAuctionEvaluation | null>(null);
-
-  useEffect(() => {
-    if (isMarketReviewReport || !meta.stockCode) {
-      setCategoryTag(null);
-      setAuctionEval(null);
-      return;
-    }
-    let cancelled = false;
-    stockCategoryApi.getCategories(true).then((cats) => {
-      if (!cancelled && Array.isArray(cats)) setCategoryOptions(cats);
-    }).catch(() => {});
-    stockCategoryApi.getBatchTags([meta.stockCode]).then((tags) => {
-      if (!cancelled && tags?.[meta.stockCode]) setCategoryTag(tags[meta.stockCode]);
-    }).catch(() => {});
-    callAuctionApi.getEvaluation(meta.stockCode).then((res) => {
-      if (!cancelled && res) setAuctionEval(res);
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [isMarketReviewReport, meta.stockCode]);
-
-  // 报告元数据里的行业（部分报告类型带），用于分类兜底判归属
-  const reportIndustry = (meta as unknown as Record<string, unknown>)?.industry;
-
-  const resolvedCategoryTag = useMemo(
-    () => resolveStockCategoryTag({
-      stockCode: meta.stockCode,
-      stockName: meta.stockName,
-      industry: typeof reportIndustry === 'string' ? reportIndustry : undefined,
-      categoryTag,
-      categories: categoryOptions,
-    }),
-    [meta.stockCode, meta.stockName, reportIndustry, categoryTag, categoryOptions],
-  );
-
-  /** 一键多维度问股：跳转问股页并自动发送四维分析指令 */
-  const handleMultiDimensionAsk = () => {
-    if (!meta.stockCode) return;
-    const params = new URLSearchParams({
-      stock: meta.stockCode,
-      auto: MULTI_DIMENSION_ASK_FLAG,
-    });
-    if (meta.stockName) params.set('name', meta.stockName);
-    navigate(`/chat?${params.toString()}`);
-  };
+  // 分类 / 竞价 / 入监控 / 多维度问股 / 时间等元信息已迁到中控台页眉的 ReportMetaChips，
+  // 本组件不再自行拉取这几份数据，避免同一组接口被请求两次。
 
   return (
     <div className="space-y-2">
-      <Card variant="gradient" padding="sm" className="home-report-hero">
+      {/* bare 模式：宿主已是「甲乙分析 · K线」模块卡，这里不再套一层渐变边框（避免卡中卡） */}
+      <div className={bare ? 'home-report-hero px-3 py-2.5' : 'gradient-border-card home-report-hero'}>
+        <div className={bare ? 'min-w-0' : 'gradient-border-card-inner p-4'}>
         <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <h2 className="text-[26px] font-bold leading-tight text-foreground">
+            {/* 标题一行：名称 → 代码 → 价格/涨跌（原「代码」在第二行，竖着占一行） */}
+            <div className="flex min-w-0 items-baseline gap-x-2.5">
+              <h2 className="min-w-0 shrink truncate text-[22px] font-bold leading-tight text-foreground">
                 {meta.stockName || meta.stockCode}
               </h2>
+              <span className="home-accent-chip shrink-0 px-1.5 py-0.5 font-mono text-caption">
+                {meta.stockCode}
+              </span>
               {displayPrice != null && (
-                <div className="flex items-center gap-2 transition-opacity duration-300">
+                <div className="flex shrink-0 items-center gap-2 transition-opacity duration-300">
                   <div className="flex items-baseline gap-1.5">
                     <span className="text-xl font-bold font-mono animate-count-up" style={getPriceChangeStyle(displayChangePct)}>
                       {displayPrice.toFixed(2)}
@@ -347,88 +316,25 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                     </span>
                   </div>
                   <PriceSparkline currentPrice={displayPrice} changePct={displayChangePct} />
+                  {/* 只刷新盘价：元信息 chips 已上提到中控台页眉 */}
+                  {meta.reportType !== 'market_review' ? (
+                    <Tooltip content="刷新实时盘价">
+                      <button
+                        onClick={() => refreshQuote()}
+                        disabled={isQuoteLoading}
+                        className="group/refresh rounded-md p-0.5 text-muted-text transition-colors hover:bg-background/80 hover:text-foreground"
+                        aria-label="刷新实时盘价"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${isQuoteLoading ? 'animate-spin text-primary' : 'group-hover/refresh:text-primary'}`} />
+                      </button>
+                    </Tooltip>
+                  ) : null}
                 </div>
               )}
             </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <span className="home-accent-chip px-2 py-0.5 font-mono text-caption">
-                {meta.stockCode}
-              </span>
-              {marketPhaseLabel ? (
-                <Badge variant="info" className="shrink-0 gap-1 shadow-none text-[10px]" aria-label={marketPhaseLabel}>
-                  {marketPhaseLabel}
-                </Badge>
-              ) : null}
-              {/* 分类 + 竞价：原先只在「历史趋势」抽屉里，现提到标题区（窄屏自动换行） */}
-              {!isMarketReviewReport && resolvedCategoryTag ? (
-                <StockCategoryTag
-                  tag={resolvedCategoryTag}
-                  stockCode={meta.stockCode}
-                  stockName={meta.stockName}
-                  editable={false}
-                  size="xs"
-                  className="shrink-0"
-                />
-              ) : null}
-              {!isMarketReviewReport && auctionEval ? (
-                <CallAuctionBadge
-                  evaluation={auctionEval}
-                  stockCode={meta.stockCode}
-                  size="xs"
-                  className="shrink-0"
-                />
-              ) : null}
-              {partialBarLabel ? (
-                <Badge variant="warning" className="shrink-0 shadow-none text-[10px]" aria-label={partialBarLabel}>
-                  {partialBarLabel}
-                </Badge>
-              ) : null}
-              <button
-                onClick={() => toggleT0(meta.stockCode)}
-                className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                  isTracked
-                    ? 'border-warning/40 bg-warning/10 text-warning hover:bg-warning/15'
-                    : 'border-border/60 bg-card/80 text-muted-text hover:border-warning/30 hover:text-foreground'
-                }`}
-                aria-pressed={isTracked}
-                aria-label={isTracked ? '已加入监控' : '加入监控'}
-              >
-                {isTracked ? '已监控' : '+ 入监控'}
-              </button>
-              {meta.reportType !== 'market_review' ? (
-                <button
-                  onClick={handleMultiDimensionAsk}
-                  className="shrink-0 inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20"
-                  aria-label="一键多维度问股"
-                >
-                  <Sparkles className="h-3 w-3" />
-                  一键多维度问股
-                </button>
-              ) : null}
-              <span className="flex items-center gap-1 text-[10px] text-muted-text">
-                {liveQuote?.updatedAt ? formatDateTime(liveQuote.updatedAt) : formatDateTime(meta.createdAt)}
-                {liveQuote?.updatedAt ? (
-                  <span className="relative inline-flex h-1.5 w-1.5">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-75" />
-                    <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success" />
-                  </span>
-                ) : null}
-                {meta.reportType !== 'market_review' ? (
-                  // 原生 title 已迁移为 Tooltip（悬停提示保留）；ml-0.5 上提到触发元素，
-                  // 因为包裹后由 Tooltip 的 span 参与父级 flex 排布。
-                  <Tooltip content="刷新实时盘价" className="ml-0.5">
-                    <button
-                      onClick={() => refreshQuote()}
-                      disabled={isQuoteLoading}
-                      className="group/refresh rounded-md p-0.5 text-muted-text transition-colors hover:bg-background/80 hover:text-foreground"
-                      aria-label="刷新实时盘价"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${isQuoteLoading ? 'animate-spin text-primary' : 'group-hover/refresh:text-primary'}`} />
-                    </button>
-                  </Tooltip>
-                ) : null}
-              </span>
-            </div>
+            {/* 元信息 chips（市场阶段 / 分类 / 竞价 / 入监控 / 多维度问股 / 时间）已上提到中控台页眉，
+                这里只保留名称、代码、价格与刷新盘价。 */}
+
         </div>
 
         <div className="home-divider mt-2 grid overflow-hidden rounded-lg border border-border/40 bg-background/20 md:grid-cols-3">
@@ -526,33 +432,38 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
           </div>
         </div>
 
-        <div className="home-divider mt-2 border-t pt-2">
-          <div className="flex items-center gap-2">
-            <span className="label-uppercase">{text.keyInsights}</span>
-            {hasFourPriceDecision || liveCoreInsight ? (
-              <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                实时研判
+        {/* 核心洞察 + 右侧插槽（当前是预测面板的「长线方向」）：左右合并，少占一行 */}
+        <div className={`home-divider mt-2 grid gap-2 border-t pt-2 ${insightAside ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,238px)]' : ''}`}>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="label-uppercase">{text.keyInsights}</span>
+              {hasFourPriceDecision || liveCoreInsight ? (
+                <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                  实时研判
+                </span>
+              ) : null}
+              <span className="rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-text">
+                {liveQuote?.updatedAt ? `${formatDateTime(liveQuote.updatedAt)} 行情` : `${formatDateTime(meta.createdAt)} 快照`}
               </span>
-            ) : null}
-            <span className="rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-text">
-              {liveQuote?.updatedAt ? `${formatDateTime(liveQuote.updatedAt)} 行情` : `${formatDateTime(meta.createdAt)} 快照`}
-            </span>
-          </div>
-          <p className="mt-1.5 max-w-[86ch] whitespace-pre-wrap text-left text-[12px] leading-5 text-foreground">
-            {coreInsight}
-          </p>
-          {liveCoreInsight && !hasFourPriceDecision ? (
-            <p className="mt-1 line-clamp-2 max-w-[86ch] text-[10px] leading-4 text-muted-text">
-              <span className="mr-1 font-semibold text-secondary-text">快照研判</span>
-              {summary.analysisSummary || text.noAnalysisSummary}
+            </div>
+            <p className="mt-1.5 max-w-[86ch] whitespace-pre-wrap text-left text-[12px] leading-5 text-foreground">
+              {coreInsight}
             </p>
-          ) : null}
+            {liveCoreInsight && !hasFourPriceDecision ? (
+              <p className="mt-1 line-clamp-2 max-w-[86ch] text-[10px] leading-4 text-muted-text">
+                <span className="mr-1 font-semibold text-secondary-text">快照研判</span>
+                {summary.analysisSummary || text.noAnalysisSummary}
+              </p>
+            ) : null}
+          </div>
+          {insightAside ? <div className="min-w-0">{insightAside}</div> : null}
         </div>
-      </Card>
+        </div>
+      </div>
 
-      {fourPriceDecision?.available ? (
-        <FourPriceDecisionConsole decision={fourPriceDecision} />
-      ) : (
+      {/* 「四价预测 · 甲乙K线分析」卡已下沉到报告页的预测台账之后（单一口径渲染）； */}
+      {/* 这里只在拿不到四价决策时给出 StockOutlookPanel 兜底，避免两张卡上下重复。 */}
+      {!heroOnly && !fourPriceDecision?.available ? (
         <React.Suspense
           fallback={(
             <div className="min-h-[180px] animate-pulse rounded-lg border border-border/40 bg-background/20" />
@@ -569,9 +480,9 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             industryName={typeof reportIndustry === 'string' ? reportIndustry : undefined}
           />
         </React.Suspense>
-      )}
+      ) : null}
 
-      {Boolean(details?.rawResult?.risk_controls || details?.rawResult?.riskControls) && Object.keys(details!.rawResult!.risk_controls || details!.rawResult!.riskControls || {}).length > 0 && (
+      {!heroOnly && Boolean(details?.rawResult?.risk_controls || details?.rawResult?.riskControls) && Object.keys(details!.rawResult!.risk_controls || details!.rawResult!.riskControls || {}).length > 0 && (
         <Card
           variant="glass"
           padding="sm"
