@@ -18,6 +18,7 @@
 
 import logging
 import math
+import re
 import sqlite3
 import time
 from datetime import datetime, timedelta
@@ -455,10 +456,105 @@ def _normalize_minute_df(df: pd.DataFrame, days: int) -> pd.DataFrame:
     return df
 
 
+# A 股主要指数 → akshare 指数日线 symbol。
+# 只收录本系统首页盯盘需要的宽基与板块指数，避免把任意带前缀代码当指数。
+_CN_INDEX_SYMBOLS: Dict[str, str] = {
+    "SH000001": "sh000001",  # 上证指数
+    "SH000016": "sh000016",  # 上证50
+    "SH000300": "sh000300",  # 沪深300
+    "SH000688": "sh000688",  # 科创50
+    "SH000905": "sh000905",  # 中证500
+    "SZ399001": "sz399001",  # 深证成指
+    "SZ399005": "sz399005",  # 中小100
+    "SZ399006": "sz399006",  # 创业板指
+}
+
+_CN_INDEX_NAMES: Dict[str, str] = {
+    "SH000001": "上证指数",
+    "SH000016": "上证50",
+    "SH000300": "沪深300",
+    "SH000688": "科创50",
+    "SH000905": "中证500",
+    "SZ399001": "深证成指",
+    "SZ399005": "中小100",
+    "SZ399006": "创业板指",
+}
+
+
+def _cn_index_key(stock_code: str) -> Optional[str]:
+    """把带交易所标识的指数代码归一成 `SH000001` 形式；非指数返回 None。
+
+    裸 6 位数字一律按个股处理（例如 000001 是平安银行，而不是上证指数），
+    只有显式带 SH/SS/SZ 前缀或 .SH/.SZ 后缀时才判定为指数。
+    """
+    raw = (stock_code or "").strip().upper()
+    prefixed = re.match(r"^(SH|SS|SZ)(\d{6})$", raw)
+    suffixed = re.match(r"^(\d{6})\.(SH|SS|SZ)$", raw)
+    if prefixed:
+        market, digits = prefixed.groups()
+    elif suffixed:
+        digits, market = suffixed.groups()
+    else:
+        return None
+    code = ("SH" if market in ("SH", "SS") else "SZ") + digits
+    return code if code in _CN_INDEX_SYMBOLS else None
+
+
+def _cn_index_symbol(stock_code: str) -> Optional[str]:
+    """指数代码 → akshare 指数 symbol；非指数返回 None。"""
+    key = _cn_index_key(stock_code)
+    return _CN_INDEX_SYMBOLS.get(key) if key else None
+
+
+def _cn_index_name(stock_code: str) -> Optional[str]:
+    """指数代码 → 指数中文名；非指数返回 None。"""
+    key = _cn_index_key(stock_code)
+    return _CN_INDEX_NAMES.get(key) if key else None
+
+
+def _fetch_index_daily_bars(symbol: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
+    """通过 akshare 指数日线通道获取 A 股指数行情（新浪源，指数不复权）。
+
+    与个股不同，指数没有复权概念；该接口也不返回成交额，这里补齐 amount=0，
+    保证周/月线 resample 与 `_df_to_bars` 的列契约一致。返回 None 时
+    由上层按「数据获取失败」处理，不阻塞个股链路。
+    """
+    try:
+        import akshare as ak
+
+        frame = ak.stock_zh_index_daily(symbol=symbol)
+    except Exception as exc:  # noqa: BLE001 - 指数源失败交由上层降级
+        logger.warning("[KLine] 获取指数日线失败 %s: %s", symbol, exc)
+        return None, "error"
+    if frame is None or frame.empty or "close" not in frame.columns:
+        return None, "error"
+
+    frame = frame.copy()
+    frame["date"] = pd.to_datetime(frame["date"])
+    cutoff = datetime.now() - timedelta(days=int(days * _LOOKBACK_MULTIPLIER))
+    frame = frame[frame["date"] >= cutoff]
+    for col in ("open", "high", "low", "close", "volume"):
+        if col in frame.columns:
+            frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    if "amount" not in frame.columns:
+        frame["amount"] = 0.0
+    frame = frame.dropna(subset=["open", "high", "low", "close"]).sort_values("date")
+    if frame.empty:
+        return None, "error"
+    frame = frame.reset_index(drop=True)
+    # 指数通道不返回涨跌幅，按收盘价补齐，保持与个股 bar 的字段契约一致
+    frame["pct_chg"] = (frame["close"].pct_change() * 100).round(2)
+    return frame, "akshare_index"
+
+
 def _fetch_daily_bars(stock_code: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
     """通过 DataFetcherManager 获取日线数据，返回 (DataFrame, source_name)
     增加重试机制应对偶发网络抖动
     """
+    index_symbol = _cn_index_symbol(stock_code)
+    if index_symbol:
+        return _fetch_index_daily_bars(index_symbol, days)
+
     for attempt in range(3):
         try:
             from data_provider.base import DataFetcherManager
@@ -865,6 +961,8 @@ def get_multi_period_kline(
 ) -> MultiPeriodKLineResponse:
     from data_provider.base import canonical_stock_code
     code = canonical_stock_code(stock_code)
+    # 指数没有复权、筹码、历史 AI 分析等个股语义，下面这些个股专属链路全部跳过
+    is_index = _cn_index_symbol(code) is not None
 
     requested_periods = [p.strip() for p in periods.split(",") if p.strip() in _PERIOD_LABELS]
     if not requested_periods:
@@ -872,7 +970,7 @@ def get_multi_period_kline(
 
     # 加载历史分析注释
     report_map: Dict[str, Dict] = {}
-    if with_annotations and not fast:
+    if with_annotations and not fast and not is_index:
         cache_key = f"annotations:{code}"
         cached = _cache_get(cache_key)
         if cached is None:
@@ -888,9 +986,9 @@ def get_multi_period_kline(
     best_target_price: Optional[float] = None
     day_df: Optional[pd.DataFrame] = None
 
-    # 获取一次盘中实时行情
+    # 获取一次盘中实时行情（指数不走个股实时行情，避免把个股价格并进指数日线）
     rt_quote = None
-    if not fast:
+    if not fast and not is_index:
         from src.services.kline_service import fetch_realtime_quote
         try:
             rt_quote = fetch_realtime_quote(code)
@@ -909,7 +1007,8 @@ def get_multi_period_kline(
             source = "cache"
         else:
             days = _PERIOD_DAYS.get(period, 365)
-            if fast and period == "day":
+            # 指数不走个股日线落库表（stock_daily 里没有指数序列），直接打指数通道
+            if fast and period == "day" and _cn_index_symbol(code) is None:
                 df = _load_local_daily_bars(code, max(240, days))
                 source = "local_sqlite" if df is not None and not df.empty else "error"
                 if df is not None and not df.empty:
@@ -1004,12 +1103,12 @@ def get_multi_period_kline(
             latest_sentiment = latest.get("sentiment_score")
             latest_action = latest.get("action")
 
-    stock_name = None if fast else _get_stock_name(code)
+    stock_name = _cn_index_name(code) if is_index else (None if fast else _get_stock_name(code))
 
-    # 获取筹码分布（仅 A 股，并发不阻塞，超时 4s 自动跳过）
+    # 获取筹码分布（仅 A 股个股，并发不阻塞，超时 4s 自动跳过）
     chip_info: Optional[ChipDistributionInfo] = None
     market_str = _detect_market(code)
-    if market_str == 'cn' and not fast:
+    if market_str == 'cn' and not fast and not is_index:
         chip_info = _fetch_chip_data(code)
         # 基于完整日K线估算筹码分布直方图（价格→占比），供前端 K 线图右侧叠加筹码峰
         if chip_info is not None and day_df is not None:
