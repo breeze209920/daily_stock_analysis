@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [chore] 修复 CI 基线：`scripts/ci_gate.sh` / `scripts/test.sh` 在 git index 中补执行位（此前为 `100644`，Linux runner 以 `./scripts/*.sh` 调用时 Permission denied）；`ci.yml` 的 Change Detection 显式声明 `pull-requests: read`（此前 `dorny/paths-filter` 报 Resource not accessible by integration，导致 web-gate 一直被跳过）；`docker/Dockerfile` 改为拷贝 `/app/static-stage`（Vite 输出目录），修复镜像构建 `"/app/static": not found`。
 - [新功能] **首页新增「智能体研判面板」**（`apps/dsa-web/src/components/dashboard/AgentDashboardInsights.tsx`、`apps/dsa-web/src/pages/HomePage.tsx`）：在大屏下方常驻个股周报、OHLC 四价预测、蜘蛛爬虫调度三块面板，共用同一个标的输入（默认 `SH000001`，支持 `600519 / hk00700 / AAPL`），提交后才切换取数；能力清单由 `GET /api/v1/dashboard/capabilities` 下发，停用模块只显示停用说明；面板滚入视口前（200px 预取）只渲染骨架，避免与首页其它接口抢首屏带宽；手动刷新 / 采集动作登记到推理中枢流水。
 - [新功能] **个股周报数据全链路接入**（`src/services/weekly_report.py`、`api/v1/endpoints/dashboard.py`、`apps/dsa-web/src/api/dashboard.ts`、`DashboardWeeklyReportPanel.tsx`）：后端把日线按周五收口聚合为周线 OHLC，输出趋势、MA12、4/12/26 周收益、MACD、支撑压力、年内位置、量比与周连涨，并落本地快照（`DSA_WEEKLY_REPORT_DIR`，默认 `data/dashboard_weekly_reports`）；前端统一经 `normalizeOhlcBars` / `summarizeOhlc` 渲染，15 分钟自动刷新（仅页面可见时）+ 手动刷新走 `refresh=true` 跳过本地快照重算。
 - [新功能] **OHLC 四价预测与偏差校验面板**（`src/services/ohlc_forecast.py`、`api/v1/endpoints/dashboard.py`、`DashboardOhlcForecastPanel.tsx`）：把推理研判评分 / 动作 / 周线趋势换算成倾向百分比注入预测，以 20 日 ATR 为振幅基准叠加动量与缺口修正，按市场裁剪涨跌停并做四价物理自洽校验（不通过时返回 `valid=false` + `issues`，由面板提示）；响应附近 30 天 Kronos 台账偏差（`mape_mean_pct` / 命中率 / 方向命中 / 区间覆盖 / 定级），新增 `GET /api/v1/dashboard/ohlc-accuracy` 供外部核对；面板 5 分钟自动刷新 + 手动「重算」。
