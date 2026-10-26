@@ -1,0 +1,230 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Crosshair, Loader2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
+
+import { dashboardApi, type OhlcForecast } from '../../api/dashboard';
+import { cn } from '../../utils/cn';
+
+const price = (value?: number | null): string => (
+  value == null || !Number.isFinite(value) ? '--' : value.toFixed(2)
+);
+
+const pct = (value?: number | null): string => (
+  value == null || !Number.isFinite(value) ? '--' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`
+);
+
+/** 自动刷新周期：预测是 30s 短缓存 + 纯计算，盘中 5 分钟足够。 */
+const AUTO_REFRESH_MS = 5 * 60 * 1000;
+
+export interface DashboardOhlcForecastPanelProps {
+  code: string;
+  enabled?: boolean;
+  onActivity?: (title: string, detail: string) => void;
+}
+
+/**
+ * 推理研判 → OHLC 四价预测面板。
+ *
+ * 口径：
+ * - 四价来自 `build_ohlc_forecast`（ATR + 5 日动量 + 推理倾向 + 涨跌停约束）；
+ * - `valid` / `issues` 是四价自洽校验（high≥max(o,c)、low≤min(o,c)、涨跌停内）；
+ * - `deviation` 是 Kronos 台账的历史偏差（MAPE / 方向命中 / 区间覆盖 / 定级）。
+ */
+export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProps> = ({
+  code,
+  enabled = true,
+  onActivity,
+}) => {
+  const [forecast, setForecast] = useState<OhlcForecast | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const disposedRef = useRef(false);
+  /** 回调放 ref：父组件每次渲染都传新函数，不能让它触发重新取数。 */
+  const activityRef = useRef(onActivity);
+  useEffect(() => {
+    activityRef.current = onActivity;
+  });
+
+  const load = useCallback(async (force: boolean) => {
+    if (!enabled || !code) return;
+    if (force) setRefreshing(true); else setLoading(true);
+    try {
+      const data = await dashboardApi.getOhlcForecast(code, force);
+      if (disposedRef.current) return;
+      setForecast(data);
+      setError(null);
+      if (force) {
+        activityRef.current?.(
+          '四价预测已重算',
+          `${data.code} · 目标 ${data.target} · 置信度${data.confidence.level}`,
+        );
+      }
+    } catch (err) {
+      if (disposedRef.current) return;
+      setError(err instanceof Error ? err.message : '四价预测加载失败');
+    } finally {
+      if (!disposedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, [code, enabled]);
+
+  useEffect(() => {
+    disposedRef.current = false;
+    setForecast(null);
+    setError(null);
+    void load(false);
+    return () => {
+      disposedRef.current = true;
+    };
+  }, [load]);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load(false);
+    }, AUTO_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [enabled, load]);
+
+  const stats = forecast?.deviation?.stats;
+  const grades = stats?.grades ?? {};
+  const fields: Array<{ key: 'open' | 'high' | 'low' | 'close'; label: string }> = [
+    { key: 'open', label: '开盘 O' },
+    { key: 'high', label: '最高 H' },
+    { key: 'low', label: '最低 L' },
+    { key: 'close', label: '收盘 C' },
+  ];
+
+  return (
+    <section
+      data-testid="dashboard-ohlc-forecast"
+      className="flex min-w-0 flex-col rounded-xl border border-border/45 bg-background/25 p-3"
+    >
+      <header className="mb-2 flex flex-wrap items-center gap-2">
+        <Crosshair className="h-4 w-4 text-violet-500" />
+        <h3 className="text-sm font-semibold text-foreground">OHLC 四价预测</h3>
+        <span className="rounded border border-border/50 px-1.5 py-px font-mono text-[10px] text-muted-foreground">
+          {forecast?.code || code}
+        </span>
+        {forecast ? (
+          <span className="rounded border border-violet-500/25 bg-violet-500/10 px-1.5 py-px text-[10px] text-violet-500">
+            目标 {forecast.target}
+          </span>
+        ) : null}
+        <button
+          type="button"
+          data-testid="dashboard-ohlc-refresh"
+          onClick={() => void load(true)}
+          disabled={!enabled || refreshing || loading}
+          className="ml-auto inline-flex items-center gap-1 rounded-md border border-border/50 px-2 py-1 text-[10px] text-muted-foreground transition hover:border-violet-400/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+          重算
+        </button>
+      </header>
+
+      {!enabled ? (
+        <p className="text-xs text-muted-foreground">四价预测已按配置停用（DSA_OHLC_FORECAST_ENABLED=false）。</p>
+      ) : error ? (
+        <p className="text-xs text-amber-500">{error}</p>
+      ) : !forecast && loading ? (
+        <p className="text-xs text-muted-foreground">正在生成四价预测…</p>
+      ) : !forecast?.available ? (
+        <p className="text-xs text-muted-foreground">日线数据不足，暂无法生成四价预测。</p>
+      ) : (
+        <>
+          <div className="mb-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+            {fields.map((field) => {
+              const value = forecast[field.key];
+              const isClose = field.key === 'close';
+              return (
+                <div
+                  key={field.key}
+                  className="rounded-lg border border-border/40 bg-background/35 px-2 py-1.5"
+                >
+                  <div className="text-[9px] text-muted-foreground">{field.label}</div>
+                  <div
+                    className={cn(
+                      'font-mono text-sm font-bold',
+                      isClose
+                        ? (forecast.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')
+                        : 'text-foreground',
+                    )}
+                  >
+                    {price(value)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+            <span>昨收 {price(forecast.prevClose)}</span>
+            <span className={cn('font-mono', forecast.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')}>
+              {pct(forecast.changePct)}
+            </span>
+            <span>振幅 {pct(forecast.rangePct)}</span>
+            <span>区间 {price(forecast.band.low)} ~ {price(forecast.band.high)}</span>
+            <span>涨跌停 ±{price(forecast.limitPct)}%</span>
+            <span className="rounded border border-border/50 px-1.5 py-px">
+              置信 {forecast.confidence.level} {Math.round(forecast.confidence.score * 100)}%
+            </span>
+            {forecast.valid ? (
+              <span className="inline-flex items-center gap-1 text-emerald-500">
+                <ShieldCheck className="h-3 w-3" />四价自洽
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-amber-500">
+                <TriangleAlert className="h-3 w-3" />{forecast.issues.join('；')}
+              </span>
+            )}
+          </div>
+
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+            <span className="rounded border border-border/45 px-1.5 py-px">
+              推理 {forecast.reasoning.score.toFixed(0)}/100
+              {forecast.reasoning.action ? ` · ${forecast.reasoning.action}` : ''}
+            </span>
+            <span>周线 {forecast.reasoning.weeklyTrend === 'up' ? '上行' : forecast.reasoning.weeklyTrend === 'down' ? '下行' : '震荡'}</span>
+            <span className="font-mono">倾向 {pct(forecast.reasoning.totalTiltPct)}</span>
+            <span>ATR {forecast.inputs.atrPct.toFixed(2)}%</span>
+            <span>动量 {pct(forecast.inputs.momentumPct)}</span>
+            <span className="ml-auto opacity-60">基准 {forecast.asOf || '--'}</span>
+          </div>
+
+          <div className="mt-auto rounded-lg border border-border/40 bg-background/30 px-2 py-1.5">
+            <div className="mb-1 flex items-center gap-1 text-[10px] font-medium text-foreground/80">
+              <ShieldCheck className="h-3 w-3 text-emerald-500" />
+              历史偏差校验（近 30 天台账）
+            </div>
+            {stats && stats.verified > 0 ? (
+              <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground sm:grid-cols-3">
+                <span>已核对 <b className="text-foreground/80">{stats.verified}</b></span>
+                <span>收盘 MAPE <b className="text-foreground/80">{pct(stats.mapeMeanPct)}</b></span>
+                <span>命中率(±1%) <b className="text-foreground/80">{pct(stats.hitRatePct)}</b></span>
+                <span>方向命中 <b className="text-foreground/80">{pct(stats.directionHitRatePct)}</b></span>
+                <span>区间覆盖 <b className="text-foreground/80">{pct(stats.rangeCoveragePct)}</b></span>
+                <span>基准 MAPE <b className="text-foreground/80">{pct(stats.anchorMapeMeanPct)}</b></span>
+                <span className="col-span-2 sm:col-span-3">
+                  定级 精准 {grades['精准'] ?? 0} · 标准 {grades['标准'] ?? 0} ·
+                  偏离 {grades['偏离'] ?? 0} · 错误 {grades['错误'] ?? 0}
+                </span>
+              </div>
+            ) : (
+              <p className="text-[10px] text-muted-foreground">
+                该标的暂无已核对记录；收盘后台账会自动回填真实 OHLC 并计算偏差。
+              </p>
+            )}
+          </div>
+        </>
+      )}
+      {loading && forecast ? (
+        <span className="mt-1 inline-flex items-center gap-1 text-[9px] text-muted-foreground">
+          <Loader2 className="h-2.5 w-2.5 animate-spin" /> 同步中
+        </span>
+      ) : null}
+    </section>
+  );
+};

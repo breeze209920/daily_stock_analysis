@@ -66,4 +66,19 @@ describe('AgentTradingScene', () => {
       });
     });
   });
+
+  it('always shows the signed-in account and its entitlement tier', () => {
+    render(
+      <AgentTradingScene
+        operatorName="Breeze"
+        operatorTier="高级用户"
+        operatorBinding="本机已绑定 · A1B2"
+      />,
+    );
+
+    // 账号铭牌必须常驻 DOM，不能只存在于「人物场景」的画布帧里
+    expect(screen.getByText('Breeze')).toBeInTheDocument();
+    expect(screen.getByText('高级用户')).toBeInTheDocument();
+    expect(screen.getByText('本机已绑定 · A1B2')).toBeInTheDocument();
+  });
 });

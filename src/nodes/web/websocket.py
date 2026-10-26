@@ -10,6 +10,7 @@ WebSocket 端点
 import asyncio
 import json
 import logging
+import time
 from typing import Dict, Set
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -27,6 +28,10 @@ router = APIRouter()
 
 # stock_code -> 正在跑的采集任务（同一只股票并发订阅只跑一次）
 _CRAWLER_TASKS: Dict[str, "asyncio.Task"] = {}
+# id(websocket) -> 天气推送任务（跟随连接生命周期）
+_WEATHER_TASKS: Dict[int, "asyncio.Task"] = {}
+# 推理中枢协议版本：hello / hello_ack 握手使用
+_REASONING_PROTOCOL = 1
 
 
 # 连接管理
@@ -289,6 +294,36 @@ async def listen_redis_results(user_id: str, websocket: WebSocket):
     # 为了演示，我们使用轮询
 
 
+async def _weather_push_loop(websocket: WebSocket, interval: float) -> None:
+    """推理中枢天气通道：按订阅周期把大盘天气快照推给当前连接。
+
+    天气计算走 ``weather_pool``（全站共享的快照 + 单飞计算），这里只做定时取用，
+    不会因为多个前端订阅而重复计算。
+    """
+    from fastapi.concurrency import run_in_threadpool
+
+    from api.v1.endpoints.weather import _compute_market_weather
+    from src.services import weather_pool
+    from src.services.dashboard_features import weather_enabled
+
+    if not weather_enabled():
+        return
+
+    try:
+        while True:
+            payload = await run_in_threadpool(
+                lambda: weather_pool.get_snapshot(
+                    weather_pool.KEY_CURRENT, _compute_market_weather
+                )[0]
+            )
+            await websocket.send_json({"type": "weather", "data": payload})
+            await asyncio.sleep(interval)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 连接断开/上游异常都停止推送
+        logger.warning("[reasoning] 天气推送停止: %s", exc)
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket
@@ -328,6 +363,59 @@ async def websocket_endpoint(
 
             if msg_type == "ping":
                 await websocket.send_json({"type": "pong"})
+
+            elif msg_type == "hello":
+                # 推理中枢握手：客户端声明协议版本与启用模块，服务端回能力清单
+                from src.services.dashboard_features import weather_enabled
+
+                weather_ok = weather_enabled()
+                await websocket.send_json({
+                    "type": "hello_ack",
+                    "protocol": _REASONING_PROTOCOL,
+                    "server_time": int(time.time()),
+                    "capabilities": (
+                        ["ohlc", "crawler", "task"]
+                        + (["weather"] if weather_ok else [])
+                    ),
+                    "features": {
+                        "weather_enabled": weather_ok,
+                        "ohlc_schema_version": 1,
+                    },
+                    "ohlc_contract": {
+                        "version": "v1",
+                        "fields": ["date", "open", "high", "low", "close", "volume"],
+                    },
+                })
+
+            elif msg_type == "weather_subscribe":
+                from src.services.dashboard_features import weather_enabled
+
+                if not weather_enabled():
+                    await websocket.send_json({
+                        "type": "weather_disabled",
+                        "reason": "DSA_WEATHER_ENABLED=false",
+                    })
+                    continue
+                try:
+                    interval = float(message.get("interval") or 60)
+                except (TypeError, ValueError):
+                    interval = 60.0
+                interval = max(10.0, min(interval, 600.0))
+                key = id(websocket)
+                current = _WEATHER_TASKS.get(key)
+                if current is None or current.done():
+                    _WEATHER_TASKS[key] = asyncio.create_task(
+                        _weather_push_loop(websocket, interval)
+                    )
+                await websocket.send_json({
+                    "type": "weather_subscribed",
+                    "interval": interval,
+                })
+
+            elif msg_type == "weather_unsubscribe":
+                task = _WEATHER_TASKS.pop(id(websocket), None)
+                if task is not None and not task.done():
+                    task.cancel()
 
             elif msg_type == "subscribe":
                 task_id = message.get("task_id")
@@ -378,6 +466,11 @@ async def websocket_endpoint(
 
     except WebSocketDisconnect:
         manager.disconnect(websocket, user_id)
+    finally:
+        # 连接生命周期结束：停掉该连接的天气推送，避免任务泄漏
+        weather_task = _WEATHER_TASKS.pop(id(websocket), None)
+        if weather_task is not None and not weather_task.done():
+            weather_task.cancel()
 
 
 # 导出路由

@@ -15,6 +15,8 @@ import { MessageContainer } from './components/common/Message';
 import { DataTooltipProvider } from './components/common/DataTooltipProvider';
 import { WebBrowserDeviceNotice } from './components/tasks/WebBrowserDeviceNotice';
 import { DeferredGlobalWidgets } from './components/layout/DeferredGlobalWidgets';
+import { GlobalFloatingToolbar } from './components/layout/GlobalFloatingToolbar';
+import { ReasoningHubProvider } from './contexts/ReasoningHubContext';
 import { useSyncManager } from './hooks/useSyncManager';
 import { useActivityTracker } from './hooks/useActivityTracker';
 import { PAGE_LOADERS, prefetchRoute } from './app/pageLoaders';
@@ -141,39 +143,42 @@ const AppContent: React.FC = () => {
   }
 
   return (
-    <Routes>
-      <Route path="/force-map-preview" element={<ForceMapPreviewPage />} />
-      <Route
-        element={(
-          <Shell>
-            <SyncManager pathname={location.pathname} />
-            <RouteOutletBoundary />
-          </Shell>
-        )}
-      >
-        <Route path="/" element={<HomePage />} />
-        <Route path="/chat" element={<ChatPage />} />
-        <Route path="/portfolio" element={<PortfolioPage initialMainTab="tactical" />} />
-        <Route path="/decision-signals" element={<DecisionSignalsPage />} />
-        <Route path="/screening" element={<StockScreeningPage />} />
-        <Route path="/workflows" element={<AgentWorkflowsPage />} />
-        <Route path="/backtest" element={<BacktestPage />} />
-        <Route path="/alerts" element={<AlertsPage />} />
-        <Route path="/ipo" element={<NewStockPage />} />
-        <Route path="/usage" element={<TokenUsagePage />} />
-        <Route path="/playbook" element={<TradingPlaybookPage />} />
-        <Route path="/grid" element={<GridStrategyPage />} />
-        <Route path="/shadow-trading" element={<ShadowTradingPage />} />
-        <Route path="/robot-dashboard" element={<RobotDashboardPage />} />
-        <Route path="/server-files" element={<ServerFilesPage />} />
-        <Route path="/trading-platform" element={<TradingPlatformPage />} />
-        <Route path="/sim" element={<SimTradingPage />} />
-        <Route path="/tools" element={<ToolsPage />} />
-        <Route path="/notepad" element={<NotepadPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Route>
-    </Routes>
+    <ReasoningHubProvider>
+      <Routes>
+        <Route path="/force-map-preview" element={<ForceMapPreviewPage />} />
+        <Route
+          element={(
+            <Shell>
+              <SyncManager pathname={location.pathname} />
+              <RouteOutletBoundary />
+            </Shell>
+          )}
+        >
+          <Route path="/" element={<HomePage />} />
+          <Route path="/chat" element={<ChatPage />} />
+          <Route path="/portfolio" element={<PortfolioPage initialMainTab="tactical" />} />
+          <Route path="/decision-signals" element={<DecisionSignalsPage />} />
+          <Route path="/screening" element={<StockScreeningPage />} />
+          <Route path="/workflows" element={<AgentWorkflowsPage />} />
+          <Route path="/backtest" element={<BacktestPage />} />
+          <Route path="/alerts" element={<AlertsPage />} />
+          <Route path="/ipo" element={<NewStockPage />} />
+          <Route path="/usage" element={<TokenUsagePage />} />
+          <Route path="/playbook" element={<TradingPlaybookPage />} />
+          <Route path="/grid" element={<GridStrategyPage />} />
+          <Route path="/shadow-trading" element={<ShadowTradingPage />} />
+          <Route path="/robot-dashboard" element={<RobotDashboardPage />} />
+          <Route path="/server-files" element={<ServerFilesPage />} />
+          <Route path="/trading-platform" element={<TradingPlatformPage />} />
+          <Route path="/sim" element={<SimTradingPage />} />
+          <Route path="/tools" element={<ToolsPage />} />
+          <Route path="/notepad" element={<NotepadPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Routes>
+      <GlobalFloatingToolbar />
+    </ReasoningHubProvider>
   );
 };
 

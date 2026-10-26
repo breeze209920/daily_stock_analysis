@@ -1,7 +1,15 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { useTheme } from 'next-themes';
 
 import { klineApi, type KLineBar } from '../../api/kline';
+import {
+  reasoningHubStatusLabel,
+  useOptionalReasoningHub,
+  type HubStatus,
+  type SpiderStage,
+} from '../../contexts/ReasoningHubContext';
 import { useInViewport } from '../../hooks/useInViewport';
+import { formatOhlc, summarizeOhlc } from '../../types/ohlc';
 
 /**
  * 首页常驻「智能体盯盘大屏」场景。
@@ -34,15 +42,168 @@ const CANDLE_STEP = 1.45;
 const FONT = '"Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
 const MONO = '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace';
 
-const UP = '#ff4d5e';
-const DOWN = '#22e0a1';
-const ACCENT = '#38e1ff';
-const VIOLET = '#8b7cff';
-const AMBER = '#ffc861';
-const TEXT = 'rgba(226,238,255,0.92)';
-const MUTED = 'rgba(148,170,200,0.72)';
-const GRID = 'rgba(90,140,200,0.13)';
-const PANEL_BORDER = 'rgba(90,140,200,0.18)';
+/**
+ * 语义色板：暗色（默认）与亮色两套。所有绘制只引用下面这些语义名，
+ * 主题切换时由 ``applySceneTheme`` 整体替换，避免每个绘制函数各写一份分支。
+ */
+const DARK_PALETTE = {
+  up: '#ff4d5e',
+  down: '#22e0a1',
+  accent: '#38e1ff',
+  violet: '#8b7cff',
+  amber: '#ffc861',
+  text: 'rgba(226,238,255,0.92)',
+  muted: 'rgba(148,170,200,0.72)',
+  grid: 'rgba(90,140,200,0.13)',
+  panelBorder: 'rgba(90,140,200,0.18)',
+};
+
+/**
+ * 亮色主题：浅底深字。
+ * 语义色保留色相、压低亮度，保证白底下的可读性（红涨绿跌方向不变）。
+ */
+const LIGHT_PALETTE = {
+  up: '#c81e33',
+  down: '#0a8f5f',
+  accent: '#0a7f9c',
+  violet: '#5647cf',
+  amber: '#a96300',
+  text: 'rgba(17,30,48,0.92)',
+  muted: 'rgba(64,88,120,0.78)',
+  grid: 'rgba(120,150,190,0.22)',
+  panelBorder: 'rgba(120,150,190,0.3)',
+};
+
+let lightMode = false;
+let UP = DARK_PALETTE.up;
+let DOWN = DARK_PALETTE.down;
+let ACCENT = DARK_PALETTE.accent;
+let VIOLET = DARK_PALETTE.violet;
+let AMBER = DARK_PALETTE.amber;
+let TEXT = DARK_PALETTE.text;
+let MUTED = DARK_PALETTE.muted;
+let GRID = DARK_PALETTE.grid;
+let PANEL_BORDER = DARK_PALETTE.panelBorder;
+
+/** 颜色转换缓存：逐帧重复读同一批字面量，缓存后只剩一次 Map 查询。 */
+const colorCache = new Map<string, string>();
+
+function parseColor(input: string): { r: number; g: number; b: number; a: number } | null {
+  const value = input.trim();
+  if (value.startsWith('#')) {
+    const hex = value.slice(1);
+    if (hex.length === 3 || hex.length === 4) {
+      const parts = hex.split('').map((ch) => parseInt(ch + ch, 16));
+      return { r: parts[0], g: parts[1], b: parts[2], a: (parts[3] ?? 255) / 255 };
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16),
+        a: hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1,
+      };
+    }
+    return null;
+  }
+  const match = value.match(/^rgba?\(([^)]+)\)$/i);
+  if (!match) return null;
+  const parts = match[1].split(',').map((item) => Number(item.trim()));
+  if (parts.length < 3 || parts.some((item) => !Number.isFinite(item))) return null;
+  return { r: parts[0], g: parts[1], b: parts[2], a: parts[3] ?? 1 };
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h: number;
+  if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
+  else if (max === gn) h = ((bn - rn) / d + 2) / 6;
+  else h = ((rn - gn) / d + 4) / 6;
+  return [h, s, l];
+}
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  if (s === 0) {
+    const value = Math.round(l * 255);
+    return [value, value, value];
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const channel = (t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  return [
+    channel(h + 1 / 3) * 255,
+    channel(h) * 255,
+    channel(h - 1 / 3) * 255,
+  ].map((value) => Math.round(value)) as [number, number, number];
+}
+
+/**
+ * 暗色 → 亮色：
+ * - 彩色（饱和度 ≥ 0.15）保留色相，亮度取反并夹到 0.3~0.9，保证白底对比度；
+ * - 中性色只反相亮部（文字 / 面板底色），低亮度阴影保持偏暗并减淡透明度。
+ */
+function toLightColor(input: string): string {
+  const parsed = parseColor(input);
+  if (!parsed) return input;
+  const [h, s, l] = rgbToHsl(parsed.r, parsed.g, parsed.b);
+  let alpha = parsed.a;
+  let nextL: number;
+  if (s < 0.15) {
+    if (l > 0.5) {
+      nextL = 1 - l;
+    } else {
+      nextL = Math.min(0.2, l + 0.08);
+      alpha *= 0.35;
+    }
+  } else {
+    nextL = Math.min(0.9, Math.max(0.3, 1 - l));
+  }
+  const [r, g, b] = hslToRgb(h, s, nextL);
+  const rounded = alpha >= 1 ? 1 : Math.round(alpha * 100) / 100;
+  return `rgba(${r},${g},${b},${rounded})`;
+}
+
+/** 主题色解析：暗色原样返回；亮色按 HSL 转换并缓存。 */
+function wh(color: string): string {
+  if (!lightMode) return color;
+  const cached = colorCache.get(color);
+  if (cached) return cached;
+  const next = toLightColor(color);
+  colorCache.set(color, next);
+  return next;
+}
+
+/** 切换绘制调色板（组件在主题变化时调用，并重建渐变与画布）。 */
+function applySceneTheme(light: boolean): void {
+  lightMode = light;
+  colorCache.clear();
+  const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
+  UP = palette.up;
+  DOWN = palette.down;
+  ACCENT = palette.accent;
+  VIOLET = palette.violet;
+  AMBER = palette.amber;
+  TEXT = palette.text;
+  MUTED = palette.muted;
+  GRID = palette.grid;
+  PANEL_BORDER = palette.panelBorder;
+}
 
 const CHART_CARD = { x: 26, y: 78, w: 706, h: 344 };
 const LOG_STRIP = { x: 26, y: 438, w: 706, h: 84 };
@@ -189,6 +350,28 @@ const INDEX_NAME = '上证指数';
 const INDEX_REFRESH_MS = 60_000;
 /** 拿不到账号名时的占位：未登录、旧版本地口令模式或接口暂不可用。 */
 const OPERATOR_FALLBACK = '访客';
+/** 未拿到权益标签时的占位（平台未启用 = 本地账户；已启用但无权益 = 未授权）。 */
+const TIER_FALLBACK = '本地账户';
+const BINDING_FALLBACK = '未绑定设备';
+
+/** 推理中枢 / 天气 / 蜘蛛爬虫的实时环境信息，逐帧读取，不参与动画循环重建。 */
+interface SceneAmbient {
+  operator: string;
+  tier: string;
+  binding: string;
+  link: HubStatus;
+  weather: { label: string; temperature: number; posture: string } | null;
+  /** 天气模块被配置停用（与「暂无数据」区分，避免误报待接入）。 */
+  weatherDisabled: boolean;
+  spider: SpiderStage;
+}
+
+const WEATHER_LABELS: Record<string, string> = {
+  sunny: '晴',
+  cloudy: '多云',
+  rain: '雨',
+  storm: '风暴',
+};
 
 /** 画布使用的行情快照，真实数据与演示兜底共用同一结构。 */
 interface SceneData {
@@ -252,7 +435,7 @@ function stateColor(state: SkillState): string {
   if (state === 'fetch') return ACCENT;
   if (state === 'reason') return VIOLET;
   if (state === 'done') return DOWN;
-  return 'rgba(120,150,185,0.7)';
+  return wh('rgba(120,150,185,0.7)');
 }
 
 function stateLabel(state: SkillState): string {
@@ -322,32 +505,32 @@ function formatClock(): string {
 /** 大屏底板渐变：虚拟坐标固定，只在挂载时创建一次。 */
 function buildGradients(ctx: CanvasRenderingContext2D) {
   const bg = ctx.createLinearGradient(0, 0, VW * 0.35, VH);
-  bg.addColorStop(0, '#060c18');
-  bg.addColorStop(0.55, '#07101d');
-  bg.addColorStop(1, '#040810');
+  bg.addColorStop(0, wh('#060c18'));
+  bg.addColorStop(0.55, wh('#07101d'));
+  bg.addColorStop(1, wh('#040810'));
 
   const topGlow = ctx.createRadialGradient(VW * 0.5, -60, 0, VW * 0.5, -60, 620);
-  topGlow.addColorStop(0, 'rgba(56,225,255,0.16)');
-  topGlow.addColorStop(0.55, 'rgba(56,225,255,0.04)');
-  topGlow.addColorStop(1, 'rgba(56,225,255,0)');
+  topGlow.addColorStop(0, wh('rgba(56,225,255,0.16)'));
+  topGlow.addColorStop(0.55, wh('rgba(56,225,255,0.04)'));
+  topGlow.addColorStop(1, wh('rgba(56,225,255,0)'));
 
   const coreGlow = ctx.createRadialGradient(CORE.x, CORE.y, 4, CORE.x, CORE.y, CORE.r * 2.6);
-  coreGlow.addColorStop(0, 'rgba(139,124,255,0.55)');
-  coreGlow.addColorStop(0.45, 'rgba(56,225,255,0.18)');
-  coreGlow.addColorStop(1, 'rgba(56,225,255,0)');
+  coreGlow.addColorStop(0, wh('rgba(139,124,255,0.55)'));
+  coreGlow.addColorStop(0.45, wh('rgba(56,225,255,0.18)'));
+  coreGlow.addColorStop(1, wh('rgba(56,225,255,0)'));
 
   const room = ctx.createLinearGradient(0, 0, 0, VH);
-  room.addColorStop(0, '#0d1626');
-  room.addColorStop(0.62, '#0a1220');
-  room.addColorStop(1, '#05080f');
+  room.addColorStop(0, wh('#0d1626'));
+  room.addColorStop(0.62, wh('#0a1220'));
+  room.addColorStop(1, wh('#05080f'));
 
   const screenGlow = ctx.createRadialGradient(
     MONITOR.x + MONITOR.w / 2, MONITOR.y + MONITOR.h / 2, 10,
     MONITOR.x + MONITOR.w / 2, MONITOR.y + MONITOR.h / 2, 560,
   );
-  screenGlow.addColorStop(0, 'rgba(96,190,255,0.34)');
-  screenGlow.addColorStop(0.45, 'rgba(56,160,230,0.14)');
-  screenGlow.addColorStop(1, 'rgba(56,160,230,0)');
+  screenGlow.addColorStop(0, wh('rgba(96,190,255,0.34)'));
+  screenGlow.addColorStop(0.45, wh('rgba(56,160,230,0.14)'));
+  screenGlow.addColorStop(1, wh('rgba(56,160,230,0)'));
 
   return { bg, topGlow, coreGlow, room, screenGlow };
 }
@@ -375,7 +558,7 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, grads: Gradients): void {
   ctx.fillRect(0, 0, VW, VH);
 }
 
-function drawHeader(ctx: CanvasRenderingContext2D, t: number): void {
+function drawHeader(ctx: CanvasRenderingContext2D, t: number, ambient: SceneAmbient): void {
   ctx.save();
 
   // 品牌标记：旋转菱形
@@ -399,26 +582,36 @@ function drawHeader(ctx: CanvasRenderingContext2D, t: number): void {
   ctx.fillText('AGENT SKILLS · 实时推理中枢', 58, 40);
 
   ctx.font = `500 9px ${FONT}`;
-  ctx.fillStyle = 'rgba(120,155,195,0.8)';
+  ctx.fillStyle = wh('rgba(120,155,195,0.8)');
   ctx.fillText('MULTI-FACTOR CONSENSUS ENGINE', 58, 55);
 
-  // LIVE 指示灯
+  // LIVE 指示灯：颜色跟随推理中枢长连接状态
   const pulse = 0.55 + 0.45 * Math.sin(t * 3.2);
+  const online = ambient.link === 'online';
+  const linkColor = online ? '34,224,161' : ambient.link === 'offline' ? '248,113,113' : '251,191,36';
   ctx.beginPath();
-  ctx.fillStyle = `rgba(34,224,161,${0.45 + pulse * 0.5})`;
+  ctx.fillStyle = `rgba(${linkColor},${0.45 + pulse * 0.5})`;
   ctx.arc(1002, 40, 3.4 + pulse * 1.2, 0, Math.PI * 2);
   ctx.fill();
   ctx.font = `600 10px ${FONT}`;
-  ctx.fillStyle = 'rgba(34,224,161,0.9)';
-  ctx.fillText('LIVE', 1012, 40);
+  ctx.fillStyle = `rgba(${linkColor},0.9)`;
+  ctx.fillText(reasoningHubStatusLabel(ambient.link).toUpperCase(), 1012, 40);
 
   ctx.font = `500 11px ${MONO}`;
-  ctx.fillStyle = 'rgba(150,178,210,0.85)';
+  ctx.fillStyle = wh('rgba(150,178,210,0.85)');
   ctx.textAlign = 'right';
   ctx.fillText(formatClock(), VW - 26, 40);
+
+  // 天气预测接入：竞态与情绪一并显示在标题栏第二行，缺数据时如实标注「天气待接入」
+  ctx.font = `500 9px ${MONO}`;
+  ctx.fillStyle = wh('rgba(148,180,215,0.8)');
+  const weatherText = ambient.weather
+    ? `${ambient.weather.label} ${ambient.weather.temperature}°C · ${ambient.weather.posture}`
+    : ambient.weatherDisabled ? '天气 · 已停用' : '天气 · 待接入';
+  ctx.fillText(weatherText, VW - 26, 56);
   ctx.textAlign = 'left';
 
-  ctx.strokeStyle = 'rgba(90,140,200,0.16)';
+  ctx.strokeStyle = wh('rgba(90,140,200,0.16)');
   ctx.beginPath();
   ctx.moveTo(26, 66);
   ctx.lineTo(VW - 26, 66);
@@ -440,7 +633,7 @@ function drawCandles(
   const last = list[list.length - 1];
 
   // 横向网格
-  ctx.strokeStyle = 'rgba(90,140,200,0.10)';
+  ctx.strokeStyle = wh('rgba(90,140,200,0.10)');
   ctx.lineWidth = 1;
   for (let i = 0; i <= 4; i += 1) {
     const y = plot.y + (plot.h / 4) * i;
@@ -467,7 +660,7 @@ function drawCandles(
 
     const bodyW = Math.max(2, barW * 0.58);
     const bodyH = Math.max(1.2, bodyBottom - bodyTop);
-    ctx.fillStyle = up ? 'rgba(255,77,94,0.92)' : 'rgba(34,224,161,0.92)';
+    ctx.fillStyle = up ? wh('rgba(255,77,94,0.92)') : wh('rgba(34,224,161,0.92)');
     ctx.fillRect(cx - bodyW / 2, bodyTop, bodyW, bodyH);
 
     // 最新一根加光晕
@@ -510,9 +703,9 @@ function drawCandles(
   // 扫描线
   const scanX = plot.x + ((t * 0.12) % 1) * plot.w;
   const scanGrad = ctx.createLinearGradient(scanX - 26, 0, scanX + 26, 0);
-  scanGrad.addColorStop(0, 'rgba(56,225,255,0)');
-  scanGrad.addColorStop(0.5, 'rgba(56,225,255,0.16)');
-  scanGrad.addColorStop(1, 'rgba(56,225,255,0)');
+  scanGrad.addColorStop(0, wh('rgba(56,225,255,0)'));
+  scanGrad.addColorStop(0.5, wh('rgba(56,225,255,0.16)'));
+  scanGrad.addColorStop(1, wh('rgba(56,225,255,0)'));
   ctx.fillStyle = scanGrad;
   ctx.fillRect(scanX - 26, plot.y, 52, plot.h);
 
@@ -523,7 +716,7 @@ function drawCandles(
   ctx.fillStyle = last.c >= firstClose ? UP : DOWN;
   roundRect(ctx, tagX, lastY - 9, tagW, 18, 3);
   ctx.fill();
-  ctx.fillStyle = '#08101c';
+  ctx.fillStyle = wh('#08101c');
   ctx.font = `600 10px ${MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -559,7 +752,7 @@ function drawChartCard(
   for (let i = 0; i < list.length; i += 1) {
     const candle = list[i];
     const height = candle.v * volumeHeight;
-    ctx.fillStyle = candle.c >= candle.o ? 'rgba(255,77,94,0.30)' : 'rgba(34,224,161,0.30)';
+    ctx.fillStyle = candle.c >= candle.o ? wh('rgba(255,77,94,0.30)') : wh('rgba(34,224,161,0.30)');
     ctx.fillRect(plot.x + barW * (i + 0.18), volumeTop + (volumeHeight - height), barW * 0.64, height);
   }
 
@@ -569,7 +762,7 @@ function drawChartCard(
   roundRect(ctx, card.x, card.y, card.w, card.h, 12);
   ctx.stroke();
 
-  ctx.fillStyle = 'rgba(8,14,26,0.55)';
+  ctx.fillStyle = wh('rgba(8,14,26,0.55)');
   roundRect(ctx, card.x, card.y, card.w, 44, 12);
   ctx.fill();
 
@@ -580,12 +773,25 @@ function drawChartCard(
   ctx.fillText(`${data.code} · ${data.name}`, card.x + 16, card.y + 22);
 
   ctx.font = `500 9px ${FONT}`;
-  ctx.fillStyle = 'rgba(120,155,195,0.75)';
+  ctx.fillStyle = wh('rgba(120,155,195,0.75)');
   ctx.fillText(`1D · ${list.length}BARS`, card.x + 168, card.y + 22);
+
+  // OHLC 标准输出：四价必须同屏可见，避免只展示收盘价导致口径歧义
+  const ohlcSummary = summarizeOhlc(list.map((candle) => ({
+    date: '',
+    open: candle.o,
+    high: candle.h,
+    low: candle.l,
+    close: candle.c,
+    volume: candle.v,
+  })));
+  ctx.font = `500 9px ${MONO}`;
+  ctx.fillStyle = wh('rgba(150,190,225,0.82)');
+  ctx.fillText(formatOhlc(ohlcSummary), card.x + 16, card.y + 35);
 
   const chipW = 62;
   roundRect(ctx, card.x + card.w - 16 - chipW, card.y + 11, chipW, 22, 6);
-  ctx.strokeStyle = 'rgba(56,225,255,0.35)';
+  ctx.strokeStyle = wh('rgba(56,225,255,0.35)');
   ctx.stroke();
   ctx.font = `600 9px ${FONT}`;
   ctx.fillStyle = ACCENT;
@@ -604,7 +810,7 @@ function drawChartCard(
   // 价格轴
   const { min, max } = priceRange(list);
   ctx.font = `500 9px ${MONO}`;
-  ctx.fillStyle = 'rgba(130,160,195,0.7)';
+  ctx.fillStyle = wh('rgba(130,160,195,0.7)');
   ctx.textAlign = 'left';
   for (let i = 0; i <= 4; i += 1) {
     const value = max - ((max - min) / 4) * i;
@@ -612,7 +818,7 @@ function drawChartCard(
   }
 
   // 图表底部微光
-  ctx.fillStyle = 'rgba(56,225,255,0.05)';
+  ctx.fillStyle = wh('rgba(56,225,255,0.05)');
   ctx.fillRect(card.x + 1, card.y + card.h - 3, card.w - 2, 2);
 
   ctx.save();
@@ -630,7 +836,7 @@ function drawAgentGraph(
 ): void {
   // 连线（先画，压在节点下层）
   for (const link of LINK_GEOMETRY) {
-    ctx.strokeStyle = 'rgba(80,130,190,0.16)';
+    ctx.strokeStyle = wh('rgba(80,130,190,0.16)');
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(link.x0, link.y0);
@@ -649,7 +855,7 @@ function drawAgentGraph(
   ctx.save();
   ctx.translate(CORE.x, CORE.y);
   ctx.rotate(t * 0.5);
-  ctx.strokeStyle = 'rgba(56,225,255,0.45)';
+  ctx.strokeStyle = wh('rgba(56,225,255,0.45)');
   ctx.lineWidth = 1.2;
   ctx.setLineDash([7, 11]);
   ctx.beginPath();
@@ -662,13 +868,13 @@ function drawAgentGraph(
   ctx.translate(CORE.x, CORE.y);
   ctx.scale(breathe, breathe);
   const coreFill = ctx.createLinearGradient(-CORE.r, -CORE.r, CORE.r, CORE.r);
-  coreFill.addColorStop(0, 'rgba(28,44,78,0.95)');
-  coreFill.addColorStop(1, 'rgba(16,26,48,0.95)');
+  coreFill.addColorStop(0, wh('rgba(28,44,78,0.95)'));
+  coreFill.addColorStop(1, wh('rgba(16,26,48,0.95)'));
   ctx.fillStyle = coreFill;
   ctx.beginPath();
   ctx.arc(0, 0, CORE.r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(139,124,255,0.55)';
+  ctx.strokeStyle = wh('rgba(139,124,255,0.55)');
   ctx.lineWidth = 1.4;
   ctx.stroke();
   ctx.textAlign = 'center';
@@ -677,7 +883,7 @@ function drawAgentGraph(
   ctx.font = `600 16px ${FONT}`;
   ctx.fillText('共识', 0, -6);
   ctx.font = `500 8px ${MONO}`;
-  ctx.fillStyle = 'rgba(150,178,215,0.8)';
+  ctx.fillStyle = wh('rgba(150,178,215,0.8)');
   ctx.fillText('CONSENSUS', 0, 12);
   ctx.textAlign = 'left';
   ctx.restore();
@@ -711,7 +917,7 @@ function drawAgentGraph(
     ctx.restore();
 
     // 节点底座
-    ctx.fillStyle = 'rgba(10,18,32,0.9)';
+    ctx.fillStyle = wh('rgba(10,18,32,0.9)');
     ctx.beginPath();
     ctx.arc(geom.x0, geom.y0, 27, 0, Math.PI * 2);
     ctx.fill();
@@ -759,9 +965,9 @@ function drawAgentGraph(
   for (const [label, value, color] of stats) {
     const width = 92;
     roundRect(ctx, chipX, chipY, width, 26, 7);
-    ctx.fillStyle = 'rgba(10,18,32,0.8)';
+    ctx.fillStyle = wh('rgba(10,18,32,0.8)');
     ctx.fill();
-    ctx.strokeStyle = 'rgba(90,140,200,0.22)';
+    ctx.strokeStyle = wh('rgba(90,140,200,0.22)');
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = color;
@@ -775,7 +981,7 @@ function drawAgentGraph(
 
   ctx.textAlign = 'right';
   ctx.font = `500 9px ${MONO}`;
-  ctx.fillStyle = 'rgba(130,160,195,0.65)';
+  ctx.fillStyle = wh('rgba(130,160,195,0.65)');
   ctx.fillText('LATENCY 142ms', CORE.x + 232, chipY + 13.5);
   ctx.textAlign = 'left';
 
@@ -824,9 +1030,14 @@ const LOG_ROWS: Array<[string, string, string]> = [
   ['18:32:18', 'anchor.guard', '锚点校验通过 · 拒写 3'],
 ];
 
-function drawLogStrip(ctx: CanvasRenderingContext2D, t: number, data: SceneData): void {
+function drawLogStrip(
+  ctx: CanvasRenderingContext2D,
+  t: number,
+  data: SceneData,
+  ambient: SceneAmbient,
+): void {
   const { x, y, w, h } = LOG_STRIP;
-  ctx.fillStyle = 'rgba(8,14,26,0.55)';
+  ctx.fillStyle = wh('rgba(8,14,26,0.55)');
   roundRect(ctx, x, y, w, h, 10);
   ctx.fill();
   ctx.strokeStyle = PANEL_BORDER;
@@ -835,8 +1046,27 @@ function drawLogStrip(ctx: CanvasRenderingContext2D, t: number, data: SceneData)
 
   ctx.textBaseline = 'middle';
   ctx.font = `600 9px ${FONT}`;
-  ctx.fillStyle = 'rgba(120,155,195,0.75)';
+  ctx.fillStyle = wh('rgba(120,155,195,0.75)');
   ctx.fillText('TOOL CALLS / 推理流水', x + 14, y + 15);
+
+  // 蜘蛛爬虫接入状态：空闲 / 抓取中 / OHLC 已推送 / 失败
+  const spiderLabel = ambient.spider === 'ready'
+    ? 'SPIDER · OHLC 已推送'
+    : ambient.spider === 'running'
+      ? 'SPIDER · 抓取中'
+      : ambient.spider === 'error'
+        ? 'SPIDER · 抓取失败'
+        : 'SPIDER · 待订阅';
+  const spiderColor = ambient.spider === 'ready'
+    ? wh('rgba(34,224,161,0.9)')
+    : ambient.spider === 'error'
+      ? wh('rgba(248,113,113,0.9)')
+      : wh('rgba(140,170,205,0.75)');
+  ctx.font = `600 8px ${MONO}`;
+  ctx.fillStyle = spiderColor;
+  ctx.textAlign = 'right';
+  ctx.fillText(spiderLabel, x + w - 14, y + 15);
+  ctx.textAlign = 'left';
 
   const offset = Math.floor(t / 2.3) % LOG_ROWS.length;
   for (let row = 0; row < 3; row += 1) {
@@ -845,18 +1075,18 @@ function drawLogStrip(ctx: CanvasRenderingContext2D, t: number, data: SceneData)
     const appear = row === 0 ? 0.55 + 0.45 * Math.sin((t % 2.3) / 2.3 * Math.PI) : 0.85;
     ctx.globalAlpha = appear;
     ctx.font = `500 9px ${MONO}`;
-    ctx.fillStyle = 'rgba(120,150,185,0.9)';
+    ctx.fillStyle = wh('rgba(120,150,185,0.9)');
     ctx.fillText(entry[0], x + 14, rowY + 8);
     ctx.fillStyle = ACCENT;
     ctx.fillText(entry[1], x + 76, rowY + 8);
-    ctx.fillStyle = 'rgba(200,215,235,0.9)';
+    ctx.fillStyle = wh('rgba(200,215,235,0.9)');
     ctx.fillText(entry[2], x + 196, rowY + 8);
     ctx.globalAlpha = 1;
   }
 
   ctx.textAlign = 'right';
   ctx.font = `500 8px ${MONO}`;
-  ctx.fillStyle = 'rgba(110,140,175,0.6)';
+  ctx.fillStyle = wh('rgba(110,140,175,0.6)');
   ctx.fillText(data.sourceLabel, x + w - 12, y + h - 11);
   ctx.textAlign = 'left';
 }
@@ -907,12 +1137,12 @@ function drawTicker(ctx: CanvasRenderingContext2D, t: number, data: SceneData): 
     const [label, value, pct] = items[i % items.length];
     const itemX = left + i * itemW - offset;
     if (itemX > right || itemX < left - itemW) continue;
-    ctx.fillStyle = 'rgba(128,158,195,0.75)';
+    ctx.fillStyle = wh('rgba(128,158,195,0.75)');
     ctx.fillText(label, itemX, y + h / 2);
     const rising = !pct.startsWith('-');
     ctx.fillStyle = rising ? UP : DOWN;
     ctx.fillText(value, itemX + 57, y + h / 2);
-    ctx.fillStyle = rising ? 'rgba(255,77,94,0.85)' : 'rgba(34,224,161,0.85)';
+    ctx.fillStyle = rising ? wh('rgba(255,77,94,0.85)') : wh('rgba(34,224,161,0.85)');
     ctx.fillText(pct, itemX + 110, y + h / 2);
   }
 
@@ -925,11 +1155,12 @@ function drawSceneAContent(
   grads: Gradients,
   state: SceneState,
   data: SceneData,
+  ambient: SceneAmbient,
 ): void {
-  drawHeader(ctx, t);
+  drawHeader(ctx, t, ambient);
   drawChartCard(ctx, t, grads, data);
   drawAgentGraph(ctx, t, grads, state);
-  drawLogStrip(ctx, t, data);
+  drawLogStrip(ctx, t, data, ambient);
   drawTicker(ctx, t, data);
 }
 
@@ -939,9 +1170,10 @@ function drawSceneA(
   grads: Gradients,
   state: SceneState,
   data: SceneData,
+  ambient: SceneAmbient,
 ): void {
   drawBackdrop(ctx, grads);
-  drawSceneAContent(ctx, t, grads, state, data);
+  drawSceneAContent(ctx, t, grads, state, data, ambient);
 }
 
 /** 场景 B 显示器内的完整 K 线界面（独立排版，保证缩小后仍清晰）。 */
@@ -955,7 +1187,7 @@ function drawMonitorScreen(
   ctx.save();
   roundRect(ctx, x, y, w, h, 6);
   ctx.clip();
-  ctx.fillStyle = '#050b14';
+  ctx.fillStyle = wh('#050b14');
   ctx.fillRect(x, y, w, h);
 
   const { list } = visibleCandles(t, data);
@@ -967,11 +1199,11 @@ function drawMonitorScreen(
   // 标题栏
   const headerH = 38;
   const headerGrad = ctx.createLinearGradient(x, y, x, y + headerH);
-  headerGrad.addColorStop(0, 'rgba(17,29,48,0.98)');
-  headerGrad.addColorStop(1, 'rgba(8,15,26,0.98)');
+  headerGrad.addColorStop(0, wh('rgba(17,29,48,0.98)'));
+  headerGrad.addColorStop(1, wh('rgba(8,15,26,0.98)'));
   ctx.fillStyle = headerGrad;
   ctx.fillRect(x, y, w, headerH);
-  ctx.strokeStyle = 'rgba(90,140,200,0.2)';
+  ctx.strokeStyle = wh('rgba(90,140,200,0.2)');
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(x, y + headerH);
@@ -980,7 +1212,7 @@ function drawMonitorScreen(
 
   ctx.textBaseline = 'middle';
   ctx.font = `500 11px ${MONO}`;
-  ctx.fillStyle = 'rgba(120,205,240,0.95)';
+  ctx.fillStyle = wh('rgba(120,205,240,0.95)');
   ctx.fillText(data.code, x + 16, y + 15);
   ctx.font = `600 13px ${FONT}`;
   ctx.fillStyle = TEXT;
@@ -1016,10 +1248,10 @@ function drawMonitorScreen(
   }
 
   // 横向网格 + 价格轴
-  ctx.strokeStyle = 'rgba(90,140,200,0.12)';
+  ctx.strokeStyle = wh('rgba(90,140,200,0.12)');
   ctx.lineWidth = 1;
   ctx.font = `500 9px ${MONO}`;
-  ctx.fillStyle = 'rgba(130,160,195,0.78)';
+  ctx.fillStyle = wh('rgba(130,160,195,0.78)');
   ctx.textBaseline = 'middle';
   for (let i = 0; i <= 3; i += 1) {
     const gy = plot.y + (plot.h / 3) * i;
@@ -1070,12 +1302,12 @@ function drawMonitorScreen(
     ctx.stroke();
   };
   drawMa(5, ACCENT);
-  drawMa(20, 'rgba(255,200,97,0.85)');
+  drawMa(20, wh('rgba(255,200,97,0.85)'));
 
   // 最新价参考线
   const lastY = yOf(last.c);
   ctx.save();
-  ctx.strokeStyle = rising ? 'rgba(255,77,94,0.55)' : 'rgba(34,224,161,0.55)';
+  ctx.strokeStyle = rising ? wh('rgba(255,77,94,0.55)') : wh('rgba(34,224,161,0.55)');
   ctx.setLineDash([4, 5]);
   ctx.beginPath();
   ctx.moveTo(plot.x, lastY);
@@ -1084,9 +1316,9 @@ function drawMonitorScreen(
   ctx.restore();
   const tagW = 52;
   roundRect(ctx, x + w - tagW - 6, lastY - 8, tagW, 16, 3);
-  ctx.fillStyle = rising ? 'rgba(255,77,94,0.9)' : 'rgba(34,224,161,0.9)';
+  ctx.fillStyle = rising ? wh('rgba(255,77,94,0.9)') : wh('rgba(34,224,161,0.9)');
   ctx.fill();
-  ctx.fillStyle = '#08101a';
+  ctx.fillStyle = wh('#08101a');
   ctx.textAlign = 'center';
   ctx.font = `600 9px ${MONO}`;
   ctx.fillText(last.c.toFixed(1), x + w - tagW / 2 - 6, lastY);
@@ -1099,7 +1331,7 @@ function drawMonitorScreen(
   for (let i = 0; i < list.length; i += 1) {
     const candle = list[i];
     const height = (candle.v / maxVolume) * volumeH;
-    ctx.fillStyle = candle.c >= candle.o ? 'rgba(255,77,94,0.42)' : 'rgba(34,224,161,0.42)';
+    ctx.fillStyle = candle.c >= candle.o ? wh('rgba(255,77,94,0.42)') : wh('rgba(34,224,161,0.42)');
     ctx.fillRect(plot.x + barW * (i + 0.24), volumeTop + (volumeH - height), barW * 0.52, height);
   }
 
@@ -1112,12 +1344,12 @@ function drawMonitorScreen(
   for (const pill of pills) {
     const width = 56;
     roundRect(ctx, pillX, pillY, width, 15, 4);
-    ctx.fillStyle = 'rgba(34,224,161,0.12)';
+    ctx.fillStyle = wh('rgba(34,224,161,0.12)');
     ctx.fill();
-    ctx.strokeStyle = 'rgba(34,224,161,0.35)';
+    ctx.strokeStyle = wh('rgba(34,224,161,0.35)');
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = 'rgba(34,224,161,0.9)';
+    ctx.fillStyle = wh('rgba(34,224,161,0.9)');
     ctx.textAlign = 'center';
     ctx.fillText(pill, pillX + width / 2, pillY + 7.5);
     pillX += width + 6;
@@ -1137,12 +1369,12 @@ function drawPerson(ctx: CanvasRenderingContext2D, alpha: number): void {
   ctx.globalAlpha = alpha;
 
   // 椅背
-  ctx.fillStyle = '#070c14';
+  ctx.fillStyle = wh('#070c14');
   roundRect(ctx, 196, 292, 258, 246, 26);
   ctx.fill();
 
   // 人体（背影）
-  ctx.fillStyle = '#05090f';
+  ctx.fillStyle = wh('#05090f');
   ctx.beginPath();
   ctx.moveTo(224, 472);
   ctx.bezierCurveTo(228, 356, 258, 306, 322, 306);
@@ -1156,7 +1388,7 @@ function drawPerson(ctx: CanvasRenderingContext2D, alpha: number): void {
   ctx.fill();
 
   // 右臂伸向键盘
-  ctx.strokeStyle = '#05090f';
+  ctx.strokeStyle = wh('#05090f');
   ctx.lineWidth = 26;
   ctx.lineCap = 'round';
   ctx.beginPath();
@@ -1166,9 +1398,9 @@ function drawPerson(ctx: CanvasRenderingContext2D, alpha: number): void {
 
   // 屏幕方向的轮廓光
   const rim = ctx.createLinearGradient(300, 200, 430, 420);
-  rim.addColorStop(0, 'rgba(120,200,255,0)');
-  rim.addColorStop(0.55, 'rgba(120,200,255,0.8)');
-  rim.addColorStop(1, 'rgba(120,200,255,0.12)');
+  rim.addColorStop(0, wh('rgba(120,200,255,0)'));
+  rim.addColorStop(0.55, wh('rgba(120,200,255,0.8)'));
+  rim.addColorStop(1, wh('rgba(120,200,255,0.12)'));
   ctx.strokeStyle = rim;
   ctx.lineWidth = 2.4;
   ctx.beginPath();
@@ -1183,8 +1415,8 @@ function drawPerson(ctx: CanvasRenderingContext2D, alpha: number): void {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const shoulder = ctx.createRadialGradient(414, 340, 4, 414, 340, 96);
-  shoulder.addColorStop(0, 'rgba(90,170,235,0.30)');
-  shoulder.addColorStop(1, 'rgba(90,170,235,0)');
+  shoulder.addColorStop(0, wh('rgba(90,170,235,0.30)'));
+  shoulder.addColorStop(1, wh('rgba(90,170,235,0)'));
   ctx.fillStyle = shoulder;
   ctx.beginPath();
   ctx.arc(410, 344, 96, 0, Math.PI * 2);
@@ -1192,7 +1424,7 @@ function drawPerson(ctx: CanvasRenderingContext2D, alpha: number): void {
   ctx.restore();
 
   // 头发高光
-  ctx.strokeStyle = 'rgba(150,210,255,0.4)';
+  ctx.strokeStyle = wh('rgba(150,210,255,0.4)');
   ctx.lineWidth = 1.4;
   ctx.beginPath();
   ctx.arc(322, 252, 33, -Math.PI * 0.6, Math.PI * 0.1);
@@ -1203,71 +1435,80 @@ function drawPerson(ctx: CanvasRenderingContext2D, alpha: number): void {
 
 /**
  * 人物头上的操作员铭牌：「一人一屏」场景需要一眼看到当前登录的是谁。
- * 画成「头像 + 账号名 + OPERATOR 微标签」，悬在头顶上方并用细线指向人物。
+ * 画成「头像 + 大字号账号名 + 权益等级 / 设备绑定」，悬在头顶上方并用细线指向人物。
  */
-function drawOperatorBadge(ctx: CanvasRenderingContext2D, alpha: number, name: string): void {
+function drawOperatorBadge(
+  ctx: CanvasRenderingContext2D,
+  alpha: number,
+  ambient: SceneAmbient,
+): void {
   if (alpha <= 0) return;
-  const label = name.length > 12 ? `${name.slice(0, 11)}…` : name;
-  const padX = 12;
-  const avatarR = 9;
-  const gap = 8;
-  const textW = Math.max(label.length * 8, 92);
-  const w = padX + avatarR * 2 + gap + textW + padX;
-  const h = 34;
+  const rawName = ambient.operator || OPERATOR_FALLBACK;
+  const label = rawName.length > 14 ? `${rawName.slice(0, 13)}…` : rawName;
+  const tier = ambient.tier || TIER_FALLBACK;
+  const padX = 13;
+  const avatarR = 10;
+  const gap = 9;
+  const nameW = Math.max(label.length * 9.6, 120);
+  const w = padX + avatarR * 2 + gap + nameW + padX;
+  const h = 48;
   const x = 322 - w / 2;
-  const y = 170;
+  const y = 151;
 
   ctx.save();
   ctx.globalAlpha = alpha;
 
   // 指向人物头顶的连线 + 锚点
-  ctx.strokeStyle = 'rgba(96,180,255,0.42)';
+  ctx.strokeStyle = wh('rgba(96,180,255,0.42)');
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(322, y + h);
-  ctx.lineTo(322, y + h + 16);
+  ctx.lineTo(322, y + h + 14);
   ctx.stroke();
-  ctx.fillStyle = 'rgba(120,200,255,0.9)';
+  ctx.fillStyle = wh('rgba(120,200,255,0.9)');
   ctx.beginPath();
-  ctx.arc(322, y + h + 17, 1.6, 0, Math.PI * 2);
+  ctx.arc(322, y + h + 15, 1.6, 0, Math.PI * 2);
   ctx.fill();
 
   // 铭牌底板
   const plate = ctx.createLinearGradient(x, y, x, y + h);
-  plate.addColorStop(0, 'rgba(16,28,46,0.95)');
-  plate.addColorStop(1, 'rgba(8,15,26,0.95)');
+  plate.addColorStop(0, wh('rgba(18,32,52,0.96)'));
+  plate.addColorStop(1, wh('rgba(6,12,22,0.96)'));
   ctx.fillStyle = plate;
-  roundRect(ctx, x, y, w, h, 9);
+  roundRect(ctx, x, y, w, h, 10);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(96,180,255,0.40)';
+  ctx.strokeStyle = wh('rgba(96,180,255,0.44)');
   ctx.stroke();
 
   // 头像：取账号名首字，避免依赖后端头像资源
   const ax = x + padX + avatarR;
   const ay = y + h / 2;
   const face = ctx.createRadialGradient(ax - 3, ay - 4, 1, ax, ay, avatarR);
-  face.addColorStop(0, 'rgba(160,225,255,0.95)');
-  face.addColorStop(1, 'rgba(38,108,190,0.9)');
+  face.addColorStop(0, wh('rgba(160,225,255,0.95)'));
+  face.addColorStop(1, wh('rgba(38,108,190,0.9)'));
   ctx.fillStyle = face;
   ctx.beginPath();
   ctx.arc(ax, ay, avatarR, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#04101c';
-  ctx.font = `700 10px ${MONO}`;
+  ctx.fillStyle = wh('#04101c');
+  ctx.font = `700 11px ${MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label.slice(0, 1).toUpperCase(), ax, ay + 0.5);
 
-  // 账号名 + 角色微标签
+  // 大字号账号名 + 权益等级 · 设备绑定
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   const textX = ax + avatarR + gap;
-  ctx.font = `600 12px ${MONO}`;
+  ctx.font = `700 17px ${MONO}`;
   ctx.fillStyle = TEXT;
-  ctx.fillText(label, textX, ay - 6);
-  ctx.font = `500 8px ${MONO}`;
-  ctx.fillStyle = MUTED;
-  ctx.fillText('OPERATOR · 当前账户', textX, ay + 8);
+  ctx.fillText(label, textX, ay - 9);
+  const tierColor = tier === '高级用户' || tier === '管理员'
+    ? wh('rgba(255,200,97,0.95)')
+    : wh('rgba(148,170,200,0.85)');
+  ctx.font = `500 9px ${MONO}`;
+  ctx.fillStyle = tierColor;
+  ctx.fillText(`${tier} · ${ambient.binding || BINDING_FALLBACK}`, textX, ay + 11);
 
   ctx.restore();
 }
@@ -1278,12 +1519,12 @@ function drawDesk(ctx: CanvasRenderingContext2D, alpha: number): void {
   ctx.globalAlpha = alpha;
 
   const deskGrad = ctx.createLinearGradient(0, 464, 0, VH);
-  deskGrad.addColorStop(0, 'rgba(20,28,42,0.95)');
-  deskGrad.addColorStop(1, 'rgba(4,7,12,1)');
+  deskGrad.addColorStop(0, wh('rgba(20,28,42,0.95)'));
+  deskGrad.addColorStop(1, wh('rgba(4,7,12,1)'));
   ctx.fillStyle = deskGrad;
   ctx.fillRect(0, 470, VW, VH - 470);
 
-  ctx.strokeStyle = 'rgba(120,180,240,0.10)';
+  ctx.strokeStyle = wh('rgba(120,180,240,0.10)');
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, 470);
@@ -1291,12 +1532,12 @@ function drawDesk(ctx: CanvasRenderingContext2D, alpha: number): void {
   ctx.stroke();
 
   // 键盘
-  ctx.fillStyle = 'rgba(12,18,28,0.95)';
+  ctx.fillStyle = wh('rgba(12,18,28,0.95)');
   roundRect(ctx, 470, 486, 232, 30, 5);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(90,140,200,0.25)';
+  ctx.strokeStyle = wh('rgba(90,140,200,0.25)');
   ctx.stroke();
-  ctx.fillStyle = 'rgba(120,170,220,0.25)';
+  ctx.fillStyle = wh('rgba(120,170,220,0.25)');
   for (let row = 0; row < 2; row += 1) {
     for (let col = 0; col < 13; col += 1) {
       ctx.fillRect(480 + col * 16, 491 + row * 12, 11, 7);
@@ -1312,7 +1553,7 @@ function drawRoomAtmosphere(ctx: CanvasRenderingContext2D, t: number, alpha: num
   ctx.globalAlpha = alpha;
 
   // 墙面竖向分缝
-  ctx.strokeStyle = 'rgba(90,130,180,0.08)';
+  ctx.strokeStyle = wh('rgba(90,130,180,0.08)');
   ctx.lineWidth = 1;
   for (let x = 96; x < VW; x += 152) {
     ctx.beginPath();
@@ -1328,7 +1569,7 @@ function drawRoomAtmosphere(ctx: CanvasRenderingContext2D, t: number, alpha: num
     const px = 80 + ((i * 173) % 1100) + Math.sin(t * 0.28 + phase) * 18;
     const py = 90 + ((i * 97) % 330) + Math.cos(t * 0.22 + phase) * 14;
     const radius = 0.8 + (i % 3) * 0.7;
-    ctx.fillStyle = i % 4 === 0 ? 'rgba(139,124,255,0.45)' : 'rgba(120,200,255,0.38)';
+    ctx.fillStyle = i % 4 === 0 ? wh('rgba(139,124,255,0.45)') : wh('rgba(120,200,255,0.38)');
     ctx.beginPath();
     ctx.arc(px, py, radius, 0, Math.PI * 2);
     ctx.fill();
@@ -1344,7 +1585,7 @@ function drawSceneB(
   alpha: number,
   screenAlpha: number,
   data: SceneData,
-  operator: string,
+  ambient: SceneAmbient,
 ): void {
   if (alpha <= 0) return;
   ctx.save();
@@ -1368,7 +1609,7 @@ function drawSceneB(
 
   // 显示器
   const bezel = 9;
-  ctx.fillStyle = '#0b1119';
+  ctx.fillStyle = wh('#0b1119');
   roundRect(
     ctx,
     MONITOR.x - bezel, MONITOR.y - bezel,
@@ -1376,12 +1617,12 @@ function drawSceneB(
     10,
   );
   ctx.fill();
-  ctx.strokeStyle = 'rgba(120,180,240,0.22)';
+  ctx.strokeStyle = wh('rgba(120,180,240,0.22)');
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
   // 支架
-  ctx.fillStyle = '#080d15';
+  ctx.fillStyle = wh('#080d15');
   ctx.fillRect(MONITOR.x + MONITOR.w / 2 - 16, MONITOR.y + MONITOR.h + bezel, 32, 58);
   ctx.beginPath();
   ctx.ellipse(MONITOR.x + MONITOR.w / 2, MONITOR.y + MONITOR.h + bezel + 60, 62, 9, 0, 0, Math.PI * 2);
@@ -1393,7 +1634,7 @@ function drawSceneB(
   ctx.restore();
 
   // 屏幕边缘高光
-  ctx.strokeStyle = 'rgba(140,210,255,0.35)';
+  ctx.strokeStyle = wh('rgba(140,210,255,0.35)');
   ctx.lineWidth = 1;
   roundRect(ctx, MONITOR.x - 1, MONITOR.y - 1, MONITOR.w + 2, MONITOR.h + 2, 6);
   ctx.stroke();
@@ -1408,14 +1649,14 @@ function drawSceneB(
     MONITOR.x + MONITOR.w / 2, 474, 10,
     MONITOR.x + MONITOR.w / 2, 474, 360,
   );
-  deskGlow.addColorStop(0, 'rgba(80,180,240,0.20)');
-  deskGlow.addColorStop(1, 'rgba(80,180,240,0)');
+  deskGlow.addColorStop(0, wh('rgba(80,180,240,0.20)'));
+  deskGlow.addColorStop(1, wh('rgba(80,180,240,0)'));
   ctx.fillStyle = deskGlow;
   ctx.fillRect(MONITOR.x - 240, 466, MONITOR.w + 480, VH - 466);
   ctx.restore();
 
   drawPerson(ctx, alpha);
-  drawOperatorBadge(ctx, alpha, operator);
+  drawOperatorBadge(ctx, alpha, ambient);
   drawRoomAtmosphere(ctx, t, alpha);
 
   // 从屏幕流向人物的数据粒子
@@ -1466,7 +1707,7 @@ function drawTransition(
   state: SceneState,
   p: number,
   data: SceneData,
-  operator: string,
+  ambient: SceneAmbient,
 ): void {
   const rect = monitorRectAt(p);
 
@@ -1477,7 +1718,7 @@ function drawTransition(
   ctx.restore();
 
   // 房间淡入
-  drawSceneB(ctx, t, grads, smoothstep(0.12, 0.75, p), 0, data, operator);
+  drawSceneB(ctx, t, grads, smoothstep(0.12, 0.75, p), 0, data, ambient);
 
   // 大屏内容收进显示器（只画内容，不画底板，否则缩放后会盖住房间）
   const contentAlpha = 1 - smoothstep(0.15, 0.82, p);
@@ -1489,7 +1730,7 @@ function drawTransition(
     ctx.globalAlpha = contentAlpha;
     ctx.translate(rect.x, rect.y);
     ctx.scale(rect.w / VW, rect.h / VH);
-    drawSceneAContent(ctx, t, grads, state, data);
+    drawSceneAContent(ctx, t, grads, state, data, ambient);
     ctx.restore();
   }
 
@@ -1507,22 +1748,58 @@ export interface AgentTradingSceneProps {
   className?: string;
   /** 当前登录账号名（平台模式取 display_name/username）；缺省显示「访客」。 */
   operatorName?: string;
+  /** 权益等级：注册版 → 高级用户、试用版 → 试用用户、管理员；缺省「本地账户」。 */
+  operatorTier?: string;
+  /** 一人一电脑绑定状态（如「本机已绑定 · A1B2」）。 */
+  operatorBinding?: string;
 }
 
 /**
  * 首页顶部常驻的「智能体盯盘大屏」。
- * 纯 canvas 绘制，DOM 只有一层容器与无障碍描述，不影响下方模块的滚动与交互。
+ * 画面主体为 canvas；账号铭牌与中枢/天气/爬虫状态用 DOM 叠层常驻显示，
+ * 避免只在「人物场景」的几秒内才出现，且不随 rAF 循环重建。
  */
-export function AgentTradingScene({ className, operatorName }: AgentTradingSceneProps) {
+export function AgentTradingScene({
+  className,
+  operatorName,
+  operatorTier,
+  operatorBinding,
+}: AgentTradingSceneProps) {
   const [wrapRef, inView] = useInViewport<HTMLDivElement>({ rootMargin: '240px' });
+  /** 亮/暗主题：canvas 内所有颜色由 `applySceneTheme` 统一切换。 */
+  const { resolvedTheme } = useTheme();
+  const isLight = resolvedTheme === 'light';
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   /** 行情快照放在 ref 里：rAF 闭包每帧读取，数据刷新不重建动画循环。 */
   const sceneDataRef = useRef<SceneData>(DEMO_SCENE);
   /** 静态降级（reduced-motion）下，数据更新后主动补画一帧。 */
   const redrawRef = useRef<(() => void) | null>(null);
-  /** 操作员名同理放 ref：改名不重建 rAF 循环，静态模式下由 effect 补画。 */
-  const operatorRef = useRef(operatorName?.trim() || OPERATOR_FALLBACK);
-  operatorRef.current = operatorName?.trim() || OPERATOR_FALLBACK;
+  /** 推理中枢（长连接）状态；无 Provider 时安全降级为空。 */
+  const hub = useOptionalReasoningHub();
+  /** 环境信息保持稳定引用：内容不变就不触发补画与 rAF 闭包重建。 */
+  const ambient: SceneAmbient = useMemo(() => ({
+    operator: operatorName?.trim() || OPERATOR_FALLBACK,
+    tier: operatorTier?.trim() || TIER_FALLBACK,
+    binding: operatorBinding?.trim() || BINDING_FALLBACK,
+    link: hub?.status ?? 'offline',
+    weather: hub?.weather
+      ? {
+          label: WEATHER_LABELS[hub.weather.status] ?? hub.weather.status,
+          temperature: hub.weather.temperature,
+          posture: hub.weather.global_context?.posture_label ?? hub.weather.description ?? '',
+        }
+      : null,
+    weatherDisabled: hub?.capabilities?.weatherEnabled === false,
+    spider: hub?.spiderStage ?? 'idle',
+  }), [hub, operatorName, operatorTier, operatorBinding]);
+  /** 环境信息同理放 ref：逐帧读取，状态变化不重建 rAF 循环。 */
+  const ambientRef = useRef<SceneAmbient>(ambient);
+
+  // 环境变化时写回 ref，并让静态降级模式补画一帧（动态模式由 rAF 自然取到）
+  useEffect(() => {
+    ambientRef.current = ambient;
+    redrawRef.current?.();
+  }, [ambient]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1531,6 +1808,8 @@ export function AgentTradingScene({ className, operatorName }: AgentTradingScene
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
 
+    // 先切换调色板，再构建渐变：亮色主题下渐变底色必须重新生成。
+    applySceneTheme(isLight);
     const grads = buildGradients(ctx);
     const state: SceneState = {
       particles: [],
@@ -1563,8 +1842,8 @@ export function AgentTradingScene({ className, operatorName }: AgentTradingScene
         canvas.width / 2, canvas.height / 2, canvas.height * 0.28,
         canvas.width / 2, canvas.height / 2, canvas.height * 0.92,
       );
-      vignette.addColorStop(0, 'rgba(0,0,0,0)');
-      vignette.addColorStop(1, 'rgba(0,0,0,0.55)');
+      vignette.addColorStop(0, wh('rgba(0,0,0,0)'));
+      vignette.addColorStop(1, wh('rgba(0,0,0,0.55)'));
       ctx.fillStyle = vignette;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     };
@@ -1572,7 +1851,7 @@ export function AgentTradingScene({ className, operatorName }: AgentTradingScene
     const drawStaticFrame = () => {
       clearCanvas();
       applyBaseTransform();
-      drawSceneA(ctx, 6.2, grads, state, sceneDataRef.current);
+      drawSceneA(ctx, 6.2, grads, state, sceneDataRef.current, ambientRef.current);
       paintVignette();
     };
     redrawRef.current = () => {
@@ -1639,11 +1918,11 @@ export function AgentTradingScene({ className, operatorName }: AgentTradingScene
 
       const data = sceneDataRef.current;
       if (p <= 0.001) {
-        drawSceneA(ctx, cycle, grads, state, data);
+        drawSceneA(ctx, cycle, grads, state, data, ambientRef.current);
       } else if (p >= 0.999) {
-        drawSceneB(ctx, cycle, grads, 1, 1, data, operatorRef.current);
+        drawSceneB(ctx, cycle, grads, 1, 1, data, ambientRef.current);
       } else {
-        drawTransition(ctx, cycle, grads, state, p, data, operatorRef.current);
+        drawTransition(ctx, cycle, grads, state, p, data, ambientRef.current);
       }
 
       paintVignette();
@@ -1674,7 +1953,7 @@ export function AgentTradingScene({ className, operatorName }: AgentTradingScene
       window.cancelAnimationFrame(frame);
       observer?.disconnect();
     };
-  }, [inView, wrapRef]);
+  }, [inView, wrapRef, isLight]);
 
   // 真实行情：首屏拉取上证指数日线，页面可见时每 60s 刷新；失败保留演示序列。
   useEffect(() => {
@@ -1709,6 +1988,25 @@ export function AgentTradingScene({ className, operatorName }: AgentTradingScene
     };
   }, []);
 
+  const displayName = ambient.operator;
+  const tier = ambient.tier;
+  const hubStatusText = reasoningHubStatusLabel(ambient.link);
+  const hubDotClass = ambient.link === 'online'
+    ? 'bg-emerald-400'
+    : ambient.link === 'offline'
+      ? 'bg-rose-400'
+      : 'bg-amber-400';
+  const weatherText = ambient.weather
+    ? `${ambient.weather.label} ${ambient.weather.temperature}°C · ${ambient.weather.posture || '情绪中性'}`
+    : ambient.weatherDisabled ? '天气 · 已停用' : '天气 · 待接入';
+  const spiderText = ambient.spider === 'ready'
+    ? '蜘蛛 · OHLC 已推送'
+    : ambient.spider === 'running'
+      ? '蜘蛛 · 抓取中'
+      : ambient.spider === 'error'
+        ? '蜘蛛 · 抓取失败'
+        : '蜘蛛 · 待订阅';
+
   return (
     <div
       ref={wrapRef}
@@ -1720,6 +2018,41 @@ export function AgentTradingScene({ className, operatorName }: AgentTradingScene
         aria-label="智能体盯盘大屏：实时 K 线走势与多因子 agent 协同推理过程的可视化动画"
         className="block aspect-[1280/560] max-h-[560px] min-h-[220px] w-full"
       />
+
+      {/* 常驻叠层：账号铭牌 + 中枢/天气/爬虫状态（不遮挡交互，纯展示） */}
+      <div className="pointer-events-none absolute bottom-8 right-3 flex flex-col items-end gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 text-[10px]">
+          <span className="inline-flex items-center gap-1 rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-muted-foreground backdrop-blur">
+            <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
+            推理中枢 · {hubStatusText}
+          </span>
+          <span className="rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-muted-foreground backdrop-blur">
+            {weatherText}
+          </span>
+          <span className="rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-muted-foreground backdrop-blur">
+            {spiderText}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 rounded-xl border border-border/50 bg-background/80 px-2.5 py-1.5 shadow-sm backdrop-blur">
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/15 text-sm font-bold text-primary">
+            {(displayName.slice(0, 1) || '访').toUpperCase()}
+          </span>
+          <div className="leading-tight">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-xl font-bold leading-tight text-foreground">{displayName}</span>
+              <span className={`text-sm font-semibold ${
+                tier === '高级用户' || tier === '管理员'
+                  ? 'text-amber-600 dark:text-amber-300'
+                  : 'text-muted-foreground'
+              }`}>
+                {tier}
+              </span>
+            </div>
+            <div className="text-[10px] text-muted-foreground">{ambient.binding}</div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

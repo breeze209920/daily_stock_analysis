@@ -5,6 +5,7 @@ from typing import Any, Callable, Dict, List
 from fastapi import APIRouter, Depends
 
 from api.deps import get_system_config_service
+from src.services.dashboard_features import weather_enabled
 from src.services.stock_service import StockService
 from src.services.system_config_service import SystemConfigService
 
@@ -39,6 +40,22 @@ def clear_weather_cache() -> None:
         clear_forecast_cache()
     except Exception:  # noqa: BLE001 - 预测缓存清理失败不影响盘面缓存
         pass
+
+
+def _weather_disabled_payload() -> Dict[str, Any]:
+    """配置停用时的统一返回：HTTP 200 + 明确 disabled 标记，前端据此隐藏模块。
+
+    不返回 503 是刻意的：大屏与首页天气卡会在首屏并发请求，报错会在界面上
+    留下无意义的红色告警；停用是产品配置而不是故障。
+    """
+    return {
+        "enabled": False,
+        "status": "disabled",
+        "description": "天气预测已按配置停用（DSA_WEATHER_ENABLED=false）",
+        "temperature": None,
+        "factors": {},
+        "selected_stocks": [],
+    }
 
 
 def _compute_market_weather() -> Dict[str, Any]:
@@ -257,8 +274,12 @@ def get_current_weather(
     """
     from src.services import weather_pool
 
+    if not weather_enabled():
+        return _weather_disabled_payload()
+
     payload, pool_meta = weather_pool.get_snapshot(weather_pool.KEY_CURRENT, _compute_market_weather)
     result = dict(payload)
+    result["enabled"] = True
     result["selected_stocks"] = _compute_selected_stocks(config_service)
     result["pool"] = pool_meta
     return result
@@ -277,6 +298,10 @@ def weather_pool_jobs() -> Dict[str, Callable[[], Dict[str, Any]]]:
     """公共池后台刷新用的作业表（``api/app.py`` 启动时交给 scheduler）。"""
     from src.services import weather_pool
 
+    if not weather_enabled():
+        # 停用后不再后台计算，避免无谓的出站请求与 CPU 占用
+        return {}
+
     return {
         weather_pool.KEY_CURRENT: _compute_market_weather,
         weather_pool.KEY_FORECAST: _compute_forecast,
@@ -294,11 +319,15 @@ def get_next_day_forecast(refresh: bool = False) -> Dict[str, Any]:
     """
     from src.services import weather_pool
 
+    if not weather_enabled():
+        return _weather_disabled_payload()
+
     if refresh:
         # 用户点了刷新：重算并**写回公共池**（别人下一次读就拿到这一份）
         payload, pool_meta = weather_pool.refresh_snapshot(weather_pool.KEY_FORECAST, _compute_forecast)
     else:
         payload, pool_meta = weather_pool.get_snapshot(weather_pool.KEY_FORECAST, _compute_forecast)
     result = dict(payload)
+    result["enabled"] = True
     result["pool"] = pool_meta
     return result
