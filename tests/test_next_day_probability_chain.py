@@ -223,6 +223,9 @@ def test_ledger_persists_probability_fields(tmp_path, monkeypatch):
         market="cn",
         summary=summary,
         engine_tier="engine",
+        # 固定写入时刻：台账有时间倒挂护栏（目标日不得早于写入日），
+        # 不注入 now 会让用例随运行日期漂移而在目标日过后必失败。
+        now="2026-10-16",
     )
 
     conn = sqlite3.connect(str(tmp_path / "ledger.db"))

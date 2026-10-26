@@ -9,7 +9,11 @@ from src.services.dragon_catch_service import DragonCatchService
 
 
 @pytest.fixture
-def service():
+def service(monkeypatch):
+    # 「预测收阳」闸门依赖实时预测数据（无行情/无模型时恒为 False）。
+    # 本文件只测五步筛选与三招打分，把闸门固定为放行，避免数据环境决定断言；
+    # 闸门本身由 tests/test_stock_pool.py 覆盖。
+    monkeypatch.setattr("src.services.stock_pool.is_predicted_up_day", lambda code: True)
     return DragonCatchService()
 
 

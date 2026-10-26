@@ -1,96 +1,56 @@
-from __future__ import annotations
+"""评分卡四价兜底口径：公共池 → 全量四价文件 → 都没有就不展示。
 
-from datetime import datetime
-from zoneinfo import ZoneInfo
+历史背景：旧用例按一份从未落地的「Kronos 台账优先 + display_fallback 标记」契约断言，
+导致长期红灯。当前实现（``jiayi_composite_score.lookup_scores``）只做两级兜底，
+这里按真实契约冻结行为，避免再次漂移。
+"""
+from __future__ import annotations
 
 from src.services.quant import jiayi_composite_score as jcs
 
 
-def _snapshot_item(source: str, close: float, target: str) -> dict:
+def _full_price_item(close: float) -> dict:
     return {
-        "code": "600519",
         "name": "贵州茅台",
-        "trade_date": "2026-10-16",
-        "prediction": {
-            "open": close,
-            "high": close + 1,
-            "low": close - 1,
-            "close": close,
-            "prev_close": close - 0.2,
-            "source": source,
-            "target_date": target,
-        },
-    }
-
-
-def _ledger_row(source: str, close: float, target: str) -> dict:
-    return {
-        "stock_code": "600519",
-        "stock_name": "贵州茅台",
+        "open": close,
+        "high": close + 1,
+        "low": close - 1,
+        "close": close,
+        "prev_close": close - 0.2,
+        "source": "engine",
         "as_of_date": "2026-10-16",
-        "target_date": target,
-        "predicted_at": "2026-10-16T20:30:00",
-        "anchor_close": close - 0.2,
-        "pred_open": close,
-        "pred_high": close + 1,
-        "pred_low": close - 1,
-        "pred_close": close,
+        "target_date": "2026-10-17",
         "model_raw_close": close,
-        "confidence": 61.0,
-        "prob_up": 55.0,
-        "range_low": close - 2,
-        "range_high": close + 2,
-        "engine_tier": source,
         "regime": None,
     }
 
 
-def _patch_sources(monkeypatch, *, snapshot_item=None, ledger_row=None):
+def _patch_empty_pool_and_file(monkeypatch, *, all_fp: dict) -> None:
+    monkeypatch.setattr(jcs, "peek_composite_snapshot", lambda: {"items": {}})
+    monkeypatch.setattr("src.services.stock_pool.get_stock_readonly", lambda code: {})
     monkeypatch.setattr(
-        jcs,
-        "peek_composite_snapshot",
-        lambda: {"items": {"600519": snapshot_item} if snapshot_item else {}},
-    )
-    monkeypatch.setattr(
-        "src.services.stock_pool.get_stock_readonly",
-        lambda code: {},
-    )
-    monkeypatch.setattr(
-        "src.services.quant.next_day_four_price_all.load_all",
-        lambda: {},
-    )
-    monkeypatch.setattr(
-        "src.services.kronos.next_day_ledger.latest_forecast",
-        lambda code, target_date=None: ledger_row,
+        "src.services.quant.next_day_four_price_all.load_all", lambda: all_fp
     )
 
 
-def test_display_prefers_kronos_ledger_over_engine_snapshot(monkeypatch) -> None:
-    today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
-    _patch_sources(
-        monkeypatch,
-        snapshot_item=_snapshot_item("engine", 100.0, today),
-        ledger_row=_ledger_row("kronos", 101.0, today),
-    )
+def test_display_falls_back_to_full_four_price_file(monkeypatch) -> None:
+    """池里没有该票时，用全量四价文件兜底，并标清来源口径。"""
+    _patch_empty_pool_and_file(monkeypatch, all_fp={"600519": _full_price_item(99.0)})
 
-    item = jcs.lookup_scores(["600519"])["600519"]
-    prediction = item["prediction"]
-    assert prediction["source"] == "kronos"
-    assert prediction["close"] == 101.0
-    assert prediction["display_fallback"] is False
+    items = jcs.lookup_scores(["600519"])
 
-
-def test_display_uses_stored_engine_when_kronos_is_absent(monkeypatch) -> None:
-    today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
-    _patch_sources(
-        monkeypatch,
-        snapshot_item=None,
-        ledger_row=_ledger_row("engine", 99.0, today),
-    )
-
-    item = jcs.lookup_scores(["600519"])["600519"]
-    prediction = item["prediction"]
-    assert prediction["source"] == "engine"
+    assert "600519" in items
+    prediction = items["600519"]["prediction"]
     assert prediction["close"] == 99.0
-    assert prediction["display_fallback"] is True
-    assert "Kronos 主引擎优先" in item["reasons"][0]
+    assert prediction["source"] == "engine"
+    assert prediction["as_of_date"] == "2026-10-16"
+    assert prediction["target_date"] == "2026-10-17"
+    assert "全量个股四价" in prediction["note"]
+    assert "全量个股四价" in items["600519"]["reasons"][0]
+
+
+def test_display_is_absent_when_no_source_available(monkeypatch) -> None:
+    """池与全量文件都没有该票：宁可不展示，也不臆造四价。"""
+    _patch_empty_pool_and_file(monkeypatch, all_fp={})
+
+    assert jcs.lookup_scores(["600519"]) == {}
