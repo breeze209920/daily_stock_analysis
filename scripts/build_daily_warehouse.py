@@ -1180,12 +1180,9 @@ def _overlay_turnover(
             "AND (d.turnover_rate IS NULL OR d.turnover_rate != t.turnover_rate)",
             [code],
         ).fetchall()
-        written = int(
-            con.execute(
-                "SELECT COUNT(*) FROM _turn_tmp WHERE turnover_rate IS NOT NULL"
-            ).fetchone()[0]
-            or 0
-        )
+        # 写入行数 = 有值行数。不再单发 COUNT 查询：duckdb 2.x 的 fetchone()
+        # 同样会留下未消费结果，卡住后面的 unregister。
+        written = int(tdf["turnover_rate"].notna().sum())
         if track_baostock:
             with _BAOSTOCK_RUN_LOCK:
                 _BAOSTOCK_RUN["rows"] += written

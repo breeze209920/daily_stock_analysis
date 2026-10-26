@@ -358,6 +358,12 @@ def test_forecast_ma5_strategy_referenced_without_action_requirement() -> None:
             "src.services.kronos.service.forecast_service.forecast_klines",
             return_value=_sample_deterministic_result(),
         ),
+        # 本用例只验证 LLM 提示词透传：引擎信号快照会实时拉取行情，
+        # 离线套件（CI 无本地行情缓存）会因此拖到 AI 判定 25s 超时。
+        patch(
+            "src.services.kronos.deterministic.engine_signal_snapshot",
+            return_value=None,
+        ),
         patch("src.analyzer.GeminiAnalyzer", _FakeAnalyzer),
     ):
         resp = client.post("/api/v1/analysis/forecast", json={
