@@ -6,7 +6,7 @@ Analyzes active locked stocks to generate T0 support/resistance levels and actio
 
 import json
 import logging
-from typing import Any, Dict
+from typing import TYPE_CHECKING, Any, Dict
 
 from data_provider.base import DataFetcherManager
 from src.repositories.locked_stock_repo import LockedStockRepository
@@ -19,6 +19,9 @@ from src.services.t0_engine import (
     T0Engine,
 )
 from src.storage import AlertNotificationRecord, DatabaseManager
+
+if TYPE_CHECKING:
+    from src.agent_core.managers.data_source_manager import DataSourceManager
 
 logger = logging.getLogger(__name__)
 

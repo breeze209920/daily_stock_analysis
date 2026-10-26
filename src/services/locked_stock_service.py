@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime
+from typing import TYPE_CHECKING
 
 from src.repositories.locked_stock_repo import LockedStockRepository
 from src.repositories.stock_repo import StockRepository
+
+if TYPE_CHECKING:
+    from src.agent_core.managers.data_source_manager import DataSourceManager
 
 logger = logging.getLogger(__name__)
 
