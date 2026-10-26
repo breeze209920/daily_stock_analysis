@@ -87,6 +87,8 @@ class SimTradingDatabase:
         ("sim_accounts", "auto_started_at", "DATETIME"),
         ("sim_accounts", "auto_last_tick_at", "DATETIME"),
         ("sim_accounts", "auto_last_summary", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("sim_orders", "effective_date", "VARCHAR(10) NOT NULL DEFAULT ''"),
+        ("sim_orders", "reference_source", "VARCHAR(16) NOT NULL DEFAULT ''"),
     )
 
     def _apply_column_upgrades(self) -> None:

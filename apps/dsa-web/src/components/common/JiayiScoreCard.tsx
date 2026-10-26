@@ -28,6 +28,12 @@ export interface JiayiScoreCardProps {
    * 本卡四价本身已是「Kronos 面板」口径时不渲染，避免同一套数字出现两遍。
    */
   kronosPrediction?: JiayiPrediction | null;
+  /** 市场情绪、操作建议、趋势预测、核心洞察与长线方向概览。 */
+  overviewSlot?: React.ReactNode;
+  /** 实时预测摘要与动态研判。 */
+  predictionSlot?: React.ReactNode;
+  /** 与综合评分同属一张卡片的策略点位、量化信号等附加内容。 */
+  auxiliarySlot?: React.ReactNode;
   className?: string;
 }
 
@@ -385,20 +391,52 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
   compact = false,
   generatedAt,
   kronosPrediction,
+  overviewSlot,
+  predictionSlot,
+  auxiliarySlot,
   className = '',
 }) => {
+  const overviewContent = overviewSlot ? (
+    <div
+      data-testid="jiayi-score-overview"
+      className="mb-2 border-b border-border/40 pb-2"
+    >
+      {overviewSlot}
+    </div>
+  ) : null;
+  const predictionContent = predictionSlot ? (
+    <div
+      data-testid="jiayi-score-prediction"
+      className="mt-2 border-t border-border/40 pt-2"
+    >
+      {predictionSlot}
+    </div>
+  ) : null;
+  const auxiliaryContent = auxiliarySlot ? (
+    <div
+      data-testid="jiayi-score-auxiliary"
+      className="mt-2 border-t border-border/40 pt-2"
+    >
+      {auxiliarySlot}
+    </div>
+  ) : null;
+
   if (!item) {
     if (compact) {
       return <span className={cn('text-[10px] text-muted-text', className)}>暂无综合评分</span>;
     }
     return (
       <div
+        data-testid="jiayi-score-card-empty"
         className={cn(
-          'flex items-center justify-center rounded-xl border border-dashed border-border/50 bg-background/30 px-3 py-3 text-[11px] text-muted-text',
+          'flex flex-col rounded-lg border border-dashed border-border/45 bg-background/30 px-2.5 py-2.5',
           className,
         )}
       >
-        暂无综合评分
+        {overviewContent}
+        <div className="flex items-center justify-center py-1 text-[11px] text-muted-text">暂无综合评分</div>
+        {predictionContent}
+        {auxiliaryContent}
       </div>
     );
   }
@@ -407,6 +445,14 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
   const missing = item.missingDimensions ?? [];
   const fundamentals = item.fundamentals ?? null;
   const predictionNote = item.prediction?.note?.trim() ?? '';
+  const supplemental = item.scoreMode === 'full_four_price_supplement';
+  const supplementTooltip = [
+    '全量四价补评：',
+    '使用现有确定性引擎四价与量化快照计算，未调用 Kronos。',
+    item.scoreBasis?.quantSnapshotCovered === false
+      ? '量化快照未覆盖该标的，综合分仅使用可用维度。'
+      : '技术面、资金面与可推导的基本面代理均来自同一份量化快照。',
+  ].join('');
   const rawClose = item.prediction?.rawClose ?? null;
   const shownClose = item.prediction?.close ?? null;
   // 原始收盘与展示收盘存在差异时，用「展示 / 原始」对照如实呈现（原始为未收缩输出）
@@ -430,6 +476,16 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
           {item.ratingLabel ? (
             <span className="text-[9px] text-muted-text">{item.ratingLabel}</span>
           ) : null}
+          {supplemental ? (
+            <Tooltip content={supplementTooltip} className="shrink-0">
+              <span
+                data-testid="jiayi-score-supplement"
+                className="rounded border border-sky-500/35 bg-sky-500/10 px-1 py-px text-[9px] font-semibold text-sky-500"
+              >
+                补评
+              </span>
+            </Tooltip>
+          ) : null}
           {predictionNote ? (
             <Tooltip content={predictionNote} className="shrink-0">
               <span className="rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium text-muted-text">
@@ -449,13 +505,26 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
       data-testid="jiayi-score-card"
       className={cn('rounded-lg border border-border/45 bg-background/35 px-2.5 py-2.5 shadow-sm', className)}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      {overviewContent}
+      <div className="flex flex-wrap items-center gap-1.5">
         <span className="rounded-md border border-border/50 bg-background/60 px-1.5 py-0.5 text-[10px] font-bold text-muted-text">
-          甲乙综合评分
+          {item.compositeScore == null ? '四价口径' : '甲乙综合评分'}
         </span>
-        <span className={cn('rounded-md border px-2 py-0.5 text-[11px] font-bold', ratingTone)}>
-          {item.rating ?? '—'} · {item.ratingLabel || '—'}
-        </span>
+        {item.rating ? (
+          <span className={cn('rounded-md border px-2 py-0.5 text-[10px] font-bold', ratingTone)}>
+            {item.rating} · {item.ratingLabel || '—'}
+          </span>
+        ) : null}
+        {supplemental ? (
+          <Tooltip content={supplementTooltip}>
+            <span
+              data-testid="jiayi-score-supplement"
+              className="rounded-md border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-500"
+            >
+              四价补评
+            </span>
+          </Tooltip>
+        ) : null}
         {generatedText ? (
           <span className="text-[10px] text-muted-text">
             数据时间 <span className="font-mono font-semibold text-foreground/90">{generatedText}</span>
@@ -463,12 +532,21 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
         ) : null}
       </div>
 
-      <div className="mt-1.5 flex items-end gap-2">
-        <span className="font-mono text-2xl font-extrabold leading-none tabular-nums text-foreground">
-          {item.compositeScore == null ? '--' : item.compositeScore.toFixed(1)}
-        </span>
-        <span className="pb-0.5 text-[10px] text-muted-text">/ 100 综合分</span>
-      </div>
+      {item.compositeScore != null ? (
+        <div className="mt-1.5 flex items-end gap-2">
+          <span className="font-mono text-2xl font-extrabold leading-none tabular-nums text-foreground">
+            {item.compositeScore.toFixed(1)}
+          </span>
+          <span className="pb-0.5 text-[10px] text-muted-text">/ 100 综合分</span>
+        </div>
+      ) : (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded border border-border/35 bg-background/40 px-2 py-1 text-[10px] text-muted-text">
+          <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 font-semibold text-sky-500">
+            未评分
+          </span>
+          <span>未入选评分池，仅保留全量四价参考</span>
+        </div>
+      )}
 
       <div className="mt-1.5">
         {showKronosCompare ? (
@@ -580,13 +658,7 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
         </div>
       ) : null}
 
-      {item.compositeScore == null ? (
-        // 未入选评分池：四个维度权重与分值全为空，渲染四维网格只会得到一屏「-- / 权重 0%」空壳。
-        // 此处收敛为一行说明，四价仍由上方 Kronos/本地引擎四价区完整呈现。
-        <div className="mt-2 rounded-md border border-border/40 bg-background/40 px-2 py-1.5 text-[10px] leading-snug text-muted-text">
-          未入选评分池 · 仅有全量四价
-        </div>
-      ) : (
+      {item.compositeScore != null ? (
         <>
           <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             {JIAYI_DIMENSION_ORDER.map((key) => {
@@ -628,7 +700,9 @@ export const JiayiScoreCard: React.FC<JiayiScoreCardProps> = ({
             </div>
           ) : null}
         </>
-      )}
+      ) : null}
+      {predictionContent}
+      {auxiliaryContent}
     </div>
   );
 };

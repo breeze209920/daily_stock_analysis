@@ -35,22 +35,49 @@ logger = logging.getLogger(__name__)
 
 FEISHU_SDK_AVAILABLE = False
 _lark: Any = None  # type: ignore[assignment]
+CreateMessageRequest: Any = None
+CreateMessageRequestBody: Any = None
 FEISHU_DOMAIN = "feishu"
 LARK_DOMAIN = "lark"
-try:
-    import lark_oapi as _lark
-    from lark_oapi.api.im.v1 import (
-        CreateMessageRequest,
-        CreateMessageRequestBody,
-    )
-    from lark_oapi.core.const import FEISHU_DOMAIN as _SDK_FEISHU_DOMAIN
-    from lark_oapi.core.const import LARK_DOMAIN as _SDK_LARK_DOMAIN
+_sdk_loaded = False
+_sdk_lock = threading.Lock()
 
-    FEISHU_DOMAIN = _SDK_FEISHU_DOMAIN
-    LARK_DOMAIN = _SDK_LARK_DOMAIN
-    FEISHU_SDK_AVAILABLE = True
-except ImportError:
-    pass
+
+def _ensure_lark_sdk() -> bool:
+    """按需导入 lark-oapi，仅在真正要发飞书消息时付这份开销。
+
+    为什么不在模块顶层导入：``lark_oapi`` 导入要约 10s，而本模块在 API 启动时
+    必被链路 ``agent_core → src.notification → notification_sender`` 拖进来。
+    服务器上飞书渠道往往根本没配置（启动日志会提示「未配置外部通知渠道」），
+    顶层导入等于每次启动/重启都为用不到的能力付 10 秒。
+    """
+    global FEISHU_SDK_AVAILABLE, _lark, CreateMessageRequest, CreateMessageRequestBody
+    global FEISHU_DOMAIN, LARK_DOMAIN, _sdk_loaded
+
+    if _sdk_loaded:
+        return FEISHU_SDK_AVAILABLE
+    with _sdk_lock:
+        if _sdk_loaded:
+            return FEISHU_SDK_AVAILABLE
+        try:
+            import lark_oapi as _lark_module
+            from lark_oapi.api.im.v1 import CreateMessageRequest as _CreateMessageRequest
+            from lark_oapi.api.im.v1 import CreateMessageRequestBody as _CreateMessageRequestBody
+            from lark_oapi.core.const import FEISHU_DOMAIN as _SDK_FEISHU_DOMAIN
+            from lark_oapi.core.const import LARK_DOMAIN as _SDK_LARK_DOMAIN
+        except ImportError:
+            _sdk_loaded = True
+            FEISHU_SDK_AVAILABLE = False
+            return False
+
+        _lark = _lark_module
+        CreateMessageRequest = _CreateMessageRequest
+        CreateMessageRequestBody = _CreateMessageRequestBody
+        FEISHU_DOMAIN = _SDK_FEISHU_DOMAIN
+        LARK_DOMAIN = _SDK_LARK_DOMAIN
+        FEISHU_SDK_AVAILABLE = True
+        _sdk_loaded = True
+        return True
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -170,7 +197,7 @@ class FeishuSender:
         with self._app_client_lock:
             if self._app_client is not _NO_CLIENT:
                 return self._app_client
-            if not FEISHU_SDK_AVAILABLE:
+            if not _ensure_lark_sdk():
                 logger.warning(
                     "飞书 App Bot 需要 lark-oapi 库；标准安装请运行: pip install -r requirements.txt"
                 )
@@ -269,6 +296,11 @@ class FeishuSender:
         a transient failure.
         """
         if client is None:
+            return False
+
+        # 兜底确保 SDK 已按需加载（正常路径在 _ensure_app_client 里已完成）
+        if not _ensure_lark_sdk() or CreateMessageRequest is None:
+            logger.warning("飞书 App Bot 需要的 lark-oapi 未就绪，跳过发送")
             return False
 
         send_uuid = str(uuid_mod.uuid4())

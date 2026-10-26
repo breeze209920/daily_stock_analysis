@@ -13,6 +13,10 @@ interface RobotState {
   
   isWidgetVisible: boolean;
   setWidgetVisible: (val: boolean) => void;
+
+  /** 助手浮窗是否处于展开态：右下角其它浮标（如蜘蛛按钮）据此让位，避免被 z-100 的面板盖住 */
+  widgetExpanded: boolean;
+  setWidgetExpanded: (val: boolean) => void;
   
   widgetOpacity: number;
   setWidgetOpacity: (val: number) => void;
@@ -43,8 +47,11 @@ export const useRobotStore = create<RobotState>((set) => ({
   
   isWidgetVisible: true,
   setWidgetVisible: (val) => set({ isWidgetVisible: val }),
+
+  widgetExpanded: false,
+  setWidgetExpanded: (val) => set({ widgetExpanded: val }),
   
-  widgetOpacity: 0.8,
+  widgetOpacity: 1,
   setWidgetOpacity: (val) => set({ widgetOpacity: val }),
   
   robotStatus: 'idle',

@@ -68,3 +68,49 @@ export function pickRefreshMs(decision: RefreshDecision): number {
   if (decision.hidden || decision.collapsed) return 30000;
   return decision.trading ? 3000 : 15000;
 }
+
+/**
+ * 换算到东八区（A 股口径）的「现在」。
+ * 浏览器不在 UTC+8 时直接用本机时间会误判交易时段，这里按偏移量显式换算。
+ */
+export function shanghaiNow(now: Date = new Date()): Date {
+  return new Date(now.getTime() + (now.getTimezoneOffset() + 480) * 60_000);
+}
+
+/** 是否处于 A 股交易时段（集合竞价 9:15–11:30 / 13:00–15:05，仅工作日） */
+export function isTradingSession(now: Date = new Date()): boolean {
+  const local = shanghaiNow(now);
+  const day = local.getDay();
+  if (day === 0 || day === 6) return false;
+  const minutes = local.getHours() * 60 + local.getMinutes();
+  return (minutes >= 9 * 60 + 15 && minutes <= 11 * 60 + 30)
+    || (minutes >= 13 * 60 && minutes <= 15 * 60 + 5);
+}
+
+/**
+ * 统一轮询节奏：盘中用 activeMs，收盘后/周末用 idleMs。
+ *
+ * 2 核服务器上「每个面板各自 4~10s 轮询」会叠成 4~5 req/s 的常驻负载
+ * （实测 /realtime/quotes 占掉约 22% 单核），非交易时段数据本来就不变，
+ * 没有理由继续按盘中频率打接口。
+ */
+export function pollIntervalMs(activeMs: number, idleMs: number, now?: Date): number {
+  return isTradingSession(now) ? activeMs : idleMs;
+}
+
+/**
+ * WS 推送新鲜时把 HTTP 轮询降级为兜底。
+ *
+ * 后端 market ticker 已经在推送同一份行情，HTTP 再按 3~10s 拉一遍属于重复负载；
+ * 只有推送中断（超过 freshMs 没收到）时才回到正常节奏。
+ */
+export function wsFallbackIntervalMs(
+  activeMs: number,
+  idleMs: number,
+  lastPushAt: number,
+  now: number = Date.now(),
+  freshMs: number = 20_000,
+): number {
+  if (lastPushAt > 0 && now - lastPushAt < freshMs) return Math.max(activeMs, 30_000);
+  return pollIntervalMs(activeMs, idleMs, new Date(now));
+}

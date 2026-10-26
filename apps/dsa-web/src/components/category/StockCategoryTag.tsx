@@ -62,7 +62,7 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
 
   // 安全提取分类名称（若为复合对象或 Python dict 字符串如 {'name': '汽车零部件'} 则自动解构）
   const parseSafeName = (rawName: any): string => {
-    if (!rawName) return '科技';
+    if (!rawName) return '未分类';
     if (typeof rawName === 'object' && rawName.name) return String(rawName.name);
     const str = String(rawName).trim();
     if (str.startsWith('{') && str.includes('name')) {
@@ -72,11 +72,11 @@ export const StockCategoryTag: React.FC<StockCategoryTagProps> = ({
     return str.replace(/^['"]+|['"]+$/g, '');
   };
 
-  const code = tag?.category_code || categoryCode || 'tech';
+  const code = tag?.category_code || categoryCode || 'uncategorized';
   const name = parseSafeName(tag?.category_name || categoryName);
-  const color = tag?.category_color || categoryColor || '#8B5CF6';
+  const color = tag?.category_color || categoryColor || (code === 'uncategorized' ? '#6B7280' : '#8B5CF6');
   const src = tag?.source || source || 'auto';
-  const conf = tag?.confidence ?? confidence ?? 1.0;
+  const conf = tag?.confidence ?? confidence ?? (code === 'uncategorized' ? 0 : 1.0);
   const reasonText = tag?.reason || reason || '';
   const effectiveStockCode = tag?.stock_code || stockCode || '';
   const effectiveStockName = tag?.stock_name || stockName || '';

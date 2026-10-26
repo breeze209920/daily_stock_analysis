@@ -1,0 +1,22 @@
+[Unit]
+Description=Daily Stock Analysis agent DataSync node (news sync / event clustering)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/daily_stock_analysis
+EnvironmentFile=-/root/daily_stock_analysis/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=TZ=Asia/Shanghai
+Environment=NODE_TYPE=data_sync
+ExecStart=/root/daily_stock_analysis/.venv/bin/python -m src.nodes.data_sync.node
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+
+[Install]
+WantedBy=multi-user.target

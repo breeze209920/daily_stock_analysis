@@ -726,11 +726,23 @@ export const StockBar: React.FC<StockBarProps> = ({
 
   // ── 个股价值时效评估数据源（先于排序，供价值视角排序使用） ──────
   // 只用个股栏代码（items.stockCode）作为 key，不混入推荐/扫描股，避免 SWR key 不稳定
-  const barStockCodes = useMemo(
+  const allBarStockCodes = useMemo(
     // 排序 + 去重：顺序变化（点开的票被顶到最前）不应该让三个批量接口整批重取
     () => Array.from(new Set(items.map((i) => i.stockCode).filter((c) => c && !isMarketReview(c)))).sort(),
     [items, isMarketReview],
   );
+  // 分批取数（视觉不变）：首屏只给前 12 只补评估/趋势/分红，
+  // 其余每隔 2.5s 追加一批，把一次 50 只的并发拆成多批，显著降低首屏峰值。
+  const [enrichLimit, setEnrichLimit] = useState(12);
+  const barStockCodes = useMemo(
+    () => allBarStockCodes.slice(0, enrichLimit),
+    [allBarStockCodes, enrichLimit],
+  );
+  useEffect(() => {
+    if (allBarStockCodes.length <= barStockCodes.length) return undefined;
+    const timer = window.setTimeout(() => setEnrichLimit((n) => n + 12), 2500);
+    return () => window.clearTimeout(timer);
+  }, [allBarStockCodes.length, barStockCodes.length]);
   const assessmentCodesKey = barStockCodes.join(',');
 
   // 1. 时效价值评估
@@ -792,12 +804,12 @@ export const StockBar: React.FC<StockBarProps> = ({
   const handleRefreshAssessments = useCallback(async () => {
     if (refreshingAssessments) return;
     setRefreshingAssessments(true);
-    setAssessProgress({ done: 0, total: Math.max(barStockCodes.length, 1), stage: '启动中' });
+    setAssessProgress({ done: 0, total: Math.max(allBarStockCodes.length, 1), stage: '启动中' });
     try {
-      // 启动统一高效评估流水线 + 价值评估刷新
+      // 启动统一高效评估流水线 + 价值评估刷新（手动触发要覆盖全量，不受分批取数限制）
       await Promise.allSettled([
-        stockForecastApi.startEngineEvaluation(barStockCodes, true),
-        valueAssessmentApi.refreshValueAssessments(barStockCodes, true),
+        stockForecastApi.startEngineEvaluation(allBarStockCodes, true),
+        valueAssessmentApi.refreshValueAssessments(allBarStockCodes, true),
       ]);
 
       const pollProgress = async (): Promise<void> => {
@@ -851,7 +863,7 @@ export const StockBar: React.FC<StockBarProps> = ({
         duration: 3,
       });
     }
-  }, [barStockCodes, mutateAssessments, mutateForecasts, mutateDividends, refreshingAssessments]);
+  }, [allBarStockCodes, mutateAssessments, mutateForecasts, mutateDividends, refreshingAssessments]);
 
   const assessmentsByCode = useMemo(() => {
     const map = new Map<string, ValueAssessment>();
@@ -1596,7 +1608,7 @@ export const StockBar: React.FC<StockBarProps> = ({
         {/* 今日风控预警实时日志 */}
         <StockBarAlertLogs logs={alertLogs} onClear={clearAlertLogs} onSelectLog={onSelectAlertLog} />
 
-        {isLoading ? (
+        {isLoading && items.length === 0 ? (
           <DashboardStateBlock
             loading
             compact

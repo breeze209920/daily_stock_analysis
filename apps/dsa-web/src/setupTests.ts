@@ -34,20 +34,47 @@ class MemoryStorageMock implements Storage {
   }
 }
 
+/**
+ * jsdom 没有布局，真实 IntersectionObserver 永远不会回调。
+ * 这里在 observe 时立刻回调「已进入视口」，否则依赖可见性延迟挂载的组件
+ * （如盯盘 K 线卡片）在测试里会一直停在占位状态。
+ */
 class IntersectionObserverMock implements IntersectionObserver {
   readonly root = null;
   readonly rootMargin = '';
   readonly thresholds = [0];
+  private readonly callback: IntersectionObserverCallback;
+  private readonly targets = new Set<Element>();
 
-  disconnect() {}
+  constructor(callback: IntersectionObserverCallback) {
+    this.callback = callback;
+  }
 
-  observe() {}
+  disconnect() {
+    this.targets.clear();
+  }
+
+  observe(target: Element) {
+    this.targets.add(target);
+    const entry = {
+      isIntersecting: true,
+      intersectionRatio: 1,
+      target,
+      boundingClientRect: target.getBoundingClientRect?.() ?? {},
+      intersectionRect: target.getBoundingClientRect?.() ?? {},
+      rootBounds: null,
+      time: Date.now(),
+    } as unknown as IntersectionObserverEntry;
+    this.callback([entry], this);
+  }
 
   takeRecords(): IntersectionObserverEntry[] {
     return [];
   }
 
-  unobserve() {}
+  unobserve(target: Element) {
+    this.targets.delete(target);
+  }
 }
 
 Object.defineProperty(globalThis, 'IntersectionObserver', {

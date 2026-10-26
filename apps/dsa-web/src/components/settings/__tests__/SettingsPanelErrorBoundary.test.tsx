@@ -16,16 +16,16 @@ describe('SettingsPanelErrorBoundary', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders a configurable desktop-log diagnostic fallback when a settings panel throws', () => {
+  it('renders a configurable server-log diagnostic fallback when a settings panel throws', () => {
     render(
       <SettingsPanelErrorBoundary
         title="通知设置"
         resetKey="notification"
         diagnosticHint={(
           <>
-            请查看并提供桌面端日志
-            <code>desktop.log</code>
-            ，同时补充 release 版本、Windows 版本和触发入口。
+            请查看并提供服务日志
+            <code>server.log</code>
+            ，同时补充 release 版本、浏览器版本和触发入口。
           </>
         )}
       >
@@ -35,8 +35,8 @@ describe('SettingsPanelErrorBoundary', () => {
 
     expect(screen.getByRole('alert')).toBeInTheDocument();
     expect(screen.getByText('通知设置加载失败')).toBeInTheDocument();
-    expect(screen.getByText('desktop.log')).toBeInTheDocument();
-    expect(screen.getByText(/release 版本、Windows 版本和触发入口/)).toBeInTheDocument();
+    expect(screen.getByText('server.log')).toBeInTheDocument();
+    expect(screen.getByText(/release 版本、浏览器版本和触发入口/)).toBeInTheDocument();
     expect(screen.getByText(/错误摘要：mock settings panel crash/)).toBeInTheDocument();
   });
 

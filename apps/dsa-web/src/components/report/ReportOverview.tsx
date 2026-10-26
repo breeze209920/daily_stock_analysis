@@ -203,12 +203,11 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
     return `${sign}${changePct.toFixed(2)}%`;
   };
 
-  const sentimentScore = hasFourPriceDecision
-    ? fourPriceDecision?.sentimentScore ?? summary.sentimentScore
-    : summary.sentimentScore;
-  const sentimentDisplayLabel = hasFourPriceDecision
-    ? fourPriceDecision?.sentimentLabel || '待模型'
-    : summary.sentimentLabel || getSentimentLabel(summary.sentimentScore, reportLanguage);
+  // 市场情绪属于原报告研判快照，始终保留报告原始口径；四价决策只覆盖动作/点位等
+  // 预测相关信息，不能反向改写“市场情绪”这一栏。
+  const sentimentScore = summary.sentimentScore;
+  const sentimentDisplayLabel =
+    summary.sentimentLabel || getSentimentLabel(summary.sentimentScore, reportLanguage);
   const actionCardClass = hasFourPriceDecision
     ? getActionCardClass(fourPriceDecision?.actionLabel, fourPriceDecision?.actionReason)
     : getActionCardClass(summary.action, summary.operationAdvice);
@@ -298,7 +297,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
         <div className={bare ? 'min-w-0' : 'gradient-border-card-inner p-4'}>
         <div className="min-w-0">
             {/* 标题一行：名称 → 代码 → 价格/涨跌（原「代码」在第二行，竖着占一行） */}
-            <div className="flex min-w-0 items-baseline gap-x-2.5">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
               <h2 className="min-w-0 shrink truncate text-[22px] font-bold leading-tight text-foreground">
                 {meta.stockName || meta.stockCode}
               </h2>
@@ -337,103 +336,124 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
 
         </div>
 
-        <div className="home-divider mt-2 grid overflow-hidden rounded-lg border border-border/40 bg-background/20 md:grid-cols-3">
-          <div className="min-w-0 border-b border-border/35 px-2.5 py-2 md:border-b-0 md:border-r">
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-secondary-text">
-              <Gauge className="h-3.5 w-3.5 text-primary" />
+        <div className="home-divider mt-2 divide-y divide-border/35 overflow-hidden rounded-md border border-border/40 bg-background/20">
+          <div className="grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-2">
+            <div className="flex items-center gap-1 pt-0.5 text-[9px] font-bold text-secondary-text">
+              <Gauge className="h-3 w-3 text-primary" />
               {text.marketSentiment}
             </div>
-            <div className="mt-1 flex items-end gap-2">
-              <span className="font-mono text-xl font-bold leading-none text-foreground">{sentimentScore ?? '--'}</span>
-              <span className="pb-0.5 text-xs font-semibold text-primary">{sentimentDisplayLabel}</span>
-            </div>
-            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-border/45">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-primary/50 to-primary"
-                style={{ width: `${Math.max(0, Math.min(100, sentimentScore ?? 0))}%` }}
-              />
-            </div>
-            <div className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[10px] text-muted-text">
-              {marketPhaseLabel ? <span>{text.sessionStatus}: {marketPhaseLabel.replace(/^市场阶段[：:]\s*/, '')}</span> : null}
-              <span>{text.dataDate}: <span className="font-mono">{effectiveDataDate}</span></span>
-            </div>
-          </div>
-
-          <div className={`min-w-0 border-b border-border/35 px-2.5 py-2 md:border-b-0 md:border-r ${actionCardClass}`}>
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-secondary-text">
-                <Target className="h-3.5 w-3.5 text-success" />
-                {text.actionAdvice}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="font-mono text-xl font-extrabold leading-none text-foreground">{sentimentScore ?? '--'}</span>
+                <span className="text-xs font-semibold text-primary">{sentimentDisplayLabel}</span>
+                {marketPhaseLabel ? (
+                  <span className="rounded bg-background/55 px-1.5 py-0.5 text-[9px] text-muted-text">
+                    {marketPhaseLabel.replace(/^市场阶段[：:]\s*/, '')}
+                  </span>
+                ) : null}
+                <span className="rounded bg-background/55 px-1.5 py-0.5 text-[9px] text-muted-text">
+                  数据日 <span className="font-mono">{effectiveDataDate}</span>
+                </span>
               </div>
-              <span className="rounded bg-background/60 px-1.5 py-0.5 font-mono text-[10px] font-bold text-foreground">
-                {actionDisplay}
-              </span>
-            </div>
-            <p className="mt-1 line-clamp-2 min-h-[32px] text-[11px] leading-4 text-foreground/90">
-              {actionDescription}
-            </p>
-            <div className="mt-1 flex flex-wrap gap-1 text-[10px]">
-              {hasFourPriceDecision && fourPriceDecision?.entryLow !== null ? (
-                <span className="rounded border border-success/20 bg-success/5 px-1.5 py-0.5 text-success">
-                  {fourPriceDecision?.entryLabel} <span className="font-mono">{fourPriceDecision?.entryLow?.toFixed(2)}~{fourPriceDecision?.entryHigh?.toFixed(2)}</span>
-                </span>
-              ) : strategy?.idealBuy ? (
-                <span className="rounded border border-success/20 bg-success/5 px-1.5 py-0.5 text-success">
-                  {text.idealBuy} <span className="font-mono">{strategy.idealBuy}</span>
-                </span>
-              ) : null}
-              {hasFourPriceDecision && fourPriceDecision?.stopLoss !== null ? (
-                <span className="rounded border border-danger/20 bg-danger/5 px-1.5 py-0.5 text-danger">
-                  防守 <span className="font-mono">{fourPriceDecision?.stopLoss?.toFixed(2)}</span>
-                </span>
-              ) : strategy?.stopLoss ? (
-                <span className="rounded border border-danger/20 bg-danger/5 px-1.5 py-0.5 text-danger">
-                  {text.stopLoss} <span className="font-mono">{strategy.stopLoss}</span>
-                </span>
-              ) : null}
-              {hasFourPriceDecision && fourPriceDecision?.targetPrice !== null ? (
-                <span className="rounded border border-warning/20 bg-warning/5 px-1.5 py-0.5 text-warning">
-                  {fourPriceDecision?.direction === 'bearish' ? '压力' : '目标'} <span className="font-mono">{fourPriceDecision?.targetPrice?.toFixed(2)}</span>
-                </span>
-              ) : strategy?.takeProfit ? (
-                <span className="rounded border border-warning/20 bg-warning/5 px-1.5 py-0.5 text-warning">
-                  {text.takeProfit} <span className="font-mono">{strategy.takeProfit}</span>
-                </span>
-              ) : null}
+              <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-border/45">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-primary/50 to-primary"
+                  style={{ width: `${Math.max(0, Math.min(100, sentimentScore ?? 0))}%` }}
+                />
+              </div>
             </div>
           </div>
 
-          <div className="min-w-0 px-2.5 py-2">
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold text-secondary-text">
+          <div className={`grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-2 ${actionCardClass}`}>
+            <div className="flex items-center gap-1 pt-0.5 text-[9px] font-bold text-secondary-text">
+              <Target className="h-3 w-3 text-success" />
+              {text.actionAdvice}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-start justify-between gap-2">
+                <p className="line-clamp-2 min-w-0 flex-1 text-[11px] leading-4 text-foreground/90">
+                  {actionDescription}
+                </p>
+                <span className="shrink-0 rounded border border-border/40 bg-background/60 px-2 py-0.5 text-xs font-bold text-foreground">
+                  {actionDisplay}
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1 text-[9px]">
+                {hasFourPriceDecision && fourPriceDecision?.entryLow !== null ? (
+                  <span className="rounded border border-success/20 bg-success/5 px-1.5 py-0.5 text-success">
+                    {fourPriceDecision?.entryLabel} <span className="font-mono">{fourPriceDecision?.entryLow?.toFixed(2)}~{fourPriceDecision?.entryHigh?.toFixed(2)}</span>
+                  </span>
+                ) : strategy?.idealBuy ? (
+                  <span className="rounded border border-success/20 bg-success/5 px-1.5 py-0.5 text-success">
+                    {text.idealBuy} <span className="font-mono">{strategy.idealBuy}</span>
+                  </span>
+                ) : null}
+                {hasFourPriceDecision && fourPriceDecision?.stopLoss !== null ? (
+                  <span className="rounded border border-danger/20 bg-danger/5 px-1.5 py-0.5 text-danger">
+                    防守 <span className="font-mono">{fourPriceDecision?.stopLoss?.toFixed(2)}</span>
+                  </span>
+                ) : strategy?.stopLoss ? (
+                  <span className="rounded border border-danger/20 bg-danger/5 px-1.5 py-0.5 text-danger">
+                    {text.stopLoss} <span className="font-mono">{strategy.stopLoss}</span>
+                  </span>
+                ) : null}
+                {hasFourPriceDecision && fourPriceDecision?.targetPrice !== null ? (
+                  <span className="rounded border border-warning/20 bg-warning/5 px-1.5 py-0.5 text-warning">
+                    {fourPriceDecision?.direction === 'bearish' ? '压力' : '目标'} <span className="font-mono">{fourPriceDecision?.targetPrice?.toFixed(2)}</span>
+                  </span>
+                ) : strategy?.takeProfit ? (
+                  <span className="rounded border border-warning/20 bg-warning/5 px-1.5 py-0.5 text-warning">
+                    {text.takeProfit} <span className="font-mono">{strategy.takeProfit}</span>
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-2">
+            <div className="flex items-center gap-1 pt-0.5 text-[9px] font-bold text-secondary-text">
               {trendIsUp
-                ? <ArrowUpRight className="h-3.5 w-3.5 text-danger" />
+                ? <ArrowUpRight className="h-3 w-3 text-danger" />
                 : trendIsDown
-                  ? <ArrowDownRight className="h-3.5 w-3.5 text-success" />
-                  : <TrendingUp className="h-3.5 w-3.5 text-warning" />}
+                  ? <ArrowDownRight className="h-3 w-3 text-success" />
+                  : <TrendingUp className="h-3 w-3 text-warning" />}
               {text.trendPrediction}
             </div>
-            <p className="mt-1 line-clamp-2 min-h-[32px] text-[11px] leading-4 text-foreground/90">
-              {trendDescription}
-            </p>
-            <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] text-muted-text">
-              <span title={trendDetail} className="truncate">{trendDetail}</span>
-              {modelProbability != null ? (
-                <span>概率 <span className="font-mono text-foreground">{modelProbability.toFixed(1)}%</span></span>
-              ) : null}
-              {expectedMovePct != null ? (
-                <span>{text.expectedMove} <span className={`font-mono font-semibold ${expectedMovePct >= 0 ? 'text-danger' : 'text-success'}`}>
-                  {expectedMovePct > 0 ? '+' : ''}{expectedMovePct.toFixed(2)}%
-                </span></span>
-              ) : null}
-              {modelConfidence != null ? (
-                <span>{text.confidence} <span className="font-mono text-foreground">{modelConfidence.toFixed(0)}%</span></span>
-              ) : null}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-foreground/95">{trendDescription}</span>
+                <span className="rounded bg-background/55 px-1.5 py-0.5 text-[9px] text-muted-text" data-tooltip={trendDetail}>
+                  {trendDetail}
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1 text-[9px] text-muted-text">
+                {modelProbability != null ? (
+                  <span className="rounded bg-background/55 px-1.5 py-0.5">
+                    概率 <span className="font-mono text-foreground">{modelProbability.toFixed(1)}%</span>
+                  </span>
+                ) : null}
+                {expectedMovePct != null ? (
+                  <span className="rounded bg-background/55 px-1.5 py-0.5">
+                    {text.expectedMove} <span className={`font-mono font-semibold ${expectedMovePct >= 0 ? 'text-danger' : 'text-success'}`}>
+                      {expectedMovePct > 0 ? '+' : ''}{expectedMovePct.toFixed(2)}%
+                    </span>
+                  </span>
+                ) : null}
+                {modelConfidence != null ? (
+                  <span className="rounded bg-background/55 px-1.5 py-0.5">
+                    {text.confidence} <span className="font-mono text-foreground">{modelConfidence.toFixed(0)}%</span>
+                  </span>
+                ) : null}
+              </div>
             </div>
           </div>
         </div>
 
         {/* 核心洞察 + 右侧插槽（当前是预测面板的「长线方向」）：左右合并，少占一行 */}
-        <div className={`home-divider mt-2 grid gap-2 border-t pt-2 ${insightAside ? 'md:grid-cols-[minmax(0,1fr)_minmax(0,238px)]' : ''}`}>
+        <div
+          data-testid="report-insight-layout"
+          className={`home-divider mt-2 grid gap-2 border-t pt-2 ${insightAside ? 'md:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]' : ''}`}
+        >
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="label-uppercase">{text.keyInsights}</span>

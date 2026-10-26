@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useRealtimeQuote } from '../useRealtimeQuote';
+import { clearRealtimeQuoteSharedCache, useRealtimeQuote } from '../useRealtimeQuote';
 
 const { mockGetRealtimeQuote, mockWsSend, mockWsSubscribe } = vi.hoisted(() => ({
   mockGetRealtimeQuote: vi.fn(),
@@ -52,6 +52,7 @@ describe('useRealtimeQuote（单只行情自适应轮询）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
+    clearRealtimeQuoteSharedCache();
     mockWsSubscribe.mockReturnValue(() => {});
     mockGetRealtimeQuote.mockResolvedValue(makeQuote());
   });
@@ -118,6 +119,27 @@ describe('useRealtimeQuote（单只行情自适应轮询）', () => {
 
     unmount();
     expect(mockWsSend).toHaveBeenCalledWith({ type: 'unsubscribe_stock', codes: ['600519'] });
+  });
+
+  it('多个组件同时订阅同一股票时复用同一份行情请求和价格', async () => {
+    let resolveQuote: (quote: ReturnType<typeof makeQuote>) => void = () => {};
+    mockGetRealtimeQuote.mockImplementation(() => new Promise((resolve) => {
+      resolveQuote = resolve;
+    }));
+
+    const first = renderHook(() => useRealtimeQuote('600519'));
+    const second = renderHook(() => useRealtimeQuote('600519'));
+    expect(mockGetRealtimeQuote).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveQuote(makeQuote({ price: 2.45, changePct: 9.87 }));
+      await Promise.resolve();
+    });
+
+    expect(first.result.current.quote?.price).toBe(2.45);
+    expect(second.result.current.quote?.price).toBe(2.45);
+    expect(first.result.current.quote?.changePct).toBe(9.87);
+    expect(second.result.current.quote?.changePct).toBe(9.87);
   });
 
   it('WS 推送是 snake_case 也要归一化成 camelCase（否则卡片全是 -- / 休市）', async () => {

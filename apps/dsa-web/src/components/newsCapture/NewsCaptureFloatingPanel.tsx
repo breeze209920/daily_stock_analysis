@@ -111,17 +111,6 @@ export const NewsCaptureFloatingPanel: React.FC = () => {
     return () => window.removeEventListener('keydown', handler);
   }, [toggle, setOpen]);
 
-  // 桌面壳入口：系统级热键 / 托盘菜单触发（浏览器里没有这个桥，静默跳过）
-  useEffect(() => {
-    const bridge = (window as unknown as {
-      dsaDesktop?: { onNewsCaptureToggle?: (listener: () => void) => (() => void) | void };
-    }).dsaDesktop;
-    const off = bridge?.onNewsCaptureToggle?.(() => toggle());
-    return () => {
-      if (typeof off === 'function') off();
-    };
-  }, [toggle]);
-
   useEffect(() => () => {
     if (previewRef.current) window.URL.revokeObjectURL(previewRef.current);
   }, []);

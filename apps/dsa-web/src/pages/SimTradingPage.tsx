@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Activity,
   ArrowLeftRight,
@@ -7,6 +8,7 @@ import {
   FlaskConical,
   Gauge,
   ListChecks,
+  MonitorUp,
   ScrollText,
   ShieldCheck,
   WalletCards,
@@ -17,7 +19,6 @@ import { Badge, Tag } from '../components/common';
 import { Button } from '../components/common/Button';
 import { EmptyState } from '../components/common/EmptyState';
 import { InlineAlert } from '../components/common/InlineAlert';
-import { DesktopDownloadButton } from '../components/dashboard';
 import { SimAnalysisPanel } from '../components/sim/SimAnalysisPanel';
 import { SimAutoPanel } from '../components/sim/SimAutoPanel';
 import { SimBacktestPanel } from '../components/sim/SimBacktestPanel';
@@ -25,13 +26,23 @@ import { SimCapitalPanel } from '../components/sim/SimCapitalPanel';
 import { SimExecutionPanel } from '../components/sim/SimExecutionPanel';
 import { SimFollowPanel } from '../components/sim/SimFollowPanel';
 import { SimLogsPanel } from '../components/sim/SimLogsPanel';
+import { MultiStockMonitorPanel } from '../components/sim/MultiStockMonitorPanel';
 import { SimPerformancePanel } from '../components/sim/SimPerformancePanel';
 import { SimTradingDesk } from '../components/sim/SimTradingDesk';
 import type { SimAccount } from '../types/sim';
 
-type PrimaryTab = 'desk' | 'follow' | 'auto' | 'research' | 'performance' | 'capital';
+type PrimaryTab = 'desk' | 'follow' | 'monitor' | 'auto' | 'research' | 'performance' | 'capital';
 type ResearchTab = 'analysis' | 'backtest';
 type PerformanceTab = 'performance' | 'execution' | 'logs';
+const PRIMARY_TABS: PrimaryTab[] = [
+  'desk',
+  'follow',
+  'monitor',
+  'auto',
+  'research',
+  'performance',
+  'capital',
+];
 
 /**
  * 模拟交易主工作台。
@@ -40,9 +51,13 @@ type PerformanceTab = 'performance' | 'execution' | 'logs';
  * 自动策略、研究回测、绩效复盘与资金维护作为二级能力收纳，避免首页式长列表。
  */
 export const SimTradingPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab') as PrimaryTab | null;
   const [account, setAccount] = useState<SimAccount | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
-  const [activeTab, setActiveTab] = useState<PrimaryTab>('desk');
+  const [activeTab, setActiveTab] = useState<PrimaryTab>(
+    requestedTab && PRIMARY_TABS.includes(requestedTab) ? requestedTab : 'desk',
+  );
   const [researchTab, setResearchTab] = useState<ResearchTab>('analysis');
   const [performanceTab, setPerformanceTab] = useState<PerformanceTab>('performance');
   const [focusSymbol, setFocusSymbol] = useState<string | null>(null);
@@ -64,6 +79,12 @@ export const SimTradingPage: React.FC = () => {
     void loadAccount();
   }, [loadAccount]);
 
+  useEffect(() => {
+    if (requestedTab && PRIMARY_TABS.includes(requestedTab)) {
+      setActiveTab(requestedTab);
+    }
+  }, [requestedTab]);
+
   const refreshAccount = useCallback(async () => {
     await loadAccount();
     setRefreshToken((value) => value + 1);
@@ -75,6 +96,7 @@ export const SimTradingPage: React.FC = () => {
     () => [
       { key: 'desk' as const, label: '交易台', icon: ArrowLeftRight },
       { key: 'follow' as const, label: '跟随交易', icon: ListChecks },
+      { key: 'monitor' as const, label: '多股盯盘', icon: MonitorUp },
       { key: 'auto' as const, label: '自动操盘', icon: Bot },
       { key: 'research' as const, label: '研究分析', icon: FlaskConical },
       { key: 'performance' as const, label: '绩效复盘', icon: Gauge },
@@ -174,6 +196,9 @@ export const SimTradingPage: React.FC = () => {
     if (activeTab === 'follow') {
       return <SimFollowPanel accountId={accountId} onChanged={refreshAccount} />;
     }
+    if (activeTab === 'monitor') {
+      return <MultiStockMonitorPanel accountId={accountId} />;
+    }
     if (activeTab === 'auto') {
       return <SimAutoPanel accountId={accountId} onChanged={refreshAccount} />;
     }
@@ -192,7 +217,7 @@ export const SimTradingPage: React.FC = () => {
 
   return (
     <AppPage>
-      <header className="rounded-lg border border-border/60 bg-card/72 px-3 py-3 sm:px-4">
+      <header className="border-b border-border/60 pb-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-cyan/10 text-cyan ring-1 ring-cyan/20">
@@ -213,7 +238,6 @@ export const SimTradingPage: React.FC = () => {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <DesktopDownloadButton />
             <Button
               size="sm"
               variant="secondary"

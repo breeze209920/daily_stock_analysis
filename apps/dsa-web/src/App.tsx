@@ -13,13 +13,11 @@ import { useAgentChatStore } from './stores/agentChatStore';
 import { DebugConsole } from './components/common/DebugConsole';
 import { MessageContainer } from './components/common/Message';
 import { DataTooltipProvider } from './components/common/DataTooltipProvider';
-import { TodayRecommendWidget } from './components/dashboard/TodayRecommendWidget';
-import { RobotFloatingWidget } from './components/robot/RobotFloatingWidget';
-import { WeightTrendLogFloatingWidget } from './components/floating/WeightTrendLogFloatingWidget';
-import { PriceAlertWatcher } from './components/alerts/PriceAlertWatcher';
 import { WebBrowserDeviceNotice } from './components/tasks/WebBrowserDeviceNotice';
+import { DeferredGlobalWidgets } from './components/layout/DeferredGlobalWidgets';
 import { useSyncManager } from './hooks/useSyncManager';
 import { useActivityTracker } from './hooks/useActivityTracker';
+import { PAGE_LOADERS, prefetchRoute } from './app/pageLoaders';
 import './App.css';
 
 const CHUNK_RELOAD_KEY = 'dsa:route-chunk-reload-at';
@@ -42,47 +40,41 @@ const lazyPage = (loader: () => Promise<{ default: React.ComponentType<any> }>) 
   }
 });
 
-const HomePage = lazyPage(() => import('./pages/HomePage'));
-const BacktestPage = lazyPage(() => import('./pages/BacktestPage'));
-const SettingsPage = lazyPage(() => import('./pages/SettingsPage'));
+const HomePage = lazyPage(PAGE_LOADERS['/']);
+// The root route is the product entry screen. Start its lazy chunk in parallel
+// with the app shell, while preserving route-level code splitting for every
+// other page and for all secondary homepage modules.
+if (typeof window !== 'undefined' && window.location.pathname === '/') {
+  prefetchRoute('/');
+}
+const BacktestPage = lazyPage(PAGE_LOADERS['/backtest']);
+const SettingsPage = lazyPage(PAGE_LOADERS['/settings']);
 const LoginPage = lazyPage(() => import('./pages/LoginPage'));
 const NotFoundPage = lazyPage(() => import('./pages/NotFoundPage'));
-const ChatPage = lazyPage(() => import('./pages/ChatPage'));
-const PortfolioPage = lazyPage(() => import('./pages/PortfolioPage'));
-const DecisionSignalsPage = lazyPage(() => import('./pages/DecisionSignalsPage'));
-const AlertsPage = lazyPage(() => import('./pages/AlertsPage'));
-const NewStockPage = lazyPage(() => import('./pages/NewStockPage'));
-const TokenUsagePage = lazyPage(() => import('./pages/TokenUsagePage'));
-const StockScreeningPage = lazyPage(() => import('./pages/StockScreeningPage'));
-const AgentWorkflowsPage = lazyPage(() => import('./pages/AgentWorkflowsPage').then(m => ({ default: m.AgentWorkflowsPage })));
-const TradingPlaybookPage = lazyPage(() => import('./pages/TradingPlaybookPage'));
-const ShadowTradingPage = lazyPage(() => import('./pages/ShadowTradingPage'));
-const RobotDashboardPage = lazyPage(() => import('./pages/RobotDashboardPage').then(module => ({ default: module.RobotDashboardPage })));
-const GridStrategyPage = lazyPage(() => import('./pages/GridStrategyPage').then(module => ({ default: module.GridStrategyPage })));
-const ServerFilesPage = lazyPage(() => import('./pages/ServerFilesPage').then(module => ({ default: module.ServerFilesPage })));
-const TradingPlatformPage = lazyPage(() => import('./pages/TradingPlatformPage'));
-const SimTradingPage = lazyPage(() => import('./pages/SimTradingPage'));
-const ToolsPage = lazyPage(() => import('./pages/ToolsPage'));
-const NotepadPage = lazyPage(() => import('./pages/NotepadPage'));
-const ForceMapPreviewPage = lazyPage(() => import('./pages/ForceMapPreviewPage').then(module => ({ default: module.ForceMapPreviewPage })));
+const ChatPage = lazyPage(PAGE_LOADERS['/chat']);
+const PortfolioPage = lazyPage(PAGE_LOADERS['/portfolio']);
+const DecisionSignalsPage = lazyPage(PAGE_LOADERS['/decision-signals']);
+const AlertsPage = lazyPage(PAGE_LOADERS['/alerts']);
+const NewStockPage = lazyPage(PAGE_LOADERS['/ipo']);
+const TokenUsagePage = lazyPage(PAGE_LOADERS['/usage']);
+const StockScreeningPage = lazyPage(PAGE_LOADERS['/screening']);
+const AgentWorkflowsPage = lazyPage(PAGE_LOADERS['/workflows']);
+const TradingPlaybookPage = lazyPage(PAGE_LOADERS['/playbook']);
+const ShadowTradingPage = lazyPage(PAGE_LOADERS['/shadow-trading']);
+const RobotDashboardPage = lazyPage(PAGE_LOADERS['/robot-dashboard']);
+const GridStrategyPage = lazyPage(PAGE_LOADERS['/grid']);
+const ServerFilesPage = lazyPage(PAGE_LOADERS['/server-files']);
+const TradingPlatformPage = lazyPage(PAGE_LOADERS['/trading-platform']);
+const SimTradingPage = lazyPage(PAGE_LOADERS['/sim']);
+const ToolsPage = lazyPage(PAGE_LOADERS['/tools']);
+const NotepadPage = lazyPage(PAGE_LOADERS['/notepad']);
+const ForceMapPreviewPage = lazyPage(PAGE_LOADERS['/force-map-preview']);
 
 /** 全局筛选任务监听：仅登录后挂载，避免未登录时每 5s 轮询触发 401 风暴 */
 const AuthAwareTaskWatcher: React.FC = () => {
   const { authEnabled, loggedIn, isLoading } = useAuth();
   if (isLoading || (authEnabled && !loggedIn)) return null;
   return <GlobalTaskWatcher />;
-};
-
-const AuthAwareTodayRecommend: React.FC = () => {
-  const { authEnabled, loggedIn, isLoading } = useAuth();
-  if (isLoading || (authEnabled && !loggedIn)) return null;
-  return <TodayRecommendWidget />;
-};
-
-const AuthAwareWidget: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { authEnabled, loggedIn, isLoading } = useAuth();
-  if (isLoading || (authEnabled && !loggedIn)) return null;
-  return <>{children}</>;
 };
 
 const SyncManager: React.FC<{ pathname: string }> = ({ pathname }) => {
@@ -196,13 +188,7 @@ const App: React.FC = () => {
           <MessageContainer />
           <DataTooltipProvider />
           <AuthAwareTaskWatcher />
-          <AuthAwareTodayRecommend />
-          <AuthAwareWidget>
-            <RobotFloatingWidget />
-            <WeightTrendLogFloatingWidget />
-            {/* 智能提醒：新的个股价位信号以醒目弹窗即时推送（见 PriceAlertWatcher 的去重与静音策略） */}
-            <PriceAlertWatcher />
-          </AuthAwareWidget>
+          <DeferredGlobalWidgets />
           <AppContent />
         </AuthProvider>
       </Router>

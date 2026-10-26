@@ -74,6 +74,12 @@ FALLBACK_INDUSTRY_CATEGORY_MAP: Dict[str, str] = {
 }
 
 
+# 零命中兜底分类：不得默认归入科技，否则会把「取不到行业」的股票伪装成科技股
+UNCATEGORIZED_CODE = "uncategorized"
+UNCATEGORIZED_NAME = "未分类"
+UNCATEGORIZED_COLOR = "#6B7280"
+
+
 class StockCategoryService:
     """股票分类体系业务服务"""
 
@@ -83,6 +89,33 @@ class StockCategoryService:
     # ------------------------------------------------------------------
     # 1. 股票分类规则体系管理
     # ------------------------------------------------------------------
+    def _ensure_uncategorized_category(self) -> Dict[str, Any]:
+        """确保「未分类」兜底分类存在；返回 code/name/color（失败时退化为静态元信息）"""
+        cached = getattr(self, "_uncategorized_category", None)
+        if cached:
+            return cached
+
+        meta = {"code": UNCATEGORIZED_CODE, "name": UNCATEGORIZED_NAME, "color": UNCATEGORIZED_COLOR}
+        try:
+            cat = self.repo.get_category_by_code(UNCATEGORIZED_CODE)
+            if not cat:
+                cat = self.repo.create_category(
+                    code=UNCATEGORIZED_CODE,
+                    name=UNCATEGORIZED_NAME,
+                    color=UNCATEGORIZED_COLOR,
+                    description="未命中行业/主营/概念特征的股票，等待后续补全",
+                    keywords=[],
+                    priority=0,
+                    sort_order=999,
+                    is_system=True,
+                )
+            if cat:
+                meta = {"code": cat.code, "name": cat.name, "color": cat.color}
+        except Exception as e:
+            logger.warning(f"确保未分类兜底分类失败: {e}")
+        self._uncategorized_category = meta
+        return meta
+
     def get_categories(self, active_only: bool = True) -> List[Dict[str, Any]]:
         """获取所有分类体系列表（附带该类别下股票数量统计）"""
         categories = self.repo.list_categories(active_only=active_only)
@@ -204,12 +237,13 @@ class StockCategoryService:
         stock_code = normalize_stock_code(stock_code)
         categories = self.repo.list_categories(active_only=True)
         if not categories:
+            uncat = self._ensure_uncategorized_category()
             return {
-                "category_code": "tech",
-                "category_name": "科技",
-                "category_color": "#8B5CF6",
-                "confidence": 0.5,
-                "reason": "系统暂无可用分类体系，使用默认科技分类",
+                "category_code": uncat["code"],
+                "category_name": uncat["name"],
+                "category_color": uncat["color"],
+                "confidence": 0.0,
+                "reason": "系统暂无可用分类体系，暂不归类",
                 "scores": {},
             }
 
@@ -304,11 +338,22 @@ class StockCategoryService:
             if not reason_text:
                 reason_text = f"基于行业与主营特征自动归类至【{best_cat.name}】"
         else:
-            # 未命中任何规则， fallback 到默认第一个分类或科技
-            fallback_code = "tech" if "tech" in category_map else categories[0].code
-            best_cat = category_map.get(fallback_code, categories[0])
-            confidence = 0.40
-            reason_text = f"未命中明确特征规则，暂分配默认【{best_cat.name}】"
+            # 未命中任何规则：保持「未分类」，不再伪造成科技
+            uncat = self._ensure_uncategorized_category()
+            best_cat = category_map.get(uncat["code"])
+            best_code = uncat["code"]
+            confidence = 0.0
+            reason_text = "未命中行业/主营/概念/名称特征，暂不归类"
+            return {
+                "category_code": best_code,
+                "category_name": best_cat.name if best_cat else uncat["name"],
+                "category_color": best_cat.color if best_cat else uncat["color"],
+                "confidence": confidence,
+                "reason": reason_text,
+                "concept_tags": concept_tags,
+                "scores": {k: round(v, 1) for k, v in cat_scores.items() if v > 0},
+                "reasons": cat_reasons,
+            }
 
         return {
             "category_code": best_cat.code,
@@ -601,20 +646,20 @@ class StockCategoryService:
                     }
                 except Exception as e:
                     logger.warning(f"补齐股票 {code} 分类失败: {e}")
-                    # 坚固兜底，避免任何股票出现无类别
-                    fallback_cat = categories.get("tech") or next(iter(categories.values()), None)
-                    c_code = fallback_cat.code if fallback_cat else "tech"
+                    # 坚固兜底：失败时归入「未分类」，避免把取不到元数据的股票伪装成科技
+                    uncat = self._ensure_uncategorized_category()
+                    c_code = uncat["code"]
                     cat_trend = trends.get(c_code, {})
                     result[code] = {
                         "stock_code": code,
                         "stock_name": code,
                         "category_code": c_code,
-                        "category_name": fallback_cat.name if fallback_cat else "科技",
-                        "category_color": fallback_cat.color if fallback_cat else "#8B5CF6",
+                        "category_name": uncat["name"],
+                        "category_color": uncat["color"],
                         "category_icon": None,
                         "source": "auto",
-                        "confidence": 0.5,
-                        "reason": "基础规则自动兜底",
+                        "confidence": 0.0,
+                        "reason": "分类计算失败，暂不归类",
                         "concept_tags": [],
                         "custom_tags": [],
                         "trend_status": cat_trend.get("trend_status", "neutral_divergent"),

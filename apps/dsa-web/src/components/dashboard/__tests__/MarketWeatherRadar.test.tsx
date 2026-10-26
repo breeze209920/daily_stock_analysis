@@ -152,7 +152,7 @@ describe('MarketWeatherRadar', () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(8000);
     });
 
     expect(getWeatherMock).toHaveBeenCalled();
@@ -164,7 +164,7 @@ describe('MarketWeatherRadar', () => {
   it('renders the next-day forecast strip from the weather API', async () => {
     render(<MarketWeatherRadar score={75} />);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(900);
     });
 
     expect(getNextDayForecastMock).toHaveBeenCalled();
@@ -200,7 +200,7 @@ describe('MarketWeatherRadar', () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(8000);
     });
     expect(screen.getByText('AI 大盘 3个交易日走势预测')).toBeInTheDocument();
     expect(screen.getByText(/预期变动: \+1\.71%/)).toBeInTheDocument();

@@ -191,6 +191,14 @@ def build_preset(
     sell_amount = round(sell_price * quantity, 2)
     stop_price = _round_tick(buy_price * (1.0 - max(0.0, STOP_LOSS_PCT) / 100.0))
     source = str(candidate.get("pred_source") or "").strip().lower() or "engine"
+    target_date = str(
+        candidate.get("pred_target_date") or candidate.get("target_date") or ""
+    ).strip()
+    if not target_date:
+        target_date = _buy_target_date(str(candidate.get("market") or "cn"))
+    quality = candidate.get("ohlc_quality") or {}
+    if "ohlc_quality" in candidate and not quality.get("execution_eligible"):
+        return None
     entry_label = str(candidate.get("entry_label") or "").strip() or "时机中性"
     entry_score = _num(candidate.get("entry_score"))
     amplitude = _num(candidate.get("amplitude_pct"))
@@ -228,6 +236,8 @@ def build_preset(
         "pred_high": round(high, 2),
         "pred_source": source,
         "pred_source_label": _source_label(source),
+        "pred_target_date": target_date,
+        "ohlc_quality": quality if isinstance(quality, dict) else {},
         "score": round(_num(candidate.get("score")), 2),
         "entry_score": round(entry_score, 1),
         "entry_label": entry_label,
@@ -397,7 +407,16 @@ class FollowPlanService:
             )
         final_qty = float(min(lots * int(LOT_SIZE), affordable))
 
-        buy_target = _buy_target_date(str(candidate.get("market") or "cn"))
+        buy_target = str(preset.get("pred_target_date") or "").strip()
+        market = str(candidate.get("market") or "cn")
+        if not buy_target:
+            buy_target = _buy_target_date(market)
+        if buy_target < _buy_target_date(market):
+            raise SimOrderError(
+                "prediction_expired",
+                f"{code} 的预测目标日 {buy_target} 已过期，不能补用历史价位",
+                status_code=409,
+            )
         existing = self._existing_row(
             account_id=account_id, user_id=user_id, symbol=code, buy_target_date=buy_target
         )
@@ -423,6 +442,7 @@ class FollowPlanService:
             quantity=final_qty,
             order_type="limit",
             limit_price=buy_price,
+            effective_date=buy_target,
             source="follow",
             reason=f"跟随计划：{buy_price:.2f} 买入，次日 {sell_price:.2f} 抛出",
             name=str(preset.get("name") or ""),
@@ -706,6 +726,7 @@ class FollowPlanService:
                     quantity=payload["quantity"],
                     order_type="limit",
                     limit_price=payload["sell_price"],
+                    effective_date=payload["sell_target"],
                     source="follow",
                     reason=f"跟随计划：次日 {payload['sell_price']:.2f} 抛出",
                     name=payload["name"],

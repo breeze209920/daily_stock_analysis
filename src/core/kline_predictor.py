@@ -218,6 +218,10 @@ class KLinePredictor:
             if climax_near_high_pct is not None
             else env_float("KLINE_CLIMAX_NEAR_HIGH_PCT", DEFAULT_CLIMAX_NEAR_HIGH_PCT)
         )
+        # 单帧指标缓存：同一次预测里 evaluate_signal 与 project_paths 都会要 18 列指标，
+        # 旧实现各算一遍（线上实测指标计算约占单只引擎预测的 1/3）。这里只缓存**最近一帧**
+        # 的键（DataFrame 身份 + 行数 + 末根收盘价），预测流程一票一实例，不会串味。
+        self._indicator_cache: Optional[tuple[int, int, float, Dict[str, Any]]] = None
 
     @staticmethod
     def _load_weight_adjustments() -> Dict[str, int]:
@@ -324,7 +328,18 @@ class KLinePredictor:
         """MA / 布林带 / ATR / MACD / KDJ / 量能共 18 列（未转 ndarray）。
 
         前置条件：``len(df) >= 20``（由调用方保证，见 :meth:`_compute_indicators`）。
+
+        同一次预测里 ``evaluate_signal``（走 ndarray）与 ``project_paths``（走整帧）
+        都要这批指标，旧实现各算一遍；这里按「帧身份 + 行数 + 末根收盘」缓存最近一份，
+        一票一个 predictor 实例，命中即省掉一次 18 列计算。
         """
+        try:
+            cache_key = (id(df), len(df), float(df["close"].iloc[-1]))
+        except Exception:  # noqa: BLE001 - 拿不到键就不缓存
+            cache_key = None
+        cache = getattr(self, "_indicator_cache", None)
+        if cache_key is not None and cache is not None and cache[:3] == cache_key:
+            return cache[3]
         close, high, low, vol = df['close'], df['high'], df['low'], df['volume']
         close_arr = close.to_numpy(dtype=float)
         high_arr = high.to_numpy(dtype=float)
@@ -381,7 +396,7 @@ class KLinePredictor:
         vol_ratio = np.where(vol_ma5_prev == 0, 1.0, vol_arr / vol_ma5_prev)
         vol_ma20 = rolling_mean(vol_arr, 20, min_periods=10)
 
-        return {
+        columns = {
             'ma5': ma5,
             'ma10': ma10,
             'ma20': ma20,
@@ -401,6 +416,9 @@ class KLinePredictor:
             'vol_ma5': vol_ma5,
             'vol_ma20': vol_ma20,
         }
+        if cache_key is not None:
+            self._indicator_cache = (*cache_key, columns)
+        return columns
 
     # ────────────────────────────────────────────────────────────────────────
     # K 线形态（与 v2.0 一致）

@@ -17,11 +17,6 @@ const {
   alphasiftInstall,
   notifyAlphaSiftConfigChanged,
   notifySystemConfigChanged,
-  desktopCheckForUpdates,
-  desktopGetUpdateState,
-  desktopInstallDownloadedUpdate,
-  desktopOnUpdateStateChange,
-  desktopOpenReleasePage,
   load,
   clearToast,
   setActiveCategory,
@@ -48,11 +43,6 @@ const {
   alphasiftInstall: vi.fn(),
   notifyAlphaSiftConfigChanged: vi.fn(),
   notifySystemConfigChanged: vi.fn(),
-  desktopCheckForUpdates: vi.fn(),
-  desktopGetUpdateState: vi.fn(),
-  desktopInstallDownloadedUpdate: vi.fn(),
-  desktopOnUpdateStateChange: vi.fn(),
-  desktopOpenReleasePage: vi.fn(),
   load: vi.fn(),
   clearToast: vi.fn(),
   setActiveCategory: vi.fn(),
@@ -264,18 +254,6 @@ vi.mock('../../components/settings', () => ({
     </section>
   ),
 }));
-
-function createDesktopRuntime(overrides: Record<string, unknown> = {}) {
-  return {
-    version: '3.12.0',
-    getUpdateState: desktopGetUpdateState,
-    checkForUpdates: desktopCheckForUpdates,
-    installDownloadedUpdate: desktopInstallDownloadedUpdate,
-    openReleasePage: desktopOpenReleasePage,
-    onUpdateStateChange: desktopOnUpdateStateChange,
-    ...overrides,
-  };
-}
 
 const baseCategories = [
   { category: 'system', title: 'System', description: '系统设置', displayOrder: 1, fields: [] },
@@ -546,28 +524,12 @@ describe('SettingsPage', () => {
       installSpecIsDefault: true,
     });
     alphasiftEnable.mockResolvedValue(undefined);
-    desktopGetUpdateState.mockResolvedValue({
-      status: 'idle',
-      currentVersion: '3.12.0',
-      latestVersion: '',
-      message: '',
-    });
-    desktopCheckForUpdates.mockResolvedValue({
-      status: 'up-to-date',
-      currentVersion: '3.12.0',
-      latestVersion: '3.12.0',
-      message: '当前桌面端已是最新版本。',
-    });
-    desktopInstallDownloadedUpdate.mockResolvedValue(true);
-    desktopOpenReleasePage.mockResolvedValue(true);
-    desktopOnUpdateStateChange.mockImplementation(() => () => undefined);
     useAuthMock.mockReturnValue({
       authEnabled: true,
       passwordChangeable: true,
       refreshStatus,
     });
     useSystemConfigMock.mockReturnValue(buildSystemConfigState());
-    delete (window as { dsaDesktop?: unknown }).dsaDesktop;
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(mockedAnchorClick);
@@ -830,64 +792,6 @@ describe('SettingsPage', () => {
     expect(screen.getByText('Ver 3.11.0')).toBeInTheDocument();
     expect(screen.getByText('build-20260329-021530Z')).toBeInTheDocument();
     expect(screen.getByText('2026-03-29T02:15:30.000Z')).toBeInTheDocument();
-  });
-
-  it('renders desktop app version in system settings during desktop runtime', async () => {
-    (window as { dsaDesktop?: unknown }).dsaDesktop = { version: '3.12.0' };
-
-    render(<SettingsPage />);
-
-    expect(await screen.findByRole('heading', { name: '版本信息' })).toBeInTheDocument();
-    expect(screen.getByText('桌面端版本')).toBeInTheDocument();
-    expect(screen.getByText('3.12.0')).toBeInTheDocument();
-  });
-
-  it('keeps version grid at three columns when desktop runtime has no usable version', async () => {
-    (window as { dsaDesktop?: unknown }).dsaDesktop = { version: '   ' };
-
-    render(<SettingsPage />);
-
-    const section = (await screen.findByRole('heading', { name: '版本信息' })).closest('section');
-    const versionGrid = section?.querySelector('div.grid.grid-cols-1.gap-3');
-
-    expect(screen.queryByText('桌面端版本')).not.toBeInTheDocument();
-    expect(versionGrid).toHaveClass('md:grid-cols-3');
-    expect(versionGrid).not.toHaveClass('md:grid-cols-4');
-  });
-
-  it('ignores non-string desktop runtime version values without breaking render', async () => {
-    (window as { dsaDesktop?: unknown }).dsaDesktop = { version: 3120 };
-
-    render(<SettingsPage />);
-
-    const section = (await screen.findByRole('heading', { name: '版本信息' })).closest('section');
-    const versionGrid = section?.querySelector('div.grid.grid-cols-1.gap-3');
-
-    expect(screen.queryByText('桌面端版本')).not.toBeInTheDocument();
-    expect(versionGrid).toHaveClass('md:grid-cols-3');
-  });
-
-  it('normalizes malformed desktop update payloads instead of throwing', async () => {
-    desktopGetUpdateState.mockResolvedValue({
-      status: 123,
-      currentVersion: 3120,
-      latestVersion: null,
-      releaseUrl: { href: 'https://example.com' },
-      checkedAt: ['2026-04-25T01:02:00Z'],
-      message: false,
-      releaseName: { text: 'v3.13.0' },
-      tagName: undefined,
-    });
-    (window as { dsaDesktop?: unknown }).dsaDesktop = createDesktopRuntime();
-
-    render(<SettingsPage />);
-
-    await waitFor(() => {
-      expect(desktopGetUpdateState).toHaveBeenCalledTimes(1);
-    });
-    expect(screen.getByRole('button', { name: '检查更新' })).toBeInTheDocument();
-    expect(screen.queryByText('检查更新失败')).not.toBeInTheDocument();
-    expect(screen.queryByText('发现新版本')).not.toBeInTheDocument();
   });
 
   it('falls back to build identifier when package version is still placeholder', () => {
@@ -2328,7 +2232,7 @@ describe('SettingsPage', () => {
     expect(settingsPanelErrorBoundary).toHaveBeenCalledWith('通知设置');
   });
 
-  it('uses browser and backend logs in settings panel diagnostic hints outside desktop runtime', () => {
+  it('uses browser and backend logs in settings panel diagnostic hints', () => {
     useSystemConfigMock.mockReturnValue(buildSystemConfigState({ activeCategory: 'notification' }));
 
     render(<SettingsPage />);
@@ -2337,17 +2241,7 @@ describe('SettingsPage', () => {
     expect(screen.queryByText('desktop.log')).not.toBeInTheDocument();
   });
 
-  it('uses desktop log in settings panel diagnostic hints during desktop runtime', () => {
-    useSystemConfigMock.mockReturnValue(buildSystemConfigState({ activeCategory: 'notification' }));
-    (window as { dsaDesktop?: unknown }).dsaDesktop = createDesktopRuntime();
-
-    render(<SettingsPage />);
-
-    expect(screen.getAllByText('desktop.log')).toHaveLength(2);
-    expect(screen.queryByText(/浏览器开发者工具控制台与后端日志/)).not.toBeInTheDocument();
-  });
-
-  it('renders env backup actions outside desktop runtime', () => {
+  it('renders env backup actions in the Web settings page', () => {
     render(<SettingsPage />);
 
     expect(screen.getByRole('heading', { name: '配置备份' })).toBeInTheDocument();
@@ -2394,8 +2288,6 @@ describe('SettingsPage', () => {
   });
 
   it('exports saved env from config backup actions', async () => {
-    (window as { dsaDesktop?: unknown }).dsaDesktop = { version: '3.12.0' };
-
     render(<SettingsPage />);
 
     vi.clearAllMocks();
@@ -2408,7 +2300,6 @@ describe('SettingsPage', () => {
   });
 
   it('asks for confirmation before importing when local drafts exist', async () => {
-    (window as { dsaDesktop?: unknown }).dsaDesktop = { version: '3.12.0' };
     useSystemConfigMock.mockReturnValue(buildSystemConfigState({ hasDirty: true, dirtyCount: 2 }));
 
     render(<SettingsPage />);
@@ -2422,8 +2313,6 @@ describe('SettingsPage', () => {
   });
 
   it('reloads config after successful env import', async () => {
-    (window as { dsaDesktop?: unknown }).dsaDesktop = { version: '3.12.0' };
-
     const { container } = render(<SettingsPage />);
 
     vi.clearAllMocks();
@@ -2433,7 +2322,7 @@ describe('SettingsPage', () => {
 
     fireEvent.change(input as HTMLInputElement, {
       target: {
-        files: [new File(['STOCK_LIST=300750\n'], 'desktop-backup.env', { type: 'text/plain' })],
+        files: [new File(['STOCK_LIST=300750\n'], 'web-backup.env', { type: 'text/plain' })],
       },
     });
 
@@ -2442,7 +2331,6 @@ describe('SettingsPage', () => {
   });
 
   it('refreshes scheduler status after successful env import updates scheduler settings', async () => {
-    (window as { dsaDesktop?: unknown }).dsaDesktop = { version: '3.12.0' };
     const configState = buildSystemConfigState();
     getSchedulerStatus
       .mockResolvedValueOnce({
@@ -2530,7 +2418,7 @@ describe('SettingsPage', () => {
 
     fireEvent.change(input as HTMLInputElement, {
       target: {
-        files: [new File(['SCHEDULE_ENABLED=true\nSCHEDULE_TIMES=09:20,15:10\n'], 'desktop-backup.env', { type: 'text/plain' })],
+        files: [new File(['SCHEDULE_ENABLED=true\nSCHEDULE_TIMES=09:20,15:10\n'], 'web-backup.env', { type: 'text/plain' })],
       },
     });
 
@@ -2541,7 +2429,6 @@ describe('SettingsPage', () => {
   });
 
   it('shows an error when env import succeeds but reload fails', async () => {
-    (window as { dsaDesktop?: unknown }).dsaDesktop = { version: '3.12.0' };
     load.mockResolvedValue(false);
 
     const { container } = render(<SettingsPage />);
@@ -2554,7 +2441,7 @@ describe('SettingsPage', () => {
 
     fireEvent.change(input as HTMLInputElement, {
       target: {
-        files: [new File(['STOCK_LIST=300750\n'], 'desktop-backup.env', { type: 'text/plain' })],
+        files: [new File(['STOCK_LIST=300750\n'], 'web-backup.env', { type: 'text/plain' })],
       },
     });
 
@@ -2565,72 +2452,4 @@ describe('SettingsPage', () => {
     expect(screen.queryByText('已导入 .env 备份并重新加载配置。')).not.toBeInTheDocument();
   });
 
-  it('renders desktop update notice when a newer release is available', async () => {
-    desktopGetUpdateState.mockResolvedValue({
-      status: 'update-available',
-      currentVersion: '3.12.0',
-      latestVersion: '3.13.0',
-      releaseUrl: 'https://github.com/ZhuLinsen/daily_stock_analysis/releases/tag/v3.13.0',
-      message: '发现新版本 3.13.0，可前往 GitHub Releases 下载更新。',
-    });
-    (window as { dsaDesktop?: unknown }).dsaDesktop = createDesktopRuntime();
-
-    render(<SettingsPage />);
-
-    expect(await screen.findByText(/发现新版本:当前 3\.12\.0，最新 3\.13\.0/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '前往下载' })).toBeInTheDocument();
-  });
-
-  it('checks desktop updates on demand and renders the latest-version state', async () => {
-    (window as { dsaDesktop?: unknown }).dsaDesktop = createDesktopRuntime();
-
-    render(<SettingsPage />);
-
-    fireEvent.click(await screen.findByRole('button', { name: '检查更新' }));
-
-    await waitFor(() => expect(desktopCheckForUpdates).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('已是最新版本:当前桌面端已是最新版本。')).toBeInTheDocument();
-  });
-
-  it('opens GitHub release page from desktop update notice', async () => {
-    desktopGetUpdateState.mockResolvedValue({
-      status: 'update-available',
-      currentVersion: '3.12.0',
-      latestVersion: '3.13.0',
-      releaseUrl: 'https://github.com/ZhuLinsen/daily_stock_analysis/releases/tag/v3.13.0',
-      message: '发现新版本 3.13.0，可前往 GitHub Releases 下载更新。',
-    });
-    (window as { dsaDesktop?: unknown }).dsaDesktop = createDesktopRuntime();
-
-    render(<SettingsPage />);
-
-    fireEvent.click(await screen.findByRole('button', { name: '前往下载' }));
-
-    await waitFor(() => {
-      expect(desktopOpenReleasePage).toHaveBeenCalledWith(
-        'https://github.com/ZhuLinsen/daily_stock_analysis/releases/tag/v3.13.0'
-      );
-    });
-  });
-
-  it('renders downloaded desktop update and starts install on demand', async () => {
-    desktopGetUpdateState.mockResolvedValue({
-      status: 'update-downloaded',
-      updateMode: 'auto',
-      currentVersion: '3.12.0',
-      latestVersion: '3.13.0',
-      releaseUrl: 'https://github.com/ZhuLinsen/daily_stock_analysis/releases/tag/v3.13.0',
-      message: '新版本 3.13.0 已下载，可重启应用完成安装。',
-      downloadPercent: 100,
-    });
-    (window as { dsaDesktop?: unknown }).dsaDesktop = createDesktopRuntime();
-
-    render(<SettingsPage />);
-
-    expect(await screen.findByText('更新已下载:新版本 3.13.0 已下载，可重启应用完成安装。')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '重启安装' }));
-
-    await waitFor(() => expect(desktopInstallDownloadedUpdate).toHaveBeenCalledTimes(1));
-  });
 });

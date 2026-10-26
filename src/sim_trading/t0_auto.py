@@ -302,6 +302,9 @@ class SimT0Trader:
         #   触及预测最高附近 → 高抛；触及预测最低附近 → 低吸。
         # 预测取不到（或降级）时不新开仓，只保留尾盘纪律强平。
         levels = fetch_levels(code)
+        target_date = str((levels or {}).get("target_date") or "").strip()
+        if target_date and target_date != today:
+            return "skip", cash
         high_limit = aligned_limit("sell", levels)
         low_limit = aligned_limit("buy", levels)
         price = float(quote.price)
@@ -366,6 +369,7 @@ class SimT0Trader:
         order = self._orders.place_order(
             account_id=account_id, user_id=user_id, symbol=code, side=side, quantity=qty,
             order_type="limit" if limit_price > 0 else "market", limit_price=limit_price,
+            effective_date=today,
             source="auto",
             reason=f"自动做T {label}（预测价位{level_text or '—'}）",
         )
@@ -428,7 +432,7 @@ class SimT0Trader:
         order = self._orders.place_order(
             account_id=account_id, user_id=user_id, symbol=record.symbol, side=close_side,
             quantity=qty, order_type="limit" if close_limit > 0 else "market",
-            limit_price=close_limit, source="auto",
+            limit_price=close_limit, effective_date=str(record.trade_date or ""), source="auto",
             reason=f"自动做T {label}（{why}）",
         )
         if order.get("status") != "filled":

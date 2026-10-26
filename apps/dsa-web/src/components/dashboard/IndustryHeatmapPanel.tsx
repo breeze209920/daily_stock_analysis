@@ -253,7 +253,7 @@ export const IndustryHeatmapPanel: React.FC<IndustryHeatmapPanelProps> = ({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
           <div className="flex items-center rounded-full border border-border/50 bg-elevated p-0.5">
             {([
               { key: 'force' as const, label: '势力图', Icon: Network },

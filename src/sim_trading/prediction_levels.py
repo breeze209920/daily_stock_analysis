@@ -26,6 +26,7 @@ import logging
 import os
 import threading
 import time
+from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,69 @@ def _positive(value: Any) -> Optional[float]:
     if result != result or result <= 0:  # NaN / 非正
         return None
     return result
+
+
+def _date_token(value: Any) -> Optional[str]:
+    """Normalize provider date/datetime values to an ISO trading date."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    token = str(value).strip()[:10]
+    try:
+        return date.fromisoformat(token).isoformat()
+    except ValueError:
+        return None
+
+
+def next_trading_date(anchor: Any, market: str = "cn") -> Optional[str]:
+    """Return the first trading day strictly after ``anchor``."""
+    token = _date_token(anchor)
+    if token is None:
+        return None
+    cursor = date.fromisoformat(token)
+    try:
+        from src.core.trading_calendar import is_market_open
+
+        for _ in range(14):
+            cursor += timedelta(days=1)
+            if is_market_open(market, cursor):
+                return cursor.isoformat()
+    except Exception:  # noqa: BLE001 - calendar failure falls back to weekdays
+        cursor = date.fromisoformat(token)
+        for _ in range(14):
+            cursor += timedelta(days=1)
+            if cursor.weekday() < 5:
+                return cursor.isoformat()
+    return None
+
+
+def _forecast_ohlc(summary: dict[str, Any]) -> Optional[dict[str, float]]:
+    """Validate the complete predicted bar before any level can reach execution."""
+    values = {
+        field: _positive(summary.get(f"next_day_{field}"))
+        for field in ("open", "high", "low", "close")
+    }
+    if any(value is None for value in values.values()):
+        return None
+    open_price = float(values["open"])
+    high = float(values["high"])
+    low = float(values["low"])
+    close = float(values["close"])
+    if (
+        high < max(open_price, close)
+        or low > min(open_price, close)
+        or high < low
+    ):
+        return None
+    return {
+        "open": open_price,
+        "high": high,
+        "low": low,
+        "close": close,
+    }
 
 
 def fetch_levels(symbol: str, *, use_cache: bool = True) -> Optional[dict[str, Any]]:
@@ -108,18 +172,28 @@ def _fetch_from_forecast(code: str) -> Optional[dict[str, Any]]:
         return None
 
     summary = result.get("summary") or {}
-    low = _positive(summary.get("next_day_low"))
-    high = _positive(summary.get("next_day_high"))
-    if low is None or high is None or high < low:
+    ohlc = _forecast_ohlc(summary)
+    if ohlc is None:
         return None
-    base_close = _positive(summary.get("next_day_close")) or _positive(summary.get("last_close"))
+    as_of_date = _date_token(result.get("as_of_date") or summary.get("as_of_date"))
+    target_date = _date_token(result.get("next_trading_date") or summary.get("target_date"))
+    if target_date is None and as_of_date is not None:
+        target_date = next_trading_date(as_of_date)
+    if target_date is None:
+        return None
+    if as_of_date is not None and target_date <= as_of_date:
+        return None
+    base_close = ohlc["close"]
     freshness = summary.get("data_freshness") or {}
     return {
-        "low": round(low, 3),
-        "high": round(high, 3),
-        "base_close": round(base_close, 3) if base_close else None,
-        "target_date": result.get("next_trading_date"),
-        "as_of_date": result.get("as_of_date"),
+        "open": round(ohlc["open"], 3),
+        "high": round(ohlc["high"], 3),
+        "low": round(ohlc["low"], 3),
+        "close": round(ohlc["close"], 3),
+        "base_close": round(base_close, 3),
+        "target_date": target_date,
+        "as_of_date": as_of_date,
+        "predicted_at": result.get("generated_at"),
         "market_phase": freshness.get("market_phase"),
         # 降级（锚点过期）时不参与成交决策：那组高低点本身就是错口径
         "degraded": bool(freshness.get("intraday_degraded")),

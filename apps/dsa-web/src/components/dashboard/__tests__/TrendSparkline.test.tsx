@@ -44,7 +44,7 @@ describe('TrendSparkline', () => {
     expect(screen.getByText('-')).toBeInTheDocument();
   });
 
-  it('renders chart with last 30 close values', () => {
+  it('renders the lightweight SVG sparkline with the latest closes', () => {
     swrState.isLoading = false;
     swrState.error = undefined;
     const bars = Array.from({ length: 40 }, (_, i) => ({ date: `d${i}`, close: 100 + i }));
@@ -54,9 +54,8 @@ describe('TrendSparkline', () => {
       generatedAt: 'x',
     };
     const { container } = render(<TrendSparkline stockCode="600519" />);
-    expect(screen.getByTestId('line-chart')).toBeInTheDocument();
-    expect(screen.getByTestId('line')).toBeInTheDocument();
-    expect(screen.getByTestId('y-axis')).toBeInTheDocument();
-    expect(container.querySelector('svg')).toBeNull();
+    expect(screen.getByRole('img', { name: '近 30 日走势' })).toBeInTheDocument();
+    expect(container.querySelector('polyline')).not.toBeNull();
+    expect(screen.queryByTestId('line-chart')).not.toBeInTheDocument();
   });
 });

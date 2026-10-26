@@ -294,6 +294,10 @@ class LLMService:
         """带重试的调用"""
         import asyncio
 
+        # 惰性导入：llm_manager 会拉起 settings / litellm backend，
+        # 放到模块顶层会与 legacy_llm 的初始化顺序互相牵扯。
+        from src.agent_core.managers.llm_manager import is_non_retryable_llm_error
+
         last_error = None
 
         for attempt in range(self._max_retries):
@@ -301,6 +305,11 @@ class LLMService:
                 return await func(**kwargs)
             except Exception as e:
                 last_error = e
+
+                # 欠费/鉴权类错误重试必然同样失败，直接抛出交给上层熔断
+                if is_non_retryable_llm_error(e):
+                    logger.error(f"LLM call failed with non-retryable error, aborting retries: {e}")
+                    break
 
                 if attempt < self._max_retries - 1:
                     wait_time = 2 ** attempt  # 指数退避

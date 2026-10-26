@@ -441,6 +441,52 @@ def _snap_pred_frame_to_tick(
     return work
 
 
+def _cap_close_band(
+    point_close: float,
+    upper: float,
+    lower: float,
+    upper_95: float,
+    lower_95: float,
+    *,
+    wick_high: Optional[float] = None,
+    wick_low: Optional[float] = None,
+    max_width_pct: float = 12.0,
+) -> tuple[float, float, float, float]:
+    """Keep a close band executable without widening beyond the predicted bar.
+
+    Confidence intervals describe uncertainty, not tradable intraday extremes.
+    When a forecast OHLC bar is available, the close band may never extend past
+    that bar's wick; a final width cap prevents a 20% uncertainty interval from
+    being mistaken for a same-day execution range.
+    """
+    try:
+        point = float(point_close)
+        values = [float(upper), float(lower), float(upper_95), float(lower_95)]
+    except (TypeError, ValueError):
+        return upper, lower, upper_95, lower_95
+    if point <= 0 or not np.isfinite(point) or any(not np.isfinite(v) for v in values):
+        return upper, lower, upper_95, lower_95
+
+    capped_upper, capped_lower, capped_upper_95, capped_lower_95 = values
+    if wick_high is None and wick_low is None:
+        return values[0], values[1], values[2], values[3]
+    if wick_high is not None and np.isfinite(float(wick_high)):
+        capped_upper = max(point, min(capped_upper, float(wick_high)))
+    if wick_low is not None and np.isfinite(float(wick_low)):
+        capped_lower = min(point, max(capped_lower, float(wick_low)))
+
+    half_width = point * max(0.0, float(max_width_pct)) / 200.0
+    capped_upper = max(point, min(capped_upper, point + half_width))
+    capped_lower = min(point, max(capped_lower, point - half_width))
+
+    return (
+        capped_upper,
+        capped_lower,
+        max(capped_upper_95, capped_upper),
+        min(capped_lower_95, capped_lower),
+    )
+
+
 # ⚠️ 重要（勿删）：路径校准（按技术共识收缩整条路径）是旧展示口径的第一层。
 # 融合方案不会删除它：保留用于对照、回测归因与回滚。
 def _seed_prediction_rng(*parts: Any) -> int:
@@ -749,17 +795,26 @@ def _format_historical_data(df: pd.DataFrame) -> List[Dict[str, Any]]:
 
     2026-10-15 从 ``forecast_klines`` 抽出：这是一个纯映射步骤，和「取数 / 推理 / 校准」
     混在同一个函数里会让人以为它有什么副作用，其实只是 ``df`` → ``list[dict]``。
+
+    2026-10-24：``df.iterrows()`` 换成 ``itertuples``。iterrows 每行都要构造一个
+    Series（线上实测单只引擎预测里这一步约占 1/3 CPU），5.4k 只夜间批量被它吃掉
+    十几分钟；映射口径（日期格式、四位小数、volume 缺省 0）保持不变。
     """
+    volume_values = df["volume"].tolist() if "volume" in df.columns else [0.0] * len(df)
     return [
         {
-            "date":   row["timestamps"].strftime("%Y-%m-%d"),
-            "open":   round(float(row["open"]),   4),
-            "high":   round(float(row["high"]),   4),
-            "low":    round(float(row["low"]),    4),
-            "close":  round(float(row["close"]),  4),
-            "volume": round(float(row.get("volume") or 0), 2),
+            "date":   ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)[:10],
+            "open":   round(float(open_value),   4),
+            "high":   round(float(high_value),   4),
+            "low":    round(float(low_value),    4),
+            "close":  round(float(close_value),  4),
+            "volume": round(float(volume_value or 0), 2),
         }
-        for _, row in df.iterrows()
+        for (ts, open_value, high_value, low_value, close_value), volume_value
+        in zip(
+            df[["timestamps", "open", "high", "low", "close"]].itertuples(index=False, name=None),
+            volume_values,
+        )
     ]
 
 
@@ -1435,6 +1490,15 @@ def _build_next_day_forecast(
         samples_close=(samples_close[:, 0] if sample_count else None),
         width_multiplier=width_multiplier,
     )
+    upper, lower, _upper95, _lower95 = _cap_close_band(
+        next_close,
+        upper,
+        lower,
+        _upper95,
+        _lower95,
+        wick_high=next_high,
+        wick_low=next_low,
+    )
     lower, upper = clip_interval_to_price_limits(
         lower,
         upper,
@@ -1606,19 +1670,31 @@ def resolve_market_for_timestamps(stock_code: str) -> str:
         return "cn"
 
 
+def _resolve_warehouse_path():
+    """本地全市场日线仓库路径（支持 ``KRONOS_WAREHOUSE_PATH`` 指向离线快照）。"""
+    from pathlib import Path
+
+    override = os.environ.get("KRONOS_WAREHOUSE_PATH")
+    return Path(override) if override else Path(__file__).resolve().parents[3] / "data" / "warehouse.duckdb"
+
+
+#: 仓库历史列（单只与批量必须完全一致，否则注入路径会悄悄改变下游口径）
+_WAREHOUSE_HISTORY_SQL_COLUMNS = (
+    "open, high, low, close, volume, amount, pct_chg, "
+    "ma5, ma10, ma20, volume_ratio, turnover_rate"
+)
+
+
 def _load_warehouse_history(stock_code: str) -> Optional[pd.DataFrame]:
     """Load one stock's daily history from the local full-market warehouse."""
     try:
-        from pathlib import Path
-
         from data_provider.base import normalize_stock_code
 
         # 允许离线长任务指向仓库快照（KRONOS_WAREHOUSE_PATH）。
         # 盘后增量刷新（runtime_scheduler，默认 15:35）会独占写锁，与这里的 read_only
         # 打开冲突，使整批股票被静默跳过——2026-10-07 实测 180 只里 156 只因此失败，
         # 且残缺结果仍被判为 active。未设置该环境变量时行为完全不变。
-        override = os.environ.get("KRONOS_WAREHOUSE_PATH")
-        warehouse_path = Path(override) if override else Path(__file__).resolve().parents[3] / "data" / "warehouse.duckdb"
+        warehouse_path = _resolve_warehouse_path()
         if not warehouse_path.is_file():
             return None
 
@@ -1627,9 +1703,8 @@ def _load_warehouse_history(stock_code: str) -> Optional[pd.DataFrame]:
         connection = open_duckdb_readonly(str(warehouse_path))
         try:
             frame = connection.execute(
-                """
-                SELECT trade_date AS date, open, high, low, close, volume, amount, pct_chg,
-                       ma5, ma10, ma20, volume_ratio, turnover_rate
+                f"""
+                SELECT trade_date AS date, {_WAREHOUSE_HISTORY_SQL_COLUMNS}
                 FROM daily_bars
                 WHERE code = ?
                 ORDER BY trade_date
@@ -1642,6 +1717,56 @@ def _load_warehouse_history(stock_code: str) -> Optional[pd.DataFrame]:
     except Exception as exc:  # noqa: BLE001 - warehouse is an optional local fallback
         logger.warning("[Kronos] 仓库历史补齐失败 %s: %s", stock_code, exc)
         return None
+
+
+def load_warehouse_history_bulk(stock_codes: Any) -> Dict[str, pd.DataFrame]:
+    """批量读取多只股票的仓库日线（一次查询），供盘后全量预测复用。
+
+    为什么：``_load_warehouse_history`` 每只开一次 DuckDB 读连接、单独查一次，
+    线上实测 45–93ms/只，全市场 5.4k 只要 4–8 CPU·分钟。改成按批 ``code IN (...)``
+    一次扫描后，1000 只实测 0.6s（≈0.6ms/只）。
+
+    列与单只读取完全一致；返回 ``{code: DataFrame(date, open, ...)}``，
+    空结果/异常一律返回 ``{}``（调用方回退到单只读取，行为不变）。
+    """
+    try:
+        from data_provider.base import normalize_stock_code
+
+        codes = []
+        seen = set()
+        for raw in stock_codes or []:
+            code = normalize_stock_code(str(raw or ""))
+            if code and code not in seen:
+                seen.add(code)
+                codes.append(code)
+        if not codes:
+            return {}
+        warehouse_path = _resolve_warehouse_path()
+        if not warehouse_path.is_file():
+            return {}
+        placeholders = ",".join("?" for _ in codes)
+        connection = open_duckdb_readonly(str(warehouse_path))
+        try:
+            frame = connection.execute(
+                f"""
+                SELECT code, trade_date AS date, {_WAREHOUSE_HISTORY_SQL_COLUMNS}
+                FROM daily_bars
+                WHERE code IN ({placeholders})
+                ORDER BY code, trade_date
+                """,
+                codes,
+            ).df()
+        finally:
+            connection.close()
+        if frame is None or frame.empty:
+            return {}
+        return {
+            str(code): group.drop(columns=["code"]).reset_index(drop=True)
+            for code, group in frame.groupby("code", sort=False)
+        }
+    except Exception as exc:  # noqa: BLE001 - 批量预取失败即回退单只读取
+        logger.warning("[Kronos] 批量读取仓库历史失败（回退单只读取）: %s", exc)
+        return {}
 
 
 def _env_truthy(name: str) -> bool:
@@ -1795,6 +1920,7 @@ def _prepare_history_df(
     lookback: int,
     manager: Optional[Any] = None,
     require_intraday: bool = False,
+    preset_df: Optional[pd.DataFrame] = None,
 ) -> tuple[Optional[pd.DataFrame], str]:
     """
     获取并预处理历史日 K 线，返回 (清洗后的 DataFrame, 数据源名)。
@@ -1808,13 +1934,16 @@ def _prepare_history_df(
     ``require_intraday=True``：预测路径专用。交易时段内要求数据覆盖到今日，
     从而绕过仓库捷径、走联网分支拿到注入的当日实时 bar（见
     ``_warehouse_history_is_fresh``）。验证/回放路径保持默认 False。
+
+    ``preset_df``：盘后全量批量的「同批预取」注入。命中时跳过单只 DuckDB 查询，
+    但**仍然走 freshness 判定**——不新鲜时照旧回退联网/实时注入，语义不变。
     """
     if manager is None:
         from data_provider.base import DataFetcherManager  # noqa: PLC0415
 
         manager = DataFetcherManager()
 
-    warehouse_df = _load_warehouse_history(stock_code)
+    warehouse_df = preset_df if preset_df is not None else _load_warehouse_history(stock_code)
     if _warehouse_history_is_fresh(
         warehouse_df, stock_code=stock_code, min_rows=20, require_intraday=require_intraday
     ):

@@ -1,12 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Sparkles, Target } from 'lucide-react';
 import { useKLineExplore } from '../../hooks/useKLineExplore';
 import { useT0Store } from '../../stores/t0Store';
-import { StockLockActionModal } from '../lockedStocks/StockLockActionModal';
 import { ALL_KLINE_PERIODS, KLINE_PERIOD_LABELS } from '../../utils/klineChartShared';
 import { Drawer, Loading } from '../common';
-import { PredictionPanel } from '../common/PredictionPanel';
-import { MultiPeriodKLineChart } from './MultiPeriodKLineChart';
+
+const MultiPeriodKLineChart = React.lazy(() =>
+  import('./MultiPeriodKLineChart').then((module) => ({
+    default: module.MultiPeriodKLineChart,
+  })));
+
+const PredictionPanel = React.lazy(() =>
+  import('../common/PredictionPanel').then((module) => ({
+    default: module.PredictionPanel,
+  })));
+
+const StockLockActionModal = React.lazy(() =>
+  import('../lockedStocks/StockLockActionModal').then((module) => ({
+    default: module.StockLockActionModal,
+  })));
 
 interface StockKLineDrawerProps {
   isOpen: boolean;
@@ -95,26 +107,51 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
           )}
         </div>
 
-        <div style={{ height: chartBoxHeight }} className="relative">
+        {/*
+          这里用 minHeight 而不是 height：MultiPeriodKLineChart 是 flex 纵向堆叠
+          （主图 + 成交量 + MACD/RSI/KDJ + 做T面板），固定高度会让子元素溢出容器，
+          把下面的「未来预测 · 做T计划」折叠头盖住（实测点击处 elementFromPoint 命中
+          canvas，折叠区永远打不开）。改为最小高度后由内容撑开，后续区块回到正常文档流。
+        */}
+        <div style={{ minHeight: chartBoxHeight }} className="relative">
           {loading && periods.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-3">
+            <div
+              style={{ minHeight: chartBoxHeight }}
+              className="flex flex-col items-center justify-center gap-3"
+            >
               <Loading />
               <span className="text-sm text-secondary-text">正在加载 K 线数据...</span>
             </div>
           ) : error ? (
-            <div className="flex h-full items-center justify-center text-red-500">{error}</div>
+            <div
+              style={{ minHeight: chartBoxHeight }}
+              className="flex items-center justify-center text-red-500"
+            >
+              {error}
+            </div>
           ) : periods.length > 0 ? (
             <>
-              <MultiPeriodKLineChart
-                stockCode={stockCode!}
-                stockName={stockName || undefined}
-                periods={periods}
-                activePeriod={activePeriod}
-                height={Math.max(220, chartBoxHeight - 40)}
-                chip={chip}
-                latestAction={latestAction}
-                costPrice={costPrice}
-              />
+              <Suspense
+                fallback={(
+                  <div
+                    style={{ minHeight: chartBoxHeight }}
+                    className="flex items-center justify-center"
+                  >
+                    <Loading />
+                  </div>
+                )}
+              >
+                <MultiPeriodKLineChart
+                  stockCode={stockCode!}
+                  stockName={stockName || undefined}
+                  periods={periods}
+                  activePeriod={activePeriod}
+                  height={Math.max(220, chartBoxHeight - 40)}
+                  chip={chip}
+                  latestAction={latestAction}
+                  costPrice={costPrice}
+                />
+              </Suspense>
               {loading && !activePeriodLoaded ? (
                 <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-background/75 backdrop-blur-sm">
                   <div className="flex flex-col items-center gap-2">
@@ -127,7 +164,12 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
               ) : null}
             </>
           ) : (
-            <div className="flex h-full items-center justify-center text-muted-text">暂无 K 线数据</div>
+            <div
+              style={{ minHeight: chartBoxHeight }}
+              className="flex items-center justify-center text-muted-text"
+            >
+              暂无 K 线数据
+            </div>
           )}
         </div>
 
@@ -151,21 +193,27 @@ export const StockKLineDrawer: React.FC<StockKLineDrawerProps> = ({
             </button>
             {showForecast && (
               <div className="border-t border-primary/15 px-2 py-3 sm:px-3">
-                <PredictionPanel stockCode={stockCode} />
+                <Suspense fallback={<div className="h-20 animate-pulse rounded-lg bg-background/60" />}>
+                  <PredictionPanel stockCode={stockCode} />
+                </Suspense>
               </div>
             )}
           </div>
         )}
       </div>
 
-      <StockLockActionModal
-        visible={lockModalVisible && !!stockCode}
-        stockCode={stockCode || ''}
-        stockName={stockName || resolvedName || stockCode || ''}
-        currentPrice={null}
-        onClose={() => setLockModalVisible(false)}
-        onChanged={() => undefined}
-      />
+      {lockModalVisible && stockCode ? (
+        <Suspense fallback={null}>
+          <StockLockActionModal
+            visible
+            stockCode={stockCode}
+            stockName={stockName || resolvedName || stockCode}
+            currentPrice={null}
+            onClose={() => setLockModalVisible(false)}
+            onChanged={() => undefined}
+          />
+        </Suspense>
+      ) : null}
     </Drawer>
   );
 };

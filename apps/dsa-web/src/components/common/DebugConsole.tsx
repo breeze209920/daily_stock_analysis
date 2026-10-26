@@ -7,11 +7,23 @@ type LogEntry = {
 };
 
 export const DebugConsole: React.FC = () => {
+  const [enabled, setEnabled] = useState(() => {
+    if (import.meta.env.DEV) return true;
+    if (typeof window === 'undefined') return false;
+    try {
+      return new URLSearchParams(window.location.search).get('debugConsole') === '1'
+        || window.localStorage.getItem('dsa:debug-console') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [isOpen, setIsOpen] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!enabled) return undefined;
+
     const originalLog = console.log;
     const originalWarn = console.warn;
     const originalError = console.error;
@@ -73,10 +85,13 @@ export const DebugConsole: React.FC = () => {
       window.removeEventListener('error', handleWindowError);
       window.removeEventListener('unhandledrejection', handleUnhandledRejection);
     };
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
-    const handleToggle = () => setIsOpen(prev => !prev);
+    const handleToggle = () => {
+      setEnabled(true);
+      setIsOpen(true);
+    };
     window.addEventListener('toggle-debug-console', handleToggle);
     return () => window.removeEventListener('toggle-debug-console', handleToggle);
   }, []);
@@ -86,6 +101,8 @@ export const DebugConsole: React.FC = () => {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [logs, isOpen]);
+
+  if (!enabled) return null;
 
   return (
     <>

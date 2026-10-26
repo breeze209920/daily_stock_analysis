@@ -85,6 +85,26 @@ describe('AuthContext', () => {
     expect(resetDashboardMock).not.toHaveBeenCalled();
   });
 
+  it('finishes platform auth without waiting for the legacy status endpoint', async () => {
+    getStatusMock.mockReturnValue(new Promise(() => undefined));
+    platformAuthStatusMock.mockResolvedValue({
+      enabled: true,
+      bootstrap_required: false,
+      authenticated: false,
+      machine_code: 'STOCK-AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-FFFFFF',
+      account_machine_code: '',
+      user: null,
+      access: null,
+    });
+
+    const { result } = renderProvider();
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.authEnabled).toBe(true);
+    expect(result.current.loggedIn).toBe(false);
+    expect(getStatusMock).toHaveBeenCalledTimes(1);
+  });
+
   it('resets the dashboard when auth is enabled but not logged in', async () => {
     getStatusMock.mockResolvedValue({
       authEnabled: true,
@@ -99,8 +119,9 @@ describe('AuthContext', () => {
     expect(result.current.loggedIn).toBe(false);
   });
 
-  it('adopts the account machine code across browsers', async () => {
+  it('keeps the browser device code separate from the account license code', async () => {
     const accountMachine = 'STOCK-111111-222222-333333-444444-555555-666666';
+    const deviceMachine = 'STOCK-AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-FFFFFF';
     getStatusMock.mockResolvedValue({
       authEnabled: false,
       loggedIn: false,
@@ -110,7 +131,7 @@ describe('AuthContext', () => {
       enabled: true,
       bootstrap_required: false,
       authenticated: true,
-      machine_code: 'STOCK-AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-FFFFFF',
+      machine_code: deviceMachine,
       account_machine_code: accountMachine,
       user: { id: 1, username: 'breeze', role: 'viewer', status: 'active' },
       access: { access_type: 'licensed', label: '注册版', is_permanent: false, plan: 'Professional' },
@@ -119,8 +140,34 @@ describe('AuthContext', () => {
     const { result } = renderProvider();
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    expect(result.current.machineCode).toBe(accountMachine);
-    expect(window.localStorage.getItem('dsa:device-machine-code')).toBe(accountMachine);
+    expect(result.current.machineCode).toBe(deviceMachine);
+    expect(window.localStorage.getItem('dsa:device-machine-code')).not.toBe(accountMachine);
+  });
+
+  it('rotates a legacy server-wide device code after authentication', async () => {
+    const sharedCode = 'STOCK-3DC06B-6D11C2-E7FFB7-CFC717-51CEB4-DC814B';
+    window.localStorage.setItem('dsa:device-machine-code', sharedCode);
+    getStatusMock.mockResolvedValue({
+      authEnabled: false,
+      loggedIn: false,
+      setupState: 'no_password',
+    });
+    platformAuthStatusMock.mockResolvedValue({
+      enabled: true,
+      bootstrap_required: false,
+      authenticated: true,
+      machine_code: sharedCode,
+      account_machine_code: 'STOCK-111111-222222-333333-444444-555555-666666',
+      device_code_requires_rotation: true,
+      user: { id: 7, username: 'w827700796', role: 'viewer', status: 'active' },
+      access: null,
+    });
+
+    const { result } = renderProvider();
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.machineCode).not.toBe(sharedCode);
+    expect(window.localStorage.getItem('dsa:device-machine-code')).not.toBe(sharedCode);
   });
 
   it('surfaces load errors and resets to no-password state', async () => {

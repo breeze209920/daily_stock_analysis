@@ -75,6 +75,14 @@ const setupRetryLoop = (code = 'ERR_NETWORK', message = 'network error') => {
   });
 };
 
+/** 网关类错误的重试链：每次重试都再拿到同样的 5xx */
+const setupGatewayRetryLoop = (status: number) => {
+  requestMock.mockImplementation((cfg: Record<string, unknown>) => {
+    const err = makeError({ message: String(status), response: { status, data: {} }, config: cfg });
+    return onRejected(err);
+  });
+};
+
 describe('apiClient interceptors', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -295,10 +303,39 @@ describe('apiClient interceptors', () => {
     expect(showAlertMock).toHaveBeenCalledWith('payment_required');
   });
 
-  it('shows gateway_error with retry callback on 503', async () => {
-    const err = makeError({ message: '503', response: { status: 503, data: {} }, config: { url: '/g' } });
+  it('auto-retries gateway 502/503/504, then alerts once', async () => {
+    vi.useFakeTimers();
+    try {
+      setupGatewayRetryLoop(503);
+      const err = makeError({ message: '503', response: { status: 503, data: {} }, config: { url: '/g', method: 'get' } });
+      // 立即挂接处理器，避免重试链上的 rejection 在计时器推进期间成为未处理拒绝
+      const rejection = onRejected(err).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      // 网关重试间隔：1s + 3s
+      await vi.advanceTimersByTimeAsync(1000 + 3000);
+      const finalError = await rejection;
+      expect(finalError).toBeDefined();
+      expect(requestMock).toHaveBeenCalledTimes(2);
+      expect(showAlertMock).toHaveBeenCalledWith('gateway_error', expect.any(Function));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not retry non-idempotent requests on gateway errors', async () => {
+    const err = makeError({ message: '502', response: { status: 502, data: {} }, config: { url: '/g', method: 'post' } });
     await expect(onRejected(err)).rejects.toBe(err);
+    expect(requestMock).not.toHaveBeenCalled();
     expect(showAlertMock).toHaveBeenCalledWith('gateway_error', expect.any(Function));
+  });
+
+  it('does not repeat the gateway alert when one is already on screen', async () => {
+    setAlertType('gateway_error');
+    const err = makeError({ message: '504', response: { status: 504, data: {} }, config: { url: '/g', method: 'get', __retryCount: 2 } });
+    await expect(onRejected(err)).rejects.toBe(err);
+    expect(showAlertMock).not.toHaveBeenCalled();
   });
 
   it('rejects 500 errors without alert but attaches parsed error', async () => {

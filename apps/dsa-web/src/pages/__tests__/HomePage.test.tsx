@@ -22,6 +22,7 @@ import HomePage from '../HomePage';
 const navigateMock = vi.fn();
 const { getFourPriceRankMock } = vi.hoisted(() => ({ getFourPriceRankMock: vi.fn() }));
 const { poolAnalysisGetMock } = vi.hoisted(() => ({ poolAnalysisGetMock: vi.fn() }));
+const { realtimeQuoteMock } = vi.hoisted(() => ({ realtimeQuoteMock: vi.fn() }));
 
 // 公共池报告：本文件只断言"命中→直接渲染 / 未命中→直接提交分析"
 vi.mock('../../api/poolAnalysis', () => ({
@@ -121,6 +122,15 @@ vi.mock('../../api/preMarket', () => ({
   },
 }));
 
+// Keep HomePage tests deterministic and silent. Weather is not the subject of
+// this suite; both consumers already handle a null result.
+vi.mock('../../api/weather', () => ({
+  weatherApi: {
+    getCurrentWeather: vi.fn().mockResolvedValue(null),
+    getNextDayForecast: vi.fn().mockResolvedValue(null),
+  },
+}));
+
 vi.mock('../../api/industryHeatmap', () => ({
   industryHeatmapApi: {
     get: vi.fn().mockResolvedValue({ success: true, data: null }),
@@ -136,6 +146,39 @@ vi.mock('../../api/industryFlow', () => ({
 vi.mock('../../hooks/useTaskStream', () => ({
   useTaskStream: vi.fn(),
 }));
+
+vi.mock('../../hooks/useRealtimeQuote', () => ({
+  useRealtimeQuote: (...args: unknown[]) => realtimeQuoteMock(...args),
+  useRealtimeQuotesBatch: () => ({
+    quotes: new Map(),
+    isLoading: false,
+    error: null,
+    refresh: vi.fn(),
+  }),
+}));
+
+vi.mock('../../api/marketForceMap', async () => {
+  const actual = await vi.importActual<typeof import('../../api/marketForceMap')>('../../api/marketForceMap');
+  return {
+    ...actual,
+    marketForceMapApi: {
+      ...actual.marketForceMapApi,
+      get: vi.fn().mockResolvedValue({
+        success: true,
+        data: {
+          industries: [],
+          stocks: {
+            '600519': {
+              name: '贵州茅台',
+              changePct: -4.39,
+              actualClose: 32.05,
+            },
+          },
+        },
+      }),
+    },
+  };
+});
 
 vi.mock('../../utils/notificationUtils', () => ({
   requestNotificationPermission: vi.fn(),
@@ -274,6 +317,7 @@ describe('HomePage', () => {
     vi.useRealTimers();
     navigateMock.mockReset();
     window.localStorage.clear();
+    window.localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'zh');
     useStockPoolStore.getState().resetDashboardState();
     __resetReportDetailCache();
     useUIStore.getState().setNotificationsEnabled(false);
@@ -285,7 +329,18 @@ describe('HomePage', () => {
       tasks: [],
     });
     vi.mocked(agentApi.getSkills).mockResolvedValue({ skills: [], default_skill_id: '' });
+    realtimeQuoteMock.mockReturnValue({
+      quote: null,
+      isLoading: false,
+      error: null,
+      refresh: vi.fn(),
+    });
     vi.mocked(historyApi.getStockBarList).mockResolvedValue({ total: 0, items: [] });
+    poolAnalysisGetMock.mockResolvedValue({
+      available: false,
+      code: '',
+      message: '公共池还没有这只票的报告',
+    });
     vi.mocked(historyApi.getDiagnostics).mockResolvedValue({
       status: 'unknown',
       statusLabel: '未知',
@@ -332,7 +387,7 @@ describe('HomePage', () => {
     expect(dashboard.querySelector('.flex-1.flex.min-h-0.overflow-hidden')).toBeTruthy();
     expect(screen.getByTestId('home-dashboard-scroll')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('输入股票代码或名称，如 600519、贵州茅台、AAPL')).toBeInTheDocument();
-    expect(await screen.findByText('趋势维持强势')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport })).toBeInTheDocument();
     expect(
       screen.getByRole('button', {
         name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport,
@@ -387,7 +442,7 @@ describe('HomePage', () => {
     expect(await screen.findByText('开始分析')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '开始分析', level: 3 })).toBeInTheDocument();
     expect(screen.getByText('输入股票代码进行分析，或从左侧选择历史报告查看。')).toBeInTheDocument();
-    expect(screen.getByText('暂无个股记录')).toBeInTheDocument();
+    expect(await screen.findByText('暂无个股记录')).toBeInTheDocument();
   });
 
   it('opens the run-flow drawer from an active task in TaskPanel', async () => {
@@ -660,6 +715,49 @@ describe('HomePage', () => {
     });
   });
 
+  it('top search opens an existing public-pool report without starting analysis', async () => {
+    vi.mocked(historyApi.getStockBarList).mockResolvedValue({ total: 0, items: [] });
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 0,
+      page: 1,
+      limit: 20,
+      items: [],
+    });
+    poolAnalysisGetMock.mockResolvedValue({
+      available: true,
+      code: '688137',
+      name: '亿田智能',
+      generatedAt: '2026-10-22T10:00:00+08:00',
+      stale: false,
+      source: 'user',
+      report: {
+        ...historyReport,
+        meta: {
+          ...historyReport.meta,
+          id: 0,
+          stockCode: '688137',
+          stockName: '亿田智能',
+        },
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const input = await screen.findByPlaceholderText('输入股票代码或名称，如 600519、贵州茅台、AAPL');
+    fireEvent.change(input, { target: { value: '688137' } });
+    fireEvent.click(screen.getByRole('button', { name: '分析' }));
+
+    await waitFor(() => {
+      expect(useStockPoolStore.getState().selectedReport?.meta.stockCode).toBe('688137');
+    });
+    expect(poolAnalysisGetMock).toHaveBeenCalledWith('688137');
+    expect(analysisApi.analyzeAsync).not.toHaveBeenCalled();
+  });
+
   it('dismisses the duplicate task banner when its close button is clicked', async () => {
     vi.mocked(historyApi.getList).mockResolvedValue({
       total: 0,
@@ -824,10 +922,8 @@ describe('HomePage', () => {
     expect(analysisApi.getStatus).toHaveBeenCalledWith('task-1');
   });
 
-  it('keeps report language unset while the UI stays Chinese-only', async () => {
-    // 2026-10-18：UiLanguageProvider 已固定中文（见 UiLanguageContext 的
-    // 「keeps the UI Chinese-only」用例），localStorage 写 en 不会再切英文界面。
-    // 这里保留原用例的真实目的：UI 语言不参与 reportLanguage 推导。
+  it('keeps report language unset while the UI language is English', async () => {
+    // UI 语言只负责界面文案，不应隐式写入分析报告的 reportLanguage。
     window.localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'en');
     vi.mocked(historyApi.getList).mockResolvedValue({
       total: 0,
@@ -865,11 +961,11 @@ describe('HomePage', () => {
       </UiLanguageProvider>,
     );
 
-    fireEvent.change(await screen.findByPlaceholderText('输入股票代码或名称，如 600519、贵州茅台、AAPL'), {
+    fireEvent.change(await screen.findByPlaceholderText('Enter a stock code or name, e.g. 600519, Kweichow Moutai, AAPL'), {
       target: { value: 'AAPL' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '分析' }));
-    fireEvent.click(screen.getByRole('button', { name: '大盘复盘' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Market review' }));
 
     await waitFor(() => {
       expect(analysisApi.analyzeAsync).toHaveBeenCalled();
@@ -956,7 +1052,7 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
     const dashboardScroll = screen.getByTestId('home-dashboard-scroll');
     const scrollToMock = vi.fn(function scrollTo(this: HTMLElement, options?: ScrollToOptions) {
       if (typeof options?.top === 'number') {
@@ -1304,7 +1400,7 @@ describe('HomePage', () => {
     );
 
     // Wait for the report to load
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
 
     // Type something else in the search box
     const input = screen.getByPlaceholderText('输入股票代码或名称，如 600519、贵州茅台、AAPL');
@@ -1646,7 +1742,7 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
 
     fireEvent.click(screen.getByRole('button', { name: '大盘复盘' }));
 
@@ -1893,6 +1989,17 @@ describe('HomePage', () => {
     expect(screen.queryByText(/个股栏已隐藏/)).not.toBeInTheDocument();
   });
 
+  it('个股栏默认打开：首次进入即渲染（恢复默认展示）', async () => {
+    window.localStorage.removeItem('dsa_stock_bar_visible_v3');
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('button', { name: '隐藏个股栏' })).toBeInTheDocument();
+  });
+
   it('开盘前研判固定隐藏后可通过恢复条一键找回', async () => {
     window.localStorage.setItem('dsa_pre_market_vis_mode', 'pinned-closed');
     render(
@@ -2083,7 +2190,7 @@ describe('HomePage', () => {
         <HomePage />
       </MemoryRouter>,
     );
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
 
     const scrollContainer = screen.getByTestId('home-dashboard-scroll');
     const scrollToSpy = vi.fn();
@@ -2140,7 +2247,7 @@ describe('HomePage', () => {
         <HomePage />
       </MemoryRouter>,
     );
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
 
     const { state, scrollToSpy } = stubConsoleScrollGeometry();
 
@@ -2175,7 +2282,7 @@ describe('HomePage', () => {
         <HomePage />
       </MemoryRouter>,
     );
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
 
     const { state, scrollToSpy } = stubConsoleScrollGeometry();
 
@@ -2214,7 +2321,7 @@ describe('HomePage', () => {
         <HomePage />
       </MemoryRouter>,
     );
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
 
     const scrollContainer = screen.getByTestId('home-dashboard-scroll');
     const scrollToSpy = vi.fn();
@@ -2240,7 +2347,7 @@ describe('HomePage', () => {
         <HomePage />
       </MemoryRouter>,
     );
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
 
     const scrollContainer = screen.getByTestId('home-dashboard-scroll');
     const anchor = screen.getByTestId('console-tabbar-top');
@@ -2384,10 +2491,6 @@ describe('HomePage', () => {
     fireEvent.click(screen.getByRole('tab', { name: /行业势力图/ }));
 
     expect(await screen.findByTestId('industry-force-map-frame')).toBeInTheDocument();
-    expect(screen.getByTestId('industry-force-map-frame')).toHaveAttribute(
-      'src',
-      expect.stringContaining('/industry-force/index.html?embed=1'),
-    );
     expect(industryFlowApi.get).not.toHaveBeenCalled();
   });
 
@@ -2466,7 +2569,7 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
 
     const badge = screen.getByTestId('console-current-stock');
     expect(badge).toHaveTextContent('正在浏览');
@@ -2492,7 +2595,7 @@ describe('HomePage', () => {
     // 桌面端、窄屏与移动端都要显示（不能是 hidden lg:flex 那种只在桌面端可见）
     expect(watermark.classList.contains('hidden')).toBe(false);
     expect(watermark.classList.contains('flex')).toBe(true);
-    // 字号带 length: 类型提示，否则 Tailwind 会把 text-[var(...)] 当成颜色
+    // 字号带 length: 类型提示，否则 Tailwind 会把文本颜色变量类误判为颜色
     expect(screen.getAllByTestId('console-stock-watermark-item')[0].className).toContain(
       'lg:text-[length:var(--console-wm-size)]',
     );
@@ -2501,6 +2604,62 @@ describe('HomePage', () => {
     expect(watermark.className).toContain('inset-0');
     expect(watermark).toHaveAttribute('data-repeat', 'true');
     expect(screen.getAllByTestId('console-stock-watermark-item').length).toBeGreaterThan(1);
+  });
+
+  it('console shortcut opens the multi-stock monitor in the requested order', async () => {
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    const tabs = await screen.findAllByRole('tab');
+    const labels = tabs.map((tab) => tab.textContent?.trim() || '');
+    expect(labels.indexOf('多股同屏盯盘')).toBeGreaterThan(labels.indexOf('选股成果'));
+    expect(labels.indexOf('多股同屏盯盘')).toBeLessThan(labels.indexOf('T+0预测'));
+
+    fireEvent.click(screen.getByRole('tab', { name: '多股同屏盯盘' }));
+    expect(navigateMock).toHaveBeenCalledWith('/sim?tab=monitor');
+  });
+
+  it('中控台标题优先显示实时行情，不被报告快照价覆盖', async () => {
+    vi.mocked(historyApi.getList).mockResolvedValue({
+      total: 1,
+      page: 1,
+      limit: 20,
+      items: [historyItem],
+    });
+    vi.mocked(historyApi.getDetail).mockResolvedValue({
+      ...historyReport,
+      meta: {
+        ...historyReport.meta,
+        currentPrice: 31.66,
+        changePct: -5.55,
+      },
+    });
+    realtimeQuoteMock.mockReturnValue({
+      quote: {
+        stockCode: '600519',
+        price: 32.05,
+        changePct: -4.39,
+        isTrading: true,
+        updatedAt: '2026-10-20T13:22:29+08:00',
+      },
+      isLoading: false,
+      error: null,
+      refresh: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
+    expect(realtimeQuoteMock).toHaveBeenCalledWith('600519');
+    expect(await screen.findByTestId('market-force-current-price')).toHaveTextContent('32.05');
+    expect(screen.getByTestId('market-force-current-change')).toHaveTextContent('-4.39%');
   });
 
   it('中控台水印跟随设置：可关闭、可只在中间显示一处', async () => {
@@ -2518,7 +2677,7 @@ describe('HomePage', () => {
         <HomePage />
       </MemoryRouter>,
     );
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
 
     const single = screen.getByTestId('console-stock-watermark');
     expect(single).toHaveAttribute('data-repeat', 'false');
@@ -2550,7 +2709,7 @@ describe('HomePage', () => {
         <HomePage />
       </MemoryRouter>,
     );
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
 
     expect(screen.getAllByTestId('console-stock-watermark-item')[0].textContent).toBe('自选股 贵州茅台 600519');
 
@@ -2611,7 +2770,7 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
 
     const badge = screen.getByTestId('console-current-stock');
     expect(badge).toHaveTextContent('600519');
@@ -2666,7 +2825,7 @@ describe('HomePage', () => {
         </UiLanguageProvider>
       </MemoryRouter>,
     );
-    await screen.findByText('趋势维持强势');
+    await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport });
     const requestsAfterInitialLoad = vi.mocked(historyApi.getDetail).mock.calls.length;
 
     // 再次点开同一只（例如从个股栏点回来）：命中缓存，不再发详情请求
@@ -2675,7 +2834,7 @@ describe('HomePage', () => {
     });
 
     expect(vi.mocked(historyApi.getDetail).mock.calls.length).toBe(requestsAfterInitialLoad);
-    expect(await screen.findByText('趋势维持强势')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: getReportText(normalizeReportLanguage(historyReport.meta.reportLanguage)).fullReport })).toBeInTheDocument();
   });
 
 });

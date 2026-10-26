@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 from datetime import date, datetime
 
-from src.agent_core.managers.data_source_manager import DataSourceManager
 from src.repositories.locked_stock_repo import LockedStockRepository
 from src.repositories.stock_repo import StockRepository
 
@@ -21,11 +20,17 @@ class LockedStockService:
         self,
         locked_stock_repo: LockedStockRepository,
         stock_repo: StockRepository,
-        data_manager: DataSourceManager = None,
+        data_manager: "DataSourceManager" = None,
     ):
         self.locked_stock_repo = locked_stock_repo
         self.stock_repo = stock_repo
-        self.data_manager = data_manager or DataSourceManager()
+        if data_manager is None:
+            # 延迟导入：DataSourceManager 会连带拉起整条 src.agent_core 链（约 2s），
+            # 而本服务只在真正处理锁定个股时才需要它。
+            from src.agent_core.managers.data_source_manager import DataSourceManager
+
+            data_manager = DataSourceManager()
+        self.data_manager = data_manager
 
     async def run_daily_reconciliation(self, record_date: date = None) -> int:
         """

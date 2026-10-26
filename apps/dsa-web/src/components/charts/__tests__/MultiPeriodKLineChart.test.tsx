@@ -339,6 +339,32 @@ describe('MultiPeriodKLineChart', () => {
     }
   });
 
+  it('乱序OHLC数据在进入图表前按时间升序排列，蜡烛与MA保持同一坐标', async () => {
+    const minuteBars: KLineBar[] = [
+      { date: '2026-06-01 09:32', open: 10.05, high: 10.1, low: 10.02, close: 10.08, volume: 1500, ma5: 10.02 },
+      { date: '2026-06-01 09:30', open: 9.98, high: 10.05, low: 9.94, close: 10.0, volume: 1000, ma5: 9.99 },
+      { date: '2026-06-01 09:31', open: 10.0, high: 10.08, low: 9.98, close: 10.05, volume: 2000, ma5: 10.0 },
+    ];
+    render(
+      <MultiPeriodKLineChart
+        stockCode="600519"
+        periods={[{ period: '5min', periodLabel: '5分', bars: minuteBars, isPartial: false }]}
+        activePeriod="5min"
+      />,
+    );
+    await flush();
+
+    const allSetData = seriesList.flatMap((s) => s.setData.mock.calls.map((c: any) => c[0]));
+    const candleData = allSetData.find(
+      (data: any) => Array.isArray(data) && data.length === 3 && typeof data[0]?.close === 'number',
+    );
+    const firstMaData = allSetData.find(
+      (data: any) => Array.isArray(data) && data.length === 3 && typeof data[0]?.value === 'number',
+    );
+    expect(candleData.map((bar: any) => bar.time)).toEqual([...candleData.map((bar: any) => bar.time)].sort((a: any, b: any) => a - b));
+    expect(firstMaData.map((bar: any) => bar.time)).toEqual(candleData.map((bar: any) => bar.time));
+  });
+
   it('成交量开关可隐藏/恢复副图', async () => {
     render(<MultiPeriodKLineChart stockCode="600519" periods={DAY_PERIODS} />);
     await flush();

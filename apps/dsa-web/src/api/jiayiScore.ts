@@ -65,6 +65,14 @@ export interface FourPriceRankItem {
   expectedClose: number | null;
   /** 预期涨跌幅（%）= (预测收盘 − 锚定价) / 锚定价 */
   expectedPct: number | null;
+  /** 预测开盘 / 最高 / 最低 / 收盘各自相对锚定价的涨幅（%） */
+  expectedOpenPct?: number | null;
+  expectedHighPct?: number | null;
+  expectedLowPct?: number | null;
+  expectedClosePct?: number | null;
+  /** 同日路径：预测收盘相对预测开盘 / 预测最低（%） */
+  openToClosePct?: number | null;
+  lowToClosePct?: number | null;
   open: number | null;
   high: number | null;
   low: number | null;
@@ -72,7 +80,7 @@ export interface FourPriceRankItem {
   amplitudePct: number | null;
   probUp: number | null;
   /**
-   * engine（确定性引擎档）/ kronos（面板档，实测 MAPE 4.9%、包住率 38%）/
+   * engine（确定性引擎档）/ kronos（面板档，近30日 close MAPE 4.98%、收盘区间包住率 72.7%）/
    * fallback（兜底档：没有全市场量化快照的次新/北交所票）/ None（台账未写档位）
    */
   engineTier: string | null;
@@ -87,7 +95,7 @@ export interface FourPriceRankItem {
 export type FourPriceSelfCheckLevel = 'ok' | 'warn' | 'fail';
 
 /** 档位过滤：all=全收（兜底档带徽标）；strict=只要引擎/面板两档 */
-export type FourPriceTier = 'all' | 'strict';
+export type FourPriceTier = 'all' | 'strict' | 'kronos';
 
 export interface FourPriceSelfCheckItem {
   key: string;
@@ -123,6 +131,14 @@ export interface FourPriceRank {
   cohortSize: number;
   /** 当前档位口径：all（全收）/ strict（已剔除兜底、未标档） */
   tier?: FourPriceTier | null;
+  /** 本次榜单的排序口径 */
+  basis?: FourPriceRankBasis | null;
+  /**
+   * 实际参与排名的只数（排除排序依据缺失的行，如缺预测开盘）。
+   *
+   * 与 `cohortSize` 的差值 = 该口径下无法排名（字段缺失）的只数，用于核对覆盖率。
+   */
+  rankedSize?: number | null;
   /** 该目标日里被 strict 口径排除掉的只数（兜底 + 未标档） */
   excludedFallback?: number | null;
   gainers: FourPriceRankItem[];
@@ -133,6 +149,8 @@ export interface FourPriceRank {
   selfCheck?: FourPriceSelfCheck | null;
 }
 
+export type FourPriceRankBasis = 'prev_close' | 'open_to_close';
+
 /**
  * 「四价强弱榜」：从生产台账里取四价最优涨幅 / 最差跌幅前 N。
  *
@@ -140,13 +158,19 @@ export interface FourPriceRank {
  * 每只票只取最新一次写入；默认取台账最新目标日，可显式传 targetDate 回看。
  */
 export const getFourPriceRank = async (
-  params: { targetDate?: string; limit?: number; tier?: FourPriceTier } = {},
+  params: {
+    targetDate?: string;
+    limit?: number;
+    tier?: FourPriceTier;
+    basis?: FourPriceRankBasis;
+  } = {},
 ): Promise<FourPriceRank> => {
   const { data } = await apiClient.get('/api/v1/jiayi-score/four-price-rank', {
     params: {
       ...(params.targetDate ? { target_date: params.targetDate } : {}),
       ...(params.limit ? { limit: params.limit } : {}),
       ...(params.tier && params.tier !== 'all' ? { tier: params.tier } : {}),
+      ...(params.basis ? { basis: params.basis } : {}),
     },
     silent: true,
   });
@@ -204,8 +228,8 @@ export interface JiayiDynamicForecast {
   remainingExtent: number | null;
   /** 当日振幅估计（= 全天最高−最低的预期值）；盘前退回固定区间宽度 */
   amplitude?: number | null;
-  /** intraday = 用当日已实现振幅按进度外推；fixed_band = 盘前借用固定区间量级；none = 都没有 */
-  amplitudeSource?: 'intraday' | 'fixed_band' | 'none' | string;
+  /** intraday = 已实现振幅外推；fixed_band = 盘前借用固定区间；change_only = 涨跌幅兜底 */
+  amplitudeSource?: 'intraday' | 'intraday_big_move' | 'fixed_band' | 'change_only' | 'none' | string;
   /** 现价相对固定预测区间的位置：inside / above / below（跑出区间时只作对照） */
   breakout?: { position?: string | null; note?: string | null } | null;
   /** 连续竞价进度 0~1 */
@@ -215,6 +239,159 @@ export interface JiayiDynamicForecast {
   closed: boolean;
   /** 每格的口径说明（后端给，前端只展示，避免两处各写一套算法解释） */
   caliber: { open: string; high: string; low: string; close: string };
+  /** 各动态预测点位的最新可信度（0~100，随行情、新鲜度与异常过滤变化） */
+  confidence?: {
+    open: number | null;
+    high: number | null;
+    low: number | null;
+    close: number | null;
+    overall: number;
+    note: string;
+  } | null;
+  /** 后端 OHLC 顺序、涨跌停与价格边界守卫结果 */
+  guard?: {
+    ok: boolean;
+    issues: string[];
+    limitUp: number | null;
+    limitDown: number | null;
+  } | null;
+  /** 异常行情过滤记录 */
+  dataQuality?: {
+    anomalyCount: number;
+    anomalies: Array<{
+      code: string;
+      field: string;
+      raw: unknown;
+      adjusted: unknown;
+    }>;
+    guardOk: boolean;
+    guardIssues: string[];
+  } | null;
+  /** 历史技术面校准参数（固定 Kronos 四价之外的实时层） */
+  technicalAdjustment?: {
+    available: boolean;
+    calibrationSource?: 'ensemble' | 'technical' | 'none' | string;
+    amplitudeMultiplier: number;
+    directionalBias: number;
+    closeBiasPct: number;
+    closeCalibrated: boolean;
+    note: string | null;
+  } | null;
+}
+
+export interface JiayiTechnicalContext {
+  available: boolean;
+  reason?: string | null;
+  source?: string;
+  bars?: number;
+  asOf?: string | null;
+  generatedAt?: string | null;
+  confidence?: number | null;
+  rangeRegime?: string | null;
+  signals?: string[];
+  pattern?: {
+    label: string;
+    bias: number;
+    bodyPct: number;
+    upperShadowPct: number;
+    lowerShadowPct: number;
+  } | null;
+  sentiment?: {
+    score: number;
+    label: string;
+    consensus: number;
+    volumeRatio: number | null;
+  } | null;
+  calibration?: {
+    amplitudeMultiplier: number;
+    directionalBias: number;
+    closeBiasPct: number;
+    reason: string;
+  } | null;
+  indicators?: {
+    ma?: { ma5?: number | null; ma10?: number | null; ma20?: number | null; alignment?: string; label?: string };
+    macd?: { dif?: number | null; dea?: number | null; hist?: number | null; status?: string; label?: string };
+    rsi?: { value?: number | null; status?: string; label?: string };
+    kdj?: { k?: number | null; d?: number | null; j?: number | null; status?: string; label?: string };
+    boll?: {
+      middle?: number | null;
+      upper?: number | null;
+      lower?: number | null;
+      widthPct?: number | null;
+      position?: number | null;
+      status?: string;
+    };
+    atrPct?: number | null;
+    rangeMedianPct?: number | null;
+  } | null;
+}
+
+export interface JiayiMarketContext {
+  available: boolean;
+  score?: number | null;
+  label?: string | null;
+  coverage?: number | null;
+  upRatioPct?: number | null;
+  avgChangePct?: number | null;
+  sentimentScore?: number | null;
+  sentimentLabel?: string | null;
+  externalPosture?: string | null;
+  externalScore?: number | null;
+  northboundNetBuyYi?: number | null;
+  indexChangePct?: number | null;
+  signals?: string[];
+  reason?: string | null;
+}
+
+export interface JiayiIndustryContext {
+  available: boolean;
+  score?: number | null;
+  label?: string | null;
+  coverage?: number | null;
+  level1Name?: string | null;
+  level2Name?: string | null;
+  changePct?: number | null;
+  mainNetInflowYi?: number | null;
+  marginNetBuyYi?: number | null;
+  relativeStrengthPct?: number | null;
+  reason?: string | null;
+}
+
+export interface JiayiEnsembleEvidence {
+  key: 'prior' | 'technical' | 'industry' | 'market' | 'path' | string;
+  layer: string;
+  score: number | null;
+  weight: number | null;
+  contribution: number | null;
+  available: boolean;
+  detail: string;
+}
+
+export interface JiayiForecastContext {
+  market?: JiayiMarketContext | null;
+  industry?: JiayiIndustryContext | null;
+  technical?: JiayiTechnicalContext | null;
+  ensemble?: {
+    available: boolean;
+    label: string;
+    regime: 'risk_on' | 'risk_off' | 'mixed' | string;
+    score: number | null;
+    rawScore: number | null;
+    confidence: number;
+    coverage: number | null;
+    agreement: number | null;
+    dispersion: number | null;
+    weights: Record<string, number | null>;
+    evidence: JiayiEnsembleEvidence[];
+    dominantSignal?: JiayiEnsembleEvidence | null;
+    summary: string;
+    calibration?: {
+      amplitudeMultiplier: number;
+      directionalBias: number;
+      closeBiasPct: number;
+      reason: string;
+    } | null;
+  } | null;
 }
 
 /** 动态预测四价 vs 固定预测的偏离（%） */
@@ -258,6 +435,52 @@ export interface JiayiLiveMonitor {
   dynamicForecast?: JiayiDynamicForecast;
   /** 动态预测四价 vs 固定预测的偏离 */
   dynamicCompare?: JiayiDynamicCompare;
+  /** 实时层使用的历史技术面上下文；不可用时不影响固定预测 */
+  technicalContext?: JiayiTechnicalContext | null;
+  /** 大盘、行业、个股技术与盘中路径的五层证据链 */
+  forecastContext?: JiayiForecastContext | null;
+  /** Crawl4AI 深度抓取快照合并到实时行情的审计信息 */
+  crawl4ai?: {
+    available: boolean;
+    ageSeconds: number;
+    renderedDom: boolean;
+    appliedFields: string[];
+    conflicts: Array<Record<string, unknown>>;
+    checksum: string | null;
+    dynamicSources: number;
+    asyncRequests: number | null;
+    domNodes: number | null;
+    /** 服务端无人值守全维采集与研判结果 */
+    unattended?: {
+      available: boolean;
+      autonomous: boolean;
+      manualInterruptionAllowed: boolean;
+      collectedAt: string | null;
+      coverage: { available?: number; total?: number; pct?: number };
+      dimensions: Record<string, { status?: string | null; available?: boolean }>;
+      analysis?: {
+        generatedAt?: string | null;
+        overall?: { score?: number | null; direction?: string | null; coverage?: number | null };
+        recommendation?: {
+          action?: string | null;
+          label?: string | null;
+          position?: string | null;
+          confidence?: number | null;
+          thesis?: string | null;
+        };
+        signals?: string[];
+      };
+    } | null;
+  } | null;
+  /** 计算引擎耗时与数据质量元信息 */
+  engine?: {
+    version: string;
+    computedAt: string;
+    computeMs: number;
+    quoteAgeMs: number | null;
+    outlierFilter: string;
+    guardOk: boolean;
+  } | null;
   warnings: JiayiLiveWarning[];
 }
 
@@ -446,11 +669,27 @@ export interface JiayiScoreItem {
   code: string;
   name: string;
   tradeDate: string | null;
-  /** 0~100；全量四价兜底（未入评分池）时为 null */
+  /** 0~100；全量四价标的按现成四价与量化快照补评 */
   compositeScore: number | null;
   rating: JiayiRating | null;
   ratingLabel: string;
   prediction: JiayiPrediction | null;
+  /**
+   * full_four_price_supplement = 未进入批量评分池，但已按全量四价补评。
+   * 旧快照缺该字段；只有历史遗留的无可用四价条目才可能没有综合分。
+   */
+  scoreMode?: 'full_four_price_supplement' | string | null;
+  /** 补评输入与覆盖情况，供界面与排障追溯；不参与分数二次计算 */
+  scoreBasis?: {
+    priceSource?: string | null;
+    priceAsOfDate?: string | null;
+    targetDate?: string | null;
+    quantSnapshotCovered?: boolean;
+    quantSnapshotDate?: string | null;
+    pooledFourPrice?: boolean;
+    kronosCalled?: boolean;
+    dimensionsAvailable?: JiayiDimensionKey[];
+  } | null;
   /**
    * 「面板 ↔ 引擎相互辅助」融合四价（方案 D）。
    * 仅当两档（Kronos 面板 + 本地引擎）同时在场时后端才输出，否则为 null。
@@ -618,18 +857,39 @@ export const jiayiScoreApi = {
     if (wanted.length === 0) {
       return { items: [], missing: [], fetchedAt: null };
     }
-    const response = await apiClient.get<Record<string, unknown>>(`${BASE}/live`, {
-      params: { codes: wanted.join(','), ...liveReferenceParams(reference) },
-      silent: true,
-    });
-    const parsed = toCamelCase<{
-      success: boolean;
-      data?: { items?: JiayiLiveMonitorItem[]; missing?: string[]; fetchedAt?: string | null };
-    }>(response.data);
+    // Backend caps a single request at 20 codes; chunk so the multi-stock
+    // monitor has no artificial list-size ceiling.
+    const chunks: string[][] = [];
+    for (let index = 0; index < wanted.length; index += 20) {
+      chunks.push(wanted.slice(index, index + 20));
+    }
+    const parsedChunks = await Promise.all(
+      chunks.map(async (chunk) => {
+        const response = await apiClient.get<Record<string, unknown>>(`${BASE}/live`, {
+          params: { codes: chunk.join(','), ...liveReferenceParams(reference) },
+          silent: true,
+        });
+        return toCamelCase<{
+          success: boolean;
+          data?: {
+            items?: JiayiLiveMonitorItem[];
+            missing?: string[];
+            fetchedAt?: string | null;
+          };
+        }>(response.data);
+      }),
+    );
+    const items = parsedChunks.flatMap((parsed) => parsed?.data?.items ?? []);
+    const missing = parsedChunks.flatMap((parsed) => parsed?.data?.missing ?? []);
+    const fetchedAt = parsedChunks
+      .map((parsed) => parsed?.data?.fetchedAt)
+      .filter((value): value is string => Boolean(value))
+      .sort()
+      .at(-1) ?? null;
     return {
-      items: parsed?.data?.items ?? [],
-      missing: parsed?.data?.missing ?? [],
-      fetchedAt: parsed?.data?.fetchedAt ?? null,
+      items,
+      missing,
+      fetchedAt,
     };
   },
 };

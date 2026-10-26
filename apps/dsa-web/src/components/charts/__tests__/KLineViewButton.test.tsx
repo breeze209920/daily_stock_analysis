@@ -26,20 +26,21 @@ describe('KLineViewButton', () => {
     getRealtimeQuote.mockResolvedValue({ stockName: '贵州茅台', stockCode: '600519' });
   });
 
-  it('renders for a plain A-share code and opens the drawer on click', () => {
+  it('renders for a plain A-share code and opens the drawer on click', async () => {
     render(<KLineViewButton code="600519" name="贵州茅台" />);
     const button = screen.getByRole('button', { name: 'K线' });
     expect(button).toBeInTheDocument();
 
     fireEvent.click(button);
-    expect(screen.getByTestId('kline-drawer')).toHaveAttribute('data-open', 'true');
-    expect(screen.getByTestId('kline-drawer')).toHaveTextContent('600519');
+    const drawer = await screen.findByTestId('kline-drawer');
+    expect(drawer).toHaveAttribute('data-open', 'true');
+    expect(drawer).toHaveTextContent('600519');
   });
 
-  it('normalizes SZ-prefixed codes before opening the drawer', () => {
+  it('normalizes SZ-prefixed codes before opening the drawer', async () => {
     render(<KLineViewButton code="SZ000001" />);
     fireEvent.click(screen.getByRole('button', { name: 'K线' }));
-    expect(screen.getByTestId('kline-drawer')).toHaveTextContent('000001');
+    expect(await screen.findByTestId('kline-drawer')).toHaveTextContent('000001');
   });
 
   it('resolves the stock name via realtime quote when name is not provided', async () => {

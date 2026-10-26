@@ -102,11 +102,34 @@ def _read_static_payload(path: Path) -> tuple:
     return path.read_bytes(), f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
 
 
+# 大 JSON 的预压缩缓存：ETag -> (gzip, brotli)。
+# 选股索引 3.3MB，原先每个请求都要 GZipMiddleware 现压一遍（2 核机器上 1s 级 CPU），
+# 按 ETag 缓存后命中直接发预压缩字节；只保留最近几个版本，避免内存上涨。
+_encoded_payload_cache: "dict[str, tuple[bytes, Optional[bytes]]]" = {}
+_encoded_payload_lock = threading.Lock()
+_ENCODED_PAYLOAD_CACHE_MAX = 8
+
+
+def _encoded_payload(etag: str, payload: bytes) -> tuple:
+    """返回该 payload 的 (gzip, brotli) 字节；按 ETag 复用，省掉重复压缩。"""
+    with _encoded_payload_lock:
+        hit = _encoded_payload_cache.get(etag)
+    if hit is not None:
+        return hit
+    encoded = encode_payloads(payload)
+    with _encoded_payload_lock:
+        _encoded_payload_cache[etag] = encoded
+        while len(_encoded_payload_cache) > _ENCODED_PAYLOAD_CACHE_MAX:
+            _encoded_payload_cache.pop(next(iter(_encoded_payload_cache)))
+    return encoded
+
+
 async def _static_file_response(
     path: Path,
     request: Optional[Request] = None,
     media_type: Optional[str] = None,
     headers: Optional[dict] = None,
+    precompress: bool = False,
 ) -> Response:
     """读取静态文件并直接作为响应体返回（自带 ETag / 304 / HEAD 语义）。
 
@@ -114,6 +137,9 @@ async def _static_file_response(
     也就是那 24 个槽位——而「静态请求抢不到槽位」正是本函数要解决的问题。
     代价是不再支持 Range 断点续传；对前端资源（JS/CSS/JSON，浏览器整文件获取）
     没有影响，若将来需要支持大文件断点续传，应在网关层而不是这里做。
+
+    ``precompress=True`` 时按 ``Accept-Encoding`` 返回缓存的 gzip/brotli 字节，
+    只给 MB 级 JSON（选股索引）用，避免每次请求都现压一遍。
     """
     payload, etag = await asyncio.get_running_loop().run_in_executor(
         _STATIC_FILE_EXECUTOR, _read_static_payload, path
@@ -126,6 +152,20 @@ async def _static_file_response(
     # Content-Length"。故仅在 200/HEAD 分支才补 Content-Length。
     if request is not None and request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=response_headers)
+
+    encoding = pick_encoding(request.headers.get("accept-encoding")) if (
+        precompress and request is not None
+    ) else None
+    if encoding is not None:
+        gz, br = await asyncio.get_running_loop().run_in_executor(
+            _STATIC_FILE_EXECUTOR, _encoded_payload, etag, payload
+        )
+        if encoding == "br" and br is not None:
+            payload = br
+        else:
+            encoding, payload = "gzip", gz
+        response_headers["Content-Encoding"] = encoding
+        response_headers["Vary"] = "Accept-Encoding"
 
     response_headers["Content-Length"] = str(len(payload))
     if request is not None and request.method.upper() == "HEAD":
@@ -267,6 +307,7 @@ from src.services.stock_index_remote_service import (
     settings_from_config,
 )
 from src.services.system_config_service import SystemConfigService
+from src.utils.http_compression import encode_payloads, pick_encoding
 
 # --------------------------------------
 
@@ -839,35 +880,135 @@ async def app_lifespan(app: FastAPI):
     await mongo_manager.initialize()
     await _reconcile_orphaned_screening_tasks()
 
-    # --- Start Agent Nodes ---
-    from src.nodes.backtest_engine.node import BacktestNode
-    from src.nodes.data_sync.node import DataSyncNode
-    from src.nodes.inference.node import InferenceNode
-    from src.nodes.listener.node import ListenerNode
-    from src.nodes.mcp.node import MCPNode
-
-    app.state.agent_nodes = [
-        ListenerNode(),
-        DataSyncNode(),
-        InferenceNode(),
-        BacktestNode(),
-        MCPNode()
-    ]
+    # --- Agent Nodes（后台异步启动，不阻塞端口就绪） ---
+    # 节点启动会把整条 src.agent_core 链拉进来（导入约 2s）+ 逐个 start()，
+    # 原先全部卡在 lifespan 的 yield 之前，直接拉长发布重启的不可用窗口。
+    # 这些节点只服务后台任务，HTTP 接口不依赖它们「已就绪」，故放到后台任务里，
+    # 并通过 app.state.agent_nodes_ready 暴露就绪状态。
+    app.state.agent_nodes = []
     app.state.agent_tasks = []
+    app.state.agent_nodes_ready = False
 
-    for node in app.state.agent_nodes:
-        try:
-            await node.start()
-            hb_task = asyncio.create_task(node._start_heartbeat())
-            run_task = asyncio.create_task(node.run())
-            app.state.agent_tasks.append(hb_task)
-            app.state.agent_tasks.append(run_task)
-            logger.info(f"Agent Node {node.__class__.__name__} started successfully.")
-        except Exception as e:
-            # 可选节点（如依赖 Milvus 的 Inference/MCP）未配置时失败属预期降级，不视为错误
-            logger.warning(f"Failed to start Agent Node {node.__class__.__name__}: {e}")
+    async def _start_agent_nodes_background(app) -> None:
+        import importlib
+
+        # 节点按需导入：被 DSA_DISABLED_AGENT_NODES 关掉的节点连 import 都不做，
+        # 避免把 DataSync 那一整条 collector 链拉进 API 进程。
+        node_modules = {
+            "ListenerNode": "src.nodes.listener.node",
+            "DataSyncNode": "src.nodes.data_sync.node",
+            "InferenceNode": "src.nodes.inference.node",
+            "BacktestNode": "src.nodes.backtest_engine.node",
+            "MCPNode": "src.nodes.mcp.node",
+        }
+
+        raw_disabled = os.getenv("DSA_DISABLED_AGENT_NODES", "") or ""
+        disabled = {item.strip().lower() for item in raw_disabled.split(",") if item.strip()}
+
+        app.state.agent_nodes = []
+        for class_name, module_path in node_modules.items():
+            if class_name.lower() in disabled:
+                logger.info(
+                    "Agent Node %s 已通过 DSA_DISABLED_AGENT_NODES 跳过启动（由外部服务承载）",
+                    class_name,
+                )
+                continue
+            try:
+                node_cls = getattr(importlib.import_module(module_path), class_name)
+                app.state.agent_nodes.append(node_cls())
+            except Exception as e:
+                logger.warning(f"Failed to import Agent Node {class_name}: {e}")
+
+        for node in app.state.agent_nodes:
+            try:
+                await node.start()
+                hb_task = asyncio.create_task(node._start_heartbeat())
+                run_task = asyncio.create_task(node.run())
+                app.state.agent_tasks.append(hb_task)
+                app.state.agent_tasks.append(run_task)
+                logger.info(f"Agent Node {node.__class__.__name__} started successfully.")
+            except Exception as e:
+                # 可选节点（如依赖 Milvus 的 Inference/MCP）未配置时失败属预期降级，不视为错误
+                logger.warning(f"Failed to start Agent Node {node.__class__.__name__}: {e}")
+        app.state.agent_nodes_ready = True
+        logger.info("Agent Nodes 后台启动完成")
+
+    app.state.agent_bootstrap_task = asyncio.create_task(_start_agent_nodes_background(app))
 
     _schedule_stock_index_background_refresh(app, "startup")
+
+    async def _prewarm_market_force_payloads() -> None:
+        """启动后在后台预热势力图快照的内存缓存与预压缩字节。
+
+        不预热的话，服务重启后第一次点「行业势力图」会走线程池冷路径
+        （读 2.3MB JSON + 序列化 + 压缩），在 2 核机器上与其它重接口一起
+        排队时实测可达 5-8s；预热后这次请求命中内存，直接同步返回。
+        """
+        await asyncio.sleep(3)
+        try:
+            from src.services.market_force_map_service import (
+                load_snapshot,
+                load_snapshot_payloads,
+            )
+
+            await asyncio.to_thread(load_snapshot)
+            payloads = await asyncio.to_thread(load_snapshot_payloads, False)
+            if payloads:
+                logger.info(
+                    "[market-force] 势力图瘦包预热完成: raw=%dB br=%dB etag=%s",
+                    len(payloads[1]),
+                    len(payloads[3] or b""),
+                    payloads[0],
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[market-force] 势力图快照预热失败: %s", exc)
+
+    app.state.market_force_prewarm_task = asyncio.create_task(
+        _prewarm_market_force_payloads()
+    )
+
+    async def _prewarm_industry_flow_loop() -> None:
+        """预热行业资金流默认视图（1d / min_members=3），并在面板打开期间保持热缓存。
+
+        该接口结果缓存 60s，前端打开资金流视图时每 15s 轮询一次；不保活的话每次
+        缓存过期都会让下一次轮询重读仓库并重建聚合（线上实测 ~0.6~1.2s）。
+        这里只在最近 180s 内有真实访问时才强制重建（45s 一次，留出 TTL 余量），
+        面板关闭后自动停手，避免常态占 CPU。
+        """
+        import time
+
+        from src.services.industry_flow_service import (
+            build_industry_flow_graph,
+            user_access_age_seconds,
+        )
+
+        await asyncio.sleep(5)
+        try:
+            await build_industry_flow_graph(period="1d", min_members=3)
+            logger.info("[industry-flow] 行业资金流默认视图预热完成")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[industry-flow] 行业资金流预热失败: %s", exc)
+
+        while True:
+            await asyncio.sleep(45)
+            age = user_access_age_seconds()
+            if age is None or age > 180:
+                continue
+            started = time.monotonic()
+            try:
+                await build_industry_flow_graph(
+                    period="1d", min_members=3, force_refresh=True
+                )
+                logger.info(
+                    "[industry-flow] 保活预热完成: build=%.2fs",
+                    time.monotonic() - started,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[industry-flow] 行业资金流保活预热失败: %s", exc)
+
+    app.state.industry_flow_prewarm_task = asyncio.create_task(
+        _prewarm_industry_flow_loop()
+    )
     app.state.stock_value_assessment_task = asyncio.create_task(
         _stock_value_assessment_window_loop()
     )
@@ -891,6 +1032,13 @@ async def app_lifespan(app: FastAPI):
                 worker_thread.join(timeout=5.0)
 
         # --- Stop Agent Nodes ---
+        # 先取消后台 bootstrap（可能还在导入/启动），避免节点刚起来就漏进关闭流程
+        bootstrap_task = getattr(app.state, "agent_bootstrap_task", None)
+        if bootstrap_task is not None and not bootstrap_task.done():
+            bootstrap_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await bootstrap_task
+
         agent_tasks = getattr(app.state, "agent_tasks", [])
         for task in agent_tasks:
             if not task.done():
@@ -931,6 +1079,11 @@ async def app_lifespan(app: FastAPI):
             daily_analysis_task.cancel()
             with suppress(asyncio.CancelledError):
                 await daily_analysis_task
+        prewarm_task = getattr(app.state, "market_force_prewarm_task", None)
+        if prewarm_task is not None and not prewarm_task.done():
+            prewarm_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await prewarm_task
         if hasattr(app.state, "system_config_service"):
             delattr(app.state, "system_config_service")
         runtime_scheduler = getattr(app.state, "runtime_scheduler_service", None)
@@ -1161,6 +1314,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             request=request,
             media_type="application/json",
             headers=_STOCK_INDEX_HEADERS,
+            precompress=True,
         )
 
     def custom_openapi():
@@ -1200,7 +1354,11 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
     _stock_index_part_cache: dict = {}
 
     def _read_stock_index_part(index_path: Path, part: str) -> tuple:
-        """读取完整索引并按市场过滤；结果按源文件 stat 缓存，避免每次重解析。"""
+        """读取完整索引并按市场过滤；结果按源文件 stat 缓存，避免每次重解析。
+
+        同时缓存 gzip / brotli 预压缩字节：整包 3.3MB，压缩一次留用比每个请求
+        现压（GZipMiddleware 默认 9 级）省下 1s 级 CPU；br 还能再少传 15%。
+        """
         stat = index_path.stat()
         cache_key = (str(index_path), stat.st_mtime_ns, stat.st_size, part)
         cached = _stock_index_part_cache.get(cache_key)
@@ -1219,9 +1377,10 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         kept = [row for row in rows if _market_of(row) in markets] if isinstance(rows, list) else []
         payload = json.dumps(kept, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}-{part}"'
+        gz, br = encode_payloads(payload)
         _stock_index_part_cache.clear()
-        _stock_index_part_cache[cache_key] = (payload, etag)
-        return payload, etag
+        _stock_index_part_cache[cache_key] = (payload, etag, gz, br)
+        return payload, etag, gz, br
 
     @app.api_route(
         "/stocks.index.{part}.json",
@@ -1244,7 +1403,7 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
                 media_type="text/plain",
             )
         try:
-            payload, etag = await asyncio.get_running_loop().run_in_executor(
+            payload, etag, gz, br = await asyncio.get_running_loop().run_in_executor(
                 _STATIC_FILE_EXECUTOR, _read_stock_index_part, index_path, part
             )
         except (OSError, ValueError) as exc:
@@ -1260,7 +1419,17 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
         # "Response content shorter than Content-Length"）。
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers=headers)
+        encoding = pick_encoding(request.headers.get("accept-encoding"))
+        if encoding == "br" and br is not None:
+            payload = br
+        elif encoding == "gzip":
+            payload = gz
+        else:
+            encoding = None
         headers["Content-Length"] = str(len(payload))
+        if encoding is not None:
+            headers["Content-Encoding"] = encoding
+            headers["Vary"] = "Accept-Encoding"
         if request.method == "HEAD":
             return Response(status_code=200, headers=headers)
         return Response(content=payload, media_type="application/json", headers=headers)

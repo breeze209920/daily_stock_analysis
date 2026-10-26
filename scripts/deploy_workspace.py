@@ -6,6 +6,14 @@ instead of a Git checkout. The script uploads a runtime-only archive, creates a
 remote backup, runs a syntax gate, restarts ``dsa-api.service`` and rolls back
 automatically when health verification fails.
 
+Freshness guard
+    Before uploading anything, compare mtimes of the high-risk code paths
+    (``src`` / ``api`` / ``data_provider`` / ``bot`` / ``apps/dsa-web/src`` /
+    ``main.py`` / ``server.py``) between the server and this workspace.
+    If the server holds newer or server-only files, abort: this is exactly the
+    2026-10-23 incident where syncing the local tree overwrote a newer remote
+    console. ``--force`` overrides; ``--check-only`` only runs the comparison.
+
 Environment:
     DSA_DEPLOY_PW       Remote root password (required)
     DSA_DEPLOY_HOST     Remote host (default: 47.236.85.107)
@@ -13,6 +21,7 @@ Environment:
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import tarfile
@@ -35,6 +44,11 @@ REMOTE_STAGE = "/root/dsa_workspace_stage"
 BACKUP_ROOT = "/root/dsa_workspace_backups"
 KEEP_BACKUPS = 5
 LOCAL_PACKAGE = Path(tempfile.gettempdir()) / "dsa_workspace_deploy.tar.gz"
+# 保新核对只盯高风险代码面：运行期数据、文档、脚本由定时任务或人工生成，
+# 服务器侧存在更新文件是常态，不应拦住部署。
+CORE_PATHS = ("src", "api", "data_provider", "bot", "apps/dsa-web/src", "main.py", "server.py")
+# 允许服务器时间与本地时间戳有少量偏差；超过该值才判定服务器更新。
+FRESHNESS_TOLERANCE_SECONDS = 2.0
 
 RUNTIME_PATHS = (
     ".claude",
@@ -170,6 +184,101 @@ def _should_include(path: Path) -> bool:
     if any(".bak" in part for part in path.parts):
         return False
     return path.name not in {".env", ".env_remote", "server.log", "server.pid"}
+
+
+def _md5(path: Path) -> str:
+    digest = hashlib.md5()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def assert_local_is_newest(client: "paramiko.SSHClient", *, force: bool = False) -> None:
+    """部署前保新核对：服务器代码树不得新于本地，也不得存在本地没有的代码文件。
+
+    同时比对 mtime 与 md5：手工上传过的文件 mtime 会是上传时刻（比本地新），
+    但内容相同，不能误判成「服务器有新版」；只有内容不同且服务器更新时才拦截。
+    """
+    print("[0/6] 保新核对：服务器代码树不得新于本地 …")
+    paths = " ".join(CORE_PATHS)
+    code, output = remote(
+        client,
+        f"cd {APP} && find {paths} -type f -printf '%T@\\t%p\\n' 2>/dev/null",
+        timeout=240,
+    )
+    if code != 0:
+        sys.exit(f"无法读取服务器代码树时间戳（exit={code}），已中止部署")
+    remote_mtimes: dict[str, float] = {}
+    for line in output.splitlines():
+        stamp, sep, relative = line.partition("\t")
+        if not sep:
+            continue
+        try:
+            remote_mtimes[relative] = float(stamp)
+        except ValueError:
+            continue
+
+    code, output = remote(
+        client,
+        f"cd {APP} && find {paths} -type f -print0 2>/dev/null | xargs -0 -r md5sum",
+        timeout=240,
+    )
+    if code != 0:
+        sys.exit(f"无法读取服务器代码树校验和（exit={code}），已中止部署")
+    remote_hashes: dict[str, str] = {}
+    for line in output.splitlines():
+        hash_value, sep, relative = line.partition("  ")
+        if sep and len(hash_value) == 32:
+            remote_hashes[relative] = hash_value
+
+    newer: list[str] = []
+    remote_only: list[tuple[str, float]] = []
+    checked = 0
+    same_content = 0
+    newest_local = 0.0
+    for relative, remote_ts in remote_mtimes.items():
+        local = REPO / relative
+        # __pycache__/.bak 等本来就不参与发布的文件不进入核对，避免误拦。
+        if not _should_include(local):
+            continue
+        if not local.is_file():
+            remote_only.append((relative, remote_ts))
+            continue
+        checked += 1
+        local_ts = local.stat().st_mtime
+        if local_ts > newest_local:
+            newest_local = local_ts
+        if remote_hashes.get(relative) == _md5(local):
+            same_content += 1
+            continue
+        if remote_ts > local_ts + FRESHNESS_TOLERANCE_SECONDS:
+            newer.append(relative)
+
+    # 只有「比本地任何代码都新」的服务器独有文件才算风险；更早的是历史遗留副本
+    # （历史重构删掉但服务器没删的旧模块），本次部署不会删除它们，也不覆盖新版。
+    blocking_only = [p for p, ts in remote_only if ts > newest_local + FRESHNESS_TOLERANCE_SECONDS]
+    legacy_only = [p for p, ts in remote_only if ts <= newest_local + FRESHNESS_TOLERANCE_SECONDS]
+    if legacy_only:
+        print(f"    提示：服务器有 {len(legacy_only)} 个早于本地最新改动的独有代码文件（历史遗留，不拦截）")
+
+    offenders = newer + blocking_only
+    if offenders:
+        detail = "\n".join(f"    - {path}" for path in offenders[:15])
+        more = f"\n    … 共 {len(offenders)} 个" if len(offenders) > 15 else ""
+        message = (
+            f"服务器上有 {len(newer)} 个「内容不同且比本地更新」的代码文件、"
+            f"{len(blocking_only)} 个比本地更新的独有代码文件，已拒绝部署（避免覆盖线上新版）：\n"
+            f"{detail}{more}\n"
+            "请先从服务器取回这些文件并合入本地；确认要覆盖时加 --force。"
+        )
+        if not force:
+            sys.exit(message)
+        print("    !! --force：忽略服务器更新检查\n    " + message.replace("\n", "\n    "))
+    else:
+        print(f"    通过：核对 {checked} 个文件（{same_content} 个内容一致），"
+              "服务器无更新/独有代码文件")
+
 
 
 def build_package(source_dir: Path | None = None) -> None:
@@ -331,6 +440,24 @@ echo "rollback_ok"
         sys.exit("rollback completed with errors; manual intervention required")
 
 
+def refresh_snapshot(client: "paramiko.SSHClient") -> None:
+    """把服务器上的部署快照刷新成当前线上代码。
+
+    不刷新就会踩坑（2026-10-26 复盘）：``check_pool_ledgers.py --auto-heal`` 由 cron 每
+    30 分钟执行，恢复源是 ``data/deploy_snapshot``。快照停在旧版本时，一次误判就会把
+    线上代码整块盖回快照那天，而且回退后标记齐全、巡检显示 missing=0，问题完全隐形。
+    """
+    print("[deploy] refreshing deploy snapshot ...")
+    command = (
+        f"cd {APP} && {APP}/.venv/bin/python scripts/check_pool_ledgers.py --refresh-snapshot"
+    )
+    code, output = remote(client, command, timeout=180)
+    print("    " + output.replace("\n", "\n    "))
+    if code != 0:
+        # 部署本身已经成功，这里只告警：失败意味着下次 auto-heal 仍可能回退，需要人工补跑。
+        print("    WARNING: snapshot refresh failed; run it manually before the next auto-heal")
+
+
 def verify_public(client: "paramiko.SSHClient") -> None:
     print("[6/6] public verification ...")
     checks = (
@@ -347,6 +474,8 @@ def verify_public(client: "paramiko.SSHClient") -> None:
 def main() -> int:
     args = sys.argv[1:]
     dry_run = "--dry-run" in args
+    force = "--force" in args
+    check_only = "--check-only" in args
     rollback_dir = None
     source_dir = None
     for index, value in enumerate(args):
@@ -366,17 +495,27 @@ def main() -> int:
         finally:
             client.close()
         return 0
+    if check_only:
+        client = connect()
+        try:
+            assert_local_is_newest(client, force=force)
+        finally:
+            client.close()
+        print("\n保新核对完成；--check-only 未上传、未修改服务器。")
+        return 0
     build_package(source_dir=source_dir)
     if dry_run:
         print("[dry-run] package built; no remote changes made")
         return 0
     client = connect()
     try:
+        assert_local_is_newest(client, force=force)
         upload(client)
         prepare_stage(client)
         backup_dir = backup_remote(client)
         deploy_and_restart(client, backup_dir=backup_dir)
         verify_public(client)
+        refresh_snapshot(client)
         print(f"\nworkspace deployment complete; rollback backup: {backup_dir}")
         return 0
     finally:

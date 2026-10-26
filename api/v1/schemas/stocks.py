@@ -133,6 +133,7 @@ class EngineSignalItem(BaseModel):
     medium_bias: Optional[str] = Field(None, description="中期方向研判：看多/中性/看空")
     medium_adjustments: Dict[str, int] = Field(default_factory=dict, description="中期生效的权重校准步进（5d 口径，candle_bias/weekly/macd2d）")
     error: Optional[str] = Field(None, description="失败原因（available=False 时）")
+    pending: bool = Field(False, description="是否因批量预算到点尚未算完（前端可稍后刷新补齐）")
     updated_at: Optional[str] = Field(None, description="信号计算时间")
 
     model_config = ConfigDict(json_schema_extra={
@@ -207,6 +208,7 @@ class TrendForecastItem(BaseModel):
     generated_at: Optional[str] = Field(None, description="预测生成时间")
     model_source: Optional[str] = Field(None, description="预测来源：engine-v3 等")
     error: Optional[str] = Field(None, description="失败原因")
+    pending: bool = Field(False, description="是否因批量预算到点尚未算完（前端可稍后刷新补齐）")
     updated_at: Optional[str] = Field(None, description="预测计算时间")
 
 
@@ -236,6 +238,7 @@ class DividendOpportunityItem(BaseModel):
     record_date: Optional[str] = Field(None, description="股权登记日")
     ex_dividend_date: Optional[str] = Field(None, description="除权除息日")
     plan_text: Optional[str] = Field(None, description="分红方案原始说明")
+    pending: bool = Field(False, description="是否因批量预算到点尚未算完（前端可稍后刷新补齐）")
     updated_at: Optional[str] = Field(None, description="数据更新时间")
 
 

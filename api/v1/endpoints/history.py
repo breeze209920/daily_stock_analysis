@@ -10,6 +10,7 @@
 """
 
 import logging
+import os
 from typing import Any, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
@@ -56,10 +57,30 @@ from src.utils.data_processing import (
     extract_realtime_detail_fields,
     normalize_model_used,
 )
+from src.utils.simple_ttl_cache import TTLCache
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# 历史记录是只读快照，但「运行诊断 / 相关资讯」每次打开报告都会重算一遍：
+# diagnostics 要解析整份 raw_result，news 在库里没有关联资讯时会去打 akshare。
+# 按 record_id 做进程内 TTL 缓存，避免重复打开同一份报告时反复花几秒重算。
+_HISTORY_SECTION_CACHE_TTL = float(os.getenv("HISTORY_SECTION_CACHE_TTL", "600") or 600)
+# 空资讯只缓存 60s：既避免每次重打上游，又能较快感知新入库的资讯。
+_HISTORY_EMPTY_NEWS_TTL = float(os.getenv("HISTORY_EMPTY_NEWS_TTL", "60") or 60)
+
+_diagnostics_cache = TTLCache(ttl_seconds=_HISTORY_SECTION_CACHE_TTL, max_entries=256)
+_news_cache = TTLCache(ttl_seconds=_HISTORY_SECTION_CACHE_TTL, max_entries=256)
+_empty_news_cache = TTLCache(ttl_seconds=_HISTORY_EMPTY_NEWS_TTL, max_entries=256)
+
+
+def _clear_history_section_cache() -> None:
+    """删除历史记录后清空诊断/资讯缓存，避免继续返回已删除记录的内容。"""
+    _diagnostics_cache.clear()
+    _news_cache.clear()
+    _empty_news_cache.clear()
+
 
 
 def _normalize_code_for_grouping(code: str) -> str:
@@ -227,6 +248,7 @@ def delete_history_by_code(
         if not record_ids:
             return DeleteHistoryResponse(deleted=0)
         deleted = db_manager.delete_analysis_history_records(record_ids)
+        _clear_history_section_cache()
         return DeleteHistoryResponse(deleted=deleted)
     except Exception as e:
         logger.error(f"按股票代码删除历史记录失败: {e}", exc_info=True)
@@ -267,6 +289,7 @@ def delete_history_records(
     try:
         service = HistoryService(db_manager)
         deleted = service.delete_history_records(record_ids)
+        _clear_history_section_cache()
         return DeleteHistoryResponse(deleted=deleted)
     except HTTPException:
         raise
@@ -324,6 +347,18 @@ def get_stock_bar(
                 seen[norm_code] = record
 
         items = []
+        # 批量统计每只股票的变体条数：原先在循环里逐只调用
+        # get_analysis_history_paginated（每只 2 条 SQL + 一次会话），200 只按 400 次
+        # 查询算，线上 /history/stocks 均值 12.7s。现在一次 GROUP BY 后再按变体累加。
+        candidate_codes_by_stock = {
+            service._display_stock_code(record.code): HistoryService._history_code_filter_candidates(
+                service._display_stock_code(record.code)
+            )
+            for record in seen.values()
+        }
+        code_counts = db_manager.count_analysis_history_by_codes(
+            sorted({code for codes in candidate_codes_by_stock.values() for code in codes})
+        )
         for norm_code in seen:
             record = seen[norm_code]
             raw_result = parse_json_field(getattr(record, "raw_result", None))
@@ -350,10 +385,10 @@ def get_stock_bar(
             )
 
             display_stock_code = service._display_stock_code(record.code)
-            analysis_count = db_manager.get_analysis_history_paginated(
-                code=HistoryService._history_code_filter_candidates(display_stock_code),
-                limit=1,
-            )[1]
+            analysis_count = sum(
+                code_counts.get(code, 0)
+                for code in candidate_codes_by_stock.get(display_stock_code, [])
+            )
             items.append(
                 StockBarItem(
                     id=record.id,
@@ -583,8 +618,12 @@ def get_history_diagnostics(
     获取历史报告运行诊断摘要。
     """
     try:
-        service = HistoryService(db_manager)
-        summary = service.resolve_and_get_diagnostics(record_id)
+        summary = _diagnostics_cache.get(record_id)
+        if summary is None:
+            service = HistoryService(db_manager)
+            summary = service.resolve_and_get_diagnostics(record_id)
+            if summary is not None:
+                _diagnostics_cache.set(record_id, summary)
         if summary is None:
             raise HTTPException(
                 status_code=404,
@@ -680,8 +719,17 @@ def get_history_news(
         NewsIntelResponse: 新闻情报列表
     """
     try:
-        service = HistoryService(db_manager)
-        items = service.resolve_and_get_news(record_id=record_id, limit=limit)
+        cache_key = (record_id, limit)
+        items = _news_cache.get(cache_key)
+        if items is None and _empty_news_cache.get(cache_key) is not None:
+            items = []
+        if items is None:
+            service = HistoryService(db_manager)
+            items = service.resolve_and_get_news(record_id=record_id, limit=limit)
+            if items:
+                _news_cache.set(cache_key, items)
+            else:
+                _empty_news_cache.set(cache_key, [])
 
         response_items = [
             NewsIntelItem(

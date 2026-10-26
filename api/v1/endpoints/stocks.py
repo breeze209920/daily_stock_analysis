@@ -13,8 +13,10 @@
 
 import logging
 import re
+import threading
+import time
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 
@@ -59,6 +61,40 @@ from src.stock_platform.user_settings import PlatformUserSettingsService
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# 两个批量接口（趋势预测 / 分红机会）都要按 50 只股票算一遍，单次 10s+；
+# 首屏会重复请求同一批 code，这里按 code 组合做 60s TTL 缓存，避免重复计算。
+_BATCH_ENRICH_TTL = 60.0
+_batch_enrich_cache: Dict[str, tuple[float, Any]] = {}
+_batch_enrich_lock = threading.Lock()
+
+
+def _batch_has_pending(value: Any) -> bool:
+    """批量结果里只要还有 pending 占位，就不进 TTL 缓存。
+
+    服务层到预算上限会先返回已完成部分、其余标 pending；这类结果需要前端下一轮
+    补齐。若按 60s TTL 缓存，「计算中」会被钉死一分钟，反而比不缓存更慢。
+    """
+    if not isinstance(value, list):
+        return False
+    return any(isinstance(item, dict) and item.get("pending") for item in value)
+
+
+def _cached_batch_enrich(key: str, builder: Callable[[], Any]) -> Any:
+    now = time.monotonic()
+    with _batch_enrich_lock:
+        hit = _batch_enrich_cache.get(key)
+        if hit is not None and now - hit[0] < _BATCH_ENRICH_TTL:
+            return hit[1]
+    value = builder()
+    if _batch_has_pending(value):
+        return value
+    with _batch_enrich_lock:
+        _batch_enrich_cache[key] = (now, value)
+        if len(_batch_enrich_cache) > 256:
+            for stale_key in list(_batch_enrich_cache.keys())[:64]:
+                _batch_enrich_cache.pop(stale_key, None)
+    return value
 
 # 须在 /{stock_code} 路由之前定义
 ALLOWED_MIME_STR = ", ".join(ALLOWED_MIME)
@@ -533,7 +569,10 @@ def get_trend_forecasts(
             normalized.append(_validate_and_normalize_stock_code(c))
 
         service = get_trend_forecast_service()
-        items = service.get_forecasts(normalized)
+        items = _cached_batch_enrich(
+            "trend|" + ",".join(normalized),
+            lambda: service.get_forecasts(normalized),
+        )
         return TrendForecastsResponse(
             items=[TrendForecastItem(**item) for item in items],
             generated_at=datetime.now().isoformat(timespec="seconds"),
@@ -574,7 +613,10 @@ def get_dividend_opportunities(
             normalized.append(_validate_and_normalize_stock_code(c))
 
         service = get_dividend_opportunity_service()
-        items = service.get_opportunities(normalized)
+        items = _cached_batch_enrich(
+            "div|" + ",".join(normalized),
+            lambda: service.get_opportunities(normalized),
+        )
         return DividendOpportunitiesResponse(
             items=[DividendOpportunityItem(**item) for item in items],
             generated_at=datetime.now().isoformat(timespec="seconds"),

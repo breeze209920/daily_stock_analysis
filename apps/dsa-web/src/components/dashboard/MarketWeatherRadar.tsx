@@ -239,15 +239,14 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   }, [refreshKey, handleRefresh]);
 
   useEffect(() => {
-    // 自动请求大盘天气
-    // eslint-disable-next-line
+    // 先让轻量天气卡完成首屏，再错峰请求预测与 Kronos。
     void fetchWeatherData();
-    void fetchPredictionData();
-
-    // 自动请求大盘未来3天预测，稍微延迟执行
-    const timerId = setTimeout(() => {
+    const predictionTimerId = window.setTimeout(() => {
+      void fetchPredictionData();
+    }, 900);
+    const kronosTimerId = window.setTimeout(() => {
       void fetchKronosPrediction();
-    }, 2000);
+    }, 8000);
 
     // 原先只在挂载时取一次数：页面开着就一直显示那一刻的值（隔夜更离谱），
     // 而服务端数据本身会变。这里按后端天气缓存同样的节奏（5 分钟）轮询天气与次日预报；
@@ -288,7 +287,8 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
     armScheduledRefresh();
 
     return () => {
-      clearTimeout(timerId);
+      window.clearTimeout(predictionTimerId);
+      window.clearTimeout(kronosTimerId);
       window.clearInterval(pollId);
       window.clearTimeout(scheduled.id);
       document.removeEventListener('visibilitychange', onVisible);

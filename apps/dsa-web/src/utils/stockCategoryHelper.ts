@@ -81,7 +81,9 @@ const INDUSTRY_COLOR_MAP: Record<string, { code: string; name: string; color: st
 export function inferCategoryFromStock(code = '', name = '', industry = ''): { categoryCode: string; categoryName: string; categoryColor: string } {
   const cleanName = cleanCategoryOrIndustryName(name, code);
   const cleanInd = cleanCategoryOrIndustryName(industry, '');
-  const combined = `${cleanName} ${cleanInd}`.trim();
+  // 行情源的名称常带空格（如「五 粮 液」），匹配前先去掉空白，避免名称规则全部失效
+  const matchName = cleanName.replace(/\s+/g, '');
+  const combined = `${matchName} ${cleanInd}`.trim();
 
   // 1. 优先命中行业字典
   for (const [key, meta] of Object.entries(INDUSTRY_COLOR_MAP)) {
@@ -95,34 +97,34 @@ export function inferCategoryFromStock(code = '', name = '', industry = ''): { c
   }
 
   // 2. 名称高频关键词推断
-  if (/酒|茅台|五粮液|泸州|汾酒|古井|洋河/.test(cleanName)) {
+  if (/酒|茅台|五粮液|泸州|汾酒|古井|洋河/.test(matchName)) {
     return { categoryCode: 'consumer', categoryName: '白酒消费', categoryColor: '#F97316' };
   }
-  if (/药|生物|医|健康|胶囊|制剂|基因/.test(cleanName)) {
+  if (/药|生物|医|健康|胶囊|制剂|基因/.test(matchName)) {
     return { categoryCode: 'medical', categoryName: '医药生物', categoryColor: '#EC4899' };
   }
-  if (/银|工行|建行|农行|中行|招商|平安/.test(cleanName)) {
+  if (/银|工行|建行|农行|中行|招商|平安/.test(matchName)) {
     return { categoryCode: 'finance', categoryName: '银行金融', categoryColor: '#EAB308' };
   }
-  if (/券|证券|中信|华泰|海通|广发|国泰/.test(cleanName)) {
+  if (/券|证券|中信|华泰|海通|广发|国泰/.test(matchName)) {
     return { categoryCode: 'finance', categoryName: '证券券商', categoryColor: '#EAB308' };
   }
-  if (/芯|微|半导体|海光|中芯|兆易|北方华创|寒武纪/.test(cleanName)) {
+  if (/芯|微|半导体|海光|中芯|兆易|北方华创|寒武纪/.test(matchName)) {
     return { categoryCode: 'tech', categoryName: '芯片半导体', categoryColor: '#8B5CF6' };
   }
-  if (/电|电力|电网|海兴|国电|长江|华能|特变/.test(cleanName)) {
+  if (/电|电力|电网|海兴|国电|长江|华能|特变/.test(matchName)) {
     return { categoryCode: 'energy', categoryName: '电力装备', categoryColor: '#10B981' };
   }
-  if (/车|汽|比亚迪|长安|长城|赛力斯|江淮/.test(cleanName)) {
+  if (/车|汽|比亚迪|长安|长城|赛力斯|江淮/.test(matchName)) {
     return { categoryCode: 'manufacturing', categoryName: '汽车制造', categoryColor: '#6366F1' };
   }
-  if (/光伏|隆基|通威|阳光|晶澳|晶科/.test(cleanName)) {
+  if (/光伏|隆基|通威|阳光|晶澳|晶科/.test(matchName)) {
     return { categoryCode: 'energy', categoryName: '光伏新能源', categoryColor: '#10B981' };
   }
-  if (/锂|宁德|亿纬|赣锋|天齐/.test(cleanName)) {
+  if (/锂|宁德|亿纬|赣锋|天齐/.test(matchName)) {
     return { categoryCode: 'energy', categoryName: '锂电新能源', categoryColor: '#10B981' };
   }
-  if (/金|银|铜|铝|有色|紫金|洛阳|天山/.test(cleanName)) {
+  if (/金|银|铜|铝|有色|紫金|洛阳|天山/.test(matchName)) {
     return { categoryCode: 'energy', categoryName: '资源有色', categoryColor: '#14B8A6' };
   }
 
@@ -141,11 +143,11 @@ export function inferCategoryFromStock(code = '', name = '', industry = ''): { c
     return { categoryCode: 'tech', categoryName: '美股资产', categoryColor: '#3B82F6' };
   }
 
-  // 默认兜底
+  // 默认兜底：保持「未分类」，不再伪装成科技
   return {
-    categoryCode: 'tech',
-    categoryName: cleanInd || '核心资产',
-    categoryColor: '#8B5CF6',
+    categoryCode: 'uncategorized',
+    categoryName: '未分类',
+    categoryColor: '#6B7280',
   };
 }
 
@@ -163,6 +165,7 @@ export const DEFAULT_CATEGORY_TRENDS: Record<
   medical: { trend_label: '⚖️ 震荡分化', trend_status: 'neutral_divergent', trend_direction: 'flat', trend_reason: '医药防御属性与估值修复博弈', momentum_score: 0.0 },
   construct: { trend_label: '📉 承压整理', trend_status: 'moderate_bear', trend_direction: 'down', trend_reason: '基建地产偏弱震荡', momentum_score: -0.5 },
   agri: { trend_label: '⚖️ 震荡分化', trend_status: 'neutral_divergent', trend_direction: 'flat', trend_reason: '农产品大宗相对平稳', momentum_score: 0.0 },
+  uncategorized: { trend_label: '⚖️ 待归类', trend_status: 'neutral_divergent', trend_direction: 'flat', trend_reason: '未取到行业/主营特征，等待补全后再判定板块态势', momentum_score: 0.0 },
 };
 
 interface ResolveCategoryOptions {
@@ -192,7 +195,7 @@ export function resolveStockCategoryTag({
   if (categoryTag && categoryTag.category_code) {
     const cCode = categoryTag.category_code;
     const matchedSystemCat = categories.find((c) => c.code === cCode);
-    const dynamicTrend = trendMap[cCode] || DEFAULT_CATEGORY_TRENDS[cCode] || DEFAULT_CATEGORY_TRENDS.tech;
+    const dynamicTrend = trendMap[cCode] || DEFAULT_CATEGORY_TRENDS[cCode] || DEFAULT_CATEGORY_TRENDS.uncategorized;
 
     return {
       stock_code: stockCode,
@@ -217,7 +220,7 @@ export function resolveStockCategoryTag({
   const inferred = inferCategoryFromStock(stockCode, cleanName, cleanInd);
   const cCode = inferred.categoryCode;
   const matchedCat = categories.find((c) => c.code === cCode);
-  const dynamicTrend = trendMap[cCode] || DEFAULT_CATEGORY_TRENDS[cCode] || DEFAULT_CATEGORY_TRENDS.tech;
+  const dynamicTrend = trendMap[cCode] || DEFAULT_CATEGORY_TRENDS[cCode] || DEFAULT_CATEGORY_TRENDS.uncategorized;
 
   return {
     stock_code: stockCode,
@@ -226,8 +229,10 @@ export function resolveStockCategoryTag({
     category_name: cleanInd || matchedCat?.name || inferred.categoryName,
     category_color: matchedCat?.color || inferred.categoryColor,
     source: 'auto',
-    confidence: 0.85,
-    reason: cleanInd ? `所属行业【${cleanInd}】` : '智能多维规则推断',
+    confidence: cCode === 'uncategorized' ? 0.0 : 0.85,
+    reason: cCode === 'uncategorized'
+      ? '未取到行业/主营特征，暂不归类'
+      : (cleanInd ? `所属行业【${cleanInd}】` : '智能多维规则推断'),
     concept_tags: cleanInd ? [cleanInd] : [],
     custom_tags: [],
     trend_label: dynamicTrend.trend_label,

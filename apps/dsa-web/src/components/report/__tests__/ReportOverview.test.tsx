@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ReportOverview } from '../ReportOverview';
 import { RelatedBoardsSection } from '../RelatedBoardsSection';
+import { buildFourPriceDecision } from '../../../utils/fourPriceDecision';
 
 // 市场阶段 / 分类 / 竞价 / 多维度问股已上提到中控台页眉的 ReportMetaChips，
 // 相关断言随组件迁到 __tests__/ReportMetaChips.test.tsx。
@@ -23,6 +24,50 @@ const baseSummary = {
 };
 
 describe('ReportOverview', () => {
+  it('uses a 70/30 layout for core insight and direction', () => {
+    render(
+      <ReportOverview
+        meta={baseMeta}
+        summary={baseSummary}
+        insightAside={<div>长线方向（3日）</div>}
+      />,
+    );
+
+    expect(screen.getByTestId('report-insight-layout')).toHaveClass(
+      'md:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]',
+    );
+  });
+
+  it('keeps market sentiment from the original report instead of the four-price decision', () => {
+    const decision = buildFourPriceDecision({
+      prediction: {
+        open: 64,
+        high: 66,
+        low: 62,
+        close: 65,
+        prevClose: 62,
+        confidence: 70,
+        probUp: 75,
+      },
+      summary: baseSummary,
+      currentPrice: 63,
+    });
+    expect(decision.sentimentScore).not.toBe(48);
+
+    render(
+      <ReportOverview
+        meta={baseMeta}
+        summary={{ ...baseSummary, sentimentScore: 48, sentimentLabel: '中性' }}
+        resolvedFourPriceDecision={decision}
+      />,
+    );
+
+    const sentimentLabel = screen.getByText('市场情绪').parentElement?.parentElement;
+    expect(sentimentLabel).toHaveTextContent('48');
+    expect(sentimentLabel).toHaveTextContent('中性');
+    expect(sentimentLabel).not.toHaveTextContent(String(decision.sentimentScore));
+  });
+
   it('renders compact decision metrics and next-day Kronos OHLC', async () => {
     render(
       <ReportOverview

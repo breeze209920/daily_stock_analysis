@@ -7,11 +7,10 @@ import logging
 import re
 from typing import Any, Callable, Dict, List, Optional
 
-import litellm
 from tenacity import (
     before_sleep_log,
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -124,21 +123,45 @@ def classify_litellm_generation_param_error(
     return None
 
 
-_LITELLM_RETRY_EXCEPTIONS = tuple(
-    exc
-    for exc in (
-        getattr(litellm, 'RateLimitError', getattr(getattr(litellm, 'exceptions', None), 'RateLimitError', None)),
-        getattr(litellm, 'Timeout', getattr(getattr(litellm, 'exceptions', None), 'Timeout', None)),
-        getattr(litellm, 'APIConnectionError', getattr(getattr(litellm, 'exceptions', None), 'APIConnectionError', None)),
-        getattr(litellm, 'ServiceUnavailableError', getattr(getattr(litellm, 'exceptions', None), 'ServiceUnavailableError', None)),
+_LITELLM_RETRY_EXCEPTIONS: Optional[tuple] = None
+
+
+def _litellm_retry_exceptions() -> tuple:
+    """懒加载 litellm 的可重试异常类型（首次真正调用 LLM 时才导入）。
+
+    ``litellm`` 导入约 6s，而本模块在 API 启动时就会被 analyzer 链带进来；
+    把导入推迟到首次调用既不影响重试语义，又能省掉启动时的等待。
+    """
+    global _LITELLM_RETRY_EXCEPTIONS
+    if _LITELLM_RETRY_EXCEPTIONS is not None:
+        return _LITELLM_RETRY_EXCEPTIONS
+    try:
+        import litellm
+    except ImportError:  # pragma: no cover - 部署环境缺依赖时降级为不重试
+        _LITELLM_RETRY_EXCEPTIONS = ()
+        return _LITELLM_RETRY_EXCEPTIONS
+    _LITELLM_RETRY_EXCEPTIONS = tuple(
+        exc
+        for exc in (
+            getattr(litellm, 'RateLimitError', getattr(getattr(litellm, 'exceptions', None), 'RateLimitError', None)),
+            getattr(litellm, 'Timeout', getattr(getattr(litellm, 'exceptions', None), 'Timeout', None)),
+            getattr(litellm, 'APIConnectionError', getattr(getattr(litellm, 'exceptions', None), 'APIConnectionError', None)),
+            getattr(litellm, 'ServiceUnavailableError', getattr(getattr(litellm, 'exceptions', None), 'ServiceUnavailableError', None)),
+        )
+        if isinstance(exc, type) and issubclass(exc, Exception)
     )
-    if isinstance(exc, type) and issubclass(exc, Exception)
-)
+    return _LITELLM_RETRY_EXCEPTIONS
+
+
+def _is_retryable_litellm_error(exc: BaseException) -> bool:
+    exceptions = _litellm_retry_exceptions()
+    return bool(exceptions) and isinstance(exc, exceptions)
+
 
 @retry(
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=2, max=10),
-    retry=retry_if_exception_type(_LITELLM_RETRY_EXCEPTIONS),
+    retry=retry_if_exception(_is_retryable_litellm_error),
     before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True,
 )

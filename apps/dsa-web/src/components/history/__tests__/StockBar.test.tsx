@@ -1014,6 +1014,12 @@ describe('StockBar 当前查看箭头与自动定位', () => {
     prefetchQuotesMock.mockReset();
   });
 
+  it('已有缓存卡片时刷新不会把整栏替换成 loading', () => {
+    renderBar({ isLoading: true });
+
+    expect(screen.getByText('贵州茅台')).toBeInTheDocument();
+  });
+
   afterEach(() => restoreScrollIntoView());
 
   it('入口一（从个股栏点击）：**不吸顶**——卡片留在列表原位，只带上箭头', async () => {

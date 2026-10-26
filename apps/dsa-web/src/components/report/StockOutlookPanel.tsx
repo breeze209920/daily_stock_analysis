@@ -220,14 +220,17 @@ export const StockOutlookPanel: React.FC<StockOutlookPanelProps> = ({
     async () => (await industryHeatmapApi.get(3, undefined, stockCode!)).data ?? null,
     { refreshInterval: 5 * 60_000, revalidateOnFocus: false, errorRetryCount: 1 },
   );
-  const { data: scoreItem } = useSWR(
-    stockCode ? ['outlook-jiayi-score', stockCode] : null,
-    async () => {
-      const lookup = await jiayiScoreApi.getStocks([stockCode!]);
-      return lookup.items?.[stockCode!] ?? null;
+  const { data: scoreLookup } = useSWR(
+    stockCode ? ['jiayi-score-stocks', stockCode] : null,
+    () => jiayiScoreApi.getStocks([stockCode!]),
+    {
+      refreshInterval: 5 * 60 * 1000,
+      dedupingInterval: 5 * 60 * 1000,
+      revalidateOnFocus: false,
+      shouldRetryOnError: false,
     },
-    { refreshInterval: 15 * 60 * 1000, revalidateOnFocus: false, shouldRetryOnError: false },
   );
+  const scoreItem = stockCode ? scoreLookup?.items?.[stockCode] ?? null : null;
   const { data: newsSignal } = useSWR(
     stockCode ? ['outlook-news-signal', stockCode] : null,
     async () => (await newsLinkApi.getStockSignal(stockCode!)).data ?? null,

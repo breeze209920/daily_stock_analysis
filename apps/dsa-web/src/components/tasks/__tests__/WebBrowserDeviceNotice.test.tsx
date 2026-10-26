@@ -32,7 +32,7 @@ describe('WebBrowserDeviceNotice', () => {
     expect(screen.getByText('授权说明')).toBeInTheDocument();
   });
 
-  it('does not render in desktop or mobile app runtimes', () => {
+  it('does not render in native mobile app runtime', () => {
     runtime.isBrowserWebRuntime.mockReturnValue(false);
     render(<WebBrowserDeviceNotice mode="modal" />);
 

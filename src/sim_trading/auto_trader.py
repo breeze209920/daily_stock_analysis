@@ -328,6 +328,7 @@ class SimAutoTrader:
                         quantity=placement["quantity"],
                         order_type=placement.get("order_type", "market"),
                         limit_price=placement.get("limit_price", 0),
+                        effective_date=placement.get("effective_date", ""),
                         source="auto",
                         strategy_id=strategy["id"],
                         reason=placement["reason"],
@@ -340,7 +341,7 @@ class SimAutoTrader:
                     continue
                 signals.append(placement["signal"])
                 executed.append(order)
-                if order.get("status") == "filled":
+                if order.get("id"):
                     order_map[(strategy["id"], placement["symbol"])] = int(order["id"])
             self._commit_strategy_run(
                 strategy_id=strategy["id"],
@@ -487,10 +488,17 @@ class SimAutoTrader:
             base_close = float(base["close"].iloc[0])
             if low <= 0 or high <= 0 or high < low:
                 return None
+            from src.sim_trading.prediction_levels import next_trading_date
+
+            anchor_date = pd.Timestamp(frame.iloc[-1]["date"]).date()
             return {
+                "open": round(float(base["open"].iloc[0]), 3),
                 "low": round(low, 3),
                 "high": round(high, 3),
+                "close": round(base_close, 3) if base_close and base_close > 0 else None,
                 "base_close": round(base_close, 3) if base_close and base_close > 0 else None,
+                "target_date": next_trading_date(anchor_date),
+                "as_of_date": anchor_date.isoformat(),
             }
         except Exception as exc:  # noqa: BLE001 - 预测失败不阻断自动操盘
             logger.debug("[sim_auto] 隔日预测失败 %s: %s", symbol, exc)
@@ -542,6 +550,9 @@ class SimAutoTrader:
             # 不受后续重新取数时的采样差异影响（缺失时才回退本 tick 取的面板/引擎预测）。
             selected_pred_low = _num(meta.get("pred_low"), 0.0)
             selected_pred_high = _num(meta.get("pred_high"), 0.0)
+            selected_pred_target = str(
+                meta.get("pred_target_date") or meta.get("target_date") or ""
+            ).strip()
             pred = pred_cache.get(symbol)
             if pred is None:
                 pred = self._next_day_prediction(symbol, frame)
@@ -561,7 +572,11 @@ class SimAutoTrader:
                     **meta,
                     "pred_low": levels["low"],
                     "pred_high": levels["high"],
+                    "pred_open": levels.get("open"),
+                    "pred_close": levels.get("close"),
                     "pred_base_close": levels.get("base_close"),
+                    "pred_target_date": levels.get("target_date"),
+                    "pred_as_of_date": levels.get("as_of_date"),
                     "prediction_source": "panel",
                 }
             elif pred:
@@ -569,9 +584,48 @@ class SimAutoTrader:
                     **meta,
                     "pred_low": pred["low"],
                     "pred_high": pred["high"],
+                    "pred_open": pred.get("open"),
+                    "pred_close": pred.get("close"),
                     "pred_base_close": pred.get("base_close"),
+                    "pred_target_date": pred.get("target_date"),
+                    "pred_as_of_date": pred.get("as_of_date"),
                     "prediction_source": "engine",
                 }
+            prediction_target = str(
+                selected_pred_target
+                or meta.get("pred_target_date")
+                or meta.get("target_date")
+                or ""
+            ).strip()
+            try:
+                from src.core.trading_calendar import get_market_now
+
+                execution_day = get_market_now("cn").date().isoformat()
+            except Exception:  # noqa: BLE001
+                from datetime import date
+
+                execution_day = date.today().isoformat()
+            prediction_active = bool(
+                prediction_target and prediction_target == execution_day
+            )
+            from src.sim_trading.ohlc_quality import analyze_ohlc
+
+            latest_bar = frame.iloc[-1] if not frame.empty else {}
+            ohlc_quality = analyze_ohlc(
+                {
+                    "open": latest_bar.get("open"),
+                    "high": latest_bar.get("high"),
+                    "low": latest_bar.get("low"),
+                    "close": latest_bar.get("close"),
+                    "prev_close": meta.get("prev_close") or meta.get("pre_close"),
+                    "pred_low": meta.get("pred_low"),
+                    "pred_high": meta.get("pred_high"),
+                    "pred_base_close": meta.get("pred_base_close"),
+                    "amplitude_pct": meta.get("amplitude_pct"),
+                    "turnover_rate": meta.get("turnover_rate"),
+                    "amount_yi": meta.get("amount_yi"),
+                }
+            )
             extreme_context = {
                 "percentile": percentile,
                 "prev_close": prev_close,
@@ -615,13 +669,13 @@ class SimAutoTrader:
                 #   ① 选股时记录的 pred_high（严格同值，选股看到的目标位就是止盈位）
                 #   ② 本 tick 取的面板预测最高（持仓不在本次候选内，或选股时预测缺失）
                 #   ③ 引擎预测高点（面板不可用时的兜底）
-                if selected_pred_high > 0:
+                if prediction_active and selected_pred_high > 0:
                     exit_params["pred_high"] = selected_pred_high
                     exit_params["pred_high_source"] = "selection"
-                elif panel_usable:
+                elif prediction_active and panel_usable:
                     exit_params["pred_high"] = levels["high"]
                     exit_params["pred_high_source"] = "panel"
-                elif pred:
+                elif prediction_active and pred:
                     exit_params["pred_high"] = pred["high"]
                     exit_params["pred_high_source"] = "engine"
                 exit_decision = evaluate_exit_decision(
@@ -664,6 +718,23 @@ class SimAutoTrader:
                     f"等待低位买点（时机分 {entry_decision['entry_score']:.1f}）"
                     + (f"：{detail}" if detail else "")
                 )
+
+            if (
+                side == "buy"
+                and not ohlc_quality.get("execution_eligible")
+            ):
+                side = "hold"
+                reason = (
+                    "实际 OHLC 质量未通过，暂停低吸："
+                    f"{ohlc_quality.get('execution_reason') or '执行资格不足'}"
+                )
+
+            if side == "buy" and not prediction_target:
+                side = "hold"
+                reason = f"{reason}；预测目标交易日缺失，拒绝使用无法定位生效日的价位"
+            elif side == "buy" and prediction_target < execution_day:
+                side = "hold"
+                reason = f"{reason}；预测目标日 {prediction_target} 已过期，拒绝补用历史价位"
 
             # ---- 甲乙综合评分门禁（默认关闭；开启后按综合评分/预测置信度拦截开新仓）----
             # 只读后台预计算的评分快照，不在 tick 里现算；判定结果随信号落库，可追溯。
@@ -735,6 +806,11 @@ class SimAutoTrader:
                     side = "hold"
                     reason = f"{reason}；无可卖持仓（T+1 限制或空仓）"
 
+            effective_date = (
+                prediction_target
+                if side == "buy" or (side == "sell" and not risk_exit)
+                else ""
+            )
             plan.append(
                 {
                     "symbol": symbol,
@@ -744,6 +820,7 @@ class SimAutoTrader:
                     "action": "hold" if side == "hold" else side,
                     "order_type": order_type,
                     "limit_price": limit_price,
+                    "effective_date": effective_date,
                     "signal": {
                         "strategy_id": strategy["id"],
                         "symbol": symbol,
@@ -758,12 +835,16 @@ class SimAutoTrader:
                             "composite_gate": composite_gate,
                             "prediction": pred,
                             "prediction_levels": trade_levels,
+                            "prediction_target_date": prediction_target or None,
+                            "prediction_active": prediction_active,
+                            "ohlc_quality": ohlc_quality,
                             "order_type": order_type,
                             "limit_price": round(limit_price, 4) if limit_price else None,
                             "limit_price_source": limit_price_source,
                             "selected_pred_low": selected_pred_low or None,
                             "selected_pred_high": selected_pred_high or None,
                             "decision_price": round(price, 4),
+                            "effective_date": effective_date or None,
                         },
                     },
                 }

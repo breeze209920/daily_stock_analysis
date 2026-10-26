@@ -31,16 +31,13 @@ describe('systemConfigApi 扩展', () => {
     expect(result.configVersion).toBe('v1');
   });
 
-  it('exports env via both desktop and web entry points', async () => {
-    get.mockResolvedValueOnce({ data: { content: 'KEY=1' } }).mockResolvedValueOnce({ data: { content: 'KEY=1' } });
+  it('exports env through the Web entry point', async () => {
+    get.mockResolvedValueOnce({ data: { content: 'KEY=1' } });
 
     const env = await systemConfigApi.exportEnv();
-    const desktop = await systemConfigApi.exportDesktopEnv();
 
     expect(get).toHaveBeenNthCalledWith(1, '/api/v1/system/config/export');
-    expect(get).toHaveBeenNthCalledWith(2, '/api/v1/system/config/export');
     expect(env.content).toBe('KEY=1');
-    expect(desktop.content).toBe('KEY=1');
   });
 
   it('loads config schema', async () => {
@@ -79,27 +76,18 @@ describe('systemConfigApi 扩展', () => {
     expect(result.valid).toBe(true);
   });
 
-  it('imports env via both entry points', async () => {
-    post
-      .mockResolvedValueOnce({ data: { success: true, message: 'ok' } })
-      .mockResolvedValueOnce({ data: { success: true, message: 'ok' } });
+  it('imports env through the Web entry point', async () => {
+    post.mockResolvedValueOnce({ data: { success: true, message: 'ok' } });
 
     const payload = { configVersion: 'v1', content: 'A=1', reloadNow: false };
     const web = await systemConfigApi.importEnv(payload);
-    const desktop = await systemConfigApi.importDesktopEnv(payload);
 
     expect(post).toHaveBeenNthCalledWith(1, '/api/v1/system/config/import', {
       config_version: 'v1',
       content: 'A=1',
       reload_now: false,
     });
-    expect(post).toHaveBeenNthCalledWith(2, '/api/v1/system/config/import', {
-      config_version: 'v1',
-      content: 'A=1',
-      reload_now: false,
-    });
     expect(web.success).toBe(true);
-    expect(desktop.success).toBe(true);
   });
 
   it('discovers LLM channel models with snake_case payload', async () => {

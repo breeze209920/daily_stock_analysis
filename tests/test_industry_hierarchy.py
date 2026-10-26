@@ -2,6 +2,7 @@
 """行业势力图：层级词典构建 / 两级聚合口径 / 词典缺失时的退路。"""
 from __future__ import annotations
 
+import asyncio
 import json
 
 import pytest
@@ -140,18 +141,16 @@ def test_load_hierarchy_rejects_broken_files(tmp_path, monkeypatch):
     assert svc.load_hierarchy() is None
 
 
-@pytest.mark.asyncio
-async def test_force_graph_reports_missing_dictionary(tmp_path, monkeypatch):
+def test_force_graph_reports_missing_dictionary(tmp_path, monkeypatch):
     monkeypatch.setenv("DSA_INDUSTRY_HIERARCHY_PATH", str(tmp_path / "absent.json"))
-    payload = await svc.build_industry_force_graph(use_cache=False)
+    payload = asyncio.run(svc.build_industry_force_graph(use_cache=False))
 
     assert payload["success"] is False
     assert payload["data"] is None
     assert "industry_hierarchy" in payload["message"]
 
 
-@pytest.mark.asyncio
-async def test_force_graph_uses_snapshot_and_dictionary(tmp_path, monkeypatch):
+def test_force_graph_uses_snapshot_and_dictionary(tmp_path, monkeypatch):
     _, path = _write_hierarchy(tmp_path)
     monkeypatch.setenv("DSA_INDUSTRY_HIERARCHY_PATH", str(path))
     monkeypatch.setattr(svc, "_read_daily_snapshot", lambda trade_date=None, warehouse_path=None: {
@@ -167,7 +166,7 @@ async def test_force_graph_uses_snapshot_and_dictionary(tmp_path, monkeypatch):
         fake_industry_map,
     )
 
-    payload = await svc.build_industry_force_graph(min_members=2, use_cache=False)
+    payload = asyncio.run(svc.build_industry_force_graph(min_members=2, use_cache=False))
 
     assert payload["success"] is True
     data = payload["data"]
@@ -180,8 +179,7 @@ async def test_force_graph_uses_snapshot_and_dictionary(tmp_path, monkeypatch):
     assert leader["code"] in {"000998", "002041", "600584", "300782"}
 
 
-@pytest.mark.asyncio
-async def test_force_graph_is_cached(tmp_path, monkeypatch):
+def test_force_graph_is_cached(tmp_path, monkeypatch):
     _, path = _write_hierarchy(tmp_path)
     monkeypatch.setenv("DSA_INDUSTRY_HIERARCHY_PATH", str(path))
     calls = {"count": 0}
@@ -200,7 +198,7 @@ async def test_force_graph_is_cached(tmp_path, monkeypatch):
         fake_industry_map,
     )
 
-    first = await svc.build_industry_force_graph(min_members=2)
-    second = await svc.build_industry_force_graph(min_members=2)
+    first = asyncio.run(svc.build_industry_force_graph(min_members=2))
+    second = asyncio.run(svc.build_industry_force_graph(min_members=2))
     assert first["data"]["trade_date"] == second["data"]["trade_date"]
     assert calls["count"] == 1

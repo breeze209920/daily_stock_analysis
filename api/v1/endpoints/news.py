@@ -6,8 +6,6 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter
 
-from src.services.hot_news_collector import fetch_all_news
-
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
@@ -24,6 +22,10 @@ async def get_aggregated_news() -> Dict[str, List[Dict[str, Any]]]:
     now = time.time()
     if now - _last_fetch_time < 300 and _news_cache:
         return _news_cache
+
+    # 延迟导入：hot_news_collector 会经 BaseCollector 拉起整条 src.agent_core 链（约 2s），
+    # 只在缓存未命中、真正抓资讯时才导入，不占 API 启动时间。
+    from src.services.hot_news_collector import fetch_all_news
 
     try:
         news = await fetch_all_news()

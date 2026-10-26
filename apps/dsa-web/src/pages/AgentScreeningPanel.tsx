@@ -15,9 +15,13 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useMarketColor } from '../hooks';
-import { StockKLineDrawer } from '../components/charts/StockKLineDrawer';
 import useSWR, { mutate } from 'swr';
 import { fetchEventSource } from '@microsoft/fetch-event-source';
+
+const StockKLineDrawer = React.lazy(() =>
+  import('../components/charts/StockKLineDrawer').then((module) => ({
+    default: module.StockKLineDrawer,
+  })));
 
 const MODEL_OPTIONS = [
   { value: 'auto', label: '系统默认（自动分配）' },
@@ -1794,12 +1798,16 @@ export const AgentScreeningPanel: React.FC = () => {
       </div>
       
       {/* ── K线图抽屉 ── */}
-      <StockKLineDrawer 
-        isOpen={!!selectedKLineStock} 
-        onClose={() => setSelectedKLineStock(null)}
-        stockCode={selectedKLineStock?.code || null}
-        stockName={selectedKLineStock?.name || null}
-      />
+      {selectedKLineStock ? (
+        <React.Suspense fallback={null}>
+          <StockKLineDrawer
+            isOpen
+            onClose={() => setSelectedKLineStock(null)}
+            stockCode={selectedKLineStock.code || null}
+            stockName={selectedKLineStock.name || null}
+          />
+        </React.Suspense>
+      ) : null}
 
 
       {/* ── 编辑弹窗 ── */}

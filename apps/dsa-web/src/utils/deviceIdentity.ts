@@ -59,6 +59,17 @@ export function setDeviceMachineCode(value: string): string {
   return clean;
 }
 
+export function rotateDeviceMachineCode(): string {
+  const generated = generateMachineCode();
+  cachedMachineCode = generated;
+  try {
+    window.localStorage.setItem(DEVICE_MACHINE_CODE_STORAGE_KEY, generated);
+  } catch {
+    // Keep the in-memory identity when browser storage is unavailable.
+  }
+  return generated;
+}
+
 export function resetDeviceMachineCodeForTests(): void {
   cachedMachineCode = '';
 }

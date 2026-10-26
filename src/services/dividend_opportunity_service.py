@@ -17,6 +17,7 @@
 
 import concurrent.futures
 import logging
+import os
 from datetime import date, datetime, timedelta
 from threading import Event, RLock
 from typing import Any, Dict, List, Optional, Tuple
@@ -25,6 +26,10 @@ logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 1800.0  # 分红信息 30 分钟缓存
 BATCH_MAX_WORKERS = 6
+# 单次批量请求的墙钟预算：到点就返回已完成部分，其余标 pending。
+# 上游单只最慢可达 15s，12 只叠起来会把同步线程槽位占满，
+# 进而让势力图/资讯/诊断等面板请求全部排队（用户看到「中控台卡住」）。
+BATCH_TIMEOUT_SECONDS = float(os.getenv("STOCK_BATCH_ENRICH_TIMEOUT", "8") or 8)
 
 
 class DividendOpportunityService:
@@ -53,6 +58,35 @@ class DividendOpportunityService:
             "plan_text": None,
             "updated_at": datetime.now().isoformat(timespec="seconds"),
         }
+
+    @staticmethod
+    def _error_result(code: str) -> Dict[str, Any]:
+        """单只查询异常的占位结果（保持字段完整，前端可直接渲染）。"""
+        return {
+            "stock_code": code,
+            "has_dividend_opportunity": False,
+            "is_near_term_3d": False,
+            "dividend_type": "查询失败",
+            "dividend_amount_text": "网络或数据源异常",
+            "dividend_yield_pct": 0.0,
+            "ttm_cash_per_share": 0.0,
+            "harvest_condition": "查询失败",
+            "updated_at": datetime.now().isoformat(timespec="seconds"),
+        }
+
+    @staticmethod
+    def _pending_result(code: str) -> Dict[str, Any]:
+        """批量预算用尽的占位结果：明确标记 pending，前端下一批刷新时再取。"""
+        data = DividendOpportunityService._error_result(code)
+        data.update(
+            {
+                "dividend_type": "计算中",
+                "dividend_amount_text": "数据准备中，稍后自动刷新",
+                "harvest_condition": "计算中",
+                "pending": True,
+            }
+        )
+        return data
 
     @staticmethod
     def _fetch_stock_dividend_data(code: str) -> Dict[str, Any]:
@@ -263,29 +297,38 @@ class DividendOpportunityService:
                     missing_codes.append(c)
 
         if missing_codes:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=BATCH_MAX_WORKERS) as executor:
-                future_to_code = {
-                    executor.submit(self.get_opportunity, code): code
-                    for code in missing_codes
-                }
-                for future in concurrent.futures.as_completed(future_to_code):
-                    code = future_to_code[future]
-                    try:
-                        res = future.result()
-                        results[code] = res
-                    except Exception as exc:
-                        logger.error("[DividendService] 异步执行异常 %s: %s", code, exc)
-                        results[code] = {
-                            "stock_code": code,
-                            "has_dividend_opportunity": False,
-                            "is_near_term_3d": False,
-                            "dividend_type": "查询失败",
-                            "dividend_amount_text": "网络或数据源异常",
-                            "dividend_yield_pct": 0.0,
-                            "ttm_cash_per_share": 0.0,
-                            "harvest_condition": "查询失败",
-                            "updated_at": datetime.now().isoformat(timespec="seconds"),
-                        }
+            # 用显式 executor + 墙钟预算：超时后不再等阻塞中的上游调用（shutdown(wait=False)），
+            # 否则 12 只串成 60s，会把 24 个同步线程槽位占满。
+            executor = concurrent.futures.ThreadPoolExecutor(max_workers=BATCH_MAX_WORKERS)
+            future_to_code = {
+                executor.submit(self.get_opportunity, code): code
+                for code in missing_codes
+            }
+            try:
+                deadline = time.monotonic() + BATCH_TIMEOUT_SECONDS
+                pending_codes = set(missing_codes)
+                try:
+                    for future in concurrent.futures.as_completed(
+                        future_to_code, timeout=max(0.1, deadline - time.monotonic())
+                    ):
+                        code = future_to_code[future]
+                        pending_codes.discard(code)
+                        try:
+                            results[code] = future.result()
+                        except Exception as exc:
+                            logger.error("[DividendService] 异步执行异常 %s: %s", code, exc)
+                            results[code] = self._error_result(code)
+                except concurrent.futures.TimeoutError:
+                    logger.info(
+                        "[DividendService] 批量 %.1fs 预算用尽，先返回已完成 %d/%d，其余标 pending",
+                        BATCH_TIMEOUT_SECONDS,
+                        len(missing_codes) - len(pending_codes),
+                        len(missing_codes),
+                    )
+                for code in pending_codes:
+                    results[code] = self._pending_result(code)
+            finally:
+                executor.shutdown(wait=False)
 
         return [results.get(c, {"stock_code": c, "has_dividend_opportunity": False}) for c in unique_codes]
 

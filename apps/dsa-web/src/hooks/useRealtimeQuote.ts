@@ -11,7 +11,8 @@ import type { RealtimeQuote } from '../api/kline';
 import { klineApi } from '../api/kline';
 import { toCamelCase } from '../api/utils';
 import { wsClient } from '../utils/wsClient';
-import { pickRefreshMs } from '../utils/realtime';
+import { pickRefreshMs, wsFallbackIntervalMs } from '../utils/realtime';
+import { noteQuoteArrival } from '../utils/renderLatency';
 
 /**
  * 归一化 WS 推送的行情载荷。
@@ -23,6 +24,63 @@ import { pickRefreshMs } from '../utils/realtime';
  */
 function normalizePushedQuote(data: unknown): RealtimeQuote {
   return toCamelCase<RealtimeQuote>(data);
+}
+
+export const QUOTE_BATCH_FLUSH_MS = 16;
+
+const SINGLE_QUOTE_CACHE_TTL_MS = 3_000;
+const singleQuoteCache = new Map<string, {
+  quote: RealtimeQuote;
+  receivedAt: number;
+}>();
+const singleQuoteInFlight = new Map<string, Promise<RealtimeQuote>>();
+
+function getCachedSingleQuote(code: string): RealtimeQuote | null {
+  const cached = singleQuoteCache.get(code);
+  if (!cached || Date.now() - cached.receivedAt >= SINGLE_QUOTE_CACHE_TTL_MS) {
+    return null;
+  }
+  return cached.quote;
+}
+
+function cacheSingleQuote(code: string, quote: RealtimeQuote): void {
+  singleQuoteCache.set(code, { quote, receivedAt: Date.now() });
+}
+
+function fetchSingleQuoteShared(code: string, force = false): Promise<RealtimeQuote> {
+  const cached = force ? null : getCachedSingleQuote(code);
+  if (cached) return Promise.resolve(cached);
+  const pending = singleQuoteInFlight.get(code);
+  if (pending) return pending;
+  const request = klineApi.getRealtimeQuote(code)
+    .then((quote) => {
+      cacheSingleQuote(code, quote);
+      return quote;
+    })
+    .finally(() => {
+      singleQuoteInFlight.delete(code);
+    });
+  singleQuoteInFlight.set(code, request);
+  return request;
+}
+
+/** Test-only isolation for the module-level shared quote snapshot. */
+export function clearRealtimeQuoteSharedCache(): void {
+  singleQuoteCache.clear();
+  singleQuoteInFlight.clear();
+}
+
+export function mergeQuoteSnapshot(
+  previous: RealtimeQuote | undefined,
+  next: RealtimeQuote,
+): RealtimeQuote {
+  if (!previous) return next;
+  const previousTime = Date.parse(String(previous.updatedAt || ''));
+  const nextTime = Date.parse(String(next.updatedAt || ''));
+  if (Number.isFinite(previousTime) && Number.isFinite(nextTime) && nextTime < previousTime) {
+    return previous;
+  }
+  return next;
 }
 
 // ─── 单只行情 Hook ──────────────────────────────────────────────────────────
@@ -54,7 +112,9 @@ export function useRealtimeQuote(
 ): UseRealtimeQuoteResult {
   const { enabled = true } = options;
 
-  const [quote, setQuote] = useState<RealtimeQuote | null>(null);
+  const [quote, setQuote] = useState<RealtimeQuote | null>(() => (
+    stockCode && enabled ? getCachedSingleQuote(stockCode) : null
+  ));
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,14 +122,18 @@ export function useRealtimeQuote(
   const mountedRef = useRef(true);
   // 最新行情交易状态（供自适应轮询闭包读取，避免 effect 因行情变化反复重建）
   const tradingRef = useRef(false);
+  // 最近一次 WS 推送时刻：推送新鲜时把 HTTP 轮询降级为兜底
+  const lastPushAtRef = useRef(0);
 
-  const doFetch = useCallback(async (code: string) => {
+  const doFetch = useCallback(async (code: string, force = false) => {
     if (inFlightRef.current || !mountedRef.current) return;
     inFlightRef.current = true;
     try {
-      const data = await klineApi.getRealtimeQuote(code);
+      const cached = force ? null : getCachedSingleQuote(code);
+      const data = cached ?? await fetchSingleQuoteShared(code, force);
       if (!mountedRef.current) return;
       tradingRef.current = !!data.isTrading;
+      cacheSingleQuote(code, data);
       setQuote(data);
       setError(null);
     } catch (err) {
@@ -96,6 +160,9 @@ export function useRealtimeQuote(
 
     inFlightRef.current = false;
     setIsLoading(true);
+    const cached = getCachedSingleQuote(stockCode);
+    setQuote(cached);
+    if (cached) setIsLoading(false);
 
     // 订阅 WS
     wsClient.send({ type: 'subscribe_stock', codes: [stockCode] });
@@ -104,19 +171,23 @@ export function useRealtimeQuote(
       if (msg.type === 'quote' && msg.code === stockCode) {
         const pushed = normalizePushedQuote(msg.data);
         tradingRef.current = !!pushed?.isTrading;
+        lastPushAtRef.current = Date.now();
+        cacheSingleQuote(stockCode, pushed);
         setQuote(pushed);
       }
     });
 
     // 自适应轮询节奏：盘中 3s / 非盘中 15s / 页面隐藏 30s（隐藏时不发请求，WS 推送兜底）。
+    // WS 推送仍然新鲜时把 HTTP 轮询压到 30s，避免「推送 + 轮询」双通道重复拉同一份行情。
     // 首次快照返回后按最新交易状态建立轮询节奏，避免用挂载时的未知状态调度首轮。
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
-      const delay = pickRefreshMs({
+      const base = pickRefreshMs({
         trading: tradingRef.current,
         collapsed: false,
         hidden: typeof document !== 'undefined' && document.hidden,
       });
+      const delay = wsFallbackIntervalMs(base, base, lastPushAtRef.current);
       timer = setTimeout(() => {
         if (!document.hidden) void doFetch(stockCode);
         schedule();
@@ -138,7 +209,7 @@ export function useRealtimeQuote(
   const refresh = useCallback(() => {
     if (stockCode) {
       setIsLoading(true);
-      void doFetch(stockCode);
+      void doFetch(stockCode, true);
     }
   }, [stockCode, doFetch]);
 
@@ -166,16 +237,43 @@ export function useRealtimeQuotesBatch(
 
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
+  const pendingQuotesRef = useRef(new Map<string, RealtimeQuote>());
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 最近一次 WS 推送时刻：推送新鲜时把 HTTP 轮询降级为兜底
+  const lastPushAtRef = useRef(0);
   // 稳定的 codes key，避免数组引用变化触发 effect；
   // 全量参与订阅与拉取，不再截断前 20 只，支持 500+ 只股票实时监控
   const codesKey = stockCodes.join(',');
   // 单次批量接口上限（后端 POST /api/v1/realtime/quotes 最多 100 只）
   const BATCH_LIMIT = 50;
+  const flushPendingQuotes = useCallback(() => {
+    flushTimerRef.current = null;
+    if (!mountedRef.current || pendingQuotesRef.current.size === 0) return;
+    const updates = pendingQuotesRef.current;
+    pendingQuotesRef.current = new Map();
+    setQuotes((prev) => {
+      const next = new Map(prev);
+      updates.forEach((quote, code) => {
+        next.set(code, mergeQuoteSnapshot(next.get(code), quote));
+      });
+      return next;
+    });
+  }, []);
+  const enqueueQuote = useCallback((code: string, quote: RealtimeQuote) => {
+    pendingQuotesRef.current.set(code, quote);
+    if (flushTimerRef.current != null) return;
+    flushTimerRef.current = setTimeout(flushPendingQuotes, QUOTE_BATCH_FLUSH_MS);
+  }, [flushPendingQuotes]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (flushTimerRef.current != null) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      pendingQuotesRef.current.clear();
     };
   }, []);
 
@@ -188,18 +286,21 @@ export function useRealtimeQuotesBatch(
       for (let i = 0; i < codes.length; i += BATCH_LIMIT) {
         chunks.push(codes.slice(i, i + BATCH_LIMIT));
       }
-      const responses = await Promise.all(chunks.map((chunk) => klineApi.getRealtimeQuotesBatch(chunk)));
-      if (!mountedRef.current) return;
-
-      setQuotes((prev) => {
-        const newMap = new Map(prev);
-        for (const resp of responses) {
+      // 进度式合并：每个分片返回就立刻写入 state。
+      // 旧写法等 Promise.all 全部返回才一次性 setQuotes，500 只盯盘时必须等最慢分片，
+      // 首屏在 5~8s 内一直是"--"；进度式后第 1 个分片回来即可先渲染。
+      await Promise.all(chunks.map(async (chunk) => {
+        const resp = await klineApi.getRealtimeQuotesBatch(chunk);
+        if (!mountedRef.current || resp.items.length === 0) return;
+        setQuotes((prev) => {
+          const next = new Map(prev);
           for (const q of resp.items) {
-            newMap.set(q.stockCode, q);
+            next.set(q.stockCode, mergeQuoteSnapshot(next.get(q.stockCode), q));
           }
-        }
-        return newMap;
-      });
+          return next;
+        });
+      }));
+      if (!mountedRef.current) return;
       setError(null);
     } catch (err) {
       if (!mountedRef.current) return;
@@ -215,6 +316,7 @@ export function useRealtimeQuotesBatch(
 
     if (!enabled || codes.length === 0) {
       if (!keepQuotesWhenDisabled) setQuotes(new Map());
+      pendingQuotesRef.current.clear();
       return;
     }
 
@@ -227,26 +329,38 @@ export function useRealtimeQuotesBatch(
 
     const unsubscribe = wsClient.subscribe((msg) => {
       if (msg.type === 'quote' && codes.includes(msg.code)) {
+        // 到达时刻先记账，卡片绘制完成后再结算，用于统计推送→渲染端到端耗时
+        noteQuoteArrival(msg.code);
+        lastPushAtRef.current = Date.now();
         const pushed = normalizePushedQuote(msg.data);
-        setQuotes((prev) => {
-          const newMap = new Map(prev);
-          newMap.set(msg.code, pushed);
-          return newMap;
-        });
+        enqueueQuote(msg.code, pushed);
       }
     });
 
-    const intervalId = setInterval(() => {
-      // 页面隐藏时暂停 HTTP 轮询（WS 推送持续兜底），减少后台无效请求
-      if (!document.hidden) void doFetch(codes);
-    }, 10000);
+    // 自适应兜底轮询：WS 推送新鲜时 30s、盘中 15s、收盘后 60s、页面隐藏 60s。
+    // 之前所有实例统一 10s（多个面板叠加后实测 0.3 req/s × 750ms ≈ 22% 单核）。
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const delay = typeof document !== 'undefined' && document.hidden
+        ? 60_000
+        : wsFallbackIntervalMs(15_000, 60_000, lastPushAtRef.current);
+      timer = setTimeout(() => {
+        if (!document.hidden) void doFetch(codes);
+        schedule();
+      }, delay);
+    };
+    schedule();
 
     return () => {
-      clearInterval(intervalId);
+      if (timer) clearTimeout(timer);
+      if (flushTimerRef.current != null) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
       wsClient.send({ type: 'unsubscribe_stock', codes });
       unsubscribe();
     };
-  }, [codesKey, enabled, doFetch, keepQuotesWhenDisabled]);
+  }, [codesKey, enabled, doFetch, enqueueQuote, keepQuotesWhenDisabled]);
 
   const refresh = useCallback(() => {
     const codes = codesKey ? codesKey.split(',').filter(Boolean) : [];

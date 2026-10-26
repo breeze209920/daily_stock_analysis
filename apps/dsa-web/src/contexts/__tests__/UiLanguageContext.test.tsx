@@ -102,7 +102,7 @@ describe('UiLanguageContext', () => {
     }
   });
 
-  it('keeps the UI Chinese-only and disables browser translation', () => {
+  it('restores the stored English UI language and disables browser translation', () => {
     localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'en');
 
     const Probe = () => {
@@ -116,8 +116,8 @@ describe('UiLanguageContext', () => {
       </UiLanguageProvider>
     );
 
-    expect(screen.getByText('zh:界面语言')).toBeInTheDocument();
-    expect(document.documentElement.lang).toBe('zh-CN');
+    expect(screen.getByText('en:UI language')).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe('en');
     expect(document.documentElement.getAttribute('translate')).toBe('no');
     expect(document.documentElement.classList.contains('notranslate')).toBe(true);
   });

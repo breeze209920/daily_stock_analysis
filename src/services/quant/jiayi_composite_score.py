@@ -746,7 +746,11 @@ def _finalize_display_prices(
 
 
 def predict_ohlc(
-    code: str, *, tier: str = "engine", collect_engine: bool = False
+    code: str,
+    *,
+    tier: str = "engine",
+    collect_engine: bool = False,
+    preset_df: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """取某只股票的「甲乙K线分析」次日预测四价。
 
@@ -756,6 +760,8 @@ def predict_ohlc(
 
     ``collect_engine=True`` 且主档命中面板时，额外取一次确定性引擎四价并挂到
     ``out["engine_prices"]``（引擎毫秒级，代价可忽略），供「面板 ↔ 引擎相互辅助」融合使用。
+
+    ``preset_df``：盘后全量批量的同批预取日线，仅透传给引擎档（面板档不用它）。
     """
     summary: Optional[Dict[str, Any]] = None
     source = ""
@@ -803,7 +809,9 @@ def predict_ohlc(
         try:
             from src.services.kronos.deterministic import deterministic_forecast
 
-            res = deterministic_forecast(code, lookback=180, pred_len=3, apply_price_limit=True)
+            res = deterministic_forecast(
+                code, lookback=180, pred_len=3, apply_price_limit=True, preset_df=preset_df
+            )
             if res and res.get("success"):
                 summary = res.get("summary") or {}
                 source = "engine"
@@ -946,7 +954,9 @@ def predict_ohlc(
         try:
             from src.services.kronos.deterministic import deterministic_forecast
 
-            _eres = deterministic_forecast(code, lookback=180, pred_len=3, apply_price_limit=True)
+            _eres = deterministic_forecast(
+                code, lookback=180, pred_len=3, apply_price_limit=True, preset_df=preset_df
+            )
             _es = (_eres or {}).get("summary") or {}
 
             def _enum(*keys: str) -> Optional[float]:

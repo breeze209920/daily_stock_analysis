@@ -4,6 +4,7 @@
 采集股票行情、财务指标、资金流向等数据。
 """
 
+from .announcement import AnnouncementCollector
 from .basic import StockBasicCollector
 from .daily import StockDailyCollector
 from .daily_basic import DailyBasicCollector
@@ -19,6 +20,7 @@ from .ths_sector import ThsSectorCollector
 __all__ = [
     "StockBasicCollector",
     "StockDailyCollector",
+    "AnnouncementCollector",
     "DailyBasicCollector",
     "FinaIndicatorCollector",
     "IndexBasicCollector",

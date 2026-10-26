@@ -19,9 +19,31 @@ import weakref
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import litellm
 from json_repair import repair_json
-from litellm import Router
+
+# litellm 导入约 6s（且 analyzer 在 API 启动时就会被导入），这里不在模块顶层真导入：
+# 用代理保留 `analyzer.litellm.xxx` 的访问形式（测试与调用方都按这个路径 patch），
+# 真正 import 推迟到第一次取属性时。
+class _LazyLiteLLMModule:
+    """``litellm`` 的惰性代理：首次访问属性时才 import 真模块。"""
+
+    def __getattr__(self, name: str) -> Any:
+        import litellm as _litellm
+
+        return getattr(_litellm, name)
+
+
+litellm = _LazyLiteLLMModule()
+
+
+def Router(*args: Any, **kwargs: Any) -> Any:
+    """``litellm.Router`` 的惰性工厂：第一次真正构造 Router 时才导入 litellm。
+
+    保留模块级 ``analyzer.Router`` 这个名字，既方便测试 patch，也避免启动时导入。
+    """
+    from litellm import Router as _Router
+
+    return _Router(*args, **kwargs)
 
 from src.agent.llm_adapter import (
     get_thinking_extra_body,

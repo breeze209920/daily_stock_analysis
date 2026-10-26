@@ -77,6 +77,7 @@ class BaseNode(ABC):
                 await mongo_manager.initialize()
             
             async def start(self) -> None:
+                await super().start()   # 必须先置运行态，否则心跳/主循环立即退出
                 await self._initialize_managers()
                 # ... 启动 FastAPI
     """
@@ -246,16 +247,22 @@ class BaseNode(ABC):
             "timestamp": datetime.utcnow().isoformat(),
         }
 
-    @abstractmethod
     async def start(self) -> None:
         """
         启动节点
-        
-        子类实现应包含:
-        1. 初始化所需的 Manager
-        2. 其他启动逻辑
+
+        基类在这里统一把节点标记为运行态 (`_running = True`)，心跳协程与
+        `run()` 主循环都依赖这个标志。子类覆盖 `start()` 时必须在开头
+        `await super().start()`，再执行自己的初始化。
+
+        为什么不能只靠 `main()`：API 进程走的是 `start()` + `_start_heartbeat()`
+        + `run()`，不经过 `main()`。历史上缺了这一步，导致心跳协程刚进入
+        `while self._running` 就退出、节点永远不写 Redis 心跳 Key，
+        `broadcast_by_type` 也发现不了 API 进程内的节点。
         """
-        raise NotImplementedError
+        if not self._running:
+            self._running = True
+            self._start_time = self._start_time or datetime.utcnow()
 
     @abstractmethod
     async def stop(self) -> None:

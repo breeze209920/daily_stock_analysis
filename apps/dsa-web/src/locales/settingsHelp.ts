@@ -619,7 +619,7 @@ const settingsHelpZhCN: SettingsHelpMap = {
     ],
     notes: [
       '修改后通常需要重启进程，已初始化的 logger 不一定会立即切换目录。',
-      'Docker、桌面端和本地源码运行的可写路径不同，保存前需确认权限。',
+      'Docker、本地源码与服务部署的可写路径不同，保存前需确认权限。',
     ],
   },
   'settings.system.WEBUI_ENABLED': {
@@ -676,7 +676,7 @@ const settingsHelpZhCN: SettingsHelpMap = {
     usage: 'SCHEDULE_TIME 使用 HH:MM 24 小时格式；SCHEDULE_TIMES 可配置逗号分隔的多个 HH:MM 时间点；SCHEDULE_ENABLED 控制 runtime scheduler 是否启用。',
     valueNotes: [
       '已运行的 schedule 模式会在下一轮调度检查中读取新的 SCHEDULE_TIME / SCHEDULE_TIMES 并重建 daily jobs。',
-      'WebUI/API/Desktop 长运行进程保存 SCHEDULE_ENABLED、SCHEDULE_TIME 或 SCHEDULE_TIMES 后会按新配置启停或重建 runtime scheduler。',
+      'WebUI/API 长运行进程保存 SCHEDULE_ENABLED、SCHEDULE_TIME 或 SCHEDULE_TIMES 后会按新配置启停或重建 runtime scheduler。',
       '定时任务触发时会读取当前保存的 STOCK_LIST。',
     ],
     impact: ['影响 schedule 模式下自动分析频率、启动行为和通知推送时间。'],
@@ -1778,7 +1778,7 @@ const settingsHelpEnUS: SettingsHelpMap = {
     impact: ['Affects application logs, some SDK logs, and troubleshooting files.'],
     notes: [
       'Restart the process after changing this field; already initialized loggers may not switch immediately.',
-      'Docker, desktop, and source deployments can have different writable paths.',
+      'Docker, local source, and server deployments can have different writable paths.',
     ],
   },
   'settings.system.WEBUI_ENABLED': {
@@ -1831,7 +1831,7 @@ const settingsHelpEnUS: SettingsHelpMap = {
     usage: 'SCHEDULE_TIME uses HH:MM 24-hour format. SCHEDULE_TIMES accepts comma-separated HH:MM values. SCHEDULE_ENABLED controls whether the runtime scheduler is enabled.',
     valueNotes: [
       'An already-running schedule mode reads new SCHEDULE_TIME / SCHEDULE_TIMES values on the next scheduler check and rebuilds the daily jobs.',
-      'Long-running WebUI/API/Desktop processes start, stop, or rebuild the runtime scheduler after saving SCHEDULE_ENABLED, SCHEDULE_TIME, or SCHEDULE_TIMES.',
+      'Long-running WebUI/API processes start, stop, or rebuild the runtime scheduler after saving SCHEDULE_ENABLED, SCHEDULE_TIME, or SCHEDULE_TIMES.',
       'Scheduled runs read the currently saved STOCK_LIST.',
     ],
     impact: ['Affects automatic analysis frequency, startup behavior, and notification timing in schedule mode.'],

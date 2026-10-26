@@ -1567,6 +1567,35 @@ def _fetch_loop(
     }
 
 
+#: 重试轮失败率超过该比例 → 收紧并发（防数据源 WAF / 限流）。
+#: 2026-10-08 事故：workers=16 + 高频提交把腾讯/东财打成 501，六源全失败、整轮零行入库。
+RETRY_THROTTLE_FAIL_RATIO = float(os.getenv("WAREHOUSE_RETRY_THROTTLE_RATIO", "0.25"))
+#: 收紧后的下界/上界：workers 不低于 2；shard-gap 不超过 2s
+RETRY_MIN_WORKERS = 2
+RETRY_MAX_SHARD_GAP = 2.0
+
+
+def _next_retry_budget(
+    workers: int,
+    shard_gap: float,
+    attempted: int,
+    failed: int,
+) -> tuple[int, float]:
+    """按上一轮失败率决定下一轮并发与提交间隔（只收紧、不放大）。
+
+    失败率超过阈值时：并发减半（下限 ``RETRY_MIN_WORKERS``）、提交间隔翻倍（上限 2s）。
+    失败率正常时保持原参数，避免把偶发 1-2 只失败误判成限流。
+    """
+    if attempted <= 0:
+        return int(workers), float(shard_gap)
+    if failed / attempted <= RETRY_THROTTLE_FAIL_RATIO:
+        return int(workers), float(shard_gap)
+    return (
+        max(RETRY_MIN_WORKERS, int(workers) // 2),
+        min(RETRY_MAX_SHARD_GAP, max(float(shard_gap), 0.2) * 2),
+    )
+
+
 def _fetch_with_retries(
     todo: List[Dict[str, str]],
     days: int,
@@ -1577,7 +1606,12 @@ def _fetch_with_retries(
     retry_base_delay: float,
     end_date: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """执行首轮拉取，并仅对失败股票做有界指数退避重试。"""
+    """执行首轮拉取，并仅对失败股票做有界指数退避重试。
+
+    失败率过高（>``RETRY_THROTTLE_FAIL_RATIO``）时，下一轮**自动收紧**并发与提交节奏：
+    workers 减半（下限 2）、shard-gap 翻倍（上限 2s）。这是数据源 WAF/限流的保险丝——
+    宁可多花几分钟，也不要把整轮打成六源全失败、零行入库（2026-10-08 事故）。
+    """
     pending = list(todo)
     success_codes = set()
     total_bars = 0
@@ -1586,6 +1620,8 @@ def _fetch_with_retries(
     first_round_ok = 0
     max_attempts = max(1, int(retry_attempts) + 1)
     for round_index in range(max_attempts):
+        attempted = len(pending)
+        round_started = time.time()
         stats = _fetch_loop(pending, days, workers, shard_gap, end_date)
         rounds += 1
         if round_index == 0:
@@ -1595,8 +1631,30 @@ def _fetch_with_retries(
         elapsed += float(stats["elapsed"])
         failed = set(stats["failed_codes"])
         pending = [stk for stk in todo if stk["code"] in failed]
+        logger.info(
+            "[增量] 第 %d 轮：尝试 %d / 失败 %d / 耗时 %.0fs（workers=%d, gap=%.2fs）",
+            round_index + 1,
+            attempted,
+            len(failed),
+            time.time() - round_started,
+            workers,
+            shard_gap,
+        )
         if not pending or round_index >= max_attempts - 1:
             break
+        next_workers, next_gap = _next_retry_budget(workers, shard_gap, attempted, len(failed))
+        if (next_workers, next_gap) != (workers, shard_gap):
+            logger.warning(
+                "[增量] 失败率 %d/%d 超过 %.0f%%，收紧并发：workers %d→%d，shard-gap %.2fs→%.2fs",
+                len(failed),
+                attempted,
+                RETRY_THROTTLE_FAIL_RATIO * 100,
+                workers,
+                next_workers,
+                shard_gap,
+                next_gap,
+            )
+            workers, shard_gap = next_workers, next_gap
         delay = max(0.0, float(retry_base_delay)) * (2 ** round_index)
         logger.info(
             "[增量] 第 %d 轮失败 %d 只，%.1fs 后重试",

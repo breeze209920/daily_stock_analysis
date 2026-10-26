@@ -10,7 +10,9 @@ export type AuthStatusResponse = {
 
 export const authApi = {
   async getStatus(): Promise<AuthStatusResponse> {
-    const { data } = await apiClient.get<AuthStatusResponse>('/api/v1/auth/status');
+    const { data } = await apiClient.get<AuthStatusResponse>('/api/v1/auth/status', {
+      timeout: 8_000,
+    });
     return data;
   },
 

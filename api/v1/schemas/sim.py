@@ -119,6 +119,8 @@ class SimOrderItem(BaseModel):
     quantity: float
     limit_price: float = 0.0
     reference_price: float = 0.0
+    effective_date: str = ""
+    reference_source: str = ""
     quantity_filled: float = 0.0
     avg_fill_price: float = 0.0
     fee: float = 0.0
@@ -441,6 +443,7 @@ class SimFollowPreset(BaseModel):
     stop_price: float = 0.0
     pred_low: float = 0.0
     pred_high: float = 0.0
+    pred_target_date: str = ""
     pred_source: str = ""
     pred_source_label: str = ""
     score: float = 0.0

@@ -1,6 +1,7 @@
 export * from './DashboardStateBlock';
 export * from './SectorHeatmap';
 export * from './MarketWeatherRadar';
+export { MarketForceContextHeader } from './MarketForceContextHeader';
 export * from './DashboardPanelHeader';
 export * from './MarketNews';
 export { TrendSparkline } from './TrendSparkline';
@@ -18,6 +19,5 @@ export { FundManagementPanel } from './FundManagementPanel';
 export { SimTradingHomePanel } from './SimTradingHomePanel';
 export { IntradayWatchPanel } from './IntradayWatchPanel';
 export { ConsoleTabBar } from './ConsoleTabBar';
-export { DesktopDownloadButton } from './DesktopDownloadButton';
 export { HomeOverviewCards } from './HomeOverviewCards';
 export { IndustryHeatmapPanel } from './IndustryHeatmapPanel';

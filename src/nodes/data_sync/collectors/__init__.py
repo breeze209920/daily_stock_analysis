@@ -17,6 +17,7 @@ from .news import (
     StockNewsCollector,
 )
 from .stock import (
+    AnnouncementCollector,
     DailyBasicCollector,
     FinaIndicatorCollector,
     IndexBasicCollector,
@@ -49,4 +50,5 @@ __all__ = [
     "StockNewsCollector",
     "HotNewsCollector",
     "MultiSourceCollector",
+    "AnnouncementCollector",
 ]

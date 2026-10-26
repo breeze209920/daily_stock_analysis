@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../ThemeProvider';
 import { ThemeToggle } from '../ThemeToggle';
@@ -33,5 +33,25 @@ describe('ThemeToggle', () => {
     expect(screen.getByRole('menuitemradio', { name: '浅色' })).toBeInTheDocument();
     expect(screen.getByRole('menuitemradio', { name: '深色' })).toBeInTheDocument();
     expect(screen.getByRole('menuitemradio', { name: '跟随系统' })).toBeInTheDocument();
+  });
+
+  it('图标变体直接摆出太阳/月亮两个选项，一次点击即切换', async () => {
+    localStorage.clear();
+    render(
+      <ThemeProvider>
+        <ThemeToggle variant="icon" />
+      </ThemeProvider>
+    );
+
+    // 默认 theme=system，matchMedia 模拟系统为深色
+    await waitFor(() => expect(document.documentElement).toHaveClass('dark'));
+    expect(screen.getByRole('button', { name: '深色' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: '浅色' }));
+    await waitFor(() => expect(document.documentElement).toHaveClass('light'));
+    expect(screen.getByRole('button', { name: '浅色' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: '深色' }));
+    await waitFor(() => expect(document.documentElement).toHaveClass('dark'));
   });
 });

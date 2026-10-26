@@ -20,6 +20,7 @@ export function useScreenMode() {
   });
 
   useEffect(() => {
+    let frame = 0;
     const checkScreenState = () => {
       const isNativeFullscreen = Boolean(
         document.fullscreenElement ||
@@ -30,20 +31,22 @@ export function useScreenMode() {
         window.innerHeight >= (window.screen.availHeight - 80);
       setIsFullscreenOrMaximized(isNativeFullscreen || isWindowMaximized);
     };
+    const scheduleCheck = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(checkScreenState);
+    };
 
-    window.addEventListener('resize', checkScreenState);
-    window.addEventListener('orientationchange', checkScreenState);
-    document.addEventListener('fullscreenchange', checkScreenState);
-    document.addEventListener('webkitfullscreenchange', checkScreenState);
-
-    // 初始执行一次
-    checkScreenState();
+    window.addEventListener('resize', scheduleCheck);
+    window.addEventListener('orientationchange', scheduleCheck);
+    document.addEventListener('fullscreenchange', scheduleCheck);
+    document.addEventListener('webkitfullscreenchange', scheduleCheck);
 
     return () => {
-      window.removeEventListener('resize', checkScreenState);
-      window.removeEventListener('orientationchange', checkScreenState);
-      document.removeEventListener('fullscreenchange', checkScreenState);
-      document.removeEventListener('webkitfullscreenchange', checkScreenState);
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('resize', scheduleCheck);
+      window.removeEventListener('orientationchange', scheduleCheck);
+      document.removeEventListener('fullscreenchange', scheduleCheck);
+      document.removeEventListener('webkitfullscreenchange', scheduleCheck);
     };
   }, []);
 

@@ -109,7 +109,7 @@ def test_build_all_records_only_on_full_runs(ledger_path, monkeypatch, tmp_path)
             "model_raw_close": 8.317, "source": "engine",
             "as_of_date": "2026-10-16", "target_date": target}
     monkeypatch.setattr(jcs, "_load_quant_universe", lambda: universe)
-    monkeypatch.setattr(jcs, "predict_ohlc", lambda code, tier="engine": dict(pred))
+    monkeypatch.setattr(jcs, "predict_ohlc", lambda code, tier="engine", preset_df=None: dict(pred))
     # 本用例只验证「全量才写」，时段闸单独有用例覆盖；这里固定为「收盘后」
     monkeypatch.setattr(fp_all, "_ledger_write_window_ok", lambda now=None: True)
 
@@ -141,7 +141,7 @@ def test_full_run_inside_trading_session_does_not_write_ledger(ledger_path, monk
     pred = {"open": 8.26, "high": 8.36, "low": 8.23, "close": 8.32, "prev_close": 8.26,
             "source": "engine", "as_of_date": "2026-10-16", "target_date": target}
     monkeypatch.setattr(jcs, "_load_quant_universe", lambda: {"600000": {"name": "浦发银行"}})
-    monkeypatch.setattr(jcs, "predict_ohlc", lambda code, tier="engine": dict(pred))
+    monkeypatch.setattr(jcs, "predict_ohlc", lambda code, tier="engine", preset_df=None: dict(pred))
     out = tmp_path / "four_price.json"
 
     # 盘中：自动路径被闸住

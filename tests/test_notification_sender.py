@@ -23,6 +23,7 @@ import requests
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from src.config import Config
+from src.notification_sender import feishu_sender
 from src.notification_sender import (
     WECHAT_IMAGE_MAX_BYTES,
     AstrbotSender,
@@ -269,6 +270,11 @@ class TestWechatSender(unittest.TestCase):
 class TestFeishuSender(unittest.TestCase):
     """Unit tests for FeishuSender."""
 
+    def setUp(self):
+        # lark-oapi 已改为按需加载；这些用例直接构造/断言 SDK 请求对象，
+        # 先触发一次加载，mock.patch 才能拿到真实的 CreateMessageRequest。
+        feishu_sender._ensure_lark_sdk()
+
     def test_send_returns_false_when_no_webhook_url(self):
         cfg = _config()
         sender = FeishuSender(cfg)
@@ -477,7 +483,7 @@ class TestFeishuSender(unittest.TestCase):
         )
         sender = FeishuSender(cfg)
 
-        with mock.patch("src.notification_sender.feishu_sender.FEISHU_SDK_AVAILABLE", False), \
+        with mock.patch("src.notification_sender.feishu_sender._ensure_lark_sdk", return_value=False), \
              mock.patch.object(FeishuSender, "_ensure_app_client", side_effect=AssertionError("SDK should not be used")):
             result = sender.send_to_feishu("hello")
 
@@ -493,7 +499,7 @@ class TestFeishuSender(unittest.TestCase):
         )
         sender = FeishuSender(cfg)
 
-        with mock.patch("src.notification_sender.feishu_sender.FEISHU_SDK_AVAILABLE", False), \
+        with mock.patch("src.notification_sender.feishu_sender._ensure_lark_sdk", return_value=False), \
              self.assertLogs("src.notification_sender.feishu_sender", level="WARNING") as logs:
             result = sender.send_to_feishu("hello")
 

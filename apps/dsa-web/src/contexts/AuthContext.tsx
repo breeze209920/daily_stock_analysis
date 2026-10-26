@@ -11,7 +11,10 @@ import {
 } from '../api/platform';
 import { useStockPoolStore } from '../stores';
 import { resetTaskStreamAuth } from '../hooks/useTaskStream';
-import { setDeviceMachineCode } from '../utils/deviceIdentity';
+import {
+  getDeviceMachineCode,
+  rotateDeviceMachineCode,
+} from '../utils/deviceIdentity';
 import { wsClient } from '../utils/wsClient';
 
 type AuthContextValue = {
@@ -44,6 +47,16 @@ type AuthContextValue = {
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+const settle = async <T,>(
+  request: Promise<T>,
+): Promise<PromiseSettledResult<T>> => {
+  try {
+    return { status: 'fulfilled', value: await request };
+  } catch (reason) {
+    return { status: 'rejected', reason };
+  }
+};
 
 function extractLoginError(err: unknown): ParsedApiError {
   const parsed = getParsedApiError(err);
@@ -84,10 +97,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setLoadError(null);
       }
       try {
-        const [legacyResult, platformResult] = await Promise.allSettled([
-          authApi.getStatus(),
-          platformApi.authStatus(),
-        ]);
+        const legacyRequest = settle(authApi.getStatus());
+        const platformResult = await settle(platformApi.authStatus());
+        // Once the platform endpoint confirms that the multi-user layer is
+        // enabled, the legacy admin status cannot change access. Do not keep
+        // the shell blocked waiting for that redundant response.
+        const legacyResult = (
+          platformResult.status === 'fulfilled' && platformResult.value?.enabled
+            ? { status: 'rejected' as const, reason: new Error('legacy status not required') }
+            : await legacyRequest
+        );
         const legacyStatus = legacyResult.status === 'fulfilled' ? legacyResult.value : null;
         const nextPlatformStatus = platformResult.status === 'fulfilled' ? platformResult.value : null;
         if (!legacyStatus && !nextPlatformStatus) {
@@ -107,11 +126,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         setPlatformEnabled(nextPlatformEnabled);
         setPlatformStatus(nextPlatformStatus);
-        const accountMachineCode = String(nextPlatformStatus?.account_machine_code || '');
+        // The account's primary license is shown separately in the
+        // authorization panel. Never overwrite the browser's own persistent
+        // device identity with it, otherwise every profile converges on one
+        // machine code.
+        const deviceMachineCode = String(nextPlatformStatus?.machine_code || '');
         setMachineCode(
-          accountMachineCode
-            ? setDeviceMachineCode(accountMachineCode)
-            : String(nextPlatformStatus?.machine_code || ''),
+          nextPlatformStatus?.device_code_requires_rotation
+            ? rotateDeviceMachineCode()
+            : deviceMachineCode || getDeviceMachineCode(),
         );
         setAccessInfo(nextPlatformStatus?.access ?? null);
         setAuthEnabled(nextAuthEnabled);
@@ -176,13 +199,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [fetchStatus]);
 
   useEffect(() => {
-    if (!platformEnabled) return undefined;
+    // Unauthenticated visitors are handled by the route guard. Polling auth
+    // status here only duplicated the bootstrap request and wasted slow-link
+    // bandwidth on the login screen.
+    if (!platformEnabled || !platformStatus?.authenticated) return undefined;
     let disposed = false;
     const report = async () => {
-      if (!platformStatus?.authenticated) {
-        await fetchStatus({ silent: true });
-        return;
-      }
       try {
         await platformApi.heartbeat();
       } catch {
@@ -192,7 +214,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     };
     void report();
-    const intervalMs = platformStatus?.authenticated ? 5_000 : 15_000;
+    const intervalMs = 30_000;
     const timer = window.setInterval(() => {
       void report();
     }, intervalMs);

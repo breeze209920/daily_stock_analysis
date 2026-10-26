@@ -16,6 +16,7 @@ import type { WeightTrendLogsResponse } from '../../types/weightTrendLogs';
 import { useNavigate } from 'react-router-dom';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
+import { pollIntervalMs } from '../../utils/realtime';
 import { Tooltip } from '../common';
 
 export const WeightTrendLogFloatingWidget: React.FC = () => {
@@ -56,11 +57,11 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
     void fetchLogs();
   }, [fetchLogs]);
 
-  // 定时自动轮询（30秒）
+  // 定时自动轮询：盘中 30s、收盘后 2 分钟（权重台账是分钟级产物，没必要按盘中节奏刷）
   useEffect(() => {
     const timer = setInterval(() => {
       void fetchLogs();
-    }, 30000);
+    }, pollIntervalMs(30_000, 120_000));
     return () => clearInterval(timer);
   }, [fetchLogs]);
 

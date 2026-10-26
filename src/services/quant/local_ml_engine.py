@@ -7,9 +7,6 @@ from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.preprocessing import StandardScaler
-from sklearn.svm import SVC
 
 try:
     import joblib
@@ -40,6 +37,12 @@ class LocalMLEngine:
     """
 
     def __init__(self):
+        # sklearn 导入约 1.5s：本模块会被 API 启动链（量化路由）导入，
+        # 但模型只有在真正训练/推理时才需要，故把导入推迟到实例化时。
+        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.preprocessing import StandardScaler
+        from sklearn.svm import SVC
+
         self.scaler = StandardScaler()
         self.svm_model = SVC(probability=True, kernel='rbf', random_state=42, C=1.5)
         self.rf_model = RandomForestClassifier(n_estimators=80, max_depth=6, random_state=42, n_jobs=-1)

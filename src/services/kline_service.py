@@ -18,7 +18,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from threading import RLock
+from threading import Event, RLock, Semaphore
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
@@ -39,11 +39,39 @@ logger = logging.getLogger(__name__)
 
 # 实时行情短 TTL 缓存（与端点历史 TTL 保持一致）
 _REALTIME_CACHE_TTL = 10.0
+# 休市快照 TTL：非交易时段（盘后 / 非交易日）行情不再变化，仍按 10s 过期会让
+# 每个面板的兜底轮询都重新打一遍上游——2026-10-25 夜间实测 3 分钟内 124 次
+# `/realtime/quotes`、单次 2~3s，把 2 核机器压到 40%+ CPU。盘前（9:00-9:30）
+# 与午间休市不延长，避免集合竞价/开盘瞬间拿到旧价。
+_REALTIME_IDLE_CACHE_TTL = float(os.getenv("REALTIME_IDLE_CACHE_TTL", "120") or 120)
+_IDLE_MARKET_PHASES = {"postmarket", "non_trading"}
 _MAX_WORKERS = 100
 _MAX_CACHE_SIZE = 1000  # 最大缓存条目数
 
 _realtime_cache: Dict[str, Tuple[float, RealtimeQuote]] = {}
 _realtime_cache_lock = RLock()
+
+# 单飞（single-flight）：同一只股票被并发请求时，只让第一个去取上游，
+# 其余请求等它写进缓存后直接复用。首屏十几张卡片常常同时请求同一批 code，
+# 之前每个请求都各打一次上游（单次 7~15s），直接把这部分重复流量放大十几倍。
+_realtime_inflight: Dict[str, Event] = {}
+_realtime_inflight_guard = RLock()
+
+
+def _finish_realtime_flight(key: str) -> None:
+    """唤醒等待同一 key 的请求（无论成功失败都要调用，避免等待方白等）。"""
+    with _realtime_inflight_guard:
+        event = _realtime_inflight.pop(key, None)
+    if event is not None:
+        event.set()
+
+
+# 上游并发闸门：行情源对并发比较敏感，同时打太多反而整体变慢。
+# 默认 8 个槽位，可用 REALTIME_UPSTREAM_CONCURRENCY 覆盖。
+_REALTIME_UPSTREAM_CONCURRENCY = max(
+    1, int(os.getenv("REALTIME_UPSTREAM_CONCURRENCY", "8") or 8)
+)
+_realtime_upstream_gate = Semaphore(_REALTIME_UPSTREAM_CONCURRENCY)
 
 # ── 实时行情 → 共享股票池 的回填节流 ─────────────────────────────────────────
 # 为什么需要它：WS 行情循环在交易时段每 5s 拉一轮，`fetch_realtime_quote` 每命中一次
@@ -268,8 +296,29 @@ def fetch_realtime_quote(code: str, *, force: bool = False) -> RealtimeQuote:
     if not force:
         with _realtime_cache_lock:
             cached = _realtime_cache.get(cache_key)
-            if cached is not None and time.monotonic() - cached[0] < _REALTIME_CACHE_TTL:
+        if cached is not None:
+            age = time.monotonic() - cached[0]
+            if age < _REALTIME_CACHE_TTL:
                 return cached[1]
+            # 休市快照：盘后/非交易日的价不再变化，只在明显休市阶段放宽 TTL
+            if age < _REALTIME_IDLE_CACHE_TTL and not getattr(cached[1], "is_trading", False):
+                if _get_market_phase(code)[0] in _IDLE_MARKET_PHASES:
+                    return cached[1]
+
+        # 单飞：已有请求在取同一只票时，等它把结果写进缓存（最多 25s）
+        with _realtime_inflight_guard:
+            flight = _realtime_inflight.get(cache_key)
+            is_leader = flight is None
+            if is_leader:
+                flight = Event()
+                _realtime_inflight[cache_key] = flight
+        if not is_leader:
+            flight.wait(timeout=25)
+            with _realtime_cache_lock:
+                delivered = _realtime_cache.get(cache_key)
+            if delivered is not None:
+                return delivered[1]
+            # 等待超时且对方没落缓存：降级为自己去取一次
 
     updated_at = datetime.now().isoformat()
     market_phase, is_trading = _get_market_phase(code)
@@ -280,7 +329,9 @@ def fetch_realtime_quote(code: str, *, force: bool = False) -> RealtimeQuote:
         from data_provider.base import DataFetcherManager
 
         mgr = DataFetcherManager()
-        unified_quote = mgr.get_realtime_quote(code)
+        # 全局闸门：限制同时打上游的行情请求数，避免首屏并发把数据源打到限流
+        with _realtime_upstream_gate:
+            unified_quote = mgr.get_realtime_quote(code)
         if unified_quote is not None:
             quote = _build_quote(code, unified_quote)
     except Exception as exc:
@@ -295,6 +346,12 @@ def fetch_realtime_quote(code: str, *, force: bool = False) -> RealtimeQuote:
                 pass
 
     if quote is None:
+        # 上游超时/失败时优先回退到上一次的缓存（哪怕已过期），
+        # 比直接返回空行情对首屏体验更友好
+        stale = _realtime_cache.get(cache_key)
+        if stale is not None:
+            _finish_realtime_flight(cache_key)
+            return stale[1]
         quote = RealtimeQuote(
             stock_code=code,
             price=None,
@@ -313,6 +370,8 @@ def fetch_realtime_quote(code: str, *, force: bool = False) -> RealtimeQuote:
             keys_to_remove = list(_realtime_cache.keys())[: _MAX_CACHE_SIZE // 5]
             for k in keys_to_remove:
                 _realtime_cache.pop(k, None)
+    # 唤醒等待同一只股票的其它请求
+    _finish_realtime_flight(cache_key)
     # ???????????????????????????UI ??????????
     # ????????????????????????????? fallback?
     try:

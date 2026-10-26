@@ -707,10 +707,10 @@ describe('AgentScreeningPanel', () => {
     await completeViaSSE();
     expect(await screen.findByText('贵州茅台')).toBeInTheDocument();
     fireEvent.click(screen.getByText('贵州茅台'));
-    expect(screen.getByTestId('kline-drawer')).toHaveTextContent('600519|贵州茅台');
+    expect(await screen.findByTestId('kline-drawer')).toHaveTextContent('600519|贵州茅台');
     // 再点一次其他股票切换标的
     fireEvent.click(screen.getByText('宁德时代'));
-    expect(screen.getByTestId('kline-drawer')).toHaveTextContent('300750|宁德时代');
+    expect(await screen.findByTestId('kline-drawer')).toHaveTextContent('300750|宁德时代');
   });
 
   it('单股深度分析：调用 analyzeAsync 并弹出提示', async () => {

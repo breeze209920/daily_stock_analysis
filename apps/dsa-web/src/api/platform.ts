@@ -31,6 +31,7 @@ export interface PlatformAuthStatus {
   authenticated: boolean;
   machine_code: string;
   account_machine_code: string;
+  device_code_requires_rotation?: boolean;
   user?: PlatformUser | null;
   access?: PlatformAccessInfo | null;
 }
@@ -481,7 +482,10 @@ const PLATFORM_BASE = '/api/v1/platform';
 
 export const platformApi = {
   authStatus: async (): Promise<PlatformAuthStatus> => {
-    const { data } = await apiClient.get<PlatformAuthStatus>(`${PLATFORM_BASE}/auth/status`);
+    const { data } = await apiClient.get<PlatformAuthStatus>(
+      `${PLATFORM_BASE}/auth/status`,
+      { timeout: 8_000 },
+    );
     return data;
   },
   authorization: async (refresh = false): Promise<PlatformAuthorizationDetail> => {

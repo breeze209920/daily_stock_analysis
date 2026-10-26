@@ -163,9 +163,9 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
 ### 10.5 数据仓盘后增量刷新（调度接入）
 
 - **入口**：`scripts/build_daily_warehouse.py --incremental`（短窗口 15 自然日，仅拉过期标的 + 换手率覆盖，断点续传语义与全量一致）；
-- **调度**：`.env` 设 `WAREHOUSE_REFRESH_ENABLED=true`、`WAREHOUSE_REFRESH_TIME=15:35`、`WAREHOUSE_REFRESH_WORKERS=8` 后，运行时调度器每个交易日盘后自动刷新（`RuntimeSchedulerService._run_warehouse_refresh_once`，非交易日跳过，后台线程执行）；
+- **调度**：`.env` 设 `WAREHOUSE_REFRESH_ENABLED=true`、`WAREHOUSE_REFRESH_TIME=16:20`、`WAREHOUSE_REFRESH_WORKERS=8` 后，运行时调度器每个交易日盘后自动刷新（`RuntimeSchedulerService._run_warehouse_refresh_once`，非交易日跳过，后台线程执行）；
 - **新鲜度与补跑**：以 80% 全市场覆盖率为“最新完整交易日”判定，服务重启后若落后 `get_effective_trading_date("cn")`，自动补跑一次；失败股票默认按 `WAREHOUSE_REFRESH_RETRY_ATTEMPTS=2` 和 `WAREHOUSE_REFRESH_RETRY_BASE_DELAY=2.0` 做有界指数退避重试；网络抓取并发执行，DuckDB 按 100 只批量单写，历史截止日不会注入当前实时报价；
-- **独立 systemd timer（不启用全局调度时推荐）**：安装 `docker/systemd/dsa-warehouse-refresh.{service,timer}` 到 `/etc/systemd/system/` 后执行 `systemctl daemon-reload && systemctl enable --now dsa-warehouse-refresh.timer`。Timer 在工作日 `15:35` 触发，独立于 `SCHEDULE_ENABLED`，不会启动分析、推荐或通知任务；
+- **独立 systemd timer（不启用全局调度时推荐）**：安装 `docker/systemd/dsa-warehouse-refresh.{service,timer}` 到 `/etc/systemd/system/` 后执行 `systemctl daemon-reload && systemctl enable --now dsa-warehouse-refresh.timer`。Timer 在工作日 `16:20` 触发，独立于 `SCHEDULE_ENABLED`，不会启动分析、推荐或通知任务；
 - **执行验证**：`IntradayExecutionService.is_enabled()==True`；盘后 `run_once()` 返回 `skipped: outside_session`（服务链路正常）；全市场扫描 vectorized 模式 4955 只 / 106.7s / 通过 484 / 产 5 只妖股。
 
 ### 10.6 特征归因与引擎迭代（阶段二 · v1.4）
@@ -517,7 +517,7 @@ score ∈ [0,100]，50 为中性，规则加减分全量写入 features（可解
 
 - 仓库统计口径：`compute_warehouse_market_stats(trade_date)` 从 `daily_bars` 计算全市场统计——宽度按 `pct_chg` 符号（>0 上涨 / <0 下跌 / 其余平盘）；涨跌停按板块阈值（主板 60/00 ±9.9%、创业板 30 与科创板 68 ±19.9%、北交所 4/8/92 ±29.9%，`limit_count_sql()` 与回测脚本共用单一来源）；成交额 `sum(amount)/1e8` 亿，仅当 amount 覆盖率 ≥99% 时输出（早期日期 amount 缺失不可用）；
 - 对齐规则：`align_market_stats(live, trade_date, trading_session)`——盘中或仓库缺目标日期 → 保留 live（标注 `stats_consistency=trading/live_no_warehouse`）；仓库含目标日期 → 以仓库口径覆盖 宽度/涨跌停/成交额（同时修复 provider 成交额单位不一致，如 1.2e12 元误显示为 亿），标注 `stats_source=warehouse` + 交叉核验（宽度 Δpp、涨跌停差、样本数）；
-- 接入：`DataFetcherManager.get_market_stats`（`data_provider/base.py`）在 provider 循环后、缓存前调用对齐（懒加载避免循环依赖，异常降级不阻断）；市场复盘当日报告（15:35 仓库刷新后、晚间复盘）即与日线仓库同源；
+- 接入：`DataFetcherManager.get_market_stats`（`data_provider/base.py`）在 provider 循环后、缓存前调用对齐（懒加载避免循环依赖，异常降级不阻断）；市场复盘当日报告（16:20 仓库刷新后、晚间复盘）即与日线仓库同源；
 - 兜底修复（2026-08-15）：实时源全挂时原 `if data:` 守卫跳过对齐，非交易时段面板 `stats_source` 为空；改为空数据也调用对齐——仅当对齐产出真实涨跌统计（live 或仓库兜底）才采用，仓库亦无数据时保持空 `{}`（消费方按缺数据降级，避免 screening/复盘误报 0 家上涨）；
 - 指数快照防污染修复（2026-08-15）：08-14 报告「指数段缺失」根因——旧测试用例用仅含 `code` 的退化行且未隔离快照路径，经 `get_main_indices` 成功分支把退化行写入生产快照 `data/cache/main_indices_snapshot.json`，报告生成 live 失败走快照兜底时 `MarketIndex` 组装 KeyError → 指数段空。修复：`_is_valid_index_row`（须含 name 且 current 可解析）在快照写入/读取/返回三处过滤退化行，`market_analyzer._get_main_indices` 字段级 `get` + 跳过无效行；测试隔离快照路径（`test_tickflow_market_review_fallback.py` 等），并补退化行过滤测试（`test_index_snapshot_fallback.py` 4 项、`test_market_stats_cache.py` fixture 对齐 `current` 字段）；
 - 报告标注：`MarketOverview.stats_source` 透传，`_get_market_statistics` 记录来源；对齐生效时报告「盘面总览」追加「统计口径：日线仓库对齐」行；

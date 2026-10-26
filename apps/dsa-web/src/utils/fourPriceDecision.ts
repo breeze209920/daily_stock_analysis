@@ -439,7 +439,9 @@ export function buildFourPriceDecision(
   ];
   const limitations = [
     `目标交易日：${prediction.targetDate || '--'}；锚定交易日：${prediction.asOfDate || '--'}`,
-    prediction.source === 'engine' ? '确定性引擎档，未进入综合评分池，仅作四价参考' : '四价来自模型面板，概率为估计值',
+    prediction.source === 'engine'
+      ? '确定性引擎档；综合分可用时由该四价与量化快照补评，不调用 Kronos'
+      : '四价来自模型面板，概率为估计值',
   ];
 
   return {

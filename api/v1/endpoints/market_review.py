@@ -10,18 +10,26 @@
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from src.services.industry_heatmap_service import build_industry_heatmap
 from src.services.industry_hierarchy_service import build_industry_force_graph
-from src.services.industry_flow_service import build_industry_flow_graph
+from src.services.industry_flow_service import build_industry_flow_graph, note_user_access
 from src.services.market_force_map_service import (
     build_snapshot_background,
     latest_trade_date,
     load_snapshot,
+    load_snapshot_payloads,
+    peek_payloads,
+    peek_snapshot,
+    pick_stock_metrics,
+    pick_top_stock_metrics,
 )
 from src.services.market_review_service import MarketReviewAsOfError, MarketReviewService
+from src.utils.http_compression import pick_encoding
 
 router = APIRouter()
 
@@ -102,6 +110,7 @@ async def get_industry_capital_flow(
     口径见 ``src/services/industry_flow_service.py``：
     ``net_flow_yi = amount_yi × change_pct / 100``（推导值，非逐笔主力资金）。
     """
+    note_user_access()
     return await build_industry_flow_graph(
         period=period,
         trade_date=trade_date.isoformat() if trade_date else None,
@@ -110,16 +119,85 @@ async def get_industry_capital_flow(
 
 
 @router.get("/market-force-map")
-async def get_market_force_map():
-    """全维市场势力图：参与主体/交易行为/异动/基本面 -> 行业 -> 个股。"""
-    snapshot = load_snapshot()
-    if snapshot is None:
+async def get_market_force_map(request: Request, include_stocks: int = 1):
+    """全维市场势力图：参与主体/交易行为/异动/基本面 -> 行业 -> 个股。
+
+    快照 4MB，这里是纯 IO + 序列化：放到线程池执行，避免阻塞事件循环；
+    响应体用 service 里按 mtime 缓存的预序列化 + 预压缩字节。压缩放在服务端
+    做一次并缓存，比让 GZipMiddleware 每个请求现压 4MB 省下数百毫秒 CPU，
+    慢链路上 br 也比 gzip 少传 15%~20%，是势力图偶发超时的主要收敛手段。
+
+    ``include_stocks=0`` 时不下发个股明细（占整包 ~89%），展开某个二级行业时
+    再调 ``/market-force-map/stocks`` 按成员代码补齐。
+
+    同时瘦包不下发**一级行业的 ``members``**：它恒等于该行业 ``children[].members``
+    的并集，前端只用 ``children[].members``，去掉可再省 6.1KB brotli；需要时
+    由 ``children`` 自行合并即可。全量包（``include_stocks=1``）保持原样。
+
+    性能：进程内已缓存过预压缩字节时直接在事件循环里返回（<1ms），只有
+    「进程刚启动 / 快照刚重建」这一种冷路径才进线程池读文件；否则会和批量
+    分析等重接口一起排队（线上实测排队 5-8s，而缓存命中本身几乎无耗时）。
+
+    缓存：快照一个交易日只变一次，所以返回 ETag（按文件 mtime）+ 允许
+    ``stale-while-revalidate``。浏览器在 60s 内直接命中本地副本，60s~11min
+    先拿旧副本渲染再后台重验证（内容未变时 304 只有头部，没有 39KB 正文）；
+    这在 10~40KB/s 的链路上把「重复打开行业势力图」从 2~3s 压到接近 0。
+    """
+    want_stocks = bool(include_stocks)
+    payloads = peek_payloads(want_stocks)
+    if payloads is None:
+        payloads = await run_in_threadpool(load_snapshot_payloads, want_stocks)
+    if payloads is None:
         return {
             "success": False,
             "data": None,
             "message": "市场势力图快照尚未生成，请先触发刷新",
         }
-    return {"success": True, "data": snapshot}
+    etag, raw, gz, br = payloads
+    headers = {
+        "ETag": etag,
+        "Cache-Control": "private, max-age=60, stale-while-revalidate=600",
+        "Vary": "Accept-Encoding",
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    encoding = pick_encoding(request.headers.get("accept-encoding"))
+    if encoding == "br" and br is not None:
+        body = br
+    elif encoding == "gzip":
+        body = gz
+    else:
+        encoding, body = None, raw
+    if encoding is not None:
+        headers["Content-Encoding"] = encoding
+    return Response(content=body, media_type="application/json", headers=headers)
+
+
+@router.get("/market-force-map/stocks")
+async def get_market_force_map_stocks(codes: str = "", limit: int = 0):
+    """按股票代码取势力图个股明细（行业展开时按需拉取，最多 500 只）。
+
+    ``codes`` 为空而传 ``limit`` 时，按成交额返回全市场前 N 只（因子图谱这类
+    需要全市场视图，最多 1000 只）。
+    """
+    code_list = [item.strip() for item in codes.split(",") if item.strip()]
+    # 与 /market-force-map 一样：内存快照命中就同步返回，不占用线程池槽位
+    snapshot = peek_snapshot()
+    if not code_list:
+        if limit > 0:
+            if snapshot is None:
+                snapshot = await run_in_threadpool(load_snapshot)
+            data = pick_top_stock_metrics(snapshot or {}, limit)
+            return {"success": True, "data": {"stocks": data}}
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "bad_request", "message": "codes 不能为空，请传入逗号分隔的股票代码"},
+        )
+    code_list = list(dict.fromkeys(code_list))[:500]
+    if snapshot is None:
+        snapshot = await run_in_threadpool(load_snapshot)
+    data = pick_stock_metrics(snapshot or {}, code_list)
+    return {"success": True, "data": {"stocks": data}}
 
 
 @router.post("/market-force-map/refresh", status_code=202)

@@ -27,7 +27,7 @@ import { simApi, type SimOrderAdvice } from '../../api/sim';
 import { shortTermReviewApi, type BoardStock } from '../../api/shortTermReview';
 import { useRealtimeQuotesBatch } from '../../hooks';
 import { useCapitalStrategy } from '../../hooks/useCapitalStrategy';
-import type { SimOrder, SimPosition } from '../../types/sim';
+import type { SimAutoCandidate, SimOrder, SimPosition, SimTrade } from '../../types/sim';
 import { formatDateTime } from '../../utils/format';
 import { cn } from '../../utils/cn';
 import {
@@ -104,6 +104,11 @@ const qty = (value: number | null | undefined): string =>
 
 const alignLot = (value: number): number =>
   Math.max(0, Math.floor(Math.max(0, value) / LOT_SIZE) * LOT_SIZE);
+
+const safeRecordList = <T extends object>(value: unknown): T[] =>
+  Array.isArray(value)
+    ? value.filter((item): item is T => item !== null && typeof item === 'object')
+    : [];
 
 const isToday = (iso?: string | null): boolean => {
   if (!iso) return false;
@@ -292,11 +297,17 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
     { refreshInterval: 5 * 60_000, revalidateOnFocus: false, dedupingInterval: 60_000 },
   );
 
-  const positions = useMemo(() => positionsRaw ?? [], [positionsRaw]);
-  const orders = useMemo(() => ordersRaw ?? [], [ordersRaw]);
-  const trades = useMemo(() => tradesRaw ?? [], [tradesRaw]);
-  const candidates = useMemo(() => autoStatus?.candidates ?? [], [autoStatus?.candidates]);
-  const boardStocks = useMemo(() => boardLadder?.boardStocks ?? [], [boardLadder?.boardStocks]);
+  const positions = useMemo(() => safeRecordList<SimPosition>(positionsRaw), [positionsRaw]);
+  const orders = useMemo(() => safeRecordList<SimOrder>(ordersRaw), [ordersRaw]);
+  const trades = useMemo(() => safeRecordList<SimTrade>(tradesRaw), [tradesRaw]);
+  const candidates = useMemo(
+    () => safeRecordList<SimAutoCandidate>(autoStatus?.candidates),
+    [autoStatus?.candidates],
+  );
+  const boardStocks = useMemo(
+    () => safeRecordList<BoardStock>(boardLadder?.boardStocks),
+    [boardLadder?.boardStocks],
+  );
 
   const quoteCodes = useMemo(() => {
     const codes = new Set<string>();
@@ -638,7 +649,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
               <Cell>
                 {position.signal && ACTIONABLE_ACTIONS.includes(position.signal.action) ? (
                   <span
-                    title={position.signal.reason}
+                    data-tooltip={position.signal.reason}
                     className={cn(
                       'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold',
                       signalTone(position.signal.action),
@@ -910,7 +921,7 @@ export const SimTradingDesk: React.FC<SimTradingDeskProps> = ({
                 <span className="ml-1 font-mono text-[10px] text-muted-text">{money(candidate.entryScore, 0)}</span>
               </Cell>
               <Cell className="max-w-[260px] truncate text-[10px] text-muted-text">
-                <span className="block truncate" title={candidate.reason}>
+                <span className="block truncate" data-tooltip={candidate.reason}>
                   {candidate.reason || candidate.fourPrice?.engineTier || '量化候选'}
                 </span>
               </Cell>

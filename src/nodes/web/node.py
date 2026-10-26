@@ -44,6 +44,7 @@ class WebNode(BaseNode):
 
     async def start(self) -> None:
         """启动 Web 服务"""
+        await super().start()
         # 初始化 Redis（用于 RPC 服务发现）
         await redis_manager.initialize()
 

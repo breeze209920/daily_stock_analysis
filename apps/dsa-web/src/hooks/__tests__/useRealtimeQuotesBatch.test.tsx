@@ -1,6 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useRealtimeQuotesBatch } from '../useRealtimeQuote';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  mergeQuoteSnapshot,
+  QUOTE_BATCH_FLUSH_MS,
+  useRealtimeQuotesBatch,
+} from '../useRealtimeQuote';
 
 const {
   mockGetRealtimeQuotesBatch,
@@ -30,6 +34,7 @@ const makeQuote = (stockCode: string) => ({
   stockName: `股票${stockCode}`,
   price: 10.0,
   changePct: 1.0,
+  isTrading: true,
   updatedAt: '2026-08-04T10:00:00+08:00',
   dataSource: 'em',
 });
@@ -41,6 +46,10 @@ describe('useRealtimeQuotesBatch', () => {
     mockGetRealtimeQuotesBatch.mockImplementation((codes: string[]) =>
       Promise.resolve({ items: codes.map(makeQuote), total: codes.length, fetchedAt: 'now' }),
     );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('subscribes all codes via WebSocket without truncating at 20', async () => {
@@ -117,11 +126,60 @@ describe('useRealtimeQuotesBatch', () => {
       });
     });
 
+    await waitFor(() => expect(result.current.quotes.get('600001')?.price).toBe(4.56));
     const pushed = result.current.quotes.get('600001');
     expect(pushed?.price).toBe(4.56);
     expect(pushed?.changePct).toBe(-1.23);
     expect(pushed?.prevClose).toBe(4.62);
     expect(pushed?.isTrading).toBe(true);
     expect((pushed as unknown as Record<string, unknown>)?.change_pct).toBeUndefined();
+  });
+
+  it('coalesces a burst of WS quotes into one frame-sized state flush', async () => {
+    let subscriber: ((msg: any) => void) | null = null;
+    mockWsSubscribe.mockImplementation((fn: (msg: any) => void) => {
+      subscriber = fn;
+      return () => { subscriber = null; };
+    });
+    const codes = Array.from({ length: 24 }, (_, index) => String(600100 + index));
+    const { result } = renderHook(() => useRealtimeQuotesBatch(codes));
+    await waitFor(() => expect(mockWsSend).toHaveBeenCalled());
+    vi.useFakeTimers();
+
+    act(() => {
+      codes.forEach((code, index) => {
+        subscriber!({
+          type: 'quote',
+          code,
+          data: {
+            stock_code: code,
+            price: 20 + index / 10,
+            change_pct: index - 8,
+            is_trading: true,
+            updated_at: `2026-10-20T14:00:${String(index).padStart(2, '0')}+08:00`,
+          },
+        });
+      });
+      vi.advanceTimersByTime(QUOTE_BATCH_FLUSH_MS);
+    });
+
+    expect(QUOTE_BATCH_FLUSH_MS).toBeLessThan(100);
+    expect(result.current.quotes.size).toBe(24);
+    expect(result.current.quotes.get('600100')?.price).toBe(20);
+    expect(result.current.quotes.get('600123')?.price).toBe(22.3);
+  });
+
+  it('never lets an older HTTP snapshot overwrite a newer WS quote', () => {
+    const newer = {
+      ...makeQuote('600001'),
+      price: 12,
+      updatedAt: '2026-10-20T14:00:02+08:00',
+    };
+    const older = {
+      ...makeQuote('600001'),
+      price: 11.8,
+      updatedAt: '2026-10-20T14:00:01+08:00',
+    };
+    expect(mergeQuoteSnapshot(newer, older).price).toBe(12);
   });
 });

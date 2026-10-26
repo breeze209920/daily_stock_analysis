@@ -24,6 +24,10 @@ from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger("NextDayFourPriceAll")
 
+#: 同批预取分块大小：每块一次仓库查询（500 只实测 ~0.4s，内存增量 ~50MB）。
+#: 置 0 关闭预取，回退为「每只一次 DuckDB 查询」的原路径。
+PRELOAD_CHUNK = int(os.getenv("SIM_FOURPRICE_PRELOAD_CHUNK", "500") or 0)
+
 
 def _path() -> Path:
     override = os.getenv("NEXT_DAY_FOUR_PRICE_ALL_PATH")
@@ -164,28 +168,55 @@ def build_all(
 
     items: Dict[str, Dict[str, Any]] = {}
     started = time.time()
-    for code in code_list:
-        try:
-            pred = predict_ohlc(code, tier="engine")
-        except Exception:  # noqa: BLE001
-            continue
-        if not pred:
-            continue
-        row = quant_universe.get(code) or {}
-        items[code] = {
-            "code": code,
-            "name": row.get("name") or "",
-            "open": pred.get("open"),
-            "high": pred.get("high"),
-            "low": pred.get("low"),
-            "close": pred.get("close"),
-            "prev_close": pred.get("prev_close"),
-            "model_raw_close": pred.get("model_raw_close"),
-            "source": pred.get("source") or "engine",
-            "as_of_date": pred.get("as_of_date"),
-            "target_date": pred.get("target_date"),
-            "regime": pred.get("regime"),
-        }
+    # 盘后批量：按块从仓库一次预取日线，省掉每只一次 DuckDB 查询（线上 45–93ms/只）。
+    # 交易时段不启用——那边锚点要靠实时行情注入，静态预取会绕过该分支。
+    preload_enabled = PRELOAD_CHUNK > 0 and _ledger_write_window_ok()
+    chunk_size = PRELOAD_CHUNK if preload_enabled else max(1, len(code_list))
+    preloaded_total = 0
+    for start in range(0, len(code_list), chunk_size):
+        chunk = code_list[start:start + chunk_size]
+        frames: Dict[str, Any] = {}
+        if preload_enabled and chunk:
+            from src.services.kronos.service import load_warehouse_history_bulk
+
+            chunk_started = time.time()
+            frames = load_warehouse_history_bulk(chunk)
+            preloaded_total += len(frames)
+            logger.info(
+                "[FourPriceAll] 预取日线 %d/%d 只（chunk=%d，%.2fs）",
+                len(frames), len(chunk), len(chunk), time.time() - chunk_started,
+            )
+        for code in chunk:
+            preset = frames.get(code)
+            try:
+                # 只有真正拿到预取帧时才传参数：既省掉一次查询，也避免给
+                # 只接受 (code, tier) 的旧调用方/测试替身带来签名变化。
+                pred = (
+                    predict_ohlc(code, tier="engine", preset_df=preset)
+                    if preset is not None
+                    else predict_ohlc(code, tier="engine")
+                )
+            except Exception:  # noqa: BLE001
+                continue
+            if not pred:
+                continue
+            row = quant_universe.get(code) or {}
+            items[code] = {
+                "code": code,
+                "name": row.get("name") or "",
+                "open": pred.get("open"),
+                "high": pred.get("high"),
+                "low": pred.get("low"),
+                "close": pred.get("close"),
+                "prev_close": pred.get("prev_close"),
+                "model_raw_close": pred.get("model_raw_close"),
+                "source": pred.get("source") or "engine",
+                "as_of_date": pred.get("as_of_date"),
+                "target_date": pred.get("target_date"),
+                "regime": pred.get("regime"),
+            }
+    if preload_enabled:
+        logger.info("[FourPriceAll] 同批预取完成：%d 只命中仓库快照", preloaded_total)
 
     path = Path(out_path) if out_path else _path()
     path.parent.mkdir(parents=True, exist_ok=True)

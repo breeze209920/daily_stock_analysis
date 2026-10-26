@@ -944,8 +944,10 @@ def start_api_server(host: str, port: int, config: Config) -> Tuple[Any, threadi
         # 保持连接超时：比多数反向代理 read_timeout(60s) 宽裕，
         # 防止 SSE 长连接被代理层意外切断触发 502。
         "timeout_keep_alive": 75,
-        # 优雅关闭超时：给正在执行的任务足够时间完成清理。
-        "timeout_graceful_shutdown": 10,
+        # 优雅关闭超时：给正在执行的任务留出清理时间即可。
+        # 该值直接决定发布重启时网关 502 窗口的长短（实测 10s 会让停机阶段占满
+        # 整个窗口），压到 3s 后长请求提前结束、前端靠 1s/3s 重试自愈。
+        "timeout_graceful_shutdown": 3,
     }
     # Import the ASGI app object in the calling thread instead of handing uvicorn
     # the "api.app:app" import string. With the string, uvicorn imports the app
@@ -1013,9 +1015,10 @@ def start_api_server(host: str, port: int, config: Config) -> Tuple[Any, threadi
     raise RuntimeError(f"FastAPI 服务在 {timeout_seconds:.1f}s 内未完成启动: {host}:{port}")
 
 
-# 优雅关闭预算（秒）：需大于 uvicorn 的 timeout_graceful_shutdown(10s)、
+# 优雅关闭预算（秒）：需大于 uvicorn 的 timeout_graceful_shutdown(3s)、
 # 又要小于 systemd 的 TimeoutStopSec(30s)，避免落回 SIGKILL。
-API_SHUTDOWN_GRACE_SECONDS = 12.0
+# 原为 12s（配合 10s 的 uvicorn 超时），实测发布重启的 502 窗口近一半耗在这里。
+API_SHUTDOWN_GRACE_SECONDS = 5.0
 
 
 def _flush_logging_handlers() -> None:

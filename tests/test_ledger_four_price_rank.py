@@ -57,6 +57,38 @@ def test_rank_uses_latest_target_date_and_newest_cohort(ledger):
     assert out["gainers"][0]["expected_pct"] == 10.0
 
 
+def test_snapshot_cache_reuses_same_ledger_version_and_invalidates_on_write(ledger, monkeypatch):
+    """同一版台账只解析一次；文件被写入后缓存必须失效并重新扫描。"""
+    first = rank_mod.rank(limit=2, basis="prev_close")
+    assert first["cohort_size"] == 4
+
+    calls = {"n": 0}
+
+    def boom(*args, **kwargs):
+        calls["n"] += 1
+        raise AssertionError("同一版本台账不应重复扫描")
+
+    original = rank_mod._load_usable_rows
+    monkeypatch.setattr(rank_mod, "_load_usable_rows", boom)
+    cached = rank_mod.rank(limit=2, basis="open_to_close")
+    assert cached["cohort_size"] == 4
+    assert calls["n"] == 0
+    # 只还原这一个补丁，保留 fixture 注入的台账路径
+    monkeypatch.setattr(rank_mod, "_load_usable_rows", original)
+
+    conn = sqlite3.connect(ledger)
+    conn.execute(
+        "INSERT INTO next_day_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("600009", "壬", "2026-10-19", "2026-10-17T20:31:00", 10.0, 10.0, 10.2, 9.6, 10.8,
+         3.0, 55.0, "engine", None, None, None, None),
+    )
+    conn.commit()
+    conn.close()
+
+    refreshed = rank_mod.rank(limit=2, basis="prev_close")
+    assert refreshed["cohort_size"] == 5
+
+
 def test_rank_limit_and_explicit_target_date(ledger):
     out = rank_mod.rank(target_date="2026-10-19", limit=1)
     assert len(out["gainers"]) == 1 and len(out["losers"]) == 1
@@ -135,19 +167,27 @@ def test_self_check_quantifies_sample_and_ledger(ledger, monkeypatch):
 
     assert sc["status"] == "fail"                 # 样本 6 只 << 下限 4000，必须判 fail
     # 该 fixture 全是引擎档：概率/振幅"无从核验"→ 字段完整性记 warn（而不是误报缺失率）
-    assert sc["summary"] == "9 项：7 通过 / 1 告警 / 1 未通过"
+    assert sc["summary"] == "10 项：8 通过 / 1 告警 / 1 未通过"
     assert sc["cohort_size"] == 6 and sc["raw_rows"] == 7
     assert sc["usable_rows"] == 5          # 600004 两次写入都可用，计入行数（排名只认最新一次）
     assert sc["prev_target_date"] == "2026-10-16" and sc["prev_cohort_size"] == 1
 
     by_key = {c["key"]: c for c in sc["checks"]}
-    assert set(by_key) == {"cohort", "sequence", "freshness", "span", "dedupe", "fields", "price", "extreme", "tier"}
+    assert set(by_key) == {
+        "cohort", "sequence", "freshness", "span", "dedupe",
+        "fields", "path", "price", "extreme", "tier",
+    }
     assert by_key["cohort"]["level"] == "fail" and "低于下限" in by_key["cohort"]["detail"]
     assert by_key["sequence"]["level"] == "ok" and "早于目标日 2026-10-19" in by_key["sequence"]["detail"]
     assert by_key["freshness"]["level"] == "ok" and "1.0 小时" in by_key["freshness"]["detail"]
     assert by_key["span"]["level"] == "ok"        # 18:00 → 20:31 = 2.5h，未超 12h
     assert by_key["dedupe"]["level"] == "ok" and "原始 7 行 → 去重 6 只" in by_key["dedupe"]["detail"]
     assert by_key["fields"]["level"] == "warn" and "没有面板档" in by_key["fields"]["detail"]
+    # 开收/低收完整性：以全量可用行为基数，fixture 里开盘/最低价齐全 → ok
+    assert by_key["path"]["level"] == "ok"
+    assert "全量 5 行" in by_key["path"]["detail"]
+    assert "预测开盘缺失 0 只" in by_key["path"]["detail"]
+    assert "预测最低缺失 0 只" in by_key["path"]["detail"]
     assert by_key["price"]["level"] == "ok"       # 锚定价 <1 元的行不可用，已被剔除
     assert by_key["extreme"]["level"] == "ok"
     assert "引擎档 5 只" in by_key["tier"]["detail"]
@@ -309,3 +349,79 @@ def test_csv_endpoint_passes_tier_filter(ledger_with_index_and_fallback):
 
     assert len(body.strip().splitlines()) == 2            # 表头 + 引擎档 1 只
     assert "600001" in body and "301697" not in body
+
+
+def _write_ledger(path, rows):
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE next_day_forecasts (
+            stock_code TEXT, stock_name TEXT, target_date TEXT, predicted_at TEXT,
+            anchor_close REAL, pred_open REAL, pred_high REAL, pred_low REAL, pred_close REAL,
+            model_raw_amplitude_pct REAL, prob_up REAL, engine_tier TEXT, unavailable_reason TEXT,
+            dev_close_pct REAL, dev_high_pct REAL, dev_low_pct REAL
+        );
+        """
+    )
+    conn.executemany("INSERT INTO next_day_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    conn.commit()
+    conn.close()
+
+
+def test_rank_basis_matches_displayed_column(tmp_path, monkeypatch):
+    """排名口径必须与展示列一致：开→收 榜不能按前收→收 排序。
+
+    构造两只票，让两种口径的首名相反：
+      · 600101：前收→收 +2%，开→收 +10%（低开高走）
+      · 600102：前收→收 +9%，开→收 +1%（高开整理）
+    """
+    path = tmp_path / "basis.db"
+    _write_ledger(path, [
+        ("600101", "低开高走", "2026-10-19", "2026-10-16T20:31:00",
+         10.0, 9.3, 10.3, 9.2, 10.2, 3.0, 60.0, "engine", None, None, None, None),
+        ("600102", "高开整理", "2026-10-19", "2026-10-16T20:31:00",
+         10.0, 10.8, 11.0, 10.7, 10.9, 3.0, 70.0, "engine", None, None, None, None),
+    ])
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+
+    prev = rank_mod.rank(limit=2, basis="prev_close")
+    assert prev["basis"] == "prev_close"
+    assert [it["stock_code"] for it in prev["gainers"]] == ["600102", "600101"]
+
+    day = rank_mod.rank(limit=2, basis="open_to_close")
+    assert day["basis"] == "open_to_close"
+    assert [it["stock_code"] for it in day["gainers"]] == ["600101", "600102"]
+    assert day["gainers"][0]["open_to_close_pct"] == 9.68
+    # 非法口径回落到默认，不静默改成别的排序
+    assert rank_mod.rank(basis="whatever")["basis"] == "prev_close"
+
+
+def test_self_check_reports_open_low_coverage(tmp_path, monkeypatch):
+    """开→收 / 低→收 的覆盖率必须在全量可用行上核验；缺失要给 warn。"""
+    import datetime as dt
+
+    path = tmp_path / "path.db"
+    rows = []
+    # 10 只用开启盘价；其中 1 只缺预测开盘 → 10% 缺失，超过 5% 阈值判 fail
+    for index in range(10):
+        code = f"6002{index:02d}"
+        pred_open = None if index == 0 else 10.0 + index
+        rows.append((code, "样本", "2026-10-19", "2026-10-16T20:31:00",
+                     10.0, pred_open, 11.0, 9.0, 10.5, 3.0, 60.0, "engine", None, None, None, None))
+    _write_ledger(path, rows)
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(path))
+    monkeypatch.setattr(rank_mod, "_now", lambda: dt.datetime(2026, 10, 16, 21, 30, 0))
+
+    sc = rank_mod.rank()["self_check"]
+    path_check = {c["key"]: c for c in sc["checks"]}["path"]
+
+    assert path_check["level"] == "fail"
+    assert "全量 10 行" in path_check["detail"]
+    assert "预测开盘缺失 1 只（10.00%）" in path_check["detail"]
+    assert "预测最低缺失 0 只（0.00%）" in path_check["detail"]
+
+    # 缺开盘价的那只无法参与开→收排名，必须从榜单里排除，而不是当成 0% 挤进榜尾
+    out = rank_mod.rank(basis="open_to_close", limit=10)
+    assert out["cohort_size"] == 10
+    assert out["ranked_size"] == 9
+    assert "600200" not in [it["stock_code"] for it in out["gainers"] + out["losers"]]

@@ -39,28 +39,47 @@ def _snapshot(rows: list[dict]) -> dict:
     return {"trade_date": "2026-10-16", "generated_at": "2026-10-16T15:05:00Z", "universe": rows}
 
 
-def _board(gainers: list[dict]) -> dict:
+def _board(
+    gainers: list[dict],
+    *,
+    quality: str = "ok",
+    summary: str = "自检通过",
+    failed: tuple[str, ...] = (),
+) -> dict:
     return {
         "target_date": "2026-10-19",
         "as_of": "2026-10-16 17:29",
         "cohort_size": 5361,
+        "ranked_size": len(gainers),
+        "basis": "prev_close",
         "gainers": gainers,
         "losers": [],
         "caliber": "每只票取最新一次写入",
+        "self_check": {
+            "status": quality,
+            "summary": summary,
+            "checks": [
+                {"key": key, "label": key, "level": "fail", "detail": ""}
+                for key in failed
+            ],
+        },
     }
 
 
 def _rank_item(code: str, *, expected_pct: float, high: float, tier: str = "引擎", prob: float = 78.0) -> dict:
+    close = round(20.0 * (1 + expected_pct / 100), 2)
     return {
         "stock_code": code,
         "stock_name": f"榜内{code}",
         "anchor_close": 20.0,
-        "expected_close": round(20.0 * (1 + expected_pct / 100), 2),
+        "expected_close": close,
         "expected_pct": expected_pct,
         "open": 20.0,
         "high": high,
         "low": 19.5,
-        "close": round(20.0 * (1 + expected_pct / 100), 2),
+        "close": close,
+        "open_to_close_pct": round((close - 20.0) / 20.0 * 100.0, 2),
+        "low_to_close_pct": round((close - 19.5) / 19.5 * 100.0, 2),
         "amplitude_pct": 4.0,
         "prob_up": prob,
         "engine_tier": tier,
@@ -184,3 +203,54 @@ def test_align_switch_precedence(monkeypatch):
     monkeypatch.setenv("SIM_TRADING_FOUR_PRICE_ALIGN", "0")
     assert universe_module.four_price_align_enabled() is False         # 环境变量可全局关
     assert universe_module.four_price_align_enabled({"four_price_align": True}) is True  # 参数优先
+
+
+def test_candidates_expose_prediction_path_value_and_board_quality(monkeypatch):
+    """候选要带上「开→收 / 低→收 / 价值分」与榜单自检状态，供选股溯源与前端展示。"""
+    monkeypatch.setattr(
+        "src.services.ledger_four_price_rank.rank",
+        lambda target_date=None, limit=5: _board(
+            [_rank_item("600001", expected_pct=12.31, high=23.0)],
+        ),
+    )
+
+    picked, meta = _build([_row("600001")], None)
+
+    assert meta["quality_status"] == "ok"
+    assert meta["quality_summary"] == "自检通过"
+    assert meta["quality_failed_checks"] == []
+    assert meta["basis"] == "prev_close"
+    detail = picked[0]["four_price"]
+    # 预测收盘 22.46：开→收 = (22.46-20)/20，低→收 = (22.46-19.5)/19.5
+    assert detail["open_to_close_pct"] == pytest.approx(12.3)
+    assert detail["low_to_close_pct"] == pytest.approx(15.18)
+    # 0.7×12.3 + 0.3×15.18
+    assert detail["value_score"] == pytest.approx(13.16)
+    assert detail["quality_status"] == "ok"
+
+
+def test_require_healthy_gate_degrades_only_when_enabled(monkeypatch):
+    """自检 fail：默认只标记不改变选股标准；开关打开后退回量化精排。"""
+    rows = [_row("600001")]
+    monkeypatch.setattr(
+        "src.services.ledger_four_price_rank.rank",
+        lambda target_date=None, limit=5: _board(
+            [_rank_item("600001", expected_pct=12.31, high=23.0)],
+            quality="fail",
+            summary="样本量不足",
+            failed=("cohort",),
+        ),
+    )
+
+    monkeypatch.delenv("SIM_FOUR_PRICE_REQUIRE_HEALTHY", raising=False)
+    picked, meta = _build(rows, None)
+    assert [item["code"] for item in picked] == ["600001"]
+    assert meta["quality_status"] == "fail"
+    assert meta["quality_failed_checks"] == ["cohort"]
+    assert picked[0]["four_price"]["quality_status"] == "fail"
+
+    monkeypatch.setenv("SIM_FOUR_PRICE_REQUIRE_HEALTHY", "1")
+    gated, gated_meta = _build(rows, None)
+    assert gated == []
+    assert gated_meta["available"] is False
+    assert "自检未通过" in (gated_meta["error"] or "")

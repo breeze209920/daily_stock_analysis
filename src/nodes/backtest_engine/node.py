@@ -56,6 +56,7 @@ class BacktestNode(BaseNode):
 
     async def start(self) -> None:
         """启动回测节点"""
+        await super().start()
         self.logger.info("Starting Backtest Node...")
 
         # 初始化管理器

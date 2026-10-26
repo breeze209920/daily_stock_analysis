@@ -127,6 +127,10 @@ export interface RealtimeQuote {
   amount?: number;
   turnoverRate?: number;
   volumeRatio?: number;
+  /** 委比（%）；部分行情源不返回时由买卖盘量计算或显示 -- */
+  bidAskRatio?: number;
+  bidVolume?: number;
+  askVolume?: number;
   marketPhase?: 'premarket' | 'intraday' | 'lunch_break' | 'postmarket' | 'non_trading' | 'unknown';
   /** 当前市场所处交易日 YYYY-MM-DD（上海时区） */
   tradeDate?: string;
@@ -235,24 +239,34 @@ export const klineApi = {
   },
 
   getRealtimeQuotesBatch: async (stockCodes: string[]): Promise<RealtimeQuoteResponse> => {
-    const chunkSize = 20;
-    const allItems: RealtimeQuote[] = [];
-    let fetchedAt = '';
-
+    // 后端 /api/v1/realtime/quotes 单次上限 100 只。
+    // 旧实现按 20 只、串行 await：60 只见 3 个来回（线上实测单批冷缓存 ~1.5s，合计 ~4.5s），
+    // 100 只见 5 个来回 ~7.5s，是 T+0 矩阵打开慢的首要自伤点。
+    const chunkSize = 100;
+    const chunks: string[][] = [];
     for (let i = 0; i < stockCodes.length; i += chunkSize) {
-      const chunk = stockCodes.slice(i, i + chunkSize);
+      chunks.push(stockCodes.slice(i, i + chunkSize));
+    }
+    if (chunks.length === 0) {
+      return { items: [], total: 0, fetchedAt: new Date().toISOString() };
+    }
+
+    // 分片并行：任一分片失败不影响其他分片，但整体仍向上抛错（调用方决定是否降级）。
+    const responses = await Promise.all(chunks.map(async (chunk) => {
       const response = await apiClient.post<Record<string, unknown>>(
         '/api/v1/realtime/quotes',
         chunk,
         { timeout: 30_000, silent: true },
       );
       const data = toCamelCase<RealtimeQuoteResponse>(response.data as unknown as Record<string, unknown>);
-      if (Array.isArray(data.items)) {
-        const chunkItems = data.items.map((item) => toCamelCase<RealtimeQuote>(item as unknown as Record<string, unknown>));
-        allItems.push(...chunkItems);
-      }
-      fetchedAt = data.fetchedAt || fetchedAt;
-    }
+      const items = Array.isArray(data.items)
+        ? data.items.map((item) => toCamelCase<RealtimeQuote>(item as unknown as Record<string, unknown>))
+        : [];
+      return { items, fetchedAt: data.fetchedAt };
+    }));
+
+    const allItems = responses.flatMap((r) => r.items);
+    const fetchedAt = responses.map((r) => r.fetchedAt).find((v) => !!v);
 
     return {
       items: allItems,

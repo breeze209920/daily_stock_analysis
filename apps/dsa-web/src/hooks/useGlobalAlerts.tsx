@@ -4,14 +4,15 @@ import { notificationsApi, type NotificationItem } from '../api/notifications';
 import { notification } from '../components/common/Message';
 import { useNavigate } from 'react-router-dom';
 import { useStockPoolStore } from '../stores/stockPoolStore';
+import { pollIntervalMs } from '../utils/realtime';
 
 export function useGlobalAlerts() {
   const navigate = useNavigate();
-  // Poll every 10 seconds for new alerts
+  // 未读提醒轮询：盘中 15s、收盘后 60s（提醒本身由后台分钟级评测产出，没必要一直 10s）
   const { data, mutate } = useSWR(
     '/api/v1/alerts/notifications?channel=web',
     () => notificationsApi.getNotifications(1, 10),
-    { refreshInterval: 10000 }
+    { refreshInterval: () => pollIntervalMs(15_000, 60_000) }
   );
 
   const seenIdsRef = useRef<Set<number>>(new Set());

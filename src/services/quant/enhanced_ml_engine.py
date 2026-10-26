@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 import time
 from pathlib import Path
 from typing import Any, Dict, Tuple
@@ -10,22 +10,28 @@ from src.services.quant.local_ml_engine import MODEL_DIR, MODEL_TTL_SECONDS, Loc
 from src.utils.indicators import macd as calc_macd
 
 try:
-    import xgboost as xgb
-    _XGB_AVAILABLE = True
-except ImportError:
-    _XGB_AVAILABLE = False
-
-try:
-    import lightgbm as lgb
-    _LGB_AVAILABLE = True
-except ImportError:
-    _LGB_AVAILABLE = False
-
-try:
     import joblib
     _JOBLIB_AVAILABLE = True
 except ImportError:
     _JOBLIB_AVAILABLE = False
+
+
+def _load_xgboost():
+    """按需导入 xgboost：它会在导入期连带拉起 sklearn（合计约 2s），
+    而本模块只被量化路由引用、模型要到真正训练时才需要。"""
+    try:
+        import xgboost
+    except ImportError:
+        return None
+    return xgboost
+
+
+def _load_lightgbm():
+    try:
+        import lightgbm
+    except ImportError:
+        return None
+    return lightgbm
 
 logger = logging.getLogger(__name__)
 
@@ -52,20 +58,24 @@ class EnhancedMLEngine:
     def __init__(self):
         self.base_engine = LocalMLEngine()
 
+        # 惰性导入 xgboost / lightgbm（合计约 2s+，且 xgboost 会连带 sklearn）
+        self._xgb = _load_xgboost()
+        self._lgb = _load_lightgbm()
+
         # XGBoost 分类器
-        self.xgb_model = xgb.XGBClassifier(
+        self.xgb_model = self._xgb.XGBClassifier(
             n_estimators=150, max_depth=5, learning_rate=0.05,
             subsample=0.8, colsample_bytree=0.8,
             use_label_encoder=False, eval_metric='logloss',
             random_state=42, verbosity=0
-        ) if _XGB_AVAILABLE else None
+        ) if self._xgb is not None else None
 
         # LightGBM 分类器
-        self.lgb_model = lgb.LGBMClassifier(
+        self.lgb_model = self._lgb.LGBMClassifier(
             n_estimators=150, max_depth=5, learning_rate=0.05,
             subsample=0.8, colsample_bytree=0.8,
             random_state=42, verbose=-1
-        ) if _LGB_AVAILABLE else None
+        ) if self._lgb is not None else None
 
         self.is_enhanced_trained = False
         self._trained_at: float = 0.0
@@ -276,10 +286,10 @@ class EnhancedMLEngine:
 
             self._feature_cols = list(X.columns)
 
-            if _XGB_AVAILABLE and self.xgb_model is not None:
+            if self._xgb is not None and self.xgb_model is not None:
                 self.xgb_model.fit(X, y)
 
-            if _LGB_AVAILABLE and self.lgb_model is not None:
+            if self._lgb is not None and self.lgb_model is not None:
                 self.lgb_model.fit(X, y)
 
             self.is_enhanced_trained = True
@@ -327,13 +337,13 @@ class EnhancedMLEngine:
 
             probs: Dict[str, float] = {"base": base_prob}
 
-            if _XGB_AVAILABLE and self.xgb_model is not None:
+            if self._xgb is not None and self.xgb_model is not None:
                 try:
                     probs["xgb"] = float(self.xgb_model.predict_proba(latest)[0][1])
                 except Exception:
                     probs["xgb"] = base_prob
 
-            if _LGB_AVAILABLE and self.lgb_model is not None:
+            if self._lgb is not None and self.lgb_model is not None:
                 try:
                     probs["lgb"] = float(self.lgb_model.predict_proba(latest)[0][1])
                 except Exception:

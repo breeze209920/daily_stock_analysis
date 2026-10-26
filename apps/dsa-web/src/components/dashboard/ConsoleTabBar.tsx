@@ -17,9 +17,14 @@ interface ConsoleTabBarProps {
   tabs: ConsoleTab[];
   activeId: string;
   onChange: (id: string) => void;
+  /**
+   * 悬停 / 触摸 / 聚焦时预热该 tab 的懒加载面板（可选）。
+   * 只做一次性预取，不改变选中态；用于抹平「首次点开要等 chunk」的延迟。
+   */
+  onPrefetch?: (id: string) => void;
   /** tabpanel 的 id 前缀，用于 aria-controls 关联 */
   panelIdPrefix?: string;
-  /** 卡片右端的常驻动作区（如「桌面端」下载）：不参与 TAB 键盘循环，也不随 TAB 条横向滚动。 */
+  /** 卡片右端的常驻动作区：不参与 TAB 键盘循环，也不随 TAB 条横向滚动。 */
   trailing?: React.ReactNode;
   className?: string;
 }
@@ -37,6 +42,7 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
   tabs,
   activeId,
   onChange,
+  onPrefetch,
   panelIdPrefix = 'console-tabpanel',
   trailing,
   className = '',
@@ -107,6 +113,9 @@ export const ConsoleTabBar: React.FC<ConsoleTabBarProps> = ({
               // 漫游 tabIndex：仅选中项可 Tab 聚焦，组内移动靠方向键
               tabIndex={active ? 0 : -1}
               onClick={() => onChange(tab.id)}
+              onPointerEnter={() => onPrefetch?.(tab.id)}
+              onTouchStart={() => onPrefetch?.(tab.id)}
+              onFocus={() => onPrefetch?.(tab.id)}
               className={cn(
                 'relative flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs transition-colors duration-200',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',

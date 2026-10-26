@@ -161,6 +161,15 @@ _realtime_cache: Dict[str, Any] = {
     'ttl': _REALTIME_FULL_CACHE_TTL  # 20分钟缓存有效期
 }
 
+# 东财「全市场快照」刷新的单飞锁。
+# ak.stock_zh_a_spot_em() 一次拉全市场，2 次尝试 × 上游超时可达分钟级；它是单只
+# 行情降级链（em → sina → tencent）的第一站，冷启动时多个批量请求会各自跑一遍，
+# 把 kline_service 的实时上游闸门槽位占满。2026-10-25 线上：批量行情端到端从
+# 正常约 1s 恶化到 17~22s，并有请求卡在「全量刷新」上。
+# 规则：同一时刻只允许一个线程刷新，其余立即放弃本数据源（返回 None），由
+# sina / tencent 这类单只轻量接口补齐，不排队等全量结果。
+_realtime_em_refresh_lock = threading.Lock()
+
 # ETF 实时行情缓存
 _etf_realtime_cache: Dict[str, Any] = {
     'data': None,
@@ -1053,12 +1062,75 @@ class AkshareFetcher(BaseFetcher):
                 # 默认尝试 em
                 quote = self._get_stock_realtime_quote_em(stock_code, force_refresh=force_refresh)
                 if quote is None:
-                    logger.warning(f"[行情降级] {stock_code} em 数据源获取失败或无数据，尝试 fallback 到 sina")
-                    quote = self._get_stock_realtime_quote_sina(stock_code)
+                    # 降级链也要过熔断：新浪被风控时（HTTP 403 / 5s 才超时）每只票都
+                    # 白等一遍才轮到 tencent，是 2026-10-25 批量行情 17~22s 的放大器。
+                    if circuit_breaker.is_available("akshare_sina"):
+                        logger.warning(f"[行情降级] {stock_code} em 数据源获取失败或无数据，尝试 fallback 到 sina")
+                        quote = self._get_stock_realtime_quote_sina(stock_code)
+                    else:
+                        logger.info("[熔断] 数据源 akshare_sina 处于熔断状态，跳过 sina 降级")
                     if quote is None:
-                        logger.warning(f"[行情降级] {stock_code} sina 数据源也失败，尝试 fallback 到 tencent")
-                        quote = self._get_stock_realtime_quote_tencent(stock_code)
+                        if circuit_breaker.is_available("akshare_tencent"):
+                            logger.warning(f"[行情降级] {stock_code} em/sina 均失败，尝试 fallback 到 tencent")
+                            quote = self._get_stock_realtime_quote_tencent(stock_code)
+                        else:
+                            logger.info("[熔断] 数据源 akshare_tencent 处于熔断状态，跳过 tencent 降级")
                 return quote
+
+    def _refresh_em_snapshot(self) -> "pd.DataFrame":
+        """抓取并缓存东财全市场快照（调用方必须持有 ``_realtime_em_refresh_lock``）。
+
+        成功用长 TTL、失败/空结果用短负缓存，避免一次瞬时失败把整个东财源污染
+        20 分钟（见 ``_REALTIME_FULL_CACHE_TTL`` 注释）。
+        """
+        import akshare as ak
+
+        circuit_breaker = get_realtime_circuit_breaker()
+        source_key = "akshare_em"
+        current_time = time.time()
+
+        logger.info("[缓存未命中] 触发全量刷新 A股实时行情(东财)")
+        last_error: Optional[Exception] = None
+        df = None
+        for attempt in range(1, 3):
+            try:
+                # 防封禁策略
+                self._set_random_user_agent()
+                self._enforce_realtime_rate_limit()
+
+                logger.info(f"[API调用] ak.stock_zh_a_spot_em() 获取A股实时行情... (attempt {attempt}/2)")
+                api_start = time.time()
+                df = ak.stock_zh_a_spot_em()
+                logger.info(
+                    f"[API返回] ak.stock_zh_a_spot_em 成功: 返回 {len(df)} 只股票, "
+                    f"耗时 {time.time() - api_start:.2f}s"
+                )
+                circuit_breaker.record_success(source_key)
+                break
+            except Exception as e:
+                last_error = e
+                logger.info(f"[API错误] ak.stock_zh_a_spot_em 获取失败 (attempt {attempt}/2): {e}")
+                time.sleep(min(2 ** attempt, 5))
+
+        # 更新缓存：成功缓存数据；失败也缓存空数据，避免同一轮任务对同一接口反复请求
+        if df is None:
+            logger.info(f"[API错误] ak.stock_zh_a_spot_em 最终失败: {last_error}")
+            circuit_breaker.record_failure(source_key, str(last_error))
+            df = pd.DataFrame()
+        _realtime_cache['data'] = df
+        _realtime_cache['timestamp'] = current_time
+        # 空/失败结果只做短负缓存：既避免同一轮任务反复打接口，又能让上游恢复后
+        # 30s 内自愈，不会把整个东财源污染 20 分钟
+        is_empty = df is None or df.empty
+        _realtime_cache['ttl'] = (
+            _REALTIME_EMPTY_CACHE_TTL if is_empty else _REALTIME_FULL_CACHE_TTL
+        )
+        logger.info(
+            "[缓存更新] A股实时行情(东财) 缓存已刷新，TTL=%ss%s",
+            _realtime_cache['ttl'],
+            "（空结果负缓存，30s 后自动重试）" if is_empty else "",
+        )
+        return df
 
     def _get_stock_realtime_quote_em(self, stock_code: str, force_refresh: bool = False) -> Optional[UnifiedRealtimeQuote]:
         """
@@ -1068,7 +1140,6 @@ class AkshareFetcher(BaseFetcher):
         优点：数据最全，含量比、换手率、市盈率、市净率、总市值、流通市值等
         缺点：全量拉取，数据量大，容易超时/限流
         """
-        import akshare as ak
         circuit_breaker = get_realtime_circuit_breaker()
         source_key = "akshare_em"
 
@@ -1081,49 +1152,16 @@ class AkshareFetcher(BaseFetcher):
                 cache_age = int(current_time - _realtime_cache['timestamp'])
                 logger.debug(f"[缓存命中] A股实时行情(东财) - 缓存年龄 {cache_age}s/{_realtime_cache['ttl']}s")
             else:
-                # 触发全量刷新
-                logger.info("[缓存未命中] 触发全量刷新 A股实时行情(东财)")
-                last_error: Optional[Exception] = None
-                df = None
-                for attempt in range(1, 3):
-                    try:
-                        # 防封禁策略
-                        self._set_random_user_agent()
-                        self._enforce_realtime_rate_limit()
-
-                        logger.info(f"[API调用] ak.stock_zh_a_spot_em() 获取A股实时行情... (attempt {attempt}/2)")
-                        import time as _time
-                        api_start = _time.time()
-
-                        df = ak.stock_zh_a_spot_em()
-
-                        api_elapsed = _time.time() - api_start
-                        logger.info(f"[API返回] ak.stock_zh_a_spot_em 成功: 返回 {len(df)} 只股票, 耗时 {api_elapsed:.2f}s")
-                        circuit_breaker.record_success(source_key)
-                        break
-                    except Exception as e:
-                        last_error = e
-                        logger.info(f"[API错误] ak.stock_zh_a_spot_em 获取失败 (attempt {attempt}/2): {e}")
-                        time.sleep(min(2 ** attempt, 5))
-
-                # 更新缓存：成功缓存数据；失败也缓存空数据，避免同一轮任务对同一接口反复请求
-                if df is None:
-                    logger.info(f"[API错误] ak.stock_zh_a_spot_em 最终失败: {last_error}")
-                    circuit_breaker.record_failure(source_key, str(last_error))
-                    df = pd.DataFrame()
-                _realtime_cache['data'] = df
-                _realtime_cache['timestamp'] = current_time
-                # 空/失败结果只做短负缓存：既避免同一轮任务反复打接口，又能让上游恢复后
-                # 30s 内自愈，不会把整个东财源污染 20 分钟
-                is_empty = df is None or df.empty
-                _realtime_cache['ttl'] = (
-                    _REALTIME_EMPTY_CACHE_TTL if is_empty else _REALTIME_FULL_CACHE_TTL
-                )
-                logger.info(
-                    "[缓存更新] A股实时行情(东财) 缓存已刷新，TTL=%ss%s",
-                    _realtime_cache['ttl'],
-                    "（空结果负缓存，30s 后自动重试）" if is_empty else "",
-                )
+                # 单飞：全市场快照刷新只允许一个线程执行（见 _realtime_em_refresh_lock 注释）。
+                # 抢不到锁说明已有线程在刷，直接放弃东财这个源，让调用方去试
+                # sina / tencent 的单只轻量接口，避免每个冷启动请求都白等一遍分钟级抓取。
+                if not _realtime_em_refresh_lock.acquire(blocking=False):
+                    logger.info("[缓存未命中] A股实时行情(东财) 正由其他线程刷新，跳过等待")
+                    return None
+                try:
+                    df = self._refresh_em_snapshot()
+                finally:
+                    _realtime_em_refresh_lock.release()
 
             if df is None or df.empty:
                 logger.info(f"[实时行情] A股实时行情数据为空，跳过 {stock_code}")

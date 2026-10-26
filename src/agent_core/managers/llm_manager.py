@@ -15,6 +15,44 @@ from src.agent_core.settings import settings
 from src.llm.litellm_backend import LiteLLMGenerationBackend
 
 
+def _litellm_completion(*args, **kwargs):
+    """延迟导入 litellm：该 SDK 导入约 6s，而本模块在 API 启动时就会被实例化。"""
+    import litellm
+
+    return litellm.completion(*args, **kwargs)
+
+
+# 「换模型、重试都不会成功」的错误特征：账户欠费 / 额度耗尽 / 鉴权失效。
+# 触发后每个模型每次都以同样原因失败，继续 fallback 只会把失败日志与
+# litellm 的脱敏正则、traceback 采集成倍放大（同步跑在事件循环里）。
+_NON_RETRYABLE_ERROR_MARKERS = (
+    "insufficient balance",
+    "insufficient_quota",
+    "insufficient_user_quota",
+    "exceeded your current quota",
+    "invalid api key",
+    "incorrect api key",
+    "authentication_error",
+    "invalid_api_key",
+    "billing_hard_limit_reached",
+)
+
+
+def is_non_retryable_llm_error(exc: BaseException) -> bool:
+    """判断异常是否属于「重试/换模型都无意义」的欠费或鉴权错误。"""
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    try:
+        if int(status) in (401, 402, 403):
+            return True
+    except (TypeError, ValueError):
+        pass
+
+    text = f"{type(exc).__name__} {exc}".lower()
+    return any(marker in text for marker in _NON_RETRYABLE_ERROR_MARKERS)
+
+
 class LLMManager(BaseManager):
     def __init__(self):
         super().__init__()
@@ -22,8 +60,7 @@ class LLMManager(BaseManager):
         self._semaphore: Optional[asyncio.Semaphore] = None
         self._total_prompt_tokens = 0
         self._total_completion_tokens = 0
-        import litellm
-        self._backend = LiteLLMGenerationBackend(completion_callable=litellm.completion)
+        self._backend = LiteLLMGenerationBackend(completion_callable=_litellm_completion)
 
     async def initialize(self) -> None:
         if self._initialized:
@@ -166,6 +203,13 @@ class LLMManager(BaseManager):
                 except Exception as e:
                     last_error = e
                     self.logger.warning(f"[LLMManager] 模型 {fb_model} 请求失败: {e}")
+                    # 欠费/鉴权类错误对所有模型都一样，继续 fallback 纯属放大失败开销
+                    if is_non_retryable_llm_error(e):
+                        self.logger.error(
+                            f"[LLMManager] 模型 {fb_model} 返回不可重试错误（欠费/鉴权/额度），"
+                            "中止 fallback 链"
+                        )
+                        break
                     # 如果是致命错误，且还有备用模型，则继续尝试
                     continue
 

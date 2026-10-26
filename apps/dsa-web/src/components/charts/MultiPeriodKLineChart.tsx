@@ -21,9 +21,29 @@ import { useT0Store } from '../../stores/t0Store';
 import { useUIStore } from '../../stores/uiStore';
 import { useRealtimeQuote } from '../../hooks';
 import { buildMa5Markers, computeVwapSeries, fmtVolume } from '../../utils/klineChartShared';
-import { barDisplayKey, isMinutePeriod, normalizeKLineTime } from '../../utils/klineNormalize';
+import {
+  barDisplayKey,
+  normalizeOHLCBars,
+} from '../../utils/klineNormalize';
 import { formatTradingDateLabel } from '../../utils/nextDayProjection';
 import { Maximize, Minimize, Eye, EyeOff, Bell, BellOff, AlertTriangle, TrendingUp, TrendingDown, X, ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  CN_COLORS,
+  DARK_CHART,
+  INTRADAY_FULL_RANGE,
+  INTL_COLORS,
+  LIGHT_CHART,
+  MA_CONFIG,
+  PERIOD_LABELS,
+  buildFunnelData,
+  buildIntradaySeriesData,
+  buildVolumeData,
+  getPredictionDefaultVisibleRange,
+  getPredictionOverlayRect,
+  padIntradayTail,
+  restoreIntradayView,
+  toChartTime,
+} from './multiPeriodKLineChartModel';
 
 function getCSSColor(varName: string, defaultColor: string): string {
   if (typeof window === 'undefined') return defaultColor;
@@ -35,210 +55,46 @@ function getCSSColor(varName: string, defaultColor: string): string {
   }
 }
 
-const PERIOD_LABELS: Record<string, string> = {
-  day: '日线', week: '周线', month: '月线',
-  '60min': '60分', '30min': '30分', '15min': '15分', '5min': '5分', '1min': '分时'
-};
-
-// ── 预测模式共享配置（由 KLineChart 合并迁移，与多周期模式共用单一实现） ──────────────
-
-/** A 股配色：红 = 上涨，绿 = 下跌 */
-const CN_COLORS = {
-  up:         '#E53935',
-  down:       '#00897B',
-  predUp:     '#EF9A9A',
-  predDown:   '#80CBC4',
-  volume:     '#546E7A',
-  predVolume: '#8CA0AB',
-};
-
-/** 国际配色（保留备用） */
-const INTL_COLORS = {
-  up:         '#26A69A',
-  down:       '#EF5350',
-  predUp:     '#A5D6A7',
-  predDown:   '#FFAB91',
-  volume:     '#546E7A',
-  predVolume: '#8CA0AB',
-};
-
-/** 深色主题图表配色 */
-const DARK_CHART = {
-  bg:        '#161B26',
-  text:      '#C9CDD6',
-  grid:      '#1F2636',
-  border:    '#2A3344',
-  crosshair: '#4A5568',
-};
-
-/** 浅色主题图表配色 */
-const LIGHT_CHART = {
-  bg:        '#FAFBFC',
-  text:      '#374151',
-  grid:      '#EAECF0',
-  border:    '#D1D5DB',
-  crosshair: '#9CA3AF',
-};
-
-/** MA 均线配置（预测模式与普通 K 线统一展示 MA5/MA10/MA20） */
-const MA_CONFIG = [
-  { period: 5,  color: '#F5A623' },
-  { period: 10, color: '#8B5CF6' },
-  { period: 20, color: '#06B6D4' },
-];
-
-/** 由预测数据构建置信漏斗数据（86% 主带 / 95% 宽带 / 可靠期限分界） */
-function buildFunnelData(predictedData: any[]) {
-  const upper: any[] = [];
-  const lower: any[] = [];
-  const upper95: any[] = [];
-  const lower95: any[] = [];
-  let reliableCount = predictedData.length;
-  for (let i = 0; i < predictedData.length; i++) {
-    const d = predictedData[i];
-    if (d.upperBound !== undefined) upper.push({ time: d.time, value: d.upperBound });
-    if (d.lowerBound !== undefined) lower.push({ time: d.time, value: d.lowerBound });
-    if (d.upperBound95 !== undefined) upper95.push({ time: d.time, value: d.upperBound95 });
-    if (d.lowerBound95 !== undefined) lower95.push({ time: d.time, value: d.lowerBound95 });
-    if (d.reliableHorizon === false && reliableCount === predictedData.length) {
-      reliableCount = i;
-    }
-  }
-  return { upper, lower, upper95, lower95, reliableCount };
-}
-
-/** 成交量逐 K 线颜色（联动阳线/阴线） */
-function buildVolumeData(
-  data: KLineData[],
-  upColor: string,
-  downColor: string,
-): HistogramData[] {
-  return data
-    .filter((d) => d.volume != null && d.volume > 0)
-    .map((d) => {
-      const close = Number((d as any).close ?? 0);
-      const open  = Number((d as any).open  ?? 0);
-      return {
-        time:  d.time as any,
-        value: d.volume!,
-        color: close >= open ? upColor + '99' : downColor + '99',
-      } as HistogramData & { color: string };
-    });
-}
-
-/** 分时全天可视范围：左贴首根K线（-0.5）、右贴 15:00（240.5） */
-const INTRADAY_FULL_RANGE = { from: -0.5, to: 240.5 } as const;
-
-/** 预测模式默认保留的历史K线数量，右侧完整容纳全部预测K线 */
-const PREDICTION_VISIBLE_HISTORY_BARS = 45;
-
-function getPredictionDefaultVisibleRange(historicalCount: number, predictedCount: number) {
-  return {
-    from: Math.max(0, historicalCount - PREDICTION_VISIBLE_HISTORY_BARS),
-    to: historicalCount + predictedCount,
-  };
-}
-
-function getPredictionOverlayRect(
-  timeScale: ReturnType<IChartApi['timeScale']>,
-  predictedData: KLineData[],
-) {
-  const firstPredTime = predictedData[0]?.time as any;
-  const lastPredTime = predictedData[predictedData.length - 1]?.time as any;
-  if (firstPredTime == null || lastPredTime == null) return null;
-
-  const firstX = timeScale.timeToCoordinate(firstPredTime);
-  const lastX = timeScale.timeToCoordinate(lastPredTime);
-  if (firstX === null || lastX === null) return null;
-
-  const barSpacing = Math.max(
-    1,
-    Number((timeScale.options?.() as any)?.barSpacing ?? 6),
-  );
-  const chartWidth = Number(timeScale.width?.() ?? 0);
-  const rawLeft = firstX - barSpacing / 2;
-  const rawRight = lastX + barSpacing / 2;
-  const left = Math.max(0, rawLeft);
-  const right = chartWidth > 0 ? Math.min(chartWidth, rawRight) : rawRight;
-
-  if (right <= left) return null;
-  return { left, width: right - left };
-}
-
 /**
- * 生成某交易日全部分时槽位（09:30-11:30 / 13:01-15:00，共 241 个分钟点），
- * 返回其中晚于 lastTime 的空白槽位（whitespace，不带 value）。
+ * v5 的 createSeriesMarkers 每次调用都会往 series 上挂一个新的 markers primitive，
+ * 且不会替换旧的那个。数据刷新、切换「做T」都会重跑标记 effect，反复调用会持续累积
+ * 残留 primitive；图表重建或销毁后，这些残留视图仍会被画出，lightweight-charts 就会
+ * 在 paint 阶段抛 "Object is disposed"。这里统一做「同 series 复用 + setMarkers」。
  */
-function buildIntradayTail(lastTime: number): Array<{ time: number }> {
-  const dayStart = Math.floor(lastTime / 86400) * 86400;
-  const slots: number[] = [];
-  const push = (h: number, m: number) => slots.push(dayStart + (h * 60 + m) * 60);
-  for (let h = 9; h <= 11; h++) {
-    for (let m = 0; m < 60; m++) {
-      if (h === 9 && m < 30) continue;
-      if (h === 11 && m > 30) continue;
-      push(h, m);
-    }
-  }
-  for (let h = 13; h <= 15; h++) {
-    for (let m = 0; m < 60; m++) {
-      if (h === 13 && m === 0) continue;
-      if (h === 15 && m > 0) continue;
-      push(h, m);
-    }
-  }
-  return slots.filter((t) => t > lastTime).map((time) => ({ time }));
+interface SeriesMarkersHandle {
+  series: unknown;
+  api: { setMarkers: (markers: any[]) => void; detach: () => void };
 }
 
-/** 分时数据尾部补全：在真实分钟K线后追加全天空白槽位，让 X 轴铺满 09:30-15:00 */
-function padIntradayTail<T extends { time: Time }>(data: T[]): T[] {
-  const last = data[data.length - 1];
-  if (!last || typeof last.time !== 'number') return data;
-  return [...data, ...buildIntradayTail(last.time)] as T[];
-}
-
-/**
- * 分时实时重建（setData）后恢复重建前的可见范围。
- * lightweight-charts 在 fixLeftEdge 下，最后真实K线的索引（baseIndex）随新分钟前移时，
- * 会把可视窗口同步右移（分时线被挤离左缘、15:00 右侧出现空白），且其内部补偿会被
- * minRightOffset 钳制而失效。这里按 baseIndex 增量反向调整 rightOffset，
- * 使视图精确恢复到重建前的位置；用户缩放/拖动过的视图同样被保留。
- */
-function restoreIntradayView(ts: ReturnType<IChartApi['timeScale']> | null | undefined, preTo: number | null | undefined): void {
-  if (!ts || preTo == null) return;
+const applySeriesMarkers = (
+  holder: { current: SeriesMarkersHandle | null },
+  series: unknown,
+  markers: any[],
+): void => {
+  if (!series) return;
+  const existing = holder.current;
+  if (existing && existing.series === series) {
+    try { existing.api.setMarkers(markers); } catch { /**/ }
+    return;
+  }
+  if (existing) {
+    try { existing.api.detach(); } catch { /**/ }
+    holder.current = null;
+  }
   try {
-    const rPost = ts.getVisibleLogicalRange();
-    if (!rPost) return;
-    ts.scrollToPosition(preTo - (rPost.to - ts.scrollPosition()), false);
-  } catch { /* ignore */ }
-}
+    const api = createSeriesMarkers(series as any, markers) as any;
+    // 只有拿到可用句柄才缓存复用；否则退回每次新建（例如测试里的 mock）
+    holder.current = api && typeof api.setMarkers === 'function' && typeof api.detach === 'function'
+      ? { series, api }
+      : null;
+  } catch { /**/ }
+};
 
-/**
- * 分时数据铺满全天（预测模式）：
- * - 真实分钟线转成 area 数据 + VWAP 均价线数据；
- * - 尾部追加全天空白槽位（whitespace）铺满 09:30-15:00，X 轴始终展示完整交易日；
- * - 视图首次锁 { -0.5, 240.5 } 后不再重锁，避免行情刷新/用户缩放时"忽然放大"。
- */
-function buildIntradaySeriesData(historicalData: any[]) {
-  const areaData = historicalData.map((d: any) => ({ time: d.time, value: d.close }));
-  let vwapData: any[] = [];
-  if (areaData.length === 0) return { areaData, vwapData };
-
-  vwapData = computeVwapSeries(historicalData, (b) => b.time as any);
-  return {
-    areaData: padIntradayTail(areaData),
-    vwapData: padIntradayTail(vwapData),
-  };
-}
-
-/**
- * K 线时间适配：统一走 klineNormalize 归一化管道（与 PredictionPanel 图表同口径）。
- * - 分钟线 → +08:00 下的 Unix 秒时间戳（历史缺陷：此处按 UTC 解析导致时间轴偏移 8 小时）
- * - 日/周/月线 → YYYY-MM-DD
- */
-function toChartTime(dateStr: string, isMinute: boolean): Time {
-  return normalizeKLineTime(dateStr, isMinute ? '5min' : 'day') as Time;
-}
+const detachSeriesMarkers = (holder: { current: SeriesMarkersHandle | null }): void => {
+  if (!holder.current) return;
+  try { holder.current.api.detach(); } catch { /**/ }
+  holder.current = null;
+};
 
 export interface MultiPeriodKLineChartProps {
   stockCode: string;
@@ -321,6 +177,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   const macdRef = useRef<HTMLDivElement>(null);
   const rsiRef = useRef<HTMLDivElement>(null);
   const kdjRef = useRef<HTMLDivElement>(null);
+  /** 普通模式 K 线标记句柄（复用避免 primitive 累积） */
+  const markersRef = useRef<SeriesMarkersHandle | null>(null);
+  /** 预测模式历史 K 线标记句柄（同上） */
+  const predMarkersRef = useRef<SeriesMarkersHandle | null>(null);
   const predMainChartRef = useRef<IChartApi | null>(null);
   /** 硬右边界（逻辑索引）：历史 + 实际预测 + 预留槽位，随数据更新 */
   const hardRightRef = useRef(0);
@@ -414,8 +274,6 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
   } | null>(null);
 
   const isT0Enabled = useT0Store(s => s.isT0(stockCode));
-  const [t0Result, setT0Result] = useState<T0StrategyResult | null>(null);
-
   const dark = isDark ?? document.documentElement.classList.contains('dark');
   const bgColor = 'transparent';
   const textColor = dark ? '#d1d5db' : '#374151';
@@ -457,7 +315,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       if (quote.volume != null) last.volume = quote.volume;
     }
     return [...bars.slice(0, -1), last];
-  }, [activePData, selectedPeriod, quote?.price, quote?.volume]);
+  }, [activePData, selectedPeriod, quote]);
 
   const t0LiveStatus = useMemo<T0LiveStatus | null>(() => {
     // 高位/低位提醒对所有分时视图可见；T0 开关仅控制网格雷达与历史信号标记
@@ -473,14 +331,13 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     return { high: Math.max(...highs), low: Math.min(...lows) };
   }, [selectedPeriod, liveT0Bars]);
 
-  // T+0 网格雷达随实时行情重算（历史信号标记仍由数据渲染效果保留，不整图重建）
-  useEffect(() => {
+  // T+0 网格雷达随实时行情派生，不额外提交一次渲染。
+  const t0Result = useMemo<T0StrategyResult | null>(() => {
     if (selectedPeriod === '1min' && isT0Enabled && liveT0Bars.length > 0) {
       const base = liveT0Bars[0]?.open ?? 1;
-      setT0Result(calcT0Signals(liveT0Bars, base, 0.005));
-    } else if (!isT0Enabled) {
-      setT0Result(null);
+      return calcT0Signals(liveT0Bars, base, 0.005);
     }
+    return null;
   }, [isT0Enabled, selectedPeriod, liveT0Bars]);
 
   // 日内高低价线随实时行情更新（做T高位/低位动态参考）
@@ -629,7 +486,10 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     observer.observe(containerRef.current);
 
     return () => { 
+      clearTimeout(timeoutId);
       observer.disconnect(); 
+      // 先摘掉标记 primitive，再销毁图表：避免残留视图在 paint 阶段访问已销毁的 canvas
+      detachSeriesMarkers(markersRef);
       if (chartRef.current) {
         try { chartRef.current.remove(); } catch { /**/ }
         chartRef.current = null;
@@ -666,7 +526,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     dayHighLineRef.current = null;
     dayLowLineRef.current = null;
 
-    const validBars = activePData.bars.filter((b) => b.open != null && b.close != null);
+    const validBars = normalizeOHLCBars(activePData.bars, selectedPeriod);
     
     // 如果是分时线 (1min)，则渲染为主线图 + 均价线
     if (selectedPeriod === '1min') {
@@ -688,7 +548,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       });
       candleRef.current = areaSeries;
       
-      const areaData = padIntradayTail(validBars.map((b) => ({ time: toChartTime(b.date, true), value: b.close! })));
+      const areaData = padIntradayTail(validBars.map((b) => ({ time: b.time as Time, value: b.close })));
       // 真实分钟K线 + 全天空白尾部铺满，视图由首次锁 {-0.5, 240.5} 适配全天
       areaSeries.setData(areaData);
 
@@ -714,7 +574,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       });
       vwapRef.current = vwapSeries;
       // 统一 VWAP 算法（按日重置、按时间去重）——与 PredictionPanel 图表共用
-      const finalVwapData = padIntradayTail(computeVwapSeries(validBars, (b) => toChartTime(b.date!, true)));
+      const finalVwapData = padIntradayTail(computeVwapSeries(validBars, (b) => b.time as Time));
       vwapDataRef.current = finalVwapData;
       vwapSeries.setData(finalVwapData);
       
@@ -730,7 +590,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
         // 日内高低价线（做T高位/低位动态参考，随实时行情更新）
         dayHighLineRef.current = areaSeries.createPriceLine({
-          price: Math.max(...validBars.map((b) => b.high ?? b.close ?? 0)),
+          price: Math.max(...validBars.map((b) => b.high)),
           color: '#ef4444',
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
@@ -738,7 +598,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           title: '日内高',
         });
         dayLowLineRef.current = areaSeries.createPriceLine({
-          price: Math.min(...validBars.map((b) => b.low ?? b.close ?? 0)),
+          price: Math.min(...validBars.map((b) => b.low)),
           color: '#10b981',
           lineWidth: 1,
           lineStyle: LineStyle.Dashed,
@@ -768,8 +628,13 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         wickUpColor: upColor, wickDownColor: downColor,
       });
       candleRef.current = candle;
-      const isMinute = selectedPeriod !== 'day' && selectedPeriod !== 'week' && selectedPeriod !== 'month';
-      const candles = validBars.map((b) => ({ time: toChartTime(b.date, isMinute), open: b.open!, high: b.high!, low: b.low!, close: b.close! }));
+      const candles = validBars.map((b) => ({
+        time: b.time as Time,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+      }));
       candle.setData(candles);
 
       // 添加不可见的 dummy 线绑定到 leftPriceScale 以显示左侧绝对价格标尺
@@ -820,8 +685,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       });
       ma5Ref.current = ma5Series;
       // MA 线与蜡烛共用同一时间坐标：分钟图必须使用秒时间戳，否则全部折叠到同一天
-      const maIsMinute = isMinutePeriod(selectedPeriod);
-      const ma5Data = activePData.bars.filter((b) => b.ma5 != null).map((b) => ({ time: toChartTime(b.date, maIsMinute), value: b.ma5! }));
+      const ma5Data = validBars.filter((b) => b.ma5 != null).map((b) => ({ time: b.time as Time, value: b.ma5! }));
       ma5Series.setData(ma5Data);
 
       // MA10
@@ -830,7 +694,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         priceLineVisible: false, lastValueVisible: false,
       });
       ma10Ref.current = ma10Series;
-      const ma10Data = activePData.bars.filter((b) => b.ma10 != null).map((b) => ({ time: toChartTime(b.date, maIsMinute), value: b.ma10! }));
+      const ma10Data = validBars.filter((b) => b.ma10 != null).map((b) => ({ time: b.time as Time, value: b.ma10! }));
       ma10Series.setData(ma10Data);
 
       // MA20
@@ -839,7 +703,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
         priceLineVisible: false, lastValueVisible: false,
       });
       ma20Ref.current = ma20Series;
-      const ma20Data = activePData.bars.filter((b) => b.ma20 != null).map((b) => ({ time: toChartTime(b.date, maIsMinute), value: b.ma20! }));
+      const ma20Data = validBars.filter((b) => b.ma20 != null).map((b) => ({ time: b.time as Time, value: b.ma20! }));
       ma20Series.setData(ma20Data);
     }
 
@@ -887,7 +751,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       });
     }
 
-    if (candleRef.current && allMarkers.length > 0) {
+    const finalMarkers: SeriesMarker<Time>[] = [];
+    if (allMarkers.length > 0) {
       // lightweight-charts 要求 markers 按时间升序，且同一时间不能有多个 marker
       const uniqueMarkers = new Map<string, any>();
       allMarkers.forEach(m => {
@@ -909,12 +774,12 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           uniqueMarkers.set(t, { ...m });
         }
       });
-      
-      const finalMarkers = Array.from(uniqueMarkers.values());
+
+      finalMarkers.push(...uniqueMarkers.values());
       finalMarkers.sort((a, b) => (String(a.time) < String(b.time) ? -1 : 1));
-      try { createSeriesMarkers(candleRef.current, finalMarkers); } catch (e) { console.warn('createSeriesMarkers error:', e); }
-    } else if (candleRef.current) {
-      try { createSeriesMarkers(candleRef.current, []); } catch { /**/ }
+    }
+    if (candleRef.current) {
+      applySeriesMarkers(markersRef, candleRef.current, finalMarkers);
     }
 
     // ── 筹码价格线（仅在日线/周线/月线下显示） ──
@@ -1174,12 +1039,19 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
     volSeries.setData(selectedPeriod === '1min' ? padIntradayTail(volData) : volData);
 
     // 同步主图时间轴
+    let unsubscribeMainRange: (() => void) | null = null;
     if (chartRef.current) {
-      const range = chartRef.current.timeScale().getVisibleLogicalRange();
+      const mainTimeScale = chartRef.current.timeScale();
+      const range = mainTimeScale.getVisibleLogicalRange();
       if (range) try { vc.timeScale().setVisibleLogicalRange(range); } catch {/**/}
-      chartRef.current.timeScale().subscribeVisibleLogicalRangeChange((r) => {
-        if (r) try { vc.timeScale().setVisibleLogicalRange(r); } catch {/**/}
-      });
+      const syncRange = (r: any) => { if (r) try { vc.timeScale().setVisibleLogicalRange(r); } catch {/**/} };
+      mainTimeScale.subscribeVisibleLogicalRangeChange(syncRange);
+      // 本 effect 会随 activePData/主题色/周期反复重跑，但主图不一定重建；
+      // 不取消订阅就会在仍存活的主图上不断叠加「指向已销毁成交量图」的回调，
+      // 下一次联动时打到已 dispose 的 canvas 上（控制台 "Object is disposed"）。
+      unsubscribeMainRange = () => {
+        try { mainTimeScale.unsubscribeVisibleLogicalRangeChange(syncRange); } catch {/**/}
+      };
     }
 
     const obs = new ResizeObserver((entries) => {
@@ -1187,7 +1059,12 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       if (w > 0) try { vc.applyOptions({ width: w }); } catch {/**/}
     });
     obs.observe(volContainerRef.current);
-    return () => { obs.disconnect(); try { vc.remove(); } catch {/**/} volChartRef.current = null; };
+    return () => {
+      obs.disconnect();
+      unsubscribeMainRange?.();
+      try { vc.remove(); } catch {/**/}
+      volChartRef.current = null;
+    };
   }, [activePData, showVolume, selectedPeriod, dark, upColor, downColor, isPredictionMode]);
 
   // ═══════════ 预测模式渲染引擎（KLineChart 合并迁移，与多周期模式共享容器） ═══════════
@@ -1347,9 +1224,7 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
 
         // 五大规则信号标记
         const markers = buildMa5Markers(histData, (date) => date as any);
-        if (markers.length > 0) {
-          try { createSeriesMarkers(histSeries, markers); } catch { /**/ }
-        }
+        applySeriesMarkers(predMarkersRef, histSeries, markers);
       }
     }
 
@@ -1921,6 +1796,8 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
       timeouts.forEach(clearTimeout);
       if (resizeTimer !== null) clearTimeout(resizeTimer);
       resizeObserver?.disconnect();
+      // 先摘掉标记 primitive，再销毁图表：避免残留视图在 paint 阶段访问已销毁的 canvas
+      detachSeriesMarkers(predMarkersRef);
       try { chart.unsubscribeCrosshairMove(crosshairHandler); } catch { /* ignore */ }
       try { chart.remove(); } catch { /* ignore */ }
       try { volumeChart?.remove(); } catch { /* ignore */ }
@@ -2082,9 +1959,11 @@ export const MultiPeriodKLineChart: React.FC<MultiPeriodKLineChartProps> = ({
           const finalMarkers = Array.from(uniqueMarkers.values());
           finalMarkers.sort((a, b) => String(a.time) < String(b.time) ? -1 : 1);
 
-          try { createSeriesMarkers(predHistSeriesRef.current, finalMarkers); } catch (e) { console.warn('createSeriesMarkers error:', e); }
-        } else {
-          try { createSeriesMarkers(predHistSeriesRef.current, []); } catch { /**/ }
+          if (predHistSeriesRef.current) {
+            applySeriesMarkers(predMarkersRef, predHistSeriesRef.current, finalMarkers);
+          }
+        } else if (predHistSeriesRef.current) {
+          applySeriesMarkers(predMarkersRef, predHistSeriesRef.current, []);
         }
       }
 

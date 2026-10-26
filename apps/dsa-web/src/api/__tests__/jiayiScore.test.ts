@@ -121,6 +121,30 @@ describe('jiayiScoreApi', () => {
     expect(result).toEqual({ items: {}, missing: [], meta: null });
   });
 
+  it('chunks more than twenty live-monitor codes and merges every response', async () => {
+    get.mockImplementation(async (_url: string, config: { params: { codes: string } }) => ({
+      data: {
+        success: true,
+        data: {
+          items: config.params.codes.split(',').map((code) => ({
+            stock_code: code,
+            monitor: { live_available: true },
+          })),
+          missing: [],
+          fetched_at: '2026-10-20T14:00:00+08:00',
+        },
+      },
+    }));
+    const codes = Array.from({ length: 25 }, (_, index) => String(600000 + index));
+
+    const result = await jiayiScoreApi.getLiveMonitor(codes);
+
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(result.items).toHaveLength(25);
+    expect(result.items.at(-1)?.stockCode).toBe('600024');
+    expect(result.fetchedAt).toBe('2026-10-20T14:00:00+08:00');
+  });
+
   it('returns meta from the dedicated meta endpoint', async () => {
     get.mockResolvedValueOnce({
       data: { success: true, data: { available: true, generated_at: 'x', ttl_seconds: 600 } },

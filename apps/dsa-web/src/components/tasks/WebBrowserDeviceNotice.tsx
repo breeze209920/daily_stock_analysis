@@ -50,7 +50,6 @@ const DeviceNoticeContent: React.FC = () => {
           <span>{t('webDeviceNotice.browserIsolation')}</span>
         </p>
       </div>
-      <p className="text-xs text-muted-text">{t('webDeviceNotice.appRuntime')}</p>
     </div>
   );
 };

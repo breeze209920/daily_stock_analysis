@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UiLanguageProvider } from '../../../contexts/UiLanguageContext';
-import { UI_LANGUAGE_STORAGE_KEY } from '../../../utils/uiLanguage';
 import { StockHistoryTrendDrawer } from '../StockHistoryTrendDrawer';
 import type { AnalysisReport, HistoryItem } from '../../../types/analysis';
 
@@ -76,6 +75,7 @@ vi.mock('../../lockedStocks/StockLockActionModal', () => ({
 describe('StockHistoryTrendDrawer', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.localStorage.setItem('dsa.uiLanguage', 'zh');
     getMultiPeriodKLine.mockReset();
     getMultiPeriodKLine.mockResolvedValue({
       periods: [
@@ -186,9 +186,7 @@ describe('StockHistoryTrendDrawer', () => {
     expect(screen.queryByText('预警')).not.toBeInTheDocument();
   });
 
-  it('uses localized taxonomy labels before server labels in English UI mode', () => {
-    window.localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'en');
-
+  it('uses localized Chinese taxonomy labels before server labels in fixed-language mode', async () => {
     render(
       <UiLanguageProvider>
         <StockHistoryTrendDrawer
@@ -221,7 +219,7 @@ describe('StockHistoryTrendDrawer', () => {
       </UiLanguageProvider>,
     );
 
-    expect(screen.getAllByText('Sell').length).toBeGreaterThanOrEqual(2);
+    expect((await screen.findAllByText('卖出')).length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText('买入')).not.toBeInTheDocument();
   });
   it('renders loading, error, and empty states', async () => {
@@ -379,7 +377,7 @@ describe('StockHistoryTrendDrawer', () => {
     expect(screen.getByRole('button', { name: '已盯盘' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /未来预测/ }));
-    expect(screen.getByText('PredictionPanel stub')).toBeInTheDocument();
+    expect(await screen.findByText('PredictionPanel stub')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /标记买入/ }));
     await waitFor(() => {

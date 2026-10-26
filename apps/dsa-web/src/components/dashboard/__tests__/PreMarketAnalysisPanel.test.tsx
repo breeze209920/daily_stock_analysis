@@ -28,6 +28,12 @@ vi.mock('../../../api/trendEval', () => ({
   },
 }));
 
+// The all-good-zhuang panel owns its own marketQuant SWR chain and has a
+// dedicated integration test. Keep this panel test isolated from real XHR.
+vi.mock('../AllGoodZhuangPanel', () => ({
+  AllGoodZhuangPanel: () => null,
+}));
+
 const ANALYSIS: PreMarketAnalysis = {
   id: 1,
   record_date: '2026-08-05',

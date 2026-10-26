@@ -104,13 +104,13 @@ describe('T0 矩阵刷新链路', () => {
   it('WS 推送直接更新卡片价格，无需等下一轮轮询', async () => {
     render(<T0WatchlistPanel onSelectStock={() => {}} />);
 
-    await waitFor(() => expect(screen.getByText('1800.50')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText('1800.50').length).toBeGreaterThan(0));
 
     act(() => {
       wsHandler()?.({ type: 'quote', code: '600519', data: quote({ price: 1888.8, changePct: 6.1 }) });
     });
 
-    expect(await screen.findByText('1888.80')).toBeInTheDocument();
+    expect((await screen.findAllByText('1888.80')).length).toBeGreaterThan(0);
   });
 
   it('矩阵收起时停止订阅与轮询（不白烧请求）', async () => {

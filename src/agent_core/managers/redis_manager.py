@@ -319,7 +319,13 @@ class RedisManager(BaseManager):
         self._ensure_initialized()
         queue = queue or self._config.task_queue
 
-        result = await self._client.brpop(queue, timeout=timeout)
+        try:
+            result = await self._client.brpop(queue, timeout=timeout)
+        except aioredis.TimeoutError:
+            # BRPOP 阻塞到期时 redis-py 抛 TimeoutError，"没拿到任务"不是错误。
+            # 队列消费者按 5s 空转轮询，若不吞掉这里会每 5s 打一条 ERROR，
+            # 真出错时反而被噪音淹掉。
+            return None
         if result:
             return result[1]  # (queue_name, data)
         return None

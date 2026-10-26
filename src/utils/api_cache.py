@@ -3,9 +3,19 @@ import logging
 from functools import wraps
 from typing import Any, Callable
 
-from src.agent_core.managers import redis_manager
-
 logger = logging.getLogger(__name__)
+
+
+def _redis_manager():
+    """延迟导入 agent_core 的 redis_manager。
+
+    顶层导入会把整条 ``src.agent_core`` 链拖进 API 启动（约 2s），
+    而缓存装饰器只有在真正处理带缓存的请求时才需要它。
+    """
+    from src.agent_core.managers import redis_manager
+
+    return redis_manager
+
 
 def api_cache(expire: int = 60):
     """
@@ -15,6 +25,7 @@ def api_cache(expire: int = 60):
     def decorator(func: Callable) -> Callable:
         @wraps(func)
         async def wrapper(*args, **kwargs) -> Any:
+            redis_manager = _redis_manager()
             redis_unavailable = False
             if not getattr(redis_manager, "is_initialized", False):
                 try:

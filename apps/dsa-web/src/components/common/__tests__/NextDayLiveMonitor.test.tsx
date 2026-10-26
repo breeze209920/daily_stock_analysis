@@ -4,7 +4,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { NextDayLiveMonitor } from '../NextDayLiveMonitor';
+import { NextDayLiveMonitor, liveRefreshIntervalFor } from '../NextDayLiveMonitor';
 import type { JiayiLiveMonitorItem } from '../../../api/jiayiScore';
 
 const { liveMock, klineMock } = vi.hoisted(() => ({ liveMock: vi.fn(), klineMock: vi.fn() }));
@@ -84,6 +84,13 @@ describe('NextDayLiveMonitor', () => {
     expect(liveMock).not.toHaveBeenCalled();
   });
 
+  it('盘中自动刷新，已收盘后停止自动刷新，午休保留低频唤醒', () => {
+    expect(liveRefreshIntervalFor({ isTrading: true, session: 'intraday' })).toBe(8000);
+    expect(liveRefreshIntervalFor({ isTrading: false, session: 'postmarket' })).toBe(0);
+    expect(liveRefreshIntervalFor({ isTrading: false, session: 'non_trading' })).toBe(0);
+    expect(liveRefreshIntervalFor({ isTrading: false, session: 'lunch_break' })).toBe(60000);
+  });
+
   it('盘中展示动态高/低/最新，并给出与固定预测的偏差', async () => {
     liveMock.mockResolvedValue({ items: [item({}, '600001')], missing: [], fetchedAt: '2026-10-16T10:30:05+08:00' });
 
@@ -153,6 +160,82 @@ describe('NextDayLiveMonitor', () => {
 
     expect(await screen.findByTestId('next-day-live-session')).toHaveTextContent('已收盘');
     expect(screen.getByTestId('next-day-live-warning-session_closed')).toHaveTextContent('最近一次行情');
+    expect(screen.getByText('已收盘 · 当日最终值（不再刷新）')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '已收盘，停止刷新' })).toBeDisabled();
+    expect(screen.getByTestId('next-day-live-four-price')).toHaveTextContent('已收盘终值');
+    expect(screen.getByTestId('next-day-live-four-price')).not.toHaveTextContent('随行情刷新');
+  });
+
+  it('展示 MA/MACD/RSI/KDJ/BOLL、形态与情绪的技术校准结果', async () => {
+    liveMock.mockResolvedValue({
+      items: [item({
+        technicalContext: {
+          available: true,
+          rangeRegime: '上升趋势',
+          confidence: 72,
+          signals: ['多头排列', 'MACD金叉', 'RSI 58', 'KDJ偏多', 'BOLL中轨上方', '小阳线', '情绪偏多'],
+        },
+      }, '600019')],
+      missing: [],
+      fetchedAt: null,
+    });
+
+    render(<NextDayLiveMonitor stockCode="600019" />);
+
+    const technical = await screen.findByTestId('next-day-live-technical-context');
+    expect(technical).toHaveTextContent('技术校准');
+    expect(technical).toHaveTextContent('上升趋势');
+    expect(technical).toHaveTextContent('MA');
+    expect(technical).toHaveTextContent('MACD');
+    expect(technical).toHaveTextContent('RSI');
+    expect(technical).toHaveTextContent('KDJ');
+    expect(technical).toHaveTextContent('BOLL');
+    expect(technical).toHaveTextContent('小阳线');
+    expect(technical).toHaveTextContent('情绪偏多');
+    expect(technical).toHaveTextContent('置信度 72%');
+  });
+
+  it('展示大盘、行业、技术、先验与盘中路径的五层全景校准', async () => {
+    liveMock.mockResolvedValue({
+      items: [item({
+        forecastContext: {
+          ensemble: {
+            available: true,
+            label: '偏多',
+            regime: 'risk_on',
+            score: 63,
+            rawScore: 0.26,
+            confidence: 68,
+            coverage: 1,
+            agreement: 0.72,
+            dispersion: 0.28,
+            weights: { prior: 0.24, technical: 0.21, industry: 0.18, market: 0.22, path: 0.15 },
+            evidence: [
+              { key: 'market', layer: '大盘环境', score: 0.52, weight: 0.22, contribution: 0.11, available: true, detail: '情绪偏强' },
+              { key: 'industry', layer: '行业联动', score: -0.2, weight: 0.18, contribution: -0.036, available: true, detail: '社会服务 -0.81%' },
+              { key: 'technical', layer: '个股技术', score: 0.34, weight: 0.21, contribution: 0.071, available: true, detail: 'MACD金叉' },
+              { key: 'prior', layer: '固定预测先验', score: 0.12, weight: 0.24, contribution: 0.029, available: true, detail: 'Kronos 收盘 23.39' },
+              { key: 'path', layer: '盘中路径', score: 0.4, weight: 0.15, contribution: 0.06, available: true, detail: 'VWAP上方' },
+            ],
+            dominantSignal: null,
+            summary: '偏多 · 行业偏弱 · 技术偏多',
+          },
+        },
+      }, '600021')],
+      missing: [],
+      fetchedAt: null,
+    });
+
+    render(<NextDayLiveMonitor stockCode="600021" />);
+
+    const context = await screen.findByTestId('next-day-live-forecast-context');
+    expect(context).toHaveTextContent('全景校准');
+    expect(context).toHaveTextContent('大盘环境 +0.52');
+    expect(context).toHaveTextContent('行业联动 -0.20');
+    expect(context).toHaveTextContent('个股技术 +0.34');
+    expect(context).toHaveTextContent('固定预测先验 +0.12');
+    expect(context).toHaveTextContent('盘中路径 +0.40');
+    expect(context).toHaveTextContent('置信度 68%');
   });
 
   it('不同交易日时不给偏差数值，并提示口径不同（避免拿明天预测比今天实时）', async () => {
@@ -508,6 +591,31 @@ describe('NextDayLiveMonitor', () => {
     // 口径脚注：动态预测怎么来的、与固定预测的区别，都写在卡上
     expect(block).toHaveTextContent('剩余时段波动空间');
     expect(block).toHaveTextContent('固定预测当天不再变，只作对照');
+  });
+
+  it('大波动日把振幅标成盘中已实现振幅外推，而不是误写成固定区间量级', async () => {
+    liveMock.mockResolvedValue({
+      items: [item({
+        dynamicForecast: {
+          open: 7.45, high: 7.62, low: 7.35, close: 7.48,
+          remainingExtent: 0.17, amplitude: 1.46, amplitudeSource: 'intraday_big_move',
+          progress: 0.6, method: 'remaining_vol', closed: false,
+          caliber: {
+            open: '集合竞价结果（已确定）',
+            high: '随行情刷新的当日预测',
+            low: '随行情刷新的当日预测',
+            close: '动态预估收盘',
+          },
+        },
+      }, '600020')],
+      missing: [],
+      fetchedAt: null,
+    });
+
+    render(<NextDayLiveMonitor stockCode="600020" />);
+
+    const block = await screen.findByTestId('next-day-live-four-price');
+    expect(block).toHaveTextContent('盘中已实现振幅外推（大波动补偿）');
   });
 
   it('动态实时四价预测在「不同交易日」时只并列数值、不给偏差', async () => {

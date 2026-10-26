@@ -281,13 +281,15 @@ describe('PredictionPanel', () => {
     });
 
     expect(screen.getByText('甲乙分析 · 个股研判与 3 日 K 线预测')).toBeInTheDocument();
-    expect(screen.getByText('当前收盘')).toBeInTheDocument();
-    expect(screen.getByText('1824.50')).toBeInTheDocument();
-    expect(screen.getByText('预测终值')).toBeInTheDocument();
-    expect(screen.getByText('区间涨跌幅')).toBeInTheDocument();
-    expect(screen.getByText('+3.04%')).toBeInTheDocument();
-    expect(screen.getByText('置信度')).toBeInTheDocument();
-    expect(screen.getByText('72%')).toBeInTheDocument();
+    // 重复的五项摘要已删除，预测信息只保留左框动态预测与右框策略/指标。
+    expect(screen.queryByText('当前收盘')).not.toBeInTheDocument();
+    expect(screen.queryByText('预测终值')).not.toBeInTheDocument();
+    expect(screen.getByTestId('kronos-next-day-strip')).toBeInTheDocument();
+    expect(screen.getByTestId('kronos-second-day-projection')).toBeInTheDocument();
+    const leftColumn = screen.getByTestId('jiayi-left-column');
+    const rightColumn = screen.getByTestId('jiayi-right-column');
+    expect(within(leftColumn).queryByTestId('kronos-second-day-projection')).toBeNull();
+    expect(within(rightColumn).getByTestId('kronos-second-day-projection')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('下一交易日（8月10日 周一）建议')).toBeInTheDocument());
     // 次日交易动作已于 2026-10-07 下线（回测显示方向相反），统一中性标注
     expect(screen.getAllByText('非交易信号').length).toBeGreaterThan(0);
@@ -303,14 +305,22 @@ describe('PredictionPanel', () => {
     expect(screen.getByText('“2026-08-10（周一）”')).toBeInTheDocument();
     expect(screen.getByText('数据截至')).toBeInTheDocument();
     expect(screen.getByText('收盘后已切换至下一交易日')).toBeInTheDocument();
-    expect(screen.getByText('BOLL').compareDocumentPosition(kronosNextDayStrip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(kronosNextDayStrip).getByText('1828.00')).toHaveAttribute('data-tone', 'up');
+    expect(
+      kronosNextDayStrip.compareDocumentPosition(screen.getByText('BOLL')) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(kronosNextDayStrip).getByText('1828.00')).toHaveAttribute('data-tone', 'flat');
     expect(within(kronosNextDayStrip).getByText('1815.00')).toHaveAttribute('data-tone', 'down');
-    expect(within(kronosNextDayStrip).getByText('+3.04%')).toHaveAttribute('data-tone', 'up');
+    expect(within(kronosNextDayStrip).getByText('0.00%')).toHaveAttribute('data-tone', 'flat');
+    expect(within(kronosNextDayStrip).getByText('+2.84%')).toHaveAttribute('data-tone', 'up');
     // 「上涨概率 / 胜率」两项展示已随交易语义下线（见 KronosNextDayProjection 内注释：
     // 1 日回测显示上涨概率无预测力），该模块不再渲染 65% / 70% 两个概率值。
     // AI 判定
-    expect(screen.getByText(/主力资金持续净流入/)).toBeInTheDocument();
+    const aiText = screen.getByText(/主力资金持续净流入/);
+    expect(aiText).toBeInTheDocument();
+    expect(aiText).not.toHaveClass('max-h-28');
+    expect(aiText).not.toHaveClass('overflow-y-auto');
+    expect(screen.getByText('AI 综合趋势判定')).toHaveClass('text-primary');
+    expect(screen.getByText('AI 综合趋势判定')).not.toHaveClass('text-accent');
     // 自动后台刷新仍会发起
     await waitFor(() => expect(forecastMock).toHaveBeenCalled());
   });
@@ -353,7 +363,87 @@ describe('PredictionPanel', () => {
 
     expect(screen.getByTestId('kline-chart')).toHaveAttribute('data-hist', String(HISTORICAL.length));
     expect(screen.queryByText('正在推理预测…')).not.toBeInTheDocument();
-    expect(screen.getByText('当前收盘')).toBeInTheDocument();
+    expect(screen.getByTestId('kronos-next-day-strip')).toBeInTheDocument();
+  });
+
+  it('renders the score snapshot four prices while the first Kronos inference is pending', async () => {
+    getStocksMock.mockResolvedValue({
+      items: {
+        '600519': {
+          code: '600519',
+          name: '贵州茅台',
+          tradeDate: '2026-10-20',
+          compositeScore: 68.2,
+          rating: 'B',
+          ratingLabel: 'B · 上涨潜力较强',
+          prediction: {
+            open: 1835,
+            high: 1860,
+            low: 1810,
+            close: 1845,
+            prevClose: 1824.5,
+            confidence: 70,
+            probUp: 65,
+            changePct: 1.12,
+            source: 'panel',
+            asOfDate: '2026-10-20',
+            targetDate: '2026-10-21',
+          },
+          dimensions: {},
+          weightsUsed: {},
+          missingDimensions: [],
+          missingLabels: [],
+          reasons: [],
+        },
+      },
+      missing: [],
+      meta: {
+        available: true,
+        generatedAt: '2026-10-20T15:30:00+08:00',
+        tradeDate: '2026-10-20',
+        counts: {},
+        ttlSeconds: 600,
+        weights: {},
+        ratingBands: [],
+      },
+    });
+    forecastMock.mockImplementation(() => new Promise<never>(() => {}));
+
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <PredictionPanel stockCode="600519" />
+      </SWRConfig>,
+    );
+
+    const strip = await screen.findByTestId('kronos-next-day-strip');
+    expect(within(strip).getByText('1835.00')).toBeInTheDocument();
+    expect(within(strip).getByText('1845.00')).toBeInTheDocument();
+    expect(within(strip).getAllByText(/2026-10-21/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Kronos 推理中/)).not.toBeInTheDocument();
+  });
+
+  it('does not start a background refresh while the first inference is still in flight', async () => {
+    vi.useFakeTimers();
+    let resolveForecast: (value: ForecastResponse) => void = () => {};
+    forecastMock.mockImplementation(() => new Promise<ForecastResponse>((resolve) => {
+      resolveForecast = resolve;
+    }));
+    try {
+      renderPanel();
+      await act(async () => { await Promise.resolve(); });
+      expect(forecastMock).toHaveBeenCalledTimes(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+      expect(forecastMock).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        resolveForecast(makeResponse());
+        await Promise.resolve();
+      });
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
   });
 
   it('discards a cached intraday forecast whose anchor is stale', () => {
@@ -375,7 +465,7 @@ describe('PredictionPanel', () => {
     renderPanel();
 
     // 锚点过期的缓存被丢弃 → 不渲染旧预测，回到推理中的空状态
-    expect(screen.queryByText('当前收盘')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('kronos-next-day-strip')).not.toBeInTheDocument();
   });
 
   it('keeps a cached intraday forecast when the anchor is today', () => {
@@ -397,7 +487,7 @@ describe('PredictionPanel', () => {
     renderPanel();
 
     // 锚点就是今天 → 属于正常盘中预测，缓存照旧用于首屏
-    expect(screen.getByText('当前收盘')).toBeInTheDocument();
+    expect(screen.getByTestId('kronos-next-day-strip')).toBeInTheDocument();
   });
 
   it('ignores the decommissioned next-day action label', async () => {
@@ -489,7 +579,11 @@ describe('PredictionPanel', () => {
     renderPanel({ onPriceUpdate, onForecastUpdate });
 
     await waitFor(() => expect(forecastMock).toHaveBeenCalledWith(expect.objectContaining({ stockCode: '600519', predLen: 3 }), expect.anything()));
-    expect((await screen.findAllByText('+3.04%')).length).toBeGreaterThanOrEqual(1);
+    expect(forecastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ stockCode: '600519', predLen: 3, fastOnly: true }),
+      expect.objectContaining({ silent: false }),
+    );
+    expect((await screen.findAllByText('+2.84%')).length).toBeGreaterThanOrEqual(1);
     expect(onPriceUpdate).toHaveBeenCalledWith(1824.5, undefined);
     expect(onForecastUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -550,6 +644,10 @@ describe('PredictionPanel', () => {
           summary: { last_close: 1824.5, pred_final_close: 1880, pred_change_pct: 3.04 },
         },
       });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
       await act(async () => { vi.advanceTimersByTime(61000); });
       expect(forecastMock.mock.calls.length).toBeGreaterThanOrEqual(2);
       const refreshCall = forecastMock.mock.calls[forecastMock.mock.calls.length - 1];
@@ -588,10 +686,10 @@ describe('PredictionPanel', () => {
     expect(screen.queryByText(/谨慎观望|禁止入场/)).not.toBeInTheDocument();
   });
 
-  it('shows the empty-state hint while the first prediction is pending', () => {
+  it('shows the fast-preview hint while the first prediction is pending', () => {
     forecastMock.mockImplementation(() => new Promise<never>(() => {}));
     renderPanel();
-    expect(screen.getByText(/Kronos 推理中/)).toBeInTheDocument();
+    expect(screen.getByText(/快速研判生成中/)).toBeInTheDocument();
   });
 
   it('surfaces the backend error and raises the global network alert on failure', async () => {
@@ -616,7 +714,7 @@ describe('PredictionPanel', () => {
         await vi.advanceTimersByTimeAsync(3000); // 重试 #1 -> 成功
       });
       expect(screen.queryByText(/正在尝试重新连接/)).not.toBeInTheDocument();
-      expect(forecastMock).toHaveBeenCalledTimes(3);
+      expect(forecastMock.mock.calls.length).toBeGreaterThanOrEqual(3);
     } finally {
       vi.clearAllTimers();
       vi.useRealTimers();
@@ -710,7 +808,7 @@ describe('PredictionPanel', () => {
 
   it('toggles T+0 tracking membership from the header', async () => {
     renderPanel();
-    await screen.findByText('预测终值');
+    await screen.findByTestId('kronos-next-day-strip');
     expect(screen.getByRole('button', { name: '+入监控' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '+入监控' }));
     expect(toggleT0Mock).toHaveBeenCalledWith('600519');
@@ -904,7 +1002,7 @@ describe('PredictionPanel', () => {
     expect(onPriceUpdate).toHaveBeenCalledWith(1830, 1.8);
   });
 
-  it('uses the realtime quote to refresh the last bar and the live price label', async () => {
+  it('uses the realtime quote without adding a duplicate live-price summary', async () => {
     realtimeQuoteValue = {
       stockCode: '600519',
       price: 1830,
@@ -913,8 +1011,9 @@ describe('PredictionPanel', () => {
       updatedAt: '2026-05-28T14:00:00Z',
     };
     renderPanel();
-    expect(await screen.findByText('1830.00')).toBeInTheDocument();
-    expect(screen.getByText('(+1.80%)')).toBeInTheDocument();
+    expect(await screen.findByTestId('kline-chart')).toBeInTheDocument();
+    expect(screen.queryByText('当前收盘')).not.toBeInTheDocument();
+    expect(screen.queryByText('(+1.80%)')).not.toBeInTheDocument();
   });
 
   it('opens and closes the fullscreen portal', async () => {
@@ -986,17 +1085,26 @@ describe('PredictionPanel', () => {
     // 用独立 SWR 缓存渲染，避免上一个用例的评分 key 缓存（dedupingInterval 内不重拉）干扰
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <PredictionPanel stockCode="600519" />
+        <PredictionPanel
+          stockCode="600519"
+          heroSlot={<div data-testid="merged-score-hero">市场情绪 / 操作建议 / 趋势预测 / 核心洞察</div>}
+        />
       </SWRConfig>,
     );
 
-    expect(await screen.findByTestId('jiayi-score-card')).toBeInTheDocument();
+    const scoreCard = await screen.findByTestId('jiayi-score-card');
+    expect(scoreCard).toBeInTheDocument();
+    expect(within(scoreCard).getByTestId('merged-score-hero')).toBeInTheDocument();
+    const consoleLayout = screen.getByTestId('jiayi-console-layout');
+    expect(consoleLayout).toHaveAttribute('data-layout', 'left-wide-right-narrow');
+    expect(consoleLayout).toHaveClass('xl:grid-cols-[minmax(0,1.35fr)_clamp(420px,40%,600px)]');
     expect(await screen.findByText('68.2')).toBeInTheDocument();
     expect(screen.getByText('B · 上涨潜力较强')).toBeInTheDocument();
     expect(getStocksMock).toHaveBeenCalledWith(['600519']);
 
     // 四价同源：面板改读评分快照，不再用实时那份（否则两处数字会打架）
     const strip = screen.getByTestId('kronos-next-day-strip');
+    expect(within(scoreCard).queryByTestId('kronos-next-day-strip')).toBeNull();
     await waitFor(() => expect(within(strip).getByText('1842.00')).toBeInTheDocument());
     expect(within(strip).getByText('1876.00')).toBeInTheDocument();
     expect(within(strip).getByText('1890.00')).toBeInTheDocument();

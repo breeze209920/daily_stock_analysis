@@ -23,7 +23,7 @@ describe('analysisApi', () => {
     deleteRequest.mockReset();
   });
 
-  it('forecasts with defaults and 260s timeout', async () => {
+  it('forecasts with defaults and a bounded first-load timeout', async () => {
     post.mockResolvedValueOnce({ data: { stock_code: '600519', forecast_bars: [] } });
 
     const result = await analysisApi.forecast({ stockCode: '600519' });
@@ -37,7 +37,7 @@ describe('analysisApi', () => {
       top_p: 0.9,
       sample_count: 3,
       apply_price_limit: true,
-    }, { timeout: 260_000 });
+    }, { timeout: 100_000 });
     expect(result.stockCode).toBe('600519');
   });
 
@@ -64,7 +64,7 @@ describe('analysisApi', () => {
       top_p: 0.8,
       sample_count: 3,
       apply_price_limit: false,
-    }, { timeout: 260_000 });
+    }, { timeout: 100_000 });
   });
 
   it('analyzes synchronously with default request fields', async () => {

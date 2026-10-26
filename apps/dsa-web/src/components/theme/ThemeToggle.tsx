@@ -78,22 +78,48 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({
   const isRailVariant = variant === 'rail';
   const isIconVariant = variant === 'icon';
 
-  const handleCycleTheme = () => {
-    if (activeTheme === 'light') setTheme('dark');
-    else if (activeTheme === 'dark') setTheme('system');
-    else setTheme('light');
-  };
+  // 图标变体：直接摆出「太阳 / 月亮」两个选项，点哪个切哪个。
+  // 原先单个按钮循环 light→dark→system，dark→system 在系统本身是深色时视觉无变化，
+  // 用户会以为没生效而反复点击；两个选项既消除歧义，也保留一次点击必定生效。
+  if (isIconVariant) {
+    return (
+      <div
+        className={cn(
+          'inline-flex h-10 items-center gap-0.5 rounded-xl border border-border/70 bg-card/80 p-0.5 shadow-soft-card',
+          wrapperClassName,
+        )}
+      >
+        {THEME_OPTIONS.filter((option) => option.value !== 'system').map(({ value, labelKey, icon: Icon }) => {
+          const active = visualTheme === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-label={t(labelKey)}
+              aria-pressed={active}
+              onClick={() => setTheme(value)}
+              className={cn(
+                'flex h-9 w-8 items-center justify-center rounded-lg transition-colors',
+                active
+                  ? 'bg-primary/15 text-primary'
+                  : 'text-secondary-text hover:bg-hover hover:text-foreground',
+                iconClassName,
+              )}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     <div className={cn('relative', isRailVariant ? 'w-full' : '', wrapperClassName)} ref={containerRef}>
       <button
         type="button"
         onClick={() => {
-          if (isIconVariant) {
-            handleCycleTheme();
-          } else {
-            setOpen((value) => !value);
-          }
+          setOpen((value) => !value);
         }}
         data-state={open ? 'open' : 'closed'}
         className={cn(

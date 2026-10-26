@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -23,6 +24,16 @@ from typing import Any, Dict, List, Optional
 logger = logging.getLogger(__name__)
 
 DEFAULT_LIMIT = 5
+
+#: 台账快照缓存（按「文件 mtime+size + 目标日 + 档位」失效）。
+#:
+#: 为什么需要：一次 ``rank`` 要扫 5300+ 行（自连接取每票最新写入）+ 逐行归一 + 自检，
+#: 线上实测首次 ~1.5s、热态 ~0.45s。而调用方很多（面板三种口径、模拟盘选股、CSV 导出），
+#: 它们读的是**同一份不可变台账**——只有写入新批次时文件才会变。按文件签名缓存后，
+#: 同一版本台账只解析一次，后续口径切换/多个调用方都是毫秒级，且不引入任何过期窗口。
+_SNAPSHOT_CACHE: Dict[tuple, Dict[str, Any]] = {}
+_SNAPSHOT_LOCK = threading.Lock()
+_SNAPSHOT_MAX_ENTRIES = 4
 
 #: 榜单/导出口径，写在一处（前端与 CSV 都直接引用这句，避免各写一套说法）
 CALIBER = "每只票取最新一次写入；涨幅=(预测收盘−锚定价)/锚定价；已剔除不可用行"
@@ -39,6 +50,13 @@ TIER_FILTERS = ("all", "strict")
 _STRICT_TIER_SQL = "LOWER(COALESCE(t.engine_tier, '')) IN ('engine', 'kronos')"
 _FALLBACK_TIER_SQL = "LOWER(COALESCE(t.engine_tier, '')) NOT IN ('engine', 'kronos')"
 
+#: 排序口径 → 参与排序的字段名（字段在 `_row_to_item` 里算好，排名与展示同源）
+_BASIS_FIELDS = {
+    "prev_close": "expected_pct",
+    "open_to_close": "open_to_close_pct",
+    "low_to_close": "low_to_close_pct",
+}
+
 # Sample / ledger self-check thresholds (see _self_check docstring).
 MIN_COHORT_ABS = 4000
 COHORT_MOM_WARN_RATIO = 0.9
@@ -49,6 +67,10 @@ PROB_MISSING_WARN = 0.20
 PROB_MISSING_FAIL = 0.40
 AMP_MISSING_WARN = 0.05
 AMP_MISSING_FAIL = 0.20
+#: 开→收 / 低→收 依赖预测开盘价与预测最低价：它们缺失时该行无法参与日内口径排名，
+#: 因此按"全量可用行"的比例单独设阈值（这两列必须覆盖全部个股，不能抽样）。
+PATH_MISSING_WARN = 0.005
+PATH_MISSING_FAIL = 0.05
 LOW_PRICE_WARN = 0.01
 LOW_PRICE_FAIL = 0.03
 EXTREME_WARN = 0.005
@@ -80,14 +102,25 @@ def _row_to_item(row: sqlite3.Row) -> Dict[str, Any]:
         value = row[name] if name in row.keys() else None
         return round(float(value), 3) if isinstance(value, (int, float)) else None
 
+    open_px = _f("pred_open")
+    low_px = _f("pred_low")
+
+    def _pct(base: Optional[float]) -> Optional[float]:
+        """以预测价内部路径为基准的涨幅：开→收 / 低→收。基准缺失或非正时返回 None。"""
+        if base is None or base <= 0 or pred_close <= 0:
+            return None
+        return round((pred_close - base) / base * 100.0, 2)
+
     return {
         "stock_code": str(row["stock_code"]),
         "stock_name": row["stock_name"],
         "anchor_close": round(anchor, 3) if anchor else None,
         "expected_close": round(pred_close, 3) if pred_close else None,
         "expected_pct": expected_pct,
-        "open": _f("pred_open"), "high": _f("pred_high"),
-        "low": _f("pred_low"), "close": _f("pred_close"),
+        "open_to_close_pct": _pct(open_px),
+        "low_to_close_pct": _pct(low_px),
+        "open": open_px, "high": _f("pred_high"),
+        "low": low_px, "close": _f("pred_close"),
         "amplitude_pct": _f("model_raw_amplitude_pct"),
         "prob_up": _f("prob_up"),
         "engine_tier": row["engine_tier"],
@@ -172,6 +205,10 @@ def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
                , SUM(CASE WHEN engine_tier = 'kronos' AND unavailable_reason IS NULL
                           AND anchor_close > 0 AND pred_close > 0
                           AND model_raw_amplitude_pct IS NULL THEN 1 ELSE 0 END) AS kronos_missing_amp
+               , SUM(CASE WHEN unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0
+                          AND (pred_open IS NULL OR pred_open <= 0) THEN 1 ELSE 0 END) AS missing_open
+               , SUM(CASE WHEN unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0
+                          AND (pred_low IS NULL OR pred_low <= 0) THEN 1 ELSE 0 END) AS missing_low
         FROM next_day_forecasts WHERE target_date = ? AND stock_code GLOB ?
         """,
         (target_date, STOCK_CODE_GLOB),
@@ -299,7 +336,26 @@ def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
             f"面板档(kronos) {tier_kronos_n} 只：概率缺失 {prob_missing * 100:.1f}%、"
             f"振幅缺失 {amp_missing * 100:.1f}%{engine_note}")
 
-    # 7) 价格合理性
+    # 7) 开→收 / 低→收 的数据完整性（日内口径的排序依据）
+    # 这两项由预测开盘价 / 预测最低价算出，缺一列该行就无法参与日内口径排名；
+    # 基数用"全量可用行"，因此展示的是真正的全市场覆盖率，而不是抽样覆盖率。
+    if usable <= 0:
+        add("path", "开收/低收完整性", "fail", "没有可用行，无法核验开→收 / 低→收 覆盖")
+    else:
+        missing_open = int(row["missing_open"] or 0)
+        missing_low = int(row["missing_low"] or 0)
+        open_ratio = missing_open / usable
+        low_ratio_missing = missing_low / usable
+        worst_ratio = max(open_ratio, low_ratio_missing)
+        path_level = (
+            "fail" if worst_ratio > PATH_MISSING_FAIL
+            else ("warn" if worst_ratio > PATH_MISSING_WARN else "ok")
+        )
+        add("path", "开收/低收完整性", path_level,
+            f"全量 {usable} 行中：预测开盘缺失 {missing_open} 只（{open_ratio * 100:.2f}%）、"
+            f"预测最低缺失 {missing_low} 只（{low_ratio_missing * 100:.2f}%）")
+
+    # 8) 价格合理性
     if usable > 0:
         low_ratio = int(row["low_price"] or 0) / usable
         extreme_ratio = int(row["extreme"] or 0) / usable
@@ -309,7 +365,7 @@ def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
         add("extreme", "极值分布", "warn" if extreme_ratio > EXTREME_WARN else "ok",
             f"|预期涨幅| >20% 的 {int(row['extreme'] or 0)} 只（{extreme_ratio * 100:.2f}%）")
 
-    # 8) 档位构成（纯信息）
+    # 9) 档位构成（纯信息）
     if usable > 0:
         engine_n = int(row["tier_engine"] or 0)
         kronos_n = int(row["tier_kronos"] or 0)
@@ -381,6 +437,12 @@ def _normalize_tier(tier: Optional[str]) -> str:
     return value if value in TIER_FILTERS else "all"
 
 
+def _normalize_basis(basis: Optional[str]) -> str:
+    """排序口径归一：只认三种已定义口径，其余回落到 ``prev_close``。"""
+    value = str(basis or "").strip().lower()
+    return value if value in _BASIS_FIELDS else "prev_close"
+
+
 def _count_fallback_rows(conn: sqlite3.Connection, target_date: str) -> int:
     """该目标日里"不是引擎/面板档"的可用行数（兜底 + 未标档）——给前端说明过滤掉多少。"""
     row = conn.execute(
@@ -403,31 +465,85 @@ def _count_fallback_rows(conn: sqlite3.Connection, target_date: str) -> int:
     return int(row["n"] or 0)
 
 
+def _ledger_signature(path: Path) -> tuple:
+    """台账文件签名：不读内容，只看 mtime+size；文件被写入即换 key。"""
+    try:
+        stat = path.stat()
+        return (str(path), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return (str(path), 0, 0)
+
+
+def _load_snapshot(
+    path: Path,
+    target_date: str,
+    tier_filter: str,
+) -> Dict[str, Any]:
+    """解析一份「目标日 + 档位」的可用样本，并按文件签名缓存（rank / export 共用）。
+
+    返回 ``{items, excluded_fallback, self_check}``；``items`` 已归一成展示/排序同源结构，
+    **不在这里排序**——不同 ``basis`` 只是排序键不同，样本本身完全一致。
+    """
+    key = (*_ledger_signature(path), target_date, tier_filter)
+    with _SNAPSHOT_LOCK:
+        hit = _SNAPSHOT_CACHE.get(key)
+    if hit is not None:
+        return hit
+
+    conn = _connect(path)
+    try:
+        rows = _load_usable_rows(conn, target_date, tier_filter)
+        excluded_fallback = _count_fallback_rows(conn, target_date)
+        self_check = _self_check(conn, target_date)
+    finally:
+        conn.close()
+
+    snapshot = {
+        "items": [_row_to_item(r) for r in rows],
+        "excluded_fallback": excluded_fallback,
+        "self_check": self_check,
+    }
+    with _SNAPSHOT_LOCK:
+        if len(_SNAPSHOT_CACHE) >= _SNAPSHOT_MAX_ENTRIES:
+            _SNAPSHOT_CACHE.clear()
+        _SNAPSHOT_CACHE[key] = snapshot
+    return snapshot
+
+
 def rank(
     target_date: Optional[str] = None,
     limit: int = DEFAULT_LIMIT,
     tier: str = "all",
+    basis: str = "prev_close",
 ) -> Dict[str, Any]:
-    """返回 `{target_date, as_of, cohort_size, gainers, losers, caliber}`；库不可用时 `error`。"""
+    """返回 `{target_date, as_of, cohort_size, gainers, losers, caliber}`；库不可用时 `error`。
+
+    ``basis`` 决定**排序依据**，必须与前端展示的列一致，否则会出现"标签写开→收、
+    实际按前收→收排"的错位：
+      · ``prev_close``   前收→收盘（默认，持仓口径）
+      · ``open_to_close`` 开→收（日内口径）
+      · ``low_to_close`` 低→收
+    排名始终在**该目标日全量可用样本**上完成，再截取前 N；`limit` 只影响返回条数，
+    不影响名次（无抽样）。
+    """
     size = max(1, min(int(limit or DEFAULT_LIMIT), 50))
     tier_filter = _normalize_tier(tier)
+    path = _ledger_path()
     try:
-        conn = _connect(_ledger_path())
+        conn = _connect(path)
         try:
             target_date = _resolve_target_date(conn, target_date)
-            if not target_date:
-                return {"target_date": None, "cohort_size": 0, "gainers": [], "losers": [],
-                        "caliber": "台账为空", "tier": tier_filter, "excluded_fallback": 0,
-                        "self_check": {"status": "fail", "checked_at": _now().isoformat(timespec="seconds"),
-                                       "summary": "台账为空，无样本可自检", "cohort_size": 0, "raw_rows": 0,
-                                       "usable_rows": 0, "prev_target_date": None, "prev_cohort_size": None,
-                                       "checks": [{"key": "cohort", "label": "样本量", "level": "fail",
-                                                   "detail": "台账里没有任何目标日"}]}}
-            rows = _load_usable_rows(conn, target_date, tier_filter)
-            excluded_fallback = _count_fallback_rows(conn, target_date)
-            self_check = _self_check(conn, target_date)
         finally:
             conn.close()
+        if not target_date:
+            return {"target_date": None, "cohort_size": 0, "gainers": [], "losers": [],
+                    "caliber": "台账为空", "tier": tier_filter, "excluded_fallback": 0,
+                    "self_check": {"status": "fail", "checked_at": _now().isoformat(timespec="seconds"),
+                                   "summary": "台账为空，无样本可自检", "cohort_size": 0, "raw_rows": 0,
+                                   "usable_rows": 0, "prev_target_date": None, "prev_cohort_size": None,
+                                   "checks": [{"key": "cohort", "label": "样本量", "level": "fail",
+                                               "detail": "台账里没有任何目标日"}]}}
+        snapshot = _load_snapshot(path, target_date, tier_filter)
     except Exception as exc:  # noqa: BLE001 - 只读失败不抛给前端
         logger.warning("[four-price-rank] 读取台账失败: %s", exc)
         return {"target_date": target_date, "cohort_size": 0, "gainers": [], "losers": [],
@@ -438,12 +554,20 @@ def rank(
                                "checks": [{"key": "ledger", "label": "台账读取", "level": "fail",
                                            "detail": str(exc)[:200]}]}}
 
-    items: List[Dict[str, Any]] = [_row_to_item(r) for r in rows if r["pred_close"] and r["anchor_close"]]
-    ordered = sorted(items, key=lambda it: it["expected_pct"] if it["expected_pct"] is not None else 0.0)
+    items: List[Dict[str, Any]] = snapshot["items"]
+    excluded_fallback: int = snapshot["excluded_fallback"]
+    self_check: Dict[str, Any] = snapshot["self_check"]
+    sort_key = _BASIS_FIELDS.get(_normalize_basis(basis), _BASIS_FIELDS["prev_close"])
+    # 排序依据缺失的行无法参与该口径排名（例如缺预测开盘），单独计数并排除，
+    # 避免它们被当成 0% 挤进涨/跌榜两端。
+    rankable = [it for it in items if it.get(sort_key) is not None]
+    ordered = sorted(rankable, key=lambda it: float(it[sort_key]))
     return {
         "target_date": target_date,
         "as_of": max((it["predicted_at"] or "" for it in items), default=None),
         "cohort_size": len(items),
+        "ranked_size": len(rankable),
+        "basis": _normalize_basis(basis),
         "gainers": list(reversed(ordered[-size:])),   # 涨幅最大在前
         "losers": ordered[:size],                     # 跌幅最大在前
         "caliber": CALIBER,
@@ -483,16 +607,18 @@ def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[st
     ``tier='strict'`` 时同样只导引擎/面板两档。
     """
     tier_filter = _normalize_tier(tier)
+    path = _ledger_path()
     try:
-        conn = _connect(_ledger_path())
+        conn = _connect(path)
         try:
             resolved = _resolve_target_date(conn, target_date)
-            if not resolved:
-                return {"target_date": None, "cohort_size": 0, "as_of": None, "rows": [],
-                        "caliber": "台账为空", "tier": tier_filter}
-            items = [_row_to_item(r) for r in _load_usable_rows(conn, resolved, tier_filter)]
         finally:
             conn.close()
+        if not resolved:
+            return {"target_date": None, "cohort_size": 0, "as_of": None, "rows": [],
+                    "caliber": "台账为空", "tier": tier_filter}
+        # 复制一份再排序：缓存里的 items 是多个口径共享的，不能被原地排序污染
+        items = list(_load_snapshot(path, resolved, tier_filter)["items"])
     except Exception as exc:  # noqa: BLE001 - 只读失败不抛给调用方
         logger.warning("[four-price-rank] 导出读取台账失败: %s", exc)
         return {"target_date": target_date, "cohort_size": 0, "as_of": None, "rows": [],

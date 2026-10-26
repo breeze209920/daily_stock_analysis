@@ -200,6 +200,7 @@ function mergeStockBarWithPool(localItems: StockBarItem[], poolItems: StockBarIt
       .filter((item) => item.stockCode && item.lastAnalysisTime)
       .map((item) => [normalizeStockCode(item.stockCode), item.lastAnalysisTime as string]),
   );
+  let annotationsChanged = false;
   const annotated = localItems.map((item) => {
     const at = poolAt.get(normalizeStockCode(item.stockCode));
     if (!at) return item;
@@ -208,9 +209,13 @@ function mergeStockBarWithPool(localItems: StockBarItem[], poolItems: StockBarIt
     const next = isNewer ? at : null;
     // 引用稳定：标记没变就返回原对象，别让整块列表跟着重渲染
     if ((item.poolNewerAt ?? null) === next) return item;
+    annotationsChanged = true;
     return { ...item, poolNewerAt: next };
   });
-  return additions.length === 0 ? annotated : [...annotated, ...additions];
+  if (additions.length === 0) {
+    return annotationsChanged ? annotated : localItems;
+  }
+  return [...annotated, ...additions];
 }
 
 /** 把一条池条目并进列表（同代码替换：报告的摘要可能更新了） */
@@ -296,6 +301,26 @@ async function fetchStockBarAndPool(
     items: response.items,
     poolItems: await fetchPoolBarItems(poolRequestCodes([...ownedKnown, ...ownedFresh])),
   };
+}
+
+function mergePartialStockBar(
+  current: Pick<StockPoolState, 'stockBarItems' | 'poolBarItems'>,
+  accountItems?: StockBarItem[],
+  incomingPoolItems?: StockBarItem[],
+) {
+  const nextPool = incomingPoolItems
+    ? mergePoolBarItems(current.poolBarItems, incomingPoolItems)
+    : current.poolBarItems;
+  if (accountItems === undefined && nextPool === current.poolBarItems) {
+    return {};
+  }
+  // Pool-only cards are derived output. Keep account records as the input so a
+  // pool response that arrives after the account response can be merged again.
+  const accountOnlyItems = accountItems
+    ?? current.stockBarItems.filter((item) => !item.poolOnly);
+  const nextBar = mergeStockBarWithPool(accountOnlyItems, nextPool);
+  if (nextPool === current.poolBarItems && nextBar === current.stockBarItems) return {};
+  return { poolBarItems: nextPool, stockBarItems: nextBar };
 }
 
 export interface StockPoolState {
@@ -454,7 +479,7 @@ const initialState = {
   },
   activeTasks: [] as TaskInfo[],
   markdownDrawerOpen: false,
-  stockBarItems: [] as StockBarItem[],
+  stockBarItems: getInitialViewedPoolStocks(),
   poolBarItems: getInitialViewedPoolStocks(),
   isLoadingStockBar: false,
   pinnedStocks: getInitialPinnedStocks(),
@@ -1629,20 +1654,60 @@ export const useStockPoolStore = create<StockPoolState>((set, get) => ({
     const state = get();
     if (state.isLoadingStockBar) return;
     set({ isLoadingStockBar: true });
-    try {
-      const { items, poolItems } = await fetchStockBarAndPool(
-        barOwnedCodes(state.stockBarItems),
-        { startDate: getRecentStartDate(90), endDate: getTodayInShanghai() },
-      );
+    const ownedKnown = barOwnedCodes(state.stockBarItems);
+    const params = { startDate: getRecentStartDate(90), endDate: getTodayInShanghai() };
+    const asked = poolRequestCodes(ownedKnown);
+    const accountPromise = historyApi.getStockBarList(params, { silent: true });
+    const poolPromise = fetchPoolBarItems(asked);
+    let historySettled = false;
+    let poolSettled = false;
+    let historyApplied = false;
+    let poolApplied = false;
+    const releaseLoadingWhenUseful = () => {
+      if (historyApplied || poolApplied || (historySettled && poolSettled)) {
+        set({ isLoadingStockBar: false });
+      }
+    };
+
+    accountPromise.then((response) => {
+      historyApplied = response.items.length > 0;
+      set((current) => mergePartialStockBar(current, response.items));
+    }).catch(() => undefined).finally(() => {
+      historySettled = true;
+      releaseLoadingWhenUseful();
+    });
+    poolPromise.then((poolItems) => {
+      poolApplied = poolItems.length > 0;
+      set((current) => mergePartialStockBar(current, undefined, poolItems));
+    }).catch(() => undefined).finally(() => {
+      poolSettled = true;
+      releaseLoadingWhenUseful();
+    });
+
+    const [accountResult, poolResult] = await Promise.allSettled([
+      accountPromise,
+      poolPromise,
+    ]);
+    if (accountResult.status === 'fulfilled' && poolResult.status === 'fulfilled') {
+      const response = accountResult.value;
+      const ownedFresh = barOwnedCodes(response.items);
+      const askedSet = new Set(asked);
+      const uncovered = ownedFresh.filter((code) => !askedSet.has(code));
+      if (uncovered.length > 0) {
+        const supplemental = await fetchPoolBarItems(
+          poolRequestCodes([...ownedKnown, ...ownedFresh]),
+        );
+        set((current) => mergePartialStockBar(current, undefined, supplemental));
+      }
+    }
+    if (!historyApplied && !poolApplied) {
       set((current) => {
-        const nextPool = mergePoolBarItems(current.poolBarItems, poolItems);
-        const nextBar = mergeStockBarWithPool(items, nextPool);
-        if (nextPool === current.poolBarItems && nextBar === current.stockBarItems) return {};
-        return { poolBarItems: nextPool, stockBarItems: nextBar };
+        const accountOnlyItems = current.stockBarItems.filter((item) => !item.poolOnly);
+        const nextBar = mergeStockBarWithPool(accountOnlyItems, current.poolBarItems);
+        return nextBar === current.stockBarItems ? {} : { stockBarItems: nextBar };
       });
-    } catch {
-      // keep existing items on error
-    } finally {
+    }
+    if (get().isLoadingStockBar) {
       set({ isLoadingStockBar: false });
     }
   },

@@ -9,7 +9,6 @@ import logging
 from typing import Any, Dict
 
 from data_provider.base import DataFetcherManager
-from src.agent_core.managers.data_source_manager import DataSourceManager
 from src.repositories.locked_stock_repo import LockedStockRepository
 from src.services.decision_signal_service import DecisionSignalService
 from src.services.t0_engine import (
@@ -27,13 +26,19 @@ class T0SignalEngine:
     def __init__(
         self,
         locked_stock_repo: LockedStockRepository = None,
-        data_manager: DataSourceManager = None,
+        data_manager: "DataSourceManager" = None,
         db_manager: DatabaseManager = None,
         signal_service: DecisionSignalService = None,
     ):
         self.db = db_manager or DatabaseManager.get_instance()
         self.locked_stock_repo = locked_stock_repo or LockedStockRepository(self.db)
-        self.data_manager = data_manager or DataSourceManager()
+        if data_manager is None:
+            # 延迟导入：DataSourceManager 会连带拉起整条 src.agent_core 链（约 2s），
+            # 本引擎只在真正生成 T0 信号时才需要它。
+            from src.agent_core.managers.data_source_manager import DataSourceManager
+
+            data_manager = DataSourceManager()
+        self.data_manager = data_manager
         self.signal_service = signal_service or DecisionSignalService(db_manager=self.db)
 
         self.t0_engine = T0Engine()

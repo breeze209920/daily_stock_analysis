@@ -40,57 +40,6 @@ import type {
 } from '../types/systemConfig';
 import type { UiLanguage, UiTextKey } from '../i18n/uiText';
 
-type DesktopWindow = Window & {
-  dsaDesktop?: {
-    version?: unknown;
-    getUpdateState?: () => Promise<RawDesktopUpdateState>;
-    checkForUpdates?: () => Promise<RawDesktopUpdateState>;
-    installDownloadedUpdate?: () => Promise<boolean>;
-    openReleasePage?: (releaseUrl?: string) => Promise<boolean>;
-    onUpdateStateChange?: (listener: (state: RawDesktopUpdateState) => void) => (() => void) | void;
-  };
-};
-
-type DesktopUpdateState = {
-  status?: string;
-  updateMode?: string;
-  currentVersion?: string;
-  latestVersion?: string;
-  releaseUrl?: string;
-  checkedAt?: string;
-  publishedAt?: string;
-  message?: string;
-  releaseName?: string;
-  tagName?: string;
-  downloadPercent?: number | null;
-  downloadedBytes?: number | null;
-  totalBytes?: number | null;
-};
-
-type RawDesktopUpdateState = {
-  status?: unknown;
-  updateMode?: unknown;
-  currentVersion?: unknown;
-  latestVersion?: unknown;
-  releaseUrl?: unknown;
-  checkedAt?: unknown;
-  publishedAt?: unknown;
-  message?: unknown;
-  releaseName?: unknown;
-  tagName?: unknown;
-  downloadPercent?: unknown;
-  downloadedBytes?: unknown;
-  totalBytes?: unknown;
-};
-
-type DesktopUpdateNotice = {
-  title: string;
-  message: string;
-  variant: 'error' | 'success' | 'warning';
-  actionLabel?: string;
-  actionKind?: 'release' | 'install';
-};
-
 const LLM_CHANNEL_EDITOR_RUNTIME_KEYS = new Set([
   'LITELLM_MODEL',
   'LITELLM_FALLBACK_MODELS',
@@ -181,138 +130,12 @@ function isPromptCacheAdvancedSetting(item: { key: string }) {
   return PROMPT_CACHE_ADVANCED_SETTING_KEYS.has(item.key);
 }
 
-function trimDesktopRuntimeString(value: unknown) {
-  return typeof value === 'string' ? value.trim() : '';
-}
-
-function normalizeDesktopRuntimeNumber(value: unknown) {
-  if (value === null || value === undefined || value === '') {
-    return null;
-  }
-  const numberValue = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(numberValue) ? numberValue : null;
-}
-
-function getDesktopRuntimeApi() {
-  if (typeof window === 'undefined') {
-    return undefined;
-  }
-
-  return (window as DesktopWindow).dsaDesktop;
-}
-
-function getDesktopAppVersion() {
-  return trimDesktopRuntimeString(getDesktopRuntimeApi()?.version);
-}
-
-function normalizeDesktopUpdateState(state: RawDesktopUpdateState | null | undefined) {
-  if (!state || typeof state !== 'object') {
-    return null;
-  }
-
-  return {
-    status: trimDesktopRuntimeString(state.status) || 'idle',
-    updateMode: trimDesktopRuntimeString(state.updateMode) || 'manual',
-    currentVersion: trimDesktopRuntimeString(state.currentVersion),
-    latestVersion: trimDesktopRuntimeString(state.latestVersion),
-    releaseUrl: trimDesktopRuntimeString(state.releaseUrl),
-    checkedAt: trimDesktopRuntimeString(state.checkedAt),
-    publishedAt: trimDesktopRuntimeString(state.publishedAt),
-    message: trimDesktopRuntimeString(state.message),
-    releaseName: trimDesktopRuntimeString(state.releaseName),
-    tagName: trimDesktopRuntimeString(state.tagName),
-    downloadPercent: normalizeDesktopRuntimeNumber(state.downloadPercent),
-    downloadedBytes: normalizeDesktopRuntimeNumber(state.downloadedBytes),
-    totalBytes: normalizeDesktopRuntimeNumber(state.totalBytes),
-  };
-}
-
-function getDesktopUpdateNotice(
-  state: DesktopUpdateState | null,
-  t: (key: UiTextKey, params?: Record<string, string | number>) => string,
-): DesktopUpdateNotice | null {
-  if (!state) {
-    return null;
-  }
-
-  if (state.status === 'update-available') {
-    const latestLabel = state.latestVersion || state.tagName || t('settings.desktopLatest');
-    const currentLabel = state.currentVersion || getDesktopAppVersion() || WEB_BUILD_INFO.version;
-    return {
-      title: t('settings.desktopUpdateAvailable'),
-      message: t('settings.desktopUpdateMessage', {
-        current: currentLabel,
-        latest: latestLabel,
-        message: state.message || t('settings.desktopUpdateReleaseMessage'),
-      }),
-      variant: 'warning' as const,
-      actionLabel: state.updateMode === 'auto' ? undefined : t('settings.desktopDownload'),
-      actionKind: state.updateMode === 'auto' ? undefined : 'release',
-    };
-  }
-
-  if (state.status === 'downloading') {
-    const percentText = typeof state.downloadPercent === 'number' ? `（${state.downloadPercent}%）` : '';
-    return {
-      title: t('settings.desktopDownloading'),
-      message: state.message || t('settings.desktopUpdateDownloadingMessage', { percent: percentText }),
-      variant: 'warning' as const,
-    };
-  }
-
-  if (state.status === 'update-downloaded') {
-    return {
-      title: t('settings.desktopDownloaded'),
-      message: state.message || t('settings.desktopUpdateDownloadedMessage'),
-      variant: 'success' as const,
-      actionLabel: t('settings.desktopInstall'),
-      actionKind: 'install',
-    };
-  }
-
-  if (state.status === 'installing') {
-    return {
-      title: t('settings.desktopInstalling'),
-      message: state.message || t('settings.desktopUpdateInstallingMessage'),
-      variant: 'warning' as const,
-    };
-  }
-
-  if (state.status === 'up-to-date') {
-    return {
-      title: t('settings.desktopUpToDate'),
-      message: state.message || t('settings.desktopUpToDateMessage'),
-      variant: 'success' as const,
-    };
-  }
-
-  if (state.status === 'checking') {
-    return {
-      title: t('settings.desktopChecking'),
-      message: state.message || t('settings.desktopUpdateCheckingMessage'),
-      variant: 'warning' as const,
-    };
-  }
-
-  if (state.status === 'error') {
-    return {
-      title: t('settings.desktopCheckError'),
-      message: state.message || t('settings.desktopUpdateErrorMessage'),
-      variant: 'error' as const,
-      actionLabel: state.updateMode === 'auto' && state.releaseUrl ? t('settings.desktopDownload') : undefined,
-      actionKind: state.updateMode === 'auto' && state.releaseUrl ? 'release' : undefined,
-    };
-  }
-
-  return null;
-}
-
-function formatEnvBackupFilename(isDesktopRuntime: boolean) {
+function formatEnvBackupFilename() {
   const now = new Date();
   const pad = (value: number) => value.toString().padStart(2, '0');
   const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
   const time = `${pad(now.getHours())}${pad(now.getMinutes())}`;
-  return `${isDesktopRuntime ? 'dsa-desktop-env' : 'dsa-env'}_${date}_${time}.env`;
+  return `dsa-env_${date}_${time}.env`;
 }
 
 const SCHEDULE_TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -848,8 +671,6 @@ const SettingsPage: React.FC = () => {
   const [isUpdatingAlphaSift, setIsUpdatingAlphaSift] = useState(false);
   const [showImportConfirm, setShowImportConfirm] = useState(false);
   const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState(false);
-  const [desktopUpdateState, setDesktopUpdateState] = useState<DesktopUpdateState | null>(null);
-  const [isCheckingDesktopUpdate, setIsCheckingDesktopUpdate] = useState(false);
   const [schedulerStatusRefreshToken, setSchedulerStatusRefreshToken] = useState(0);
   const [schedulerRuntimeEnabled, setSchedulerRuntimeEnabled] = useState<boolean | null>(null);
   const [schedulerOverrideFromUi, setSchedulerOverrideFromUi] = useState<boolean | null>(null);
@@ -865,14 +686,6 @@ const SettingsPage: React.FC = () => {
   const clearCacheTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const envBackupImportRef = useRef<HTMLInputElement | null>(null);
   const setupStatusRequestIdRef = useRef(0);
-  const desktopRuntimeApi = getDesktopRuntimeApi();
-  const isDesktopRuntime = Boolean(desktopRuntimeApi);
-  const canCheckDesktopUpdate = Boolean(
-    desktopRuntimeApi?.getUpdateState && desktopRuntimeApi?.checkForUpdates && desktopRuntimeApi?.openReleasePage
-  );
-  const desktopAppVersion = getDesktopAppVersion();
-  const shouldShowDesktopVersionCard = Boolean(desktopAppVersion);
-
   // Set page title
   useEffect(() => {
     document.title = t('settings.pageTitleDocument');
@@ -972,50 +785,6 @@ const SettingsPage: React.FC = () => {
     };
   }, [clearToast, toast]);
 
-  useEffect(() => {
-    if (!canCheckDesktopUpdate) {
-      setDesktopUpdateState(null);
-      setIsCheckingDesktopUpdate(false);
-      return;
-    }
-
-    let active = true;
-
-    const syncDesktopUpdateState = async () => {
-      try {
-        const state = await desktopRuntimeApi?.getUpdateState?.();
-        if (active) {
-          setDesktopUpdateState(normalizeDesktopUpdateState(state));
-        }
-      } catch (error: unknown) {
-        if (!active) {
-          return;
-        }
-        setDesktopUpdateState({
-          status: 'error',
-          message: error instanceof Error ? error.message : t('settings.desktopUpdateErrorMessage'),
-        });
-      }
-    };
-
-    void syncDesktopUpdateState();
-
-    const unsubscribe = desktopRuntimeApi?.onUpdateStateChange?.((state) => {
-      if (!active) {
-        return;
-      }
-      setDesktopUpdateState(normalizeDesktopUpdateState(state));
-      setIsCheckingDesktopUpdate(false);
-    });
-
-    return () => {
-      active = false;
-      if (typeof unsubscribe === 'function') {
-        unsubscribe();
-      }
-    };
-  }, [canCheckDesktopUpdate, desktopRuntimeApi, t]);
-
   const rawActiveItems = itemsByCategory[activeCategory] || [];
   const rawActiveItemMap = new Map(rawActiveItems.map((item) => [item.key, String(item.value ?? '')]));
   const firstSetupStockCode = parseSetupStockList(getConfigItem(itemsByCategory.base || [], 'STOCK_LIST')?.value)[0] || '';
@@ -1107,7 +876,7 @@ const SettingsPage: React.FC = () => {
     ? activeItems.filter((item) => !isPromptCacheAdvancedSetting(item))
     : activeItems;
   const hasActiveConfigItems = visibleActiveItems.length > 0 || promptCacheAdvancedItems.length > 0;
-  const isEnvBackupAllowed = isDesktopRuntime || authEnabled;
+  const isEnvBackupAllowed = authEnabled;
   const envBackupActionDisabled = isLoading || isSaving || isExportingEnv || isImportingEnv || !isEnvBackupAllowed;
 
   const downloadEnvBackup = async () => {
@@ -1120,7 +889,7 @@ const SettingsPage: React.FC = () => {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = formatEnvBackupFilename(isDesktopRuntime);
+      anchor.download = formatEnvBackupFilename();
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
@@ -1181,31 +950,6 @@ const SettingsPage: React.FC = () => {
       setEnvBackupActionError(getParsedApiError(error));
     } finally {
       setIsImportingEnv(false);
-    }
-  };
-
-  const handleDesktopUpdateCheck = async () => {
-    if (!desktopRuntimeApi?.checkForUpdates) {
-      return;
-    }
-
-    setIsCheckingDesktopUpdate(true);
-    setDesktopUpdateState((current) => ({
-      ...(current || {}),
-      status: 'checking',
-      message: t('settings.desktopUpdateCheckingMessage'),
-    }));
-
-    try {
-      const state = await desktopRuntimeApi.checkForUpdates();
-      setDesktopUpdateState(normalizeDesktopUpdateState(state));
-    } catch (error: unknown) {
-      setDesktopUpdateState({
-        status: 'error',
-        message: error instanceof Error ? error.message : t('settings.desktopUpdateErrorMessage'),
-      });
-    } finally {
-      setIsCheckingDesktopUpdate(false);
     }
   };
 
@@ -1303,40 +1047,6 @@ const SettingsPage: React.FC = () => {
     }
   };
 
-  const openDesktopReleasePage = async () => {
-    if (!desktopRuntimeApi?.openReleasePage) {
-      return;
-    }
-
-    await desktopRuntimeApi.openReleasePage(desktopUpdateState?.releaseUrl);
-  };
-
-  const installDesktopUpdate = async () => {
-    if (!desktopRuntimeApi?.installDownloadedUpdate) {
-      setDesktopUpdateState((current) => ({
-        ...(current || {}),
-        status: 'error',
-        message: t('settings.desktopManualUnsupported'),
-      }));
-      return;
-    }
-
-    try {
-      setDesktopUpdateState((current) => ({
-        ...(current || {}),
-        status: 'installing',
-        message: t('settings.desktopUpdateInstallingMessage'),
-      }));
-      await desktopRuntimeApi.installDownloadedUpdate();
-    } catch (error: unknown) {
-      setDesktopUpdateState((current) => ({
-        ...(current || {}),
-        status: 'error',
-        message: error instanceof Error ? error.message : t('settings.desktopManualUnsupported'),
-      }));
-    }
-  };
-
   const handleRunSetupSmoke = async () => {
     setSetupSmokeError(null);
     setSetupSmokeSuccess('');
@@ -1385,7 +1095,6 @@ const SettingsPage: React.FC = () => {
     }
   };
 
-  const desktopUpdateNotice = getDesktopUpdateNotice(desktopUpdateState, t);
   const { isNative, updateState: mobileUpdateState, checkForUpdates: checkMobileUpdate } = useMobileUpdate();
 
   const getMobileUpdateNotice = () => {
@@ -1425,11 +1134,7 @@ const SettingsPage: React.FC = () => {
 
   const shouldGuardActiveConfigPanel = activeCategory === 'notification' || activeCategory === 'agent';
   const activeConfigPanelErrorTitle = activeCategory === 'agent' ? t('settings.agentSettings') : t('settings.notificationSettings');
-  const settingsPanelDiagnosticHint = isDesktopRuntime
-    ? uiLanguage === 'en'
-      ? <>Check and provide the desktop log <code>desktop.log</code>, plus the release version, Windows version, and trigger path.</>
-      : <>请查看并提供桌面端日志 <code>desktop.log</code>，同时补充 release 版本、Windows 版本和触发入口。</>
-    : t('settings.diagnosticHintWeb');
+  const settingsPanelDiagnosticHint = t('settings.diagnosticHintWeb');
   const activeConfigPanel = hasActiveConfigItems ? (
     <SettingsSectionCard
       title={t('settings.activePanelTitle')}
@@ -1693,9 +1398,7 @@ const SettingsPage: React.FC = () => {
                 title={t('settings.versionInfo')}
                 description={t('settings.versionInfoDescription')}
               >
-                <div
-                  className={`grid grid-cols-1 gap-3 ${shouldShowDesktopVersionCard ? 'md:grid-cols-4' : 'md:grid-cols-3'}`}
-                >
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                   <div className="rounded-2xl border settings-border bg-background/40 px-4 py-3">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-text">
                       {t('settings.versionWebui')}
@@ -1720,61 +1423,10 @@ const SettingsPage: React.FC = () => {
                       {WEB_BUILD_INFO.buildTime}
                     </p>
                   </div>
-                  {shouldShowDesktopVersionCard ? (
-                    <div className="rounded-2xl border settings-border bg-background/40 px-4 py-3">
-                      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-text">
-                        {t('settings.versionDesktop')}
-                      </p>
-                      <p className="mt-2 break-all font-mono text-sm text-foreground">
-                        {desktopAppVersion}
-                      </p>
-                    </div>
-                  ) : null}
                 </div>
                 <p className="text-xs leading-6 text-muted-text">
                   {t('settings.updateBuildDescription')}
                 </p>
-                {canCheckDesktopUpdate ? (
-                  <div className="mt-4 space-y-3 rounded-2xl border settings-border bg-background/30 px-4 py-4">
-                    <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                      <div>
-                        <p className="text-sm font-medium text-foreground">{t('settings.desktopUpdate')}</p>
-                        <p className="text-xs leading-6 text-muted-text">
-                          {t('settings.desktopUpdateDescription')}
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="settings-secondary"
-                        onClick={() => void handleDesktopUpdateCheck()}
-                        disabled={isCheckingDesktopUpdate}
-                        isLoading={isCheckingDesktopUpdate}
-                        loadingText={t('settings.checkingDesktopUpdate')}
-                      >
-                        {t('settings.checkDesktopUpdate')}
-                      </Button>
-                    </div>
-                    {desktopUpdateNotice ? (
-                      <SettingsAlert
-                        title={desktopUpdateNotice.title}
-                        message={desktopUpdateNotice.message}
-                        variant={desktopUpdateNotice.variant}
-                        actionLabel={desktopUpdateNotice.actionLabel}
-                        onAction={desktopUpdateNotice.actionLabel ? () => {
-                          if (desktopUpdateNotice.actionKind === 'install') {
-                            void installDesktopUpdate();
-                            return;
-                          }
-                          void openDesktopReleasePage();
-                        } : undefined}
-                      />
-                    ) : (
-                      <p className="text-xs leading-6 text-muted-text">
-                        {t('settings.desktopCurrentNoStatus')}
-                      </p>
-                    )}
-                  </div>
-                ) : null}
                 {isNative ? (
                   <div className="mt-4 space-y-3 rounded-2xl border settings-border bg-background/30 px-4 py-4">
                     <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">

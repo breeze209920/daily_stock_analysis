@@ -76,6 +76,22 @@ describe('JiayiScoreCard', () => {
     expect(screen.getByText('数据时间')).toBeInTheDocument();
   });
 
+  it('把概览、实时预测和辅助研判收进同一张综合评分卡', () => {
+    render(
+      <JiayiScoreCard
+        item={item}
+        overviewSlot={<span>市场情绪 22</span>}
+        predictionSlot={<span>实时预测动态</span>}
+        auxiliarySlot={<span>策略点位与量化信号</span>}
+      />,
+    );
+
+    const card = screen.getByTestId('jiayi-score-card');
+    expect(within(card).getByTestId('jiayi-score-overview')).toHaveTextContent('市场情绪 22');
+    expect(within(card).getByTestId('jiayi-score-prediction')).toHaveTextContent('实时预测动态');
+    expect(within(card).getByTestId('jiayi-score-auxiliary')).toHaveTextContent('策略点位与量化信号');
+  });
+
   it('未入选评分池（无综合分）时不渲染四维空壳，收敛为一行说明', () => {
     render(
       <JiayiScoreCard
@@ -95,11 +111,45 @@ describe('JiayiScoreCard', () => {
     // 四个维度权重与分值全空，不再渲染「权重 0%」的空壳网格
     expect(screen.queryByText('权重 0%')).not.toBeInTheDocument();
     expect(screen.queryByText('预测面')).not.toBeInTheDocument();
-    // 收敛为一行说明；四价仍照常渲染
-    expect(screen.getByText('未入选评分池 · 仅有全量四价')).toBeInTheDocument();
+    // 收敛为紧凑状态条；四价仍照常渲染
+    expect(screen.getByText('未评分')).toBeInTheDocument();
+    expect(screen.getByText('未入选评分池，仅保留全量四价参考')).toBeInTheDocument();
     expect(screen.getByText('6.90')).toBeInTheDocument();
-    // 综合分仍以 -- 呈现，不丢原有信息
-    expect(screen.getAllByText('--').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('/ 100 综合分')).not.toBeInTheDocument();
+  });
+
+  it('全量四价补评条目展示实际综合分、评级与可追溯补评徽标', () => {
+    render(
+      <JiayiScoreCard
+        item={{
+          ...item,
+          compositeScore: 63.8,
+          rating: 'B',
+          ratingLabel: '上涨潜力较强',
+          scoreMode: 'full_four_price_supplement',
+          scoreBasis: {
+            priceSource: 'engine',
+            quantSnapshotCovered: true,
+            quantSnapshotDate: '2026-10-20',
+            kronosCalled: false,
+            dimensionsAvailable: ['prediction', 'technical', 'capital', 'fundamental'],
+          },
+          prediction: {
+            ...item.prediction!,
+            source: 'engine',
+            note: '全量个股四价：确定性引擎；综合分按该四价与量化快照补评（不调用 Kronos）',
+          },
+          missingDimensions: [],
+          missingLabels: [],
+        }}
+      />,
+    );
+
+    expect(screen.getByText('63.8')).toBeInTheDocument();
+    expect(screen.getByText('B · 上涨潜力较强')).toBeInTheDocument();
+    expect(screen.getByTestId('jiayi-score-supplement')).toHaveTextContent('四价补评');
+    expect(screen.getByText(/综合分按该四价与量化快照补评/)).toBeInTheDocument();
+    expect(screen.queryByText('未入选评分池 · 仅有全量四价')).not.toBeInTheDocument();
   });
 
   it('代理口径维度显式标注', () => {

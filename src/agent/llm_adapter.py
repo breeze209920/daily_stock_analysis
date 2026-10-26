@@ -13,8 +13,27 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-import litellm
-from litellm import Router
+
+# litellm 导入约 6s，而本模块会被 analyzer 在 API 启动时带进来。
+# 用惰性代理保留 `llm_adapter.litellm.xxx` / `llm_adapter.Router` 的既有写法
+# （调用方与测试都按这两个名字 patch），真正 import 推迟到第一次使用时。
+class _LazyLiteLLMModule:
+    """``litellm`` 的惰性代理。"""
+
+    def __getattr__(self, name: str) -> Any:
+        import litellm as _litellm
+
+        return getattr(_litellm, name)
+
+
+litellm = _LazyLiteLLMModule()
+
+
+def Router(*args: Any, **kwargs: Any) -> Any:
+    """``litellm.Router`` 的惰性工厂。"""
+    from litellm import Router as _Router
+
+    return _Router(*args, **kwargs)
 
 from src.agent.litellm_route_resolution import (
     AgentLiteLLMRouteResolution,

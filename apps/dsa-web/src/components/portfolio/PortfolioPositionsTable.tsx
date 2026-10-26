@@ -67,13 +67,13 @@ export const PortfolioPositionsTable: React.FC<PortfolioPositionsTableProps> = (
           </tr>
         </thead>
         <tbody>
-          {positionRows.map((row) => {
+          {positionRows.map((row, rowIndex) => {
             const rowKey = `${row.accountId}-${row.symbol}-${row.market}`;
             const analyzing = positionAnalysisLoadingKey === rowKey;
             const signal = signalByPositionKey.get(rowKey);
             return (
             <tr 
-              key={rowKey} 
+              key={`${rowKey}-${rowIndex}`}
               className={`border-b border-border/50 hover:bg-hover cursor-pointer transition-colors ${activeQuoteStock === row.symbol ? 'bg-primary/10' : ''}`}
               onClick={() => void handleRowClick(row)}
             >

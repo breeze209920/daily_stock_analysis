@@ -1,11 +1,15 @@
 import type React from 'react';
-import { useCallback, useState } from 'react';
+import { lazy, Suspense, useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LayoutDashboard } from 'lucide-react';
-import { StockKLineDrawer } from '../charts/StockKLineDrawer';
 import { Tooltip } from '../common/Tooltip';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
+
+const StockKLineDrawer = lazy(() =>
+  import('../charts/StockKLineDrawer').then((module) => ({
+    default: module.StockKLineDrawer,
+  })));
 
 interface SymbolLinkProps {
   code: string;
@@ -72,12 +76,16 @@ export const SymbolLink: React.FC<SymbolLinkProps> = ({ code, name, showConsole 
           </button>
         </Tooltip>
       ) : null}
-      <StockKLineDrawer
-        isOpen={chartOpen}
-        onClose={() => setChartOpen(false)}
-        stockCode={code}
-        stockName={name ?? null}
-      />
+      {chartOpen ? (
+        <Suspense fallback={null}>
+          <StockKLineDrawer
+            isOpen
+            onClose={() => setChartOpen(false)}
+            stockCode={code}
+            stockName={name ?? null}
+          />
+        </Suspense>
+      ) : null}
     </span>
   );
 };

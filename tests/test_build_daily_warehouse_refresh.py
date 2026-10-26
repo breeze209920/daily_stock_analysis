@@ -84,6 +84,61 @@ def test_fetch_with_retries_only_retries_failed_codes(monkeypatch) -> None:
     assert result["rounds"] == 2
 
 
+def test_retry_budget_keeps_params_when_failure_rate_is_low() -> None:
+    # 1/10 = 10% < 25%：偶发失败不该触发收紧
+    assert warehouse._next_retry_budget(8, 0.2, 10, 1) == (8, 0.2)
+    assert warehouse._next_retry_budget(8, 0.2, 0, 0) == (8, 0.2)
+
+
+def test_retry_budget_throttles_workers_and_gap_on_high_failure_rate() -> None:
+    # 5/10 = 50% > 25%：并发减半、提交间隔翻倍
+    assert warehouse._next_retry_budget(8, 0.2, 10, 5) == (4, 0.4)
+    # 下界 2、间隔上限 2s
+    assert warehouse._next_retry_budget(3, 1.5, 4, 4) == (2, 2.0)
+    assert warehouse._next_retry_budget(2, 2.0, 4, 4) == (2, 2.0)
+
+
+def test_fetch_with_retries_passes_throttled_budget_to_next_round(monkeypatch) -> None:
+    seen: list[tuple[int, float]] = []
+
+    def fake_fetch(todo, days, workers, shard_gap, end_date=None):
+        seen.append((workers, shard_gap))
+        codes = [stock["code"] for stock in todo]
+        if len(seen) == 1:
+            return {
+                "ok": 0,
+                "fail": len(codes),
+                "bars": 0,
+                "elapsed": 0.1,
+                "success_codes": set(),
+                "failed_codes": codes,
+            }
+        return {
+            "ok": len(codes),
+            "fail": 0,
+            "bars": 5,
+            "elapsed": 0.2,
+            "success_codes": set(codes),
+            "failed_codes": [],
+        }
+
+    monkeypatch.setattr(warehouse, "_fetch_loop", fake_fetch)
+    monkeypatch.setattr(warehouse.time, "sleep", lambda _seconds: None)
+
+    result = warehouse._fetch_with_retries(
+        [{"code": f"0000{index:02d}"} for index in range(4)],
+        days=5,
+        workers=8,
+        shard_gap=0.2,
+        retry_attempts=1,
+        retry_base_delay=0.0,
+    )
+
+    assert seen == [(8, 0.2), (4, 0.4)]
+    assert result["rounds"] == 2
+    assert result["ok"] == 4
+
+
 def test_warehouse_status_uses_complete_market_coverage(
     tmp_path: Path,
     monkeypatch,

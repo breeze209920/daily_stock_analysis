@@ -77,12 +77,25 @@ def _load_service_helpers() -> Dict[str, Any]:
     }
 
 
-def _prepare_inputs(stock_code: str, lookback: int, helpers: Dict[str, Any]):
-    """拉取并清洗历史日线，返回 (df, data_source, stock_name)。"""
+def _prepare_inputs(
+    stock_code: str,
+    lookback: int,
+    helpers: Dict[str, Any],
+    preset_df: Optional[pd.DataFrame] = None,
+):
+    """拉取并清洗历史日线，返回 (df, data_source, stock_name)。
+
+    ``preset_df``：盘后全量批量的同批预取结果，命中时省掉一次单只 DuckDB 查询；
+    是否可用仍由 ``_prepare_history_df`` 的 freshness 判定把关。
+    """
     manager = helpers["manager"]()
     # 确定性降级也是"预测"路径：盘中需要注入当日实时 bar，避免锚点过期。
     df, data_source = helpers["history"](
-        stock_code, lookback=lookback, manager=manager, require_intraday=True
+        stock_code,
+        lookback=lookback,
+        manager=manager,
+        require_intraday=True,
+        preset_df=preset_df,
     )
     if df is None or df.empty:
         return None, data_source, None
@@ -181,16 +194,24 @@ def _format_output(
         except Exception:
             limit_rate = None
 
+    # 向量化构造历史序列：原先 `df.iterrows()` 每行都要新建 Series（线上实测约占
+    # 单只引擎预测 CPU 的 1/3，5.4k 只夜间批量约 12 分钟）。itertuples 逐行只做
+    # 元组取值，口径（日期格式、四位小数、volume 缺省 0）与原实现一致。
+    volume_values = df["volume"].tolist() if "volume" in df.columns else [0.0] * len(df)
     historical_data: List[Dict[str, Any]] = [
         {
-            "date": row["timestamps"].strftime("%Y-%m-%d"),
-            "open": round(float(row["open"]), 4),
-            "high": round(float(row["high"]), 4),
-            "low": round(float(row["low"]), 4),
-            "close": round(float(row["close"]), 4),
-            "volume": round(float(row.get("volume") or 0), 2),
+            "date": ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)[:10],
+            "open": round(float(open_value), 4),
+            "high": round(float(high_value), 4),
+            "low": round(float(low_value), 4),
+            "close": round(float(close_value), 4),
+            "volume": round(float(volume_value or 0), 2),
         }
-        for _, row in df.iterrows()
+        for (ts, open_value, high_value, low_value, close_value), volume_value
+        in zip(
+            df[["timestamps", "open", "high", "low", "close"]].itertuples(index=False, name=None),
+            volume_values,
+        )
     ]
 
     ewma_volatility = helpers["ewma_vol"](df["close"])
@@ -420,6 +441,7 @@ def engine_forecast(
     pred_len: int = 5,
     apply_price_limit: bool = True,
     fallback_reason: str = "Kronos 模型依赖缺失（未安装 requirements-ml）。",
+    preset_df: Optional[pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """
     Tier 2 引擎预测：KLinePredictor v3.0 信号 + 基准/乐观/悲观三情景外推。
@@ -434,7 +456,7 @@ def engine_forecast(
         return {"success": False, "stock_code": stock_code, "error": str(exc)}
 
     try:
-        df, data_source, stock_name = _prepare_inputs(stock_code, lookback, helpers)
+        df, data_source, stock_name = _prepare_inputs(stock_code, lookback, helpers, preset_df=preset_df)
         if df is None or df.empty:
             return {
                 "success": False,
@@ -672,11 +694,13 @@ def deterministic_forecast(
     pred_len: int = 5,
     apply_price_limit: bool = True,
     fallback_reason: str = "Kronos 模型依赖缺失（未安装 requirements-ml）。",
+    preset_df: Optional[pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """
     按 Tier 2（引擎）→ Tier 3（兜底）顺序自动降级，返回与 Kronos 对齐的 dict。
 
-    两层均失败时返回引擎层的错误信息（更明确）。
+    两层均失败时返回引擎层的错误信息（更明确）。``preset_df`` 仅在引擎层生效
+    （兜底层只取 20–120 根，不需要批量预取的数据）。
     """
     result = engine_forecast(
         stock_code=stock_code,
@@ -684,6 +708,7 @@ def deterministic_forecast(
         pred_len=pred_len,
         apply_price_limit=apply_price_limit,
         fallback_reason=fallback_reason,
+        preset_df=preset_df,
     )
     if result.get("success"):
         return result

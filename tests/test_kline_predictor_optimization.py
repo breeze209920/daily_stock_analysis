@@ -36,6 +36,24 @@ def _generate_synthetic_kline(trend: str = "up", days: int = 60, last_drop: floa
     return df
 
 
+def test_indicators_are_reused_between_signal_and_paths():
+    """evaluate_signal（ndarray 路径）与 project_paths（整帧路径）共用同一份指标计算。"""
+    predictor = KLinePredictor()
+    df = _generate_synthetic_kline(trend="up", days=60)
+
+    predictor.evaluate_signal(df)
+    first = predictor._indicator_cache[3]
+    predictor.project_paths(df, pred_len=5)
+
+    # 同一帧：project_paths 内部再次取指标时命中缓存（对象身份不变 = 没有重算）
+    assert predictor._indicator_cache[3] is first
+
+    # 换一帧必须重新计算（缓存不能串味）
+    other = _generate_synthetic_kline(trend="down", days=60)
+    predictor.evaluate_signal(other)
+    assert predictor._indicator_cache[3] is not first
+
+
 def test_heavy_bear_dump_veto_on_big_drop():
     """测试：高位单日放量大阴线 (-7.5%) 触发一票否决与评分压制"""
     predictor = KLinePredictor()

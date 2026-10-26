@@ -100,7 +100,7 @@ function StockAutocompleteInner({
   placeholder = '输入股票代码或名称',
   className,
 }: StockAutocompleteProps) {
-  const { index, loading, fallback, ensureUsLoaded } = useStockIndex();
+  const { index, loading, fallback, ensureCoreLoaded, ensureUsLoaded } = useStockIndex();
   const {
     // query,
     setQuery,
@@ -237,7 +237,9 @@ function StockAutocompleteInner({
   };
 
   // Fallback mode: use normal input
-  if (fallback || loading || runtimeFallback) {
+  // 注意：加载中不切降级输入框——切组件会把焦点丢掉，用户刚点进来还没打字就被换掉。
+  // 加载期间输入框照常可用（可直接输代码回车提交），右侧转圈提示索引还在拉。
+  if (fallback || runtimeFallback) {
     return (
       <FallbackInput
         value={value}
@@ -261,7 +263,9 @@ function StockAutocompleteInner({
         onCompositionStart={handleCompositionStart}
         onCompositionEnd={handleCompositionEnd}
         onFocus={() => {
-          // 美股占索引大头（约 376KB gzip），首次聚焦时才拉，避免首屏就付整包
+          // 核心索引 + 美股分片都不随首屏加载：合计约 960KB gzip，
+          // 慢链路下要几十秒，会把首屏和鉴权请求一起拖死，首次聚焦时才拉。
+          ensureCoreLoaded?.();
           ensureUsLoaded?.();
           if (isOpen) {
             updateDropdownPosition();

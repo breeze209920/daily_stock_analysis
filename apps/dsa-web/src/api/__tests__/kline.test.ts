@@ -110,7 +110,7 @@ describe('klineApi', () => {
     expect(result.marketPhase).toBe('intraday');
   });
 
-  it('fetches realtime quotes in chunks of 20 and merges items', async () => {
+  it('fetches realtime quotes in chunks of 100 in parallel and merges items', async () => {
     post
       .mockResolvedValueOnce({
         data: {
@@ -124,29 +124,30 @@ describe('klineApi', () => {
       })
       .mockResolvedValueOnce({
         data: {
-          items: [{ stock_code: '600003', change_pct: 3.0 }],
+          items: [{ stock_code: '600101', change_pct: 3.0 }],
           total: 1,
           fetched_at: '2026-08-04T10:00:01Z',
         },
       });
 
-    const codes = Array.from({ length: 25 }, (_, i) => `600${String(i + 1).padStart(3, '0')}`);
+    const codes = Array.from({ length: 120 }, (_, i) => `60${String(i + 1).padStart(4, '0')}`);
     const result = await klineApi.getRealtimeQuotesBatch(codes);
 
+    // 后端单次上限 100 只：120 只应并行发 2 个分片，而不是按旧实现 6 个「20 只」串行请求
     expect(post).toHaveBeenCalledTimes(2);
-    expect(post).toHaveBeenNthCalledWith(1, '/api/v1/realtime/quotes', codes.slice(0, 20), {
+    expect(post).toHaveBeenNthCalledWith(1, '/api/v1/realtime/quotes', codes.slice(0, 100), {
       timeout: 30_000,
       silent: true,
     });
-    expect(post).toHaveBeenNthCalledWith(2, '/api/v1/realtime/quotes', codes.slice(20), {
+    expect(post).toHaveBeenNthCalledWith(2, '/api/v1/realtime/quotes', codes.slice(100), {
       timeout: 30_000,
       silent: true,
     });
     expect(result.total).toBe(3);
     expect(result.items[0].stockCode).toBe('600001');
     expect(result.items[1].changePct).toBe(2.0);
-    expect(result.items[2].stockCode).toBe('600003');
-    expect(result.fetchedAt).toBe('2026-08-04T10:00:01Z');
+    expect(result.items[2].stockCode).toBe('600101');
+    expect(result.fetchedAt).toBe('2026-08-04T10:00:00Z');
   });
 
   it('handles empty code list without calling the api', async () => {

@@ -4,6 +4,7 @@ import { BellRing, Info, VolumeX, X } from 'lucide-react';
 
 import { alertsApi } from '../../api/alerts';
 import type { AlertTriggerItem } from '../../types/alerts';
+import { pollIntervalMs } from '../../utils/realtime';
 import { Button } from '../common/Button';
 
 /** 轮询间隔：后台 worker 本身按分钟级评测，这里 20 秒拉一次足够「及时」又不打扰服务。 */
@@ -65,7 +66,9 @@ const fmtTime = (value?: string | null): string => {
  *   - 页面隐藏时不打扰；同屏最多 MAX_STACK 条，单条 30 秒自动收起；
  *   - 可一键「静音 30 分钟」，静音期间仍推进游标，恢复后不会补弹旧提醒。
  */
-export const PriceAlertWatcher: React.FC<{ pollMs?: number }> = ({ pollMs = DEFAULT_POLL_MS }) => {
+export const PriceAlertWatcher: React.FC<{ pollMs?: number }> = ({ pollMs }) => {
+  // 显式传入的节奏（含测试）原样使用；默认节奏按盘中/收盘后自适应
+  const resolvedPollMs = pollMs ?? pollIntervalMs(DEFAULT_POLL_MS, 60_000);
   const [queue, setQueue] = useState<AlertTriggerItem[]>([]);
   const [muted, setMuted] = useState<boolean>(() => readNumber(MUTE_KEY) > Date.now());
   const lastIdRef = useRef<number>(readNumber(SEEN_KEY));
@@ -108,14 +111,20 @@ export const PriceAlertWatcher: React.FC<{ pollMs?: number }> = ({ pollMs = DEFA
     };
 
     void poll();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void poll();
-    }, pollMs);
+    // 页面隐藏时跳过本轮，但计时继续顺延（隐藏页面不发请求）
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        if (!document.hidden) void poll();
+        schedule();
+      }, resolvedPollMs);
+    };
+    schedule();
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      if (timer) window.clearTimeout(timer);
     };
-  }, [pollMs, push]);
+  }, [resolvedPollMs, push]);
 
   useEffect(() => {
     if (!queue.length) return;

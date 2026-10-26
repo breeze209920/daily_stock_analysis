@@ -46,7 +46,7 @@ class StockNewsCollector(BaseCollector):
     async def collect(self) -> Dict[str, Any]:
         """
         执行采集
-        
+
         流程:
         0. 检查今日是否已同步，避免重复采集
         1. 初始化 AKShare (按需)
@@ -55,7 +55,6 @@ class StockNewsCollector(BaseCollector):
         4. 保存到数据库
         5. 记录同步日期
         """
-        return {"count": 0, "message": "skip"}
         today = datetime.now().strftime("%Y%m%d")
 
         # ==================== 0. 检查是否已同步 ====================
@@ -136,6 +135,15 @@ class StockNewsCollector(BaseCollector):
                     symbol=symbol,
                     limit=limit_per_stock,
                 )
+                if not news:
+                    # 2026-10-24：上游 `get_stock_news` 在线上长期返回 0（数据源不可用），
+                    # 因此补一条东财搜索接口直连；它比 data_source_manager 少一层封装，
+                    # 也不依赖 tushare token。
+                    news = await asyncio.to_thread(
+                        self._fetch_stock_news_eastmoney,
+                        symbol,
+                        limit_per_stock,
+                    )
                 if news:
                     for item in news:
                         item["ts_code"] = symbol
@@ -151,6 +159,73 @@ class StockNewsCollector(BaseCollector):
             "success_count": success_count,
             "error_count": error_count,
         }
+
+    @staticmethod
+    def _fetch_stock_news_eastmoney(symbol: str, limit: int = 10) -> List[Dict[str, Any]]:
+        """东财个股新闻搜索接口（akshare `stock_news_em` 的同源实现）。
+
+        为什么不用 akshare：服务器上 `ak.stock_news_em` 在 pandas 新版下会抛
+        `Invalid regular expression: invalid escape sequence: \\u`（它内部对 HTML
+        做 re.sub），整只股票直接失败。这里只取 JSONP 里的结构化字段，不做正则清洗。
+        """
+        import json
+        import re
+
+        import httpx
+
+        code = str(symbol or "").strip().split(".")[0]
+        if not code:
+            return []
+        payload = {
+            "uid": "",
+            "keyword": code,
+            "type": ["cmsArticleWebOld"],
+            "client": "web",
+            "clientType": "web",
+            "clientVersion": "curr",
+            "param": {
+                "cmsArticleWebOld": {
+                    "searchScope": "default",
+                    "sort": "default",
+                    "pageIndex": 1,
+                    "pageSize": max(1, min(int(limit or 10), 30)),
+                    "preTag": "",
+                    "postTag": "",
+                }
+            },
+        }
+        try:
+            response = httpx.get(
+                "https://search-api-web.eastmoney.com/search/jsonp",
+                params={"cb": "cb", "param": json.dumps(payload, ensure_ascii=False)},
+                headers={"User-Agent": "Mozilla/5.0", "Referer": "https://so.eastmoney.com/"},
+                timeout=8.0,
+            )
+            response.raise_for_status()
+            text = response.text.strip()
+            start, end = text.find("("), text.rfind(")")
+            if start < 0 or end <= start:
+                return []
+            data = json.loads(text[start + 1:end])
+            rows = ((data.get("result") or {}).get("cmsArticleWebOld")) or []
+        except Exception:
+            return []
+
+        news: List[Dict[str, Any]] = []
+        for row in rows:
+            title = re.sub(r"<[^>]+>", "", str(row.get("title") or "")).strip()
+            if not title:
+                continue
+            news.append(
+                {
+                    "title": title,
+                    "content": re.sub(r"<[^>]+>", "", str(row.get("content") or "")).strip()[:500],
+                    "url": str(row.get("url") or "").strip(),
+                    "datetime": re.sub(r"[^0-9]", "", str(row.get("date") or ""))[:14],
+                    "source": "eastmoney_search",
+                }
+            )
+        return news
 
     async def _get_limit_stocks(self, trade_date: str) -> List[str]:
         """

@@ -65,14 +65,28 @@ tail -f /var/log/dsa-deploy.log     # 在服务器上
 ## 前端：构建后上传
 
 ```bash
-python scripts/deploy_frontend.py                # 构建 + 部署
-python scripts/deploy_frontend.py --skip-build   # 用现有 static/ 直接部署
-python scripts/deploy_frontend.py --rollback     # 回滚到最近一次备份
+python scripts/deploy_frontend.py                    # 构建 + 部署
+python scripts/deploy_frontend.py --skip-build       # 复用现有 static-stage/ 直接部署
+python scripts/deploy_frontend.py --check-only       # 只做保新核对，不连服务器、不改动
+python scripts/deploy_frontend.py --force            # 确认覆盖服务器侧更新检查
+python scripts/deploy_frontend.py --rollback         # 回滚到最近一次备份
 ```
 
-服务器侧刻意做成「先校验、后替换」：包先解到 `.static_new`，确认 `index.html`、`stocks.index.json` 与首页引用的 `assets/*` 齐备，才把 `static/` 整体换掉。替换前备份到 `/root/dsa_static_backup/`（保留最近 5 份，`--rollback` 取最新一份）。
+部署前会先做「保新核对」：`static-stage/index.html` 的构建时间必须不早于 `apps/dsa-web` 源码最新 mtime（`__tests__`、`node_modules`、`dist` 不计入），并校验首页入口 chunk 存在。构建过期会直接拒绝——2026-10-26 就是 `--skip-build` 复用旧 `static-stage/` 把旧包推上了线。确认要发布旧构建时才加 `--force`。
 
-`static/` 的地址由 `apps/dsa-web/vite.config.ts` 的 `outDir` 决定（仓库根 `static/`），`public/` 下的 `stocks.index.json`、`vite.svg` 会在构建时自动带上。
+服务器侧刻意做成「先校验、后替换」：包先解到 `.static_new`，确认 `index.html`、`stocks.index.json` 与首页引用的 `assets/*` 齐备，才把 `static/` 整体换掉。替换前备份到 `/root/dsa_static_backup/`（`DSA_KEEP_BACKUPS` 默认 0，即不留历史备份；`--rollback` 需要先把它调到 ≥1）。
+
+构建产物目录由 `apps/dsa-web/vite.config.ts` 的 `outDir` 决定（仓库根 `static-stage/`），`public/` 下的 `stocks.index.json`、`vite.svg` 会在构建时自动带上。
+
+## 部署快照刷新（防回退）
+
+`data/deploy_snapshot/` 是 `scripts/check_pool_ledgers.py --auto-heal`（cron 每 30 分钟）的恢复源。它一旦落后，自愈就等于把线上代码整块回退到快照那天，而且回退后功能标记齐全、巡检显示 `missing=0`，问题完全隐形（2026-10-26 已确认 `src/services/pool_analysis_cache.py` 因此回退到 10-17 版本）。
+
+```bash
+python scripts/check_pool_ledgers.py --refresh-snapshot   # 把当前线上文件刷成快照并重算 MANIFEST
+```
+
+`scripts/deploy_workspace.py` 在部署成功并通过公网校验后会自动执行一次；刷新失败只告警，不阻断已经完成的部署，但需要人工补跑，否则下一次 auto-heal 仍可能回退。
 
 ## 服务器侧关键路径
 
@@ -82,7 +96,7 @@ python scripts/deploy_frontend.py --rollback     # 回滚到最近一次备份
 | `/root/daily_stock_analysis.git` | 裸库，`origin` 的真实位置；钩子在这里 |
 | `/root/daily_stock_analysis/.venv` | 运行时虚拟环境（不入库，检出不动） |
 | `/root/daily_stock_analysis/static` | 前端构建产物（不入库，由前端脚本更新） |
-| `/root/dsa_static_backup/` | 前端回滚点 |
+| `/root/dsa_static_backup/` | 前端回滚点（默认 `DSA_KEEP_BACKUPS=0` 不保留；调大后才会生成） |
 | `/var/log/dsa-deploy.log` | 部署日志 |
 | `dsa-api.service` | 服务单元；`WorkingDirectory` 即应用目录，`EnvironmentFile=.env` |
 
@@ -100,9 +114,32 @@ python scripts/deploy_frontend.py --rollback     # 回滚到最近一次备份
 
 **注意落库目标**：cron 用的 `market_review_service` 写 `MarketReviewAnalysis` 表，也就是 `GET /api/v1/market-review/latest`（开盘前综合研判面板）读的那张表；`main.py --market-review` 走 core `run_market_review()`，只写 `analysis_history`。两者**不可互换**。
 
+### Agent 节点也可以移出 API 进程
+
+API 进程默认会在 lifespan 后台启动 5 个 Agent 节点（`ListenerNode` / `DataSyncNode` / `InferenceNode` / `BacktestNode` / `MCPNode`）。其中 DataSync 的 `EventClusteringTask`（cron `*/30`）会随新闻采集跑 LLM 批量聚类——**LLM 欠费时一轮 100 条 × 4 模型 × 3 重试全部走失败路径，失败日志的脱敏正则与 traceback 同步跑在事件循环线程上，实测把 `/health` 冻结 13~24s**。
+
+把这类节点挪出 API 进程：
+
+```bash
+# 1) API 侧不再启动 DataSync（可写多类名，逗号分隔；留空=全部在 API 进程内）
+echo 'DSA_DISABLED_AGENT_NODES=DataSyncNode' >> /root/daily_stock_analysis/.env
+
+# 2) 独立常驻 DataSync 服务（等价 RPC 端口 50054，两边不能同时监听）
+cp /root/daily_stock_analysis/docker/systemd/dsa-agent-data-sync.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now dsa-agent-data-sync
+systemctl restart dsa-api.service
+```
+
+独立进程靠 Redis 心跳被 `broadcast_by_type` 发现，RPC 调用方无需改配置。事件聚类自身还有一道熔断：连续 `EVENT_CLUSTERING_FAIL_MAX_CONSECUTIVE`（默认 5）条失败即中止本轮，并进入 `EVENT_CLUSTERING_FAIL_COOLDOWN_S`（默认 1800s）冷却期。
+
 ### 数据源回退的熔断与单飞
 
 新浪全市场回退（`ak.stock_zh_a_spot`）失败一次即熔断（`AKSHARE_SINA_SPOT_COOLDOWN_SECONDS`，默认 1800s），且同一时刻只允许一次分页抓取（进程内单飞）。熔断状态落盘到 `data/sina_spot_circuit_breaker.json`，重启后仍记得该源不可用。
+
+实时行情（`data_provider/akshare_fetcher.py`）另有两条约束，改降级链前先看一眼：
+
+- 默认降级链 `em → sina → tencent` 的**每一跳都要过** `get_realtime_circuit_breaker().is_available()`。新浪实时接口被风控时是 403 且要 ~5s 才失败，不过熔断会让每只票都白等一遍（2026-10-25 批量行情 17~22s 的放大器之一）。
+- 东财 `ak.stock_zh_a_spot_em()` 是**全市场**抓取（2 次尝试，可达分钟级），走单飞锁 `_realtime_em_refresh_lock`：抢不到锁的请求立即放弃该源、交给 sina/tencent 的单只接口，不排队等全量结果。空结果只做 30s 负缓存，成功才用 1200s 长缓存。
 
 ### API 服务的内存上限
 

@@ -279,6 +279,9 @@
   --home-title-accent: hsl(247 84% 66%);
   --home-price-up: hsl(0 88% 62%);
   --home-price-down: hsl(149 100% 42%);
+  /* K 线专用红绿：比正文涨跌文字更醒目，仅用于图表蜡烛 / 分时线与 H/L 阈值线 */
+  --kline-up: #ff2d2d;
+  --kline-down: #00e676;
   --home-strategy-buy: hsl(149 100% 42%);
   --home-strategy-secondary: hsl(var(--primary));
   --home-strategy-stop: hsl(346 100% 63%);
@@ -760,7 +763,7 @@ body {
 @layer base {
   body {
     margin: 0;
-    min-width: 320px;
+    min-width: 0;
     min-height: 100dvh;
     background: hsl(var(--background));
     color: hsl(var(--foreground));
@@ -3244,6 +3247,53 @@ textarea {
   0% { background-color: transparent; }
   30% { background-color: hsl(var(--primary) / 0.18); }
   100% { background-color: transparent; }
+}
+
+/* ── Kronos 今日 H/L 阈值卡片闪烁 ─────────────
+   触及：快节奏 + 强描边光晕；接近：慢节奏 + 柔光晕。
+   高位统一红色，低位统一绿色，与页面普通 hover 提示区分。 */
+@keyframes monitorHlHitHigh {
+  0%, 100% {
+    border-color: hsl(var(--danger));
+    box-shadow: 0 0 0 3px hsl(var(--danger) / 0.5), inset 0 0 20px hsl(var(--danger) / 0.24);
+  }
+  50% {
+    border-color: hsl(var(--danger) / 0.28);
+    box-shadow: 0 0 0 0 hsl(var(--danger) / 0), inset 0 0 2px hsl(var(--danger) / 0.04);
+  }
+}
+
+@keyframes monitorHlNearHigh {
+  0%, 100% {
+    border-color: hsl(var(--danger) / 0.85);
+    box-shadow: 0 0 0 1px hsl(var(--danger) / 0.28), inset 0 0 12px hsl(var(--danger) / 0.14);
+  }
+  50% {
+    border-color: hsl(var(--danger) / 0.38);
+    box-shadow: 0 0 0 0 hsl(var(--danger) / 0.02), inset 0 0 1px hsl(var(--danger) / 0.02);
+  }
+}
+
+@keyframes monitorHlHitLow {
+  0%, 100% {
+    border-color: hsl(var(--success));
+    box-shadow: 0 0 0 3px hsl(var(--success) / 0.5), inset 0 0 20px hsl(var(--success) / 0.24);
+  }
+  50% {
+    border-color: hsl(var(--success) / 0.28);
+    box-shadow: 0 0 0 0 hsl(var(--success) / 0), inset 0 0 2px hsl(var(--success) / 0.04);
+  }
+}
+
+@keyframes monitorHlNearLow {
+  0%, 100% {
+    border-color: hsl(var(--success) / 0.85);
+    box-shadow: 0 0 0 1px hsl(var(--success) / 0.28), inset 0 0 12px hsl(var(--success) / 0.14);
+  }
+  50% {
+    border-color: hsl(var(--success) / 0.38);
+    box-shadow: 0 0 0 0 hsl(var(--success) / 0.02), inset 0 0 1px hsl(var(--success) / 0.02);
+  }
 }
 
 /* =========================================

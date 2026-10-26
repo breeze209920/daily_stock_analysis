@@ -1,4 +1,4 @@
-import { renderHook, act } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { useScreenMode } from '../useScreenMode';
 
@@ -35,7 +35,7 @@ describe('useScreenMode Hook', () => {
     expect(result.current.isFullscreenOrMaximized).toBe(true);
   });
 
-  it('应该能响应 resize 事件并动态更新状态', () => {
+  it('应该能响应 resize 事件并动态更新状态', async () => {
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1000 });
     Object.defineProperty(window, 'innerHeight', { writable: true, configurable: true, value: 700 });
     Object.defineProperty(window.screen, 'availWidth', { writable: true, configurable: true, value: 1920 });
@@ -50,6 +50,8 @@ describe('useScreenMode Hook', () => {
       window.dispatchEvent(new Event('resize'));
     });
 
-    expect(result.current.isFullscreenOrMaximized).toBe(true);
+    await waitFor(() => {
+      expect(result.current.isFullscreenOrMaximized).toBe(true);
+    });
   });
 });

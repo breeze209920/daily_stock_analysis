@@ -62,7 +62,10 @@
   outline-offset: 2px;
 }
 
-.ifx-template svg {
+/* 图标类 SVG 的统一描边。注意必须排除数据可视化 SVG（.force-canvas-svg），
+   否则 1.7px 的 stroke 会继承到所有 <text> 上，文字被「填充 + 同色描边」
+   画两遍，12px 中文字看起来就是双重字影、发虚。 */
+.ifx-template svg:not(.force-canvas-svg) {
   width: 16px;
   height: 16px;
   fill: none;

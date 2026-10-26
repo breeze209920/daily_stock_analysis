@@ -12,7 +12,7 @@ describe('SystemControlCenter', () => {
   });
 
   it('does not render the running-task pill here when activeTaskCount > 0', () => {
-    // 2026-10-18：运行中任务胶囊上移到页眉「桌面端」之后，天气卡不再重复显示。
+    // 2026-10-18：运行中任务胶囊上移到页眉快捷操作区之后，天气卡不再重复显示。
     render(<SystemControlCenter activeTaskCount={3} />);
     expect(screen.queryByText('3 任务运行')).not.toBeInTheDocument();
     expect(screen.queryByText('就绪')).not.toBeInTheDocument();

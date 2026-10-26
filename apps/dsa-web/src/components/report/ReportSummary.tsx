@@ -10,10 +10,14 @@ import { ReportDiagnostics } from './ReportDiagnostics';
 import { AnalysisContextSummary } from './AnalysisContextSummary';
 import { MarketReviewReportView } from './MarketReviewReportView';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
-import { PredictionPanel } from '../common/PredictionPanel';
 import { FourPriceDecisionConsole } from './FourPriceDecisionConsole';
 import { buildFourPriceDecision } from '../../utils/fourPriceDecision';
 import { RelatedBoardsSection } from './RelatedBoardsSection';
+
+const PredictionPanel = React.lazy(() =>
+  import('../common/PredictionPanel').then((module) => ({
+    default: module.PredictionPanel,
+  })));
 
 interface ReportSummaryProps {
   data: AnalysisResult | AnalysisReport;
@@ -169,11 +173,12 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
   );
   const { data: fourPriceScoreLookup } = useSWR(
     meta.stockCode && meta.stockCode !== 'MARKET'
-      ? ['report-four-price-score', meta.stockCode]
+      ? ['jiayi-score-stocks', meta.stockCode]
       : null,
     () => jiayiScoreApi.getStocks([meta.stockCode]),
     {
-      refreshInterval: 10 * 60 * 1000,
+      refreshInterval: 5 * 60 * 1000,
+      dedupingInterval: 5 * 60 * 1000,
       revalidateOnFocus: false,
       shouldRetryOnError: false,
     },
@@ -253,7 +258,8 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
       {/* 个股研判 + 走势预测：概览（情绪/建议/趋势/洞察）作为模块首屏嵌进来 */}
       {isStockReport && (
         <div className="space-y-3">
-          <PredictionPanel 
+          <React.Suspense fallback={<div className="h-24 animate-pulse rounded-lg bg-background/60" />}>
+          <PredictionPanel
             stockCode={meta.stockCode} 
             initialData={kronosPrediction}
             onPriceUpdate={handlePriceUpdate}
@@ -284,6 +290,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
               />
             )}
           />
+          </React.Suspense>
         </div>
       )}
 

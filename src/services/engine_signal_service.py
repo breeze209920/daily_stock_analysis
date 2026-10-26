@@ -14,6 +14,7 @@ K线引擎信号批量服务（盯盘/做T卡片）
 
 import concurrent.futures
 import logging
+import os
 import threading
 import time
 from datetime import datetime
@@ -29,6 +30,8 @@ CACHE_MAX_ENTRIES = 500
 DAILY_FETCH_DAYS = 120
 # 批量计算并发度：K线拉取为 I/O 密集（HTTP），适度并发显著降低冷缓存延迟
 BATCH_MAX_WORKERS = 6
+# 单次批量请求的墙钟预算：到点先返回已完成部分，其余标 pending（见 get_signals）。
+BATCH_TIMEOUT_SECONDS = float(os.getenv("STOCK_BATCH_ENRICH_TIMEOUT", "8") or 8)
 
 _ACTION_LABELS = {
     "strong_buy": "强买",
@@ -205,8 +208,39 @@ class EngineSignalService:
         self._get_predictor()
         self._get_medium_predictor()
         workers = min(BATCH_MAX_WORKERS, max(1, len(codes)))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            return list(pool.map(self.get_signal, codes))
+        # 显式 executor + 墙钟预算：到点先返回已完成部分，其余标 pending。
+        # 原先 pool.map 会一直等到最慢的一只，实测可到 35s，占满同步线程槽位。
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+        future_to_code = {executor.submit(self.get_signal, code): code for code in codes}
+        results: Dict[str, Dict[str, Any]] = {}
+        pending_codes = set(codes)
+        try:
+            deadline = time.monotonic() + BATCH_TIMEOUT_SECONDS
+            try:
+                for future in concurrent.futures.as_completed(
+                    future_to_code, timeout=max(0.1, deadline - time.monotonic())
+                ):
+                    code = future_to_code[future]
+                    pending_codes.discard(code)
+                    try:
+                        results[code] = future.result()
+                    except Exception as exc:  # noqa: BLE001 - 单只失败不阻断整批
+                        logger.warning("[EngineSignal] %s 计算失败: %s", code, exc)
+                        results[code] = self._empty_item(code, str(exc))
+            except concurrent.futures.TimeoutError:
+                logger.info(
+                    "[EngineSignal] 批量 %.1fs 预算用尽，先返回已完成 %d/%d，其余标 pending",
+                    BATCH_TIMEOUT_SECONDS,
+                    len(codes) - len(pending_codes),
+                    len(codes),
+                )
+            for code in pending_codes:
+                item = self._empty_item(code, "计算中，稍后自动刷新")
+                item["pending"] = True
+                results[code] = item
+        finally:
+            executor.shutdown(wait=False)
+        return [results.get(code) or self._empty_item(code, "计算失败") for code in codes]
 
     def invalidate(self, code: Optional[str] = None) -> None:
         """清除缓存（code=None 时全清）。"""

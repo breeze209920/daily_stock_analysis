@@ -76,6 +76,7 @@ class ListenerNode(BaseNode):
 
     async def start(self) -> None:
         """启动节点"""
+        await super().start()
         self.logger.info("Starting Listener node...")
 
         # 初始化 Managers
@@ -355,15 +356,24 @@ class ListenerNode(BaseNode):
                 st_count = 0
 
                 for item in limit_data:
-                    ts_code = item.get("ts_code", "")
+                    # 外部数据源可能返回 None / 非 dict 元素，直接 .get 会抛
+                    # `'NoneType' object has no attribute 'get'`，把整批涨跌停价都丢掉。
+                    if not isinstance(item, dict):
+                        filtered_count += 1
+                        continue
+
+                    ts_code = item.get("ts_code") or ""
+                    if not ts_code:
+                        filtered_count += 1
+                        continue
 
                     # 检查是否在数据库中
                     if ts_code not in valid_stocks:
                         filtered_count += 1
                         continue
 
-                    # 检查是否为 ST 股票
-                    stock_name = valid_stocks[ts_code].get("name", "")
+                    # 检查是否为 ST 股票（库内记录同样可能是 None）
+                    stock_name = (valid_stocks.get(ts_code) or {}).get("name", "") or ""
                     if self._is_st_stock(stock_name):
                         st_count += 1
                         continue

@@ -191,6 +191,73 @@ def test_fetch_realtime_quote_cache_serves_second_call(monkeypatch):
     assert len(calls) == 1  # 第二次命中 TTL 缓存
 
 
+def _patch_market_phase(monkeypatch, phase_holder):
+    monkeypatch.setattr(
+        kline_service,
+        "_get_market_phase",
+        lambda code: (phase_holder["phase"], phase_holder["phase"] == "intraday"),
+    )
+
+
+def test_fetch_realtime_quote_reuses_snapshot_after_close(monkeypatch):
+    """休市快照放宽 TTL：盘后同一只票不再每 10s 重打上游（夜间实测的主要 CPU 来源）。"""
+    calls = []
+
+    class FakeMgr:
+        def get_realtime_quote(self, code):
+            calls.append(code)
+            return FakeQuote(code)
+
+    monkeypatch.setattr("data_provider.base.DataFetcherManager", lambda: FakeMgr())
+    # 10s TTL 失效，只剩休市 TTL 生效
+    monkeypatch.setattr(kline_service, "_REALTIME_CACHE_TTL", 0.0)
+    monkeypatch.setattr(kline_service, "_REALTIME_IDLE_CACHE_TTL", 60.0)
+    phase = {"phase": "postmarket"}
+    _patch_market_phase(monkeypatch, phase)
+
+    first = kline_service.fetch_realtime_quote("600001")
+    assert first.is_trading is False
+    second = kline_service.fetch_realtime_quote("600001")
+
+    assert len(calls) == 1  # 第二次命中休市快照
+    assert second is first
+
+    # 切到盘中：放宽窗口必须立刻失效，不能拿盘后价冒充盘中价
+    phase["phase"] = "intraday"
+    intraday_quote = kline_service.fetch_realtime_quote("600001")
+    assert len(calls) == 2
+    assert intraday_quote.is_trading is True
+
+    # 盘中产生的快照（is_trading=True）不再享受休市 TTL
+    phase["phase"] = "postmarket"
+    kline_service.fetch_realtime_quote("600001")
+    assert len(calls) == 3
+
+
+def test_fetch_realtime_quote_idle_ttl_skips_ambiguous_phases(monkeypatch):
+    """盘前集合竞价 / 午间休市不延长 TTL，避免开盘瞬间拿到旧价。"""
+    calls = []
+
+    class FakeMgr:
+        def get_realtime_quote(self, code):
+            calls.append(code)
+            return FakeQuote(code)
+
+    monkeypatch.setattr("data_provider.base.DataFetcherManager", lambda: FakeMgr())
+    monkeypatch.setattr(kline_service, "_REALTIME_CACHE_TTL", 0.0)
+    monkeypatch.setattr(kline_service, "_REALTIME_IDLE_CACHE_TTL", 60.0)
+    phase = {"phase": "premarket"}
+    _patch_market_phase(monkeypatch, phase)
+
+    kline_service.fetch_realtime_quote("600001")
+    kline_service.fetch_realtime_quote("600001")
+    assert len(calls) == 2  # premarket 不在放宽的阶段集合内
+
+    phase["phase"] = "lunch_break"
+    kline_service.fetch_realtime_quote("600001")
+    assert len(calls) == 3
+
+
 def test_is_trading_time_returns_bool():
     assert isinstance(kline_service.is_trading_time(), bool)
 

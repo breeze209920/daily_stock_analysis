@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { isQuoteStale, parseQuoteTime, pickRefreshMs, quoteFreshness, QUOTE_STALE_MS } from '../realtime';
+import {
+  isQuoteStale,
+  isTradingSession,
+  parseQuoteTime,
+  pickRefreshMs,
+  pollIntervalMs,
+  quoteFreshness,
+  QUOTE_STALE_MS,
+  shanghaiNow,
+  wsFallbackIntervalMs,
+} from '../realtime';
 
 const NOW = Date.UTC(2026, 7, 4, 10, 0, 0); // 2026-08-04 10:00:00 UTC
 
@@ -54,5 +64,42 @@ describe('realtime（盯盘实时性工具）', () => {
     expect(pickRefreshMs({ trading: false, collapsed: false, hidden: false })).toBe(15000);
     expect(pickRefreshMs({ trading: true, collapsed: true, hidden: false })).toBe(30000);
     expect(pickRefreshMs({ trading: true, collapsed: false, hidden: true })).toBe(30000);
+  });
+
+  it('isTradingSession：按东八区判断集合竞价/连续竞价/午休/周末', () => {
+    // 2026-10-23 是周五；UTC 01:20 = 上海 09:20（集合竞价）
+    expect(isTradingSession(new Date(Date.UTC(2026, 9, 23, 1, 20)))).toBe(true);
+    // 上海 11:45 午休
+    expect(isTradingSession(new Date(Date.UTC(2026, 9, 23, 3, 45)))).toBe(false);
+    // 上海 14:30 连续竞价
+    expect(isTradingSession(new Date(Date.UTC(2026, 9, 23, 6, 30)))).toBe(true);
+    // 上海 22:00 收盘后
+    expect(isTradingSession(new Date(Date.UTC(2026, 9, 23, 14, 0)))).toBe(false);
+    // 上海周六 10:00
+    expect(isTradingSession(new Date(Date.UTC(2026, 9, 24, 2, 0)))).toBe(false);
+  });
+
+  it('shanghaiNow：浏览器时区不影响东八区换算', () => {
+    const instant = new Date(Date.UTC(2026, 9, 23, 1, 20));
+    // 结果用「本地 getter」读取即上海墙上时间，任意时区下都应为 09:20
+    expect(shanghaiNow(instant).getHours()).toBe(9);
+    expect(shanghaiNow(instant).getMinutes()).toBe(20);
+  });
+
+  it('pollIntervalMs：盘中用活跃间隔，收盘后用空闲间隔', () => {
+    const trading = new Date(Date.UTC(2026, 9, 23, 6, 30)); // 上海 14:30
+    const closed = new Date(Date.UTC(2026, 9, 23, 14, 0)); // 上海 22:00
+    expect(pollIntervalMs(10_000, 60_000, trading)).toBe(10_000);
+    expect(pollIntervalMs(10_000, 60_000, closed)).toBe(60_000);
+  });
+
+  it('wsFallbackIntervalMs：WS 推送新鲜时 HTTP 轮询降级到 30s 以上', () => {
+    const now = Date.UTC(2026, 9, 23, 6, 30);
+    // 5 秒前刚收到推送 → 兜底间隔不低于 30s
+    expect(wsFallbackIntervalMs(3_000, 60_000, now - 5_000, now)).toBe(30_000);
+    // 推送断档 30s → 回到盘中 3s 节奏
+    expect(wsFallbackIntervalMs(3_000, 60_000, now - 30_000, now)).toBe(3_000);
+    // 从未收到推送 → 按交易时段策略
+    expect(wsFallbackIntervalMs(15_000, 60_000, 0, now)).toBe(15_000);
   });
 });

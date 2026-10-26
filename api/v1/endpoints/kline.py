@@ -7,7 +7,7 @@
 职责：
 1. GET /api/v1/analysis/kline/{stock_code} - 多周期 K 线数据（含技术指标分值）
 2. GET /api/v1/realtime/quote/{stock_code}  - 单只实时行情快照
-3. POST /api/v1/realtime/quotes            - 批量实时行情（最多 20 只）
+3. POST /api/v1/realtime/quotes            - 批量实时行情（最多 100 只）
 
 设计原则：
 - 优先使用 akshare/efinance fallback 链（复用现有 DataFetcherManager）
@@ -21,7 +21,7 @@ import math
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path as FilePath
-from threading import RLock, Thread
+from threading import Event, RLock, Thread
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -580,10 +580,26 @@ def _fetch_tencent_minute_bars(stock_code: str, period: str) -> Tuple[Optional[p
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
 
     if period == "1min":
-        # 分时：逐分钟 price / 累计成交量 / 累计成交额
-        url = f"https://web.ifzq.gtimg.cn/appstock/app/minute/query?code={symbol}"
-        payload = requests.get(url, timeout=8.0, headers=headers).json()
-        node = payload.get("data", {}).get(symbol, {}).get("data")
+        # 分时：逐分钟 price / 累计成交量 / 累计成交额。
+        # 坑：`web.ifzq.gtimg.cn` 在部分机房被腾讯 WAF 拦截（返回 501 HTML 而非 JSON），
+        # 裸域 `ifzq.gtimg.cn` 仍可用。先试裸域，再回退带 web 的域名；两者都拿到非 JSON
+        # 时按失败处理，交给上层换源，避免整条分钟线链路被单点卡死。
+        node = None
+        for host in ("ifzq.gtimg.cn", "web.ifzq.gtimg.cn"):
+            try:
+                response = requests.get(
+                    f"https://{host}/appstock/app/minute/query?code={symbol}",
+                    timeout=8.0,
+                    headers=headers,
+                )
+                payload = response.json()
+            except Exception as exc:  # noqa: BLE001 - 换源继续尝试
+                logger.debug("[KLine] 腾讯分时通道失败 %s %s: %s", host, symbol, exc)
+                continue
+            candidate = payload.get("data", {}).get(symbol, {}).get("data")
+            if candidate and candidate.get("data"):
+                node = candidate
+                break
         if not node or not node.get("data"):
             return None, "error"
         day = str(node.get("date", "")).strip()
@@ -817,6 +833,48 @@ def _fetch_chip_data(stock_code: str) -> Optional[ChipDistributionInfo]:
 # GET /api/v1/analysis/kline/{stock_code}
 # ────────────────────────────────────────────────────────────────────────────
 
+# 同一 (code, period) 的缓存 miss 只允许一个请求打上游。
+# 首屏会并发请求同一只票的 K 线（个股栏卡片、T+0 矩阵、K 线抽屉），
+# 以前每次 miss 各打一次上游（3~20s），24 个线程槽位很快被占满，
+# 势力图/资讯/诊断等面板请求只能排队，表现就是「中控台整体卡住、数据过期」。
+_kline_inflight: Dict[str, Event] = {}
+_kline_inflight_lock = RLock()
+_KLINE_INFLIGHT_WAIT_SECONDS = 30.0
+
+
+def _fetch_bars_single_flight(code: str, period: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
+    """拉取并缓存某个周期的 K 线；并发同 key 时只有一个请求真正打上游。"""
+    cache_key = f"kline:{code}:{period}"
+    with _kline_inflight_lock:
+        event = _kline_inflight.get(cache_key)
+        is_leader = event is None
+        if is_leader:
+            event = Event()
+            _kline_inflight[cache_key] = event
+
+    if not is_leader:
+        # 跟随者等领导者把结果写进缓存；超时还没等到就自己回一次缓存（通常为空）
+        event.wait(timeout=_KLINE_INFLIGHT_WAIT_SECONDS)
+        cached = _cache_get(cache_key)
+        return cached, ("cache" if cached is not None else "error")
+
+    try:
+        if period == "day":
+            df, source = _fetch_daily_bars(code, days)
+        elif period in ("week", "month"):
+            df, source = _fetch_week_month_bars(code, period, days)
+        else:
+            df, source = _fetch_minute_bars(code, period, days)
+        if df is not None and not df.empty:
+            df = _enrich_df_with_indicators(df)
+            _cache_set(cache_key, df)
+        return df, source
+    finally:
+        with _kline_inflight_lock:
+            _kline_inflight.pop(cache_key, None)
+        event.set()
+
+
 @router.get(
     "/kline/{stock_code}",
     response_model=MultiPeriodKLineResponse,
@@ -890,16 +948,8 @@ def get_multi_period_kline(
                     df = _enrich_df_with_indicators(df)
                     _schedule_fast_daily_refresh(code, days)
             if df is None or df.empty:
-                if period in ("day",):
-                    df, source = _fetch_daily_bars(code, days)
-                elif period in ("week", "month"):
-                    df, source = _fetch_week_month_bars(code, period, days)
-                else:
-                    df, source = _fetch_minute_bars(code, period, days)
-
-                if df is not None and not df.empty:
-                    df = _enrich_df_with_indicators(df)
-                    _cache_set(cache_key, df)
+                # 并发同 key 只让一个请求打上游，避免首屏 K 线风暴占满线程池
+                df, source = _fetch_bars_single_flight(code, period, days)
 
         if df is None or df.empty:
             period_results.append(KLinePeriodData(
@@ -1042,7 +1092,7 @@ def get_realtime_quote(
     "/realtime/quotes",
     response_model=RealtimeQuoteResponse,
     summary="批量获取实时行情",
-    description="批量获取多只股票实时行情，最多 20 只。使用异步线程池优化并发吞吐。",
+    description="批量获取多只股票实时行情，最多 100 只。使用异步线程池优化并发吞吐。",
     tags=["Realtime"],
 )
 async def get_realtime_quotes_batch(

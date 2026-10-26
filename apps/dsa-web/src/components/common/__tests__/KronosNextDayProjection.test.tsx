@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { JiayiLiveMonitorItem } from '../../../api/jiayiScore';
@@ -76,6 +76,36 @@ const baseSummary = {
  * 任一不满足都不渲染 —— 因此下面的用例里"不展示"占三例，它们防的是误报与空提示。
  */
 describe('KronosNextDayProjection 高波动提示', () => {
+  it('把「固定预测生成后不变」放在最高/最低卡片内', () => {
+    render(<KronosNextDayProjection summary={baseSummary} />);
+
+    const range = screen.getByTestId('kronos-fixed-range');
+    expect(within(range).getByTestId('kronos-fixed-immutable')).toHaveTextContent('固定预测生成后不变');
+  });
+
+  it('固定预测涨跌幅只使用目标日预测开盘作为基准', () => {
+    render(
+      <KronosNextDayProjection
+        summary={{
+          ...baseSummary,
+          nextDayModelRawOpen: 48.3,
+          nextDayModelRawClose: 48.6,
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId('kronos-fused-open-pct')).toHaveTextContent('0.00%');
+    expect(screen.getByTestId('kronos-fused-high-pct')).toHaveTextContent('+3.78%');
+    expect(screen.getByTestId('kronos-fused-low-pct')).toHaveTextContent('-0.72%');
+    expect(screen.getByTestId('kronos-fused-close-pct')).toHaveTextContent('+0.74%');
+    expect(screen.getByTestId('kronos-model-raw-close')).toHaveTextContent('+0.62%');
+
+    // 前收盘和旧口径涨跌幅不得再进入固定预测卡片。
+    expect(screen.queryByText('较前收盘')).not.toBeInTheDocument();
+    expect(screen.queryByText('-1.06%')).not.toBeInTheDocument();
+    expect(screen.queryByText('-0.33%')).not.toBeInTheDocument();
+  });
+
   it('nextDayRangeRisk=high 时展示「波动超出模型区间」，并带上两个振幅与倍数', () => {
     render(
       <KronosNextDayProjection
@@ -259,12 +289,16 @@ describe('KronosNextDayProjection 收盘前拦截下一交易日预测', () => {
     expect(block.textContent).toContain('Kronos 面板');
     // 显式标出预测日（=今天），避免用户把它与「数据截至（锚点）」混淆成前一日的预测
     expect(screen.getByTestId('kronos-today-target-date')).toHaveTextContent('2026-10-14（周三）');
-    // 四价全部展示（相对前收盘 9.03 计算涨跌）
+    // 四价全部展示；涨跌幅只使用本交易日预测开盘 9.11 作为基准
     expect(screen.getByText('9.11')).toBeInTheDocument();
     expect(screen.getByText('9.30')).toBeInTheDocument();
     expect(screen.getByText('8.95')).toBeInTheDocument();
     expect(screen.getByText('8.99')).toBeInTheDocument();
-    expect(screen.getByText('9.03')).toBeInTheDocument();
+    expect(screen.getByTestId('kronos-today-开盘-pct')).toHaveTextContent('0.00%');
+    expect(screen.getByTestId('kronos-today-最高-pct')).toHaveTextContent('+2.09%');
+    expect(screen.getByTestId('kronos-today-最低-pct')).toHaveTextContent('-1.76%');
+    expect(screen.getByTestId('kronos-today-收盘-pct')).toHaveTextContent('-1.32%');
+    expect(screen.queryByText('较前收盘')).not.toBeInTheDocument();
 
     // 仍然不得出现「下一交易日」口径与次日预测日
     expect(screen.queryByText('下一交易日')).not.toBeInTheDocument();

@@ -104,7 +104,7 @@ describe('ConsoleTabBar', () => {
         tabs={TABS}
         activeId="sector"
         onChange={onChange}
-        trailing={<button type="button" data-testid="trailing-action">桌面端</button>}
+        trailing={<button type="button" data-testid="trailing-action">快捷操作</button>}
       />,
     );
 

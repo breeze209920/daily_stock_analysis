@@ -153,14 +153,14 @@ export const NewStockReviewDrawer: React.FC<NewStockReviewDrawerProps> = ({
           </div>
 
           {decision === 'correct' ? (
-            <label className="flex flex-col gap-1 text-xs text-secondary-text">
+            <label className="flex min-w-0 w-full flex-col gap-1 text-xs text-secondary-text">
               <span>修正后的上市日</span>
               <input
                 type="date"
                 value={listingDate}
                 onChange={(event) => setListingDate(event.target.value)}
                 aria-label="修正后的上市日"
-                className="h-10 rounded-xl border border-border/60 bg-transparent px-3 text-sm text-foreground focus:outline-none"
+                className="h-10 min-w-0 w-full max-w-full rounded-xl border border-border/60 bg-transparent px-3 text-sm text-foreground focus:outline-none"
               />
             </label>
           ) : null}

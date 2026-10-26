@@ -98,6 +98,8 @@ def serialize_order(row: SimOrder, *, reverted: bool = False) -> dict[str, Any]:
         "quantity": float(row.quantity or 0.0),
         "limit_price": to_float(row.limit_price),
         "reference_price": to_float(row.reference_price),
+        "effective_date": str(row.effective_date or ""),
+        "reference_source": str(row.reference_source or ""),
         "quantity_filled": float(row.quantity_filled or 0.0),
         "avg_fill_price": to_float(row.avg_fill_price),
         "fee": to_float(row.fee),
@@ -290,6 +292,7 @@ class SimOrderService:
         quantity: Any,
         order_type: str = "market",
         limit_price: Any = 0,
+        effective_date: str = "",
         source: str = "manual",
         strategy_id: Optional[int] = None,
         reason: str = "",
@@ -306,6 +309,16 @@ class SimOrderService:
         qty = float(quantity or 0)
         if qty <= 0:
             raise SimOrderError("invalid_quantity", "委托数量必须大于 0")
+
+        effective = str(effective_date or "").strip()
+        if effective:
+            try:
+                effective = date.fromisoformat(effective).isoformat()
+            except ValueError as exc:
+                raise SimOrderError(
+                    "invalid_effective_date",
+                    "预测委托的生效日期必须是 YYYY-MM-DD",
+                ) from exc
 
         code = str(symbol or "").strip()
         if not code:
@@ -337,6 +350,8 @@ class SimOrderService:
                 quantity=qty,
                 limit_price=limit,
                 reference_price=to_money(price),
+                effective_date=effective,
+                reference_source=str(reference.get("source") or ""),
                 status="pending",
                 # auto=自动操盘 / manual=人工 / follow=跟随清单（三者共用同一撮合链路）
                 source=source if source in {"auto", "manual", "follow"} else "manual",
@@ -556,9 +571,10 @@ class SimOrderService:
         filled: list[dict[str, Any]] = []
         with self._database.transaction(immediate=True) as session:
             account = self._require_account(session, account_id=account_id, user_id=user_id)
-            if roll_t_plus_one(session, account):
-                # 新交易日的第一轮撮合：清掉上一日未成交的自动买单（挂单不跨日）
-                self._expire_stale_buy_orders(session, account)
+            roll_t_plus_one(session, account)
+            # 不只在日切首轮清理：服务重启、时钟漂移或补偿轮询时也必须执行同一约束。
+            self._expire_stale_buy_orders(session, account)
+            session.flush()
             orders = list(
                 session.scalars(
                     select(SimOrder).where(
@@ -634,12 +650,19 @@ class SimOrderService:
         session,
         account: SimAccount,
         order: SimOrder,
-        reference: dict[str, float],
+        reference: dict[str, Any],
     ) -> None:
         ref_price = float(reference.get("price") or 0.0)
         if ref_price <= 0:
             order.status = "pending"
             order.error_message = "行情不可用，待重试"
+            return
+
+        order.reference_source = str(reference.get("source") or "")
+        window_block = self._execution_window_block(order, reference)
+        if window_block is not None:
+            order.status = "pending"
+            order.error_message = window_block
             return
 
         fill_price = self._resolve_fill_price(order, ref_price)
@@ -671,6 +694,37 @@ class SimOrderService:
 
         self._apply_fill(session, account, order, fill_price)
 
+    @staticmethod
+    def _execution_window_block(
+        order: SimOrder, reference: dict[str, Any], *, today: Optional[date] = None
+    ) -> Optional[str]:
+        """Reject after-the-fact daily bars and orders outside their target session."""
+        source = str(reference.get("source") or "").strip().lower()
+        if source in {"daily", "unavailable"}:
+            return f"参考数据为 {source}，不能作为实时成交价"
+        if reference.get("is_stale") is True:
+            return "实时行情已过期，拒绝按旧价成交"
+        if reference.get("market_open") is False:
+            return "当前不在连续交易时段，订单保留待盘中撮合"
+
+        effective = str(order.effective_date or "").strip()
+        if effective:
+            current = today
+            if current is None:
+                try:
+                    current = date.fromisoformat(str(reference.get("bar_date") or "")[:10])
+                except ValueError:
+                    current = date.today()
+            try:
+                target = date.fromisoformat(effective)
+            except ValueError:
+                return f"生效日期无效：{effective}"
+            if current < target:
+                return f"尚未到预测目标交易日 {effective}"
+            if current > target:
+                return f"预测目标交易日 {effective} 已过，不能补成交"
+        return None
+
     def _expire_stale_buy_orders(self, session, account: SimAccount) -> int:
         """日切时作废「上一交易日及更早」未成交的自动买单（挂单不跨日）。
 
@@ -685,14 +739,19 @@ class SimOrderService:
                 select(SimOrder).where(
                     SimOrder.account_id == int(account.id),
                     SimOrder.side == "buy",
-                    SimOrder.source == "auto",
+                    SimOrder.source.in_(("auto", "follow")),
                     SimOrder.status.in_(("pending", "partially_filled")),
                 )
             ).all()
         )
         for order in rows:
-            created = order.created_at or utcnow_naive()
-            if created.date().isoformat() >= today:
+            basis = str(order.effective_date or "").strip()
+            if basis:
+                target_day = basis
+            else:
+                created = order.created_at or utcnow_naive()
+                target_day = created.date().isoformat()
+            if target_day >= today:
                 continue
             order.status = "cancelled"
             order.error_message = "当日未成交，日终失效（自动买单不跨日）"

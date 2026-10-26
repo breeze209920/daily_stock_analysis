@@ -17,7 +17,7 @@ import pytest
 from src.sim_trading.accounts import SimAccountService, get_account_row
 from src.sim_trading.database import SimTradingDatabase
 from src.sim_trading.follow_plans import FollowPlanService, build_preset
-from src.sim_trading.models import SimPosition
+from src.sim_trading.models import SimFollowPlan, SimPosition
 
 _os.environ.setdefault("QUANT_REQUIRE_PREDICTED_UP", "false")
 
@@ -31,6 +31,7 @@ class _Quote:
         self.high = 9.30
         self.low = 8.80
         self.volume = 1_000_000.0
+        self.bar_date = date.today().isoformat()
 
     def as_reference(self) -> dict[str, float]:
         return {
@@ -39,6 +40,7 @@ class _Quote:
             "high": self.high,
             "low": self.low,
             "volume": self.volume,
+            "bar_date": self.bar_date,
         }
 
 
@@ -50,6 +52,7 @@ CANDIDATE = {
     "pred_low": 8.85,
     "pred_high": 9.40,
     "pred_source": "panel",
+    "pred_target_date": date.today().isoformat(),
     "score": 88.5,
     "entry_score": 72.0,
     "entry_label": "低位承接",
@@ -113,6 +116,10 @@ def env(tmp_path, monkeypatch):
             "trade_date": "2026-10-12",
             "data_source": "market_quant",
         },
+    )
+    monkeypatch.setattr(
+        "src.sim_trading.follow_plans._buy_target_date",
+        lambda *args, **kwargs: date.today().isoformat(),
     )
     service = FollowPlanService(database=database)
     yield {
@@ -178,10 +185,12 @@ def test_follow_places_limit_buy_and_freezes_the_preset(env):
     assert order["side"] == "buy" and order["order_type"] == "limit"
     assert order["source"] == "follow"
     assert order["limit_price"] == 8.89
+    assert order["effective_date"] == date.today().isoformat()
     assert order["status"] == "pending"          # 现价 9.00 未触及买入价
     plan = result["plan"]
     assert plan["status"] == "following"
     assert plan["preset"]["buy_price"] == 8.89   # 冻结的预设参数可事后核对
+    assert plan["preset"]["pred_target_date"] == date.today().isoformat()
     assert plan["preset"]["risk"]
 
     # 重复跟随同一目标日被拦下（避免同一天重复建仓）
@@ -212,11 +221,17 @@ def test_buy_fill_then_next_day_auto_sell_closes_the_plan(env):
         account.last_roll_date = "2000-01-01"
         position = session.query(SimPosition).filter_by(account_id=account_id).one()
         position.available_quantity = float(position.quantity)
+        plan = session.query(SimFollowPlan).filter_by(account_id=account_id, user_id=7).one()
+        plan.sell_target_date = "2099-01-01"
+    quote.bar_date = "2099-01-01"
 
     service.sweep(account_id=account_id, user_id=7, settle=True, today=date(2099, 1, 1))
     row = service._followed_rows(account_id=account_id, user_id=7)[0]
     assert row.status == "selling" and row.sell_order_id
     assert float(row.sell_price) == 9.21
+    sell_orders = service._orders.list_orders(account_id=account_id, user_id=7)
+    sell_order = next(item for item in sell_orders if item["id"] == row.sell_order_id)
+    assert sell_order["effective_date"] == row.sell_target_date
 
     quote.price = 9.50
     service.sweep(account_id=account_id, user_id=7, settle=True, today=date(2099, 1, 1))

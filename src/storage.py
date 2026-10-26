@@ -21,6 +21,7 @@ import time
 from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 
 import pandas as pd
@@ -4127,6 +4128,38 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
 
             return list(results), total
 
+    # SQLite 单条语句的绑定变量上限是 999；线上个股栏一次会带 1500+ 个代码变体，
+    # 直接 in_() 会抛 "too many SQL variables"。按 500 一批分片统计后合并计数。
+    _COUNT_CODES_BATCH = 500
+
+    def count_analysis_history_by_codes(self, codes: List[str]) -> Dict[str, int]:
+        """批量统计各 code（含变体）的历史记录条数。
+
+        ``/history/stocks`` 原先对每只股票各跑一次 ``get_analysis_history_paginated``
+        只为拿总数（每只 2 条 SQL + 一次会话），200 只就是数百次查询，把首页个股栏
+        拖到 10s 级。改成一次 GROUP BY 后由调用方按股票累加变体条数。
+        """
+        from sqlalchemy import func
+
+        cleaned = sorted({str(code).strip() for code in codes if str(code or "").strip()})
+        if not cleaned:
+            return {}
+        batch_size = max(1, int(self._COUNT_CODES_BATCH))
+        counts: Dict[str, int] = {}
+        with self.get_session() as session:
+            for start in range(0, len(cleaned), batch_size):
+                batch = cleaned[start:start + batch_size]
+                rows = session.execute(
+                    select(AnalysisHistory.code, func.count(AnalysisHistory.id))
+                    .where(AnalysisHistory.code.in_(batch))
+                    .group_by(AnalysisHistory.code)
+                ).all()
+                for code, count in rows:
+                    if code:
+                        key = str(code)
+                        counts[key] = counts.get(key, 0) + int(count)
+        return counts
+
     def get_analysis_history_by_id(self, record_id: int) -> Optional[AnalysisHistory]:
         """
         根据数据库主键 ID 查询单条分析历史记录
@@ -4254,20 +4287,53 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 )
             subq = subq.group_by(AnalysisHistory.code).subquery()
 
-            results = (
-                session.execute(
-                    select(AnalysisHistory)
-                    .join(subq, AnalysisHistory.id == subq.c.max_id)
-                    .options(defer(AnalysisHistory.news_content))
-                    .order_by(
-                        desc(AnalysisHistory.created_at),
-                    )
-                    .limit(limit)
+            # 只投影个股栏真正消费的列：
+            # ``context_snapshot`` 平均 73KB/条（500 条 ≈ 35MB），整列拉回来要 3.5~4s，
+            # 而调用方只读其中的 ``market_phase_summary``。改成库内 json_extract 后
+            # 单次查询降到百毫秒级；``raw_result``（平均 8.5KB）仍需整列给动作/模型字段。
+            rows = session.execute(
+                select(
+                    AnalysisHistory.id,
+                    AnalysisHistory.code,
+                    AnalysisHistory.name,
+                    AnalysisHistory.report_type,
+                    AnalysisHistory.sentiment_score,
+                    AnalysisHistory.operation_advice,
+                    AnalysisHistory.created_at,
+                    AnalysisHistory.raw_result,
+                    func.json_extract(
+                        AnalysisHistory.context_snapshot,
+                        "$.market_phase_summary",
+                    ).label("market_phase_summary"),
                 )
-                .scalars()
-                .all()
-            )
-            return list(results)
+                .join(subq, AnalysisHistory.id == subq.c.max_id)
+                .order_by(
+                    desc(AnalysisHistory.created_at),
+                )
+                .limit(limit)
+            ).all()
+
+            records: List[Any] = []
+            for row in rows:
+                phase_summary = safe_json_loads(getattr(row, "market_phase_summary", None))
+                records.append(
+                    SimpleNamespace(
+                        id=row.id,
+                        code=row.code,
+                        name=row.name,
+                        report_type=row.report_type,
+                        sentiment_score=row.sentiment_score,
+                        operation_advice=row.operation_advice,
+                        created_at=row.created_at,
+                        raw_result=row.raw_result,
+                        context_snapshot=(
+                            {"market_phase_summary": phase_summary}
+                            if isinstance(phase_summary, dict)
+                            else None
+                        ),
+                    )
+                )
+            return records
 
     def get_latest_analysis_by_query_id(
         self,

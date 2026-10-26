@@ -142,6 +142,10 @@ class SimOrder(SimBase, TimestampMixin):
     quantity = Column(Float, nullable=False, default=0.0)
     limit_price = Column(MONEY, nullable=False, default=0)
     reference_price = Column(MONEY, nullable=False, default=0)
+    #: 预测单只允许在目标交易日触发；空值表示普通人工/即时委托。
+    effective_date = Column(String(10), nullable=False, default="")
+    #: 最近一次撮合参考数据的来源（realtime/daily/custom），用于排除日线回填成交。
+    reference_source = Column(String(16), nullable=False, default="")
     quantity_filled = Column(Float, nullable=False, default=0.0)
     avg_fill_price = Column(MONEY, nullable=False, default=0)
     fee = Column(MONEY, nullable=False, default=0)

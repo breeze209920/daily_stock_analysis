@@ -72,7 +72,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
-          {/* 运行中任务胶囊已上移到页眉「桌面端」之后：页面级状态与页面级动作放在一起，
+          {/* 运行中任务胶囊已上移到页眉快捷操作区之后：页面级状态与页面级动作放在一起，
               天气卡这里只保留"空闲就绪"这一种本地状态。 */}
           {activeTaskCount === 0 ? (
             <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-green-500/10 text-green-500 border border-green-500/20 text-[10px] font-medium">

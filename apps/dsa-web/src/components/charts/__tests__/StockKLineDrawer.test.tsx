@@ -93,7 +93,7 @@ describe('StockKLineDrawer', () => {
       });
     });
     expect(screen.getByText('贵州茅台 (600519) 走势分析')).toBeInTheDocument();
-    expect(screen.getByTestId('kline-chart')).toBeInTheDocument();
+    expect(await screen.findByTestId('kline-chart')).toBeInTheDocument();
     expect(chartPropsRef.value.activePeriod).toBe('1min');
     // 图表高度按视口自适应：clamp(视口高-240, 280, 600) 再减 40 留白
     // （桌面大屏仍会得到 560，小屏才会收缩）
@@ -165,7 +165,7 @@ describe('StockKLineDrawer', () => {
 
     expect(screen.queryByText('PredictionPanel')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /未来预测/ }));
-    expect(screen.getByText('PredictionPanel')).toBeInTheDocument();
+    expect(await screen.findByText('PredictionPanel')).toBeInTheDocument();
   });
 
   it('获取持仓买入价作为成本线', async () => {

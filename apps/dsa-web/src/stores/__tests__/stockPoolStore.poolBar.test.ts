@@ -116,12 +116,54 @@ describe('个股栏并入公共池报告', () => {
     expect(items.find((item) => item.stockCode === '600519')?.id).toBe(41);
   });
 
+  it('后到的空池响应不会替换首路个股数组引用', async () => {
+    let resolvePool: (value: { total: number; items: PoolBarItem[] }) => void = () => {};
+    vi.mocked(poolAnalysisApi.list).mockReturnValue(new Promise((resolve) => {
+      resolvePool = resolve;
+    }));
+
+    const loading = useStockPoolStore.getState().loadStockBar();
+    await vi.waitFor(() => {
+      expect(useStockPoolStore.getState().stockBarItems.map((item) => item.stockCode))
+        .toEqual(['600519']);
+    });
+    const before = useStockPoolStore.getState();
+
+    resolvePool({ total: 0, items: [] });
+    await loading;
+
+    const after = useStockPoolStore.getState();
+    expect(after.stockBarItems).toBe(before.stockBarItems);
+    expect(after.poolBarItems).toBe(before.poolBarItems);
+  });
+
   it('池列表取不到时不影响本账户历史（列表照旧）', async () => {
     vi.mocked(poolAnalysisApi.list).mockRejectedValue(new Error('pool down'));
 
     await useStockPoolStore.getState().loadStockBar();
 
     expect(useStockPoolStore.getState().stockBarItems.map((i) => i.stockCode)).toEqual(['600519']);
+  });
+
+  it('账户列表先返回时立即撤 loading，池列表稍后增量合并', async () => {
+    let resolvePool: (value: { total: number; items: PoolBarItem[] }) => void = () => {};
+    vi.mocked(poolAnalysisApi.list).mockReturnValue(new Promise((resolve) => {
+      resolvePool = resolve;
+    }));
+
+    const loading = useStockPoolStore.getState().loadStockBar();
+
+    await vi.waitFor(() => {
+      expect(useStockPoolStore.getState().stockBarItems.map((item) => item.stockCode))
+        .toEqual(['600519']);
+    });
+    expect(useStockPoolStore.getState().isLoadingStockBar).toBe(false);
+
+    resolvePool({ total: 1, items: [poolItem] });
+    await loading;
+
+    expect(useStockPoolStore.getState().stockBarItems.map((item) => item.stockCode))
+      .toEqual(['600519', '301041']);
   });
 
   it('点开的池报告立刻进个股栏并落到本地台账（榜单里点开的票，池列表再新也挤不掉）', () => {

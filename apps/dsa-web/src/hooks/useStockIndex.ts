@@ -20,6 +20,8 @@ export interface UseStockIndexResult {
   fallback: boolean;
   /** Is loaded */
   loaded: boolean;
+  /** 懒加载核心索引（A/HK/BSE/JP/KR）；幂等，重复调用只拉一次 */
+  ensureCoreLoaded: () => void;
   /** 懒加载美股分片并合并进索引；幂等，重复调用只拉一次 */
   ensureUsLoaded: () => void;
   /** 美股分片是否已加载完成 */
@@ -34,37 +36,38 @@ export interface UseStockIndexResult {
 export function useStockIndex(): UseStockIndexResult {
   const [index, setIndex] = useState<StockIndexItem[]>([]);
   const [usIndex, setUsIndex] = useState<StockIndexItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [fallback, setFallback] = useState(false);
   const [usLoaded, setUsLoaded] = useState(false);
+  const coreTaskRef = useRef<Promise<void> | null>(null);
   const usRequestedRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
-
-    async function load() {
-      setLoading(true);
-      setError(null);
-
-      const result: IndexLoadResult = await loadStockIndex();
-
-      if (mountedRef.current) {
-        setIndex(result.data);
-        setFallback(result.fallback);
-        if (result.error) {
-          setError(result.error);
-        }
-        setLoading(false);
-      }
-    }
-
-    load();
-
     return () => {
       mountedRef.current = false;
     };
+  }, []);
+
+  // 核心索引约 200KB（回退整包 585KB gzip），本机到服务器的下行只有几十 KB/s，
+  // 首屏拉整包会直接拖垮首屏与鉴权请求。改为首次聚焦搜索框时才拉，幂等。
+  const ensureCoreLoaded = useCallback(() => {
+    if (coreTaskRef.current) return coreTaskRef.current;
+    setLoading(true);
+    setError(null);
+    const task = loadStockIndex().then((result: IndexLoadResult) => {
+      if (!mountedRef.current) return;
+      setIndex(result.data);
+      setFallback(result.fallback);
+      if (result.error) {
+        setError(result.error);
+      }
+      setLoading(false);
+    });
+    coreTaskRef.current = task;
+    return task;
   }, []);
 
   // 美股分片占索引大头（约 376KB gzip），不随首屏加载；由搜索框聚焦时触发。
@@ -89,6 +92,7 @@ export function useStockIndex(): UseStockIndexResult {
     error,
     fallback,  // Whether fallback
     loaded: !loading,
+    ensureCoreLoaded,
     ensureUsLoaded,
     usLoaded,
   };

@@ -23,7 +23,7 @@ describe('authApi', () => {
 
     const result = await authApi.getStatus();
 
-    expect(get).toHaveBeenCalledWith('/api/v1/auth/status');
+    expect(get).toHaveBeenCalledWith('/api/v1/auth/status', { timeout: 8_000 });
     expect(result.authEnabled).toBe(true);
     expect(result.loggedIn).toBe(false);
     expect(result.setupState).toBe('no_password');

@@ -339,6 +339,23 @@ def test_batch_update_category(service):
     assert tags["600036"]["category_code"] == "finance"
 
 
+def test_zero_hit_falls_back_to_uncategorized(service):
+    """零命中不得伪装成科技，应归入「未分类」并保持 0 置信度"""
+    res = service.classify_stock_data(
+        stock_code="601318",
+        stock_name="中国平安",
+        industry="",
+        business_summary="",
+        concepts=[],
+    )
+    assert res["category_code"] == "uncategorized"
+    assert res["category_name"] == "未分类"
+    assert res["confidence"] == 0.0
+
+    categories = service.get_categories(active_only=False)
+    assert any(c["code"] == "uncategorized" for c in categories)
+
+
 def test_category_market_insights(service):
     """测试分类行情雷达聚合统计"""
     service.classify_and_save_stock("600519", stock_name="贵州茅台", industry="白酒")

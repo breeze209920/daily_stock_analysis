@@ -20,6 +20,7 @@ from api.v1.endpoints import (
     auth,
     backtest_experiments,
     call_auction,
+    crawler,
     decision_signals,
     dragon_catch,
     evaluation_metrics,
@@ -126,6 +127,12 @@ router.include_router(
     news_capture.router,
     prefix="/news-capture",
     tags=["News Capture"],
+)
+
+router.include_router(
+    crawler.router,
+    prefix="/crawler",
+    tags=["Crawler"],
 )
 
 router.include_router(

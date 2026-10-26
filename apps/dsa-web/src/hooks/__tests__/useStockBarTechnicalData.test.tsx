@@ -68,7 +68,7 @@ describe('个股栏技术数据：按只缓存', () => {
     await waitFor(() => expect(getMultiPeriodKLineMock).toHaveBeenCalledTimes(4));
     expect(getMultiPeriodKLineMock).toHaveBeenLastCalledWith(
       '301041',
-      expect.objectContaining({ periods: ['day'] }),
+      expect.objectContaining({ periods: ['day'], fast: true }),
     );
   });
 

@@ -669,7 +669,8 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
           type="button"
           onClick={togglePause}
           className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-muted-text hover:text-foreground"
-          title={paused ? '继续流动' : '暂停流动'}
+          data-tooltip={paused ? '继续流动' : '暂停流动'}
+          aria-label={paused ? '继续' : '暂停'}
         >
           {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
           {paused ? '继续' : '暂停'}
@@ -678,7 +679,8 @@ export const IndustryCapitalFlowGraph: React.FC<IndustryCapitalFlowGraphProps> =
           type="button"
           onClick={resetView}
           className="flex h-6 items-center gap-1 rounded-full border border-border/50 bg-elevated px-2 text-muted-text hover:text-foreground"
-          title="复位视角"
+          data-tooltip="复位视角"
+          aria-label="复位视角"
         >
           <Maximize2 className="h-3 w-3" />
           复位

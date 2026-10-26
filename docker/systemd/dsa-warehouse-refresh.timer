@@ -2,7 +2,12 @@
 Description=Run full-market warehouse refresh after the A-share close
 
 [Timer]
-OnCalendar=Mon..Fri 15:35:00
+# 16:20 收盘后首轮（原 15:35），18:30 晚间重试轮（脚本幂等，已达标标的自动跳过）。
+# 2026-10-23 实测：15:35 首轮整轮 71 分钟——当日 EOD 尚未在数据源落定，前 3200 只
+# 只有 0.8 只/秒（白扫已入库数据），后 2191 只 11.5 只/秒；后移到 16:20 仍比
+# 20:30 的四价全量构建早 4 小时。
+OnCalendar=Mon..Fri 16:20:00
+OnCalendar=Mon..Fri 18:30:00
 Persistent=true
 AccuracySec=1min
 Unit=dsa-warehouse-refresh.service

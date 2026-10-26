@@ -1,8 +1,26 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useRobotStore } from '../../stores/robotStore';
+import { useSpiderSettingsStore } from '../../stores/spiderSettingsStore';
 import { useStockPoolStore } from '../../stores/stockPoolStore';
-import { Bot, X, Activity, History, Zap, Search, RefreshCw, Trash2, ChevronUp } from 'lucide-react';
+import { useCrawlerStore } from '../../stores/crawlerStore';
+import {
+  Activity,
+  Bot,
+  Bug,
+  ChevronUp,
+  Gauge,
+  HeartPulse,
+  History,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Target,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
 import { wsClient } from '../../utils/wsClient';
@@ -22,9 +40,17 @@ export const RobotFloatingWidget: React.FC = () => {
     marketMood,
     activeTaskCount
   } = useRobotStore();
+  const spiderConfig = useSpiderSettingsStore((state) => state.config);
+  const updateSpiderConfig = useSpiderSettingsStore((state) => state.updateConfig);
+  const resetSpiderConfig = useSpiderSettingsStore((state) => state.resetConfig);
+  const setWidgetExpanded = useRobotStore((state) => state.setWidgetExpanded);
+  const activeStock = useCrawlerStore((state) => state.activeStock);
+  const pageProgressByCode = useCrawlerStore((state) => state.pageProgressByCode);
+  const activeSnapshot = activeStock ? pageProgressByCode[activeStock] : null;
   const navigate = useNavigate();
   const [isCollapsed, setIsCollapsed] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
+  const [showCoreDebug, setShowCoreDebug] = useState(false);
   const [quickInput, setQuickInput] = useState('');
 
   useEffect(() => {
@@ -46,10 +72,17 @@ export const RobotFloatingWidget: React.FC = () => {
     return unsubscribe;
   }, [setRobotStatus, addMessageToHistory]);
 
+  // 展开态广播给右下角其它浮标（蜘蛛按钮据此让位，避免被本面板遮住）
+  useEffect(() => {
+    setWidgetExpanded(!isCollapsed);
+  }, [isCollapsed, setWidgetExpanded]);
+  useEffect(() => () => setWidgetExpanded(false), [setWidgetExpanded]);
+
   if (!isWidgetVisible) return null;
 
   return (
     <motion.div
+      data-testid="robot-core-widget"
       drag
       dragConstraints={{ left: 0, right: window.innerWidth - 80, top: 0, bottom: window.innerHeight - 80 }}
       initial={{ opacity: 0, scale: 0.8 }}
@@ -65,7 +98,7 @@ export const RobotFloatingWidget: React.FC = () => {
         // 故 max-height = 85vh - 底部偏移 - safe-area；配 overflow-y-auto 让超高内容可滚动而不再溢出。
         isCollapsed
           ? "bottom-[calc(11rem+env(safe-area-inset-bottom))] lg:bottom-[calc(7.75rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing"
-          : "bottom-[calc(11.25rem+env(safe-area-inset-bottom))] lg:bottom-[calc(8rem+env(safe-area-inset-bottom))] w-72 max-h-[calc(85vh-11.25rem-env(safe-area-inset-bottom))] lg:max-h-[calc(85vh-8rem-env(safe-area-inset-bottom))] overflow-y-auto rounded-2xl bg-white/95 dark:bg-slate-900/95 p-4 shadow-2xl backdrop-blur-xl border border-white/20 dark:border-slate-700/50"
+          : "bottom-[calc(11.25rem+env(safe-area-inset-bottom))] lg:bottom-[calc(8rem+env(safe-area-inset-bottom))] w-72 max-h-[calc(85vh-11.25rem-env(safe-area-inset-bottom))] lg:max-h-[calc(85vh-8rem-env(safe-area-inset-bottom))] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 p-4 shadow-2xl border border-white/20 dark:border-slate-700/50"
       )}
       style={{ touchAction: 'none' }}
     >
@@ -183,6 +216,127 @@ export const RobotFloatingWidget: React.FC = () => {
               </motion.div>
             )}
           </div>
+
+          <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 px-2.5 py-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Bug className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">Crawl4AI 蜘蛛</div>
+                  <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                    服务端无人值守运行中 · 页面仅订阅
+                  </div>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  data-testid="robot-core-debug-toggle"
+                  aria-expanded={showCoreDebug}
+                  onClick={() => setShowCoreDebug((current) => !current)}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded border border-sky-500/20 text-sky-600 hover:bg-sky-500/10 dark:text-sky-400"
+                  aria-label="机器人核心调试"
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                </button>
+                <span
+                  data-testid="crawler-autonomous-status"
+                  className="rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-400"
+                >
+                  自动运行
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {showCoreDebug ? (
+            <motion.div
+              data-testid="robot-core-debug-panel"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              className="overflow-hidden rounded-lg border border-border/70 bg-background/70"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-border/60 px-2.5 py-1.5">
+                <span className="text-[10px] font-semibold text-foreground">机器人核心调试</span>
+                <button
+                  type="button"
+                  onClick={resetSpiderConfig}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] text-muted-text hover:bg-muted hover:text-foreground"
+                  aria-label="恢复机器人默认参数"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" />
+                  恢复默认
+                </button>
+              </div>
+              <div className="space-y-2 p-2.5">
+                <label className="grid grid-cols-[4.5rem_1fr_2.5rem] items-center gap-1.5 text-[9px] text-muted-text">
+                  <span className="inline-flex items-center gap-1">
+                    <Gauge className="h-3 w-3 text-sky-500" />
+                    速度
+                  </span>
+                  <input
+                    type="range"
+                    min="16"
+                    max="150"
+                    step="2"
+                    value={spiderConfig.crawlSpeed}
+                    aria-label="蜘蛛爬动速度"
+                    onChange={(event) => updateSpiderConfig({ crawlSpeed: Number(event.target.value) })}
+                    className="w-full accent-sky-500"
+                  />
+                  <span className="text-right font-mono text-foreground">{spiderConfig.crawlSpeed.toFixed(0)}</span>
+                </label>
+                <label className="grid grid-cols-[4.5rem_1fr_2.5rem] items-center gap-1.5 text-[9px] text-muted-text">
+                  <span className="inline-flex items-center gap-1">
+                    <Target className="h-3 w-3 text-fuchsia-500" />
+                    灵敏度
+                  </span>
+                  <input
+                    type="range"
+                    min="0.1"
+                    max="1"
+                    step="0.05"
+                    value={spiderConfig.graspSensitivity}
+                    aria-label="蜘蛛抓取灵敏度"
+                    onChange={(event) => updateSpiderConfig({ graspSensitivity: Number(event.target.value) })}
+                    className="w-full accent-fuchsia-500"
+                  />
+                  <span className="text-right font-mono text-foreground">
+                    {(spiderConfig.graspSensitivity * 100).toFixed(0)}
+                  </span>
+                </label>
+                <label className="grid grid-cols-[4.5rem_1fr_2.5rem] items-center gap-1.5 text-[9px] text-muted-text">
+                  <span className="inline-flex items-center gap-1">
+                    <HeartPulse className="h-3 w-3 text-rose-500" />
+                    心跳
+                  </span>
+                  <input
+                    type="range"
+                    min="36"
+                    max="144"
+                    step="2"
+                    value={spiderConfig.heartbeatBpm}
+                    aria-label="蜘蛛心跳频率"
+                    onChange={(event) => updateSpiderConfig({ heartbeatBpm: Number(event.target.value) })}
+                    className="w-full accent-rose-500"
+                  />
+                  <span className="text-right font-mono text-foreground">{spiderConfig.heartbeatBpm.toFixed(0)}</span>
+                </label>
+                <div
+                  data-testid="robot-core-auto-status"
+                  className="flex items-center justify-between border-t border-border/60 pt-1.5 font-mono text-[9px] text-muted-text"
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <Activity className="h-2.5 w-2.5 text-emerald-500" />
+                    自动遍历 {Math.round((activeSnapshot?.progress ?? 0) * 100)}%
+                  </span>
+                  <span>采集 {activeSnapshot?.itemCount ?? 0} 项</span>
+                </div>
+              </div>
+            </motion.div>
+          ) : null}
 
           {/* Quick Actions */}
           <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-hide">

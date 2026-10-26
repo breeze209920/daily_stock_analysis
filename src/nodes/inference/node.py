@@ -56,6 +56,7 @@ class InferenceNode(BaseNode):
 
     async def start(self) -> None:
         """启动推理节点"""
+        await super().start()
         # 按依赖顺序初始化管理器
         self.logger.info("Initializing managers...")
         await redis_manager.initialize()      # 任务队列

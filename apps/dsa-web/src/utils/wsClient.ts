@@ -30,6 +30,8 @@ class WSClient {
    * 每次（重）连成功补发一次。
    */
   private subscribedCodes: Set<string> = new Set();
+  private crawlerCodes: Set<string> = new Set();
+  private crawlerEnabled: boolean | null = null;
   /** 未连上时暂存的出站消息，连上后按序补发（否则慢网下第一条订阅就丢了） */
   private outbox: string[] = [];
 
@@ -102,6 +104,12 @@ class WSClient {
         if (this.subscribedCodes.size > 0) {
           this.transmit({ type: 'subscribe_stock', codes: [...this.subscribedCodes] });
         }
+        if (this.crawlerEnabled !== null) {
+          this.transmit({ type: 'crawler_control', enabled: this.crawlerEnabled });
+        }
+        this.crawlerCodes.forEach((code) => {
+          this.transmit({ type: 'subscribe_crawler', code });
+        });
         this.flushOutbox();
       };
 
@@ -177,6 +185,16 @@ class WSClient {
     if (Array.isArray(codes)) {
       if (message?.type === 'subscribe_stock') codes.forEach((c) => this.subscribedCodes.add(String(c)));
       if (message?.type === 'unsubscribe_stock') codes.forEach((c) => this.subscribedCodes.delete(String(c)));
+    }
+    if (message?.type === 'crawler_control') {
+      this.crawlerEnabled = Boolean(message.enabled);
+      if (!this.crawlerEnabled) this.crawlerCodes.clear();
+    }
+    if (message?.type === 'subscribe_crawler' && message.code) {
+      this.crawlerCodes.add(String(message.code));
+    }
+    if (message?.type === 'unsubscribe_crawler' && message.code) {
+      this.crawlerCodes.delete(String(message.code));
     }
 
     if (this.transmit(message)) return;

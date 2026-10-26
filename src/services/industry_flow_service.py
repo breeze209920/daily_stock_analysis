@@ -45,6 +45,21 @@ _RESULT_TTL_SECONDS = 60.0
 _RESULT_CACHE_MAX = 24
 _result_cache: Dict[Tuple[Any, ...], Tuple[float, Dict[str, Any]]] = {}
 _cache_lock = asyncio.Lock()
+# 最近一次真实前端访问时间，供后台保活预热判断「是否有人在看」
+_last_user_access_at: Optional[float] = None
+
+
+def note_user_access() -> None:
+    """记录一次真实前端访问（预热任务自身不调用，避免无人看时也常驻刷新）。"""
+    global _last_user_access_at
+    _last_user_access_at = _now()
+
+
+def user_access_age_seconds() -> Optional[float]:
+    """距最近一次真实访问的秒数；从未访问返回 ``None``。"""
+    at = _last_user_access_at
+    return None if at is None else max(0.0, _now() - at)
+
 
 # 只展示最有分量的这些条流向：31 个一级行业两两全画会糊成一团，也让粒子预算爆掉
 MAX_FLOWS = 48
@@ -197,8 +212,13 @@ async def build_industry_flow_graph(
     trade_date: Optional[str] = None,
     min_members: int = 3,
     use_cache: bool = True,
+    force_refresh: bool = False,
 ) -> Dict[str, Any]:
-    """组装「行业资金流向」响应体（``{"success": ..., "data": ...}``）。"""
+    """组装「行业资金流向」响应体（``{"success": ..., "data": ...}``）。
+
+    ``force_refresh=True`` 时跳过命中检查强制重建，但**仍然写回缓存**，
+    供后台保活预热在 TTL 到期前刷新时间戳（``use_cache=False`` 不会写缓存）。
+    """
     key_period = str(period or "1d").lower()
     if key_period not in PERIOD_DAYS:
         return {"success": False, "data": None, "message": "period 只支持 1d / 5d / 20d"}
@@ -209,7 +229,7 @@ async def build_industry_flow_graph(
         members = 3
 
     cache_key = (key_period, members, trade_date or "")
-    if use_cache:
+    if use_cache and not force_refresh:
         async with _cache_lock:
             hit = _result_cache.get(cache_key)
             if hit and _now() - hit[0] < _RESULT_TTL_SECONDS:

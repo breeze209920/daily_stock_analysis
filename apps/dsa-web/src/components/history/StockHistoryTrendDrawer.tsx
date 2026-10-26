@@ -15,7 +15,10 @@ import type { UiTextKey } from '../../i18n/uiText';
 import type { KLinePeriod } from '../../api/kline';
 import { useKLineExplore } from '../../hooks/useKLineExplore';
 import { KLINE_PERIOD_LABELS } from '../../utils/klineChartShared';
-import { PredictionPanel } from '../common/PredictionPanel';
+const PredictionPanel = lazy(() =>
+  import('../common/PredictionPanel').then((module) => ({
+    default: module.PredictionPanel,
+  })));
 import { StockLockActionModal } from '../lockedStocks/StockLockActionModal';
 import { useT0Store } from '../../stores/t0Store';
 import { ChevronDown, ChevronUp, Sparkles, Target } from 'lucide-react';
@@ -464,7 +467,9 @@ export const StockHistoryTrendDrawer: React.FC<StockHistoryTrendDrawerProps> = (
               </button>
               {showForecast && (
                 <div className="mt-3 border-t border-border/50 pt-3">
-                  <PredictionPanel stockCode={stockCode} />
+                  <Suspense fallback={<div className="h-20 animate-pulse rounded-lg bg-background/60" />}>
+                    <PredictionPanel stockCode={stockCode} />
+                  </Suspense>
                 </div>
               )}
             </Card>

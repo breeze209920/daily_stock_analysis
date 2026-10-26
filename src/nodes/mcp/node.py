@@ -48,6 +48,7 @@ class MCPNode(BaseNode):
 
     async def start(self) -> None:
         """启动 MCP 服务"""
+        await super().start()
         # 按依赖顺序初始化管理器
         self.logger.info("Initializing managers...")
         await redis_manager.initialize()      # 消息队列

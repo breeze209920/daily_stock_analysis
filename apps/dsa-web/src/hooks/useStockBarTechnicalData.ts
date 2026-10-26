@@ -90,6 +90,7 @@ async function fetchTechnicalDataBatch(codes: string[]): Promise<TechnicalDataMa
             const data = await klineApi.getMultiPeriodKLine(code, {
               periods: ['day'],
               withAnnotations: false,
+              fast: true,
             });
             const dayPeriod = data.periods.find((p) => p.period === 'day');
             const bars = dayPeriod?.bars ?? [];

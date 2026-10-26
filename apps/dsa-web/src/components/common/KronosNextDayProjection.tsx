@@ -71,6 +71,27 @@ const directionTone = (value?: number, reference?: number): DirectionTone => {
   return 'flat';
 };
 
+/** 目标日 OHLC 内部涨跌幅：只比较同日预测价，不引用上一交易日锚定收盘。 */
+const pctBetween = (
+  value?: number | null,
+  reference?: number | null,
+): number | null => {
+  if (
+    !Number.isFinite(value)
+    || !Number.isFinite(reference)
+    || Number(reference) === 0
+  ) return null;
+  return (Number(value) - Number(reference)) / Number(reference) * 100;
+};
+
+const formatPctBetween = (
+  value?: number | null,
+  reference?: number | null,
+): string => {
+  const pct = pctBetween(value, reference);
+  return pct == null ? '--' : `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%`;
+};
+
 const directionClass: Record<DirectionTone, string> = {
   up: 'text-danger',
   down: 'text-success',
@@ -115,7 +136,6 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
     summary?.nextDayLow,
     summary?.nextDayClose,
   ].some((value) => Number.isFinite(value));
-  const calibratedChangePct = summary?.nextDayChangePct;
   const confidence = summary?.nextDayConfidence;
   const confidenceClass = confidence == null
     ? 'text-muted-text'
@@ -124,7 +144,7 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
       : confidence >= 40
         ? 'text-amber-500 bg-amber-500/10'
         : 'text-orange-500 bg-orange-500/10';
-  // ── 三层结构所需口径：全部相对「前收盘」比较，使涨跌在每个字段上都可直读 ──
+  // ── 三层结构所需口径：固定预测的涨跌幅只使用目标日预测 OHLC 内部价格 ──
   const lastClose = summary?.lastClose;
   const rawOpenVal = summary?.nextDayRawOpen;
   const rawCloseVal = summary?.nextDayRawClose;
@@ -141,27 +161,11 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
   const closeVal = summary?.nextDayClose ?? modelRawCloseVal ?? rawCloseVal;
   const referenceOpenVal = modelRawOpenVal;
   const referenceCloseVal = modelRawCloseVal;
-  const changePct = (closeVal != null && Number.isFinite(lastClose) && Number(lastClose) !== 0)
-    ? (Number(closeVal) - Number(lastClose)) / Number(lastClose) * 100
-    : calibratedChangePct;
-  const changeTone: DirectionTone = changePct == null
-    ? 'unknown'
-    : changePct > 0
-      ? 'up'
-      : changePct < 0
-        ? 'down'
-        : 'flat';
-  const openTone = directionTone(openVal, lastClose);
-  const highTone = directionTone(highVal, lastClose);
-  const lowTone = directionTone(lowVal, lastClose);
-  const closeTone = directionTone(closeVal, lastClose);
-
-  /** 相对前收盘的涨跌幅文案（+/- 前缀，无法计算时为 --）。 */
-  const pctText = (value?: number): string => {
-    if (!Number.isFinite(value) || !Number.isFinite(lastClose) || Number(lastClose) === 0) return '--';
-    const diff = (Number(value) - Number(lastClose!)) / Number(lastClose!) * 100;
-    return `${diff > 0 ? '+' : ''}${diff.toFixed(2)}%`;
-  };
+  const closePct = pctBetween(closeVal, openVal);
+  const openTone = directionTone(openVal, openVal);
+  const highTone = directionTone(highVal, openVal);
+  const lowTone = directionTone(lowVal, openVal);
+  const closeTone = directionTone(closeVal, openVal);
 
   // 次日「盘中」区间条：最低 → 最高，并标出预测收盘的落点
   const rangeSpan = Number.isFinite(highVal) && Number.isFinite(lowVal)
@@ -221,12 +225,6 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
     const todayRef = todayPrediction?.prevClose ?? summary?.lastClose ?? null;
     const hasTodayQuote = [todayOpen, todayHigh, todayLow, todayClose]
       .some((value) => Number.isFinite(value));
-    /** 相对前收盘的涨跌幅文案（本交易日预测专用口径）。 */
-    const pctVsPrev = (value?: number | null): string => {
-      if (!Number.isFinite(value) || !Number.isFinite(todayRef) || Number(todayRef) === 0) return '--';
-      const diff = (Number(value) - Number(todayRef)) / Number(todayRef) * 100;
-      return `${diff > 0 ? '+' : ''}${diff.toFixed(2)}%`;
-    };
     const todayRows: Array<{ label: string; value?: number | null }> = [
       { label: '开盘', value: todayOpen },
       { label: '最高', value: todayHigh },
@@ -284,26 +282,28 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                   {todayPredictionLabel}
                 </span>
               ) : null}
+              <span className="text-[9px] text-muted-text/70">
+                涨跌幅以预测开盘为基准
+              </span>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
               {todayRows.map((row) => {
-                const tone = directionTone(row.value ?? undefined, todayRef ?? undefined);
+                const tone = directionTone(row.value ?? undefined, todayOpen ?? undefined);
                 return (
                   <div key={row.label} className="min-w-0 rounded-lg border border-border/40 bg-card/60 px-2 py-1.5">
                     <div className="text-[10px] font-bold tracking-wider text-muted-text">{row.label}</div>
                     <div className={`mt-0.5 font-mono text-xl font-extrabold leading-none tabular-nums ${directionClass[tone]}`}>
                       {formatPrice(row.value ?? undefined)}
                     </div>
-                    <div className={`mt-1 font-mono text-[11px] font-bold tabular-nums ${directionClass[tone]}`}>
-                      {pctVsPrev(row.value)}
+                    <div
+                      data-testid={`kronos-today-${row.label}-pct`}
+                      className={`mt-1 font-mono text-[11px] font-bold tabular-nums ${directionClass[tone]}`}
+                    >
+                      {formatPctBetween(row.value, todayOpen)}
                     </div>
                   </div>
                 );
               })}
-            </div>
-            <div className="mt-1 text-[10px] text-muted-text">
-              较前收盘{' '}
-              <span className="font-mono font-semibold text-foreground/90">{formatPrice(todayRef ?? undefined)}</span>
             </div>
             <div
               data-testid="kronos-next-day-blocked"
@@ -473,21 +473,14 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                 {sourceBadge}
               </span>
             ) : null}
-            <span className="text-[9px] text-muted-text/70">口径：次日盘中高低点（含影线）</span>
+            <span className="text-[9px] text-muted-text/70">
+              口径：次日盘中高低点（含影线），涨跌幅以预测开盘为基准
+            </span>
           </div>
 
           {/* ── 带 A：固定预测（收盘后生成，当次不再变化）──
               2026-10-15 布局重构：把「判决层（开/收）+ 区间层（高/低）」合并进同一条信息带，
               与下方「实时动态」带形成清晰的两段式，避免多块小卡片并列、读者分不清哪一行动。 */}
-          <div className="mt-2 flex items-center gap-1.5">
-            <span className="text-[10px] font-bold tracking-wider text-muted-text">固定预测</span>
-            <span
-              data-testid="kronos-fixed-immutable"
-              className="rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium text-muted-text"
-            >
-              生成后不变
-            </span>
-          </div>
           {/* 开/收 与 高低 始终同排：左侧判读区加宽，右侧高低收紧，
               避免窄屏（<640px）时高低被挤到第二行。 */}
           <div className="mt-1.5 grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-1.5 sm:gap-2">
@@ -507,17 +500,20 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                   </div>
                   <div className="mt-2">
                     <span
+                      data-testid="kronos-fused-open-pct"
                       data-tone={openTone}
                       className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-base font-extrabold tabular-nums ${toneBadgeClass(openTone)}`}
                     >
-                      {pctText(openVal)}
+                      {formatPctBetween(openVal, openVal)}
                     </span>
                     {referenceOpenVal != null
                       && (openVal == null || Math.abs(referenceOpenVal - openVal) >= 0.005) ? (
                       <div data-testid="kronos-model-raw-open" className="mt-1 text-[10px] text-muted-text">
                         模型原始{' '}
                         <span className="font-mono text-foreground/80">{formatPrice(referenceOpenVal)}</span>
-                        <span className="ml-1 font-mono text-foreground/80">{pctText(referenceOpenVal)}</span>
+                        <span className="ml-1 font-mono text-foreground/80">
+                          {formatPctBetween(referenceOpenVal, referenceOpenVal)}
+                        </span>
                       </div>
                     ) : null}
                   </div>
@@ -536,12 +532,13 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <span
-                      data-tone={changeTone}
-                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-base font-extrabold tabular-nums ${toneBadgeClass(changeTone)}`}
+                      data-testid="kronos-fused-close-pct"
+                      data-tone={closeTone}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-base font-extrabold tabular-nums ${toneBadgeClass(closeTone)}`}
                     >
-                      {changePct != null && changePct > 0 ? <ArrowUpRight className="h-4 w-4" /> : null}
-                      {changePct != null && changePct < 0 ? <ArrowDownRight className="h-4 w-4" /> : null}
-                      {changePct == null ? '--' : `${changePct > 0 ? '+' : ''}${changePct.toFixed(2)}%`}
+                      {closePct != null && closePct > 0 ? <ArrowUpRight className="h-4 w-4" /> : null}
+                      {closePct != null && closePct < 0 ? <ArrowDownRight className="h-4 w-4" /> : null}
+                      {formatPctBetween(closeVal, openVal)}
                     </span>
                   </div>
                   {referenceCloseVal != null
@@ -549,19 +546,29 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                     <div data-testid="kronos-model-raw-close" className="mt-1 text-[10px] text-muted-text">
                       模型原始{' '}
                       <span className="font-mono text-foreground/80">{formatPrice(referenceCloseVal)}</span>
-                      <span className="ml-1 font-mono text-foreground/80">{pctText(referenceCloseVal)}</span>
+                      <span className="ml-1 font-mono text-foreground/80">
+                        {formatPctBetween(referenceCloseVal, referenceOpenVal)}
+                      </span>
                     </div>
                   ) : null}
-                  <div className="mt-1 text-[10px] text-muted-text">
-                    较前收盘{' '}
-                    <span className="font-mono font-semibold text-foreground/90">{formatPrice(lastClose)}</span>
-                  </div>
                 </div>
               </div>
             </div>
 
             {/* ── ② 区间层：次日最高/最低（上/下）+ 盘中区间条与收盘落点 ── */}
-            <div className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5 sm:px-3 sm:py-2">
+            <div
+              data-testid="kronos-fixed-range"
+              className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5 sm:px-3 sm:py-2"
+            >
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5">
+                <span className="shrink-0 text-[9px] font-bold tracking-wider text-muted-text">最高 / 最低</span>
+                <span
+                  data-testid="kronos-fixed-immutable"
+                  className="whitespace-nowrap rounded border border-border/50 bg-background/60 px-1 py-px text-[9px] font-medium leading-none text-muted-text"
+                >
+                  固定预测生成后不变
+                </span>
+              </div>
               <div className="flex items-baseline justify-between gap-1.5">
                 <span className="shrink-0 text-[10px] font-bold tracking-wider text-muted-text">最高</span>
                 <span
@@ -571,10 +578,11 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                   {formatPrice(highVal)}
                 </span>
                 <span
+                  data-testid="kronos-fused-high-pct"
                   data-tone={highTone}
                   className={`w-14 shrink-0 text-right font-mono text-xs font-bold tabular-nums ${directionClass[highTone]}`}
                 >
-                  {pctText(highVal)}
+                  {formatPctBetween(highVal, openVal)}
                 </span>
               </div>
               {rangeSpan > 0 ? (
@@ -594,10 +602,11 @@ export const KronosNextDayProjection: React.FC<KronosNextDayProjectionProps> = (
                   {formatPrice(lowVal)}
                 </span>
                 <span
+                  data-testid="kronos-fused-low-pct"
                   data-tone={lowTone}
                   className={`w-14 shrink-0 text-right font-mono text-xs font-bold tabular-nums ${directionClass[lowTone]}`}
                 >
-                  {pctText(lowVal)}
+                  {formatPctBetween(lowVal, openVal)}
                 </span>
               </div>
             </div>

@@ -20,9 +20,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -776,6 +778,63 @@ def _auto_heal_deployment() -> Dict[str, Any]:
     }
 
 
+def _refresh_snapshot() -> Dict[str, Any]:
+    """把当前线上文件刷成「最后一次已知好」快照（部署后必须跑一次）。
+
+    为什么必须显式刷新（2026-10-26 复盘）：快照目录此前只有 2026-10-17 手工落的一份，
+    而 ``--auto-heal`` 每 30 分钟都拿它当恢复源。快照一旦落后，自愈就等于**把线上代码
+    回退到快照那天**；更麻烦的是回退后标记齐全、巡检显示 ``missing=0``，问题完全隐形。
+    """
+    snapshot_dir = REPO / "data" / "deploy_snapshot"
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+
+    manifest_path = snapshot_dir / "MANIFEST.json"
+    manifest: Dict[str, str] = {}
+    if manifest_path.exists():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8") or "{}")
+        except Exception:  # noqa: BLE001 - 旧清单损坏就整份重建，不拿坏清单当依据
+            manifest = {}
+
+    # 刷新范围 = 清单里已有的文件 + 全部可自愈标记文件（新加的功能也要进快照）
+    targets = [rel for rel in manifest if (snapshot_dir / rel).exists()]
+    for spec in DEPLOY_MARKERS:
+        rel = str(spec["file"])
+        if rel not in targets:
+            targets.append(rel)
+
+    refreshed: List[str] = []
+    skipped: List[str] = []
+    for rel in targets:
+        live = REPO / rel
+        if not live.exists():
+            skipped.append(f"{rel}(线上不存在)")
+            continue
+        snapshot = snapshot_dir / rel
+        snapshot.parent.mkdir(parents=True, exist_ok=True)
+        # 上一份快照留成 ancestor：共用文件三方合并时它才是"部署前原件"
+        if snapshot.exists():
+            shutil.copy2(snapshot, snapshot_dir / f"{rel}.ancestor")
+        shutil.copy2(live, snapshot)
+        manifest[rel] = hashlib.sha256(live.read_bytes()).hexdigest()
+        # 上一次部署留下的差异记录作废，免得巡检继续报"漂移"
+        for suffix in (".deploy-diff", ".drift-diff"):
+            stale = snapshot_dir / f"{rel}{suffix}"
+            if stale.exists():
+                stale.write_text("", encoding="utf-8")
+        refreshed.append(rel)
+
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return {
+        "status": "ok" if refreshed or not targets else "warn",
+        "refreshed": refreshed,
+        "skipped": skipped,
+        "message": f"已刷新快照 {len(refreshed)} 个文件",
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="公共池台账巡检")
     ap.add_argument("--prune", action="store_true", help="顺手清掉窗口外的老键")
@@ -795,7 +854,21 @@ def main() -> int:
         help="对共享文件做一次只读的三方合并预演（每天一次，提前发现迟早会冲突的两侧改动）",
     )
     ap.add_argument("--drill-log-max-days", type=float, default=8.0)
+    ap.add_argument(
+        "--refresh-snapshot",
+        action="store_true",
+        help="部署后把当前线上文件刷成「最后一次已知好」快照（防 auto-heal 拿旧快照回退线上代码）",
+    )
     args = ap.parse_args()
+
+    if args.refresh_snapshot:
+        outcome = _refresh_snapshot()
+        print(f"[pool-check] refresh_snapshot: {outcome['status']} - {outcome['message']}")
+        for rel in outcome["refreshed"]:
+            print(f"  refreshed: {rel}")
+        for rel in outcome["skipped"]:
+            print(f"  skipped: {rel}")
+        return 0 if outcome["status"] == "ok" else 1
 
     report: Dict[str, Any] = {
         "checked_at": datetime.now().isoformat(timespec="seconds"),

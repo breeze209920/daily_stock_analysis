@@ -76,6 +76,10 @@ MIN_UPSIDE_PCT = float(os.getenv("SIM_TRADING_MIN_UPSIDE_PCT", "1.0"))
 # 风控与空间过滤；剩余名额才由量化快照精排补齐。
 # 关闭方式：策略参数 ``four_price_align=false``，或环境变量 SIM_TRADING_FOUR_PRICE_ALIGN=0。
 FOUR_PRICE_ALIGN_ENV = "SIM_TRADING_FOUR_PRICE_ALIGN"
+# 选股是否要求「四价榜自检通过」才允许作为基准：
+#   默认关（0）＝照旧用榜，但把自检结论写进 meta 与候选溯源，不改变交易判断标准；
+#   设为 1 时，自检 fail（样本量不足、字段缺失超阈值等）直接退回纯量化精排。
+FOUR_PRICE_REQUIRE_HEALTHY_ENV = "SIM_FOUR_PRICE_REQUIRE_HEALTHY"
 # 从榜单里取多少只来筛（榜单前 N 会先过风控 + 空间过滤，实际入选通常少于 N）
 DEFAULT_LIMIT_BOARD = int(os.getenv("SIM_TRADING_FOUR_PRICE_BOARD_LIMIT", "20"))
 
@@ -155,6 +159,50 @@ def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
+def _opt_num(value: Any) -> float | None:
+    """可选数值：缺失/非法/NaN 返回 None（与 ``_num`` 的 0 默认区分）。"""
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if result == result else None
+
+
+def _prediction_value_score(item: dict[str, Any]) -> float | None:
+    """预测四价价值分：0.7×开→收 + 0.3×低→收（与盯盘「价值排序」同一口径）。
+
+    只用于给候选**标注**预测路径价值、便于前端与事后核验，
+    不参与榜序与风控判断（交易判断标准保持「预期涨幅 + 空间/风控过滤」不变）。
+    """
+    open_to_close = _opt_num(item.get("open_to_close_pct"))
+    low_to_close = _opt_num(item.get("low_to_close_pct"))
+    if open_to_close is not None and low_to_close is not None:
+        return round(open_to_close * 0.7 + low_to_close * 0.3, 2)
+    single = open_to_close if open_to_close is not None else low_to_close
+    return round(single, 2) if single is not None else None
+
+
+def four_price_board_healthy_required() -> bool:
+    """自动选股是否要求四价榜自检通过（``SIM_FOUR_PRICE_REQUIRE_HEALTHY``，默认关）。"""
+    raw = (os.getenv(FOUR_PRICE_REQUIRE_HEALTHY_ENV) or "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+def _board_quality(board: dict[str, Any]) -> dict[str, Any]:
+    """把四价榜自检结论收敛成选股侧可读字段（不重算，直接复用榜单口径）。"""
+    check = board.get("self_check") or {}
+    checks = check.get("checks") or []
+    return {
+        "quality_status": str(check.get("status") or "unknown"),
+        "quality_summary": str(check.get("summary") or ""),
+        "quality_failed_checks": [
+            str(item.get("key") or "")
+            for item in checks
+            if str(item.get("level") or "").strip().lower() == "fail"
+        ],
+    }
+
+
 def _read_warehouse_frame(code: str, days: int = 120) -> Optional[pd.DataFrame]:
     """从本地全市场日线仓库 ``data/warehouse.duckdb`` 读取日线（毫秒级，无网络）。
 
@@ -211,7 +259,11 @@ def _next_day_prediction_for_candidate(code: str) -> Optional[dict[str, Any]]:
                 return {
                     "pred_low": low,
                     "pred_high": high,
+                    "pred_open": _num(levels.get("open")),
+                    "pred_close": _num(levels.get("close")),
                     "pred_base_close": base_close if base_close > 0 else high,
+                    "pred_target_date": str(levels.get("target_date") or ""),
+                    "pred_as_of_date": str(levels.get("as_of_date") or ""),
                     "source": "panel",
                 }
     except Exception as exc:  # noqa: BLE001 - 面板不可用时回退引擎预测
@@ -251,10 +303,17 @@ def _next_day_prediction_for_candidate(code: str) -> Optional[dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001 - 预测失败 fail-open 保持原分
         logger.warning("[sim_universe] %s 隔日预测失败: %s", code, exc)
         return None
+    from src.sim_trading.prediction_levels import next_trading_date
+
+    anchor_date = pd.Timestamp(frame.iloc[-1]["date"]).date()
     return {
         "pred_low": low,
         "pred_high": high,
+        "pred_open": float(pess["open"].iloc[0]),
+        "pred_close": base_close,
         "pred_base_close": base_close,
+        "pred_target_date": str(next_trading_date(anchor_date) or ""),
+        "pred_as_of_date": anchor_date.isoformat(),
         "source": "engine",
     }
 
@@ -405,6 +464,21 @@ def _room_filtered_out(row: dict[str, Any], pred: Optional[dict[str, Any]]) -> b
     return room is not None and room < MIN_UPSIDE_PCT
 
 
+def _candidate_ohlc_quality(
+    row: dict[str, Any], pred: Optional[dict[str, Any]]
+) -> dict[str, Any]:
+    """Evaluate the actual daily bar and predicted bar as one explicit snapshot."""
+    from src.sim_trading.ohlc_quality import analyze_ohlc
+
+    payload = {
+        **row,
+        "pred_low": _num((pred or {}).get("pred_low")),
+        "pred_high": _num((pred or {}).get("pred_high")),
+        "pred_base_close": _num((pred or {}).get("pred_base_close")),
+    }
+    return analyze_ohlc(payload)
+
+
 def load_snapshot() -> Optional[dict[str, Any]]:
     """读取每日量化快照（带 mtime/size 级进程内缓存）。
 
@@ -501,8 +575,11 @@ def four_price_rank_meta(target_date: Optional[str] = None) -> dict[str, Any]:
         "target_date": board.get("target_date"),
         "as_of": board.get("as_of"),
         "cohort_size": board.get("cohort_size") or 0,
+        "ranked_size": board.get("ranked_size") or 0,
+        "basis": board.get("basis"),
         "caliber": board.get("caliber") or "",
         "error": board.get("error"),
+        **_board_quality(board),
     }
     _FOUR_PRICE_META_CACHE.set(cache_key, meta)
     return meta
@@ -530,10 +607,16 @@ def _four_price_baseline(
         "target_date": None,
         "as_of": None,
         "cohort_size": 0,
+        "ranked_size": 0,
+        "basis": None,
+        "quality_status": "unknown",
+        "quality_summary": "",
+        "quality_failed_checks": [],
         "picked": 0,
         "skipped_not_in_snapshot": 0,
         "skipped_risk": 0,
         "skipped_room": 0,
+        "skipped_quality": 0,
         "error": None,
     }
     try:
@@ -548,8 +631,17 @@ def _four_price_baseline(
     meta["target_date"] = board.get("target_date")
     meta["as_of"] = board.get("as_of")
     meta["cohort_size"] = board.get("cohort_size") or 0
+    meta["ranked_size"] = board.get("ranked_size") or 0
+    meta["basis"] = board.get("basis")
+    meta.update(_board_quality(board))
     if board.get("error"):
         meta["error"] = board.get("error")
+    # 自检 fail 时是否拒绝用榜：默认只标记（不改交易判断标准），开关打开才退回量化精排。
+    if meta["quality_status"] == "fail" and four_price_board_healthy_required():
+        meta["available"] = False
+        meta["error"] = f"四价榜自检未通过：{meta['quality_summary'] or '原因未返回'}"
+        logger.warning("[sim_universe] %s，退回量化精排", meta["error"])
+        return [], meta
     gainers = board.get("gainers") or []
     if not gainers:
         return [], meta
@@ -572,10 +664,16 @@ def _four_price_baseline(
             "pred_high": _num(item.get("high")),
             "pred_low": _num(item.get("low")),
             "pred_base_close": _num(item.get("close")),
+            "pred_target_date": str(item.get("target_date") or ""),
+            "pred_as_of_date": str(item.get("as_of_date") or board.get("as_of") or ""),
             "source": "four_price_ledger",
         }
         if _room_filtered_out(row, pred):
             meta["skipped_room"] += 1
+            continue
+        quality = _candidate_ohlc_quality(row, pred)
+        if quality.get("available") and not quality.get("execution_eligible"):
+            meta["skipped_quality"] += 1
             continue
 
         row_with_pred = {**row, **{k: v for k, v in pred.items() if v}}
@@ -599,8 +697,13 @@ def _four_price_baseline(
                 "expected_downside_pct": _num(row.get("expected_downside_pct")),
                 "pred_low": _num(item.get("low")),
                 "pred_high": _num(item.get("high")),
+                "pred_open": _num(item.get("open")),
                 "pred_base_close": _num(item.get("close")),
+                "pred_close": _num(item.get("close")),
+                "pred_target_date": str(item.get("target_date") or ""),
+                "pred_as_of_date": str(item.get("as_of_date") or board.get("as_of") or ""),
                 "pred_source": "four_price_ledger",
+                "ohlc_quality": quality,
                 "risk_level": str(row.get("risk_level") or ""),
                 "grade": str(row.get("opportunity_grade") or ""),
                 "score": round(expected_pct, 2),
@@ -621,6 +724,11 @@ def _four_price_baseline(
                     "engine_tier": tier or None,
                     "anchor_close": _num(item.get("anchor_close")),
                     "expected_close": _num(item.get("expected_close")),
+                    # 预测路径价值：与盯盘「价值排序」同一口径，仅作溯源展示，不改榜序
+                    "open_to_close_pct": _opt_num(item.get("open_to_close_pct")),
+                    "low_to_close_pct": _opt_num(item.get("low_to_close_pct")),
+                    "value_score": _prediction_value_score(item),
+                    "quality_status": meta["quality_status"],
                     "target_date": item.get("target_date"),
                     "predicted_at": item.get("predicted_at"),
                 },
@@ -748,13 +856,25 @@ def _build_candidates(
                 }
             )
             continue
+        quality = _candidate_ohlc_quality(row, pred)
+        if quality.get("available") and not quality.get("execution_eligible"):
+            filtered.append(
+                {
+                    "code": str(row.get("code")),
+                    "reason": f"ohlc_quality:{quality.get('execution_reason') or 'ineligible'}",
+                }
+            )
+            continue
         enriched.append((_rank_score(row, pred), row, pred))
     if filtered:
         logger.info(
             "[sim_universe] 空间硬过滤排除 %d 只（现价距预测高位 < %s%%）：%s",
             len(filtered),
             MIN_UPSIDE_PCT,
-            ", ".join(f"{item['code']}({item['room_pct']}%)" for item in filtered[:8]),
+            ", ".join(
+                f"{item['code']}({item.get('room_pct', item.get('reason', 'filtered'))})"
+                for item in filtered[:8]
+            ),
         )
     enriched.sort(key=lambda item: item[0], reverse=True)
 
@@ -782,9 +902,14 @@ def _build_candidates(
                 # v3.9 隔日预测参考（悲观低点=低位吸筹带 / 乐观高点=目标位出货带）
                 "pred_low": _num(pred.get("pred_low")) if pred else 0.0,
                 "pred_high": _num(pred.get("pred_high")) if pred else 0.0,
+                "pred_open": _num(pred.get("pred_open")) if pred else 0.0,
+                "pred_close": _num(pred.get("pred_close")) if pred else 0.0,
                 "pred_base_close": _num(pred.get("pred_base_close")) if pred else 0.0,
+                "pred_target_date": str((pred or {}).get("pred_target_date") or ""),
+                "pred_as_of_date": str((pred or {}).get("pred_as_of_date") or ""),
                 # 预测口径（panel=Kronos 面板 / engine=本地引擎）：跟随清单等下游要如实标注
                 "pred_source": str((pred or {}).get("source") or ""),
+                "ohlc_quality": _candidate_ohlc_quality(row, pred),
                 "risk_level": str(row.get("risk_level") or ""),
                 "grade": str(row.get("opportunity_grade") or ""),
                 "score": round(score, 2),

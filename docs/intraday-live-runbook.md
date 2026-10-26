@@ -19,7 +19,7 @@
 
 | 检查项 | 命令/方法 | 期望 |
 |:---|:---|:---|
-| 仓库数据就绪 | `python3 - <<'PY'`…`SELECT max(trade_date) FROM daily_bars` | 最新交易日存在（周一 15:35 自动增量刷新，`warehouse_refresh_enabled=true` 时） |
+| 仓库数据就绪 | `python3 - <<'PY'`…`SELECT max(trade_date) FROM daily_bars` | 最新交易日存在（工作日 16:20 自动增量刷新、18:30 重试一轮，`warehouse_refresh_enabled=true` 时） |
 | 台账文件存在 | `ls -la data/intraday_signal_stats.json data/intraday_tuning_history.json` | `signal_stats.json` 存在；`tuning_history.json` 首次调参时自动创建（缺失已容错，不阻断） |
 | 盯盘池非空 | `python3 -c "from src.storage import DatabaseManager; ...list_locked_stocks(status='active')"` 或设置环境变量 | **锁仓 active 为空 → 必须传 codes 或设 `INTRADAY_WATCH_CODES`**；显式 codes 以传入顺序为准且自动补全名称（池外标的不再被过滤） |
 | 端口占用 | `lsof -nP -iTCP:8000 -sTCP:LISTEN` | 若已有 http.server 占用，先停旧进程或 serve 换 `--port 8001` |

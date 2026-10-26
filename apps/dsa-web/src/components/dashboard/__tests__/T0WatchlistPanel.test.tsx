@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { T0WatchlistPanel } from '../T0WatchlistPanel';
 
@@ -31,12 +31,14 @@ const {
 const quotesData: { value: any } = { value: null };
 const engineSignalsData: { value: any } = { value: null };
 const alertRulesData: { value: any } = { value: null };
+const predictionLookupData: { value: any } = { value: null };
 
 vi.mock('swr', () => ({
   default: (key: unknown) => {
     const k = Array.isArray(key) ? key[0] : key;
     if (k === 't0-engine-signals') return { data: engineSignalsData.value };
     if (k === 't0-active-alert-rules') return { data: alertRulesData.value, mutate: vi.fn() };
+    if (k === 't0-nextday-prediction') return { data: predictionLookupData.value };
     return { data: quotesData.value };
   },
 }));
@@ -105,6 +107,7 @@ const quote = (over: Record<string, unknown> = {}) => ({
   price: 1800.5,
   changePct: 1.2,
   prevClose: 1780,
+  open: 1782,
   high: 1820,
   low: 1770,
   volumeRatio: 1.8,
@@ -119,11 +122,14 @@ const expandCard = (code: string) => {
 describe('T0WatchlistPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // 口径选择会写入 localStorage：每个用例都从默认「预LC」开始，避免相互串味
+    window.localStorage.clear();
     t0WatchlistValue.length = 0;
     t0CollapsedValue = null;
     quotesData.value = null;
     quotesErrorValue.value = null;
     engineSignalsData.value = null;
+    predictionLookupData.value = null;
     turnoverAlertPctValue.value = null;
     getLockedStocksMock.mockResolvedValue({ data: [] });
   });
@@ -152,7 +158,11 @@ describe('T0WatchlistPanel', () => {
     expect(screen.getByText('2 支')).toBeInTheDocument();
     expect(screen.getByText('贵州茅台')).toBeInTheDocument();
     expect(screen.getByText('平安银行')).toBeInTheDocument();
-    expect(screen.getByText('1800.50')).toBeInTheDocument();
+    expect(screen.getAllByText('1800.50').length).toBeGreaterThan(0);
+    expect(screen.getByTestId('t0-day-ohlc-600519')).toHaveTextContent('O1782.00');
+    expect(screen.getByTestId('t0-day-ohlc-600519')).toHaveTextContent('H1820.00');
+    expect(screen.getByTestId('t0-day-ohlc-600519')).toHaveTextContent('L1770.00');
+    expect(screen.getByTestId('t0-day-ohlc-600519')).toHaveTextContent('C1800.50');
     expandCard('600519');
     expandCard('000001');
     expect(screen.getByText('话题 跟踪股')).toBeInTheDocument();
@@ -530,7 +540,7 @@ describe('T0WatchlistPanel', () => {
     // 首行：股票名称 + 股票代码；次行：最新价格 + 涨跌
     expect(screen.getByText('平安银行')).toBeTruthy();
     expect(screen.getByText('000001')).toBeTruthy();
-    expect(screen.getByText('12.30')).toBeTruthy();
+    expect(screen.getAllByText('12.30').length).toBeGreaterThan(0);
     expect(screen.getByText('0.20%')).toBeTruthy();
     // 名称单行完整显示：truncate 仅为极窄兜底（防止换行导致竖排列显），代码徽标靠右固定
     const nameSpan = screen.getByText('平安银行');
@@ -539,7 +549,128 @@ describe('T0WatchlistPanel', () => {
     expect(screen.queryByText(/点击直接打开|点击将先分析/)).toBeNull();
   });
 
+  it('默认按预测LC口径展示；切换口径后分栏与卡片边框同步变化，持股LC按成本价计算', async () => {
+    getLockedStocksMock.mockResolvedValue({
+      data: [{ id: 1, code: '000001', name: '平安银行', buy_price: 12.1, volume: 100, status: 'active', priority: 'N1' }],
+    });
+    t0WatchlistValue.push('000001');
+    quotesData.value = {
+      items: [
+        quote({
+          stockCode: '000001',
+          stockName: '平安银行',
+          price: 12.3,
+          changePct: 1.65,
+          prevClose: 12.1,
+          open: 12.15,
+          high: 12.4,
+          low: 12.0,
+          volumeRatio: 1.0,
+        }),
+      ],
+    };
+    const { container } = render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    await screen.findByText('平安银行');
+
+    const band = container.querySelector('[data-testid="t0-pct-bands-000001"]') as HTMLElement;
+    const card = container.querySelector('[data-testid="t0-card"]') as HTMLElement;
+    // 默认预测LC：预测快照缺失时口径点位为 --，边框回到中性色
+    expect(band.textContent).toContain('预LC');
+    expect(card.className).toContain('border-border/40');
+
+    // 持股 LC：现价 12.30 / 成本 12.10 → +1.65%
+    await waitFor(() => {
+      expect(screen.getByTestId('t0-cost-pct-000001').textContent).toBe('+1.65%');
+    });
+
+    // 切到当天涨跌：分栏标签与边框方向一起跟随（现价高于昨收 → 红框）
+    fireEvent.click(screen.getByLabelText(/卡片涨跌口径：预测 LC/));
+    fireEvent.click(screen.getByText('当天涨跌 LC'));
+    expect(band.textContent).toContain('今LC');
+    expect(card.className).toContain('border-danger/60');
+  });
+
+  it('固定预测四价标注目标交易日而不是数据基准日（10-23 基准 → 10-26 预测）', async () => {
+    t0WatchlistValue.push('600519');
+    quotesData.value = { items: [quote()] };
+    predictionLookupData.value = {
+      items: {
+        '600519': {
+          code: '600519',
+          name: '贵州茅台',
+          tradeDate: '2026-10-23',
+          prediction: {
+            open: 1790,
+            high: 1820,
+            low: 1770,
+            close: 1810,
+            prevClose: 1780,
+            source: 'panel',
+            note: '',
+            targetDate: '2026-10-26',
+            asOfDate: '2026-10-23',
+          },
+        },
+      },
+    };
+    const { container } = render(<T0WatchlistPanel onSelectStock={() => {}} />);
+
+    const date = await screen.findByTestId('t0-pred-date-600519');
+    expect(date.textContent).toBe('10-26');
+
+    // 预LC 以预测最低价 L 为基准计算 L→C（低位吸筹到收盘），不再用预测昨收：
+    // (1810 - 1770) / 1770 = +2.26%；边框随该口径转红。
+    const chip = screen.getByTestId('t0-pct-up-pred-low-close');
+    expect(chip.textContent).toContain('低吸C');
+    expect(chip.textContent).toContain('+2.26%');
+    expect(container.querySelector('[data-testid="t0-pct-down-pred-low-close"]')).toBeNull();
+    expect(container.querySelector('[data-testid="t0-card"]')?.className).toContain('border-danger/60');
+  });
+
+  it('预LC 口径不展示下跌栏，并强制按 L→C 涨幅从高到低排列（覆盖锁定/预警分组）', async () => {
+    getLockedStocksMock.mockResolvedValue({
+      data: [{ id: 1, code: '000001', name: '平安银行', buy_price: 12.1, volume: 100, status: 'active', priority: 'N1' }],
+    });
+    t0WatchlistValue.push('000001', '600519');
+    quotesData.value = {
+      items: [
+        quote({ stockCode: '000001', stockName: '平安银行', price: 12.3, changePct: 5, prevClose: 11.7, high: 12.5, low: 11.8 }),
+        quote({ stockCode: '600519', changePct: 1, turnoverRate: 20 }),
+      ],
+    };
+    predictionLookupData.value = {
+      items: {
+        '000001': {
+          code: '000001',
+          name: '平安银行',
+          prediction: { open: 12, high: 12.5, low: 12.0, close: 12.1, prevClose: 11.7, targetDate: '2026-10-26', asOfDate: '2026-10-23' },
+        },
+        '600519': {
+          code: '600519',
+          name: '贵州茅台',
+          prediction: { open: 1790, high: 1820, low: 1770, close: 1810, prevClose: 1780, targetDate: '2026-10-26', asOfDate: '2026-10-23' },
+        },
+      },
+    };
+    const { container } = render(<T0WatchlistPanel onSelectStock={() => {}} />);
+    await screen.findByText('贵州茅台');
+    await screen.findByText('平安银行');
+
+    // 600519: (1810-1770)/1770 = +2.26% > 000001: (12.1-12)/12 = +0.83%
+    // 即便 000001 是锁定持仓、且换手更高，预LC 口径下仍按涨幅降序
+    const codes = Array.from(container.querySelectorAll('[data-testid="t0-card"]')).map((el) => el.getAttribute('data-code'));
+    expect(codes[0]).toBe('600519');
+    expect(codes[1]).toBe('000001');
+
+    // L→C 恒不为负：预LC 分栏只保留上涨栏，不渲染空的下跌栏
+    const band = container.querySelector('[data-testid="t0-pct-bands-000001"]') as HTMLElement;
+    expect(band.querySelector('[data-testid="t0-pct-row-up"]')).not.toBeNull();
+    expect(band.querySelector('[data-testid="t0-pct-row-down"]')).toBeNull();
+  });
+
   it('预警优先模式按预警强弱排序，换手超阈值的卡片置顶', async () => {
+    // 预LC 口径已固定按涨幅降序、不参与分组，这里切到「今LC」验证分组排序仍然有效
+    window.localStorage.setItem('dsa.t0.viewMode', 'dayLC');
     getLockedStocksMock.mockResolvedValue({
       data: [{ id: 1, code: '000001', name: '平安银行', buy_price: 12.1, volume: 100, status: 'active', priority: 'N1' }],
     });

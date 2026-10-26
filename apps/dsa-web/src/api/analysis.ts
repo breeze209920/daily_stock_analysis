@@ -137,6 +137,7 @@ export const analysisApi = {
       top_p:             data.topP              ?? 0.9,
       sample_count:      data.sampleCount       ?? 3,
       apply_price_limit: data.applyPriceLimit   ?? true,
+      ...(data.fastOnly ? { fast_only: true } : {}),
       ...(data.ma5Strategy ? {
         ma5_strategy: {
           entry_status:          data.ma5Strategy.entryStatus,
@@ -147,10 +148,9 @@ export const analysisApi = {
       } : {}),
     };
 
-    // Kronos 推理（含首次模型加载）耗时较长，使用独立的超时而非全局 30s。
-    // 后端硬上限为 240s（_FORECAST_TIMEOUT_S），前端设为 260s（多留 20s 缓冲）
-    // 保证后端先触发超时并返回友好报错，而不是前端率先断开显示网络错误。
-    const FORECAST_TIMEOUT_MS = 4 * 60 * 1000 + 20 * 1000; // 260s
+    // 首次模型加载通常 10–30s。后端硬上限 90s，前端留 10s 缓冲；
+    // 避免异常任务让“Kronos 推理中”持续数分钟，始终给用户明确的失败与重试出口。
+    const FORECAST_TIMEOUT_MS = 100_000;
     const response = await apiClient.post<Record<string, unknown>>(
       '/api/v1/analysis/forecast',
       requestData,

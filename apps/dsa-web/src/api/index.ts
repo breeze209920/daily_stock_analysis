@@ -32,6 +32,11 @@ const NETWORK_RETRY_DELAYS = [600, 1600];
 // 用更长重试间隔提高切换场景恢复率，避免切换瞬间重试必败刷屏。
 const NETWORK_CHANGED_RETRY_DELAYS = [1500, 3500];
 
+// 网关瞬时不可用（后端发布重启、网关重载）：502/503/504 和断网一样是「几秒后自己好」，
+// 幂等请求先按 1s、3s 退避重试，重试仍失败才提示用户，避免发布窗口里满屏红色报错。
+const GATEWAY_UNAVAILABLE_STATUS = new Set([502, 503, 504]);
+const GATEWAY_RETRY_DELAYS = [1000, 3000];
+
 // 全局网络异常弹窗冷却：短时间多个请求同时失败只弹一次，避免频繁打断浏览。
 const NETWORK_ALERT_COOLDOWN_MS = 10_000;
 
@@ -48,6 +53,8 @@ const NETWORK_ERROR_CODES = new Set([
 ]);
 
 let lastNetworkAlertShownAt = 0;
+// 网关错误提示单独冷却：发布重启时几十个请求同时 502，只应提示一次。
+let lastGatewayAlertShownAt = 0;
 
 // 静默轮询连续 401 阈值：会话失效时后台轮询静默失败不会打断用户，
 // 连续多次失败后弹一次登录提示，避免「界面可用但写操作全部静默失效」。
@@ -99,6 +106,12 @@ function isIdempotentMethod(config: AxiosRequestConfig | undefined): boolean {
   return IDEMPOTENT_METHODS.has(method);
 }
 
+/** 是否属于「网关/服务刚重启，稍后即可恢复」的 5xx */
+function isGatewayUnavailableError(error: unknown): boolean {
+  const status = (error as { response?: { status?: number } })?.response?.status;
+  return typeof status === 'number' && GATEWAY_UNAVAILABLE_STATUS.has(status);
+}
+
 /** 网络异常重试回调：失败时重新展示弹窗（绕过冷却，供用户手动重试后仍失败反馈） */
 function buildNetworkRetryCallback(config: AxiosRequestConfig | undefined): (() => void) | undefined {
   if (!config) return undefined;
@@ -138,6 +151,7 @@ function showNetworkAlertDebounced(retryCallback?: () => void, error?: unknown) 
  */
 export function resetNetworkAlertStateForTests() {
   lastNetworkAlertShownAt = 0;
+  lastGatewayAlertShownAt = 0;
   consecutiveSilent401s = 0;
 }
 
@@ -145,8 +159,9 @@ apiClient.interceptors.response.use(
   (response) => {
     // 任意成功响应说明会话有效，重置静默 401 计数
     consecutiveSilent401s = 0;
-    // 网络已恢复：自动关闭网络异常弹窗，避免用户手动操作（弱网恢复场景）
-    if (useGlobalAlertStore.getState().alertType === 'network_error') {
+    // 网络已恢复：自动关闭网络/网关异常弹窗，避免用户手动操作（弱网恢复场景）
+    const currentAlert = useGlobalAlertStore.getState().alertType;
+    if (currentAlert === 'network_error' || currentAlert === 'gateway_error') {
       useGlobalAlertStore.getState().hideAlert();
     }
     return response;
@@ -167,6 +182,18 @@ apiClient.interceptors.response.use(
       const errorCode = (error as { code?: string })?.code;
       const delays = errorCode === 'ERR_NETWORK_CHANGED' ? NETWORK_CHANGED_RETRY_DELAYS : NETWORK_RETRY_DELAYS;
       const delay = delays[retryCount] ?? delays[delays.length - 1];
+      await sleep(delay);
+      return apiClient.request({ ...config, __retryCount: retryCount + 1 });
+    }
+
+    // 网关瞬时不可用（发布重启 502/503/504）：幂等请求按 1s、3s 再试，重启窗口内自助恢复
+    if (
+      config &&
+      isGatewayUnavailableError(error) &&
+      isIdempotentMethod(config) &&
+      retryCount < GATEWAY_RETRY_DELAYS.length
+    ) {
+      const delay = GATEWAY_RETRY_DELAYS[retryCount] ?? GATEWAY_RETRY_DELAYS[GATEWAY_RETRY_DELAYS.length - 1];
       await sleep(delay);
       return apiClient.request({ ...config, __retryCount: retryCount + 1 });
     }
@@ -227,14 +254,16 @@ apiClient.interceptors.response.use(
       // 停止自动重定向，将其交给弹窗组件内处理
     } else if (error.response?.status === 402 && !isSilent) {
       useGlobalAlertStore.getState().showAlert('payment_required');
-    } else if ((error.response?.status === 502 || error.response?.status === 503) && !isSilent) {
-      const config = error.config;
-      const retryCallback = config
-        ? () => {
-            void apiClient.request(config);
-          }
-        : undefined;
-      useGlobalAlertStore.getState().showAlert('gateway_error', retryCallback);
+    } else if (isGatewayUnavailableError(error) && !isSilent) {
+      // 重试已耗尽仍 502/503/504：提示一次即可。发布重启时几十个请求同时失败，
+      // 这里按冷却窗口去重，避免满屏弹窗。
+      const now = Date.now();
+      const alreadyShown = useGlobalAlertStore.getState().alertType === 'gateway_error';
+      if (!alreadyShown && now - lastGatewayAlertShownAt >= NETWORK_ALERT_COOLDOWN_MS) {
+        lastGatewayAlertShownAt = now;
+        const retryCallback = config ? () => { void apiClient.request(config); } : undefined;
+        useGlobalAlertStore.getState().showAlert('gateway_error', retryCallback);
+      }
     }
     attachParsedApiError(error);
     return Promise.reject(error);

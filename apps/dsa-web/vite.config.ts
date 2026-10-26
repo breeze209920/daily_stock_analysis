@@ -253,7 +253,9 @@ export default defineConfig(({ mode }) => {
   build: {
     target: 'safari15',
     cssTarget: 'safari15',
-    modulePreload: false,
+    // 入口的静态依赖（vendor 分包）由 HTML modulepreload 与入口并行拉取，
+    // 避免慢链路上要等入口 JS 下载解析完才串行发现 vendor 分包。
+    modulePreload: true,
     // Build into a staging directory. The publish script swaps index.html atomically
     // so a running build never empties the live static directory.
     outDir: path.resolve(__dirname, '../../static-stage'),

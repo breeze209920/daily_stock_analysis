@@ -8,17 +8,21 @@
  * 只有「预测目标日 == 实时行情所属交易日」时，后端才给出偏差与区间对照；
  * 其余情况并列展示 + 口径提示，绝不拿明天的预测去比今天的实时价。
  */
-import React from 'react';
+import React, { useEffect } from 'react';
 import useSWR from 'swr';
 import { Activity, ArrowDownRight, ArrowUpRight, Minus, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
   jiayiScoreApi,
+  type JiayiLiveMonitor,
   type JiayiLiveMonitorItem,
   type JiayiLiveReference,
 } from '../../api/jiayiScore';
 import { klineApi } from '../../api/kline';
 import { IntradayBandChart } from './IntradayBandChart';
 import { Tooltip } from './Tooltip';
+import { CrawlerSpiderPanel } from './CrawlerSpiderPanel';
+import { SpiderFourPriceLink } from './SpiderFourPriceLink';
+import { useCrawlerStore } from '../../stores/crawlerStore';
 
 interface NextDayLiveMonitorProps {
   stockCode?: string;
@@ -86,6 +90,19 @@ const SESSION_LABEL: Record<string, string> = {
   unknown: '时段未知',
 };
 
+/**
+ * 实时四价的自动刷新节奏。收盘后返回 0，SWR 不再调度请求；
+ * 午休/盘前保留低频唤醒，开市后恢复 8 秒刷新。
+ */
+export const liveRefreshIntervalFor = (
+  state?: Pick<JiayiLiveMonitor, 'isTrading' | 'session'> | null,
+): number => {
+  if (!state) return 8000;
+  if (state.isTrading) return 8000;
+  if (state.session === 'postmarket' || state.session === 'non_trading') return 0;
+  return 60000;
+};
+
 /** 「今日预估」横幅配色：A 股口径涨红跌绿，震荡中性。 */
 const BIAS_STYLE: Record<string, { box: string; text: string; label: string }> = {
   up: { box: 'border-danger/40 bg-danger/10', text: 'text-danger', label: '预估上涨' },
@@ -129,6 +146,12 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
 }) => {
   // 没有标的代码就没有可刷新的对象：直接不渲染，避免留一条「时段未知」的空壳。
   const enabled = Boolean(stockCode);
+  const setActiveCrawlerStock = useCrawlerStore((state) => state.setActiveStock);
+  useEffect(() => {
+    if (!stockCode) return;
+    setActiveCrawlerStock(String(stockCode));
+    return () => setActiveCrawlerStock(null);
+  }, [setActiveCrawlerStock, stockCode]);
   // 对照值换了就必须重取：否则卡片换成另一组固定预测后，偏差仍按旧的那组算。
   const referenceKey = referencePrediction
     ? [
@@ -146,9 +169,10 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
     () => jiayiScoreApi.getLiveMonitor([String(stockCode)], referencePrediction ?? null),
     {
       // 盘中 8 秒一刷（行情接口本身有 10s 缓存，再密不产生新数据）；
-      // 非交易时段降到 2 分钟，避免收盘后无意义轮询。
-      refreshInterval: (latest) => (latest?.items?.[0]?.monitor?.isTrading === false ? 120000 : 8000),
-      revalidateOnFocus: true,
+      // 已收盘/非交易日彻底停表，午休与盘前低频探测开市。
+      refreshInterval: (latest) => liveRefreshIntervalFor(latest?.items?.[0]?.monitor),
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
       shouldRetryOnError: false,
     },
   );
@@ -162,8 +186,13 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
       periods: ['1min'], withAnnotations: false, fast: true,
     }),
     {
-      refreshInterval: data?.items?.[0]?.monitor?.isTrading ? 60000 : 300000,
+      refreshInterval: data?.items?.[0]?.monitor?.isTrading
+        ? 60000
+        : liveRefreshIntervalFor(data?.items?.[0]?.monitor) === 0
+          ? 0
+          : 120000,
       revalidateOnFocus: false,
+      revalidateOnReconnect: false,
       shouldRetryOnError: false,
     },
   );
@@ -183,6 +212,9 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
   const prediction = item?.prediction ?? null;
   /** 当日四价的实时预测（后端算；缺字段时整块退化，不影响其它展示） */
   const dynForecast = monitor?.dynamicForecast ?? null;
+  const technicalContext = monitor?.technicalContext ?? null;
+  const forecastContext = monitor?.forecastContext ?? null;
+  const ensemble = forecastContext?.ensemble ?? null;
   /**
    * 对照用的固定预测：卡片给了就用卡片显示的那组（与上方数字必然一致），
    * 没给才回落到后端回传的评分快照四价。
@@ -231,6 +263,13 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
    */
   const closedSession = !monitor?.isTrading
     && (monitor?.session === 'postmarket' || monitor?.session === 'non_trading');
+  const amplitudeSourceText = {
+    intraday: '盘中已实现振幅外推',
+    intraday_big_move: '盘中已实现振幅外推（大波动补偿）',
+    fixed_band: '固定区间量级',
+    change_only: '净涨跌幅兜底',
+    none: '振幅不可得',
+  }[String(dynForecast?.amplitudeSource ?? 'none')] ?? '振幅口径待定';
   const biasLabelText = closedSession
     ? ({ up: '当日上涨', down: '当日下跌', flat: '当日震荡', unknown: '当日待定' } as Record<string, string>)[
         String(bias?.label ?? 'unknown')] ?? '当日待定'
@@ -295,7 +334,11 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
         </span>
         <span className="text-[10px] font-medium text-foreground/80">当前交易日运行高 / 低 / 最新</span>
         <span className="text-[10px] text-muted-text">
-          {closedSession ? '已收盘 · 当日最终值（不再刷新）' : '每 8 秒刷新'}
+          {closedSession
+            ? '已收盘 · 当日最终值（不再刷新）'
+            : monitor?.isTrading
+              ? '每 8 秒刷新'
+              : '休市暂停自动刷新，开市后恢复'}
         </span>
         <span
           data-testid="next-day-live-session"
@@ -309,14 +352,17 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
         </span>
         <span className="ml-auto flex items-center gap-1 text-[10px] text-muted-text">
           <span className="font-mono">{timeOf(dynamic?.updatedAt)}</span>
-          <button
-            type="button"
-            onClick={() => void mutate()}
-            aria-label="立即刷新实时行情"
-            className="rounded-md border border-border/50 bg-background/60 p-0.5 text-muted-text transition-colors hover:text-foreground"
-          >
-            <RefreshCw className={`h-3 w-3 ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
+          <Tooltip content={closedSession ? '已收盘，当日最终值不再刷新' : '立即刷新实时行情'}>
+            <button
+              type="button"
+              onClick={() => void mutate()}
+              disabled={closedSession}
+              aria-label={closedSession ? '已收盘，停止刷新' : '立即刷新实时行情'}
+              className="rounded-md border border-border/50 bg-background/60 p-0.5 text-muted-text transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-muted-text"
+            >
+              <RefreshCw className={`h-3 w-3 ${isLoading ? 'animate-spin' : ''}`} />
+            </button>
+          </Tooltip>
         </span>
       </div>
 
@@ -414,11 +460,13 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
               >
                 {dynamic?.tradeDate ? `${dynamic.tradeDate.slice(5)} 当日` : '当日'}
               </span>
-              <span className="text-[9px] text-muted-text">随行情刷新 · {timeOf(dynamic?.updatedAt)}</span>
+              <span className="text-[9px] text-muted-text">
+                {closedSession ? '已收盘终值' : '随行情刷新'} · {timeOf(dynamic?.updatedAt)}
+              </span>
               {dynForecast?.amplitude != null ? (
                 <span className="text-[9px] text-muted-text">
                   · 当日振幅 {formatPrice(dynForecast.amplitude)}
-                  （{dynForecast.amplitudeSource === 'intraday' ? '盘中已实现振幅外推' : '固定区间量级'}）
+                  （{amplitudeSourceText}）
                 </span>
               ) : null}
             </div>
@@ -434,7 +482,9 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                     {formatPrice(cell.prediction)}
                   </div>
                   {compact ? null : (
-                    <div className="mt-1 text-[9px] leading-tight text-muted-text">{cell.caliber}</div>
+                    <div className="mt-1 text-[9px] leading-tight text-muted-text">
+                      {closedSession ? `${cell.liveLabel} · 已收盘实际值` : cell.caliber}
+                    </div>
                   )}
                   {/* 「现在走到哪」——这一行才随行情跳动（固定预测那份在卡片底部统一对照） */}
                   {(() => {
@@ -465,6 +515,85 @@ export const NextDayLiveMonitor: React.FC<NextDayLiveMonitorProps> = ({
                 </div>
               ))}
             </div>
+            {ensemble?.available ? (
+              <div
+                data-testid="next-day-live-forecast-context"
+                className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-sky-500/20 bg-sky-500/5 px-1.5 py-1 text-[9px] text-muted-text"
+              >
+                <Tooltip content="固定四价仍由 Kronos/评分快照提供；实时层按大盘环境、行业联动、个股技术、模型先验与盘中路径分层加权，缺层时自动从权重分母剔除。">
+                  <span className="cursor-help font-bold text-sky-400 underline decoration-dotted underline-offset-2">
+                    全景校准
+                  </span>
+                </Tooltip>
+                <span className="font-semibold text-foreground/85">{ensemble.label}</span>
+                {(ensemble.evidence ?? []).slice(0, 5).map((item) => {
+                  const score = item.score ?? 0;
+                  return (
+                    <Tooltip key={item.key} content={item.detail}>
+                      <span
+                        className={`rounded border border-border/40 bg-background/50 px-1 py-px font-mono ${
+                          score >= 0.15 ? 'text-danger' : score <= -0.15 ? 'text-success' : 'text-muted-text'
+                        }`}
+                      >
+                        {item.layer} {score > 0 ? '+' : ''}{score.toFixed(2)}
+                      </span>
+                    </Tooltip>
+                  );
+                })}
+                <span className="ml-auto font-mono">
+                  置信度 {Math.round(ensemble.confidence)}%
+                </span>
+              </div>
+            ) : technicalContext?.available ? (
+              <div
+                data-testid="next-day-live-technical-context"
+                className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-sky-500/20 bg-sky-500/5 px-1.5 py-1 text-[9px] text-muted-text"
+              >
+                <Tooltip content="固定四价仍由 Kronos/评分快照提供；实时层用 MA5/10/20、MACD、RSI、KDJ、BOLL、K线形态与量价情绪校准剩余波动和收盘预估。">
+                  <span className="cursor-help font-bold text-sky-400 underline decoration-dotted underline-offset-2">
+                    技术校准
+                  </span>
+                </Tooltip>
+                <span className="text-foreground/75">{technicalContext.rangeRegime}</span>
+                {(technicalContext.signals ?? []).map((signal) => (
+                  <span key={signal} className="rounded border border-border/40 bg-background/50 px-1 py-px">
+                    {signal}
+                  </span>
+                ))}
+                {technicalContext.confidence != null ? (
+                  <span className="ml-auto font-mono">
+                    置信度 {Math.round(technicalContext.confidence)}%
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+            <CrawlerSpiderPanel stockCode={stockCode} />
+            {monitor?.crawl4ai?.unattended?.available ? (
+              <div
+                data-testid="unattended-analysis-flow"
+                className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded border border-emerald-500/20 bg-emerald-500/5 px-1.5 py-1 text-[8px] text-muted-text"
+              >
+                <span className="font-sans font-semibold text-emerald-600 dark:text-emerald-400">
+                  全维自动研判
+                </span>
+                <span>覆盖 {monitor.crawl4ai.unattended.coverage.pct ?? 0}%</span>
+                {monitor.crawl4ai.unattended.analysis?.overall?.score != null ? (
+                  <span className="font-mono">
+                    综合 {Number(monitor.crawl4ai.unattended.analysis.overall.score).toFixed(1)}
+                  </span>
+                ) : null}
+                {monitor.crawl4ai.unattended.analysis?.recommendation?.label ? (
+                  <span>{monitor.crawl4ai.unattended.analysis.recommendation.label}</span>
+                ) : null}
+                <span className="ml-auto font-mono">
+                  {Object.values(monitor.crawl4ai.unattended.dimensions)
+                    .filter((item) => item.available)
+                    .length}
+                  /{Object.keys(monitor.crawl4ai.unattended.dimensions).length} 维
+                </span>
+              </div>
+            ) : null}
+            <SpiderFourPriceLink stockCode={stockCode} />
             {/* 固定预测：只留这一行对照（不逐格平行摆放），并说明它当天不再变 */}
             <div
               data-testid="next-day-live-fixed-refs"

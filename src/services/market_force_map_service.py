@@ -34,6 +34,7 @@ from src.services.industry_flow_enrichment import (
     _stock_maps,
 )
 from src.services.industry_hierarchy_service import load_hierarchy
+from src.utils.http_compression import encode_payloads
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,24 @@ SCHEMA_VERSION = 1
 CACHE_TTL_SECONDS = 600.0
 _cache: Tuple[float, Dict[str, Any]] | None = None
 _cache_lock = threading.Lock()
+# 预序列化的 HTTP 响应体缓存：(文件 mtime, 原始 bytes, gzip bytes, brotli bytes)。
+# 快照 4MB，每个请求都重新 json.dumps / gzip 一遍是纯浪费；按 mtime 失效即可。
+# 按 "full"/"slim" 两种形态各缓存一份（slim 去掉 stocks 明细）。
+_payload_cache: Optional[Dict[str, Tuple[float, bytes, bytes, Optional[bytes]]]] = None
+_payload_lock = threading.Lock()
+# 瘦包（行业层）用 brotli 最高档：实测 39.0KB -> 27.8KB（-29%），在 10~40KB/s 的
+# 慢链路上一来一回就省下约 1s；压缩只在快照 mtime 变化时做一次并缓存。
+# 全量包（含 5800 只个股，2.3MB）仍用默认档位：q11 要压数秒，不值得为冷路径付。
+SLIM_BROTLI_QUALITY = 11
+
+
+def _snapshot_etag(mtime: float, mode: str) -> str:
+    """按快照文件 mtime + 响应形态生成 ETag：重验证可走 304。
+
+    带上 ``mode``，这样「瘦包投影规则变化」时旧 ETag 不会一直被 304 命中，
+    浏览器会重新取一次新形态。
+    """
+    return '"%d-%s"' % (int(mtime * 1000), mode)
 
 
 def _num(value: Any) -> Optional[float]:
@@ -61,6 +80,38 @@ def _round(value: Optional[float], digits: int = 3) -> Optional[float]:
 def _mean(values: Iterable[Optional[float]]) -> Optional[float]:
     clean = [value for value in values if value is not None]
     return sum(clean) / len(clean) if clean else None
+
+
+def _market_stats(stocks: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """全市场涨跌家数 / 成交额 / 平均涨跌幅。
+
+    首屏瘦身后不再下发 ``stocks``，前端无法再自己遍历统计，必须由快照直接给。
+    """
+    up = down = flat = 0
+    total_amount = 0.0
+    change_sum = 0.0
+    change_count = 0
+    for item in stocks.values():
+        change = _num(item.get("change_pct"))
+        if change is not None:
+            if change > 0:
+                up += 1
+            elif change < 0:
+                down += 1
+            else:
+                flat += 1
+            change_sum += change
+            change_count += 1
+        amount = _num(item.get("amount_yi"))
+        if amount is not None:
+            total_amount += amount
+    return {
+        "up": up,
+        "down": down,
+        "flat": flat,
+        "total_amount_yi": round(total_amount, 2),
+        "avg_change_pct": round(change_sum / change_count, 3) if change_count else 0.0,
+    }
 
 
 def _safe_call(name: str, function, timeout: int = 25) -> Tuple[Any, Optional[str]]:
@@ -967,6 +1018,7 @@ def build_snapshot(trade_date: str, *, write: bool = True) -> Dict[str, Any]:
         "industries": industries,
         "edges": edges,
         "stocks": compact_stocks,
+        "market_stats": _market_stats(compact_stocks),
         "data_sources": source_status,
         "market_context": {
             "external": external,
@@ -992,6 +1044,20 @@ def build_snapshot(trade_date: str, *, write: bool = True) -> Dict[str, Any]:
     return snapshot
 
 
+def peek_snapshot() -> Optional[Dict[str, Any]]:
+    """只从内存缓存取快照，不做任何文件 IO。
+
+    API 优先调用本函数：命中时不进线程池、不排队，未命中再由调用方决定
+    是否放到线程池里读文件。快照 2.3MB，与批量分析等重接口共用线程池时
+    排队可达 5-8s，而内存命中本身不到 1ms。
+    """
+    now = time.monotonic()
+    with _cache_lock:
+        if _cache and now - _cache[0] < CACHE_TTL_SECONDS:
+            return _cache[1]
+    return None
+
+
 def load_snapshot() -> Optional[Dict[str, Any]]:
     global _cache
     now = time.monotonic()
@@ -1004,9 +1070,132 @@ def load_snapshot() -> Optional[Dict[str, Any]]:
         payload = json.loads(OUTPUT_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError, json.JSONDecodeError):
         return None
+    if isinstance(payload, dict) and "market_stats" not in payload:
+        # 旧快照文件没有该字段：就地补算（首屏瘦身后前端不再遍历 stocks）
+        payload["market_stats"] = _market_stats(payload.get("stocks") or {})
     with _cache_lock:
         _cache = (now, payload)
     return payload
+
+
+def pick_stock_metrics(
+    snapshot: Dict[str, Any],
+    codes: Iterable[str],
+) -> Dict[str, Dict[str, Any]]:
+    """从已加载的快照里按代码取个股明细（纯内存，不做 IO）。"""
+    stocks = snapshot.get("stocks") or {}
+    result: Dict[str, Dict[str, Any]] = {}
+    for code in codes:
+        item = stocks.get(code)
+        if item is None:
+            item = stocks.get(str(code).upper())
+        if item:
+            result[code] = item
+    return result
+
+
+def pick_top_stock_metrics(
+    snapshot: Dict[str, Any],
+    limit: int = 1000,
+) -> Dict[str, Dict[str, Any]]:
+    """从已加载的快照里按成交额取前 N 只个股明细（纯内存，不做 IO）。"""
+    stocks = snapshot.get("stocks") or {}
+    ranked = sorted(
+        stocks.items(),
+        key=lambda kv: _num(kv[1].get("amount_yi")) or 0.0,
+        reverse=True,
+    )
+    return dict(ranked[: max(0, min(int(limit), 1000))])
+
+
+def load_stock_metrics(codes: Iterable[str]) -> Dict[str, Dict[str, Any]]:
+    """按代码取个股明细（``members`` 只存代码，明细按行业展开时再拉）。
+
+    快照里 ``stocks`` 占整包 ~89%（5800 只 × 20+ 字段），首屏并不需要；
+    势力图默认只下发行业层，展开某个二级行业时用本函数取该行业的成员明细。
+    """
+    return pick_stock_metrics(load_snapshot() or {}, codes)
+
+
+def load_top_stock_metrics(limit: int = 1000) -> Dict[str, Dict[str, Any]]:
+    """按成交额取前 N 只个股明细（因子图谱这类需要全市场视图时按需拉）。"""
+    return pick_top_stock_metrics(load_snapshot() or {}, limit)
+
+
+def peek_payloads(
+    include_stocks: bool = True,
+) -> Optional[Tuple[str, bytes, bytes, Optional[bytes]]]:
+    """只从内存缓存取预压缩响应体，不做 JSON 序列化与压缩。
+
+    返回 ``(ETag, 原始字节, gzip 字节, brotli 字节)``；缓存缺失时返回 ``None``，
+    不在事件循环里做文件读取/序列化。API 命中本函数即可同步返回，避开线程池排队。
+    """
+    try:
+        mtime = OUTPUT_PATH.stat().st_mtime
+    except OSError:
+        return None
+    mode = "full" if include_stocks else "slim"
+    with _payload_lock:
+        hit = _payload_cache.get(mode) if isinstance(_payload_cache, dict) else None
+        if hit and abs(hit[0] - mtime) < 1e-6:
+            return _snapshot_etag(mtime, mode), hit[1], hit[2], hit[3]
+    return None
+
+
+def load_snapshot_payloads(
+    include_stocks: bool = True,
+) -> Optional[Tuple[str, bytes, bytes, Optional[bytes]]]:
+    """返回 ``(ETag, 原始 JSON, gzip, brotli)``。
+
+    按快照文件 mtime 缓存：文件没变就直接复用上次结果，避免每个 HTTP 请求
+    都重复 ``json.dumps`` + gzip/brotli 一遍（4MB 数据在 2 核机器上单次压缩
+    就要数百毫秒）。brotli 未安装时第四项为 ``None``。
+
+    ``include_stocks=False`` 时去掉 ``stocks`` 明细（首屏瘦身），改由
+    ``load_stock_metrics`` 按行业展开按需补齐；两种形态各缓存一份。
+    """
+    global _payload_cache
+    try:
+        mtime = OUTPUT_PATH.stat().st_mtime
+    except OSError:
+        return None
+    mode = "full" if include_stocks else "slim"
+    with _payload_lock:
+        hit = _payload_cache.get(mode) if isinstance(_payload_cache, dict) else None
+        if hit and abs(hit[0] - mtime) < 1e-6:
+            return _snapshot_etag(mtime, mode), hit[1], hit[2], hit[3]
+    snapshot = load_snapshot()
+    if snapshot is None:
+        return None
+    if include_stocks:
+        payload = snapshot
+    else:
+        payload = {key: value for key, value in snapshot.items() if key != "stocks"}
+        payload["stocks"] = {}
+        payload["stocks_deferred"] = True
+        # 一级行业的 members 是 children[].members 的完全并集（31/31 行业逐条比对一致），
+        # 前端只读 children[].members，从不读一级 members；瘦包里去掉可再省 6.1KB br。
+        # 这里逐行业浅拷贝，绝不就地修改内存快照（全量包与 /stocks 端点仍要完整数据）。
+        payload["industries"] = [
+            {key: value for key, value in item.items() if key != "members"}
+            if isinstance(item, dict)
+            else item
+            for item in (snapshot.get("industries") or [])
+        ]
+    raw = json.dumps(
+        {"success": True, "data": payload},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    gz, br = encode_payloads(
+        raw,
+        brotli_quality=5 if include_stocks else SLIM_BROTLI_QUALITY,
+    )
+    with _payload_lock:
+        if not isinstance(_payload_cache, dict):
+            _payload_cache = {}
+        _payload_cache[mode] = (mtime, raw, gz, br)
+    return _snapshot_etag(mtime, mode), raw, gz, br
 
 
 def latest_trade_date() -> str:

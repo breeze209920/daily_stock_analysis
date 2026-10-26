@@ -3,9 +3,12 @@ import { useOptionalAuth } from '../contexts/AuthContext';
 import { platformApi } from '../api/platform';
 import { useT0Store } from '../stores/t0Store';
 import { useSyncEvents } from './useSyncEvents';
+import { pollIntervalMs } from '../utils/realtime';
 
 const VERSION_KEY = 'dsa:sync:watchlist_version';
-const POLL_INTERVAL_MS = 30_000;
+// 版本轮询（SSE 之外的兜底）：盘中 30s、收盘后 2 分钟
+const POLL_ACTIVE_MS = 30_000;
+const POLL_IDLE_MS = 120_000;
 
 function normalizeCode(code: string): string {
   // 剥掉交易所前缀/后缀（含北交所 BJ）；保持「裸码」口径与 t0Store 存储一致，
@@ -110,7 +113,7 @@ export function useSyncManager(): void {
         return;
       }
       tick();
-    }, POLL_INTERVAL_MS);
+    }, pollIntervalMs(POLL_ACTIVE_MS, POLL_IDLE_MS));
     return () => {
       if (pollingRef.current) { clearInterval(pollingRef.current); pollingRef.current = null; }
     };

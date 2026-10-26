@@ -178,6 +178,11 @@ def get_four_price_rank(
         pattern="^(all|strict)$",
         description="all=全收（兜底档带徽标）；strict=只要引擎/面板两档",
     ),
+    basis: str = Query(
+        default="prev_close",
+        pattern="^(prev_close|open_to_close|low_to_close)$",
+        description="排序口径：prev_close=前收→收盘；open_to_close=开→收；low_to_close=低→收",
+    ),
 ) -> dict:
     """「四价强弱榜」：从生产台账里挑出四价最优涨幅 / 最差跌幅的前 N 只（只读）。
 
@@ -185,14 +190,16 @@ def get_four_price_rank(
     `src/services/ledger_four_price_rank.py`：默认最新目标日、每只票只取最新一次写入、
     剔除 `unavailable_reason` 与零价行；历史目标日会顺带返回事后偏差（`dev_*`）。
     `tier=strict` 时剔除兜底/未标档（没有全市场量化快照的那批，精度最低）。
+    `basis` 决定排名依据，必须与前端展示的列一致（开→收 榜单不能按前收→收 排序）。
+    排名在全量可用样本上完成，`limit` 只截取返回条数。
     """
     from src.services.ledger_four_price_rank import rank
 
-    cache_key = (target_date, limit, tier)
+    cache_key = (target_date, limit, tier, basis)
     cached = _FOUR_PRICE_RANK_CACHE.get(cache_key)
     if cached is not None:
         return cached
-    result = rank(target_date=target_date, limit=limit, tier=tier)
+    result = rank(target_date=target_date, limit=limit, tier=tier, basis=basis)
     _FOUR_PRICE_RANK_CACHE.set(cache_key, result)
     return result
 

@@ -17,6 +17,7 @@ from src.agent_core.protocols import NodeType
 
 # 数据采集器 (Collectors)
 from .collectors import (
+    AnnouncementCollector,
     DailyBasicCollector,
     FinaIndicatorCollector,
     HotNewsCollector,
@@ -37,6 +38,8 @@ from .collectors import (
 # 处理任务 (Tasks)
 from .tasks import (
     DailyStatsTask,
+    EventClusteringTask,
+    NewsLifecycleTask,
 )
 
 # 生成任务 (Generators)
@@ -69,6 +72,7 @@ class DataSyncNode(BaseNode):
 
     async def start(self) -> None:
         """启动数据同步节点"""
+        await super().start()
         # 按依赖顺序初始化管理器
         self.logger.info("Initializing managers...")
         await redis_manager.initialize()      # 心跳注册 + 分布式锁
@@ -154,6 +158,7 @@ class DataSyncNode(BaseNode):
             MoneyflowConceptCollector,
             LimitListCollector,
             StockNewsCollector,
+            AnnouncementCollector,
             FinaIndicatorCollector,
             HotNewsCollector,
             # 2026-10-08：恢复多源资讯采集。此前本行被注释，而 StockNewsCollector 的
@@ -169,8 +174,12 @@ class DataSyncNode(BaseNode):
 
             # 处理任务 (Tasks)
             DailyStatsTask,         # 统计，确保依赖数据已同步
-            # EventClusteringTask,    # 事件聚类 (LLM 深度去重)
-            # NewsLifecycleTask,      # 数据生命周期管理
+            # 2026-10-24：恢复事件聚类与生命周期任务。此前两行被注释，实测 Mongo
+            # `news_events` 长期为 0 —— 多源新闻只做了采集时的轻量去重，没有 LLM 事件
+            # 聚类与冷热分层，历史新闻也不会被归档/清理。Mongo 已在线（172.18.0.2），
+            # 任务本身具备依赖，故重新注册。
+            EventClusteringTask,    # 事件聚类 (LLM 深度去重，每 30 分钟)
+            NewsLifecycleTask,      # 数据生命周期（冷热分层/过期清理）
 
             # 生成任务 (Generators)
             # MorningReportGenerator,  # 早报 (8:50)

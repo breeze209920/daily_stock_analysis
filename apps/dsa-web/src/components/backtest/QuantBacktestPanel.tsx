@@ -82,9 +82,9 @@ export const QuantBacktestPanel: React.FC = () => {
   const isRunning = status === 'pending' || status === 'started';
 
   return (
-    <div className="flex flex-col md:flex-row gap-6 p-6 h-full min-h-[800px]">
+    <div className="flex min-h-0 w-full min-w-0 flex-col gap-4 md:flex-row md:gap-6">
       {/* 侧边栏：参数配置 */}
-      <Card className="w-full md:w-80 flex-shrink-0 p-5 flex flex-col gap-6 bg-card/50 backdrop-blur border-border/50">
+      <Card className="flex w-full min-w-0 flex-shrink-0 flex-col gap-5 border-border/50 bg-card/50 p-4 backdrop-blur sm:p-5 md:w-80 md:gap-6">
         <div>
           <h2 className="text-lg font-bold text-foreground mb-1 flex items-center gap-2">
             <Activity className="w-5 h-5 text-primary" />
@@ -107,26 +107,26 @@ export const QuantBacktestPanel: React.FC = () => {
               />
             </div>
             
-            <div className="flex gap-3">
-              <div className="flex flex-col gap-1.5 flex-1">
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex min-w-0 flex-col gap-1.5">
                 <label htmlFor="backtest-start" className="text-xs font-semibold text-muted-foreground">开始日期</label>
                 <input
                   id="backtest-start"
                   type="date"
                   value={startDate}
                   onChange={e => setStartDate(e.target.value)}
-                  className="input-surface input-focus-glow h-10 w-full rounded-lg border bg-transparent px-3 text-sm"
+                  className="input-surface input-focus-glow h-10 min-w-0 w-full max-w-full rounded-lg border bg-transparent px-3 text-sm"
                   required
                 />
               </div>
-              <div className="flex flex-col gap-1.5 flex-1">
+              <div className="flex min-w-0 flex-col gap-1.5">
                 <label htmlFor="backtest-end" className="text-xs font-semibold text-muted-foreground">结束日期</label>
                 <input
                   id="backtest-end"
                   type="date"
                   value={endDate}
                   onChange={e => setEndDate(e.target.value)}
-                  className="input-surface input-focus-glow h-10 w-full rounded-lg border bg-transparent px-3 text-sm"
+                  className="input-surface input-focus-glow h-10 min-w-0 w-full max-w-full rounded-lg border bg-transparent px-3 text-sm"
                   required
                 />
               </div>
@@ -196,7 +196,7 @@ export const QuantBacktestPanel: React.FC = () => {
       </Card>
 
       {/* 主数据面板 */}
-      <div className="flex-1 flex flex-col gap-6">
+      <div className="flex min-w-0 flex-1 flex-col gap-4 md:gap-6">
         
         {/* 状态栏 */}
         {status !== 'idle' && (
@@ -266,7 +266,7 @@ export const QuantBacktestPanel: React.FC = () => {
         
         {/* 空状态占位 */}
         {!result && status !== 'pending' && status !== 'started' && (
-          <div className="flex-1 flex items-center justify-center border-2 border-dashed border-border/50 rounded-xl bg-card/20">
+          <div className="flex min-h-[260px] flex-1 items-center justify-center rounded-xl border-2 border-dashed border-border/50 bg-card/20 p-5">
             <div className="flex flex-col items-center text-muted-text/60 gap-3">
               <Activity className="w-12 h-12" />
               <p className="text-sm font-medium tracking-wide">调整左侧参数并点击启动以查看资金曲线</p>

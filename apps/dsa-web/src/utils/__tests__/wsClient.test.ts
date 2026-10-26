@@ -65,6 +65,8 @@ describe('wsClient', () => {
       reconnectAttempts: number;
       authRejected: boolean;
       subscribedCodes: Set<string>;
+      crawlerCodes: Set<string>;
+      crawlerEnabled: boolean | null;
       outbox: string[];
     };
     client.ws = null;
@@ -74,6 +76,8 @@ describe('wsClient', () => {
     client.reconnectAttempts = 0;
     client.authRejected = false;
     client.subscribedCodes = new Set();
+    client.crawlerCodes = new Set();
+    client.crawlerEnabled = null;
     client.outbox = [];
     vi.clearAllTimers();
     vi.useRealTimers();
@@ -179,6 +183,22 @@ describe('wsClient', () => {
 
     expect(ws2.sent).toContain(JSON.stringify({ type: 'subscribe_stock', codes: ['600519'] }));
     expect(ws2.sent.join('|')).not.toContain('000001');
+  });
+
+  it('重连后恢复 Crawl4AI 开关与当前个股蜘蛛订阅', () => {
+    wsClient.subscribe(() => {});
+    const ws = FakeWebSocket.instances[0];
+    ws.open();
+    wsClient.send({ type: 'crawler_control', enabled: true });
+    wsClient.send({ type: 'subscribe_crawler', code: '600519' });
+
+    ws.closeConnection();
+    vi.advanceTimersByTime(5000);
+    const ws2 = FakeWebSocket.instances[1];
+    ws2.open();
+
+    expect(ws2.sent).toContain(JSON.stringify({ type: 'crawler_control', enabled: true }));
+    expect(ws2.sent).toContain(JSON.stringify({ type: 'subscribe_crawler', code: '600519' }));
   });
 
   it('schedules reconnect on close and cancels pending reconnect on open', () => {

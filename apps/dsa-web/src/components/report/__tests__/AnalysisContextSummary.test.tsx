@@ -301,7 +301,7 @@ describe('ReportSummary analysis context placement', () => {
     expect(screen.getAllByText('质量分 82/100 可用')[0]).toBeInTheDocument();
 
     // 策略点位已并入预测面板决策条，不再有独立「狙击点位」卡；用预测面板作为顺序锚点
-    const prediction = screen.getByText(/甲乙分析 · 个股研判/);
+    const prediction = await screen.findByText(/甲乙分析 · 个股研判/);
     const news = screen.getByText('相关资讯');
     const diagnostics = screen.getByTestId('run-diagnostics');
     const contextSummary = screen.getByTestId('analysis-context-summary');

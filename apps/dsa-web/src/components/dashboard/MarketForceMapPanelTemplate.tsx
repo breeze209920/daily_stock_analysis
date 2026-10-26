@@ -9,9 +9,12 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
+  Waypoints,
   X,
 } from 'lucide-react';
 
+import { FactorForceCanvas } from './FactorForceCanvas';
 import { klineApi, type RealtimeQuote } from '../../api/kline';
 import {
   marketForceMapApi,
@@ -22,10 +25,27 @@ import {
   type MarketForceStockMetrics,
 } from '../../api/marketForceMap';
 import { useRealtimeQuote } from '../../hooks/useRealtimeQuote';
+import { parseQuoteTime } from '../../utils/realtime';
+import {
+  buildFactorModel,
+  factorAssociationCoverageLabel,
+} from '../../utils/forceFactorModel';
+import {
+  estimateTextWidth,
+  resolveLabelPlacements,
+  type LabelRect,
+} from '../../utils/svgLabelLayout';
 import './industryForceTemplate.css';
 import './industryForceTemplateOverrides.css';
 
 const SANS = 'Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif';
+
+/**
+ * 上次成功拿到的势力图快照（模块级，页面会话内有效）。
+ * 面板在切 TAB 时会被卸载重挂，而快照接口本身较慢（4MB 量级），
+ * 有了这份缓存就能先秒开上次的图，再在后台刷新，避免每次切回来都卡「加载中」。
+ */
+let lastForceSnapshot: MarketForceSnapshot | null = null;
 const MONO = '"SFMono-Regular", "Cascadia Code", "Roboto Mono", Consolas, monospace';
 const RISE = 'var(--rise)';
 const FALL = 'var(--fall)';
@@ -42,7 +62,7 @@ const LAYER_META: Record<MarketForceLayer | 'all', { label: string; color: strin
 };
 
 type FlowFilter = 'all' | 'inflow' | 'outflow';
-type ViewMode = 'force' | 'heatmap';
+type ViewMode = 'force' | 'factor' | 'heatmap';
 type Selection =
   | { kind: 'market'; id: 'market' }
   | { kind: 'category'; id: string }
@@ -220,18 +240,23 @@ function linkageSourceLabel(source: 'stock' | 'industry' | 'none'): string {
 export interface MarketForceMapPanelProps {
   selectedStockCode?: string;
   selectedStockName?: string;
+  onSelectStock?: (code: string, name?: string) => void;
   className?: string;
 }
 
 export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   selectedStockCode,
   selectedStockName,
+  onSelectStock,
   className = '',
 }) => {
-  const [snapshot, setSnapshot] = useState<MarketForceSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [snapshot, setSnapshot] = useState<MarketForceSnapshot | null>(() => lastForceSnapshot);
+  const [loading, setLoading] = useState(() => !lastForceSnapshot);
   const [message, setMessage] = useState<string | null>(null);
   const [view, setView] = useState<ViewMode>('force');
+  /** 按需拉取的个股明细：首屏快照只下行业层（stocks 占整包 ~89%） */
+  const [stockDetails, setStockDetails] = useState<Record<string, MarketForceStockMetrics>>({});
+  const [factorStocksLoaded, setFactorStocksLoaded] = useState(false);
   const [activeLayer, setActiveLayer] = useState<MarketForceLayer | 'all'>('all');
   const [flowFilter, setFlowFilter] = useState<FlowFilter>('all');
   const [minMembers, setMinMembers] = useState(3);
@@ -241,7 +266,6 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   const [paused, setPaused] = useState(false);
   const [focusIndustry, setFocusIndustry] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [tick, setTick] = useState(0);
   const [fastQuote, setFastQuote] = useState<RealtimeQuote | null>(null);
   const [stageSize, setStageSize] = useState({ width: 1000, height: 620 });
 
@@ -249,14 +273,143 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   const lastQuoteAtRef = useRef(0);
   const fastInFlightRef = useRef(false);
 
+  // ── 视图缩放 / 平移 / 单节点拖拽 ─────────────────────────────────────
+  // 全部通过直接写 transform 属性实现：不走 React state，避免每帧重渲染整棵 SVG，
+  // 同时保证 React 的常规重渲染不会把用户的手势结果冲掉（这些属性不由 JSX 声明）。
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const graphGroupRef = useRef<SVGGElement | null>(null);
+  const nodeLayerRef = useRef(new Map<string, SVGGElement>());
+  const viewRef = useRef({ scale: 1, x: 0, y: 0 });
+  const panStateRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null);
+  const nodeDragStateRef = useRef<{ code: string; pointerId: number; startX: number; startY: number; moved: number } | null>(null);
+  const suppressNodeClickRef = useRef(false);
+
+  const applyGraphTransform = useCallback(() => {
+    const element = graphGroupRef.current;
+    if (!element) return;
+    const { scale, x, y } = viewRef.current;
+    element.setAttribute('transform', `translate(${x} ${y}) scale(${scale})`);
+  }, []);
+
+  const resetGraphView = useCallback(() => {
+    viewRef.current = { scale: 1, x: 0, y: 0 };
+    applyGraphTransform();
+  }, [applyGraphTransform]);
+
+  // 势力图按产品要求**禁用鼠标滚轮缩放**：滚轮交还给页面正常滚动。
+  // 平移（拖空白）、节点拖拽回弹、双击复位保持不变。
+
+  const handleStagePointerDown = useCallback((event: React.PointerEvent<SVGSVGElement>) => {
+    panStateRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: viewRef.current.x,
+      originY: viewRef.current.y,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }, []);
+
+  const handleStagePointerMove = useCallback(
+    (event: React.PointerEvent<SVGSVGElement>) => {
+      const nodeDrag = nodeDragStateRef.current;
+      if (nodeDrag) {
+        const dxScreen = event.clientX - nodeDrag.startX;
+        const dyScreen = event.clientY - nodeDrag.startY;
+        nodeDrag.moved += Math.abs(dxScreen) + Math.abs(dyScreen);
+        const layer = nodeLayerRef.current.get(nodeDrag.code);
+        if (layer) {
+          const ratio = (() => {
+            const svg = svgRef.current;
+            if (!svg) return 1;
+            const rect = svg.getBoundingClientRect();
+            const vb = svg.viewBox.baseVal;
+            if (!rect.width || !vb?.width) return 1;
+            return Math.min(rect.width / vb.width, rect.height / vb.height) * viewRef.current.scale;
+          })();
+          const dx = dxScreen / ratio;
+          const dy = dyScreen / ratio;
+          layer.setAttribute('transform', `translate(${dx} ${dy})`);
+        }
+        return;
+      }
+
+      const pan = panStateRef.current;
+      if (!pan) return;
+      const dxScreen = event.clientX - pan.startX;
+      const dyScreen = event.clientY - pan.startY;
+      const ratio = (() => {
+        const svg = svgRef.current;
+        if (!svg) return 1;
+        const rect = svg.getBoundingClientRect();
+        const vb = svg.viewBox.baseVal;
+        if (!rect.width || !vb?.width) return 1;
+        return Math.min(rect.width / vb.width, rect.height / vb.height) * viewRef.current.scale;
+      })();
+      viewRef.current = {
+        ...viewRef.current,
+        x: pan.originX + dxScreen / ratio,
+        y: pan.originY + dyScreen / ratio,
+      };
+      applyGraphTransform();
+    },
+    [applyGraphTransform],
+  );
+
+  const handleStagePointerUp = useCallback(
+    (event: React.PointerEvent<SVGSVGElement>) => {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      panStateRef.current = null;
+      const nodeDrag = nodeDragStateRef.current;
+      if (nodeDrag) {
+        nodeDragStateRef.current = null;
+        suppressNodeClickRef.current = nodeDrag.moved > 6;
+        // 松手回弹：先开过渡，再把位移归零，节点滑回原本的簇位置
+        const layer = nodeLayerRef.current.get(nodeDrag.code);
+        if (layer) {
+          layer.style.transition = 'transform 380ms cubic-bezier(0.2, 0.8, 0.2, 1)';
+          layer.setAttribute('transform', 'translate(0 0)');
+          window.setTimeout(() => {
+            layer.style.transition = '';
+          }, 420);
+        }
+      }
+    },
+    [],
+  );
+
+  const handleNodePointerDown = useCallback((event: React.PointerEvent<SVGGElement>, code: string) => {
+    event.stopPropagation();
+    // 每次按下都重置「拖拽吞掉点击」标记，避免上次拖拽结束时没触发 click 导致标记残留
+    suppressNodeClickRef.current = false;
+    nodeDragStateRef.current = {
+      code,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: 0,
+    };
+    svgRef.current?.setPointerCapture?.(event.pointerId);
+  }, []);
+
+  // 面板只在「行业势力图」tab 激活后挂载，此时用户必然要看到它：不再用
+  // inViewport 做二次门槛，否则面板滚出视口 240px 时会一直停在加载态。
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
   const load = useCallback(async () => {
     try {
-      const response = await marketForceMapApi.get();
+      // 首屏只要行业层：stocks 占整包 ~89%（5800 只），个股明细在选中/切到因子视图时按需拉。
+      // 后端快照是全市场共享的、不随所选个股变化：这里不传 stock_code，避免每换一只票
+      // 就把同一份快照重拉一遍（线上实测一次 5-8s）。
+      const response = await marketForceMapApi.get(undefined, { slimStocks: true });
       if (!response.success || !response.data) {
         setMessage(response.message || '市场势力图快照尚未生成');
         return;
       }
       setSnapshot(response.data);
+      lastForceSnapshot = response.data;
       setMessage(null);
     } catch {
       setMessage('市场势力图加载失败');
@@ -267,14 +420,54 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
 
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), 5 * 60_000);
+    const timer = window.setInterval(() => {
+      // 标签页在后台时不轮询（快照 30 分钟才重建一次，后台刷新没有意义）
+      if (document.hidden) return;
+      void load();
+    }, 5 * 60_000);
     return () => window.clearInterval(timer);
   }, [load]);
 
+  // 选中个股的明细：首屏快照不再带 stocks，这里按代码单独补齐（走 api 层会话缓存）
   useEffect(() => {
-    const timer = window.setInterval(() => setTick((value) => value + 1), 250);
-    return () => window.clearInterval(timer);
-  }, []);
+    if (!selectedStockCode) return undefined;
+    if (stockDetails[selectedStockCode]) return undefined;
+    let cancelled = false;
+    void marketForceMapApi
+      .getStocks([selectedStockCode])
+      .then((fetched) => {
+        if (!cancelled && Object.keys(fetched).length) {
+          setStockDetails((previous) => ({ ...previous, ...fetched }));
+        }
+      })
+      .catch(() => {
+        // 明细拉取失败时退回行业口径展示，不阻塞面板
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedStockCode, stockDetails]);
+
+  // 因子图谱需要全市场节点：切到该视图时才拉前 1000 只（按成交额）
+  useEffect(() => {
+    if (view !== 'factor' || factorStocksLoaded) return undefined;
+    let cancelled = false;
+    void marketForceMapApi
+      .getTopStocks(1000)
+      .then((fetched) => {
+        if (cancelled) return;
+        setFactorStocksLoaded(true);
+        if (Object.keys(fetched).length) {
+          setStockDetails((previous) => ({ ...previous, ...fetched }));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFactorStocksLoaded(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [view, factorStocksLoaded]);
 
   useEffect(() => {
     const element = stageRef.current;
@@ -298,6 +491,12 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   const { quote } = useRealtimeQuote(selectedStockCode || null, {
     enabled: Boolean(selectedStockCode),
   });
+  // 最新行情镜像：供定时器闭包读取。若把 updatedAt 直接放进 effect 依赖，
+  // WS 每 0.5s 推一次就会不停重建定时器。
+  const quoteRef = useRef(quote);
+  useEffect(() => {
+    quoteRef.current = quote;
+  }, [quote]);
 
   useEffect(() => {
     if (!selectedStockCode || !quote?.isTrading) {
@@ -306,7 +505,11 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
     }
     let cancelled = false;
     const poll = async () => {
-      if (fastInFlightRef.current) return;
+      if (fastInFlightRef.current || document.hidden) return;
+      // WS 每 0.5s 已在推同一只票，这里只在推送明显断档时才补一次（原来固定 500ms 强刷上游，
+      // 交易时段等于 2 req/s 的额外负载，与 WS 完全重复）。
+      const pushedAt = parseQuoteTime(quoteRef.current?.updatedAt);
+      if (Number.isFinite(pushedAt) && Date.now() - pushedAt < 4_000) return;
       fastInFlightRef.current = true;
       try {
         const next = await klineApi.getRealtimeQuote(selectedStockCode, true);
@@ -318,7 +521,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
       }
     };
     void poll();
-    const timer = window.setInterval(poll, 500);
+    const timer = window.setInterval(poll, 3_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -333,14 +536,30 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
 
   const categories = snapshot?.categories || [];
   const industries = snapshot?.industries || [];
-  const stocks = snapshot?.stocks || {};
-  const universe = toNumber(snapshot?.center.metrics?.universe) || Object.keys(stocks).length;
+  const stocks = useMemo(
+    () => ({ ...(snapshot?.stocks || {}), ...stockDetails }),
+    [snapshot?.stocks, stockDetails],
+  );
+  const universe = toNumber(snapshot?.center?.metrics?.universe) || Object.keys(stocks).length;
   const subIndustryCount = industries.reduce(
     (sum, industry) => sum + (industry.children?.length || 0),
     0,
   );
+  const factorModel = useMemo(
+    () => buildFactorModel(industries),
+    [industries],
+  );
 
   const marketStats = useMemo(() => {
+    if (snapshot?.marketStats) {
+      return {
+        up: snapshot.marketStats.up,
+        down: snapshot.marketStats.down,
+        flat: snapshot.marketStats.flat,
+        totalAmount: toNumber(snapshot.marketStats.totalAmountYi) || 0,
+        avgChange: toNumber(snapshot.marketStats.avgChangePct) || 0,
+      };
+    }
     let up = 0;
     let down = 0;
     let flat = 0;
@@ -366,7 +585,12 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
       totalAmount,
       avgChange: changeCount ? changeSum / changeCount : 0,
     };
-  }, [stocks]);
+  }, [snapshot?.marketStats, stocks]);
+  const breadthRatio = marketStats.down
+    ? marketStats.up / marketStats.down
+    : marketStats.up > 0
+      ? Infinity
+      : 1;
 
   const matchedCount = industries.reduce(
     (sum, industry) => sum + (toNumber(industry.metrics?.memberCount) || 0),
@@ -389,6 +613,10 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
     : undefined;
   const stockIndustryRef = useMemo(() => {
     if (!selectedStockCode) return null;
+    if (stockMetrics?.industryCode) {
+      const matched = findIndustry(industries, String(stockMetrics.industryCode));
+      if (matched) return matched;
+    }
     for (const level1 of industries) {
       for (const level2 of level1.children || []) {
         if ((level2.members || []).includes(selectedStockCode)) {
@@ -397,7 +625,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
       }
     }
     return null;
-  }, [industries, selectedStockCode]);
+  }, [industries, selectedStockCode, stockMetrics?.industryCode]);
 
   const changePct =
     toNumber(liveQuote?.changePct) ?? toNumber(stockMetrics?.changePct) ?? 0;
@@ -427,20 +655,6 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   const flowStateLabel = flow.value == null ? '待接入' : flow.positive ? '流入' : '流出';
   const industryChange = toNumber(stockIndustryRef?.level1.metrics?.changePct) ?? 0;
   const relativeStrength = changePct - industryChange;
-  const industryRank = useMemo(() => {
-    if (!stockIndustryRef) return 0;
-    const sorted = [...industries].sort(
-      (left, right) =>
-        (toNumber(right.metrics?.changePct) || 0) -
-        (toNumber(left.metrics?.changePct) || 0),
-    );
-    return sorted.findIndex((item) => item.code === stockIndustryRef.level1.code) + 1;
-  }, [industries, stockIndustryRef]);
-  const heatRank = useMemo(() => {
-    if (!stockIndustryRef) return 0;
-    const sorted = [...industries].sort((left, right) => heatScore(right) - heatScore(left));
-    return sorted.findIndex((item) => item.code === stockIndustryRef.level1.code) + 1;
-  }, [industries, stockIndustryRef]);
   const linkage = {
     main: stockOrIndustry(
       stockMetrics?.mainNetInflowYi,
@@ -467,6 +681,207 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
       stockIndustryRef?.level1.metrics?.nextDayProbabilityPct,
     ),
   };
+  const institutionStock = toNumber(stockMetrics?.institutionNetBuyYi);
+  const institutionIndustry = toNumber(stockIndustryRef?.level1.metrics?.institutionNetBuyYi);
+  const institutionValue = institutionStock ?? institutionIndustry;
+  const holdingStock = toNumber(stockMetrics?.institutionHoldingRatioPct);
+  const holdingIndustry = toNumber(stockIndustryRef?.level1.metrics?.institutionHoldingRatioPct);
+  const holdingValue = holdingStock ?? holdingIndustry;
+  const holdingCoverage =
+    stockMetrics?.institutionCoverage ??
+    toNumber(stockIndustryRef?.level1.metrics?.institutionCoverage);
+  const executiveValue = stockOrIndustry(
+    stockMetrics?.executiveNetAmountYi,
+    stockIndustryRef?.level1.metrics?.executiveNetAmountYi,
+  );
+  const capitalLordRows = [
+    {
+      key: 'main',
+      label: '主力资金',
+      value: fmtYi(linkage.main.value),
+      detail: linkageSourceLabel(linkage.main.source),
+      tone: toneFor(linkage.main.value),
+    },
+    {
+      key: 'hot',
+      label: '游资热钱',
+      value: fmtYi(linkage.hot.value),
+      detail: `${linkageSourceLabel(linkage.hot.source)} · ${stockMetrics?.hotMoneyOnList ? '龙虎上榜' : '未上榜'}`,
+      tone: toneFor(linkage.hot.value),
+    },
+    {
+      key: 'institution',
+      label: '机构席位',
+      value: fmtYi(institutionValue),
+      detail:
+        institutionStock != null
+          ? `个股 · 买${stockMetrics?.institutionBuyCount || 0} 卖${stockMetrics?.institutionSellCount || 0}`
+          : '行业代理 · 席位合计',
+      tone: toneFor(institutionValue),
+    },
+    {
+      key: 'fund',
+      label: '公募/私募',
+      value: holdingValue != null ? `${holdingValue.toFixed(2)}%` : '--',
+      detail:
+        holdingValue != null
+          ? `${holdingStock != null ? '个股披露' : '行业代理'} · 覆盖 ${holdingCoverage ?? '--'}`
+          : '机构持仓口径待接入',
+      tone: 'neutral' as const,
+    },
+    {
+      key: 'foreign',
+      label: '外资/北向',
+      value: '--',
+      detail: '个股北向明细待接入',
+      tone: 'neutral' as const,
+    },
+    {
+      key: 'executive',
+      label: '高管/股东',
+      value: fmtYi(executiveValue.value),
+      detail: `${linkageSourceLabel(executiveValue.source)} · ${stockMetrics?.executiveEventCount || 0} 条变动`,
+      tone: toneFor(executiveValue.value),
+    },
+    {
+      key: 'margin',
+      label: '融资盘',
+      value: fmtAmount(linkage.margin.value),
+      detail: `净买 ${fmtYi(stockMetrics?.marginNetBuyYi)} · ${linkageSourceLabel(linkage.margin.source)}`,
+      tone: toneFor(stockMetrics?.marginNetBuyYi),
+    },
+    {
+      key: 'block',
+      label: '大宗交易',
+      value: fmtYi(linkage.block.value),
+      detail: `${linkageSourceLabel(linkage.block.source)} · ${
+        stockMetrics?.blockTradePremiumPct != null
+          ? `折溢 ${fmtPct(stockMetrics.blockTradePremiumPct)}`
+          : '无折溢率'
+      }`,
+      tone: toneFor(linkage.block.value),
+    },
+  ];
+  const categoryAlignmentById = useMemo(() => {
+    const industryMetrics = stockIndustryRef?.level1.metrics || {};
+    const make = (
+      stockValue: unknown,
+      industryValue: unknown,
+      formatter: (value: number) => string,
+    ) => {
+      const stockNumber = toNumber(stockValue);
+      const number = stockNumber ?? toNumber(industryValue);
+      return {
+        valueLabel: number == null ? '--' : formatter(number),
+        sourceLabel: stockNumber != null ? '个股' : number != null ? '行业代理' : '未接入',
+        direct: stockNumber != null,
+        tone: toneFor(number),
+      };
+    };
+    const result = new Map<string, ReturnType<typeof make>>();
+    result.set(
+      'public_fund',
+      make(
+        stockMetrics?.institutionHoldingRatioPct,
+        industryMetrics.institutionHoldingRatioPct,
+        (value) => `${value.toFixed(1)}%`,
+      ),
+    );
+    result.set(
+      'private_fund',
+      make(
+        stockMetrics?.institutionHoldingRatioPct,
+        industryMetrics.institutionHoldingRatioPct,
+        (value) => `${value.toFixed(1)}%`,
+      ),
+    );
+    result.set(
+      'executive',
+      make(
+        stockMetrics?.executiveNetAmountYi,
+        industryMetrics.executiveNetAmountYi,
+        fmtYi,
+      ),
+    );
+    result.set(
+      'foreign',
+      make(
+        undefined,
+        industryMetrics.institutionNetBuyYi,
+        fmtYi,
+      ),
+    );
+    result.set(
+      'hot_money',
+      make(
+        stockMetrics?.hotMoneyNetBuyYi,
+        industryMetrics.hotMoneyNetBuyYi,
+        fmtYi,
+      ),
+    );
+    result.set(
+      'block_trade',
+      make(
+        stockMetrics?.blockTradeAmountYi,
+        industryMetrics.blockTradeAmountYi,
+        fmtYi,
+      ),
+    );
+    result.set(
+      'margin',
+      make(
+        stockMetrics?.marginBalanceYi,
+        industryMetrics.marginBalanceYi,
+        fmtAmount,
+      ),
+    );
+    result.set(
+      'industry_anomaly',
+      make(
+        undefined,
+        industryMetrics.changePct,
+        fmtPct,
+      ),
+    );
+    result.set(
+      'external',
+      make(
+        undefined,
+        industryMetrics.changePct,
+        (value) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`,
+      ),
+    );
+    result.set(
+      'fundamentals',
+      make(
+        stockMetrics?.fundamentalScore,
+        industryMetrics.fundamentalScore,
+        (value) => value.toFixed(1),
+      ),
+    );
+    return result;
+  }, [stockMetrics, stockIndustryRef]);
+  const quoteUpdatedAt = liveQuote?.updatedAt ? Date.parse(liveQuote.updatedAt) : NaN;
+  const quoteDataAgeMs = Number.isFinite(quoteUpdatedAt)
+    ? Math.max(0, Date.now() - quoteUpdatedAt)
+    : null;
+  const outflowRisks = industries
+    .filter((industry) => (toNumber(industry.metrics?.mainNetInflowYi) || 0) < 0)
+    .sort(
+      (left, right) =>
+        (toNumber(left.metrics?.mainNetInflowYi) || 0) -
+        (toNumber(right.metrics?.mainNetInflowYi) || 0),
+    )
+    .slice(0, 3);
+  const maxMarketContribution = Math.max(
+    1,
+    ...factorModel.marketContributions.map((factor) => Math.abs(factor.contribution)),
+  );
+  const estimatedGraphNodes =
+    1 +
+    industries.length +
+    subIndustryCount +
+    Math.min(1000, Math.max(0, universe - 1));
 
   const isDesktop = stageSize.width >= 720;
   const centerX = stageSize.width / 2;
@@ -510,13 +925,130 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   }, [stockIndustryRef, industryPositionByCode]);
   const stockCardWidth = Math.min(230, Math.max(160, stageSize.width - 16));
   const stockCardX = stockPosition
-    ? Math.cos(stockPosition.angle) >= 0
-      ? Math.max(8, stockPosition.x - stockCardWidth - 16)
-      : Math.min(stageSize.width - stockCardWidth - 8, stockPosition.x + 16)
+    ? (() => {
+        const preferred =
+          Math.cos(stockPosition.angle) >= 0
+            ? stockPosition.x - stockCardWidth - 16
+            : stockPosition.x + 16;
+        const maxX = Math.max(8, stageSize.width - stockCardWidth - 8);
+        const minX = isDesktop ? 246 : 8;
+        return Math.min(maxX, Math.max(minX, preferred));
+      })()
     : 0;
   const stockCardY = stockPosition
     ? Math.max(8, Math.min(stageSize.height - 92, stockPosition.y - 34))
     : 0;
+
+  /**
+   * 行业标签避让：原实现固定按半径外推，31 个行业里相邻两个只差约 11°，
+   * 9 个标签很容易压在一起，视觉上就是「文字重影」。这里在保持「沿半径朝外」
+   * 规则不变的前提下，为每个标签找最近的不冲突落点，实在放不下才不画。
+   */
+  const industryLabelPlacements = useMemo(() => {
+    const obstacles: LabelRect[] = [];
+    // 中心文字块
+    obstacles.push({
+      left: centerX - 52,
+      top: centerY - 14,
+      right: centerX + 52,
+      bottom: centerY + 24,
+    });
+    // 四个分类卡片（桌面端才有）
+    if (isDesktop) {
+      categories.forEach((_, index) => {
+        const position = categoryPositions[index];
+        if (!position) return;
+        obstacles.push({
+          left: position.x + 22,
+          top: position.y - 18,
+          right: position.x + 180,
+          bottom: position.y + 18,
+        });
+      });
+    }
+    // 选中的个股卡片
+    if (stockPosition) {
+      obstacles.push({
+        left: stockCardX,
+        top: stockCardY,
+        right: stockCardX + stockCardWidth,
+        bottom: stockCardY + 86,
+      });
+    }
+    // 所有行业节点本身：标签不能压在别的节点上
+    industries.forEach((industry, index) => {
+      const position = industryPositions[index];
+      const amount = toNumber(industry.metrics?.amountYi) || 0;
+      const radius = 7 + Math.min(9, amount / 420);
+      obstacles.push({
+        left: position.x - radius - 1,
+        top: position.y - radius - 1,
+        right: position.x + radius + 1,
+        bottom: position.y + radius + 1,
+      });
+    });
+
+    const candidates = industries
+      .map((industry, index) => {
+        const position = industryPositions[index];
+        // 选中的是二级行业时，同样给它的一级行业标签留出位置（与原有高亮口径一致）。
+        // 这里不能用 selectedIndustryRef：它在本组件的更后面才声明，提前引用会触发 TDZ。
+        const selectedIndustryCode = selection.kind === 'industry' ? selection.id : null;
+        const selectedLevel1Code = (() => {
+          if (!selectedIndustryCode) return null;
+          if (industries.some((item) => item.code === selectedIndustryCode)) return selectedIndustryCode;
+          const parent = industries.find((item) =>
+            (item.children ?? []).some((child) => child.code === selectedIndustryCode),
+          );
+          return parent?.code ?? null;
+        })();
+        const selected =
+          selection.kind === 'industry' &&
+          (selection.id === industry.code || selectedLevel1Code === industry.code);
+        const showLabel = index < (isDesktop ? 9 : 5) || selected;
+        if (!showLabel) return null;
+        const change = toNumber(industry.metrics?.changePct) || 0;
+        const amount = toNumber(industry.metrics?.amountYi) || 0;
+        const radius = 7 + Math.min(9, amount / 420);
+        const width =
+          estimateTextWidth(shortName(industry.name), 12) + 6 + estimateTextWidth(fmtPct(change), 10);
+        return {
+          id: industry.code,
+          x: position.x + Math.cos(position.angle) * (radius + 6),
+          y: position.y + Math.sin(position.angle) * (radius + 6) + 3,
+          anchor: Math.cos(position.angle) >= 0 ? ('start' as const) : ('end' as const),
+          width,
+          // 实测 12px 中文字在 SVG 里的文字盒高度约 16px
+          height: 16,
+          angle: position.angle,
+          radius,
+          selected,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item))
+      // 选中的优先占位，其余保持环上原有顺序
+      .sort((a, b) => Number(b.selected) - Number(a.selected));
+
+    return resolveLabelPlacements(candidates, obstacles, {
+      width: stageSize.width,
+      height: stageSize.height,
+    });
+  }, [
+    industries,
+    industryPositions,
+    centerX,
+    centerY,
+    isDesktop,
+    categories,
+    categoryPositions,
+    stockPosition,
+    stockCardX,
+    stockCardY,
+    stockCardWidth,
+    stageSize.width,
+    stageSize.height,
+    selection,
+  ]);
 
   const visibleEdges = useMemo(() => {
     const edges = snapshot?.edges || [];
@@ -532,6 +1064,41 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
     () => Math.max(1, ...visibleEdges.map((edge) => Math.abs(toNumber(edge.value) || 0))),
     [visibleEdges],
   );
+  const industryFlows = useMemo(() => {
+    const rows = industries.map((industry) => {
+      const main = toNumber(industry.metrics?.mainNetInflowYi);
+      const hot = toNumber(industry.metrics?.hotMoneyNetBuyYi);
+      const change = toNumber(industry.metrics?.changePct) || 0;
+      const amount = toNumber(industry.metrics?.amountYi) || 0;
+      return {
+        code: industry.code,
+        name: industry.name,
+        value: main ?? hot ?? (change * amount) / 100,
+      };
+    });
+    const sinks = rows
+      .filter((row) => row.value > 0)
+      .sort((left, right) => right.value - left.value)
+      .slice(0, 6);
+    const sources = rows
+      .filter((row) => row.value < 0)
+      .sort((left, right) => left.value - right.value)
+      .slice(0, 6);
+    const totalIn = sinks.reduce((sum, row) => sum + row.value, 0);
+    if (!sinks.length || !sources.length || totalIn <= 0) return [];
+    const flows: Array<{ source: string; target: string; value: number }> = [];
+    for (const source of sources) {
+      for (const sink of sinks) {
+        const value = Math.abs(source.value) * (sink.value / totalIn);
+        if (value > 0) flows.push({ source: source.code, target: sink.code, value });
+      }
+    }
+    return flows.sort((left, right) => right.value - left.value).slice(0, 12);
+  }, [industries]);
+  const maxIndustryFlow = useMemo(
+    () => Math.max(1, ...industryFlows.map((flow) => flow.value)),
+    [industryFlows],
+  );
 
   const topInflow =
     extremeIndustry(industries, 'mainNetInflowYi', 1) ||
@@ -540,6 +1107,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
     extremeIndustry(industries, 'mainNetInflowYi', -1) ||
     extremeIndustry(industries, 'marginNetBuyYi', -1);
   const hottest = [...industries].sort((left, right) => heatScore(right) - heatScore(left))[0];
+  const maxIndustryHeat = Math.max(1, ...industries.map(heatScore));
   const bestIndustry = extremeIndustry(industries, 'changePct', 1);
   const worstIndustry = extremeIndustry(industries, 'changePct', -1);
 
@@ -792,6 +1360,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
     if (!hover) return null;
     if (hover.kind === 'category') {
       const category = categories.find((item) => item.id === hover.id);
+      const alignment = categoryAlignmentById.get(hover.id);
       return category ? (
         <div className="tip-body">
           <div className="tip-head">
@@ -799,11 +1368,12 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
               <div className="tip-title">{category.label}</div>
               <div className="tip-parent">{category.layer}</div>
             </div>
-            <span className="tip-change" style={{ color: layerColor(category.layer) }}>{category.status}</span>
+            <span className="tip-change" style={{ color: layerColor(category.layer) }}>{alignment?.sourceLabel || category.status}</span>
           </div>
           <div className="tip-grid">
             <span>状态</span><b>{category.status}</b>
             <span>覆盖</span><b>{String(category.metrics?.coverage ?? category.metrics?.records ?? '--')}</b>
+            <span>当前个股对齐</span><b>{alignment ? `${alignment.valueLabel} · ${alignment.sourceLabel}` : '--'}</b>
           </div>
           <div className="tip-foot">{category.note || '按当前快照覆盖口径展示'}</div>
         </div>
@@ -857,6 +1427,7 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   }, [
     hover,
     categories,
+    categoryAlignmentById,
     industries,
     selectedStockCode,
     selectedStockName,
@@ -881,9 +1452,9 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
   if (!snapshot) {
     return (
       <div
+        ref={panelRef}
         className={`ifx-template is-embed ${className}`}
         data-testid="industry-force-map-frame"
-        data-tick={tick}
       >
         <div className="page-frame">
           <div className="app-shell" style={{ display: 'grid', placeItems: 'center', minHeight: 420 }}>
@@ -898,9 +1469,9 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
 
   return (
     <div
+      ref={panelRef}
       className={`ifx-template is-embed ${className}`}
       data-testid="industry-force-map-frame"
-      data-tick={tick}
     >
       <div className="page-frame">
         <div className="app-shell">
@@ -912,7 +1483,12 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
               <div className="brand-copy">
                 <div className="title-line">
                   <h1>全维市场势力图</h1>
-                  <span className="live-dot" title={isTrading ? '实时行情已连接' : '当前为休市快照'} />
+                  <span
+                    className="live-dot"
+                    data-tooltip={isTrading ? '实时行情已连接' : '当前为休市快照'}
+                    role="img"
+                    aria-label={isTrading ? '实时行情已连接' : '当前为休市快照'}
+                  />
                   <span className="trade-date">{snapshot.tradeDate}</span>
                 </div>
                 <p>申万一级 → 二级 · {industries.length} / {subIndustryCount} · 全市场 {universe.toLocaleString()} 只标的</p>
@@ -928,6 +1504,15 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
               >
                 <Network />
                 势力图
+              </button>
+              <button
+                className={`seg-btn ${view === 'factor' ? 'is-active' : ''}`}
+                type="button"
+                onClick={() => setView('factor')}
+                aria-pressed={view === 'factor'}
+              >
+                <Waypoints />
+                因子图谱
               </button>
               <button
                 className={`seg-btn ${view === 'heatmap' ? 'is-active' : ''}`}
@@ -980,13 +1565,13 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                 </div>
               </div>
               <div className="action-strip">
-                <button className="icon-btn" type="button" title={paused ? '继续轮播' : '暂停轮播'} aria-label={paused ? '继续轮播' : '暂停轮播'} onClick={() => setPaused((value) => !value)}>
+                <button className="icon-btn" type="button" data-tooltip={paused ? '继续轮播' : '暂停轮播'} aria-label={paused ? '继续轮播' : '暂停轮播'} onClick={() => setPaused((value) => !value)}>
                   {paused ? <Play /> : <Pause />}
                 </button>
                 <button
                   className={`focus-btn ${focusIndustry ? 'is-active' : ''}`}
                   type="button"
-                  title="聚焦当前个股行业"
+                  data-tooltip="聚焦当前个股行业"
                   aria-pressed={Boolean(focusIndustry)}
                   onClick={() => {
                     const code = selectedStockCode ? stockIndustryRef?.level1.code : selectedIndustryRef?.level1.code;
@@ -996,10 +1581,10 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                   <Crosshair />
                   <span>聚焦</span>
                 </button>
-                <button className="icon-btn" type="button" title="复位" aria-label="复位" onClick={() => { setSelection({ kind: 'market', id: 'market' }); setFocusIndustry(null); setFlowFilter('all'); setActiveLayer('all'); }}>
+                <button className="icon-btn" type="button" data-tooltip="复位" aria-label="复位" onClick={() => { setSelection({ kind: 'market', id: 'market' }); setFocusIndustry(null); setFlowFilter('all'); setActiveLayer('all'); }}>
                   <RotateCcw />
                 </button>
-                <button className="icon-btn" type="button" title="刷新数据" aria-label="刷新数据" onClick={() => void handleRefresh()} disabled={refreshing}>
+                <button className="icon-btn" type="button" data-tooltip="刷新数据" aria-label="刷新数据" onClick={() => void handleRefresh()} disabled={refreshing}>
                   <RefreshCw className={refreshing ? 'animate-spin' : ''} />
                 </button>
               </div>
@@ -1041,16 +1626,52 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
           ) : null}
 
           <main className="workspace">
-            {view === 'force' ? (
+            <div className="mobile-view-switch" role="group" aria-label="移动端视图切换">
+              <button
+                type="button"
+                className={view === 'force' ? 'is-active' : ''}
+                onClick={() => setView('force')}
+                aria-pressed={view === 'force'}
+              >
+                <Network size={13} />
+                势力图
+              </button>
+              <button
+                type="button"
+                className={view === 'factor' ? 'is-active' : ''}
+                onClick={() => setView('factor')}
+                aria-pressed={view === 'factor'}
+              >
+                <Waypoints size={13} />
+                因子图谱
+              </button>
+              <button
+                type="button"
+                className={view === 'heatmap' ? 'is-active' : ''}
+                onClick={() => setView('heatmap')}
+                aria-pressed={view === 'heatmap'}
+              >
+                <Grid3X3 size={13} />
+                热力图
+              </button>
+            </div>
+            {view === 'force' || view === 'factor' ? (
               <section className="view-panel force-view" aria-label="全维市场势力图">
-                <div className="visual-stage" ref={stageRef}>
+                {view === 'force' ? (
+                  <div className="visual-stage" ref={stageRef}>
                   <svg
+                    ref={svgRef}
                     className="force-canvas-svg"
                     viewBox={`0 0 ${stageSize.width} ${stageSize.height}`}
                     preserveAspectRatio="xMidYMid meet"
                     role="img"
                     aria-label="全维市场势力图"
                     onMouseLeave={() => setHover(null)}
+                    onPointerDown={handleStagePointerDown}
+                    onPointerMove={handleStagePointerMove}
+                    onPointerUp={handleStagePointerUp}
+                    onPointerCancel={handleStagePointerUp}
+                    onDoubleClick={resetGraphView}
                   >
                     <defs>
                       <marker id="ifx-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
@@ -1060,7 +1681,93 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                         <feGaussianBlur stdDeviation="4" result="blur" />
                         <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
                       </filter>
+                      <radialGradient id="ifx-flow-mote">
+                        <stop offset="0" stopColor="var(--cyan)" stopOpacity="0.9" />
+                        <stop offset="0.32" stopColor="var(--cyan)" stopOpacity="0.28" />
+                        <stop offset="1" stopColor="var(--cyan)" stopOpacity="0" />
+                      </radialGradient>
                     </defs>
+
+                    {/* 缩放/平移容器：transform 由手势直接写属性，React 不声明它，避免被重渲染冲掉 */}
+                    <g ref={graphGroupRef} data-force-graph>
+
+                    {industryFlows.map((flow, index) => {
+                      const source = industryPositionByCode.get(flow.source);
+                      const target = industryPositionByCode.get(flow.target);
+                      if (!source || !target) return null;
+                      const strength = Math.sqrt(flow.value / maxIndustryFlow);
+                      const controlX =
+                        (source.x + target.x) / 2 + (target.y - source.y) * 0.12;
+                      const controlY =
+                        (source.y + target.y) / 2 - (target.x - source.x) * 0.12;
+                      const path = `M ${source.x} ${source.y} Q ${controlX} ${controlY} ${target.x} ${target.y}`;
+                      return (
+                        <g key={`industry-flow-${index}`}>
+                          <path
+                            id={`ifx-industry-flow-${index}`}
+                            d={path}
+                            fill="none"
+                            stroke="var(--cyan)"
+                            strokeOpacity={0.08 + strength * 0.18}
+                            strokeWidth={0.55 + strength * 1.15}
+                          />
+                          <path
+                            d={path}
+                            className="industry-flow-guide"
+                            fill="none"
+                            stroke="var(--cyan)"
+                            strokeLinecap="round"
+                            strokeOpacity={0.32 + strength * 0.28}
+                            strokeWidth={0.75 + strength * 0.8}
+                            style={{
+                              animationDuration: `${Math.max(2.6, 4.8 - strength * 1.4)}s`,
+                              animationPlayState: paused ? 'paused' : 'running',
+                            }}
+                          />
+                          {!paused
+                            ? Array.from({ length: strength >= 0.5 ? 3 : 2 }).map((_, particleIndex, particles) => (
+                                <g
+                                  key={`industry-flow-particle-${index}-${particleIndex}`}
+                                  className="industry-flow-mote"
+                                >
+                                  <animateMotion
+                                    dur={`${Math.max(3.4, 6.2 - strength * 2.4)}s`}
+                                    begin={`${particleIndex * (5 / particles.length)}s`}
+                                    repeatCount="indefinite"
+                                    rotate="auto"
+                                  >
+                                    <mpath href={`#ifx-industry-flow-${index}`} />
+                                  </animateMotion>
+                                  <ellipse
+                                    rx={2.4 + strength * 2.2}
+                                    ry={0.55 + strength * 0.38}
+                                    fill="var(--cyan)"
+                                    opacity={0.22 + strength * 0.18}
+                                  />
+                                  <circle
+                                    r={2.9 + strength * 1.9}
+                                    fill="url(#ifx-flow-mote)"
+                                  />
+                                  <circle
+                                    r={0.75 + strength * 0.8}
+                                    fill="var(--cyan)"
+                                    opacity={0.62 + strength * 0.24}
+                                  >
+                                    {!paused ? (
+                                      <animate
+                                        attributeName="opacity"
+                                        values={`${0.52 + strength * 0.2};${0.9};${0.52 + strength * 0.2}`}
+                                        dur={`${1.8 + (1 - strength) * 1.4}s`}
+                                        repeatCount="indefinite"
+                                      />
+                                    ) : null}
+                                  </circle>
+                                </g>
+                              ))
+                            : null}
+                        </g>
+                      );
+                    })}
 
                     {visibleEdges.map((edge, index) => {
                       if (!isDesktop) return null;
@@ -1117,7 +1824,14 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                       ? categories.map((category, index) => {
                           const position = categoryPositions[index];
                           const color = layerColor(category.layer);
-                          const active = selection.kind === 'category' && selection.id === category.id;
+                          const alignment = categoryAlignmentById.get(category.id);
+                          const active =
+                            (selection.kind === 'category' && selection.id === category.id) ||
+                            Boolean(selectedStockCode && alignment?.direct);
+                          const statusText =
+                            selectedStockCode && alignment
+                              ? `${alignment.valueLabel} · ${alignment.sourceLabel}`
+                              : category.status;
                           return (
                             <g
                               key={category.id}
@@ -1149,36 +1863,169 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                               <circle cx={position.x} cy={position.y} r={15} fill="var(--surface)" stroke={color} strokeOpacity={active ? 1 : 0.55} strokeWidth={active ? 1.6 : 1} />
                               <circle cx={position.x} cy={position.y} r={6} fill={color} opacity={0.9} filter="url(#ifx-glow)" />
                               <line x1={position.x + 16} y1={position.y} x2={position.x + 24} y2={position.y} stroke={color} strokeOpacity={0.55} />
-                              <rect x={position.x + 24} y={position.y - 16} width={110} height={32} rx={5} fill={active ? 'var(--cyan-soft)' : 'var(--surface)'} stroke={color} strokeOpacity={active ? 1 : 0.3} />
-                              <text x={position.x + 32} y={position.y - 2} fill="var(--text)" fontSize={12} fontWeight={600} fontFamily={SANS}>{category.label}</text>
-                              <text x={position.x + 32} y={position.y + 12} fill="var(--muted)" fontSize={11} fontFamily={SANS}>{category.status}</text>
+                              <rect x={position.x + 24} y={position.y - 16} width={154} height={32} rx={5} fill={active ? 'var(--cyan-soft)' : 'var(--surface)'} stroke={color} strokeOpacity={active ? 1 : 0.3} />
+                              {selectedStockCode && alignment ? (
+                                <line
+                                  x1={position.x + 28}
+                                  y1={position.y - 10}
+                                  x2={position.x + 28}
+                                  y2={position.y + 10}
+                                  stroke={alignment.direct ? 'var(--cyan)' : 'var(--line-strong)'}
+                                  strokeWidth={alignment.direct ? 2 : 1}
+                                />
+                              ) : null}
+                              <text x={position.x + 34} y={position.y - 2} fill="var(--text)" fontSize={12} fontWeight={500} fontFamily={SANS}>{category.label}</text>
+                              <text x={position.x + 34} y={position.y + 12} fill={alignment?.direct ? 'var(--cyan)' : 'var(--muted)'} fontSize={10} fontFamily={SANS}>{statusText}</text>
                             </g>
                           );
                         })
                       : null}
+
+                    <g className="ifx-center-orbit" pointerEvents="none" aria-hidden="true">
+                      <g>
+                        {!paused ? (
+                          <animateTransform
+                            attributeName="transform"
+                            type="rotate"
+                            from={`0 ${centerX} ${centerY}`}
+                            to={`360 ${centerX} ${centerY}`}
+                            dur="28s"
+                            repeatCount="indefinite"
+                          />
+                        ) : null}
+                        <circle
+                          cx={centerX}
+                          cy={centerY}
+                          r={57}
+                          fill="none"
+                          stroke="var(--cyan)"
+                          strokeOpacity={0.12}
+                          strokeDasharray="1 9"
+                          strokeLinecap="round"
+                        />
+                      </g>
+                      <g>
+                        {!paused ? (
+                          <animateTransform
+                            attributeName="transform"
+                            type="rotate"
+                            from={`360 ${centerX} ${centerY}`}
+                            to={`0 ${centerX} ${centerY}`}
+                            dur="16s"
+                            repeatCount="indefinite"
+                          />
+                        ) : null}
+                        <circle
+                          cx={centerX}
+                          cy={centerY}
+                          r={49}
+                          fill="none"
+                          stroke="var(--cyan)"
+                          strokeOpacity={0.3}
+                          strokeWidth={1.1}
+                          strokeDasharray="54 254"
+                          strokeLinecap="round"
+                        />
+                        <circle
+                          cx={centerX}
+                          cy={centerY}
+                          r={49}
+                          fill="none"
+                          stroke="var(--cyan)"
+                          strokeOpacity={0.12}
+                          strokeDasharray="2 18"
+                          strokeLinecap="round"
+                        />
+                      </g>
+                      <circle
+                        cx={centerX}
+                        cy={centerY}
+                        r={35}
+                        fill="var(--surface)"
+                        fillOpacity={0.76}
+                        stroke="var(--line-strong)"
+                        strokeWidth={0.75}
+                      />
+                      <circle
+                        cx={centerX}
+                        cy={centerY - 24}
+                        r={2}
+                        fill="var(--cyan)"
+                        opacity={0.58}
+                      />
+                      <text x={centerX} y={centerY + 1} textAnchor="middle" fill="var(--text)" fontSize={13} fontWeight={500} fontFamily={SANS}>
+                        A股市场
+                      </text>
+                      <text x={centerX} y={centerY + 17} textAnchor="middle" fill="var(--muted)" fontSize={10} fontFamily={SANS}>
+                        {universe.toLocaleString()} 只
+                      </text>
+                    </g>
 
                     {industries.map((industry, index) => {
                       const position = industryPositions[index];
                       const change = toNumber(industry.metrics?.changePct) || 0;
                       const amount = toNumber(industry.metrics?.amountYi) || 0;
                       const radius = 7 + Math.min(9, amount / 420);
+                      const heatNorm = heatScore(industry) / maxIndustryHeat;
                       const selected = selection.kind === 'industry' && (selection.id === industry.code || (selectedIndustryRef?.level1.code === industry.code));
                       const dimmed = (focusIndustry && focusIndustry !== industry.code) ||
                         (flowFilter === 'inflow' && (toNumber(industry.metrics?.mainNetInflowYi) || change) <= 0) ||
                         (flowFilter === 'outflow' && (toNumber(industry.metrics?.mainNetInflowYi) || change) >= 0);
-                      const leftSide = position.x < 86;
-                      const rightSide = position.x > stageSize.width - 86;
-                      const anchor = leftSide ? 'start' : rightSide ? 'end' : Math.cos(position.angle) >= 0 ? 'start' : 'end';
-                      const labelX = leftSide ? position.x + radius + 5 : rightSide ? position.x - radius - 5 : position.x + Math.cos(position.angle) * (radius + 6);
-                      const labelY = Math.max(14, Math.min(stageSize.height - 8, position.y + Math.sin(position.angle) * (radius + 6) + 3));
                       const showLabel = index < (isDesktop ? 9 : 5) || selected;
+                      const labelPlacement = showLabel ? industryLabelPlacements.get(industry.code) : undefined;
                       return (
                         <g
                           key={industry.code}
+                          ref={(element) => {
+                            if (element) nodeLayerRef.current.set(industry.code, element);
+                            else nodeLayerRef.current.delete(industry.code);
+                          }}
                           style={{ cursor: 'pointer', opacity: dimmed ? 0.2 : 1 }}
-                          onClick={() => setSelection({ kind: 'industry', id: industry.code })}
+                          onPointerDown={(event) => handleNodePointerDown(event, industry.code)}
+                          onClick={() => {
+                            // 拖拽过（位移超过阈值）就不再当成点击，避免误选中
+                            if (suppressNodeClickRef.current) {
+                              suppressNodeClickRef.current = false;
+                              return;
+                            }
+                            setSelection({ kind: 'industry', id: industry.code });
+                          }}
                           onMouseEnter={() => setHover({ kind: 'industry', id: industry.code, x: position.x + radius, y: position.y })}
                         >
+                          {heatNorm >= 0.58 ? (
+                            <circle
+                              className="industry-heat-ring"
+                              cx={position.x}
+                              cy={position.y}
+                              r={radius + 5 + heatNorm * 5}
+                              fill="none"
+                              stroke="var(--gold)"
+                              strokeOpacity={0.14 + heatNorm * 0.18}
+                              strokeWidth={0.8 + heatNorm * 0.7}
+                              strokeDasharray="2 4"
+                            >
+                              {!paused ? (
+                                <animate
+                                  attributeName="r"
+                                  values={`${radius + 4};${radius + 8 + heatNorm * 5};${radius + 4}`}
+                                  dur={`${2.8 + (1 - heatNorm) * 1.8}s`}
+                                  repeatCount="indefinite"
+                                />
+                              ) : null}
+                            </circle>
+                          ) : null}
+                          {Math.abs(change) >= 2.4 ? (
+                            <circle
+                              cx={position.x}
+                              cy={position.y}
+                              r={radius + 3}
+                              fill={change > 0 ? 'var(--rise)' : 'var(--fall)'}
+                              fillOpacity={0.08}
+                              stroke={change > 0 ? 'var(--rise)' : 'var(--fall)'}
+                              strokeOpacity={0.28}
+                              strokeWidth={1}
+                            />
+                          ) : null}
                           <circle
                             cx={position.x}
                             cy={position.y}
@@ -1188,11 +2035,26 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                             stroke={selected ? 'var(--text)' : 'var(--line-strong)'}
                             strokeWidth={selected ? 1.8 : 0.8}
                           />
-                          {showLabel ? (
-                            <text x={labelX} y={labelY} textAnchor={anchor} fill={selected ? 'var(--text)' : 'var(--text-soft)'} fontSize={12} fontFamily={SANS}>
+                          {labelPlacement ? (
+                            <text
+                              x={labelPlacement.x}
+                              y={labelPlacement.y}
+                              textAnchor={labelPlacement.anchor}
+                              fill={selected ? 'var(--text)' : 'var(--text-soft)'}
+                              fontSize={12}
+                              fontFamily={SANS}
+                            >
                               {shortName(industry.name)}
+                              <tspan
+                                dx={5}
+                                fill={change > 0 ? 'var(--rise-bright)' : change < 0 ? 'var(--fall-bright)' : 'var(--muted)'}
+                                fontSize={10}
+                              >
+                                {fmtPct(change)}
+                              </tspan>
                             </text>
                           ) : null}
+                          <title>{`${industry.name} ${fmtPct(change)} · 热度 ${Math.round(heatNorm * 100)}`}</title>
                         </g>
                       );
                     })}
@@ -1217,32 +2079,109 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                         <circle cx={stockPosition.x} cy={stockPosition.y} r={9} fill={directionColor} stroke="var(--text)" strokeWidth={1.4} filter="url(#ifx-glow)" />
                         <g transform={`translate(${stockCardX}, ${stockCardY})`}>
                           <rect width={stockCardWidth} height={82} rx={5} fill="var(--surface)" stroke="var(--cyan)" strokeOpacity={0.45} />
-                          <text x={10} y={18} fill="var(--text)" fontSize={13} fontWeight={650} fontFamily={SANS}>{shortName(selectedStockName || liveQuote?.stockName || selectedStockCode, 14)}</text>
+                          <text x={10} y={18} fill="var(--text)" fontSize={13} fontWeight={500} fontFamily={SANS}>{shortName(selectedStockName || liveQuote?.stockName || selectedStockCode, 14)}</text>
                           <text x={10} y={38} fill={directionColor} fontSize={13} fontFamily={MONO}>{price != null ? price.toFixed(2) : '--'} · {fmtPct(changePct)} · {directionLabel}</text>
                           <text x={10} y={58} fill={flow.positive ? 'var(--cyan)' : GOLD} fontSize={12} fontFamily={SANS}>资金{flowStateLabel} · {flow.label} {flow.value != null ? fmtYi(flow.value) : '--'}</text>
                           <text x={10} y={74} fill="var(--muted)" fontSize={12} fontFamily={SANS}>{isTrading ? 'UI 250ms · 行情 500ms' : '休市 · 最近快照'}</text>
                         </g>
                       </g>
                     ) : null}
+                    </g>
                   </svg>
 
-                  <div className="zone-label zone-up">
-                    <span className="zone-arrow">↑</span>
-                    <span>上涨区</span>
-                    <strong>{upIndustries}</strong>
+                  {/* 上涨区与资金迁移说明排在同一行、整体靠左，避免原来居中的
+                      「资金迁移 · 净流出 → 净流入」压住中间的子类目标签 */}
+                  <div className="zone-row">
+                    <div className="zone-label zone-up">
+                      <span className="zone-arrow">↑</span>
+                      <span>上涨区</span>
+                      <strong>{upIndustries}</strong>
+                    </div>
+                    <div className="migration-label">
+                      <span className="migration-line" />
+                      资金迁移 · 净流出 → 净流入
+                    </div>
                   </div>
                   <div className="zone-label zone-down">
                     <span className="zone-arrow">↓</span>
                     <span>下跌区</span>
                     <strong>{downIndustries}</strong>
                   </div>
-                  <div className="migration-label">
-                    <span className="migration-line" />
-                    资金迁移 · 净流出 → 净流入
-                  </div>
+                  <aside
+                    className="factor-inspector"
+                    aria-label="因子贡献与数据对齐"
+                    data-testid="factor-inspector"
+                    data-compute-ms={factorModel.computedInMs.toFixed(2)}
+                    data-factor-coverage={factorModel.factorCoverage.toFixed(4)}
+                    data-association-coverage={factorModel.associationCoverage.toFixed(4)}
+                  >
+                    <div className="factor-inspector-head">
+                      <span><Waypoints size={13} />因子贡献</span>
+                      <em>{factorModel.computedInMs.toFixed(1)}ms</em>
+                    </div>
+                    <div className="factor-contribution-list">
+                      {factorModel.marketContributions.map((factor) => (
+                        <div className="factor-contribution-row" key={factor.key}>
+                          <div>
+                            <span>{factor.label}</span>
+                            <b style={{ color: factor.color }}>
+                              {factor.contribution >= 0 ? '+' : ''}
+                              {factor.contribution.toFixed(2)}
+                            </b>
+                          </div>
+                          <i
+                            style={{
+                              width: `${(Math.abs(factor.contribution) / maxMarketContribution) * 100}%`,
+                              background: factor.color,
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="alignment-summary">
+                      <span><ShieldCheck size={12} />因子关联</span>
+                      <b>{factorAssociationCoverageLabel(factorModel.associationCoverage)}</b>
+                      <span>实数据覆盖</span>
+                      <b>{factorAssociationCoverageLabel(factorModel.factorCoverage)}</b>
+                    </div>
+                    <div className="compute-align-grid">
+                      <div>
+                        <span><Waypoints size={11} />算力</span>
+                        <b>{estimatedGraphNodes.toLocaleString()} 节点</b>
+                        <small>{factorModel.computedInMs.toFixed(1)}ms 计算</small>
+                      </div>
+                      <div>
+                        <span><ShieldCheck size={11} />对齐</span>
+                        <b>{factorAssociationCoverageLabel(factorModel.associationCoverage)} 关联</b>
+                        <small>
+                          {quoteDataAgeMs != null
+                            ? `${Math.min(quoteDataAgeMs, 9999)}ms 行情`
+                            : '休市快照'}
+                        </small>
+                      </div>
+                    </div>
+                    <div className="risk-mini-list">
+                      <div className="risk-mini-head">
+                        <span>资金流出风险</span>
+                        <em>{downIndustries} 个板块</em>
+                      </div>
+                      {outflowRisks.length ? outflowRisks.map((industry) => (
+                        <button
+                          type="button"
+                          key={industry.code}
+                          onClick={() => setSelection({ kind: 'industry', id: industry.code })}
+                        >
+                          <span>{industry.name}</span>
+                          <b>{fmtYi(industry.metrics?.mainNetInflowYi)}</b>
+                        </button>
+                      )) : (
+                        <span className="risk-mini-empty">当前无显著净流出行业</span>
+                      )}
+                    </div>
+                  </aside>
 
-                  <section className={`market-core ${dossier ? 'has-dossier' : ''}`} data-story-tone={story.tone}>
-                    {dossier ? (
+                  {dossier ? (
+                    <section className="market-core has-dossier" data-story-tone={story.tone}>
                       <div className="category-dossier">
                         <div className="dossier-head">
                           <div>
@@ -1277,78 +2216,8 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                         </div>
                         <div className="dossier-note">{dossier.note}</div>
                       </div>
-                    ) : (
-                      <>
-                        <div className="core-topline">
-                          <span className="core-eyebrow"><i />全市场核心</span>
-                          <span className="coverage-badge">覆盖 {Math.round(coveragePct)}%</span>
-                        </div>
-                        <div className="core-universe">
-                          <strong>{universe.toLocaleString()}</strong>
-                          <span>只标的</span>
-                        </div>
-                        <div className="breadth-track" aria-hidden="true">
-                          <span className="breadth-up" style={{ width: `${universe ? (marketStats.up / universe) * 100 : 0}%` }} />
-                          <span className="breadth-flat" style={{ width: `${universe ? (marketStats.flat / universe) * 100 : 0}%` }} />
-                          <span className="breadth-down" style={{ width: `${universe ? (marketStats.down / universe) * 100 : 0}%` }} />
-                        </div>
-                        <div className="breadth-labels">
-                          <span><b>{marketStats.up.toLocaleString()}</b> 上涨</span>
-                          <span><b>{marketStats.flat.toLocaleString()}</b> 平盘</span>
-                          <span><b>{marketStats.down.toLocaleString()}</b> 下跌</span>
-                        </div>
-                        <div className="core-metrics">
-                          <div><span>总成交</span><strong>{fmtAmount(marketStats.totalAmount)}</strong></div>
-                          <div><span>主力净流入</span><strong style={{ color: colorForTone(toneFor(mainInflow)) }}>{fmtYi(mainInflow)}</strong></div>
-                          <div><span>等权涨跌</span><strong style={{ color: colorForTone(toneFor(marketStats.avgChange)) }}>{fmtPct(marketStats.avgChange)}</strong></div>
-                          <div><span>申万覆盖</span><strong>{matchedCount} / {universe}</strong></div>
-                        </div>
-                        <div className="core-foot">
-                          <span>{snapshot.tradeDate} 快照</span>
-                          <span>{Math.max(0, universe - matchedCount)} 未归 · 板块归集</span>
-                        </div>
-                        <div className="market-story">
-                          <div className="story-topline">
-                            <span className="story-label">{story.label}</span>
-                            <span className="story-counter">{storyMode + 1} / {storyModes.length}</span>
-                          </div>
-                          <div className="story-headline">{story.headline}</div>
-                          <div className="story-value-row">
-                            <strong className="story-value" data-tone={story.tone}>{story.value}</strong>
-                            <span className="story-tag">{story.tag}</span>
-                          </div>
-                          <p className="story-summary">{story.summary}</p>
-                          <div className="story-extremes">
-                            {story.extremes.map((item) => (
-                              <div className={`story-extreme ${item.tone === 'up' ? 'story-extreme-best' : item.tone === 'down' ? 'story-extreme-worst' : ''}`} key={item.label}>
-                                <span>{item.label}</span>
-                                <strong>{item.value}</strong>
-                              </div>
-                            ))}
-                          </div>
-                          <div className="story-facts">
-                            {story.facts.map((fact) => (
-                              <div key={fact.label}><span>{fact.label}</span><strong>{fact.value}</strong></div>
-                            ))}
-                          </div>
-                          <div className="story-modes" aria-label="市场核心轮播">
-                            {storyModes.map((mode, index) => (
-                              <button
-                                key={mode.label}
-                                type="button"
-                                className={storyMode === index ? 'is-active' : ''}
-                                aria-label={mode.label}
-                                onClick={() => setStoryMode(index)}
-                              />
-                            ))}
-                          </div>
-                          <div className="story-timeline">
-                            <span style={{ width: `${((storyMode + 1) / storyModes.length) * 100}%`, animationPlayState: paused ? 'paused' : 'running' }} />
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </section>
+                    </section>
+                  ) : null}
 
                   {hover && hoverContent ? (
                     <div
@@ -1375,10 +2244,24 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                     <span><i className="legend-dot rise" />涨</span>
                     <span><i className="legend-dot fall" />跌</span>
                     <span><i className="legend-ring" />动能</span>
+                    <span><i className="legend-ring is-heat" />热度</span>
                     <span><i className="legend-area" />面积 ∝ 成交额</span>
                     <span className="legend-note">悬停查看行业 · 点击打开档案</span>
                   </div>
-                </div>
+                  </div>
+                ) : (
+                  <FactorForceCanvas
+                    industries={industries}
+                    stocks={stocks}
+                    factorModel={factorModel}
+                    selectedStockCode={selectedStockCode}
+                    onSelectStock={onSelectStock}
+                    onSelectIndustry={(code) => {
+                      setSelection({ kind: 'industry', id: code });
+                      setView('force');
+                    }}
+                  />
+                )}
                 <section className="market-dock" data-story-tone={story.tone} aria-label="市场核心 Dock">
                   <div className="dock-topline">
                     <span className="story-label">{story.label}</span>
@@ -1402,8 +2285,38 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                         <strong className="story-value" data-tone={story.tone}>{story.value}</strong>
                         <span className="story-tag">{story.tag}</span>
                       </div>
+                      <div className="market-breadth-row">
+                        <div className="market-breadth-track" aria-hidden="true">
+                          <span
+                            className="is-up"
+                            style={{
+                              width: `${(marketStats.up / Math.max(1, marketStats.up + marketStats.flat + marketStats.down)) * 100}%`,
+                            }}
+                          />
+                          <span
+                            className="is-flat"
+                            style={{
+                              width: `${(marketStats.flat / Math.max(1, marketStats.up + marketStats.flat + marketStats.down)) * 100}%`,
+                            }}
+                          />
+                          <span
+                            className="is-down"
+                            style={{
+                              width: `${(marketStats.down / Math.max(1, marketStats.up + marketStats.flat + marketStats.down)) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <span>
+                          涨跌比 <b>{Number.isFinite(breadthRatio) ? breadthRatio.toFixed(2) : '∞'}</b>
+                        </span>
+                        <span>
+                          主力 <b>{fmtYi(mainInflow)}</b>
+                        </span>
+                      </div>
                     </div>
-                    <p className="story-summary">{story.summary}</p>
+                    <div className="dock-middle">
+                      <p className="story-summary">{story.summary}</p>
+                    </div>
                     <div className="dock-side">
                       <div className="story-extremes">
                         {story.extremes.map((item) => (
@@ -1425,7 +2338,11 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                   </div>
                 </section>
                 {selectedStockCode ? (
-                  <section className="current-stock-dock" data-testid="current-stock-dock">
+                  <section
+                    className="current-stock-dock"
+                    data-testid="current-stock-dock"
+                    data-align-ms={quoteDataAgeMs ?? ''}
+                  >
                     <div className="stock-dock-head">
                       <span className="stock-live-dot" />
                       <strong>{selectedStockName || liveQuote?.stockName || selectedStockCode}</strong>
@@ -1436,50 +2353,23 @@ export const MarketForceMapPanel: React.FC<MarketForceMapPanelProps> = ({
                       <span className="stock-dock-price">{price != null ? price.toFixed(2) : '--'}</span>
                       <span className="stock-dock-change" style={{ color: directionColor }}>{fmtPct(changePct)}</span>
                       <span className="stock-dock-direction" style={{ color: directionColor }}>{directionLabel}</span>
-                      <span className="stock-dock-status">
-                        {isTrading ? `实时 · ${latencyMs != null ? Math.min(latencyMs, 9999) : '--'}ms` : '休市快照'}
+                      <span className={`stock-dock-status ${(quoteDataAgeMs ?? latencyMs ?? 0) > 1000 ? 'is-lagging' : ''}`}>
+                        {isTrading ? `实时 · ${quoteDataAgeMs != null ? Math.min(quoteDataAgeMs, 9999) : latencyMs != null ? Math.min(latencyMs, 9999) : '--'}ms` : '休市快照'}
                       </span>
                     </div>
-                    <div className="stock-dock-metrics">
-                      <div>
-                        <span>资金属性</span>
-                        <strong style={{ color: flow.positive ? 'var(--cyan)' : GOLD }}>{flowStateLabel}</strong>
-                        <small>{flow.label}</small>
-                      </div>
-                      <div>
-                        <span>行业涨跌</span>
-                        <strong style={{ color: colorForTone(toneFor(industryChange)) }}>{stockIndustryRef ? fmtPct(industryChange) : '--'}</strong>
-                        <small>相对 {stockIndustryRef ? fmtPct(relativeStrength) : '--'}</small>
-                      </div>
-                      <div>
-                        <span>行业排名</span>
-                        <strong>{stockIndustryRef ? `#${industryRank} / ${industries.length}` : '--'}</strong>
-                        <small>{stockIndustryRef ? `热度 #${heatRank}` : '未匹配'}</small>
-                      </div>
-                      <div>
-                        <span>主力净流入</span>
-                        <strong>{fmtYi(linkage.main.value)}</strong>
-                        <small>{linkageSourceLabel(linkage.main.source)}</small>
-                      </div>
-                      <div>
-                        <span>龙虎净买</span>
-                        <strong>{fmtYi(linkage.hot.value)}</strong>
-                        <small>{linkageSourceLabel(linkage.hot.source)} · {stockMetrics?.hotMoneyOnList ? '上榜' : '未上榜'}</small>
-                      </div>
-                      <div>
-                        <span>融资余额</span>
-                        <strong>{fmtAmount(linkage.margin.value)}</strong>
-                        <small>{linkageSourceLabel(linkage.margin.source)} · 净买 {fmtYi(stockMetrics?.marginNetBuyYi)}</small>
-                      </div>
-                      <div>
-                        <span>大宗成交</span>
-                        <strong>{fmtYi(linkage.block.value)}</strong>
-                        <small>{linkageSourceLabel(linkage.block.source)} · {stockMetrics?.blockTradePremiumPct != null ? `折溢 ${fmtPct(stockMetrics.blockTradePremiumPct)}` : '无折溢率'}</small>
-                      </div>
-                      <div>
-                        <span>基本面 / 次日</span>
-                        <strong>{fmtPlain(linkage.fundamental.value)}</strong>
-                        <small>{linkageSourceLabel(linkage.fundamental.source)} · 次日 {fmtPlain(linkage.probability.value)}%</small>
+                    <div
+                      className="capital-lords"
+                      data-testid="capital-lords"
+                      aria-label="资金主体明细"
+                    >
+                      <div className="capital-lords-grid">
+                        {capitalLordRows.map((row) => (
+                          <div className={`capital-lord-card is-${row.tone}`} key={row.key}>
+                            <span>{row.label}</span>
+                            <strong>{row.value}</strong>
+                            <small>{row.detail}</small>
+                          </div>
+                        ))}
                       </div>
                     </div>
                     <div className={`stock-linkage-line ${stockIndustryRef ? '' : 'is-warning'}`}>

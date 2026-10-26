@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart3, BriefcaseBusiness, Home, LogOut, MessageSquareQuote, NotebookPen, NotepadText, RotateCcw, Search, Settings2, Sparkles, Wallet, Wrench } from 'lucide-react';
+import { BarChart3, LogOut, NotebookPen, RotateCcw, Sparkles } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
+import { PRIMARY_NAV_ITEMS, prefetchNavRoute, type PrimaryNavItem } from '../../app/navigation';
 import { ALPHASIFT_CONFIG_CHANGED_EVENT, SYSTEM_CONFIG_CHANGED_EVENT, alphasiftApi } from '../../api/alphasift';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAgentChatStore } from '../../stores/agentChatStore';
 import { useNewsCaptureStore } from '../../stores/newsCaptureStore';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
-import type { UiTextKey } from '../../i18n/uiText';
 import { cn } from '../../utils/cn';
 import { clearSystemCache } from '../../utils/systemCache';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -18,26 +18,6 @@ type SidebarNavProps = {
   onNavigate?: () => void;
   variant?: 'default' | 'rail';
 };
-
-type NavItem = {
-  key: string;
-  labelKey: UiTextKey;
-  to: string;
-  icon: React.ComponentType<{ className?: string }>;
-  exact?: boolean;
-  badge?: 'completion';
-};
-
-const NAV_ITEMS: NavItem[] = [
-  { key: 'home', labelKey: 'layout.nav.home', to: '/', icon: Home, exact: true },
-  { key: 'chat', labelKey: 'layout.nav.chat', to: '/chat', icon: MessageSquareQuote, badge: 'completion' },
-  { key: 'screening', labelKey: 'layout.nav.screening', to: '/screening', icon: Search },
-  { key: 'portfolio', labelKey: 'layout.nav.portfolio', to: '/portfolio', icon: BriefcaseBusiness },
-  { key: 'sim', labelKey: 'layout.nav.simTrading', to: '/sim', icon: Wallet },
-  { key: 'notepad', labelKey: 'layout.nav.notepad', to: '/notepad', icon: NotepadText },
-  { key: 'tools', labelKey: 'layout.nav.tools', to: '/tools', icon: Wrench },
-  { key: 'settings', labelKey: 'layout.nav.settings', to: '/settings', icon: Settings2 },
-];
 
 export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavigate, variant = 'default' }) => {
   const { authEnabled, logout } = useAuth();
@@ -76,7 +56,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
     };
   }, []);
 
-  const navItems = showAlphaSiftNav ? NAV_ITEMS : NAV_ITEMS.filter((item) => item.key !== 'screening');
+  const navItems: readonly PrimaryNavItem[] = showAlphaSiftNav
+    ? PRIMARY_NAV_ITEMS
+    : PRIMARY_NAV_ITEMS.filter((item) => item.key !== 'screening');
   const isRail = variant === 'rail';
   const itemBaseClass = cn(
     'group relative flex h-[var(--nav-item-height)] w-full items-center rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
@@ -115,7 +97,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
         collapsed || isRail ? 'justify-center' : '',
         isClearingCache ? 'opacity-80 cursor-wait' : 'cursor-pointer'
       )}
-      title="点击一键清系统缓存"
+      data-tooltip="点击一键清系统缓存"
       aria-label="一键清系统缓存"
     >
       <div
@@ -168,6 +150,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = true, onNavi
             to={to}
             end={exact}
             onClick={onNavigate}
+            onPointerEnter={() => prefetchNavRoute(to)}
+            onFocus={() => prefetchNavRoute(to)}
             aria-label={label}
             className={({ isActive }) =>
               cn(

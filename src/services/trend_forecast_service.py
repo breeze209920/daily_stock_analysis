@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 CACHE_TTL_SECONDS = 600.0
 DAILY_FETCH_DAYS = 180
 BATCH_MAX_WORKERS = 6
+# 单次批量请求的墙钟预算：到点先返回已完成部分，其余标 pending（见 get_forecasts）。
+BATCH_TIMEOUT_SECONDS = float(os.getenv("STOCK_BATCH_ENRICH_TIMEOUT", "8") or 8)
 
 # ── 概率映射参数（env 可调）──────────────────────────────────────────────
 # Sigmoid 斜率：控制高分区概率映射的非线性程度。
@@ -429,6 +431,28 @@ class TrendForecastService:
                 "updated_at": datetime.now().isoformat(timespec="seconds"),
             }
 
+    @staticmethod
+    def _error_result(code: str, error: str) -> Dict[str, Any]:
+        return {
+            "stock_code": code,
+            "available": False,
+            "error": error,
+            "predicted_change_pct_3d": 0.0,
+            "up_probability": 50.0,
+            "forecast_trend": "震荡",
+            "reasons": [],
+            "target_price_3d": None,
+            "current_price": None,
+            "updated_at": datetime.now().isoformat(timespec="seconds"),
+        }
+
+    @staticmethod
+    def _pending_result(code: str) -> Dict[str, Any]:
+        """批量预算用尽的占位结果：标 pending，前端下一批刷新时再取。"""
+        data = TrendForecastService._error_result(code, "计算中，稍后自动刷新")
+        data["pending"] = True
+        return data
+
     def get_forecasts(self, codes: List[str]) -> List[Dict[str, Any]]:
         """并发批量计算多只股票未来 3 天趋势与涨幅预测。"""
         if not codes:
@@ -450,30 +474,38 @@ class TrendForecastService:
                     missing_codes.append(c)
 
         if missing_codes:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=BATCH_MAX_WORKERS) as executor:
-                future_to_code = {
-                    executor.submit(self.get_forecast, code): code
-                    for code in missing_codes
-                }
-                for future in concurrent.futures.as_completed(future_to_code):
-                    code = future_to_code[future]
-                    try:
-                        res = future.result()
-                        results[code] = res
-                    except Exception as exc:
-                        logger.error("[TrendForecast] 异步执行异常 %s: %s", code, exc)
-                        results[code] = {
-                            "stock_code": code,
-                            "available": False,
-                            "error": str(exc),
-                            "predicted_change_pct_3d": 0.0,
-                            "up_probability": 50.0,
-                            "forecast_trend": "震荡",
-                            "reasons": [],
-                            "target_price_3d": None,
-                            "current_price": None,
-                            "updated_at": datetime.now().isoformat(timespec="seconds"),
-                        }
+            # 显式 executor + 墙钟预算：到点先返回已完成部分，未完成的标 pending，
+            # 不再让整批等最慢的一只（实测 12 只可拖到 60s，会占满同步线程槽位）。
+            executor = concurrent.futures.ThreadPoolExecutor(max_workers=BATCH_MAX_WORKERS)
+            future_to_code = {
+                executor.submit(self.get_forecast, code): code
+                for code in missing_codes
+            }
+            try:
+                deadline = time.monotonic() + BATCH_TIMEOUT_SECONDS
+                pending_codes = set(missing_codes)
+                try:
+                    for future in concurrent.futures.as_completed(
+                        future_to_code, timeout=max(0.1, deadline - time.monotonic())
+                    ):
+                        code = future_to_code[future]
+                        pending_codes.discard(code)
+                        try:
+                            results[code] = future.result()
+                        except Exception as exc:
+                            logger.error("[TrendForecast] 异步执行异常 %s: %s", code, exc)
+                            results[code] = self._error_result(code, str(exc))
+                except concurrent.futures.TimeoutError:
+                    logger.info(
+                        "[TrendForecast] 批量 %.1fs 预算用尽，先返回已完成 %d/%d，其余标 pending",
+                        BATCH_TIMEOUT_SECONDS,
+                        len(missing_codes) - len(pending_codes),
+                        len(missing_codes),
+                    )
+                for code in pending_codes:
+                    results[code] = self._pending_result(code)
+            finally:
+                executor.shutdown(wait=False)
 
         # 保持原始请求顺序
         return [results.get(c, {"stock_code": c, "available": False}) for c in unique_codes]

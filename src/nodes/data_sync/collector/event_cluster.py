@@ -12,6 +12,7 @@
 
 import hashlib
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
@@ -162,6 +163,32 @@ class EventClusterEngine(StorageBackendMixin):
 
         self._llm_service = None
 
+        # LLM 熔断：LLM 欠费/鉴权失败时，每条新闻 × 每个模型 × 每次重试都会失败，
+        # 且失败路径上的脱敏正则与 traceback 采集是同步跑在事件循环里的，
+        # 一轮 100 条 × 4 模型 × 3 重试足以把 API 进程卡死数十秒。
+        # 连续失败到阈值后立即中止本轮，并在一段冷却期内整轮跳过。
+        self._fail_max_consecutive = self._read_positive_int_env(
+            "EVENT_CLUSTERING_FAIL_MAX_CONSECUTIVE", 5
+        )
+        self._fail_cooldown_seconds = self._read_positive_int_env(
+            "EVENT_CLUSTERING_FAIL_COOLDOWN_S", 1800
+        )
+        self._consecutive_failures = 0
+        self._circuit_open = False
+        self._cooldown_until = 0.0
+
+    @staticmethod
+    def _read_positive_int_env(name: str, default: int) -> int:
+        """读取正整数环境变量，非法值退回默认；<=0 表示关闭该保护。"""
+        raw = os.getenv(name, "")
+        if not raw.strip():
+            return default
+        try:
+            value = int(raw.strip())
+        except ValueError:
+            return default
+        return value if value >= 0 else default
+
     async def _get_llm_service(self):
         """获取 LLM 服务实例"""
         if self._llm_service is None:
@@ -205,6 +232,17 @@ class EventClusterEngine(StorageBackendMixin):
 
             if not result:
                 self.logger.warning(f"[{trace_id}] LLM returned empty or invalid response")
+                return None, None
+
+            # LLM 有时会按「数组里放一条事件」返回（[{...}]），直接 .get 会抛
+            # AttributeError 并被下面的兜底吞掉，表现为这条新闻静默不参与聚类。
+            # 这里统一收口成单条 dict：数组取第一个对象，其它形态一律视为无效。
+            if isinstance(result, list):
+                result = next((item for item in result if isinstance(item, dict)), None)
+            if not isinstance(result, dict):
+                self.logger.warning(
+                    f"[{trace_id}] LLM returned unsupported payload type: {type(result).__name__}"
+                )
                 return None, None
 
             return EventFingerprint(
@@ -524,14 +562,57 @@ class EventClusterEngine(StorageBackendMixin):
         semaphore = asyncio.Semaphore(max_concurrent)
         extract_count = [0]  # 用列表以便在闭包中修改
 
+        # 上一轮触发的冷却期未结束则整轮跳过，避免每 30 分钟又把事件循环拖死一次
+        now = time.time()
+        if self._cooldown_until > now:
+            remaining = int(self._cooldown_until - now)
+            self.logger.error(
+                f"[{trace_id}] 事件聚类处于 LLM 失败冷却期，跳过本轮（剩余 {remaining}s，"
+                f"待处理 {len(pending_news)} 条）"
+            )
+            return result
+
+        self._consecutive_failures = 0
+        self._circuit_open = False
+        skipped_by_breaker = 0
+
         async def extract_with_limit(news_doc):
+            nonlocal skipped_by_breaker
+            # 熔断后在拿 semaphore 之前直接返回：不再排队、不再发起任何 LLM 请求
+            if self._circuit_open:
+                skipped_by_breaker += 1
+                return news_doc, None, None
+
             async with semaphore:
+                if self._circuit_open:
+                    skipped_by_breaker += 1
+                    return news_doc, None, None
+
                 title = news_doc.get("title", "")
                 content = news_doc.get("content", "")
                 fingerprint, llm_result = await self.extract_fingerprint(title, content, trace_id)
                 extract_count[0] += 1
                 if extract_count[0] % 10 == 0:
                     self.logger.info(f"[{trace_id}]   Fingerprint progress: {extract_count[0]}/{len(pending_news)}")
+
+                if fingerprint is None:
+                    self._consecutive_failures += 1
+                    if (
+                        self._fail_max_consecutive > 0
+                        and not self._circuit_open
+                        and self._consecutive_failures >= self._fail_max_consecutive
+                    ):
+                        self._circuit_open = True
+                        self._cooldown_until = time.time() + self._fail_cooldown_seconds
+                        self.logger.error(
+                            f"[{trace_id}] 连续 {self._consecutive_failures} 条新闻指纹提取失败，"
+                            f"判定 LLM 不可用（欠费/鉴权/网络），本轮剩余 "
+                            f"{len(pending_news) - extract_count[0]} 条直接跳过，"
+                            f"冷却 {self._fail_cooldown_seconds}s"
+                        )
+                else:
+                    self._consecutive_failures = 0
+
                 return news_doc, fingerprint, llm_result
 
         t2 = time.time()
@@ -539,6 +620,11 @@ class EventClusterEngine(StorageBackendMixin):
         fingerprint_results = await asyncio.gather(*tasks, return_exceptions=True)
         t3 = time.time()
         self.logger.info(f"[{trace_id}] Step 2 - Fingerprints extracted: {len(fingerprint_results)} items, {t3-t2:.2f}s")
+        if skipped_by_breaker:
+            self.logger.error(
+                f"[{trace_id}] Step 2 - 熔断跳过 {skipped_by_breaker}/{len(pending_news)} 条，"
+                f"未发起 LLM 请求；这些新闻保留未聚类状态，冷却结束后自动重试"
+            )
 
         # Step 3: 串行处理聚类
         self.logger.info(f"[{trace_id}] Step 3 - Clustering...")
@@ -560,7 +646,9 @@ class EventClusterEngine(StorageBackendMixin):
                 self.logger.info(f"[{trace_id}]   Clustering progress: {cluster_count}/{len(fingerprint_results)}")
 
             if not fingerprint:
-                self.logger.warning(f"[{trace_id}] Failed to extract fingerprint: {news_id}")
+                # 熔断后的跳过条目已在 Step 2 汇总计数，不再逐条刷 warning
+                if not self._circuit_open:
+                    self.logger.warning(f"[{trace_id}] Failed to extract fingerprint: {news_id}")
                 continue
 
             # 创建或合并事件 (传递源优先级)

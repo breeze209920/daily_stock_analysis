@@ -33,6 +33,8 @@ export interface ForecastRequest {
   topP?: number;
   sampleCount?: number;
   applyPriceLimit?: boolean;
+  /** 仅取本地确定性引擎/兜底结果，用于首屏快速预览，跳过 Kronos 推理 */
+  fastOnly?: boolean;
   /** MA5 五规则策略快照，供后端 LLM 综合趋势判定注入，保证与界面 MA5 横幅口径一致 */
   ma5Strategy?: {
     entryStatus?: 'allowed' | 'caution' | 'forbidden';
@@ -165,7 +167,7 @@ export interface ForecastSummary {
     isStale?: boolean;
     marketPhase?: string;
     switchedToNextTradingDay?: boolean;
-    generatedAt?: string;
+    generatedAt?: string | null;
     /** 盘中实时取数失败、已回落至上一交易日收盘（锚点过期）；此时预测被标记为降级 */
     intradayDegraded?: boolean | null;
     /** 降级原因文案（未降级时为 null） */

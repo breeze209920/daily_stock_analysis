@@ -357,6 +357,35 @@ class AnalysisHistoryTestCase(unittest.TestCase):
         self.assertEqual(len(stock_bar.items), 1)
         self.assertEqual(stock_bar.items[0].stock_code, "005930.KS")
         self.assertEqual(stock_bar.items[0].analysis_count, 2)
+        # 个股栏的 context_snapshot 走库内 json_extract 投影，阶段摘要必须照旧可见
+        self.assertIsNotNone(stock_bar.items[0].market_phase_summary)
+        self.assertEqual(stock_bar.items[0].market_phase_summary.market, "kr")
+
+    def test_count_analysis_history_by_codes_chunks_large_code_sets(self) -> None:
+        """个股栏一次会带 1500+ 个代码变体，超过 SQLite 的 999 绑定变量上限，必须分片统计。"""
+        first = self._build_result()
+        first.code = "005930"
+        second = self._build_result()
+        second.code = "005930.KS"
+        for query_id, result in (("query_chunk_1", first), ("query_chunk_2", second)):
+            self.assertGreater(
+                self.db.save_analysis_history(
+                    result=result,
+                    query_id=query_id,
+                    report_type="simple",
+                    news_content="news",
+                    save_snapshot=True,
+                ),
+                0,
+            )
+
+        self.db._COUNT_CODES_BATCH = 300
+        codes = [f"9{index:05d}" for index in range(1200)] + ["005930", "005930.KS"]
+        counts = self.db.count_analysis_history_by_codes(codes)
+
+        self.assertEqual(counts.get("005930"), 1)
+        self.assertEqual(counts.get("005930.KS"), 1)
+        self.assertEqual(set(counts), {"005930", "005930.KS"})
 
     def test_save_analysis_history_persists_sniper_columns_via_shared_parser(self) -> None:
         """迁出 sniper parser 后历史狙击点位列仍按原规则保存。"""

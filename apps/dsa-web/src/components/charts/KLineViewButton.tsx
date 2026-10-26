@@ -1,7 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { klineApi } from '../../api/kline';
 import { normalizeStockCode } from '../../utils/stockCode';
-import { StockKLineDrawer } from './StockKLineDrawer';
+
+const StockKLineDrawer = lazy(() =>
+  import('./StockKLineDrawer').then((module) => ({
+    default: module.StockKLineDrawer,
+  })));
 
 /** 股票名称缓存：提醒历史/规则列表等多处共用，避免重复请求 */
 const stockNameCache = new Map<string, string>();
@@ -88,12 +92,16 @@ export const KLineViewButton: React.FC<KLineViewButtonProps> = ({
       >
         {label}
       </button>
-      <StockKLineDrawer
-        isOpen={isOpen}
-        onClose={() => setIsOpen(false)}
-        stockCode={normalized}
-        stockName={displayName}
-      />
+      {isOpen ? (
+        <Suspense fallback={null}>
+          <StockKLineDrawer
+            isOpen
+            onClose={() => setIsOpen(false)}
+            stockCode={normalized}
+            stockName={displayName}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 };

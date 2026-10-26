@@ -13,7 +13,7 @@ interface SettingsSectionCardProps {
   className?: string;
   /** 是否可折叠（默认开启） */
   collapsible?: boolean;
-  /** 桌面端初始是否展开（默认展开） */
+  /** 宽屏初始是否展开（默认展开） */
   defaultOpen?: boolean;
   /** 窄屏（<1024px）是否默认收起：默认收起，手机上首屏即为分区索引，点开才展开 */
   collapsedOnNarrow?: boolean;

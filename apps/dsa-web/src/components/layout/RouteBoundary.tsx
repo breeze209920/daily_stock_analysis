@@ -10,13 +10,47 @@ type PageLoadingFallbackProps = {
 
 export const PageLoadingFallback: React.FC<PageLoadingFallbackProps> = ({ fullPage = true }) => (
   <div
+    role="status"
+    aria-label="正在加载中控台"
     className={
       fullPage
-        ? 'flex min-h-screen items-center justify-center bg-base'
+        ? 'min-h-screen bg-base px-4 py-6'
         : 'flex min-h-[60vh] items-center justify-center'
     }
   >
-    <div className="h-8 w-8 animate-spin rounded-full border-2 border-cyan/20 border-t-cyan" />
+    {fullPage ? (
+      <div className="mx-auto flex w-full max-w-6xl animate-pulse flex-col gap-4">
+        <div className="flex items-center justify-between gap-4">
+          <div className="h-9 w-44 rounded-lg bg-hover/80" />
+          <div className="h-9 w-28 rounded-lg bg-hover/60" />
+        </div>
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
+          <div className="min-h-[420px] rounded-xl border border-border/50 bg-card/60 p-4">
+            <div className="mb-4 h-5 w-40 rounded bg-hover/80" />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="h-28 rounded-lg bg-background/70" />
+              <div className="h-28 rounded-lg bg-background/70" />
+              <div className="h-28 rounded-lg bg-background/70" />
+              <div className="h-28 rounded-lg bg-background/70" />
+            </div>
+          </div>
+          <div className="min-h-[420px] rounded-xl border border-border/50 bg-card/60 p-4">
+            <div className="mb-4 h-5 w-32 rounded bg-hover/80" />
+            <div className="space-y-3">
+              <div className="h-16 rounded-lg bg-background/70" />
+              <div className="h-16 rounded-lg bg-background/70" />
+              <div className="h-16 rounded-lg bg-background/70" />
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center justify-center gap-2 text-xs text-muted-text">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-cyan/20 border-t-cyan" />
+          正在连接数据服务
+        </div>
+      </div>
+    ) : (
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-cyan/20 border-t-cyan" />
+    )}
   </div>
 );
 

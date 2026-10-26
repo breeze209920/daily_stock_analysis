@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import useSWR from 'swr';
 import { useT0Store } from '../../stores/t0Store';
 import { klineApi, type RealtimeQuote } from '../../api/kline';
 import { stocksApi, type EngineSignalItem } from '../../api/stocks';
+import { jiayiScoreApi, type JiayiPrediction, type JiayiScoreItem } from '../../api/jiayiScore';
 import { alertsApi } from '../../api/alerts';
 import type { AlertRuleItem } from '../../types/alerts';
 import { lockedStocksApi, type LockedStock } from '../../api/lockedStocks';
@@ -17,11 +18,20 @@ import { areStockCodesEquivalent } from '../../utils/stockCode';
 import {
   X, Bell, BellRing, Activity, ArrowDownRight, ArrowUpRight, ChevronDown, ChevronsDownUp, ChevronsUpDown,
   Sparkles, Pin, PinOff, Settings2, ArrowDownAZ, ArrowUpAZ, ShieldCheck, ShieldAlert, Eye,
-  RefreshCw, TriangleAlert,
+  RefreshCw, TriangleAlert, Lock, SlidersHorizontal, Check,
 } from 'lucide-react';
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
 import { motion } from 'framer-motion';
 import { playBeep } from '../../utils/beep';
+
+const StockLockActionModal = lazy(() =>
+  import('../lockedStocks/StockLockActionModal').then((module) => ({
+    default: module.StockLockActionModal,
+  })),
+);
+
+// 底部规则提示条默认隐藏（仅隐藏展示，不删除特性）；需要恢复展示时把开关改为 true
+const SHOW_T0_RULE_HINT = false;
 
 const SimpleSparkline = ({ data, color, width = 48, height = 22 }: { data: number[], color: string, width?: number, height?: number }) => {
   if (data.length < 2) return <div className="bg-surface/20 rounded opacity-50 shrink-0" style={{ width, height }}></div>;
@@ -87,15 +97,127 @@ const T0Scale = ({ quote }: { quote: RealtimeQuote }) => {
   );
 };
 
+/** 相对基准价的涨跌幅（%）；基准价或数值缺失时返回 null。 */
+function pctVsBase(base: number | null | undefined, value: number | null | undefined): number | null {
+  if (base == null || value == null || base === 0) return null;
+  return ((value - base) / base) * 100;
+}
+
+interface PctChip {
+  key: string;
+  label: string;
+  pct: number | null;
+}
+
+/**
+ * 涨跌幅度分栏：上涨（红）固定在上栏、下跌（绿）固定在下栏。
+ *
+ * 预测 OLC 与做T 实时 HLC 共用同一套分栏规则，避免每张卡的红绿位置随
+ * 数值正负跳动；缺值统一按中性色落在上栏，保持行高与位置稳定。
+ * ``upOnly`` 用于预LC（L→C 恒不为负）：没有负值时不渲染空的下跌栏。
+ */
+function T0PctBand({ label, points, upOnly = false }: { label: string; points: PctChip[]; upOnly?: boolean }) {
+  const up = points.filter((point) => point.pct != null && point.pct >= 0);
+  const down = points.filter((point) => point.pct != null && point.pct < 0);
+  const missing = points.filter((point) => point.pct == null);
+  const rows: Array<{ tone: 'up' | 'down'; list: PctChip[] }> = upOnly && down.length === 0
+    ? [{ tone: 'up', list: [...up, ...missing] }]
+    : [
+        { tone: 'up', list: [...up, ...missing] },
+        { tone: 'down', list: down },
+      ];
+
+  return (
+    <div className="flex min-w-0 items-start gap-1">
+      <span className="hidden w-6 shrink-0 pt-0.5 text-[9px] font-semibold text-muted-text @[210px]:inline">{label}</span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {rows.map(({ tone, list }) => (
+          <div
+            key={tone}
+            data-testid={`t0-pct-row-${tone}`}
+            className="flex flex-nowrap items-center gap-0.5 overflow-x-auto no-scrollbar"
+          >
+            <span className={`shrink-0 text-[9px] font-bold ${tone === 'up' ? 'text-danger' : 'text-success'}`}>
+              {tone === 'up' ? '↑' : '↓'}
+            </span>
+            {list.length === 0 ? (
+              <span className="shrink-0 px-1 py-0.5 font-mono text-[9px] text-muted-text/60">—</span>
+            ) : list.map((point) => {
+              const flat = point.pct == null || point.pct === 0;
+              return (
+                <span
+                  key={point.key}
+                  data-testid={`t0-pct-${tone}-${point.key}`}
+                  className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 font-mono text-[9px] tabular-nums ring-1 ${
+                    flat
+                      ? 'bg-black/10 text-muted-text ring-border/30 dark:bg-white/5'
+                      : tone === 'up'
+                        ? 'bg-danger/10 text-danger ring-danger/20'
+                        : 'bg-success/10 text-success ring-success/20'
+                  }`}
+                >
+                  <span className="text-[8px] opacity-70">{point.label}</span>
+                  <span className="font-semibold">
+                    {point.pct == null ? '--' : `${point.pct > 0 ? '+' : ''}${point.pct.toFixed(2)}%`}
+                  </span>
+                </span>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type T0ViewMode = 'predLC' | 'dayLC' | 'hc' | 'oc';
+
+interface T0ViewModeOption {
+  value: T0ViewMode;
+  /** 工具栏短标签 */
+  short: string;
+  /** 菜单标题 */
+  label: string;
+  /** 口径说明（菜单副标题 + Tooltip） */
+  hint: string;
+}
+
+/**
+ * 卡片涨跌口径：同一个开关同时决定
+ * ① 幅度分栏展示哪两个价差点；② 卡片红/绿边框方向；③ 同组内排序用的强弱幅度。
+ *
+ * 默认「预测LC」——盯盘时最先关心的是"下一交易日预测低点买入、拿到收盘能赚多少"，
+ * 因此以**预测最低价 L 为基准**计算 L→C 涨跌幅（低位吸筹→收盘），不以昨收为基准。
+ * 其余口径都是交易日内的不同基准→现价关系（当天涨跌 / HC 高点回落 / OC 日内实体）。
+ * 切换后分栏与边框始终同口径，不会出现"边框按预测、数字按实时"的错位。
+ */
+const T0_VIEW_MODES: Record<T0ViewMode, T0ViewModeOption> = {
+  predLC: { value: 'predLC', short: '预LC', label: '预测 LC（默认）', hint: '预测 L→C：低位吸筹到收盘的涨幅（不以昨收为基准）' },
+  dayLC: { value: 'dayLC', short: '今LC', label: '当天涨跌 LC', hint: '实时 L/现价 相对实时昨收' },
+  hc: { value: 'hc', short: 'HC', label: 'HC 高点回落', hint: '现价相对今日最高（负值=从高点回落）' },
+  oc: { value: 'oc', short: 'OC', label: 'OC 日内实体', hint: '现价相对今日开盘' },
+};
+
+/** 菜单展示顺序（默认口径排第一） */
+const T0_VIEW_MODE_ORDER: T0ViewMode[] = ['predLC', 'dayLC', 'hc', 'oc'];
+
+const T0_VIEW_MODE_STORAGE_KEY = 'dsa.t0.viewMode';
+
 interface T0StockCardProps {
   code: string;
   quote?: RealtimeQuote;
+  /** 下一交易日固定预测四价（评分快照，只读） */
+  prediction?: JiayiPrediction | null;
+  /** 该组预测对应的交易日 */
+  predictionDate?: string | null;
   /** 本系统 K 线引擎日线多周期信号（引擎评分列） */
   engineSignal?: EngineSignalItem;
   /** 该代码是否已在个股栏（有分析报告） */
   tracked?: boolean;
-  /** 是否为持仓锁定股（面板排序优先展示；卡片本身不再显示锁定标记） */
+  /** 是否为持仓锁定股（面板排序优先展示；卡片右上角显示持仓快捷标记） */
   locked?: boolean;
+  /** 点击持仓快捷标记：打开买入/持仓弹窗 */
+  onMarkLocked?: (code: string) => void;
   /** 换手率异常波动预警阈值（%），超过则卡片预警 */
   turnoverAlertPct?: number | null;
   /** 涨跌%个点离场预警阈值（%），如 2.0 代表涨跌 2 个点就离场 */
@@ -106,17 +228,35 @@ interface T0StockCardProps {
   activeAlertRules?: AlertRuleItem[];
   /** 预警规则变更（增删/禁用）回调 */
   onAlertRuleChanged?: () => void;
-  onSetExitAlertPct?: (pct: number | null) => void;
+  /** 保存单只个股的涨跌%个点离场阈值（code 由父级透传，保证卡片 memo 不因内联闭包失效） */
+  onSetExitAlertPct?: (code: string, pct: number | null) => void;
   /** 卡片「功能设置」内点击「换手率预警」：打开面板级换手率弹窗（锚定到点击位置） */
   onOpenTurnoverSettings?: (anchor: { top: number; right: number }) => void;
-  /** 卡片详情是否展开（受控：默认收起为缩小版，只显示到涨跌色条） */
+  /** 卡片详情是否展开（受控：默认收起为缩小版，只显示到涨跌幅度栏与涨跌色条） */
   expanded?: boolean;
   /** 切换卡片详情展开/收起（仅标题行 chevron 触发；点卡片本体始终打开个股） */
   onToggleExpand?: (code: string) => void;
+  /** 涨跌口径：决定幅度分栏、边框红绿与组内排序（默认预测 LC） */
+  viewMode?: T0ViewMode;
+  /** 持仓成本价（锁定持仓买入均价）；无持仓为空，持股 LC 显示 -- */
+  costPrice?: number | null;
   onSelect: (code: string) => void;
   onToggle: (code: string) => void;
   muteAlerts: boolean;
 }
+
+/** 无生效预警规则时的稳定空数组（保持卡片 memo 引用不失效） */
+const EMPTY_ALERT_RULES: AlertRuleItem[] = [];
+
+/** 首屏先挂载的卡片数；其余在空闲时间分批补齐，避免 500+ 盯盘时首帧卡顿。 */
+const INITIAL_T0_CARDS = 24;
+const T0_CARD_BATCH = 24;
+
+/** requestIdleCallback 的最小类型垫片（Safari 旧版无此 API）。 */
+type IdleScheduler = Window & {
+  requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+  cancelIdleCallback?: (id: number) => void;
+};
 
 const SIGNAL_STYLE: Record<T0CardSignal['action'], { chip: string; bar: string }> = {
   SELL_T:      { chip: 'bg-danger/20 text-danger ring-danger/30',        bar: 'border-danger/30 bg-danger/10' },
@@ -159,9 +299,12 @@ const LedgerTrackCard = ({ track }: { track: T0LedgerTrack }) => {
 const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
   code,
   quote,
+  prediction = null,
+  predictionDate = null,
   engineSignal,
   tracked = false,
   locked = false,
+  onMarkLocked,
   turnoverAlertPct = null,
   exitAlertPct = null,
   hasActiveAlert = false,
@@ -171,6 +314,8 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
   onOpenTurnoverSettings,
   expanded = false,
   onToggleExpand,
+  viewMode = 'predLC',
+  costPrice = null,
   onSelect,
   onToggle,
   muteAlerts,
@@ -382,6 +527,70 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
 
   const isHot = (quote?.volumeRatio ?? 0) > 1.5;
   const isDead = amplitude > 0 && amplitude < 1.0;
+  const dayOhlc = [
+    { key: 'open', label: 'O', value: quote?.open },
+    { key: 'high', label: 'H', value: quote?.high },
+    { key: 'low', label: 'L', value: quote?.low },
+    { key: 'close', label: 'C', value: quote?.price },
+  ];
+  const predOhlc = [
+    { key: 'open', label: 'O', value: prediction?.open ?? null },
+    { key: 'high', label: 'H', value: prediction?.high ?? null },
+    { key: 'low', label: 'L', value: prediction?.low ?? null },
+    { key: 'close', label: 'C', value: prediction?.close ?? null },
+  ];
+
+  // 日内振幅与持股盈亏（固定辅助口径）：振幅=做T H-L 相对昨收；持股 LC=现价相对成本价。
+  const dayAmplitudePct = quote?.high != null && quote?.low != null && quote?.prevClose
+    ? ((quote.high - quote.low) / quote.prevClose) * 100
+    : null;
+  const costPct = pctVsBase(costPrice, quote?.price);
+
+  // 口径价差：HC=现价相对今日最高（负值=高点回落），OC=现价相对今日开盘（日内实体）。
+  const hcPct = pctVsBase(quote?.high, quote?.price);
+  const ocPct = pctVsBase(quote?.open, quote?.price);
+
+  // 当前口径的分栏点位：默认预测 LC（低位吸筹 L→C）；其余口径各自两个关键百分点。
+  const viewPoints = useMemo<PctChip[]>(() => {
+    switch (viewMode) {
+      case 'dayLC':
+        return [
+          { key: 'day-low', label: '今L', pct: pctVsBase(quote?.prevClose, quote?.low) },
+          { key: 'day-close', label: '今C', pct: pctVsBase(quote?.prevClose, quote?.price) },
+        ];
+      case 'hc':
+        return [
+          { key: 'hc-prev-high', label: '昨→H', pct: pctVsBase(quote?.prevClose, quote?.high) },
+          { key: 'hc-high-now', label: 'H→现', pct: hcPct },
+        ];
+      case 'oc':
+        return [
+          { key: 'oc-prev-open', label: '昨→O', pct: pctVsBase(quote?.prevClose, quote?.open) },
+          { key: 'oc-open-now', label: 'O→现', pct: ocPct },
+        ];
+      case 'predLC':
+      default:
+        // 低位吸筹口径：以预测最低价 L 为基准，买在 L、卖在收盘 C；不引入预测昨收。
+        return [
+          { key: 'pred-low-close', label: '低吸C', pct: pctVsBase(prediction?.low, prediction?.close) },
+        ];
+    }
+  }, [viewMode, prediction, quote, hcPct, ocPct]);
+
+  // 边框红绿方向：由所选口径的主观察值决定（低吸C / 现价 / H→现 / O→现）。
+  const viewPct =
+    viewMode === 'predLC' ? pctVsBase(prediction?.low, prediction?.close)
+    : viewMode === 'dayLC' ? (quote?.changePct ?? pctVsBase(quote?.prevClose, quote?.price))
+    : viewMode === 'hc' ? hcPct
+    : ocPct;
+  const viewOption = T0_VIEW_MODES[viewMode];
+  // 口径边框只在没有更紧急的视觉状态（离场/闪烁/换手）时生效。
+  const viewBorderClass =
+    viewPct == null || viewPct === 0
+      ? 'border-border/40 hover:border-primary/50'
+      : viewPct > 0
+        ? 'border-danger/60 hover:border-danger/80'
+        : 'border-success/60 hover:border-success/80';
 
   // 换手率区间：>25 超高风险 / 8-25 高活跃 / 3-8 中度 / 1-3 低活跃 / <1 死寂
   const turnoverRate = quote?.turnoverRate ?? 0;
@@ -420,12 +629,12 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
       onTouchStart={() => klineApi.prefetchMultiPeriodKLine?.(code, { periods: ['1min', 'day'], withAnnotations: false, fast: true })}
       data-testid="t0-card"
       data-code={code}
-      className={`group relative flex flex-col gap-2 p-3.5 rounded-xl bg-surface/60 backdrop-blur-md border
+      className={`@container group relative flex flex-col gap-2 p-3.5 rounded-xl bg-surface/60 backdrop-blur-md border
         ${isExitReached ? 'border-danger shadow-[0_0_20px_rgba(239,68,68,0.45)] z-20' :
           turnoverFlash ? 'border-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.45)] z-20' :
           isFlashing === 'high' ? 'border-danger shadow-[0_0_20px_rgba(239,68,68,0.4)] z-20' :
           isFlashing === 'low' ? 'border-success shadow-[0_0_20px_rgba(16,185,129,0.4)] z-20' :
-          'border-border/40 hover:border-primary/50'}
+          viewBorderClass}
         transition-colors duration-300 shadow-sm overflow-hidden cursor-pointer`}
       onClick={() => onSelect(code)}
     >
@@ -442,6 +651,23 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
         <span className="font-bold text-foreground text-[15px] leading-tight group-hover:text-primary transition-colors truncate min-w-0 flex-1">
           {quote?.stockName || code}
         </span>
+        <Tooltip content={locked ? '已标记买入持仓，点击查看/修改' : '快捷标记买入（持仓盯盘）'}>
+          <span className="inline-flex shrink-0">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onMarkLocked?.(code); }}
+              aria-label={`${locked ? '持仓' : '标记买入'} ${quote?.stockName || code}`}
+              data-testid={`t0-lock-${code}`}
+              className={`flex items-center justify-center w-5 h-5 rounded-md transition-all ${
+                locked
+                  ? 'bg-amber-500/20 text-amber-400 ring-1 ring-amber-500/40'
+                  : 'bg-black/10 dark:bg-white/10 text-muted-text hover:text-amber-400 hover:bg-amber-500/15'
+              }`}
+            >
+              <Lock className="w-3 h-3" />
+            </button>
+          </span>
+        </Tooltip>
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); onToggleExpand?.(code); }}
@@ -473,6 +699,118 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
           <SimpleSparkline data={history} color={strokeColor} width={40} height={24} />
         </div>
       </div>
+
+      {/* 固定预测四价：下一交易日评分快照（只读，不触发模型推理）
+          日期必须取 prediction.targetDate（四价所预测的交易日），不能用 tradeDate/asOfDate——
+          后者是「数据基准日」，会把 10-23 收盘算出的 10-26 预测标成「23日预测」。 */}
+      <Tooltip
+        content={
+          prediction
+            ? `固定预测四价 · 目标交易日 ${predictionDate ?? '下一交易日'}${prediction?.asOfDate ? `（基准日 ${prediction.asOfDate}）` : ''}（评分快照只读，不触发推理）`
+            : '暂无下一交易日固定预测（评分快照未收录该股）'
+        }
+      >
+        <div
+          data-testid={`t0-pred-ohlc-${code}`}
+          className="relative z-10 flex items-center gap-1.5"
+        >
+          {/* 卡片宽度不足时隐藏「预测」行标，优先保证 OHLC 四个价格完整显示（容器查询，非视口断点） */}
+          <span className="hidden w-6 shrink-0 text-[9px] font-semibold text-primary/80 @[210px]:inline">预测</span>
+          <div className="grid flex-1 grid-cols-4 gap-0.5 font-mono text-[9px] tabular-nums">
+            {predOhlc.map((point) => {
+              const pointTone = point.value == null || prediction?.prevClose == null
+                ? 'text-foreground'
+                : point.value > prediction.prevClose
+                  ? 'text-danger'
+                  : point.value < prediction.prevClose
+                    ? 'text-success'
+                    : 'text-muted-text';
+              return (
+                <span
+                  key={point.key}
+                  className="flex min-w-0 items-center justify-between gap-0.5 rounded border border-primary/25 bg-primary/5 px-0.5 py-0.5"
+                >
+                  <span className="shrink-0 text-muted-text">{point.label}</span>
+                  <span className={`truncate font-semibold ${pointTone}`}>
+                    {point.value != null ? point.value.toFixed(2) : '--'}
+                  </span>
+                </span>
+              );
+            })}
+          </div>
+          {/* 目标交易日（MM-DD）：窄卡隐藏，避免挤压四个价格 */}
+          {predictionDate && (
+            <span
+              data-testid={`t0-pred-date-${code}`}
+              className="ml-auto hidden shrink-0 font-mono text-[8px] text-primary/70 @[260px]:inline"
+            >
+              {predictionDate.slice(5)}
+            </span>
+          )}
+        </div>
+      </Tooltip>
+
+      {/* 实时 OHLC：盘中「收」取最新价，收盘后即当日最终收盘价。 */}
+      <Tooltip content="实时 OHLC；盘中「收」为最新价，收盘后为当日最终收盘">
+        <div
+          data-testid={`t0-day-ohlc-${code}`}
+          className="relative z-10 flex items-center gap-1.5"
+        >
+          <span className="hidden w-6 shrink-0 text-[9px] font-semibold text-muted-text @[210px]:inline">实时</span>
+          <div className="grid flex-1 grid-cols-4 gap-0.5 font-mono text-[9px] tabular-nums">
+            {dayOhlc.map((point) => {
+              const pointTone = point.value == null || quote?.prevClose == null
+                ? 'text-foreground'
+                : point.value > quote.prevClose
+                  ? 'text-danger'
+                  : point.value < quote.prevClose
+                    ? 'text-success'
+                    : 'text-muted-text';
+              return (
+                <span
+                  key={point.key}
+                  className="flex min-w-0 items-center justify-between gap-0.5 rounded border border-border/35 bg-black/10 px-0.5 py-0.5 dark:bg-white/5"
+                >
+                  <span className="shrink-0 text-muted-text">{point.label}</span>
+                  <span className={`truncate font-semibold ${pointTone}`}>
+                    {point.value != null ? point.value.toFixed(2) : '--'}
+                  </span>
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      </Tooltip>
+
+      {/* 涨跌幅度：跟随工具栏「涨跌口径」切换；上栏红=涨、下栏绿=跌，卡片边框同口径。
+          下面两格固定展示日内振幅（做T H-L）与持股 LC（成本价→现价），不随口径变化。 */}
+      <Tooltip content={`涨跌幅度：${viewOption.label} —— ${viewOption.hint}；上栏红=涨、下栏绿=跌，卡片边框同口径`}>
+        <div
+          data-testid={`t0-pct-bands-${code}`}
+          className="relative z-10 flex w-full flex-col gap-1 rounded-md border border-border/25 bg-black/5 px-1 py-1 dark:bg-white/[0.03]"
+        >
+          <T0PctBand label={viewOption.short} points={viewPoints} upOnly={viewMode === 'predLC'} />
+          <div className="grid grid-cols-2 gap-1 px-0.5 font-mono text-[9px] text-muted-text">
+            <div className="flex min-w-0 items-center justify-between gap-1">
+              <span className="truncate">振幅(做T H-L)</span>
+              <span className="shrink-0 font-semibold text-foreground/80">
+                {dayAmplitudePct != null ? `${dayAmplitudePct.toFixed(2)}%` : '--'}
+              </span>
+            </div>
+            <div className="flex min-w-0 items-center justify-between gap-1">
+              <span className="truncate">持股LC(成本→现)</span>
+              <span
+                data-testid={`t0-cost-pct-${code}`}
+                className={`shrink-0 font-semibold ${
+                  costPct == null ? 'text-muted-text/60' : costPct > 0 ? 'text-danger' : costPct < 0 ? 'text-success' : 'text-muted-text'
+                }`}
+              >
+                {costPct == null ? '--' : `${costPct > 0 ? '+' : ''}${costPct.toFixed(2)}%`}
+              </span>
+            </div>
+          </div>
+        </div>
+      </Tooltip>
 
       {/* 徽标行：状态提示（入场/离场/观望） + 放量/空间极小，越界也不换行 */}
       <div className="relative z-10 flex flex-nowrap items-center gap-1.5 -mt-1 overflow-x-auto no-scrollbar">
@@ -512,7 +850,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
 
       {quote?.prevClose && <T0Scale quote={quote} />}
 
-      {/* ── 展开区（默认收起为缩小版，卡片到色条为止）：引擎评分 / 双台账 / 做T / 换手 / 功能键 ── */}
+      {/* ── 展开区（默认收起为缩小版，卡片到涨跌幅度栏/色条为止）：引擎评分 / 双台账 / 做T / 换手 / 功能键 ── */}
       {expanded && (<>
       {/* ── 引擎评分列：本系统日线多周期信号（看多/中性/看空） ─────────── */}
       {engineSignal?.available && engineSignal.score != null && (
@@ -831,7 +1169,7 @@ const T0StockCard: React.FC<T0StockCardProps> = React.memo(({
             type="button"
             onClick={() => {
               const v = parseFloat(exitInput);
-              onSetExitAlertPct?.(Number.isFinite(v) && v > 0 ? v : 2.0);
+              onSetExitAlertPct?.(code, Number.isFinite(v) && v > 0 ? v : 2.0);
               setExitOpen(false);
             }}
             className="px-3 py-1 rounded-md text-[10px] font-semibold bg-danger/20 text-danger hover:bg-danger/30"
@@ -905,7 +1243,7 @@ interface T0WatchlistPanelProps {
 
 export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStock, isTracked, visible = true, visibilityMode = 'auto', onToggleVisibility }) => {
   const {
-    t0Watchlist, toggleT0, t0Collapsed, setT0Collapsed,
+    t0Watchlist, toggleT0, ensureT0, t0Collapsed, setT0Collapsed,
     turnoverAlertPct, setTurnoverAlertPct,
     getStockExitAlertPct, setStockExitAlertPct,
   } = useT0Store();
@@ -913,6 +1251,19 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
   // 持仓锁定列表（active）：锁定卡片排序优先展示
   const [lockedList, setLockedList] = useState<LockedStock[]>([]);
   const [sortMode, setSortMode] = useState<'locked' | 'alert'>('locked');
+  // 卡片涨跌口径（默认预测 LC）：决定分栏、边框红绿与组内排序；写入 localStorage 记住用户选择。
+  const [viewMode, setViewMode] = useState<T0ViewMode>(() => {
+    if (typeof window === 'undefined') return 'predLC';
+    const saved = window.localStorage.getItem(T0_VIEW_MODE_STORAGE_KEY);
+    return saved && saved in T0_VIEW_MODES ? (saved as T0ViewMode) : 'predLC';
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(T0_VIEW_MODE_STORAGE_KEY, viewMode);
+    } catch {
+      /* 隐私模式等写入失败：仅影响记忆，不影响本次展示 */
+    }
+  }, [viewMode]);
   // 卡片详情展开集合（受控）：默认全收起为缩小版，面板头部可一键全部展开/收起
   const [expandedCodes, setExpandedCodes] = useState<Set<string>>(new Set());
   const toggleCardExpanded = useCallback((code: string) => {
@@ -946,6 +1297,23 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     (code: string) => lockedList.some((s) => areStockCodesEquivalent(s.code, code)),
     [lockedList],
   );
+
+  // 持仓个股默认自动进入 T+0 盯盘矩阵；手动「解除监控」后在本次会话内不再自动加回。
+  const dismissedLockedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (lockedList.length === 0) return;
+    lockedList.forEach((stock) => {
+      const upper = stock.code.toUpperCase();
+      if (dismissedLockedRef.current.has(upper)) return;
+      if (t0Watchlist.some((code) => areStockCodesEquivalent(code, stock.code))) return;
+      ensureT0(stock.code);
+    });
+  }, [lockedList, t0Watchlist, ensureT0]);
+
+  const handleToggleT0 = useCallback((code: string) => {
+    if (isLocked(code)) dismissedLockedRef.current.add(code.toUpperCase());
+    toggleT0(code);
+  }, [isLocked, toggleT0]);
 
   // 换手率预警设置弹窗
   const [turnoverSettingsOpen, setTurnoverSettingsOpen] = useState(false);
@@ -1013,6 +1381,31 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     setTurnoverSettingsOpen(true);
   }, [turnoverAlertPct]);
 
+  // 涨跌口径菜单（工具栏）：点外部关闭；锚点跟随触发按钮，避免窄屏被裁切。
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [viewAnchor, setViewAnchor] = useState<{ top: number; right: number } | null>(null);
+  const viewTriggerRef = useRef<HTMLDivElement>(null);
+  const viewPopupRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      const el = e.target as Node;
+      if (viewPopupRef.current?.contains(el) || viewTriggerRef.current?.contains(el)) return;
+      setViewMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [viewMenuOpen]);
+
+  const openViewMenu = () => {
+    if (viewTriggerRef.current) {
+      const rect = viewTriggerRef.current.getBoundingClientRect();
+      setViewAnchor({ top: rect.bottom + 8, right: Math.max(8, window.innerWidth - rect.right) });
+    }
+    setViewMenuOpen((prev) => !prev);
+  };
+
   // 实时行情：**WebSocket 推送 + 10s 兜底轮询**，与个股栏 / 资金管理同一条链路。
   //
   // 为什么不再自己按 3s 轮询：服务层 fetch_realtime_quote 自带 10s TTL 缓存，
@@ -1032,6 +1425,12 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     keepQuotesWhenDisabled: true,
   });
   const quotesMap = quotes;
+
+  // 持仓快捷标记：复用「个股栏」的买入/补仓/清仓弹窗，标记后自动进入持仓锁定排序
+  const [lockTarget, setLockTarget] = useState<{ code: string; name: string } | null>(null);
+  const handleMarkLocked = useCallback((code: string) => {
+    setLockTarget({ code, name: quotesMap.get(code)?.stockName || code });
+  }, [quotesMap]);
 
   /**
    * 最近一次**有效行情**的时间（后端按上海时间生成，展示统一按上海时区）。
@@ -1059,12 +1458,22 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     loadLockedStocks();
   }, [refreshQuotes, loadLockedStocks]);
 
-  // 引擎评分列：本系统日线多周期信号
+  // 引擎评分列：本系统日线多周期信号。
+  // 该数据只在卡片**展开后**才显示（见下方 expanded 区），且计算是 KLinePredictor 冷计算
+  // （线上实测 20 只 4.1s）。因此只请求**已展开**的卡片，而不是整个盯盘池：
+  // 旧实现按全量请求，500 只需 10 个「50 只」分片串行、每片最多 8s 预算，
+  // 点开 tab 就触发全量冷计算，既抢占实时行情/预测的 CPU，也让展开区久等。
+  const expandedCodesKey = useMemo(() => {
+    if (expandedCodes.size === 0) return '';
+    const watch = new Set(t0Watchlist);
+    return [...expandedCodes].filter((code) => watch.has(code)).sort().join(',');
+  }, [expandedCodes, t0Watchlist]);
+
   const { data: engineSignalsData } = useSWR(
-    t0Watchlist.length > 0 && !effectiveCollapsed
-      ? ['t0-engine-signals', t0Watchlist.join(',')]
+    t0Watchlist.length > 0 && !effectiveCollapsed && expandedCodesKey
+      ? ['t0-engine-signals', expandedCodesKey]
       : null,
-    () => stocksApi.getEngineSignals(t0Watchlist),
+    () => stocksApi.getEngineSignals(expandedCodesKey.split(',')),
     {
       refreshInterval: 10 * 60 * 1000,
       keepPreviousData: true,
@@ -1080,6 +1489,46 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     }
     return map;
   }, [engineSignalsData]);
+
+  // 下一交易日固定预测四价：与「四价强弱榜」同源（评分快照只读，不触发推理）
+  const { data: predictionLookup } = useSWR(
+    t0Watchlist.length > 0 && !effectiveCollapsed
+      ? ['t0-nextday-prediction', t0Watchlist.join(',')]
+      : null,
+    () => jiayiScoreApi.getStocks(t0Watchlist),
+    {
+      refreshInterval: 10 * 60 * 1000,
+      keepPreviousData: true,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+    },
+  );
+
+  const predictionMap = useMemo(() => {
+    const map = new Map<string, JiayiScoreItem>();
+    if (predictionLookup?.items) {
+      Object.entries(predictionLookup.items).forEach(([key, item]) => {
+        const upper = key.toUpperCase();
+        map.set(upper, item);
+        map.set(
+          upper.replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, ''),
+          item,
+        );
+      });
+    }
+    return map;
+  }, [predictionLookup]);
+
+  // 持仓成本价（active 锁定持仓）：卡片「持股 LC（成本→现价）」口径。
+  const costMap = useMemo(() => {
+    const map = new Map<string, number>();
+    lockedList.forEach((stock) => {
+      if (!(stock.buy_price > 0)) return;
+      const norm = stock.code.toUpperCase().replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, '');
+      map.set(norm, stock.buy_price);
+    });
+    return map;
+  }, [lockedList]);
 
   // 批量拉取盯盘股票已激活的预警规则，用于在卡片上点亮 🔔 预警图标
   const { data: alertRulesData, mutate: mutateAlertRules } = useSWR(
@@ -1125,27 +1574,62 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
     [quotesMap, engineSignalsMap, turnoverAlertPct, getStockExitAlertPct],
   );
 
-  // 卡片排序：锁定优先（默认）或预警强弱优先；组内按预警级别降序、涨幅绝对值降序
+  // 所选口径的涨跌幅（组内排序用）：口径切换后，卡片顺序也按该口径的强弱重排。
+  const viewPctFor = useCallback((code: string): number | null => {
+    const q = quotesMap.get(code);
+    if (viewMode === 'predLC') {
+      const norm = code.toUpperCase().replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, '');
+      const p = predictionMap.get(norm)?.prediction;
+      return pctVsBase(p?.low, p?.close);
+    }
+    if (viewMode === 'dayLC') return q?.changePct ?? pctVsBase(q?.prevClose, q?.price);
+    if (viewMode === 'hc') return pctVsBase(q?.high, q?.price);
+    return pctVsBase(q?.open, q?.price);
+  }, [viewMode, predictionMap, quotesMap]);
+
+  // 卡片排序：
+  // - 预LC：L→C 恒不为负，强制按涨幅从高到低排列，不再插入锁定/预警分组；
+  // - 其余口径：锁定优先（默认）或预警强弱优先；组内按预警级别降序、所选口径涨跌绝对值降序。
+  // 预警级别、锁定标记与口径幅度先各算一遍（O(n)），避免在 sort 比较器里对同一只股票重复计算。
+  const forceValueDesc = viewMode === 'predLC';
   const sortedCodes = useMemo(() => {
+    const levels = new Map<string, number>();
+    const lockedFlags = new Map<string, boolean>();
+    const viewPcts = new Map<string, number | null>();
+    t0Watchlist.forEach((code) => {
+      levels.set(code, alertLevelFor(code));
+      lockedFlags.set(code, isLocked(code));
+      viewPcts.set(code, viewPctFor(code));
+    });
     const codes = [...t0Watchlist];
     codes.sort((a, b) => {
-      const aLocked = isLocked(a) ? 1 : 0;
-      const bLocked = isLocked(b) ? 1 : 0;
-      const la = alertLevelFor(a);
-      const lb = alertLevelFor(b);
+      const pa = viewPcts.get(a) ?? null;
+      const pb = viewPcts.get(b) ?? null;
+      if (forceValueDesc) {
+        // 缺失值的卡片排在末尾，避免脏数据占住榜首
+        if (pa == null && pb == null) return a.localeCompare(b);
+        if (pa == null) return 1;
+        if (pb == null) return -1;
+        if (pa !== pb) return pb - pa;
+        return a.localeCompare(b);
+      }
+      const la = levels.get(a) ?? 0;
+      const lb = levels.get(b) ?? 0;
       if (sortMode === 'locked') {
+        const aLocked = lockedFlags.get(a) ? 1 : 0;
+        const bLocked = lockedFlags.get(b) ? 1 : 0;
         if (aLocked !== bLocked) return bLocked - aLocked;
       } else if (la !== lb) {
         return lb - la;
       }
       if (la !== lb) return lb - la;
-      const pa = Math.abs(quotesMap.get(a)?.changePct ?? 0);
-      const pb = Math.abs(quotesMap.get(b)?.changePct ?? 0);
-      if (pa !== pb) return pb - pa;
+      const ma = Math.abs(pa ?? 0);
+      const mb = Math.abs(pb ?? 0);
+      if (ma !== mb) return mb - ma;
       return a.localeCompare(b);
     });
     return codes;
-  }, [t0Watchlist, quotesMap, sortMode, isLocked, alertLevelFor]);
+  }, [t0Watchlist, sortMode, isLocked, alertLevelFor, viewPctFor, forceValueDesc]);
 
   // 全部展开 / 收起：只要有未展开的就视为「未全开」，按钮一键切换
   const allExpanded = useMemo(
@@ -1155,6 +1639,26 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
   const toggleAllExpanded = useCallback(() => {
     setExpandedCodes(allExpanded ? new Set() : new Set(sortedCodes));
   }, [allExpanded, sortedCodes]);
+
+  // 首屏只挂载前 N 张卡片，其余在浏览器空闲时按批补齐：
+  // 500+ 盯盘一次性创建全部卡片 DOM 会把打开 tab 的首帧拖长，分批后首帧只受 N 影响。
+  const [renderCount, setRenderCount] = useState(INITIAL_T0_CARDS);
+  useEffect(() => {
+    if (sortedCodes.length <= renderCount) return undefined;
+    const extend = () => setRenderCount((n) => Math.min(sortedCodes.length, n + T0_CARD_BATCH));
+    const scheduler = window as IdleScheduler;
+    if (typeof scheduler.requestIdleCallback === 'function') {
+      const idleId = scheduler.requestIdleCallback(extend, { timeout: 300 });
+      return () => scheduler.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(extend, 60);
+    return () => window.clearTimeout(timer);
+  }, [sortedCodes.length, renderCount]);
+
+  const renderedCodes = useMemo(
+    () => sortedCodes.slice(0, renderCount),
+    [sortedCodes, renderCount],
+  );
 
   if (t0Watchlist.length === 0) {
     // 盯盘池为空时不再静默空白（2026-10-16 全系统冒烟发现：中控台「T+0监控」TAB
@@ -1191,13 +1695,13 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
       <div className="absolute -top-32 -right-32 w-96 h-96 bg-primary/10 rounded-full blur-[80px] pointer-events-none"></div>
       <div className="absolute -bottom-32 -left-32 w-80 h-80 bg-blue-500/10 rounded-full blur-[80px] pointer-events-none"></div>
       
-      <div className="flex items-center justify-between relative z-10">
-        <div className="flex items-center gap-3 text-sm font-medium">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-3 text-sm font-medium">
           <div className="relative flex items-center justify-center">
             <span className="absolute w-3 h-3 rounded-full bg-primary/40 animate-ping"></span>
             <span className="relative w-2 h-2 rounded-full bg-primary"></span>
           </div>
-          <span className="text-primary text-base tracking-widest font-bold drop-shadow-sm uppercase">
+          <span className="min-w-0 truncate text-primary text-base tracking-widest font-bold drop-shadow-sm uppercase">
             T+0 实时监控矩阵
           </span>
           <span className="px-2 py-0.5 rounded-md bg-primary/15 text-primary text-xs font-bold ring-1 ring-primary/30">
@@ -1205,7 +1709,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
           </span>
         </div>
         
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
           {/* 行情刷新状态：最后更新时刻 + 手动刷新 + 断流提示（旧写法失败时完全静默） */}
           {lastQuoteLabel && (
             <Tooltip content="最近一次行情快照时间（上海时间）">
@@ -1267,11 +1771,75 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
               </span>
             </button>
           )}
+          {/* 涨跌口径：一个开关同时决定幅度分栏、卡片红绿边框与组内排序强弱 */}
+          <div ref={viewTriggerRef} className="relative">
+            <Tooltip content={`卡片涨跌口径：${T0_VIEW_MODES[viewMode].label} —— ${T0_VIEW_MODES[viewMode].hint}（点击切换，分栏与红绿边框同口径）`}>
+              <button
+                type="button"
+                onClick={openViewMenu}
+                aria-label={`卡片涨跌口径：${T0_VIEW_MODES[viewMode].label}（点击切换）`}
+                className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
+                  viewMode === 'predLC'
+                    ? 'bg-primary/10 text-primary hover:bg-primary/20 ring-1 ring-primary/25'
+                    : 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 ring-1 ring-amber-500/25'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">{T0_VIEW_MODES[viewMode].short}</span>
+              </button>
+            </Tooltip>
+            {viewMenuOpen && viewAnchor && createPortal(
+              <div
+                ref={viewPopupRef}
+                className="fixed z-[9999] w-64 max-w-[calc(100vw-16px)] rounded-xl border border-border/50 bg-elevated shadow-2xl p-2"
+                style={{ top: viewAnchor.top, right: viewAnchor.right }}
+              >
+                <div className="px-1 pb-1.5 text-[11px] font-bold text-foreground">卡片涨跌口径</div>
+                <div className="px-1 pb-2 text-[10px] leading-snug text-muted-text">
+                  分栏、卡片红绿边框与同组内排序同步切换；锁定优先 / 预警优先的分组规则不变。
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  {T0_VIEW_MODE_ORDER.map((mode) => {
+                    const option = T0_VIEW_MODES[mode];
+                    const active = mode === viewMode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => {
+                          setViewMode(mode);
+                          setViewMenuOpen(false);
+                        }}
+                        className={`flex items-start justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                          active ? 'bg-primary/10 text-primary ring-1 ring-primary/25' : 'text-foreground/85 hover:bg-surface/80'
+                        }`}
+                      >
+                        <span className="min-w-0">
+                          <span className="block text-[10px] font-semibold">{option.label}</span>
+                          <span className="block text-[9px] leading-snug text-muted-text">{option.hint}</span>
+                        </span>
+                        {active && <Check className="mt-0.5 w-3 h-3 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>,
+              document.body,
+            )}
+          </div>
+
           <button
             type="button"
+            disabled={forceValueDesc}
             onClick={() => setSortMode((m) => (m === 'locked' ? 'alert' : 'locked'))}
-            aria-label={`卡片排序：${sortMode === 'locked' ? '锁定优先' : '预警优先'}（点击切换）`}
+            aria-label={
+              forceValueDesc
+                ? '预LC 口径固定按涨幅从高到低排列（切换其它口径可调整分组）'
+                : `卡片排序：${sortMode === 'locked' ? '锁定优先' : '预警优先'}（点击切换）`
+            }
             className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[10px] font-medium transition-all ${
+              forceValueDesc ? 'opacity-40 cursor-default' : ''
+            } ${
               sortMode === 'locked'
                 ? 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 ring-1 ring-emerald-500/25'
                 : 'bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 ring-1 ring-amber-500/25'
@@ -1392,28 +1960,34 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                 className="md:pr-1"
               >
                 <div data-testid="t0-card-grid" className="flex md:grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4 overflow-x-auto snap-x snap-mandatory md:snap-none md:overflow-x-visible pb-2 md:pb-0 -mx-1 px-1 md:mx-0 md:px-0">
-                  {sortedCodes.map((code) => {
+                  {renderedCodes.map((code) => {
                     const normCode = code.toUpperCase().replace(/^(SH|SZ|HK|BJ)(?=\d)/, '').replace(/\.(SH|SZ|HK|BJ)$/, '');
-                    const rules = activeAlertsMap.get(normCode) || [];
+                    const rules = activeAlertsMap.get(normCode) ?? EMPTY_ALERT_RULES;
+                    const predItem = predictionMap.get(normCode);
                     return (
                       <div key={code} className="snap-start shrink-0 w-[85%] min-w-[270px] max-w-[340px] md:w-auto md:min-w-0 md:max-w-none">
                         <T0StockCard
                           code={code}
                           quote={quotesMap.get(code)}
+                          prediction={predItem?.prediction ?? null}
+                          predictionDate={predItem?.prediction?.targetDate ?? null}
                           engineSignal={engineSignalsMap.get(code)}
                           expanded={expandedCodes.has(code)}
                           onToggleExpand={toggleCardExpanded}
+                          viewMode={viewMode}
+                          costPrice={costMap.get(normCode) ?? null}
                           tracked={isTracked?.(code)}
                           locked={isLocked(code)}
+                          onMarkLocked={handleMarkLocked}
                           turnoverAlertPct={turnoverAlertPct}
                           exitAlertPct={getStockExitAlertPct(code)}
                           hasActiveAlert={rules.length > 0}
                           activeAlertRules={rules}
-                          onAlertRuleChanged={() => mutateAlertRules()}
-                          onSetExitAlertPct={(pct) => setStockExitAlertPct(code, pct)}
+                          onAlertRuleChanged={mutateAlertRules}
+                          onSetExitAlertPct={setStockExitAlertPct}
                           onOpenTurnoverSettings={openTurnoverSettingsAt}
                           onSelect={onSelectStock}
-                          onToggle={toggleT0}
+                          onToggle={handleToggleT0}
                           muteAlerts={muteAlerts}
                         />
                       </div>
@@ -1423,6 +1997,7 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
               </motion.div>
             </div>
 
+            {SHOW_T0_RULE_HINT && (
             <div className="flex items-center gap-3 text-xs text-muted-text/90 bg-black/20 dark:bg-black/40 px-3 py-2.5 rounded-lg border border-white/5 dark:border-white/5">
               <span className="flex-shrink-0 text-primary font-medium">💡 实时做T信号：</span>
               <div className="flex flex-wrap gap-2 items-center">
@@ -1431,10 +2006,16 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
                 <span className="flex items-center gap-1">下偏 5格 (<span className="text-success font-mono font-bold">-{T0_GRID_PCT * 5}%</span>) <span className="bg-success/20 text-success px-1 rounded-sm">低吸</span>；</span>
                 <span>设定的涨跌%个点（如±2%）达到即示离场；</span>
                 <span>卡片右上「预警」已设规则点亮 🔔；</span>
-                <span>排序：锁定持仓优先 · 预警强弱次之（点右上「锁定优先/预警优先」切换）；</span>
+                <span>
+                  {viewMode === 'predLC'
+                    ? '排序：预LC 口径固定按 L→C 涨幅由高到低（不插入锁定/预警分组）；'
+                    : '排序：锁定持仓优先 · 预警强弱次之 · 组内按所选涨跌口径（今LC/HC/OC）强弱；'}
+                </span>
                 <span className="opacity-60">卡片右上角「解除监控」可移出盯盘。</span>
               </div>
             </div>
+            )}
+
         </div>
       )}
 
@@ -1443,6 +2024,19 @@ export const T0WatchlistPanel: React.FC<T0WatchlistPanelProps> = ({ onSelectStoc
           <span>矩阵已收起（{t0Watchlist.length} 支监控中）</span>
           <span className="opacity-50">点击箭头展开 · 随页面滚动浏览全部监控</span>
         </div>
+      )}
+
+      {lockTarget && (
+        <Suspense fallback={null}>
+          <StockLockActionModal
+            visible={!!lockTarget}
+            stockCode={lockTarget.code}
+            stockName={lockTarget.name}
+            currentPrice={quotesMap.get(lockTarget.code)?.price ?? null}
+            onClose={() => setLockTarget(null)}
+            onChanged={() => loadLockedStocks()}
+          />
+        </Suspense>
       )}
     </div>
   );
