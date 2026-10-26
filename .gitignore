@@ -58,7 +58,7 @@ env/
 /.llm_usage_hmac_secret
 **/.llm_usage_hmac_secret
 logs/
-reports/
+/reports/
 *.db
 *.sqlite
 *.sqlite3
@@ -76,7 +76,9 @@ local/
 
 run.sh
 
+# 本地一次性核对脚本不入库；scripts/verify_market_review_hits.py 被 tests 引用，需入库
 verify_*.py
+!/scripts/verify_market_review_hits.py
 
 # ignore Claude workspace artifacts, but keep shared repo skills versioned
 .claude/*
