@@ -50,6 +50,9 @@ CORE_PATHS = ("src", "api", "data_provider", "bot", "apps/dsa-web/src", "main.py
 # 允许服务器时间与本地时间戳有少量偏差；超过该值才判定服务器更新。
 FRESHNESS_TOLERANCE_SECONDS = 2.0
 
+# 运行期产物：服务器每次部署都会重写，本地值永远是旧的，不参与保新核对。
+FRESHNESS_IGNORED = ("src/deploy_info.json",)
+
 RUNTIME_PATHS = (
     ".claude",
     ".dockerignore",
@@ -186,12 +189,19 @@ def _should_include(path: Path) -> bool:
     return path.name not in {".env", ".env_remote", "server.log", "server.pid"}
 
 
-def _md5(path: Path) -> str:
-    digest = hashlib.md5()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+def _md5_variants(path: Path) -> set[str]:
+    """本地文件的等价校验和集合：原始字节 + CRLF 归一后。
+
+    Windows 侧 ``core.autocrlf=true`` 把文本文件签出成 CRLF，服务器上是 LF；反向上传
+    Windows 文件时又会出现服务器 CRLF、本地 LF。同一个提交在两边字节不同、内容却一致，
+    按单一字节比对会把整棵树误判成「服务器有新版」（2026-10-26 实测 106 个文件里
+    105 个只是换行差异）。这里把两种形态都当作本地等价值，只有归一后仍不同才算差异。
+    """
+    data = path.read_bytes()
+    return {
+        hashlib.md5(data).hexdigest(),
+        hashlib.md5(data.replace(b"\r\n", b"\n")).hexdigest(),
+    }
 
 
 def assert_local_is_newest(client: "paramiko.SSHClient", *, force: bool = False) -> None:
@@ -240,7 +250,8 @@ def assert_local_is_newest(client: "paramiko.SSHClient", *, force: bool = False)
     for relative, remote_ts in remote_mtimes.items():
         local = REPO / relative
         # __pycache__/.bak 等本来就不参与发布的文件不进入核对，避免误拦。
-        if not _should_include(local):
+        # deploy_info.json 是部署时写入的运行期构建信息（git 已忽略），本地旧值不代表代码落后。
+        if not _should_include(local) or relative in FRESHNESS_IGNORED:
             continue
         if not local.is_file():
             remote_only.append((relative, remote_ts))
@@ -249,7 +260,7 @@ def assert_local_is_newest(client: "paramiko.SSHClient", *, force: bool = False)
         local_ts = local.stat().st_mtime
         if local_ts > newest_local:
             newest_local = local_ts
-        if remote_hashes.get(relative) == _md5(local):
+        if remote_hashes.get(relative) in _md5_variants(local):
             same_content += 1
             continue
         if remote_ts > local_ts + FRESHNESS_TOLERANCE_SECONDS:
