@@ -72,6 +72,24 @@ def _restore_env_file_isolation() -> None:
     Config._instance = None
     auth._auth_enabled = None
 
+
+@pytest.fixture(autouse=True)
+def _disable_next_day_anchor_guard() -> None:
+    """台账单测不依赖本地真实仓库：默认关闭「入库前锚点校验」，专项测试自行开启。
+
+    该校验会读 ``data/warehouse.duckdb`` 与行情快照，而台账单测普遍使用虚构日期/价格；
+    若开发机恰好存在仓库文件，真实收盘会把虚构锚点判成陈旧并拒写，测试结果随环境漂移。
+    """
+    key = "KRONOS_NEXT_DAY_ANCHOR_GUARD"
+    saved = os.environ.get(key)
+    os.environ[key] = "0"
+    yield
+    if saved is None:
+        os.environ.pop(key, None)
+    else:
+        os.environ[key] = saved
+
+
 _original_call_soon_threadsafe = asyncio.BaseEventLoop.call_soon_threadsafe
 
 

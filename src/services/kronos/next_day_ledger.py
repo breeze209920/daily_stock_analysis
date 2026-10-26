@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
+from src.services.kronos.anchor_guard import anchor_guard_enabled, check_anchor
 from src.utils.duckdb_read import open_duckdb_readonly
 
 logger = logging.getLogger("KronosNextDayLedger")
@@ -378,6 +379,23 @@ def record_forecast(
     if anchor_close is None or pred_close is None:
         return False
 
+    # ── 入库前锚点校验（2026-10-26）─────────────────────────────────────────
+    # 只拦「逐只生成」档位（engine/fallback 批量生成见 _ANCHOR_GUARD_SKIP_TIERS）。
+    # 锚点陈旧时分两种：能解析锚点日真实收盘 → 拒写（预测按错锚点生成，无法入库后修正）；
+    # 取不到真实收盘 → fail-open 放行（宁可漏拦，不因数据源迟到挡掉正常预测）。
+    _guard_tier = (str(engine_tier).strip().lower() or "")
+    if anchor_guard_enabled() and _guard_tier not in _ANCHOR_GUARD_SKIP_TIERS:
+        _anchor_actual = _anchor_actual_close(code, anchor_day)
+        _anchor_check = check_anchor(anchor_close, _anchor_actual)
+        if not _anchor_check.ok:
+            logger.warning(
+                "[NDL] 锚点校验未通过，拒写 %s（%s→%s）：写入锚点 %.4f vs 锚点日真实收盘 %.4f，"
+                "偏离 %+.3f%%，判定 %s",
+                code, anchor_day, target, anchor_close, _anchor_actual or 0.0,
+                _anchor_check.deviation_pct or 0.0, _anchor_check.reason,
+            )
+            return False
+
     try:
         from src.services.kronos.service import (
             NEXT_DAY_HILO_SHRINK,
@@ -603,6 +621,44 @@ def _load_actual(code: str, target_day: str) -> Optional[Dict[str, float]]:
     if actual:
         return actual
     return _load_actual_live(code, target_day)
+
+
+# ── 入库前锚点校验（2026-10-26）──────────────────────────────────────────────
+# 背景：869 条可解析记录里 54 条（6.2%）锚点与锚点日真实收盘不符，这些行收盘 MAPE
+# 9.92%、方向命中仅 34.8%；剔除后 Kronos 收盘 MAPE 5.23% → 4.87%。台账保留首条且
+# 不可修改，脏行会永久污染统计，故写入前比对锚点与真实收盘（见 anchor_guard）。
+# 只校验「逐只生成」的档位：engine/fallback 由全市场批量任务按仓库日线生成，锚点与
+# 核对源同源，逐只再查一遍等于对几千只重复开库/打行情源，收益为零。
+_ANCHOR_GUARD_SKIP_TIERS = frozenset({"engine", "fallback"})
+_ANCHOR_ACTUAL_CACHE_SECONDS = 600
+_ANCHOR_ACTUAL_CACHE_MAX_ENTRIES = 4096
+_anchor_actual_cache: Dict[str, tuple] = {}
+_anchor_actual_lock = threading.Lock()
+
+
+def _anchor_actual_close(code: str, anchor_day: str) -> Optional[float]:
+    """锚点日真实收盘（仓库优先、行情快照兜底），带进程内 TTL 缓存。
+
+    缓存是为了让同一只票在短时间内反复生成（页面刷新、重试）时不再重复开仓库/打行情源；
+    取不到时同样缓存 ``None``，避免仓库未刷新期间每次写库都白查一遍。
+    """
+    key = f"{code}|{anchor_day}"
+    now = time.monotonic()
+    with _anchor_actual_lock:
+        cached = _anchor_actual_cache.get(key)
+    if cached and cached[0] > now:
+        return cached[1]
+
+    actual = _load_actual(code, anchor_day)
+    close = (actual or {}).get("close")
+    if _ANCHOR_ACTUAL_CACHE_SECONDS > 0:
+        with _anchor_actual_lock:
+            if len(_anchor_actual_cache) >= _ANCHOR_ACTUAL_CACHE_MAX_ENTRIES:
+                for stale_key, (expire_at, _value) in list(_anchor_actual_cache.items()):
+                    if expire_at <= now:
+                        _anchor_actual_cache.pop(stale_key, None)
+            _anchor_actual_cache[key] = (now + _ANCHOR_ACTUAL_CACHE_SECONDS, close)
+    return close
 
 
 def _warehouse_code_sets(days: List[str]) -> Optional[tuple[set, Dict[str, set]]]:
