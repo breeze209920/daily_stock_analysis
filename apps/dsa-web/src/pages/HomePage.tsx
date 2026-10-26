@@ -1031,7 +1031,12 @@ const HomePage: React.FC = () => {
             }}
           >
             {/* 智能体盯盘大屏：固定在首页最上方，位于工具栏与全部功能模块之上。 */}
-            <AgentTradingScene className="animate-fade-in" />
+            <AgentTradingScene
+              className="animate-fade-in"
+              operatorName={
+                optionalAuth?.platformUser?.display_name || optionalAuth?.platformUser?.username
+              }
+            />
 
             {/* 功能模块区：并入主滚动流（连续页面），收起模块 CSS 折叠、保持挂载；
                 滚动到子页面顶部时，固定隐藏模块自动展开。 */}

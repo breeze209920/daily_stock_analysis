@@ -187,6 +187,8 @@ const CANDLES = buildCandles(CANDLE_TOTAL);
 const INDEX_CODE = 'SH000001';
 const INDEX_NAME = '上证指数';
 const INDEX_REFRESH_MS = 60_000;
+/** 拿不到账号名时的占位：未登录、旧版本地口令模式或接口暂不可用。 */
+const OPERATOR_FALLBACK = '访客';
 
 /** 画布使用的行情快照，真实数据与演示兜底共用同一结构。 */
 interface SceneData {
@@ -1199,6 +1201,77 @@ function drawPerson(ctx: CanvasRenderingContext2D, alpha: number): void {
   ctx.restore();
 }
 
+/**
+ * 人物头上的操作员铭牌：「一人一屏」场景需要一眼看到当前登录的是谁。
+ * 画成「头像 + 账号名 + OPERATOR 微标签」，悬在头顶上方并用细线指向人物。
+ */
+function drawOperatorBadge(ctx: CanvasRenderingContext2D, alpha: number, name: string): void {
+  if (alpha <= 0) return;
+  const label = name.length > 12 ? `${name.slice(0, 11)}…` : name;
+  const padX = 12;
+  const avatarR = 9;
+  const gap = 8;
+  const textW = Math.max(label.length * 8, 92);
+  const w = padX + avatarR * 2 + gap + textW + padX;
+  const h = 34;
+  const x = 322 - w / 2;
+  const y = 170;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // 指向人物头顶的连线 + 锚点
+  ctx.strokeStyle = 'rgba(96,180,255,0.42)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(322, y + h);
+  ctx.lineTo(322, y + h + 16);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(120,200,255,0.9)';
+  ctx.beginPath();
+  ctx.arc(322, y + h + 17, 1.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 铭牌底板
+  const plate = ctx.createLinearGradient(x, y, x, y + h);
+  plate.addColorStop(0, 'rgba(16,28,46,0.95)');
+  plate.addColorStop(1, 'rgba(8,15,26,0.95)');
+  ctx.fillStyle = plate;
+  roundRect(ctx, x, y, w, h, 9);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(96,180,255,0.40)';
+  ctx.stroke();
+
+  // 头像：取账号名首字，避免依赖后端头像资源
+  const ax = x + padX + avatarR;
+  const ay = y + h / 2;
+  const face = ctx.createRadialGradient(ax - 3, ay - 4, 1, ax, ay, avatarR);
+  face.addColorStop(0, 'rgba(160,225,255,0.95)');
+  face.addColorStop(1, 'rgba(38,108,190,0.9)');
+  ctx.fillStyle = face;
+  ctx.beginPath();
+  ctx.arc(ax, ay, avatarR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#04101c';
+  ctx.font = `700 10px ${MONO}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label.slice(0, 1).toUpperCase(), ax, ay + 0.5);
+
+  // 账号名 + 角色微标签
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const textX = ax + avatarR + gap;
+  ctx.font = `600 12px ${MONO}`;
+  ctx.fillStyle = TEXT;
+  ctx.fillText(label, textX, ay - 6);
+  ctx.font = `500 8px ${MONO}`;
+  ctx.fillStyle = MUTED;
+  ctx.fillText('OPERATOR · 当前账户', textX, ay + 8);
+
+  ctx.restore();
+}
+
 function drawDesk(ctx: CanvasRenderingContext2D, alpha: number): void {
   if (alpha <= 0) return;
   ctx.save();
@@ -1271,6 +1344,7 @@ function drawSceneB(
   alpha: number,
   screenAlpha: number,
   data: SceneData,
+  operator: string,
 ): void {
   if (alpha <= 0) return;
   ctx.save();
@@ -1341,6 +1415,7 @@ function drawSceneB(
   ctx.restore();
 
   drawPerson(ctx, alpha);
+  drawOperatorBadge(ctx, alpha, operator);
   drawRoomAtmosphere(ctx, t, alpha);
 
   // 从屏幕流向人物的数据粒子
@@ -1391,6 +1466,7 @@ function drawTransition(
   state: SceneState,
   p: number,
   data: SceneData,
+  operator: string,
 ): void {
   const rect = monitorRectAt(p);
 
@@ -1401,7 +1477,7 @@ function drawTransition(
   ctx.restore();
 
   // 房间淡入
-  drawSceneB(ctx, t, grads, smoothstep(0.12, 0.75, p), 0, data);
+  drawSceneB(ctx, t, grads, smoothstep(0.12, 0.75, p), 0, data, operator);
 
   // 大屏内容收进显示器（只画内容，不画底板，否则缩放后会盖住房间）
   const contentAlpha = 1 - smoothstep(0.15, 0.82, p);
@@ -1429,19 +1505,24 @@ function drawTransition(
 
 export interface AgentTradingSceneProps {
   className?: string;
+  /** 当前登录账号名（平台模式取 display_name/username）；缺省显示「访客」。 */
+  operatorName?: string;
 }
 
 /**
  * 首页顶部常驻的「智能体盯盘大屏」。
  * 纯 canvas 绘制，DOM 只有一层容器与无障碍描述，不影响下方模块的滚动与交互。
  */
-export function AgentTradingScene({ className }: AgentTradingSceneProps) {
+export function AgentTradingScene({ className, operatorName }: AgentTradingSceneProps) {
   const [wrapRef, inView] = useInViewport<HTMLDivElement>({ rootMargin: '240px' });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   /** 行情快照放在 ref 里：rAF 闭包每帧读取，数据刷新不重建动画循环。 */
   const sceneDataRef = useRef<SceneData>(DEMO_SCENE);
   /** 静态降级（reduced-motion）下，数据更新后主动补画一帧。 */
   const redrawRef = useRef<(() => void) | null>(null);
+  /** 操作员名同理放 ref：改名不重建 rAF 循环，静态模式下由 effect 补画。 */
+  const operatorRef = useRef(operatorName?.trim() || OPERATOR_FALLBACK);
+  operatorRef.current = operatorName?.trim() || OPERATOR_FALLBACK;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1560,9 +1641,9 @@ export function AgentTradingScene({ className }: AgentTradingSceneProps) {
       if (p <= 0.001) {
         drawSceneA(ctx, cycle, grads, state, data);
       } else if (p >= 0.999) {
-        drawSceneB(ctx, cycle, grads, 1, 1, data);
+        drawSceneB(ctx, cycle, grads, 1, 1, data, operatorRef.current);
       } else {
-        drawTransition(ctx, cycle, grads, state, p, data);
+        drawTransition(ctx, cycle, grads, state, p, data, operatorRef.current);
       }
 
       paintVignette();
