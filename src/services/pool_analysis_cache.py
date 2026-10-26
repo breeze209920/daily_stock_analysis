@@ -23,6 +23,7 @@ import os
 import re
 import json
 import sqlite3
+import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +32,25 @@ from typing import Any, Dict, List, Optional
 from src.storage import DatabaseManager
 
 logger = logging.getLogger(__name__)
+
+
+def _read_json_file(path: Path) -> Any:
+    """读一个小 JSON 台账；不存在/读坏/类型不符都返回 None（由调用方决定兜底）。"""
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8") or "{}")
+    except Exception:  # noqa: BLE001 - 台账读不到就当没有（不影响主链路）
+        return None
+
+
+def _write_json_file(path: Path, payload: Any) -> None:
+    """原子写一个小 JSON 台账（先写 .tmp 再 replace，避免读到半截文件）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
 
 # 池报告保鲜期：超过就该重跑（预热），但**点开仍能先看旧的**，不等新结果
 DEFAULT_MAX_AGE_HOURS = float(os.getenv("POOL_ANALYSIS_MAX_AGE_HOURS", "12") or 12)
@@ -73,12 +93,7 @@ def _miss_file_path() -> Path:
 
 def _load_miss_file() -> Dict[str, float]:
     try:
-        import json as _json
-
-        path = _miss_file_path()
-        if not path.exists():
-            return {}
-        data = _json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = _read_json_file(_miss_file_path())
         if not isinstance(data, dict):
             return {}
         return {str(k).strip().upper(): float(v) for k, v in data.items() if str(k).strip()}
@@ -88,13 +103,7 @@ def _load_miss_file() -> Dict[str, float]:
 
 def _save_miss_file(items: Dict[str, float]) -> None:
     try:
-        import json as _json
-
-        path = _miss_file_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(_json.dumps(items, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
+        _write_json_file(_miss_file_path(), items)
     except Exception:  # noqa: BLE001
         pass
 
@@ -109,17 +118,11 @@ def _writeback_path() -> Path:
 
 def _load_writeback_events() -> List[Dict[str, Any]]:
     try:
-        import json as _json
-        import time as _time
-
-        path = _writeback_path()
-        if not path.exists():
-            return []
-        data = _json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = _read_json_file(_writeback_path())
         events = data.get("events") if isinstance(data, dict) else None
         if not isinstance(events, list):
             return []
-        cutoff = _time.time() - 7 * 86400          # 只留一周，文件不会无限长
+        cutoff = time.time() - 7 * 86400          # 只留一周，文件不会无限长
         out: List[Dict[str, Any]] = []
         for item in events:
             if not isinstance(item, dict) or not item.get("at"):
@@ -137,17 +140,11 @@ def _load_writeback_events() -> List[Dict[str, Any]]:
 def _load_writeback_success() -> Dict[str, Any]:
     """写回**成功**次数（按小时桶）：失败率的分母（2026-10-17 用户诉求 ②）。"""
     try:
-        import json as _json
-        import time as _time
-
-        path = _writeback_path()
-        if not path.exists():
-            return {"count": 0, "hourly": {}}
-        data = _json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = _read_json_file(_writeback_path())
         raw = data.get("success") if isinstance(data, dict) else None
         if not isinstance(raw, dict):
             return {"count": 0, "hourly": {}}
-        cutoff = _time.time() - 7 * 86400
+        cutoff = time.time() - 7 * 86400
         hourly: Dict[str, int] = {}
         for hour, count in (raw.get("hourly") or {}).items():
             try:
@@ -164,22 +161,18 @@ def _load_writeback_success() -> Dict[str, Any]:
 def record_writeback_success() -> None:
     """记一次成功的写回（只累加计数，不存明细）—— 给失败率当分母。"""
     try:
-        import json as _json
-
         events = _load_writeback_events()
         success = _load_writeback_success()
         hour = datetime.now().strftime("%Y-%m-%dT%H:00")
         hourly = dict(success.get("hourly") or {})
         hourly[hour] = int(hourly.get(hour) or 0) + 1
-        payload = {
-            "events": events[-100:],
-            "success": {"count": int(success.get("count") or 0) + 1, "hourly": hourly},
-        }
-        path = _writeback_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(_json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
+        _write_json_file(
+            _writeback_path(),
+            {
+                "events": events[-100:],
+                "success": {"count": int(success.get("count") or 0) + 1, "hourly": hourly},
+            },
+        )
     except Exception:  # noqa: BLE001 - 记账失败绝不能影响主链路
         pass
 
@@ -197,39 +190,30 @@ def record_writeback_failure(
     下一跳会重挑），所以"有多少、最近一次是什么原因"才是要盯的指标。
     """
     try:
-        import json as _json
-        import time as _time
-
         events = _load_writeback_events()
         events.append(
             {
-                "at": _time.time(),
+                "at": time.time(),
                 "ts": datetime.now().isoformat(timespec="seconds"),
                 "reason": str(reason or "unknown")[:200],
                 "record": int(record_id) if record_id else None,
                 "code": (str(code).strip().upper() or None) if code else None,
             }
         )
-        path = _writeback_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
         # 保留成功计数（失败率的分母），别把它写没了
-        tmp.write_text(
-            _json.dumps({"events": events[-100:], "success": _load_writeback_success()}, ensure_ascii=False),
-            encoding="utf-8",
+        _write_json_file(
+            _writeback_path(),
+            {"events": events[-100:], "success": _load_writeback_success()},
         )
-        os.replace(tmp, path)
     except Exception:  # noqa: BLE001 - 记账失败绝不能影响主链路
         pass
 
 
 def writeback_stats(window_hours: float = 24.0) -> Dict[str, Any]:
     """写回失败统计（统计接口用）：窗口内条数 + 最近一次的原因/记录。"""
-    import time as _time
-
     events = _load_writeback_events()
     success = _load_writeback_success()
-    cutoff = _time.time() - max(0.0, float(window_hours)) * 3600
+    cutoff = time.time() - max(0.0, float(window_hours)) * 3600
     recent = [e for e in events if float(e.get("at") or 0) >= cutoff]
     last = recent[-1] if recent else (events[-1] if events else None)
     by_reason: Dict[str, int] = {}
@@ -285,14 +269,12 @@ def note_pool_miss(stock_code: str) -> None:
     if not code:
         return
     try:
-        import time as _time
-
         for item in list(_RECENT_MISSES):
             if item[0] == code:
                 _RECENT_MISSES.remove(item)
-        _RECENT_MISSES.appendleft((code, _time.time()))
+        _RECENT_MISSES.appendleft((code, time.time()))
         # 落盘一份给独立进程（只留窗口内的，文件不会无限长）
-        now = _time.time()
+        now = time.time()
         window = RECENT_MISS_WINDOW_SECONDS
         merged = {
             k: v for k, v in _load_miss_file().items()
@@ -306,10 +288,8 @@ def note_pool_miss(stock_code: str) -> None:
 
 def recent_miss_codes(limit: int = 60, window_seconds: Optional[float] = None) -> List[str]:
     """最近点开过但池里没有的票（按点击新鲜度排序，只取时间窗内的）。"""
-    import time as _time
-
     window = RECENT_MISS_WINDOW_SECONDS if window_seconds is None else float(window_seconds)
-    now = _time.time()
+    now = time.time()
     # 内存（本进程刚点的）+ 落盘台账（别的进程点的，比如独立预热进程）合并，按新鲜度排序
     merged: Dict[str, float] = {}
     for code, ts in _load_miss_file().items():
@@ -435,14 +415,12 @@ def backfill_action_fields(limit: int = 300) -> Dict[str, Any]:
 
     只动 payload、保留 generated_at：这是"修补卡面"，不是"重跑报告"。
     """
-    import json as _json
-
     db = DatabaseManager.get_global_instance()
     rows = db.pool_rows_missing_action(limit=limit)
     updated = skipped = failed = 0
     for code, raw in rows:
         try:
-            payload = _json.loads(raw or "{}")
+            payload = json.loads(raw or "{}")
         except Exception:  # noqa: BLE001
             failed += 1
             continue
@@ -498,7 +476,7 @@ def pool_stats() -> Dict[str, Any]:
     # 写回失败可见性（用户 2026-10-17 诉求）：以前只在 warning / worker 的 pooled=False 里
     stats["writeback"] = writeback_stats()
     # 「按优先级取 N」开关状态（用户诉求 ④：覆盖率到 20% 自动打开）
-    stats["bar_priority"] = bar_priority_status()
+    stats["bar_priority"] = bar_priority_status(coverage)
     stats["queue"] = queue_warmup_snapshot(_safe_task_queue())
     return stats
 
@@ -711,11 +689,7 @@ def save_priority_head(codes: List[str], *, limit: int = 200) -> Dict[str, Any]:
         "codes": head,
     }
     try:
-        path = _priority_head_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
+        _write_json_file(_priority_head_path(), payload)
     except Exception as exc:  # noqa: BLE001 - 落盘失败不影响预热
         logger.info("[pool] 优先级头落盘失败（忽略）: %s", exc)
     return payload
@@ -724,16 +698,23 @@ def save_priority_head(codes: List[str], *, limit: int = 200) -> Dict[str, Any]:
 def priority_head_codes(limit: int = 200) -> List[str]:
     """读预热优先级头（列表接口用）；没有/读坏了就返回空表（调用方退回"最新 N 只"）。"""
     try:
-        path = _priority_head_path()
-        if not path.exists():
-            return []
-        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = _read_json_file(_priority_head_path())
         codes = data.get("codes") if isinstance(data, dict) else None
         if not isinstance(codes, list):
             return []
         return [str(c).strip().upper() for c in codes if str(c or "").strip()][: max(1, int(limit))]
     except Exception:  # noqa: BLE001
         return []
+
+
+def _bar_priority_env_switch() -> Optional[bool]:
+    """``POOL_BAR_PRIORITY_ENABLED`` 的三态：True 强制开 / False 强制关 / None 走自动。"""
+    raw = (os.getenv("POOL_BAR_PRIORITY_ENABLED", "") or "").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return None
 
 
 def bar_priority_enabled() -> bool:
@@ -745,17 +726,19 @@ def bar_priority_enabled() -> bool:
          （2026-10-17 用户诉求 ④ 的原话就是"覆盖率到 20% 时打开"，这里让它自己到点就开）。
     默认关的原因：覆盖率低的时候优先级头里绝大多数代码池里没有报告，开了只会白搭请求。
     """
-    raw = (os.getenv("POOL_BAR_PRIORITY_ENABLED", "") or "").strip().lower()
-    if raw in {"0", "false", "no", "off"}:
-        return False
-    if raw in {"1", "true", "yes", "on"}:
-        return True
+    switch = _bar_priority_env_switch()
+    if switch is not None:
+        return switch
     return bool(bar_priority_status()["enabled"])
 
 
-def bar_priority_status() -> Dict[str, Any]:
-    """给 stats 看的开关状态：手动/自动、当前覆盖率、阈值。"""
-    raw = (os.getenv("POOL_BAR_PRIORITY_ENABLED", "") or "").strip().lower()
+def bar_priority_status(snapshot: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """给 stats 看的开关状态：手动/自动、当前覆盖率、阈值。
+
+    ``snapshot``：调用方已经算过 ``_coverage_snapshot()`` 时直接传进来，避免同一请求
+    重复查一次池内代码（``pool_stats`` 就是这么用的）。
+    """
+    switch = _bar_priority_env_switch()
     try:
         threshold = float(os.getenv("POOL_BAR_PRIORITY_MIN_COVERAGE", "20") or 20)
     except ValueError:
@@ -765,7 +748,8 @@ def bar_priority_status() -> Dict[str, Any]:
     universe = 0
     try:
         # 直接用底层的计数查询：**不能**调 pool_stats()（它会回头问本函数 → 递归）
-        snapshot = _coverage_snapshot()
+        if snapshot is None:
+            snapshot = _coverage_snapshot()
         coverage = float(snapshot["coverage_pct"] or 0.0)
         # 分子是"能与候选池对上"的池内只数（去后缀去重后），不是池表行数：
         # 旧口径把带 .SZ 后缀的回填行和重复行都算进去，覆盖率会虚高。
@@ -773,12 +757,9 @@ def bar_priority_status() -> Dict[str, Any]:
         universe = int(snapshot["universe_size"] or 0)
     except Exception:  # noqa: BLE001
         coverage = 0.0
-    if raw in {"1", "true", "yes", "on"}:
-        mode = "env_on"
-        enabled = True
-    elif raw in {"0", "false", "no", "off"}:
-        mode = "env_off"
-        enabled = False
+    if switch is not None:
+        mode = "env_on" if switch else "env_off"
+        enabled = switch
     else:
         mode = "auto"
         # 注意：这里**不能**回头调 bar_priority_enabled()（它会再调本函数 → 递归）
@@ -800,9 +781,7 @@ def _cached_universe_codes() -> List[str]:
     覆盖率要用它跟池内代码求交集，所以这里缓存的是**代码本身**（不只个数）；
     ``_UNIVERSE_CACHE["at"]`` 仍是失效判据，单测里把它置 0 即可强制重算。
     """
-    import time as _time
-
-    now = _time.time()
+    now = time.time()
     if _UNIVERSE_CACHE["codes"] and now - float(_UNIVERSE_CACHE["at"]) < 600:
         return list(_UNIVERSE_CACHE["codes"])
     codes = _ledger_universe_codes()
@@ -810,10 +789,6 @@ def _cached_universe_codes() -> List[str]:
     _UNIVERSE_CACHE["codes"] = codes
     _UNIVERSE_CACHE["size"] = len(codes)
     return list(codes)
-
-
-def _cached_universe_size() -> int:
-    return len(_cached_universe_codes())
 
 
 def _coverage_snapshot() -> Dict[str, Any]:
@@ -1122,10 +1097,9 @@ def start_background_scheduler(*, initial_delay_seconds: float = 120.0) -> Optio
         logger.info("[pool] 自动预热间隔为 0，未启动定时器")
         return None
     import threading
-    import time as _time
 
     def _loop() -> None:
-        _time.sleep(max(5.0, float(initial_delay_seconds)))
+        time.sleep(max(5.0, float(initial_delay_seconds)))
         while True:
             try:
                 result = scheduler_tick()
@@ -1135,7 +1109,7 @@ def start_background_scheduler(*, initial_delay_seconds: float = 120.0) -> Optio
                 )
             except Exception as exc:  # noqa: BLE001 - 定时器绝不因单次失败退出
                 logger.warning("[pool] 预热失败（下一跳重试）: %s", exc)
-            _time.sleep(interval)
+            time.sleep(interval)
 
     thread = threading.Thread(target=_loop, daemon=True, name="pool-analysis-warmup")
     thread.start()

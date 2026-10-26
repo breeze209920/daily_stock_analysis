@@ -1163,10 +1163,7 @@ def stats(*, days: Optional[int] = None, code: Optional[str] = None) -> Dict[str
 
     # 汇总同样走基准口径（面板优先），与表格里的「预测 OHLC / 偏离 / 定级」同源
     ape = [abs(_baseline_price(r, "close") - r["actual_close"]) / r["actual_close"] * 100 for r in rows]
-    hits = sum(
-        1 for r in rows
-        if abs(_baseline_price(r, "close") / r["actual_close"] - 1) * 100 <= 1.0
-    )
+    hits = sum(1 for x in ape if x <= 1.0)
     anchor_ape = [
         abs(r["anchor_close"] - r["actual_close"]) / r["actual_close"] * 100
         for r in rows
@@ -1303,21 +1300,32 @@ def is_write_disabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
-def should_run_now(now: Optional[datetime] = None) -> tuple:
-    """是否需要执行收盘后回测：(bool, 原因)。交易日 + 已过窗口起点 + 当日未跑过。"""
-    now = now or datetime.now(ZoneInfo("Asia/Shanghai"))
-    if now.hour * 60 + now.minute < _BACKTEST_START_MINUTE:
+def _window_gate(now: datetime, *, start_minute: int, done_key: str, ok_reason: str) -> tuple:
+    """统一调度闸门：交易日 + 已过窗口起点 + 当日未跑过。
+
+    收盘后回测与全盘留存共用同一套判定，避免两处闸门漂移（改一处漏一处）。
+    """
+    if now.hour * 60 + now.minute < start_minute:
         return False, "before_window"
     try:
         from src.core.trading_calendar import is_market_open
 
         if not is_market_open("cn", now.date()):
             return False, "non_trading_day"
-    except Exception:  # noqa: BLE001 - 日历不可用时不阻断（回测本身幂等）
+    except Exception:  # noqa: BLE001 - 日历不可用时不阻断（任务本身幂等）
         pass
-    if _meta_get("last_backtest_date") == now.date().isoformat():
+    if _meta_get(done_key) == now.date().isoformat():
         return False, "already_done"
-    return True, "in_window"
+    return True, ok_reason
+
+
+def should_run_now(now: Optional[datetime] = None) -> tuple:
+    """是否需要执行收盘后回测：(bool, 原因)。交易日 + 已过窗口起点 + 当日未跑过。"""
+    now = now or datetime.now(ZoneInfo("Asia/Shanghai"))
+    return _window_gate(
+        now, start_minute=_BACKTEST_START_MINUTE,
+        done_key="last_backtest_date", ok_reason="in_window",
+    )
 
 
 def latest_closed_session() -> Optional[str]:
@@ -1577,50 +1585,32 @@ def _anchor_is_unfinished(anchor_day: str, market: str = "cn") -> bool:
 
 def should_run_market_retention_now() -> tuple[bool, str]:
     """是否该跑全盘留存：交易日、过了 19:10、且今天还没跑过。"""
-    now = datetime.now(ZoneInfo("Asia/Shanghai"))
-    if now.hour * 60 + now.minute < _MARKET_RETENTION_START_MINUTE:
-        return False, "before_window"
-    try:
-        from src.core.trading_calendar import is_market_open
-
-        if not is_market_open("cn", now.date()):
-            return False, "non_trading_day"
-    except Exception:  # noqa: BLE001 - 日历不可用时不阻断（留存本身幂等）
-        pass
-    if _meta_get("last_market_retention_date") == now.date().isoformat():
-        return False, "already_done"
-    return True, "ok"
+    return _window_gate(
+        datetime.now(ZoneInfo("Asia/Shanghai")),
+        start_minute=_MARKET_RETENTION_START_MINUTE,
+        done_key="last_market_retention_date", ok_reason="ok",
+    )
 
 
 def start_market_retention_scheduler() -> "threading.Thread":
     """启动后台守护线程：交易日 19:10 起跑一次全盘留存。"""
-    import time as _time
 
-    def _loop() -> None:
-        logger.info(
-            "[NDL] 全盘留存调度线程已启动（交易日 %02d:%02d 起）",
-            _MARKET_RETENTION_START_MINUTE // 60,
-            _MARKET_RETENTION_START_MINUTE % 60,
+    def _mark_done() -> None:
+        _meta_set(
+            "last_market_retention_date",
+            datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(),
         )
-        while True:
-            try:
-                ok, reason = should_run_market_retention_now()
-                if ok:
-                    _lower_scheduler_priority()
-                    run_market_retention()
-                    _meta_set(
-                        "last_market_retention_date",
-                        datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(),
-                    )
-                elif reason not in ("before_window", "already_done"):
-                    logger.debug("[NDL] 全盘留存本轮跳过，原因=%s", reason)
-            except Exception:  # noqa: BLE001 - 调度循环永不退出
-                logger.exception("[NDL] 全盘留存调度异常")
-            _time.sleep(_MARKET_RETENTION_INTERVAL_SECONDS)
 
-    thread = threading.Thread(target=_loop, daemon=True, name="next-day-market-retention")
-    thread.start()
-    return thread
+    return _start_scheduler(
+        name="next-day-market-retention",
+        start_message="[NDL] 全盘留存调度线程已启动（交易日 %02d:%02d 起）" % (
+            _MARKET_RETENTION_START_MINUTE // 60, _MARKET_RETENTION_START_MINUTE % 60,
+        ),
+        should_run=should_run_market_retention_now,
+        task=run_market_retention,
+        interval_seconds=_MARKET_RETENTION_INTERVAL_SECONDS,
+        on_success=_mark_done,
+    )
 
 
 def _lower_scheduler_priority() -> None:
@@ -1635,30 +1625,53 @@ def _lower_scheduler_priority() -> None:
         pass
 
 
-def start_backtest_scheduler(interval_seconds: Optional[int] = None) -> "threading.Thread":
-    """启动后台守护线程：收盘后窗口内每 5 分钟检查一次，每个交易日跑一次回测。"""
-    import time as _time
+def _start_scheduler(
+    *,
+    name: str,
+    start_message: str,
+    should_run,
+    task,
+    interval_seconds: int,
+    on_success=None,
+) -> "threading.Thread":
+    """后台守护线程：按闸门检查 → 降优先级跑任务 → 固定间隔重试。
 
-    interval = int(interval_seconds or _BACKTEST_INTERVAL_SECONDS)
+    收盘后回测与全盘留存的循环骨架完全一致，这里只留一份，避免新增调度任务时复制粘贴。
+    """
+    interval = int(interval_seconds)
 
     def _loop() -> None:
-        logger.info("[NDL] 收盘后回测调度线程已启动（窗口起点 %02d:%02d，交易日）",
-                    _BACKTEST_START_MINUTE // 60, _BACKTEST_START_MINUTE % 60)
+        logger.info(start_message)
         while True:
             try:
-                ok, reason = should_run_now()
+                ok, reason = should_run()
                 if ok:
                     _lower_scheduler_priority()
-                    run_daily_backtest()
+                    task()
+                    if on_success is not None:
+                        on_success()
                 elif reason not in ("before_window", "already_done"):
-                    logger.debug("[NDL] 本轮跳过，原因=%s", reason)
+                    logger.debug("[NDL] %s 本轮跳过，原因=%s", name, reason)
             except Exception:  # noqa: BLE001 - 调度循环永不退出
-                logger.exception("[NDL] 回测调度异常")
-            _time.sleep(interval)
+                logger.exception("[NDL] %s 调度异常", name)
+            time.sleep(interval)
 
-    thread = threading.Thread(target=_loop, daemon=True, name="next-day-backtest-scheduler")
+    thread = threading.Thread(target=_loop, daemon=True, name=name)
     thread.start()
     return thread
+
+
+def start_backtest_scheduler(interval_seconds: Optional[int] = None) -> "threading.Thread":
+    """启动后台守护线程：收盘后窗口内每 5 分钟检查一次，每个交易日跑一次回测。"""
+    return _start_scheduler(
+        name="next-day-backtest-scheduler",
+        start_message="[NDL] 收盘后回测调度线程已启动（窗口起点 %02d:%02d，交易日）" % (
+            _BACKTEST_START_MINUTE // 60, _BACKTEST_START_MINUTE % 60,
+        ),
+        should_run=should_run_now,
+        task=run_daily_backtest,
+        interval_seconds=int(interval_seconds or _BACKTEST_INTERVAL_SECONDS),
+    )
 
 
 def _main() -> int:

@@ -19,6 +19,7 @@
 import logging
 import math
 import sqlite3
+import time
 from datetime import datetime, timedelta
 from pathlib import Path as FilePath
 from threading import Event, RLock, Thread
@@ -52,7 +53,6 @@ _kline_cache_lock = RLock()
 
 _DAILY_CACHE_TTL = 300.0       # 日/周/月线 5 分钟
 _MINUTE_CACHE_TTL = 30.0       # 分钟线 30 秒
-_REALTIME_CACHE_TTL = 10.0     # 实时行情 10 秒
 
 _PERIOD_LABELS: Dict[str, str] = {
     "day":   "日线",
@@ -85,12 +85,9 @@ def _get_cache_ttl(period: str) -> float:
 
 def _get_cache_ttl_for_key(key: str) -> float:
     """根据 key 前缀或 period 段确定 TTL。
-    - realtime:XXX       → 10 秒
     - chip:XXX           → 600 秒（10分钟）
     - kline:CODE:period  → 由 period 决定
     """
-    if key.startswith("realtime:"):
-        return _REALTIME_CACHE_TTL
     if key.startswith("chip:"):
         return 600.0
     parts = key.split(":")
@@ -121,7 +118,6 @@ def _cache_get(key: str) -> Optional[Any]:
         if entry is None:
             return None
         ts, data = entry
-        import time
         if time.time() - ts > _get_cache_ttl_for_key(key):
             del _kline_cache[key]
             return None
@@ -129,7 +125,6 @@ def _cache_get(key: str) -> Optional[Any]:
 
 
 def _cache_set(key: str, data: Any) -> None:
-    import time
     with _kline_cache_lock:
         now = time.time()
         # 1. 先清理过期缓存
@@ -203,23 +198,16 @@ def _compute_technical_score(df: pd.DataFrame) -> TechnicalScore:
         return TechnicalScore()
     last = df.iloc[-1]
 
-    def _safe(val) -> Optional[float]:
-        try:
-            v = float(val)
-            return None if math.isnan(v) or math.isinf(v) else v
-        except Exception:
-            return None
-
-    close = _safe(last.get("close"))
-    ma5 = _safe(last.get("ma5"))
-    ma10 = _safe(last.get("ma10"))
-    ma20 = _safe(last.get("ma20"))
-    macd_v = _safe(last.get("macd"))
-    macd_sig = _safe(last.get("macd_signal"))
-    rsi_v = _safe(last.get("rsi"))
-    kdj_k_v = _safe(last.get("kdj_k"))
-    kdj_d_v = _safe(last.get("kdj_d"))
-    kdj_j_v = _safe(last.get("kdj_j"))
+    close = _safe_float(last.get("close"))
+    ma5 = _safe_float(last.get("ma5"))
+    ma10 = _safe_float(last.get("ma10"))
+    ma20 = _safe_float(last.get("ma20"))
+    macd_v = _safe_float(last.get("macd"))
+    macd_sig = _safe_float(last.get("macd_signal"))
+    rsi_v = _safe_float(last.get("rsi"))
+    kdj_k_v = _safe_float(last.get("kdj_k"))
+    kdj_d_v = _safe_float(last.get("kdj_d"))
+    kdj_j_v = _safe_float(last.get("kdj_j"))
 
     # MA 排列
     ma_alignment = "mixed"
@@ -449,11 +437,28 @@ def _schedule_fast_daily_refresh(stock_code: str, days: int) -> None:
         name=f"kline-fast-refresh-{stock_code}",
     ).start()
 
+
+_MINUTE_COLUMN_MAP: Dict[str, str] = {
+    "日期": "date", "时间": "date",
+    "开盘": "open", "最高": "high", "最低": "low", "收盘": "close",
+    "成交量": "volume", "成交额": "amount", "涨跌幅": "pct_chg",
+}
+
+
+def _normalize_minute_df(df: pd.DataFrame, days: int) -> pd.DataFrame:
+    """efinance / akshare 的中文列名统一成标准列，并按 days 截断。"""
+    df = df.rename(columns=_MINUTE_COLUMN_MAP)
+    if "date" in df.columns:
+        df["date"] = pd.to_datetime(df["date"])
+        cutoff = datetime.now() - timedelta(days=days)
+        df = df[df["date"] >= cutoff]
+    return df
+
+
 def _fetch_daily_bars(stock_code: str, days: int) -> Tuple[Optional[pd.DataFrame], str]:
     """通过 DataFetcherManager 获取日线数据，返回 (DataFrame, source_name)
     增加重试机制应对偶发网络抖动
     """
-    import time
     for attempt in range(3):
         try:
             from data_provider.base import DataFetcherManager
@@ -484,7 +489,7 @@ def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optiona
     clean_code = normalize_stock_code(stock_code)
 
     # 0. 腾讯分钟线通道优先（1min 分时约 30-50ms，5/15/30/60min 通常低于 1s）
-    if period in {"1min", "5min", "15min", "30min", "60min"}:
+    if period in _MINUTE_PERIODS:
         try:
             df, tsrc = _fetch_tencent_minute_bars(clean_code, period)
             if df is not None and not df.empty:
@@ -509,21 +514,7 @@ def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optiona
             timeout=5.0
         )
         if df is not None and not df.empty:
-            df = df.rename(columns={
-                "日期": "date",
-                "开盘": "open",
-                "最高": "high",
-                "最低": "low",
-                "收盘": "close",
-                "成交量": "volume",
-                "成交额": "amount",
-                "涨跌幅": "pct_chg"
-            })
-            if "date" in df.columns:
-                df["date"] = pd.to_datetime(df["date"])
-                cutoff = datetime.now() - timedelta(days=days)
-                df = df[df["date"] >= cutoff]
-            return df, "efinance"
+            return _normalize_minute_df(df, days), "efinance"
     except Exception as ef_err:
         logger.debug("[KLine] efinance 获取分钟线失败 %s %s, 尝试 akshare: %s", clean_code, period, ef_err)
 
@@ -539,16 +530,7 @@ def _fetch_minute_bars(stock_code: str, period: str, days: int) -> Tuple[Optiona
             adjust="qfq",
         )
         if df is not None and not df.empty:
-            df = df.rename(columns={
-                "时间": "date", "开盘": "open", "最高": "high",
-                "最低": "low", "收盘": "close", "成交量": "volume",
-                "成交额": "amount", "涨跌幅": "pct_chg",
-            })
-            if "date" in df.columns:
-                df["date"] = pd.to_datetime(df["date"])
-                cutoff = datetime.now() - timedelta(days=days)
-                df = df[df["date"] >= cutoff]
-            return df, "akshare"
+            return _normalize_minute_df(df, days), "akshare"
     except Exception as ak_err:
         logger.warning("[KLine] akshare 获取分钟线失败 %s %s: %s", clean_code, period, ak_err)
 
@@ -798,36 +780,23 @@ def _fetch_chip_data(stock_code: str) -> Optional[ChipDistributionInfo]:
             logger.debug("[KLine] 筹码数据获取失败 %s: %s", stock_code, exc)
             return None
 
-    res: Optional[ChipDistributionInfo] = None
-    outcome: Dict[str, Any] = {}
-
-    def _runner() -> None:
-        try:
-            outcome["value"] = _do_fetch()
-        except BaseException as exc:  # noqa: BLE001 - 线程内异常回传主线程处理
-            outcome["error"] = exc
-
-    # 刻意不用 ThreadPoolExecutor 的 with 语句：其退出时 shutdown(wait=True) 会阻塞等待
-    # 卡死的线程，使 result(timeout) 的限时保护完全失效。本接口是高频路径（每次 K 线
-    # 请求都会走），实测单个 AnyIO worker 被永久占用、线程与内存持续累积
+    # 刻意不用 ThreadPoolExecutor：其 with 退出时 shutdown(wait=True) 会阻塞等待卡死的
+    # 线程，使限时保护失效（_run_with_timeout 用 daemon 线程 + join 硬超时，超时即遗弃）。
+    # 本接口是高频路径，历史上单个 AnyIO worker 被永久占用曾导致线程与内存持续累积
     # （见 2026-09-18 线上故障：进程 RSS 2.3G + swap 3.7G + 547 线程）。
-    # 改用 daemon 线程 + join 硬超时，超时即遗弃该线程。
-    worker = Thread(target=_runner, name=f"kline-chip-{stock_code}", daemon=True)
-    worker.start()
-    worker.join(10.0)
-
-    if worker.is_alive():
+    try:
+        res = _run_with_timeout(_do_fetch, 10.0)
+    except TimeoutError:
         logger.debug("[KLine] 筹码数据超时 %s", stock_code)
         res = None
-    elif "error" in outcome:
-        logger.debug("[KLine] 筹码数据获取失败 %s: %s", stock_code, outcome["error"])
+    except BaseException as exc:  # noqa: BLE001 - 线程内异常不向外抛，只记日志
+        logger.debug("[KLine] 筹码数据获取失败 %s: %s", stock_code, exc)
         res = None
-    else:
-        res = outcome.get("value")
 
     if res is not None:
         _cache_set(cache_key, res)
     return res
+
 
 # ────────────────────────────────────────────────────────────────────────────
 # GET /api/v1/analysis/kline/{stock_code}

@@ -71,9 +71,6 @@ class ListenerNode(BaseNode):
         self._strategies: Dict[str, BaseStrategy] = {}
         self._subscriptions: List[StrategySubscription] = []
 
-        # 任务
-        self._poll_task: Optional[asyncio.Task] = None
-
     async def start(self) -> None:
         """启动节点"""
         await super().start()
@@ -103,14 +100,6 @@ class ListenerNode(BaseNode):
     async def stop(self) -> None:
         """停止节点"""
         self.logger.info("Stopping Listener node...")
-
-        if self._poll_task:
-            self._poll_task.cancel()
-            try:
-                await self._poll_task
-            except asyncio.CancelledError:
-                pass
-
         self.logger.info("Listener node stopped")
 
     async def run(self) -> None:
@@ -125,7 +114,7 @@ class ListenerNode(BaseNode):
 
                 # 检查是否为交易时间
                 if self._config.silent_outside_trading:
-                    is_trading = await self._is_trading_time()
+                    is_trading = await data_source_manager.is_trading_time()
                     if not is_trading:
                         self.logger.debug("Outside trading hours, sleeping...")
                         await asyncio.sleep(self._poll_interval)
@@ -222,15 +211,6 @@ class ListenerNode(BaseNode):
             self.logger.error(f"Failed to load subscriptions: {e}")
             self._subscriptions = []
 
-    async def reload_subscriptions(self) -> None:
-        """
-        重新加载订阅配置
-        
-        可在运行时通过 API 调用以支持动态更新。
-        """
-        await self._load_subscriptions()
-        self.logger.info("Subscriptions reloaded")
-
     # ==================== 轮询逻辑 ====================
 
     async def _poll_cycle(self, trace_id: str) -> None:
@@ -283,42 +263,18 @@ class ListenerNode(BaseNode):
         # 6. 存储实时市场数据到 Redis (供 Web 节点使用)
         await self._store_realtime_market_data(index_quotes)
 
-        # 7. 统计封板情况（调试用）
-        limit_up_stocks = []
-        limit_down_stocks = []
-        for ts_code, quote in self._current_snapshot.quotes.items():
-            limit_info = self._limit_stocks.get(ts_code, {})
-            current_price = quote.get("price", 0)
-            up_limit = limit_info.get("up_limit", 0)
-            down_limit = limit_info.get("down_limit", 0)
-
-            if up_limit and current_price and abs(current_price - up_limit) < 0.01:
-                limit_up_stocks.append(f"{ts_code}({quote.get('name', '')})")
-            elif down_limit and current_price and abs(current_price - down_limit) < 0.01:
-                limit_down_stocks.append(f"{ts_code}({quote.get('name', '')})")
-
-        if limit_up_stocks or limit_down_stocks:
-            self.logger.info(
-                f"[poll] 封板统计: 涨停={len(limit_up_stocks)}, 跌停={len(limit_down_stocks)}"
-            )
-            if limit_up_stocks[:5]:
-                self.logger.info(f"[poll] 涨停股(前5): {', '.join(limit_up_stocks[:5])}")
-            if limit_down_stocks[:5]:
-                self.logger.info(f"[poll] 跌停股(前5): {', '.join(limit_down_stocks[:5])}")
-
-        # 8. 执行策略检测
+        # 7. 执行策略检测
         alerts = await self._evaluate_strategies()
 
         self.logger.info(f"[poll] Strategy evaluation done, alerts={len(alerts)}")
 
-        if alerts:
-            # 9. 发送预警
-            for alert in alerts:
-                self.logger.info(
-                    f"[poll] Sending alert: {alert.ts_code} - {alert.trigger_reason}"
-                )
-                result = await notification_manager.send_alert(alert)
-                self.logger.info(f"[poll] Alert send result: {result}")
+        # 8. 发送预警
+        for alert in alerts:
+            self.logger.info(
+                f"[poll] Sending alert: {alert.ts_code} - {alert.trigger_reason}"
+            )
+            result = await notification_manager.send_alert(alert)
+            self.logger.info(f"[poll] Alert send result: {result}")
 
     async def _fetch_limit_prices_if_needed(self) -> None:
         """
@@ -434,12 +390,6 @@ class ListenerNode(BaseNode):
             市场快照对象
         """
         snapshot = MarketSnapshot()
-
-        # 调试日志：查看输入数据
-        self.logger.info(f"[build_snapshot] Input quotes count: {len(quotes)}")
-        if quotes and len(quotes) > 0:
-            sample = quotes[0]
-            self.logger.info(f"[build_snapshot] Sample quote keys: {list(sample.keys())[:10]}")
 
         up_count = 0
         down_count = 0
@@ -636,10 +586,6 @@ class ListenerNode(BaseNode):
                 return True
 
         return False
-
-    async def _is_trading_time(self) -> bool:
-        """检查是否为交易时间"""
-        return await data_source_manager.is_trading_time()
 
     def _parse_time(self, time_str: str) -> time:
         """
