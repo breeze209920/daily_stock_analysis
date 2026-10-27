@@ -293,12 +293,12 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
   return (
     <div className="space-y-2">
       {/* bare 模式：宿主已是「甲乙分析 · K线」模块卡，这里不再套一层渐变边框（避免卡中卡） */}
-      <div className={bare ? 'home-report-hero px-3 py-2.5' : 'gradient-border-card home-report-hero'}>
+      <div className={bare ? 'home-report-hero px-2.5 py-2' : 'gradient-border-card home-report-hero'}>
         <div className={bare ? 'min-w-0' : 'gradient-border-card-inner p-4'}>
         <div className="min-w-0">
             {/* 标题一行：名称 → 代码 → 价格/涨跌（原「代码」在第二行，竖着占一行） */}
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
-              <h2 className="min-w-0 shrink truncate text-[22px] font-bold leading-tight text-foreground">
+              <h2 className="min-w-0 shrink truncate text-[19px] font-bold leading-tight text-foreground">
                 {meta.stockName || meta.stockCode}
               </h2>
               <span className="home-accent-chip shrink-0 px-1.5 py-0.5 font-mono text-caption">
@@ -307,7 +307,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
               {displayPrice != null && (
                 <div className="flex shrink-0 items-center gap-2 transition-opacity duration-300">
                   <div className="flex items-baseline gap-1.5">
-                    <span className="text-xl font-bold font-mono animate-count-up" style={getPriceChangeStyle(displayChangePct)}>
+                    <span className="text-lg font-bold font-mono animate-count-up" style={getPriceChangeStyle(displayChangePct)}>
                       {displayPrice.toFixed(2)}
                     </span>
                     <span className="text-sm font-semibold font-mono" style={getPriceChangeStyle(displayChangePct)}>
@@ -336,15 +336,15 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
 
         </div>
 
-        <div className="home-divider mt-2 divide-y divide-border/35 overflow-hidden rounded-md border border-border/40 bg-background/20">
-          <div className="grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-2">
+        <div className="home-divider mt-1.5 divide-y divide-border/35 overflow-hidden rounded-md border border-border/40 bg-background/20">
+          <div className="grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-1.5">
             <div className="flex items-center gap-1 pt-0.5 text-[9px] font-bold text-secondary-text">
               <Gauge className="h-3 w-3 text-primary" />
               {text.marketSentiment}
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span className="font-mono text-xl font-extrabold leading-none text-foreground">{sentimentScore ?? '--'}</span>
+                <span className="font-mono text-lg font-extrabold leading-none text-foreground">{sentimentScore ?? '--'}</span>
                 <span className="text-xs font-semibold text-primary">{sentimentDisplayLabel}</span>
                 {marketPhaseLabel ? (
                   <span className="rounded bg-background/55 px-1.5 py-0.5 text-[9px] text-muted-text">
@@ -355,7 +355,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                   数据日 <span className="font-mono">{effectiveDataDate}</span>
                 </span>
               </div>
-              <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-border/45">
+              <div className="mt-1 h-1 overflow-hidden rounded-full bg-border/45">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-primary/50 to-primary"
                   style={{ width: `${Math.max(0, Math.min(100, sentimentScore ?? 0))}%` }}
@@ -364,7 +364,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             </div>
           </div>
 
-          <div className={`grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-2 ${actionCardClass}`}>
+          <div className={`grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-1.5 ${actionCardClass}`}>
             <div className="flex items-center gap-1 pt-0.5 text-[9px] font-bold text-secondary-text">
               <Target className="h-3 w-3 text-success" />
               {text.actionAdvice}
@@ -410,7 +410,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-2">
+          <div className="grid grid-cols-[64px_minmax(0,1fr)] items-start gap-2 px-2.5 py-1.5">
             <div className="flex items-center gap-1 pt-0.5 text-[9px] font-bold text-secondary-text">
               {trendIsUp
                 ? <ArrowUpRight className="h-3 w-3 text-danger" />

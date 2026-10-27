@@ -1118,7 +1118,7 @@ describe('PredictionPanel', () => {
     expect(within(scoreCard).getByTestId('merged-score-hero')).toBeInTheDocument();
     const consoleLayout = screen.getByTestId('jiayi-console-layout');
     expect(consoleLayout).toHaveAttribute('data-layout', 'left-wide-right-narrow');
-    expect(consoleLayout).toHaveClass('xl:grid-cols-[minmax(0,1.35fr)_clamp(420px,40%,600px)]');
+    expect(consoleLayout).toHaveClass('xl:grid-cols-[minmax(0,1.45fr)_clamp(380px,36%,560px)]');
     expect(await screen.findByText('68.2')).toBeInTheDocument();
     expect(screen.getByText('B · 上涨潜力较强')).toBeInTheDocument();
     expect(getStocksMock).toHaveBeenCalledWith(['600519']);

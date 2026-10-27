@@ -236,7 +236,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
   }
 
   return (
-    <div className="space-y-3 pb-2 animate-fade-in">
+    <div className="space-y-2 pb-1.5 animate-fade-in">
       {/* 单栏自上而下：结论 → 依据 → 辅助明细；全尺寸统一 12px 块间距。 */}
       {/* 概览区：个股报告并入下方「甲乙分析 · 个股研判」模块（同一张卡），
           大盘复盘没有预测面板，仍单独渲染。 */}
@@ -257,7 +257,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
 
       {/* 个股研判 + 走势预测：概览（情绪/建议/趋势/洞察）作为模块首屏嵌进来 */}
       {isStockReport && (
-        <div className="space-y-3">
+        <div className="space-y-2">
           <React.Suspense fallback={<div className="h-24 animate-pulse rounded-lg bg-background/60" />}>
           <PredictionPanel
             stockCode={meta.stockCode} 

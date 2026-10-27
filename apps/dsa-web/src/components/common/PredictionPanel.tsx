@@ -1694,10 +1694,10 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     : null;
 
   return (
-    <div className="mt-2 overflow-hidden rounded-lg border border-border/60 bg-card/72 animate-slide-in-up">
+    <div className="mt-1.5 overflow-hidden rounded-lg border border-border/60 bg-card/72 animate-slide-in-up">
 
       {/* ── 标题栏 ──────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/50 bg-card/50 px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/50 bg-card/50 px-2.5 py-1.5">
         <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0 min-w-0">
           <span className="whitespace-nowrap text-xs font-semibold tracking-wide text-foreground sm:text-sm">
             甲乙分析 · 个股研判与 {params.predLen} 日 K 线预测
@@ -2090,7 +2090,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         <div
           data-testid="jiayi-console-layout"
           data-layout="left-wide-right-narrow"
-          className="grid gap-2 border-b border-border/50 bg-background/15 px-3 py-2 xl:grid-cols-[minmax(0,1.35fr)_clamp(420px,40%,600px)]"
+          className="grid gap-1.5 border-b border-border/50 bg-background/15 px-2 py-1.5 xl:grid-cols-[minmax(0,1.45fr)_clamp(380px,36%,560px)]"
         >
           <div data-testid="jiayi-left-column" className="grid min-w-0 content-start gap-2">
             {projection.summary ? (
@@ -2140,7 +2140,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       {/* ── 走势 + 台账合并卡：K 线在上，定级与逐条对账在下 ────────── */}
       {/* 只显示当前浏览个股的台账：全市场数据仍完整留存，这里按 stockCode 过滤，
           避免个股越看越多、列表越撑越高（面板不再被全市场记录堆长）。 */}
-      <div className="border-b border-border/50 bg-background/15 px-3 py-2">
+      <div className="border-b border-border/50 bg-background/15 px-2 py-1.5">
         <NextDayForecastHistory
           code={stockCode}
           chartSlot={
@@ -2154,12 +2154,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
       {/* 「四价预测 · 甲乙K线分析」：从概览区下沉到这里，紧跟在预测台账之后 */}
       {fourPriceConsoleSlot ? (
-        <div className="border-b border-border/50 bg-background/15 px-3 py-2">{fourPriceConsoleSlot}</div>
+        <div className="border-b border-border/50 bg-background/15 px-2 py-1">{fourPriceConsoleSlot}</div>
       ) : null}
 
       {/* ── 次级信息：下一交易日建议 + 做T信号（下沉，不挤占主图） ── */}
       {!loading && summary && (
-        <div className="border-b border-border/50 bg-background/15 px-3 py-2">
+        <div className="border-b border-border/50 bg-background/15 px-2 py-1.5">
           <NextTradingDayAdvice
             decisionSignal={decisionSignal}
             decisionReason={decisionReason}
@@ -2176,7 +2176,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
       {/* 做T信号面板：分时=实时动态+B买/S卖；日线=预测点位（预B/预S）+ 到价提醒 */}
       {(selectedPeriod === '1min' || (selectedPeriod === 'day' && t0Predicted.predicted.length > 0)) && (
-        <div className="border-b border-border/50 bg-background/15 px-3 py-2">
+        <div className="border-b border-border/50 bg-background/15 px-2 py-1.5">
           <T0SignalPanel
             signals={t0Signals}
             backtest={t0Backtest}
@@ -2196,8 +2196,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
       {/* ── T+0 系统分析面板（可折叠，与「做T」按钮联动） ── */}
       {showT0 && (
-        <div className="border-b border-border/50 bg-background/20 px-3 pb-2 pt-3">
-          <div className="flex items-center gap-1.5 mb-3 text-primary font-semibold text-sm">
+        <div className="border-b border-border/50 bg-background/20 px-2 pb-1.5 pt-2">
+          <div className="flex items-center gap-1.5 mb-2 text-primary font-semibold text-sm">
             <RefreshCw className="h-4 w-4" /> 做T系统分析
             <span className="text-[10px] font-normal text-muted-text">操盘纪律与日内高抛低吸细则</span>
           </div>
@@ -2238,7 +2238,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
       {/* ── 空状态 / 首次加载 ─────────────────────────── */}
       {!data && !projection.summary && !error && (
-        <div className="flex flex-col items-center justify-center py-14 px-6 text-muted-text">
+        <div className="flex flex-col items-center justify-center py-8 px-4 text-muted-text">
           {loading ? (
             <>
               <RefreshCw className="h-8 w-8 animate-spin text-primary mb-3" />
@@ -2269,9 +2269,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
       {/* ── 预测剧本与关键价位 ────────────────────────── */}
       {data?.scenario && (
-        <div className="px-5 pb-2">
-          <div className="rounded-xl border border-border/60 bg-background/25 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div className="px-2.5 pb-1.5">
+          <div className="rounded-xl border border-border/60 bg-background/25 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <h4 className="text-xs font-semibold text-foreground uppercase tracking-wider">预测剧本与关键价位</h4>
               {/* 交易建议徽章已于 2026-10-07 下线，且已收敛为仅在标题栏保留一处「非交易信号」全局声明
                   （见 SHOW_INLINE_NON_TRADING_LABELS）；scenario.advice 字段仍在响应中保留。 */}
@@ -2292,9 +2292,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 )
               )}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 mb-2">
               {(data.scenario.scenarios ?? []).map((s) => (
-                <div key={s.tag} className="rounded-lg border border-border/50 bg-card/50 p-2.5">
+                <div key={s.tag} className="rounded-lg border border-border/50 bg-card/50 p-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-caption font-semibold text-foreground">{s.label}</span>
                     {s.prob != null && (
@@ -2306,26 +2306,26 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               ))}
             </div>
             {data.scenario.keyLevels && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div className="rounded-lg bg-card/40 border border-border/40 px-2.5 py-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
                   <div className="text-[10px] text-muted-text mb-0.5">预测区间</div>
                   <div className="text-[12px] font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.predLow?.toFixed(2)} ~ {data.scenario.keyLevels.predHigh?.toFixed(2)}
                   </div>
                 </div>
-                <div className="rounded-lg bg-card/40 border border-border/40 px-2.5 py-2">
+                <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
                   <div className="text-[10px] text-muted-text mb-0.5">支撑位</div>
                   <div className="text-[12px] font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.support?.map((v) => v.toFixed(2)).join(' / ') ?? '--'}
                   </div>
                 </div>
-                <div className="rounded-lg bg-card/40 border border-border/40 px-2.5 py-2">
+                <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
                   <div className="text-[10px] text-muted-text mb-0.5">压力位</div>
                   <div className="text-[12px] font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.resistance?.map((v) => v.toFixed(2)).join(' / ') ?? '--'}
                   </div>
                 </div>
-                <div className="rounded-lg bg-card/40 border border-border/40 px-2.5 py-2">
+                <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
                   <div className="text-[10px] text-muted-text mb-0.5">VWAP 参考</div>
                   <div className="text-[12px] font-mono font-semibold text-foreground">
                     {data.scenario.keyLevels.vwapEst != null ? `≈ ${data.scenario.keyLevels.vwapEst.toFixed(2)}` : '--'}
@@ -2339,42 +2339,42 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
 
       {/* ── 模型在该股历史自评估 ──────────────────────── */}
       {data?.evaluation?.metrics?.directionAccuracy != null && (
-        <div className="px-5 pb-2">
-          <div className="rounded-xl border border-border/60 bg-background/25 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div className="px-2.5 pb-1.5">
+          <div className="rounded-xl border border-border/60 bg-background/25 p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <h4 className="text-xs font-semibold text-foreground uppercase tracking-wider">模型在该股历史自评估</h4>
               <div className="flex items-baseline gap-1.5">
-                <span className="text-2xl font-bold font-mono text-primary">{data.evaluation.metrics.directionAccuracy}%</span>
+                <span className="text-xl font-bold font-mono text-primary">{data.evaluation.metrics.directionAccuracy}%</span>
                 <span className="text-caption text-muted-text">方向准确率</span>
               </div>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-caption">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-caption">
               {data.evaluation.metrics.nextDayHitRate != null && (
-                <div className="rounded-lg bg-card/40 border border-border/40 px-2.5 py-2">
+                <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
                   <div className="text-muted-text mb-0.5">次日命中率</div>
                   <div className="font-mono font-semibold text-foreground">{data.evaluation.metrics.nextDayHitRate}%</div>
                 </div>
               )}
               {data.evaluation.metrics.overallMape != null && (
-                <div className="rounded-lg bg-card/40 border border-border/40 px-2.5 py-2">
+                <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
                   <div className="text-muted-text mb-0.5">整体 MAPE</div>
                   <div className="font-mono font-semibold text-foreground">{data.evaluation.metrics.overallMape}%</div>
                 </div>
               )}
               {data.evaluation.metrics.overallBiasPct != null && (
-                <div className="rounded-lg bg-card/40 border border-border/40 px-2.5 py-2">
+                <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
                   <div className="text-muted-text mb-0.5">整体偏差</div>
                   <div className="font-mono font-semibold text-foreground">{data.evaluation.metrics.overallBiasPct}%</div>
                 </div>
               )}
               {data.evaluation.metrics.profitFactor != null && (
-                <div className="rounded-lg bg-card/40 border border-border/40 px-2.5 py-2">
+                <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
                   <div className="text-muted-text mb-0.5">盈利因子</div>
                   <div className="font-mono font-semibold text-foreground">{data.evaluation.metrics.profitFactor}</div>
                 </div>
               )}
               {data.evaluation.evaluatedSteps != null && (
-                <div className="rounded-lg bg-card/40 border border-border/40 px-2.5 py-2">
+                <div className="rounded-lg bg-card/40 border border-border/40 px-2 py-1.5">
                   <div className="text-muted-text mb-0.5">回测步数</div>
                   <div className="font-mono font-semibold text-foreground">{data.evaluation.evaluatedSteps} 步</div>
                 </div>
@@ -2388,7 +2388,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       <PredictionGuidePanel />
 
       {/* ── 免责声明及图例 ──────────────────────────────────── */}
-      <div className="px-5 py-4 border-t border-border bg-background/20 flex flex-col gap-3">
+      <div className="px-2.5 py-2 border-t border-border bg-background/20 flex flex-col gap-2">
         <div className="flex items-center gap-3 text-caption text-muted-text mt-1">
           <span className="font-medium">图例说明：</span>
           <div className="flex items-center gap-1">
