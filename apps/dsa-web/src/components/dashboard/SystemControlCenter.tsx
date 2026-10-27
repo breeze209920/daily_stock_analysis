@@ -73,7 +73,7 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
 
   return (
     <div
-      className={`flex flex-col gap-2 w-full sm:pl-2 ${
+      className={`flex flex-col gap-2 w-full sm:w-auto ${
         actionCount >= 4
           ? 'sm:min-w-[430px]'
           : onOpenPreMarket
