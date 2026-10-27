@@ -287,6 +287,81 @@ describe('MarketReviewReportView', () => {
     expect(screen.queryByText(/0\.440797/)).not.toBeInTheDocument();
   });
 
+  it('drops markdown sections already covered by structured market data', () => {
+    const payload = {
+      version: 1,
+      kind: 'market_review',
+      region: 'cn',
+      language: 'zh',
+      title: 'A股市场复盘',
+      breadth: {
+        upCount: 569,
+        downCount: 4782,
+        limitUpCount: 42,
+        limitDownCount: 29,
+        totalAmount: 14658,
+        turnoverUnit: '亿',
+      },
+      indices: [{
+        code: '000001',
+        name: '上证指数',
+        current: 3648.3,
+        changePct: -1.33,
+        high: 3708.2,
+        low: 3648.3,
+      }, {
+        code: '399001',
+        name: '深证成指',
+        current: 11245.73,
+        changePct: -2.5,
+        high: 11633.3,
+        low: 11245.72,
+      }],
+      sections: [
+        { key: 'overview', title: 'Overview', markdown: '今日整体明显下跌。' },
+        { key: 'breadth', title: '一、盘面总览', markdown: '上涨家数 569。' },
+        { key: 'indices', title: '二、指数结构', markdown: '上证指数收于 3648.30。' },
+        {
+          key: 'snapshot',
+          title: '市况快照',
+          markdown: '| 指标 | 数值 |\n| --- | --- |\n| 上涨家数 | 569 |\n| 下跌家数 | 4782 |\n| 涨停 | 42 |\n| 成交额 | 14658 亿 |',
+        },
+        {
+          key: 'heavyweights',
+          title: '权重股表现',
+          markdown: '| 指数 | 涨跌幅 |\n| --- | --- |\n| 上证指数 | -1.33% |\n| 深证成指 | -2.50% |',
+        },
+        {
+          key: 'limit-up-ladder',
+          title: '涨停梯队',
+          markdown: '| 个股 | 连板 |\n| --- | --- |\n| 中科曙光 | 3 |\n| 宁德时代 | 2 |',
+        },
+        { key: 'capital', title: '四、资金与情绪', markdown: '成交额 14658 亿。' },
+        { key: 'risk', title: '七、风险提示', markdown: '注意控制回撤。' },
+      ],
+    } as unknown as MarketReviewPayload;
+
+    render(
+      <MarketReviewReportView
+        payload={payload}
+        content="# 大盘复盘"
+        reportLanguage="zh"
+      />,
+    );
+
+    // 标题在词表里的重复章节：按标题剔除；标题不在词表里的：按表格内容（盘面指标 / 指数名称）剔除。
+    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '一、盘面总览' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '二、指数结构' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '市况快照' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '权重股表现' })).not.toBeInTheDocument();
+    // 与结构化数据无关的数据表、以及纯定性章节必须保留，避免误杀。
+    expect(screen.getByRole('heading', { name: '涨停梯队' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '四、资金与情绪' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '七、风险提示' })).toBeInTheDocument();
+    expect(screen.queryByTestId('market-review-full-source-toggle')).not.toBeInTheDocument();
+  });
+
   it('opens run flow for historical market review records', () => {
     const onOpenRunFlow = vi.fn();
 

@@ -40,4 +40,22 @@ describe('SystemControlCenter', () => {
     fireEvent.click(configBtn);
     expect(onNavigateWorkflows).toHaveBeenCalled();
   });
+
+  it('renders the market review entry in the same action group as 开盘前研判', () => {
+    const onOpenMarketReview = vi.fn();
+    render(
+      <SystemControlCenter
+        onOpenPreMarket={vi.fn()}
+        preMarketActive={false}
+        onOpenMarketReview={onOpenMarketReview}
+        marketReviewActive
+      />,
+    );
+
+    const entry = screen.getByTestId('system-control-market-review-entry');
+    expect(entry).toHaveTextContent('大盘复盘');
+    expect(entry).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(entry);
+    expect(onOpenMarketReview).toHaveBeenCalled();
+  });
 });

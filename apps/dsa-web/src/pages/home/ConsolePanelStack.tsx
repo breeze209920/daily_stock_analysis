@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import type React from 'react';
 import { ErrorBoundary } from '../../components/common/ErrorBoundary';
-import type { SectorRankings } from '../../types/analysis';
+import type { MarketReviewPayload, ReportLanguage, SectorRankings } from '../../types/analysis';
 import type { useSmartVisibility } from '../../hooks/useSmartVisibility';
 import {
   AllGoodZhuangPanel,
@@ -12,6 +12,7 @@ import {
   LatestScreeningPanel,
   MarketForceMapPanel,
   MarketQuantPanel,
+  MarketReviewReportView,
   PreMarketAnalysisPanel,
   SectorHeatmap,
   T0TradingPredictionDock,
@@ -44,6 +45,10 @@ export interface ConsolePanelStackProps {
   screeningVis: VisibilityState;
   t0Vis: VisibilityState;
   fundVis: VisibilityState;
+  /** 大盘复盘的实时内容（来自复盘任务轮询），与历史报告共用同一视图 */
+  marketReviewContent?: string;
+  marketReviewPayload?: MarketReviewPayload | null;
+  marketReviewLanguage?: ReportLanguage;
 }
 
 /**
@@ -64,6 +69,9 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
   screeningVis,
   t0Vis,
   fundVis,
+  marketReviewContent,
+  marketReviewPayload,
+  marketReviewLanguage = 'zh',
 }) => {
   const selectedStockCode = consoleStockCode && consoleStockCode !== 'MARKET'
     ? consoleStockCode
@@ -247,6 +255,27 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
           </div>
         ) : null}
       </ModuleCollapse>
+
+      {/* 大盘复盘与「开盘前研判」同属系统控制中心的模块入口，面板与其他 TAB 互斥。
+          这里按需挂载（切走即卸载），避免历史断言/滚动定位残留一份隐藏的复盘正文。 */}
+      {activeConsoleTab === 'review' ? (
+        <div ref={setConsoleModuleRef('review')} data-testid="market-review-panel" className="mb-2 animate-fade-in">
+          <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">大盘复盘加载失败</div>}>
+            {marketReviewContent || marketReviewPayload ? (
+              <MarketReviewReportView
+                content={marketReviewContent || undefined}
+                payload={marketReviewPayload}
+                reportLanguage={marketReviewLanguage}
+                className="shadow-soft-card"
+              />
+            ) : (
+              <p className="rounded-xl border border-border/60 bg-card p-4 text-center text-xs text-muted-text">
+                暂无大盘复盘结果，点击「大盘复盘」发起一次复盘后查看。
+              </p>
+            )}
+          </ErrorBoundary>
+        </div>
+      ) : null}
     </>
   );
 };

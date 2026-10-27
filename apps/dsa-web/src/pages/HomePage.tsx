@@ -20,7 +20,6 @@ import { DashboardStateBlock } from '../components/dashboard/DashboardStateBlock
  * recharts / lightweight-charts / 预测图表等大依赖）全部塞进首屏 chunk。
  * 改成 lazy 后，首屏只下当前 TAB 需要的代码。
  */
-import { MarketReviewReportView } from './home/lazyHomePanels';
 import { SystemControlCenter } from './home/lazyHomePanels';
 import { ConsolePanelStack } from './home/ConsolePanelStack';
 import { ConsoleBrowseWorkspace } from './home/ConsoleBrowseWorkspace';
@@ -964,6 +963,8 @@ const HomePage: React.FC = () => {
       onNavigateWorkflows={() => navigate('/workflows')}
       onOpenPreMarket={() => openConsoleTab('pre-market')}
       preMarketActive={activeConsoleTab === 'pre-market'}
+      onOpenMarketReview={() => openConsoleTab('review')}
+      marketReviewActive={activeConsoleTab === 'review'}
     />
   );
 
@@ -1160,6 +1161,9 @@ const HomePage: React.FC = () => {
                 screeningVis={screeningVis}
                 t0Vis={t0Vis}
                 fundVis={fundVis}
+                marketReviewContent={marketReviewReport || undefined}
+                marketReviewPayload={marketReviewPayload}
+                marketReviewLanguage={liveMarketReviewLanguage}
               />
             {marketReviewNotice ? (
               <div className="mb-3">
@@ -1203,17 +1207,6 @@ const HomePage: React.FC = () => {
                       强制解锁
                     </Button>
                   )}
-                />
-              </div>
-            ) : null}
-
-            {activeConsoleTab === 'review' && (marketReviewReport || marketReviewPayload) ? (
-              <div className="animate-fade-in">
-                <MarketReviewReportView
-                  content={marketReviewReport || undefined}
-                  payload={marketReviewPayload}
-                  reportLanguage={liveMarketReviewLanguage}
-                  className="mb-3 shadow-soft-card"
                 />
               </div>
             ) : null}

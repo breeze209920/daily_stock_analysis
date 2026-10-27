@@ -1158,10 +1158,15 @@ describe('HomePage', () => {
     expect(screen.getByRole('heading', { name: '结构化大盘数据' })).toBeInTheDocument();
     expect(screen.getByText('3200')).toBeInTheDocument();
     expect(screen.getByText('3150.20')).toBeInTheDocument();
+
+    // 原文不再折叠：结构化卡已覆盖的「指数概览」章节直接不渲染，
+    // 其余章节常显，读屏无需展开即可读到全文。
+    expect(marketReviewReport).not.toHaveAttribute('hidden');
+    expect(screen.queryByTestId('market-review-full-source-toggle')).not.toBeInTheDocument();
     expect(marketReviewReport.querySelector('h2, h3')?.textContent).not.toBe('A股市场复盘');
-    expect(screen.getByRole('heading', { name: '指数概览' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '指数概览' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '风险提示' })).toBeInTheDocument();
-    expect(screen.getAllByRole('table').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByRole('table').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText('# A股市场复盘')).not.toBeInTheDocument();
     expect(screen.queryByText('开始分析')).not.toBeInTheDocument();
   });
@@ -2520,6 +2525,15 @@ describe('HomePage', () => {
     const runConfig = screen.getAllByRole('button', { name: '运行配置' })[0];
     expect(entry.compareDocumentPosition(runConfig) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
+    // 大盘复盘同样收进系统控制中心操作组：与「开盘前研判」同排、排在「运行配置」之前，
+    // 不再作为独立报告块挂在 TAB 面板下方。
+    const reviewEntry = screen.getAllByTestId('system-control-market-review-entry')[0];
+    expect(reviewEntry).toBeInTheDocument();
+    expect(screen.getByTestId('home-system-control-strip').contains(reviewEntry)).toBe(true);
+    expect(
+      reviewEntry.compareDocumentPosition(runConfig) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
     // 保留的 TAB 仍在
     for (const name of [/行业势力图/, /选股成果/, /T\+0监控/, /T\+0预测/, /量化雷达/, /模拟-跟随交易/]) {
       expect(screen.getByRole('tab', { name })).toBeInTheDocument();
@@ -2869,7 +2883,7 @@ describe('HomePage', () => {
 
     // 先让大盘复盘上屏（tab 被复盘接管）
     fireEvent.click(await screen.findByRole('button', { name: '大盘复盘' }));
-    expect(await screen.findByTestId('market-review-report')).toBeInTheDocument();
+    expect(await screen.findByTestId('market-review-panel')).toBeInTheDocument();
 
     // 再打开一只还没有报告的个股：中控台必须切到这只票，而不是继续显示复盘
     await act(async () => {
@@ -2878,7 +2892,7 @@ describe('HomePage', () => {
 
     const browseWorkspace = await screen.findByTestId('console-browse-workspace');
     expect(within(browseWorkspace).getByTestId('console-browse-stock-code')).toHaveTextContent('600000');
-    expect(screen.queryByTestId('market-review-report')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('market-review-panel')).not.toBeInTheDocument();
   });
 
   it('有报告的个股：预取缓存命中后点开即出报告（不再等一次详情请求）', async () => {

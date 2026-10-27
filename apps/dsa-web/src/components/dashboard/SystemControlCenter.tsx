@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  BarChart3,
   Layers,
   RefreshCw,
   Sliders,
@@ -24,6 +25,10 @@ export interface SystemControlCenterProps {
   onOpenPreMarket?: () => void;
   /** 「开盘前研判」当前是否已激活（按下态描边） */
   preMarketActive?: boolean;
+  /** 打开「大盘复盘」模块：与「开盘前研判」同一操作组，排在「运行配置」之前 */
+  onOpenMarketReview?: () => void;
+  /** 「大盘复盘」当前是否已激活（按下态描边） */
+  marketReviewActive?: boolean;
   /** 板块热力数据 */
   marketSectors?: SectorRankings | null;
   /** 自定义外层样式 */
@@ -39,10 +44,18 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
   onNavigateWorkflows,
   onOpenPreMarket,
   preMarketActive = false,
+  onOpenMarketReview,
+  marketReviewActive = false,
   marketSectors,
   className = '',
 }) => {
   const [refreshSpin, setRefreshSpin] = useState(false);
+  const actionCount = 2 + (onOpenPreMarket ? 1 : 0) + (onOpenMarketReview ? 1 : 0);
+  const gridClassName = actionCount >= 4
+    ? 'grid-cols-2 sm:grid-cols-4'
+    : actionCount === 3
+      ? 'grid-cols-3'
+      : 'grid-cols-2';
 
   const handleRefreshClick = async () => {
     if (isRefreshing || refreshSpin) return;
@@ -61,7 +74,11 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
   return (
     <div
       className={`flex flex-col gap-2 w-full sm:pl-2 ${
-        onOpenPreMarket ? 'sm:min-w-[330px]' : 'sm:min-w-[260px]'
+        actionCount >= 4
+          ? 'sm:min-w-[430px]'
+          : onOpenPreMarket
+            ? 'sm:min-w-[330px]'
+            : 'sm:min-w-[260px]'
       } ${className}`}
     >
       {/* ── 标题与系统状态行 ── */}
@@ -97,8 +114,8 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
         </div>
       </div>
 
-      {/* ── 核心操作按钮组（移动端自适应等宽）；「开盘前研判」排在「运行配置」之前 ── */}
-      <div className={`grid gap-1.5 ${onOpenPreMarket ? 'grid-cols-3' : 'grid-cols-2'}`}>
+      {/* ── 核心操作按钮组（移动端自适应等宽）；「开盘前研判 / 大盘复盘」排在「运行配置」之前 ── */}
+      <div className={`grid gap-1.5 ${gridClassName}`}>
         {onOpenPreMarket ? (
           <button
             type="button"
@@ -113,6 +130,23 @@ export const SystemControlCenter: React.FC<SystemControlCenterProps> = ({
           >
             <Sunrise className="w-3.5 h-3.5 shrink-0 text-amber-400 transition-transform group-hover:scale-110" />
             <span className="whitespace-nowrap">开盘前研判</span>
+          </button>
+        ) : null}
+        {onOpenMarketReview ? (
+          <button
+            type="button"
+            onClick={onOpenMarketReview}
+            aria-pressed={marketReviewActive}
+            aria-label="打开大盘复盘面板"
+            data-testid="system-control-market-review-entry"
+            className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-xl border text-[11px] font-semibold transition-all text-center group shadow-sm sm:text-xs ${
+              marketReviewActive
+                ? 'border-primary/60 bg-primary/10 text-primary'
+                : 'border-border/50 bg-surface/70 text-foreground hover:border-primary/40 hover:bg-surface/90 hover:text-primary'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5 shrink-0 text-sky-400 transition-transform group-hover:scale-110" />
+            <span className="whitespace-nowrap">大盘复盘</span>
           </button>
         ) : null}
         <button
