@@ -397,13 +397,13 @@ const RankingList: React.FC<{
 
   return (
     <div>
-      <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-secondary-text">
+      <div className="mb-1 flex items-center justify-between gap-2 text-xs text-secondary-text">
         <span className="font-semibold">{title}</span>
         <span>{sideLabel}</span>
       </div>
-      <ul className="space-y-1">
+      <ul className="space-y-0">
         {rows.slice(0, 5).map((item, index) => (
-          <li key={`${item.name}-${index}`} className="flex items-center justify-between gap-3 text-sm">
+          <li key={`${item.name}-${index}`} className="flex items-center justify-between gap-3 text-[13px] leading-4">
             <span className="min-w-0 truncate text-foreground">{item.name}</span>
             <span className={`shrink-0 font-mono ${getMarketColor(coerceFiniteNumber(item.changePct))}`}>
               {formatRankingChange(item.changePct)}
@@ -427,7 +427,7 @@ const BoardGroup: React.FC<{
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <RankingList title={title} sideLabel={leadingLabel} rows={rankings?.top} getMarketColor={getMarketColor} />
       <RankingList title={title} sideLabel={laggingLabel} rows={rankings?.bottom} getMarketColor={getMarketColor} />
     </div>
@@ -565,10 +565,32 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
     }
   }, [content]);
 
+  /** 摘要字段可能带 markdown 标题/引用块，直接渲染会露出 `#`、`>` 并撑高卡片 */
+  const toSummaryText = useCallback((value?: string) => {
+    let plain = markdownToPlainText(value || '')
+      .replace(/\s*#{1,6}\s*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    // 模型常写成「标题 > 摘要」，取引用块后的最后一段作为摘要正文
+    const quoted = plain.split(/\s>\s/).pop()?.trim();
+    if (quoted) {
+      plain = quoted;
+    }
+    const title = displayTitle.replace(/\s+/g, ' ').trim();
+    if (plain.startsWith(title)) {
+      const rest = plain.slice(title.length);
+      // 只有标题后面紧跟分隔符时才认为是「标题回显」，避免把「大盘复盘摘要」误截成「摘要」
+      if (/^[\s:：>-]/.test(rest)) {
+        plain = rest.replace(/^[\s:：>-]+/, '').trim();
+      }
+    }
+    return plain && plain !== title ? plain : '';
+  }, [displayTitle]);
+
   const insightCards = useMemo(() => [
     {
       label: marketReviewText.reviewSummary,
-      value: summary?.analysisSummary || marketReviewText.noReviewSummary,
+      value: toSummaryText(summary?.analysisSummary) || marketReviewText.noReviewSummary,
     },
     {
       label: text.marketSentiment,
@@ -578,31 +600,31 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
     },
     {
       label: marketReviewText.rotationAndFunds,
-      value: summary?.operationAdvice || marketReviewText.noRotationView,
+      value: toSummaryText(summary?.operationAdvice) || marketReviewText.noRotationView,
     },
     {
       label: marketReviewText.riskAndWatch,
-      value: summary?.trendPrediction || marketReviewText.noRiskWatch,
+      value: toSummaryText(summary?.trendPrediction) || marketReviewText.noRiskWatch,
     },
-  ], [marketReviewText, summary, text.marketSentiment]);
+  ], [marketReviewText, summary, text.marketSentiment, toSummaryText]);
 
   const sectionBlocks = visibleSections.map(({ id, title, content: sectionContent }) => (
-    <section key={id} className="space-y-2 text-left">
+    <section key={id} className="mb-3 break-inside-avoid space-y-1 text-left last:mb-0">
       <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-      <ReportMarkdownBody content={sectionContent} />
+      <ReportMarkdownBody content={sectionContent} className="market-review-markdown" />
     </section>
   ));
 
   return (
-    <div className={`space-y-3 pb-4 ${className}`}>
+    <div className={`space-y-2 pb-2 ${className}`}>
       <Card variant="bordered" padding="sm" className="text-left">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <h2 className="text-xl font-bold leading-tight text-foreground sm:text-2xl">
+            <h2 className="text-lg font-bold leading-tight text-foreground sm:text-xl">
               {displayTitle}
             </h2>
             {meta?.stockCode || meta?.createdAt ? (
-              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-text">
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-text">
                 {meta?.stockCode ? <span className="font-mono">{meta.stockCode}</span> : null}
                 {meta?.createdAt ? <span>{formatLocalDateTime(meta.createdAt)}</span> : null}
               </div>
@@ -659,7 +681,7 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
           {insightCards.map(({ label, value }) => (
             <Card key={label} variant="bordered" padding="sm" className="text-left">
               <p className="label-uppercase">{label}</p>
-              <p className="mt-1.5 line-clamp-4 text-sm leading-6 text-foreground">{value}</p>
+              <p className="mt-0.5 line-clamp-2 text-[13px] leading-5 text-foreground">{value}</p>
             </Card>
           ))}
         </div>
@@ -668,7 +690,7 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
       {structuredMarketData.length > 0 ? (
         <Card variant="bordered" padding="sm" className="text-left">
           <h3 className="text-sm font-semibold text-foreground">{marketReviewText.structuredMarketData}</h3>
-          <div className="mt-3 space-y-4">
+          <div className="mt-2 space-y-2">
             {structuredMarketData.map((marketData) => {
               const boardTypes = [
                 {
@@ -684,82 +706,86 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
               ].filter(({ rankings }) => hasRankingRows(rankings));
 
               return (
-                <div key={marketData.id} className="space-y-3">
+                <div key={marketData.id} className="space-y-2">
                   {showStructuredMarketTitles ? (
                     <h4 className="text-xs font-semibold uppercase tracking-wider text-secondary-text">{marketData.title}</h4>
                   ) : null}
-                  {marketData.breadth ? (
-                    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                      <div>
-                        <p className="label-uppercase">{marketReviewText.advancers}</p>
-                        <p className={`mt-1 text-sm font-semibold ${getMarketColor(1, { defaultColor: 'text-foreground' })}`}>
-                          {formatMarketCount(marketData.breadth.upCount)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="label-uppercase">{marketReviewText.decliners}</p>
-                        <p className={`mt-1 text-sm font-semibold ${getMarketColor(-1, { defaultColor: 'text-foreground' })}`}>
-                          {formatMarketCount(marketData.breadth.downCount)}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="label-uppercase">{marketReviewText.limitUpDown}</p>
-                        <p className="mt-1 text-sm font-semibold">
-                          <span className={getMarketColor(1)}>{formatMarketCount(marketData.breadth.limitUpCount)}</span>
-                          <span className="mx-1 text-muted-text">/</span>
-                          <span className={getMarketColor(-1)}>{formatMarketCount(marketData.breadth.limitDownCount)}</span>
-                        </p>
-                      </div>
-                      <div>
-                        <p className="label-uppercase">{marketReviewText.turnover}</p>
-                        <p className="mt-1 text-sm font-semibold text-foreground">
-                          {formatMarketAmount(marketData.breadth.totalAmount, marketData.breadth.turnoverUnit)}
-                        </p>
-                      </div>
+                  <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                    <div className="space-y-2">
+                      {marketData.breadth ? (
+                        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                          <div>
+                            <p className="label-uppercase">{marketReviewText.advancers}</p>
+                            <p className={`mt-0.5 text-sm font-semibold ${getMarketColor(1, { defaultColor: 'text-foreground' })}`}>
+                              {formatMarketCount(marketData.breadth.upCount)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="label-uppercase">{marketReviewText.decliners}</p>
+                            <p className={`mt-0.5 text-sm font-semibold ${getMarketColor(-1, { defaultColor: 'text-foreground' })}`}>
+                              {formatMarketCount(marketData.breadth.downCount)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="label-uppercase">{marketReviewText.limitUpDown}</p>
+                            <p className="mt-0.5 text-sm font-semibold">
+                              <span className={getMarketColor(1)}>{formatMarketCount(marketData.breadth.limitUpCount)}</span>
+                              <span className="mx-1 text-muted-text">/</span>
+                              <span className={getMarketColor(-1)}>{formatMarketCount(marketData.breadth.limitDownCount)}</span>
+                            </p>
+                          </div>
+                          <div>
+                            <p className="label-uppercase">{marketReviewText.turnover}</p>
+                            <p className="mt-0.5 text-sm font-semibold text-foreground">
+                              {formatMarketAmount(marketData.breadth.totalAmount, marketData.breadth.turnoverUnit)}
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-secondary-text">{marketReviewText.noBreadthData}</p>
+                      )}
+                      {marketData.indices.length > 0 ? (
+                        <div className="overflow-x-auto">
+                          <table className="min-w-full text-[13px] leading-4">
+                            <thead className="text-left text-xs text-muted-text">
+                              <tr>
+                                <th className="py-0.5 pr-3 font-normal">{marketReviewText.index}</th>
+                                <th className="py-0.5 pr-3 font-normal">{marketReviewText.last}</th>
+                                <th className="py-0.5 pr-3 font-normal">{marketReviewText.change}</th>
+                                <th className="py-0.5 pr-3 font-normal">{marketReviewText.highLow}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-subtle">
+                              {marketData.indices.map((index) => (
+                                <tr key={index.code || index.name}>
+                                  <td className="py-0.5 pr-3 font-medium text-foreground">{index.name}</td>
+                                  <td className="py-0.5 pr-3 text-secondary-text">{formatMarketNumber(index.current)}</td>
+                                  <td className={`py-0.5 pr-3 ${getMarketColor(coerceFiniteNumber(index.changePct))}`}>
+                                    {formatMarketPercent(index.changePct)}
+                                  </td>
+                                  <td className="py-0.5 pr-3 text-secondary-text">{formatMarketHighLow(index.high, index.low)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : null}
                     </div>
-                  ) : (
-                    <p className="text-sm text-secondary-text">{marketReviewText.noBreadthData}</p>
-                  )}
-                  {marketData.indices.length > 0 ? (
-                    <div className="overflow-x-auto">
-                      <table className="min-w-full text-sm">
-                        <thead className="text-left text-xs text-muted-text">
-                          <tr>
-                            <th className="py-1.5 pr-3 font-normal">{marketReviewText.index}</th>
-                            <th className="py-1.5 pr-3 font-normal">{marketReviewText.last}</th>
-                            <th className="py-1.5 pr-3 font-normal">{marketReviewText.change}</th>
-                            <th className="py-1.5 pr-3 font-normal">{marketReviewText.highLow}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-subtle">
-                          {marketData.indices.map((index) => (
-                            <tr key={index.code || index.name}>
-                              <td className="py-1.5 pr-3 font-medium text-foreground">{index.name}</td>
-                              <td className="py-1.5 pr-3 text-secondary-text">{formatMarketNumber(index.current)}</td>
-                              <td className={`py-1.5 pr-3 ${getMarketColor(coerceFiniteNumber(index.changePct))}`}>
-                                {formatMarketPercent(index.changePct)}
-                              </td>
-                              <td className="py-1.5 pr-3 text-secondary-text">{formatMarketHighLow(index.high, index.low)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : null}
-                  {boardTypes.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                      {boardTypes.map(({ key, title, rankings }) => (
-                        <BoardGroup
-                          key={key}
-                          title={title}
-                          rankings={rankings}
-                          leadingLabel={marketReviewText.leading}
-                          laggingLabel={marketReviewText.lagging}
-                          getMarketColor={getMarketColor}
-                        />
-                      ))}
-                    </div>
-                  ) : null}
+                    {boardTypes.length > 0 ? (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {boardTypes.map(({ key, title, rankings }) => (
+                          <BoardGroup
+                            key={key}
+                            title={title}
+                            rankings={rankings}
+                            leadingLabel={marketReviewText.leading}
+                            laggingLabel={marketReviewText.lagging}
+                            getMarketColor={getMarketColor}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               );
             })}
@@ -779,13 +805,13 @@ export const MarketReviewReportView: React.FC<MarketReviewReportViewProps> = ({
           <p className="py-8 text-center text-sm text-danger">{error}</p>
         </Card>
       ) : visibleSections.length > 0 ? (
-        <div data-testid="market-review-report" className="space-y-4">
+        <div data-testid="market-review-report" className="columns-1 gap-x-4 xl:columns-2">
           {sectionBlocks}
         </div>
       ) : sections.length > 0 ? null : (
         <div data-testid="market-review-report-fallback">
           <Card variant="bordered" padding="sm" className="text-left">
-            <ReportMarkdownBody content={content || '未能生成复盘详情。'} />
+            <ReportMarkdownBody content={content || '未能生成复盘详情。'} className="market-review-markdown" />
           </Card>
         </div>
       )}

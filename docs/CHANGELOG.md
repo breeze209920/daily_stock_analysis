@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **大盘复盘页第三次收紧：一屏读完**（`apps/dsa-web/src/components/report/MarketReviewReportView.tsx`、`apps/dsa-web/src/index.css`）：结构化数据在 `xl` 断点改为双栏（左：涨跌家数 + 指数表，右：行业/概念榜），指数表行高与板块榜行距压到 20px 级别；定性章节改为 `xl:columns-2` 多栏流式排版（按标题顺序先左后右，`break-inside-avoid` 保证标题不跨栏），并新增 `market-review-markdown` 样式把正文压到 13px / 1.5 行高、段间距 4px、取消 `whitespace-pre-line` 造成的空行；摘要四卡限制为 2 行，摘要值先转纯文本（去掉模型回显的 `#` 标题、`>` 引用块与重复标题），「风险与观察」只有标题回显时回落到兜底文案。同一份模拟数据下页面总高从 1639px 降到约 700px，桌面端 1192px 视口内无需滚动即可读完；窄屏仍为单列，标题、入口、去重、空态与全部 `data-testid` 不变。
 - [改进] **系统控制中心改为右侧紧凑块**（`apps/dsa-web/src/components/dashboard/SystemControlCenter.tsx`）：根节点由 `w-full` 改为 `w-full sm:w-auto`，桌面端不再占满整行，标题行与「开盘前研判 / 大盘复盘 / 运行配置 / 任务面板」四个按钮作为一个整体贴右，右边缘与下方中控台 TAB 条对齐，左侧留白；窄屏仍保持满宽 2×2，避免按钮被压窄。入口顺序、激活态、`data-testid` 与 `aria-label` 不变。
 - [改进] **大盘复盘页二次收紧：去掉装饰性图标与重复容器**（`apps/dsa-web/src/components/report/MarketReviewReportView.tsx`）：删除标题上方的 `MARKET REVIEW` 眉标、章节与摘要卡的图标色块、渐变 hero 与入场动画、指标四宫格的描边盒子、板块卡边框容器与 `home-accent-chip` 胶囊，统一为「标题 → 结论四卡 → 结构化数据 → 未重复定性章节」单列 12px 间距；复制按钮与对勾图标合并为同一份样式常量 / `CheckIcon`，内联 IIFE 的板块渲染抽成 `RankingList` / `BoardGroup`；删除无引用的章节图标映射、`market-review-markdown` 空类名与冗余类型分支。入口位置、自动接管、空态、错误边界、结构化去重与全部 `data-testid` 保持不变。
 - [修复] **首屏鉴权引导不再因一次超时停在骨架屏**（`apps/dsa-web/src/contexts/AuthContext.tsx`）：线上首页在链路抖动 / 服务端突发排队时，`/api/v1/platform/auth/status` 会超过 8s，原先一次失败即 `setLoadError` 且不重试，页面长期停在「正在连接数据服务」并提示「连接上游服务超时（timeout of 8000ms exceeded）」；现在非静默引导失败后按 400ms / 1000ms 退避重试 2 次，仍失败才报错，后台静默刷新仍单次执行；新增「首个请求超时、第二次成功」回归用例。
