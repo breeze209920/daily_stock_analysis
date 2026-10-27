@@ -82,7 +82,9 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
       data-testid="agent-dashboard-insights"
       className={`mb-2 w-full ${className ?? ''}`}
     >
-      <div className="mb-1.5 flex flex-wrap items-center gap-2">
+      {/* 标题、标的输入与页签同处一行：标的代码只在输入框里出现一次，
+          页签不再单独占一整行，中枢卡首屏高度少一行。窄屏时按 gap 自然换行。 */}
+      <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1">
         <Radar className="h-4 w-4 text-primary" />
         <h2 className="text-sm font-semibold text-foreground">实时推理中枢</h2>
         <form
@@ -108,40 +110,39 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
             切换
           </button>
         </form>
-        <span className="text-[10px] text-muted-foreground">
-          当前标的 <b className="font-mono text-foreground/80">{code}</b>
-          {capsError ? ' · 能力清单读取失败，按默认启用' : ''}
-        </span>
+        {capsError ? (
+          <span className="text-[10px] text-muted-foreground">能力清单读取失败，按默认启用</span>
+        ) : null}
         {!capabilities && !capsError ? (
           <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
         ) : null}
-      </div>
 
-      <div
-        role="tablist"
-        aria-label="实时推理中枢模块"
-        className="mb-1.5 flex flex-wrap items-center gap-1"
-      >
-        {HUB_TABS.map((tab) => {
-          const selected = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              data-testid={`agent-hub-tab-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
-              className={`rounded-md border px-2 py-0.5 text-[10px] transition-colors ${
-                selected
-                  ? 'border-primary/50 bg-primary/10 text-foreground'
-                  : 'border-border/50 text-muted-foreground hover:border-primary/40 hover:text-foreground'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
+        <div
+          role="tablist"
+          aria-label="实时推理中枢模块"
+          className="ml-auto flex flex-wrap items-center gap-1"
+        >
+          {HUB_TABS.map((tab) => {
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                data-testid={`agent-hub-tab-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                className={`rounded-md border px-2 py-0.5 text-[10px] transition-colors ${
+                  selected
+                    ? 'border-primary/50 bg-primary/10 text-foreground'
+                    : 'border-border/50 text-muted-foreground hover:border-primary/40 hover:text-foreground'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {inView ? (

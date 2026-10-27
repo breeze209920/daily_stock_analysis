@@ -18,11 +18,18 @@ from src.storage import DatabaseManager, TrendEvalRecord
 
 
 @pytest.fixture
-def eval_db():
-    """内存 SQLite 数据库（重置单例避免污染其他测试）。"""
+def eval_db(tmp_path):
+    """文件型 SQLite 数据库（重置单例避免污染其他测试）。
+
+    不用 `sqlite:///:memory:`：内存库在 StaticPool 下只有一条共享连接，
+    连接一旦被失效重建就会退化成空库（`no such table: trend_eval_records`），
+    表现为随机的落库丢失、再校准 `KeyError: 'baseline_1d'`。
+    文件库跨连接保留表结构，测试之间仍由 tmp_path 与单例重置隔离。
+    """
     DatabaseManager.reset_instance()
     Config.reset_instance()
-    db = DatabaseManager(db_url="sqlite:///:memory:")
+    db_path = (tmp_path / "trend_eval.db").as_posix()
+    db = DatabaseManager(db_url=f"sqlite:///{db_path}")
     yield db
     DatabaseManager.reset_instance()
     Config.reset_instance()

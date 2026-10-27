@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 ## [Unreleased]
+- [改进] **首页实时推理中枢收紧**（`apps/dsa-web/src/components/dashboard/AgentDashboardInsights.tsx`、`DashboardOhlcForecastPanel.tsx`）：标题、标的输入与页签合并为同一行（页签右对齐、窄屏自动换行），删除与输入框重复的「当前标的」文本；四价预测的四宫格与昨收 / 振幅 / 区间 / 涨跌停 / 置信合并为一条可换行指标带，中枢卡实测高度由两段式布局压到 113px，宽屏一行读完、窄屏自动折行。
+- [测试] **趋势评估测试改用临时文件 SQLite**（`tests/test_trend_evaluation_service.py`）：`eval_db` 由 `sqlite:///:memory:` 改为 `tmp_path` 下的文件库。内存库在 `StaticPool` 下仅一条共享连接，连接失效重建后会退化成空库（`no such table: trend_eval_records`），导致 `test_save_records_persist_dedupe_force` / `test_recalibration_advice_structure` 在不同 CI 运行中随机失败；文件库跨连接保留表结构，测试之间仍由 `tmp_path` 与单例重置隔离。
 - [新功能] **大盘指数 OHLC 作为个股四价预测的核心锚**（`src/services/ohlc_forecast.py`、`api/v1/endpoints/dashboard.py`、`DashboardOhlcForecastPanel.tsx`）：A 股个股请求四价预测时自动拉取上证指数（`SH000001`）日线，把指数 ATR% 与 5 日动量按 `MARKET_ANCHOR_WEIGHT=0.35` 混入个股口径（个股自有日线仍是主体），使个股振幅不再单边脱离大盘；响应新增 `market` 字段（`available/code/asOf/changePct/momentumPct/atrPct/weight`），面板展示「大盘锚」；指数取数失败或指数自身 / 港股 / 美股标的时完全回退个股口径，保持向后兼容。
 - [改进] **研判面板与大盘天气合并为「实时推理中枢」单卡单 Tab**（`apps/dsa-web/src/components/dashboard/AgentDashboardInsights.tsx`、`apps/dsa-web/src/pages/home/HomeConsoleToolbar.tsx`、`apps/dsa-web/src/pages/HomePage.tsx`）：原独立研判卡与天气雷达卡合为一张卡，顶部一个标的输入，下面一条页签（天气 / 周报 / 四价 / 蜘蛛），一次只挂载当前页签内容（默认天气），减少首屏并发取数；天气页签沿用原「大盘天气」显隐开关与恢复条机制，首页不再单独渲染天气卡。
 - [改进] **大屏账号身份去重与文案对齐**（`apps/dsa-web/src/components/home/AgentTradingScene.tsx`、`apps/dsa-web/src/pages/HomePage.tsx`）：删除右下角与画布头顶铭牌重复的账号 DOM 卡片，身份信息只保留人物头顶的 canvas 铭牌，右下角仅保留一个「推理中枢 · 状态」胶囊；权益文案由「高级用户」改为「授权用户」，避免与账号名同屏被读成同一字段；场景说明由「一人一屏」改为「一人一桌一屏」。

@@ -295,7 +295,8 @@ describe('AgentDashboardInsights', () => {
     fireEvent.submit(input.closest('form') as HTMLFormElement);
 
     await waitFor(() => expect(getOhlcForecastMock).toHaveBeenCalledWith('600519', false));
-    expect(screen.getAllByText('600519').length).toBeGreaterThan(0);
+    // 标的代码只在输入框里显示一次，不再额外渲染「当前标的」文本节点
+    expect(screen.getByTestId('agent-dashboard-code-input')).toHaveValue('600519');
 
     // 切到周报时按切换后的标的取数，不复用旧代码
     openTab('weekly');

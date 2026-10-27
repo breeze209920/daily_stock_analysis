@@ -135,17 +135,16 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
         <p className="text-xs text-muted-foreground">日线数据不足，暂无法生成四价预测。</p>
       ) : (
         <>
-          <div className="mb-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          {/* 四价与昨收/振幅/区间合并成同一条可换行指标带：
+              宽屏一行读完，窄屏按 gap 自动折行，不再固定占「四宫格 + 元信息」两段高度。 */}
+          <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
             {fields.map((field) => {
               const value = forecast[field.key];
               const isClose = field.key === 'close';
               return (
-                <div
-                  key={field.key}
-                  className="rounded-lg border border-border/40 bg-background/35 px-2 py-1.5"
-                >
-                  <div className="text-[9px] text-muted-foreground">{field.label}</div>
-                  <div
+                <span key={field.key} className="inline-flex items-baseline gap-1 whitespace-nowrap">
+                  <span className="text-[9px]">{field.label}</span>
+                  <b
                     className={cn(
                       'font-mono text-sm font-bold',
                       isClose
@@ -154,25 +153,23 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
                     )}
                   >
                     {price(value)}
-                  </div>
-                </div>
+                  </b>
+                </span>
               );
             })}
-          </div>
-
-          <div className="mb-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
-            <span>昨收 {price(forecast.prevClose)}</span>
-            <span className={cn('font-mono', forecast.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')}>
+            <span className="mx-0.5 hidden h-3 w-px self-center bg-border/50 sm:inline-block" />
+            <span className="whitespace-nowrap">昨收 {price(forecast.prevClose)}</span>
+            <span className={cn('whitespace-nowrap font-mono', forecast.changePct >= 0 ? 'text-rose-500' : 'text-emerald-500')}>
               {pct(forecast.changePct)}
             </span>
-            <span>振幅 {pct(forecast.rangePct)}</span>
-            <span>区间 {price(forecast.band.low)} ~ {price(forecast.band.high)}</span>
-            <span>涨跌停 ±{price(forecast.limitPct)}%</span>
-            <span className="rounded border border-border/50 px-1.5 py-px">
+            <span className="whitespace-nowrap">振幅 {pct(forecast.rangePct)}</span>
+            <span className="whitespace-nowrap">区间 {price(forecast.band.low)} ~ {price(forecast.band.high)}</span>
+            <span className="whitespace-nowrap">涨跌停 ±{price(forecast.limitPct)}%</span>
+            <span className="whitespace-nowrap rounded border border-border/50 px-1.5 py-px">
               置信 {forecast.confidence.level} {Math.round(forecast.confidence.score * 100)}%
             </span>
             {forecast.valid ? (
-              <span className="inline-flex items-center gap-1 text-emerald-500">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap text-emerald-500">
                 <ShieldCheck className="h-3 w-3" />四价自洽
               </span>
             ) : (
