@@ -129,6 +129,68 @@ def test_websocket_crawler_channel_filters_by_subscription():
     asyncio.run(scenario())
 
 
+def test_websocket_reasoning_handshake_and_weather_subscribe(monkeypatch):
+    """推理中枢握手：hello 回 hello_ack（声明 OHLC 契约），天气订阅周期被收敛到合法区间。"""
+    import src.nodes.web.websocket as ws_module
+    from fastapi import WebSocketDisconnect
+
+    class _WS:
+        def __init__(self, incoming):
+            self.incoming = list(incoming)
+            self.sent = []
+            self.cookies = {}
+
+        async def accept(self):
+            return None
+
+        async def close(self, code=1000, reason=""):
+            return None
+
+        async def send_json(self, message):
+            self.sent.append(message)
+
+        async def receive_text(self):
+            # 让出一次控制权，使已调度的天气任务与取消真正落地
+            await asyncio.sleep(0)
+            if not self.incoming:
+                raise WebSocketDisconnect(code=1000)
+            return self.incoming.pop(0)
+
+    scheduled = []
+
+    async def _fake_weather_loop(websocket, interval):
+        scheduled.append(interval)
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(ws_module, "_weather_push_loop", _fake_weather_loop)
+    monkeypatch.setattr(ws_module, "is_auth_enabled", lambda: False)
+    monkeypatch.setattr(
+        ws_module,
+        "get_config",
+        lambda: type("_Cfg", (), {"stock_platform_enabled": False})(),
+    )
+
+    ws = _WS([
+        json.dumps({"type": "hello"}),
+        json.dumps({"type": "weather_subscribe", "interval": 5}),
+        json.dumps({"type": "weather_unsubscribe"}),
+    ])
+
+    async def scenario():
+        # 端点内部捕获 WebSocketDisconnect 并做清理，正常返回
+        await ws_module.websocket_endpoint(ws)
+
+    asyncio.run(scenario())
+
+    types = [message["type"] for message in ws.sent]
+    assert types[0] == "connected"
+    ack = next(message for message in ws.sent if message["type"] == "hello_ack")
+    assert ack["protocol"] == 1
+    assert ack["ohlc_contract"]["fields"] == ["date", "open", "high", "low", "close", "volume"]
+    assert "weather_subscribed" in types
+    assert scheduled == [10.0]
+
+
 # ── 方案 1：渲染型采集 ────────────────────────────────────────────────────────
 
 

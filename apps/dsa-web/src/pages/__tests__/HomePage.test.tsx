@@ -2781,7 +2781,7 @@ describe('HomePage', () => {
   });
 
   // ── 跳到中控台「秒开」：乐观态 + 预取缓存 ──────────────────────────────
-  it('没有报告的个股也能立刻进中控台：醒目显示"正在分析 <该股>"，不等任务跑完', async () => {
+  it('没有报告的个股点开即进「浏览态」中控台：行情/凯利/引擎信号立刻可用，不等任务跑完', async () => {
     window.localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'zh');
     vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] });
     vi.mocked(analysisApi.analyzeAsync).mockResolvedValue({} as never);
@@ -2802,11 +2802,79 @@ describe('HomePage', () => {
       await useStockPoolStore.getState().submitAnalysis({ stockCode: '600000', stockName: '浦发银行' });
     });
 
-    // 控制台立刻切到该股并显示分析中，而不是继续空态干等
-    expect(await screen.findByText('正在分析')).toBeInTheDocument();
-    expect(screen.getByText('浦发银行')).toBeInTheDocument();
-    expect(screen.getByText('600000')).toBeInTheDocument();
+    // 控制台立刻切到该股并进入浏览态（不再只挂一张「正在分析」占位卡干等）
+    const browseWorkspace = await screen.findByTestId('console-browse-workspace');
+    expect(within(browseWorkspace).getByText('正在分析')).toBeInTheDocument();
+    expect(within(browseWorkspace).getByTestId('console-browse-stock-name')).toHaveTextContent('浦发银行');
+    expect(within(browseWorkspace).getByTestId('console-browse-stock-code')).toHaveTextContent('600000');
     expect(screen.queryByText('开始分析')).not.toBeInTheDocument();
+  });
+
+  it('大盘复盘在屏时打开个股：中控台切回个股（大盘不再顶掉，也不需要「关掉复盘」才能切）', async () => {
+    window.localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'zh');
+    vi.mocked(historyApi.getList).mockResolvedValue({ total: 0, page: 1, limit: 20, items: [] });
+    vi.mocked(analysisApi.triggerMarketReview).mockResolvedValue({
+      status: 'accepted',
+      sendNotification: true,
+      message: '大盘复盘任务已提交',
+      taskId: 'task-1',
+    });
+    vi.mocked(analysisApi.getStatus).mockResolvedValue({
+      taskId: 'task-1',
+      status: 'completed',
+      marketReviewReport: '市场复盘报告示例文本',
+      marketReviewPayload: {
+        kind: 'market_review',
+        region: 'cn',
+        title: 'A股市场复盘',
+        breadth: {
+          upCount: 3200,
+          downCount: 1700,
+          limitUpCount: 60,
+          limitDownCount: 8,
+          totalAmount: 9800,
+          turnoverUnit: '亿',
+        },
+        indices: [
+          {
+            code: '000001',
+            name: '上证指数',
+            current: 3150.2,
+            changePct: 0.62,
+            high: 3168.4,
+            low: 3120.8,
+          },
+        ],
+        sections: [
+          {
+            key: 'index_overview',
+            title: '指数概览',
+            markdown: '| 指数 | 表现 |\n| --- | --- |\n| 上证指数 | 震荡走强 |',
+          },
+        ],
+      },
+    } as never);
+    vi.mocked(analysisApi.analyzeAsync).mockResolvedValue({} as never);
+
+    render(
+      <MemoryRouter>
+        <HomePage />
+      </MemoryRouter>,
+    );
+    await screen.findByTestId('home-dashboard');
+
+    // 先让大盘复盘上屏（tab 被复盘接管）
+    fireEvent.click(await screen.findByRole('button', { name: '大盘复盘' }));
+    expect(await screen.findByTestId('market-review-report')).toBeInTheDocument();
+
+    // 再打开一只还没有报告的个股：中控台必须切到这只票，而不是继续显示复盘
+    await act(async () => {
+      await useStockPoolStore.getState().submitAnalysis({ stockCode: '600000', stockName: '浦发银行' });
+    });
+
+    const browseWorkspace = await screen.findByTestId('console-browse-workspace');
+    expect(within(browseWorkspace).getByTestId('console-browse-stock-code')).toHaveTextContent('600000');
+    expect(screen.queryByTestId('market-review-report')).not.toBeInTheDocument();
   });
 
   it('有报告的个股：预取缓存命中后点开即出报告（不再等一次详情请求）', async () => {

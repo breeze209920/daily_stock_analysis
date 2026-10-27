@@ -1,4 +1,6 @@
 type MessageHandler = (data: any) => void;
+export type WSConnectionStatus = 'connecting' | 'open' | 'close' | 'auth_rejected';
+type StatusHandler = (status: WSConnectionStatus) => void;
 
 // 服务端在会话无效/未登录时关闭的码（4001 为旧约定，4401 为现行约定）
 const AUTH_REJECT_CODES = [4001, 4401];
@@ -18,6 +20,7 @@ class WSClient {
   private reconnectTimer: number | null = null;
   private connectTimeout: number | null = null;
   private handlers: Set<MessageHandler> = new Set();
+  private statusHandlers: Set<StatusHandler> = new Set();
   private isConnecting = false;
   private authRejected = false;
   private reconnectAttempts = 0;
@@ -69,11 +72,22 @@ class WSClient {
     this.connect();
   }
 
+  private emitStatus(status: WSConnectionStatus) {
+    this.statusHandlers.forEach((handler) => {
+      try {
+        handler(status);
+      } catch {
+        // 状态订阅方异常不得影响连接状态机
+      }
+    });
+  }
+
   connect() {
     if (this.authRejected) return;
     if (this.ws?.readyState === WebSocket.OPEN || this.isConnecting) return;
 
     this.isConnecting = true;
+    this.emitStatus('connecting');
     try {
       this.ws = new WebSocket(this.url);
 
@@ -96,6 +110,7 @@ class WSClient {
         this.isConnecting = false;
         this.reconnectAttempts = 0;
         this.clearConnectTimeout();
+        this.emitStatus('open');
         if (this.reconnectTimer) {
           window.clearTimeout(this.reconnectTimer);
           this.reconnectTimer = null;
@@ -130,8 +145,10 @@ class WSClient {
         if (AUTH_REJECT_CODES.includes(code)) {
           // 会话无效/未登录：停止重连，避免持续刷连接与服务器日志
           this.authRejected = true;
+          this.emitStatus('auth_rejected');
           return;
         }
+        this.emitStatus('close');
         this.scheduleReconnect();
       };
 
@@ -211,6 +228,14 @@ class WSClient {
     this.connect();
     return () => {
       this.handlers.delete(handler);
+    };
+  }
+
+  /** 订阅底层连接状态（握手/重连可视化用）；不会触发额外连接。 */
+  onStatus(handler: StatusHandler) {
+    this.statusHandlers.add(handler);
+    return () => {
+      this.statusHandlers.delete(handler);
     };
   }
 }

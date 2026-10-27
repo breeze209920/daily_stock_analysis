@@ -446,6 +446,27 @@ describe('PredictionPanel', () => {
     }
   });
 
+  it('quickOnly（浏览态）只请求确定性引擎，不做 8s 后的 Kronos 静默升级', async () => {
+    vi.useFakeTimers();
+    try {
+      renderPanel({ quickOnly: true });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(forecastMock).toHaveBeenCalled();
+      expect(forecastMock.mock.calls[0][0]).toMatchObject({ fastOnly: true });
+
+      // 默认逻辑会在拿到引擎结果 8s 后升级成 Kronos；浏览态不能排这条重推理
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(
+        forecastMock.mock.calls.every(
+          ([payload]) => (payload as { fastOnly?: boolean }).fastOnly === true,
+        ),
+      ).toBe(true);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
   it('discards a cached intraday forecast whose anchor is stale', () => {
     // 盘中取数全失败时后端回落仓库，锚点停在上一交易日；这种降级预测不能从缓存复现
     const base = makeResponse();

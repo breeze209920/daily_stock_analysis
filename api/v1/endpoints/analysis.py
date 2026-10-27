@@ -2016,50 +2016,69 @@ async def forecast_klines(
         from src.services.kronos.service import forecast_service
 
         loop = asyncio.get_event_loop()
-        try:
-            result = await asyncio.wait_for(
-                loop.run_in_executor(
-                    None,
-                    functools.partial(
-                        forecast_service.forecast_klines,
-                        stock_code=request.stock_code,
-                        lookback=request.lookback,
-                        pred_len=request.pred_len,
-                        model_type=request.model_type,
-                        temperature=request.temperature,
-                        top_p=request.top_p,
-                        sample_count=request.sample_count,
-                        apply_price_limit=request.apply_price_limit,
+        if request.fast_only:
+            # 浏览态（前端 fast_only）只等秒级结果：跳过 Kronos 推理与模型加载，
+            # 直接落到下面的确定性引擎分支（Tier 2/3）。
+            # 此前前端一直发 fast_only，但接口没有这个字段、静默忽略，
+            # 于是「浏览态」也跑全量推理，弱机器/并发分析时必报「K 线预测超时」。
+            result = {
+                "success": False,
+                "stock_code": request.stock_code,
+                "error": "fast_only：按请求跳过 Kronos 推理",
+            }
+        else:
+            try:
+                result = await asyncio.wait_for(
+                    loop.run_in_executor(
+                        None,
+                        functools.partial(
+                            forecast_service.forecast_klines,
+                            stock_code=request.stock_code,
+                            lookback=request.lookback,
+                            pred_len=request.pred_len,
+                            model_type=request.model_type,
+                            temperature=request.temperature,
+                            top_p=request.top_p,
+                            sample_count=request.sample_count,
+                            apply_price_limit=request.apply_price_limit,
+                        ),
                     ),
-                ),
-                timeout=_FORECAST_TIMEOUT_S,
-            )
-        except asyncio.TimeoutError:
-            logger.error(
-                "[forecast] 推理超时 stock=%s timeout=%ds",
-                request.stock_code, _FORECAST_TIMEOUT_S,
-            )
-            return ForecastResponse(
-                success=False,
-                stock_code=request.stock_code,
-                error=(
-                    f"K 线预测超时（>{_FORECAST_TIMEOUT_S}s）。"
-                    "首次运行需加载模型，请稍候 1-2 分钟后重试；"
-                    "或切换为 kronos-mini 模型以加快速度。"
-                ),
-            )
+                    timeout=_FORECAST_TIMEOUT_S,
+                )
+            except asyncio.TimeoutError:
+                logger.error(
+                    "[forecast] 推理超时 stock=%s timeout=%ds",
+                    request.stock_code, _FORECAST_TIMEOUT_S,
+                )
+                return ForecastResponse(
+                    success=False,
+                    stock_code=request.stock_code,
+                    error=(
+                        f"K 线预测超时（>{_FORECAST_TIMEOUT_S}s）。"
+                        "首次运行需加载模型，请稍候 1-2 分钟后重试；"
+                        "或切换为 kronos-mini 模型以加快速度。"
+                    ),
+                )
 
-        # ── 依赖缺失 / 推理失败时的降级（AI → 本系统引擎 → 最简兜底）──────
-        # 无 torch（未装 requirements-ml）或模型加载失败时，不再直接返回错误，
-        # 而是按 deterministic_forecast 内部顺序自动降级：
+        # ── 依赖缺失 / 推理失败 / 浏览态 fast_only 时的降级（AI → 本系统引擎 → 最简兜底）──
+        # 无 torch（未装 requirements-ml）、模型加载失败，或前端只要秒级结果（fast_only）时，
+        # 不再直接返回错误，而是按 deterministic_forecast 内部顺序自动降级：
         #   Tier 2 本系统引擎 KLinePredictor v3.0（engine-v3）
         #   Tier 3 最简 EWMA 兜底（fallback-v1）
         # 并在 ai_judgment / model_type / engine_tier 中明确标注预测来源。
-        if not result.get("success") and _is_kronos_dependency_missing(result.get("error", "")):
-            logger.warning(
-                "[forecast] Kronos 依赖缺失，切换确定性引擎降级 stock=%s",
-                request.stock_code,
-            )
+        if not result.get("success") and (
+            request.fast_only or _is_kronos_dependency_missing(result.get("error", ""))
+        ):
+            if request.fast_only:
+                logger.info(
+                    "[forecast] fast_only：跳过 Kronos 推理，走确定性引擎 stock=%s",
+                    request.stock_code,
+                )
+            else:
+                logger.warning(
+                    "[forecast] Kronos 依赖缺失，切换确定性引擎降级 stock=%s",
+                    request.stock_code,
+                )
             from src.services.kronos.deterministic import deterministic_forecast
 
             result = deterministic_forecast(
@@ -2070,6 +2089,12 @@ async def forecast_klines(
             )
             if not result.get("success"):
                 return ForecastResponse(**result, summary=None)
+            if request.fast_only:
+                # 主动跳过不是「缺依赖」：把降级原因换成真实原因，免得面板照抄
+                # 「未安装 requirements-ml」这类文案误导用户。
+                result["degraded_reason"] = (
+                    "浏览态按请求跳过 Kronos 推理，展示本系统量化引擎 v3.0 结果"
+                )
 
         # 将嵌套 summary dict 转为 Pydantic 模型
         summary_raw = result.pop("summary", None)
@@ -2089,7 +2114,13 @@ async def forecast_klines(
         # 「引擎-大模型」组合研判信号快照（Tier 1 路径初始化，失败不阻断主链路）
         # 工作线程执行 + 有界等待：LLM 网关异常时（如密钥 403 遍历全部模型）不阻塞事件循环。
         engine_signal: Optional[dict] = result.get("engine_signal")
-        if result.get("success") and summary_raw:
+        if request.fast_only:
+            # 浏览态不进 LLM 判定：那里在当日无作战指引时会现场生成（A50 / 外围 / 板块排行），
+            # 20s 起步；浏览态面板只要秒级引擎口径，AI 综合研判留给深度报告。
+            # 同时覆盖 deterministic_forecast 的「Kronos 依赖缺失」降级文案 —— 本次是主动跳过，
+            # 不是缺依赖，不能把这句话当结论展示。
+            ai_judgment = "浏览态仅展示本系统确定性引擎口径；AI 综合研判在深度分析报告中给出。"
+        elif result.get("success") and summary_raw:
             loop = asyncio.get_event_loop()
             try:
                 judgment_text, engine_signal = await asyncio.wait_for(

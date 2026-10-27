@@ -21,6 +21,7 @@ from api.v1.endpoints import (
     backtest_experiments,
     call_auction,
     crawler,
+    dashboard,
     decision_signals,
     dragon_catch,
     evaluation_metrics,
@@ -133,6 +134,12 @@ router.include_router(
     crawler.router,
     prefix="/crawler",
     tags=["Crawler"],
+)
+
+router.include_router(
+    dashboard.router,
+    prefix="/dashboard",
+    tags=["Agent Dashboard"],
 )
 
 router.include_router(

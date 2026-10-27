@@ -45,9 +45,11 @@ RUN groupadd -g 1000 dsa && \
 # 复制依赖文件
 COPY requirements.txt requirements-ml.txt* ./
 
-# 安装 Python 依赖
+# 安装 Python 依赖（ML 依赖用 CPU 专用 wheel：默认源会带 NVIDIA CUDA 依赖，数 GB，CI runner 磁盘装不下）
 RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt && \
-    if [ -f requirements-ml.txt ]; then pip install -r requirements-ml.txt; fi
+    if [ -f requirements-ml.txt ]; then \
+      pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-ml.txt; \
+    fi
 
 # 复制应用代码
 COPY *.py ./
