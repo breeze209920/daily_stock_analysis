@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 # 选股前置开关：本文件测的是开关关闭时的原有契约（闸门另有专项用例）
-import os as _os
 from datetime import date
 
 import pytest
@@ -19,7 +18,10 @@ from src.sim_trading.database import SimTradingDatabase
 from src.sim_trading.follow_plans import FollowPlanService, build_preset
 from src.sim_trading.models import SimFollowPlan, SimPosition
 
-_os.environ.setdefault("QUANT_REQUIRE_PREDICTED_UP", "false")
+
+def _market_today() -> str:
+    """按测试运行时取当日，避免候选/行情在模块导入期取值后跨午夜失效。"""
+    return date.today().isoformat()
 
 
 class _Quote:
@@ -31,7 +33,7 @@ class _Quote:
         self.high = 9.30
         self.low = 8.80
         self.volume = 1_000_000.0
-        self.bar_date = date.today().isoformat()
+        self.bar_date = _market_today()
 
     def as_reference(self) -> dict[str, float]:
         return {
@@ -44,28 +46,29 @@ class _Quote:
         }
 
 
-CANDIDATE = {
-    "code": "600623",
-    "name": "华谊集团",
-    "market": "cn",
-    "close": 9.00,
-    "pred_low": 8.85,
-    "pred_high": 9.40,
-    "pred_source": "panel",
-    "pred_target_date": date.today().isoformat(),
-    "score": 88.5,
-    "entry_score": 72.0,
-    "entry_label": "低位承接",
-    "entry_reasons": ["回踩 MA5 不破"],
-    "probability_pct": 61.0,
-    "risk_reward_ratio": 2.4,
-    "trend_score": 70.0,
-    "amplitude_pct": 4.2,
-    "turnover_rate": 5.1,
-    "change_pct": -1.2,
-    "grade": "A",
-    "reason": "严格机会 + 主力净流入",
-}
+def _candidate() -> dict:
+    return {
+        "code": "600623",
+        "name": "华谊集团",
+        "market": "cn",
+        "close": 9.00,
+        "pred_low": 8.85,
+        "pred_high": 9.40,
+        "pred_source": "panel",
+        "pred_target_date": _market_today(),
+        "score": 88.5,
+        "entry_score": 72.0,
+        "entry_label": "低位承接",
+        "entry_reasons": ["回踩 MA5 不破"],
+        "probability_pct": 61.0,
+        "risk_reward_ratio": 2.4,
+        "trend_score": 70.0,
+        "amplitude_pct": 4.2,
+        "turnover_rate": 5.1,
+        "change_pct": -1.2,
+        "grade": "A",
+        "reason": "严格机会 + 主力净流入",
+    }
 
 
 def test_build_preset_derives_full_params_from_prediction():
@@ -73,7 +76,7 @@ def test_build_preset_derives_full_params_from_prediction():
 
     缓冲**非对称**（买 +0.5% / 卖 −2.0%，见 prediction_levels 的台账证据）。
     """
-    preset = build_preset(CANDIDATE, budget=30_000.0, generated_at="2026-10-12T22:00:00")
+    preset = build_preset(_candidate(), budget=30_000.0, generated_at="2026-10-12T22:00:00")
 
     assert preset is not None
     assert preset["buy_price"] == 8.89           # 8.85 × 1.005
@@ -90,14 +93,17 @@ def test_build_preset_derives_full_params_from_prediction():
 
 
 def test_build_preset_skips_candidates_without_usable_levels():
-    assert build_preset({**CANDIDATE, "pred_high": 0.0}, budget=30_000.0) is None
-    assert build_preset({**CANDIDATE, "pred_high": 8.80}, budget=30_000.0) is None
+    assert build_preset({**_candidate(), "pred_high": 0.0}, budget=30_000.0) is None
+    assert build_preset({**_candidate(), "pred_high": 8.80}, budget=30_000.0) is None
     # 买不起一手 → 不进清单
-    assert build_preset(CANDIDATE, budget=300.0) is None
+    assert build_preset(_candidate(), budget=300.0) is None
 
 
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
+    # 逐用例显式关闭闸门：默认值是 true，若只靠模块导入期 setdefault，
+    # 在整包运行顺序里会被其它用例/环境改动带偏，导致候选被剔除、清单为空。
+    monkeypatch.setenv("QUANT_REQUIRE_PREDICTED_UP", "false")
     SimTradingDatabase.reset_instance()
     database = SimTradingDatabase(db_url=f"sqlite:///{tmp_path / 'follow.db'}")
     account = SimAccountService(database).ensure_account(user_id=7)
@@ -107,7 +113,7 @@ def env(tmp_path, monkeypatch):
     )
     # 清单只能读候选缓存：这里直接喂缓存版入口，顺带锁死「请求路径不得同步算候选」
     monkeypatch.setattr(
-        "src.sim_trading.follow_plans.select_candidates_cached", lambda **_: [dict(CANDIDATE)]
+        "src.sim_trading.follow_plans.select_candidates_cached", lambda **_: [dict(_candidate())]
     )
     monkeypatch.setattr(
         "src.sim_trading.follow_plans.snapshot_meta",
@@ -146,6 +152,7 @@ def test_list_plans_exposes_every_field_the_confirm_form_needs(env):
 
 def test_list_plans_never_blocks_on_cold_candidates(tmp_path, monkeypatch):
     """候选缓存为空时必须立刻返回（并标注计算中），绝不能同步跑预测拖死接口。"""
+    monkeypatch.setenv("QUANT_REQUIRE_PREDICTED_UP", "false")
     SimTradingDatabase.reset_instance()
     database = SimTradingDatabase(db_url=f"sqlite:///{tmp_path / 'cold.db'}")
     account = SimAccountService(database).ensure_account(user_id=9)
@@ -185,12 +192,12 @@ def test_follow_places_limit_buy_and_freezes_the_preset(env):
     assert order["side"] == "buy" and order["order_type"] == "limit"
     assert order["source"] == "follow"
     assert order["limit_price"] == 8.89
-    assert order["effective_date"] == date.today().isoformat()
+    assert order["effective_date"] == _market_today()
     assert order["status"] == "pending"          # 现价 9.00 未触及买入价
     plan = result["plan"]
     assert plan["status"] == "following"
     assert plan["preset"]["buy_price"] == 8.89   # 冻结的预设参数可事后核对
-    assert plan["preset"]["pred_target_date"] == date.today().isoformat()
+    assert plan["preset"]["pred_target_date"] == _market_today()
     assert plan["preset"]["risk"]
 
     # 重复跟随同一目标日被拦下（避免同一天重复建仓）

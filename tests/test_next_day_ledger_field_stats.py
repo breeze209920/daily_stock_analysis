@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from src.services.kronos import next_day_ledger as ndl
+
+#: 台账写入守卫按 Asia/Shanghai 的写入日判断，测试也必须用同一时区取当日，
+#: 否则在 UTC runner 跨日界时会被「target_date < 写入日」误拒。
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def _market_today() -> str:
+    return datetime.now(_SHANGHAI).date().isoformat()
 
 
 def test_should_retain_next_day_forecast_default_and_force():
@@ -156,7 +165,7 @@ def _seed(db_path, monkeypatch) -> None:
     monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(db_path))
     conn = ndl._connect()
     try:
-        today = date.today().isoformat()
+        today = _market_today()
         common = {
             "as_of_date": today,
             "target_date": today,
@@ -292,7 +301,7 @@ def test_record_forecast_stores_attribution(tmp_path, monkeypatch):
 
     assert ndl.record_forecast(
         stock_code="600001", stock_name="A",
-        as_of_date=date.today(), target_date=date.today(),
+        as_of_date=_market_today(), target_date=_market_today(),
         summary=summary, market="cn",
     )
 
@@ -312,7 +321,7 @@ def test_list_recent_attaches_display_four_prices_from_fusion_ledger(tmp_path, m
     """留存行要带上「展示口径」四价（融合后），否则历史视图与卡片同一天两个数。"""
     monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "ledger.db"))
     monkeypatch.setenv("KRONOS_NEXT_DAY_FUSION_LEDGER_PATH", str(tmp_path / "fusion.db"))
-    today = date.today().isoformat()
+    today = _market_today()
     summary = {
         "last_close": 10.0,
         "next_day_open": 10.1, "next_day_high": 10.5, "next_day_low": 9.8, "next_day_close": 10.2,
@@ -339,7 +348,7 @@ def test_list_recent_attaches_display_four_prices_from_fusion_ledger(tmp_path, m
 def test_list_recent_without_fusion_row_leaves_display_empty(tmp_path, monkeypatch):
     monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "ledger.db"))
     monkeypatch.setenv("KRONOS_NEXT_DAY_FUSION_LEDGER_PATH", str(tmp_path / "fusion.db"))
-    today = date.today().isoformat()
+    today = _market_today()
     assert ndl.record_forecast(
         stock_code="600002", stock_name="B",
         as_of_date=today, target_date=today,

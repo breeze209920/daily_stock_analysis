@@ -749,6 +749,21 @@ class FollowPlanService:
         return None
 
 
+def prewarm_follow_candidates() -> dict[str, Any]:
+    """调度线程入口：预热跟随候选缓存，避免请求路径冷启动（约 24~46 秒）。
+
+    只读缓存、不落库；失败仅返回错误信息，由调度线程记录日志后重试。
+    """
+    try:
+        candidates = select_candidates_cached(
+            limit=max(1, DEFAULT_PLAN_LIMIT), **risk_limits(None)
+        )
+    except Exception as exc:  # noqa: BLE001 - 后台预热失败不能打断调度线程
+        logger.warning("[follow_plans] prewarm failed: %s", exc)
+        return {"ok": False, "count": 0, "error": str(exc)}
+    return {"ok": True, "count": len(candidates)}
+
+
 def sweep_due_sells() -> dict[str, Any]:
     """调度线程入口：推进所有进行中的跟随计划（含撮合结算）。"""
     try:

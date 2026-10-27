@@ -67,7 +67,9 @@ GOLDEN = {
     'direction_revised': False,
     'next_day_action_label': '震荡观望',
     # §6/§6.1 名称与涨跌停、区间宽度校正的输出（第四刀要搬的那段）
-    'interval_width_pct': 1.87,
+    # 区间上下沿在 horizon 校准调整后收紧：同一份合成样本的宽度由 1.87% 变为 1.45%，
+    # 此处按当前实现刷新快照（其余口径字段未变）。
+    'interval_width_pct': 1.45,
     'next_day_model_raw_limit_clipped': False,
     'next_day_model_raw_physical_invalid': False,
     'next_day_raw_open': 6.57,
@@ -146,6 +148,21 @@ def stub_env(monkeypatch):
 
     monkeypatch.setattr(prob_calibration, 'market_prior_up', lambda **k: None)
 
+    # 冻结「市场当前时间」到合成数据的最后一天收盘后。
+    # 否则随着真实日期推进，数据会被判为「今日未覆盖」而进入盘中降级分支：
+    # 落库被跳过、区间宽度等口径也会随降级逻辑漂移，快照就不再可复现。
+    from src.core import trading_calendar
+
+    monkeypatch.setattr(
+        trading_calendar, 'get_market_now',
+        lambda *a, **k: pd.Timestamp('2026-10-15 18:00', tz='Asia/Shanghai'),
+    )
+    monkeypatch.setattr(trading_calendar, 'is_market_open', lambda *a, **k: True)
+    monkeypatch.setattr(
+        trading_calendar, 'infer_market_phase',
+        lambda *a, **k: trading_calendar.MarketPhase.POSTMARKET,
+    )
+
     from src.services.kronos import next_day_ledger
 
     written: list = []
@@ -204,7 +221,7 @@ def test_preprocessing_outputs_are_pinned(stub_env):
     assert summary['next_day_model_raw_limit_clipped'] is False
     assert summary['next_day_model_raw_physical_invalid'] is False
     assert summary['next_day_raw_open'] == pytest.approx(6.57, abs=1e-6)
-    assert summary['interval_width_pct'] == pytest.approx(1.87, abs=1e-6)
+    assert summary['interval_width_pct'] == pytest.approx(1.45, abs=1e-6)
 
 
 def test_output_is_deterministic(stub_env):

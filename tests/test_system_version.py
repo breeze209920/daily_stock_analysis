@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Tests for the deployment fingerprint endpoint: GET /api/v1/system/version."""
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -11,9 +12,6 @@ from fastapi.testclient import TestClient
 
 from api.app import create_app
 from api.v1.endpoints import system_version
-
-_REAL_DEPLOY_INFO = system_version._DEPLOY_INFO_PATH
-_REAL_FRONTEND_INDEX = system_version._FRONTEND_INDEX_PATH
 
 
 def _make_client():
@@ -40,17 +38,30 @@ class SystemVersionEndpointTestCase(unittest.TestCase):
             self.assertIn(field, body)
 
     def test_returns_deploy_info_values_when_present(self):
-        with patch.object(system_version, "_DEPLOY_INFO_PATH", _REAL_DEPLOY_INFO):
-            with patch.object(system_version, "_FRONTEND_INDEX_PATH", _REAL_FRONTEND_INDEX):
-                resp = self.client.get("/api/v1/system/version")
+        # deploy_info.json 是打包产物，clean checkout 下不存在；这里用临时目录构造，
+        # 避免测试依赖本机是否执行过部署脚本。
+        info = {
+            "version": "9.9.9",
+            "git_sha": "abc1234",
+            "build_time": "2026-01-02T03:04:05+08:00",
+            "backend_md5": "deadbeef",
+        }
+        index_html = b"<html><body>test</body></html>"
+        with tempfile.TemporaryDirectory() as tmp:
+            deploy_info_path = Path(tmp) / "deploy_info.json"
+            index_path = Path(tmp) / "index.html"
+            deploy_info_path.write_text(json.dumps(info), encoding="utf-8")
+            index_path.write_bytes(index_html)
+            with patch.object(system_version, "_DEPLOY_INFO_PATH", deploy_info_path):
+                with patch.object(system_version, "_FRONTEND_INDEX_PATH", index_path):
+                    resp = self.client.get("/api/v1/system/version")
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
-        info = json.loads(_REAL_DEPLOY_INFO.read_text(encoding="utf-8"))
         self.assertEqual(body["version"], info["version"])
         self.assertEqual(body["git_sha"], info["git_sha"])
         self.assertEqual(body["build_time"], info["build_time"])
         self.assertEqual(body["backend_md5"], info["backend_md5"])
-        self.assertIsNotNone(body["frontend_md5"])
+        self.assertEqual(body["frontend_md5"], hashlib.md5(index_html).hexdigest())
 
     def test_graceful_fallback_when_deploy_info_missing(self):
         with tempfile.TemporaryDirectory() as tmp:

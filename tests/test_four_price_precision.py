@@ -129,13 +129,18 @@ def test_finalize_never_fabricates_on_invalid_input():
 # ----------------------------------------------------------------------
 
 
-def test_finalize_shrinks_high_and_low_toward_prev_close():
-    """默认系数下：高/低按 k 收缩，开/收不动（台账实测：低 MAPE -21%、高 MAPE -8%）。"""
+def test_finalize_shrinks_high_and_low_toward_prev_close(monkeypatch):
+    """默认系数（high 0.7 / low 0.6）下：高/低向昨收收缩，开/收不动。
+
+    这里关掉区间分档加宽（``KRONOS_NEXT_DAY_BAND_K=1``）以单独锁定收缩口径；
+    加宽行为见下方 ``predict_ohlc`` 的用例。
+    """
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_K", "1")
     open_, high, low, close = _finalize_display_prices(
         "000001", 10.0, 11.0, 9.0, 10.0, prev_close=10.0)
 
-    assert high == pytest.approx(10.80, abs=1e-9)  # 10 + 0.8×(11-10)
-    assert low == pytest.approx(9.30, abs=1e-9)    # 10 + 0.7×(9-10)
+    assert high == pytest.approx(10.70, abs=1e-9)  # 10 + 0.7×(11-10)
+    assert low == pytest.approx(9.40, abs=1e-9)    # 10 + 0.6×(9-10)
     assert open_ == pytest.approx(10.0, abs=1e-9)
     assert close == pytest.approx(10.0, abs=1e-9)
 
@@ -174,8 +179,10 @@ def test_finalize_shrink_never_breaks_envelope():
     assert high >= low
 
 
-def test_finalize_band_calibration_can_be_skipped_per_source():
+def test_finalize_band_calibration_can_be_skipped_per_source(monkeypatch):
     """面板档必须跳过幅度校准：分层实测其最优方向与引擎档相反（收缩会让它变差）。"""
+    # 单独验证「收缩开关」：关掉分档加宽，避免涨跌停裁剪把 A/B 差异吞掉
+    monkeypatch.setenv("KRONOS_NEXT_DAY_BAND_K", "1")
     open_, high, low, close = _finalize_display_prices(
         "000001", 10.0, 11.0, 9.0, 10.0, prev_close=10.0, band_calibration=False)
 
@@ -238,10 +245,10 @@ def test_predict_ohlc_prefers_calibrated_and_stays_tradable(monkeypatch):
 
     assert out is not None
     assert out["open"] == pytest.approx(11.26, abs=1e-9)
-    # 高/低按幅度校准系数向昨收(11.27)收缩：11.27+0.8×(11.33-11.27)=11.318→11.32
-    assert out["high"] == pytest.approx(11.32, abs=1e-9)
-    # 11.27+0.7×(11.13-11.27)=11.172→11.17
-    assert out["low"] == pytest.approx(11.17, abs=1e-9)
+    # 高/低先按默认系数(0.7/0.6)向昨收 11.27 收缩 → 11.31 / 11.19；
+    # 收缩后区间宽度 1.06% (<3%) → 再按分档 ×2.0 加宽 → 11.35 / 11.11
+    assert out["high"] == pytest.approx(11.35, abs=1e-9)
+    assert out["low"] == pytest.approx(11.11, abs=1e-9)
     assert out["close"] == pytest.approx(11.25, abs=1e-9)
     for key in ("open", "high", "low", "close"):
         assert _snap_to_tick(out[key], 0.01) == pytest.approx(out[key], abs=1e-9), key
@@ -313,9 +320,9 @@ def test_predict_ohlc_panel_tier_skips_band_calibration(monkeypatch):
     # 面板档：高/低保持原值（仅吸附到 0.01 网格），不向昨收收缩
     assert out["high"] == pytest.approx(11.33, abs=1e-9)
     assert out["low"] == pytest.approx(11.13, abs=1e-9)
-    # 与引擎档口径对照：同一份输入，引擎档会被收缩（11.27+0.8×0.06 / 11.27+0.7×(-0.14)）
+    # 与引擎档口径对照：同一份输入，引擎档先收缩(11.31 / 11.19)再按分档加宽(11.35 / 11.11)
     engine_out = predict_ohlc("000001", tier="engine")
     assert engine_out is not None
     assert engine_out["source"] != "panel"
-    assert engine_out["high"] == pytest.approx(11.32, abs=1e-9)
-    assert engine_out["low"] == pytest.approx(11.17, abs=1e-9)
+    assert engine_out["high"] == pytest.approx(11.35, abs=1e-9)
+    assert engine_out["low"] == pytest.approx(11.11, abs=1e-9)

@@ -58,6 +58,26 @@ def _isolate_auth_state(monkeypatch: pytest.MonkeyPatch) -> None:
     _reset_auth_globals()
 
 
+@pytest.fixture(autouse=True)
+def _offline_ai_judgment_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AI 判定链路在本套件内不得触碰真实行情。
+
+    `_generate_ai_judgment` 会先拉引擎信号快照，再在当日没有作战指引时现场
+    生成 Pre-Market Playbook（外围市场评分 / A50 期指 / 板块排行等真实行情）。
+    离线套件里这两个调用会拖满 25s 判定超时；超时后执行器线程仍在继续跑，
+    其对全局 requests.get 的调用会串进后续用例（如 test_tencent_fetcher 的
+    捕获 dict 被并发请求覆盖，报 KeyError: 'param'）。这里统一给空快照。
+    """
+    monkeypatch.setattr(
+        "src.services.kronos.deterministic.engine_signal_snapshot",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "src.services.pre_market_playbook_service.PreMarketPlaybookService.get_latest_playbook",
+        lambda self: {},
+    )
+
+
 def _sample_deterministic_result() -> dict:
     return {
         "success": True,
@@ -358,6 +378,8 @@ def test_forecast_ma5_strategy_referenced_without_action_requirement() -> None:
             "src.services.kronos.service.forecast_service.forecast_klines",
             return_value=_sample_deterministic_result(),
         ),
+        # 引擎信号快照与作战指引已由本模块 autouse fixture 置空（见上方说明），
+        # 本用例只验证 LLM 提示词透传。
         patch("src.analyzer.GeminiAnalyzer", _FakeAnalyzer),
     ):
         resp = client.post("/api/v1/analysis/forecast", json={

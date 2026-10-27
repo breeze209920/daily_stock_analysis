@@ -1170,6 +1170,8 @@ def _overlay_turnover(
         return 0
     con.register("_turn_tmp", tdf)
     try:
+        # 必须消费结果集，否则部分 duckdb 版本会在 unregister 时抛
+        # ResourceInUseException（结果仍挂在临时表上）。
         con.execute(
             "UPDATE daily_bars d SET turnover_rate = t.turnover_rate "
             "FROM _turn_tmp t "
@@ -1177,13 +1179,10 @@ def _overlay_turnover(
             "AND t.turnover_rate IS NOT NULL "
             "AND (d.turnover_rate IS NULL OR d.turnover_rate != t.turnover_rate)",
             [code],
-        )
-        written = int(
-            con.execute(
-                "SELECT COUNT(*) FROM _turn_tmp WHERE turnover_rate IS NOT NULL"
-            ).fetchone()[0]
-            or 0
-        )
+        ).fetchall()
+        # 写入行数 = 有值行数。不再单发 COUNT 查询：duckdb 2.x 的 fetchone()
+        # 同样会留下未消费结果，卡住后面的 unregister。
+        written = int(tdf["turnover_rate"].notna().sum())
         if track_baostock:
             with _BAOSTOCK_RUN_LOCK:
                 _BAOSTOCK_RUN["rows"] += written

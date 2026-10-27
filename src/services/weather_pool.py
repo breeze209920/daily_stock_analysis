@@ -64,6 +64,9 @@ _schema_lock = threading.Lock()
 _compute_locks: Dict[str, threading.Lock] = {}
 _compute_locks_guard = threading.Lock()
 
+# compute_and_store 的 observed 哨兵：区分「未传」与「传了 None（命空档）」
+_OBSERVED_UNSET = object()
+
 
 def _pool_path() -> Path:
     override = os.getenv("WEATHER_POOL_PATH")
@@ -229,18 +232,26 @@ def compute_and_store(
     compute: Callable[[], Dict[str, Any]],
     *,
     source: str = "refresh",
+    observed: Any = _OBSERVED_UNSET,
 ) -> Optional[Dict[str, Any]]:
     """单飞重算并写回池子；拿到锁后**先复查池子**（别的线程可能刚算完）。
 
+    ``observed`` 传调用方决策时看到的快照（``None`` 表示当时命空档）：
+    用它判断「等锁期间是否已有别人算完并写回」，而不是拿锁后再读一份
+    （那份可能正是别人刚写的，会被误判成自己该算的数据）。不给则现场读。
+
     返回写进池子的快照；计算抛错时返回 None（由调用方决定怎么回退）。
     """
+    if observed is _OBSERVED_UNSET:
+        observed = read_snapshot(key)
     with _lock_for(key):
         existing = read_snapshot(key)
-        if existing is not None:
-            age = existing.get("age_seconds")
-            # 刚有人算完（1 秒内）→ 直接用，别重复算
-            if existing.get("source") == source and isinstance(age, (int, float)) and age < 1.0:
-                return existing
+        # 等锁期间快照已变（新写入 / 从无到有）→ 直接复用，不重复算。
+        if existing is not None and (
+            observed is None
+            or existing.get("updated_at") != observed.get("updated_at")
+        ):
+            return existing
         try:
             payload = compute()
         except Exception as exc:  # noqa: BLE001 - 计算失败交回调用方（可回退到旧快照）
@@ -342,7 +353,7 @@ def get_snapshot(
         _refresh_in_background(key, compute)
         return snap["payload"], _meta(snap, hit="stale", ttl=ttl)
 
-    refreshed = compute_and_store(key, compute, source="refresh")
+    refreshed = compute_and_store(key, compute, source="refresh", observed=snap)
     if refreshed is not None:
         return refreshed["payload"], _meta(refreshed, hit="refreshed", ttl=ttl, refreshed=True)
     if snap is not None:

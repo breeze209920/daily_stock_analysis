@@ -38,8 +38,12 @@ def test_tencent_fetcher_parses_qfq_daily_response() -> None:
     captured = {}
 
     def fake_get(url, **kwargs):
-        captured["url"] = url
-        captured.update(kwargs)
+        # 只记录本 fetcher 的 K 线请求：被 patch 的是全局 requests.get，
+        # 其它线程（如预测用例遗留的 AI 判定线程）的请求也会命中这里，
+        # 无条件 captured.update(kwargs) 会把 params 换成别人的，断言随即 KeyError。
+        if url == TencentFetcher._KLINE_ENDPOINT:
+            captured["url"] = url
+            captured.update(kwargs)
         return FakeResponse()
 
     fetcher = TencentFetcher()
@@ -90,8 +94,12 @@ def test_tencent_fetcher_requests_explicit_historical_date_window() -> None:
     captured = {}
 
     def fake_get(url, **kwargs):
-        captured["url"] = url
-        captured.update(kwargs)
+        # 只记录本 fetcher 的 K 线请求：被 patch 的是全局 requests.get，
+        # 其它线程（如预测用例遗留的 AI 判定线程）的请求也会命中这里，
+        # 无条件 captured.update(kwargs) 会把 params 换成别人的，断言随即 KeyError。
+        if url == TencentFetcher._KLINE_ENDPOINT:
+            captured["url"] = url
+            captured.update(kwargs)
         return FakeResponse()
 
     fetcher = TencentFetcher()
@@ -194,7 +202,9 @@ def test_tencent_fetcher_keeps_short_history_when_cap_not_hit() -> None:
     captured = {}
 
     def fake_get(url, **kwargs):
-        captured.update(kwargs)
+        # 同上：只认 K 线端点，避免并发线程的请求覆盖 captured。
+        if url == TencentFetcher._KLINE_ENDPOINT:
+            captured.update(kwargs)
         return FakeResponse()
 
     with patch("data_provider.tencent_fetcher.requests.get", fake_get):
@@ -230,7 +240,9 @@ def test_tencent_fetcher_keeps_near_cap_short_history_for_new_listing() -> None:
     captured = {}
 
     def fake_get(url, **kwargs):
-        captured.update(kwargs)
+        # 同上：只认 K 线端点，避免并发线程的请求覆盖 captured。
+        if url == TencentFetcher._KLINE_ENDPOINT:
+            captured.update(kwargs)
         return FakeResponse()
 
     with patch("data_provider.tencent_fetcher.requests.get", fake_get):
@@ -266,7 +278,9 @@ def test_tencent_fetcher_keeps_capped_history_when_start_is_weekend() -> None:
     captured = {}
 
     def fake_get(url, **kwargs):
-        captured.update(kwargs)
+        # 同上：只认 K 线端点，避免并发线程的请求覆盖 captured。
+        if url == TencentFetcher._KLINE_ENDPOINT:
+            captured.update(kwargs)
         return FakeResponse()
 
     with patch("data_provider.tencent_fetcher.requests.get", fake_get):
@@ -302,7 +316,9 @@ def test_tencent_fetcher_rejects_capped_incomplete_history() -> None:
     captured = {}
 
     def fake_get(url, **kwargs):
-        captured.update(kwargs)
+        # 同上：只认 K 线端点，避免并发线程的请求覆盖 captured。
+        if url == TencentFetcher._KLINE_ENDPOINT:
+            captured.update(kwargs)
         return FakeResponse()
 
     with patch("data_provider.tencent_fetcher.requests.get", fake_get):
@@ -341,7 +357,9 @@ def test_tencent_fetcher_widens_request_window_end_by_one_day() -> None:
     captured = {}
 
     def fake_get(url, **kwargs):
-        captured.update(kwargs)
+        # 同上：只认 K 线端点，避免并发线程的请求覆盖 captured。
+        if url == TencentFetcher._KLINE_ENDPOINT:
+            captured.update(kwargs)
         return FakeResponse()
 
     with patch("data_provider.tencent_fetcher.requests.get", fake_get):
