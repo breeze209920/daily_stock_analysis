@@ -129,6 +129,7 @@ const HomePage: React.FC = () => {
   /**
    * 大屏操作员身份：平台模式下取 display_name → username → 邮箱前缀，
    * 老版本地口令模式没有账号概念，统一按「本地账户」展示。
+   * 权益文案用「授权用户」而非「高级用户」：后者和账号名同屏时容易读成同一个字段。
    */
   const operatorName = (
     optionalAuth?.platformUser?.display_name
@@ -138,7 +139,7 @@ const HomePage: React.FC = () => {
   ).trim();
   const accessLabel = optionalAuth?.accessInfo?.label ?? '';
   const operatorTier = accessLabel === '注册版'
-    ? '高级用户'
+    ? '授权用户'
     : accessLabel === '试用版'
       ? '试用用户'
       : accessLabel || (optionalAuth?.platformEnabled ? '未授权' : '本地账户');
@@ -946,6 +947,11 @@ const HomePage: React.FC = () => {
     />
   );
 
+  /** 实时推理中枢：研判面板与天气雷达共用一张卡、一个标的输入、一条页签。 */
+  const reasoningHubWidget = (
+    <AgentDashboardInsights weatherSlot={marketWeatherRadarWidget} />
+  );
+
 
   return (
     <div
@@ -1064,14 +1070,13 @@ const HomePage: React.FC = () => {
               operatorBinding={operatorBinding}
             />
 
-            {/* 智能体研判面板：个股周报 / OHLC 四价预测 / 蜘蛛爬虫调度，
-                滚到视口附近才挂载，避免首屏抢带宽。 */}
-            <AgentDashboardInsights />
+            {/* 实时推理中枢（研判 + 天气）由 HomeConsoleToolbar 的顶部模块位渲染，
+                与大盘天气同一显隐开关，首页滚动到顶部时自动展开。 */}
 
             {/* 功能模块区：并入主滚动流（连续页面），收起模块 CSS 折叠、保持挂载；
                 滚动到子页面顶部时，固定隐藏模块自动展开。 */}
             <HomeConsoleToolbar
-              marketWeatherRadarWidget={marketWeatherRadarWidget}
+              reasoningHubWidget={reasoningHubWidget}
               weatherVis={weatherVis}
               preMarketVis={preMarketVis}
               screeningVis={screeningVis}

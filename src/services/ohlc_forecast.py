@@ -31,6 +31,9 @@ _MIN_ATR_PCT = 0.35
 _MAX_TILT_PCT = 2.4
 # 开盘缺口相对 ATR 的上限
 _MAX_GAP_ATR = 0.45
+# 大盘指数在「波动 / 动量」上的锚定权重：个股自有的日线结构仍是主体，指数只做核心校准，
+# 避免个股噪声把区间宽度推到与大盘完全脱钩的水平。
+MARKET_ANCHOR_WEIGHT = 0.35
 
 _ACTION_TILT = {
     "strong_buy": 0.9,
@@ -183,6 +186,8 @@ def build_ohlc_forecast(
     code: str = "",
     price_limit_pct: Optional[float] = None,
     target: str = "next_session",
+    market_bars: Optional[Iterable[Any]] = None,
+    market_code: str = "",
 ) -> Dict[str, Any]:
     """生成下一交易日 OHLC 四价预测。
 
@@ -192,6 +197,9 @@ def build_ohlc_forecast(
         code: 标的代码，用于推断涨跌停幅度。
         price_limit_pct: 显式覆盖涨跌停幅度（%）。
         target: 目标交易日标签。
+        market_bars: 大盘指数日线（如上证指数），作为个股波动 / 动量的核心锚；
+            缺省或不足 2 根时完全按个股自身口径计算，行为与未接入时一致。
+        market_code: 大盘指数代码，仅用于回执里的来源标注。
 
     Returns:
         含四价、涨跌幅、区间、置信度、推理倾向与输入指标的字典；
@@ -224,6 +232,32 @@ def build_ohlc_forecast(
     atr_pct = _true_range_pct(normalized)
     momentum = _momentum_pct(normalized)
     tilt = _reasoning_tilt(reasoning)
+
+    # 大盘指数 OHLC 是个股 OHLC 的核心锚：把指数自身的振幅与动量按固定权重混入，
+    # 再走同一套「推理倾向 + 涨跌停 + 四价自洽」口径。指数缺数据时不改任何数值。
+    market_info: Dict[str, Any] = {"available": False, "code": market_code or None}
+    market_source = list(market_bars or [])
+    market_normalized = _normalize_bars(market_source)
+    if len(market_normalized) >= 2:
+        market_atr_pct = _true_range_pct(market_normalized)
+        market_momentum = _momentum_pct(market_normalized)
+        market_prev_close = market_normalized[-2]["close"]
+        market_change_pct = (
+            (market_normalized[-1]["close"] / market_prev_close - 1) * 100
+            if market_prev_close > 0 else 0.0
+        )
+        weight = MARKET_ANCHOR_WEIGHT
+        atr_pct = (1 - weight) * atr_pct + weight * market_atr_pct
+        momentum = (1 - weight) * momentum + weight * market_momentum
+        market_info = {
+            "available": True,
+            "code": market_code or None,
+            "as_of": _bar_date(market_source) or None,
+            "change_pct": round(market_change_pct, 3),
+            "momentum_pct": round(market_momentum, 3),
+            "atr_pct": round(market_atr_pct, 3),
+            "weight": weight,
+        }
 
     raw_drift = 0.35 * momentum + 0.65 * tilt["total_tilt_pct"]
     drift_pct = max(-0.6 * limit_pct, min(0.6 * limit_pct, raw_drift))
@@ -294,6 +328,7 @@ def build_ohlc_forecast(
         },
         "method": "reasoning-ohlc-calibration-v1",
         "reasoning": tilt,
+        "market": market_info,
         "inputs": {
             "atr_pct": round(atr_pct, 3),
             "momentum_pct": round(momentum, 3),

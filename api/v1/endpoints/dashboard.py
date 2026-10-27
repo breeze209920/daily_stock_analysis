@@ -57,6 +57,22 @@ def _stock_name(code: str) -> Optional[str]:
         return None
 
 
+def _market_index_code(code: str) -> str:
+    """个股四价预测的大盘锚标的：A 股个股统一用上证指数。
+
+    指数自身不再二次锚定；港股 / 美股没有对应的指数日线通道，返回空串按个股口径计算。
+    """
+    key = (code or "").strip().upper()
+    if not key or key.startswith(("HK", "US", "KS")):
+        return ""
+    from api.v1.endpoints.kline import _cn_index_symbol
+
+    if _cn_index_symbol(key):
+        return ""
+    digits = key[2:] if key[:2] in {"SH", "SZ", "BJ"} else key
+    return "SH000001" if digits.isdigit() and len(digits) == 6 else ""
+
+
 def _df_to_rows(frame: Optional[pd.DataFrame]) -> list:
     """DataFrame → 标准 OHLC 行（date/open/high/low/close/volume）。"""
     if frame is None or frame.empty or "date" not in frame.columns:
@@ -142,11 +158,22 @@ def _build_forecast(code: str) -> Dict[str, Any]:
     if len(rows) < 2:
         raise HTTPException(status_code=503, detail=f"{code} 日线数据不足，无法生成四价预测")
     reasoning = _reasoning_from_signal(frame)
+    # 大盘指数 OHLC 是个股四价的波动 / 动量锚：取数失败只降级为个股口径，不阻断预测。
+    market_code = _market_index_code(code)
+    market_rows = []
+    if market_code:
+        try:
+            market_frame, _ = _fetch_daily(market_code, 60)
+            market_rows = _df_to_rows(market_frame)
+        except Exception as exc:  # noqa: BLE001 - 大盘锚是增强项，失败不阻断
+            logger.warning("[dashboard] %s 大盘锚 %s 取数失败，按个股口径预测: %s", code, market_code, exc)
     forecast = build_ohlc_forecast(
         rows,
         reasoning,
         code=code,
         price_limit_pct=price_limit_pct_for(code),
+        market_bars=market_rows,
+        market_code=market_code,
     )
     forecast["source"] = source
     forecast["reasoning_detail"] = reasoning

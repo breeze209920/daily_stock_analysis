@@ -128,6 +128,16 @@ export interface OhlcForecast {
   confidence: { level: string; score: number };
   method: string;
   reasoning: ForecastReasoning;
+  /** 大盘指数 OHLC 锚：个股波动 / 动量按固定权重向指数收敛，缺数据时 available=false。 */
+  market?: {
+    available: boolean;
+    code: string | null;
+    asOf?: string | null;
+    changePct?: number;
+    momentumPct?: number;
+    atrPct?: number;
+    weight?: number;
+  };
   inputs: {
     atrPct: number;
     momentumPct: number;

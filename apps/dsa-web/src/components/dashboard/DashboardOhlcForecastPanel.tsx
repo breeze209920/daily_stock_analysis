@@ -191,6 +191,12 @@ export const DashboardOhlcForecastPanel: React.FC<DashboardOhlcForecastPanelProp
             <span className="font-mono">倾向 {pct(forecast.reasoning.totalTiltPct)}</span>
             <span>ATR {forecast.inputs.atrPct.toFixed(2)}%</span>
             <span>动量 {pct(forecast.inputs.momentumPct)}</span>
+            {forecast.market?.available ? (
+              <span data-testid="dashboard-ohlc-market">
+                大盘锚 {forecast.market.code ?? '指数'} {pct(forecast.market.changePct ?? 0)}
+                {' · '}ATR {(forecast.market.atrPct ?? 0).toFixed(2)}%
+              </span>
+            ) : null}
             <span className="ml-auto opacity-60">基准 {forecast.asOf || '--'}</span>
           </div>
 

@@ -1326,7 +1326,10 @@ describe('HomePage', () => {
     await waitFor(() => {
       expect(screen.queryByText('暂无更多同股历史分析')).not.toBeInTheDocument();
     });
-    expect(screen.getAllByRole('button', { name: /贵州茅台/ }).length).toBeGreaterThanOrEqual(1);
+    // 个股栏是 React.lazy 组件：历史抽屉先渲染，个股栏要等 chunk 解析完才出现，必须等它挂载。
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /贵州茅台/ }).length).toBeGreaterThanOrEqual(1);
+    });
     // 「2次」在顶部固定卡与列表里各有一份，取集合判断
     expect(screen.getAllByText(/2次/).length).toBeGreaterThanOrEqual(1);
 

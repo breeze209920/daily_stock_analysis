@@ -12,7 +12,7 @@ type OverviewProps = ComponentProps<typeof HomeOverviewCards>;
 const CONSOLE_TAB_BAR_STICKY_TOP = 'top-[50px] md:top-[52px]';
 
 export interface HomeConsoleToolbarProps {
-  marketWeatherRadarWidget: ReactNode;
+  reasoningHubWidget: ReactNode;
   weatherVis: VisibilityState;
   preMarketVis: VisibilityState;
   screeningVis: VisibilityState;
@@ -46,7 +46,7 @@ export interface HomeConsoleToolbarProps {
  * overview cards. This boundary is visual only; all state remains in HomePage.
  */
 export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
-  marketWeatherRadarWidget,
+  reasoningHubWidget,
   weatherVis,
   preMarketVis,
   screeningVis,
@@ -77,7 +77,7 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
     <div className="shrink-0 pt-0">
       <ModuleCollapse name="weather" visible={weatherVis.visible}>
         <div className="mb-2 transition-all duration-300 ease-in-out">
-          {marketWeatherRadarWidget}
+          {reasoningHubWidget}
         </div>
       </ModuleCollapse>
       <div ref={tabBarTopRef} data-testid="console-tabbar-top" aria-hidden="true" />
@@ -123,7 +123,7 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
                 onClick={onRestoreWeather}
                 className="flex items-center gap-1 rounded-md bg-surface/60 border border-border/50 px-1.5 py-0.5 hover:border-primary/40 hover:text-foreground transition-colors"
               >
-                大盘天气 · 点击恢复
+                实时推理中枢 · 点击恢复
               </button>
             ) : null}
             {preMarketVis.mode === 'pinned-closed' && !preMarketVis.visible ? (

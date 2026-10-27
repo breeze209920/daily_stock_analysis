@@ -83,6 +83,54 @@ class TestOhlcForecast:
         wrong = verify_forecast(forecast, {"open": 100.0, "high": 100.1, "low": 96.0, "close": 96.5})
         assert wrong["grade"] == "错误"
 
+    def test_market_index_is_the_core_anchor(self) -> None:
+        """大盘指数 OHLC 是个股四价的波动 / 动量锚：接入后 ATR 向指数收敛且四价仍自洽。"""
+        stock = _daily(step=0.1)
+        market = _daily(step=2.0)
+
+        solo = build_ohlc_forecast(stock, {"score": 50}, code="600519")
+        anchored = build_ohlc_forecast(
+            stock,
+            {"score": 50},
+            code="600519",
+            market_bars=market,
+            market_code="SH000001",
+        )
+
+        assert solo["market"] == {"available": False, "code": None}
+        assert anchored["market"]["available"] is True
+        assert anchored["market"]["code"] == "SH000001"
+        assert anchored["market"]["weight"] == 0.35
+        assert anchored["inputs"]["atr_pct"] > solo["inputs"]["atr_pct"]
+        assert anchored["valid"] is True, anchored["issues"]
+
+    def test_market_anchor_falls_back_to_stock_only(self) -> None:
+        """指数缺数据时完全按个股口径计算，数值与未接入大盘锚时逐字段一致。"""
+        stock = _daily()
+        solo = build_ohlc_forecast(stock, {"score": 60}, code="600519")
+        empty = build_ohlc_forecast(
+            stock,
+            {"score": 60},
+            code="600519",
+            market_bars=[],
+            market_code="SH000001",
+        )
+
+        assert empty["market"]["available"] is False
+        assert empty["close"] == solo["close"]
+        assert empty["inputs"] == solo["inputs"]
+
+    def test_market_index_code_mapping(self) -> None:
+        """A 股个股用上证指数当锚；指数自身与港美股不注入。"""
+        from api.v1.endpoints.dashboard import _market_index_code
+
+        assert _market_index_code("600519") == "SH000001"
+        assert _market_index_code("000001") == "SH000001"
+        assert _market_index_code("SZ000001") == "SH000001"
+        assert _market_index_code("SH000001") == ""
+        assert _market_index_code("hk00700") == ""
+        assert _market_index_code("AAPL") == ""
+
     def test_summarize_deviation(self) -> None:
         rows = [
             verify_forecast({"prev_close": 100, "open": 100, "high": 101, "low": 99, "close": 100.5},

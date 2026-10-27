@@ -116,6 +116,15 @@ const FORECAST: OhlcForecast = {
     totalTiltPct: 0.6,
   },
   inputs: { atrPct: 1.1, momentumPct: 0.8, driftPct: 0.2, gapPct: 0.05, wickPct: 0.3 },
+  market: {
+    available: true,
+    code: 'SH000001',
+    asOf: '2026-10-24',
+    changePct: 0.42,
+    momentumPct: 1.1,
+    atrPct: 0.95,
+    weight: 0.35,
+  },
   valid: true,
   issues: [],
   deviation: {
@@ -186,14 +195,35 @@ describe('AgentDashboardInsights', () => {
     vi.clearAllMocks();
   });
 
+  const openTab = (id: 'weather' | 'weekly' | 'forecast' | 'crawler') => {
+    fireEvent.click(screen.getByTestId(`agent-hub-tab-${id}`));
+  };
+
+  it('shows one module at a time behind a single tab strip', () => {
+    render(<AgentDashboardInsights weatherSlot={<div data-testid="weather-slot" />} />);
+
+    // 默认停在「天气」页签：天气雷达必须在首页可见，不能被折进二级入口
+    expect(screen.getByTestId('weather-slot')).toBeInTheDocument();
+    expect(screen.queryByTestId('dashboard-weekly-report')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dashboard-ohlc-forecast')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dashboard-crawler-console')).not.toBeInTheDocument();
+
+    openTab('weekly');
+    expect(screen.getByTestId('dashboard-weekly-report')).toBeInTheDocument();
+    expect(screen.queryByTestId('weather-slot')).not.toBeInTheDocument();
+    expect(screen.getByTestId('agent-hub-tab-weekly')).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('renders weekly, forecast and crawler panels with OHLC payloads', async () => {
     render(<AgentDashboardInsights />);
 
+    openTab('weekly');
     const weekly = await screen.findByTestId('dashboard-weekly-report');
     // 周报必须按 OHLC 契约渲染最新一根，而不是只给一个涨跌幅
     expect(await within(weekly).findByText(/O 3505\.30 H 3560\.90 L 3490\.50 C 3544\.60/)).toBeInTheDocument();
     expect(within(weekly).getByText('上证指数')).toBeInTheDocument();
 
+    openTab('forecast');
     const forecast = screen.getByTestId('dashboard-ohlc-forecast');
     expect(await within(forecast).findByText('3550.20')).toBeInTheDocument();
     expect(within(forecast).getByText('3578.90')).toBeInTheDocument();
@@ -203,7 +233,10 @@ describe('AgentDashboardInsights', () => {
     // 偏差校验区必须来自台账统计，不能是占位文案
     expect(within(forecast).getByText('12')).toBeInTheDocument();
     expect(within(forecast).getByText(/区间覆盖/)).toBeInTheDocument();
+    // 大盘指数 OHLC 锚必须随预测一起透出，便于核对四价的大盘来源
+    expect(within(forecast).getByTestId('dashboard-ohlc-market')).toBeInTheDocument();
 
+    openTab('crawler');
     const crawler = await screen.findByTestId('dashboard-crawler-console');
     await waitFor(() => expect(within(crawler).getByText('crawl4ai')).toBeInTheDocument());
   });
@@ -227,8 +260,11 @@ describe('AgentDashboardInsights', () => {
     viewport.inView = true;
     rerender(<AgentDashboardInsights />);
 
+    openTab('weekly');
     expect(await screen.findByText(/个股周报已按配置停用/)).toBeInTheDocument();
+    openTab('forecast');
     expect(await screen.findByText(/四价预测已按配置停用/)).toBeInTheDocument();
+    openTab('crawler');
     expect(await screen.findByText(/爬虫已按配置停用/)).toBeInTheDocument();
     // 停用后不得再发起取数
     expect(getWeeklyReportMock).not.toHaveBeenCalled();
@@ -238,6 +274,7 @@ describe('AgentDashboardInsights', () => {
   it('forces revalidation when the weekly panel is refreshed manually', async () => {
     render(<AgentDashboardInsights />);
 
+    openTab('weekly');
     await screen.findByTestId('dashboard-weekly-report');
     await waitFor(() => expect(getWeeklyReportMock).toHaveBeenCalledWith('SH000001', false));
 
@@ -248,22 +285,27 @@ describe('AgentDashboardInsights', () => {
     await waitFor(() => expect(getWeeklyReportMock).toHaveBeenCalledWith('SH000001', true));
   });
 
-  it('reloads every panel when the target code changes', async () => {
+  it('reloads mounted panels when the target code changes', async () => {
     render(<AgentDashboardInsights />);
 
+    openTab('forecast');
     await screen.findByTestId('dashboard-ohlc-forecast');
     const input = screen.getByTestId('agent-dashboard-code-input');
     fireEvent.change(input, { target: { value: '600519' } });
     fireEvent.submit(input.closest('form') as HTMLFormElement);
 
-    await waitFor(() => expect(getWeeklyReportMock).toHaveBeenCalledWith('600519', false));
-    expect(getOhlcForecastMock).toHaveBeenCalledWith('600519', false);
+    await waitFor(() => expect(getOhlcForecastMock).toHaveBeenCalledWith('600519', false));
     expect(screen.getAllByText('600519').length).toBeGreaterThan(0);
+
+    // 切到周报时按切换后的标的取数，不复用旧代码
+    openTab('weekly');
+    await waitFor(() => expect(getWeeklyReportMock).toHaveBeenCalledWith('600519', false));
   });
 
   it('runs the crawler on demand and renders the returned OHLC bar', async () => {
     render(<AgentDashboardInsights />);
 
+    openTab('crawler');
     const crawler = await screen.findByTestId('dashboard-crawler-console');
     await waitFor(() => expect(within(crawler).getByText('crawl4ai')).toBeInTheDocument());
 

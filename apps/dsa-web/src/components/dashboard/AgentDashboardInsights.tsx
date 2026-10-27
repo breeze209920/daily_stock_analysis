@@ -13,23 +13,42 @@ const DEFAULT_CODE = 'SH000001';
 
 export interface AgentDashboardInsightsProps {
   className?: string;
+  /**
+   * 「天气」页签内容（大盘天气雷达 + 系统控制中心），由首页注入。
+   * 这样研判中枢不直连天气数据链路，天气卡片的可见性/刷新仍由首页控制。
+   */
+  weatherSlot?: React.ReactNode;
 }
 
+type HubTabId = 'weather' | 'weekly' | 'forecast' | 'crawler';
+
+const HUB_TABS: ReadonlyArray<{ id: HubTabId; label: string }> = [
+  { id: 'weather', label: '天气' },
+  { id: 'weekly', label: '周报' },
+  { id: 'forecast', label: '四价' },
+  { id: 'crawler', label: '蜘蛛' },
+];
+
 /**
- * 大屏下方的一体化研判面板：个股周报 + OHLC 四价预测 + 蜘蛛爬虫调度。
+ * 实时推理中枢：把大盘天气、个股周报、OHLC 四价预测与蜘蛛调度收进同一张卡。
  *
- * - 三块共用同一个标的输入，避免各自重复取数口径；
+ * - 顶部只有一个标的输入，四块共用同一份取数口径；
+ * - 一条页签、一次只展开一块：切到哪块才挂载哪块，避免首屏同时打四个接口；
  * - 能力开关由 `GET /dashboard/capabilities` 下发，停用的模块只显示停用说明；
  * - 手动刷新 / 采集动作登记到推理中枢流水（`pushEvent`），便于和其它模块对齐。
  */
-export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({ className }) => {
+export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
+  className,
+  weatherSlot,
+}) => {
   const activeStock = useCrawlerStore((state) => state.activeStock);
   const hub = useOptionalReasoningHub();
   const [code, setCode] = useState(activeStock || DEFAULT_CODE);
   const [draft, setDraft] = useState(activeStock || DEFAULT_CODE);
+  const [activeTab, setActiveTab] = useState<HubTabId>('weather');
   const [capabilities, setCapabilities] = useState<DashboardCapabilities | null>(null);
   const [capsError, setCapsError] = useState(false);
-  /** 首屏不抢带宽：滚到面板附近（200px 预取）后再挂载三个数据面板。 */
+  /** 首屏不抢带宽：滚到面板附近（200px 预取）后再挂载当前页签的数据面板。 */
   const [wrapRef, inView] = useInViewport<HTMLDivElement>({ rootMargin: '200px' });
 
   useEffect(() => {
@@ -65,7 +84,7 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({ 
     >
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
         <Radar className="h-4 w-4 text-primary" />
-        <h2 className="text-sm font-semibold text-foreground">智能体研判面板</h2>
+        <h2 className="text-sm font-semibold text-foreground">实时推理中枢</h2>
         <form
           className="flex items-center gap-1.5"
           onSubmit={(event) => {
@@ -98,33 +117,64 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({ 
         ) : null}
       </div>
 
+      <div
+        role="tablist"
+        aria-label="实时推理中枢模块"
+        className="mb-1.5 flex flex-wrap items-center gap-1"
+      >
+        {HUB_TABS.map((tab) => {
+          const selected = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              data-testid={`agent-hub-tab-${tab.id}`}
+              onClick={() => setActiveTab(tab.id)}
+              className={`rounded-md border px-2 py-0.5 text-[10px] transition-colors ${
+                selected
+                  ? 'border-primary/50 bg-primary/10 text-foreground'
+                  : 'border-border/50 text-muted-foreground hover:border-primary/40 hover:text-foreground'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
       {inView ? (
-        <div className="grid grid-cols-1 gap-2 xl:grid-cols-3">
-          <DashboardWeeklyReportPanel
-            code={code}
-            enabled={weeklyEnabled}
-            onActivity={onActivity}
-          />
-          <DashboardOhlcForecastPanel
-            code={code}
-            enabled={forecastEnabled}
-            onActivity={onActivity}
-          />
-          <DashboardCrawlerConsole
-            code={code}
-            enabled={crawlerEnabled}
-            onActivity={onActivity}
-          />
+        <div role="tabpanel" data-testid="agent-hub-tabpanel">
+          {activeTab === 'weather' ? (
+            weatherSlot ?? (
+              <p className="text-[10px] text-muted-foreground">天气预测面板未注入，请检查首页挂载。</p>
+            )
+          ) : null}
+          {activeTab === 'weekly' ? (
+            <DashboardWeeklyReportPanel
+              code={code}
+              enabled={weeklyEnabled}
+              onActivity={onActivity}
+            />
+          ) : null}
+          {activeTab === 'forecast' ? (
+            <DashboardOhlcForecastPanel
+              code={code}
+              enabled={forecastEnabled}
+              onActivity={onActivity}
+            />
+          ) : null}
+          {activeTab === 'crawler' ? (
+            <DashboardCrawlerConsole
+              code={code}
+              enabled={crawlerEnabled}
+              onActivity={onActivity}
+            />
+          ) : null}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-2 xl:grid-cols-3">
-          {[0, 1, 2].map((index) => (
-            <div
-              key={index}
-              className="h-28 animate-pulse rounded-xl border border-border/45 bg-background/25"
-            />
-          ))}
-        </div>
+        <div className="h-28 animate-pulse rounded-xl border border-border/45 bg-background/25" />
       )}
 
       {!weatherEnabled ? (

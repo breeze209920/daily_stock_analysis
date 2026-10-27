@@ -17,7 +17,7 @@ import { formatOhlc, summarizeOhlc } from '../../types/ohlc';
  * 视觉结构（一条 27s 循环的镜头时间线）：
  *   0–12s   场景 A：全屏交易大屏 —— 实时 K 线 + 8 个 agent skill 节点 + 粒子/脉冲联动；
  *   12–15.5s 镜头拉远：大屏内容收进显示器，房间 / 桌面 / 人物淡入；
- *   15.5–24s 场景 B：一人一屏，屏幕内呈现完整 K 线界面，数据粒子从屏幕流向人物；
+ *   15.5–24s 场景 B：一人一桌一屏，屏幕内呈现完整 K 线界面，数据粒子从屏幕流向人物；
  *   24–27s  推回全屏，无缝接回场景 A。
  *
  * 性能约定：
@@ -1434,7 +1434,7 @@ function drawPerson(ctx: CanvasRenderingContext2D, alpha: number): void {
 }
 
 /**
- * 人物头上的操作员铭牌：「一人一屏」场景需要一眼看到当前登录的是谁。
+ * 人物头上的操作员铭牌：「一人一桌一屏」场景需要一眼看到当前登录的是谁。
  * 画成「头像 + 大字号账号名 + 权益等级 / 设备绑定」，悬在头顶上方并用细线指向人物。
  */
 function drawOperatorBadge(
@@ -1503,7 +1503,7 @@ function drawOperatorBadge(
   ctx.font = `700 17px ${MONO}`;
   ctx.fillStyle = TEXT;
   ctx.fillText(label, textX, ay - 9);
-  const tierColor = tier === '高级用户' || tier === '管理员'
+  const tierColor = tier === '授权用户' || tier === '管理员'
     ? wh('rgba(255,200,97,0.95)')
     : wh('rgba(148,170,200,0.85)');
   ctx.font = `500 9px ${MONO}`;
@@ -1748,7 +1748,7 @@ export interface AgentTradingSceneProps {
   className?: string;
   /** 当前登录账号名（平台模式取 display_name/username）；缺省显示「访客」。 */
   operatorName?: string;
-  /** 权益等级：注册版 → 高级用户、试用版 → 试用用户、管理员；缺省「本地账户」。 */
+  /** 权益等级：注册版 → 授权用户、试用版 → 试用用户、管理员；缺省「本地账户」。 */
   operatorTier?: string;
   /** 一人一电脑绑定状态（如「本机已绑定 · A1B2」）。 */
   operatorBinding?: string;
@@ -1988,24 +1988,12 @@ export function AgentTradingScene({
     };
   }, []);
 
-  const displayName = ambient.operator;
-  const tier = ambient.tier;
   const hubStatusText = reasoningHubStatusLabel(ambient.link);
   const hubDotClass = ambient.link === 'online'
     ? 'bg-emerald-400'
     : ambient.link === 'offline'
       ? 'bg-rose-400'
       : 'bg-amber-400';
-  const weatherText = ambient.weather
-    ? `${ambient.weather.label} ${ambient.weather.temperature}°C · ${ambient.weather.posture || '情绪中性'}`
-    : ambient.weatherDisabled ? '天气 · 已停用' : '天气 · 待接入';
-  const spiderText = ambient.spider === 'ready'
-    ? '蜘蛛 · OHLC 已推送'
-    : ambient.spider === 'running'
-      ? '蜘蛛 · 抓取中'
-      : ambient.spider === 'error'
-        ? '蜘蛛 · 抓取失败'
-        : '蜘蛛 · 待订阅';
 
   return (
     <div
@@ -2019,39 +2007,13 @@ export function AgentTradingScene({
         className="block aspect-[1280/560] max-h-[560px] min-h-[220px] w-full"
       />
 
-      {/* 常驻叠层：账号铭牌 + 中枢/天气/爬虫状态（不遮挡交互，纯展示） */}
-      <div className="pointer-events-none absolute bottom-8 right-3 flex flex-col items-end gap-1.5">
-        <div className="flex flex-wrap items-center justify-end gap-1.5 text-[10px]">
-          <span className="inline-flex items-center gap-1 rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-muted-foreground backdrop-blur">
-            <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
-            推理中枢 · {hubStatusText}
-          </span>
-          <span className="rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-muted-foreground backdrop-blur">
-            {weatherText}
-          </span>
-          <span className="rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-muted-foreground backdrop-blur">
-            {spiderText}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 rounded-xl border border-border/50 bg-background/80 px-2.5 py-1.5 shadow-sm backdrop-blur">
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/15 text-sm font-bold text-primary">
-            {(displayName.slice(0, 1) || '访').toUpperCase()}
-          </span>
-          <div className="leading-tight">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-xl font-bold leading-tight text-foreground">{displayName}</span>
-              <span className={`text-sm font-semibold ${
-                tier === '高级用户' || tier === '管理员'
-                  ? 'text-amber-600 dark:text-amber-300'
-                  : 'text-muted-foreground'
-              }`}>
-                {tier}
-              </span>
-            </div>
-            <div className="text-[10px] text-muted-foreground">{ambient.binding}</div>
-          </div>
-        </div>
+      {/* 常驻叠层只留一个「推理中枢 · 状态」胶囊：账号铭牌由人物头顶的 canvas 铭牌承担，
+          天气 / 蜘蛛状态已在画布标题栏与日志条内绘制，右下角不再重复一份。 */}
+      <div className="pointer-events-none absolute bottom-8 right-3">
+        <span className="inline-flex items-center gap-1 rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground backdrop-blur">
+          <span className={`h-1.5 w-1.5 rounded-full ${hubDotClass}`} />
+          推理中枢 · {hubStatusText}
+        </span>
       </div>
     </div>
   );

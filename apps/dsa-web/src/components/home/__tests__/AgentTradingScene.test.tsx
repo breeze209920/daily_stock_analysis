@@ -67,18 +67,20 @@ describe('AgentTradingScene', () => {
     });
   });
 
-  it('always shows the signed-in account and its entitlement tier', () => {
+  it('keeps the operator badge in the canvas and leaves a single hub chip in the DOM', () => {
     render(
       <AgentTradingScene
-        operatorName="Breeze"
-        operatorTier="高级用户"
-        operatorBinding="本机已绑定 · A1B2"
+        operatorName="breeze"
+        operatorTier="授权用户"
+        operatorBinding="本机已绑定 · 8668"
       />,
     );
 
-    // 账号铭牌必须常驻 DOM，不能只存在于「人物场景」的画布帧里
-    expect(screen.getByText('Breeze')).toBeInTheDocument();
-    expect(screen.getByText('高级用户')).toBeInTheDocument();
-    expect(screen.getByText('本机已绑定 · A1B2')).toBeInTheDocument();
+    // 账号铭牌只画在人物头顶的 canvas 帧里，右下角不再叠一份同名卡片（避免「高级用户 高级用户」重复）
+    expect(screen.queryByText('breeze')).not.toBeInTheDocument();
+    expect(screen.queryByText('授权用户')).not.toBeInTheDocument();
+    expect(screen.queryByText('本机已绑定 · 8668')).not.toBeInTheDocument();
+    // 右下角常驻叠层只保留一个推理中枢状态胶囊
+    expect(screen.getByText(/推理中枢 · /)).toBeInTheDocument();
   });
 });
