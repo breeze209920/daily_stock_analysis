@@ -145,6 +145,17 @@ jobs:
     steps:
       - name: 📥 Checkout
         uses: actions/checkout@v5
+      - name: 🧹 Free disk space
+        run: |
+          # ubuntu-latest 预装的 dotnet / Android SDK / GHC 等工具链占十几 GB，
+          # 镜像内 pip 安装 requirements.txt + requirements-ml.txt 时会报
+          # "OSError: [Errno 28] No space left on device"。本 job 只用 Docker，
+          # 构建前先清掉这些用不到的预装工具链。
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          docker system prune -af || true
+          df -h
       - name: 🛠️ Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
       - name: 🐳 Build image
