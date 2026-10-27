@@ -50,6 +50,35 @@ describe('klineApi', () => {
     expect(result.generatedAt).toBe('2026-08-04T09:00:00');
   });
 
+  it('caps concurrent kline requests so the pool cannot flood the backend', async () => {
+    let active = 0;
+    let peak = 0;
+    const releases: Array<() => void> = [];
+    get.mockImplementation(() => {
+      active += 1;
+      peak = Math.max(peak, active);
+      return new Promise((resolve) => {
+        releases.push(() => {
+          active -= 1;
+          resolve({ data: { stock_code: 'x', periods: [], generated_at: 'x' } });
+        });
+      });
+    });
+
+    const pending = Array.from({ length: 10 }, (_, i) => klineApi.getMultiPeriodKLine(`code-${i}`));
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    expect(get).toHaveBeenCalledTimes(6);
+
+    while (releases.length > 0) {
+      releases.shift()!();
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+    }
+    await Promise.all(pending);
+
+    expect(peak).toBeLessThanOrEqual(6);
+    expect(get).toHaveBeenCalledTimes(10);
+  });
+
   it('passes custom periods and withAnnotations=false', async () => {
     get.mockResolvedValueOnce({ data: { stock_code: '000001', periods: [], generated_at: 'x' } });
 

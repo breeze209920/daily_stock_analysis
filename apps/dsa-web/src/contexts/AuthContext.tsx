@@ -58,6 +58,16 @@ const settle = async <T,>(
   }
 };
 
+/**
+ * 首屏引导只请求一次时，链路抖动会直接把页面钉在「正在连接数据服务」骨架屏
+ * （2026-10-27 线上首页超时即为此类）。非静默引导失败后按退避重试，仍失败才报错。
+ */
+const BOOTSTRAP_RETRY_DELAYS_MS = [400, 1000];
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
+  window.setTimeout(resolve, ms);
+});
+
 function extractLoginError(err: unknown): ParsedApiError {
   const parsed = getParsedApiError(err);
   if (parsed.status === 429) {
@@ -96,7 +106,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setIsLoading(true);
         setLoadError(null);
       }
-      try {
+      const loadStatus = async () => {
         const legacyRequest = settle(authApi.getStatus());
         const platformResult = await settle(platformApi.authStatus());
         // Once the platform endpoint confirms that the multi-user layer is
@@ -144,6 +154,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSetupState(nextSetupState);
         if (nextAuthEnabled && !nextLoggedIn) {
           useStockPoolStore.getState().resetDashboardState();
+        }
+      };
+      try {
+        const attempts = silent ? 1 : BOOTSTRAP_RETRY_DELAYS_MS.length + 1;
+        let lastError: unknown = null;
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+          try {
+            await loadStatus();
+            lastError = null;
+            break;
+          } catch (err) {
+            lastError = err;
+            if (attempt < attempts - 1) {
+              await sleep(BOOTSTRAP_RETRY_DELAYS_MS[attempt]);
+            }
+          }
+        }
+        if (lastError) {
+          throw lastError;
         }
       } catch (err) {
         if (silent) {

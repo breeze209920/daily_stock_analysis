@@ -11,10 +11,11 @@ const { getStatusMock, loginMock, changePasswordMock, logoutMock, resetDashboard
   resetDashboardMock: vi.fn(),
 }));
 
-const { platformAuthStatusMock, platformLoginMock, platformLogoutMock } = vi.hoisted(() => ({
+const { platformAuthStatusMock, platformLoginMock, platformLogoutMock, platformHeartbeatMock } = vi.hoisted(() => ({
   platformAuthStatusMock: vi.fn(),
   platformLoginMock: vi.fn(),
   platformLogoutMock: vi.fn(),
+  platformHeartbeatMock: vi.fn(),
 }));
 
 vi.mock('../../api/auth', () => ({
@@ -31,6 +32,7 @@ vi.mock('../../api/platform', () => ({
     authStatus: platformAuthStatusMock,
     login: platformLoginMock,
     logout: platformLogoutMock,
+    heartbeat: platformHeartbeatMock,
     changePassword: vi.fn(),
     bootstrap: vi.fn(),
   },
@@ -179,6 +181,26 @@ describe('AuthContext', () => {
     expect(result.current.authEnabled).toBe(false);
     expect(result.current.setupState).toBe('no_password');
     expect(resetDashboardMock).toHaveBeenCalled();
+  });
+
+  it('retries the bootstrap status request before surfacing a load error', async () => {
+    platformHeartbeatMock.mockResolvedValue(undefined);
+    platformAuthStatusMock.mockReset();
+    platformAuthStatusMock
+      .mockRejectedValueOnce(new Error('timeout of 8000ms exceeded'))
+      .mockResolvedValue({
+        enabled: true,
+        bootstrap_required: false,
+        authenticated: true,
+        machine_code: 'STOCK-AAAAAA-BBBBBB-CCCCCC-DDDDDD-EEEEEE-FFFFFF',
+        account_machine_code: '',
+        user: null,
+      });
+    const { result } = renderProvider();
+    await waitFor(() => expect(result.current.isLoading).toBe(false), { timeout: 5000 });
+    expect(platformAuthStatusMock).toHaveBeenCalledTimes(2);
+    expect(result.current.loadError).toBeNull();
+    expect(result.current.loggedIn).toBe(true);
   });
 
   it('login succeeds and refreshes status', async () => {

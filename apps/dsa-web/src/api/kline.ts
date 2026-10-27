@@ -156,6 +156,28 @@ export interface GetKLineParams {
 const klineMemoryCache = new Map<string, { timestamp: number; data: MultiPeriodKLineResponse }>();
 const CLIENT_CACHE_TTL = 10_000; // 10s 内存极速缓存
 
+// 首屏会为自选池里的每只股票各拉一条 K 线，无限并发会把 2 核后端打成排队，
+// 进而让同页其它请求（含鉴权引导）一起变慢甚至超时。这里做进程内并发闸门：
+// 超出上限的请求排队等待，而不是同时打到服务端。
+const KLINE_MAX_CONCURRENT = 6;
+let klineActiveRequests = 0;
+const klineWaiters: Array<() => void> = [];
+
+const withKlineSlot = async <T,>(task: () => Promise<T>): Promise<T> => {
+  if (klineActiveRequests >= KLINE_MAX_CONCURRENT) {
+    await new Promise<void>((resolve) => {
+      klineWaiters.push(resolve);
+    });
+  }
+  klineActiveRequests += 1;
+  try {
+    return await task();
+  } finally {
+    klineActiveRequests -= 1;
+    klineWaiters.shift()?.();
+  }
+};
+
 // ─── API 函数 ──────────────────────────────────────────────────────────────
 
 export const klineApi = {
@@ -190,7 +212,7 @@ export const klineApi = {
       }
     }
 
-    const response = await apiClient.get<Record<string, unknown>>(
+    const response = await withKlineSlot(() => apiClient.get<Record<string, unknown>>(
       `/api/v1/kline/${encodeURIComponent(stockCode)}`,
       {
         params: {
@@ -202,7 +224,7 @@ export const klineApi = {
         timeout: 20_000,
         silent: true,
       },
-    );
+    ));
 
     const data = toCamelCase<MultiPeriodKLineResponse>(response.data as unknown as Record<string, unknown>);
     // 递归转换 periods 内部数据
