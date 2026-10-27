@@ -21,6 +21,7 @@ import { DashboardStateBlock } from '../components/dashboard/DashboardStateBlock
  * 改成 lazy 后，首屏只下当前 TAB 需要的代码。
  */
 import { MarketReviewReportView } from './home/lazyHomePanels';
+import { SystemControlCenter } from './home/lazyHomePanels';
 import { ConsolePanelStack } from './home/ConsolePanelStack';
 import { ConsoleBrowseWorkspace } from './home/ConsoleBrowseWorkspace';
 import { prefetchT0Console } from './home/prefetchT0Console';
@@ -115,6 +116,15 @@ const CONSOLE_CONTENT_PAD_FULLSCREEN = 'px-4 md:px-6';
  */
 const CONSOLE_MAX_W = 'mx-auto w-full max-w-[100rem]';
 const CONSOLE_CARD = 'rounded-xl border border-border/45 bg-background/25';
+/** 被误填成账号名的权益 / 身份占位词：命中时改用真实登录名。 */
+const OPERATOR_PLACEHOLDER_NAMES = new Set([
+  '授权用户',
+  '高级用户',
+  '试用用户',
+  '管理员',
+  '本地账户',
+  '访客',
+]);
 
 /**
  * 模块折叠容器：隐藏时 CSS 折叠（grid-rows 0fr）而非卸载，
@@ -127,15 +137,21 @@ const HomePage: React.FC = () => {
   const optionalAuth = useOptionalAuth();
   const authorizationEnabled = Boolean(optionalAuth?.platformEnabled || optionalAuth?.accessInfo);
   /**
-   * 大屏操作员身份：平台模式下取 display_name → username → 邮箱前缀，
+   * 大屏操作员身份：平台模式下取真实账号名（display_name → username → 邮箱前缀），
    * 老版本地口令模式没有账号概念，统一按「本地账户」展示。
-   * 权益文案用「授权用户」而非「高级用户」：后者和账号名同屏时容易读成同一个字段。
+   * display_name 可能被填成权益套餐名（如「授权用户」「高级用户」），
+   * 这类占位值不能当作账号名，命中时回退到 username / 邮箱前缀。
    */
-  const operatorName = (
-    optionalAuth?.platformUser?.display_name
-    || optionalAuth?.platformUser?.username
+  const rawDisplayName = (optionalAuth?.platformUser?.display_name || '').trim();
+  const loginName = (
+    optionalAuth?.platformUser?.username
     || optionalAuth?.platformUser?.email?.split('@')[0]
     || ''
+  ).trim();
+  const operatorName = (
+    rawDisplayName && !OPERATOR_PLACEHOLDER_NAMES.has(rawDisplayName)
+      ? rawDisplayName
+      : loginName
   ).trim();
   const accessLabel = optionalAuth?.accessInfo?.label ?? '';
   const operatorTier = accessLabel === '注册版'
@@ -934,11 +950,15 @@ const HomePage: React.FC = () => {
     <MarketWeatherWidget
       score={marketScore}
       trend={marketTrend}
-      historyScores={marketHistoryScores}
       visibility={weatherVis}
       refreshKey={weatherRefreshKey}
+    />
+  );
+
+  /** 系统控制中心：独立于天气模块渲染，天气收起时仍可操作。 */
+  const systemControlWidget = (
+    <SystemControlCenter
       activeTaskCount={activeTasks.length}
-      marketSectors={marketSectors ?? undefined}
       onOpenTaskDrawer={() => setIsTaskDrawerOpen(true)}
       onRefreshAll={handleSystemControlRefreshAll}
       onNavigateWorkflows={() => navigate('/workflows')}
@@ -1077,6 +1097,7 @@ const HomePage: React.FC = () => {
                 滚动到子页面顶部时，固定隐藏模块自动展开。 */}
             <HomeConsoleToolbar
               reasoningHubWidget={reasoningHubWidget}
+              systemControlWidget={systemControlWidget}
               weatherVis={weatherVis}
               preMarketVis={preMarketVis}
               screeningVis={screeningVis}

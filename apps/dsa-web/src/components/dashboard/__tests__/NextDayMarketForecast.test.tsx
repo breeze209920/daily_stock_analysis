@@ -123,10 +123,13 @@ describe('NextDayMarketForecast', () => {
     expect(screen.getByText('6/7')).toBeInTheDocument();
   });
 
-  it('依据区默认展开，可手动收起再展开', () => {
+  it('依据区默认收起，可手动展开再收起', () => {
     render(<NextDayMarketForecast forecast={forecast()} />);
 
-    // 默认就是展开的：各维度依据是这张卡片的主要信息
+    // 默认收起：先给结论（方向/概率/区间），依据按需展开
+    expect(screen.queryByTestId('next-day-forecast-evidence')).toBeNull();
+
+    fireEvent.click(screen.getByLabelText('展开预报依据'));
     const panel = screen.getByTestId('next-day-forecast-evidence');
     expect(panel).toHaveTextContent('综合分 -0.39');
     expect(panel).toHaveTextContent('指数技术面');
@@ -137,9 +140,6 @@ describe('NextDayMarketForecast', () => {
 
     fireEvent.click(screen.getByLabelText('收起预报依据'));
     expect(screen.queryByTestId('next-day-forecast-evidence')).toBeNull();
-
-    fireEvent.click(screen.getByLabelText('展开预报依据'));
-    expect(screen.getByTestId('next-day-forecast-evidence')).toBeInTheDocument();
   });
 
   it('renders an explicit degraded state without a probability bar', () => {

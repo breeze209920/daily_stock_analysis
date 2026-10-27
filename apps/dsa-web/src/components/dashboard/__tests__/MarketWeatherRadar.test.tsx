@@ -22,15 +22,6 @@ vi.mock('../../../api/system', () => ({
   systemApi: { clearCache: clearCacheMock },
 }));
 
-vi.mock('motion/react', async () => {
-  const React = await import('react');
-  return {
-    motion: {
-      div: ({ initial, animate, transition, ...rest }: Record<string, unknown>) => React.createElement('div', rest),
-    },
-  };
-});
-
 vi.mock('../../i18n/UiLanguageToggle', () => ({
   UiLanguageToggle: () => null,
 }));
@@ -109,8 +100,6 @@ describe('MarketWeatherRadar', () => {
     });
     expect(screen.getByText('乐观')).toBeInTheDocument();
     expect(screen.getByText('市场情绪偏向乐观，适合持股或寻找机会')).toBeInTheDocument();
-    expect(screen.getByText('震荡')).toBeInTheDocument();
-    expect(screen.getByText('强势')).toBeInTheDocument();
 
     rerender(<MarketWeatherRadar score={85} />);
     expect(screen.getByText('市场极度乐观，注意高位风险')).toBeInTheDocument();
@@ -118,7 +107,6 @@ describe('MarketWeatherRadar', () => {
     rerender(<MarketWeatherRadar score={20} />);
     expect(screen.getByText('悲观')).toBeInTheDocument();
     expect(screen.getByText('市场极度悲观，可关注超跌反弹')).toBeInTheDocument();
-    expect(screen.getByText('弱势')).toBeInTheDocument();
 
     rerender(<MarketWeatherRadar score={30} />);
     expect(screen.getByText('市场情绪低迷，建议防守为主')).toBeInTheDocument();
@@ -126,18 +114,15 @@ describe('MarketWeatherRadar', () => {
     rerender(<MarketWeatherRadar score={50} />);
     expect(screen.getAllByText('中性').length).toBeGreaterThan(0);
     expect(screen.getByText('市场震荡，观望情绪浓厚')).toBeInTheDocument();
-    expect(screen.getByText('平衡')).toBeInTheDocument();
   });
 
   it('renders trend direction labels', async () => {
     getWeatherMock.mockRejectedValue(new Error('no weather'));
     const { rerender } = render(<MarketWeatherRadar score={75} trend="down" />);
     expect(screen.getByText('情绪降温')).toBeInTheDocument();
-    expect(screen.getByText('向下')).toBeInTheDocument();
 
     rerender(<MarketWeatherRadar score={75} trend="up" />);
     expect(screen.getByText('情绪回暖')).toBeInTheDocument();
-    expect(screen.getByText('向上')).toBeInTheDocument();
   });
 
   it('renders the unknown state without a score', () => {
@@ -230,12 +215,6 @@ it('shows the visibility toggle with mode labels', () => {
     expect(onToggle).toHaveBeenCalled();
   });
 
-  it('renders children in the control area', async () => {
-    render(<MarketWeatherRadar score={75}><div>系统控制区</div></MarketWeatherRadar>);
-    // 桌面与手机端各渲染一份 children（系统控制区）
-    expect(screen.getAllByText('系统控制区').length).toBeGreaterThan(0);
-  });
-
   it('handles weather fetch failures gracefully', async () => {
     getWeatherMock.mockRejectedValue(new Error('net'));
     render(<MarketWeatherRadar score={70} />);
@@ -243,11 +222,6 @@ it('shows the visibility toggle with mode labels', () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(screen.getByText('市场情绪偏向乐观，适合持股或寻找机会')).toBeInTheDocument();
-  });
-
-  it('renders a sparkline when history scores are provided', () => {
-    render(<MarketWeatherRadar score={75} historyScores={[10, 20, 30]} />);
-    expect(screen.getByText('近期')).toBeInTheDocument();
   });
 
   it('clears system cache before refreshing weather', async () => {

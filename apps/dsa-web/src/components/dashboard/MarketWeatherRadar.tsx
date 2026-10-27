@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
 import { TrendingUp, TrendingDown, Minus, Sparkles, Pin, PinOff, Globe } from 'lucide-react';
 
 import type { VisibilityMode } from '../../hooks/useSmartVisibility';
@@ -12,13 +11,11 @@ import { NextDayMarketForecast } from './NextDayMarketForecast';
 interface MarketWeatherRadarProps {
   score?: number;       // 0 to 100
   trend?: 'up' | 'down' | 'flat';
-  historyScores?: number[];  // 最近 N 次复盘情绪分数（用于迷你折线）
-  children?: React.ReactNode;
   /** 显隐模式（auto/pinned-open/pinned-closed），不传则不显示控制按钮 */
   visibilityMode?: VisibilityMode;
   /** 点击显隐模式按钮：智能→锁定隐藏→锁定显示→智能 循环 */
   onToggleVisibility?: () => void;
-  /** 外部触发刷新信号（如首页系统控制中心刷新按钮）：值变化时清缓存并重新拉取天气/预测 */
+  /** 外部触发刷新信号：值变化时清缓存并重新拉取天气/预测 */
   refreshKey?: number;
 }
 
@@ -64,59 +61,6 @@ function arcPath(
   const largeArc = endAngle - startAngle > 180 ? 1 : 0;
   return `M ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2}`;
 }
-
-/** 迷你折线图 SVG */
-const MiniSparkline: React.FC<{
-  scores: number[];
-  color: string;
-}> = ({ scores, color }) => {
-  const gradId = React.useId();
-  if (scores.length < 2) return null;
-  const w = 80, h = 28, pad = 2;
-  const min = Math.min(...scores);
-  const max = Math.max(...scores);
-  const range = max - min || 1;
-  const pts = scores.map((v, i) => {
-    const x = pad + (i / (scores.length - 1)) * (w - pad * 2);
-    const y = h - pad - ((v - min) / range) * (h - pad * 2);
-    return `${x},${y}`;
-  });
-  const polyline = pts.join(' ');
-  // 填充区域
-  const fillPts = `${pad},${h - pad} ${polyline} ${w - pad},${h - pad}`;
-  return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" style={{ overflow: 'visible' }}>
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.22" />
-          <stop offset="100%" stopColor={color} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <polygon points={fillPts} fill={`url(#${gradId})`} />
-      <polyline
-        points={polyline}
-        fill="none"
-        stroke={color}
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      {/* 最新点高亮 */}
-      {pts.length > 0 && (() => {
-        const last = pts[pts.length - 1].split(',');
-        return (
-          <circle
-            cx={parseFloat(last[0])}
-            cy={parseFloat(last[1])}
-            r="2.5"
-            fill={color}
-            fillOpacity="0.9"
-          />
-        );
-      })()}
-    </svg>
-  );
-};
 
 /** 数字滚动动画 hook */
 function useCountUp(target: number | undefined, duration = 800): number | undefined {
@@ -169,8 +113,6 @@ function useCountUp(target: number | undefined, duration = 800): number | undefi
 export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   score,
   trend,
-  historyScores = [],
-  children,
   visibilityMode = 'auto',
   onToggleVisibility,
   refreshKey,
@@ -317,30 +259,6 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   // 弧线总周长（用于 stroke-dasharray 动画）
   const arcLen = 2 * Math.PI * r * (totalArc / 360);
 
-  // 信号灯数据
-  const signals = [
-    {
-      key: 'sentiment',
-      label: '情绪',
-      state: sentiment === 'greed' ? 'bullish' : sentiment === 'fear' ? 'bearish' : 'neutral',
-      desc: sentiment === 'greed' ? '偏多' : sentiment === 'fear' ? '偏空' : '中性',
-    },
-    {
-      key: 'trend',
-      label: '趋势',
-      state: trend === 'up' ? 'bullish' : trend === 'down' ? 'bearish' : score !== undefined ? 'neutral' : 'inactive',
-      desc: trend === 'up' ? '向上' : trend === 'down' ? '向下' : score !== undefined ? '震荡' : '--',
-    },
-    {
-      key: 'momentum',
-      label: '动能评分',
-      state: score === undefined ? 'inactive'
-        : (score > 50 ? 'bullish' : score < 50 ? 'bearish' : 'neutral'),
-      desc: score === undefined ? '--'
-        : (score > 50 ? '强势' : score < 50 ? '弱势' : '平衡'),
-    },
-  ];
-
   const trendIcon = trend === 'up'
     ? <TrendingUp  className="w-3.5 h-3.5" />
     : trend === 'down'
@@ -356,20 +274,7 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
   const trendText = trend === 'up' ? '情绪回暖' : trend === 'down' ? '情绪降温' : '情绪平稳';
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: -6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: 'easeOut' }}
-      className="relative flex flex-col p-3 sm:p-4 mb-4 overflow-hidden border shadow-xl backdrop-blur-xl bg-card/70 border-border/30 rounded-2xl transition-all duration-300 hover:shadow-2xl hover:border-border/50"
-      style={{ background: theme.bg !== 'transparent' ? `color-mix(in srgb, ${theme.bg} 80%, transparent)` : undefined }}
-    >
-      {/* 极光背景光晕 */}
-      <div
-        className="animate-aurora pointer-events-none absolute top-0 right-0 w-40 h-40 rounded-full blur-3xl -translate-y-1/2 translate-x-1/3"
-        style={{ background: theme.glow }}
-        aria-hidden="true"
-      />
-
+    <div className="relative flex flex-col gap-1.5">
       {/* ── 主内容区：始终单行 flex ── */}
       <div className="flex items-center gap-2.5 sm:gap-4">
 
@@ -418,12 +323,8 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         {/* ── 中间内容区 ── */}
         <div className="flex-1 min-w-0 flex flex-col gap-1">
 
-          {/* 行1：天气标签 + 全球风向 + 趋势 + 右侧控制按钮 */}
+          {/* 行1：天气状态 + 全球风向 + 趋势 + 右侧控制按钮 */}
           <div className="flex items-center gap-1.5 flex-wrap">
-            {/* 大盘天气标签（桌面显示文字，手机仅图标） */}
-            <span className="hidden sm:inline text-[10px] font-semibold tracking-widest uppercase text-muted-text/60 mr-0.5">
-              大盘天气
-            </span>
             {weather && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-surface/40 border border-border/30 text-[10px] sm:text-[11px] font-semibold text-foreground backdrop-blur-sm">
                 {weather.status === 'sunny' ? '☀️ 晴' : weather.status === 'cloudy' ? '⛅ 多云' : weather.status === 'rain' ? '🌧️ 雨' : '⛈️ 暴风雨'}
@@ -506,86 +407,35 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
           <p className="text-[11px] sm:text-[13px] font-semibold text-foreground leading-snug line-clamp-1 sm:line-clamp-2">
             {weather ? weather.description : getSentimentText(score)}
           </p>
-
-          {/* 行3：信号灯 横向 pill 行 + 外围核心驱动 */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {signals.map((sig) => (
-              <span
-                key={sig.key}
-                className="flex items-center gap-1 px-1.5 py-[2px] rounded-full bg-surface/30 border border-border/20 text-[9px] sm:text-[10px] font-medium text-foreground"
-                aria-label={`${sig.label}：${sig.desc}`}
-              >
-                <span className={`market-signal-dot ${sig.state} flex-shrink-0`} aria-hidden="true" />
-                {sig.desc}
-              </span>
-            ))}
-            {/* 迷你折线（仅桌面内联） */}
-            {historyScores.length >= 2 && (
-              <span className="hidden sm:inline-flex items-center gap-1 ml-1 opacity-60">
-                <span className="text-[9px] text-muted-text">近期</span>
-                <MiniSparkline scores={historyScores} color={theme.arc} />
-              </span>
-            )}
-            {/* 外围核心驱动微标签 */}
-            {weather?.global_context?.drivers && weather.global_context.drivers.length > 0 && (
-              <div className="hidden md:flex items-center gap-1 flex-wrap pl-1 border-l border-border/20">
-                <span className="text-[9px] text-muted-text/70">外围:</span>
-                {weather.global_context.drivers.slice(0, 3).map((d) => (
-                  <span key={d.code} className="inline-flex items-center gap-0.5 px-1 py-px rounded bg-surface/40 border border-border/20 text-[9px] font-mono">
-                    <span className="text-muted-text">{d.name}</span>
-                    <span className={d.change_pct > 0 ? 'text-red-500 font-semibold' : d.change_pct < 0 ? 'text-green-500 font-semibold' : 'text-muted-text'}>
-                      {d.change_pct > 0 ? '+' : ''}{d.change_pct.toFixed(2)}%
-                    </span>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
-
-
-        {/* ── 桌面右侧 children 系统控制区 ── */}
-        {children && (
-          <div className="hidden sm:flex border-l border-border/20 pl-4 ml-1 items-center justify-end flex-shrink-0">
-            {children}
-          </div>
-        )}
       </div>
 
-      {/* ── 手机端 children 系统控制区（折叠到卡片底部） ── */}
-      {children && (
-        <div className="flex sm:hidden border-t border-border/20 pt-2 mt-2 items-center justify-center">
-          {children}
-        </div>
-      )}
+      {/* ── 预测区：次日预报与 AI 3 日走势合并为同一块，避免多个独立预测模组堆叠 ── */}
+      <div className="mt-1 flex flex-col gap-1.5 border-t border-border/20 pt-2">
+        <NextDayMarketForecast forecast={nextDayForecast} loading={isRefreshing} />
 
-      {/* ── AI 大盘走势预测提示 ── */}
-      <NextDayMarketForecast forecast={nextDayForecast} loading={isRefreshing} />
-
-      {prediction?.summary && (
-        <div className="w-full mt-4 pt-3 border-t border-border/20">
-          <div className="flex items-center justify-between text-[11px] sm:text-xs">
+        {prediction?.summary && (
+          <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs">
             <span className="font-semibold text-muted-text flex items-center gap-1.5">
               <svg className="w-3.5 h-3.5 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
               </svg>
               AI 大盘 3个交易日走势预测
             </span>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 font-mono">
               <span className={
                 (prediction.summary.predChangePct ?? 0) > 0 ? 'text-red-500' :
                 (prediction.summary.predChangePct ?? 0) < 0 ? 'text-green-500' : 'text-muted-text'
               }>
                 预期变动: {prediction.summary.predChangePct > 0 ? '+' : ''}{prediction.summary.predChangePct?.toFixed(2)}%
               </span>
-              <span className="font-mono font-medium text-foreground">
+              <span className="font-medium text-foreground">
                 目标: {prediction.summary.predFinalClose?.toFixed(2)}
               </span>
             </div>
           </div>
-        </div>
-      )}
-    </motion.div>
+        )}
+      </div>
+    </div>
   );
 };
-// CACHE_BUST=1784621000

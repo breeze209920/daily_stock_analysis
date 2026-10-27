@@ -13,6 +13,8 @@ const CONSOLE_TAB_BAR_STICKY_TOP = 'top-[50px] md:top-[52px]';
 
 export interface HomeConsoleToolbarProps {
   reasoningHubWidget: ReactNode;
+  /** 系统控制中心：独立操作行，位于中枢与 TAB 条之间，不随天气模块显隐 */
+  systemControlWidget?: ReactNode;
   weatherVis: VisibilityState;
   preMarketVis: VisibilityState;
   screeningVis: VisibilityState;
@@ -47,6 +49,7 @@ export interface HomeConsoleToolbarProps {
  */
 export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
   reasoningHubWidget,
+  systemControlWidget,
   weatherVis,
   preMarketVis,
   screeningVis,
@@ -80,6 +83,17 @@ export const HomeConsoleToolbar: React.FC<HomeConsoleToolbarProps> = ({
           {reasoningHubWidget}
         </div>
       </ModuleCollapse>
+
+      {/* 系统控制中心：已移出天气模块，独立成行，天气收起时依旧可操作 */}
+      {systemControlWidget ? (
+        <div
+          data-testid="home-system-control-strip"
+          className="mb-2 flex w-full justify-end"
+        >
+          {systemControlWidget}
+        </div>
+      ) : null}
+
       <div ref={tabBarTopRef} data-testid="console-tabbar-top" aria-hidden="true" />
     </div>
 

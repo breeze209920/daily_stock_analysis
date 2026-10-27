@@ -2060,7 +2060,7 @@ describe('HomePage', () => {
 
     // 2026-10-16：「开盘前研判」已退出 TAB 条，改由天气卡操作组里的入口进入
     // （children 在 MarketWeatherRadar 里桌面/移动各渲染一份，取第一份即可）
-    fireEvent.click(screen.getAllByTestId('weather-row-pre-market-entry')[0]);
+    fireEvent.click(screen.getAllByTestId('system-control-pre-market-entry')[0]);
     const dashboard = screen.getByTestId('home-dashboard-scroll');
     expect(await screen.findByTestId('pre-market-panel')).toBeInTheDocument();
 
@@ -2510,12 +2510,13 @@ describe('HomePage', () => {
     expect(screen.queryByRole('tab', { name: /^庄名单$/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /^大盘复盘$/ })).not.toBeInTheDocument();
 
-    // 2026-10-16：「开盘前研判」也退出 TAB 条了（入口移进天气卡的操作组）
+    // 2026-10-16：「开盘前研判」退出 TAB 条；2026-10-27 系统控制中心整体移出天气区
     expect(screen.queryByRole('tab', { name: /开盘前研判/ })).not.toBeInTheDocument();
-    const entry = screen.getAllByTestId('weather-row-pre-market-entry')[0];
+    const entry = screen.getAllByTestId('system-control-pre-market-entry')[0];
     expect(entry).toBeInTheDocument();
-    // 入口在天气模块内，且排在「运行配置」之前（用户要求的位置）
-    expect(screen.getByTestId('module-collapse-weather').contains(entry)).toBe(true);
+    // 入口挂在中枢下方的独立操作行，且排在「运行配置」之前
+    expect(screen.getByTestId('home-system-control-strip').contains(entry)).toBe(true);
+    expect(screen.getByTestId('module-collapse-weather').contains(entry)).toBe(false);
     const runConfig = screen.getAllByRole('button', { name: '运行配置' })[0];
     expect(entry.compareDocumentPosition(runConfig) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
@@ -2538,7 +2539,7 @@ describe('HomePage', () => {
     // 默认已停在「四价强弱榜」（2026-10-16 起）；为复现"矩阵未渲染"的前提，
     // 先经天气行的常驻入口切到「开盘前研判」，再由 markT0Nav 触发切回 T+0 + 定位。
     expect(screen.getByRole('tab', { name: /四价强弱榜/ })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getAllByTestId('weather-row-pre-market-entry')[0]);
+    fireEvent.click(screen.getAllByTestId('system-control-pre-market-entry')[0]);
     await waitFor(() => {
       expect(screen.getByTestId('module-collapse-pre-market')).toHaveAttribute('data-visible', 'true');
     });

@@ -78,8 +78,8 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
   forecast,
   loading = false,
 }) => {
-  // 依据区默认展开：各维度分值/权重/证据是这张卡片的主要信息，藏起来等于没有
-  const [expanded, setExpanded] = useState(true);
+  // 依据区默认收起：预测结论（方向/概率/区间）先给到，需要时再展开看权重与证据
+  const [expanded, setExpanded] = useState(false);
 
   const evidenceLines = useMemo(() => {
     if (!forecast) return [];
@@ -123,7 +123,7 @@ export const NextDayMarketForecast: React.FC<NextDayMarketForecastProps> = ({
 
   return (
     <div
-      className="mt-2.5 pt-2.5 border-t border-border/20 flex flex-col gap-1.5"
+      className="flex flex-col gap-1.5"
       data-testid="next-day-forecast"
       data-status={forecast.status}
     >

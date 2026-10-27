@@ -1,60 +1,35 @@
 import type React from 'react';
 import { ErrorBoundary } from '../../components/common/ErrorBoundary';
 import { MarketWeatherRadar } from '../../components/dashboard/MarketWeatherRadar';
-import type { SectorRankings } from '../../types/analysis';
 import type { useSmartVisibility } from '../../hooks/useSmartVisibility';
-import { SystemControlCenter } from './lazyHomePanels';
 
 type WeatherVisibility = ReturnType<typeof useSmartVisibility>;
 
 export interface MarketWeatherWidgetProps {
   score?: number;
   trend?: 'up' | 'down' | 'flat';
-  historyScores: number[];
   visibility: WeatherVisibility;
   refreshKey: number;
-  activeTaskCount: number;
-  marketSectors?: SectorRankings;
-  onOpenTaskDrawer: () => void;
-  onRefreshAll: () => void | Promise<void>;
-  onNavigateWorkflows: () => void;
-  onOpenPreMarket: () => void;
-  preMarketActive: boolean;
 }
 
-/** First-screen market weather card with an isolated failure boundary. */
+/**
+ * 实时推理中枢「天气」页签内容：只承载大盘天气 + 次日预报 + AI 3 日走势。
+ * 系统控制入口（任务面板 / 运行配置 / 开盘前研判 / 一键刷新）已整体移出天气区，
+ * 作为中枢下方独立操作行渲染，不再随天气显隐一起折叠。
+ */
 export const MarketWeatherWidget: React.FC<MarketWeatherWidgetProps> = ({
   score,
   trend,
-  historyScores,
   visibility,
   refreshKey,
-  activeTaskCount,
-  marketSectors,
-  onOpenTaskDrawer,
-  onRefreshAll,
-  onNavigateWorkflows,
-  onOpenPreMarket,
-  preMarketActive,
 }) => (
   <ErrorBoundary fallback={<div className="p-4 text-center text-danger text-sm">大盘天气雷达加载失败</div>}>
     <MarketWeatherRadar
       score={score}
       trend={trend}
-      historyScores={historyScores}
       visibilityMode={visibility.mode}
       onToggleVisibility={visibility.togglePin}
       refreshKey={refreshKey}
-    >
-      <SystemControlCenter
-        activeTaskCount={activeTaskCount}
-        onOpenTaskDrawer={onOpenTaskDrawer}
-        onRefreshAll={onRefreshAll}
-        onNavigateWorkflows={onNavigateWorkflows}
-        onOpenPreMarket={onOpenPreMarket}
-        preMarketActive={preMarketActive}
-        marketSectors={marketSectors}
-      />
-    </MarketWeatherRadar>
+    />
   </ErrorBoundary>
 );
