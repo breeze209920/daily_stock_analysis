@@ -2058,9 +2058,9 @@ describe('HomePage', () => {
       </MemoryRouter>,
     );
 
-    // 2026-10-16：「开盘前研判」已退出 TAB 条，改由天气卡操作组里的入口进入
-    // （children 在 MarketWeatherRadar 里桌面/移动各渲染一份，取第一份即可）
-    fireEvent.click(screen.getAllByTestId('system-control-pre-market-entry')[0]);
+    // 「开盘前研判」已退出 TAB 条，改由系统控制中心（中枢下方独立操作行）里的入口进入，
+    // 该行只渲染一份，不随天气模块显隐，因此这里用唯一性断言守住「不重复渲染」。
+    fireEvent.click(screen.getByTestId('system-control-pre-market-entry'));
     const dashboard = screen.getByTestId('home-dashboard-scroll');
     expect(await screen.findByTestId('pre-market-panel')).toBeInTheDocument();
 
