@@ -58,6 +58,8 @@ COPY data_provider/ ./data_provider/
 COPY bot/ ./bot/
 COPY src/ ./src/
 COPY strategies/ ./strategies/
+# Web 构建产物目录由 apps/dsa-web/vite.config.ts 的 outDir 决定（仓库根 static-stage/），
+# 不再输出到 static/；COPY 路径需与之一致，否则镜像构建会报 "/app/static": not found。
 COPY --from=web-builder /app/static-stage ./static/
 COPY docker/entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
