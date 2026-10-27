@@ -127,6 +127,15 @@ interface ForecastSnapshotData {
 
 interface PredictionPanelProps {
   stockCode: string;
+  /**
+   * 浏览态（未分析个股）只跑本系统确定性引擎：不排 Kronos 重推理、也不在
+   * 8s 后静默升级。
+   *
+   * 背景：Kronos 首次加载 + 推理在弱机器 / 并发分析时容易撞到后端 90s 硬上限，
+   * 面板会直接报「K 线预测超时（>90s）」。浏览态只要求秒开看到行情、凯利与
+   * 引擎信号；重推理留在报告页（那里用户已经在等报告，有心理预期）。
+   */
+  quickOnly?: boolean;
   initialData?: ForecastSnapshotData;
   /**
    * 当 Kronos 预测完成或实时行情更新时，通知父组件最新价格与涨跌幅。
@@ -473,6 +482,7 @@ const SHOW_INLINE_NON_TRADING_LABELS = false;
 
 export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   stockCode,
+  quickOnly = false,
   initialData,
   onPriceUpdate,
   onForecastUpdate,
@@ -734,8 +744,10 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     const myModeGen = isBackground ? ++bgGenRef.current : ++manualGenRef.current;
     const p = paramsRef.current;
     const effectivePredLen = predLen ?? p.predLen;
+    // 浏览态一律走确定性引擎（含 60s 后台刷新与手动刷新），避免撞后端 90s 推理上限
+    const effectiveFastOnly = fastOnly || quickOnly;
 
-    if (!isBackground && !fastOnly && backgroundUpgradeTimerRef.current) {
+    if (!isBackground && !effectiveFastOnly && backgroundUpgradeTimerRef.current) {
       window.clearTimeout(backgroundUpgradeTimerRef.current);
       backgroundUpgradeTimerRef.current = null;
     }
@@ -744,7 +756,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       setBgLoading(true);
     } else {
       setLoading(true);
-      setLoadingStage(fastOnly ? 'fast' : 'kronos');
+      setLoadingStage(effectiveFastOnly ? 'fast' : 'kronos');
     }
     
     // 如果是第一次后台请求出错正在重试，不清除错误提示，以保持 "正在重试" 的展示
@@ -762,7 +774,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         topP:            p.topP,
         sampleCount:     p.sampleCount,
         applyPriceLimit: p.applyPriceLimit,
-        fastOnly,
+        fastOnly: effectiveFastOnly,
         ma5Strategy: strategyRef.current ? {
           entryStatus:         strategyRef.current.entryStatus,
           entryReason:         strategyRef.current.entryReason,
@@ -790,7 +802,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         if (result.summary) {
           onForecastUpdate?.(result.summary, result.nextTradingDate);
         }
-        if (fastOnly && !isBackground) {
+        if (effectiveFastOnly && !isBackground && !quickOnly) {
           // 首屏先展示本地引擎的快速结果；Kronos 在用户已经看到内容后再静默升级。
           if (backgroundUpgradeTimerRef.current) {
             window.clearTimeout(backgroundUpgradeTimerRef.current);
@@ -845,7 +857,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         setLoadingStage(null);
       }
     }
-  }, [stockCode, onPriceUpdate, onForecastUpdate]);
+  }, [stockCode, quickOnly, onPriceUpdate, onForecastUpdate]);
 
   useEffect(() => {
     fetchPredictionRef.current = fetchPrediction;

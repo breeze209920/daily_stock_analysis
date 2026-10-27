@@ -277,6 +277,50 @@ def test_forecast_fallback_failure_preserves_error() -> None:
     assert "无法获取历史数据" in body["error"]
 
 
+def test_forecast_fast_only_skips_kronos_inference() -> None:
+    """浏览态（fast_only）不得触发 Kronos 推理，也不得进 LLM 判定。
+
+    回归：接口此前没有 fast_only 字段，前端传的 fast_only 被 Pydantic 静默忽略，
+    浏览态同样跑全量推理 + 首次模型加载，弱机器或并发分析时面板必报
+    「K 线预测超时（>90s）」。
+    """
+    if create_app is None:  # pragma: no cover
+        return
+    app = create_app()
+    client = TestClient(app)
+
+    with (
+        patch(
+            "src.services.kronos.service.forecast_service.forecast_klines",
+            side_effect=AssertionError("fast_only 不应触发 Kronos 推理"),
+        ) as infer,
+        patch(
+            "src.services.kronos.deterministic.deterministic_forecast",
+            return_value=_sample_deterministic_result(),
+        ),
+        patch(
+            "api.v1.endpoints.analysis._generate_ai_judgment",
+            side_effect=AssertionError("浏览态不应进 LLM 判定"),
+        ),
+    ):
+        resp = client.post("/api/v1/analysis/forecast", json={
+            "stock_code": "600519",
+            "lookback": 120,
+            "pred_len": 5,
+            "fast_only": True,
+        })
+    infer.assert_not_called()
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["success"] is True
+    assert body["model_type"] == "engine-v3"
+    assert body["engine_tier"] == "engine"
+    # 主动跳过 ≠ 缺依赖：不能把「Kronos 模型依赖缺失」的降级文案当结论透给用户
+    assert "Kronos 模型依赖缺失" not in (body["ai_judgment"] or "")
+    assert "浏览态" in (body["ai_judgment"] or "")
+    assert "requirements-ml" not in (body.get("degraded_reason") or "")
+
+
 @pytest.mark.network
 def test_forecast_ai_judgment_generated_via_analyzer_backend() -> None:
     """回归：AI 综合趋势判定通过 GeminiAnalyzer 后端生成（修复 create_generation_backend 缺 config 参数）。

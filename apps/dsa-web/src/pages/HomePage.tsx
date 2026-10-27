@@ -22,6 +22,7 @@ import { DashboardStateBlock } from '../components/dashboard/DashboardStateBlock
  */
 import { MarketReviewReportView } from './home/lazyHomePanels';
 import { ConsolePanelStack } from './home/ConsolePanelStack';
+import { ConsoleBrowseWorkspace } from './home/ConsoleBrowseWorkspace';
 import { prefetchT0Console } from './home/prefetchT0Console';
 import { HomeHeader } from './home/HomeHeader';
 import { MarketWeatherWidget } from './home/MarketWeatherWidget';
@@ -995,7 +996,12 @@ const HomePage: React.FC = () => {
           notificationsEnabled={pushEnabled}
           onToggleNotifications={handleToggleNotifications}
           isMarketReviewRunning={isMarketReviewRunning}
-          onTriggerMarketReview={() => void handleTriggerMarketReview()}
+          onTriggerMarketReview={() => {
+            // 用户主动复盘时明确切到 review tab：自动接管现在只在「首次就绪且无个股在看」时发生，
+            // 不放这一下，已有个股报告在屏时点复盘会没有可见反馈。
+            openConsoleTab('review');
+            void handleTriggerMarketReview();
+          }}
           activeTaskCount={activeTasks.length}
           onOpenTaskDrawer={() => setIsTaskDrawerOpen(true)}
           setupNeedsAction={setupNeedsAction}
@@ -1193,10 +1199,26 @@ const HomePage: React.FC = () => {
                 onDismiss={clearError}
               />
             ) : null}
-            {!marketReviewReport && pendingConsoleTarget && (!selectedReport || analyzingTarget) ? (
-              /* 乐观态（**只在屏幕上还没有任何报告时**用占位卡）：点了就立刻切到这只股票，
-                 报告未到 / 分析未完成都不再"没反应"。
-                 已经有一份报告在屏上时走下面那条：保持旧报告挂载、静默换入新报告——
+            {/* 中控台的去留由当前 tab 决定，而不是「是否存在大盘复盘报告」：
+                旧条件用 !marketReviewReport 兜所有个股分支，一旦拉过大盘复盘，
+                个股报告就再也渲染不出来（用户反馈「打开个股总被大盘页面顶掉、无法切换」）。 */}
+            {activeConsoleTab !== 'review' && pendingConsoleTarget && !selectedReport ? (
+              /* 首次打开一只还没有报告的个股：直接给「浏览态」中控台 —— 行情 / 凯利 / 引擎信号
+                 立刻可用，深度分析在后台跑，报告到达后自动换入（用户反馈：没分析过的个股
+                 原先只能盯着「正在分析 32%」的占位卡，中控台等于打不开）。 */
+              <div ref={consoleSectionRef} data-testid="console-section" className={CONSOLE_MAX_W}>
+                <ConsoleBrowseWorkspace
+                  stockCode={consoleStockCode}
+                  stockName={pendingConsoleTarget.name || consoleStockName}
+                  currentPrice={consoleStockPrice}
+                  changePct={consoleStockChangePct}
+                  analyzing={analyzingTarget}
+                  progress={pendingTaskProgress}
+                  message={pendingTask?.message ?? null}
+                />
+              </div>
+            ) : activeConsoleTab !== 'review' && pendingConsoleTarget && analyzingTarget ? (
+              /* 屏上已有一份别的报告、正在切到新标的：保留旧报告挂载、静默换入新报告——
                  用占位卡替掉长报告会让页面瞬间缩高（滚动被夹到页面底部），
                  这正是用户反馈的「打开个股加载好还在底部」（2026-10-16）。 */
               <div ref={consoleSectionRef} data-testid="console-section" className={CONSOLE_MAX_W}>
@@ -1248,11 +1270,11 @@ const HomePage: React.FC = () => {
                   )}
                 </div>
               </div>
-            ) : !marketReviewReport && isLoadingReport && !selectedReport ? (
+            ) : activeConsoleTab !== 'review' && isLoadingReport && !selectedReport ? (
               <div className="flex h-full flex-col items-center justify-center">
                 <DashboardStateBlock title={t('home.loadingReport')} loading />
               </div>
-            ) : !marketReviewReport && selectedReport ? (
+            ) : activeConsoleTab !== 'review' && selectedReport ? (
               <Suspense fallback={<HomePanelSkeleton minHeight={320} />}>
                 <SelectedReportWorkspace
                   selectedReport={selectedReport}
@@ -1293,7 +1315,7 @@ const HomePage: React.FC = () => {
                   t={t}
                 />
               </Suspense>
-            ) : !marketReviewReport ? (
+            ) : activeConsoleTab !== 'review' ? (
               <div className="flex flex-col h-full items-center justify-center gap-8 pb-8">
                 <EmptyState
                   title={t('home.startAnalysisTitle')}

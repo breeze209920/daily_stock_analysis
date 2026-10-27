@@ -235,6 +235,13 @@ class ForecastRequest(BaseModel):
         True,
         description="是否对A股预测结果应用涨跌停限制（按板块自适应：主板 ±10% / 创业板·科创板 ±20% / 北交所 ±30% / 主板 ST ±5%）",
     )
+    fast_only: bool = Field(
+        False,
+        description=(
+            "只跑本系统确定性引擎（Tier 2/3），不做 Kronos 推理与模型加载。"
+            "前端浏览态面板用它换秒级结果；默认 false 走完整 Kronos 链路。"
+        ),
+    )
     ma5_strategy: Optional[Dict[str, Any]] = Field(
         None,
         description=(

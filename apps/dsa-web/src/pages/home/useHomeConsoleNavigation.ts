@@ -82,11 +82,26 @@ export function useHomeConsoleNavigation({
     [],
   );
 
+  // 大盘复盘只在「首次就绪且用户还没在看具体标的」时接管中控台。
+  // 原写法只要 marketReviewReport / marketReviewPayload 存在就强制切到 review，
+  // 而这两个状态每次轮询刷新都可能换引用，于是用户刚打开的个股中控台会被大盘页反复顶掉。
+  const hasMarketReview = Boolean(marketReviewReport || marketReviewPayload);
+  // 初值为 false：首次挂载时就已有复盘报告同样算「刚到达」，否则冷启动看不到复盘。
+  const previousHasMarketReviewRef = useRef(false);
   useEffect(() => {
-    if (marketReviewReport || marketReviewPayload) {
-      setActiveConsoleTab('review');
-    }
-  }, [marketReviewPayload, marketReviewReport]);
+    const justArrived = hasMarketReview && !previousHasMarketReviewRef.current;
+    previousHasMarketReviewRef.current = hasMarketReview;
+    if (!justArrived) return;
+    if (consoleTarget || selectedReport) return;
+    setActiveConsoleTab('review');
+  }, [consoleTarget, hasMarketReview, selectedReport]);
+
+  // 打开个股 / 选中历史报告时，中控台必须能看到它：停在 review tab 就切回默认 tab。
+  // （review tab 下所有个股/报告分支都不渲染，这正是「无法切换」的来源。）
+  useEffect(() => {
+    if (!consoleTarget && !selectedReport) return;
+    setActiveConsoleTab((current) => (current === 'review' ? DEFAULT_CONSOLE_TAB : current));
+  }, [consoleTarget, selectedReport]);
 
   const scrollDashboardTo = useCallback((top: number, behavior: ScrollBehavior) => {
     const scrollContainer = dashboardScrollRef.current;
