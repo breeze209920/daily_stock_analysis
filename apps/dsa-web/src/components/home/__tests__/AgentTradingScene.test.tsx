@@ -14,6 +14,34 @@ vi.mock('../../../api/kline', () => ({
   },
 }));
 
+// 自动验收状态区同样不触网：返回两模块全绿的稳定替身。
+vi.mock('../../../api/acceptance', () => ({
+  acceptanceApi: {
+    getStatus: vi.fn().mockResolvedValue({
+      modules: [
+        {
+          module: 'market_ledger', label: '全市场台账', status: 'ok',
+          checkedAt: '2026-10-28T20:00:00', summary: '10 项：10 通过 / 0 告警 / 0 未通过',
+          passed: 10, warn: 0, fail: 0, total: 10, checks: [], metrics: {}, running: false,
+          lastRunAt: null, lastRunId: null, repairs: [],
+        },
+        {
+          module: 'next_day_prediction', label: '下一交易日预测', status: 'ok',
+          checkedAt: '2026-10-28T20:00:00', summary: '10 项：10 通过 / 0 告警 / 0 未通过',
+          passed: 10, warn: 0, fail: 0, total: 10, checks: [], metrics: {}, running: false,
+          lastRunAt: null, lastRunId: null, repairs: [],
+        },
+      ],
+      running: [],
+      scheduler: { startedAt: '2026-10-28T09:00:00', tickSeconds: 600, alive: true, enabled: true },
+      auditDir: 'data/acceptance',
+      checkedAt: '2026-10-28T20:00:00',
+    }),
+    run: vi.fn().mockResolvedValue({ module: 'all', started: [] }),
+    getAudit: vi.fn().mockResolvedValue([]),
+  },
+}));
+
 /**
  * Agent 链路的测试替身：10 个单元全部正常，共识偏多。
  * 用 `vi.hoisted` 共享同一份数据，便于单测里临时改成「总开关关闭」。

@@ -284,6 +284,15 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+def ensure_schema() -> None:
+    """确保台账库与表结构就绪（只建库建表，不写预测行）。
+
+    供「模块自动验收」的自动修复调用：库文件被误删、老库缺列时，无需人工介入即可恢复。
+    """
+    conn = _connect()
+    conn.close()
+
+
 def _iso_day(value: Any) -> Optional[str]:
     if value is None:
         return None
