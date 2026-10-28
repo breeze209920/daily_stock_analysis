@@ -140,25 +140,25 @@ export interface PlaybookHistoryItem {
 export const playbookApi = {
   /** 获取今日作战指引 */
   getToday: async (): Promise<PlaybookData> => {
-    const res = await api.get('/playbook/today');
+    const res = await api.get('/api/v1/playbook/today');
     return res.data?.data || res.data;
   },
 
   /** 获取指定日期作战指引 */
   getByDate: async (dateStr: string): Promise<PlaybookData> => {
-    const res = await api.get(`/playbook/date/${dateStr}`);
+    const res = await api.get(`/api/v1/playbook/date/${dateStr}`);
     return res.data?.data || res.data;
   },
 
   /** 获取历史作战指引列表 */
   getHistory: async (limit = 15): Promise<PlaybookHistoryItem[]> => {
-    const res = await api.get(`/playbook/history?limit=${limit}`);
+    const res = await api.get(`/api/v1/playbook/history?limit=${limit}`);
     return res.data?.data || res.data;
   },
 
   /** 手动触发/重跑分析 */
   runPhase: async (phase = 'all', sendNotification = false): Promise<any> => {
-    const res = await api.post('/playbook/run', { phase, send_notification: sendNotification });
+    const res = await api.post('/api/v1/playbook/run', { phase, send_notification: sendNotification });
     return res.data?.data || res.data;
   },
 };
