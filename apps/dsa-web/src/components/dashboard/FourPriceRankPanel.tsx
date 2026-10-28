@@ -128,6 +128,16 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
   );
 
   /**
+   * 台账不可用的语义码 → 文案：把「还没生成」和「真的读坏了」分开。
+   * 否则首次部署、批次尚未落库时，用户会把正常等待误判成系统故障。
+   */
+  const ledgerErrorMessage = data?.errorCode === 'ledger_missing'
+    ? '台账尚未生成（首个批次写入后自动出现），稍后自动刷新（不影响其它模块）'
+    : data?.errorCode === 'ledger_unreadable' || data?.errorCode === 'ledger_corrupt'
+      ? '台账暂时不可读（文件被占用或损坏），稍后自动重试（不影响其它模块）'
+      : '台账读取失败，稍后自动重试（不影响其它模块）';
+
+  /**
    * 双口径预取：首屏回来后再把另一种口径取进**同一个 SWR 缓存**。
    *
    * 为什么不在切换时才请求：切换口径是高频交互（每天看榜都会来回切），
@@ -549,7 +559,7 @@ export const FourPriceRankPanel: React.FC<FourPriceRankPanelProps> = ({
 
       {error || data?.error ? (
         <div className="mt-2 rounded-md border border-danger/30 bg-danger/5 px-2 py-1.5 text-[10px] text-danger">
-          台账读取失败，稍后自动重试（不影响其它模块）
+          {ledgerErrorMessage}
         </div>
       ) : isLoading && !hasRows ? (
         <div className="mt-2 px-2 py-3 text-center text-[10px] text-muted-text">正在读取生产台账…</div>

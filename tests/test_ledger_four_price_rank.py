@@ -111,9 +111,22 @@ def test_rank_limit_and_explicit_target_date(ledger):
 
 
 def test_rank_fails_open_when_ledger_missing(monkeypatch, tmp_path):
+    """库文件不存在 → 失败降级，且语义码必须是「尚未生成」而不是笼统的读取失败。"""
     monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "missing.db"))
     out = rank_mod.rank()
     assert out["cohort_size"] == 0 and out["gainers"] == [] and "error" in out
+    assert out["error_code"] == rank_mod.LEDGER_MISSING
+    assert rank_mod._classify_ledger_error(FileNotFoundError("x")) == rank_mod.LEDGER_MISSING
+
+
+def test_rank_reports_missing_when_schema_not_initialized(monkeypatch, tmp_path):
+    """文件在但表还没建（空库）→ 同样属于「尚未生成」，不能落到读取失败。"""
+    empty = tmp_path / "empty.db"
+    sqlite3.connect(empty).close()
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(empty))
+    out = rank_mod.rank()
+    assert out["error_code"] == rank_mod.LEDGER_MISSING
+    assert out["cohort_size"] == 0
 
 
 def test_export_rows_returns_full_cohort_with_board_caliber(ledger):
@@ -136,6 +149,17 @@ def test_export_rows_fails_open_when_ledger_missing(monkeypatch, tmp_path):
     monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(tmp_path / "missing.db"))
     out = rank_mod.export_rows()
     assert out["cohort_size"] == 0 and out["rows"] == [] and "error" in out
+    assert out["error_code"] == rank_mod.LEDGER_MISSING
+
+
+def test_rank_reports_corrupt_ledger(monkeypatch, tmp_path):
+    """文件损坏 → 必须与「尚未生成」区分开，前端才能提示排查而不是等自动刷新。"""
+    bad = tmp_path / "corrupt.db"
+    bad.write_bytes(b"this is definitely not a sqlite database")
+    monkeypatch.setenv("KRONOS_NEXT_DAY_LEDGER_PATH", str(bad))
+    out = rank_mod.rank()
+    assert out["error_code"] == rank_mod.LEDGER_CORRUPT
+    assert out["cohort_size"] == 0
 
 
 def test_render_csv_covers_every_exported_row(ledger):

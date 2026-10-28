@@ -61,8 +61,9 @@ const settle = async <T,>(
 /**
  * 首屏引导只请求一次时，链路抖动会直接把页面钉在「正在连接数据服务」骨架屏
  * （2026-10-27 线上首页超时即为此类）。非静默引导失败后按退避重试，仍失败才报错。
+ * 2026-10-28 跨境链路口径：重试窗口从 ~1.4s 扩到 ~6s，覆盖一次 API 重启/链路抖动。
  */
-const BOOTSTRAP_RETRY_DELAYS_MS = [400, 1000];
+const BOOTSTRAP_RETRY_DELAYS_MS = [500, 1500, 4000];
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
   window.setTimeout(resolve, ms);

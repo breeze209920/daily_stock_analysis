@@ -98,6 +98,42 @@ def _connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
+#: 台账不可用时的语义码：调用方据此区分「还没生成」/「文件坏了」/「读不动」，
+#: 而不是只能看到 SQLite 统一抛出的 `unable to open database file`。
+LEDGER_MISSING = "ledger_missing"
+LEDGER_CORRUPT = "ledger_corrupt"
+LEDGER_UNREADABLE = "ledger_unreadable"
+LEDGER_QUERY_FAILED = "ledger_query_failed"
+
+
+def _open_ledger(path: Path) -> sqlite3.Connection:
+    """只读打开台账，先把「文件不存在」与「打开了但读不动」区分开。
+
+    SQLite 对文件缺失、目录无权限、WAL 侧文件打不开一律报
+    `unable to open database file`，上游无法判断该等首个批次落库，还是该查权限。
+    存在性预检后，前者抛 `FileNotFoundError`（语义码 ``ledger_missing``），
+    后者仍走原始 ``OperationalError``。
+    """
+    if not path.exists():
+        raise FileNotFoundError(f"台账库不存在: {path}")
+    return _connect(path)
+
+
+def _classify_ledger_error(exc: Exception) -> str:
+    """把只读失败的异常归一成语义码，便于前端给出不同文案、便于日志聚合。"""
+    if isinstance(exc, FileNotFoundError):
+        return LEDGER_MISSING
+    if isinstance(exc, sqlite3.DatabaseError):
+        text = str(exc).lower()
+        if "no such table" in text:
+            return LEDGER_MISSING          # 文件在但结构未初始化（空库 / 老库）
+        if "not a database" in text or "malformed" in text:
+            return LEDGER_CORRUPT
+        if "unable to open database file" in text or "readonly database" in text:
+            return LEDGER_UNREADABLE
+    return LEDGER_QUERY_FAILED
+
+
 def _row_to_item(row: sqlite3.Row) -> Dict[str, Any]:
     anchor = float(row["anchor_close"] or 0.0)
     pred_close = float(row["pred_close"] or 0.0)
@@ -634,7 +670,7 @@ def _load_snapshot(
     if hit is not None:
         return hit
 
-    conn = _connect(path)
+    conn = _open_ledger(path)
     try:
         rows = _load_usable_rows(conn, target_date, tier_filter)
         excluded_fallback = _count_fallback_rows(conn, target_date)
@@ -691,7 +727,7 @@ def rank(
     tier_filter = _normalize_tier(tier)
     path = _ledger_path()
     try:
-        conn = _connect(path)
+        conn = _open_ledger(path)
         try:
             target_date = _resolve_target_date(conn, target_date)
         finally:
@@ -706,9 +742,11 @@ def rank(
                                                "detail": "台账里没有任何目标日"}]}}
         snapshot = _load_snapshot(path, target_date, tier_filter)
     except Exception as exc:  # noqa: BLE001 - 只读失败不抛给前端
-        logger.warning("[four-price-rank] 读取台账失败: %s", exc)
+        error_code = _classify_ledger_error(exc)
+        logger.warning("[four-price-rank] 读取台账失败(%s): %s", error_code, exc)
         return {"target_date": target_date, "cohort_size": 0, "gainers": [], "losers": [],
-                "error": str(exc), "tier": tier_filter, "excluded_fallback": 0,
+                "error": str(exc), "error_code": error_code, "tier": tier_filter,
+                "excluded_fallback": 0,
                 "self_check": {"status": "fail", "checked_at": _now().isoformat(timespec="seconds"),
                                "summary": "台账读取失败，自检未执行", "cohort_size": 0, "raw_rows": 0,
                                "usable_rows": 0, "prev_target_date": None, "prev_cohort_size": None,
@@ -773,7 +811,7 @@ def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[st
     tier_filter = _normalize_tier(tier)
     path = _ledger_path()
     try:
-        conn = _connect(path)
+        conn = _open_ledger(path)
         try:
             resolved = _resolve_target_date(conn, target_date)
         finally:
@@ -785,9 +823,11 @@ def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[st
         snapshot = _load_snapshot(path, resolved, tier_filter)
         items = list(snapshot["items"])
     except Exception as exc:  # noqa: BLE001 - 只读失败不抛给调用方
-        logger.warning("[four-price-rank] 导出读取台账失败: %s", exc)
+        error_code = _classify_ledger_error(exc)
+        logger.warning("[four-price-rank] 导出读取台账失败(%s): %s", error_code, exc)
         return {"target_date": target_date, "cohort_size": 0, "as_of": None, "rows": [],
-                "error": str(exc), "caliber": "台账读取失败", "tier": tier_filter}
+                "error": str(exc), "error_code": error_code, "caliber": "台账读取失败",
+                "tier": tier_filter}
 
     items.sort(key=lambda it: it["expected_pct"] if it["expected_pct"] is not None else 0.0,
                reverse=True)

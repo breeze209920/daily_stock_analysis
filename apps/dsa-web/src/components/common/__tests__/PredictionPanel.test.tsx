@@ -810,14 +810,15 @@ describe('PredictionPanel', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(60000);
       });
+      // 后台重连退避为 3s / 8s / 15s（覆盖跨境链路抖动），按实际窗口推进
       await act(async () => {
         await vi.advanceTimersByTimeAsync(3000);
       });
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(3000);
+        await vi.advanceTimersByTimeAsync(8000);
       });
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(3000);
+        await vi.advanceTimersByTimeAsync(15000);
       });
       expect(screen.getByText('connection lost')).toBeInTheDocument();
       // 后台刷新失败仅面板内提示，不弹全局网络异常弹窗（避免「一直跳出」打扰）

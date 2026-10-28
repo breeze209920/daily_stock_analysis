@@ -22,6 +22,8 @@ import pytest
 import starlette.testclient
 from anyio._backends import _asyncio
 
+import src.logging_config as logging_config
+
 os.environ.setdefault("DSA_DISABLE_STARTUP_CLEANUP", "1")
 # API contract tests exercise routes without a platform browser session by
 # default. Keep the multi-user gate off inside pytest; platform-auth tests
@@ -54,6 +56,46 @@ if "ENV_FILE" not in os.environ:
 # system_config 校验读到根 .env 的 fallback 清单后报 unknown_model）。
 # 测试进程不需要 litellm proxy 的 .env 自动加载，显式切到 PRODUCTION 关闭它。
 os.environ["LITELLM_MODE"] = "PRODUCTION"
+
+# ─── 测试日志隔离 ──────────────────────────────────────────────────────────
+# `server.py` 在导入期就调用 `setup_logging(log_prefix="api_server")`，默认写到仓库的
+# logs/api_server_<date>.log；而 `tests/test_screening_and_reconciliation.py` 会
+# `from server import app`。结果是：pytest 里被测代码的正常 WARNING（例如「台账缺失」
+# 的失败降级用例）会和同时在跑的 API 服务混写进同一份线上日志，被误判成线上事故
+# （2026-10-28 实测：日志里 4 条「台账读取失败」全部来自测试）。
+# 这里在收集期（早于任何测试模块 import）把 setup_logging 的**默认** log_dir 重定向到
+# 临时目录；显式传 log_dir 的调用（tests/test_logging_config.py 用 tmp_path）保持原样。
+_TEST_LOG_DIR = tempfile.mkdtemp(prefix="dsa_pytest_logs_")
+_original_setup_logging = logging_config.setup_logging
+
+
+def _isolated_setup_logging(*args: Any, **kwargs: Any) -> None:
+    if len(args) < 2 and "log_dir" not in kwargs:
+        kwargs["log_dir"] = _TEST_LOG_DIR
+    _original_setup_logging(*args, **kwargs)
+
+
+logging_config.setup_logging = _isolated_setup_logging
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """会话结束后关闭临时日志文件并删掉目录，避免测试日志残留。
+
+    只关闭指向 ``_TEST_LOG_DIR`` 的文件 handler，不动控制台 handler：直接
+    ``logging.shutdown()`` 会让进程退出阶段（如 storage 引擎清理）的日志打到已关闭的流上，
+    产生 "--- Logging error ---" 噪音。
+    """
+    import logging
+    import shutil
+
+    del session, exitstatus
+    root_logger = logging.getLogger()
+    for handler in list(root_logger.handlers):
+        base = getattr(handler, "baseFilename", None)
+        if isinstance(base, str) and base.startswith(_TEST_LOG_DIR):
+            root_logger.removeHandler(handler)
+            handler.close()
+    shutil.rmtree(_TEST_LOG_DIR, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

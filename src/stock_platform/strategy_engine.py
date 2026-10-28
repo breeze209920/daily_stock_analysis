@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import multiprocessing
 import types
 from dataclasses import dataclass
@@ -11,6 +12,60 @@ from typing import Any, Optional
 
 class StrategyExecutionError(RuntimeError):
     pass
+
+
+# 进程隔离 + 超时只能防死循环，不能防 ``().__class__.__base__.__subclasses__()``
+# 这类属性链逃逸，因此在编译前必须先做 AST 白名单校验。
+_FORBIDDEN_ATTRIBUTES = {"format", "format_map"}
+_FORBIDDEN_CALL_NAMES = {
+    "compile",
+    "delattr",
+    "eval",
+    "exec",
+    "globals",
+    "input",
+    "locals",
+    "memoryview",
+    "open",
+    "setattr",
+    "type",
+    "vars",
+    "__import__",
+}
+
+
+def _validate_strategy_code(code: str) -> None:
+    """拒绝一切可能逃出沙箱的语法结构（导入、dunder 访问、格式化取属性）。"""
+    try:
+        tree = ast.parse(code, filename="<strategy>", mode="exec")
+    except SyntaxError as exc:
+        raise StrategyExecutionError(f"Strategy syntax error: {exc.msg}") from exc
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            raise StrategyExecutionError("Strategy code must not import modules")
+        if isinstance(node, (ast.Global, ast.Nonlocal)):
+            raise StrategyExecutionError("Strategy code must not use global/nonlocal")
+        if isinstance(node, ast.Name) and node.id.startswith("__"):
+            raise StrategyExecutionError(f"Strategy code must not access {node.id}")
+        if isinstance(node, ast.Attribute):
+            if node.attr.startswith("_") or node.attr in _FORBIDDEN_ATTRIBUTES:
+                raise StrategyExecutionError(
+                    f"Strategy code must not access attribute {node.attr}"
+                )
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id in _FORBIDDEN_CALL_NAMES:
+                raise StrategyExecutionError(f"Strategy code must not call {node.func.id}")
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if "__" in node.value:
+                raise StrategyExecutionError("Strategy code must not contain dunder strings")
+
+
+def _safe_getattr(obj: Any, name: str, *default: Any) -> Any:
+    """受限 getattr：只允许读取公开属性，堵住 getattr(x, "__class__") 的绕过。"""
+    if not isinstance(name, str) or name.startswith("_") or name in _FORBIDDEN_ATTRIBUTES:
+        raise StrategyExecutionError(f"Strategy code must not access attribute {name}")
+    return getattr(obj, name, *default)
 
 
 @dataclass(frozen=True)
@@ -28,6 +83,8 @@ class StrategyEvaluationSession:
     def __init__(self, *, code: str, timeout_seconds: float = 5.0):
         self.code = code
         self.timeout_seconds = max(0.1, float(timeout_seconds))
+        # 先在父进程校验，非法代码不必拉起子进程
+        _validate_strategy_code(code)
         context = multiprocessing.get_context("spawn")
         parent_connection, child_connection = context.Pipe()
         self._connection = parent_connection
@@ -125,7 +182,7 @@ def _load_strategy_namespace(code: str) -> dict[str, Any]:
         "dict": dict,
         "enumerate": enumerate,
         "float": float,
-        "getattr": getattr,
+        "getattr": _safe_getattr,
         "int": int,
         "len": len,
         "list": list,
@@ -145,6 +202,7 @@ def _load_strategy_namespace(code: str) -> dict[str, Any]:
         "RuntimeError": RuntimeError,
     }
     namespace: dict[str, Any] = {"__builtins__": safe_builtins}
+    _validate_strategy_code(code)
     compiled = compile(code, "<strategy>", "exec")
     exec(compiled, namespace, namespace)
     return namespace

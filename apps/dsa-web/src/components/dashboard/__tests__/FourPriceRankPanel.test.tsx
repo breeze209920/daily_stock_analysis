@@ -109,6 +109,36 @@ describe('FourPriceRankPanel（四价强弱榜）', () => {
     expect(screen.getByTestId('four-price-rank-panel').textContent).toContain('兜底');
   });
 
+  it('台账尚未生成：文案区分于「读取失败」，不把正常等待说成故障', async () => {
+    getFourPriceRankMock.mockResolvedValue(
+      payload({
+        cohortSize: 0, gainers: [], losers: [],
+        error: '台账库不存在: data/kronos_next_day_ledger.db',
+        errorCode: 'ledger_missing',
+      }),
+    );
+
+    renderPanel();
+
+    expect(await screen.findByText(/台账尚未生成/)).toBeTruthy();
+    expect(screen.queryByText(/台账读取失败，稍后自动重试/)).toBeNull();
+  });
+
+  it('台账不可读：文案指向文件占用/损坏，而不是「尚未生成」', async () => {
+    getFourPriceRankMock.mockResolvedValue(
+      payload({
+        cohortSize: 0, gainers: [], losers: [],
+        error: 'unable to open database file',
+        errorCode: 'ledger_unreadable',
+      }),
+    );
+
+    renderPanel();
+
+    expect(await screen.findByText(/台账暂时不可读/)).toBeTruthy();
+    expect(screen.queryByText(/台账尚未生成/)).toBeNull();
+  });
+
   it('导出全量：给出 CSV 下载链接（带目标日），口径与榜单同源', async () => {
     getFourPriceRankMock.mockResolvedValue(payload());
 

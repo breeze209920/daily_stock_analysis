@@ -596,6 +596,10 @@ const ENABLE_ENGINE_SIGNAL_CHIP = false;
 // 采用开关而非删除以保留回滚能力；置 true 即可恢复「下一交易日建议」主徽标与「短线动作」卡标注。
 const SHOW_INLINE_NON_TRADING_LABELS = false;
 
+// 后台刷新失败后的重试退避（跨境弱网下瞬时丢包常见，3s 固定间隔容易连败三轮）：
+// 3s → 8s → 15s，总窗口约 26s，覆盖一次链路抖动或 API 重启冷启动。
+const BACKGROUND_RETRY_DELAYS_MS = [3000, 8000, 15000];
+
 export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   stockCode,
   quickOnly = false,
@@ -961,7 +965,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
           if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
           retryTimerRef.current = window.setTimeout(
             () => void fetchPredictionRef.current(predLen, true, retryCount + 1),
-            3000,
+            BACKGROUND_RETRY_DELAYS_MS[retryCount] ?? BACKGROUND_RETRY_DELAYS_MS[BACKGROUND_RETRY_DELAYS_MS.length - 1],
           );
           return;
         }
@@ -979,7 +983,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
         retryTimerRef.current = window.setTimeout(
           () => void fetchPredictionRef.current(predLen, true, retryCount + 1),
-          3000,
+          BACKGROUND_RETRY_DELAYS_MS[retryCount] ?? BACKGROUND_RETRY_DELAYS_MS[BACKGROUND_RETRY_DELAYS_MS.length - 1],
         );
         return;
       }

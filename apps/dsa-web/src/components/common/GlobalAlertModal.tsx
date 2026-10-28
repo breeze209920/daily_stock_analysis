@@ -106,56 +106,71 @@ export const GlobalAlertModal: React.FC = () => {
       break;
   }
 
+  const card = (
+    <div
+      className="relative w-full max-w-sm rounded-xl border border-border/70 bg-elevated p-6 shadow-2xl animate-in fade-in zoom-in duration-200"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        onClick={hideAlert}
+        className="absolute right-4 top-4 rounded-md p-1 text-secondary-text hover:bg-hover hover:text-foreground transition-colors"
+        aria-label="关闭"
+      >
+        <X className="h-4 w-4" />
+      </button>
+
+      <div className="flex flex-col items-center text-center">
+        <div className="mb-4 rounded-full bg-hover p-3">
+          {icon}
+        </div>
+        <h3 className="mb-2 text-lg font-medium text-foreground">{title}</h3>
+        <p className="text-sm text-secondary-text mb-6 leading-relaxed">
+          {message}
+        </p>
+
+        <button
+          type="button"
+          onClick={onAction}
+          className={`w-full rounded-lg px-4 py-2.5 text-sm font-medium text-foreground transition-colors shadow-lg ${
+            alertType === 'network_error' ? 'bg-red-500/80 hover:bg-red-500 shadow-red-500/20' :
+            alertType === 'gateway_error' ? 'bg-orange-500/80 hover:bg-orange-500 shadow-orange-500/20' :
+            alertType === 'payment_required' ? 'bg-purple-500/80 hover:bg-purple-500 shadow-purple-500/20' :
+            'bg-cyan/80 hover:bg-cyan shadow-cyan/20'
+          }`}
+        >
+          {actionText}
+        </button>
+
+        {(alertType === 'network_error' || alertType === 'gateway_error') && (
+          <button
+            type="button"
+            onClick={hideAlert}
+            className="mt-2 w-full rounded-lg px-4 py-2 text-xs text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
+          >
+            稍后再说
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  // 网络异常不改用全屏遮罩：跨境弱网下单次抖动很常见，用阻塞式弹窗会打断正在进行的
+  // 浏览与输入。这里只挂右下角浮层提示，任意请求成功或重试成功都会自动关闭。
+  if (alertType === 'network_error') {
+    return createPortal(
+      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[100] flex justify-end px-4 sm:inset-x-auto sm:right-4 sm:px-0">
+        <div className="pointer-events-auto w-full max-w-sm">{card}</div>
+      </div>,
+      document.body,
+    );
+  }
+
   const dialog = (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm transition-all"
       onClick={hideAlert}
     >
-      <div
-        className="relative mx-4 w-full max-w-sm rounded-xl border border-border/70 bg-elevated p-6 shadow-2xl animate-in fade-in zoom-in duration-200"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <button
-          onClick={hideAlert}
-          className="absolute right-4 top-4 rounded-md p-1 text-secondary-text hover:bg-hover hover:text-foreground transition-colors"
-          aria-label="关闭"
-        >
-          <X className="h-4 w-4" />
-        </button>
-
-        <div className="flex flex-col items-center text-center">
-          <div className="mb-4 rounded-full bg-hover p-3">
-            {icon}
-          </div>
-          <h3 className="mb-2 text-lg font-medium text-foreground">{title}</h3>
-          <p className="text-sm text-secondary-text mb-6 leading-relaxed">
-            {message}
-          </p>
-          
-          <button
-            type="button"
-            onClick={onAction}
-            className={`w-full rounded-lg px-4 py-2.5 text-sm font-medium text-foreground transition-colors shadow-lg ${
-              alertType === 'network_error' ? 'bg-red-500/80 hover:bg-red-500 shadow-red-500/20' :
-              alertType === 'gateway_error' ? 'bg-orange-500/80 hover:bg-orange-500 shadow-orange-500/20' :
-              alertType === 'payment_required' ? 'bg-purple-500/80 hover:bg-purple-500 shadow-purple-500/20' :
-              'bg-cyan/80 hover:bg-cyan shadow-cyan/20'
-            }`}
-          >
-            {actionText}
-          </button>
-
-          {(alertType === 'network_error' || alertType === 'gateway_error') && (
-            <button
-              type="button"
-              onClick={hideAlert}
-              className="mt-2 w-full rounded-lg px-4 py-2 text-xs text-secondary-text transition-colors hover:bg-hover hover:text-foreground"
-            >
-              稍后再说
-            </button>
-          )}
-        </div>
-      </div>
+      <div className="mx-4 w-full max-w-sm">{card}</div>
     </div>
   );
 

@@ -150,11 +150,16 @@ export const analysisApi = {
 
     // 首次模型加载通常 10–30s。后端硬上限 90s，前端留 10s 缓冲；
     // 避免异常任务让“Kronos 推理中”持续数分钟，始终给用户明确的失败与重试出口。
+    // 预测属于只读计算，连接类网络故障允许拦截器自动重试；超时仍不重试，避免重复推理。
     const FORECAST_TIMEOUT_MS = 100_000;
     const response = await apiClient.post<Record<string, unknown>>(
       '/api/v1/analysis/forecast',
       requestData,
-      { timeout: FORECAST_TIMEOUT_MS, ...(options?.silent ? { silent: true } : {}) },
+      {
+        timeout: FORECAST_TIMEOUT_MS,
+        retryOnNetworkError: true,
+        ...(options?.silent ? { silent: true } : {}),
+      },
     );
 
     return toCamelCase<ForecastResponse>(response.data);

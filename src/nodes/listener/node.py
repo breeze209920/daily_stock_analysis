@@ -298,7 +298,8 @@ class ListenerNode(BaseNode):
         self.logger.info(f"Fetching limit prices for {today}...")
 
         try:
-            limit_data = await data_source_manager.get_stk_limit(trade_date=today)
+            # get_stk_limit 的契约是 (data, source)，直接迭代会把 list/source 当成元素
+            limit_data, limit_source = await data_source_manager.get_stk_limit(trade_date=today)
 
             if limit_data:
                 original_count = len(limit_data)
@@ -339,10 +340,11 @@ class ListenerNode(BaseNode):
                 self._last_limit_fetch_date = today
                 self.logger.info(
                     f"Loaded {len(self._limit_stocks)} limit prices "
-                    f"(original={original_count}, filtered_not_in_db={filtered_count}, st={st_count})"
+                    f"(source={limit_source}, original={original_count}, "
+                    f"filtered_not_in_db={filtered_count}, st={st_count})"
                 )
             else:
-                self.logger.warning("No limit price data returned")
+                self.logger.warning(f"No limit price data returned (source={limit_source})")
 
         except Exception as e:
             self.logger.error(f"Failed to fetch limit prices: {e}")

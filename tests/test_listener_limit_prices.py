@@ -49,7 +49,7 @@ def test_dirty_payload_keeps_valid_rows_and_does_not_raise():
         {"ts_code": "600519.SH", "up_limit": 1800.0},
     ]
 
-    with patch(_PATCH_TARGET, new=AsyncMock(return_value=payload)):
+    with patch(_PATCH_TARGET, new=AsyncMock(return_value=(payload, "sina"))):
         _run(node)
 
     assert set(node._limit_stocks) == {"000001.SZ", "600519.SH"}
@@ -59,7 +59,7 @@ def test_dirty_payload_keeps_valid_rows_and_does_not_raise():
 def test_all_none_payload_is_treated_as_empty():
     node = _make_node({"000001.SZ": {"name": "平安银行"}})
 
-    with patch(_PATCH_TARGET, new=AsyncMock(return_value=[None, None])):
+    with patch(_PATCH_TARGET, new=AsyncMock(return_value=([None, None], "sina"))):
         _run(node)
 
     assert node._limit_stocks == {}
@@ -68,7 +68,24 @@ def test_all_none_payload_is_treated_as_empty():
 def test_st_stock_is_still_filtered():
     node = _make_node({"000001.SZ": {"name": "ST平安"}})
 
-    with patch(_PATCH_TARGET, new=AsyncMock(return_value=[{"ts_code": "000001.SZ"}])):
+    with patch(
+        _PATCH_TARGET,
+        new=AsyncMock(return_value=([{"ts_code": "000001.SZ"}], "sina")),
+    ):
         _run(node)
 
     assert node._limit_stocks == {}
+
+
+def test_source_is_unpacked_from_tuple_contract():
+    """get_stk_limit 返回 (data, source)，回归：裸 list mock 会掩盖契约错误。"""
+    node = _make_node({"000001.SZ": {"name": "平安银行"}})
+
+    with patch(
+        _PATCH_TARGET,
+        new=AsyncMock(return_value=([{"ts_code": "000001.SZ", "up_limit": 11.0}], "tushare")),
+    ):
+        _run(node)
+
+    assert set(node._limit_stocks) == {"000001.SZ"}
+    assert node._last_limit_fetch_date is not None

@@ -43,7 +43,7 @@ describe('GlobalAlertModal', () => {
   });
 
   it('hides alert on close button and backdrop click', () => {
-    const state = mockStore({ alertType: 'network_error' });
+    const state = mockStore({ alertType: 'token_expired' });
     render(<GlobalAlertModal />);
 
     fireEvent.click(screen.getByLabelText('关闭'));
@@ -52,6 +52,16 @@ describe('GlobalAlertModal', () => {
     const backdrop = document.body.querySelector('.fixed.inset-0');
     fireEvent.click(backdrop as HTMLElement);
     expect(state.hideAlert).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders network errors as a non-blocking toast without a backdrop', () => {
+    mockStore({ alertType: 'network_error' });
+    render(<GlobalAlertModal />);
+
+    // 弱网抖动不应再用全屏遮罩打断浏览
+    expect(document.body.querySelector('.fixed.inset-0')).toBeNull();
+    expect(document.body.querySelector('.pointer-events-none.fixed.bottom-4')).not.toBeNull();
+    expect(screen.getByText('网络连接异常')).toBeInTheDocument();
   });
 
   it('runs retry callback for network errors', () => {

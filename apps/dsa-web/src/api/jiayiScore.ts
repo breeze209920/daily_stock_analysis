@@ -145,6 +145,12 @@ export interface FourPriceRank {
   losers: FourPriceRankItem[];
   caliber?: string;
   error?: string;
+  /**
+   * 台账不可用的语义码：ledger_missing（尚未生成/结构未初始化）、
+   * ledger_corrupt（文件损坏）、ledger_unreadable（打不开）、ledger_query_failed（读失败）。
+   * 缺失时按通用「读取失败」处理。
+   */
+  errorCode?: string;
   /** 样本 / 台账自检结果 */
   selfCheck?: FourPriceSelfCheck | null;
 }

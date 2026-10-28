@@ -132,11 +132,11 @@ describe('apiClient interceptors', () => {
         () => undefined,
         (e: unknown) => e,
       );
-      // 两次自动重试的间隔：600ms + 1600ms
-      await vi.advanceTimersByTimeAsync(600 + 1600);
+      // 三次自动重试的间隔：800ms + 2500ms + 6000ms
+      await vi.advanceTimersByTimeAsync(800 + 2500 + 6000);
       const finalError = await rejection;
       expect(finalError).toBeDefined();
-      expect(requestMock).toHaveBeenCalledTimes(2);
+      expect(requestMock).toHaveBeenCalledTimes(3);
       expect(showAlertMock).toHaveBeenCalledWith('network_error', expect.any(Function), expect.any(String));
     } finally {
       vi.useRealTimers();
@@ -156,11 +156,11 @@ describe('apiClient interceptors', () => {
         () => undefined,
         (e: unknown) => e,
       );
-      // 网络切换使用更长的重试间隔：1500ms + 3500ms
-      await vi.advanceTimersByTimeAsync(1500 + 3500);
+      // 网络切换使用更长的重试间隔：1500ms + 3500ms + 7000ms
+      await vi.advanceTimersByTimeAsync(1500 + 3500 + 7000);
       const finalError = await rejection;
       expect(finalError).toBeDefined();
-      expect(requestMock).toHaveBeenCalledTimes(2);
+      expect(requestMock).toHaveBeenCalledTimes(3);
       // silent 轮询重试耗尽后不弹全局提示
       expect(showAlertMock).not.toHaveBeenCalledWith('network_error', expect.any(Function), expect.any(String));
     } finally {
@@ -174,6 +174,40 @@ describe('apiClient interceptors', () => {
     await expect(onRejected(err)).rejects.toBe(err);
     expect(requestMock).not.toHaveBeenCalled();
     expect(showAlertMock).toHaveBeenCalledWith('network_error', expect.any(Function), expect.any(String));
+  });
+
+  it('auto-retries read-only POST when retryOnNetworkError is set', async () => {
+    vi.useFakeTimers();
+    try {
+      setupRetryLoop('ERR_NETWORK', 'offline');
+      const err = makeError({
+        message: 'offline',
+        code: 'ERR_NETWORK',
+        config: { url: '/api/v1/analysis/forecast', method: 'post', retryOnNetworkError: true, silent: true },
+      });
+      const rejection = onRejected(err).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      await vi.advanceTimersByTimeAsync(800 + 2500 + 6000);
+      await expect(rejection).resolves.toBeDefined();
+      expect(requestMock).toHaveBeenCalledTimes(3);
+      expect(showAlertMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not re-run a read-only POST that already timed out', async () => {
+    setupRetryLoop('ECONNABORTED', 'timeout');
+    const err = makeError({
+      message: 'timeout',
+      code: 'ECONNABORTED',
+      config: { url: '/api/v1/analysis/forecast', method: 'post', retryOnNetworkError: true },
+    });
+    await expect(onRejected(err)).rejects.toBe(err);
+    // 超时说明请求可能已在服务端执行，重试会放大重推理，故不自动重跑
+    expect(requestMock).not.toHaveBeenCalled();
   });
 
   it('shows a timeout-specific hint for aborted slow requests', async () => {
@@ -196,9 +230,9 @@ describe('apiClient interceptors', () => {
         () => undefined,
         (e: unknown) => e,
       );
-      await vi.advanceTimersByTimeAsync(600 + 1600);
+      await vi.advanceTimersByTimeAsync(800 + 2500 + 6000);
       await expect(rejection).resolves.toBeDefined();
-      expect(requestMock).toHaveBeenCalledTimes(2);
+      expect(requestMock).toHaveBeenCalledTimes(3);
       expect(showAlertMock).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();

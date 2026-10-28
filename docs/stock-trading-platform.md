@@ -320,5 +320,7 @@ STOCK_PLATFORM_CREDENTIAL_KEY=...
   `order_target_percent` 等核心 API。
 - 策略在独立 Python 子进程中执行，单次调用有超时限制，超时会终止进程。
 - 子进程只暴露最小 builtins，不允许直接 `import`。
+- 策略代码在编译前先做 AST 校验：禁止 `import` / `from ... import ...`、`global` / `nonlocal`、下划线开头或 dunder 属性、`eval` / `exec` / `compile` / `open` / `globals` / `locals` / `setattr` 等调用，以及含 `__` 的字符串常量；`getattr` 仅允许读取公开属性。非法代码在拉起子进程前即被拒绝。
+- 上述限制是进程隔离的补充，不是完整沙箱；需要执行不可信策略时应另放入独立低权限容器。
 - 回测使用独立台账：`sp_backtest_runs`、`sp_backtest_trades`、`sp_backtest_equity`。
 - 回测会记录手续费、滑点、最大回撤、Sharpe 和胜率。

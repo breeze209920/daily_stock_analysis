@@ -23,14 +23,17 @@ apiClient.interceptors.request.use((config) => {
 
 // ─── 网络故障韧性策略 ──────────────────────────────────────────────────────
 // 瞬时网络故障（断网抖动 / 超时 / DNS 失败等）静默自动重试：
-// 仅对幂等请求（GET/HEAD/OPTIONS/PUT/DELETE）重试，避免重复提交产生副作用；
+// 默认仅对幂等请求（GET/HEAD/OPTIONS/PUT/DELETE）重试，避免重复提交产生副作用；
+// 只读型 POST（如预测计算）可通过 retryOnNetworkError 显式加入安全重试。
 // 自动重试全部失败后，非 silent（后台轮询/被动刷新）请求才弹全局提示。
 const IDEMPOTENT_METHODS = new Set(['get', 'head', 'options', 'put', 'delete']);
-const MAX_NETWORK_RETRY = 2;
-const NETWORK_RETRY_DELAYS = [600, 1600];
+// 跨境链路实测 RTT 200ms+、丢包与 TLS 握手抖动明显，单次失败多为瞬时丢包；
+// 重试窗口从 ~2.2s 扩到 ~9.3s，覆盖 API 重启冷启动与链路抖动，减少误报断网。
+const MAX_NETWORK_RETRY = 3;
+const NETWORK_RETRY_DELAYS = [800, 2500, 6000];
 // 网络切换（ERR_NETWORK_CHANGED）后链路恢复通常需要 2-5s，
 // 用更长重试间隔提高切换场景恢复率，避免切换瞬间重试必败刷屏。
-const NETWORK_CHANGED_RETRY_DELAYS = [1500, 3500];
+const NETWORK_CHANGED_RETRY_DELAYS = [1500, 3500, 7000];
 
 // 网关瞬时不可用（后端发布重启、网关重载）：502/503/504 和断网一样是「几秒后自己好」，
 // 幂等请求先按 1s、3s 退避重试，重试仍失败才提示用户，避免发布窗口里满屏红色报错。
@@ -106,6 +109,22 @@ function isIdempotentMethod(config: AxiosRequestConfig | undefined): boolean {
   return IDEMPOTENT_METHODS.has(method);
 }
 
+/**
+ * 本次网络故障是否允许自动重试。
+ *
+ * 幂等请求照旧重试；只读型 POST（`retryOnNetworkError`）仅在「连接没建立/被断开」这类
+ * 明确没有送达服务端的故障上重试，超时（ECONNABORTED，服务端可能已在算）不重试，
+ * 避免弱网下把一次重推理放大成三轮。
+ */
+function canAutoRetryNetworkError(
+  config: AxiosRequestConfig | undefined,
+  error: unknown,
+): boolean {
+  if (isIdempotentMethod(config)) return true;
+  if (config?.retryOnNetworkError !== true) return false;
+  return (error as { code?: string })?.code !== 'ECONNABORTED';
+}
+
 /** 是否属于「网关/服务刚重启，稍后即可恢复」的 5xx */
 function isGatewayUnavailableError(error: unknown): boolean {
   const status = (error as { response?: { status?: number } })?.response?.status;
@@ -170,13 +189,13 @@ apiClient.interceptors.response.use(
     const config = error?.config as AxiosRequestConfig | undefined;
     const retryCount = config?.__retryCount ?? 0;
 
-    // 瞬时网络故障自动重试：幂等请求最多 2 次、间隔递增。
+    // 瞬时网络故障自动重试：默认幂等请求、可选只读 POST，最多 3 次、间隔递增。
     // 重试请求若再次失败会重新进入本拦截器，由 __retryCount 标记控制总次数，
     // 重试耗尽后落到下方统一处理（弹窗 / 静默）。
     if (
       config &&
       isTransientNetworkError(error) &&
-      isIdempotentMethod(config) &&
+      canAutoRetryNetworkError(config, error) &&
       retryCount < MAX_NETWORK_RETRY
     ) {
       const errorCode = (error as { code?: string })?.code;
