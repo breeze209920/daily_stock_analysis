@@ -48,7 +48,12 @@ STOCK_CODE_GLOB = "[0-9][0-9][0-9][0-9][0-9][0-9]"
 #: 按档位过滤：``all`` 全收（默认，兜底档带徽标）；``strict`` 只要引擎/面板两档
 TIER_FILTERS = ("all", "strict")
 _STRICT_TIER_SQL = "LOWER(COALESCE(t.engine_tier, '')) IN ('engine', 'kronos')"
-_FALLBACK_TIER_SQL = "LOWER(COALESCE(t.engine_tier, '')) NOT IN ('engine', 'kronos')"
+_FALLBACK_TIER_SQL = (
+    "LOWER(COALESCE(t.engine_tier, '')) NOT IN ('engine', 'kronos', 'listing-prior')"
+)
+#: 「新股统计先验」是降级档（上市 1~19 日），**不参与**四价强弱榜排名：
+#: 它没有引擎/面板的方向信息，混进榜单会让「最小样本先验」冒充当日最强/最弱。
+_EXCLUDE_PRIOR_TIER_SQL = "LOWER(COALESCE(t.engine_tier, '')) <> 'listing-prior'"
 
 #: 排序口径 → 参与排序的字段名（字段在 `_row_to_item` 里算好，排名与展示同源）
 _BASIS_FIELDS = {
@@ -133,6 +138,101 @@ def _row_to_item(row: sqlite3.Row) -> Dict[str, Any]:
     }
 
 
+def _full_item_to_item(
+    code: str,
+    raw: Dict[str, Any],
+    predicted_at: str,
+) -> Optional[Dict[str, Any]]:
+    """把「全量四价」文件里的一行转成与台账行同构的榜单结构。
+
+    为什么需要：榜单此前**只读台账**。台账对 ``(code, target_date)`` 幂等，且盘中全量跑
+    被时段闸拦下只写文件——于是「全量文件已覆盖 5000+ 只、台账只有盘中写入的零头」时，
+    榜单样本会凭空缩水。这里把文件里目标日匹配的行按与台账**完全相同**的字段语义补齐，
+    台账已有的票仍然优先（台账带校准值与写入时间，精度更高）。
+    """
+
+    def _num(key: str) -> Optional[float]:
+        value = raw.get(key)
+        return float(value) if isinstance(value, (int, float)) and value == value else None
+
+    anchor = _num("prev_close")
+    open_px, high_px, low_px, close_px = _num("open"), _num("high"), _num("low"), _num("close")
+    if anchor is None or anchor <= 0 or close_px is None or close_px <= 0:
+        return None
+    if open_px is None or open_px <= 0 or high_px is None or low_px is None:
+        return None
+
+    def _pct(base: Optional[float]) -> Optional[float]:
+        if base is None or base <= 0:
+            return None
+        return round((close_px - base) / base * 100.0, 2)
+
+    return {
+        "stock_code": str(code),
+        "stock_name": raw.get("name") or None,
+        "anchor_close": round(anchor, 3),
+        "expected_close": round(close_px, 3),
+        "expected_pct": _pct(anchor),
+        "open_to_close_pct": _pct(open_px),
+        "low_to_close_pct": _pct(low_px),
+        "open": round(open_px, 3),
+        "high": round(high_px, 3),
+        "low": round(low_px, 3),
+        "close": round(close_px, 3),
+        "amplitude_pct": round((high_px - low_px) / anchor * 100.0, 3),
+        "prob_up": None,
+        "engine_tier": raw.get("source") or "engine",
+        "target_date": str(raw.get("target_date") or "")[:10],
+        # 文件级生成时间：同一批全量跑写在同一时刻，作为该行的"写入时间"
+        "predicted_at": predicted_at,
+        "dev_close_pct": None,
+        "dev_high_pct": None,
+        "dev_low_pct": None,
+    }
+
+
+def _full_file_items(target_date: str, tier_filter: str) -> tuple:
+    """全量四价文件里目标日匹配的条目；返回 ``(items, generated_at)``。
+
+    只收 ``target_date`` 完全一致的条目：文件每天整批覆盖，混入其它目标日就等于拿
+    旧预测参与当日排名，这正是榜单口径要避免的事。
+    """
+    try:
+        from src.services.quant.next_day_four_price_all import load_payload
+
+        payload = load_payload()
+    except Exception as exc:  # noqa: BLE001 - 文件缺失/读坏时退回纯台账口径
+        logger.debug("[four-price-rank] 全量四价不可用: %s", exc)
+        return [], ""
+    raw_items = payload.get("items") if isinstance(payload, dict) else None
+    if not isinstance(raw_items, dict):
+        return [], ""
+    # 与台账 ``predicted_at`` 保持同一形态（``YYYY-MM-DDTHH:MM:SS``），
+    # 否则榜单 ``as_of`` 取 ``max()`` 时会被分隔符差异影响（空格 < "T"）。
+    generated_at = str(payload.get("generated_at") or "").strip().replace(" ", "T")[:19]
+    out: List[Dict[str, Any]] = []
+    for code, raw in raw_items.items():
+        if not isinstance(raw, dict):
+            continue
+        if str(raw.get("target_date") or "")[:10] != target_date:
+            continue
+        item = _full_item_to_item(code, raw, generated_at)
+        if item is None:
+            continue
+        # 新股统计先验不参与榜单（口径见文件头的 ``_EXCLUDE_PRIOR_TIER_SQL`` 说明）：
+        # 文件里虽有这一行，但它是降级档，不能当成当日最强/最弱的样本。
+        if str(item.get("engine_tier") or "").lower() == "listing-prior":
+            continue
+        if tier_filter == "strict" and str(item.get("engine_tier") or "").lower() not in (
+            "engine",
+            "kronos",
+            "panel",
+        ):
+            continue
+        out.append(item)
+    return out, generated_at
+
+
 def _parse_at(value: Any) -> Optional[datetime]:
     """解析台账里的 predicted_at（"2026-10-16T20:31:00" 或空格分隔）。"""
     text = str(value or "").strip()
@@ -171,7 +271,13 @@ def _count_trading_days_between(start_day: date, end_day: date) -> Optional[int]
         return None
 
 
-def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
+def _self_check(
+    conn: sqlite3.Connection,
+    target_date: str,
+    *,
+    merged_codes: int = 0,
+    file_generated_at: Optional[str] = None,
+) -> Dict[str, Any]:
     """样本 / 台账自检：把"这张榜凭什么可信"逐条量化回传。
 
     为什么需要：本榜口径是"每只票只取最新一次写入 + 剔除不可用行"。若某次全量写入只跑了一半、
@@ -182,6 +288,9 @@ def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
         """
         SELECT COUNT(*) AS raw_rows,
                COUNT(DISTINCT stock_code) AS codes,
+               COUNT(DISTINCT CASE WHEN unavailable_reason IS NULL
+                                    AND anchor_close > 0 AND pred_close > 0
+                                   THEN stock_code END) AS usable_codes,
                MIN(predicted_at) AS first_at,
                MAX(predicted_at) AS last_at,
                SUM(CASE WHEN unavailable_reason IS NOT NULL THEN 1 ELSE 0 END) AS unavailable,
@@ -229,25 +338,38 @@ def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
         ).fetchone()["c"]
 
     codes = int(row["codes"] or 0)
+    usable_codes = int(row["usable_codes"] or 0)
     raw_rows = int(row["raw_rows"] or 0)
     usable = int(row["usable"] or 0)
+    # 合并后的"榜单实际样本"：台账**可用**票 + 全量四价文件补齐的票。
+    # 样本量判定必须按合并后口径，否则台账某次只写了几十行、而全量文件已覆盖全市场时，
+    # 会误判"本次写入明显不全"，但榜单其实是完整的。基数用可用票（与 rank 的 cohort 同义），
+    # 否则不可用行会被算成样本，自检数字与榜面 cohort_size 对不上。
+    combined = usable_codes + max(0, int(merged_codes or 0))
     checks: List[Dict[str, Any]] = []
 
     def add(key: str, label: str, level: str, detail: str) -> None:
         checks.append({"key": key, "label": label, "level": level, "detail": detail})
 
     # 1) 样本量
-    if codes <= 0:
+    if combined <= 0:
         add("cohort", "样本量", "fail", "该目标日没有任何台账行")
-    elif codes < MIN_COHORT_ABS:
-        add("cohort", "样本量", "fail", f"{codes} 只，低于下限 {MIN_COHORT_ABS}（本次写入明显不全）")
-    elif prev_cohort and codes < prev_cohort * COHORT_MOM_WARN_RATIO:
+    elif combined < MIN_COHORT_ABS:
+        add("cohort", "样本量", "fail",
+            f"{combined} 只，低于下限 {MIN_COHORT_ABS}（本次写入明显不全）")
+    elif prev_cohort and combined < prev_cohort * COHORT_MOM_WARN_RATIO:
         add("cohort", "样本量", "warn",
-            f"{codes} 只，比上一目标日 {prev_date} 的 {prev_cohort} 只少 "
-            f"{round((1 - codes / prev_cohort) * 100)}%")
+            f"{combined} 只，比上一目标日 {prev_date} 的 {prev_cohort} 只少 "
+            f"{round((1 - combined / prev_cohort) * 100)}%")
     else:
         extra = f"，上一目标日 {prev_date} 为 {prev_cohort} 只" if prev_cohort else ""
-        add("cohort", "样本量", "ok", f"{codes} 只{extra}")
+        add("cohort", "样本量", "ok", f"{combined} 只{extra}")
+
+    # 1.1) 全量补齐说明（台账不足时并入全量四价文件；台账优先，不覆盖）
+    if merged_codes:
+        add("coverage", "全量覆盖", "ok",
+            f"台账 {usable_codes} 只不足，已并入全量四价文件 {int(merged_codes)} 只"
+            f"（目标日 {target_date}，文件生成 {file_generated_at or '未知'}）；台账行优先")
 
     # 2) 写入时序（最新写入必须早于目标日）
     last_at = _parse_at(row["last_at"])
@@ -382,7 +504,9 @@ def _self_check(conn: sqlite3.Connection, target_date: str) -> Dict[str, Any]:
         "status": status,
         "checked_at": _now().isoformat(timespec="seconds"),
         "summary": f"{len(checks)} 项：{passed} 通过 / {warns} 告警 / {fails} 未通过",
-        "cohort_size": codes,
+        "cohort_size": combined,
+        "ledger_cohort_size": usable_codes,
+        "file_cohort_size": max(0, int(merged_codes or 0)),
         "raw_rows": raw_rows,
         "usable_rows": usable,
         "prev_target_date": prev_date,
@@ -410,8 +534,13 @@ def _load_usable_rows(
 
     `rank()` 与 `export_rows()` 共用这一段，保证"榜单前 5"和"导出的全量"永远是同一口径。
     ``tier='strict'`` 时只要引擎/面板两档（兜底/未标档不进榜）。
+
+    任何档位都剔除 ``listing-prior``：新股统计先验是「日线不足 20 根」的降级档，
+    混进强弱榜会把统计中位数当成当日方向信号，也让 cohort_size 与引擎覆盖口径不一致。
     """
-    tier_clause = f" AND {_STRICT_TIER_SQL}" if _normalize_tier(tier) == "strict" else ""
+    tier_clause = f" AND {_EXCLUDE_PRIOR_TIER_SQL}"
+    if _normalize_tier(tier) == "strict":
+        tier_clause += f" AND {_STRICT_TIER_SQL}"
     return conn.execute(
         f"""
         SELECT t.* FROM next_day_forecasts t
@@ -474,6 +603,18 @@ def _ledger_signature(path: Path) -> tuple:
         return (str(path), 0, 0)
 
 
+def _full_file_signature() -> tuple:
+    """全量四价文件签名：并入缓存的 key，文件刷新后榜单样本需重新解析。"""
+    try:
+        from src.services.quant.next_day_four_price_all import data_path
+
+        path = data_path()
+        stat = path.stat()
+        return (str(path), stat.st_mtime_ns, stat.st_size)
+    except Exception:  # noqa: BLE001 - 文件不存在时按"无补齐"处理
+        return ("", 0, 0)
+
+
 def _load_snapshot(
     path: Path,
     target_date: str,
@@ -481,10 +622,13 @@ def _load_snapshot(
 ) -> Dict[str, Any]:
     """解析一份「目标日 + 档位」的可用样本，并按文件签名缓存（rank / export 共用）。
 
-    返回 ``{items, excluded_fallback, self_check}``；``items`` 已归一成展示/排序同源结构，
-    **不在这里排序**——不同 ``basis`` 只是排序键不同，样本本身完全一致。
+    返回 ``{items, excluded_fallback, self_check, file_cohort}``；``items`` 已归一成
+    展示/排序同源结构，**不在这里排序**——不同 ``basis`` 只是排序键不同，样本本身完全一致。
+
+    样本口径 = 台账可用行（每票最新一次）+ 全量四价文件里目标日匹配的行（按 code 去重，
+    台账优先）。后者保证「全量预测已生成、台账只写了盘中零头」时榜单仍基于全市场样本。
     """
-    key = (*_ledger_signature(path), target_date, tier_filter)
+    key = (*_ledger_signature(path), *_full_file_signature(), target_date, tier_filter)
     with _SNAPSHOT_LOCK:
         hit = _SNAPSHOT_CACHE.get(key)
     if hit is not None:
@@ -494,14 +638,31 @@ def _load_snapshot(
     try:
         rows = _load_usable_rows(conn, target_date, tier_filter)
         excluded_fallback = _count_fallback_rows(conn, target_date)
-        self_check = _self_check(conn, target_date)
+        ledger_items = [_row_to_item(r) for r in rows]
+        file_items, file_generated_at = _full_file_items(target_date, tier_filter)
+        seen = {str(it["stock_code"]) for it in ledger_items}
+        merged: List[Dict[str, Any]] = list(ledger_items)
+        for item in file_items:
+            code = str(item["stock_code"])
+            if code in seen:
+                continue
+            seen.add(code)
+            merged.append(item)
+        file_cohort = len(merged) - len(ledger_items)
+        self_check = _self_check(
+            conn,
+            target_date,
+            merged_codes=file_cohort,
+            file_generated_at=file_generated_at,
+        )
     finally:
         conn.close()
 
     snapshot = {
-        "items": [_row_to_item(r) for r in rows],
+        "items": merged,
         "excluded_fallback": excluded_fallback,
         "self_check": self_check,
+        "file_cohort": file_cohort,
     }
     with _SNAPSHOT_LOCK:
         if len(_SNAPSHOT_CACHE) >= _SNAPSHOT_MAX_ENTRIES:
@@ -573,6 +734,9 @@ def rank(
         "caliber": CALIBER,
         "tier": tier_filter,
         "excluded_fallback": excluded_fallback,
+        # 样本来源：台账不足时已并入全量四价文件；前端据此说明"为什么样本变全了"
+        "cohort_source": "ledger+full" if snapshot.get("file_cohort") else "ledger",
+        "file_cohort_size": int(snapshot.get("file_cohort") or 0),
         "self_check": self_check,
     }
 
@@ -618,7 +782,8 @@ def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[st
             return {"target_date": None, "cohort_size": 0, "as_of": None, "rows": [],
                     "caliber": "台账为空", "tier": tier_filter}
         # 复制一份再排序：缓存里的 items 是多个口径共享的，不能被原地排序污染
-        items = list(_load_snapshot(path, resolved, tier_filter)["items"])
+        snapshot = _load_snapshot(path, resolved, tier_filter)
+        items = list(snapshot["items"])
     except Exception as exc:  # noqa: BLE001 - 只读失败不抛给调用方
         logger.warning("[four-price-rank] 导出读取台账失败: %s", exc)
         return {"target_date": target_date, "cohort_size": 0, "as_of": None, "rows": [],
@@ -633,4 +798,6 @@ def export_rows(target_date: Optional[str] = None, tier: str = "all") -> Dict[st
         "rows": items,
         "caliber": CALIBER,
         "tier": tier_filter,
+        "cohort_source": "ledger+full" if snapshot.get("file_cohort") else "ledger",
+        "file_cohort_size": int(snapshot.get("file_cohort") or 0),
     }

@@ -508,8 +508,22 @@ export interface JiayiPrediction {
   confidence: number | null;
   probUp: number | null;
   changePct: number | null;
-  /** panel = Kronos 大模型面板口径；engine = 本地确定性引擎口径 */
-  source: 'panel' | 'engine';
+  /**
+   * panel = Kronos 大模型面板口径；engine = 本地确定性引擎口径；
+   * listing-prior = 新股统计先验（上市 1~19 个交易日、日线不足引擎门槛时的降级档）
+   */
+  source: 'panel' | 'engine' | 'listing-prior';
+  /** 降级标记：新股统计先验为 true（仅供观察，不参与定级/交易信号） */
+  degraded?: boolean;
+  /** 先验元数据：板块 / 上市第 N 个交易日 / 样本量 / 合并层级 */
+  priorMeta?: {
+    board?: string;
+    age?: number | null;
+    sample?: number | null;
+    level?: string;
+    version?: string;
+    window?: Record<string, unknown>;
+  } | null;
   /** 路径校准后的原始开盘价（收敛前），仅供对照 */
   rawOpen: number | null;
   /** 路径校准后的原始最高价（收敛前），仅供对照 */

@@ -151,9 +151,9 @@ interface ReportOverviewProps {
   /**
    * 隐藏「核心洞察」正文。
    *
-   * 预测面板已渲染「AI 综合趋势判定」时，核心洞察往往只是同一段结论的重复转述，
-   * 收起后右栏更短、与左栏 K 线分析自然找平；隐藏态仍保留一行标题与「展开」按钮，
-   * 用户可手动覆盖本组件的自动判断（选择记在 localStorage）。
+   * 由预测面板按两栏实测高度决定：右栏更高时收起，让两栏自然找平；
+   * 隐藏态仍保留一行标题与「展开」按钮，用户可手动覆盖（选择记在 localStorage），
+   * 手动选择优先于自动判断。
    */
   hideCoreInsight?: boolean;
 }
@@ -493,8 +493,8 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
         </div>
 
         {/* 核心洞察 + 右侧插槽（当前是预测面板的「长线方向」）：左右合并，少占一行。
-            AI 综合趋势判定已在预测面板呈现时，核心洞察只保留一行标题 + 展开按钮，
-            避免同一结论说两遍；收起后仍可点「展开」恢复，手动选择优先于自动判断。 */}
+            右栏更高时（由预测面板实测决定）核心洞察只保留一行标题 + 展开按钮，
+            避免整块空位；收起后仍可点「展开」恢复，手动选择优先于自动判断。 */}
         <div
           data-testid="report-insight-layout"
           data-core-insight={coreInsightHidden ? 'hidden' : 'shown'}

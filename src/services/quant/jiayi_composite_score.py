@@ -657,6 +657,7 @@ def _finalize_display_prices(
     prev_close: Optional[float] = None,
     name: str = "",
     band_calibration: bool = True,
+    skip_price_limit: bool = False,
 ) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float]]:
     """四价"出库前"的最后一道精度护栏：tick 网格 / 高低收缩 / 涨跌停包络 / 高低包络。
 
@@ -678,6 +679,9 @@ def _finalize_display_prices(
     ``band_calibration=False`` 时跳过收缩（其余吸附/裁剪/包络照旧）：**面板档必须传 False**
     ——按来源分层实测，Kronos 档的最优方向与引擎档相反（high 最优 k=1.2、low 最优 k=1.0），
     把引擎档系数套上去会让它变差（high 4.347→4.499、low 3.979→4.032）。
+
+    ``skip_price_limit=True`` 时跳过涨跌停裁剪：新股上市初期（创业板/科创板前 5 个交易日、
+    北交所首日）本就没有涨跌幅限制，按板块 ±20%/±30% 裁剪会把先验四价压成失真值。
     """
     try:
         floats = [float(open_), float(high), float(low), float(close)]
@@ -728,7 +732,7 @@ def _finalize_display_prices(
 
     resolved_name = name or _cached_universe_name(code)
     rate: Optional[float] = None
-    if isinstance(prev_close, (int, float)) and float(prev_close) > 0:
+    if not skip_price_limit and isinstance(prev_close, (int, float)) and float(prev_close) > 0:
         try:
             rate = board_limit_rate(str(code).strip().upper().split(".")[0], resolved_name)
         except Exception:  # noqa: BLE001 - 板块未知时不裁剪
@@ -751,17 +755,24 @@ def predict_ohlc(
     tier: str = "engine",
     collect_engine: bool = False,
     preset_df: Any = None,
+    error_out: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """取某只股票的「甲乙K线分析」次日预测四价。
 
     ``tier="panel"`` 优先走 Kronos 面板口径；失败或 ``tier="engine"`` 时走确定性引擎口径。
+    ``tier="listing-prior"`` 直接走**新股统计先验**（同板块 × 上市第 N 个交易日的中位数）。
+    引擎档失败且该股只有 1~19 根日线时，也会自动落到新股先验，保证全量四价不漏股。
     返回 ``{open, high, low, close, prev_close, confidence, prob_up, change_pct, source,
-    as_of_date, target_date}``；两档都取不到时返回 ``None``（调用方据此把预测面标为缺失）。
+    as_of_date, target_date}``；各档都取不到时返回 ``None``（调用方据此把预测面标为缺失）。
 
     ``collect_engine=True`` 且主档命中面板时，额外取一次确定性引擎四价并挂到
     ``out["engine_prices"]``（引擎毫秒级，代价可忽略），供「面板 ↔ 引擎相互辅助」融合使用。
 
-    ``preset_df``：盘后全量批量的同批预取日线，仅透传给引擎档（面板档不用它）。
+    ``preset_df``：盘后全量批量的同批预取日线，仅透传给引擎/新股先验档（面板档不用它）。
+
+    ``error_out``：可选出参。返回 ``None`` 时把失败原因（数据源告警 / 引擎门槛 /
+    异常信息）写进 ``error_out["reason"]``，供批量任务把「为什么这只算不出来」落进清单，
+    不再只剩统一的 ``prediction_unavailable``。
     """
     summary: Optional[Dict[str, Any]] = None
     source = ""
@@ -771,6 +782,15 @@ def predict_ohlc(
     anchor_day: Optional[str] = None
     target_day: Optional[str] = None
     panel_future = None
+    # 引擎档失败原因：``deterministic_forecast`` 两层都失败时返回的是**引擎层**错误
+    # （例如「已取到 16 个交易日的日线数据，量化引擎预测至少需要 30 个交易日」），
+    # 比一句 ``prediction_unavailable`` 更能说明卡在哪。
+    engine_error = ""
+    # 新股统计先验：只在「日线 1~19 根、引擎/兜底都算不出」时兜底，口径必须与引擎区分。
+    prior_meta: Optional[Dict[str, Any]] = None
+    degraded = False
+    # 新股上市初期无涨跌幅窗口：窗口内不做涨跌停裁剪（按 ±20%/±30% 裁剪会把先验压失真）
+    prior_no_limit = False
 
     if tier == "panel":
         try:
@@ -805,7 +825,7 @@ def predict_ohlc(
                 panel_future.cancel()
             logger.info("[JiayiScore] %s 面板预测不可用，降级引擎: %s", code, exc)
 
-    if summary is None:
+    if summary is None and tier != "listing-prior":
         try:
             from src.services.kronos.deterministic import deterministic_forecast
 
@@ -817,10 +837,43 @@ def predict_ohlc(
                 source = "engine"
                 anchor_day = res.get("as_of_date")
                 target_day = res.get("next_trading_date")
+            else:
+                engine_error = str((res or {}).get("error") or "").strip()
         except Exception as exc:  # noqa: BLE001
+            engine_error = f"{type(exc).__name__}: {exc}"
             logger.info("[JiayiScore] %s 引擎预测不可用: %s", code, exc)
 
+    # 新股统计先验兜底（listing-prior-v1）：新股上市初期只有 1~19 根日线，引擎门槛 30 根、
+    # 兜底门槛 20 根都过不了。用同板块 × 同上市天数的历史样本中位数外推，**来源必须标成
+    # listing-prior**，不得冒充 engine，也不参与定级/模拟盘信号。
+    prior_error = ""
+    if summary is None:
+        try:
+            from src.services.kronos.new_listing_prior import prior_forecast
+
+            prior_res = prior_forecast(code, lookback=180, preset_df=preset_df)
+            if prior_res and prior_res.get("success"):
+                summary = prior_res.get("summary") or {}
+                source = "listing-prior"
+                anchor_day = prior_res.get("as_of_date")
+                target_day = prior_res.get("next_trading_date")
+                prior_meta = prior_res.get("prior_meta")
+                degraded = True
+                from src.services.kronos.new_listing_prior import in_no_limit_window_by_age
+
+                prior_no_limit = in_no_limit_window_by_age(
+                    code, (prior_meta or {}).get("age")
+                )
+            else:
+                prior_error = str((prior_res or {}).get("error") or "").strip()
+        except Exception as exc:  # noqa: BLE001 - 先验失败不影响失败原因落盘
+            prior_error = f"{type(exc).__name__}: {exc}"
+            logger.info("[JiayiScore] %s 新股统计先验不可用: %s", code, exc)
+
     if not summary:
+        if error_out is not None:
+            hints = [engine_error, prior_error]
+            error_out["reason"] = "；".join(h.strip() for h in hints if h and h.strip()) or "prediction_unavailable"
         return None
 
     def _num(*keys: str) -> Optional[float]:
@@ -882,7 +935,12 @@ def predict_ohlc(
             display_low,
             display_close,
             prev_close=_num("last_close"),
-            band_calibration=(source != "panel") or NEXT_DAY_BAND_SCOPE_ALL,
+            # 幅度收缩只对引擎档生效：面板档最优方向相反；新股先验本身就是样本中位数，
+            # 再收缩会把「同阶段真实分布」压成凭空捏造的窄区间。
+            band_calibration=(
+                source not in ("panel", "listing-prior") or NEXT_DAY_BAND_SCOPE_ALL
+            ),
+            skip_price_limit=prior_no_limit,
         )
     prev_close = _num("last_close")
     display_change_pct = (
@@ -922,6 +980,10 @@ def predict_ohlc(
         "prob_sigma_pct": _num("next_day_prob_sigma_pct"),
         "change_pct": round(display_change_pct, 2) if display_change_pct is not None else None,
         "source": source,
+        # 降级标记与先验元数据：前端据此标注「新股统计先验（样本 N）」，
+        # 榜单/定级/模拟盘信号侧据此排除该档（不得当作 engine）。
+        "degraded": degraded,
+        "prior_meta": prior_meta,
         # 透出 regime（连板数/波动档/板块），供融合层做 regime 基准选择。
         "regime": summary.get("next_day_regime"),
         # 锚点日 = 四价所依据的最后交易日收盘；目标日 = 四价所预测的交易日。
@@ -929,13 +991,21 @@ def predict_ohlc(
         "as_of_date": anchor_day,
         "target_date": target_day,
         "note": (
-            "显示四价为**融合口径**：以 Kronos 原始首根 bar 为基准"
-            "（连板/涨停标的改用含近期漂移的路径校准值，见 fusion.base_source），"
-            "叠加多维市场与新闻的方向修正（幅度以 ATR% 为量纲），"
-            "并按该股板块涨跌停裁剪到 [跌停, 涨停]。"
-            "model_raw_* 为模型原始、calibrated_* 为旧收敛口径、raw_* 为路径校准值，"
-            "均只作对照与回滚，不再作为展示口径。"
-            "模型对次日幅度信息量有限（实测 MAPE≈随机游走），不构成精度承诺。"
+            (
+                f"新股统计先验（listing-prior-v1）：上市第 {prior_meta.get('age')} 个交易日，"
+                f"按{(prior_meta.get('board') or '')}板块 {prior_meta.get('sample')} 个历史样本的"
+                "次日分布中位数外推；上市不足 30 日，仅供观察，不构成交易依据。"
+            )
+            if source == "listing-prior" and prior_meta
+            else (
+                "显示四价为**融合口径**：以 Kronos 原始首根 bar 为基准"
+                "（连板/涨停标的改用含近期漂移的路径校准值，见 fusion.base_source），"
+                "叠加多维市场与新闻的方向修正（幅度以 ATR% 为量纲），"
+                "并按该股板块涨跌停裁剪到 [跌停, 涨停]。"
+                "model_raw_* 为模型原始、calibrated_* 为旧收敛口径、raw_* 为路径校准值，"
+                "均只作对照与回滚，不再作为展示口径。"
+                "模型对次日幅度信息量有限（实测 MAPE≈随机游走），不构成精度承诺。"
+            )
         ),
     }
     if out["close"] is None or out["open"] is None:
@@ -2103,6 +2173,18 @@ def lookup_scores(codes: Iterable[str], *, allow_build: bool = False) -> Dict[st
                 fp = all_fp.get(c)
             if not fp:
                 continue
+            _fp_source = str(fp.get("source") or "engine")
+            _fp_prior = fp.get("prior_meta") or {}
+            if _fp_source == "listing-prior":
+                # 降级档：明确标注统计先验与样本量，不冒充引擎，也不给综合分/评级。
+                _fp_note = (
+                    f"新股统计先验（listing-prior-v1）：上市第 {_fp_prior.get('age')} 个交易日、"
+                    f"同阶段样本 {_fp_prior.get('sample')}；上市不足 30 日，仅供观察，不构成交易依据。"
+                )
+            elif pooled:
+                _fp_note = "公共池四价：与详情页同源（该票近期在详情页算过，池内即为刚生成的一份）"
+            else:
+                _fp_note = "全量个股四价：确定性引擎（未入选评分池，仅供四价参考）"
             result[c] = {
                 "code": c,
                 "name": fp.get("name") or "",
@@ -2117,22 +2199,20 @@ def lookup_scores(codes: Iterable[str], *, allow_build: bool = False) -> Dict[st
                     "close": fp.get("close"),
                     "prev_close": fp.get("prev_close"),
                     "model_raw_close": fp.get("model_raw_close"),
-                    "source": fp.get("source") or "engine",
+                    "source": _fp_source,
+                    "degraded": bool(fp.get("degraded")),
+                    "prior_meta": fp.get("prior_meta"),
                     "as_of_date": fp.get("as_of_date"),
                     "target_date": fp.get("target_date"),
                     "regime": fp.get("regime"),
-                    "note": (
-                        "公共池四价：与详情页同源（该票近期在详情页算过，池内即为刚生成的一份）"
-                        if pooled else
-                        "全量个股四价：确定性引擎（未入选评分池，仅供四价参考）"
-                    ),
+                    "note": _fp_note,
                 },
                 "fundamentals": None,
                 "dimensions": {},
                 "weights_used": {},
                 "missing_dimensions": [],
                 "missing_labels": [],
-                "reasons": ["公共池四价：与详情页同源" if pooled else "全量个股四价：确定性引擎"],
+                "reasons": [_fp_note],
             }
     return result
 

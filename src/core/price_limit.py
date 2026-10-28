@@ -190,6 +190,26 @@ def board_limit_rate(code: str, name: Optional[str] = None) -> Optional[float]:
     return resolve_price_limit_rate(code, name)
 
 
+def price_limit_for_new_listing(code: str, age: Optional[int]) -> Optional[float]:
+    """新股上市初期的**有效**涨跌幅上限：无涨跌幅窗口内返回 None（不裁剪）。
+
+    为什么单独给一个入口：``resolve_price_limit_rate`` 只按板块给 ±10%/±20%/±30%，
+    不知道标的处在上市初期无涨跌幅窗口（创业板/科创板前 5 个交易日、北交所/主板首日）。
+    新股预测只有 1~19 根日线，``age`` 就是它上市以来的交易日数，无需依赖上市日辅助表：
+    - ``age`` 落在窗口内 → None（调用方据此跳过涨跌停裁剪）
+    - 窗口外 / 未知 → 回退板块常规上限
+    """
+    if age is None:
+        return board_limit_rate(code)
+    try:
+        _board, window = no_limit_window_days(code)
+        if 0 < int(age) <= int(window):
+            return None
+    except Exception:  # noqa: BLE001 - 板块未知时按常规涨跌幅处理
+        pass
+    return board_limit_rate(code)
+
+
 def limit_prices(
     code: str,
     prev_close: Optional[float],

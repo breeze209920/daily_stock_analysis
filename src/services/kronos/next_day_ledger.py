@@ -629,7 +629,9 @@ def _load_actual(code: str, target_day: str) -> Optional[Dict[str, float]]:
 # 不可修改，脏行会永久污染统计，故写入前比对锚点与真实收盘（见 anchor_guard）。
 # 只校验「逐只生成」的档位：engine/fallback 由全市场批量任务按仓库日线生成，锚点与
 # 核对源同源，逐只再查一遍等于对几千只重复开库/打行情源，收益为零。
-_ANCHOR_GUARD_SKIP_TIERS = frozenset({"engine", "fallback"})
+# listing-prior（新股统计先验）同样是批量任务按仓库日线生成的降级档，同源校验无增益；
+# 它的锚点就是仓库最后一根 bar，若被拦下会让新股全量四价重新出现空洞。
+_ANCHOR_GUARD_SKIP_TIERS = frozenset({"engine", "fallback", "listing-prior"})
 _ANCHOR_ACTUAL_CACHE_SECONDS = 600
 _ANCHOR_ACTUAL_CACHE_MAX_ENTRIES = 4096
 _anchor_actual_cache: Dict[str, tuple] = {}
@@ -820,6 +822,46 @@ def latest_forecast(stock_code: str):
             "pred_high": row[3],
             "pred_low": row[4],
             "pred_close": row[5],
+        }
+    finally:
+        conn.close()
+
+
+def forecast_for_day(stock_code: str, target_day: Any):
+    """按「标的 + 目标交易日」取一条可用台账（同一目标日多次写入时取最新）。
+
+    与 :func:`latest_forecast` 的区别：后者按 ``target_date DESC`` 取最近一条，盘中拿到
+    的可能是**更晚的目标日**；本函数要求目标日精确匹配，用于「本交易日该有的预测四价」。
+    取不到（无留存 / 标的非法 / 行不可用）返回 None，绝不外推。
+    """
+    code = _canonical_code(stock_code)
+    day = _iso_day(target_day)
+    if not code or not day:
+        return None
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT stock_code, stock_name, as_of_date, target_date, anchor_close, "
+            "pred_open, pred_high, pred_low, pred_close, engine_tier "
+            "FROM next_day_forecasts "
+            "WHERE stock_code = ? AND target_date = ? "
+            "AND unavailable_reason IS NULL AND anchor_close > 0 AND pred_close > 0 "
+            "ORDER BY predicted_at DESC LIMIT 1",
+            (code, day),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "stock_code": row["stock_code"],
+            "stock_name": row["stock_name"],
+            "as_of_date": row["as_of_date"],
+            "target_date": row["target_date"],
+            "prev_close": row["anchor_close"],
+            "open": row["pred_open"],
+            "high": row["pred_high"],
+            "low": row["pred_low"],
+            "close": row["pred_close"],
+            "source": row["engine_tier"],
         }
     finally:
         conn.close()

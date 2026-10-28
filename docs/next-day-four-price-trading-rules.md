@@ -115,3 +115,60 @@ KPI（n=3，§8 有样本量声明）：
 - 600623 单只样本不代表全市场；全市场口径请看全盘 CSV。
 - 台账按设计保留「首次留存」：若当日盘中先落了引擎行、收盘后才有面板行，基准口径按面板四价对齐（`base_*`），但 `pred_*` / `model_raw_*` 原始列一字不改。
 - 规则只约束「用四价做决策」的路径；不覆盖选股端（`universe.select_candidates`）的过滤与排序规则（另见复盘报告 §3 R5/R6）。
+
+## 9. 全量覆盖与「四价强弱榜」口径（2026-10-28）
+
+- **全量四价产物**：`python -m src.services.quant.next_day_four_price_all`（工作日 20:30）写
+  `data/next_day_four_price_all.json`，并为每只 A 股补一行台账（`engine` 档，目标日=下一交易日）。
+  payload 的 `coverage` 是唯一验收口径：`universe` / `requested` / `succeeded` / `fresh` /
+  `degraded` / `degraded_codes` / `failed` / `coverage_pct` / `target_dates` / `failed_codes`，
+  以及锚点审计 `as_of_dates` / `expected_target_date` / `stale_anchor`。只看到 `count` 不能证明跑完了全量。
+  `fresh` 是引擎/面板正常档，`degraded` 是上市 1~19 个交易日的新股统计先验（见 §10），
+  `failed` 才是真正算不出来（n=0 或取数彻底失败）——三者不可混写成同一个数字。
+- **「跑了」≠「数据是新的」**：`stale_anchor` 统计「目标日早于最新锚点对应目标日」的只数——
+  它们的预测逻辑正常执行、四价齐全，但用的是更早交易日的日线（仓库缺最近几天的 bar）。
+  这批票**不能**与最新目标日混排，`failed_codes` 只记录真正算不出来的票，两者不可混用。
+  `failed_codes[].reason` 带**具体原因**（取到几根日线 / 引擎 30 根门槛 / 数据源异常），
+  不再是统一的 `prediction_unavailable`；新股次新股典型报错形如
+  「已取到 5 个交易日的日线数据，量化引擎预测至少需要 30 个交易日」。
+- **榜单样本**（`src/services/ledger_four_price_rank.py`）= 台账可用票（每票最新一次写入）
+  \+ 全量四价文件里 `target_date` **完全一致**的行，按代码去重、**台账优先**（台账带校准值与写入时间）。
+  台账某次只写了零头时，榜单仍基于全市场样本排名，响应用 `cohort_source` / `file_cohort_size` 标明来源。
+- **未分析个股的本交易日四价**：`GET /analysis/forecast` 的 `today_prediction` 依次取全量四价文件、
+  次日预测台账，且只在 `target_date == 今天` 时采用；取不到就继续按 `anchorUnfinishedToday`
+  显示「今日尚未收盘」提示，**不做外推**。
+
+## 10. 新股统计先验（listing-prior-v1，2026-10-28）
+
+**定位**：这是「日线不足 20 根、引擎与兜底都算不出来」时的**降级展示层**，不是预测模型。
+它让全量四价的覆盖审计可以区分「降级」与「失败」，但**严禁**作为任何交易决策输入（见下方隔离清单）。
+
+- **触发条件**：标的只有 1~19 个交易日日线（引擎门槛 30 根、兜底门槛 20 根都不满足）。
+  引擎返回失败后由 `predict_ohlc` 自动落到本层；也可显式 `tier="listing-prior"`。
+- **统计口径**（`scripts/build_new_listing_cohort_stats.py` → `data/new_listing_cohort_stats.json`，
+  可用 `NEXT_DAY_NEW_LISTING_STATS_PATH` 指向离线快照）：
+  读 `data/warehouse.duckdb` 的 `daily_bars`，只取「首根 bar 晚于仓库最早交易日」的真新股，
+  按 `板块(BJ / KC_CY / MAIN) × 上市第 N 个交易日(1..19)` 分组，记录锚点次日相对锚点收盘的
+  `close_ret` / 开盘跳空 `gap` / 最高超额 `high_excess` / 最低超额 `low_excess` / 振幅。
+  单格样本 < 30 时依次合并到年龄段（1-2 / 3-5 / 6-10 / 11-19）、再退化到板块级；
+  生成某只票的先验时**排除自身 code**（留一法）。当前仓库产物：57 格、9861 条样本、543 只新股。
+- **四价构造**：`close = 锚点收盘 × (1+close_ret 中位数)`；`open = 锚点 × (1+gap 中位数)`；
+  `high = max(open, close) × (1+high_excess 中位数)`；`low = min(open, close) × (1-low_excess 中位数)`；
+  随后仍走 `_finalize_display_prices` 的 tick 吸附与 OHLC 物理一致检查，但**跳过幅度收缩**
+  （先验本身就是样本中位数，再收缩等于凭空捏造）与**上市初期涨跌停裁剪**
+  （`price_limit_for_new_listing`：创业板/科创板前 5 日、北交所/主板首日不设涨跌幅）。
+- **标注与置信度**：`source="listing-prior"`、`degraded=true`、`prior_meta{board,age,sample,level}`；
+  `confidence = min(35, 5 + n/10)`（0–100 标度，n 为留一法后实际样本量）。置信度封顶 35，
+  是为了让它**永远低于** `_build_next_day_forecast` 里「方向升级」的 45 分门槛。
+- **隔离清单（硬约束）**：
+  - 台账照写，但 `engine_tier="listing-prior"`，并加入 `_ANCHOR_GUARD_SKIP_TIERS`
+    （与 engine/fallback 一样由批量任务按仓库日线生成，锚点同源）。
+  - `ledger_four_price_rank` 在**任何档位**都剔除 `listing-prior`：不参与「四价强弱榜」排名，
+    也不计入 `excluded_fallback`，保证 `cohort_size` 与引擎覆盖口径一致。
+  - 综合评分兜底只给 `composite_score=null / rating=null`，**不打分、不定级**。
+  - **禁止**作为模拟盘自动操盘、一键跟随、打板候选表、涨停梯队排序或任何开仓门禁的输入：
+    它的方向信息来自历史中位数，对「这一只明天会怎么走」没有个股层面的判断力。
+  - 前端四价卡固定展示「新股统计先验（样本 N）」与「上市不足 30 日，仅供观察，不构成交易依据」。
+- **覆盖验收**：全量产物 `coverage.fresh + coverage.degraded + coverage.failed = requested`，
+  `coverage.degraded_codes` 逐只列出 `{code, board, age, sample}`。若 `degraded_codes` 出现
+  20 根以上的票，说明引擎/兜底链路有回归，应先查引擎而不是接受先验结果。

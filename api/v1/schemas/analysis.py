@@ -417,6 +417,13 @@ class ForecastResponse(BaseModel):
         None,
         description="本次推理的请求参数、实际生效参数与自动质量下限调整",
     )
+    today_prediction: Optional[Dict[str, Any]] = Field(
+        None,
+        description=(
+            "本交易日（今天）的预测四价：来自上一交易日收盘后生成的全量四价 / 次日预测台账。"
+            "盘中锚点未收盘时次日预测会被拦截，前端用它顶替展示，避免未分析个股一片空白。"
+        ),
+    )
     error: Optional[str] = None
 
 

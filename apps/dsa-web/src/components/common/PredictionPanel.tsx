@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import useSWR from 'swr';
-import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown, Info, Target, Sparkles } from 'lucide-react';
+import { Maximize2, Minimize2, ChevronDown, ChevronUp, RefreshCw, AlertTriangle, FileText, TrendingUp, TrendingDown, Info, Target } from 'lucide-react';
 import { analysisApi } from '../../api/analysis';
 import { trackedPredictionsApi } from '../../api/trackedPredictions';
 import { jiayiScoreApi } from '../../api/jiayiScore';
@@ -49,8 +49,8 @@ export const BALANCE_THRESHOLD_PX = 72;
 /** 一步调整至少要减少这么多像素的高度差，否则视为无效，宁可不改。 */
 const BALANCE_MIN_GAIN_PX = 12;
 
-/** 找平可动用的块：核心洞察收放、AI 判定右移左、下下交易日左移右、最后一档纵向压缩。 */
-export type ConsoleBalanceStep = 'hide' | 'show' | 'ai-left' | 'second-right' | 'compact' | 'stop';
+/** 找平可动用的块：核心洞察收放、下下交易日左移右、最后一档纵向压缩。 */
+export type ConsoleBalanceStep = 'hide' | 'show' | 'second-right' | 'compact' | 'stop';
 
 export interface ConsoleBalanceInput {
   /** 左栏内容高度（各子块从首到末的实际跨度，不含拉伸留白） */
@@ -59,12 +59,9 @@ export interface ConsoleBalanceInput {
   rightHeight: number;
   /** 核心洞察展开态的正文高度；已收起或无法测量时传 null */
   coreInsightHeight: number | null;
-  /** 「AI 综合趋势判定」块高度 */
-  aiJudgmentHeight: number | null;
   /** 「下下交易日预测」块高度 */
   secondDayHeight: number | null;
   coreInsightHidden: boolean;
-  aiMovedLeft: boolean;
   secondMovedRight: boolean;
   /** 当前已进入纵向压缩的一栏；none 表示尚未压缩 */
   compactSide: 'none' | 'left' | 'right';
@@ -79,8 +76,8 @@ export interface ConsoleBalanceInput {
  * 单项 72px 阈值只能判断「要不要动」，动完之后右栏往往仍高出 100px 左右：
  * 核心洞察收起只是第一步，所以这里按「预估调整后的残余高度差」挑最优动作，
  * 并且要求至少有 {@link BALANCE_MIN_GAIN_PX} 的净收益，避免为一个几乎等高的
- * 布局来回搬内容。搬动 AI 判定（右→左）或下下交易日（左→右）都会让一栏减少、
- * 另一栏等量增加，因此两者对高度差的影响都是块高的两倍。
+ * 布局来回搬内容。搬动「下下交易日预测」（左→右）会让一栏减少、另一栏等量增加，
+ * 因此它对高度差的影响是块高的两倍。
  */
 export function decideConsoleBalanceStep(input: ConsoleBalanceInput): ConsoleBalanceStep {
   const threshold = input.threshold ?? BALANCE_THRESHOLD_PX;
@@ -88,14 +85,11 @@ export function decideConsoleBalanceStep(input: ConsoleBalanceInput): ConsoleBal
   if (!Number.isFinite(diff) || Math.abs(diff) <= threshold) return 'stop';
 
   const candidates: Array<{ step: ConsoleBalanceStep; delta: number }> = [];
-  const { coreInsightHeight, aiJudgmentHeight, secondDayHeight } = input;
+  const { coreInsightHeight, secondDayHeight } = input;
 
   if (coreInsightHeight != null && coreInsightHeight > 0) {
     // 收起让右栏变矮，展开让右栏变高
     candidates.push({ step: input.coreInsightHidden ? 'show' : 'hide', delta: input.coreInsightHidden ? coreInsightHeight : -coreInsightHeight });
-  }
-  if (!input.aiMovedLeft && aiJudgmentHeight != null && aiJudgmentHeight > 0 && input.rightHeight > 0) {
-    candidates.push({ step: 'ai-left', delta: -2 * aiJudgmentHeight });
   }
   if (!input.secondMovedRight && secondDayHeight != null && secondDayHeight > 0 && input.leftHeight > 0) {
     candidates.push({ step: 'second-right', delta: 2 * secondDayHeight });
@@ -296,15 +290,13 @@ interface PredictionPanelProps {
    * 也接受 render prop：`directionAside` 是本面板算好的「长线方向」卡，
    * 报告页把它递给 ReportOverview 放在核心洞察右侧（左右合并），
    * 从而不必把预测天数 / 方向状态复制到报告页。
-   * `aiJudgment` 一并透出：AI 综合趋势判定存在时，概览可隐藏与之重复的「核心洞察」。
    */
   heroSlot?:
     | React.ReactNode
     | ((ctx: {
         predLen: number;
         directionAside: React.ReactNode;
-        aiJudgment: string | null;
-        /** 宿主按两栏实测高度算出的「核心洞察」是否应收起（已含 AI 判定接管的静态语义）。 */
+        /** 宿主按两栏实测高度算出的「核心洞察」是否应收起（默认展开）。 */
         hideCoreInsight: boolean;
       }) => React.ReactNode);
 }
@@ -653,13 +645,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   const [isMobile,     setIsMobile]     = useState(window.innerWidth < 768);
   const [chartHeight,  setChartHeight]  = useState(window.innerWidth < 768 ? 450 : 600);
 
-  // 两栏高度找平：量过真实像素再决定核心洞察去留，以及是否搬动下方两块内容。
-  //   hideCoreInsight = null 时沿用「有 AI 判定就收起」的静态语义
+  // 两栏高度找平：量过真实像素再决定核心洞察去留，以及是否搬动下下交易日预测。
+  //   hideCoreInsight = null 时沿用「默认展开」的静态语义
   // 结论按布局签名绑定，换股 / 换参数后旧结论自动失效，不需要额外的重置 effect。
   const [balancePlan, setBalancePlan] = useState<{
     signature: string;
     hideCoreInsight: boolean | null;
-    aiMovedLeft: boolean;
     secondMovedRight: boolean;
     /** 已进入纵向压缩的一栏 */
     compactSide: 'none' | 'left' | 'right';
@@ -1339,24 +1330,47 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   /**
    * 本交易日（今天）的预测四价 —— 收盘前拦截次日预测时用它顶上。
    *
-   * 来源：评分快照里上一交易日**收盘后**已生成的那份四价（目标日=今天）。
-   * 必须校验「数据日早于今天」：快照若在盘中生成（如旧的 12:05 重算），
-   * 它的四价目标日其实是**次日**，属于被拦截的那类，不能拿来当今日预测。
+   * 来源优先级：
+   *   1. 评分快照里上一交易日**收盘后**已生成的那份四价（目标日=今天）；
+   *      必须校验「数据日早于今天」：快照若在盘中生成（如旧的 12:05 重算），
+   *      它的四价目标日其实是**次日**，属于被拦截的那类，不能拿来当今日预测。
+   *   2. 后端随预测返回的 `todayPrediction`（全量四价文件 / 次日预测台账，目标日=今天）。
+   *      从未分析过的个股没有评分快照，此前就卡在这一步：锚点未收盘 → 次日预测被拦截
+   *      → 今日预测又没人给 → 面板只剩「今日尚未收盘」提示，四价全空。
    */
   const todayPrediction = React.useMemo(() => {
+    const todayCn = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
     const item = jiayiScoreItem;
     const pred = item?.prediction;
-    if (!pred) return null;
-    const dataDate = String(item?.tradeDate ?? '').slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dataDate)) return null;
-    const todayCn = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
-    if (dataDate >= todayCn) return null;
-    // 目标日必须就是今天：快照若未经「上一交易日收盘后」重算（目标日仍是更早的交易日），
-    // 它的四价不是今天的预测，不能顶上「本交易日」——否则会把旧预测冒充今日预测。
-    const targetDate = String(pred.targetDate ?? '').slice(0, 10);
+    if (pred) {
+      const dataDate = String(item?.tradeDate ?? '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dataDate)) return null;
+      if (dataDate >= todayCn) return null;
+      // 目标日必须就是今天：快照若未经「上一交易日收盘后」重算（目标日仍是更早的交易日），
+      // 它的四价不是今天的预测，不能顶上「本交易日」——否则会把旧预测冒充今日预测。
+      const targetDate = String(pred.targetDate ?? '').slice(0, 10);
+      if (targetDate && targetDate !== todayCn) return null;
+      return pred;
+    }
+    // 未分析个股：后端已校验目标日=今天，这里再兜一层，避免旧数据冒充今日预测。
+    const fallback = data?.todayPrediction;
+    if (!fallback) return null;
+    const targetDate = String(fallback.targetDate ?? '').slice(0, 10);
     if (targetDate && targetDate !== todayCn) return null;
-    return pred;
-  }, [jiayiScoreItem]);
+    if (![fallback.open, fallback.high, fallback.low, fallback.close]
+      .some((value) => Number.isFinite(value))) {
+      return null;
+    }
+    return {
+      open: fallback.open ?? null,
+      high: fallback.high ?? null,
+      low: fallback.low ?? null,
+      close: fallback.close ?? null,
+      prevClose: fallback.prevClose ?? null,
+      targetDate: targetDate || todayCn,
+      source: (fallback.source === 'panel' ? 'panel' : 'engine') as 'panel' | 'engine',
+    };
+  }, [jiayiScoreItem, data?.todayPrediction]);
 
   const handleToggleMonitor = () => {
     const adding = !isTracked;
@@ -1555,10 +1569,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   ]);
 
   // ── 左右两栏实测找平 ─────────────────────────────────────────────────
-  // 静态方案只能按「有没有 AI 判定」猜；这里量真实像素差，并按多步策略收敛：
+  // 静态方案只能按固定高度猜；这里量真实像素差，并按多步策略收敛：
   //   1) 核心洞察收放（右栏高就收起、左栏高就展开）
-  //   2) 右栏仍高：把「AI 综合趋势判定」搬到左栏
-  //   3) 左栏仍高：把「下下交易日预测」搬回右栏
+  //   2) 左栏仍高：把「下下交易日预测」搬回右栏
   // 数据是异步分段到达的，所以不再「只量一次」，而是每次尺寸稳定后（250ms 防抖）
   // 重新量一遍；每个动作在同一布局签名下只做一次，配合最小净收益阈值，不会来回抖动。
   const balanceSignature = [
@@ -1567,15 +1580,12 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     data?.asOfDate ?? '',
     data?.generatedAt ?? '',
     secondDayProjection ? 'second' : '-',
-    aiJudgment ? 'ai' : '-',
     heroSlot ? 'hero' : '-',
   ].join(':');
   const hasHeroSlot = Boolean(heroSlot);
   const activePlan = balancePlan?.signature === balanceSignature ? balancePlan : null;
-  const autoHideCoreInsight = activePlan
-    ? (activePlan.hideCoreInsight ?? Boolean(aiJudgment))
-    : Boolean(aiJudgment);
-  const aiMovedLeft = Boolean(activePlan?.aiMovedLeft);
+  // 「AI 综合趋势判定」模组已下线，核心洞察不再由它接管，默认展开，由实测找平决定收放
+  const hiddenCoreInsight = activePlan?.hideCoreInsight ?? false;
   const secondMovedRight = Boolean(activePlan?.secondMovedRight);
   const compactSide = activePlan?.compactSide ?? 'none';
   const compactLevel = activePlan?.compactLevel ?? 0;
@@ -1625,7 +1635,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     const run = () => {
       if (desktopQuery && !desktopQuery.matches) return;
       const plan = balancePlan?.signature === balanceSignature ? balancePlan : null;
-      const hidden = plan ? (plan.hideCoreInsight ?? Boolean(aiJudgment)) : Boolean(aiJudgment);
+      const hidden = plan?.hideCoreInsight ?? false;
       const leftHeight = contentHeight(left);
       const rightHeight = contentHeight(right);
       const diff = Math.abs(rightHeight - leftHeight);
@@ -1658,10 +1668,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         rightHeight,
         // 收起态只剩标题行，量出来的不是正文高度，此时不拿来估「展开收益」
         coreInsightHeight: hidden ? null : blockHeight('[data-testid="report-insight-layout"]'),
-        aiJudgmentHeight: blockHeight('[data-testid="ai-trend-judgment"]'),
         secondDayHeight: blockHeight('[data-testid="kronos-second-day-projection"]'),
         coreInsightHidden: hidden,
-        aiMovedLeft: Boolean(plan?.aiMovedLeft),
         secondMovedRight: Boolean(plan?.secondMovedRight),
         compactSide,
         tried: balanceTriedRef.current.tried,
@@ -1685,7 +1693,6 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       setBalancePlan({
         signature: balanceSignature,
         hideCoreInsight: step === 'hide' ? true : step === 'show' ? false : hidden,
-        aiMovedLeft: step === 'ai-left' ? true : Boolean(plan?.aiMovedLeft),
         secondMovedRight: step === 'second-right' ? true : Boolean(plan?.secondMovedRight),
         // 压缩只作用于更高的一栏，并记录压缩前差值用于回退判断
         compactSide: step === 'compact' ? (rightHeight > leftHeight ? 'right' : 'left') : compactSide,
@@ -1707,7 +1714,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       if (timer) window.clearTimeout(timer);
       observer.disconnect();
     };
-  }, [balanceSignature, balancePlan, hasHeroSlot, Boolean(aiJudgment), Boolean(secondDayProjection)]);
+  }, [balanceSignature, balancePlan, hasHeroSlot, Boolean(secondDayProjection)]);
 
   // 到价提醒：实时价进入预测点位/实时满足条件 → 站内浮窗 + 系统通知（每个信号只提醒一次）
   useEffect(() => {
@@ -1952,49 +1959,9 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       {hasSignalMatrix ? <QuantSignalMatrix data={signalMatrixData} /> : null}
     </div>
   ) : null;
-  const aiJudgmentSections = aiJudgment
-    ? aiJudgment
-        .replace(/\*\*/g, '')
-        .split(/\n{2,}/)
-        .map((section) => {
-          const text = section.trim();
-          if (!text) return null;
-          const separator = text.indexOf('：');
-          return separator > 0
-            ? { label: text.slice(0, separator), body: text.slice(separator + 1).trim() }
-            : { label: '研判', body: text };
-        })
-        .filter((section): section is { label: string; body: string } => Boolean(section?.body))
-    : [];
-  const aiJudgmentContent = aiJudgment ? (
-    <div
-      data-testid="ai-trend-judgment"
-      className="rounded-md border border-primary/20 bg-primary/[0.04] px-2.5 py-2"
-    >
-      <div className="flex items-center gap-1.5">
-        <Sparkles className="h-3.5 w-3.5 text-primary" />
-        <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">
-          AI 综合趋势判定
-        </span>
-      </div>
-      <div className="mt-1 grid gap-1">
-        {aiJudgmentSections.map((section, index) => (
-          <div
-            key={`${section.label}-${index}`}
-            className="grid gap-1 rounded bg-background/35 px-2 py-1 sm:grid-cols-[72px_minmax(0,1fr)]"
-          >
-            <span className="text-[9px] font-bold text-primary/90">{section.label}</span>
-            <span className="whitespace-pre-wrap break-words text-[10px] leading-4 text-foreground/85">
-              {section.body}
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  ) : null;
   const overviewSlotContent = heroSlot
     ? (typeof heroSlot === 'function'
-      ? heroSlot({ predLen: params.predLen, directionAside, aiJudgment, hideCoreInsight: autoHideCoreInsight })
+      ? heroSlot({ predLen: params.predLen, directionAside, hideCoreInsight: hiddenCoreInsight })
       : heroSlot)
     : null;
 
@@ -2391,8 +2358,8 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
       )}
       
       {/* 左框：K 线分析（下一交易日 / 本交易日预测 + 盘中动态 + 同批第 2 根 K 线）；
-          右框：评分、四价对照、策略和 AI 判定。 */}
-      {(projection.summary || jiayiScoreItem || aiJudgment) && (
+          右框：评分、四价对照与策略。 */}
+      {(projection.summary || jiayiScoreItem) && (
         <div
           data-testid="jiayi-console-layout"
           data-layout="left-wide-right-narrow"
@@ -2428,8 +2395,6 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
             {secondDayProjection && !secondMovedRight ? (
               <KronosSecondDayProjection {...secondDayProjection} />
             ) : null}
-            {/* 右栏收起核心洞察后仍高出阈值时，把「AI 综合趋势判定」搬到 K 线分析末尾 */}
-            {aiMovedLeft ? aiJudgmentContent : null}
           </div>
           <div ref={rightColumnRef} data-testid="jiayi-right-column" className={`grid min-w-0 content-start gap-2 ${compactClassFor('right')}`}>
             <JiayiScoreCard
@@ -2437,12 +2402,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
               generatedAt={scoreLookup?.meta?.generatedAt ?? null}
               kronosPrediction={scoreKronosPrediction}
               overviewSlot={overviewSlotContent}
-              auxiliarySlot={(strategyAndSignals || (aiJudgmentContent && !aiMovedLeft)) ? (
-                <div className="grid gap-2">
-                  {strategyAndSignals}
-                  {aiMovedLeft ? null : aiJudgmentContent}
-                </div>
-              ) : undefined}
+              auxiliarySlot={strategyAndSignals || undefined}
             />
             {/* 左栏明显更高时，「下下交易日预测」回到右栏补位 */}
             {secondDayProjection && secondMovedRight ? (

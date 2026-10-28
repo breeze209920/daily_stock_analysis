@@ -47,6 +47,14 @@ _ENV_ISOLATION_FILE.close()
 if "ENV_FILE" not in os.environ:
     os.environ["ENV_FILE"] = _ENV_ISOLATION_FILE.name
 
+# litellm 在 DEV 模式下 import 期会执行无参 load_dotenv()
+# （litellm/__init__.py、litellm/proxy/proxy_cli.py），绕过 ENV_FILE 直接读取
+# 工作目录的项目根 .env，把 LITELLM_MODEL / LITELLM_FALLBACK_MODELS /
+# LLM_CHANNELS 等运行时配置写入 os.environ，污染整个 pytest 会话（例如
+# system_config 校验读到根 .env 的 fallback 清单后报 unknown_model）。
+# 测试进程不需要 litellm proxy 的 .env 自动加载，显式切到 PRODUCTION 关闭它。
+os.environ["LITELLM_MODE"] = "PRODUCTION"
+
 
 @pytest.fixture(autouse=True)
 def _restore_env_file_isolation() -> None:

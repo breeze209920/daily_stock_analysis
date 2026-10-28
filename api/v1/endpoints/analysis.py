@@ -1709,6 +1709,79 @@ def _is_kronos_dependency_missing(error: str) -> bool:
     return any(m in error for m in markers)
 
 
+def _today_prediction_for(stock_code: str) -> Optional[Dict[str, Any]]:
+    """本交易日（今天）的预测四价：上一交易日**收盘后**已生成的那份。
+
+    背景（2026-10-28）：盘中锚点未收盘时，``dataFreshness.anchorUnfinishedToday`` 会硬性
+    拦截「下一交易日预测」，前端改展示「今天该有的四价」。此前这一份只能来自评分快照
+    （``jiayiScoreItem.prediction``），而**从未分析过的个股没有评分快照**——于是打开个股页
+    只看到「今日尚未收盘，下一交易日预测将在收盘后生成」，四价全空。
+
+    这里把同源、且同样在上一交易日收盘后写入的两种产物作为兜底：
+      · 全量四价文件（夜间全量跑，覆盖全部 A 股；目标日=今天才算数）；
+      · 次日预测台账（``next_day_forecasts``，目标日=今天）。
+    两者都只在「目标日 == 今天」时采用，**不做任何外推**；都取不到时返回 None。
+    """
+    raw = str(stock_code or "").strip().upper()
+    if not raw:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    except Exception:  # noqa: BLE001 - 缺 tzdata 时退回本地时间（与台账写入口径一致）
+        today = datetime.now().date().isoformat()
+
+    bare = raw
+    for suffix in (".SH", ".SZ", ".BJ", ".SS"):
+        if bare.endswith(suffix):
+            bare = bare[: -len(suffix)]
+            break
+    if len(bare) == 8 and bare[:2] in ("SH", "SZ", "BJ"):
+        bare = bare[2:]
+
+    # 1) 全量四价文件（覆盖全部 A 股，夜间生成，展示口径与详情页引擎档一致）
+    try:
+        from src.services.quant.next_day_four_price_all import load_all
+
+        item = (load_all() or {}).get(bare)
+        if item and str(item.get("target_date") or "")[:10] == today:
+            prices = [item.get(k) for k in ("open", "high", "low", "close")]
+            if all(isinstance(v, (int, float)) and v == v and v > 0 for v in prices):
+                return {
+                    "open": item.get("open"),
+                    "high": item.get("high"),
+                    "low": item.get("low"),
+                    "close": item.get("close"),
+                    "prev_close": item.get("prev_close"),
+                    "target_date": today,
+                    "as_of_date": item.get("as_of_date"),
+                    "source": item.get("source") or "engine",
+                }
+    except Exception as exc:  # noqa: BLE001 - 兜底失败不影响主预测
+        logger.debug("[forecast] 今日预测（全量文件）不可用 %s: %s", bare, exc)
+
+    # 2) 次日预测台账（写入时序更严格：含 anchor_close 与预测时间）
+    try:
+        from src.services.kronos.next_day_ledger import forecast_for_day
+
+        row = forecast_for_day(raw, today)
+        if row:
+            return {
+                "open": row.get("open"),
+                "high": row.get("high"),
+                "low": row.get("low"),
+                "close": row.get("close"),
+                "prev_close": row.get("prev_close"),
+                "target_date": today,
+                "as_of_date": row.get("as_of_date"),
+                "source": row.get("source") or "engine",
+            }
+    except Exception as exc:  # noqa: BLE001 - 兜底失败不影响主预测
+        logger.debug("[forecast] 今日预测（台账）不可用 %s: %s", bare, exc)
+    return None
+
+
 # AI 综合趋势判定：总时限（含多模型回退与重试）。必须在工作线程执行，
 # 否则 LLM 网关异常（如 403 遍历全部模型）会阻塞事件循环拖垮健康检查。
 # 25s 足够正常调用（秒级返回）；LLM 网关不稳时快速降级，避免拖长 forecast 响应。
@@ -2171,7 +2244,22 @@ async def forecast_klines(
         if result.get("success") and engine_signal:
             result["engine_signal"] = engine_signal
 
-        return ForecastResponse(**result, summary=summary, ai_judgment=ai_judgment, evaluation=evaluation)
+        # 本交易日预测四价：盘中锚点未收盘时次日预测会被拦截，前端用它展示「今天该有的四价」。
+        # 未分析个股没有评分快照，缺失时从全量四价 / 台账补齐（目标日必须等于今天，不做外推）。
+        today_prediction = None
+        if result.get("success") and request.stock_code:
+            try:
+                today_prediction = _today_prediction_for(request.stock_code)
+            except Exception as exc:  # noqa: BLE001 - 兜底失败绝不影响主预测响应
+                logger.debug("[forecast] 今日预测兜底失败 %s: %s", request.stock_code, exc)
+
+        return ForecastResponse(
+            **result,
+            summary=summary,
+            ai_judgment=ai_judgment,
+            evaluation=evaluation,
+            today_prediction=today_prediction,
+        )
 
     except ImportError:
         logger.warning(

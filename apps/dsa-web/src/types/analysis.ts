@@ -325,6 +325,20 @@ export interface ForecastResponse {
   /** 下一交易日（预测区间首个交易日，跳过周末与节假日） */
   nextTradingDate?: string;
   dataFreshness?: ForecastSummary['dataFreshness'];
+  /**
+   * 本交易日（今天）的预测四价：来自上一交易日收盘后生成的全量四价 / 次日预测台账。
+   * 盘中锚点未收盘时次日预测被拦截，未分析个股（无评分快照）用它展示「今天该有的四价」。
+   */
+  todayPrediction?: {
+    open?: number | null;
+    high?: number | null;
+    low?: number | null;
+    close?: number | null;
+    prevClose?: number | null;
+    targetDate?: string | null;
+    asOfDate?: string | null;
+    source?: string | null;
+  } | null;
   /** 原始模型推理参数：请求值、实际生效值与质量下限调整 */
   inferenceParams?: {
     requested?: {

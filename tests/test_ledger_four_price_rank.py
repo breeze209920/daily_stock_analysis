@@ -9,6 +9,16 @@ import pytest
 from src.services import ledger_four_price_rank as rank_mod
 
 
+@pytest.fixture(autouse=True)
+def _isolate_full_price_file(tmp_path, monkeypatch):
+    """默认隔离本机 ``data/next_day_four_price_all.json``。
+
+    不隔离时，开发机上只要跑过全量四价，榜单就会把该文件并进样本——测试结果会随
+    机器状态漂移。需要覆盖合并行为的用例自行把该环境变量指到临时文件。
+    """
+    monkeypatch.setenv("NEXT_DAY_FOUR_PRICE_ALL_PATH", str(tmp_path / "missing_four_price.json"))
+
+
 @pytest.fixture()
 def ledger(tmp_path, monkeypatch):
     path = tmp_path / "ledger.db"
@@ -165,10 +175,11 @@ def test_self_check_quantifies_sample_and_ledger(ledger, monkeypatch):
     out = rank_mod.rank()
     sc = out["self_check"]
 
-    assert sc["status"] == "fail"                 # 样本 6 只 << 下限 4000，必须判 fail
+    assert sc["status"] == "fail"                 # 样本 4 只 << 下限 4000，必须判 fail
     # 该 fixture 全是引擎档：概率/振幅"无从核验"→ 字段完整性记 warn（而不是误报缺失率）
     assert sc["summary"] == "10 项：8 通过 / 1 告警 / 1 未通过"
-    assert sc["cohort_size"] == 6 and sc["raw_rows"] == 7
+    # 样本量按**可用票**统计（与 rank 的 cohort_size 同义），不可用的 600005/600006 不算
+    assert sc["cohort_size"] == 4 and sc["raw_rows"] == 7
     assert sc["usable_rows"] == 5          # 600004 两次写入都可用，计入行数（排名只认最新一次）
     assert sc["prev_target_date"] == "2026-10-16" and sc["prev_cohort_size"] == 1
 
@@ -425,3 +436,73 @@ def test_self_check_reports_open_low_coverage(tmp_path, monkeypatch):
     assert out["cohort_size"] == 10
     assert out["ranked_size"] == 9
     assert "600200" not in [it["stock_code"] for it in out["gainers"] + out["losers"]]
+
+
+def test_rank_merges_full_price_file_when_ledger_is_partial(ledger, monkeypatch, tmp_path):
+    """台账只写了零头时，榜单必须并入全量四价文件（台账优先），否则样本凭空缩水。
+
+    2026-10-28 实测：全量文件覆盖 5000+ 只，台账最新目标日只有 10 只；只读台账时
+    涨跌 TOP10 其实是在 10 只里排名，谈不上"全量"。
+    """
+    import json
+
+    full = tmp_path / "four_price_all.json"
+    full.write_text(json.dumps({
+        "generated_at": "2026-10-16T20:35:00",
+        "items": {
+            # 文件新增的两只（台账里没有）
+            "600010": {"code": "600010", "name": "新甲", "open": 10.0, "high": 10.4,
+                       "low": 9.9, "close": 10.3, "prev_close": 10.0, "source": "engine",
+                       "target_date": "2026-10-19", "as_of_date": "2026-10-16"},
+            "600011": {"code": "600011", "name": "新乙", "open": 10.0, "high": 9.9,
+                       "low": 8.8, "close": 8.9, "prev_close": 10.0, "source": "engine",
+                       "target_date": "2026-10-19", "as_of_date": "2026-10-16"},
+            # 与台账重复：必须保留台账那份（11.0 / +10%），不能被文件的 9.9 覆盖
+            "600001": {"code": "600001", "name": "甲(文件)", "open": 9.9, "high": 10.4,
+                       "low": 9.8, "close": 9.9, "prev_close": 10.0, "source": "engine",
+                       "target_date": "2026-10-19", "as_of_date": "2026-10-16"},
+            # 目标日不匹配：绝不能混进当日排名
+            "600012": {"code": "600012", "name": "隔日", "open": 10.0, "high": 12.0,
+                       "low": 9.0, "close": 11.0, "prev_close": 10.0, "source": "engine",
+                       "target_date": "2026-10-20", "as_of_date": "2026-10-16"},
+        },
+    }, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("NEXT_DAY_FOUR_PRICE_ALL_PATH", str(full))
+
+    out = rank_mod.rank(limit=10)
+
+    assert out["target_date"] == "2026-10-19"
+    assert out["cohort_source"] == "ledger+full"
+    assert out["file_cohort_size"] == 2
+    assert out["cohort_size"] == 6                   # 台账 4 只 + 文件补齐 2 只
+    codes = [it["stock_code"] for it in out["gainers"] + out["losers"]]
+    assert "600012" not in codes                       # 目标日不匹配的票被挡在外面
+    # 台账优先：600001 仍是台账的 +10%（11.0），不是文件里的 9.9（-1%）
+    by_code = {it["stock_code"]: it for it in out["gainers"]}
+    assert by_code["600001"]["expected_close"] == 11.0
+    assert by_code["600010"]["expected_pct"] == 3.0
+    # 跌幅榜第一来自全量文件补齐的票（台账里没有它，之前会漏掉）
+    assert out["losers"][0]["stock_code"] == "600011"
+    assert out["losers"][0]["expected_pct"] == -11.0
+
+    sc = out["self_check"]
+    assert sc["cohort_size"] == 6
+    assert (sc["ledger_cohort_size"], sc["file_cohort_size"]) == (4, 2)
+    coverage = {c["key"]: c for c in sc["checks"]}["coverage"]
+    assert coverage["level"] == "ok"
+    assert "台账 4 只不足，已并入全量四价文件 2 只" in coverage["detail"]
+
+    exported = rank_mod.export_rows()
+    assert exported["cohort_source"] == "ledger+full"
+    assert exported["cohort_size"] == 6
+    assert "600011" in [it["stock_code"] for it in exported["rows"]]
+
+
+def test_rank_without_full_file_keeps_ledger_only_cohort(ledger):
+    """全量文件缺失时退回纯台账口径，且不虚报"已补齐"。"""
+    out = rank_mod.rank()
+
+    assert out["cohort_source"] == "ledger"
+    assert out["file_cohort_size"] == 0
+    assert out["cohort_size"] == 4
+    assert "coverage" not in {c["key"] for c in out["self_check"]["checks"]}

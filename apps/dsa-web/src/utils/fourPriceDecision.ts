@@ -430,7 +430,9 @@ export function buildFourPriceDecision(
     `四价来源：${prediction.note || (prediction.source === 'engine' ? '确定性引擎' : '模型面板')}`,
   ];
 
+  const isPrior = prediction.source === 'listing-prior';
   const riskWarnings = [
+    ...(isPrior ? ['新股上市不足 30 日，四价来自同板块同阶段的统计先验，仅供观察，不构成交易依据'] : []),
     ...(rangeWidthPct !== null && rangeWidthPct >= 8 ? [`四价区间宽度 ${rangeWidthPct.toFixed(1)}%，波动风险偏高`] : []),
     ...(probUp === null ? ['模型未提供上涨概率'] : []),
     ...(probUp !== null && probUp < 40 ? [`模型上涨概率仅 ${probUp.toFixed(1)}%`] : []),
@@ -439,15 +441,23 @@ export function buildFourPriceDecision(
   ];
   const limitations = [
     `目标交易日：${prediction.targetDate || '--'}；锚定交易日：${prediction.asOfDate || '--'}`,
-    prediction.source === 'engine'
-      ? '确定性引擎档；综合分可用时由该四价与量化快照补评，不调用 Kronos'
-      : '四价来自模型面板，概率为估计值',
+    isPrior
+      ? `新股统计先验：上市第 ${prediction.priorMeta?.age ?? '--'} 个交易日、同阶段样本 ${prediction.priorMeta?.sample ?? '--'}，不参与定级与交易信号`
+      : prediction.source === 'engine'
+        ? '确定性引擎档；综合分可用时由该四价与量化快照补评，不调用 Kronos'
+        : '四价来自模型面板，概率为估计值',
   ];
 
   return {
     available: true,
     source: prediction.source || 'engine',
-    sourceLabel: prediction.source === 'panel' ? '模型面板' : prediction.source === 'engine' ? '确定性引擎' : '四价模型',
+    sourceLabel: prediction.source === 'panel'
+      ? '模型面板'
+      : prediction.source === 'engine'
+        ? '确定性引擎'
+        : prediction.source === 'listing-prior'
+          ? '新股统计先验'
+          : '四价模型',
     asOfDate: prediction.asOfDate || null,
     targetDate: prediction.targetDate || null,
     open,

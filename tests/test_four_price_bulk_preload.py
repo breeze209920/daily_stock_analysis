@@ -137,7 +137,7 @@ def test_build_all_passes_preset_only_outside_trading_window(tmp_path, monkeypat
     )
     monkeypatch.setattr(
         "src.services.quant.jiayi_composite_score.predict_ohlc",
-        lambda code, tier="engine", preset_df=None: (
+        lambda code, tier="engine", preset_df=None, **_: (
             captured.append(preset_df) or {
                 "open": 10.0, "high": 10.2, "low": 9.9, "close": 10.1,
                 "prev_close": 10.0, "source": "engine",

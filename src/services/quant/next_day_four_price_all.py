@@ -29,6 +29,11 @@ logger = logging.getLogger("NextDayFourPriceAll")
 PRELOAD_CHUNK = int(os.getenv("SIM_FOURPRICE_PRELOAD_CHUNK", "500") or 0)
 
 
+def data_path() -> Path:
+    """全量四价文件的落地路径（公开给只读消费方做缓存签名，避免各自拼路径）。"""
+    return _path()
+
+
 def _path() -> Path:
     override = os.getenv("NEXT_DAY_FOUR_PRICE_ALL_PATH")
     if override:
@@ -37,28 +42,36 @@ def _path() -> Path:
     return here.parents[3] / "data" / "next_day_four_price_all.json"
 
 
-_CACHE: Dict[str, Any] = {"mtime": None, "payload": {}}
+#: 缓存键 = (文件路径, mtime)：只用 mtime 时，不同路径但时间戳相同会串数据
+#: （测试里用临时文件覆盖 ``NEXT_DAY_FOUR_PRICE_ALL_PATH`` 时就会踩到）。
+_CACHE: Dict[str, Any] = {"key": None, "payload": {}}
 
 
-def load_all() -> Dict[str, Dict[str, Any]]:
-    """读取全量四价文件（按 mtime 缓存）；缺失/损坏返回空。"""
+def load_payload() -> Dict[str, Any]:
+    """读取全量四价文件的完整 payload（含 ``generated_at`` / ``coverage``）；缺失/损坏返回空。"""
     path = _path()
     try:
-        mtime = path.stat().st_mtime
+        key = (str(path), path.stat().st_mtime)
     except OSError:
         return {}
-    if _CACHE["mtime"] == mtime and isinstance(_CACHE["payload"], dict):
+    if _CACHE["key"] == key and isinstance(_CACHE["payload"], dict):
         return _CACHE["payload"]
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        items = payload.get("items") if isinstance(payload, dict) else None
-        result = items if isinstance(items, dict) else {}
     except Exception as exc:  # noqa: BLE001
         logger.warning("[FourPriceAll] 读取失败: %s", exc)
         return {}
-    _CACHE["mtime"] = mtime
-    _CACHE["payload"] = result
-    return result
+    if not isinstance(payload, dict):
+        return {}
+    _CACHE["key"] = key
+    _CACHE["payload"] = payload
+    return payload
+
+
+def load_all() -> Dict[str, Dict[str, Any]]:
+    """读取全量四价文件的 ``items``（按文件签名缓存）；缺失/损坏返回空。"""
+    items = load_payload().get("items")
+    return items if isinstance(items, dict) else {}
 
 
 def _ledger_write_window_ok(now: Optional[datetime] = None) -> bool:
@@ -167,6 +180,7 @@ def build_all(
         code_list = code_list[:limit]
 
     items: Dict[str, Dict[str, Any]] = {}
+    failed: List[Dict[str, str]] = []
     started = time.time()
     # 盘后批量：按块从仓库一次预取日线，省掉每只一次 DuckDB 查询（线上 45–93ms/只）。
     # 交易时段不启用——那边锚点要靠实时行情注入，静态预取会绕过该分支。
@@ -188,20 +202,29 @@ def build_all(
             )
         for code in chunk:
             preset = frames.get(code)
+            # 失败原因出参：``predict_ohlc`` 返回 None 时把「取到几根日线 / 引擎门槛 /
+            # 数据源告警」写回这里，落进 ``failed_codes``，避免只剩统一的
+            # ``prediction_unavailable`` 而看不出到底卡在哪。
+            reason_box: Dict[str, Any] = {}
             try:
                 # 只有真正拿到预取帧时才传参数：既省掉一次查询，也避免给
                 # 只接受 (code, tier) 的旧调用方/测试替身带来签名变化。
                 pred = (
-                    predict_ohlc(code, tier="engine", preset_df=preset)
+                    predict_ohlc(code, tier="engine", preset_df=preset, error_out=reason_box)
                     if preset is not None
-                    else predict_ohlc(code, tier="engine")
+                    else predict_ohlc(code, tier="engine", error_out=reason_box)
                 )
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                failed.append({"code": code, "reason": f"{type(exc).__name__}: {exc}"[:300]})
                 continue
             if not pred:
+                failed.append({
+                    "code": code,
+                    "reason": str(reason_box.get("reason") or "prediction_unavailable")[:300],
+                })
                 continue
             row = quant_universe.get(code) or {}
-            items[code] = {
+            item: Dict[str, Any] = {
                 "code": code,
                 "name": row.get("name") or "",
                 "open": pred.get("open"),
@@ -215,6 +238,12 @@ def build_all(
                 "target_date": pred.get("target_date"),
                 "regime": pred.get("regime"),
             }
+            # 降级（新股统计先验）才带这两个字段，正常档位保持原有形状，避免给下游
+            # 每个消费方都塞一份空 prior_meta。
+            if pred.get("degraded"):
+                item["degraded"] = True
+                item["prior_meta"] = pred.get("prior_meta")
+            items[code] = item
     if preload_enabled:
         logger.info("[FourPriceAll] 同批预取完成：%d 只命中仓库快照", preloaded_total)
 
@@ -236,11 +265,72 @@ def build_all(
             logger.info(
                 "[FourPriceAll] 已写入次日预测台账：written=%s skipped=%s total=%s",
                 ledger_stats.get("written"), ledger_stats.get("skipped"), ledger_stats.get("total"))
+    target_dates: Dict[str, int] = {}
+    as_of_dates: Dict[str, int] = {}
+    for item in items.values():
+        day = str(item.get("target_date") or "")
+        target_dates[day] = target_dates.get(day, 0) + 1
+        anchor = str(item.get("as_of_date") or "")
+        as_of_dates[anchor] = as_of_dates.get(anchor, 0) + 1
+    # 「陈旧锚点」：目标日落在**最新锚点**对应的目标日之前，说明这只票的日线没跟上最新交易日
+    # （仓库缺最近几天的 bar）。预测逻辑本身跑通了，但它的四价是给更早的交易日算的，
+    # 不能与最新目标日混在一张榜上排名——所以这里单独计数，让覆盖审计能区分
+    # 「没跑」和「跑了但数据滞后」。
+    latest_as_of = max((d for d in as_of_dates if d), default="")
+    expected_target = next(
+        (
+            str(it.get("target_date") or "")
+            for it in items.values()
+            if str(it.get("as_of_date") or "") == latest_as_of
+        ),
+        "",
+    )
+    stale_anchor = sum(
+        1
+        for it in items.values()
+        if expected_target and str(it.get("target_date") or "") < expected_target
+    )
+    requested = len(code_list)
+    # 覆盖审计三段式（2026-10-28）：``fresh`` 引擎/面板正常档、``degraded`` 新股统计先验
+    # （上市 1~19 个交易日，引擎/兜底门槛都过不了）、``failed`` 真正算不出来（n=0 或取数失败）。
+    # 只写 succeeded/failed 时，「用统计先验兜住了」会与「引擎算出来的」混成一个数字，
+    # 既无法验收覆盖率，也让下游误以为先验是引擎预测。
+    degraded_items = [
+        it for it in items.values() if str(it.get("source") or "") == "listing-prior"
+    ]
+    degraded_codes = [
+        {
+            "code": it.get("code"),
+            "board": (it.get("prior_meta") or {}).get("board"),
+            "age": (it.get("prior_meta") or {}).get("age"),
+            "sample": (it.get("prior_meta") or {}).get("sample"),
+        }
+        for it in degraded_items
+    ]
+    coverage = {
+        # 覆盖审计：请求（universe / 指定 codes）多少只、成功多少、失败清单与目标日分布。
+        # 只写 ``count`` 时，"全量跑了一半"和"全量成功"在产物里长得一样，无法验收。
+        "universe": len(quant_universe),
+        "requested": requested,
+        "succeeded": len(items),
+        "fresh": len(items) - len(degraded_items),
+        "degraded": len(degraded_items),
+        "degraded_codes": degraded_codes[:200],
+        "failed": len(failed),
+        "coverage_pct": round(len(items) / requested * 100.0, 2) if requested else 0.0,
+        "target_dates": target_dates,
+        # 锚点日分布 + 其中「没跟上最新交易日」的只数（数据滞后，不是预测失败）
+        "as_of_dates": as_of_dates,
+        "expected_target_date": expected_target or None,
+        "stale_anchor": stale_anchor,
+        "failed_codes": failed[:200],
+    }
     payload = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "elapsed_seconds": round(time.time() - started, 2),
         "count": len(items),
         "ledger": ledger_stats,
+        "coverage": coverage,
         "items": items,
     }
     tmp = path.with_suffix(".tmp")
@@ -269,7 +359,7 @@ def _main() -> int:
                         record_ledger=record_ledger)
     print(json.dumps(
         {"count": payload["count"], "elapsed_seconds": payload["elapsed_seconds"],
-         "ledger": payload.get("ledger")},
+         "coverage": payload.get("coverage"), "ledger": payload.get("ledger")},
         ensure_ascii=False,
     ))
     return 0

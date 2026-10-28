@@ -315,13 +315,10 @@ describe('PredictionPanel', () => {
     expect(within(kronosNextDayStrip).getByText('+2.84%')).toHaveAttribute('data-tone', 'up');
     // 「上涨概率 / 胜率」两项展示已随交易语义下线（见 KronosNextDayProjection 内注释：
     // 1 日回测显示上涨概率无预测力），该模块不再渲染 65% / 70% 两个概率值。
-    // AI 判定
-    const aiText = screen.getByText(/主力资金持续净流入/);
-    expect(aiText).toBeInTheDocument();
-    expect(aiText).not.toHaveClass('max-h-28');
-    expect(aiText).not.toHaveClass('overflow-y-auto');
-    expect(screen.getByText('AI 综合趋势判定')).toHaveClass('text-primary');
-    expect(screen.getByText('AI 综合趋势判定')).not.toHaveClass('text-accent');
+    // 「AI 综合趋势判定」模组已整体下线：后端仍在返回 ai_judgment（用于买入信号提醒），
+    // 但中控台不再把它渲染成独立卡片，避免与核心洞察重复。
+    expect(screen.queryByTestId('ai-trend-judgment')).not.toBeInTheDocument();
+    expect(screen.queryByText('AI 综合趋势判定')).not.toBeInTheDocument();
     // 自动后台刷新仍会发起
     await waitFor(() => expect(forecastMock).toHaveBeenCalled());
   });
@@ -510,6 +507,66 @@ describe('PredictionPanel', () => {
 
     // 锚点就是今天 → 属于正常盘中预测，缓存照旧用于首屏
     expect(screen.getByTestId('kronos-next-day-strip')).toBeInTheDocument();
+  });
+
+  it('browse mode shows today OHLC from response.todayPrediction when no score snapshot exists', async () => {
+    // 从未分析过的个股：没有评分快照；盘中锚点未收盘 → 次日预测被拦截。
+    // 后端随预测返回本交易日四价（全量四价 / 台账），面板必须把它渲染出来。
+    const today = getTodayInShanghai().slice(0, 10);
+    const base = makeResponse();
+    forecastMock.mockResolvedValue(makeResponse({
+      asOfDate: today,
+      summary: {
+        ...base.summary!,
+        dataFreshness: {
+          asOfDate: today,
+          effectiveTradingDate: today,
+          lagTradingDays: 0,
+          isStale: false,
+          marketPhase: 'intraday',
+          switchedToNextTradingDay: false,
+          anchorUnfinishedToday: true,
+        },
+      },
+      todayPrediction: {
+        open: 10.1, high: 10.5, low: 10.0, close: 10.4,
+        prevClose: 10.0, targetDate: today, asOfDate: today, source: 'engine',
+      },
+    }));
+
+    renderPanel({ quickOnly: true });
+
+    const todayBlock = await screen.findByTestId('kronos-today-prediction');
+    for (const price of ['10.10', '10.50', '10.00', '10.40']) {
+      expect(within(todayBlock).getAllByText(price).length).toBeGreaterThan(0);
+    }
+    expect(screen.queryByText(/今日尚未收盘，下一交易日预测将在/)).not.toBeInTheDocument();
+  });
+
+  it('falls back to the blocked hint when todayPrediction targets another day', async () => {
+    const today = getTodayInShanghai().slice(0, 10);
+    const base = makeResponse();
+    forecastMock.mockResolvedValue(makeResponse({
+      asOfDate: today,
+      summary: {
+        ...base.summary!,
+        dataFreshness: {
+          asOfDate: today,
+          marketPhase: 'intraday',
+          anchorUnfinishedToday: true,
+        },
+      },
+      todayPrediction: {
+        open: 10.1, high: 10.5, low: 10.0, close: 10.4,
+        prevClose: 10.0, targetDate: '2026-08-11', asOfDate: '2026-08-10', source: 'engine',
+      },
+    }));
+
+    renderPanel({ quickOnly: true });
+
+    // 目标日不是今天 → 不得冒充「本交易日预测」（旧数据/外推一律不展示）
+    await screen.findByTestId('kronos-next-day-blocked');
+    expect(screen.queryByTestId('kronos-today-prediction')).not.toBeInTheDocument();
   });
 
   it('ignores the decommissioned next-day action label', async () => {
@@ -1204,7 +1261,7 @@ describe('PredictionPanel', () => {
     expect(within(scoreCard).getByText('1845.00')).toBeInTheDocument();
   });
 
-  it('hands the core-insight collapse decision to the host once AI judgment takes over', async () => {
+  it('keeps the core insight expanded by default and leaves collapsing to measured balance', async () => {
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
         <PredictionPanel
@@ -1216,26 +1273,11 @@ describe('PredictionPanel', () => {
       </SWRConfig>,
     );
 
-    // 默认（两栏未实测 / jsdom 无布局）沿用静态语义：有 AI 判定即接管核心洞察
-    await waitFor(() => expect(screen.getByTestId('hero-hide-flag')).toHaveTextContent('true'));
+    // 响应里带 aiJudgment 也不再接管核心洞察：默认展开，
+    // 只有两栏实测高度差越过阈值、且「收起核心洞察」收益最大时才收起。
+    await waitFor(() => expect(screen.getByTestId('hero-hide-flag')).toHaveTextContent('false'));
     // 两栏改为 items-start 后各自按内容高度伸展，找平量到的才是真实内容差
     expect(screen.getByTestId('jiayi-console-layout')).toHaveClass('items-start');
-  });
-
-  it('keeps the core insight visible when there is no AI judgment to replace it', async () => {
-    forecastMock.mockResolvedValue(makeResponse({ aiJudgment: '' }));
-    render(
-      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <PredictionPanel
-          stockCode="600519"
-          heroSlot={({ hideCoreInsight }) => (
-            <div data-testid="hero-hide-flag">{String(hideCoreInsight)}</div>
-          )}
-        />
-      </SWRConfig>,
-    );
-
-    await waitFor(() => expect(screen.getByTestId('hero-hide-flag')).toHaveTextContent('false'));
   });
 });
 
@@ -1244,10 +1286,8 @@ describe('decideConsoleBalanceStep', () => {
     leftHeight: 600,
     rightHeight: 700,
     coreInsightHeight: null as number | null,
-    aiJudgmentHeight: null as number | null,
     secondDayHeight: null as number | null,
     coreInsightHidden: false,
-    aiMovedLeft: false,
     secondMovedRight: false,
     compactSide: 'none' as 'none' | 'left' | 'right',
     tried: [] as const,
@@ -1283,11 +1323,6 @@ describe('decideConsoleBalanceStep', () => {
     ).toBe('show');
   });
 
-  it('falls back to moving the AI judgment left when hiding is not enough', () => {
-    // 已收起 / 无法量正文高度，右栏仍高 100px，AI 判定 80px → 搬走后左高右矮 60px
-    expect(decideConsoleBalanceStep({ ...base, aiJudgmentHeight: 80 })).toBe('ai-left');
-  });
-
   it('moves the second-day card right when the left column stays taller', () => {
     expect(
       decideConsoleBalanceStep({
@@ -1300,7 +1335,7 @@ describe('decideConsoleBalanceStep', () => {
   });
 
   it('never repeats a step already tried for this layout', () => {
-    // 核心洞察已收起过：不能再靠它，只能落到最后的压缩档
+    // 核心洞察已收起过、下下交易日也已搬过：只能落到最后的压缩档
     expect(
       decideConsoleBalanceStep({
         ...base,
@@ -1311,20 +1346,21 @@ describe('decideConsoleBalanceStep', () => {
     expect(
       decideConsoleBalanceStep({
         ...base,
-        aiJudgmentHeight: 80,
-        tried: ['ai-left'],
+        leftHeight: 700,
+        rightHeight: 600,
+        secondDayHeight: 60,
+        tried: ['second-right'],
       }),
     ).toBe('compact');
   });
 
   it('ignores steps that would make the imbalance worse', () => {
-    // 左栏高 100px 时把 AI 判定搬到左栏只会更糟，最终只剩压缩档可走
+    // 左栏高 100px 时把下下交易日搬回右栏只会更糟，最终只剩压缩档可走
     expect(
       decideConsoleBalanceStep({
         ...base,
         leftHeight: 700,
         rightHeight: 600,
-        aiJudgmentHeight: 80,
       }),
     ).toBe('compact');
   });

@@ -109,7 +109,7 @@ def test_build_all_records_only_on_full_runs(ledger_path, monkeypatch, tmp_path)
             "model_raw_close": 8.317, "source": "engine",
             "as_of_date": "2026-10-16", "target_date": target}
     monkeypatch.setattr(jcs, "_load_quant_universe", lambda: universe)
-    monkeypatch.setattr(jcs, "predict_ohlc", lambda code, tier="engine", preset_df=None: dict(pred))
+    monkeypatch.setattr(jcs, "predict_ohlc", lambda code, tier="engine", preset_df=None, **_: dict(pred))
     # 本用例只验证「全量才写」，时段闸单独有用例覆盖；这里固定为「收盘后」
     monkeypatch.setattr(fp_all, "_ledger_write_window_ok", lambda now=None: True)
 
@@ -128,6 +128,142 @@ def test_build_all_records_only_on_full_runs(ledger_path, monkeypatch, tmp_path)
     assert again["ledger"] == {}
 
 
+def test_build_all_reports_coverage_and_failed_codes(ledger_path, monkeypatch, tmp_path):
+    """全量跑必须自带覆盖审计：只写 count 时"跑了一半"与"全量成功"在产物里长得一样。"""
+    from src.services.quant import jiayi_composite_score as jcs
+
+    target = _future_target()
+    universe = {
+        "600000": {"name": "浦发银行"},
+        "002926": {"name": "华西证券"},
+        "600001": {"name": "邯郸钢铁"},
+    }
+    pred = {"open": 8.26, "high": 8.36, "low": 8.23, "close": 8.32, "prev_close": 8.26,
+            "source": "engine", "as_of_date": "2026-10-16", "target_date": target}
+    monkeypatch.setattr(jcs, "_load_quant_universe", lambda: universe)
+    # 600001 预测不可用 → 必须出现在 failed 清单里，而不是静默缺席
+    monkeypatch.setattr(
+        jcs, "predict_ohlc",
+        lambda code, tier="engine", preset_df=None, **_: dict(pred) if code != "600001" else None,
+    )
+    monkeypatch.setattr(fp_all, "_ledger_write_window_ok", lambda now=None: True)
+
+    out = fp_all.build_all(out_path=str(tmp_path / "four_price.json"), record_ledger=False)
+    cov = out["coverage"]
+
+    assert cov["universe"] == 3 and cov["requested"] == 3
+    assert cov["succeeded"] == 2 and cov["failed"] == 1
+    assert cov["coverage_pct"] == pytest.approx(66.67)
+    assert cov["target_dates"] == {target: 2}
+    assert cov["failed_codes"] == [{"code": "600001", "reason": "prediction_unavailable"}]
+    # 锚点分布与陈旧锚点：本用例两只票锚点一致 → 无滞后
+    assert cov["as_of_dates"] == {"2026-10-16": 2}
+    assert cov["expected_target_date"] == target
+    assert cov["stale_anchor"] == 0
+
+
+def test_build_all_flags_stale_anchor_without_counting_as_failure(ledger_path, monkeypatch, tmp_path):
+    """数据滞后 ≠ 预测失败：锚点没跟上最新交易日的票要单独计数，且仍算 succeeded。
+
+    2026-10-28 实测：仓库里部分个股日线仍停在 09-18，它们的四价是给 09-21 算的；
+    若把这批票混进「最新目标日」的榜单，就是拿一个月前的预测排名。覆盖审计必须能把
+    「跑了但数据滞后」和「没跑出来」分开。
+    """
+    from src.services.quant import jiayi_composite_score as jcs
+
+    target = _future_target()
+    universe = {"600000": {"name": "浦发银行"}, "002926": {"name": "华西证券"}}
+    fresh = {"open": 8.26, "high": 8.36, "low": 8.23, "close": 8.32, "prev_close": 8.26,
+             "source": "engine", "as_of_date": "2026-10-16", "target_date": target}
+    stale = {**fresh, "as_of_date": "2026-09-18", "target_date": "2026-09-21"}
+    preds = {"600000": fresh, "002926": stale}
+    monkeypatch.setattr(jcs, "_load_quant_universe", lambda: universe)
+    monkeypatch.setattr(
+        jcs, "predict_ohlc", lambda code, tier="engine", preset_df=None, **_: dict(preds[code]),
+    )
+    monkeypatch.setattr(fp_all, "_ledger_write_window_ok", lambda now=None: True)
+
+    out = fp_all.build_all(out_path=str(tmp_path / "four_price.json"), record_ledger=False)
+    cov = out["coverage"]
+
+    assert cov["succeeded"] == 2 and cov["failed"] == 0
+    assert cov["as_of_dates"] == {"2026-10-16": 1, "2026-09-18": 1}
+    assert cov["target_dates"] == {target: 1, "2026-09-21": 1}
+    assert cov["expected_target_date"] == target
+    assert cov["stale_anchor"] == 1
+
+
+def test_build_all_reports_exception_reason_in_failed_codes(ledger_path, monkeypatch, tmp_path):
+    from src.services.quant import jiayi_composite_score as jcs
+
+    target = _future_target()
+    monkeypatch.setattr(jcs, "_load_quant_universe", lambda: {"600000": {"name": "浦发银行"}})
+
+    def boom(code, tier="engine", preset_df=None, **_):
+        raise RuntimeError("warehouse down")
+
+    monkeypatch.setattr(jcs, "predict_ohlc", boom)
+    monkeypatch.setattr(fp_all, "_ledger_write_window_ok", lambda now=None: True)
+
+    out = fp_all.build_all(out_path=str(tmp_path / "four_price.json"), record_ledger=False)
+
+    assert out["count"] == 0
+    assert out["coverage"]["failed_codes"][0] == {
+        "code": "600000", "reason": "RuntimeError: warehouse down",
+    }
+
+
+def test_build_all_carries_predictor_failure_reason(ledger_path, monkeypatch, tmp_path):
+    """``failed_codes.reason`` 要带「为什么算不出来」，不能再只剩统一占位词。
+
+    2026-10-28 实测：12 只新股只有 4~19 个交易日，引擎要 30 根、兜底要 20 行，
+    统一写成 ``prediction_unavailable`` 时只能翻日志才能定位；这里把它落进产物。
+    """
+    from src.services.quant import jiayi_composite_score as jcs
+
+    monkeypatch.setattr(jcs, "_load_quant_universe", lambda: {"301718": {"name": "某新股"}})
+
+    def insufficient(code, tier="engine", preset_df=None, *, error_out=None):
+        if error_out is not None:
+            error_out["reason"] = "已取到 5 个交易日的日线数据，量化引擎预测至少需要 30 个交易日"
+        return None
+
+    monkeypatch.setattr(jcs, "predict_ohlc", insufficient)
+    monkeypatch.setattr(fp_all, "_ledger_write_window_ok", lambda now=None: True)
+
+    out = fp_all.build_all(out_path=str(tmp_path / "four_price.json"), record_ledger=False)
+
+    assert out["count"] == 0
+    assert out["coverage"]["failed_codes"] == [{
+        "code": "301718",
+        "reason": "已取到 5 个交易日的日线数据，量化引擎预测至少需要 30 个交易日",
+    }]
+
+
+def test_forecast_for_day_reads_exact_target_day(ledger_path):
+    from src.services.kronos.next_day_ledger import forecast_for_day, record_forecast
+
+    target = _future_target()
+    assert record_forecast(
+        stock_code="600000.SH", stock_name="浦发银行",
+        as_of_date="2026-10-16", target_date=target,
+        summary={
+            "last_close": 8.26, "next_day_open": 8.26, "next_day_high": 8.36,
+            "next_day_low": 8.23, "next_day_close": 8.32,
+        },
+        engine_tier="engine", verify_on_record=False,
+    )
+
+    hit = forecast_for_day("600000", target)
+    assert hit is not None
+    assert (hit["open"], hit["high"], hit["low"], hit["close"]) == (8.26, 8.36, 8.23, 8.32)
+    assert hit["prev_close"] == pytest.approx(8.26)
+    assert hit["target_date"] == target
+
+    # 目标日不完全匹配时绝不外推
+    assert forecast_for_day("600000", _future_target(days=4)) is None
+
+
 def test_full_run_inside_trading_session_does_not_write_ledger(ledger_path, monkeypatch, tmp_path):
     """时段闸：盘中（锚点未收盘）的全量跑只写文件、不写台账。
 
@@ -141,7 +277,7 @@ def test_full_run_inside_trading_session_does_not_write_ledger(ledger_path, monk
     pred = {"open": 8.26, "high": 8.36, "low": 8.23, "close": 8.32, "prev_close": 8.26,
             "source": "engine", "as_of_date": "2026-10-16", "target_date": target}
     monkeypatch.setattr(jcs, "_load_quant_universe", lambda: {"600000": {"name": "浦发银行"}})
-    monkeypatch.setattr(jcs, "predict_ohlc", lambda code, tier="engine", preset_df=None: dict(pred))
+    monkeypatch.setattr(jcs, "predict_ohlc", lambda code, tier="engine", preset_df=None, **_: dict(pred))
     out = tmp_path / "four_price.json"
 
     # 盘中：自动路径被闸住
