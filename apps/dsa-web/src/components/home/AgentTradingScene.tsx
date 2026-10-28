@@ -4,6 +4,7 @@ import { useTheme } from 'next-themes';
 import { klineApi, type KLineBar } from '../../api/kline';
 import type { AgentStatus, MonitorAgentRun } from '../../api/monitorAgents';
 import { useMonitorAgents } from '../../hooks/useMonitorAgents';
+import { AcceptanceConsole } from './AcceptanceConsole';
 import { AgentSkillConsole } from './AgentSkillConsole';
 import {
   reasoningHubStatusLabel,
@@ -2416,6 +2417,9 @@ export function AgentTradingScene({
         onDebug={(key) => void agents.debugAgent(key)}
         onClearDebug={agents.clearDebug}
       />
+
+      {/* 两个数据模块（全市场台账 / 下一交易日预测）的自动验收闭环状态：默认折叠。 */}
+      <AcceptanceConsole />
     </div>
   );
 }

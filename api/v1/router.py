@@ -13,6 +13,7 @@ from fastapi import APIRouter
 
 from api import locked_stocks
 from api.v1.endpoints import (
+    acceptance,
     agent,
     alerts,
     alphasift,
@@ -147,6 +148,12 @@ router.include_router(
     monitor_agents.router,
     prefix="/monitor-agents",
     tags=["Monitor Agents"],
+)
+
+router.include_router(
+    acceptance.router,
+    prefix="/acceptance",
+    tags=["Module Acceptance"],
 )
 
 router.include_router(

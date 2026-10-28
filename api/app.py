@@ -867,6 +867,18 @@ async def app_lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         logger.warning("[intraday-ledger] 盘后闭环启动失败: %s", exc)
 
+    # --- 模块自动验收闭环：全市场台账 / 下一交易日预测 ---
+    # 定时自检 → 自动修复（补写台账 / 回填实际 / 重算四价）→ 复检 → 审计留痕。
+    # 数据断档、字段缺失不再依赖人肉发现（ACCEPTANCE_ENABLED=false 可整体关闭）。
+    try:
+        from src.services.acceptance import start_acceptance_scheduler
+
+        app.state.acceptance_scheduler_thread = start_acceptance_scheduler()
+        if app.state.acceptance_scheduler_thread is not None:
+            logger.info("[acceptance] 模块自动验收闭环已启动")
+    except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
+        logger.warning("[acceptance] 自动验收调度启动失败: %s", exc)
+
     # Initialize managers for Web node logic
     try:
         await redis_manager.initialize()
