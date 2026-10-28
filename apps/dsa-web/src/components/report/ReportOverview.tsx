@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type {
   ForecastSummary,
   ReportDetails as ReportDetailsType,
@@ -17,11 +17,28 @@ import { buildFourPriceDecision, type FourPriceDecision } from '../../utils/four
 import {
   ArrowDownRight,
   ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
   Gauge,
   RefreshCw,
   Target,
   TrendingUp,
 } from 'lucide-react';
+
+/** 手动展开/收起核心洞察的本地偏好：自动找平只是默认值，用户点过之后以手动选择为准。 */
+const CORE_INSIGHT_VISIBILITY_KEY = 'dsa.reportOverview.coreInsight';
+
+type CoreInsightVisibility = 'shown' | 'hidden';
+
+function readCoreInsightVisibility(): CoreInsightVisibility | null {
+  try {
+    const raw = localStorage.getItem(CORE_INSIGHT_VISIBILITY_KEY);
+    return raw === 'shown' || raw === 'hidden' ? raw : null;
+  } catch {
+    // 隐私模式下 localStorage 可能不可写，忽略即可回到自动模式
+    return null;
+  }
+}
 
 const StockOutlookPanel = React.lazy(() =>
   import('./StockOutlookPanel').then((module) => ({ default: module.StockOutlookPanel })),
@@ -131,6 +148,14 @@ interface ReportOverviewProps {
    * 避免 ReportOverview 再复制一套方向判定、也不让预测天数变成两份状态。
    */
   insightAside?: React.ReactNode;
+  /**
+   * 隐藏「核心洞察」正文。
+   *
+   * 预测面板已渲染「AI 综合趋势判定」时，核心洞察往往只是同一段结论的重复转述，
+   * 收起后右栏更短、与左栏 K 线分析自然找平；隐藏态仍保留一行标题与「展开」按钮，
+   * 用户可手动覆盖本组件的自动判断（选择记在 localStorage）。
+   */
+  hideCoreInsight?: boolean;
 }
 
 
@@ -150,7 +175,25 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
   bare = false,
   heroOnly = false,
   insightAside,
+  hideCoreInsight = false,
 }) => {
+  // 自动判断（AI 判定接管 / 宿主按两栏实测高度找平）只是默认值；
+  // 用户手动点过展开或收起之后，以手动选择为准，并记到下个会话。
+  const [manualCoreInsight, setManualCoreInsight] = useState<CoreInsightVisibility | null>(
+    readCoreInsightVisibility,
+  );
+  const coreInsightHidden = manualCoreInsight
+    ? manualCoreInsight === 'hidden'
+    : hideCoreInsight;
+  const toggleCoreInsight = () => {
+    const next: CoreInsightVisibility = coreInsightHidden ? 'shown' : 'hidden';
+    setManualCoreInsight(next);
+    try {
+      localStorage.setItem(CORE_INSIGHT_VISIBILITY_KEY, next);
+    } catch {
+      // 写入失败就只在本次渲染生效，不阻断交互
+    }
+  };
   const { reportLanguage } = meta;
   const normalizedLanguage = normalizeReportLanguage(reportLanguage);
   const text = getReportText(normalizedLanguage);
@@ -449,31 +492,50 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
           </div>
         </div>
 
-        {/* 核心洞察 + 右侧插槽（当前是预测面板的「长线方向」）：左右合并，少占一行 */}
+        {/* 核心洞察 + 右侧插槽（当前是预测面板的「长线方向」）：左右合并，少占一行。
+            AI 综合趋势判定已在预测面板呈现时，核心洞察只保留一行标题 + 展开按钮，
+            避免同一结论说两遍；收起后仍可点「展开」恢复，手动选择优先于自动判断。 */}
         <div
           data-testid="report-insight-layout"
+          data-core-insight={coreInsightHidden ? 'hidden' : 'shown'}
           className={`home-divider mt-2 grid gap-2 border-t pt-2 ${insightAside ? 'md:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]' : ''}`}
         >
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="label-uppercase">{text.keyInsights}</span>
-              {hasFourPriceDecision || liveCoreInsight ? (
+              {!coreInsightHidden && (hasFourPriceDecision || liveCoreInsight) ? (
                 <span className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
                   实时研判
                 </span>
               ) : null}
-              <span className="rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-text">
-                {liveQuote?.updatedAt ? `${formatDateTime(liveQuote.updatedAt)} 行情` : `${formatDateTime(meta.createdAt)} 快照`}
-              </span>
+              {!coreInsightHidden ? (
+                <span className="rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[10px] font-normal text-muted-text">
+                  {liveQuote?.updatedAt ? `${formatDateTime(liveQuote.updatedAt)} 行情` : `${formatDateTime(meta.createdAt)} 快照`}
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={toggleCoreInsight}
+                aria-expanded={!coreInsightHidden}
+                aria-label={coreInsightHidden ? '展开核心洞察' : '收起核心洞察'}
+                className="ml-auto inline-flex shrink-0 items-center gap-0.5 rounded border border-border/50 bg-background/50 px-1.5 py-0.5 text-[10px] text-muted-text transition-colors hover:border-primary/40 hover:text-foreground"
+              >
+                {coreInsightHidden ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
+                {coreInsightHidden ? '展开' : '收起'}
+              </button>
             </div>
-            <p className="mt-1.5 max-w-[86ch] whitespace-pre-wrap text-left text-[12px] leading-5 text-foreground">
-              {coreInsight}
-            </p>
-            {liveCoreInsight && !hasFourPriceDecision ? (
-              <p className="mt-1 line-clamp-2 max-w-[86ch] text-[10px] leading-4 text-muted-text">
-                <span className="mr-1 font-semibold text-secondary-text">快照研判</span>
-                {summary.analysisSummary || text.noAnalysisSummary}
-              </p>
+            {!coreInsightHidden ? (
+              <>
+                <p className="mt-1.5 max-w-[86ch] whitespace-pre-wrap text-left text-[12px] leading-5 text-foreground">
+                  {coreInsight}
+                </p>
+                {liveCoreInsight && !hasFourPriceDecision ? (
+                  <p className="mt-1 line-clamp-2 max-w-[86ch] text-[10px] leading-4 text-muted-text">
+                    <span className="mr-1 font-semibold text-secondary-text">快照研判</span>
+                    {summary.analysisSummary || text.noAnalysisSummary}
+                  </p>
+                ) : null}
+              </>
             ) : null}
           </div>
           {insightAside ? <div className="min-w-0">{insightAside}</div> : null}

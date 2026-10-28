@@ -5,7 +5,7 @@ import type { ForecastKLineBar, ForecastResponse } from '../../../types/analysis
 import { useGlobalAlertStore } from '../../../stores/globalAlertStore';
 import { saveForecastCache } from '../../../utils/forecastCache';
 import { getTodayInShanghai } from '../../../utils/format';
-import { PredictionPanel, forecastCacheSession } from '../PredictionPanel';
+import { PredictionPanel, forecastCacheSession, decideConsoleBalanceStep, nextCompactLevel, pickBalanceFoldTarget } from '../PredictionPanel';
 
 const { forecastMock, getMultiPeriodKLineMock, toggleT0Mock, sendNotificationMock, addTrackedPredictionMock } = vi.hoisted(() => ({
   forecastMock: vi.fn(),
@@ -288,8 +288,9 @@ describe('PredictionPanel', () => {
     expect(screen.getByTestId('kronos-second-day-projection')).toBeInTheDocument();
     const leftColumn = screen.getByTestId('jiayi-left-column');
     const rightColumn = screen.getByTestId('jiayi-right-column');
-    expect(within(leftColumn).queryByTestId('kronos-second-day-projection')).toBeNull();
-    expect(within(rightColumn).getByTestId('kronos-second-day-projection')).toBeInTheDocument();
+    // 同批第 2 根 K 线与次日预测同属「K 线分析」栏，避免右栏被评分卡单独撑高。
+    expect(within(leftColumn).getByTestId('kronos-second-day-projection')).toBeInTheDocument();
+    expect(within(rightColumn).queryByTestId('kronos-second-day-projection')).toBeNull();
     await waitFor(() => expect(screen.getByText('下一交易日（8月10日 周一）建议')).toBeInTheDocument());
     // 次日交易动作已于 2026-10-07 下线（回测显示方向相反），统一中性标注
     expect(screen.getAllByText('非交易信号').length).toBeGreaterThan(0);
@@ -1202,4 +1203,183 @@ describe('PredictionPanel', () => {
     expect(within(scoreCard).getByText('1835.00')).toBeInTheDocument();
     expect(within(scoreCard).getByText('1845.00')).toBeInTheDocument();
   });
+
+  it('hands the core-insight collapse decision to the host once AI judgment takes over', async () => {
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <PredictionPanel
+          stockCode="600519"
+          heroSlot={({ hideCoreInsight }) => (
+            <div data-testid="hero-hide-flag">{String(hideCoreInsight)}</div>
+          )}
+        />
+      </SWRConfig>,
+    );
+
+    // 默认（两栏未实测 / jsdom 无布局）沿用静态语义：有 AI 判定即接管核心洞察
+    await waitFor(() => expect(screen.getByTestId('hero-hide-flag')).toHaveTextContent('true'));
+    // 两栏改为 items-start 后各自按内容高度伸展，找平量到的才是真实内容差
+    expect(screen.getByTestId('jiayi-console-layout')).toHaveClass('items-start');
+  });
+
+  it('keeps the core insight visible when there is no AI judgment to replace it', async () => {
+    forecastMock.mockResolvedValue(makeResponse({ aiJudgment: '' }));
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <PredictionPanel
+          stockCode="600519"
+          heroSlot={({ hideCoreInsight }) => (
+            <div data-testid="hero-hide-flag">{String(hideCoreInsight)}</div>
+          )}
+        />
+      </SWRConfig>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('hero-hide-flag')).toHaveTextContent('false'));
+  });
 });
+
+describe('decideConsoleBalanceStep', () => {
+  const base = {
+    leftHeight: 600,
+    rightHeight: 700,
+    coreInsightHeight: null as number | null,
+    aiJudgmentHeight: null as number | null,
+    secondDayHeight: null as number | null,
+    coreInsightHidden: false,
+    aiMovedLeft: false,
+    secondMovedRight: false,
+    compactSide: 'none' as 'none' | 'left' | 'right',
+    tried: [] as const,
+  };
+
+  it('stops when the two columns are already within the threshold', () => {
+    expect(decideConsoleBalanceStep({ ...base, rightHeight: 660 })).toBe('stop');
+  });
+
+  it('falls back to vertical compression when no block move can close the gap', () => {
+    expect(decideConsoleBalanceStep({ ...base })).toBe('compact');
+  });
+
+  it('never compresses twice, nor while a column is already compressed', () => {
+    expect(decideConsoleBalanceStep({ ...base, tried: ['compact'] })).toBe('stop');
+    expect(decideConsoleBalanceStep({ ...base, compactSide: 'right' })).toBe('stop');
+  });
+
+  it('hides the core insight first when that alone closes the gap', () => {
+    // 右栏高 100px，核心洞察 120px：收起后只剩 -20，一步到位
+    expect(decideConsoleBalanceStep({ ...base, coreInsightHeight: 120 })).toBe('hide');
+  });
+
+  it('re-expands the core insight when the left column is the taller one', () => {
+    expect(
+      decideConsoleBalanceStep({
+        ...base,
+        leftHeight: 700,
+        rightHeight: 600,
+        coreInsightHidden: true,
+        coreInsightHeight: 120,
+      }),
+    ).toBe('show');
+  });
+
+  it('falls back to moving the AI judgment left when hiding is not enough', () => {
+    // 已收起 / 无法量正文高度，右栏仍高 100px，AI 判定 80px → 搬走后左高右矮 60px
+    expect(decideConsoleBalanceStep({ ...base, aiJudgmentHeight: 80 })).toBe('ai-left');
+  });
+
+  it('moves the second-day card right when the left column stays taller', () => {
+    expect(
+      decideConsoleBalanceStep({
+        ...base,
+        leftHeight: 700,
+        rightHeight: 600,
+        secondDayHeight: 60,
+      }),
+    ).toBe('second-right');
+  });
+
+  it('never repeats a step already tried for this layout', () => {
+    // 核心洞察已收起过：不能再靠它，只能落到最后的压缩档
+    expect(
+      decideConsoleBalanceStep({
+        ...base,
+        coreInsightHeight: 40,
+        tried: ['hide'],
+      }),
+    ).toBe('compact');
+    expect(
+      decideConsoleBalanceStep({
+        ...base,
+        aiJudgmentHeight: 80,
+        tried: ['ai-left'],
+      }),
+    ).toBe('compact');
+  });
+
+  it('ignores steps that would make the imbalance worse', () => {
+    // 左栏高 100px 时把 AI 判定搬到左栏只会更糟，最终只剩压缩档可走
+    expect(
+      decideConsoleBalanceStep({
+        ...base,
+        leftHeight: 700,
+        rightHeight: 600,
+        aiJudgmentHeight: 80,
+      }),
+    ).toBe('compact');
+  });
+});
+
+describe('nextCompactLevel', () => {
+  it('keeps level 1 when spacing compression alone reaches the threshold', () => {
+    expect(nextCompactLevel({ level: 1, diff: 60, baseDiff: 100 })).toBe(1);
+  });
+
+  it('escalates to level 2 (smaller type) when level 1 is not enough', () => {
+    expect(nextCompactLevel({ level: 1, diff: 90, baseDiff: 100 })).toBe(2);
+  });
+
+  it('reverts when compression makes the imbalance worse', () => {
+    expect(nextCompactLevel({ level: 1, diff: 120, baseDiff: 100 })).toBe(0);
+    expect(nextCompactLevel({ level: 2, diff: 130, baseDiff: 100 })).toBe(0);
+  });
+
+  it('drops level 2 when it gains nothing', () => {
+    // 只剩 5px 收益：不值得为这点差值牺牲字号
+    expect(nextCompactLevel({ level: 2, diff: 95, baseDiff: 100 })).toBe(0);
+    expect(nextCompactLevel({ level: 2, diff: 70, baseDiff: 100 })).toBe(2);
+  });
+});
+
+describe('pickBalanceFoldTarget', () => {
+  const build = (html: string) => {
+    const column = document.createElement('div');
+    column.innerHTML = html;
+    return column;
+  };
+
+  it('prefers the lowest-value block first (explainer before comparison table)', () => {
+    const column = build(`
+      <div data-testid="jiayi-kronos-compare">四价口径对照</div>
+      <div data-testid="kronos-intraday-range-explainer">盘中区间解释</div>
+    `);
+
+    const target = pickBalanceFoldTarget(column);
+    expect(target).toHaveAttribute('data-testid', 'kronos-intraday-range-explainer');
+  });
+
+  it('skips blocks that are already folded and walks up in value', () => {
+    const column = build(`
+      <div data-testid="kronos-intraday-range-explainer" data-balance-hidden="true">已折叠</div>
+      <div data-testid="kronos-amplitude-risk-hint">振幅风险</div>
+    `);
+
+    expect(pickBalanceFoldTarget(column)).toHaveAttribute('data-testid', 'kronos-amplitude-risk-hint');
+  });
+
+  it('returns null when the column has no foldable block left', () => {
+    expect(pickBalanceFoldTarget(build('<div>只有决策类内容</div>'))).toBeNull();
+    expect(pickBalanceFoldTarget(null)).toBeNull();
+  });
+});
+

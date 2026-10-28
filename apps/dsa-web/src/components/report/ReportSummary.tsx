@@ -272,7 +272,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
                 : null
             }
             strategyLevels={strategy}
-            heroSlot={({ directionAside }) => (
+            heroSlot={({ directionAside, hideCoreInsight }) => (
               <ReportOverview
                 meta={meta}
                 summary={summary}
@@ -285,6 +285,7 @@ export const ReportSummary: React.FC<ReportSummaryProps> = ({
                 fourPricePrediction={fourPricePrediction}
                 resolvedFourPriceDecision={fourPriceDecision}
                 insightAside={directionAside}
+                hideCoreInsight={hideCoreInsight}
                 bare
                 heroOnly
               />

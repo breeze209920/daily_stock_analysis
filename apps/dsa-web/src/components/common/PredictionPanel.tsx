@@ -44,6 +44,123 @@ import {
 const T0_PARAMS_KEY = 'dsa.t0SignalParams';
 const T0_ALERT_KEY = 'dsa.t0AlertEnabled';
 
+/** 两栏实测内容高度差超过该阈值，才开始找平。 */
+export const BALANCE_THRESHOLD_PX = 72;
+/** 一步调整至少要减少这么多像素的高度差，否则视为无效，宁可不改。 */
+const BALANCE_MIN_GAIN_PX = 12;
+
+/** 找平可动用的块：核心洞察收放、AI 判定右移左、下下交易日左移右、最后一档纵向压缩。 */
+export type ConsoleBalanceStep = 'hide' | 'show' | 'ai-left' | 'second-right' | 'compact' | 'stop';
+
+export interface ConsoleBalanceInput {
+  /** 左栏内容高度（各子块从首到末的实际跨度，不含拉伸留白） */
+  leftHeight: number;
+  /** 右栏内容高度 */
+  rightHeight: number;
+  /** 核心洞察展开态的正文高度；已收起或无法测量时传 null */
+  coreInsightHeight: number | null;
+  /** 「AI 综合趋势判定」块高度 */
+  aiJudgmentHeight: number | null;
+  /** 「下下交易日预测」块高度 */
+  secondDayHeight: number | null;
+  coreInsightHidden: boolean;
+  aiMovedLeft: boolean;
+  secondMovedRight: boolean;
+  /** 当前已进入纵向压缩的一栏；none 表示尚未压缩 */
+  compactSide: 'none' | 'left' | 'right';
+  /** 本轮布局已经试过的动作，避免同一动作反复触发 */
+  tried: readonly ConsoleBalanceStep[];
+  threshold?: number;
+}
+
+/**
+ * 决定下一步找平动作。
+ *
+ * 单项 72px 阈值只能判断「要不要动」，动完之后右栏往往仍高出 100px 左右：
+ * 核心洞察收起只是第一步，所以这里按「预估调整后的残余高度差」挑最优动作，
+ * 并且要求至少有 {@link BALANCE_MIN_GAIN_PX} 的净收益，避免为一个几乎等高的
+ * 布局来回搬内容。搬动 AI 判定（右→左）或下下交易日（左→右）都会让一栏减少、
+ * 另一栏等量增加，因此两者对高度差的影响都是块高的两倍。
+ */
+export function decideConsoleBalanceStep(input: ConsoleBalanceInput): ConsoleBalanceStep {
+  const threshold = input.threshold ?? BALANCE_THRESHOLD_PX;
+  const diff = input.rightHeight - input.leftHeight;
+  if (!Number.isFinite(diff) || Math.abs(diff) <= threshold) return 'stop';
+
+  const candidates: Array<{ step: ConsoleBalanceStep; delta: number }> = [];
+  const { coreInsightHeight, aiJudgmentHeight, secondDayHeight } = input;
+
+  if (coreInsightHeight != null && coreInsightHeight > 0) {
+    // 收起让右栏变矮，展开让右栏变高
+    candidates.push({ step: input.coreInsightHidden ? 'show' : 'hide', delta: input.coreInsightHidden ? coreInsightHeight : -coreInsightHeight });
+  }
+  if (!input.aiMovedLeft && aiJudgmentHeight != null && aiJudgmentHeight > 0 && input.rightHeight > 0) {
+    candidates.push({ step: 'ai-left', delta: -2 * aiJudgmentHeight });
+  }
+  if (!input.secondMovedRight && secondDayHeight != null && secondDayHeight > 0 && input.leftHeight > 0) {
+    candidates.push({ step: 'second-right', delta: 2 * secondDayHeight });
+  }
+
+  let best: { step: ConsoleBalanceStep; score: number } | null = null;
+  for (const candidate of candidates) {
+    if (input.tried.includes(candidate.step)) continue;
+    const score = Math.abs(diff + candidate.delta);
+    if (Math.abs(diff) - score < BALANCE_MIN_GAIN_PX) continue;
+    // 优先选「一步就能把差值压回阈值内」的动作，避免为了更小的残差去搬更重的块
+    if (score <= threshold) return candidate.step;
+    if (!best || score < best.score) best = { step: candidate.step, score };
+  }
+  if (best) return best.step;
+  // 搬块也压不回阈值：最后一级是对更高的一栏做纵向压缩（只收紧间距与行高，不改字号）
+  if (input.compactSide === 'none' && !input.tried.includes('compact')) return 'compact';
+  return 'stop';
+}
+
+/** 压缩分两档：1 = 只收间距与行高（`.console-column--compact`），2 = 追加字号收紧（`.console-column--compact-deep`）。 */
+export type ConsoleCompactLevel = 0 | 1 | 2;
+
+/**
+ * 压缩档位推进：1 档压不回阈值就升到 2 档；压完反而更差、或 2 档也没带来
+ * {@link BALANCE_MIN_GAIN_PX} 的净收益，就回到 0（撤回），避免无意义地牺牲可读性。
+ */
+export function nextCompactLevel(input: {
+  level: ConsoleCompactLevel;
+  diff: number;
+  baseDiff: number;
+  threshold?: number;
+}): ConsoleCompactLevel {
+  if (input.level === 0) return 0;
+  const threshold = input.threshold ?? BALANCE_THRESHOLD_PX;
+  const absDiff = Math.abs(input.diff);
+  const gain = input.baseDiff - absDiff;
+  if (gain < 0) return 0;
+  if (input.level === 1) return absDiff <= threshold ? 1 : 2;
+  return gain < BALANCE_MIN_GAIN_PX ? 0 : 2;
+}
+
+/**
+ * 找平最后一级（折叠）的可选块，按「信息价值从低到高」排列：先是盘中解释、风险提示，
+ * 再是模型原始值，最后是四价口径对照表。决策类数字（评分、四价、策略点位）不在其中。
+ */
+export const BALANCE_FOLD_SELECTORS = [
+  '[data-testid="kronos-intraday-range-explainer"]',
+  '[data-testid="kronos-amplitude-risk-hint"]',
+  '[data-testid="kronos-intraday-degraded-hint"]',
+  '[data-testid="kronos-model-raw-open"]',
+  '[data-testid="kronos-model-raw-close"]',
+  '[data-testid="jiayi-kronos-compare"]',
+] as const;
+
+/** 从更高的一栏里挑下一个还没折叠的低价值块；全部折完返回 null。 */
+export function pickBalanceFoldTarget(column: HTMLElement | null): HTMLElement | null {
+  if (!column) return null;
+  for (const selector of BALANCE_FOLD_SELECTORS) {
+    const el = column.querySelector<HTMLElement>(selector);
+    if (el && el.getAttribute('data-balance-hidden') !== 'true') return el;
+  }
+  return null;
+}
+
 function loadT0SignalParams(): T0SignalParams {
   try {
     const raw = localStorage.getItem(T0_PARAMS_KEY);
@@ -179,10 +296,17 @@ interface PredictionPanelProps {
    * 也接受 render prop：`directionAside` 是本面板算好的「长线方向」卡，
    * 报告页把它递给 ReportOverview 放在核心洞察右侧（左右合并），
    * 从而不必把预测天数 / 方向状态复制到报告页。
+   * `aiJudgment` 一并透出：AI 综合趋势判定存在时，概览可隐藏与之重复的「核心洞察」。
    */
   heroSlot?:
     | React.ReactNode
-    | ((ctx: { predLen: number; directionAside: React.ReactNode }) => React.ReactNode);
+    | ((ctx: {
+        predLen: number;
+        directionAside: React.ReactNode;
+        aiJudgment: string | null;
+        /** 宿主按两栏实测高度算出的「核心洞察」是否应收起（已含 AI 判定接管的静态语义）。 */
+        hideCoreInsight: boolean;
+      }) => React.ReactNode);
 }
 
 
@@ -528,6 +652,32 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isMobile,     setIsMobile]     = useState(window.innerWidth < 768);
   const [chartHeight,  setChartHeight]  = useState(window.innerWidth < 768 ? 450 : 600);
+
+  // 两栏高度找平：量过真实像素再决定核心洞察去留，以及是否搬动下方两块内容。
+  //   hideCoreInsight = null 时沿用「有 AI 判定就收起」的静态语义
+  // 结论按布局签名绑定，换股 / 换参数后旧结论自动失效，不需要额外的重置 effect。
+  const [balancePlan, setBalancePlan] = useState<{
+    signature: string;
+    hideCoreInsight: boolean | null;
+    aiMovedLeft: boolean;
+    secondMovedRight: boolean;
+    /** 已进入纵向压缩的一栏 */
+    compactSide: 'none' | 'left' | 'right';
+    /** 压缩档位：0 未压、1 收间距、2 收间距 + 字号 */
+    compactLevel: ConsoleCompactLevel;
+    /** 压缩前的绝对高度差，用于判断压缩是否真的有效 */
+    compactBaseDiff: number;
+  } | null>(null);
+  const leftColumnRef = useRef<HTMLDivElement | null>(null);
+  const rightColumnRef = useRef<HTMLDivElement | null>(null);
+  // 同一份布局已经试过的找平动作，防止「收起→展开→收起」来回搬
+  const balanceTriedRef = useRef<{ signature: string; tried: ConsoleBalanceStep[] }>({
+    signature: '',
+    tried: [],
+  });
+  // 已被折叠隐藏的块，换股 / 换参数时要还原
+  const balanceFoldedRef = useRef<HTMLElement[]>([]);
+  const balanceFoldedSignatureRef = useRef('');
   
   // 周期切换
   const [selectedPeriod, setSelectedPeriod] = useState<KLinePeriod>('day');
@@ -1404,6 +1554,161 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
     selectedPeriod,
   ]);
 
+  // ── 左右两栏实测找平 ─────────────────────────────────────────────────
+  // 静态方案只能按「有没有 AI 判定」猜；这里量真实像素差，并按多步策略收敛：
+  //   1) 核心洞察收放（右栏高就收起、左栏高就展开）
+  //   2) 右栏仍高：把「AI 综合趋势判定」搬到左栏
+  //   3) 左栏仍高：把「下下交易日预测」搬回右栏
+  // 数据是异步分段到达的，所以不再「只量一次」，而是每次尺寸稳定后（250ms 防抖）
+  // 重新量一遍；每个动作在同一布局签名下只做一次，配合最小净收益阈值，不会来回抖动。
+  const balanceSignature = [
+    stockCode,
+    params.predLen,
+    data?.asOfDate ?? '',
+    data?.generatedAt ?? '',
+    secondDayProjection ? 'second' : '-',
+    aiJudgment ? 'ai' : '-',
+    heroSlot ? 'hero' : '-',
+  ].join(':');
+  const hasHeroSlot = Boolean(heroSlot);
+  const activePlan = balancePlan?.signature === balanceSignature ? balancePlan : null;
+  const autoHideCoreInsight = activePlan
+    ? (activePlan.hideCoreInsight ?? Boolean(aiJudgment))
+    : Boolean(aiJudgment);
+  const aiMovedLeft = Boolean(activePlan?.aiMovedLeft);
+  const secondMovedRight = Boolean(activePlan?.secondMovedRight);
+  const compactSide = activePlan?.compactSide ?? 'none';
+  const compactLevel = activePlan?.compactLevel ?? 0;
+  // 1 档只收间距，2 档再收字号；类名互斥，避免两套规则叠加
+  const compactClassFor = (side: 'left' | 'right') => {
+    if (compactSide !== side) return '';
+    return compactLevel === 2 ? 'console-column--compact-deep' : 'console-column--compact';
+  };
+
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return; // jsdom / 旧浏览器：保持静态语义
+    const left = leftColumnRef.current;
+    const right = rightColumnRef.current;
+    if (!left || !right) return;
+    // 窄屏两栏是上下堆叠，高度差没有可比性，只在 xl 双栏时找平
+    const desktopQuery = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1280px)')
+      : null;
+    if (balanceTriedRef.current.signature !== balanceSignature) {
+      balanceTriedRef.current = { signature: balanceSignature, tried: [] };
+    }
+    // 换股 / 换参数后上一轮的折叠必须还原，否则会残留隐藏块
+    const restoreFolds = () => {
+      for (const el of balanceFoldedRef.current) el.removeAttribute('data-balance-hidden');
+      balanceFoldedRef.current = [];
+    };
+    if (balanceFoldedSignatureRef.current !== balanceSignature) {
+      restoreFolds();
+      balanceFoldedSignatureRef.current = balanceSignature;
+    }
+
+    const contentHeight = (column: HTMLElement) => {
+      const kids = column.children;
+      if (kids.length === 0) return 0;
+      const first = kids[0].getBoundingClientRect();
+      const last = kids[kids.length - 1].getBoundingClientRect();
+      return Math.max(0, last.bottom - first.top);
+    };
+    const blockHeight = (selector: string): number | null => {
+      const el = (right.querySelector(selector) ?? left.querySelector(selector)) as HTMLElement | null;
+      if (!el) return null;
+      const height = el.getBoundingClientRect().height;
+      return Number.isFinite(height) && height > 0 ? height : null;
+    };
+
+    let timer: number | undefined;
+    const run = () => {
+      if (desktopQuery && !desktopQuery.matches) return;
+      const plan = balancePlan?.signature === balanceSignature ? balancePlan : null;
+      const hidden = plan ? (plan.hideCoreInsight ?? Boolean(aiJudgment)) : Boolean(aiJudgment);
+      const leftHeight = contentHeight(left);
+      const rightHeight = contentHeight(right);
+      const diff = Math.abs(rightHeight - leftHeight);
+      const compactSide = plan?.compactSide ?? 'none';
+      const compactLevel = plan?.compactLevel ?? 0;
+
+      // 压缩档位推进：1 档不够升 2 档；没收益 / 更差则撤回并记为已试过
+      if (compactLevel !== 0) {
+        const nextLevel = nextCompactLevel({
+          level: compactLevel,
+          diff: Math.abs(rightHeight - leftHeight),
+          baseDiff: plan?.compactBaseDiff ?? 0,
+        });
+        if (nextLevel === 0) {
+          balanceTriedRef.current = {
+            signature: balanceSignature,
+            tried: [...balanceTriedRef.current.tried, 'compact'],
+          };
+          setBalancePlan({ ...plan!, compactSide: 'none', compactLevel: 0 });
+          return;
+        }
+        if (nextLevel !== compactLevel) {
+          setBalancePlan({ ...plan!, compactLevel: nextLevel });
+          return;
+        }
+      }
+
+      const step = decideConsoleBalanceStep({
+        leftHeight,
+        rightHeight,
+        // 收起态只剩标题行，量出来的不是正文高度，此时不拿来估「展开收益」
+        coreInsightHeight: hidden ? null : blockHeight('[data-testid="report-insight-layout"]'),
+        aiJudgmentHeight: blockHeight('[data-testid="ai-trend-judgment"]'),
+        secondDayHeight: blockHeight('[data-testid="kronos-second-day-projection"]'),
+        coreInsightHidden: hidden,
+        aiMovedLeft: Boolean(plan?.aiMovedLeft),
+        secondMovedRight: Boolean(plan?.secondMovedRight),
+        compactSide,
+        tried: balanceTriedRef.current.tried,
+      });
+      if (step === 'stop') {
+        // 走完搬块 / 压缩仍有明显空位：自适应折叠更高一栏里信息价值最低的剩余块，
+        // 每轮只折一块，折完重测，直到达标或没有可折的块为止。
+        if (Math.abs(rightHeight - leftHeight) <= BALANCE_THRESHOLD_PX) return;
+        const target = pickBalanceFoldTarget(rightHeight > leftHeight ? right : left);
+        if (!target) return;
+        target.setAttribute('data-balance-hidden', 'true');
+        balanceFoldedRef.current.push(target);
+        return;
+      }
+      if (step !== 'compact') {
+        balanceTriedRef.current = {
+          signature: balanceSignature,
+          tried: [...balanceTriedRef.current.tried, step],
+        };
+      }
+      setBalancePlan({
+        signature: balanceSignature,
+        hideCoreInsight: step === 'hide' ? true : step === 'show' ? false : hidden,
+        aiMovedLeft: step === 'ai-left' ? true : Boolean(plan?.aiMovedLeft),
+        secondMovedRight: step === 'second-right' ? true : Boolean(plan?.secondMovedRight),
+        // 压缩只作用于更高的一栏，并记录压缩前差值用于回退判断
+        compactSide: step === 'compact' ? (rightHeight > leftHeight ? 'right' : 'left') : compactSide,
+        compactLevel: step === 'compact' ? 1 : compactLevel,
+        compactBaseDiff: step === 'compact' ? diff : (plan?.compactBaseDiff ?? 0),
+      });
+    };
+    // 内容会分批到达（预测卡 / 实时动态 / 评分卡），等尺寸稳定再决策
+    const schedule = () => {
+      if (typeof window === 'undefined') { run(); return; }
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(run, 250);
+    };
+
+    const observer = new ResizeObserver(schedule);
+    observer.observe(left);
+    observer.observe(right);
+    return () => {
+      if (timer) window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [balanceSignature, balancePlan, hasHeroSlot, Boolean(aiJudgment), Boolean(secondDayProjection)]);
+
   // 到价提醒：实时价进入预测点位/实时满足条件 → 站内浮窗 + 系统通知（每个信号只提醒一次）
   useEffect(() => {
     if (!t0AlertEnabled) return;
@@ -1689,7 +1994,7 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
   ) : null;
   const overviewSlotContent = heroSlot
     ? (typeof heroSlot === 'function'
-      ? heroSlot({ predLen: params.predLen, directionAside })
+      ? heroSlot({ predLen: params.predLen, directionAside, aiJudgment, hideCoreInsight: autoHideCoreInsight })
       : heroSlot)
     : null;
 
@@ -2085,14 +2390,15 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
         </>
       )}
       
-      {/* 左框：下一交易日预测与盘中动态；右框：评分、四价对照、策略和预测链。 */}
+      {/* 左框：K 线分析（下一交易日 / 本交易日预测 + 盘中动态 + 同批第 2 根 K 线）；
+          右框：评分、四价对照、策略和 AI 判定。 */}
       {(projection.summary || jiayiScoreItem || aiJudgment) && (
         <div
           data-testid="jiayi-console-layout"
           data-layout="left-wide-right-narrow"
-          className="grid gap-1.5 border-b border-border/50 bg-background/15 px-2 py-1.5 xl:grid-cols-[minmax(0,1.45fr)_clamp(380px,36%,560px)]"
+          className="grid items-start gap-1.5 border-b border-border/50 bg-background/15 px-2 py-1.5 xl:grid-cols-[minmax(0,1.45fr)_clamp(380px,36%,560px)]"
         >
-          <div data-testid="jiayi-left-column" className="grid min-w-0 content-start gap-2">
+          <div ref={leftColumnRef} data-testid="jiayi-left-column" className={`grid min-w-0 content-start gap-2 ${compactClassFor('left')}`}>
             {projection.summary ? (
               <KronosNextDayProjection
                 summary={projection.summary}
@@ -2116,21 +2422,30 @@ export const PredictionPanel: React.FC<PredictionPanelProps> = ({
                 compact
               />
             ) : null}
+            {/* 同批第 2 根 K 线原本挂在右栏末尾，右栏被评分卡撑高、左栏只到实时动态，
+                形成大块空位；挪到左栏后两栏高度基本对齐，右栏只保留决策类内容。
+                实测左栏仍明显更高时，会临时把它挪回右栏配平（secondMovedRight）。 */}
+            {secondDayProjection && !secondMovedRight ? (
+              <KronosSecondDayProjection {...secondDayProjection} />
+            ) : null}
+            {/* 右栏收起核心洞察后仍高出阈值时，把「AI 综合趋势判定」搬到 K 线分析末尾 */}
+            {aiMovedLeft ? aiJudgmentContent : null}
           </div>
-          <div data-testid="jiayi-right-column" className="grid min-w-0 content-start gap-2">
+          <div ref={rightColumnRef} data-testid="jiayi-right-column" className={`grid min-w-0 content-start gap-2 ${compactClassFor('right')}`}>
             <JiayiScoreCard
               item={jiayiScoreItem}
               generatedAt={scoreLookup?.meta?.generatedAt ?? null}
               kronosPrediction={scoreKronosPrediction}
               overviewSlot={overviewSlotContent}
-              auxiliarySlot={(strategyAndSignals || aiJudgmentContent) ? (
+              auxiliarySlot={(strategyAndSignals || (aiJudgmentContent && !aiMovedLeft)) ? (
                 <div className="grid gap-2">
                   {strategyAndSignals}
-                  {aiJudgmentContent}
+                  {aiMovedLeft ? null : aiJudgmentContent}
                 </div>
               ) : undefined}
             />
-            {secondDayProjection ? (
+            {/* 左栏明显更高时，「下下交易日预测」回到右栏补位 */}
+            {secondDayProjection && secondMovedRight ? (
               <KronosSecondDayProjection {...secondDayProjection} />
             ) : null}
           </div>

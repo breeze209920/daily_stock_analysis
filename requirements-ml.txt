@@ -8,4 +8,7 @@
 torch>=2.0.0
 einops>=0.7.0
 huggingface_hub>=0.23.0
+# Kronos.from_pretrained 经 PyTorchModelHubMixin 读取 .safetensors 权重，缺失时报
+# "缺少 ML 依赖: No module named 'safetensors'" 并静默降级为确定性引擎
+safetensors>=0.4.0
 tqdm>=4.60.0

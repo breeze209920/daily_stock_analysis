@@ -1,5 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ReportOverview } from '../ReportOverview';
 import { RelatedBoardsSection } from '../RelatedBoardsSection';
 import { buildFourPriceDecision } from '../../../utils/fourPriceDecision';
@@ -24,6 +24,11 @@ const baseSummary = {
 };
 
 describe('ReportOverview', () => {
+  beforeEach(() => {
+    // 核心洞察的手动显隐记在 localStorage，用例之间必须隔离，否则会互相污染默认自动态
+    window.localStorage.clear();
+  });
+
   it('uses a 70/30 layout for core insight and direction', () => {
     render(
       <ReportOverview
@@ -36,6 +41,51 @@ describe('ReportOverview', () => {
     expect(screen.getByTestId('report-insight-layout')).toHaveClass(
       'md:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]',
     );
+  });
+
+  it('collapses core insight when the host hides it but keeps the direction aside', () => {
+    render(
+      <ReportOverview
+        meta={baseMeta}
+        summary={baseSummary}
+        hideCoreInsight
+        insightAside={<div>长线方向（3日）</div>}
+      />,
+    );
+
+    const layout = screen.getByTestId('report-insight-layout');
+    expect(layout).toHaveAttribute('data-core-insight', 'hidden');
+    // 正文收起，标题行仍在：保留「展开」入口，用户可手动恢复
+    expect(screen.queryByText('趋势维持强势')).not.toBeInTheDocument();
+    expect(within(layout).getByText('长线方向（3日）')).toBeInTheDocument();
+    expect(within(layout).getByRole('button', { name: '展开核心洞察' }))
+      .toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('keeps a one-line collapsed header when hidden without a direction aside', () => {
+    render(<ReportOverview meta={baseMeta} summary={baseSummary} hideCoreInsight />);
+    const layout = screen.getByTestId('report-insight-layout');
+    expect(layout).toHaveAttribute('data-core-insight', 'hidden');
+    expect(screen.getByRole('button', { name: '展开核心洞察' })).toBeInTheDocument();
+  });
+
+  it('expands a collapsed insight on demand and remembers the choice', () => {
+    render(<ReportOverview meta={baseMeta} summary={baseSummary} hideCoreInsight />);
+
+    fireEvent.click(screen.getByRole('button', { name: '展开核心洞察' }));
+
+    expect(screen.getByText('趋势维持强势')).toBeInTheDocument();
+    expect(screen.getByTestId('report-insight-layout')).toHaveAttribute('data-core-insight', 'shown');
+    expect(window.localStorage.getItem('dsa.reportOverview.coreInsight')).toBe('shown');
+  });
+
+  it('lets the user collapse an insight the host would keep open', () => {
+    render(<ReportOverview meta={baseMeta} summary={baseSummary} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '收起核心洞察' }));
+
+    expect(screen.queryByText('趋势维持强势')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem('dsa.reportOverview.coreInsight')).toBe('hidden');
   });
 
   it('keeps market sentiment from the original report instead of the four-price decision', () => {
