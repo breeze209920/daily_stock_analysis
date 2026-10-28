@@ -108,6 +108,11 @@ export const LatestScreeningPanel = lazyHomePanel(() =>
     default: m.LatestScreeningPanel,
   })));
 
+export const DashboardNewStockStrip = lazyHomePanel(() =>
+  import('../../components/dashboard/DashboardNewStockStrip').then((m) => ({
+    default: m.DashboardNewStockStrip,
+  })));
+
 export const IntradayWatchPanel = lazyHomePanel(() =>
   import('../../components/dashboard/IntradayWatchPanel').then((m) => ({
     default: m.IntradayWatchPanel,

@@ -711,7 +711,7 @@ const DecisionSignalsPage: React.FC = () => {
 
   return (
     <AppPage>
-      <div className="space-y-5">
+      <div className="space-y-3">
         <PageHeader
           eyebrow={t('decisionSignals.activeOnly')}
           title={t('decisionSignals.title')}

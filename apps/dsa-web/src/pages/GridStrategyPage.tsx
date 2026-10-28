@@ -62,8 +62,8 @@ export const GridStrategyPage: React.FC = () => {
     };
 
     return (
-        <div className="max-w-6xl mx-auto space-y-6">
-            <header className="mb-8">
+        <div className="max-w-6xl mx-auto space-y-4">
+            <header className="mb-4">
                 <h1 className="text-3xl font-bold mb-2 flex items-center gap-3">
                     <div className="p-2 bg-[hsl(var(--primary))]/10 rounded-xl">
                         <Layers className="w-8 h-8 text-[hsl(var(--primary))]" />
@@ -102,9 +102,9 @@ export const GridStrategyPage: React.FC = () => {
 
             {/* TAB: GRID */}
             {activeTab === 'grid' && (
-                <div className="grid md:grid-cols-12 gap-8 animate-in fade-in zoom-in-95 duration-300">
+                <div className="grid md:grid-cols-12 gap-6 animate-in fade-in zoom-in-95 duration-300">
                     <div className="md:col-span-4 space-y-6">
-                        <form onSubmit={handleGenerateGrid} className="bg-[hsl(var(--card))] p-6 rounded-2xl border border-[hsl(var(--border))]/50 shadow-sm space-y-5">
+                        <form onSubmit={handleGenerateGrid} className="bg-[hsl(var(--card))] p-4 rounded-2xl border border-[hsl(var(--border))]/50 shadow-sm space-y-4">
                             <h2 className="text-lg font-bold flex items-center gap-2 mb-4">
                                 <Calculator className="w-5 h-5 text-[hsl(var(--primary))]" /> 参数设置
                             </h2>
@@ -233,9 +233,9 @@ export const GridStrategyPage: React.FC = () => {
 
             {/* TAB: UNWINDING */}
             {activeTab === 'unwinding' && (
-                <div className="grid md:grid-cols-12 gap-8 animate-in fade-in zoom-in-95 duration-300">
+                <div className="grid md:grid-cols-12 gap-6 animate-in fade-in zoom-in-95 duration-300">
                     <div className="md:col-span-4 space-y-6">
-                        <form onSubmit={handleGenerateUnwinding} className="bg-[hsl(var(--card))] p-6 rounded-2xl border border-[hsl(var(--border))]/50 shadow-sm space-y-5">
+                        <form onSubmit={handleGenerateUnwinding} className="bg-[hsl(var(--card))] p-4 rounded-2xl border border-[hsl(var(--border))]/50 shadow-sm space-y-4">
                             <h2 className="text-lg font-bold flex items-center gap-2 mb-4">
                                 <BadgeAlert className="w-5 h-5 text-rose-500" /> 持仓信息
                             </h2>

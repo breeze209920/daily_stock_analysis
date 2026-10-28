@@ -5,8 +5,8 @@ import type { MarketReviewPayload, ReportLanguage, SectorRankings } from '../../
 import type { useSmartVisibility } from '../../hooks/useSmartVisibility';
 import {
   AllGoodZhuangPanel,
+  DashboardNewStockStrip,
   FourPriceRankPanel,
-  FundManagementPanel,
   IndustryForceGalaxyPanel,
   IntradayWatchPanel,
   LatestScreeningPanel,
@@ -44,7 +44,6 @@ export interface ConsolePanelStackProps {
   preMarketVis: VisibilityState;
   screeningVis: VisibilityState;
   t0Vis: VisibilityState;
-  fundVis: VisibilityState;
   /** 大盘复盘的实时内容（来自复盘任务轮询），与历史报告共用同一视图 */
   marketReviewContent?: string;
   marketReviewPayload?: MarketReviewPayload | null;
@@ -68,7 +67,6 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
   preMarketVis,
   screeningVis,
   t0Vis,
-  fundVis,
   marketReviewContent,
   marketReviewPayload,
   marketReviewLanguage = 'zh',
@@ -173,7 +171,11 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
         visible={activeConsoleTab === 'screening' && screeningVis.visible}
       >
         {tabActivated('screening') ? (
-          <div ref={setConsoleModuleRef('screening')} className="mb-2 transition-all duration-300 ease-in-out">
+          <div
+            ref={setConsoleModuleRef('screening')}
+            className="mb-2 flex flex-col gap-2 transition-all duration-300 ease-in-out"
+          >
+            <DashboardNewStockStrip />
             <LatestScreeningPanel
               onSelectStock={onSelectStock}
               visible={activeConsoleTab === 'screening' && screeningVis.visible}
@@ -200,16 +202,10 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
               visibilityMode={t0Vis.mode}
               onToggleVisibility={t0Vis.togglePin}
             />
-          </div>
-        ) : null}
-      </ModuleCollapse>
-
-      <ModuleCollapse name="t0-prediction" visible={activeConsoleTab === 't0-prediction'}>
-        {tabActivated('t0-prediction') ? (
-          <div ref={setConsoleModuleRef('t0-prediction')} className="mb-2 transition-all duration-300 ease-in-out">
+            {/* 原「T+0预测」独立页签并入本页签：预测与盯盘矩阵共用同一批标的 */}
             <T0TradingPredictionDock
               onSelectStock={onSelectStock}
-              visible={activeConsoleTab === 't0-prediction'}
+              visible={activeConsoleTab === 't0'}
             />
           </div>
         ) : null}
@@ -233,24 +229,6 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
           <div ref={setConsoleModuleRef('quant')} className="mb-2 transition-all duration-300 ease-in-out">
             <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">全市场量化雷达加载失败</div>}>
               <MarketQuantPanel onSelectStock={onSelectStock} />
-            </ErrorBoundary>
-          </div>
-        ) : null}
-      </ModuleCollapse>
-
-      <ModuleCollapse
-        name="fund-management"
-        visible={activeConsoleTab === 'fund' && fundVis.visible}
-      >
-        {tabActivated('fund') ? (
-          <div ref={setConsoleModuleRef('fund')} className="mb-2 transition-all duration-300 ease-in-out">
-            <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">资金管理模块加载失败</div>}>
-              <FundManagementPanel
-                onSelectStock={onSelectStock}
-                visible={fundVis.visible}
-                visibilityMode={fundVis.mode as 'auto' | 'pinned'}
-                onToggleVisibility={fundVis.togglePin}
-              />
             </ErrorBoundary>
           </div>
         ) : null}

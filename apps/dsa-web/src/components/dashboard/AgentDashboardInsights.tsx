@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { Loader2, Radar } from 'lucide-react';
 
 import { dashboardApi, type DashboardCapabilities } from '../../api/dashboard';
@@ -20,14 +20,33 @@ export interface AgentDashboardInsightsProps {
   weatherSlot?: React.ReactNode;
 }
 
-type HubTabId = 'weather' | 'weekly' | 'forecast' | 'crawler';
+type HubTabId = 'weather' | 'premarket' | 'weekly' | 'forecast' | 'crawler' | 'signals';
 
 const HUB_TABS: ReadonlyArray<{ id: HubTabId; label: string }> = [
   { id: 'weather', label: '天气' },
+  { id: 'premarket', label: '盘前' },
   { id: 'weekly', label: '周报' },
   { id: 'forecast', label: '四价' },
   { id: 'crawler', label: '蜘蛛' },
+  { id: 'signals', label: '信号' },
 ];
+
+/** 盘前与信号面板按需加载：只在切到对应页签时才下载 chunk 与取数。 */
+const LazyPreMarketConsole = React.lazy(() =>
+  import('./DashboardPreMarketConsole').then((module) => ({
+    default: module.DashboardPreMarketConsole,
+  })),
+);
+
+const LazySignalConsole = React.lazy(() =>
+  import('./DashboardSignalConsole').then((module) => ({
+    default: module.DashboardSignalConsole,
+  })),
+);
+
+const HubPanelSkeleton: React.FC = () => (
+  <div className="h-28 animate-pulse rounded-xl border border-border/45 bg-background/25" />
+);
 
 /**
  * 实时推理中枢：把大盘天气、个股周报、OHLC 四价预测与蜘蛛调度收进同一张卡。
@@ -151,6 +170,16 @@ export const AgentDashboardInsights: React.FC<AgentDashboardInsightsProps> = ({
             weatherSlot ?? (
               <p className="text-[10px] text-muted-foreground">天气预测面板未注入，请检查首页挂载。</p>
             )
+          ) : null}
+          {activeTab === 'premarket' ? (
+            <Suspense fallback={<HubPanelSkeleton />}>
+              <LazyPreMarketConsole />
+            </Suspense>
+          ) : null}
+          {activeTab === 'signals' ? (
+            <Suspense fallback={<HubPanelSkeleton />}>
+              <LazySignalConsole />
+            </Suspense>
           ) : null}
           {activeTab === 'weekly' ? (
             <DashboardWeeklyReportPanel

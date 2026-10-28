@@ -6,7 +6,6 @@ import type { useSmartVisibility } from '../../hooks/useSmartVisibility';
 type VisibilityState = ReturnType<typeof useSmartVisibility>;
 
 type HomeConsoleNavigationOptions = {
-  navigate: (to: string) => void;
   dashboardScrollRef: React.RefObject<HTMLElement | null>;
   selectedReport: AnalysisReport | null;
   consoleTarget: ConsoleTarget | null;
@@ -17,20 +16,22 @@ type HomeConsoleNavigationOptions = {
   preMarketVis: VisibilityState;
   screeningVis: VisibilityState;
   t0Vis: VisibilityState;
-  fundVis: VisibilityState;
 };
 
 export const DEFAULT_CONSOLE_TAB = 'four-price-rank';
 
+/**
+ * 中控台收敛后的 5 个页签：
+ * - T+0 盯盘（原「T+0监控」+「T+0预测」合并）
+ * - 四价强弱榜 / 行业势力图 / 选股成果 / 量化雷达
+ * 「多股同屏」「跟随交易」改为 TAB 条右侧常驻入口，不再占用页签。
+ */
 const CONSOLE_TABS: Array<{ id: string; label: string }> = [
-  { id: 't0', label: 'T+0监控' },
+  { id: 't0', label: 'T+0盯盘' },
   { id: 'four-price-rank', label: '四价强弱榜' },
   { id: 'industry', label: '行业势力图' },
   { id: 'screening', label: '选股成果' },
-  { id: 'multi-monitor', label: '多股同屏盯盘' },
-  { id: 't0-prediction', label: 'T+0预测' },
   { id: 'quant', label: '量化雷达' },
-  { id: 'fund', label: '模拟-跟随交易' },
 ];
 
 /**
@@ -40,7 +41,6 @@ const CONSOLE_TABS: Array<{ id: string; label: string }> = [
  * rerender from recreating navigation state and timer logic.
  */
 export function useHomeConsoleNavigation({
-  navigate,
   dashboardScrollRef,
   selectedReport,
   consoleTarget,
@@ -51,7 +51,6 @@ export function useHomeConsoleNavigation({
   preMarketVis,
   screeningVis,
   t0Vis,
-  fundVis,
 }: HomeConsoleNavigationOptions) {
   const [activeConsoleTab, setActiveConsoleTab] = useState<string>(DEFAULT_CONSOLE_TAB);
   const [openedConsoleTabs, setOpenedConsoleTabs] = useState<string[]>([DEFAULT_CONSOLE_TAB]);
@@ -113,11 +112,9 @@ export function useHomeConsoleNavigation({
     scrollContainer.scrollTop = Math.max(0, top);
   }, []);
 
-  const openConsoleTab = useCallback((id: string) => {
-    if (id === 'multi-monitor') {
-      navigate('/sim?tab=monitor');
-      return;
-    }
+  const openConsoleTab = useCallback((rawId: string) => {
+    // 兼容旧入口：原「T+0预测」页签已并入「T+0盯盘」。
+    const id = rawId === 't0-prediction' ? 't0' : rawId;
 
     setActiveConsoleTab(id);
     setOpenedConsoleTabs((previous) => (
@@ -128,7 +125,7 @@ export function useHomeConsoleNavigation({
       preMarketVis.backToAuto();
     }
     if (
-      (id === 't0' || id === 't0-prediction' || id === 'quant')
+      (id === 't0' || id === 'quant')
       && t0Vis.mode === 'pinned-closed'
       && !t0Vis.visible
     ) {
@@ -136,9 +133,6 @@ export function useHomeConsoleNavigation({
     }
     if (id === 'screening' && screeningVis.mode === 'pinned-closed' && !screeningVis.visible) {
       screeningVis.backToAuto();
-    }
-    if (id === 'fund' && fundVis.mode === 'pinned-closed' && !fundVis.visible) {
-      fundVis.backToAuto();
     }
 
     // Wait for the replacement tab to finish layout before measuring its anchor.
@@ -154,10 +148,6 @@ export function useHomeConsoleNavigation({
       scrollDashboardTo(top, 'smooth');
     }));
   }, [
-    fundVis.backToAuto,
-    fundVis.mode,
-    fundVis.visible,
-    navigate,
     preMarketVis.backToAuto,
     preMarketVis.mode,
     preMarketVis.visible,

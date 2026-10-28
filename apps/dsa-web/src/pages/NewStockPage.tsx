@@ -161,7 +161,7 @@ const NewStockPage: React.FC = () => {
   }, [activeItem, mutateList, mutateStats]);
 
   return (
-    <AppPage className="space-y-4 sm:space-y-5">
+    <AppPage className="space-y-3">
       <PageHeader
         eyebrow="New Stock Radar"
         title="新股识别"

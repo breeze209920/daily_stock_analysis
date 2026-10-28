@@ -1,5 +1,6 @@
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { CheckCircle2, ChevronDown, CircleAlert, CircleDashed, Clock, Play, Plus, RefreshCw, Trash2, FolderTree } from 'lucide-react';
 import { useAuth, useSystemConfig, useMobileUpdate } from '../hooks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
@@ -39,6 +40,15 @@ import type {
   SystemConfigUpdateItem,
 } from '../types/systemConfig';
 import type { UiLanguage, UiTextKey } from '../i18n/uiText';
+
+// 用量与服务器目录只在切到对应子页签时才挂载，按需加载，避免撑大设置页首屏 chunk。
+const LazyTokenUsagePage = lazy(() => import('./TokenUsagePage'));
+const LazyServerFilesPage = lazy(() =>
+  import('./ServerFilesPage').then((module) => ({ default: module.ServerFilesPage })),
+);
+const EmbeddedSectionSkeleton: React.FC = () => (
+  <div className="h-40 animate-pulse rounded-xl border border-border/45 bg-background/25" />
+);
 
 const LLM_CHANNEL_EDITOR_RUNTIME_KEYS = new Set([
   'LITELLM_MODEL',
@@ -686,6 +696,22 @@ const SettingsPage: React.FC = () => {
   const clearCacheTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const envBackupImportRef = useRef<HTMLInputElement | null>(null);
   const setupStatusRequestIdRef = useRef(0);
+
+  // 原独立的「用量」「服务器目录」并入设置页子页签：?tab=usage / ?tab=files 可直接定位。
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawSection = searchParams.get('tab');
+  const settingsSection: 'config' | 'usage' | 'files' =
+    rawSection === 'usage' ? 'usage' : rawSection === 'files' ? 'files' : 'config';
+  const switchSection = (next: 'config' | 'usage' | 'files') => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === 'config') {
+      nextParams.delete('tab');
+    } else {
+      nextParams.set('tab', next);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
   // Set page title
   useEffect(() => {
     document.title = t('settings.pageTitleDocument');
@@ -1187,8 +1213,33 @@ const SettingsPage: React.FC = () => {
   );
 
   return (
-    <div className="settings-page min-h-full px-4 pb-6 pt-4 md:px-6">
-      <div className="mb-5 rounded-[1.5rem] border settings-border bg-card/94 px-5 py-5 shadow-soft-card-strong backdrop-blur-sm">
+    <div className="settings-page min-h-full px-3 pb-4 pt-3 md:px-4">
+      <div className="mb-3 rounded-2xl border settings-border bg-card/94 px-4 py-3.5 shadow-soft-card-strong backdrop-blur-sm">
+        <div className="mb-2 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="设置页模块">
+          {[
+            { id: 'config' as const, label: '系统配置' },
+            { id: 'usage' as const, label: '用量' },
+            { id: 'files' as const, label: '服务器目录' },
+          ].map((section) => {
+            const active = settingsSection === section.id;
+            return (
+              <button
+                key={section.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => switchSection(section.id)}
+                className={`rounded-lg px-2.5 py-1 text-xs transition-colors ${
+                  active
+                    ? 'bg-primary/15 font-semibold text-primary ring-1 ring-primary/30'
+                    : 'text-muted-text hover:bg-hover hover:text-foreground'
+                }`}
+              >
+                {section.label}
+              </button>
+            );
+          })}
+        </div>
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-foreground">{t('settings.pageTitle')}</h1>
@@ -1300,10 +1351,10 @@ const SettingsPage: React.FC = () => {
         />
       ) : null}
 
-      {isLoading ? (
+      {settingsSection !== 'config' ? null : isLoading ? (
         <SettingsLoading />
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-[280px_1fr]">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[280px_1fr]">
           <aside className="lg:sticky lg:top-4 lg:self-start">
             <SettingsCategoryNav
               categories={categories}
@@ -1313,7 +1364,7 @@ const SettingsPage: React.FC = () => {
             />
           </aside>
 
-          <section className="space-y-4">
+          <section className="space-y-3">
             {shouldShowFirstRunSetup ? (
               <FirstRunSetupCard
                 status={setupStatus}
@@ -1631,6 +1682,17 @@ const SettingsPage: React.FC = () => {
           </section>
         </div>
       )}
+
+      {settingsSection === 'usage' ? (
+        <Suspense fallback={<EmbeddedSectionSkeleton />}>
+          <LazyTokenUsagePage embedded />
+        </Suspense>
+      ) : null}
+      {settingsSection === 'files' ? (
+        <Suspense fallback={<EmbeddedSectionSkeleton />}>
+          <LazyServerFilesPage embedded />
+        </Suspense>
+      ) : null}
 
       {toast ? (
         <div className="fixed bottom-5 right-5 z-50 w-[320px] max-w-[calc(100vw-24px)]">

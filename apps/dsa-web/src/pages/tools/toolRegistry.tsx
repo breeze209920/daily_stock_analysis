@@ -10,13 +10,16 @@ export type ToolItem = {
 };
 
 export type ToolGroup = {
-  group: '研究决策' | '盘中工具' | '系统';
+  group: '研究决策' | '盘中工具';
   items: ToolItem[];
 };
 
 /**
  * URL-stable low-frequency tools. Standalone page routes remain available for
  * bookmarks and direct links; this registry only controls the embedded console.
+ *
+ * 「新股识别」「暗盘交易」「用量」「服务器目录」已并入更常访问的页面
+ * （选股成果 / 资产战术 / 设置子页签），不再在这里重复占位。
  */
 export const TOOL_GROUPS: readonly ToolGroup[] = [
   {
@@ -78,46 +81,11 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
         }))),
       },
       {
-        key: 'shadow-trading',
-        path: '/shadow-trading',
-        label: '暗盘交易',
-        hint: '盘后与暗盘异动跟踪',
-        Component: lazy(() => import('../ShadowTradingPage')),
-      },
-      {
-        key: 'ipo',
-        path: '/ipo',
-        label: '新股识别',
-        hint: '新股上市窗口与复核',
-        Component: lazy(() => import('../NewStockPage')),
-      },
-      {
         key: 'alerts',
         path: '/alerts',
         label: '告警',
         hint: '价格与指标告警规则',
         Component: lazy(() => import('../AlertsPage')),
-      },
-    ],
-  },
-  {
-    group: '系统',
-    items: [
-      {
-        key: 'usage',
-        path: '/usage',
-        label: '用量',
-        hint: '模型与接口用量统计',
-        Component: lazy(() => import('../TokenUsagePage')),
-      },
-      {
-        key: 'server-files',
-        path: '/server-files',
-        label: '服务器目录',
-        hint: '线上文件与日志查看',
-        Component: lazy(() => import('../ServerFilesPage').then((module) => ({
-          default: module.ServerFilesPage,
-        }))),
       },
     ],
   },

@@ -4,7 +4,7 @@ import { AppPage, PageHeader } from '../components/common';
 
 const BacktestPage: React.FC = () => {
   return (
-    <AppPage className="space-y-4">
+    <AppPage className="space-y-3">
       <PageHeader
         eyebrow="研究"
         title="分布式量化回测"

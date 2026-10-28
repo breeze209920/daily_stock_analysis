@@ -292,7 +292,7 @@ const LoginPage: React.FC = () => {
 
             <WebBrowserDeviceNotice mode="inline" />
 
-            <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-6">
+            <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
               {platformEnabled ? (
                 <div className="space-y-3 sm:space-y-4">
                   <div className="grid grid-cols-2 gap-2 rounded-xl border border-[var(--login-border-card)] bg-[var(--login-input-toggle-bg)] p-1">

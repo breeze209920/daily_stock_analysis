@@ -931,7 +931,7 @@ const ChatPage: React.FC = () => {
   return (
     <div
       data-testid="chat-workspace"
-      className="flex h-full w-full min-w-0 gap-4 overflow-hidden"
+      className="flex h-full w-full min-w-0 gap-3 overflow-hidden"
     >
       {/* Desktop sidebar */}
       <div className="hidden h-full w-64 flex-shrink-0 flex-col overflow-hidden rounded-[1.25rem] border border-border/60 bg-card/82 shadow-soft-card md:flex">
@@ -1119,7 +1119,7 @@ const ChatPage: React.FC = () => {
             className="relative z-10 flex-1"
             viewportRef={messagesViewportRef}
             onScroll={handleMessagesScroll}
-            viewportClassName="space-y-6 py-4 px-0 sm:p-4 md:p-6"
+            viewportClassName="space-y-4 py-3 px-0 sm:p-3 md:p-4"
             testId="chat-message-scroll"
           >
             {messages.length === 0 && !loading ? (

@@ -24,13 +24,13 @@ export const ToolsPage: React.FC = () => {
   };
 
   return (
-    <AppPage className="space-y-4">
+    <AppPage className="space-y-3">
       <PageHeader
         eyebrow="工具"
         title="工具台"
         description="研究、盘中与系统能力按职责分组；常用入口保留在主导航，低频工具在此按需加载。"
       />
-      <nav className="space-y-3" aria-label="工具分组">
+      <nav className="space-y-2" aria-label="工具分组">
           {TOOL_GROUPS.map((group) => (
             <div key={group.group} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
               <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-secondary-text sm:w-16">

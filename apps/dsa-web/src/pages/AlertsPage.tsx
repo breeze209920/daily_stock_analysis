@@ -326,7 +326,7 @@ const AlertsPage: React.FC = () => {
   };
 
   return (
-    <AppPage className="space-y-4 sm:space-y-5">
+    <AppPage className="space-y-3">
       <PageHeader
         eyebrow="Alert Center"
         title="告警中心"

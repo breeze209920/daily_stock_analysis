@@ -91,7 +91,13 @@ const ModelUsageCard: React.FC<{ model: UsageModelBreakdown; language: UiLanguag
   );
 };
 
-const TokenUsagePage: React.FC = () => {
+const PageShell: React.FC<{ embedded: boolean; children: React.ReactNode }> = ({ embedded, children }) => (
+  embedded
+    ? <div className="space-y-3">{children}</div>
+    : <AppPage><div className="space-y-3">{children}</div></AppPage>
+);
+
+const TokenUsagePage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { language, t } = useUiLanguage();
   const [period, setPeriod] = useState<UsagePeriod>('month');
   const [dashboard, setDashboard] = useState<UsageDashboard | null>(null);
@@ -133,44 +139,52 @@ const TokenUsagePage: React.FC = () => {
     return Math.max(...(dashboard?.byCallType.map((item) => item.totalTokens) ?? [0]), 1);
   }, [dashboard]);
 
+  const headerActions = (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="inline-flex rounded-xl border border-border/70 bg-card/70 p-1">
+        {PERIOD_OPTIONS.map((option) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => setPeriod(option)}
+            className={cn(
+              'rounded-lg px-3 py-1 text-xs transition-colors',
+              period === option
+                ? 'bg-cyan text-background shadow-soft-card'
+                : 'text-secondary-text hover:bg-hover hover:text-foreground'
+            )}
+          >
+            {t(PERIOD_LABEL_KEYS[option])}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="btn-secondary inline-flex items-center gap-2"
+        onClick={() => void loadDashboard()}
+        disabled={loading}
+      >
+        <RefreshCw className={cn('h-4 w-4', loading ? 'animate-spin' : '')} />
+        {t('usage.refresh')}
+      </button>
+    </div>
+  );
+
   return (
-    <AppPage>
-      <div className="space-y-5">
-        <PageHeader
-          eyebrow={t('usage.eyebrow')}
-          title={t('usage.title')}
-          description={t('usage.description')}
-          actions={(
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-xl border border-border/70 bg-card/70 p-1">
-                {PERIOD_OPTIONS.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    onClick={() => setPeriod(option)}
-                    className={cn(
-                      'rounded-lg px-3 py-1.5 text-sm transition-colors',
-                      period === option
-                        ? 'bg-cyan text-background shadow-soft-card'
-                        : 'text-secondary-text hover:bg-hover hover:text-foreground'
-                    )}
-                  >
-                    {t(PERIOD_LABEL_KEYS[option])}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="btn-secondary inline-flex items-center gap-2"
-                onClick={() => void loadDashboard()}
-                disabled={loading}
-              >
-                <RefreshCw className={cn('h-4 w-4', loading ? 'animate-spin' : '')} />
-                {t('usage.refresh')}
-              </button>
-            </div>
-          )}
-        />
+    <PageShell embedded={embedded}>
+        {embedded ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-foreground">{t('usage.title')}</h2>
+            {headerActions}
+          </div>
+        ) : (
+          <PageHeader
+            eyebrow={t('usage.eyebrow')}
+            title={t('usage.title')}
+            description={t('usage.description')}
+            actions={headerActions}
+          />
+        )}
 
         {error ? <ApiErrorAlert error={error} actionLabel={t('common.retry')} onAction={() => void loadDashboard()} /> : null}
 
@@ -283,8 +297,7 @@ const TokenUsagePage: React.FC = () => {
             </section>
           </>
         ) : null}
-      </div>
-    </AppPage>
+    </PageShell>
   );
 };
 

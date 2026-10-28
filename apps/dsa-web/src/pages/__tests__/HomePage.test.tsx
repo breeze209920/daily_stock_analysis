@@ -2026,7 +2026,7 @@ describe('HomePage', () => {
     expect(screen.queryByRole('button', { name: /开盘前研判 · 点击恢复/ })).not.toBeInTheDocument();
   });
 
-  it('T+0监控固定隐藏后，滚动到子页面顶部自动展开', async () => {
+  it('T+0盯盘固定隐藏后，滚动到子页面顶部自动展开', async () => {
     // 2026-10-16：默认 TAB 改为「四价强弱榜」，T+0 矩阵默认不再渲染（模块受 TAB 门控）。
     // "pinned-closed → 滚回顶部自动展开"是显隐 Hook 的行为，与当前停在哪个 TAB 无关：
     // 先验证恢复条出现、滚到顶部后自行消失（无需点击），最后切到 T+0 TAB 确认模块已展开。
@@ -2049,8 +2049,8 @@ describe('HomePage', () => {
     fireEvent.scroll(dashboard, { target: { scrollTop: 0 } });
     expect(screen.queryByRole('button', { name: /T\+0 矩阵 · 点击恢复/ })).not.toBeInTheDocument();
 
-    // 切到「T+0监控」TAB：模块按已自动展开的显隐状态渲染（TAB 门控不吞掉这次展开）
-    fireEvent.click(screen.getByRole('tab', { name: /T\+0监控/ }));
+    // 切到「T+0盯盘」TAB：模块按已自动展开的显隐状态渲染（TAB 门控不吞掉这次展开）
+    fireEvent.click(screen.getByRole('tab', { name: /T\+0盯盘/ }));
     await waitFor(() => {
       expect(screen.getByTestId('module-collapse-t0')).toHaveAttribute('data-visible', 'true');
     });
@@ -2535,12 +2535,12 @@ describe('HomePage', () => {
     ).toBeTruthy();
 
     // 保留的 TAB 仍在
-    for (const name of [/行业势力图/, /选股成果/, /T\+0监控/, /T\+0预测/, /量化雷达/, /模拟-跟随交易/]) {
+    for (const name of [/行业势力图/, /选股成果/, /T\+0盯盘/, /量化雷达/]) {
       expect(screen.getByRole('tab', { name })).toBeInTheDocument();
     }
   });
 
-  it('定位 T+0 监控矩阵：先切到「T+0监控」TAB，再滚动定位（否则模块未渲染、定位会失效）', async () => {
+  it('定位 T+0 盯盘矩阵：先切到「T+0盯盘」TAB，再滚动定位（否则模块未渲染、定位会失效）', async () => {
     render(
       <MemoryRouter>
         <HomePage />
@@ -2564,7 +2564,7 @@ describe('HomePage', () => {
 
     // ① 先切 TAB
     await waitFor(() => {
-      expect(screen.getByRole('tab', { name: /T\+0监控/ })).toHaveAttribute('aria-selected', 'true');
+      expect(screen.getByRole('tab', { name: /T\+0盯盘/ })).toHaveAttribute('aria-selected', 'true');
     });
     // ② 再定位（锚点在模块渲染后才存在，这正是旧实现静默失效的地方）
     await waitFor(() => {
@@ -2624,7 +2624,7 @@ describe('HomePage', () => {
     expect(screen.getAllByTestId('console-stock-watermark-item').length).toBeGreaterThan(1);
   });
 
-  it('console shortcut opens the multi-stock monitor in the requested order', async () => {
+  it('多股同屏 / 跟随交易收进 TAB 条常驻入口，不再占用页签', async () => {
     render(
       <MemoryRouter>
         <HomePage />
@@ -2633,11 +2633,14 @@ describe('HomePage', () => {
 
     const tabs = await screen.findAllByRole('tab');
     const labels = tabs.map((tab) => tab.textContent?.trim() || '');
-    expect(labels.indexOf('多股同屏盯盘')).toBeGreaterThan(labels.indexOf('选股成果'));
-    expect(labels.indexOf('多股同屏盯盘')).toBeLessThan(labels.indexOf('T+0预测'));
+    expect(labels).not.toContain('多股同屏盯盘');
+    expect(labels).not.toContain('T+0预测');
+    expect(labels).not.toContain('模拟-跟随交易');
 
-    fireEvent.click(screen.getByRole('tab', { name: '多股同屏盯盘' }));
+    fireEvent.click(screen.getByRole('button', { name: '多股同屏' }));
     expect(navigateMock).toHaveBeenCalledWith('/sim?tab=monitor');
+    fireEvent.click(screen.getByRole('button', { name: '跟随交易' }));
+    expect(navigateMock).toHaveBeenCalledWith('/sim?tab=follow');
   });
 
   it('中控台标题优先显示实时行情，不被报告快照价覆盖', async () => {

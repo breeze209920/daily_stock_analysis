@@ -220,8 +220,6 @@ const HomePage: React.FC = () => {
   const screeningVis = useSmartVisibility('dsa_screening_vis_mode', 'auto');
   // 开盘前市场研判：默认跟随智能显隐；入口在天气卡的操作组里，面板仍渲染在模块区
   const preMarketVis = useSmartVisibility('dsa_pre_market_vis_mode', 'auto');
-  // 资金管理模块（位于 T+0 实时监控矩阵下方）：默认跟随智能显隐
-  const fundVis = useSmartVisibility('dsa_fund_management_vis_mode', 'auto');
 
   const {
     query,
@@ -322,7 +320,6 @@ const HomePage: React.FC = () => {
     setConsoleModuleRef,
     hasCollapsedModule,
   } = useHomeConsoleNavigation({
-    navigate,
     dashboardScrollRef,
     selectedReport,
     consoleTarget,
@@ -333,7 +330,6 @@ const HomePage: React.FC = () => {
     preMarketVis,
     screeningVis,
     t0Vis,
-    fundVis,
   });
 
   // 中控台 tab 预热：悬停 / 触摸 / 聚焦即预取懒加载 chunk 与首屏数据，
@@ -1080,7 +1076,6 @@ const HomePage: React.FC = () => {
               t0Vis.handleScroll(currentScrollY);
               screeningVis.handleScroll(currentScrollY);
               preMarketVis.handleScroll(currentScrollY);
-              fundVis.handleScroll(currentScrollY);
             }}
           >
             {/* 智能体盯盘大屏：固定在首页最上方，位于工具栏与全部功能模块之上。 */}
@@ -1109,6 +1104,7 @@ const HomePage: React.FC = () => {
               consoleTabs={consoleTabs}
               activeConsoleTab={activeConsoleTab}
               onOpenConsoleTab={openConsoleTab}
+              onOpenSimTab={(tab) => navigate(`/sim?tab=${tab}`)}
               onPrefetchConsoleTab={handlePrefetchConsoleTab}
               hasCollapsedModule={hasCollapsedModule}
               stockBarVisible={stockBarVisible}
@@ -1160,7 +1156,6 @@ const HomePage: React.FC = () => {
                 preMarketVis={preMarketVis}
                 screeningVis={screeningVis}
                 t0Vis={t0Vis}
-                fundVis={fundVis}
                 marketReviewContent={marketReviewReport || undefined}
                 marketReviewPayload={marketReviewPayload}
                 marketReviewLanguage={liveMarketReviewLanguage}

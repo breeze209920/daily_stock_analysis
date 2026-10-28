@@ -93,7 +93,7 @@ const TrendContent = () => (
 );
 
 const SignalContent = () => (
-  <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
+  <div className="space-y-4 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
       <div className="space-y-4">
         <h3 className="text-lg font-bold flex items-center gap-2 text-emerald-500 px-1">
@@ -149,8 +149,8 @@ const SignalContent = () => (
 );
 
 const RulesContent = () => (
-  <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
-    <div className="p-5 bg-gradient-to-r from-rose-500/10 to-rose-500/5 rounded-2xl border border-rose-500/20 text-rose-700 dark:text-rose-400 mb-8 flex items-center gap-4">
+  <div className="space-y-4 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
+    <div className="p-5 bg-gradient-to-r from-rose-500/10 to-rose-500/5 rounded-2xl border border-rose-500/20 text-rose-700 dark:text-rose-400 mb-4 flex items-center gap-4">
       <div className="p-3 bg-rose-500/20 rounded-xl text-rose-600">
         <AlertTriangle className="h-6 w-6" />
       </div>
@@ -183,7 +183,7 @@ const RulesContent = () => (
 );
 
 const T0Content = () => (
-  <div className="space-y-6 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
+  <div className="space-y-4 animate-in fade-in zoom-in-95 duration-500 [animation-fill-mode:forwards]">
     <div className="p-6 md:p-8 bg-gradient-to-br from-[hsl(var(--card))] to-[hsl(var(--background))] rounded-2xl border border-[hsl(var(--border))]/60 shadow-sm relative overflow-hidden">
       <div className="absolute top-0 right-0 p-8 opacity-[0.03] text-[hsl(var(--foreground))] pointer-events-none">
         <Clock className="w-48 h-48 -mt-10 -mr-10" />

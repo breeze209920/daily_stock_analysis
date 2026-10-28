@@ -867,7 +867,7 @@ export const AgentScreeningPanel: React.FC = () => {
     : 0;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 h-auto lg:h-full min-h-[600px]">
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 h-auto lg:h-full min-h-[600px]">
       {/* ── 左侧：提示词面板 ── */}
       <div className="lg:col-span-1 border border-border/50 bg-card rounded-2xl flex flex-col overflow-hidden shadow-sm h-[400px] lg:h-auto">
         {/* Header */}

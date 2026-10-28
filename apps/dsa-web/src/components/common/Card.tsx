@@ -28,9 +28,9 @@ export const Card: React.FC<CardProps> = ({
 }) => {
   const paddingStyles = {
     none: '',
-    sm: 'p-4',
-    md: 'p-5',
-    lg: 'p-6',
+    sm: 'p-3',
+    md: 'p-4',
+    lg: 'p-5',
   };
 
   const variantStyles = {
@@ -58,9 +58,9 @@ export const Card: React.FC<CardProps> = ({
       >
         <div className={cn('gradient-border-card-inner', paddingStyles[padding])}>
           {(title || subtitle) && (
-            <div className="mb-3">
+            <div className="mb-2.5">
               {subtitle ? <span className="label-uppercase">{subtitle}</span> : null}
-              {title ? <h3 className="mt-1 text-lg font-semibold text-foreground">{title}</h3> : null}
+              {title ? <h3 className="mt-0.5 text-base font-semibold text-foreground">{title}</h3> : null}
             </div>
           )}
           {children}
@@ -77,9 +77,9 @@ export const Card: React.FC<CardProps> = ({
       {...(motionProps as any)}
     >
       {(title || subtitle) && (
-        <div className="mb-3">
+        <div className="mb-2.5">
           {subtitle ? <span className="label-uppercase">{subtitle}</span> : null}
-          {title ? <h3 className="mt-1 text-lg font-semibold text-foreground">{title}</h3> : null}
+          {title ? <h3 className="mt-0.5 text-base font-semibold text-foreground">{title}</h3> : null}
         </div>
       )}
       {children}

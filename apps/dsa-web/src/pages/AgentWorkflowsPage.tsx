@@ -140,7 +140,7 @@ export function AgentWorkflowsPage() {
   };
 
   return (
-    <div className="flex h-full flex-col p-6 space-y-6 max-w-5xl mx-auto overflow-y-auto">
+    <div className="flex h-full flex-col p-4 space-y-4 max-w-5xl mx-auto overflow-y-auto">
       <div className="flex flex-col space-y-2">
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Agent 深度工作流</h1>
         <p className="text-gray-500 dark:text-gray-400">一键拉起多智能体协作网络，执行复杂的深度分析任务。</p>
@@ -166,7 +166,7 @@ export function AgentWorkflowsPage() {
         ))}
       </div>
 
-      <div className="bg-white dark:bg-gray-800 p-6 rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm space-y-4">
+      <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border border-gray-200 dark:border-gray-700 shadow-sm space-y-4">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-white flex items-center">
           <Play className="w-5 h-5 mr-2 text-indigo-600" />
           运行配置
@@ -217,7 +217,7 @@ export function AgentWorkflowsPage() {
       </div>
 
       {(events.length > 0 || finalReport) && (
-        <div className="bg-gray-50 dark:bg-gray-900 p-6 rounded-lg border border-gray-200 dark:border-gray-700 space-y-6">
+        <div className="bg-gray-50 dark:bg-gray-900 p-4 rounded-lg border border-gray-200 dark:border-gray-700 space-y-4">
           <div className="space-y-3">
             <h3 className="text-base font-semibold text-gray-900 dark:text-white flex items-center">
               <Loader2 className={`w-4 h-4 mr-2 ${isRunning ? 'animate-spin text-indigo-600' : 'text-green-600 hidden'}`} />

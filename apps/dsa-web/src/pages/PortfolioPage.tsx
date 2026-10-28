@@ -15,6 +15,7 @@ import { PortfolioPositionsTable } from '../components/portfolio/PortfolioPositi
 import type { FlatPosition } from '../components/portfolio/PortfolioPositionsTable';
 import { PortfolioImportPanel } from '../components/portfolio/PortfolioImportPanel';
 import { LockedStocksPanel } from '../components/portfolio/LockedStocksPanel';
+import { PortfolioExposureWidget } from '../components/portfolio/PortfolioExposureWidget';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { formatUiText } from '../i18n/uiText';
 import { PORTFOLIO_TEXT } from '../locales/featureText';
@@ -1058,7 +1059,7 @@ const PortfolioPage: React.FC<{
     : null;
 
   return (
-    <div className="portfolio-page min-h-full space-y-4 p-4 md:p-6 flex flex-col">
+    <div className="portfolio-page min-h-full space-y-3 p-3 md:p-4 flex flex-col">
       <section className="overflow-hidden rounded-xl border border-border/70 bg-card/40">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/70 px-3 py-3 md:px-4">
           <div className="min-w-0">
@@ -1701,7 +1702,8 @@ const PortfolioPage: React.FC<{
       )}
 
       {activeMainTab === 'tactical' && (
-        <div className="flex-1">
+        <div className="flex-1 space-y-3">
+          <PortfolioExposureWidget priorityFilter="SHADOW" title="暗盘交易风险敞口" />
           <LockedStocksPanel />
         </div>
       )}
