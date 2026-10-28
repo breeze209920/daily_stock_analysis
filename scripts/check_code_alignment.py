@@ -37,7 +37,9 @@ APP = "/root/daily_stock_analysis"
 MANIFEST_SCHEMA = 1
 
 CODE_PATHS = (
-    ".claude",
+    # Only the shipped collaboration assets; ``.claude/reviews`` holds local
+    # analysis artifacts and must never be compared against the server.
+    ".claude/skills",
     ".dockerignore",
     ".env.example",
     ".gitattributes",
