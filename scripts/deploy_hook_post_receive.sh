@@ -134,10 +134,14 @@ while read -r old new ref; do
   systemctl restart "$SERVICE"
   ok=0
   i=1
+  # 单次 15s、最多 15 轮：2 核机器重启瞬间常撞上客户端请求突发（登录态页面一次会
+  # 并发拉 kline / alerts 等十几个接口），事件循环被抢占时健康接口可能 5 秒以上才
+  # 返回。2026-10-28 19:02 的部署就是因为 5s 超时把一次健康的新版本误判成启动失败
+  # 而回滚。这里放宽单次超时，但判据仍是「健康接口 + 首页都返回 2xx」。
   while [ $i -le 15 ]; do
     sleep 3
-    if curl -fsS --max-time 5 "$HEALTH" >/dev/null 2>&1 \
-       && curl -fsS --max-time 5 "$HOME_URL" >/dev/null 2>&1; then ok=1; break; fi
+    if curl -fsS --max-time 15 "$HEALTH" >/dev/null 2>&1 \
+       && curl -fsS --max-time 15 "$HOME_URL" >/dev/null 2>&1; then ok=1; break; fi
     i=$((i + 1))
   done
 
