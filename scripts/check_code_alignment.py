@@ -127,6 +127,9 @@ EXCLUDED_PARTS = {
 RUNTIME_GENERATED_PREFIXES = (
     "data/jiayi_score",
     "src/data/jiayi_score",
+    # 部署指纹：钩子/发布脚本每次上线都会重写（git 已忽略），
+    # 本地值必然落后于服务器，不参与对齐判定。
+    "src/deploy_info.json",
 )
 
 
@@ -287,11 +290,19 @@ def collect_remote_files(client: "paramiko.SSHClient") -> dict[str, str]:
 
 
 def frontend_entry(root: Path) -> str:
-    index = root / "static" / "index.html"
-    if not index.exists():
-        return ""
-    match = re.search(r"/assets/(index-[A-Za-z0-9._-]+\.js)", index.read_text("utf-8", "replace"))
-    return match.group(1) if match else ""
+    # 本地构建产物在 ``static-stage/``（vite outDir，deploy_frontend.py 打包的就是它），
+    # 服务器上前端落在 ``static/``。先看本地构建产物，缺失时再退回 ``static/``，
+    # 避免本地没有 ``static/`` 时把“已对齐”误报成 missing。
+    for candidate in (root / "static-stage" / "index.html", root / "static" / "index.html"):
+        if not candidate.exists():
+            continue
+        match = re.search(
+            r"/assets/(index-[A-Za-z0-9._-]+\.js)",
+            candidate.read_text("utf-8", "replace"),
+        )
+        if match:
+            return match.group(1)
+    return ""
 
 
 def remote_frontend_entry(client: "paramiko.SSHClient") -> str:
