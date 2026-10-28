@@ -454,10 +454,15 @@ def run_market_review(
                         self.error = None
                     def run(self):
                         try:
+                            # model_type 是 LLM 路由：screening_service 会把它直接传给
+                            # llm_manager.chat(model=...)。这里原先传的是 Kronos 的 K 线
+                            # 预测模型名（kronos-mini），litellm 不认识该路由，每次自动选股
+                            # 都白跑一次「LLM Provider NOT provided」。传 None 交给
+                            # llm_manager 按系统配置解析默认主模型。
                             self.result = screening_svc._run_screening_pipeline_sync(
                                 task_id=dummy_task_id,
                                 prompt_ids=None,
-                                model_type=getattr(runtime_config, "kronos_model", "kronos-mini")
+                                model_type=None,
                             )
                         except Exception as e:  # noqa: BLE001
                             self.error = e

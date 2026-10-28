@@ -23,13 +23,14 @@ const StockKLineDrawer = React.lazy(() =>
     default: module.StockKLineDrawer,
   })));
 
+// 这里必须是后端 llm_manager 能识别的 LiteLLM 路由名：
+// model_type 会被原样传给 llm_manager.chat(model=...)，
+// 之前列出的 kronos-mini / kronos / gemini-* / deepseek-chat 都不是当前渠道里的
+// 有效路由，选中后必然报「LLM Provider NOT provided」。
 const MODEL_OPTIONS = [
   { value: 'auto', label: '系统默认（自动分配）' },
-  { value: 'kronos-mini', label: 'Kronos Mini（快速）' },
-  { value: 'kronos', label: 'Kronos（标准）' },
-  { value: 'gemini-2.5-flash', label: 'Gemini Flash（均衡）' },
-  { value: 'gemini-2.5-pro', label: 'Gemini Pro（深度）' },
-  { value: 'deepseek-chat', label: 'DeepSeek Chat' },
+  { value: 'deepseek/deepseek-v4-flash', label: 'DeepSeek V4 Flash（快速）' },
+  { value: 'deepseek/deepseek-v4-pro', label: 'DeepSeek V4 Pro（深度）' },
 ];
 
 /** 策略方向总纲快捷模板：一键填充可量化筛选指令（与总纲参数保持一致） */
