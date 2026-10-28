@@ -36,6 +36,7 @@ from api.v1.endpoints import (
     market_quant,
     market_review,
     market_watch,
+    monitor_agents,
     new_stocks,
     news,
     news_capture,
@@ -140,6 +141,12 @@ router.include_router(
     dashboard.router,
     prefix="/dashboard",
     tags=["Agent Dashboard"],
+)
+
+router.include_router(
+    monitor_agents.router,
+    prefix="/monitor-agents",
+    tags=["Monitor Agents"],
 )
 
 router.include_router(

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { klineApi } from '../../../api/kline';
@@ -15,17 +15,124 @@ vi.mock('../../../api/kline', () => ({
 }));
 
 /**
+ * Agent 链路的测试替身：10 个单元全部正常，共识偏多。
+ * 用 `vi.hoisted` 共享同一份数据，便于单测里临时改成「总开关关闭」。
+ */
+const monitorMocks = vi.hoisted(() => {
+  const keys: Array<[string, string]> = [
+    ['market', '大盘'],
+    ['capital', '资金'],
+    ['sentiment', '情绪'],
+    ['breadth', '盘面'],
+    ['factor', '因子'],
+    ['scenario', '情景'],
+    ['kline', 'K线'],
+    ['consensus', '共识'],
+    ['ohlc', 'OHLC'],
+    ['validator', '校验'],
+  ];
+  const registry = keys.map(([key, label], index) => ({
+    key,
+    label,
+    dimension: key,
+    description: '',
+    weight: 0.1,
+    directional: true,
+    minBars: 20,
+    enabled: true,
+    runOrder: index,
+    prerequisites: [],
+  }));
+  const agents = keys.map(([key, label]) => ({
+    key,
+    label,
+    dimension: key,
+    status: 'ok' as const,
+    score: 52,
+    bias: 'bullish' as const,
+    confidence: 0.6,
+    weight: 0.1,
+    features: { score: 52 },
+    payload: {},
+    notes: [],
+    error: null,
+    elapsedMs: 12,
+  }));
+  return {
+    catalog: { masterEnabled: true, agents: registry },
+    disabledCatalog: { masterEnabled: false, agents: registry },
+    run: {
+      schemaVersion: 1,
+      code: 'SH000001',
+      asOf: '2026-10-28',
+      source: 'akshare',
+      generatedAt: '2026-10-28T15:00:00',
+      marketCode: null,
+      agents,
+      consensus: {
+        score: 52,
+        bias: 'bullish' as const,
+        tiltPct: 4,
+        agreement: 0.8,
+        participation: 7,
+        votes: [],
+        riskFlags: [],
+      },
+      ohlc: { open: 3300, high: 3350, low: 3280, close: 3330 },
+      validation: { verdict: 'pass' as const, issues: [], warnings: [], checks: {} },
+      summary: {
+        total: 10,
+        ok: 10,
+        skipped: 0,
+        insufficient: 0,
+        error: 0,
+        verdict: 'pass' as const,
+        overall: 'ok' as const,
+        bias: 'bullish' as const,
+        score: 52,
+        confidence: 0.6,
+      },
+      registry,
+    },
+    getAgents: vi.fn(),
+    toggle: vi.fn(),
+  };
+});
+
+vi.mock('../../../api/monitorAgents', () => ({
+  monitorAgentsApi: {
+    getAgents: monitorMocks.getAgents,
+    run: vi.fn(async () => monitorMocks.run),
+    runSingle: vi.fn(),
+    toggle: monitorMocks.toggle,
+  },
+}));
+
+/**
  * 首页大屏场景的回归点：
  * 1) 必须挂载一张带无障碍描述的 canvas（这是纯绘制组件唯一的可测 DOM 契约）；
  * 2) jsdom 没有 2D 上下文时不得抛错 —— 首页不能让仪表盘因为装饰性动画而白屏；
- * 3) 挂载后必须按上证指数日线口径请求真实行情，接口失败/空数据时静默回退演示序列。
+ * 3) 挂载后必须按上证指数日线口径请求真实行情，接口失败/空数据时静默回退演示序列；
+ * 4) 10 个 Agent 单元的状态、启停与调试入口必须可用，总开关关闭时不得继续轮询。
  */
 describe('AgentTradingScene', () => {
   let getContextSpy: ReturnType<typeof vi.spyOn>;
 
+  /**
+   * 等待首轮 Agent 请求落地：既让控制台进入稳定态，也顺带冲掉未包裹的
+   * 异步 setState，避免整份用例被 act(...) 警告刷屏。
+   */
+  const settle = async (expected: RegExp = /10\/10 正常/) => {
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Agent 控制台/ })).toHaveTextContent(expected);
+    });
+  };
+
   beforeEach(() => {
     // jsdom 未实现 canvas 2D，显式返回 null，避免 "Not implemented" 噪声
     getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    monitorMocks.getAgents.mockResolvedValue(monitorMocks.catalog);
+    monitorMocks.toggle.mockImplementation(async (key: string, enabled: boolean) => ({ key, enabled }));
   });
 
   afterEach(() => {
@@ -33,8 +140,9 @@ describe('AgentTradingScene', () => {
     vi.clearAllMocks();
   });
 
-  it('renders an accessible canvas scene', () => {
+  it('renders an accessible canvas scene', async () => {
     render(<AgentTradingScene />);
+    await settle();
 
     const canvas = screen.getByRole('img', {
       name: /智能体盯盘大屏/,
@@ -44,14 +152,16 @@ describe('AgentTradingScene', () => {
     expect(canvas.tagName).toBe('CANVAS');
   });
 
-  it('degrades quietly without a 2d context', () => {
+  it('degrades quietly without a 2d context', async () => {
     expect(() => render(<AgentTradingScene />)).not.toThrow();
+    await settle();
     expect(screen.getByRole('img')).toBeInTheDocument();
     expect(getContextSpy).toHaveBeenCalledWith('2d');
   });
 
-  it('accepts an extra className on the frame', () => {
+  it('accepts an extra className on the frame', async () => {
     const { container } = render(<AgentTradingScene className="custom-scene" />);
+    await settle();
     expect(container.firstElementChild).toHaveClass('custom-scene');
   });
 
@@ -65,9 +175,10 @@ describe('AgentTradingScene', () => {
         fast: true,
       });
     });
+    await settle();
   });
 
-  it('keeps the operator badge in the canvas and leaves a single hub chip in the DOM', () => {
+  it('keeps the operator badge in the canvas and leaves a single hub chip in the DOM', async () => {
     render(
       <AgentTradingScene
         operatorName="breeze"
@@ -75,6 +186,7 @@ describe('AgentTradingScene', () => {
         operatorBinding="本机已绑定 · 8668"
       />,
     );
+    await settle();
 
     // 账号铭牌只画在人物头顶的 canvas 帧里，右下角不再叠一份同名卡片（避免「高级用户 高级用户」重复）
     expect(screen.queryByText('breeze')).not.toBeInTheDocument();
@@ -82,5 +194,48 @@ describe('AgentTradingScene', () => {
     expect(screen.queryByText('本机已绑定 · 8668')).not.toBeInTheDocument();
     // 右下角常驻叠层只保留一个推理中枢状态胶囊
     expect(screen.getByText(/推理中枢 · /)).toBeInTheDocument();
+  });
+
+  it('exposes all ten agent units in the console', async () => {
+    render(<AgentTradingScene />);
+
+    const header = await screen.findByRole('button', { name: /Agent 控制台/ });
+    await waitFor(() => {
+      expect(header).toHaveTextContent('10/10 正常');
+    });
+
+    fireEvent.click(header);
+
+    expect(screen.getByText('大盘')).toBeInTheDocument();
+    expect(screen.getByText('OHLC')).toBeInTheDocument();
+    expect(screen.getByText('校验')).toBeInTheDocument();
+  });
+
+  it('toggles a single agent without touching the others', async () => {
+    render(<AgentTradingScene />);
+
+    const header = await screen.findByRole('button', { name: /Agent 控制台/ });
+    await waitFor(() => expect(header).toHaveTextContent('10/10 正常'));
+    fireEvent.click(header);
+
+    fireEvent.click(screen.getByRole('button', { name: '大盘已启用，点击停用' }));
+
+    await waitFor(() => {
+      expect(monitorMocks.toggle).toHaveBeenCalledWith('market', false);
+    });
+    expect(monitorMocks.toggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops at the console when the module is disabled by config', async () => {
+    monitorMocks.getAgents.mockResolvedValue(monitorMocks.disabledCatalog);
+
+    render(<AgentTradingScene />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Agent 模块已按配置停用/)).toBeInTheDocument();
+    });
+    // 总开关关闭后不再请求链路接口，避免持续打 404
+    const { monitorAgentsApi } = await import('../../../api/monitorAgents');
+    expect(monitorAgentsApi.run).not.toHaveBeenCalled();
   });
 });
