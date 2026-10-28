@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from datetime import date, datetime, time, timedelta
@@ -58,18 +59,22 @@ def _canned_review() -> dict:
 
 class UpdateSignalStatsTestCase(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.db_path = Path(self.tmp.name) / "stats.db"
+        # 不用 TemporaryDirectory：CI 上曾出现清理阶段 OSError(ENOTEMPTY)
+        # （SQLite 旁路文件/连接释放与 rmtree 竞态），改用 mkdtemp + 容错删除。
+        self.tmp = tempfile.mkdtemp(prefix="dsa_signal_stats_")
+        self.db_path = Path(self.tmp) / "stats.db"
         os.environ["DATABASE_PATH"] = str(self.db_path)
         Config.reset_instance()
         DatabaseManager.reset_instance()
         self.db = DatabaseManager.get_instance()
 
     def tearDown(self) -> None:
-        DatabaseManager.reset_instance()
-        Config.reset_instance()
-        os.environ.pop("DATABASE_PATH", None)
-        self.tmp.cleanup()
+        try:
+            DatabaseManager.reset_instance()
+            Config.reset_instance()
+        finally:
+            os.environ.pop("DATABASE_PATH", None)
+            shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_build_stats_adds_hit_rates_and_advisory(self) -> None:
         stats = _STATS.build_stats(_canned_review(), date(2026, 8, 1), date(2026, 8, 15),
@@ -121,7 +126,7 @@ class UpdateSignalStatsTestCase(unittest.TestCase):
         combined = pd.concat([
             _rising_df(yesterday), _rising_df(today),
         ], ignore_index=True)
-        out_json = Path(self.tmp.name) / "stats.json"
+        out_json = Path(self.tmp) / "stats.json"
         code = _STATS.main(["--days", "3", "--out", str(out_json)],
                            df_provider=lambda c, d: combined)
         self.assertEqual(code, 0)

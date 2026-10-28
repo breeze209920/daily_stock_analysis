@@ -1755,6 +1755,68 @@ def test_license_status_prefers_stronger_legacy_license_over_stock_trial(
     assert migrations == [("STOCK-STRONG-MACHINE-0001", "L-STRONG")]
 
 
+def test_legacy_migration_runs_when_monotonic_is_below_retry_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """新机器开机时长 < 迁移重试间隔时，首次 JYAI 回退仍要触发迁移。
+
+    ``time.monotonic()`` 是开机时长；CI 的 runner 刚启动时可能只有几百秒，
+    旧实现用 ``0.0`` 表示「从未尝试」，会把首次迁移误判成「刚试过」而跳过。
+    """
+    import src.stock_platform.license_activation as license_activation_module
+
+    monkeypatch.setenv("STOCK_PLATFORM_LICENSE_API_URL", "http://license.local")
+    monkeypatch.setattr(LicenseActivationService, "_legacy_migration_attempts", {})
+    monkeypatch.setattr(license_activation_module.time, "monotonic", lambda: 12.5)
+    migrations: list[tuple[str, str]] = []
+
+    def fake_fetch_status(self, *, base_url, machine_code, app_code):
+        if app_code == "JYAI":
+            return {
+                "registered": True,
+                "revoked": False,
+                "notFound": False,
+                "isPermanent": False,
+                "expiryDate": "2027-01-01T00:00:00",
+                "daysRemaining": 365,
+                "licenseType": "Professional",
+                "licenseId": "L-FRESH",
+            }
+        return {
+            "registered": False,
+            "revoked": False,
+            "notFound": True,
+            "isPermanent": False,
+        }
+
+    monkeypatch.setattr(
+        LicenseActivationService,
+        "_fetch_status_payload",
+        fake_fetch_status,
+    )
+    monkeypatch.setattr(
+        LicenseActivationService,
+        "migrate_legacy_app_code",
+        lambda self, *, machine_code, payload: migrations.append(
+            (machine_code, payload["licenseId"])
+        ) or True,
+    )
+
+    first = LicenseActivationService().status(
+        machine_code="STOCK-FRESH-MACHINE-0001",
+        app_code="STOCK",
+    )
+    assert first["licenseId"] == "L-FRESH"
+    assert migrations == [("STOCK-FRESH-MACHINE-0001", "L-FRESH")]
+
+    # 同一机器在窗口期内再次回退 → 仍按节流跳过，避免重复请求授权中心
+    LicenseActivationService().status(
+        machine_code="STOCK-FRESH-MACHINE-0001",
+        app_code="STOCK",
+    )
+    assert len(migrations) == 1
+
+
 def test_license_status_does_not_fallback_after_stock_record_is_revoked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

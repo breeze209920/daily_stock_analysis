@@ -323,8 +323,14 @@ class LicenseActivationService:
         now = time.monotonic()
         machine_key = machine_code.strip().upper()
         with self._legacy_migration_lock:
-            last_attempt = self._legacy_migration_attempts.get(machine_key, 0.0)
-            if now - last_attempt < self._legacy_migration_retry_seconds:
+            # 不能用 0.0 充当「从未尝试」：time.monotonic() 是开机时长，
+            # 新启动的机器/容器上可能本身就小于重试间隔（600s），
+            # 那样首次迁移会被误判成「刚刚试过」而直接跳过。
+            last_attempt = self._legacy_migration_attempts.get(machine_key)
+            if (
+                last_attempt is not None
+                and now - last_attempt < self._legacy_migration_retry_seconds
+            ):
                 return
             self._legacy_migration_attempts[machine_key] = now
 

@@ -23,6 +23,11 @@ import starlette.testclient
 from anyio._backends import _asyncio
 
 os.environ.setdefault("DSA_DISABLE_STARTUP_CLEANUP", "1")
+# 测试内通过 TestClient 进入 app lifespan 时，不应启动真实的常驻后台调度线程
+# （天气池、预测验证、漂移告警、趋势评估等）。这些守护线程在用例结束后仍在跑，
+# 会继续读写 DatabaseManager 单例并尝试提交已被关闭的 executor，导致跨测试污染；
+# CI 的 backend-gate 曾因此在 6518 条用例全部结束后挂起 6 小时才被 job 超时取消。
+os.environ.setdefault("DSA_DISABLE_BACKGROUND_SCHEDULERS", "1")
 # API contract tests exercise routes without a platform browser session by
 # default. Keep the multi-user gate off inside pytest; platform-auth tests
 # explicitly enable it in their own fixtures.

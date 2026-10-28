@@ -677,12 +677,18 @@ async def app_lifespan(app: FastAPI):
         runtime_scheduler=app.state.runtime_scheduler_service,
     )
 
+    # 后台常驻调度总开关：只读 API 实例（多副本里的非主节点）与自动化测试不需要
+    # 这些线程。未设置时行为不变；设为 1 时只跳过线程型调度，同步请求路径不受影响。
+    background_schedulers_enabled = os.getenv(
+        "DSA_DISABLE_BACKGROUND_SCHEDULERS", ""
+    ).strip().lower() not in {"1", "true", "yes", "on"}
+
     # --- 开盘前市场分析调度：交易日 08:00-09:30 窗口内自动执行一次 ---
     # 同一交易日通过数据库唯一键去重，多进程并发启动也只生成一份结果。
     try:
         from src.services.pre_market_service import PreMarketAnalysisService
 
-        if PreMarketAnalysisService.is_pre_market_enabled():
+        if background_schedulers_enabled and PreMarketAnalysisService.is_pre_market_enabled():
             app.state.pre_market_scheduler_thread = (
                 PreMarketAnalysisService().start_background_scheduler()
             )
@@ -695,10 +701,11 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.services.new_stock_service import NewStockService
 
-        app.state.new_stock_scheduler_thread = (
-            NewStockService().start_background_scheduler()
-        )
-        logger.info("[NewStock] 新股识别与提醒调度已启动（交易日 15:05 后）")
+        if background_schedulers_enabled:
+            app.state.new_stock_scheduler_thread = (
+                NewStockService().start_background_scheduler()
+            )
+            logger.info("[NewStock] 新股识别与提醒调度已启动（交易日 15:05 后）")
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[NewStock] 新股识别与提醒调度启动失败: %s", exc)
 
@@ -708,7 +715,8 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.services.pool_analysis_cache import start_background_scheduler as _start_pool_warmup
 
-        app.state.pool_analysis_scheduler_thread = _start_pool_warmup()
+        if background_schedulers_enabled:
+            app.state.pool_analysis_scheduler_thread = _start_pool_warmup()
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[pool] 公共池预热调度启动失败: %s", exc)
 
@@ -716,8 +724,9 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.sim_trading.scheduler import start_sim_scheduler
 
-        app.state.sim_auto_scheduler = start_sim_scheduler()
-        logger.info("[SimTrading] 全自动操盘盯盘调度已启动")
+        if background_schedulers_enabled:
+            app.state.sim_auto_scheduler = start_sim_scheduler()
+            logger.info("[SimTrading] 全自动操盘盯盘调度已启动")
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[SimTrading] 全自动操盘调度启动失败: %s", exc)
 
@@ -726,7 +735,8 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.services.alert_worker import start_alert_worker
 
-        app.state.alert_worker_thread = start_alert_worker()
+        if background_schedulers_enabled:
+            app.state.alert_worker_thread = start_alert_worker()
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[AlertWorker] 后台评测启动失败: %s", exc)
 
@@ -745,7 +755,7 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.services.trend_evaluation_service import TrendEvaluationService
 
-        if TrendEvaluationService.is_enabled():
+        if background_schedulers_enabled and TrendEvaluationService.is_enabled():
             app.state.trend_eval_scheduler_thread = (
                 TrendEvaluationService().start_background_scheduler()
             )
@@ -758,7 +768,7 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.services.intraday_verification_service import IntradayVerificationService
 
-        if IntradayVerificationService.is_enabled():
+        if background_schedulers_enabled and IntradayVerificationService.is_enabled():
             app.state.intraday_eval_scheduler_thread = (
                 IntradayVerificationService().start_background_scheduler()
             )
@@ -772,7 +782,7 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.services.kronos import next_day_ledger as _next_day_ledger
 
-        if _next_day_ledger.is_backtest_enabled():
+        if background_schedulers_enabled and _next_day_ledger.is_backtest_enabled():
             app.state.next_day_backtest_scheduler_thread = _next_day_ledger.start_backtest_scheduler()
             logger.info("[NDL] 下一交易日预测回测调度已启动（交易日 18:40 起）")
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
@@ -785,7 +795,7 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.services.kronos import next_day_ledger as _ndl_market
 
-        if _ndl_market.is_market_retention_enabled():
+        if background_schedulers_enabled and _ndl_market.is_market_retention_enabled():
             app.state.market_retention_scheduler_thread = _ndl_market.start_market_retention_scheduler()
             logger.info("[NDL] 全盘留存调度已启动（交易日 19:10 起，约 1 小时）")
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
@@ -796,7 +806,7 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.services.intraday_execution_service import IntradayExecutionService
 
-        if IntradayExecutionService.is_enabled():
+        if background_schedulers_enabled and IntradayExecutionService.is_enabled():
             app.state.intraday_exec_scheduler_thread = (
                 IntradayExecutionService().start_background_scheduler()
             )
@@ -810,7 +820,7 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.services.signal_stats_service import SignalStatsService
 
-        if SignalStatsService.is_enabled():
+        if background_schedulers_enabled and SignalStatsService.is_enabled():
             app.state.signal_stats_scheduler_thread = (
                 SignalStatsService().start_background_scheduler()
             )
@@ -824,7 +834,7 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.services.prediction_verification_service import PredictionVerificationService
 
-        if PredictionVerificationService.is_enabled():
+        if background_schedulers_enabled and PredictionVerificationService.is_enabled():
             app.state.pred_verify_scheduler_thread = (
                 PredictionVerificationService().start_background_scheduler()
             )
@@ -835,7 +845,7 @@ async def app_lifespan(app: FastAPI):
     # --- 预测漂移告警调度（交易日收盘后，默认15:10起）---
     try:
         from src.services.prediction_drift_alert_service import PredictionDriftAlertService
-        if os.getenv("DRIFT_ALERT_ENABLED", "true").lower() in ("true", "1", "yes", "on"):
+        if background_schedulers_enabled and os.getenv("DRIFT_ALERT_ENABLED", "true").lower() in ("true", "1", "yes", "on"):
             app.state.drift_alert_scheduler_thread = (
                 PredictionDriftAlertService().start_scheduler()
             )
@@ -850,9 +860,10 @@ async def app_lifespan(app: FastAPI):
         from api.v1.endpoints.weather import weather_pool_jobs
         from src.services.weather_pool import start_weather_pool_scheduler
 
-        app.state.weather_pool_scheduler_thread = start_weather_pool_scheduler(weather_pool_jobs())
-        if app.state.weather_pool_scheduler_thread is not None:
-            logger.info("[WeatherPool] 大盘天气/次日预报公共池后台刷新已启动")
+        if background_schedulers_enabled:
+            app.state.weather_pool_scheduler_thread = start_weather_pool_scheduler(weather_pool_jobs())
+            if app.state.weather_pool_scheduler_thread is not None:
+                logger.info("[WeatherPool] 大盘天气/次日预报公共池后台刷新已启动")
     except Exception as exc:  # noqa: BLE001 - 调度失败不应阻塞服务启动
         logger.warning("[WeatherPool] 公共池后台刷新启动失败: %s", exc)
 
@@ -861,7 +872,9 @@ async def app_lifespan(app: FastAPI):
     try:
         from src.services.intraday_four_price_ledger import start_verify_scheduler
 
-        app.state.intraday_ledger_scheduler_thread = start_verify_scheduler()
+        app.state.intraday_ledger_scheduler_thread = (
+            start_verify_scheduler() if background_schedulers_enabled else None
+        )
         if app.state.intraday_ledger_scheduler_thread is not None:
             logger.info("[intraday-ledger] 盘后自动回填/汇总已启动")
     except Exception as exc:  # noqa: BLE001
