@@ -185,6 +185,20 @@ vi.mock('../../utils/notificationUtils', () => ({
   sendNotification: vi.fn(),
 }));
 
+// 「多股盯盘」页签依赖图表与实时行情；首页用例只验证入口归属，桩成轻量占位。
+vi.mock('../../components/sim/MultiStockMonitorPanel', () => ({
+  MultiStockMonitorPanel: ({ accountId }: { accountId: number | null }) => (
+    <div data-testid="multi-stock-monitor-panel">多股盯盘面板:{accountId ?? 'none'}</div>
+  ),
+}));
+
+// 多股盯盘打开时才取模拟账户；jsdom 下不发真实请求。
+vi.mock('../../api/sim', () => ({
+  simApi: {
+    getAccount: vi.fn().mockResolvedValue({ id: 7 }),
+  },
+}));
+
 const historyItem = {
   id: 1,
   queryId: 'q-1',
@@ -2624,7 +2638,7 @@ describe('HomePage', () => {
     expect(screen.getAllByTestId('console-stock-watermark-item').length).toBeGreaterThan(1);
   });
 
-  it('多股同屏 / 跟随交易收进 TAB 条常驻入口，不再占用页签', async () => {
+  it('多股盯盘回到 TAB 条页签，跟随交易仍是右侧常驻入口', async () => {
     render(
       <MemoryRouter>
         <HomePage />
@@ -2633,12 +2647,24 @@ describe('HomePage', () => {
 
     const tabs = await screen.findAllByRole('tab');
     const labels = tabs.map((tab) => tab.textContent?.trim() || '');
+    expect(labels).toContain('多股盯盘');
     expect(labels).not.toContain('多股同屏盯盘');
     expect(labels).not.toContain('T+0预测');
     expect(labels).not.toContain('模拟-跟随交易');
+    // 「多股同屏」不再作为 TAB 条右侧按钮出现
+    expect(screen.queryByRole('button', { name: '多股同屏' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '多股同屏' }));
-    expect(navigateMock).toHaveBeenCalledWith('/sim?tab=monitor');
+    // 点开页签后在中控台内嵌多股 Kronos 盯盘面板，而不是跳转 /sim
+    fireEvent.click(screen.getByRole('tab', { name: '多股盯盘' }));
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: '多股盯盘' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+    });
+    expect(await screen.findByTestId('multi-stock-monitor-panel')).toBeTruthy();
+    expect(navigateMock).not.toHaveBeenCalledWith('/sim?tab=monitor');
+
     fireEvent.click(screen.getByRole('button', { name: '跟随交易' }));
     expect(navigateMock).toHaveBeenCalledWith('/sim?tab=follow');
   });

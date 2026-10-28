@@ -44,6 +44,12 @@ const kellyFractionPct = (winRate: number, winLossRatio: number): number => {
   return Math.max(0, Math.round((p - (1 - p) / winLossRatio) * 100));
 };
 
+/** 读取 HTTP 状态码：后端 404 表示记录已不存在（重复点击或已被清理），按「已删除」处理。 */
+const httpStatusOf = (err: unknown): number | null => {
+  const status = (err as { response?: { status?: number } } | null)?.response?.status;
+  return typeof status === 'number' ? status : null;
+};
+
 export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = ({
   onSelectStock,
   visible = true,
@@ -52,8 +58,12 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'WIN' | 'LOSS' | 'OPEN'>('ALL');
   const [isSettling, setIsSettling] = useState(false);
+  /** 一键清空 DOCK 卡片（active 持仓 + 全部预测）的进行中状态。 */
+  const [isClearingAll, setIsClearingAll] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<string>('');
   const [actionError, setActionError] = useState<string | null>(null);
+  /** 正在移除的股票代码：防止同一卡片被连点、以及清除期间的重复请求。 */
+  const [removingCode, setRemovingCode] = useState<string | null>(null);
 
   // 新增/管理持仓个股弹窗状态
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -110,6 +120,42 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
       setIsSettling(false);
     }
   }, [isSettling, mutateSettle]);
+
+  /** 一键清空：与逐张「移出持仓预测」同语义，一次删掉全部 active 持仓卡与预测卡。 */
+  const handleClearAll = useCallback(async () => {
+    if (isClearingAll) return;
+    const proceed = await new Promise<boolean>((resolve) => {
+      if (!Modal.confirm) {
+        resolve(true);
+        return;
+      }
+      Modal.confirm({
+        title: '清空 DOCK 全部卡片',
+        content:
+          '将移除 DOCK 中全部持仓卡（active 持仓记录）与预测卡（全部预测行），已解锁的历史持仓和结算记录不受影响。确定清空？',
+        okText: '清空',
+        okType: 'danger',
+        onOk: () => resolve(true),
+        onCancel: () => resolve(false),
+      });
+    });
+    if (!proceed) return;
+
+    setIsClearingAll(true);
+    setActionError(null);
+    try {
+      await t0PredictionDockApi.clearAllItems();
+      // 卡片与盯盘矩阵共用同一批标的：卡片清空后矩阵也一并清空，避免只清一半。
+      useT0Store.setState({ t0Watchlist: [] });
+      await Promise.all([mutatePred(), mutateSettle()]);
+    } catch (err) {
+      console.warn('清空 DOCK 全部卡片失败', err);
+      setActionError('清空全部卡片失败，请稍后重试');
+      await Promise.all([mutatePred(), mutateSettle()]);
+    } finally {
+      setIsClearingAll(false);
+    }
+  }, [isClearingAll, mutatePred, mutateSettle]);
 
   const predictions = predData?.items || [];
   const isCompact = predictions.length >= 3;
@@ -199,6 +245,16 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
           >
             <Plus className="w-3.5 h-3.5" />
             <span>管理持仓/添加个股</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleClearAll}
+            disabled={isClearingAll}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-danger/10 text-danger border border-danger/30 hover:bg-danger/20 transition-all active:scale-95 disabled:opacity-50"
+            aria-label="一键清空 DOCK 全部卡片"
+          >
+            <Trash2 className={`w-3.5 h-3.5 ${isClearingAll ? 'animate-pulse' : ''}`} />
+            <span>{isClearingAll ? '清空中...' : '清空全部'}</span>
           </button>
           <button
             type="button"
@@ -420,6 +476,7 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                         data-tooltip="解除持仓与盯盘"
                         onClick={async (e) => {
                           e.stopPropagation();
+                          if (removingCode) return;
                           const proceed = await new Promise<boolean>((resolve) => {
                             if (!Modal.confirm) {
                               resolve(true);
@@ -435,28 +492,38 @@ export const T0TradingPredictionDock: React.FC<T0TradingPredictionDockProps> = (
                             });
                           });
                           if (!proceed) return;
+                          setRemovingCode(pred.code);
+                          setActionError(null);
                           try {
-                            if (pred.id) {
-                              // 不再 .catch(()=>{})：删除失败必须让用户看到，否则界面把行移除了、
-                              // 刷新后又会「长回来」，且持仓/预测的删改不一致。
-                              if (pred.is_locked_stock) {
-                                await lockedStocksApi.deleteStock(pred.id);
-                              } else {
-                                await t0PredictionDockApi.deletePrediction(pred.id);
-                              }
+                            // 不再 .catch(()=>{})：删除失败必须让用户看到，否则界面把行移除了、
+                            // 刷新后又会「长回来」，且持仓/预测的删改不一致。
+                            if (pred.is_locked_stock) {
+                              await lockedStocksApi.deleteStock(pred.id);
+                            } else {
+                              // DOCK 按代码去重只展示最新一条，单删 id 后同代码旧行会「顶回来」，
+                              // 因此预测行按代码一次清理该代码的全部记录。
+                              await t0PredictionDockApi.deletePredictionsByCode(pred.code);
                             }
                             useT0Store.getState().removeT0(pred.code);
                             await Promise.all([mutatePred(), mutateSettle()]);
                           } catch (err) {
-                            console.warn('移除持仓预测失败', err);
-                            setActionError(`移除 ${pred.name || pred.code} 失败，请稍后重试`);
+                            if (httpStatusOf(err) === 404) {
+                              // 记录已不存在（重复点击 / 已被清理）：按「已删除」处理，不打断用户。
+                              useT0Store.getState().removeT0(pred.code);
+                            } else {
+                              console.warn('移除持仓预测失败', err);
+                              setActionError(`移除 ${pred.name || pred.code} 失败，请稍后重试`);
+                            }
                             await Promise.all([mutatePred(), mutateSettle()]);
+                          } finally {
+                            setRemovingCode(null);
                           }
                         }}
-                        className="p-1 rounded-md text-muted-text/60 hover:text-danger hover:bg-danger/10 transition-colors shrink-0"
+                        disabled={removingCode === pred.code}
+                        className="p-1 rounded-md text-muted-text/60 hover:text-danger hover:bg-danger/10 transition-colors shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
                         aria-label={`移除 ${pred.name || pred.code}`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className={`w-3.5 h-3.5 ${removingCode === pred.code ? 'animate-pulse' : ''}`} />
                       </button>
                     </div>
                   </div>

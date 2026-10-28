@@ -1,6 +1,19 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { T0TradingPredictionDock } from '../T0TradingPredictionDock';
+import { t0PredictionDockApi } from '../../../api/t0PredictionDockApi';
+
+// 确认弹窗在用例里直接走「确定」，避免依赖真实 DOM 交互。
+vi.mock('../../common', async () => {
+  const actual = await vi.importActual<typeof import('../../common')>('../../common');
+  return {
+    ...actual,
+    Modal: {
+      ...actual.Modal,
+      confirm: ({ onOk }: { onOk?: () => void }) => onOk?.(),
+    },
+  };
+});
 
 vi.mock('../../../api/lockedStocks', () => ({
   lockedStocksApi: {
@@ -113,6 +126,12 @@ vi.mock('../../../api/t0PredictionDockApi', () => ({
       },
       trades: [],
     }),
+    deletePredictionsByCode: vi.fn().mockResolvedValue({ status: 'success', deleted: 1 }),
+    clearAllItems: vi.fn().mockResolvedValue({
+      status: 'success',
+      deleted_predictions: 1,
+      deleted_locked_stocks: 1,
+    }),
   },
 }));
 
@@ -194,6 +213,39 @@ describe('T0TradingPredictionDock', () => {
 
     await waitFor(() => {
       expect(screen.queryByText('管理持仓个股 • 写入数据库留存')).not.toBeInTheDocument();
+    });
+  });
+
+  it('按股票代码清理预测行，并把 404 视为已删除（不报错）', async () => {
+    vi.mocked(t0PredictionDockApi.deletePredictionsByCode).mockRejectedValueOnce({
+      response: { status: 404 },
+    });
+    render(<T0TradingPredictionDock onSelectStock={onSelectStock} visible={true} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('好想你')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '移除 好想你' }));
+
+    await waitFor(() => {
+      expect(t0PredictionDockApi.deletePredictionsByCode).toHaveBeenCalledWith('002582');
+    });
+    // 404 已在后端侧清理过：前端按「已删除」处理，不再弹「请稍后重试」
+    expect(screen.queryByText(/移除 好想你 失败/)).toBeNull();
+  });
+
+  it('一键清空所有 DOCK 卡片', async () => {
+    render(<T0TradingPredictionDock onSelectStock={onSelectStock} visible={true} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('好想你')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '一键清空 DOCK 全部卡片' }));
+
+    await waitFor(() => {
+      expect(t0PredictionDockApi.clearAllItems).toHaveBeenCalledTimes(1);
     });
   });
 });

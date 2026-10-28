@@ -4426,6 +4426,49 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 return True
             return False
 
+    def delete_tracked_predictions_by_code(self, code: str) -> int:
+        """
+        删除指定股票代码的全部预测追踪记录，返回删除行数。
+
+        DOCK 按代码去重只展示最新一条，同代码的历史行仍在表里；只删单条 id 后
+        刷新就会「长回来」。这里按规范化代码（忽略 .SH/.SZ/.BJ/.HK 后缀与大小写）
+        一次性清理，幂等：没有匹配记录时返回 0。
+        """
+        normalized = (code or "").strip().upper()
+        for suffix in (".SH", ".SZ", ".BJ", ".HK"):
+            if normalized.endswith(suffix):
+                normalized = normalized[: -len(suffix)]
+                break
+        if not normalized:
+            return 0
+
+        candidates = [
+            normalized,
+            f"{normalized}.SH",
+            f"{normalized}.SZ",
+            f"{normalized}.BJ",
+            f"{normalized}.HK",
+        ]
+        with self.get_session() as session:
+            records = session.query(TrackedPrediction).filter(
+                func.upper(TrackedPrediction.code).in_(candidates)
+            ).all()
+            for record in records:
+                session.delete(record)
+            session.commit()
+            return len(records)
+
+    def delete_all_tracked_predictions(self) -> int:
+        """
+        清空预测追踪表，返回删除行数（DOCK「一键清空」用）。
+        """
+        with self.get_session() as session:
+            records = session.query(TrackedPrediction).all()
+            for record in records:
+                session.delete(record)
+            session.commit()
+            return len(records)
+
     def get_tracked_predictions(self, limit: int = 50) -> List[Dict[str, Any]]:
         """
         获取预测追踪记录列表

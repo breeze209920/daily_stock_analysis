@@ -21,13 +21,15 @@ type HomeConsoleNavigationOptions = {
 export const DEFAULT_CONSOLE_TAB = 'four-price-rank';
 
 /**
- * 中控台收敛后的 5 个页签：
+ * 中控台页签：
  * - T+0 盯盘（原「T+0监控」+「T+0预测」合并）
+ * - 多股盯盘（原 TAB 条右侧常驻入口，改为页签内嵌面板）
  * - 四价强弱榜 / 行业势力图 / 选股成果 / 量化雷达
- * 「多股同屏」「跟随交易」改为 TAB 条右侧常驻入口，不再占用页签。
+ * 「跟随交易」仍保留为 TAB 条右侧常驻入口。
  */
 const CONSOLE_TABS: Array<{ id: string; label: string }> = [
   { id: 't0', label: 'T+0盯盘' },
+  { id: 'multi-monitor', label: '多股盯盘' },
   { id: 'four-price-rank', label: '四价强弱榜' },
   { id: 'industry', label: '行业势力图' },
   { id: 'screening', label: '选股成果' },

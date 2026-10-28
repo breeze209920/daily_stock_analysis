@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import type React from 'react';
+import useSWR from 'swr';
 import { ErrorBoundary } from '../../components/common/ErrorBoundary';
+import { simApi } from '../../api/sim';
 import type { MarketReviewPayload, ReportLanguage, SectorRankings } from '../../types/analysis';
 import type { useSmartVisibility } from '../../hooks/useSmartVisibility';
 import {
@@ -13,6 +15,7 @@ import {
   MarketForceMapPanel,
   MarketQuantPanel,
   MarketReviewReportView,
+  MultiStockMonitorPanel,
   PreMarketAnalysisPanel,
   SectorHeatmap,
   T0TradingPredictionDock,
@@ -22,6 +25,18 @@ import {
 } from './lazyHomePanels';
 import { prefetchT0Console } from './prefetchT0Console';
 import { ModuleCollapse } from './homeConsoleUi';
+
+/**
+ * 「多股盯盘」页签的账号绑定：面板的持仓列需要模拟账户 id。
+ * 与 FundManagementPanel 共用 'sim-account' SWR key，只有本页签首次挂载时才取号。
+ */
+const ConsoleMultiStockMonitorPanel: React.FC = () => {
+  const { data: account } = useSWR('sim-account', () => simApi.getAccount(), {
+    revalidateOnFocus: false,
+    shouldRetryOnError: false,
+  });
+  return <MultiStockMonitorPanel accountId={account?.id ?? null} />;
+};
 
 /**
  * 行业势力图渲染开关：true = 新版 Canvas 聚类星系图，false = 旧版 SVG 环形图。
@@ -229,6 +244,16 @@ export const ConsolePanelStack: React.FC<ConsolePanelStackProps> = ({
           <div ref={setConsoleModuleRef('quant')} className="mb-2 transition-all duration-300 ease-in-out">
             <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">全市场量化雷达加载失败</div>}>
               <MarketQuantPanel onSelectStock={onSelectStock} />
+            </ErrorBoundary>
+          </div>
+        ) : null}
+      </ModuleCollapse>
+
+      <ModuleCollapse name="multi-monitor" visible={activeConsoleTab === 'multi-monitor'}>
+        {tabActivated('multi-monitor') ? (
+          <div ref={setConsoleModuleRef('multi-monitor')} className="mb-2 transition-all duration-300 ease-in-out">
+            <ErrorBoundary fallback={<div className="p-4 text-center text-sm text-danger">多股盯盘加载失败</div>}>
+              <ConsoleMultiStockMonitorPanel />
             </ErrorBoundary>
           </div>
         ) : null}

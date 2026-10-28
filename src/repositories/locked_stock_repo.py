@@ -238,6 +238,20 @@ class LockedStockRepository:
             session.commit()
             return True
 
+    def delete_all_active_stocks(self) -> int:
+        """删除所有 active 持仓记录，返回删除行数（DOCK「一键清空」用）。
+
+        仅清理未平仓的持仓卡，已 unlocked 的历史持仓不在此列。
+        """
+        with self.db.get_session() as session:
+            rows = session.execute(
+                select(LockedStock).where(LockedStock.status == "active")
+            ).scalars().all()
+            for row in rows:
+                session.delete(row)
+            session.commit()
+            return len(rows)
+
     def list_locked_stocks(self, status: Optional[str] = None, value_level: Optional[str] = None, is_today: Optional[bool] = None) -> List[LockedStock]:
         with self.db.get_session() as session:
             query = select(LockedStock)

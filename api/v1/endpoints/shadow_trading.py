@@ -88,6 +88,49 @@ def delete_dock_settlement(trade_id: int) -> Dict[str, Any]:
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@router.delete("/dock/predictions/all")
+def clear_all_dock_items() -> Dict[str, Any]:
+    """
+    一键清空 DOCK 全部卡片：active 持仓(LockedStock) + 全部预测(TrackedPrediction)。
+
+    与逐张卡片「移出持仓预测」的行为一致（持仓卡删 locked_stock、预测卡删 tracked_prediction）；
+    已 unlocked 的历史持仓与结算记录不受影响。放在 /{prediction_id} 之前避免被 int 路由截获。
+    """
+    try:
+        from src.storage import DatabaseManager
+        from src.repositories.locked_stock_repo import LockedStockRepository
+        db = DatabaseManager.get_instance()
+        deleted_predictions = db.delete_all_tracked_predictions()
+        deleted_locked = LockedStockRepository().delete_all_active_stocks()
+        return {
+            "status": "success",
+            "deleted_predictions": deleted_predictions,
+            "deleted_locked_stocks": deleted_locked,
+            "message": f"已清空 {deleted_locked} 只持仓卡与 {deleted_predictions} 条预测卡",
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.delete("/dock/predictions/by-code/{code}")
+def delete_dock_predictions_by_code(code: str) -> Dict[str, Any]:
+    """
+    按股票代码删除该代码全部盘中预测(TrackedPrediction)。
+
+    DOCK 每只股票只展示最新一条，单删某个 id 后同代码旧行会在刷新后重新出现，
+    用户反复点击进而命中 404。这里按代码一次清理，幂等：无记录也返回 success。
+    """
+    try:
+        from src.storage import DatabaseManager
+        db = DatabaseManager.get_instance()
+        deleted = db.delete_tracked_predictions_by_code(code)
+        return {
+            "status": "success",
+            "deleted": deleted,
+            "message": f"股票 {code} 的预测记录已清理 {deleted} 条",
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @router.delete("/dock/predictions/{prediction_id}")
 def delete_dock_prediction(prediction_id: int) -> Dict[str, Any]:
     """

@@ -82,8 +82,23 @@ export const t0PredictionDockApi = {
     const res = await apiClient.delete(`/api/v1/shadow-trading/dock/settlements/${id}`);
     return res.data;
   },
-  deletePrediction: async (id: number): Promise<{ status: string }> => {
-    const res = await apiClient.delete(`/api/v1/shadow-trading/dock/predictions/${id}`);
+  /** 按股票代码清理该代码全部预测行：DOCK 只展示最新一条，单删 id 会被同代码旧行「顶回来」。 */
+  deletePredictionsByCode: async (
+    code: string,
+  ): Promise<{ status: string; deleted: number; message?: string }> => {
+    const res = await apiClient.delete(
+      `/api/v1/shadow-trading/dock/predictions/by-code/${encodeURIComponent(code)}`,
+    );
+    return res.data;
+  },
+  /** 一键清空 DOCK 全部卡片：active 持仓 + 全部预测行。 */
+  clearAllItems: async (): Promise<{
+    status: string;
+    deleted_predictions: number;
+    deleted_locked_stocks: number;
+    message?: string;
+  }> => {
+    const res = await apiClient.delete('/api/v1/shadow-trading/dock/predictions/all');
     return res.data;
   },
 };

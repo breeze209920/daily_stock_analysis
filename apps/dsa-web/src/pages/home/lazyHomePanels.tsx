@@ -163,6 +163,23 @@ export const T0TradingPredictionDock = lazyHomePanel(() =>
     default: m.T0TradingPredictionDock,
   })));
 
+const loadMultiStockMonitorPanel = () =>
+  import('../../components/sim/MultiStockMonitorPanel').then((m) => ({
+    default: m.MultiStockMonitorPanel,
+  }));
+
+/** 首页「多股盯盘」页签：图表体系较重，与 /sim 页共用同一懒加载入口。 */
+export const MultiStockMonitorPanel = lazyHomePanel(loadMultiStockMonitorPanel, {
+  minHeight: 320,
+});
+
+/** 悬停 / 首屏空闲时预热多股盯盘 chunk，避免首次点开等待下载。 */
+export const prefetchMultiStockMonitorPanel = (): void => {
+  void loadMultiStockMonitorPanel().catch(() => {
+    /* 预取失败不影响之后的按需加载 */
+  });
+};
+
 export const StockHistoryTrendDrawer = lazyHomePanel(() =>
   import('../../components/history/StockHistoryTrendDrawer').then((m) => ({
     default: m.StockHistoryTrendDrawer,

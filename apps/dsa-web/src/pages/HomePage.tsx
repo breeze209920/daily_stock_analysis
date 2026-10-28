@@ -29,7 +29,7 @@ import { MarketWeatherWidget } from './home/MarketWeatherWidget';
 import { HomeSidebarLayout } from './home/HomeSidebarLayout';
 import { HomeConsoleToolbar } from './home/HomeConsoleToolbar';
 import type { RunFlowDrawerState } from './home/HomeOverlays';
-import { HomePanelSkeleton } from './home/lazyHomePanels';
+import { HomePanelSkeleton, prefetchMultiStockMonitorPanel } from './home/lazyHomePanels';
 import { HomeSidebarContent } from './home/HomeSidebarContent';
 import {
   useHomeConsoleNavigation,
@@ -336,6 +336,7 @@ const HomePage: React.FC = () => {
   // 抹平「点开后先下 chunk、再等接口」的转圈（目前只有 T+0 面板有独立数据预热）。
   const handlePrefetchConsoleTab = useCallback((id: string) => {
     if (id === 't0') prefetchT0Console();
+    if (id === 'multi-monitor') prefetchMultiStockMonitorPanel();
   }, []);
 
   const {
