@@ -1,5 +1,10 @@
+/*
+ * 移动端（<1024）浮标改为底部横排：与 T+0 / 助手 / 权重 / 今日优选同一行，
+ * 统一贴底 4.5rem（底部 4rem 导航栏 + 8px），避免竖排叠到 20rem 后压住首屏天气面板。
+ * 桌面端保持右侧竖列。
+ */
 .spider-quick-widget {
-  bottom: calc(19.75rem + env(safe-area-inset-bottom));
+  bottom: calc(4.5rem + env(safe-area-inset-bottom));
   transition: right 180ms ease, left 180ms ease;
 }
 

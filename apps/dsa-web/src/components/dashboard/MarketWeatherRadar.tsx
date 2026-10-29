@@ -167,11 +167,11 @@ const MetricTile: React.FC<{
 }> = ({ icon, label, value, hint, tone = 'neutral' }) => (
   <Tooltip content={hint} className="min-w-0">
     <span className="flex min-w-0 flex-col gap-0.5">
-      <span className="flex items-center gap-1 text-[9px] font-medium text-muted-text/70">
+      <span className="flex items-center gap-1 text-[10px] font-medium text-muted-text/75">
         {icon}
         <span className="truncate">{label}</span>
       </span>
-      <span className={`truncate font-mono text-[11px] font-semibold leading-none ${METRIC_TONE_CLASS[tone]}`}>
+      <span className={`truncate font-mono text-[12px] font-semibold leading-none ${METRIC_TONE_CLASS[tone]}`}>
         {value}
       </span>
     </span>
@@ -543,13 +543,12 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
             </div>
           </div>
 
-          {/* 行2：描述文字 — 手机单行，桌面双行 */}
-          <p
-            className="text-[11px] sm:text-[13px] font-semibold text-foreground leading-snug line-clamp-1 sm:line-clamp-2"
-            title={weather ? weather.description : getSentimentText(score)}
-          >
-            {weather ? weather.description : getSentimentText(score)}
-          </p>
+          {/* 行2：描述文字 — 手机单行，桌面双行；超长文案统一走 Tooltip，不用原生 title */}
+          <Tooltip content={weather ? weather.description : getSentimentText(score)} className="min-w-0">
+            <p className="line-clamp-1 text-[11px] font-semibold leading-snug text-foreground sm:line-clamp-2 sm:text-[13px]">
+              {weather ? weather.description : getSentimentText(score)}
+            </p>
+          </Tooltip>
         </div>
 
         {/* ── 指标模块：桌面在右侧横排，窄屏落到下一行 2×2 ── */}
@@ -630,14 +629,15 @@ export const MarketWeatherRadar: React.FC<MarketWeatherRadarProps> = ({
         <NextDayMarketForecast forecast={nextDayForecast} loading={isRefreshing} />
 
         {prediction?.summary && (
-          <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs">
-            <span className="font-semibold text-muted-text flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] sm:flex-nowrap sm:text-xs">
+            <span className="flex items-center gap-1.5 font-semibold text-muted-text">
               <svg className="w-3.5 h-3.5 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
               </svg>
-              AI 大盘 3个交易日走势预测
+              <span className="sm:hidden">AI 3 日预测</span>
+              <span className="hidden sm:inline">AI 大盘 3个交易日走势预测</span>
             </span>
-            <div className="flex items-center gap-3 font-mono">
+            <div className="flex shrink-0 items-center gap-3 whitespace-nowrap font-mono">
               <span className={
                 (prediction.summary.predChangePct ?? 0) > 0 ? 'text-red-500' :
                 (prediction.summary.predChangePct ?? 0) < 0 ? 'text-green-500' : 'text-muted-text'

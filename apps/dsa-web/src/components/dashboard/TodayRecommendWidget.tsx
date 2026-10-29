@@ -9,6 +9,7 @@ import { summarizeDailyPicks, useRecommendationSignalStore } from '../../stores/
 import { areStockCodesEquivalent, normalizeStockCode } from '../../utils/stockCode';
 import { resolveStockCategoryTag, cleanCategoryOrIndustryName } from '../../utils/stockCategoryHelper';
 import { Tooltip } from '../common';
+import { useMobileDockRightClass } from '../../hooks/useMobileDockRightClass';
 
 
 /* ─────────────────────────── types ─────────────────────────── */
@@ -248,6 +249,8 @@ export const TodayRecommendWidget: React.FC = () => {
   const navigate = useNavigate();
   const dragControls = useDragControls();
   const pinnedStocks = useStockPoolStore((state) => state.pinnedStocks);
+  // 蜘蛛 / 助手浮标关闭时右移补位
+  const mobileDockRight = useMobileDockRightClass('today');
   // 取数成功后同步给首页「今日信号」概览卡（该卡被动读取，不自己发请求）
   const setDailySignals = useRecommendationSignalStore((state) => state.setDailySignals);
 
@@ -335,16 +338,14 @@ export const TodayRecommendWidget: React.FC = () => {
       dragListener={isMinimized}
       dragConstraints={{ left: 0, right: window.innerWidth - 60, top: 0, bottom: window.innerHeight - 60 }}
       className={clsx(
-        'fixed z-[90] right-6 transition-all duration-300',
-        // 收起态排在右下角浮标栈的**最上方**。自下而上（lg）：
-        //   T+0 快捷 1.25rem（高约 91px）→ 甲乙助手 7.75rem → 全链路权重 10.5rem → 本浮标 13.5rem。
-        // 原来这里是 7.5rem，与甲乙助手（7.75rem）几乎同位，两个 36px 圆钮直接叠住；
-        // 上移到 13.5rem（216px）后，与全链路权重顶边（10.5rem+36px=204px）留 12px 间隙，互不遮挡。
-        // 窄屏/移动端底部还多一条 4rem 导航栏，且 T+0 浮标上移到 4.5rem，故整栈在 <lg 时再抬 3.25rem：
-        //   T+0 4.5rem → 助手 11rem → 全链路权重 13.75rem → 本浮标 16.75rem（lg 起恢复桌面值）。
+        'fixed z-[90] transition-all duration-300',
+        // 桌面端（lg）仍在右侧竖列最上方：T+0 1.25rem → 助手 7.75rem → 权重 10.5rem → 本浮标 13.5rem。
+        // 曾出现 7.5rem 与助手 7.75rem 叠住的问题，故桌面间距由测试锁死。
+        // 移动端（<lg）不再竖排：与其它浮标一起在底部横排，默认排第 4 位（right 9.75rem），
+        // 蜘蛛 / 助手关闭时由 useMobileDockRightClass 右移补位；统一贴底 4.5rem。
         isMinimized
-          ? 'bottom-[calc(16.75rem+env(safe-area-inset-bottom))] lg:bottom-[calc(13.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing'
-          : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(4rem+env(safe-area-inset-bottom))] w-[400px] rounded-2xl bg-white/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-amber-500/25 shadow-[0_8px_32px_rgba(0,0,0,0.18)] overflow-hidden flex flex-col max-h-[calc(82vh-4.5rem-env(safe-area-inset-bottom))] lg:max-h-[calc(82vh-4rem-env(safe-area-inset-bottom))]',
+          ? `${mobileDockRight} bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:right-6 lg:bottom-[calc(13.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing`
+          : 'right-6 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(4rem+env(safe-area-inset-bottom))] w-[400px] rounded-2xl bg-white/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-amber-500/25 shadow-[0_8px_32px_rgba(0,0,0,0.18)] overflow-hidden flex flex-col max-h-[calc(82vh-4.5rem-env(safe-area-inset-bottom))] lg:max-h-[calc(82vh-4rem-env(safe-area-inset-bottom))]',
       )}
       style={{ opacity, touchAction: isMinimized ? 'none' : 'auto' }}
     >

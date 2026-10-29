@@ -18,10 +18,13 @@ import { useStockPoolStore } from '../../stores/stockPoolStore';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
 import { pollIntervalMs } from '../../utils/realtime';
 import { Tooltip } from '../common';
+import { useMobileDockRightClass } from '../../hooks/useMobileDockRightClass';
 
 export const WeightTrendLogFloatingWidget: React.FC = () => {
   const navigate = useNavigate();
   const dragControls = useDragControls();
+  // 蜘蛛 / 助手浮标关闭时右移补位
+  const mobileDockRight = useMobileDockRightClass('weight');
 
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -110,10 +113,10 @@ export const WeightTrendLogFloatingWidget: React.FC = () => {
        * 故 max-height = 85vh - 底部偏移 - safe-area，保证整体占地不超过 85vh，宽窄屏表现一致。
        * 注：不用 dvh——老浏览器不支持时整条 max-height 会被丢弃，反而失去上限；vh 计算始终有效。
        */
-      className={`fixed z-[88] right-6 transition-all duration-300 ${
+      className={`fixed z-[88] transition-all duration-300 ${
         !isOpen
-          ? 'bottom-[calc(13.75rem+env(safe-area-inset-bottom))] lg:bottom-[calc(10.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing'
-          : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(3rem+env(safe-area-inset-bottom))] w-[440px] max-w-[92vw] max-h-[calc(85vh-4.5rem-env(safe-area-inset-bottom))] lg:max-h-[calc(85vh-3rem-env(safe-area-inset-bottom))] rounded-2xl bg-card/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-primary/30 shadow-2xl flex flex-col overflow-hidden'
+          ? `${mobileDockRight} bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:right-6 lg:bottom-[calc(10.5rem+env(safe-area-inset-bottom))] cursor-grab active:cursor-grabbing`
+          : 'right-6 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] lg:bottom-[calc(3rem+env(safe-area-inset-bottom))] w-[440px] max-w-[92vw] max-h-[calc(85vh-4.5rem-env(safe-area-inset-bottom))] lg:max-h-[calc(85vh-3rem-env(safe-area-inset-bottom))] rounded-2xl bg-card/96 dark:bg-slate-900/96 backdrop-blur-2xl border border-primary/30 shadow-2xl flex flex-col overflow-hidden'
       }`}
       style={{ opacity, touchAction: !isOpen ? 'none' : 'auto' }}
     >

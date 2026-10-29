@@ -2,6 +2,7 @@ import React from 'react';
 import { ChevronLeft, ChevronRight, Crosshair } from 'lucide-react';
 import { Tooltip } from '../common';
 import { areStockCodesEquivalent } from '../../utils/stockCode';
+import { useMobileDockRightClass } from '../../hooks/useMobileDockRightClass';
 
 interface T0QuickNavDockProps {
   /** T+0 实时监控矩阵里的股票代码（按监控顺序） */
@@ -28,6 +29,9 @@ export const T0QuickNavDock: React.FC<T0QuickNavDockProps> = ({
   onSelectStock,
   onJumpToMatrix,
 }) => {
+  // 蜘蛛 / 助手浮标关闭时右移补位（hook 必须在早退之前调用）
+  const mobileDockRight = useMobileDockRightClass('t0');
+
   if (codes.length === 0) {
     return null;
   }
@@ -41,15 +45,16 @@ export const T0QuickNavDock: React.FC<T0QuickNavDockProps> = ({
 
   return (
     /**
-     * 位置：与宽屏一致，固定在右侧浮标竖列（right-6）的**最底格**，其余浮标依次向上排：
-     *   桌面端 bottom 1.25rem（助手 7.75rem 在其上方，间隔 10px）；
-     *   窄屏 bottom 4.5rem（底部 4rem 是 DOCK 导航栏，留 8px；助手 11rem 在其上方，间隔 10px）。
-     * 曾有一版窄屏为避开助手而横向偏移到 right-[4.5rem]/right-3，结果脱离竖列、与其它浮标不在一条线上；
-     * 现统一 right-6 同列竖排——助手是否可见都不再改变本浮标位置。
+     * 位置：
+     * - 移动端（<lg）浮标改为底部横排最左位（默认 right 12.5rem），与蜘蛛 / 助手 / 权重 / 今日优选同排、
+     *   统一贴底 4.5rem（底部 4rem 是 DOCK 导航栏，留 8px），避免竖排抬到 20rem 压住首屏内容；
+     *   蜘蛛或助手关闭时按右侧可见浮标数右移补位，横排始终贴右边缘；
+     * - 桌面端（lg）保持右侧竖列最底格 bottom 1.25rem。
+     * 曾有一版窄屏横向偏移到 right-[4.5rem]/right-3，与其它浮标不在一条线上；现按横排统一排布。
      * 排版：竖列（横排约 106px 宽改为一列），三个按钮在上、数量「x 只」在下，宽约 28px、高约 94px。
      */
     <div
-      className="fixed right-6 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[95] flex flex-col items-center gap-px rounded-full border border-border/60 bg-background/90 p-0.5 shadow-lg backdrop-blur-md lg:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]"
+      className={`fixed ${mobileDockRight} bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[95] flex flex-col items-center gap-px rounded-full border border-border/60 bg-background/90 p-0.5 shadow-lg backdrop-blur-md lg:right-6 lg:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]`}
     >
       <Tooltip content="定位到 T+0 实时监控矩阵" side="left">
         <button

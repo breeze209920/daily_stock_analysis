@@ -1,8 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { T0QuickNavDock } from '../T0QuickNavDock';
+import { useCrawlerStore } from '../../../stores/crawlerStore';
+import { useRobotStore } from '../../../stores/robotStore';
 
 describe('T0QuickNavDock', () => {
+  beforeEach(() => {
+    useCrawlerStore.setState({ enabled: true });
+    useRobotStore.setState({ isWidgetVisible: true });
+  });
   it('按监控顺序切换上一只 / 下一只', () => {
     const onSelectStock = vi.fn();
     render(
@@ -76,7 +82,7 @@ describe('T0QuickNavDock', () => {
     expect(root.lastElementChild?.textContent).toBe('2/3');
   });
 
-  it('窄屏与宽屏一致：始终留在右侧浮标竖列（right-6），不再横向偏移', () => {
+  it('移动端排在底部横排最左位（right 12.5rem），lg 起回到右侧竖列 right-6', () => {
     const { container } = render(
       <T0QuickNavDock
         codes={['600519']}
@@ -87,13 +93,30 @@ describe('T0QuickNavDock', () => {
     );
     const root = container.firstElementChild as HTMLElement;
 
-    // 与助手 / 全链路权重 / 今日优选共用同一条竖列
-    expect(root.className).toContain('right-6');
-    // 旧的「为避开助手而横向偏移」写法不能再回来，否则浮标会脱离竖列
+    // 移动端与蜘蛛 / 助手 / 权重 / 今日优选同排、贴底 4.5rem
+    expect(root.className).toContain('right-[12.5rem]');
+    expect(root.className).toContain('bottom-[calc(4.5rem+env(safe-area-inset-bottom))]');
+    // lg 起恢复右侧竖列最底格
+    expect(root.className).toContain('lg:right-6');
+    expect(root.className).toContain('lg:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]');
+    // 旧的「为避开助手而横向偏移」写法不能再回来，否则浮标会脱离横排
     expect(root.className).not.toContain('right-[4.5rem]');
     expect(root.className).not.toContain('right-3');
-    // 窄屏 bottom 必须大于底部 DOCK 导航栏的 4rem，且桌面端回到 1.25rem
-    expect(root.className).toContain('bottom-[calc(4.5rem+env(safe-area-inset-bottom))]');
-    expect(root.className).toContain('lg:bottom-[calc(1.25rem+env(safe-area-inset-bottom))]');
+  });
+
+  it('蜘蛛关闭时横排右移补位：12.5rem → 9.75rem', () => {
+    useCrawlerStore.setState({ enabled: false });
+    const { container } = render(
+      <T0QuickNavDock
+        codes={['600519']}
+        currentCode="600519"
+        onSelectStock={vi.fn()}
+        onJumpToMatrix={vi.fn()}
+      />,
+    );
+    const root = container.firstElementChild as HTMLElement;
+
+    expect(root.className).toContain('right-[9.75rem]');
+    expect(root.className).not.toContain('right-[12.5rem]');
   });
 });

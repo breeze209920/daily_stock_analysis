@@ -58,7 +58,7 @@ export const Shell: React.FC<ShellProps> = ({ children }) => {
 
         <main
           className={cn(
-            "flex flex-col min-h-0 min-w-0 flex-1 pt-0 pb-[calc(4rem+env(safe-area-inset-bottom))] lg:pb-0 touch-pan-y overflow-y-auto overflow-x-hidden transition-all duration-300 ease-in-out",
+            "flex flex-col min-h-0 min-w-0 flex-1 pt-0 pb-[calc(7.25rem+env(safe-area-inset-bottom))] lg:pb-0 touch-pan-y overflow-y-auto overflow-x-hidden transition-all duration-300 ease-in-out",
             isFullscreenOrMaximized ? "lg:pl-3.5" : "lg:pl-2.5"
           )}
         >
